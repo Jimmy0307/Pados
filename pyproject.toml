@@ -33,7 +33,7 @@ dev = [
 # Optional local engines for the Document Intelligence packs (Apache-2.0 FastEmbed over MIT ONNX Runtime, CPU).
 # Never a Core dependency: without it the dense and cross-encoder capabilities report ENGINE_NOT_INSTALLED.
 document-intelligence = [
-  "fastembed>=0.9.1,<0.10"
+  "fastembed>=0.9.1,<0.11"
 ]
 
 [project.scripts]
