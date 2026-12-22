@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+import pytest
+
+from pados.config import Settings
+from pados.install import backup
+from pados.install.backup import BackupError
+
+
+def _manifest(root: Path, document: dict[str, object]) -> None:
+    (root / backup.MANIFEST).write_text(json.dumps(document), encoding="utf-8")
+    (root / backup.SEAL).write_text(hashlib.sha256((root / backup.MANIFEST).read_bytes()).hexdigest(), encoding="ascii")
+
+
+@pytest.mark.parametrize("path", ["../outside", "/etc/passwd", "a/../../b", "C:/x", "a\\..\\b"])
+def test_a_manifest_cannot_name_a_path_outside_the_set(tmp_path: Path, path: str) -> None:
+    _manifest(tmp_path, {"schema": backup.SCHEMA, "databases": [], "files": [{"path": path, "sha256": "0" * 64}]})
+    with pytest.raises(BackupError, match="^BACKUP_MANIFEST_INVALID$"):
+        backup.verify(tmp_path)
+
+
+@pytest.mark.parametrize("name", ['x"; DROP DATABASE y; --', "UPPER", ""])
+def test_a_manifest_cannot_smuggle_sql_through_a_database_name(tmp_path: Path, name: str) -> None:
+    _manifest(tmp_path, {"schema": backup.SCHEMA, "files": [],
+                         "databases": [{"lane": "operational", "database": name, "path": "a", "sha256": "0"}]})
+    with pytest.raises(BackupError, match="^BACKUP_MANIFEST_INVALID$"):
+        backup.verify(tmp_path)
+
+
+def test_the_restore_suffix_is_checked_before_anything_else(tmp_path: Path) -> None:
+    with pytest.raises(BackupError, match="^RESTORE_SUFFIX_INVALID$"):
+        backup.restore(Settings(_env_file=None), tmp_path, suffix="a; drop", files_to=tmp_path / "f")
+
+
+def test_missing_postgres_tools_are_named(tmp_path: Path) -> None:
+    with pytest.raises(BackupError, match="^POSTGRES_CLIENT_TOOLS_NOT_FOUND$"):
+        backup.Tools(str(tmp_path)).path("pg_dump")
+
+
+def test_an_edited_manifest_is_noticed(tmp_path: Path) -> None:
+    _manifest(tmp_path, {"schema": backup.SCHEMA, "databases": [], "files": []})
+    assert backup.verify(tmp_path)["files"] == []
+    (tmp_path / backup.MANIFEST).write_text(json.dumps({"schema": backup.SCHEMA, "databases": [], "files": [], "x": 1}),
+                                            encoding="utf-8")
+    with pytest.raises(BackupError, match="^BACKUP_CONTENT_MISMATCH$"):
+        backup.verify(tmp_path)
+
+
+def test_the_default_database_is_never_left_out_silently(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("PADOS_DB_NAME", raising=False)
+    settings = Settings(_env_file=None).model_copy(update={"operational_database_name": "op", "corpus_database_name": "co",
+                                                           "product_database_name": ""})
+    lanes, absent = backup._lanes(settings, frozenset({"op", "co", settings.db_name}))
+    assert lanes == {"operational": "op", "corpus": "co", "default": settings.db_name} and absent == []
+    assert backup._lanes(settings, frozenset({"op", "co"})) == ({"operational": "op", "corpus": "co"}, [settings.db_name])
+    same = settings.model_copy(update={"db_name": "op"})
+    assert backup._lanes(same, frozenset({"op", "co"}))[0] == {"operational": "op", "corpus": "co"}
+
+
+def test_an_unreadable_directory_fails_the_backup(tmp_path: Path) -> None:
+    with pytest.raises(BackupError, match="^BACKUP_DIRECTORY_UNREADABLE$"):
+        list(backup._files(tmp_path / "gone"))

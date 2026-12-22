@@ -16,6 +16,7 @@ ACTIVE is a separate template), never by a task.
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any, Final, Literal
 
@@ -57,6 +58,7 @@ Start = Literal["pdf", "document"]
 Retrieval = Literal["lexical", "hybrid", "hybrid_rerank"]
 DOCUMENT_INPUT: Final = "document"
 EVIDENCE_INPUT: Final = "evidence"
+_SHA256: Final = re.compile(r"^[0-9a-f]{64}$")
 SOLVE_TASK_TYPE: Final = "problem_solving.document"
 SOLVE_TEMPLATE_ID: Final = "document-intelligence.problem-solving"
 SCHEMA_CHECKER: Final = "document-intelligence.schema"
@@ -136,11 +138,13 @@ def solve_template() -> DecompositionTemplate:
                               "task_parameters": list(SOLVE_TASK_PARAMETERS)}]}})
 
 
-def all_evidence_templates() -> tuple[DecompositionTemplate, ...]:
+def all_evidence_templates(*, active_rerank: bool = False) -> tuple[DecompositionTemplate, ...]:
+    """The evidence templates. The reranker only observes (SHADOW) unless the caller has an accepted evaluation."""
     starts: tuple[Start, ...] = ("pdf", "document")
     retrievals: tuple[Retrieval, ...] = ("lexical", "hybrid", "hybrid_rerank")
     shadow = [evidence_template(start, retrieval) for start in starts for retrieval in retrievals]
-    return (*shadow, *(evidence_template(start, "hybrid_rerank", "ACTIVE") for start in starts))
+    active = [evidence_template(start, "hybrid_rerank", "ACTIVE") for start in starts] if active_rerank else []
+    return (*shadow, *active)
 
 
 def stage_grants(*templates: DecompositionTemplate) -> tuple[str, ...]:
@@ -148,9 +152,16 @@ def stage_grants(*templates: DecompositionTemplate) -> tuple[str, ...]:
                          for stage in template.graph.stages}))
 
 
-def document_intelligence_extension(embedder: PinnedTextEmbedder, encoder: PinnedCrossEncoder, *,
-                                    operator: str) -> WiringExtension:
-    """Registers the three Document Intelligence packs, their validators and the evidence templates."""
+def document_intelligence_extension(embedder: PinnedTextEmbedder, encoder: PinnedCrossEncoder, *, operator: str,
+                                    rerank_evaluation: str | None = None) -> WiringExtension:
+    """Registers the three Document Intelligence packs, their validators and the evidence templates.
+
+    ``rerank_evaluation`` is the SHA-256 of the real-corpus evaluation the operator accepted. Without it no template
+    lets the reranker change an order: installing the pack never moves it from SHADOW to ACTIVE.
+    """
+    if rerank_evaluation is not None and not _SHA256.fullmatch(rerank_evaluation):
+        raise ValueError("RERANK_EVALUATION_DIGEST_INVALID")
+
     def extend(registry: CapabilityRegistry, templates: TemplateRegistry, schemas: ValidatorRegistry,
                references: ValidatorRegistry) -> Mapping[str, CapabilityAdapter]:
         dense, rerank = DenseRetrievalAdapter(embedder), CrossEncoderRerankAdapter(encoder)
@@ -166,7 +177,7 @@ def document_intelligence_extension(embedder: PinnedTextEmbedder, encoder: Pinne
         schemas.register(SCORED_CONTRACT, SCHEMA_CHECKER, scored_output_valid)
         schemas.register(det.EVIDENCE_CONTRACT, det.EVIDENCE_CHECKER_ID, det.evidence_output_valid)
         references.register(SCORED_CONTRACT, SCORED_CHECKER_ID, scored_reference_check(embedder, encoder))
-        for template in all_evidence_templates():
+        for template in all_evidence_templates(active_rerank=rerank_evaluation is not None):
             templates.register(template)
         return installed
     return extend

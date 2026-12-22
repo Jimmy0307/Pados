@@ -132,3 +132,26 @@ describe("providers client", () => {
     expect(JSON.parse(String(sent[3].init.body)).expected_revision).toBe(4);
   });
 });
+
+describe("operator-only controls", () => {
+  const card = (auth: SessionAuth | string, enabled: boolean): string => renderToStaticMarkup(createElement(LocaleContext.Provider, { value: "en" },
+    createElement(ProviderCard, { auth, provider: provider({ enabled }), revision: 3, onChanged: () => undefined })));
+  const button = (label: string): string => `>${label}</button>`;
+
+  it("shows a paired browser only what the server lets it do", () => {
+    const [on, off] = [card(session, true), card(session, false)];
+    expect(on).toContain(button(translate("en", "providers.disable")));
+    expect(off).not.toContain(button(translate("en", "providers.enable")));
+    for (const html of [on, off]) {
+      expect(html).not.toContain(button(translate("en", "providers.edit")));
+      expect(html).toContain("operator-only");
+    }
+  });
+
+  it("keeps every control for the control token", () => {
+    const html = card("synthetic-token", false);
+    expect(html).toContain(button(translate("en", "providers.enable")));
+    expect(html).toContain(button(translate("en", "providers.edit")));
+    expect(html).not.toContain("operator-only");
+  });
+});

@@ -8,7 +8,9 @@ try {
   $Python = Initialize-PadosRuntime -ProjectRoot $Root
   Assert-PadosImportPath -Python $Python -ProjectRoot $Root
   & ".\scripts\start.ps1"
-  & $Python -m alembic upgrade head
+  $Revision = & $Python -c "from pados.config import get_settings; print(get_settings().operational_revision)"
+  & $Python -m alembic upgrade $Revision
+  if ($LASTEXITCODE -ne 0) { throw "SMOKE_MIGRATION_FAILED" }
   & $Python -m pados.cli.main doctor
   & ".\scripts\healthcheck.ps1"
   & ".\scripts\backup.ps1"

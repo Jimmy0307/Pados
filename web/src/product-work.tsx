@@ -6,7 +6,7 @@
 // backend recorded that decision; the control plane's refusal (RESULT_ACCEPTANCE_REQUIRES_STEP_UP) is guidance here.
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactElement } from "react";
 import { formatDate, shortId } from "./api";
-import { hasControlAuth, type ControlAuth } from "./control-auth";
+import { hasControlAuth, isOperatorAuth, type ControlAuth } from "./control-auth";
 import { isSessionLost } from "./identity";
 import { useT } from "./i18n";
 import { pageHref } from "./page-links";
@@ -206,8 +206,10 @@ function RunPanel({ auth, onSessionLost, loopId, onCheckAgain, onOpenProject }: 
       {phase === "paused" && <Blocked message={t("work.run.paused")} />}
       {phase === "cancelled" && <Completed message={t("work.run.cancelled")} />}
       <div className="product-actions">
-        <button className="control-button" type="button" disabled={phase !== "running"} onClick={() => void control("pause")}>{t("work.run.pause")}</button>
-        <button className="control-button" type="button" disabled={phase !== "paused"} onClick={() => void control("resume")}>{t("work.run.resume")}</button>
+        {isOperatorAuth(auth) && <>
+          <button className="control-button" type="button" disabled={phase !== "running"} onClick={() => void control("pause")}>{t("work.run.pause")}</button>
+          <button className="control-button" type="button" disabled={phase !== "paused"} onClick={() => void control("resume")}>{t("work.run.resume")}</button>
+        </>}
         <button className="control-button" type="button" disabled={!["running", "paused", "waiting_human", "blocked"].includes(phase)} onClick={() => void control("cancel")}>{t("work.run.cancel")}</button>
       </div>
       <h3>{t("work.run.log")}</h3>

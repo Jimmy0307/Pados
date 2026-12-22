@@ -20,6 +20,11 @@ export function isSessionAuth(auth: ControlAuth): auth is SessionAuth {
   return typeof auth === "object" && auth !== null && auth.kind === "session";
 }
 
+/** Operator actions the server keeps from paired browsers (SESSION_DENIED): only the control token may do them. */
+export function isOperatorAuth(auth: ControlAuth): boolean {
+  return !isSessionAuth(auth) && Boolean(auth);
+}
+
 /** Whether this page can make a change at all: a paired session, or a non-empty control token. */
 export function hasControlAuth(auth: ControlAuth): boolean {
   return isSessionAuth(auth) ? Boolean(auth.csrfToken) : Boolean(auth);

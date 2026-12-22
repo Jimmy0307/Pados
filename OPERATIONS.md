@@ -27,6 +27,6 @@
 ## Restore Smoke
 
 ```powershell
-.\scripts\restore.ps1 -BackupPath runtime\artifacts\backups\<file>.dump
+.\scripts\restore.ps1 -BackupPath runtime\backups\<set>
 ```
 

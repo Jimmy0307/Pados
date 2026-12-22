@@ -248,8 +248,8 @@ class ContainmentJob:
         try:
             if not self._kernel32.AssignProcessToJobObject(self._handle, process):
                 raise ContainmentError("JOB_ASSIGN_FAILED")
-            with _Token(process, _TOKEN_QUERY | _TOKEN_ADJUST_DEFAULT) as token:
-                token.lower_integrity(LOW_INTEGRITY_RID)
+            with _Token(process, _TOKEN_QUERY | _TOKEN_ADJUST_DEFAULT) as own:
+                own.lower_integrity(LOW_INTEGRITY_RID)
         finally:
             self._kernel32.CloseHandle(process)
 
@@ -267,18 +267,49 @@ class ContainmentJob:
             self._kernel32.CloseHandle(handle)
 
 
+class EndsWithParent:
+    """A Job Object whose only effect is that its processes end when this process closes it or dies."""
+
+    def __init__(self) -> None:
+        self._kernel32 = _kernel32()
+        self._handle: int | None = self._kernel32.CreateJobObjectW(None, None)
+        info = _ExtendedLimit()
+        info.Basic.LimitFlags = _KILL_ON_JOB_CLOSE
+        if not self._handle or not self._kernel32.SetInformationJobObject(
+                self._handle, _EXTENDED_LIMIT, ctypes.byref(info), ctypes.sizeof(info)):
+            self.close()
+            raise ContainmentError("JOB_CREATE_FAILED")
+
+    def adopt(self, pid: int) -> None:
+        """Put a process this one just started (suspended) into the job, then let it run."""
+        process = self._kernel32.OpenProcess(_PROCESS_SET_QUOTA | _PROCESS_TERMINATE | _PROCESS_QUERY, 0, pid)
+        if not process:
+            raise ContainmentError("PROCESS_OPEN_FAILED")
+        try:
+            if not self._kernel32.AssignProcessToJobObject(self._handle, process):
+                raise ContainmentError("JOB_ASSIGN_FAILED")
+        finally:
+            self._kernel32.CloseHandle(process)
+        _resume(pid)
+
+    def close(self) -> None:
+        handle, self._handle = self._handle, None
+        if handle:
+            self._kernel32.CloseHandle(handle)
+
+
 def elevated() -> bool:
     """Whether this process holds an elevated (administrator) token; raises ``ContainmentError`` if unknown."""
-    with _Token(_kernel32().GetCurrentProcess(), _TOKEN_QUERY) as token:
-        return token.elevated()
+    with _Token(_kernel32().GetCurrentProcess(), _TOKEN_QUERY) as own:
+        return own.elevated()
 
 
 def self_contained(limits: JobLimits) -> bool:
     """A contained child's own check: its job enforces at least ``limits`` and its token is Low integrity."""
     try:
         kernel32 = _kernel32()
-        with _Token(kernel32.GetCurrentProcess(), _TOKEN_QUERY) as token:
-            return token.integrity() <= LOW_INTEGRITY_RID and _holds(_query_limits(kernel32, None), limits)
+        with _Token(kernel32.GetCurrentProcess(), _TOKEN_QUERY) as own:
+            return own.integrity() <= LOW_INTEGRITY_RID and _holds(_query_limits(kernel32, None), limits)
     except ContainmentError:
         return False
 

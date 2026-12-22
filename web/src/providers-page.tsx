@@ -5,7 +5,7 @@
 // server decides and nothing here can make a model usable.
 import { useState, type FormEvent, type ReactElement } from "react";
 import { formatDate } from "./api";
-import { hasControlAuth, type ControlAuth } from "./control-auth";
+import { hasControlAuth, isOperatorAuth, type ControlAuth } from "./control-auth";
 import { isSessionLost } from "./identity";
 import { useT, type MessageKey } from "./i18n";
 import { diagnoseProvider, listProviders, toggleProvider, updateProvider, type Provider, type ProviderCheck, type ProviderModel, type ProvidersOverview, type ProviderUpdate } from "./providers-api";
@@ -64,6 +64,7 @@ export function ProviderCard({ auth, onSessionLost, provider: initial, revision,
     }
   }
   const gateway = provider.kind === "enterprise_gateway";
+  const operator = isOperatorAuth(auth);
   const summary = governedSummary(provider);
   const reach = provider.reachability;
   return <section className="control-card provider-card" data-testid={`provider-${provider.provider_id}`} aria-label={provider.display_name}>
@@ -88,11 +89,12 @@ export function ProviderCard({ auth, onSessionLost, provider: initial, revision,
         onClick={() => void act("test", async () => (await diagnoseProvider(auth, provider.provider_id, false)).provider)}>{busy === "test" ? t("providers.testing") : t("providers.test")}</button>
       {gateway && <button className="control-button" type="button" disabled={Boolean(busy) || !provider.enabled} title={t("providers.testProbe.help")}
         onClick={() => void act("probe", async () => (await diagnoseProvider(auth, provider.provider_id, true)).provider)}>{busy === "probe" ? t("providers.testing") : t("providers.testProbe")}</button>}
-      <button className="control-button" type="button" disabled={Boolean(busy)}
+      {(provider.enabled || operator) && <button className="control-button" type="button" disabled={Boolean(busy)}
         onClick={() => void act("toggle", async () => { const r = await toggleProvider(auth, provider.provider_id, !provider.enabled, revision); onChanged(); return r.provider; })}>
-        {provider.enabled ? t("providers.disable") : t("providers.enable")}</button>
-      <button className="control-button" type="button" disabled={Boolean(busy)} onClick={() => { setEditing(!editing); setSaved(null); }}>{t("providers.edit")}</button>
+        {provider.enabled ? t("providers.disable") : t("providers.enable")}</button>}
+      {operator && <button className="control-button" type="button" disabled={Boolean(busy)} onClick={() => { setEditing(!editing); setSaved(null); }}>{t("providers.edit")}</button>}
     </div>
+    {!operator && <p className="control-muted" data-testid="operator-only">{t("providers.operatorOnly")}</p>}
     {gateway && <p className="control-muted">{t("providers.testProbe.help")}</p>}
     {Boolean(error) && <Failed error={error} />}
     {saved !== null && <Completed message={t("providers.saved", { revision: saved })} />}

@@ -189,16 +189,17 @@ class Workbench:
 
 
 def workbench(tmp_path: Path, *, live: bool = False, cross_fails: bool = False, installed: bool = True,
-              provider: ps.ClaimProvider | None = None) -> Workbench:
+              provider: ps.ClaimProvider | None = None, rerank_evaluation: str | None = None) -> Workbench:
     store = ObjectStoreArtifacts(tmp_path / "objects")
     provenance = AtomicInputProvenance()
     embedder, encoder = engines(tmp_path / "models", live=live, cross_fails=cross_fails, installed=installed)
     wiring = wire_pipeline(provenance, operator=OPERATOR, clock=FixedClock(), include_model_explanation=False,
-                           extensions=(document_intelligence_extension(embedder, encoder, operator=OPERATOR),
+                           extensions=(document_intelligence_extension(embedder, encoder, operator=OPERATOR,
+                                                                       rerank_evaluation=rerank_evaluation),
                                        problem_solving_extension(provider or ExtractiveClaimDrafter(),
                                                                  operator=OPERATOR)))
     grants = GrantStore()
-    grants.grant(*stage_grants(*all_evidence_templates(), solve_template()), project_id=PROJECT, work=WORK)
+    grants.grant(*stage_grants(*all_evidence_templates(active_rerank=True), solve_template()), project_id=PROJECT, work=WORK)
     counter = itertools.count(1)
     return Workbench(store, provenance, wiring, grants, embedder, encoder, lambda: f"run{next(counter):05d}")
 

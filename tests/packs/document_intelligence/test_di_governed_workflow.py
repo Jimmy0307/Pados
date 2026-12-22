@@ -160,10 +160,17 @@ def test_another_projects_document_never_reaches_this_projects_task(tmp_path: Pa
 
 
 def test_active_rerank_failure_fails_closed_without_evidence(tmp_path: Path) -> None:
-    bench = workbench(tmp_path, cross_fails=True)
+    bench = workbench(tmp_path, cross_fails=True, rerank_evaluation="a" * 64)
     _, result = _evidence_run(bench, mode="ACTIVE")
     assert result.status is ExecutionStatus.FAILED and result.failure_code == "rerank:DI_RERANK_FAILED"
     assert "evidence" not in {stage.stage_id for stage in result.plan_receipt.stages if stage.outputs}
+
+
+def test_without_an_accepted_evaluation_the_reranker_cannot_become_active(tmp_path: Path) -> None:
+    plan, result = _evidence_run(workbench(tmp_path), mode="ACTIVE")
+    assert result is None and plan.status is not PlanStatus.FEASIBLE
+    with pytest.raises(ValueError, match="RERANK_EVALUATION_DIGEST_INVALID"):
+        workbench(tmp_path / "other", rerank_evaluation="it looked fine")
 
 
 def test_shadow_rerank_failure_keeps_the_prior_order_and_says_so(tmp_path: Path) -> None:

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """The Windows account and console an operator decision is issued from (R19-3, CR13d-01).
 
-The account is the user of this process's access token: its SID, and the login and domain the system resolves
+The account is the user this process runs as: its SID, and the login and domain the system resolves
 for that SID. ``USERNAME``, ``USERDOMAIN`` and ``getpass`` are environment-derived and never consulted. A stream
 counts as interactive only if it is a real console (``GetConsoleMode``): ``isatty`` is also true for ``NUL``.
 
