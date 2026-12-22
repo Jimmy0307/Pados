@@ -70,8 +70,10 @@ def test_pause_and_cancel_exclude_every_terminal_status_in_the_update_itself(act
     assert all(status in update for status in TERMINAL)
 
 
-def test_resume_only_continues_a_paused_loop() -> None:
+def test_resume_only_continues_a_loop_that_stopped_without_finishing() -> None:
     session = _Session(row=None)
     with pytest.raises(ValueError, match="LOOP_TRANSITION_REFUSED"):
         service.resume_loop(session, LOOP_ID)
-    assert "status = 'PAUSED'" in next(sql for sql in session.sql if "UPDATE task_loops" in sql)
+    update = next(sql for sql in session.sql if "UPDATE task_loops" in sql)
+    assert "status IN ('PAUSED', 'WAITING_HUMAN', 'FAILED_RECOVERABLE')" in update
+    assert not any(f"'{status}'" in update for status in TERMINAL)

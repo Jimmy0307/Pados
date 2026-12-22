@@ -73,11 +73,11 @@ def run_fixture_pilot(
         code = failure_code(parsed)
         if code in TRANSIENT_FAILURE_CODES:
             # The run was refused or cut short (busy, timeout, memory, worker unavailable): the document was not
-            # judged, so it is not recorded as malformed (a batch retry parses it again), and it never reaches the
-            # duplicate check with the empty text of a failed parse.
+            # judged, so it is not recorded as malformed, and it never reaches the duplicate check with the empty
+            # text of a failed parse. The operator keeps the batch retryable while any document is in this state.
             state = _event(events, state, IngestionState.UNSUPPORTED, code)
             counts["failed"] += 1
-            documents.append({"document_id": document_id, "version_id": version_id, "path": path.relative_to(approved_root).as_posix(), "status": state.value, "warnings": parsed.warnings, "events": events})
+            documents.append({"document_id": document_id, "version_id": version_id, "path": path.relative_to(approved_root).as_posix(), "status": state.value, "transient_failure": code, "warnings": parsed.warnings, "events": events})
             batch_events.extend(events)
             continue
         normalized_hash = sha256_bytes(normalize_text("\n".join(page.normalized_text for page in parsed.pages)).encode("utf-8"))

@@ -9,9 +9,45 @@ from uuid import UUID
 from sqlalchemy import MetaData, Table, inspect, null, select
 from sqlalchemy.orm import Session
 
+from pados.corpus.ingestion import IngestionState, transition
+
 
 def _table(session: Session, name: str) -> Table:
     return Table(name, MetaData(), schema="public", autoload_with=session.bind)
+
+
+def _known_versions(session: Session, documents: list[dict[str, Any]]) -> dict[str, tuple[str | None, str | None]]:
+    """content hash -> (project id, batch id) of the version that already holds it."""
+    hashes = [str(item["content_hash"]) for item in documents
+              if item.get("content_hash") and item.get("status") == "PUBLISHED"]
+    if not hashes:
+        return {}
+    version, document = _table(session, "corpus_document_versions"), _table(session, "corpus_documents")
+    rows = session.execute(
+        select(version.c.content_hash, document.c.project_id, version.c.ingestion_batch_id)
+        .select_from(version.join(document, version.c.document_id == document.c.id))
+        .where(version.c.content_hash.in_(hashes))).all()
+    return {str(row[0]): (str(row[1]) if row[1] else None, str(row[2]) if row[2] else None) for row in rows}
+
+
+def _as_duplicate(item: dict[str, Any], *, same_project: bool) -> dict[str, Any]:
+    """``item`` recorded as a duplicate: its events up to HASHED, no pages, no chunks and no second content hash."""
+    reason = "EXACT_DUPLICATE_EXISTING_VERSION" if same_project else "CONTENT_ALREADY_REGISTERED"
+    kept = [event for event in item["events"] if event["to_state"] in {"DISCOVERED", "REGISTERED", "HASHED"}]
+    steps = (transition(IngestionState.HASHED, IngestionState.DUPLICATE_CHECKED, detail=reason),
+             transition(IngestionState.DUPLICATE_CHECKED, IngestionState.DUPLICATE, detail=reason))
+    checked = [{"from_state": step.from_state.value if step.from_state else None, "to_state": step.to_state.value,
+                "event_type": step.event_type, "detail": step.detail} for step in steps]
+    dropped = {"content_hash", "page_records", "chunks"}
+    return {**{key: value for key, value in item.items() if key not in dropped}, "status": "DUPLICATE",
+            "extraction_status": "DUPLICATE", "events": [*kept, *checked]}
+
+
+def _without_known_content(result: dict[str, Any], known: dict[str, tuple[str | None, str | None]],
+                           project_id: str | None) -> list[dict[str, Any]]:
+    return [_as_duplicate(item, same_project=known[str(item["content_hash"])][0] == project_id)
+            if item.get("status") == "PUBLISHED" and str(item.get("content_hash")) in known else item
+            for item in result["documents"]]
 
 
 def persist_pilot_result(
@@ -40,24 +76,18 @@ def persist_pilot_result(
             else "KEYWORD_ONLY",
         )
     )
-    content_hashes = [
-        str(item["content_hash"])
-        for item in result["documents"]
-        if item.get("content_hash") and item.get("status") == "PUBLISHED"
-    ]
-    if content_hashes:
-        existing = session.execute(
-            select(version.c.content_hash, version.c.ingestion_batch_id).where(
-                version.c.content_hash.in_(content_hashes)
-            )
-        ).first()
-        if existing:
-            receipt["idempotency"] = "EXACT_DUPLICATE_EXISTING_VERSION"
-            receipt["accepted"] = 0
-            receipt["duplicate"] = 1
-            receipt["searchable_chunks"] = 0
-            receipt["parsed_pages"] = 0
-            return str(existing[1]) if existing[1] else ""
+    known = _known_versions(session, result["documents"])
+    documents = _without_known_content(result, known, project_id)
+    if known:  # only the documents already held are duplicates; the new ones in the same batch are stored
+        accepted = [item for item in documents if item["status"] == "PUBLISHED"]
+        receipt.update(
+            accepted=len(accepted), duplicate=receipt["duplicate"] + receipt["accepted"] - len(accepted),
+            parsed_pages=sum(int(item["pages"]) for item in accepted),
+            searchable_chunks=sum(len(item["chunks"]) for item in accepted),
+            idempotency="PARTIAL_DUPLICATE_NEW_CONTENT_PUBLISHED" if accepted else "EXACT_DUPLICATE_EXISTING_VERSION")
+        if not accepted:
+            own = [batch_ref for owner, batch_ref in known.values() if owner == project_id and batch_ref]
+            return own[0] if own else ""  # another project's batch id is never returned
     batch_id = UUID(result["batch_id"])
     session.execute(
         batch.insert().values(
@@ -82,7 +112,7 @@ def persist_pilot_result(
         )
     )
     root = Path(corpus_root).resolve()
-    for item in result["documents"]:
+    for item in documents:
         document_id = UUID(item["document_id"])
         version_id = UUID(item["version_id"])
         relative_path = item["path"]
@@ -107,7 +137,7 @@ def persist_pilot_result(
             source_id = UUID(bytes=hashlib.sha256(f"{batch_id}:{relative_path}".encode()).digest()[:16])
             session.execute(source.insert().values(id=source_id, source_type="LOCAL_APPROVED_ROOT", registered_root=str(root), relative_path=relative_path, status="REGISTERED"))
             session.execute(document.insert().values(id=document_id, canonical_title=item.get("title") or Path(relative_path).stem, authors=item.get("authors", []), publication_year=item.get("publication_year"), journal_or_venue=item.get("venue"), doi=item.get("doi"), project_id=UUID(project_id) if project_id else None, source_id=source_id, status=status))
-        session.execute(version.insert().values(id=version_id, document_id=document_id, ingestion_batch_id=batch_id, content_hash=item.get("content_hash") or "fixture:" + str(document_id), file_size=item.get("file_size", 0), source_path=relative_path, extraction_status=item.get("extraction_status") or status, page_count=item.get("pages", 0), warnings=item.get("warnings", []), parser_version="pypdf"))
+        session.execute(version.insert().values(id=version_id, document_id=document_id, ingestion_batch_id=batch_id, content_hash=item.get("content_hash") or "fixture:" + str(version_id), file_size=item.get("file_size", 0), source_path=relative_path, extraction_status=item.get("extraction_status") or status, page_count=item.get("pages", 0), warnings=item.get("warnings", []), parser_version="pypdf"))
         page_ids: dict[int, UUID] = {}
         for page_item in item.get("page_records", []):
             page_id = UUID(page_item["page_id"])
