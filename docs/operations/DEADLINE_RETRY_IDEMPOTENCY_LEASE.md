@@ -77,6 +77,10 @@ The one retried boundary today is the compute-node job-status read (`NodeClient.
   steps a loop keeps one lease, and a worker that took the lease over is never overridden by an owner-less step. A
   loop with no recorded starting owner is refused (`LOOP_LEASE_OWNER_UNKNOWN`). `LOOP_STARTED` is written only when
   the start actually took the lease, so it never names an owner that another live owner fenced out.
+- While a deferred model call runs, `lease_heartbeat` renews the owner's lease every 60 seconds in its own short
+  transaction. A lost lease is never taken back. If renewal stops (crash, database outage), the rules below apply.
+- `resume_loop` continues a loop that is PAUSED, WAITING_HUMAN or FAILED_RECOVERABLE and reopens the step that did
+  not pass. The approval is revalidated before the next step. `max_execution_seconds` ends a loop as TIMED_OUT.
 - A deferred local-model call (RC2 SEC-9) runs with no transaction open, so the lease can lapse and be taken over
   while the model runs. The whole `run_step` holds the lease as one owner:
   - the model result is recorded only while that owner still holds the lease, checked with the lease row locked in
