@@ -176,11 +176,11 @@ def test_oversized_source_is_refused_before_any_child_starts(tmp_path: Path,
     document = run_stage(PdfTextLayerAdapter(), store, (source, manifest), ocr_task).outputs[0]
     started: list[object] = []
 
-    def never(*args: object) -> None:
+    def never(*args: object, **_: object) -> None:
         started.append(args)
         raise AssertionError("a child process was started")
 
-    monkeypatch.setattr(_isolated, "_run", never)
+    monkeypatch.setattr(_isolated, "run_bounded", never)
     small = ProcessBudget(max_input_bytes=source.size_bytes - 1)
     for adapter, inputs in [(DocumentPreprocessAdapter(budget=small), (source,)),
                             (PdfTextLayerAdapter(budget=small), (source, manifest)),

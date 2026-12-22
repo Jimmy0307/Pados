@@ -28,7 +28,11 @@ process fails closed.
 child also sets ``PR_SET_NO_NEW_PRIVS`` before it execs anything, so neither a setuid/setgid binary
 nor file capabilities can raise its privileges later.
 
-Standard library only. POSIX only: on Windows ``apply_limits`` refuses (no Job Object yet).
+On Windows a process cannot limit itself this way: the PARENT applies the limits (Job Object, Low
+integrity; ``pados.execution.windows_job``) before the child runs, and ``apply_limits`` in the child
+confirms from the kernel that they hold, refusing otherwise. The launcher (``main``) is POSIX only.
+
+Standard library only (``pados.execution.windows_job`` included).
 """
 from __future__ import annotations
 
@@ -39,6 +43,8 @@ import stat
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
+
+from pados.execution import windows_job
 
 if sys.platform != "win32":
     import resource
@@ -65,6 +71,11 @@ class Limits:
     memory_bytes: int
     cpu_seconds: int
     max_open_files: int
+
+
+def job_limits(limits: Limits) -> windows_job.JobLimits:
+    """The Job Object equivalent (one process, always)."""
+    return windows_job.JobLimits(memory_bytes=limits.memory_bytes, cpu_seconds=limits.cpu_seconds)
 
 
 def encode_limits(limits: Limits) -> str:
@@ -142,9 +153,14 @@ def _proc_status() -> str | None:
 
 
 def privilege_refusal() -> str | None:
-    """Why THIS process cannot launch or be a contained child, or ``None`` (POSIX; Windows refuses)."""
+    """Why THIS process cannot launch or be a contained child, or ``None``.
+
+    Windows: an elevated token is refused, as uid 0 is on POSIX."""
     if sys.platform == "win32":
-        return "WINDOWS_NO_JOB_OBJECT"
+        try:
+            return "PRIVILEGED_ELEVATED" if windows_job.elevated() else None
+        except windows_job.ContainmentError:
+            return "TOKEN_UNREADABLE"
     uid, euid = _identity()
     linux = sys.platform.startswith("linux")
     return privilege_refusal_for(uid, euid, _proc_status() if linux else None, linux=linux)
@@ -155,8 +171,31 @@ def privilege_refusal() -> str | None:
 if sys.platform == "win32":
 
     def executable_refusal(path: str) -> str | None:
-        """Nothing is ever launched on Windows (fail closed)."""
-        return "EXECUTABLE_PLATFORM_UNSUPPORTED"
+        """Why ``path`` may not be started, or ``None``.
+
+        It must be an absolute, normalized local drive path (no UNC, device or stream syntax) without a
+        reparse point (symlink, junction, mount point) in any component, naming a regular ``.exe`` file.
+        """
+        drive, rest = os.path.splitdrive(path)
+        if (not re.fullmatch(r"[A-Za-z]:", drive) or not rest.startswith("\\") or ":" in rest or "\x00" in path
+                or os.path.normpath(path) != path):
+            return "EXECUTABLE_PATH_INVALID"
+        parts = rest.split("\\")[1:]
+        try:
+            prefix = drive + "\\"
+            info = os.lstat(prefix)
+            for index, part in enumerate(parts):
+                prefix = os.path.join(prefix, part)
+                info = os.lstat(prefix)
+                if info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                    return "EXECUTABLE_PATH_SYMLINK"
+                if index < len(parts) - 1 and not stat.S_ISDIR(info.st_mode):
+                    return "EXECUTABLE_PATH_INVALID"
+        except (OSError, ValueError):
+            return "EXECUTABLE_UNREADABLE"
+        if not stat.S_ISREG(info.st_mode):
+            return "EXECUTABLE_NOT_REGULAR"
+        return None if path.lower().endswith(".exe") else "EXECUTABLE_NOT_EXECUTABLE"
 
 else:
 
@@ -227,11 +266,11 @@ def interpreter_refusal(executable: str) -> str | None:
 if sys.platform == "win32":
 
     def apply_limits(limits: Limits) -> bool:
-        """No ``resource`` module and no Job Object yet: limits can never be applied (fail closed)."""
-        return False
+        """The parent applied the limits before this process ran; confirm from the kernel that they hold."""
+        return windows_job.self_contained(job_limits(limits))
 
     def lock_privileges() -> bool:
-        return False
+        return True  # the Low-integrity token was checked by ``apply_limits``; it cannot be raised
 
 else:
 
@@ -286,7 +325,7 @@ def launcher_argv(limits: Limits, command: Sequence[str]) -> list[str]:
 
 
 def main(argv: Sequence[str]) -> int:
-    if (len(argv) < 3 or argv[1] != "--" or len(argv) > _MAX_ARGS
+    if (sys.platform == "win32" or len(argv) < 3 or argv[1] != "--" or len(argv) > _MAX_ARGS
             or any(len(arg) > _MAX_ARG_CHARS or "\x00" in arg for arg in argv)):
         return EXIT_LIMITS_REFUSED
     binary, arguments = argv[2], list(argv[3:])

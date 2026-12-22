@@ -6,13 +6,11 @@ ADAPTER_UNAVAILABLE and are never executed.
 """
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import pytest
 from ocr_support import (
     every_adapter,
-    fixture_adapter,
     fixture_bytes,
     permitted_context,
     put_source,
@@ -32,46 +30,24 @@ from pados.packs.ocr.contracts import (
     PreprocessManifest,
 )
 from pados.packs.ocr.descriptors import (
-    DOCUMENT_LAYOUT_ANALYSIS,
     DOCUMENT_OCR,
     DOCUMENT_PREPROCESS,
-    DOCUMENT_STRUCTURE_PARSE,
     FIGURE_EXTRACTION,
     OCR_CAPABILITIES,
-    TABLE_EXTRACTION,
 )
-from pados.packs.ocr.reference import DocumentPreprocessAdapter, image_geometry
+from pados.packs.ocr.reference import DocumentPreprocessAdapter
 from pados.packs.ocr.text_layer import PdfTextLayerAdapter
 
 AVAILABLE = {"ocr.preprocess.reference", "ocr.pdf-text-layer", "ocr.fixture-truth", "ocr.layout.line-grouping",
              "ocr.table.whitespace-aligned", "ocr.figure.pdf-xobject", "ocr.structure.heuristic"}
 UNAVAILABLE = {"ocr.tesseract-cli", "ocr.paddleocr", "ocr.mineru-style", "ocr.vision-model.local",
                "ocr.vision-model.cloud"}
-WINDOWS_ISOLATION_UNAVAILABLE = {"ocr.preprocess.reference", "ocr.pdf-text-layer", "ocr.figure.pdf-xobject"}
 CONTENT_WORDS = ("Quarterly", "Region", "INVOICE", "Scanned", "synthetic")
 ADAPTERS = every_adapter()
 
 
 def _inputs(adapter: CapabilityAdapter, store: ObjectStoreArtifacts) -> tuple[ArtifactRef, ...]:
     """Valid inputs for the adapter's capability, produced through bound stages."""
-    if sys.platform == "win32" and adapter.descriptor.adapter_id not in WINDOWS_ISOLATION_UNAVAILABLE:
-        source = put_source(store, fixture_bytes("scan_page.png"), "image/png")
-        manifest = PreprocessManifest(
-            source=source,
-            detected_media_type=source.media_type,
-            page_count=1,
-            selected_pages=(1,),
-            geometry=(image_geometry(fixture_bytes("scan_page.png"), source.media_type),),
-        )
-        manifest_ref = store.put(manifest.to_bytes(), media_type="application/json", kind=KIND_PREPROCESSED)
-        if adapter.descriptor.adapter_id == "ocr.fixture-truth":
-            return (source, manifest_ref)
-        fixture_document = run_stage(fixture_adapter(), store, (source, manifest_ref), task(source)).outputs[0]
-        if adapter.descriptor.capability_id in {
-            DOCUMENT_LAYOUT_ANALYSIS, TABLE_EXTRACTION, DOCUMENT_STRUCTURE_PARSE
-        }:
-            return (fixture_document,)
-
     use_png = adapter.descriptor.adapter_id == "ocr.fixture-truth"
     media = "image/png" if use_png else "application/pdf"
     source = put_source(store, fixture_bytes("scan_page.png" if use_png else "text_and_scan.pdf"), media)
@@ -99,15 +75,12 @@ def _source_of(store: ObjectStoreArtifacts, document: ArtifactRef) -> ArtifactRe
 def test_shipped_adapter_set_is_classified() -> None:
     ids = {adapter.descriptor.adapter_id for adapter in ADAPTERS}
     assert ids == AVAILABLE | UNAVAILABLE
-    expected_available = AVAILABLE - WINDOWS_ISOLATION_UNAVAILABLE if sys.platform == "win32" else AVAILABLE
-    assert {a.descriptor.adapter_id for a in ADAPTERS if a.available()} == expected_available
+    assert {a.descriptor.adapter_id for a in ADAPTERS if a.available()} == AVAILABLE
 
 
 @pytest.mark.parametrize("adapter", [a for a in ADAPTERS if a.descriptor.adapter_id in AVAILABLE],
                          ids=lambda a: a.descriptor.adapter_id)
 def test_available_adapter_satisfies_the_output_contract(adapter: CapabilityAdapter, tmp_path: Path) -> None:
-    if sys.platform == "win32" and adapter.descriptor.adapter_id in WINDOWS_ISOLATION_UNAVAILABLE:
-        pytest.skip("OCR_LIVE_CONTAINMENT_UAT=PENDING: safe preprocess stage is unavailable on this platform")
     store, inputs, output = _execute(adapter, tmp_path / "a")
     capability = OCR_CAPABILITIES[adapter.descriptor.capability_id]
     assert output.semantic_authority == "NONE" and len(output.outputs) == 1
@@ -147,12 +120,6 @@ def test_unavailable_adapter_is_refused_and_never_executed(adapter: CapabilityAd
 
 
 def test_text_layer_marks_pages_without_text_as_needs_ocr(tmp_path: Path) -> None:
-    preprocess = DocumentPreprocessAdapter()
-    if not preprocess.available():
-        reason = preprocess.unavailable_reason() or "UNKNOWN"
-        if sys.platform != "win32":
-            pytest.fail(f"preprocess adapter unexpectedly unavailable outside Windows: {reason}")
-        pytest.skip(f"OCR_LIVE_CONTAINMENT_UAT=PENDING: {reason}")
     store = ObjectStoreArtifacts(tmp_path)
     adapter = PdfTextLayerAdapter()
     inputs = _inputs(adapter, store)

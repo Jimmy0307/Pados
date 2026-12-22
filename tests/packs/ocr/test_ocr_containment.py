@@ -34,6 +34,7 @@ from ocr_support import ROOT_DOCS, fixture_bytes, load_builder, permitted_contex
 from pados.capability.adapter import CapabilityAdapterError, StageContext, StageRequest
 from pados.capability.artifacts import ObjectStoreArtifacts
 from pados.capability.policy import PolicyCode, evaluate
+from pados.execution import windows_job
 from pados.packs.ocr import _isolated, _pdf_worker
 from pados.packs.ocr._isolated import BoundedRunError, ProcessBudget, RunFailure, run_bounded
 from pados.packs.ocr.descriptors import OCR_CAPABILITIES
@@ -237,29 +238,29 @@ ISOLATED_ADAPTERS = ("ocr.preprocess.reference", "ocr.pdf-text-layer", "ocr.figu
 
 
 def _fake_engine(tmp_path: Path) -> Path:
+    if sys.platform == "win32":
+        return Path(getattr(sys, "_base_executable", sys.executable)).resolve()  # a real .exe; never run here
     script = tmp_path / "tesseract"
     script.write_text(f"#!{sys.executable} -I\n", encoding="utf-8")
     script.chmod(script.stat().st_mode | stat.S_IXUSR)
     return script
 
 
-def test_windows_fails_closed_without_spawning(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_elevated_windows_process_fails_closed_without_spawning(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     store = ObjectStoreArtifacts(tmp_path / "store")
     png = put_source(store, fixture_bytes("scan_page.png"), "image/png")
     tesseract = TesseractCliAdapter(TesseractConfig(executable=_fake_engine(tmp_path), engine_version="5.4.1"))
     adapters = [DocumentPreprocessAdapter(), PdfTextLayerAdapter(), XObjectFigureAdapter(), tesseract,
                 LineLayoutAdapter(), HeuristicStructureAdapter()]
-    if sys.platform != "win32":
-        assert all(adapter.available() for adapter in adapters)  # all present before simulated Windows refusal
-    else:
-        assert all(adapter.available() is (adapter.descriptor.adapter_id not in ISOLATED_ADAPTERS)
-                   for adapter in adapters)
+    assert all(adapter.available() for adapter in adapters)  # all present before the simulated refusal
 
     def no_spawn(*args: object, **kwargs: object) -> None:
         raise AssertionError("a process was spawned")
 
     monkeypatch.setattr(subprocess, "Popen", no_spawn)
     monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(windows_job, "elevated", lambda: True)
+    assert _isolated.isolation_refusal() == "PRIVILEGED_ELEVATED"
     with pytest.raises(BoundedRunError) as refused:
         run_bounded([sys.executable, "-c", "pass"], stdin=b"", env={}, budget=ProcessBudget())
     assert refused.value.reason.value == "ISOLATION_UNAVAILABLE"

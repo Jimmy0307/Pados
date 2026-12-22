@@ -7,7 +7,7 @@ PDFium through the optional ``pypdfium2``. ``ocr_pdf_pages`` then feeds each pag
 path (``tesseract_argv`` / ``tesseract_environment`` under the Tesseract budget) and parses the TSV with the existing
 ``parse_tesseract_tsv``, producing one ``ocr.engine-result/v1`` for the selected pages.
 
-Fail-closed exactly like every other isolated OCR path: on win32 (no Job Object containment yet, R19-3) or for a
+Fail-closed exactly like every other isolated OCR path: for a
 privileged process it raises ``OCR_ISOLATION_UNAVAILABLE`` and starts nothing. A missing ``pypdfium2`` is
 ``RASTER_ENGINE_NOT_INSTALLED``; a missing Tesseract is the caller's configuration (``TesseractConfig``).
 """

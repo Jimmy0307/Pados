@@ -9,16 +9,15 @@ It ports the OCR pack's ``_isolated``/``_pdf_worker`` pattern into Core (Core ma
 the DI-1 model worker's Windows handling:
 
 * every platform: a wall-clock deadline that starts BEFORE the spawn, a stdout byte cap, stderr
-  discarded, an input-size cap, a page cap and the pypdf decode budget (applied in the child), a polled
-  resident-memory watchdog over the worker's process tree (``psutil``), and a bounded number of
-  concurrent workers. On any overrun the whole worker tree is killed and reaped (bounded);
+  discarded, an input-size cap, a page cap and the pypdf decode budget (applied in the child), and a
+  bounded number of concurrent workers. On any overrun the worker is killed and reaped (bounded);
 * POSIX: the child is started in its own session with NO ``preexec_fn`` and applies its own rlimits as
   its first action (Linux: ``RLIMIT_AS``, ``RLIMIT_CPU``, ``RLIMIT_FSIZE = 0``, ``RLIMIT_NOFILE``,
   ``RLIMIT_CORE = 0``, ``RLIMIT_NPROC = 0``; it refuses to run if any does not hold). On overrun its
-  process group is SIGKILLed;
-* Windows: ``CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW`` (the DI-1 model worker's flags). Windows has
-  no ``RLIMIT``: memory is bounded by the polled watchdog (not a kernel cap) and CPU by the wall clock.
-  A Job Object is the production follow-up (owner decision, as for the OCR pack).
+  process group is SIGKILLed. Resident memory is also polled (``psutil``);
+* Windows: ``pados.execution.windows_job``. The kernel caps committed memory, user CPU time and the
+  process count (one), ends the worker with its job, and the worker runs at Low integrity. The worker
+  confirms this before it reads stdin and refuses to run otherwise.
 
 Every failure is a closed ``PDF_*`` code; no child output, stderr, exception text or path is surfaced.
 """
@@ -34,6 +33,8 @@ import threading
 import time
 from dataclasses import dataclass
 from typing import IO, Any
+
+from pados.execution import windows_job
 
 from . import _pdf_parse_worker as worker
 
@@ -150,11 +151,6 @@ def _header(budget: PdfParseBudget) -> bytes:
 
 def _start(budget: PdfParseBudget) -> subprocess.Popen[bytes] | None:
     try:
-        if sys.platform == "win32":
-            return subprocess.Popen(worker_command(budget), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                    stderr=subprocess.DEVNULL, shell=False, env=worker_environment(),
-                                    close_fds=True,
-                                    creationflags=subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW)
         return subprocess.Popen(worker_command(budget), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, shell=False, env=worker_environment(), close_fds=True,
                                 start_new_session=True)
@@ -325,6 +321,32 @@ def _run(payload: bytes, budget: PdfParseBudget, deadline: float) -> PdfParseOut
     return _decode(bytes(stdout))
 
 
+_CONTAINED_CODES = {
+    windows_job.ContainedFailure.START_FAILED: PDF_ISOLATION_UNAVAILABLE,
+    windows_job.ContainedFailure.ISOLATION_UNAVAILABLE: PDF_ISOLATION_UNAVAILABLE,
+    windows_job.ContainedFailure.TIMEOUT: PDF_PARSE_TIMEOUT,
+    windows_job.ContainedFailure.STDOUT_LIMIT: PDF_PARSE_OUTPUT_EXCEEDED,
+    windows_job.ContainedFailure.STDERR_LIMIT: PDF_PARSE_OUTPUT_EXCEEDED,
+}
+
+
+def _run_windows(payload: bytes, budget: PdfParseBudget, deadline: float) -> PdfParseOutcome:
+    """The Job Object runner: every limit is applied by the kernel before the worker's first instruction."""
+    command, environment = windows_job.interpreter_command(worker_command(budget), worker_environment())
+    run = windows_job.run_contained(
+        command, stdin=payload, env=environment,
+        limits=windows_job.JobLimits(memory_bytes=budget.memory_bytes, cpu_seconds=budget.cpu_seconds),
+        wall_seconds=deadline - time.monotonic(), max_stdout_bytes=budget.max_output_bytes,
+        max_stderr_bytes=budget.max_output_bytes)
+    if run.failure is windows_job.ContainedFailure.RESOURCE_LIMIT:
+        cpu = run.returncode == windows_job.CPU_EXHAUSTED_EXIT
+        return PdfParseOutcome(PDF_PARSE_CPU_EXCEEDED if cpu else PDF_PARSE_MEMORY_EXCEEDED)
+    if run.failure is not None:
+        return PdfParseOutcome(_CONTAINED_CODES[run.failure])
+    code = _exit_code(run.returncode if run.returncode is not None else worker.EXIT_PROTOCOL)
+    return PdfParseOutcome(code) if code is not None else _decode(run.stdout)
+
+
 def _decode(stdout: bytes) -> PdfParseOutcome:
     try:
         reply = json.loads(stdout.decode("ascii"))
@@ -348,7 +370,8 @@ def run_pdf_parse(payload: bytes, budget: PdfParseBudget = PDF_PARSE_BUDGET) -> 
     if not _SLOTS.acquire(timeout=max(0.0, min(QUEUE_WAIT_SECONDS, deadline - time.monotonic()))):
         return PdfParseOutcome(PDF_PARSE_BUSY)
     try:
-        return _run(_header(budget) + b"\n" + payload, budget, deadline)
+        run = _run_windows if sys.platform == "win32" else _run
+        return run(_header(budget) + b"\n" + payload, budget, deadline)
     finally:
         _SLOTS.release()
 

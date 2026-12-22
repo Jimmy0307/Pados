@@ -181,6 +181,20 @@ if sys.platform == "win32":
             return "foreign_ace"
         return None
 
+    _advapi32.GetSecurityInfo.argtypes = [
+        wintypes.HANDLE, ctypes.c_int, wintypes.DWORD, ctypes.POINTER(wintypes.LPVOID),
+        ctypes.POINTER(wintypes.LPVOID), ctypes.POINTER(wintypes.LPVOID), ctypes.POINTER(wintypes.LPVOID),
+        ctypes.POINTER(wintypes.LPVOID)]
+    _advapi32.GetSecurityInfo.restype = wintypes.DWORD
+
+    def windows_handle_problem(handle: int) -> str | None:
+        """``windows_problem`` for the file behind an open handle: no second path lookup, so no link can be swapped."""
+        owner, dacl, descriptor = wintypes.LPVOID(), wintypes.LPVOID(), wintypes.LPVOID()
+        error = _advapi32.GetSecurityInfo(
+            handle, _SE_FILE_OBJECT, _OWNER_SECURITY_INFORMATION | _DACL_SECURITY_INFORMATION,
+            ctypes.byref(owner), None, ctypes.byref(dacl), None, ctypes.byref(descriptor))
+        return "acl_unreadable" if error != 0 else _descriptor_problem(owner, dacl, descriptor, current_user_sid())
+
     def windows_problem(path: Path, user_sid: str | None = None) -> str | None:
         """``None`` when ``path`` is owner-only by the rules above, else a fixed reason word."""
         sid = user_sid or current_user_sid()
@@ -188,8 +202,10 @@ if sys.platform == "win32":
         error = _advapi32.GetNamedSecurityInfoW(
             str(path), _SE_FILE_OBJECT, _OWNER_SECURITY_INFORMATION | _DACL_SECURITY_INFORMATION,
             ctypes.byref(owner), None, ctypes.byref(dacl), None, ctypes.byref(descriptor))
-        if error != 0:
-            return "acl_unreadable"
+        return "acl_unreadable" if error != 0 else _descriptor_problem(owner, dacl, descriptor, sid)
+
+    def _descriptor_problem(owner: wintypes.LPVOID, dacl: wintypes.LPVOID, descriptor: wintypes.LPVOID,
+                            sid: str) -> str | None:
         try:
             if _sid_string(owner.value) not in acceptable_owners(sid):
                 return "foreign_owner"

@@ -8,6 +8,7 @@ __pycache__/
 *.tsbuildinfo
 .ruff_cache/
 .mypy_cache/
+.mypy_linux/
 coverage/
 web/coverage/
 build/

@@ -132,7 +132,7 @@ It is an optional extra: `pip install "pados[document-intelligence]"`.
 
 | Need | Classification before | Reused | New |
 | --- | --- | --- | --- |
-| PDF text layer, OCR stages, malformed-PDF budgets | ALREADY_IMPLEMENTED (POSIX), fails closed on win32 | OCR pack, unchanged | — |
+| PDF text layer, OCR stages, malformed-PDF budgets | ALREADY_IMPLEMENTED (POSIX rlimits, Windows Job Object) | OCR pack, unchanged | — |
 | Tesseract / PaddleOCR | ENGINE_NOT_INSTALLED, VALIDATED_SYNTHETIC | — | none (see OCR status) |
 | Canonical document + passages | ALREADY_IMPLEMENTED | `ocr.document/v1`, `lexical.passages` | — |
 | BM25 | ALREADY_IMPLEMENTED | `PASSAGE_RETRIEVAL` | — |

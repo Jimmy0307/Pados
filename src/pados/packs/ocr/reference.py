@@ -172,7 +172,7 @@ class DocumentPreprocessAdapter(OcrStageAdapter):
     """The pack's own preprocess stage: PDFs are inspected only in the isolated worker.
 
     The pipeline trusts page coverage only from this adapter (``REGISTERED_PREPROCESS_DIGESTS``). It needs
-    the bounded runner for PDFs, so where that runner cannot contain a child (Windows) the whole adapter
+    the bounded runner for PDFs, so where that runner cannot contain a child the whole adapter
     is unavailable (``OCR_ISOLATION_UNAVAILABLE``), images included.
     """
 

@@ -9,10 +9,11 @@ What issuing a decision authenticates (CR13b-01, under the existing operator-hel
 
 * the OS login session: ``open_operator_issuer`` requires an operator mapping that binds every approver to
   that approver's OWN SecretRef key AND OS account (``OperatorAccount``). The current process must BE that
-  account - on POSIX the real and effective uid and the ``pwd`` login name, on Windows ``getpass.getuser()``
-  plus ``USERDOMAIN`` (best effort: ``WINDOWS_NATIVE_VALIDATION = PENDING``) - else
+  account - on POSIX the real and effective uid and the ``pwd`` login name, on Windows the SID of the process
+  token and the login the system resolves for it - else
   ``OPERATOR_SESSION_MISMATCH``. The account is read from the OS, never from a caller-supplied value;
-* an interactive session: stdin and stdout must be TTYs (``OPERATOR_SESSION_NOT_INTERACTIVE``);
+* an interactive session: stdin and stdout must be TTYs, on Windows real consoles
+  (``OPERATOR_SESSION_NOT_INTERACTIVE``);
 * an explicit human confirmation: ``approve`` asks, through the session's TTY reader, for the first 12 hex
   characters of the plan hash and for the task id; anything but an exact match refuses with
   ``OPERATOR_CONFIRMATION_MISMATCH`` and nothing is signed;
@@ -54,12 +55,13 @@ from pados.capability.human_decision import (
     valid_operator,
 )
 from pados.enterprise.secrets import SecretBoundary, is_secret_ref
+from pados.identity import windows_account
 
-WINDOWS_NATIVE_VALIDATION = "PENDING"  # the win32 account check is best effort until validated natively
 CONFIRMATION_HASH_CHARS = 12
 MAX_CONFIRMATION_CHARS = 128
 _LOGIN = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.@$-]{0,63}$")
 _DOMAIN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+_SID = re.compile(r"^S-1-[0-9]{1,14}(-[0-9]{1,10}){1,15}$")
 _CONSTRUCTION = object()  # only ``open_operator_issuer`` builds an issuer
 
 
@@ -72,11 +74,12 @@ class OperatorIssuanceCode(StrEnum):
 
 @dataclass(frozen=True)
 class OperatorAccount:
-    """An OS account. POSIX: ``login`` + ``uid``; Windows: ``login`` + ``domain`` (best effort)."""
+    """An OS account. POSIX: ``login`` + ``uid``; Windows: ``login`` + ``sid`` (``domain`` is checked if given)."""
 
     login: str
     uid: int | None = None
     domain: str | None = None
+    sid: str | None = None
 
     def __post_init__(self) -> None:
         if type(self.login) is not str or not _LOGIN.fullmatch(self.login):
@@ -84,6 +87,8 @@ class OperatorAccount:
         if self.uid is not None and (type(self.uid) is not int or self.uid < 0):
             raise ValueError("OPERATOR_ACCOUNT_INVALID")
         if self.domain is not None and (type(self.domain) is not str or not _DOMAIN.fullmatch(self.domain)):
+            raise ValueError("OPERATOR_ACCOUNT_INVALID")
+        if self.sid is not None and (type(self.sid) is not str or not _SID.fullmatch(self.sid)):
             raise ValueError("OPERATOR_ACCOUNT_INVALID")
 
 
@@ -101,7 +106,7 @@ class OperatorSession(Protocol):
     private seam (CR13d: a caller-supplied session could fake interactivity and the typed confirmation)."""
 
     def interactive(self) -> bool:
-        """True only when stdin AND stdout are TTYs."""
+        """True only when stdin AND stdout are TTYs (Windows: consoles)."""
 
     def read_confirmation(self, prompt: str) -> str:
         """Show ``prompt`` and return one line the human typed."""
@@ -112,14 +117,20 @@ class TerminalSession:
 
     def interactive(self) -> bool:
         try:
-            return bool(sys.stdin is not None and sys.stdout is not None
-                        and sys.stdin.isatty() and sys.stdout.isatty())
+            if not (sys.stdin is not None and sys.stdout is not None
+                    and sys.stdin.isatty() and sys.stdout.isatty()):
+                return False
+            if sys.platform == "win32":  # isatty() is also true for NUL
+                return windows_account.is_console(sys.stdin) and windows_account.is_console(sys.stdout)
+            return True
         except (AttributeError, OSError, ValueError):
             return False
 
     def read_confirmation(self, prompt: str) -> str:
         """Show the prompt on, and read the line from, the CONTROLLING terminal (never a redirected stdin)."""
         try:
+            if sys.platform == "win32":
+                return windows_account.read_console_line(prompt, MAX_CONFIRMATION_CHARS + 1)
             with open("/dev/tty", "r+", encoding="utf-8") as terminal:
                 terminal.write(prompt)
                 terminal.flush()
@@ -134,17 +145,23 @@ _session_factory: Callable[[], OperatorSession] = TerminalSession  # private tes
 if sys.platform == "win32":
 
     def current_os_account() -> OperatorAccount:
-        """CR13d-01: ``getpass``/``USERDOMAIN`` are environment-derived and spoofable, so issuance FAILS CLOSED on
-        Windows until the identity comes from the process token (SID) and is validated natively
-        (``WINDOWS_NATIVE_VALIDATION = PENDING``)."""
-        raise HumanDecisionRefused(OperatorIssuanceCode.OPERATOR_PLATFORM_UNSUPPORTED)
+        """CR13d-01: the user of the process token (its SID), never ``getpass``/``USERNAME``/``USERDOMAIN``. A token
+        that cannot be read or resolved refuses."""
+        try:
+            account = windows_account.token_account()
+            domain = account.domain if _DOMAIN.fullmatch(account.domain) else None
+            return OperatorAccount(login=account.login, domain=domain, sid=account.sid)
+        except Exception:  # noqa: BLE001 - no usable token account: nothing can be issued here
+            raise HumanDecisionRefused(OperatorIssuanceCode.OPERATOR_PLATFORM_UNSUPPORTED) from None
 
     def _binding_complete(account: OperatorAccount) -> bool:
-        return account.domain is not None
+        return account.sid is not None
 
     def _same_account(bound: OperatorAccount, actual: OperatorAccount) -> bool:
-        return (bound.login.casefold() == actual.login.casefold() and bound.domain is not None
-                and actual.domain is not None and bound.domain.casefold() == actual.domain.casefold())
+        return (bound.sid is not None and bound.sid == actual.sid
+                and bound.login.casefold() == actual.login.casefold()
+                and (bound.domain is None or (actual.domain is not None
+                                              and bound.domain.casefold() == actual.domain.casefold())))
 else:
     import pwd
 

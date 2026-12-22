@@ -407,7 +407,7 @@ def _persist_raw(path: str, observed_at: object) -> None:
     (datetime.now(UTC) + timedelta(days=365)).isoformat(),
     datetime.now(UTC).replace(tzinfo=None).isoformat(),  # timezone-naive
     "not-a-timestamp", None, 12345, "",
-])
+], ids=["future-hour", "future-year", "naive", "garbage", "none", "number", "empty"])
 def test_f22_mission_control_untrusted_timestamp_is_stale_and_never_crashes(tmp_path: Path,
                                                                            observed_at: object) -> None:
     path = write_config(tmp_path)
@@ -425,7 +425,8 @@ def test_f22_small_skew_is_tolerated(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("observed_at", [(datetime.now(UTC) + timedelta(hours=1)).isoformat(),
-                                         datetime.now(UTC).replace(tzinfo=None).isoformat(), "garbage"])
+                                         datetime.now(UTC).replace(tzinfo=None).isoformat(), "garbage"],
+                         ids=["future-hour", "naive", "garbage"])
 def test_f22_doctor_never_trusts_untrusted_background_snapshot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
                                                               observed_at: str) -> None:
     from pados.connectivity import config as connectivity_config

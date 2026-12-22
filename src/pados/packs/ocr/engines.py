@@ -13,7 +13,7 @@ operator-configured engine is present, so the shared policy refuses it with ``AD
   memory/CPU/file writes/open files/core and, always, ``RLIMIT_NPROC = 0`` (no child process or
   thread) before it execs it; a wall-clock deadline that covers startup, incremental stdout/stderr
   caps and a SIGKILL of the original process group. A build that needs a thread fails closed
-  (``ENGINE_FAILED``). Unavailable on Windows and for a privileged process
+  (``ENGINE_FAILED``). Unavailable for a privileged process
   (``OCR_ISOLATION_UNAVAILABLE``). TSV output is parsed into ``ocr.engine-result/v1``. The image
   decoders are the engine's own and run inside that bounded child.
 * ``PaddleOcrAdapter`` (Apache-2.0) and ``MinerUStyleAdapter`` (AGPL-3.0-only; license review required,

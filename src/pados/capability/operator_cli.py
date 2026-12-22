@@ -9,8 +9,9 @@ their own interactive terminal:
         --task-id TASK --plan-hash PLAN_HASH --out DECISION.json [--lifetime-minutes 60]
 
 ``BINDINGS.json`` is the operator mapping (``pados.capability.operator-bindings/v1``): approver name ->
-``key_ref`` (that approver's own SecretRef), ``login`` and ``uid`` (POSIX) or ``domain`` (Windows, best
-effort). It must be a regular file the current user owns with no group/other access (POSIX), otherwise
+``key_ref`` (that approver's own SecretRef), ``login`` and ``uid`` (POSIX) or ``sid`` (Windows;
+``whoami /user`` shows it; ``domain`` is optional). It must be a regular file the current user owns with no
+group/other access (POSIX) or no access for other accounts in its ACL (Windows), otherwise
 ``OPERATOR_BINDINGS_UNSAFE``. The issuer then requires that this process runs as the bound OS account, that
 stdin and stdout are TTYs, and that the human types the first 12 hex characters of the plan hash and the task
 id. The signed record is written to ``--out`` (created exclusively, owner-only, minimized), never printed.
@@ -36,25 +37,26 @@ from pados.capability.operator_decisions import (
     open_operator_issuer,
 )
 from pados.enterprise.secrets import EnvironmentSecretResolver, SecretBoundary
+from pados.identity import windows_account
 from pados.lifecycle.minimization import DataMinimizationViolation, assert_minimized
 
 BINDINGS_SCHEMA = "pados.capability.operator-bindings/v1"
 MAX_BINDINGS_BYTES = 64 * 1024
 MAX_LIFETIME_MINUTES = 24 * 60
-_BINDING_KEYS = frozenset({"key_ref", "login", "uid", "domain"})
+_BINDING_KEYS = frozenset({"key_ref", "login", "uid", "domain", "sid"})
 _CODE = re.compile(r"^[A-Z][A-Z0-9_]{2,63}$")
 
 if sys.platform == "win32":
     _READ_FLAGS = os.O_RDONLY | os.O_BINARY
     _CREATE_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_BINARY
 
-    def _owner_only(info: os.stat_result) -> bool:
-        return True  # ACCEPTED_RISK_WINDOWS: NTFS ACLs are not modelled by st_mode
+    def _owner_only(fd: int, info: os.stat_result) -> bool:
+        return windows_account.owner_only(fd)
 else:
     _READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
     _CREATE_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
 
-    def _owner_only(info: os.stat_result) -> bool:
+    def _owner_only(fd: int, info: os.stat_result) -> bool:
         return info.st_uid == os.getuid() and not info.st_mode & 0o077
 
 
@@ -71,7 +73,7 @@ def _read_bindings_file(path: Path) -> bytes:
         raise OperatorCliError("OPERATOR_BINDINGS_UNAVAILABLE") from exc
     try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or not _owner_only(info):
+        if not stat.S_ISREG(info.st_mode) or not _owner_only(fd, info):
             raise OperatorCliError("OPERATOR_BINDINGS_UNSAFE")
         if info.st_size > MAX_BINDINGS_BYTES:
             raise OperatorCliError("OPERATOR_BINDINGS_INVALID")
@@ -93,7 +95,8 @@ def load_bindings(path: Path) -> dict[str, OperatorBinding]:
         for name, entry in document["operators"].items():
             if not (isinstance(entry, dict) and {"key_ref", "login"} <= set(entry) <= _BINDING_KEYS):
                 raise ValueError("entry")
-            account = OperatorAccount(login=entry["login"], uid=entry.get("uid"), domain=entry.get("domain"))
+            account = OperatorAccount(login=entry["login"], uid=entry.get("uid"), domain=entry.get("domain"),
+                                      sid=entry.get("sid"))
             if not isinstance(entry["key_ref"], str):
                 raise ValueError("key_ref")
             bindings[str(name)] = OperatorBinding(key_ref=entry["key_ref"], account=account)

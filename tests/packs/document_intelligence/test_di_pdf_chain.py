@@ -1,14 +1,12 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """The full chain from PDF bytes: OCR-pack stages (isolated pypdf text layer) -> retrieval -> evidence.
 
-POSIX only: the OCR pack's isolated worker fails closed on win32 (no Job Object containment yet, R19-3), so
-these run on Linux CI and the VMware lane. They also measure text-layer fidelity against the corpus text,
+Runs wherever the OCR pack can contain its worker (POSIX rlimits, or a Windows Job Object). They also measure text-layer fidelity against the corpus text,
 multiple pages, a page without a text layer (it stays NEEDS_OCR; nothing is invented for it) and malformed
 input (fails closed before retrieval).
 """
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import pytest
@@ -22,8 +20,6 @@ from pados.packs.document_intelligence.wiring import task_type
 from pados.packs.ocr.contracts import KIND_DOCUMENT, KIND_SOURCE, PDF_MEDIA_TYPE, OcrDocument, PageStatus
 from pados.packs.problem_solving import pack as ps
 from pados.packs.retrieval.lexical import passages
-
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="OCR isolation fails closed on win32 (R19-3)")
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
 QUERY = "NCR-2041 root cause containment corrective action"
