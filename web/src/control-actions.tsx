@@ -134,13 +134,17 @@ export function describeSubject(approval: ControlApproval, t: Translate): string
   return [t("subject.request", { request: subject.request_id ?? "?", workers: (subject.actor?.worker_types ?? []).join(", ") || "?" }), ...operations];
 }
 
+const PROMPT_SUMMARY = 300;
+
 /** The text a person confirms before a decision is sent: what exactly is being decided. */
 export function decisionPrompt(approval: ControlApproval, verb: ApprovalVerb, auth: ControlAuth, t: Translate): string {
+  const summary = Array.from(approval.proposal_summary || "");
   return [
     t(`prompt.${verb}`, { id: approval.id }),
     t("prompt.context", { project: approval.project_id, version: approval.version, subject: approval.subject_kind || t("prompt.noSubject") }),
     ...describeSubject(approval, t),
-    t("prompt.summary", { summary: (approval.proposal_summary || "").slice(0, 300) }),
+    ...(summary.length > PROMPT_SUMMARY ? [t("prompt.partial", { shown: PROMPT_SUMMARY, total: summary.length })] : []),
+    t("prompt.summary", { summary: summary.slice(0, PROMPT_SUMMARY).join("") }),
     "",
     t("prompt.continue", { auth: authDescription(auth, t) }),
   ].join("\n");

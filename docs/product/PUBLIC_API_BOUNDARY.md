@@ -25,6 +25,7 @@ Before 1.0 nothing is frozen by semver, but PUBLIC_STABLE items change only with
 | `pados memory …` (`project-register`, `fact-add`, `promote`, `decision-add`, `artifact-register`, `event-add`, `search`, `stale`) | PUBLIC_EXPERIMENTAL |
 | `pados context assemble / inspect` | PUBLIC_EXPERIMENTAL |
 | `pados worker list / health / capabilities / diagnose` | PUBLIC_EXPERIMENTAL (diagnostics) |
+| `pados mcp …`, `pados skill …`, `pados external …` | PUBLIC_EXPERIMENTAL |
 | `pados loop …` (P6.10 task loop) | LEGACY_COMPATIBILITY |
 | `Start-PADOS*.ps1` launchers | LEGACY_COMPATIBILITY (Windows convenience) |
 
@@ -38,7 +39,7 @@ Before 1.0 nothing is frozen by semver, but PUBLIC_STABLE items change only with
 | `mission-control.enterprise`, `mission-control.compute_nodes` blocks | PUBLIC_EXPERIMENTAL (optional; absent when not configured) |
 | `/control/*` (approvals, jobs, loops, …) | PUBLIC_EXPERIMENTAL |
 | `/api/graph/*`, `/api/corpus/*`, `/memory/*`, `/context/assemble`, other `/api/*` | INTERNAL until reviewed individually (used by the bundled UI) |
-| `/control/chat/*`, `/control/projects/{id}/knowledge/*`, `/control/providers/*`, `/control/models/*`, `/control/projects/{id}/goals/*`, `/control/projects/{id}/{planning,milestones,rename,archive,restore,export,import}`, `/control/today`, `/control/search`, `/control/decisions`, `/control/recovery`, `/control/settings`, `/control/operations/*` | PUBLIC_EXPERIMENTAL |
+| `/control/chat/*`, `/control/projects/{id}/knowledge/*`, `/control/providers/*`, `/control/models/*`, `/control/projects/{id}/goals/*`, `/control/projects/{id}/{planning,milestones,rename,archive,restore,export,import}`, `/control/today`, `/control/search`, `/control/decisions`, `/control/recovery`, `/control/settings`, `/control/operations/*`, `GET /control/extensions` | PUBLIC_EXPERIMENTAL |
 | `/docs`, `/redoc`, `/openapi.json` | INTERNAL (developer aids) |
 
 **What needs no credential.** Only the health checks and the static files of the web pages. Since 2026-12-24 every other
@@ -177,6 +178,7 @@ Before route admission and while resuming a waiting iteration, P6.10 expires act
 |---|---|
 | ExecutionReceipt (`schema_version "1"`), ResultReceipt, ScopeVersion/CAS semantics, semantic audit chain | PUBLIC_STABLE (semantics); storage layout INTERNAL |
 | `pados.approval-subject.v1` (`WORK_ROUTE` control approval subject) | PUBLIC_EXPERIMENTAL |
+| Tools of `pados mcp serve` (MCP 2025-11-25 and 2025-06-18, stdio) | PUBLIC_EXPERIMENTAL |
 | `pados.enterprise.capability-manifest.v1` | PUBLIC_EXPERIMENTAL |
 | `pados.enterprise.retrieval.v1` request/response | PUBLIC_EXPERIMENTAL |
 | `pados.enterprise.config.v1` | PUBLIC_EXPERIMENTAL |

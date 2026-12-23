@@ -1,0 +1,785 @@
+{
+ "x-source": "https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/schema/2025-06-18/schema.json",
+ "x-source-sha256": "af845e7e5b9d27107d1690f0936022546177a1403e63ffb11470135b296a2e01",
+ "x-license": "MIT and Apache-2.0 (see the LICENSE of that repository). Reduced to the definitions the tests use, descriptions removed.",
+ "$schema": "http://json-schema.org/draft-07/schema#",
+ "definitions": {
+  "Annotations": {
+   "properties": {
+    "audience": {
+     "items": {
+      "$ref": "#/definitions/Role"
+     },
+     "type": "array"
+    },
+    "lastModified": {
+     "type": "string"
+    },
+    "priority": {
+     "maximum": 1,
+     "minimum": 0,
+     "type": "number"
+    }
+   },
+   "type": "object"
+  },
+  "AudioContent": {
+   "properties": {
+    "_meta": {
+     "additionalProperties": {},
+     "type": "object"
+    },
+    "annotations": {
+     "$ref": "#/definitions/Annotations"
+    },
+    "data": {
+     "format": "byte",
+     "type": "string"
+    },
+    "mimeType": {
+     "type": "string"
+    },
+    "type": {
+     "const": "audio",
+     "type": "string"
+    }
+   },
+   "required": [
+    "data",
+    "mimeType",
+    "type"
+   ],
+   "type": "object"
+  },
+  "BlobResourceContents": {
+   "properties": {
+    "_meta": {
+     "additionalProperties": {},
+     "type": "object"
+    },
+    "blob": {
+     "format": "byte",
+     "type": "string"
+    },
+    "mimeType": {
+     "type": "string"
+    },
+    "uri": {
+     "format": "uri",
+     "type": "string"
+    }
+   },
+   "required": [
+    "blob",
+    "uri"
+   ],
+   "type": "object"
+  },
+  "CallToolRequest": {
+   "properties": {
+    "method": {
+     "const": "tools/call",
+     "type": "string"
+    },
+    "params": {
+     "properties": {
+      "arguments": {
+       "additionalProperties": {},
+       "type": "object"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "name"
+     ],
+     "type": "object"
+    }
+   },
+   "required": [
+    "method",
+    "params"
+   ],
+   "type": "object"
+  },
+  "CallToolResult": {
+   "properties": {
+    "_meta": {
+     "additionalProperties": {},
+     "type": "object"
+    },
+    "content": {
+     "items": {
+      "$ref": "#/definitions/ContentBlock"
+     },
+     "type": "array"
+    },
+    "isError": {
+     "type": "boolean"
+    },
+    "structuredContent": {
+     "additionalProperties": {},
+     "type": "object"
+    }
+   },
+   "required": [
+    "content"
+   ],
+   "type": "object"
+  },
+  "ClientCapabilities": {
+   "properties": {
+    "elicitation": {
+     "additionalProperties": true,
+     "properties": {},
+     "type": "object"
+    },
+    "experimental": {
+     "additionalProperties": {
+      "additionalProperties": true,
+      "properties": {},
+      "type": "object"
+     },
+     "type": "object"
+    },
+    "roots": {
+     "properties": {
+      "listChanged": {
+       "type": "boolean"
+      }
+     },
+     "type": "object"
+    },
+    "sampling": {
+     "additionalProperties": true,
+     "properties": {},
+     "type": "object"
+    }
+   },
+   "type": "object"
+  },
+  "ContentBlock": {
+   "anyOf": [
+    {
+     "$ref": "#/definitions/TextContent"
+    },
+    {
+     "$ref": "#/definitions/ImageContent"
+    },
+    {
+     "$ref": "#/definitions/AudioContent"
+    },
+    {
+     "$ref": "#/definitions/ResourceLink"
+    },
+    {
+     "$ref": "#/definitions/EmbeddedResource"
+    }
+   ]
+  },
+  "EmbeddedResource": {
+   "properties": {
+    "_meta": {
+     "additionalProperties": {},
+     "type": "object"
+    },
+    "annotations": {
+     "$ref": "#/definitions/Annotations"
+    },
+    "resource": {
+     "anyOf": [
+      {
+       "$ref": "#/definitions/TextResourceContents"
+      },
+      {
+       "$ref": "#/definitions/BlobResourceContents"
+      }
+     ]
+    },
+    "type": {
+     "const": "resource",
+     "type": "string"
+    }
+   },
+   "required": [
+    "resource",
+    "type"
+   ],
+   "type": "object"
+  },
+  "EmptyResult": {
+   "$ref": "#/definitions/Result"
+  },
+  "ImageContent": {
+   "properties": {
+    "_meta": {
+     "additionalProperties": {},
+     "type": "object"
+    },
+    "annotations": {
+     "$ref": "#/definitions/Annotations"
+    },
+    "data": {
+     "format": "byte",
+     "type": "string"
+    },
+    "mimeType": {
+     "type": "string"
+    },
+    "type": {
+     "const": "image",
+     "type": "string"
+    }
+   },
+   "required": [
+    "data",
+    "mimeType",
+    "type"
+   ],
+   "type": "object"
+  },
+  "Implementation": {
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "title": {
+     "type": "string"
+    },
+    "version": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "name",
+    "version"
+   ],
+   "type": "object"
+  },
+  "InitializeRequest": {
+   "properties": {
+    "method": {
+     "const": "initialize",
+     "type": "string"
+    },
+    "params": {
+     "properties": {
+      "capabilities": {
+       "$ref": "#/definitions/ClientCapabilities"
+      },
+      "clientInfo": {
+       "$ref": "#/definitions/Implementation"
+      },
+      "protocolVersion": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "capabilities",
+      "clientInfo",
+      "protocolVersion"
+     ],
+     "type": "object"
+    }
+   },
+   "required": [
+    "method",
+    "params"
+   ],
+   "type": "object"
+  },
+  "InitializeResult": {
+   "properties": {
+    "_meta": {
+     "additionalProperties": {},
+     "type": "object"
+    },
+    "capabilities": {
+     "$ref": "#/definitions/ServerCapabilities"
+    },
+    "instructions": {
+     "type": "string"
+    },
+    "protocolVersion": {
+     "type": "string"
+    },
+    "serverInfo": {
+     "$ref": "#/definitions/Implementation"
+    }
+   },
+   "required": [
+    "capabilities",
+    "protocolVersion",
+    "serverInfo"
+   ],
+   "type": "object"
+  },
+  "InitializedNotification": {
+   "properties": {
+    "method": {
+     "const": "notifications/initialized",
+     "type": "string"
+    },
+    "params": {
+     "additionalProperties": {},
+     "properties": {
+      "_meta": {
+       "additionalProperties": {},
+       "type": "object"
+      }
+     },
+     "type": "object"
+    }
+   },
+   "required": [
+    "method"
+   ],
+   "type": "object"
+  },
+  "JSONRPCError": {
+   "properties": {
+    "error": {
+     "properties": {
+      "code": {
+       "type": "integer"
+      },
+      "data": {},
+      "message": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "code",
+      "message"
+     ],
+     "type": "object"
+    },
+    "id": {
+     "$ref": "#/definitions/RequestId"
+    },
+    "jsonrpc": {
+     "const": "2.0",
+     "type": "string"
+    }
+   },
+   "required": [
+    "error",
+    "id",
+    "jsonrpc"
+   ],
+   "type": "object"
+  },
+  "JSONRPCNotification": {
+   "properties": {
+    "jsonrpc": {
+     "const": "2.0",
+     "type": "string"
+    },
+    "method": {
+     "type": "string"
+    },
+    "params": {
+     "additionalProperties": {},
+     "properties": {
+      "_meta": {
+       "additionalProperties": {},
+       "type": "object"
+      }
+     },
+     "type": "object"
+    }
+   },
+   "required": [
+    "jsonrpc",
+    "method"
+   ],
+   "type": "object"
+  },
+  "JSONRPCRequest": {
+   "properties": {
+    "id": {
+     "$ref": "#/definitions/RequestId"
+    },
+    "jsonrpc": {
+     "const": "2.0",
+     "type": "string"
+    },
+    "method": {
+     "type": "string"
+    },
+    "params": {
+     "additionalProperties": {},
+     "properties": {
+      "_meta": {
+       "additionalProperties": {},
+       "properties": {
+        "progressToken": {
+         "$ref": "#/definitions/ProgressToken"
+        }
+       },
+       "type": "object"
+      }
+     },
+     "type": "object"
+    }
+   },
+   "required": [
+    "id",
+    "jsonrpc",
+    "method"
+   ],
+   "type": "object"
+  },
+  "JSONRPCResponse": {
+   "properties": {
+    "id": {
+     "$ref": "#/definitions/RequestId"
+    },
+    "jsonrpc": {
+     "const": "2.0",
+     "type": "string"
+    },
+    "result": {
+     "$ref": "#/definitions/Result"
+    }
+   },
+   "required": [
+    "id",
+    "jsonrpc",
+    "result"
+   ],
+   "type": "object"
+  },
+  "ListToolsRequest": {
+   "properties": {
+    "method": {
+     "const": "tools/list",
+     "type": "string"
+    },
+    "params": {
+     "properties": {
+      "cursor": {
+       "type": "string"
+      }
+     },
+     "type": "object"
+    }
+   },
+   "required": [
+    "method"
+   ],
+   "type": "object"
+  },
+  "ListToolsResult": {
+   "properties": {
+    "_meta": {
+     "additionalProperties": {},
+     "type": "object"
+    },
+    "nextCursor": {
+     "type": "string"
+    },
+    "tools": {
+     "items": {
+      "$ref": "#/definitions/Tool"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "tools"
+   ],
+   "type": "object"
+  },
+  "PingRequest": {
+   "properties": {
+    "method": {
+     "const": "ping",
+     "type": "string"
+    },
+    "params": {
+     "additionalProperties": {},
+     "properties": {
+      "_meta": {
+       "additionalProperties": {},
+       "properties": {
+        "progressToken": {
+         "$ref": "#/definitions/ProgressToken"
+        }
+       },
+       "type": "object"
+      }
+     },
+     "type": "object"
+    }
+   },
+   "required": [
+    "method"
+   ],
+   "type": "object"
+  },
+  "ProgressToken": {
+   "type": [
+    "string",
+    "integer"
+   ]
+  },
+  "RequestId": {
+   "type": [
+    "string",
+    "integer"
+   ]
+  },
+  "ResourceLink": {
+   "properties": {
+    "_meta": {
+     "additionalProperties": {},
+     "type": "object"
+    },
+    "annotations": {
+     "$ref": "#/definitions/Annotations"
+    },
+    "description": {
+     "type": "string"
+    },
+    "mimeType": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string"
+    },
+    "size": {
+     "type": "integer"
+    },
+    "title": {
+     "type": "string"
+    },
+    "type": {
+     "const": "resource_link",
+     "type": "string"
+    },
+    "uri": {
+     "format": "uri",
+     "type": "string"
+    }
+   },
+   "required": [
+    "name",
+    "type",
+    "uri"
+   ],
+   "type": "object"
+  },
+  "Result": {
+   "additionalProperties": {},
+   "properties": {
+    "_meta": {
+     "additionalProperties": {},
+     "type": "object"
+    }
+   },
+   "type": "object"
+  },
+  "Role": {
+   "enum": [
+    "assistant",
+    "user"
+   ],
+   "type": "string"
+  },
+  "ServerCapabilities": {
+   "properties": {
+    "completions": {
+     "additionalProperties": true,
+     "properties": {},
+     "type": "object"
+    },
+    "experimental": {
+     "additionalProperties": {
+      "additionalProperties": true,
+      "properties": {},
+      "type": "object"
+     },
+     "type": "object"
+    },
+    "logging": {
+     "additionalProperties": true,
+     "properties": {},
+     "type": "object"
+    },
+    "prompts": {
+     "properties": {
+      "listChanged": {
+       "type": "boolean"
+      }
+     },
+     "type": "object"
+    },
+    "resources": {
+     "properties": {
+      "listChanged": {
+       "type": "boolean"
+      },
+      "subscribe": {
+       "type": "boolean"
+      }
+     },
+     "type": "object"
+    },
+    "tools": {
+     "properties": {
+      "listChanged": {
+       "type": "boolean"
+      }
+     },
+     "type": "object"
+    }
+   },
+   "type": "object"
+  },
+  "TextContent": {
+   "properties": {
+    "_meta": {
+     "additionalProperties": {},
+     "type": "object"
+    },
+    "annotations": {
+     "$ref": "#/definitions/Annotations"
+    },
+    "text": {
+     "type": "string"
+    },
+    "type": {
+     "const": "text",
+     "type": "string"
+    }
+   },
+   "required": [
+    "text",
+    "type"
+   ],
+   "type": "object"
+  },
+  "TextResourceContents": {
+   "properties": {
+    "_meta": {
+     "additionalProperties": {},
+     "type": "object"
+    },
+    "mimeType": {
+     "type": "string"
+    },
+    "text": {
+     "type": "string"
+    },
+    "uri": {
+     "format": "uri",
+     "type": "string"
+    }
+   },
+   "required": [
+    "text",
+    "uri"
+   ],
+   "type": "object"
+  },
+  "Tool": {
+   "properties": {
+    "_meta": {
+     "additionalProperties": {},
+     "type": "object"
+    },
+    "annotations": {
+     "$ref": "#/definitions/ToolAnnotations"
+    },
+    "description": {
+     "type": "string"
+    },
+    "inputSchema": {
+     "properties": {
+      "properties": {
+       "additionalProperties": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+       },
+       "type": "object"
+      },
+      "required": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "type": {
+       "const": "object",
+       "type": "string"
+      }
+     },
+     "required": [
+      "type"
+     ],
+     "type": "object"
+    },
+    "name": {
+     "type": "string"
+    },
+    "outputSchema": {
+     "properties": {
+      "properties": {
+       "additionalProperties": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+       },
+       "type": "object"
+      },
+      "required": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "type": {
+       "const": "object",
+       "type": "string"
+      }
+     },
+     "required": [
+      "type"
+     ],
+     "type": "object"
+    },
+    "title": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "inputSchema",
+    "name"
+   ],
+   "type": "object"
+  },
+  "ToolAnnotations": {
+   "properties": {
+    "destructiveHint": {
+     "type": "boolean"
+    },
+    "idempotentHint": {
+     "type": "boolean"
+    },
+    "openWorldHint": {
+     "type": "boolean"
+    },
+    "readOnlyHint": {
+     "type": "boolean"
+    },
+    "title": {
+     "type": "string"
+    }
+   },
+   "type": "object"
+  }
+ }
+}

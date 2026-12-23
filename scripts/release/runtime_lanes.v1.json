@@ -206,7 +206,7 @@
           "residual": 25,
           "proof-lane": 30,
           "p6-11": 7,
-          "migration": 39
+          "migration": 44
         },
         "suite_paths": {
           "d1-binding": [
@@ -259,6 +259,7 @@
             "tests/integration/test_p6_11_outcome_postgres.py"
           ],
           "migration": [
+            "tests/integration/test_mcp_postgres.py",
             "tests/integration/test_rc2_migration_0018.py",
             "tests/integration/test_work_drafts_migration_0024.py",
             "tests/integration/test_workspace_planning_migration_0025.py",
