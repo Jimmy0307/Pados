@@ -10,6 +10,7 @@ import hmac
 import os
 import threading
 import time
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -116,8 +117,8 @@ def _serve(settings: Any, instance_id: str, home: Path | None) -> None:
     import psutil  # type: ignore[import-untyped]  # declared runtime dependency; no stubs are pinned
     import uvicorn
 
-    server = uvicorn.Server(uvicorn.Config(create_app(instance_id), host=settings.api_host, port=settings.api_port,
-                                           log_level="info"))
+    server = uvicorn.Server(uvicorn.Config(partial(create_app, instance_id), factory=True, host=settings.api_host,
+                                           port=settings.api_port, log_level="info"))
     if home is not None:
         start_stop_watcher(server, home, instance_id, process_started_at=psutil.Process().create_time())
     server.run()  # uvicorn skips its main loop if the request arrives during startup, and still shuts down cleanly
