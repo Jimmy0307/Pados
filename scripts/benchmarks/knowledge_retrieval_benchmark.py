@@ -25,7 +25,8 @@ import statistics
 import subprocess
 import tempfile
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -80,9 +81,12 @@ UNANSWERABLE = ("How do I bake sourdough bread?", "Who won the 1998 football wor
                 "How tall is Mount Kilimanjaro?", "Recipe for vegetable curry")
 
 
+@dataclass(frozen=True)
 class _Projects:
+    classification: DataClassification
+
     def level(self, project: UUID) -> DataClassification:
-        return DataClassification.PUBLIC
+        return self.classification
 
     def project_into_corpus(self, project: UUID) -> None:
         """The project row was written directly."""
@@ -97,12 +101,13 @@ def corpus() -> dict[str, bytes]:
             for folder in FOLDERS for path in sorted((ROOT / "docs" / folder).glob("*.md"))}
 
 
-def load(engine: Engine, folder: Path, documents: dict[str, bytes]) -> tuple[UUID, dict[str, str], float]:
+def load(engine: Engine, folder: Path, documents: dict[str, bytes],
+         level: DataClassification = DataClassification.PUBLIC) -> tuple[UUID, dict[str, str], float]:
     project = uuid4()
     with engine.begin() as connection:
-        connection.execute(text("INSERT INTO projects(id, name, root_path, classification) VALUES (:i, :n, :r, 'PUBLIC')"),
-                           {"i": project, "n": f"benchmark-{project}", "r": f"/benchmark/{project}"})
-    service = KnowledgeService(get_settings(), projects=_Projects(), engine=engine, embedder=LocalEmbedder(), staging_folder=folder)
+        connection.execute(text("INSERT INTO projects(id, name, root_path, classification) VALUES (:i, :n, :r, :c)"),
+                           {"i": project, "c": level.value, "n": f"benchmark-{project}", "r": f"/benchmark/{project}"})
+    service = KnowledgeService(get_settings(), projects=_Projects(level), engine=engine, embedder=LocalEmbedder(), staging_folder=folder)
     names, started = {}, time.perf_counter()
     try:
         for name, data in documents.items():
@@ -127,19 +132,22 @@ def summary(ranks: list[int | None]) -> dict[str, float]:
             "mrr_at_10": round(sum(1 / r for r in ranks if r and r <= 10) / total, 3)}
 
 
-def measure(engine: Engine, project: UUID, names: dict[str, str]) -> dict[str, Any]:
+def measure(engine: Engine, project: UUID, names: dict[str, str], *,
+            asked: Mapping[str, tuple[str, ...]] | None = None, unanswerable: tuple[str, ...] = UNANSWERABLE,
+            level: DataClassification = DataClassification.PUBLIC) -> dict[str, Any]:
+    """``asked`` and ``unanswerable`` replace the questions about this repository (scripts/acceptance)."""
     embedder = LocalEmbedder()
 
     def ask(question: str, limit: int) -> dict[str, Any]:
         with Session(engine) as session:
-            return search(session, project, question, ceiling=DataClassification.PUBLIC,
-                          project_level=DataClassification.PUBLIC, embedder=embedder, limit=limit)
+            return search(session, project, question, ceiling=level, project_level=level,
+                          embedder=embedder, limit=limit)
 
     orders: dict[str, Callable[[dict[str, Any]], float | None]] = {
         "keyword": lambda hit: hit["keyword_score"], "dense": lambda hit: hit["similarity"], "hybrid": lambda hit: hit["score"]}
     ranks: dict[str, list[int | None]] = {name: [] for name in orders}
     questions, latencies, answerable = [], [], []
-    for question, expected in QUESTIONS.items():
+    for question, expected in (QUESTIONS if asked is None else asked).items():
         hits = ask(question, ALL)["results"]
         for name, value in orders.items():
             scored = sorted((hit for hit in hits if value(hit) is not None), key=lambda hit: -(value(hit) or 0))
@@ -151,7 +159,7 @@ def measure(engine: Engine, project: UUID, names: dict[str, str]) -> dict[str, A
         started = time.perf_counter()
         ask(question, 10)
         latencies.append(time.perf_counter() - started)
-    foreign = [max((hit["similarity"] or 0.0 for hit in ask(question, ALL)["results"]), default=0.0) for question in UNANSWERABLE]
+    foreign = [max((hit["similarity"] or 0.0 for hit in ask(question, ALL)["results"]), default=0.0) for question in unanswerable]
     return {"rankings": {name: summary(values) for name, values in ranks.items()},
             "similarity": {"expected_document_min": min(answerable), "expected_document_median": statistics.median(answerable),
                            "unanswerable_best_max": max(foreign), "unanswerable_best_median": statistics.median(foreign)},
