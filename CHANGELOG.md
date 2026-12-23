@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Pictures and model downloads
+
+- **Pictures in AI Chat**, from this computer or from the project folder, for models that are known to see them: the runtime says
+  so, or the model named the digits of a picture made for the check. Place, camera and author are removed before a picture is
+  stored. A cloud model gets a picture only through the same offer and approval as text.
+- **Describe or read pictures with a local model**: a new kind of work request. The approval names each file and is bound to its SHA-256.
+  It makes a draft, never a result to accept.
+- **`pados model pull`** and the Models page download a model from Ollama's registry, or a GGUF file from an https address with a
+  SHA-256. Size, licence and disk space come first; a download can be cancelled and resumed. Starting one needs a person at the
+  terminal or the control token. A downloaded model is not measured and not authorized.
+- **Pictures made by a model**, with a server on this computer that speaks the OpenAI images endpoint. Off until you add one.
+  Tested with a simulated server only.
+- `pados runtime configure --projector` starts llama.cpp with a projector file, and counts its memory.
+- The Models page says which of these work on this computer and why the others do not.
+- **Fixed:** no model that a newer Ollama (seen with 0.40) had downloaded could be measured (`LOCAL_MANIFEST_DIGEST_MISMATCH`).
+  That version keeps the publisher's manifest in another folder.
+- Migration `20261224_multimodal` (one new table).
+
 ### Memory and Obsidian
 
 - An accepted result proposes one memory with its evidence (result, run, receipts). It is a candidate: a person confirms it. A

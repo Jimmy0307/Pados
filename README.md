@@ -205,7 +205,7 @@ For a cross-origin static deployment, Home Base must explicitly allow the exact 
 - Capability Expansion (current phase): Capability Pack V1, the Structured Problem Solving reference pack, then AI Scientist as a Pack V1 consumer
 - Controlled Dogfood after product and cross-platform gates close
 - Local intelligence stack and measured model benchmarking
-- Live OCR and Vision engines
+- OCR and vision engines of the OCR pack with a real model (pictures in AI Chat and picture drafts work with a local model)
 - Embedding and reranker capabilities
 - Skills and governed MCP integrations
 - Work Map refinement driven by real use

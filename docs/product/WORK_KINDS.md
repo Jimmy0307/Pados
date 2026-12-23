@@ -10,6 +10,7 @@ the web, the routes, the worker or any core file.
 | --- | --- | --- | --- |
 | `CHECK_LINKS` | none | report on stderr | fixed check |
 | `SUMMARIZE` | text, or up to 5 imported documents | a draft; never a result to accept | local model |
+| `DESCRIBE_PICTURE` | up to 4 PNG or JPEG files of the project folder | a draft; never a result to accept | local model that sees pictures |
 | `DOCUMENT_TO_MARKDOWN` | up to 5 imported documents | `documents.md` | tool |
 | `SPREADSHEET_TO_CSV` | one imported spreadsheet or CSV | `table.csv` | tool |
 | `EIGHT_D_REPORT` | facts, one row each; documents (optional); language | `8d-report.md`, `8d-report.json` | tool |

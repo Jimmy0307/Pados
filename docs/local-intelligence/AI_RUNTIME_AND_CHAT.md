@@ -154,14 +154,65 @@ its receipt.
 - The limit is as right as the prices you entered. It does not see what other programs spend with the same key. Set a limit
   at the provider too. A gateway that a remote compute node calls is not covered.
 
-## Images, embeddings and reranking
+## Pictures
 
-- **Images: not available.** No model with image input is installed here, and four parts are missing: `MeasuredCapability`
-  has no entry for vision and the measurement no image tasks, so such a model cannot be measured for it; the messages of the
-  compute-node backends (`compute_node/backends.py`, `_messages`) carry text only; the call path has no size, type and pixel
-  check for an image; and nothing binds the existing contract `VisionModelBinding` (`packs/ocr/engines.py`) to a model.
-  Its descriptors stay `EXPERIMENTAL` and the adapter reports itself unavailable. The order to build it: image tasks and the
-  capability entry, an `images` field with limits in the local backend only, then the binding.
+**Models** says in one list which of the following work on this computer now, and why the others do not.
+
+**Which model gets a picture.** Only one that is known to look at pictures: Ollama lists it, or a llama.cpp server says that
+it loaded a projector file. For any other server or gateway nobody knows, and **Check whether it sees pictures** shows the
+model a picture with four made digits. It gets pictures only after it named them. A name proves nothing. This says that a model
+sees, not how well: PADOS does not measure the quality of answers about pictures.
+
+**In AI Chat** you attach a PNG or JPEG file from this computer or from the project folder, at most 4 for a question and 40 for a
+conversation.
+
+- The content decides the type, not the name. Limits: 8 MB, 24 million pixels, 12,000 pixels on one side. The page redraws a
+  larger picture, or one in another format, as JPEG of at most 2048 pixels, and says so.
+- PADOS builds a new file from the picture data alone. Place, camera, author and other metadata, and anything after the end of
+  the picture, are gone before it is stored. Metadata that a program painted into the picture stays, of course.
+- A picture counts in the window, as an estimate of at least 768 tokens. What does not fit is refused.
+- It goes with one question only. A later question does not send it again; **Use for the next question** does.
+- Text inside a picture is data, like a document. The chat has no tools, so it can cause no action. It can still mislead the
+  model: read the answer with that in mind.
+- A cloud model gets a picture only through the same offer and approval as text. The offer names the pictures, and their most
+  expensive case (60,000 tokens each) counts against the spending limit. The gateway's contract needs a place for them.
+- The file's level counts: a picture that the knowledge base knows with a higher level than the project is refused.
+
+**As a work request.** The kind **Describe or read pictures with a local model** makes a draft from up to 4 pictures of the
+project folder. The approval shows each path with the start of its SHA-256, and is bound to all of it; a file that changed since then ends the step with
+`WORK_PICTURE_CHANGED`. Only an authorized model on this computer that sees pictures is used. The draft is never a result to
+accept.
+
+**llama.cpp.** Give the projector file of the model: `pados runtime configure <id> … --projector <mmproj.gguf>`. Its size counts
+when PADOS checks the memory.
+
+**Making pictures.** PADOS brings no model for it. A server on this computer that has the OpenAI images endpoint
+(`/v1/images/generations`), for example LocalAI or the server of stable-diffusion.cpp, can be used in AI Chat: add it as an
+OpenAI-compatible connection at `http://127.0.0.1:<port>`, enter the **model that makes pictures**, set its level and projects,
+and enable it. The result is kept in the conversation with its SHA-256, the words it was made from and the mark "Made by a
+model". It is no evidence of anything. PADOS follows no address that such a server sends instead of a picture.
+Tested with a simulated server only.
+
+## Downloading a model
+
+```powershell
+pados model pull qwen3-vl:2b-instruct                      # from Ollama's public registry, through your Ollama
+pados model pull https://<address>/model.gguf --sha256 <64 digits>
+```
+
+- PADOS asks the publisher first and shows size, licence, digest and free disk space. Nothing is downloaded before you type the
+  six characters it shows. If the publisher offers something else a moment later, nothing starts (`DOWNLOAD_OFFER_CHANGED`).
+- Ctrl+C stops it. The same command goes on where it stopped.
+- Hugging Face states the SHA-256 of a file itself, and PADOS pins the address to the present revision. Any other address needs
+  the SHA-256 from you. A file with another digest is removed.
+- Only https addresses on the public internet are contacted, without a key and without a proxy. A model behind a login cannot
+  be downloaded here.
+- The **Models** page does the same with the control token. A paired browser sees the downloads and gets the command.
+- GGUF files go to the folder `models` beside the provider settings. The page shows the path.
+- A downloaded model is not usable yet: it is measured, registered and authorized like any other.
+
+## Embeddings and reranking
+
 - **Embeddings** come from the pinned local model of the document pack, not from a connection on the models page.
 - **Reranking** runs as `SHADOW`: it is recorded and never changes an order.
 
@@ -170,3 +221,9 @@ its receipt.
 `scripts/dogfood/chat_e2e.py --playwright` on Windows 11 with Ollama 0.40.22 and `qwen3:8b`: 26 of 26 steps, among them a
 follow-up question, a summary that starts a new conversation, stop, a killed server, a reload in mid-answer and an instruction hidden in a document. The authorization in that script
 is a test fixture. Not checked with a real server: an enterprise gateway in AI Chat, more than one GPU, Linux.
+
+`scripts/dogfood/picture_e2e.py` with `qwen3-vl:2b-instruct`: 12 of 12 steps, among them the digits of a made picture, a picture
+with an order painted into it (nothing happened, the question was answered), an approved draft, and a picture that changed after the
+approval. The model came through PADOS' own download service, with a cancel and a resume, as did a 104 MB GGUF file from
+Hugging Face. Simulated only: a server that makes pictures, pictures through a gateway. Not run: llama.cpp with a projector file,
+and the typed confirmation of `pados model pull`, which needs a person.
