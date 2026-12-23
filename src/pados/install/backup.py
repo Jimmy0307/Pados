@@ -113,7 +113,7 @@ def saved_files(settings: Settings, stores: dict[str, Path], links: dict[str, li
     """Every file to save, with its name in the set. ``links`` gets one entry for each store that is in the set.
 
     The owner's settings file is one file beside private ones, so it is saved alone and not as a directory. It holds
-    no secret: ``pados.owner_settings`` accepts only a closed list of keys."""
+    no secret, because ``pados.owner_settings`` accepts only a closed list of keys."""
     for name, store in stores.items():
         links[name] = []
         for source in files_of(store, links[name]):
