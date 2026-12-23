@@ -221,6 +221,11 @@ credentials, the run's records, and the claim that what was checked and reviewed
 | A stop is lost because the process was not ready yet | A stop that is there when the process begins counts | `test_a_stop_before_the_process_was_ready_counts_for_work_that_the_page_asked_for` |
 | The page shows a key from a change | A change with text shaped like a key is withheld as a whole | `test_a_change_that_holds_a_key_is_withheld` |
 | A pull request sends more than the person saw | One commit to one new branch from an empty repository; the base must already be on GitHub; every commit is searched for keys; a public repository takes only a `PUBLIC` plan of a `PUBLIC` project | `test_pull_request.py` |
+| GitHub changes between the confirmation and the push (public, renamed, replaced, archived) | Read again right before the push and right before the draft: same id, name and default branch | `test_a_repository_that_changes_while_the_person_reads_gets_nothing` |
+| The pushed branch steers GitHub, or runs there with the repository's secrets | Files that GitHub or a build service obeys are refused in every commit. The confirmation and the page say that existing workflows can run the code | `test_a_change_of_what_github_runs_is_not_sent`, `test_what_steers_github_is_named` |
+| A page registers a lower project near a stricter one to lower the level | Every project around, at or inside the folder counts, by name and by where links lead | `test_a_project_made_by_a_browser_session_cannot_lower_the_level`, `test_a_folder_inside_that_became_a_link_still_counts` |
+| A discard comes while a decision is carried out, or while its file is being replaced | The discard ends the check or review and the request stays open; no call begins; a file in use is read again | `test_a_discard_ends_a_decision_too`, `test_a_wish_that_is_just_being_written_is_read_a_moment_later` |
+| The server is killed while a run works | The closed input ends the process and everything below it | `test_nothing_survives_a_server_that_is_killed` |
 | A pull request merges, overwrites or speaks for somebody | Draft only, no force, never the default branch, typed confirmation; text of a plan is a code block | `test_pull_request.py` |
 
 A session can use the local model, write plan drafts and start or stop **approved** runs. A stolen session can thus spend
@@ -229,7 +234,8 @@ GitHub sign-in and is trusted like the two agent programs. Tasks a model suggest
 shown as a draft and stored only when a person saves the row; memories given to a model step are confirmed ones of the
 same project within the model's classification ceiling, and the run lists them.
 
-Remaining risk of the level: a call that already runs is not ended when the level is raised, and a repository that no
+Remaining risk of a pull request: workflows that exist in the repository run the pushed code; what they may do is decided
+there. Remaining risk of the level: a call that already runs is not ended when the level is raised, and a repository that no
 project is registered for (also a clone or worktree of a registered one in another folder) goes by the plan's own level,
 which the approving person sees.
 

@@ -13,6 +13,8 @@
 - The factory reads the project's level and state again before every call of a worker or reviewer and before a push. A project
   that was raised, archived or deleted, or a database that does not answer, stops the run without sending anything; it can go
   on later. **Changed:** `pados factory start`, `run` and `pr` therefore need the database.
+- `pados factory pr` reads the repository on GitHub again right before the push and before the draft, refuses changes to files
+  that GitHub or a build service obeys and keys in the title or text, and says that GitHub can run the code at once.
 - **Suggest tasks** on a goal: the local model proposes tasks, kinds and dependencies. Only the rows that you choose are saved.
 - **Changed:** steps that use a model get the confirmed memories that fit the task instead of only the 12 newest, and memories
   of the kind "procedure" too. The run lists what its model was given and offers the memory candidate of an accepted result.
