@@ -15,8 +15,9 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from pados.connectivity.storage import atomic_write_json, read_json, store_lock
+from pados.connectivity.storage import atomic_write_json, store_lock
 from pados.dev_factory.plan import FactoryError
+from pados.dev_factory.records import read_record
 
 CONTROL_SCHEMA = "pados.dev-factory.control.v1"
 NONE, RUN, STOP, DISCARDED = "NONE", "RUN", "STOP", "DISCARDED"
@@ -38,9 +39,12 @@ class Control:
 def read(directory: Path) -> Control:
     """No file means no wish. A file that cannot be understood stops the run instead of being passed over."""
     path = directory / "control.json"
-    if not path.exists():
-        return Control()
-    document = read_json(path)
+    try:
+        document = read_record(path)
+        if document is None and not path.exists():
+            return Control()
+    except OSError:
+        raise FactoryError("RUN_CONTROL_UNREADABLE") from None
     if not isinstance(document, dict) or document.get("schema") != CONTROL_SCHEMA or document.get("wanted") not in _WISHES:
         raise FactoryError("RUN_CONTROL_UNREADABLE")
     try:

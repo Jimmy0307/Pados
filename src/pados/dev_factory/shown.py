@@ -12,7 +12,15 @@ import re
 from collections.abc import Mapping
 from pathlib import PurePath
 
+from pados.execution.context import REDACTED_MARKER, redact
 from pados.extensions.text import visible
+from pados.release.secret_scan import scan_text
+
+
+def hide_keys(text: str) -> str:
+    """The one rule for text of a run that a person or an agent sees: both scanners of PADOS, the one for prompts and the
+    one that a push is searched with. Text that either of them finds something in is withheld as a whole."""
+    return REDACTED_MARKER if scan_text("run", text) else redact(text)
 
 
 def escaped(text: str, *, keep: str = "\n") -> str:
