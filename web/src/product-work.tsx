@@ -15,7 +15,7 @@ import {
   startApprovedPlan, stepLoop, submitCandidate, type Approval, type Candidate, type Evidence, type Loop, type WorkRequest,
 } from "./product-api";
 import {
-  CHECK_CAPABILITY, CHECK_COMMAND, SUMMARY_CAPABILITY, buildPlanTemplate, canMakePlan, candidateState, capabilityOptions, isDraftRun, isStopped, loopPhase, newKey,
+  CHECK_CAPABILITY, CHECK_COMMAND, SUMMARY_CAPABILITY, buildPlanTemplate, canMakePlan, candidateState, capabilityOptions, isDraftRun, isModelAnswer, isStopped, loopPhase, newKey,
   parseDraft, parseProbeReport, rootGoalId, stepUpState, type PlanTemplate,
 } from "./product-flow";
 import { useLoad } from "./product-load";
@@ -249,7 +249,7 @@ function EvidencePanel({ auth, loopId, completed }: { auth: ControlAuth; loopId:
     {evidence.data && <details className="product-receipts" open><summary>{t("work.evidence.receipts")}</summary>
       <p className="control-muted">job {shortId(evidence.data.jobId)} · {t("work.evidence.integrity", { integrity: (evidence.data.stderr || evidence.data.stdout)?.integrity || "—" })}</p>
       <ul>{evidence.data.artifacts.map((artifact) => <li key={`${artifact.artifact_type}-${artifact.sha256}`}><code>{artifact.artifact_type}</code> <small>SHA-256 {artifact.sha256}</small></li>)}</ul>
-      {evidence.data.stdout && !draft && <pre className="product-pre">{evidence.data.stdout.content}</pre>}
+      {evidence.data.stdout && !isModelAnswer(evidence.data.stdout.content) && <pre className="product-pre">{evidence.data.stdout.content}</pre>}
     </details>}
   </Section>;
 }
@@ -283,7 +283,8 @@ function ResultPanel({ auth, onSessionLost, loop, projectId, onCheckAgain, onOpe
   const remote = pageHref("remote", import.meta.env.BASE_URL, { view: "actions" });
   if (!work.data) return work.error ? <Failed error={work.error} onRetry={work.reload} /> : <Loading />;
   if (drafted) return <Section title={t("work.draft.next")} testId="work-draft">
-    {phase === "completed" ? <p>{t("work.draft.keep")}</p> : <Blocked message={`TaskLoop ${loop.status}`} next={t("work.failed.next")} />}
+    {phase === "completed" && <p>{t("work.draft.keep")}</p>}
+    {["failed", "blocked", "waiting_human"].includes(phase) && <Blocked message={`TaskLoop ${loop.status}`} next={t("work.failed.next")} />}
     <div className="product-actions"><button className="control-button" type="button" onClick={onOpenProject}>{t("work.draft.open")}</button>
       <button className="control-button" type="button" onClick={onCheckAgain}>{t("work.newRequest")}</button></div></Section>;
   return <Section title={t("work.candidate")} testId="work-result">

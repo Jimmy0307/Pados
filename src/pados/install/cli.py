@@ -197,7 +197,7 @@ def build_parser() -> argparse.ArgumentParser:
     restored.add_argument("--suffix", required=True, help="databases are created as <name>_<suffix>")
     restored.add_argument("--files-to", required=True, help="a new directory for the stored files")
     for item in (saved, restored):
-        item.add_argument("--pg-bin", default=None, help="directory of pg_dump and pg_restore (default: PATH)")
+        item.add_argument("--pg-bin", default=None, help="directory of pg_dump, pg_restore and psql (default: PATH)")
         item.add_argument("--from-environment", action="store_true", help="a checkout: read PADOS_* variables only")
     return parser
 

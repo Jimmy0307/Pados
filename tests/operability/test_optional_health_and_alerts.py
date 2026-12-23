@@ -10,7 +10,7 @@ import pytest
 from pados.config import Settings
 from pados.operability.health import CheckStatus, HealthStatus, readiness
 from pados.operability.metrics import CATALOG, Kind
-from pados.operations.optional_health import optional_configuration_checks
+from pados.operations.optional_health import optional_configuration_checks, unanswered_checks
 
 REPO = Path(__file__).resolve().parents[2]
 RULES = REPO / "deploy" / "observability" / "pados-alerts.yml"
@@ -49,6 +49,12 @@ def test_a_missing_file_is_reported_except_for_the_machine_inventory(tmp_path: P
     checks = {check.name: check.status for check in optional_configuration_checks(missing)}
     assert checks.pop("machines_configuration") is CheckStatus.OK  # `pados machine add` creates it: no file, no machines
     assert set(checks.values()) == {CheckStatus.DEGRADED}
+
+
+def test_a_load_that_does_not_finish_is_degraded_and_not_left_out() -> None:
+    late = unanswered_checks("PROBE_TIMEOUT")
+    assert [check.name for check in late] == [check.name for check in optional_configuration_checks(_settings())]
+    assert readiness("pados-api", "1", late).status is HealthStatus.DEGRADED
 
 
 def test_a_file_that_loads_is_ok() -> None:

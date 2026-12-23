@@ -21,7 +21,8 @@ groups:
         annotations:
           summary: "{{ $labels.dependency }} fails with {{ $labels.error_code }}."
       - alert: PadosRetriesExhausted
-        expr: sum by (operation) (increase(pados_retry_attempts_total{result="exhausted"}[15m])) > 0
+        # A counter first appears with its first event, which increase() does not see; "unless ... offset" does.
+        expr: sum by (operation) (increase(pados_retry_attempts_total{result="exhausted"}[15m])) > 0 or sum by (operation) (pados_retry_attempts_total{result="exhausted"} unless pados_retry_attempts_total{result="exhausted"} offset 15m) > 0
         labels: {severity: warning}
         annotations:
           summary: "{{ $labels.operation }} gave up after its last retry."
@@ -31,7 +32,7 @@ groups:
         annotations:
           summary: "{{ $labels.component }} stops work because its time runs out."
       - alert: PadosMetricsRejected
-        expr: increase(pados_metrics_rejected_total[1h]) > 0
+        expr: increase(pados_metrics_rejected_total[1h]) > 0 or (pados_metrics_rejected_total unless pados_metrics_rejected_total offset 1h) > 0
         labels: {severity: info}
         annotations:
           summary: A metric was recorded with an undeclared name or label. This is a defect in PADOS.

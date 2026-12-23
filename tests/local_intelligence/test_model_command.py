@@ -152,3 +152,14 @@ def test_the_node_check_does_not_probe_a_model_authorization(home: Path, monkeyp
     assert _run("authorize", REF, "--project", P1).exit_code == 0
     status = compute_nodes_status(str(home / "local" / "nodes.json"), core_ready=True, http=lambda _: pytest.fail("probed"))
     assert status["status"] == "COMPUTE_NODES_NOT_CONFIGURED"
+
+
+def test_an_earlier_authorization_is_reported_and_never_hidden(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _register(home)
+    _person(monkeypatch, PROFILE.profile_id[4:12])
+    assert _run("authorize", REF, "--project", P1).exit_code == 0
+    again = _run("register", str(home / "report.json"), "--profile-id", PROFILE.profile_id)
+    assert again.exit_code == 0 and json.loads(again.stdout)["authorized_projects"] == [P1]
+    persist(home / "local" / "catalog.json", rehearsal_profile(manifest_seed="f"))  # the tag now holds another model
+    listed = json.loads(_run("list").stdout)
+    assert listed["models"][0]["authorized_projects"] == [] and listed["authorized_without_measurement"] == [REF]

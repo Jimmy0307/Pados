@@ -159,6 +159,13 @@ def revoke_model(settings: Settings, model_ref: str) -> int:
     return changed
 
 
+def _grants(settings: Settings) -> dict[str, list[str]]:
+    """Every authorized model with its projects, over all registrations."""
+    nodes = [item for item in _registry(_registry_path(settings)).nodes if item.authorized]
+    return {ref: sorted({project for node in nodes if ref in node.allowed_models for project in node.project_ids})
+            for ref in {ref for node in nodes for ref in node.allowed_models}}
+
+
 def _project_ids(values: list[str]) -> tuple[str, ...]:
     try:
         return tuple(dict.fromkeys(str(UUID(item.strip())) for item in values))
@@ -183,12 +190,12 @@ def model_list() -> None:
     """Registered measurements and who may use them. Changes nothing."""
     settings = get_settings()
     try:
-        nodes = [item for item in _registry(_registry_path(settings)).nodes if item.authorized]
+        measured = ModelCatalogStore(_catalog_path(settings)).load().capability_profiles()
+        granted = _grants(settings)
         _show({"models": [{
             "model_ref": item.artifact.model_ref, "profile_id": item.profile_id, "runtime_version": item.binding.runtime_version,
-            "authorized_projects": sorted({project for node in nodes if item.artifact.model_ref in node.allowed_models
-                                           for project in node.project_ids})}
-            for item in ModelCatalogStore(_catalog_path(settings)).load().capability_profiles()],
+            "authorized_projects": granted.get(item.artifact.model_ref, [])} for item in measured],
+            "authorized_without_measurement": sorted(granted.keys() - {item.artifact.model_ref for item in measured}),
             "add_to_env": _missing_settings(settings)})
     except _ERRORS as exc:
         raise _refuse(exc) from None
@@ -199,11 +206,12 @@ def model_register(
     report: Annotated[Path, typer.Argument(help="M3_MODEL_CAPABILITY_PROFILE.json of a measurement on this computer.")],
     profile_id: Annotated[str, typer.Option("--profile-id", help="The mcp-... id the measurement printed.")],
 ) -> None:
-    """Record a measurement. The model stays unauthorized."""
+    """Record a measurement. This authorizes nothing; an authorization of exactly this model from before still holds."""
     settings = get_settings()
     try:
         profile = register_report(settings, report, profile_id)
-        _show({"registered": profile.artifact.model_ref, "authorized": False, "add_to_env": _missing_settings(settings),
+        _show({"registered": profile.artifact.model_ref, "authorized_projects": _grants(settings).get(profile.artifact.model_ref, []),
+               "add_to_env": _missing_settings(settings),
                "next": f"pados model authorize {profile.artifact.model_ref} --project <project id>"})
     except _ERRORS as exc:
         raise _refuse(exc) from None

@@ -153,6 +153,11 @@ export function parseDraft(text: string | null | undefined): string | null {
   }
 }
 
+/** Whether a stored output is a model's answer. It also holds for a cut-off text, which no longer parses as JSON. */
+export function isModelAnswer(text: string | null | undefined): boolean {
+  return /^\s*\{\s*"result_summary"\s*:/.test(text || "");
+}
+
 export type LoopPhase = "not_started" | "running" | "paused" | "completed" | "waiting_human" | "blocked" | "failed" | "cancelled";
 
 export function loopPhase(status: string | null | undefined): LoopPhase {

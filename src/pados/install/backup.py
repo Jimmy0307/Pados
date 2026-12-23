@@ -233,6 +233,8 @@ def restore(settings: Settings, source: Path, *, suffix: str, files_to: Path, to
         raise BackupError("RESTORE_DATABASE_NAME_INVALID")
     if target.exists():
         raise BackupError("RESTORE_DIRECTORY_EXISTS")
+    if _server_version(settings, "postgres") < _TRANSACTION_TIMEOUT_SINCE:
+        client.path("psql")  # needed by _load; missing tools are reported before anything is created
     _create_databases(settings, list(names.values()))
     for item in manifest["databases"]:
         name = names[str(item["lane"])]

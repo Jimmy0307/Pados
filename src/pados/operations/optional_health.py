@@ -28,6 +28,15 @@ _LOADERS: Mapping[str, tuple[str, Callable[[str], object]]] = {
 }
 
 
+LOAD_TIMEOUT_S = 1.0  # small local files; one on a hanging network drive must not hold the readiness answer
+
+
+def unanswered_checks(reason: str) -> tuple[DependencyCheck, ...]:
+    """The checks when loading did not finish: degraded, never left out."""
+    return tuple(DependencyCheck(name=name, required=False, status=CheckStatus.DEGRADED, reason=reason)
+                 for name in _LOADERS)
+
+
 def optional_configuration_checks(settings: Settings) -> tuple[DependencyCheck, ...]:
     """One optional check per projection, always in the same order."""
     return tuple(_check(name, str(getattr(settings, field)).strip(), load) for name, (field, load) in _LOADERS.items())

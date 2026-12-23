@@ -6,7 +6,7 @@ import { HttpError } from "./http";
 import { DEFAULT_LOCALE, englishKeys, missingTranslations, translate } from "./i18n";
 import {
   CAPABILITY_OPTIONS, OPERATIONS, buildPlanTemplate, canMakePlan, candidateState, failureView, isStopped, loopPhase, markdownBlocks,
-  capabilityOptions, isDraftRun, parseDraft, parseProbeReport, rootGoalId, stepUpState,
+  capabilityOptions, isDraftRun, isModelAnswer, parseDraft, parseProbeReport, rootGoalId, stepUpState,
 } from "./product-flow";
 
 describe("i18n", () => {
@@ -82,6 +82,12 @@ describe("plan template", () => {
     expect(parseDraft(JSON.stringify({ result_summary: " 草稿 " }))).toBe("草稿");
     expect(parseDraft(JSON.stringify({ result_summary: JSON.stringify({ result_summary: "內層" }) }))).toBe("內層");
     for (const text of [JSON.stringify({ outcome: "COMPLETE" }), "", null, "not json", "[]", "null"]) expect(parseDraft(text)).toBeNull();
+  });
+
+  it("recognizes a model's answer also when it is cut off, so a failed run never shows it unlabelled", () => {
+    const answer = JSON.stringify({ result_summary: "not JSON although a schema was asked for" }, null, 2);
+    for (const text of [answer, answer.slice(0, 40)]) expect(isModelAnswer(text)).toBe(true);
+    for (const text of ['{"outcome": "COMPLETE"}', "3 files checked", "", null]) expect(isModelAnswer(text)).toBe(false);
   });
 
   it("offers only the deterministic check as runnable without asking the server", () => {
