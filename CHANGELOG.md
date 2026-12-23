@@ -16,6 +16,11 @@
   imported again. A chat question that waited is checked again right before it is sent (`CHAT_SOURCES_CHANGED`). A model
   server counts as ready only if the program that answers is the one PADOS started, and stopping it also ends programs
   that it starts at the last moment.
+- **Security review, third round.** A restored database never goes on naming a folder of the original installation, also
+  when that folder was empty. Places in a backup manifest cannot leave the restored files. Installations with a very long
+  database name can be restored. A gateway call is checked before every retry, and an answer that is kept in the history
+  still depends on the sources of answers that were dropped. Staged uploads belong to this account only.
+- **Fixed:** a form that was sent again after a change was refused as a conflict for as long as the page was open.
 - **Fixed:** backups did not contain the project folders that PADOS makes, and a restored installation looked for evidence
   and projects at the paths of the old computer. Both are restored now, the databases name the new places, and
   `pados restore` prints the settings to use.

@@ -105,3 +105,35 @@ refused. A volume can be opened with no access rights, which reveals its size an
 **What must not be claimed:** the factory is not a place for arbitrary untrusted agents. Agents run as trusted programs of
 the owner, without tools, outside the sandbox; only the code they write runs inside it. The same boundary against a kernel
 or hypervisor defect is not claimed.
+
+## Reviews of the whole increment (Codex, source read-only)
+
+Round two, commit `8e77878`: BLOCKED. No unprotected route to document text, conversations or sign-in records was found,
+and no new gap in the factory.
+
+| Finding | Answer |
+|---|---|
+| Content of a removed document could reach a model through a project file with the same content (HIGH) | Fixed: the content keeps its level for that project until it is imported again (`corpus_project_removed_levels`). It is not banned: the file is the owner's |
+| A level could rise between the prompt and its dispatch (HIGH) | Fixed: asked again before each request (`CHAT_SOURCES_CHANGED`). The last moment before the bytes leave remains |
+| Readiness was proven by the endpoint alone (MEDIUM) | Fixed: the program that listens must be the one PADOS started |
+| A child started during the stop could survive (MEDIUM) | Fixed for a child whose parent PADOS has seen; see below |
+
+Round three, commit `99899c1`: BLOCKED. Six HIGH, eight MEDIUM.
+
+| Finding | Answer |
+|---|---|
+| Gateway retries were not checked again (HIGH) | Fixed: before each attempt |
+| A kept answer may repeat an answer that was dropped from the history (HIGH) | Fixed: the sources of all earlier turns are checked again |
+| Migration `20261223_0021` was changed instead of followed by a new one (HIGH) | Not accepted: it has never been in a release or on `main`. A database made from this branch before `99899c1` has to be made again |
+| A Windows drive in a backup manifest could leave the restore directory (HIGH) | Fixed: refused with the rules of both kinds of path, and checked again after joining |
+| The path of an empty project folder went on naming the original (HIGH) | Fixed: every path of a saved store moves, and the folder is made |
+| A backup of an installation with the longest name could not be restored (HIGH) | Fixed: the name is shortened and marked |
+| The listener was compared by port only; exclusive mode did not compare it (MEDIUM, two) | Fixed: exact address, in both |
+| A child whose own parent came and went between two looks (MEDIUM) | Accepted: a model server is a program the owner chose. Programs that are not trusted run in the sandbox |
+| Control characters in a manifest could add configuration lines (MEDIUM) | Fixed: refused |
+| Without hard links a new backup could replace a file (MEDIUM) | Fixed: the name is taken first |
+| An encrypted backup could be too large for its own reader (MEDIUM) | Fixed: refused before it gets its name |
+| A proof schema without its base was migrated (MEDIUM) | Fixed: `INCOMPATIBLE` |
+| Staged uploads had the rights of their parent folder (MEDIUM) | Fixed: this account only |
+
+These changes are covered by regression tests; no reviewer has seen them yet.

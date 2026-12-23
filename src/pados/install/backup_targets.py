@@ -6,6 +6,7 @@ can name the leftovers of one that was killed.
 """
 from __future__ import annotations
 
+import hashlib
 import re
 import shutil
 import tempfile
@@ -24,6 +25,7 @@ from pados.install.backup_process import Tools, disk_code
 
 UNFINISHED = "pados: restore not finished"
 SCRIPT_PREFIX = "pados-restore-"
+MAX_NAME = 63  # bytes that PostgreSQL keeps of a name
 NAME = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 _SUFFIX = re.compile(r"^[a-z0-9_]{1,24}$")
 _TRANSACTION_TIMEOUT_SINCE = 170000  # server_version_num of the first server that knows the parameter
@@ -40,6 +42,15 @@ class Targets:
 def check_suffix(suffix: str) -> None:
     if not _SUFFIX.fullmatch(suffix):
         raise BackupError("RESTORE_SUFFIX_INVALID")
+
+
+def restored_name(database: str, suffix: str) -> str:
+    """``<database>_<suffix>``. A name that PostgreSQL would cut off is shortened and gets a mark of the whole name."""
+    name = f"{database}_{suffix}"
+    if len(name) <= MAX_NAME:
+        return name
+    ending = f"_{hashlib.sha256(database.encode()).hexdigest()[:8]}_{suffix}"
+    return database[:MAX_NAME - len(ending)] + ending
 
 
 def query(settings: Settings, database: str, *statements: str, otherwise: str = "DATABASE_NOT_READABLE") -> list[Any]:
@@ -66,7 +77,7 @@ def new_targets(settings: Settings, client: Tools, manifest: dict[str, Any], *, 
     """Create the targets; keep them only when the block succeeds."""
     check_suffix(suffix)
     directory = files_to.resolve()
-    names = {str(item["lane"]): f"{item['database']}_{suffix}" for item in manifest["databases"]}
+    names = {str(item["lane"]): restored_name(str(item["database"]), suffix) for item in manifest["databases"]}
     if any(not NAME.fullmatch(name) for name in names.values()) or len(set(names.values())) != len(names):
         raise BackupError("RESTORE_DATABASE_NAME_INVALID")
     if directory.exists():

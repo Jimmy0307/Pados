@@ -12,7 +12,7 @@ import {
   contextSummary, createProject, listDocuments, listProjects, projectMessages, projectWork, readDocument, writeDocument,
   type DocumentReceipt, type DocumentReconciliation, type ProjectWork,
 } from "./product-api";
-import { candidateState, newKey } from "./product-flow";
+import { RequestKeys, candidateState } from "./product-flow";
 import { useLoad } from "./product-load";
 import { Blocked, Chip, Completed, Disabled, Empty, Failed, Loading, MarkdownPreview, Section } from "./product-ui";
 
@@ -48,7 +48,7 @@ function ProjectList({ auth, onSessionLost, onSelect }: Access & { onSelect: (pr
 
 function CreateProject({ auth, onSessionLost, onCreated }: Access & { onCreated: (projectId: string) => void }): ReactElement {
   const t = useT();
-  const [key, setKey] = useState(() => newKey("web-project"));  // one key per project being created: a retry replays
+  const [keys] = useState(() => new RequestKeys("web-project"));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
@@ -57,8 +57,9 @@ function CreateProject({ auth, onSessionLost, onCreated }: Access & { onCreated:
     setBusy(true);
     setError(null);
     try {
-      const created = await createProject(auth, String(form.get("name") || ""), String(form.get("description") || ""), key);
-      setKey(newKey("web-project"));
+      const name = String(form.get("name") || ""), description = String(form.get("description") || "");
+      const created = await createProject(auth, name, description, keys.for(name, description));
+      keys.done();
       onCreated(created.project.id);
     } catch (failure) {
       setError(failure);
@@ -193,7 +194,7 @@ function DocumentEditor({ auth, onSessionLost, projectId, initial, onSaved }: Ac
   const t = useT();
   const [path, setPath] = useState(initial?.path || "guide.md");
   const [content, setContent] = useState(initial?.content || STARTER);
-  const [key] = useState(() => newKey("web-doc"));
+  const [keys] = useState(() => new RequestKeys("web-doc"));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   async function save(event: FormEvent<HTMLFormElement>): Promise<void> {
@@ -201,7 +202,8 @@ function DocumentEditor({ auth, onSessionLost, projectId, initial, onSaved }: Ac
     setBusy(true);
     setError(null);
     try {
-      const { document } = await writeDocument(auth, projectId, { path, content, replace: Boolean(initial), expectedSha256: initial?.sha }, key);
+      const { document } = await writeDocument(auth, projectId, { path, content, replace: Boolean(initial), expectedSha256: initial?.sha }, keys.for(path, content));
+      keys.done();
       onSaved(document);
     } catch (failure) {
       setError(failure);

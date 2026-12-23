@@ -161,6 +161,9 @@ def lane_status(settings: Settings, lane: Lane, ancestors: Callable[[str], froze
     except (DBAPIError, SQLAlchemyError) as exc:
         return LaneStatus(lane.name, lane.database, lane.target_revision, classify_connection_error(exc),
                           detail=type(getattr(exc, "orig", exc)).__name__)
+    if not revisions and proof:
+        return LaneStatus(lane.name, lane.database, lane.target_revision, LaneState.INCOMPATIBLE, proof,
+                          "a proof schema without the schema it is built on")
     if revisions is None or not revisions:
         return LaneStatus(lane.name, lane.database, lane.target_revision, LaneState.UNINITIALIZED)
     if lane.name == "proof":

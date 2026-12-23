@@ -96,7 +96,7 @@ def test_project_folders_come_back_and_the_restored_database_names_them(installa
     settings = installation.model_copy(update={"product_workspace_root": str(workspace)})
     old = {"project": str(workspace / "plan-1"), "artifact": (tmp_path / "artifacts" / "ab" / EVIDENCE).as_posix()}
     _sql(settings, settings.operational_database_name, "create table projects (root_path text)",
-         f"insert into projects values ($p${old['project']}$p$), ($p${elsewhere}$p$)",
+         f"insert into projects values ($p${old['project']}$p$), ($p${workspace / 'empty'}$p$), ($p${elsewhere}$p$)",
          "create table worker_job_artifacts (path text)", f"insert into worker_job_artifacts values ($p${old['artifact']}$p$)")
     back, target = tmp_path / "back", tmp_path / "set"
     if encrypted:
@@ -107,11 +107,13 @@ def test_project_folders_come_back_and_the_restored_database_names_them(installa
         restored = backup.restore(settings, target, suffix="p1", files_to=back, tools=TOOLS)
     assert created["left_out"]["project_folders"] == [str(elsewhere)]
     name = restored["databases"]["operational"]
-    assert set(_sql(settings, name, "select root_path from projects")) == {str(back / "projects" / "plan-1"), str(elsewhere)}
+    assert set(_sql(settings, name, "select root_path from projects")) == {
+        str(back / "projects" / "plan-1"), str(back / "projects" / "empty"), str(elsewhere)}
+    assert (back / "projects" / "empty").is_dir()
     assert _sql(settings, name, "select path from worker_job_artifacts") == [(back / "artifacts" / "ab" / EVIDENCE).as_posix()]
     assert old["project"] in _sql(settings, settings.operational_database_name, "select root_path from projects")
     assert (back / "projects" / "plan-1" / "guide.md").read_text(encoding="utf-8") == "mine"
-    assert restored["paths_updated"] == 2 and restored["settings"]["PADOS_PRODUCT_WORKSPACE_ROOT"] == str(back / "projects")
+    assert restored["paths_updated"] == 3 and restored["settings"]["PADOS_PRODUCT_WORKSPACE_ROOT"] == str(back / "projects")
 
 
 def test_project_folders_can_be_left_out_and_are_named(installation: Settings, tmp_path: Path) -> None:

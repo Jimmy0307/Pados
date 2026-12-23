@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from pados.enterprise.classification import DataClassification
+from pados.identity import fs_security
 from pados.remote import staging as staging_module
 from pados.remote.staging import BulkInbox, StagingArea, StagingError, StagingState, validate_upload_name
 
@@ -93,3 +94,12 @@ def test_bulk_inbox_rejects_directories_symlinks_and_missing_files(tmp_path: Pat
     (inbox / "ok.txt").write_bytes(b"fine")
     staged = bulk.register(project_id="proj", actor_id="a", name="ok.txt", classification="internal")
     assert staged.sha256 == hashlib.sha256(b"fine").hexdigest()
+
+
+def test_staged_documents_belong_to_this_account_only_also_in_an_open_folder(tmp_path: Path) -> None:
+    (tmp_path / "staging").mkdir()  # made before, with the rights of its parent
+    staged = _area(tmp_path).stage(project_id="proj", actor_id="a", name="a.md", content=b"x", classification="internal")
+    folder = tmp_path / "staging" / staged.staged_id
+    assert fs_security.problem(folder) is None
+    new = StagingArea(tmp_path / "new", project_ceiling=lambda _: DataClassification.INTERNAL)
+    assert fs_security.problem(new.root) is None

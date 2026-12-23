@@ -156,6 +156,7 @@ def test_lane_status_classification(clean_env: None) -> None:
     (database.PROOF_MAIN_REVISIONS[:1], None, "UPGRADE_AVAILABLE"),
     (("20261223_0024",), None, "INCOMPATIBLE"),  # an operational database under the name of the proof database
     (database.PROOF_MAIN_REVISIONS, ("p6_99_9999",), "INCOMPATIBLE"),
+    (None, ("p6_99_9999",), "INCOMPATIBLE"),  # a proof schema without its base: nothing may be migrated into it
 ])
 def test_the_proof_lane_is_read_from_both_of_its_graphs(clean_env: None, monkeypatch: pytest.MonkeyPatch,
                                                         main: tuple[str, ...] | None, proof: tuple[str, ...] | None,

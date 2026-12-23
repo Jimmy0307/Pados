@@ -150,10 +150,14 @@ class RuntimeLifecycle:
         """``managed`` says whether PADOS can start this provider; ``state`` is about a server PADOS started."""
         record = self._load().get(item.provider_id)
         running = record is not None and _process(record) is not None
-        state = STOPPED if not running else RUNNING if self._answers(item) else STARTING
+        state = STOPPED if not running else RUNNING if self._answers(item) and self._serves(item) else STARTING
         return {"managed": item.launch is not None, "state": state if item.launch is not None or running else None,
                 "started_at": record.started_at if running and record is not None else None,
                 "model": Path(item.launch.model).name if item.launch is not None else None}
+
+    def _serves(self, item: ProviderSettings) -> bool:
+        port = loopback_port(item.endpoint)
+        return port is not None and self._is_ours(item.provider_id, port)
 
     @staticmethod
     def _answers(item: ProviderSettings) -> bool:
@@ -262,13 +266,7 @@ class RuntimeLifecycle:
         """The program that listens on the port is the one PADOS started, or one that it started itself."""
         record = self._load().get(provider_id)
         process = None if record is None else _process(record)
-        if process is None:
-            return False
-        try:
-            return any(item.status == psutil.CONN_LISTEN and item.laddr.port == port
-                       for one in (process, *process.children(recursive=True)) for item in one.net_connections("tcp"))
-        except psutil.Error:
-            return False
+        return process is not None and inventory.listens(process, port)
 
     def stop(self, provider_id: str) -> dict[str, Any]:
         """End the server PADOS started for this provider. Nothing else is ever ended."""

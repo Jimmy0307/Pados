@@ -73,9 +73,10 @@ def _publish(partial: Path, target: Path) -> None:
             return
         except FileExistsError:
             raise
-        except OSError:  # a file system without hard links, such as exFAT on a USB drive
-            if os.path.lexists(target):
-                raise FileExistsError from None
+        except OSError:  # a file system without hard links, such as exFAT on a USB drive: take the name first
+            os.close(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+            partial.replace(target)
+            return
     partial.rename(target)
 
 
@@ -95,7 +96,10 @@ def create(settings: Settings, destination: Path, owner: Secret, *, recovery: Se
         files = [_add_file(writer, name, source) for name, source in backup.saved_files(settings, stores, links)]
         manifest = backup.manifest_of(settings, databases, files, links=links, stores=stores, missing=missing, absent=absent,
                                       encrypted=True)
-        backup_archive.add(writer, MANIFEST_ENTRY, [json.dumps(manifest, sort_keys=True).encode("utf-8")])
+        listing = json.dumps(manifest, sort_keys=True).encode("utf-8")
+        if len(listing) > _MAX_MANIFEST:  # nobody could open this backup again
+            raise BackupError("BACKUP_TOO_MANY_FILES")
+        backup_archive.add(writer, MANIFEST_ENTRY, [listing])
         writer.finish()
     return {**backup.created(manifest, target), "recovery_key": recovery is not None}
 

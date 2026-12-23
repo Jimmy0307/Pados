@@ -121,11 +121,10 @@ def _gateway(plan: CallPlan, messages: Messages, on_text: _Watch, key: str, on_s
              before_send: Callable[[], None]) -> StreamResult:
     """The gateway adapter retries by its own contract, answers in one piece and cannot be stopped half way."""
     assert plan.gateway is not None
-    before_send()
     output = plan.gateway.run(NodeCapability.LOCAL_INFERENCE, plan.model, {"messages": messages},
                               max_output_tokens=plan.max_output_tokens,
                               timeout_seconds=plan.gateway.contract.timeouts.read_seconds,
-                              classification=plan.classification, idempotency_key=key, on_sent=on_sent)
+                              classification=plan.classification, idempotency_key=key, on_sent=on_sent, before_send=before_send)
     on_text(output.content)
     usage = output.runtime.get("usage") or {}
     return StreamResult(output.content, "length" if output.runtime.get("truncated") else "stop",

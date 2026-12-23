@@ -15,7 +15,7 @@ import {
   startApprovedPlan, stepLoop, submitCandidate, type Approval, type Candidate, type Evidence, type Loop, type WorkRequest,
 } from "./product-api";
 import {
-  CHECK_CAPABILITY, CHECK_COMMAND, SUMMARY_CAPABILITY, buildPlanTemplate, canMakePlan, candidateState, capabilityOptions, isDraftRun, isModelAnswer, isStopped, loopPhase, newKey,
+  CHECK_CAPABILITY, CHECK_COMMAND, SUMMARY_CAPABILITY, buildPlanTemplate, canMakePlan, candidateState, capabilityOptions, isDraftRun, isModelAnswer, isStopped, loopPhase, newKey, RequestKeys,
   parseDraft, parseProbeReport, rootGoalId, stepUpState, type PlanTemplate,
 } from "./product-flow";
 import { useLoad } from "./product-load";
@@ -64,7 +64,7 @@ function Compose({ auth, onSessionLost, draft, onDraft, notice, onPlanned }: Acc
 }): ReactElement {
   const t = useT();
   const projects = useLoad(() => listProjects(auth), [auth], onSessionLost);
-  const [key, setKey] = useState(() => newKey("web-work"));
+  const [keys] = useState(() => new RequestKeys("web-work"));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const workers = useLoad(draft.projectId ? () => projectWorkers(auth, draft.projectId) : null, [auth, draft.projectId], onSessionLost);
@@ -82,13 +82,14 @@ function Compose({ auth, onSessionLost, draft, onDraft, notice, onPlanned }: Acc
     setBusy(true);
     setError(null);
     try {
-      const { work_request: request } = await createCapturedRequest(auth, draft.projectId, draft.title, draft.text, option.id, key);
+      const { work_request: request } = await createCapturedRequest(auth, draft.projectId, draft.title, draft.text, option.id,
+        keys.for(draft.projectId, draft.title, draft.text, option.id));
       const goal = rootGoalId(request.body);
       if (!goal) throw new Error("TASK_ENVELOPE_NOT_CAPTURED");
       const plan = buildPlanTemplate({ projectId: draft.projectId, requestId: request.id, rootGoalId: goal, title: draft.title, text: draft.text }, option.id);
       const { approval } = await proposePlan(auth, draft.projectId, plan, newKey("web-plan"));
       const folder = projects.data?.projects.find((p) => p.id === draft.projectId)?.root_path?.split(/[\\/]/).pop() || "";
-      setKey(newKey("web-work"));
+      keys.done();
       onPlanned({ kind: "plan", projectId: draft.projectId, request, plan, approval, folder });
     } catch (failure) {
       setError(failure);

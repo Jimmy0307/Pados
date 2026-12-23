@@ -334,3 +334,18 @@ def test_the_caller_learns_whether_a_request_left_for_the_gateway(sim: int, monk
     reset_circuits()
     monkeypatch.delenv(KEY_ENV)
     assert _sent(backend(sim)) == 0
+
+
+def test_permission_is_asked_before_each_attempt_and_a_refusal_sends_nothing_more(sim: int) -> None:
+    gateway = backend(sim, idempotency={"header_name": "Idempotency-Key", "honoured": True})
+    sim_control(sim, "drop", times=1)
+    before, asked = sim_stats(sim)["generate_requests"], []
+
+    def permitted() -> None:
+        asked.append(1)
+        if len(asked) == 2:
+            raise PermissionError("changed")
+
+    with pytest.raises(PermissionError):
+        chat(gateway, before_send=permitted)
+    assert sim_stats(sim)["generate_requests"] == before + 1

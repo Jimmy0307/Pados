@@ -174,6 +174,8 @@ test('database lifecycle: init, up, restart persistence, update, rollback', { sk
   assert.equal(init.status, 0, init.stderr);
   assert.equal(json(init).database.status, 'CURRENT');
   noSecretIn(init.stdout);
+  assert.equal(runtimeSql(home, V1, ALEMBIC_STATE, [name, `${name}_corpus`, `${name}_proof`]),
+    [name, `${name}_corpus`, `${name}_proof`].map((n) => `${n}=migrated`).join(','));
   const base = `http://127.0.0.1:${apiPort}`;
   assert.equal(pados(prefix, home, ['up', '--json']).status, 0);
   try {
@@ -196,7 +198,7 @@ test('database lifecycle: init, up, restart persistence, update, rollback', { sk
   // A second installation whose databases exist but are not migrated yet (forward migration pending on update).
   const pendingHome = path.join(WORK, 'home-pending');
   const pendingName = `pados_accept_${process.pid}_pending`;
-  const pendingDbs = [pendingName, `${pendingName}_corpus`];
+  const pendingDbs = [pendingName, `${pendingName}_corpus`, `${pendingName}_proof`];
   const pendingInit = pados(prefix, pendingHome, ['init', '--non-interactive', '--storage', 'LIGHTWEIGHT', '--db-name', pendingName, '--api-port', String(await freePort()), '--skip-database', '--json']);
   assert.equal(pendingInit.status, 0, pendingInit.stderr);
   runtimeSql(pendingHome, V1, CREATE_EMPTY, pendingDbs);

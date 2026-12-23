@@ -50,6 +50,15 @@ class Resources:
         return {**asdict(self), "vram_free_mib": self.vram_free_mib}
 
 
+def listens(process: psutil.Process, port: int) -> bool:
+    """Whether this program, or one it started, is the one that answers on 127.0.0.1 at ``port``."""
+    try:
+        return any(item.status == psutil.CONN_LISTEN and tuple(item.laddr) == ("127.0.0.1", port)
+                   for one in (process, *process.children(recursive=True)) for item in one.net_connections("tcp"))
+    except psutil.Error:
+        return False
+
+
 def resources() -> Resources:
     memory = psutil.virtual_memory()
     vram: tuple[int | None, int | None, int | None] = (None, None, None)

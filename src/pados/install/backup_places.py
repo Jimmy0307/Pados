@@ -23,6 +23,7 @@ from pados.install.backup_errors import BackupError
 # (table, column): everything PADOS opens again by a stored path, in the operational and the corpus database.
 LOCATORS = (("projects", "root_path"), ("context_project_registry", "canonical_root"), ("context_sources", "canonical_path"),
             ("worker_job_artifacts", "path"), ("memory_artifacts", "canonical_path"))
+FOLDERS = frozenset({"projects", "context_project_registry"})
 SETTINGS_OF_STORES = {
     "artifacts": "PADOS_ARTIFACT_ROOT", "product-objects": "PADOS_PRODUCT_OBJECT_ROOT", "projects": "PADOS_PRODUCT_WORKSPACE_ROOT",
     "corpus-objects": "PADOS_CORPUS_RUNTIME_ARTIFACT_ROOT", "corpus-staging": "PADOS_CORPUS_APPROVED_STAGING_ROOT"}
@@ -47,30 +48,42 @@ def places_of(candidates: dict[str, Path], saved: dict[str, Path]) -> dict[str, 
     return places
 
 
+def _inside(folder: str) -> bool:
+    """A folder below its store on every kind of computer: no drive, root, stream, parent or control character."""
+    return folder.isprintable() and not set(folder) & set('\\:') and not folder.startswith("/") \
+        and ".." not in PurePosixPath(folder).parts
+
+
 def checked_places(manifest: dict[str, Any]) -> dict[str, dict[str, str]]:
     """The recorded places; a backup made before they were recorded has none."""
     places = manifest.get("places", {})
     for place in places.values():
-        inside = PurePosixPath(place["folder"])
-        if not parsed(place["was"]).is_absolute() or inside.is_absolute() or ".." in inside.parts or "\\" in place["folder"]:
+        if place["store"] not in SETTINGS_OF_STORES or not parsed(place["was"]).is_absolute():
             raise ValueError
-        if place["store"] not in SETTINGS_OF_STORES:
+        if not place["was"].isprintable() or not _inside(place["folder"]):
             raise ValueError
+    if not places.keys() <= SETTINGS_OF_STORES.keys():
+        raise ValueError
     return {str(name): dict(place) for name, place in places.items()}
 
 
 def _new_place(files: Path, place: dict[str, str]) -> Path:
-    return files / place["store"] / place["folder"]
+    store = files / place["store"]
+    target = store / place["folder"]
+    if not target.is_relative_to(store):
+        raise ValueError("PLACE_OUTSIDE_ITS_STORE")
+    return target
 
 
 def moved(stored: str, places: Iterable[dict[str, str]], files: Path) -> str | None:
-    """The new text of a stored path, or ``None`` when it lay in no saved store or was not restored."""
+    """The new text of a stored path, or ``None`` when it lay in no saved store. A path of a saved store moves also when
+    its file is not there: it must never go on naming the original."""
     old = parsed(stored)
     for place in places:
         root = parsed(place["was"])
         if type(old) is type(root) and old.is_relative_to(root) and ".." not in old.parts:
             target = _new_place(files, place).joinpath(*old.relative_to(root).parts)
-            return (target.as_posix() if "/" in stored else str(target)) if target.exists() else None
+            return target.as_posix() if "/" in stored else str(target)
     return None
 
 
@@ -86,6 +99,8 @@ def _relocate(connection: Connection, places: list[dict[str, str]], files: Path)
         rows = connection.execute(text(f"SELECT DISTINCT {column} FROM {table} WHERE {column} IS NOT NULL")).scalars().all()
         for old in rows:
             if (new := moved(str(old), places, files)) is not None:
+                if table in FOLDERS:  # an empty project folder leaves no file in a backup
+                    Path(new).mkdir(parents=True, exist_ok=True)
                 changed += connection.execute(text(f"UPDATE {table} SET {column} = :new WHERE {column} = :old"),
                                               {"new": new, "old": old}).rowcount
     return changed
@@ -102,7 +117,7 @@ def relocate(settings: Settings, databases: dict[str, str], manifest: dict[str, 
         try:
             with engine.begin() as connection:
                 changed += _relocate(connection, places, files)
-        except SQLAlchemyError:
+        except (SQLAlchemyError, OSError, ValueError):
             raise BackupError("RESTORE_PATHS_NOT_UPDATED") from None
         finally:
             engine.dispose()

@@ -211,6 +211,8 @@ class ExclusiveSession:
             if time.monotonic() - started > runtime.ready_timeout_seconds:
                 raise ExclusiveError("RUNTIME_READY_TIMEOUT")
             time.sleep(0.5)
+        if not inventory.listens(psutil.Process(self._server.pid), runtime.port):
+            raise ExclusiveError("RUNTIME_PORT_TAKEN_BY_ANOTHER_PROGRAM")
         self._verify(backend)
         return RunningModel(endpoint, runtime.model, round(time.monotonic() - started, 2))
 

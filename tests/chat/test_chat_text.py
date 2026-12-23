@@ -138,3 +138,11 @@ def test_history_holds_finished_answers_only_and_the_last_one_per_question() -> 
             answer("a2", "q1", "COMPLETE", "first"), answer("a3", "q1", "TRUNCATED", "second"),
             {"id": "q2", "role": "user", "content": "two"}, answer("a4", "q2", "FAILED", "")]
     assert turns_of(rows) == [Turn("one", "second")] and turns_of(rows, before="q1") == []
+
+
+def test_a_kept_answer_still_depends_on_the_sources_of_a_dropped_one() -> None:
+    old = Turn("q " * 4000, "a " * 4000, "INTERNAL", ({"id": "S1", "sha256": "a" * 64, "document_id": "d1"},))
+    built = build_prompt(question="And now?", turns=[old, Turn("Repeat it.", "Repeated.", "INTERNAL", ())], window=4000,
+                         max_output=768, project_id=PROJECT, mode="OFF", documents=(),
+                         classification=DataClassification.INTERNAL, retrieve=lambda _: RetrievedContext())
+    assert built.context["history_dropped"] == 1 and [item["document_id"] for item in built.origins] == ["d1"]

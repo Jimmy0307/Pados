@@ -8,6 +8,8 @@ pados init      # installs the runtime into PADOS_HOME, writes configuration, mi
 pados up        # starts PADOS in the background and prints the UI address
 pados doctor    # PASS / WARNING / BLOCKED per area
 pados down
+pados backup --to FILE --encrypt    # databases, documents, evidence, settings and project folders
+pados --help                        # all commands, also those of PADOS itself: device, model, runtime, project, factory ...
 ```
 
 Or without a global install: `npx @pados-ai/cli init`.

@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { HttpError } from "./http";
 import { DEFAULT_LOCALE, englishKeys, missingTranslations, translate } from "./i18n";
-import {
+import { RequestKeys,
   CAPABILITY_OPTIONS, OPERATIONS, buildPlanTemplate, canMakePlan, candidateState, failureView, isStopped, loopPhase, markdownBlocks,
   capabilityOptions, isDraftRun, isModelAnswer, parseDraft, parseProbeReport, rootGoalId, stepUpState,
 } from "./product-flow";
@@ -175,5 +175,17 @@ describe("making a plan", () => {
     expect(canMakePlan({ projects: loaded, projectId: "", available: true, busy: false })).toBe(false);
     expect(canMakePlan({ projects: loaded, projectId: "p-1", available: false, busy: false })).toBe(false);
     expect(canMakePlan({ projects: loaded, projectId: "p-1", available: true, busy: true })).toBe(false);
+  });
+});
+
+describe("RequestKeys", () => {
+  it("replays the same content and gives changed content its own key", () => {
+    const keys = new RequestKeys("web-doc");
+    const first = keys.for("a.md", "text");
+    expect(keys.for("a.md", "text")).toBe(first);
+    const changed = keys.for("a.md", "text 2");
+    expect(changed).not.toBe(first);
+    keys.done();
+    expect(keys.for("a.md", "text 2")).not.toBe(changed);
   });
 });

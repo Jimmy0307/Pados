@@ -42,7 +42,7 @@ class Prompt:
     messages: list[dict[str, str]]
     context: dict[str, Any]  # stored with the answer and shown to the reader
     estimated_tokens: int
-    origins: tuple[dict[str, Any], ...] = ()  # every source behind the text, also of the earlier turns
+    origins: tuple[dict[str, Any], ...] = ()  # every source behind the text; a kept answer may repeat one that was dropped
 
 
 def _source(label: str, item: Passage) -> str:
@@ -102,4 +102,4 @@ def build_prompt(*, question: str, turns: list[Turn], window: int, max_output: i
         "mode": mode, "classification": classification.value, "sources": sources, "omitted": omitted, "history_turns": len(history) // 2,
         "history_dropped": dropped, "window": window, "reserved_for_answer": max_output,
         "estimated_input_tokens": tokens, "truncated": bool(omitted or dropped)}, tokens,
-        (*sources, *(dict(item) for turn in turns[len(turns) - len(history) // 2:] for item in turn.sources)))
+        (*sources, *(dict(item) for turn in turns for item in turn.sources)))

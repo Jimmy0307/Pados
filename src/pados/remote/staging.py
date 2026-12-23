@@ -15,6 +15,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import stat
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -23,6 +24,7 @@ from enum import StrEnum
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from pados.enterprise.classification import DataClassification, parse_classification
+from pados.identity.fs_security import make_private_directory
 
 
 class StagingState(StrEnum):
@@ -111,7 +113,7 @@ class StagingArea:
         max_bytes: int = MAX_UPLOAD_BYTES,
     ) -> None:
         self.root = Path(root).resolve()
-        self.root.mkdir(parents=True, exist_ok=True)
+        make_private_directory(self.root)
         self._scanner = scanner
         self._ceiling = project_ceiling
         self._max_bytes = max_bytes
@@ -172,7 +174,7 @@ class StagingArea:
             ),
         )
         directory = self._record_dir(staged.staged_id)
-        directory.mkdir()
+        make_private_directory(directory)  # also below a folder that others can read
         # Stored under a fixed name: the client-chosen name is metadata only.
         (directory / "content.bin").write_bytes(content)
         (directory / "record.json").write_text(
@@ -217,8 +219,10 @@ class BulkInbox:
             raise StagingError("INBOX_FILE_NOT_REGULAR")
         if candidate.resolve().parent != self.inbox:
             raise StagingError("UPLOAD_PATH_TRAVERSAL_REJECTED")
-        snapshot = _snapshot_checked_file(candidate, info, into=self.staging.root, limit=self.staging.max_bytes)
+        waiting = self.staging.root / f".inbox-{secrets.token_hex(10)}"
+        make_private_directory(waiting)
         try:
+            snapshot = _snapshot_checked_file(candidate, info, into=waiting, limit=self.staging.max_bytes)
             # Scan and staging use the PADOS-owned snapshot, never the transport-writable inbox file.
             return self.staging.stage(
                 project_id=project_id,
@@ -229,7 +233,7 @@ class BulkInbox:
                 channel="BULK_EXTERNAL_TRANSFER",
             )
         finally:
-            snapshot.unlink(missing_ok=True)
+            shutil.rmtree(waiting, ignore_errors=True)
 
 
 _SNAPSHOT_CHUNK = 1024 * 1024

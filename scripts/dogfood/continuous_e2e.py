@@ -99,7 +99,8 @@ class Installed:
         current = json.loads((self.home / "runtime" / "current.json").read_text(encoding="utf-8"))["version"]
         root = self.home / "runtime" / current
         return {path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
-                for path in sorted(root.rglob("*")) if path.is_file()}
+                for path in sorted(root.rglob("*"))
+                if path.is_file() and path.name != ".installed"}  # that marker holds the time of one installation
 
 
 class Journey:

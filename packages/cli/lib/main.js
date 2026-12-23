@@ -27,7 +27,7 @@ Usage: pados <command> [options]
   status     show service state and health
   update     activate the runtime shipped with this CLI (--rollback, --no-migrate; a forward database
              migration needs --migrate / --yes or an interactive yes: back up first)
-  backup     --to DIR  save both databases and the stored files (--verify PATH checks a backup)
+  backup     --to DIR  save the databases, stored files and project folders (--verify PATH checks a backup)
              --to FILE --encrypt  one file that only your passphrase opens; --recovery-key adds a second key, shown once
              --without-projects leaves the project folders out
              --change-passphrase FILE  give an encrypted backup another passphrase

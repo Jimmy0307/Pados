@@ -7,7 +7,7 @@ import { authDescription } from "./control-auth";
 import { useT } from "./i18n";
 import { useFormatDate } from "./i18n/page-locale";
 import { decide } from "./product-api";
-import { newKey } from "./product-flow";
+import { RequestKeys } from "./product-flow";
 import { Chip, Section } from "./product-ui";
 import type { GoalClient } from "./work-api";
 import type { GoalPage, GoalPlan, LeftOut, PlanStep, Task } from "./work-types";
@@ -31,14 +31,14 @@ type GoalPlanPanelProps = { page: GoalPage; client: GoalClient; auth: ControlAut
 export function GoalPlanPanel({ page, client, auth, onPage, onReload, onOpenRun, onSessionLost }: GoalPlanPanelProps): ReactElement {
   const t = useT();
   const action = useAction(onSessionLost);
-  const [key, setKey] = useState(() => newKey("web-goal-plan"));
+  const [keys] = useState(() => new RequestKeys("web-goal-plan"));
   const { preview, plans, goal } = page;
   const [latest, ...older] = plans;
   const openPlan = latest && ["WAITING_APPROVAL", "APPROVED", "APPROVAL_EXPIRED"].includes(latest.state) ? latest : null;
   const send = (work: () => Promise<GoalPage>): Promise<boolean> => action.run(async () => { onPage(await work()); });
   const submit = async (): Promise<void> => {
     if (openPlan && !window.confirm(t("plan.replace.ask", { version: openPlan.version }))) return;
-    if (await send(() => client.submitPlan(preview.digest, key))) setKey(newKey("web-goal-plan"));
+    if (await send(() => client.submitPlan(preview.digest, keys.for(preview.digest)))) keys.done();
   };
   const offer = !goal.closed && (!openPlan || preview.differs_from_plan === true || openPlan.state === "APPROVAL_EXPIRED");
   return <Section title={t("plan.title")} testId="goal-plan">

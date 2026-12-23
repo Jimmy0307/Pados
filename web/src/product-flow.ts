@@ -277,6 +277,24 @@ export function newKey(prefix: string): string {
   return `${prefix}-${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
 }
 
+/** Sending the same content again uses the same key, so the server replays it. Changed content is a new request. */
+export class RequestKeys {
+  private last: { content: string; key: string } | null = null;
+
+  constructor(private readonly prefix: string) {}
+
+  for(...content: unknown[]): string {
+    const text = JSON.stringify(content);
+    if (this.last?.content !== text) this.last = { content: text, key: newKey(this.prefix) };
+    return this.last.key;
+  }
+
+  /** The server has it: the next request is a new one, also with the same content. */
+  done(): void {
+    this.last = null;
+  }
+}
+
 /**
  * Whether 產生計畫 can submit. The project <select> is `required` and controlled: until the project list has loaded,
  * it has no <option> for the chosen project, so its value is "" and the browser's form validation silently refuses
