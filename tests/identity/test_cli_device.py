@@ -41,15 +41,13 @@ def in_process(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> Harness:
 
 
 def _run(*args: str) -> tuple[int, str, str]:
-    """Invoke the CLI. The in-process server's own log events are captured apart, so stdout is the CLI's alone
-    (in production the server is another process)."""
-    import structlog
-
+    """Invoke the CLI. The in-process server writes its own request events to the same standard error; exactly those
+    are taken out (in production the server is another process)."""
     from pados.cli.main import app
 
-    with structlog.testing.capture_logs():
-        result = CliRunner().invoke(app, ["device", *args])
-    return result.exit_code, result.stdout, result.stderr
+    result = CliRunner().invoke(app, ["device", *args])
+    return result.exit_code, result.stdout, "".join(
+        line for line in result.stderr.splitlines(keepends=True) if not line.startswith('{"component": "api"'))
 
 
 def test_pair_json_prints_only_the_code_and_expiry(in_process: Harness, credential_file: Path) -> None:

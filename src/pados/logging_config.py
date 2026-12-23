@@ -65,6 +65,8 @@ def configure_logging(level: str = "INFO", *, to_stderr: bool = False) -> str | 
     for handler in logging.getLogger().handlers:
         if type(handler) is logging.StreamHandler and type(handler.formatter) is logging.Formatter:
             handler.setFormatter(RedactingFormatter("%(message)s"))
+    for name in ("httpx", "httpcore"):  # they write whole request addresses, and a query may hold a code or a key
+        logging.getLogger(name).setLevel(max(numeric, logging.WARNING))
     structlog.configure(
         logger_factory=structlog.PrintLoggerFactory(file=stream),
         processors=[
@@ -76,10 +78,12 @@ def configure_logging(level: str = "INFO", *, to_stderr: bool = False) -> str | 
             structlog.processors.JSONRenderer(),
         ],
         wrapper_class=structlog.make_filtering_bound_logger(numeric),
-        cache_logger_on_first_use=True,
+        cache_logger_on_first_use=False,  # a logger used before this call must follow it too
     )
     return problem
 
 
 def get_logger(name: str, **context: Any) -> structlog.stdlib.BoundLogger:
-    return cast(structlog.stdlib.BoundLogger, structlog.get_logger(name).bind(**context))
+    """A logger that looks up the configuration at each event. ``bind`` here would fix the default configuration, without
+    redaction, for every logger that a module creates when it is imported."""
+    return cast(structlog.stdlib.BoundLogger, structlog.get_logger(name, **context))
