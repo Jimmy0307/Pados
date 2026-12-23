@@ -83,9 +83,9 @@ jobs:
           retention-days: 30
   windows:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/rc/'))
-    name: win32-x64 (build, pack, install acceptance without database)
+    name: win32-x64 (build, pack, install acceptance, setup program and portable ZIP)
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     permissions:
       contents: read
     steps:
@@ -125,6 +125,28 @@ jobs:
         run: python scripts/release/package_provenance.py record --platform win32-x64 --dist dist-npm --expected-commit "$SOURCE_COMMIT"
       - name: Verify package provenance
         run: python scripts/release/package_provenance.py verify --platform win32-x64 --dist dist-npm
+      - name: Build the private PostgreSQL with pgvector (pinned files, compiled with the MSVC of the runner)
+        run: python packages/installer/build_postgres.py
+      - name: Tests with the private PostgreSQL
+        run: python -m pytest -q tests/install/test_local_postgres.py tests/install/test_update_safety.py
+      - name: Build the setup program and the portable ZIP (not signed; checksums and SBOM)
+        run: python packages/installer/build_installer.py --packages dist-npm --out dist-installer
+      - name: Installer acceptance (install, pair, upgrade, failed upgrade, backup, restore, uninstall)
+        shell: bash
+        run: |
+          python packages/installer/acceptance/run.py --packages dist-npm --work "$RUNNER_TEMP/installer-acceptance" \
+            --evidence dist-installer/acceptance-evidence.json --setup dist-installer/PADOS-Setup-*-x64.exe --zip dist-installer/PADOS-*-windows-x64.zip
+      - name: Keep the setup program for inspection (release candidate input, not a release)
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: windows-installer
+          path: |
+            dist-installer/PADOS-*
+            dist-installer/SHA256SUMS-windows-installer.txt
+            dist-installer/installer-report.json
+            dist-installer/acceptance-evidence.json
+          if-no-files-found: error
+          retention-days: 30
       - name: Keep packages for inspection (release candidate input, not a release)
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

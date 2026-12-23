@@ -1,0 +1,105 @@
+"""The Windows setup program: pinned parts, no rights beyond the account, and an SBOM of everything inside."""
+from __future__ import annotations
+
+import json
+import re
+import sys
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+INSTALLER = ROOT / "packages" / "installer"
+
+
+@pytest.fixture(scope="module")
+def builder() -> ModuleType:
+    sys.path.insert(0, str(INSTALLER))
+    try:
+        import build_installer
+    finally:
+        sys.path.remove(str(INSTALLER))
+    return build_installer
+
+
+def test_every_part_is_pinned_and_none_is_in_git() -> None:
+    components = json.loads((INSTALLER / "components.json").read_text(encoding="utf-8"))["components"]
+    assert set(components) == {"postgresql", "pgvector", "vcruntime", "node", "nsis"}
+    for name, item in components.items():
+        assert item["url"].startswith("https://") and re.fullmatch(r"[0-9a-f]{64}", item["sha256"]), name
+        assert item["license"] and item["origin"] and item["sha256_origin"], name
+    ignored = (ROOT / "packages" / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert {"installer/build/", "installer/cache/"} <= {line.strip() for line in ignored}
+
+
+def test_a_changed_download_ends_the_build(builder: ModuleType, tmp_path: Path) -> None:
+    import components  # loaded by build_installer
+
+    (tmp_path / f"node-{components.pinned()['node']['version']}.zip").write_bytes(b"something else")
+    with pytest.raises(SystemExit, match="SHA256_MISMATCH node"):
+        components.fetch("node", tmp_path)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_setup_stays_inside_the_account_and_its_own_folders(builder: ModuleType) -> None:
+    script = (INSTALLER / "pados.nsi").read_text(encoding="utf-8")
+    assert "RequestExecutionLevel user" in script and "SetShellVarContext current" in script
+    assert "HKLM" not in script and "SetShellVarContext all" not in script and "CurrentVersion\\Run" not in script
+    assert not re.search(r"(?i)\b(sc|net)\.exe|EnVar|HKCU \"Environment", script)
+    assert 'RMDir /r "$INSTDIR"' not in script  # only the folders that the setup made
+    uninstall = script.split('Section "Uninstall"')[1]
+    assert set(re.findall(r'RMDir /r "\$INSTDIR\\(\w+)"', uninstall)) == set(builder.FOLDERS)
+    for name in builder.FOLDERS:
+        for macro in ("MoveAside", "MoveBack"):
+            assert f'!insertmacro {macro} "{name}"' in script, (macro, name)
+
+
+def test_a_folder_that_another_account_may_own_is_refused_before_anything_in_it_runs() -> None:
+    script = (INSTALLER / "pados.nsi").read_text(encoding="utf-8")
+    guard = script.split("Function CheckFolder")[1].split("FunctionEnd")[0]
+    assert guard.index("TextNewFolder") < guard.index("install.txt"), "a planted install.txt must not open the way"
+    section = script.split('Section "PADOS"')[1]
+    order = [section.index(f"Call {name}") for name in ("CheckFolder", "StopRunning", "ProtectFolder")]
+    assert order == sorted(order) and order[-1] < section.index("File /r")
+
+
+def test_every_text_exists_in_both_languages() -> None:
+    texts = (INSTALLER / "texts.nsh").read_text(encoding="utf-8-sig")
+    found = re.findall(r"^LangString (\w+) \$\{LANG_(ENGLISH|TRADCHINESE)\} \"(.+)\"$", texts, re.MULTILINE)
+    english, chinese = ({name for name, language, _ in found if language == wanted} for wanted in ("ENGLISH", "TRADCHINESE"))
+    used = set(re.findall(r"\$\((Text\w+)\)", (INSTALLER / "pados.nsi").read_text(encoding="utf-8")))
+    assert english == chinese == used
+
+
+def test_the_small_programs_name_everything_by_its_full_path(builder: ModuleType) -> None:
+    for name, text in builder.SMALL_FILES.items():
+        assert text.isascii() and "%~dp0" in text, name
+        assert not re.search(r"(?m)^\s*(node|python|cmd)\b", text), name
+
+
+def test_the_sbom_lists_the_parts_of_the_setup_and_of_the_runtime(builder: ModuleType, tmp_path: Path) -> None:
+    inner = {"metadata": {"component": {"bom-ref": "pkg:npm/runtime@1", "name": "runtime", "version": "1", "type": "application"}},
+             "components": [{"bom-ref": "pkg:pypi/fastapi@1", "name": "fastapi", "version": "1", "type": "library"}],
+             "dependencies": [{"ref": "pkg:npm/runtime@1", "dependsOn": ["pkg:pypi/fastapi@1"]}]}
+    (tmp_path / "package").mkdir()
+    (tmp_path / "package" / "sbom.cdx.json").write_text(json.dumps(inner), encoding="utf-8")
+    first, second = (builder.installer_sbom(tmp_path, "1.0.0", stamp) for stamp in ("2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"))
+    assert {item["name"] for item in first["components"]} == {*builder.BUNDLED, "runtime", "fastapi"}
+    assert "pkg:npm/runtime@1" in first["dependencies"][0]["dependsOn"]
+    assert first["serialNumber"] == second["serialNumber"]
+    refs = [item["bom-ref"] for item in first["components"]]
+    assert len(set(refs)) == len(refs)
+
+
+def test_the_icon_is_the_same_in_every_build(tmp_path: Path, builder: ModuleType) -> None:
+    for name in ("a.ico", "b.ico"):
+        builder.write_icon(tmp_path / name)
+    data = (tmp_path / "a.ico").read_bytes()
+    assert data == (tmp_path / "b.ico").read_bytes() and data[:6] == b"\0\0\1\0\4\0"
+
+
+def test_windows_version_numbers(builder: ModuleType) -> None:
+    assert builder.windows_version("0.1.0-alpha.2") == "0.1.0.2" and builder.windows_version("1.2.3") == "1.2.3.0"
+    with pytest.raises(SystemExit):
+        builder.windows_version("1.2")
