@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useState, type FormEvent, type ReactElement } from "react";
+import { useState, type FormEvent, type ReactElement, type ReactNode } from "react";
+import { useDialog } from "./dialog";
 import {
   projectsOf,
   type AttentionProjection,
@@ -15,6 +16,12 @@ import { pageHref } from "./page-links";
 import { statusText, Tagged } from "./status-label";
 
 export type RemoteView = "map" | "tasks" | "attention" | "actions";
+/** The details beside the page: the focus goes in, Escape closes it, and Tab may leave it. */
+function Drawer({ label, onClose, children }: { label: string; onClose: () => void; children: ReactNode }): ReactElement {
+  const box = useDialog<HTMLElement>(onClose, false);
+  return <aside ref={box} tabIndex={-1} className="rc-drawer" aria-label={label}>{children}</aside>;
+}
+
 /** On the Remote sign-in: a local operator on this computer uses the local console, which needs no access proof. */
 export function LocalConsoleHint({ base = import.meta.env.BASE_URL }: { base?: string }): ReactElement {
   const t = useT();
@@ -202,7 +209,7 @@ export function WorkMapView({
       </section>}
       <NodesView nodes={nodes} />
     </section>
-    {(selectedTask || selectedGoal || selectedRun) && <aside className="rc-drawer" aria-label={t("remote.detail.label")}>
+    {(selectedTask || selectedGoal || selectedRun) && <Drawer label={t("remote.detail.label")} onClose={() => onSelect(null)}>
       <div className="rc-drawer-head"><div><p className="rc-eyebrow">{t("remote.detail.eyebrow")}</p><h2>{selectedGoal?.goal.title || selectedTask?.original_intent || selectedRun?.goal || selectedRun?.run_id}</h2></div>
         <button type="button" className="rc-close" aria-label={t("remote.detail.close")} onClick={() => onSelect(null)}>×</button></div>
       <dl>
@@ -216,7 +223,7 @@ export function WorkMapView({
         <dt>{t("remote.detail.remaining")}</dt><dd>{selectedTask?.goals.filter((goal) => goal.state !== "COMPLETE").map((goal) => goal.title).join(", ") || t("remote.detail.remaining.none")}</dd>
         <dt>{t("remote.detail.scope")}</dt><dd>{selectedTask?.scope_version_ref || t("remote.detail.scope.none")}</dd>
       </dl>
-    </aside>}
+    </Drawer>}
   </div>;
 }
 

@@ -6,13 +6,17 @@ import type { ControlAuth } from "./control-auth";
 import { ControlNav } from "./control-nav";
 import { ShellTopbar, SkipLink } from "./control-topbar";
 import { ControlAccessPanel, IdentityStatus, useIdentity, type Identity } from "./identity-panel";
+import { ErrorGuard, PageFailed } from "./error-guard";
+import { FirstSteps } from "./first-steps-panel";
 import { useT } from "./i18n";
 import { CONTROL_PAGES, HOME_PAGE, pageLabel, type Page } from "./navigation";
-import type { Route } from "./router";
+import { routeHash, type Route } from "./router";
 import { openedBySsoReturn } from "./sso-panel";
 import { useRoute, type RouteState } from "./use-route";
 
 const MAIN_ID = "main";
+/** Where a new person starts: the page an installation opens on, and the projects. */
+const FIRST_STEPS_PAGES: ReadonlySet<Page> = new Set<Page>([HOME_PAGE, "product"]);
 /** Pages about one project: the navigation opens them on the project that was open last. */
 const PROJECT_PAGES: ReadonlySet<Page> = new Set<Page>(["goals", "knowledge", "workmap", "workloop"]);
 
@@ -83,7 +87,10 @@ export function ControlCenter(): ReactElement {
         <div className="control-identity-side"><IdentityStatus view={identity.view} /></div><p className="control-muted control-side-note">{t("nav.note")}</p></aside>
       <main id={MAIN_ID} ref={main} tabIndex={-1} className="control-main" aria-label={t(pageLabel(current))}>
         {CONTROL_PAGES.has(current) && <ControlAccessPanel identity={identity} controlValue={controlValue} onControlValue={setControlValue} />}
-        <PageContent {...page} identity={identity} controlValue={controlValue} onControlValue={setControlValue} />
+        {FIRST_STEPS_PAGES.has(current) && identity.view.phase !== "loading" && <FirstSteps auth={auth} project={lastProject} visit={routeHash(state.route)} onOpen={open} />}
+        <ErrorGuard page={current} fallback={<PageFailed />}>
+          <PageContent {...page} identity={identity} controlValue={controlValue} onControlValue={setControlValue} />
+        </ErrorGuard>
       </main>
     </div>
   </div>;

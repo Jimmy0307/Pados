@@ -29,5 +29,6 @@
   --hover: light-dark(rgba(10, 98, 90, .07), rgba(86, 170, 164, .08));
   --ring: light-dark(rgba(10, 98, 90, .16), rgba(112, 214, 207, .12));
   --shadow: light-dark(rgba(22, 32, 47, .08), rgba(0, 0, 0, .12));
+  --paper: #ffffff;
   --overlay: light-dark(rgba(22, 32, 47, .45), rgba(0, 7, 13, .7));
 }

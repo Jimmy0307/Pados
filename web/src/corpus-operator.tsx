@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // 文件庫 Corpus Operator: the PDF batch workflow (stage, scan, review, authorize, ingest) as a page of the Control Center.
 // Document text needs this browser's paired session, like the other pages; the batch workflow does not.
-import { useEffect, useMemo, useState, type ChangeEvent, type ReactElement } from "react";
+import { useEffect, useMemo, useState, type ChangeEvent, type ReactElement, type ReactNode } from "react";
 import {
   authorizeBatch,
   createBatch,
@@ -28,9 +28,11 @@ import { getAuthorizationEligibility } from "./authorization";
 import type { ControlAuth } from "./control-auth";
 import { isSessionAuth } from "./control-auth";
 import { useDialog } from "./dialog";
+import { FileViewer } from "./file-viewer";
+import { stagedPdf } from "./files";
 import { useT, type MessageKey } from "./i18n";
 import { projectPlaceholder } from "./project-placeholder";
-import { StatusLabel } from "./status-label";
+import { StatusLabel, statusText, Tagged } from "./status-label";
 
 type CorpusOperatorProps = { auth: ControlAuth; loadingSession: boolean; onPair: () => void };
 
@@ -153,7 +155,7 @@ export function CorpusOperator({ auth, loadingSession, onPair }: CorpusOperatorP
 
   return (
     <div className="corpus-operator">
-      <div className="control-heading"><div><span className="control-eyebrow">{t("corpus.eyebrow")}</span><h1>{t("corpus.title")}</h1><p>{t("corpus.localhostOnly")} · {status?.embedding_policy || "KEYWORD_ONLY"}</p></div></div>
+      <div className="control-heading"><div><span className="control-eyebrow">{t("corpus.eyebrow")}</span><h1>{t("corpus.title")}</h1><p>{t("corpus.localhostOnly")} · <Tagged value={status?.embedding_policy || "KEYWORD_ONLY"} /></p></div></div>
       <div className="workspace">
         <aside className="sidebar panel">
           <label className="field-label" htmlFor="project">{t("corpus.project")}</label>
@@ -206,11 +208,11 @@ export function CorpusOperator({ auth, loadingSession, onPair }: CorpusOperatorP
 
             <section className="panel policy-panel">
               <div className="section-heading"><div><p className="eyebrow">{t("corpus.policy.eyebrow")}</p><h3>{t("corpus.policy.title")}</h3></div><span className="lock">{t("corpus.policy.locked")}</span></div>
-              <PolicyRow label={t("corpus.policy.parser")} value="TEXT_FIRST_PYPDF" />
-              <PolicyRow label={t("corpus.policy.retrieval")} value="KEYWORD_ONLY" />
-              <PolicyRow label={t("corpus.policy.ocr")} value="DISABLED" />
-              <PolicyRow label={t("corpus.policy.migration")} value="DISABLED" />
-              <PolicyRow label={t("corpus.policy.target")} value={status?.database || t("corpus.policy.targetDefault")} />
+              <PolicyRow label={t("corpus.policy.parser")} value={<code>{PARSER_ID}</code>} />
+              <PolicyRow label={t("corpus.policy.retrieval")} value={<Tagged value="KEYWORD_ONLY" />} />
+              <PolicyRow label={t("corpus.policy.ocr")} value={<Tagged value="DISABLED" />} />
+              <PolicyRow label={t("corpus.policy.migration")} value={<Tagged value="DISABLED" />} />
+              <PolicyRow label={t("corpus.policy.target")} value={status?.database ? <code>{status.database}</code> : t("corpus.policy.targetDefault")} />
               <p className="microcopy">{t("corpus.policy.help")}</p>
             </section>
           </div>
@@ -221,7 +223,7 @@ export function CorpusOperator({ auth, loadingSession, onPair }: CorpusOperatorP
               {batches.map((batch) => <tr key={batch.batch_id} className={selectedBatch?.batch_id === batch.batch_id ? "selected-row" : ""} onClick={() => selectBatch(batch)}><td><code>{batch.batch_id.slice(0, 8)}</code></td><td><StatusLabel value={batch.status} /></td><td>{batch.files?.length ?? (batch.database_record ? t("corpus.batch.existing") : 0)}</td><td>{batch.idempotency || "—"}</td><td><button className="link-button" onClick={(event) => { event.stopPropagation(); selectBatch(batch); }}>{t("corpus.batch.inspect")}</button></td></tr>)}
               {!batches.length && <tr><td colSpan={5} className="empty">{t("corpus.batch.empty")}</td></tr>}
             </tbody></table></div>
-            {selectedBatch && <BatchInspector batch={selectedBatch} busy={!!busy} onScan={() => runAction("corpus.busy.scan", () => scanBatch(projectId, selectedBatch.batch_id))} onReview={review} onCancel={() => setSelectedBatch(null)} onAuthorize={() => authorize(false)} onAuthorizeIngest={() => authorize(true)} onIngest={() => runAction("corpus.busy.ingest", () => ingestBatch(projectId, selectedBatch.batch_id))} onRetry={() => runAction("corpus.busy.retry", () => retryBatch(projectId, selectedBatch.batch_id))} />}
+            {selectedBatch && <BatchInspector auth={auth} batch={selectedBatch} busy={!!busy} onScan={() => runAction("corpus.busy.scan", () => scanBatch(projectId, selectedBatch.batch_id))} onReview={review} onCancel={() => setSelectedBatch(null)} onAuthorize={() => authorize(false)} onAuthorizeIngest={() => authorize(true)} onIngest={() => runAction("corpus.busy.ingest", () => ingestBatch(projectId, selectedBatch.batch_id))} onRetry={() => runAction("corpus.busy.retry", () => retryBatch(projectId, selectedBatch.batch_id))} />}
           </section>
 
           <section className="panel search-panel">
@@ -262,17 +264,20 @@ function PairFirst({ onOpen }: { onOpen: () => void }) {
   return <p className="microcopy">{t("corpus.pairFirst")} <button className="link-button" type="button" onClick={onOpen}>{t("corpus.pairOpen")}</button></p>;
 }
 
-function PolicyRow({ label, value }: { label: string; value: string }) {
+const PARSER_ID = "TEXT_FIRST_PYPDF";  // the parser's identifier, as the import record names it
+
+function PolicyRow({ label, value }: { label: string; value: ReactNode }) {
   return <div className="policy-row"><span>{label}</span><strong>{value}</strong></div>;
 }
 
-function BatchInspector({ batch, busy, onScan, onReview, onCancel, onAuthorize, onAuthorizeIngest, onIngest, onRetry }: { batch: Batch; busy: boolean; onScan: () => void; onReview: () => void; onCancel: () => void; onAuthorize: () => void; onAuthorizeIngest: () => void; onIngest: () => void; onRetry: () => void }) {
+function BatchInspector({ auth, batch, busy, onScan, onReview, onCancel, onAuthorize, onAuthorizeIngest, onIngest, onRetry }: { auth: ControlAuth; batch: Batch; busy: boolean; onScan: () => void; onReview: () => void; onCancel: () => void; onAuthorize: () => void; onAuthorizeIngest: () => void; onIngest: () => void; onRetry: () => void }) {
   const t = useT();
   const files = batch.files || [];
+  const [viewing, setViewing] = useState<string | null>(null);
   const canReview = batch.status === "SCANNED" || batch.status === "PENDING_HUMAN_AUTHORIZATION";
   const authorization = getAuthorizationEligibility(batch, busy);
   const canIngest = batch.status === "AUTHORIZED" || batch.status === "FAILED" || batch.status === "INGESTING";
-  return <div className="inspector"><div className="inspector-heading"><div><span className="eyebrow">{t("corpus.batch.selected")}</span><h4>{batch.batch_id}</h4></div><StatusLabel value={batch.status} /></div><div className="batch-files">{files.map((file) => <div key={file.relative_path}><span>{file.filename}</span><small>{file.duplicate_status} · {file.sha256.slice(0, 12)}…</small></div>)}</div><div className="action-row"><button className="button ghost" disabled={busy || batch.status === "PUBLISHED"} onClick={onScan}>{t("corpus.batch.scan")}</button><button className="button ghost" disabled={busy || !canReview} onClick={onReview}>{t("corpus.batch.review")}</button><button className="button ghost" disabled={busy || !canReview} onClick={onCancel}>{t("corpus.batch.cancel")}</button><button className="button secondary" disabled={!authorization.enabled} onClick={onAuthorize}>{t("corpus.batch.authorize")}</button><button className="button primary" disabled={!authorization.enabled} onClick={onAuthorizeIngest}>{t("corpus.batch.authorizeIngest")}</button><button className="button ghost" disabled={busy || !canIngest} onClick={batch.status === "FAILED" ? onRetry : onIngest}>{batch.status === "FAILED" ? t("corpus.batch.retry") : t("corpus.batch.ingest")}</button></div>{authorization.reasons.length > 0 && <ul className="microcopy" aria-label={t("corpus.batch.disabledReasons")}>{authorization.reasons.map((reason) => <li key={reason}>{t(reason)}</li>)}</ul>}<p className="microcopy">{t("corpus.batch.help")}</p></div>;
+  return <div className="inspector"><div className="inspector-heading"><div><span className="eyebrow">{t("corpus.batch.selected")}</span><h4>{batch.batch_id}</h4></div><StatusLabel value={batch.status} /></div><div className="batch-files">{files.map((file) => <div key={file.relative_path}><span>{file.filename}</span><small>{statusText(t, file.duplicate_status)} · {file.sha256.slice(0, 12)}…</small>{isSessionAuth(auth) && <button className="link-button" type="button" aria-label={t("viewer.openNamed", { name: file.filename })} onClick={() => setViewing(file.relative_path)}>{t("viewer.open")}</button>}</div>)}</div>{viewing && <FileViewer key={viewing} title={viewing} load={() => stagedPdf(auth, batch.project_id, batch.batch_id, viewing)} onClose={() => setViewing(null)} />}<div className="action-row"><button className="button ghost" disabled={busy || batch.status === "PUBLISHED"} onClick={onScan}>{t("corpus.batch.scan")}</button><button className="button ghost" disabled={busy || !canReview} onClick={onReview}>{t("corpus.batch.review")}</button><button className="button ghost" disabled={busy || !canReview} onClick={onCancel}>{t("corpus.batch.cancel")}</button><button className="button secondary" disabled={!authorization.enabled} onClick={onAuthorize}>{t("corpus.batch.authorize")}</button><button className="button primary" disabled={!authorization.enabled} onClick={onAuthorizeIngest}>{t("corpus.batch.authorizeIngest")}</button><button className="button ghost" disabled={busy || !canIngest} onClick={batch.status === "FAILED" ? onRetry : onIngest}>{batch.status === "FAILED" ? t("corpus.batch.retry") : t("corpus.batch.ingest")}</button></div>{authorization.reasons.length > 0 && <ul className="microcopy" aria-label={t("corpus.batch.disabledReasons")}>{authorization.reasons.map((reason) => <li key={reason}>{t(reason)}</li>)}</ul>}<p className="microcopy">{t("corpus.batch.help")}</p></div>;
 }
 
 function formatBytes(bytes: number) {

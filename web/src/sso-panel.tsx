@@ -84,7 +84,7 @@ function ReturnNotice({ returned }: { returned: SsoReturn }): ReactElement {
 function Roles({ projects }: { projects: { projectId: string; roles: string[] }[] }): ReactElement {
   const t = useT();
   if (!projects.length) return <p className="control-muted">{t("sso.roles.none")}</p>;
-  return <div className="control-table-wrap"><table className="control-table" aria-label={t("sso.roles.table")}>
+  return <div className="control-table-wrap" tabIndex={0}><table className="control-table" aria-label={t("sso.roles.table")}>
     <thead><tr><th>{t("sso.roles.project")}</th><th>{t("sso.roles.roles")}</th></tr></thead>
     <tbody>{projects.map((project) => <tr key={project.projectId}>
       <td><code>{project.projectId}</code></td>

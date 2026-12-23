@@ -9,7 +9,7 @@ export function ShellTopbar({ onHome }: { onHome: () => void }): ReactElement {
   const locale = useContext(LocaleContext);
   const setLocale = useContext(SetLocaleContext);
   return <header className="shell-topbar">
-    <button type="button" className="shell-brand" onClick={onHome} aria-label={t("corpus.surface.control")}><strong>PADOS</strong><span>{t("nav.brand")}</span></button>
+    <button type="button" className="shell-brand" onClick={onHome} aria-label={`PADOS ${t("nav.brand")} · ${t("corpus.surface.control")}`}><strong>PADOS</strong><span>{t("nav.brand")}</span></button>
     <div className="runtime-actions"><LocaleSwitch locale={locale} onChange={setLocale} /><span className="runtime-pill"><span className="pulse" /> {t("corpus.localhostOnly")}</span></div>
   </header>;
 }

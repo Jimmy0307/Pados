@@ -16,6 +16,13 @@ export function statusText(t: Translate, value: string | null | undefined): stri
   return hasMessage(key) ? t(key) : t("code.other");
 }
 
+/** What a step may do, in words (its id in the tooltip), or the id itself when it has none. */
+export function CapabilityLabel({ id }: { id: string }): ReactElement {
+  const t = useT();
+  const key = `cap.${id}`;
+  return hasMessage(key) ? <span title={id} data-code={id}>{t(key)}</span> : <code>{id}</code>;
+}
+
 /** For a name that need not be a status (an execution class, a level): its words, or the name itself when it has none. */
 export function codeWords(t: Translate, value: string): string {
   const key = `code.${normalCode(value)}`;

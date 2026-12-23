@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 REVIEW = re.compile(r"GPL|MPL|Mozilla|SSPL|BUSL|Commons Clause|UNKNOWN|CC-BY", re.IGNORECASE)
 # Code that ends up inside web/dist (checked against the built bundle).
-FRONTEND_BUNDLED = {"react", "react-dom", "scheduler", "vite"}
+FRONTEND_BUNDLED = {"react", "react-dom", "scheduler", "vite", "pdfjs-dist"}
 WINDOWS_ONLY_KNOWN = {"colorama": "BSD-3-Clause (upstream; Windows-only marker)",
                       "tzdata": "Apache-2.0 (upstream; Windows-only marker)"}
 

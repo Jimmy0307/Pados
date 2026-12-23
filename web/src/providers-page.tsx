@@ -125,7 +125,7 @@ function AuthLine({ provider }: { provider: Provider }): ReactElement {
 function Models({ models }: { models: ProviderModel[] }): ReactElement | null {
   const t = useT();
   if (!models.length) return null;
-  return <div className="control-table-wrap"><table className="control-table" data-testid="provider-models">
+  return <div className="control-table-wrap" tabIndex={0}><table className="control-table" data-testid="provider-models">
     <thead><tr><th>{t("providers.model")}</th><th>{t("providers.digest")}</th><th>{t("providers.loaded")}</th><th>{t("providers.level.governance")}</th></tr></thead>
     <tbody>{models.map((model) => <tr key={model.model} data-testid={`model-${model.model}`}>
       <td><strong>{model.model}</strong>{model.governance !== "AUTHORIZED_AND_MEASURED" && <small>{t("providers.nonAuthoritative")}</small>}</td>

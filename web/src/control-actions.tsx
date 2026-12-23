@@ -65,6 +65,11 @@ export function controlFailure(error: unknown, t: Translate): string {
   return error instanceof HttpError && hasIdentityMessage(error.code) ? identityFailure(error, t) : describeFailure(error, t);
 }
 
+function capabilityText(t: Translate, id: string): string {
+  const key = `cap.${id}`;
+  return hasMessage(key) ? t(key) : id;
+}
+
 // The capabilities a work request may name (pados.worker.schemas.CapabilityId). Naming one makes the server record
 // the request as a task the later plan can bind to; it grants nothing: approval and routing still decide.
 export const WORK_CAPABILITIES: { id: string; label: MessageKey }[] = [
@@ -124,7 +129,7 @@ export function describeSubject(approval: ControlApproval, t: Translate): string
   const subject = approval.subject_json;
   if (!subject) return [approval.subject_kind ? t("subject.unreadable", { kind: approval.subject_kind }) : t("subject.none")];
   const operations = (subject.operations ?? []).map((operation) =>
-    t("subject.operation", { operation: `${operation.capability_id ?? "?"}${operation.command_id ? ` ${operation.command_id}` : ""}`,
+    t("subject.operation", { operation: `${capabilityText(t, operation.capability_id ?? "?")}${operation.command_id ? ` ${operation.command_id}` : ""}`,
       risk: operation.max_risk_level ? t("subject.risk", { code: operation.max_risk_level, words: statusText(t, operation.max_risk_level) }) : "?" }));
   return [t("subject.request", { request: subject.request_id ?? "?", workers: (subject.actor?.worker_types ?? []).join(", ") || "?" }), ...operations];
 }
@@ -227,7 +232,7 @@ export function ApprovalsPage({ auth, items, focus, pairingOffered = false, onSe
   useEffect(() => setSelected(focus), [focus]);
   return <section className="control-card"><h2>{t("review.pending")}</h2>
     {approvals.length === 0 && <p className="control-muted">{t("review.none")}</p>}
-    <div className="control-table-wrap"><table className="control-table"><thead><tr><th>{t("ctl.col.project")}</th><th>{t("inbox.col.item")}</th><th>{t("inbox.col.action")}</th><th /></tr></thead>
+    <div className="control-table-wrap" tabIndex={0}><table className="control-table"><thead><tr><th>{t("ctl.col.project")}</th><th>{t("inbox.col.item")}</th><th>{t("inbox.col.action")}</th><th /></tr></thead>
       <tbody>{approvals.map((item) => {
         const action = inboxAction(item.open, item.target, import.meta.env.BASE_URL, t);
         return <tr key={item.id}><td>{item.project}</td><td>{item.item}</td><td><InboxNeeds item={item} /></td><td>

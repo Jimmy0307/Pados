@@ -6,6 +6,8 @@
 import { useState, type FormEvent, type ReactElement } from "react";
 import { formatDate, shortId } from "./api";
 import { hasControlAuth, type ControlAuth } from "./control-auth";
+import { FileViewer } from "./file-viewer";
+import { textFile } from "./files";
 import { isSessionLost } from "./identity";
 import { useT } from "./i18n";
 import {
@@ -15,7 +17,7 @@ import {
 import { RequestKeys, candidateState } from "./product-flow";
 import { useLoad } from "./product-load";
 import { Blocked, Chip, Completed, Disabled, Empty, Failed, Loading, MarkdownPreview, Section } from "./product-ui";
-import { EventName, ServerText, statusText } from "./status-label";
+import { CapabilityLabel, EventName, ServerText, statusText } from "./status-label";
 
 type Access = { auth: ControlAuth; onSessionLost?: (error: unknown) => void };
 type Navigation = { selected: string | null; onSelect: (projectId: string | null) => void; onOpenWork: (projectId: string, loopId?: string) => void };
@@ -36,7 +38,7 @@ function ProjectList({ auth, onSessionLost, onSelect }: Access & { onSelect: (pr
       {projects.loading && <Loading />}
       {Boolean(projects.error) && <Failed error={projects.error} onRetry={projects.reload} />}
       {projects.data && projects.data.projects.length === 0 && <Empty messageKey="projects.empty" />}
-      {projects.data && projects.data.projects.length > 0 && <div className="control-table-wrap"><table className="control-table product-table">
+      {projects.data && projects.data.projects.length > 0 && <div className="control-table-wrap" tabIndex={0}><table className="control-table product-table">
         <thead><tr><th>{t("projects.name")}</th><th>{t("projects.status")}</th><th>{t("projects.updated")}</th><th /></tr></thead>
         <tbody>{projects.data.projects.map((project) => <tr key={project.id}>
           <td><strong>{project.name}</strong></td><td><Chip value={project.status} /></td><td>{formatDate(project.updated_at)}</td>
@@ -107,7 +109,7 @@ function WorkSummary({ work, onOpenRun }: { work: ProjectWork; onOpenRun: (loopI
       {work.goals.length === 0 ? <Empty messageKey="project.goals.empty" /> : work.goals.map((goal) => {
         const plan = stepsByGoal.get(goal.id);
         return <div className="control-row product-row" key={goal.id}><div><strong>{goal.objective}</strong>
-          {plan?.steps.map((step) => <small key={step.sequence}>{step.sequence}. {step.title} · {step.required_capability} · {step.command_id || "—"} · {t("work.plan.risk")} {statusText(t, step.risk_level)} · <Chip value={step.status} /></small>)}</div>
+          {plan?.steps.map((step) => <small key={step.sequence}>{step.sequence}. {step.title} · <CapabilityLabel id={step.required_capability} />{step.command_id && <> · <code>{step.command_id}</code></>} · {t("work.plan.risk")} {statusText(t, step.risk_level)} · <Chip value={step.status} /></small>)}</div>
           <Chip value={goal.status} /></div>;
       })}
     </Section>
@@ -160,6 +162,7 @@ function Documents({ auth, onSessionLost, projectId, onSaved }: Access & { proje
   const docs = useLoad(() => listDocuments(auth, projectId), [auth, projectId], onSessionLost);
   const [editing, setEditing] = useState<{ path: string; content: string; sha: string | null } | null>(null);
   const [loadError, setLoadError] = useState<unknown>(null);
+  const [viewing, setViewing] = useState<string | null>(null);
   const [lastSaved, setLastSaved] = useState<DocumentReceipt | null>(null);
   async function edit(path: string): Promise<void> {
     setLoadError(null);
@@ -178,8 +181,11 @@ function Documents({ auth, onSessionLost, projectId, onSaved }: Access & { proje
     {docs.data && docs.data.documents.length === 0 && <Empty messageKey="docs.empty" />}
     {docs.data && docs.data.documents.length > 0 && <ul className="product-doc-list">{docs.data.documents.map((doc) => <li key={doc.path}>
       <code>{doc.path}</code> <small>{doc.size} B · SHA-256 {(doc.sha256 || "—").slice(0, 12)}</small>
+      <button className="control-button" type="button" onClick={() => setViewing(doc.path)} aria-label={t("viewer.openNamed", { name: doc.path })}>{t("viewer.open")}</button>
       {writable && <button className="control-button" type="button" onClick={() => void edit(doc.path)} aria-label={`${t("docs.edit")} ${doc.path}`}>{t("docs.edit")}</button>}
     </li>)}</ul>}
+    {viewing && <FileViewer title={viewing} onClose={() => setViewing(null)}
+      load={() => readDocument(auth, projectId, viewing).then(({ document }) => textFile(document.path, document.content, document.sha256 ?? ""))} />}
     {docs.data?.reconciliation && <Reconciliation status={docs.data.reconciliation} />}
     {Boolean(loadError) && <Failed error={loadError} />}
     {docs.data && !writable && <Blocked message={t("docs.readOnly")} />}

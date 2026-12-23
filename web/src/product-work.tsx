@@ -6,6 +6,7 @@
 // backend recorded that decision; the control plane's refusal (RESULT_ACCEPTANCE_REQUIRES_STEP_UP) is guidance here.
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactElement } from "react";
 import { formatDate, shortId } from "./api";
+import { ArtifactButton } from "./artifact-button";
 import { hasControlAuth, isOperatorAuth, type ControlAuth } from "./control-auth";
 import { isSessionLost } from "./identity";
 import { useT } from "./i18n";
@@ -20,7 +21,7 @@ import {
 } from "./product-flow";
 import { useLoad } from "./product-load";
 import { Blocked, Chip, Completed, Disabled, Failed, Loading, Section } from "./product-ui";
-import { EventName, statusText } from "./status-label";
+import { CapabilityLabel, EventName, statusText } from "./status-label";
 
 type Access = { auth: ControlAuth; onSessionLost?: (error: unknown) => void };
 type Draft = { projectId: string; capability: string; title: string; text: string };
@@ -162,7 +163,7 @@ function PlanReview({ auth, onSessionLost, stage, onRevised, onRejected, onStart
     <dl className="control-details">
       <div><dt>{t("work.plan.actions")}</dt><dd><ol className="product-steps">{stage.plan.steps.map((step) =>
         <li key={String(step.sequence)}>{t(summary ? "work.plan.stepSummary" : "work.plan.step", { n: String(step.sequence), command: CHECK_COMMAND })}
-          <small> · {String(step.required_capability)} · {stage.plan.allowedActions.join(", ")}</small></li>)}</ol></dd></div>
+          <small> · <CapabilityLabel id={String(step.required_capability)} /> · {stage.plan.allowedActions.join(", ")}</small></li>)}</ol></dd></div>
       <div><dt>{t("work.plan.risk")}</dt><dd><Chip value={stage.plan.risk} /></dd></div>
       <div><dt>{t("work.plan.scope")}</dt><dd>{summary ? t("work.plan.scopeSummary") : t("work.plan.scopeValue", { folder: stage.folder || "—" })}</dd></div>
       <div><dt>{t("work.plan.approvalTitle")}</dt><dd>{t("work.plan.approval", { status: statusText(t, approval.status) })} · <small>{shortId(approval.id)}</small></dd></div>
@@ -255,7 +256,7 @@ function EvidencePanel({ auth, loopId, completed }: { auth: ControlAuth; loopId:
     {report && report.broken.length === 0 && !report.error && <Completed message={t("work.evidence.none", { count: report.referencesChecked ?? 0, files: report.filesChecked ?? 0 })} />}
     {evidence.data && <details className="product-receipts" open><summary>{t("work.evidence.receipts")}</summary>
       <p className="control-muted">{t("work.evidence.job", { id: shortId(evidence.data.jobId) })} · {t("work.evidence.integrity", { integrity: (evidence.data.stderr || evidence.data.stdout)?.integrity || "—" })}</p>
-      <ul>{evidence.data.artifacts.map((artifact) => <li key={`${artifact.artifact_type}-${artifact.sha256}`}><code>{artifact.artifact_type}</code> <small>SHA-256 {artifact.sha256}</small></li>)}</ul>
+      <ul>{evidence.data.artifacts.map((artifact) => <li key={`${artifact.artifact_type}-${artifact.sha256}`}><code>{artifact.artifact_type}</code> <small>SHA-256 {artifact.sha256}</small> <ArtifactButton auth={auth} jobId={evidence.data?.jobId ?? ""} artifact={artifact} /></li>)}</ul>
       {evidence.data.stdout && !isModelAnswer(evidence.data.stdout.content) && <pre className="product-pre">{evidence.data.stdout.content}</pre>}
     </details>}
   </Section>;

@@ -17,7 +17,8 @@ export function wrapFocus<T>(items: readonly T[], active: T | null, backwards: b
   return at === -1 || at === items.length - 1 ? items[0] : null;
 }
 
-export function useDialog<T extends HTMLElement>(onClose: () => void): RefObject<T | null> {
+/** ``trap: false``: a panel beside the page, where Tab may leave it. */
+export function useDialog<T extends HTMLElement>(onClose: () => void, trap: boolean = true): RefObject<T | null> {
   const box = useRef<T>(null);
   const close = useRef(onClose);
   useEffect(() => { close.current = onClose; });
@@ -28,7 +29,7 @@ export function useDialog<T extends HTMLElement>(onClose: () => void): RefObject
     (focusable(element)[0] ?? element).focus();
     const pressed = (event: KeyboardEvent): void => {
       if (event.key === "Escape") { event.stopPropagation(); close.current(); return; }
-      if (event.key !== "Tab") return;
+      if (event.key !== "Tab" || !trap) return;
       const items = focusable(element);
       const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       const next = items.length === 0 ? element : wrapFocus(items, active, event.shiftKey);
@@ -36,6 +37,6 @@ export function useDialog<T extends HTMLElement>(onClose: () => void): RefObject
     };
     document.addEventListener("keydown", pressed, true);
     return () => { document.removeEventListener("keydown", pressed, true); if (before?.isConnected) before.focus(); };
-  }, []);
+  }, [trap]);
   return box;
 }
