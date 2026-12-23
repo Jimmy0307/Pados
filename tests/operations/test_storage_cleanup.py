@@ -107,3 +107,26 @@ def test_an_invalid_storage_policy_stops_the_cleanup(world: tuple[Settings, Path
     broken.write_text("{", encoding="utf-8")
     with pytest.raises(CleanupRefused, match="STORAGE_POLICY_INVALID"):
         storage_cleanup.preview(settings.model_copy(update={"storage_policy_path": str(broken)}), now=NOW)
+
+
+def test_an_empty_restore_folder_that_was_not_planned_stays(world: tuple[Settings, Path], tmp_path: Path,
+                                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    """A restore that runs now has made its folder and not yet written its script."""
+    settings, _ = world
+    temporary, original = tmp_path / "tmp", storage_cleanup.apply_purge
+    planned = _file(temporary / "pados-restore-dead" / "script.sql").parent
+    (temporary / "pados-restore-running").mkdir()
+    empty = temporary / "pados-restore-old"
+    empty.mkdir()
+    os.utime(empty, (OLD, OLD))
+
+    def purge(*arguments: object, **options: object) -> object:
+        (temporary / "pados-restore-later").mkdir()
+        return original(*arguments, **options)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(storage_cleanup, "apply_purge", purge)
+    now = datetime.now(UTC)
+    plan = storage_cleanup.preview(settings, now=now)
+    storage_cleanup.apply(settings, plan_hash=plan["plan_hash"], generated_at=plan["generated_at"], now=now)
+    assert not planned.exists() and not empty.exists()
+    assert sorted(path.name for path in temporary.iterdir()) == ["pados-restore-later", "pados-restore-running"]
