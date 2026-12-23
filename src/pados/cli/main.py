@@ -31,6 +31,7 @@ from pados.cli.model import model_app
 from pados.cli.model_measure import model_measure as _model_measure  # noqa: F401 - adds commands to model_app
 from pados.cli.node import node_app
 from pados.cli.runtime import runtime_app
+from pados.compute_node.device_registry import owner_directory
 from pados.dev_factory.cli import factory_app
 from pados.exclusive_inference.cli import exclusive_app
 from pados.logging_config import configure_logging, get_logger, resolve_log_level
@@ -1212,11 +1213,13 @@ def storage_move_backup(
 def _machine_store() -> Any:
     from pados.machines.inventory import InventoryStore
 
-    path = get_settings().machines_config
-    if not path:
+    settings = get_settings()
+    if settings.machines_config:
+        return InventoryStore(settings.machines_config)
+    if not os.environ.get("PADOS_CONFIG_FILE", "").strip():  # a checkout has no place of its own for it
         typer.echo("PADOS_MACHINES_CONFIG_REQUIRED", err=True)
         raise typer.Exit(2)
-    return InventoryStore(path)
+    return InventoryStore(owner_directory(settings) / "machines.json")
 
 
 def _machine_probe(store: Any, policy_path: str | None) -> Any:

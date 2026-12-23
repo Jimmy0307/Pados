@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from collections.abc import Callable
 from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 from typing import Any
 
 from pados.config import Settings
-from pados.install import backup, backup_crypto, backup_encrypted, backup_keys
+from pados.install import activation, backup, backup_crypto, backup_encrypted, backup_keys, backup_targets
 from pados.install.backup_errors import KEY_MESSAGES, BackupError
 from pados.install.backup_keys import KeySource
+from pados.install.envfile import CONFIG_FILE_KEY
 
 __all__ = ["BACKUP_FAILED", "RESTORE_FAILED", "BackupError", "add_arguments", "message", "run_backup", "run_restore"]
 BACKUP_FAILED = "The backup was not completed."
@@ -36,6 +38,8 @@ def add_arguments(saved: argparse.ArgumentParser, restored: argparse.ArgumentPar
     restored.add_argument("--from", dest="source", required=True, help="the backup")
     restored.add_argument("--suffix", required=True, help="databases are created as <name>_<suffix>")
     restored.add_argument("--files-to", required=True, help="a new directory for the stored files")
+    restored.add_argument("--activate", action="store_true",
+                          help="then use the restored data here: change config/pados.env and keep the old file")
     for item in (saved, restored):
         source = item.add_mutually_exclusive_group()
         source.add_argument("--passphrase-file", type=Path, default=None, help="read the passphrase from this file")
@@ -121,8 +125,25 @@ def run_backup(args: argparse.Namespace, settings_of: SettingsOf) -> dict[str, A
 
 
 def run_restore(args: argparse.Namespace, settings_of: SettingsOf) -> dict[str, Any]:
+    if not args.activate:
+        return _restore(args, settings_of(args))
+    if args.from_environment:
+        raise BackupError("ACTIVATE_NEEDS_AN_INSTALLATION")
+    settings, config = settings_of(args), Path(os.environ.get(CONFIG_FILE_KEY, ""))
+    backup_targets.check_suffix(args.suffix)  # it becomes part of a file name
+    activation.check(config, args.suffix)
+    refuse_while_running(settings)
+    result = _restore(args, settings)
+    try:
+        active = activation.activate(config, args.suffix, result["settings"])
+    except BackupError as error:  # the data is restored; only the switch is missing
+        return {**result, "activation": {"status": "NOT_ACTIVATED", "code": error.code}}
+    return {**result, "activation": active, "next": "Follow the checklist, then run: pados doctor"}
+
+
+def _restore(args: argparse.Namespace, settings: Settings) -> dict[str, Any]:
     source, files_to, tools = Path(args.source), Path(args.files_to), backup.Tools(args.pg_bin)
     if backup_encrypted.is_encrypted(source):
-        return backup_encrypted.restore(settings_of(args), source, _existing_key(args), suffix=args.suffix,
+        return backup_encrypted.restore(settings, source, _existing_key(args), suffix=args.suffix,
                                         files_to=files_to, tools=tools)
-    return backup.restore(settings_of(args), source, suffix=args.suffix, files_to=files_to, tools=tools)
+    return backup.restore(settings, source, suffix=args.suffix, files_to=files_to, tools=tools)

@@ -32,6 +32,7 @@ Usage: pados <command> [options]
              --without-projects leaves the project folders out
              --change-passphrase FILE  give an encrypted backup another passphrase
   restore    --from PATH --suffix NAME --files-to DIR  into new databases and a new directory
+             --activate  then use them here: changes config/pados.env, keeps the old file and lists what is left to do
              both: --pg-bin DIR when pg_dump / pg_restore are not on PATH; the passphrase is asked for at the terminal
              or read from --passphrase-file FILE / --passphrase-fd N; --use-recovery-key [--recovery-key-file FILE]
   version    show CLI, runtime and PADOS versions
