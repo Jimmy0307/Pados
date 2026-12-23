@@ -15,6 +15,8 @@
   request are validated against their schema.
 - Remote: the `malware_scanner` setting was accepted and ignored. It now runs ClamAV, and an unsupported value or a scan
   without a verdict is refused.
+- Restoring a backup set works when the PostgreSQL client programs are 17 or newer and the server is older (found by
+  the hosted CI: client 18, server 16).
 - `/health/ready` reports whether each configured optional projection loads (component C17). Prometheus alert rules in
   `deploy/observability/pados-alerts.yml`, not yet loaded by a real Prometheus.
 - Linux launcher `scripts/linux/start-pados.sh`; a CycloneDX SBOM in every npm runtime package.

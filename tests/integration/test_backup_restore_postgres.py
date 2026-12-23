@@ -45,7 +45,9 @@ def installation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Se
         _sql(settings, "postgres", f'CREATE DATABASE "{name}"')
         _sql(settings, name, "create table alembic_version (version_num text)",
              f"insert into alembic_version values ('rev{number}')", "create table notes (body text)",
-             f"insert into notes values ('memory {number}')")
+             f"insert into notes values ('memory {number}')",
+             # The same words as the setting that is dropped for older servers, but as data. They must survive.
+             "create table quoted (body text)", "insert into quoted values (E'a\\nSET transaction_timeout = 0;\\tb')")
     try:
         yield settings
     finally:
@@ -61,6 +63,8 @@ def test_a_set_round_trips_into_new_databases_and_a_new_directory(installation: 
     restored = backup.restore(installation, tmp_path / "set", suffix="r1", files_to=tmp_path / "back", tools=TOOLS)
     assert _sql(installation, restored["databases"]["operational"], "select body from notes") == ["memory 0"]
     assert _sql(installation, restored["databases"]["corpus"], "select body from notes") == ["memory 1"]
+    assert _sql(installation, restored["databases"]["corpus"], "select body from quoted") == [
+        "a\nSET transaction_timeout = 0;\tb"]
     assert _sql(installation, installation.operational_database_name, "select body from notes") == []
     assert (tmp_path / "back" / "artifacts" / "ab" / "evidence.json").read_text(encoding="utf-8") == '{"kept": true}'
     with pytest.raises(BackupError, match="^RESTORE_DATABASE_EXISTS$"):

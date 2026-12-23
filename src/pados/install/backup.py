@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -33,6 +34,9 @@ SCHEMA = "pados.backup-set.v1"
 _SUFFIX = re.compile(r"^[a-z0-9_]{1,24}$")
 _LANE = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 _TIMEOUT = 3600
+_TRANSACTION_TIMEOUT_SINCE = 170000  # server_version_num of the first server that knows the parameter
+_TRANSACTION_TIMEOUT = b"\nSET transaction_timeout = 0;"
+_SCRIPT_HEADER_BYTES = 4096
 
 
 class BackupError(RuntimeError):
@@ -232,8 +236,7 @@ def restore(settings: Settings, source: Path, *, suffix: str, files_to: Path, to
     _create_databases(settings, list(names.values()))
     for item in manifest["databases"]:
         name = names[str(item["lane"])]
-        client.run(settings, "pg_restore", ["--dbname", name, "--no-owner", "--no-privileges", "--exit-on-error",
-                                             str(_safe(root, str(item["path"])))])
+        _load(client, settings, name, _safe(root, str(item["path"])))
         if _revision(settings, name) != item["revision"]:
             raise BackupError("RESTORE_REVISION_MISMATCH")
     target.mkdir(parents=True, mode=0o700)
@@ -245,6 +248,39 @@ def restore(settings: Settings, source: Path, *, suffix: str, files_to: Path, to
             raise BackupError("BACKUP_CONTENT_MISMATCH")
     return {"status": "RESTORED", "databases": names, "files_to": str(target), "files": len(manifest["files"]),
             "next": "Point the PADOS_*_DATABASE_NAME and store settings at these, then run: pados doctor"}
+
+
+def _load(client: Tools, settings: Settings, database: str, dump: Path) -> None:
+    """Load one dump. Client programs from 17 on always send ``SET transaction_timeout``, which an older server refuses.
+
+    For such a server the dump becomes an SQL script, that one line becomes a comment, and psql runs the script in one
+    transaction. The script holds the same data as the dump, so it lives in an owner-only directory and is removed."""
+    options = ["--no-owner", "--no-privileges"]
+    if _server_version(settings, database) >= _TRANSACTION_TIMEOUT_SINCE:
+        client.run(settings, "pg_restore", ["--dbname", database, *options, "--exit-on-error", str(dump)])
+        return
+    with tempfile.TemporaryDirectory(prefix="pados-restore-") as private:
+        script = Path(private) / "restore.sql"
+        client.run(settings, "pg_restore", [*options, "--file", str(script), str(dump)])
+        with script.open("r+b") as file:
+            header = file.read(_SCRIPT_HEADER_BYTES).partition(b"\nSELECT ")[0]  # the settings; no data comes before it
+            position = header.find(_TRANSACTION_TIMEOUT)
+            if position >= 0:
+                file.seek(position + 1)
+                file.write(b"--" + b" " * (len(_TRANSACTION_TIMEOUT) - 3))
+        client.run(settings, "psql", ["--dbname", database, "--no-psqlrc", "--quiet", "--single-transaction",
+                                      "--set", "ON_ERROR_STOP=1", "--file", str(script)])
+
+
+def _server_version(settings: Settings, database: str) -> int:
+    engine = create_engine(lane_settings(settings, database).database_url, connect_args={"connect_timeout": 5})
+    try:
+        with engine.connect() as connection:
+            return int(connection.execute(text("show server_version_num")).scalar_one())
+    except SQLAlchemyError:
+        raise BackupError("DATABASE_NOT_READABLE") from None
+    finally:
+        engine.dispose()
 
 
 def _create_databases(settings: Settings, names: list[str]) -> None:
