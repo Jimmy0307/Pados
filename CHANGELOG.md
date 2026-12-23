@@ -16,6 +16,11 @@
   imported again. A chat question that waited is checked again right before it is sent (`CHAT_SOURCES_CHANGED`). A model
   server counts as ready only if the program that answers is the one PADOS started, and stopping it also ends programs
   that it starts at the last moment.
+- **External integrations** (外部整合) page and `GET /control/integrations`, read only: what is configured, missing or refused
+  for Entra ID, Google, the enterprise gateway, WebAuthn, ClamAV, private documents and model APIs, what each was tested
+  with, and configuration templates.
+- `scripts/acceptance/external_acceptance.py` and `docs/operations/EXTERNAL_ACCEPTANCE_RUNBOOK.md`: your own acceptance of a
+  real service, with an evidence file. A stand-in can only end as `SIMULATED_PASS`.
 - **Security review, third round.** A restored database never goes on naming a folder of the original installation, also
   when that folder was empty. Places in a backup manifest cannot leave the restored files. Installations with a very long
   database name can be restored. A gateway call is checked before every retry, and an answer that is kept in the history

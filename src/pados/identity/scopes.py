@@ -46,6 +46,7 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/chat/messages/{message_id}/stream",  # a view of a saved answer
     "/control/chat/models",
     "/control/health",  # no control_auth at all (public); listed so the UI contract is complete
+    "/control/integrations",  # what is configured and what is missing; names and codes only, and nothing is contacted
     "/control/jobs",
     "/control/jobs/{job_id}",
     "/control/jobs/{job_id}/artifacts",

@@ -159,6 +159,10 @@ class ProviderClient:
             self._keys = fresh
         return fresh
 
+    def published_key_ids(self) -> tuple[str, ...]:
+        """The ids of the usable signing keys the provider publishes now (one fetch; used by the live acceptance)."""
+        return tuple(sorted(self._fetch_keys().keys))
+
     def signing_key(self, kid: str) -> RsaPublicKey:
         """The key for ``kid`` from the cache, else after exactly one refetch; otherwise a refusal."""
         with self._lock:

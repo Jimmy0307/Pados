@@ -236,6 +236,7 @@ Route classification (kept in step with `scopes.py`; 57 `control_auth` routes af
 | GET | `/control/projects/{project_id}/work` | allowed | allowed | Product work loop read (projection only) |
 | GET | `/control/projects/{project_id}/work-map` | allowed | allowed | Work Map read (projection only) |
 | GET | `/control/resources` | allowed | allowed | Resources read: measured or UNKNOWN metrics and a cleanup preview; it deletes nothing |
+| GET | `/control/integrations` | allowed | allowed | External integrations read: configured, missing or refused, with templates; never a value of a secret |
 | GET | `/control/providers` | allowed | allowed | Providers read: reachable vs authorized-and-measured states; never a key value |
 | GET | `/control/providers/{provider_id}` | allowed | allowed | Providers read |
 | POST | `/control/providers/{provider_id}/diagnostics` | allowed | allowed | Observes health, discovery and identity; writes only content-free attempt receipts |
