@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -17,6 +18,8 @@ from pados.identity.errors import IdentityError
 from pados.identity.sessions import MAX_ACTIVE_DEVICES, IdentityService
 from pados.identity.store import IdentityStore
 from pados.identity.tokens import digest
+from pados.lifecycle import durable
+from tests.windows_links import create_link_or_skip
 
 
 class Clock:
@@ -188,3 +191,41 @@ def test_sessions_that_end_by_themselves_are_found_once_each(service: IdentitySe
     assert expired_sessions(service, service.store.load())[0].reason == "CONTROL_TOKEN_CHANGED"
     service.revoke_device(paired.device.device_id)
     assert expired_sessions(service, service.store.load()) == []
+
+
+@pytest.mark.parametrize("value", ["raw-session-id-of-a-caller", "ABCDEF012345", "0123456789ab\n", ""])
+def test_only_a_short_hash_is_written_as_the_session(tmp_path: Path, value: str) -> None:
+    audit = IdentityAudit(tmp_path / "identity")
+    audit.granted(AuditEvent(EventType.SESSION_CREATED, session_ref=value),
+                  AuditEvent(EventType.SESSION_CREATED, session_ref="0123456789ab"))
+    assert [row["session_ref"] for row in _rows(audit)] == [None, "0123456789ab"]
+
+
+@pytest.mark.parametrize("hard", [False, True])
+def test_a_link_in_the_place_of_the_spool_file_is_refused(tmp_path: Path, hard: bool) -> None:
+    audit, outside = IdentityAudit(tmp_path / "identity"), tmp_path / "outside.txt"
+    audit.granted(AuditEvent(EventType.PAIRING_CODE_CREATED))
+    active = audit.spool.directory / "events.jsonl"
+    active.unlink()
+    outside.write_bytes(b"")
+    if hard:
+        os.link(outside, active)
+    else:
+        create_link_or_skip(outside, active, directory=False)
+    with pytest.raises(IdentityError, match="^IDENTITY_AUDIT_UNAVAILABLE$"):
+        audit.granted(AuditEvent(EventType.PAIRING_CODE_CREATED))
+    assert outside.read_bytes() == b""
+
+
+def test_a_new_spool_file_and_a_new_batch_are_durable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    audit, flushed = IdentityAudit(tmp_path / "identity"), list[tuple[str, int]]()
+
+    def flush(path: Path) -> None:
+        flushed.append((path.name, len(list(path.glob("*.jsonl")))))
+
+    monkeypatch.setattr(durable, "_flush", flush)
+    audit.granted(AuditEvent(EventType.PAIRING_CODE_CREATED))
+    assert flushed == [(tmp_path.name, 0), ("identity", 0), ("audit", 1)]
+    audit.granted(AuditEvent(EventType.PAIRING_CODE_CREATED))  # no new name, so nothing to flush but the file
+    assert len(flushed) == 3
+    assert len(audit.spool.batches()) == 1 and flushed[3:] == [("audit", 1)]
