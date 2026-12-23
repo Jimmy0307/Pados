@@ -25,6 +25,8 @@ from pados.web import WEB_VERSION
 
 MAX_PAGE_SIZE = 100
 PUBLIC_SCHEMA = "public"
+# The explorer asks for no credential, so it never shows conversations, which can quote classified documents, or who signed in.
+PROTECTED_TABLES = frozenset({"chat_conversations", "chat_messages", "identity_audit_events"})
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _SECRET_NAME = re.compile(
     r"(?:password|passwd|secret|api[_-]?key|credential|connection[_-]?string|private[_-]?key|(?:^|[_-])token(?:$|[_-]))",
@@ -72,6 +74,8 @@ def _reflect_table(engine: Engine, schema: str, table_name: str) -> Table:
     table_name = _validate_identifier(table_name, "table")
     if schema != PUBLIC_SCHEMA or table_name not in _public_tables(engine):
         raise UnknownTableError("table is not available in the read-only explorer")
+    if table_name in PROTECTED_TABLES:
+        raise UnknownTableError("this table holds protected content and is not shown in the explorer")
     metadata = MetaData()
     return Table(table_name, metadata, schema=schema, autoload_with=engine)
 

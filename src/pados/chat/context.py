@@ -8,10 +8,10 @@ Whatever it returns is untrusted text to the model and evidence to the reader.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
-from typing import Protocol
+from typing import Any, Protocol
 
 from pados.chat.key_like import is_key_like
 from pados.control import project_documents
@@ -73,6 +73,11 @@ class RetrievedContext:
 
 class ContextSource(Protocol):
     def retrieve(self, request: ContextRequest) -> RetrievedContext: ...
+
+    def still_allowed(self, project_id: str, sources: Sequence[Mapping[str, Any]],
+                      classification: DataClassification) -> list[bool]:
+        """For each source an earlier answer used, as it was recorded: may text that repeats it be sent now?"""
+        ...
 
 
 def split_passages(document: str, sha256: str, content: str) -> list[Passage]:
@@ -154,6 +159,11 @@ class ProjectMarkdownSource:
         if request.mode == SELECTED:  # in a search, a document without a match is not a truncation
             omissions += [Omission(name, OVER_BUDGET) for name in left_out]
         return RetrievedContext(_join(item for index, item in enumerate(passages) if index in chosen), tuple(omissions))
+
+    def still_allowed(self, project_id: str, sources: Sequence[Mapping[str, Any]],
+                      classification: DataClassification) -> list[bool]:
+        """Files have the project's own level. A knowledge document cannot be checked here, so it is refused."""
+        return [item.get("document_id") is None for item in sources]
 
     @staticmethod
     def _read(root: project_documents.ProjectRoot, name: str) -> list[Passage] | Omission:

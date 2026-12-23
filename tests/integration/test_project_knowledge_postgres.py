@@ -334,3 +334,22 @@ def test_the_purge_takes_the_file_name_an_operator_import_recorded(engine: Engin
     preview = knowledge.removal_preview(project, document)
     knowledge.remove(project, document, confirmation=preview["confirmation"], actor="t")
     assert _one(engine, "SELECT count(*) FROM corpus_sources WHERE relative_path = :n", n=name) == 0
+
+
+def test_failed_imports_that_keep_their_copy_share_one_limit_and_cancelling_frees_it(
+        engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without it, each upload that needs OCR on a computer without OCR would stay on the disk for ever."""
+    def fail(*_: Any) -> Any:
+        raise KnowledgeError("OCR_ENGINE_NOT_INSTALLED")
+
+    monkeypatch.setattr(service_module, "extract", fail)
+    knowledge, project, other = service(engine, tmp_path), new_project(engine), new_project(engine)
+    held = _one(engine, "SELECT coalesce(sum(file_size), 0) FROM corpus_knowledge_jobs WHERE kind = 'IMPORT' AND "
+                        "(status IN ('QUEUED', 'RUNNING') OR (status = 'FAILED' AND retryable))")
+    kept = add(knowledge, project, "a.md", f"x {uuid4()}")
+    monkeypatch.setattr(service_module.jobs, "MAX_STAGED_BYTES", int(held) + 60)
+    copies = len(list(tmp_path.iterdir()))
+    assert _code(lambda: add(knowledge, other, "b.md", f"y {uuid4()}")) == "KNOWLEDGE_STAGING_FULL"
+    assert len(list(tmp_path.iterdir())) == copies == 1
+    knowledge.cancel(project, kept["id"])
+    assert add(knowledge, other, "b.md", f"y {uuid4()}")["error_code"] == "OCR_ENGINE_NOT_INSTALLED"

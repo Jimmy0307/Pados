@@ -7,6 +7,7 @@ A paired browser may read and may check a backup. Deleting is for the control to
 """
 from collections.abc import Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -46,6 +47,14 @@ def _guarded(call: Callable[[], dict[str, Any]]) -> dict[str, Any]:
         raise HTTPException(503, detail="DATABASE_UNAVAILABLE") from error
 
 
+def shown_path(path: Path) -> str:
+    """The folder as the terminal commands of the page can use it, without naming the person's account."""
+    try:
+        return f"$HOME/{path.resolve().relative_to(Path.home().resolve()).as_posix()}"
+    except ValueError:
+        return str(path)
+
+
 def logs_view(settings: Settings) -> dict[str, Any]:
     status = log_status(settings)
     found: dict[str, dict[str, Any]] = {}
@@ -53,7 +62,7 @@ def logs_view(settings: Settings) -> dict[str, Any]:
         row = found.setdefault(segment.component, {"component": segment.component, "files": 0, "bytes": 0})
         row["files"], row["bytes"] = row["files"] + 1, row["bytes"] + segment.path.stat().st_size
     policy = status.policy
-    return {"directory": str(policy.directory), "max_bytes": policy.max_bytes, "max_files": policy.files,
+    return {"directory": shown_path(policy.directory), "max_bytes": policy.max_bytes, "max_files": policy.files,
             "limit_per_component_bytes": policy.max_bytes * policy.files, "components": list(found.values()),
             "earlier_files": len(status.other_files),
             "settings": ["PADOS_LOG_DIR", "PADOS_LOG_MAX_BYTES", "PADOS_LOG_FILES"]}
@@ -127,7 +136,7 @@ def register_operations_control_routes(app: FastAPI, settings: Settings, control
     @app.get("/control/operations/backups")
     def operations_backups(_: ControlAuth) -> dict[str, Any]:
         root = backup_sets.backup_root(settings)
-        return _guarded(lambda: {"directory": str(root), "cold_storage_configured": bool(settings.cold_storage_root),
+        return _guarded(lambda: {"directory": shown_path(root), "cold_storage_configured": bool(settings.cold_storage_root),
                                  "listing": backup_sets.list_sets(root)})
 
     @app.post("/control/operations/backups/{name}/verify")

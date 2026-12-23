@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from pados.chat.context import ContextRequest, Passage, RetrievedContext
+from pados.chat.history import Turn
 from pados.enterprise.classification import DataClassification
 from pados.runtime_plane.tokens import MESSAGE_OVERHEAD, estimate_messages, estimate_tokens
 
@@ -20,6 +21,7 @@ SAFETY = 0.9  # the estimate may be low for unusual text
 CONTEXT_SHARE = 0.65  # of what remains after the question
 SOURCE_OVERHEAD = 40
 SNIPPET_CHARS = 400
+EARLIER_TURNS = "conversation"
 SYSTEM = (
     "You answer questions about one software project inside PADOS. Your answer is shown as unverified model output.\n"
     "You have no tools. You cannot run anything, change files, approve, or contact anyone; never claim that you did. "
@@ -33,12 +35,6 @@ _ATTRIBUTE = re.compile(r'["<>\s]+')
 
 class QuestionTooLong(Exception):
     pass
-
-
-@dataclass(frozen=True)
-class Turn:
-    question: str
-    answer: str
 
 
 @dataclass(frozen=True)
@@ -72,7 +68,7 @@ def _history(turns: list[Turn], budget: int) -> tuple[list[dict[str, str]], int]
 
 def build_prompt(*, question: str, turns: list[Turn], window: int, max_output: int, project_id: str, mode: str,
                  documents: tuple[str, ...], classification: DataClassification,
-                 retrieve: Callable[[ContextRequest], RetrievedContext]) -> Prompt:
+                 retrieve: Callable[[ContextRequest], RetrievedContext], held_turns: int = 0) -> Prompt:
     usable = int(window * SAFETY) - max_output - estimate_tokens(SYSTEM) - MESSAGE_OVERHEAD
     left = usable - estimate_tokens(question) - MESSAGE_OVERHEAD
     if left < 0:
@@ -81,6 +77,8 @@ def build_prompt(*, question: str, turns: list[Turn], window: int, max_output: i
     found = retrieve(ContextRequest(project_id, question, mode, documents, budget, classification))
     sources: list[dict[str, Any]] = []
     omitted = [{"document": item.document, "reason": item.reason} for item in found.omissions]
+    if held_turns:
+        omitted.append({"document": f"{EARLIER_TURNS} ({held_turns})", "reason": "HISTORY_NOT_PERMITTED"})
     blocks: list[str] = []
     for item in found.passages:  # the budget is this module's promise, whatever a source returns
         label = f"S{len(sources) + 1}"
@@ -100,6 +98,6 @@ def build_prompt(*, question: str, turns: list[Turn], window: int, max_output: i
     omitted = list({(item["document"], item["reason"]): item for item in omitted}.values())
     tokens = estimate_messages(messages)
     return Prompt(messages, {
-        "mode": mode, "sources": sources, "omitted": omitted, "history_turns": len(history) // 2,
+        "mode": mode, "classification": classification.value, "sources": sources, "omitted": omitted, "history_turns": len(history) // 2,
         "history_dropped": dropped, "window": window, "reserved_for_answer": max_output,
         "estimated_input_tokens": tokens, "truncated": bool(omitted or dropped)}, tokens)

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Collection, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -174,6 +174,17 @@ class KnowledgeService:
         with self._session() as session:
             return _effective(documents.evidence(session, project, documents.uuid_or_missing(evidence_id)), level)
 
+    def levels(self, project_id: str, *, document_ids: Collection[str],
+               hashes: Collection[str]) -> dict[str, DataClassification]:
+        """The level of each document id and content hash this project knows; what is missing is not in its knowledge."""
+        project, level = self._project(project_id)
+        ids = [documents.uuid_or_missing(item) for item in document_ids]
+        found: dict[str, DataClassification] = {}
+        with self._session() as session:
+            for key, recorded in documents.levels(session, project, identities=ids, hashes=list(hashes)):
+                found[key] = max(found.get(key, level), recorded, key=lambda item: item.rank)
+        return found
+
     def search(self, project_id: str, query: str, *, ceiling: DataClassification, limit: int) -> dict[str, Any]:
         project, level = self._project(project_id)
         with self._session() as session:
@@ -262,6 +273,7 @@ class KnowledgeService:
             raise KnowledgeError("KNOWLEDGE_REQUEST_INVALID")
         with self._session() as session:
             jobs.assert_capacity(session, project)
+            jobs.assert_staging_room(session)
             level = request.classification or floor
             if target:  # a new version keeps the level of its document; only the classification route changes it
                 current = DataClassification(documents.association(session, project, target)["classification"])

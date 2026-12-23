@@ -134,7 +134,7 @@ def revoke_without_database(ctx: identity.Context, browser: identity.Browser, cl
 
 def cleanup(ctx: identity.Context, browser: identity.Browser) -> None:
     runtime = ctx.root / "runtime" / "local"
-    logs = Path(read(browser, "summary")["logs"]["directory"])
+    logs = Path(read(browser, "summary")["logs"]["directory"].replace("$HOME", str(Path.home()), 1))
     old = [expired(runtime / "cache" / "old.bin"), expired(logs / "api-2024-01-01T00-00-00-000Z.err.log")]
     owners_file = expired(logs / "my-notes.txt")
     evidence = {path: path.stat().st_size for path in (runtime / "artifacts").rglob("*") if path.is_file()}

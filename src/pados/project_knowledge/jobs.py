@@ -22,6 +22,8 @@ from pados.project_knowledge.errors import CODES, KnowledgeError
 
 MAX_OPEN_JOBS = 20
 STALE_SECONDS = 180
+# Copies kept for waiting, running and retryable imports of the whole installation. A person frees room with "cancel".
+MAX_STAGED_BYTES = 1024 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -55,9 +57,19 @@ def assert_capacity(session: Session, project: UUID) -> None:
         raise KnowledgeError("KNOWLEDGE_QUEUE_FULL")
 
 
+def assert_staging_room(session: Session, size: int = 0) -> None:
+    kept = session.execute(text(
+        "SELECT coalesce(sum(file_size), 0) FROM corpus_knowledge_jobs WHERE kind = 'IMPORT' "
+        "AND (status IN ('QUEUED', 'RUNNING') OR (status = 'FAILED' AND retryable))")).scalar_one()
+    if kept + size >= MAX_STAGED_BYTES:
+        raise KnowledgeError("KNOWLEDGE_STAGING_FULL")
+
+
 def insert(session: Session, project: UUID, job: NewJob, *, identity: UUID | None = None) -> UUID:
     lock_project(session, project, "jobs")  # so that uploads ending together cannot pass the limit together
     assert_capacity(session, project)
+    if job.kind == "IMPORT":
+        assert_staging_room(session, job.file_size or 0)
     identity = identity or uuid4()
     session.execute(text(
         "INSERT INTO corpus_knowledge_jobs(id, project_id, kind, status, stage, file_name, file_size, content_hash, "

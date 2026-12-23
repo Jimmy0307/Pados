@@ -8,6 +8,7 @@ from sqlalchemy import inspect
 from sqlalchemy.exc import NoResultFound
 from sqlalchemy.orm import Session
 
+from pados.local_request import is_local_request
 from pados.config import Settings
 from pados.db import get_engine
 from pados.web import service
@@ -15,8 +16,7 @@ from pados.web.schemas import HealthResponse, MemoryListResponse, ProjectListRes
 
 
 def _local_only(request: Request, settings: Settings) -> None:
-    client_host = request.client.host if request.client else ""
-    if client_host not in {"127.0.0.1", "::1", "localhost", "testclient"}:
+    if not is_local_request(request):
         raise HTTPException(status_code=403, detail="local web control center only")
     if settings.api_host not in {"127.0.0.1", "localhost"}:
         raise HTTPException(status_code=503, detail="web control center requires localhost binding")

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { translator, type Locale, type Translate } from "./i18n";
+import { authorizedInit, type ControlAuth } from "./control-auth";
 import { actionKey, describeFailure, HttpError, requestJson, singleFlight, type RequestOutcome } from "./http";
 
 export type Project = {
@@ -448,12 +449,11 @@ export function retryBatch(projectId: string, batchId: string): Promise<Record<s
   return request(corpusPath(projectId, `batches/${encodeURIComponent(batchId)}/retry`), { method: "POST" });
 }
 
-export function searchCorpus(projectId: string, query: string): Promise<{ results: SearchResult[]; result_count: number }> {
-  return request(`/api/projects/${encodeURIComponent(projectId)}/corpus/search`, {
+export function searchCorpus(auth: ControlAuth, projectId: string, query: string): Promise<{ results: SearchResult[]; result_count: number }> {
+  return request(`/api/projects/${encodeURIComponent(projectId)}/corpus/search`, authorizedInit(auth, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ query, limit: 25 }),
-  });
+  }));
 }
 
 export function getEvidence(projectId: string, evidenceId: string): Promise<{ evidence: Record<string, unknown> }> {

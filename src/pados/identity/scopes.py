@@ -30,6 +30,12 @@ RouteKey = tuple[str, str]
 
 # What a paired browser may call (the Control Center's own needs). Grouped by surface; keep each list sorted.
 _SESSION_READS: Final[tuple[str, ...]] = (
+    # The corpus workspace's document reads: the same text the knowledge routes below give a paired browser.
+    "/api/corpus/documents/{document_id}",
+    "/api/corpus/documents/{document_id}/pages/{page_number}",
+    "/api/corpus/documents/{document_id}/versions",
+    "/api/corpus/evidence/{evidence_span_id}",
+    "/api/projects/{project_id}/corpus/documents",
     "/control/approvals",
     "/control/approvals/{approval_id}",
     "/control/decisions",  # projection only (every waiting decision and where it is decided)
@@ -95,6 +101,7 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/memory/search",
 )
 _SESSION_WRITES: Final[tuple[str, ...]] = (
+    "/api/projects/{project_id}/corpus/search",  # a ranked read
     "/control/approvals",
     "/control/approvals/{approval_id}/approve",  # a ResultCandidate approval still needs WebAuthn step-up
     "/control/approvals/{approval_id}/reject",

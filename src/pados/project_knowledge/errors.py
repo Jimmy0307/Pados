@@ -26,6 +26,7 @@ CODES: Final = MappingProxyType({
     "KNOWLEDGE_JOB_NOT_RETRYABLE": (409, False),
     "KNOWLEDGE_JOB_NOT_CANCELLABLE": (409, False),
     "KNOWLEDGE_QUEUE_FULL": (429, True),
+    "KNOWLEDGE_STAGING_FULL": (429, True),
     # files
     "KNOWLEDGE_FILE_NAME_INVALID": (422, False),
     "KNOWLEDGE_FILE_EMPTY": (422, False),

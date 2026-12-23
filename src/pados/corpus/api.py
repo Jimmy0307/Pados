@@ -8,6 +8,7 @@ from typing import Annotated, Any, cast
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, Field
 
+from pados.local_request import is_local_request
 from pados.config import Settings
 
 from . import operator
@@ -34,8 +35,7 @@ class SearchRequest(BaseModel):
 
 
 def _local_only(request: Request, settings: Settings) -> None:
-    client_host = request.client.host if request.client else ""
-    if client_host not in {"127.0.0.1", "::1", "localhost", "testclient"}:
+    if not is_local_request(request):
         raise HTTPException(status_code=403, detail={"code": "LOCAL_ONLY", "message": "Corpus operator API is local-only"})
     if settings.api_host not in {"127.0.0.1", "localhost"}:
         raise HTTPException(status_code=503, detail={"code": "LOCAL_BINDING_REQUIRED", "message": "Corpus operator API requires localhost binding"})
@@ -55,8 +55,13 @@ def register_corpus_routes(
     app: FastAPI,
     settings: Settings,
     *,
+    content_auth: Any,
     include_project_routes: bool = True,
 ) -> None:
+    """``content_auth`` is the control plane's dependency. It guards every route that can return document text or names:
+    documents imported in the browser carry a classification, so being on this computer is not enough to read them."""
+    content = [content_auth]
+
     def guard(request: Request) -> None:
         _local_only(request, settings)
 
@@ -142,7 +147,7 @@ def register_corpus_routes(
         guard(request)
         return _call(operator.retry_batch, project_id, batch_id)
 
-    @app.get("/api/projects/{project_id}/corpus/documents")
+    @app.get("/api/projects/{project_id}/corpus/documents", dependencies=content)
     def documents(
         project_id: str,
         request: Request,
@@ -152,27 +157,27 @@ def register_corpus_routes(
         guard(request)
         return _call(operator.list_documents, project_id, page=page, page_size=page_size)
 
-    @app.get("/api/corpus/documents/{document_id}")
+    @app.get("/api/corpus/documents/{document_id}", dependencies=content)
     def document(document_id: str, project_id: ProjectScope, request: Request) -> dict[str, Any]:
         guard(request)
         return _call(operator.get_document, project_id, document_id)
 
-    @app.get("/api/corpus/documents/{document_id}/versions")
+    @app.get("/api/corpus/documents/{document_id}/versions", dependencies=content)
     def document_versions(document_id: str, project_id: ProjectScope, request: Request) -> dict[str, Any]:
         guard(request)
         return _call(operator.get_document, project_id, document_id)
 
-    @app.get("/api/corpus/documents/{document_id}/pages/{page_number}")
+    @app.get("/api/corpus/documents/{document_id}/pages/{page_number}", dependencies=content)
     def document_page(document_id: str, page_number: int, project_id: ProjectScope, request: Request) -> dict[str, Any]:
         guard(request)
         return _call(operator.get_document_page, project_id, document_id, page_number)
 
-    @app.post("/api/projects/{project_id}/corpus/search")
+    @app.post("/api/projects/{project_id}/corpus/search", dependencies=content)
     def corpus_search(project_id: str, payload: SearchRequest, request: Request) -> dict[str, Any]:
         guard(request)
         return _call(operator.search, project_id, payload.query, limit=payload.limit)
 
-    @app.get("/api/corpus/evidence/{evidence_span_id}")
+    @app.get("/api/corpus/evidence/{evidence_span_id}", dependencies=content)
     def evidence(evidence_span_id: str, project_id: ProjectScope, request: Request) -> dict[str, Any]:
         guard(request)
         return _call(operator.get_evidence, project_id, evidence_span_id)

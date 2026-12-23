@@ -10,6 +10,7 @@ from sqlalchemy.exc import DataError, NoResultFound, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from pados import __version__
+from pados.local_request import is_local_request
 from pados.config import artifact_root, get_settings
 from pados.control import projections
 from pados.chat.routes import register_chat_routes
@@ -710,8 +711,7 @@ def create_app() -> FastAPI:
                          control_auth=Depends(control_auth))
 
     def integrated_local_guard(request: Request) -> None:
-        client_host = request.client.host if request.client else ""
-        if client_host not in {"127.0.0.1", "::1", "localhost", "testclient"}:
+        if not is_local_request(request):
             raise HTTPException(status_code=403, detail="local operator surfaces only")
         if settings.api_host not in {"127.0.0.1", "localhost"}:
             raise HTTPException(status_code=503, detail="operator surfaces require localhost binding")
@@ -769,7 +769,7 @@ def create_app() -> FastAPI:
         project = {**corpus_payload["project"], **web_payload["project"]}
         return {**corpus_payload, "project": project}
 
-    register_corpus_routes(app, settings, include_project_routes=False)
+    register_corpus_routes(app, settings, content_auth=Depends(control_auth), include_project_routes=False)
     register_web_routes(app, settings, include_project_routes=False)
     register_operations_routes(app, settings)
     register_operations_control_routes(app, settings, Depends(control_auth), session_scope, readiness_report)

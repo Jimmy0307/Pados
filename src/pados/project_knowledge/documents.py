@@ -159,6 +159,20 @@ def evidence(session: Session, project: UUID, evidence_id: UUID) -> dict[str, An
             "quote": row["normalized_text"][row["char_start"]:row["char_end"]], "text": row["normalized_text"]}
 
 
+def levels(session: Session, project: UUID, *, identities: list[UUID],
+           hashes: list[str]) -> list[tuple[str, DataClassification]]:
+    """The recorded level of each named document, and of each document that has (or had) the named content."""
+    rows = session.execute(text(
+        "SELECT CAST(id AS text) AS key, classification FROM corpus_project_documents "
+        "WHERE project_id = :p AND id = ANY(:d) UNION ALL "
+        "SELECT left(v.content_hash, 64), a.classification FROM corpus_project_documents a "
+        "JOIN corpus_project_document_versions m ON m.project_document_id = a.id "
+        "JOIN corpus_document_versions v ON v.id = m.document_version_id "
+        "WHERE a.project_id = :p AND left(v.content_hash, 64) = ANY(:h)"),
+        {"p": project, "d": identities, "h": hashes}).mappings()
+    return [(row["key"], DataClassification(row["classification"])) for row in rows]
+
+
 def _clean(value: str, limit: int) -> str:
     cleaned = value.strip()
     if len(cleaned) > limit or "\0" in cleaned:

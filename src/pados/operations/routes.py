@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException, Request
 from sqlalchemy.orm import Session
 
+from pados.local_request import is_local_request
 from pados.config import Settings
 from pados.corpus import operator as corpus_operator
 from pados.corpus.operator_config import operational_settings
@@ -17,8 +18,7 @@ from pados.operations import service
 
 def register_operations_routes(app: FastAPI, settings: Settings) -> None:
     def guard(request: Request) -> None:
-        host = request.client.host if request.client else ""
-        if host not in {"127.0.0.1", "::1", "localhost", "testclient"}:
+        if not is_local_request(request):
             raise HTTPException(status_code=403, detail="local operator surfaces only")
         if settings.api_host not in {"127.0.0.1", "localhost"}:
             raise HTTPException(status_code=503, detail="operator surfaces require localhost binding")

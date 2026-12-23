@@ -24,9 +24,10 @@ from sqlalchemy.orm import Session
 from pados.chat import store
 from pados.chat.context import OFF, ContextSource, ProjectMarkdownSource
 from pados.chat.generation import Generation, record_lost_call
+from pados.chat.history import sendable, turns_of
 from pados.chat.key_like import is_key_like
 from pados.chat.knowledge_source import Knowledge, KnowledgeSource, ProjectSources
-from pados.chat.prompt import Prompt, QuestionTooLong, Turn, build_prompt
+from pados.chat.prompt import Prompt, QuestionTooLong, build_prompt
 from pados.config import Settings
 from pados.control.product_errors import require_uuid
 from pados.enterprise.classification import DataClassification, parse_classification
@@ -38,7 +39,6 @@ from pados.runtime_plane.reservations import ReservationBook, process_alive
 
 SessionScope = Callable[[Settings], AbstractContextManager[Session]]
 DISCLAIMER = "UNVERIFIED_MODEL_OUTPUT"
-_IN_HISTORY = ("COMPLETE", "TRUNCATED")
 
 
 class ChatRefused(Exception):
@@ -49,21 +49,6 @@ class ChatRefused(Exception):
 
 def _identity() -> tuple[int, float]:
     return os.getpid(), float(psutil.Process().create_time())
-
-
-def turns_of(messages: list[dict[str, Any]], before: str | None = None) -> list[Turn]:
-    """Question and answer pairs with a finished answer; of several answers to one question, the last one."""
-    questions, answers = {}, {}
-    earlier = True
-    for item in messages:
-        if item["role"] == "user":
-            earlier = earlier and item["id"] != before  # a later answer may still belong to an earlier question
-            if earlier:
-                questions[item["id"]] = item["content"]
-        elif item["state"] in _IN_HISTORY and item["content"].strip():
-            answers[item["reply_to"]] = item["content"]
-    return [Turn(text, answers[key]) for key, text in questions.items()
-            if key in answers and not is_key_like(answers[key])]
 
 
 class ChatService:
@@ -218,7 +203,8 @@ class ChatService:
         plan = self._plan(request, found["project_id"], level)
 
         def build(chosen: CallPlan) -> Prompt:
-            return build_prompt(question=question, turns=turns, window=chosen.context_window,
+            kept, held = sendable(turns, self.source, found["project_id"], chosen.classification)
+            return build_prompt(question=question, turns=kept, held_turns=held, window=chosen.context_window,
                                 max_output=chosen.max_output_tokens, project_id=found["project_id"],
                                 mode=request.get("mode") or OFF, documents=tuple(request.get("documents") or ()),
                                 classification=chosen.classification, retrieve=self.source.retrieve)

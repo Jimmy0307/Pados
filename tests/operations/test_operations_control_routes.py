@@ -106,3 +106,11 @@ def test_equal_files_are_reported_and_a_remote_model_server_is_not_asked(tmp_pat
 def test_budget_states() -> None:
     states = [storage_usage._budget_state(used, limit) for used, limit in ((5, None), (None, 10), (5, 10), (9, 10), (11, 10))]
     assert states == ["NO_BUDGET", "UNKNOWN", "WITHIN_BUDGET", "NEAR_BUDGET", "OVER_BUDGET"]
+
+
+def test_a_folder_is_shown_without_the_name_of_the_account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pados.operations.control_routes import shown_path
+
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "somebody")
+    assert shown_path(tmp_path / "somebody" / "PADOS" / "backups") == "$HOME/PADOS/backups"
+    assert shown_path(tmp_path / "elsewhere") == str(tmp_path / "elsewhere")

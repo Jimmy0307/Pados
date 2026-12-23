@@ -319,3 +319,14 @@ def test_a_conversation_gets_only_its_own_project_and_only_its_level(engine: Eng
     found = KnowledgeSource(knowledge).retrieve(ContextRequest(mine, "turbine seal", SEARCH, (), 2000, LEVEL.INTERNAL))
     assert {item.document for item in found.passages} == {"open.md"} and "400 hours" in found.passages[0].text
     assert [item.reason for item in found.omissions] == [ABOVE_LEVEL]
+
+
+def test_levels_name_the_strictest_record_of_the_asking_project_only(engine: Engine, tmp_path: Path) -> None:
+    knowledge, body = service(engine, tmp_path), f"deal {uuid4().hex}"
+    digest = hashlib.sha256(body.encode()).hexdigest()
+    first, second = new_project(engine), new_project(engine)
+    document = add(knowledge, first, "deal.md", body)["document_id"]
+    knowledge.classify(first, document, LEVEL.CONFIDENTIAL, actor="t", may_lower=True)
+    assert knowledge.levels(first, document_ids=[document], hashes=[digest]) == {
+        document: LEVEL.CONFIDENTIAL, digest: LEVEL.CONFIDENTIAL}
+    assert knowledge.levels(second, document_ids=[document], hashes=[digest]) == {}

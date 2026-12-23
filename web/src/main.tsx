@@ -25,6 +25,8 @@ import {
 } from "./api";
 import { getAuthorizationEligibility } from "./authorization";
 import { ControlCenter } from "./control-center";
+import type { SessionAuth } from "./control-auth";
+import { useIdentity } from "./identity-panel";
 import { LocaleContext, useT, type Locale, type MessageKey } from "./i18n";
 import { LocaleSwitch, SetLocaleContext, usePageLocale } from "./i18n/page-locale";
 import { openedBySsoReturn } from "./sso-panel";
@@ -52,6 +54,11 @@ function App({ locale, onLocale }: LocaleProps) {
   const [error, setError] = useState<ApiError | null>(null);
   const [surface, setSurface] = useState<"operator" | "control">(() => (openedBySsoReturn() ? "control" : "operator"));  // back from SSO sign-in
 
+  // Document text needs this browser's paired session, like the Control Center; the batch workflow does not.
+  const identity = useIdentity();
+  const csrfToken = identity.view.phase === "paired" ? identity.view.session.csrfToken : "";
+  const session = useMemo<SessionAuth | null>(() => (csrfToken ? { kind: "session", csrfToken } : null), [csrfToken]);
+
   const activeProject = useMemo(() => projects.find((item) => item.id === projectId), [projects, projectId]);
 
   useEffect(() => {
@@ -73,7 +80,7 @@ function App({ locale, onLocale }: LocaleProps) {
     const [statusResponse, batchResponse, documentResponse] = await Promise.all([
       getCorpusStatus(projectId),
       listBatches(projectId),
-      listDocuments(projectId),
+      session ? listDocuments(projectId) : Promise.resolve({ documents: [] }),
     ]);
     setStatus(statusResponse.corpus);
     setBatches(batchResponse.batches);
@@ -89,7 +96,7 @@ function App({ locale, onLocale }: LocaleProps) {
     setResults([]);
     setEvidence(null);
     refresh().catch(setError);
-  }, [projectId]);
+  }, [projectId, session]);
 
   async function runAction(label: MessageKey, action: () => Promise<unknown>) {
     setBusy(label);
@@ -145,9 +152,9 @@ function App({ locale, onLocale }: LocaleProps) {
   }
 
   async function search() {
-    if (!projectId || !query.trim()) return;
+    if (!projectId || !session || !query.trim()) return;
     await runAction("corpus.busy.search", async () => {
-      const response = await searchCorpus(projectId, query.trim());
+      const response = await searchCorpus(session, projectId, query.trim());
       setResults(response.results);
     });
   }
@@ -235,18 +242,19 @@ function App({ locale, onLocale }: LocaleProps) {
 
           <section className="panel search-panel">
             <div className="section-heading"><div><p className="eyebrow">{t("corpus.search.eyebrow")}</p><h3>{t("corpus.search.title")}</h3></div><span className="ceiling">{t("corpus.search.deterministic")}</span></div>
-            <form className="search-bar" onSubmit={(event) => { event.preventDefault(); search().catch(setError); }}><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("corpus.search.placeholder")} aria-label={t("corpus.search.label")} /><button className="button primary" disabled={!query.trim() || !!busy}>{t("corpus.search.submit")}</button></form>
+            <form className="search-bar" onSubmit={(event) => { event.preventDefault(); search().catch(setError); }}><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("corpus.search.placeholder")} aria-label={t("corpus.search.label")} /><button className="button primary" disabled={!query.trim() || !session || !!busy}>{t("corpus.search.submit")}</button></form>
+            {!session && identity.view.phase !== "loading" && <PairFirst onOpen={() => setSurface("control")} />}
             <div className="results">{results.map((result) => <article className="result-card" key={result.evidence_span_id}><div className="result-meta"><span>{result.source_filename}</span><span>{t("corpus.search.page", { page: result.page_number })}</span><button className="link-button" onClick={() => getEvidence(projectId, result.evidence_span_id).then((response) => setEvidence(response.evidence)).catch(setError)}>{t("corpus.search.open")}</button></div><p>{result.matched_excerpt}</p><small>{t("corpus.search.explain", { method: String(result.match_explanation.method), id: result.evidence_span_id.slice(0, 8) })}</small></article>)}{query && !results.length && <p className="empty">{t("corpus.search.none")}</p>}</div>
           </section>
 
           <section className="panel documents-panel">
             <div className="section-heading"><div><p className="eyebrow">{t("corpus.docs.eyebrow")}</p><h3>{t("corpus.docs.title")}</h3></div><span className="ceiling">{t("corpus.docs.scoped")}</span></div>
-            <div className="document-grid">{documents.map((document) => <div className="document-card" key={document.id}><span className="doc-type">PDF</span><strong>{document.canonical_title || t("corpus.docs.untitled")}</strong><small>{t("corpus.docs.size", { pages: document.pages || 0, chunks: document.chunks || 0 })}</small><StateBadge state={document.status || "PUBLISHED"} /></div>)}{!documents.length && <p className="empty">{t("corpus.docs.empty")}</p>}</div>
+            <div className="document-grid">{documents.map((document) => <div className="document-card" key={document.id}><span className="doc-type">PDF</span><strong>{document.canonical_title || t("corpus.docs.untitled")}</strong><small>{t("corpus.docs.size", { pages: document.pages || 0, chunks: document.chunks || 0 })}</small><StateBadge state={document.status || "PUBLISHED"} /></div>)}{!session && identity.view.phase !== "loading" && <PairFirst onOpen={() => setSurface("control")} />}{session && !documents.length && <p className="empty">{t("corpus.docs.empty")}</p>}</div>
           </section>
         </section>
       </main>
       ) : (
-        <ControlCenter onBack={() => setSurface("operator")} />
+        <ControlCenter onBack={() => { setSurface("operator"); void identity.refresh(); }} />
       )}
       {evidence && <div className="drawer-backdrop" role="presentation" onClick={() => setEvidence(null)}><aside className="evidence-drawer" role="dialog" aria-modal="true" aria-label={t("corpus.evidence.label")} onClick={(event) => event.stopPropagation()}><div className="section-heading"><div><p className="eyebrow">{t("corpus.evidence.eyebrow")}</p><h3>{t("corpus.evidence.title")}</h3></div><button className="icon-button" onClick={() => setEvidence(null)} aria-label={t("corpus.evidence.close")}>×</button></div><pre>{JSON.stringify(evidence, null, 2)}</pre></aside></div>}
     </div>
@@ -255,6 +263,11 @@ function App({ locale, onLocale }: LocaleProps) {
 
 function Metric({ label, value, accent = false }: { label: string; value?: number; accent?: boolean }) {
   return <div className={`metric panel ${accent ? "accent" : ""}`}><span>{label}</span><strong>{value ?? "—"}</strong></div>;
+}
+
+function PairFirst({ onOpen }: { onOpen: () => void }) {
+  const t = useT();
+  return <p className="microcopy">{t("corpus.pairFirst")} <button className="link-button" type="button" onClick={onOpen}>{t("corpus.pairOpen")}</button></p>;
 }
 
 function PolicyRow({ label, value }: { label: string; value: string }) {

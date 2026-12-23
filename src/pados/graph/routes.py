@@ -5,6 +5,7 @@ from typing import Annotated, Any
 
 from fastapi import FastAPI, HTTPException, Query, Request
 
+from pados.local_request import is_local_request
 from pados.config import Settings
 from pados.control.security import assert_request_safe, authorize_token
 from pados.db import session_scope
@@ -29,8 +30,7 @@ def register_graph_routes(app: FastAPI, settings: Settings) -> None:
     graph_settings = settings.model_copy(update={"db_name": settings.operational_database_name})
 
     def guard(request: Request) -> None:
-        client_host = request.client.host if request.client else ""
-        if client_host not in {"127.0.0.1", "::1", "localhost", "testclient"}:
+        if not is_local_request(request):
             raise HTTPException(status_code=403, detail={"code": "LOCAL_ONLY", "message": "graph API is local-only"})
         if settings.api_host not in {"127.0.0.1", "localhost"}:
             raise HTTPException(status_code=503, detail={"code": "LOCAL_BINDING_REQUIRED", "message": "graph API requires localhost binding"})

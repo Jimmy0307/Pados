@@ -95,7 +95,12 @@ def test_the_deliberate_denials() -> None:
 
 def test_the_allowlist_is_only_get_and_post_of_the_control_center_contract() -> None:
     assert {method for method, _ in SESSION_ALLOWED} == {"GET", "POST"}
-    assert all(path.startswith(("/control/", "/memory/search")) for _, path in SESSION_ALLOWED)
+    # The corpus document reads outside /control answered without any credential before; now they need one.
+    corpus = {path for _, path in SESSION_ALLOWED if path.startswith("/api/")}
+    assert corpus == {"/api/projects/{project_id}/corpus/documents", "/api/projects/{project_id}/corpus/search",
+                      "/api/corpus/documents/{document_id}", "/api/corpus/documents/{document_id}/versions",
+                      "/api/corpus/documents/{document_id}/pages/{page_number}", "/api/corpus/evidence/{evidence_span_id}"}
+    assert all(path.startswith(("/control/", "/memory/search")) for _, path in SESSION_ALLOWED if path not in corpus)
     assert ("GET", "/memory/search") in SESSION_ALLOWED
     assert not any(path.startswith("/memory/facts") for _, path in SESSION_ALLOWED)
     # The product work loop (integrated from feat/product-work-loop-ui-20261116) is part of the session contract.

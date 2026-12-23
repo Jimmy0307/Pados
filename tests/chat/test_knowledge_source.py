@@ -2,12 +2,14 @@
 """What of the knowledge base may reach a model: only the authorized level, only current text, never a key."""
 from __future__ import annotations
 
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 import pytest
 
 from pados.chat.context import KEY_LIKE_TEXT, SEARCH, SELECTED, ContextRequest, Omission, Passage, RetrievedContext
-from pados.chat.knowledge_source import ABOVE_LEVEL, KNOWLEDGE, UNAVAILABLE, KnowledgeSource, ProjectSources
+from pados.chat.history import Turn, sendable
+from pados.chat.knowledge_source import ABOVE_LEVEL, FILE_ABOVE_LEVEL, KNOWLEDGE, UNAVAILABLE, KnowledgeSource, ProjectSources
 from pados.chat.prompt import build_prompt
 from pados.enterprise.classification import DataClassification
 from pados.project_knowledge.errors import KnowledgeError
@@ -38,6 +40,13 @@ class FakeKnowledge:
             raise KnowledgeError("KNOWLEDGE_NOT_FOUND")
         return self.items[evidence_id]
 
+    def levels(self, project_id: str, *, document_ids: Collection[str], hashes: Collection[str]) -> dict[str, LEVEL]:
+        if self.error:
+            raise KnowledgeError(self.error)
+        known = [item for key, item in self.items.items() if key not in self.gone]
+        return {key: LEVEL(item["classification"]) for item in known for key in (item["document_id"], item["content_hash"])
+                if key in {*document_ids, *hashes}}
+
 
 class Files:
     def __init__(self, *texts: str) -> None:
@@ -51,6 +60,9 @@ class Files:
             if sum(item.tokens for item in kept) + passage.tokens <= self.room:
                 kept.append(passage)
         return RetrievedContext(tuple(kept))
+
+    def still_allowed(self, project_id: str, sources: Sequence[Mapping[str, Any]], classification: LEVEL) -> list[bool]:
+        raise AssertionError("the knowledge base decides")
 
 
 def ask(mode: str = SEARCH, tokens: int = 1000) -> ContextRequest:
@@ -106,3 +118,48 @@ def test_files_and_knowledge_share_the_room_and_never_pass_it(texts: tuple[str, 
     found = ProjectSources(Files(*texts), KnowledgeSource(FakeKnowledge(*long))).retrieve(ask(tokens=400))
     assert sum(item.tokens for item in found.passages) <= 400
     assert any(item.place for item in found.passages) and (not texts or any(item.place is None for item in found.passages))
+
+
+def _turns(*documents: str, level: str | None = "INTERNAL") -> list[Turn]:
+    return [Turn(f"q{item}", f"quotes {item}", level, ({"document_id": item, "sha256": "a" * 64},)) for item in documents]
+
+
+def _sources(knowledge: FakeKnowledge) -> ProjectSources:
+    return ProjectSources(Files(), KnowledgeSource(knowledge))
+
+
+@pytest.mark.parametrize("change", ["raised", "removed"])
+def test_an_answer_whose_document_was_raised_or_removed_is_not_sent_again_nor_is_what_followed(change: str) -> None:
+    raised = _evidence(2, classification="CONFIDENTIAL" if change == "raised" else "INTERNAL", content_hash="c" * 64)
+    knowledge = FakeKnowledge(_evidence(1), raised, _evidence(3))
+    if change == "removed":
+        knowledge.gone.add("e2")
+    turns = _turns("d1", "d2", "d3")
+    assert sendable(turns, _sources(knowledge), "p", LEVEL.INTERNAL) == (turns[:1], 2)
+
+
+@pytest.mark.parametrize("level", ["CONFIDENTIAL", None, "nonsense"])
+def test_an_answer_written_under_a_higher_or_unknown_level_is_not_sent_again(level: str | None) -> None:
+    assert sendable(_turns("d1", level=level), _sources(FakeKnowledge(_evidence(1))), "p", LEVEL.INTERNAL) == ([], 1)
+
+
+def test_without_an_answer_from_the_knowledge_base_nothing_it_could_restrict_is_sent() -> None:
+    down, absent = (_sources(FakeKnowledge(error=code)) for code in ("KNOWLEDGE_UNAVAILABLE", "KNOWLEDGE_NOT_CONFIGURED"))
+    file = [Turn("q", "a", "INTERNAL", ({"sha256": "b" * 64},))]
+    assert sendable(file, down, "p", LEVEL.INTERNAL) == ([], 1)
+    assert sendable(file, absent, "p", LEVEL.INTERNAL) == (file, 0)
+    assert sendable(_turns("d1"), absent, "p", LEVEL.INTERNAL) == ([], 1)
+
+
+def test_history_that_is_held_back_is_reported_and_absent_from_the_prompt() -> None:
+    prompt = build_prompt(question="Why?", turns=[], held_turns=2, window=8192, max_output=768, project_id="p", mode="OFF",
+                          documents=(), classification=LEVEL.INTERNAL, retrieve=lambda _: RetrievedContext())
+    assert prompt.context["classification"] == "INTERNAL"
+    assert prompt.context["omitted"] == [{"document": "conversation (2)", "reason": "HISTORY_NOT_PERMITTED"}]
+
+
+@pytest.mark.parametrize("mode", [SEARCH, SELECTED])
+def test_a_file_that_was_imported_with_a_higher_level_is_not_read_from_the_folder_instead(mode: str) -> None:
+    knowledge = FakeKnowledge(_evidence(1, classification="CONFIDENTIAL", content_hash="b" * 64))
+    found = ProjectSources(Files("the deal"), KnowledgeSource(knowledge)).retrieve(ask(mode))
+    assert not found.passages and Omission("f0.md", FILE_ABOVE_LEVEL) in found.omissions

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import pytest
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
 from pados.config import Settings
@@ -14,7 +14,7 @@ SCOPE = f"?project_id={PROJECT_ID}"
 
 def client() -> TestClient:
     app = FastAPI()
-    register_corpus_routes(app, Settings())
+    register_corpus_routes(app, Settings(), content_auth=Depends(lambda: None))
     return TestClient(app)
 
 

@@ -43,6 +43,26 @@ test("operator workspace loads with policy and project-scoped metrics", async ({
   await expect(page.getByText("203").first()).toBeVisible();
 });
 
+test("document names are asked for only by a paired browser, and search sends its CSRF token", async ({ page }) => {
+  let asked = 0;
+  let paired = false;
+  await page.route(`**/api/projects/${projectId}/corpus/documents`, (route) => { asked += 1; return route.fulfill({ json: { documents: [{ id: "d-1", canonical_title: "Pump handbook" }] } }); });
+  await page.route("**/identity/v1/session", (route) => (paired
+    ? route.fulfill({ json: { enabled: true, authenticated: true, device_id: "dev-1", device_label: "Test", auth_method: "PAIRING", csrf_token: "synthetic-csrf" } })
+    : route.fulfill({ json: { enabled: true, authenticated: false } })));
+  await page.goto("/operator.html");
+  await expect(page.getByRole("button", { name: "配對這個瀏覽器" }).first()).toBeVisible();
+  expect(asked).toBe(0);
+  paired = true;
+  await page.reload();
+  await expect(page.getByText("Pump handbook")).toBeVisible();
+  const search = page.waitForRequest(`**/api/projects/${projectId}/corpus/search`);
+  await page.route(`**/api/projects/${projectId}/corpus/search`, (route) => route.fulfill({ json: { results: [], result_count: 0 } }));
+  await page.locator(".search-bar input").fill("pump");
+  await page.locator(".search-bar button").click();
+  expect((await search).headers()["x-pados-csrf"]).toBe("synthetic-csrf");
+});
+
 test("staging is explicit and does not authorize or ingest automatically", async ({ page }) => {
   await page.route(`**/api/projects/${projectId}/corpus/batches`, async (route) => {
     if (route.request().method() === "POST") {

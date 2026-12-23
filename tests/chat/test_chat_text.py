@@ -21,8 +21,8 @@ from pados.chat.context import (
     split_passages,
 )
 from pados.chat.key_like import is_key_like
-from pados.chat.prompt import SYSTEM, Prompt, QuestionTooLong, Turn, build_prompt
-from pados.chat.service import turns_of
+from pados.chat.history import Turn, turns_of
+from pados.chat.prompt import SYSTEM, Prompt, QuestionTooLong, build_prompt
 from pados.enterprise.classification import DataClassification
 
 PROJECT = "00000000-0000-4000-8000-0000000000a1"
