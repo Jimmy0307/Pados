@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### AI runtimes, cost and cloud
+
+- **Exclusive Inference Mode can be used.** While a session runs, its model is the connection `exclusive-session`; it can be
+  measured, registered and authorized like every local model and then used in AI Chat and governed tasks. Every other model
+  call stays refused. The Models page shows the check, what would be paused and the exact command; it cannot start a session.
+- **Monthly spending limit** per gateway, checked before each call and shared by all PADOS processes. A gateway with a limit
+  but no price gets no calls.
+- **Model suggestion** in AI Chat with its reasons. Governed tasks choose the most suitable authorized model instead of the
+  first, and change once to another local one when the first fails before it answers.
+- **Cloud offer** in AI Chat when no local model can answer: address, what leaves, level, cost and limit. Each question needs
+  your approval and leaves an audit record.
+- **Add a cloud API** in the OpenAI format without writing a contract file. PADOS takes the name of the key's variable only.
+- **Changed:** AI Chat never preselects a gateway. Claude Code and Codex are shown as found but without work requests. The
+  unused adapters `providers/claude_adapter.py` and `providers/codex_adapter.py` were removed.
+
 ### Installed package
 
 - **Fixed:** an installation had no proof database, so no plan could be submitted, approved or run. `pados init` now makes
