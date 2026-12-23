@@ -27,6 +27,10 @@ DRAFT_EVENT = "MCP_DRAFT_SUBMITTED"
 DRAFTS_PER_DAY = 50
 ROWS_MAX = 100
 PASSAGE_MAX = 20_000
+# An approval's text can hold paths, commands, addresses and arguments, whichever part of PADOS wrote it. So only kinds
+# whose title a person wrote as a title are passed on; every other one, also a future one, gets a fixed title.
+_TITLED_DECISIONS = frozenset({"RECOVERY", "PROJECT"})
+_FIXED_TITLES = {"RESULT": "A result waits for acceptance", "PLAN": "A plan waits for approval"}
 
 
 @dataclass(frozen=True)
@@ -71,6 +75,12 @@ def _level(value: object) -> DataClassification:
         return DataClassification.RESTRICTED  # an unknown level is the strictest one
 
 
+def _decision_title(item: dict[str, Any]) -> str:
+    if item["kind"] in _TITLED_DECISIONS and item["approval_id"] is None:
+        return str(item["title"])
+    return _FIXED_TITLES.get(item["kind"], "An approval waits for a decision")
+
+
 def _iso(value: object) -> str | None:
     return value.isoformat() if hasattr(value, "isoformat") else None
 
@@ -111,7 +121,7 @@ class ControlData:
     def decisions(self, project_id: str) -> list[dict[str, Any]]:
         with self._scope(self._settings) as session:
             found = decisions.decision_queue(session, None, project_id)["items"]
-        return [{"id": item["id"], "kind": item["kind"], "title": item["title"], "decided_in": item["where"],
+        return [{"id": item["id"], "kind": item["kind"], "title": _decision_title(item), "decided_in": item["where"],
                  "goal_id": item["goal_id"], "created_at": _iso(item["created_at"])} for item in found]
 
     def search(self, project_id: str, query: str, ceiling: DataClassification, limit: int) -> dict[str, Any]:

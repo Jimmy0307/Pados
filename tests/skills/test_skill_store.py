@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 
 from pados.extensions.store import ExtensionError
+from pados.extensions.terminal import printable_text
 from pados.skills.document import parse_skill
 from pados.skills.store import SkillStore
 
@@ -87,3 +88,14 @@ def test_a_changed_copy_is_not_used(tmp_path: Path) -> None:
     store.enable("careful-review", entry.sha256, ONE)
     write(tmp_path / "x" / "skills" / f"{entry.sha256}.md", TEXT.replace("whole", "wrong"))
     assert refused(store.text_for, "careful-review", entry.sha256, ONE) == "SKILL_TEXT_CHANGED"
+
+
+INVISIBLE = ["\u034f", "\u115f", "\u1160", "\u17b4", "\u17b5", "\u180b", "\u180f", "\u2800", "\u3164", "\ufe00", "\ufe0f",
+             "\uffa0", "\U000e0100", "\U000e01ef"]
+
+
+@pytest.mark.parametrize("character", INVISIBLE, ids=[f"{ord(item):x}" for item in INVISIBLE])
+def test_letters_that_draw_nothing_are_refused_and_never_shown_raw(character: str) -> None:
+    assert refused(parse_skill, TEXT.replace("whole", "whole" + character).encode()) == "SKILL_HAS_HIDDEN_CHARACTERS"
+    shown = printable_text(f"a{character}b")
+    assert character not in shown and f"{ord(character):x}" in shown
