@@ -220,20 +220,22 @@ the first five):
 | 24 English | 0.818 (0.875) | 0.924 (1.000) | 0.931 (1.000) |
 | 16 Chinese about Chinese documents | 0.266 (0.312) | 0.797 (0.875) | 0.794 (0.875) |
 | 6 mixed | 1.000 (1.000) | 0.833 (0.833) | 0.875 (1.000) |
-| 10 Chinese about English documents | 0.033 (0.100) | 0.525 (0.700) | 0.348 (0.600) |
+| 10 Chinese about English documents | 0.033 (0.100) | 0.525 (0.700) | 0.396 (0.600) |
 | 8 long, English | 0.408 (0.375) | 1.000 (1.000) | 0.812 (1.000) |
-| 12 long, Chinese, about the Chinese guides | 1.000 (1.000) | 0.692 (0.750) | 0.875 (1.000) |
+| 12 long, Chinese, about the Chinese guides | 1.000 (1.000) | 0.692 (0.750) | 0.917 (1.000) |
 
 The first four rows come from `knowledge_multilingual_benchmark.py`, the long ones from `knowledge_retrieval_benchmark.py`,
 which imports only the documents that each set needs. The long Chinese questions are judged by the section of the found
-passage, the others by the document. A search took 47 to 86 ms (median of each group), a long one 111 to 266 ms. Importing and
-embedding all documents took 227 s.
+passage, the others by the document. A search took 45 to 92 ms (median of each group, two runs), a long one 121 to 276 ms.
+Importing and embedding all documents took 243 s and 233 s.
 
 - **Joining is not better everywhere.** For long questions the better of the two rankings alone would win: similarity in
   English, keywords in Chinese. The joined ranking is used because neither is good on every row.
-- **Equal ranks are ordered by chance.** Two passages that are first in one ranking each get the same score, and their
-  random ids decide. On the same data, twelve other orders gave 0.794 to 0.825 for the Chinese row and 0.346 to 0.548 for
-  Chinese about English documents; the other two short rows did not change.
+- **Equal scores have a fixed order that means nothing.** Two passages that are first in one ranking each get the same
+  score. A hash of their text then decides, so it favours neither ranking and no language. Two separate imports gave the same
+  ten passages in the same order for all 72 questions of the short set. The figures still contain this luck: twelve random
+  orders gave 0.794 to 0.825 for the Chinese row and 0.346 to 0.548 for Chinese about English documents; the other two short
+  rows did not change.
 
 **Which model** (`embedding_model_benchmark.py`: similarity only, MRR@10; every model on the same 370 passages):
 

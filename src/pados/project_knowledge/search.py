@@ -12,6 +12,7 @@ in the database before the list is cut, so a large project does not lose its bes
 """
 from __future__ import annotations
 
+import hashlib
 import math
 from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
@@ -52,6 +53,17 @@ class Hit:
     score: float
 
 
+def _tie(body: str) -> bytes:
+    """Ids are random, so equal scores follow the text: a new import of the same files ranks the same. A hash of it,
+    because in the order of the characters an English passage would always come before a Chinese one."""
+    return hashlib.sha256(body.encode()).digest()
+
+
+def _order(hit: Hit) -> tuple[float, bytes, str]:
+    """Best first."""
+    return -hit.score, _tie(hit.text), str(hit.chunk)
+
+
 @dataclass(frozen=True)
 class _Counts:
     """How many of the ``counted`` passages contain each term."""
@@ -88,7 +100,7 @@ def bm25(terms: Sequence[str], passages: Sequence[tuple[UUID, str]], *, total: i
                     frequency + K1 * (1 - B + B * length / (average or 1.0)))
         if score > 0:
             hits.append(Hit(chunk, body, score))
-    return sorted(hits, key=lambda hit: (-hit.score, str(hit.chunk)))
+    return sorted(hits, key=_order)
 
 
 def _named(terms: Sequence[str]) -> dict[str, str]:
@@ -120,7 +132,7 @@ def _best(session: Session, scope: dict[str, Any], terms: Sequence[str], counts:
     rows = session.execute(text(
         _READABLE + f"SELECT id, body FROM (SELECT id, body, {score} AS score FROM (SELECT c.id, c.normalized_text AS body, "
         "lower(c.normalized_text) AS low FROM corpus_chunks c JOIN readable USING (document_version_id) OFFSET 0) passages"
-        ") ranked WHERE score > 0 ORDER BY score DESC, id LIMIT :n"),
+        ") ranked WHERE score > 0 ORDER BY score DESC, body COLLATE \"C\", id LIMIT :n"),
         {**scope, **named, "b": B, "k1": K1, "average": counts.length, "n": MAX_CANDIDATES + 1,
          **{f"w{name}": _rarity(everywhere.get(term, 0), counts.total) for name, term in named.items()}}).all()
     return [(row[0], row[1]) for row in rows]
@@ -144,7 +156,7 @@ def _dense(session: Session, scope: dict[str, Any], embedder: Embedder, vector: 
         _READABLE + "SELECT c.id, c.normalized_text, 1 - (e.embedding <=> CAST(:v AS vector)) AS score "
         "FROM corpus_chunks c JOIN readable USING (document_version_id) "
         "JOIN corpus_chunk_embeddings e ON e.chunk_id = c.id AND e.model = :model WHERE c.chunk_order < readable.embedded "
-        "ORDER BY score DESC, c.id LIMIT :n"),
+        "ORDER BY score DESC, c.normalized_text COLLATE \"C\", c.id LIMIT :n"),
         {**scope, "v": vector_literal(vector), "n": DENSE_LIMIT}).all()
     return [Hit(row[0], row[1], float(row[2])) for row in rows]
 
@@ -168,16 +180,18 @@ def _nearest(session: Session, scope: dict[str, Any], embedder: Embedder,
         for hit in _dense(session, scope, embedder, vector):
             if hit.chunk not in best or best[hit.chunk].score < hit.score:
                 best[hit.chunk] = hit
-    return sorted(best.values(), key=lambda hit: (-hit.score, str(hit.chunk)))[:DENSE_LIMIT]
+    return sorted(best.values(), key=_order)[:DENSE_LIMIT]
 
 
 def fuse(keyword: Sequence[Hit], dense: Sequence[Hit]) -> list[tuple[UUID, float]]:
-    """Reciprocal rank fusion: only positions count, because the two scores have different scales."""
+    """Reciprocal rank fusion: only positions count, because the two scores have different scales. Equal scores are
+    common (the first of either ranking); then the text decides, which favours neither ranking."""
     scores: dict[UUID, float] = {}
+    ties = {hit.chunk: _tie(hit.text) for hit in (*keyword, *dense)}
     for ranking in (keyword, dense):
         for position, hit in enumerate(ranking, start=1):
             scores[hit.chunk] = scores.get(hit.chunk, 0.0) + 1 / (RRF_K + position)
-    return sorted(scores.items(), key=lambda item: (-item[1], str(item[0])))
+    return sorted(scores.items(), key=lambda item: (-item[1], ties[item[0]], str(item[0])))
 
 
 def _details(session: Session, scope: dict[str, Any], chunks: Sequence[UUID]) -> dict[UUID, Any]:

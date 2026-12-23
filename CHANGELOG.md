@@ -30,8 +30,8 @@
 
 - **Fixed:** knowledge search read only the first 24 terms of a question, so a long question lost its end; in Chinese that
   was after about 25 characters. The rarest words are used now, and a large project ranks before it cuts to 2,000
-  passages. For 12 long Chinese questions the right section is now always in the first three results, and first for 0.75 of
-  them with the new model (before: 0.17).
+  passages. For 12 long Chinese questions the right section is now always in the first three results, and first for 0.83 of
+  them with the new model (before: 0.17). Passages with equal scores keep the same order after a new import.
 - A follow-up question in AI Chat is searched together with the question before it. Sources from the knowledge base open
   their passage, and documents of the knowledge base can be chosen as context.
 - A long or full conversation can go on in a new one with a summary by the selected local model, which you read and change
