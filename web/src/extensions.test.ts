@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
 import { clientCommands, inCommand, runtimeCommands, serverCommands, skillCommands, toneOfExtension, type McpServer } from "./extensions";
 
