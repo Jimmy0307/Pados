@@ -10,7 +10,8 @@ from sqlalchemy.exc import DataError, NoResultFound, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from pados import __version__
-from pados.local_request import is_local_request
+from pados.api.project_surfaces import register_project_surfaces
+from pados.local_request import LoopbackHostGuard, is_local_request
 from pados.config import artifact_root, get_settings
 from pados.control import projections
 from pados.chat.routes import register_chat_routes
@@ -54,6 +55,9 @@ from pados.operability.metrics import METRICS
 from pados.operability.http import install_operability
 from pados.providers.factory import chat_provider_mode
 from pados.project_knowledge.background import knowledge_lifespan
+from pados.step_driver.background import step_driver_lifespan
+from pados.step_driver.driver import StepDriver
+from pados.step_driver.run_watch import cancel_run, step_loop
 from pados.project_knowledge.routes import register_knowledge_routes
 from pados.providers.routes import register_provider_routes
 from pados.runtime_plane.plan import ModelPlanner
@@ -61,7 +65,6 @@ from pados.runtime_plane.routes import register_runtime_plane_routes
 from pados.remote.app import mount_remote
 from pados.web import service as web_service
 from pados.web.routes import register_web_routes
-from pados.work_management.routes import register_work_routes
 from pados.worker import registry as worker_registry
 from pados.worker import service as worker_service
 
@@ -74,9 +77,11 @@ def create_app() -> FastAPI:
     from pados.identity.audit_store import audit_lifespan
 
     # Background connectivity probe only when configured; unset starts nothing.
+    driver = StepDriver(settings, lambda chosen: session_scope(chosen))  # started by the lifespan, not here
     app = FastAPI(title="Personal Autonomous Development OS", version=__version__,
-                  lifespan=knowledge_lifespan(audit_lifespan(
-                      settings, connectivity_lifespan(settings.connectivity_config))))
+                  lifespan=step_driver_lifespan(driver, knowledge_lifespan(audit_lifespan(
+                      settings, connectivity_lifespan(settings.connectivity_config)))))
+    app.state.pados_step_driver = driver
 
     def control_auth(
         request: Request,
@@ -131,7 +136,9 @@ def create_app() -> FastAPI:
     def health() -> dict[str, object]:
         db_status: dict[str, str]
         try:
-            db_status = check_database(settings)
+            found = check_database(settings)
+            # No credential is needed here, so the address, name, user and build of the database stay out.
+            db_status = {key: found[key] for key in ("status", "pgvector") if key in found}
             status = "ok"
         except Exception as exc:  # noqa: BLE001 - /health must report degraded, never raise
             # OP-003: a stable code only. Driver text can carry hosts, database names or credentials.
@@ -186,7 +193,7 @@ def create_app() -> FastAPI:
             "pados-api", __version__,
             health_contract.checks_from_system_health(assessment, product_required=settings.product_loop_enabled,
                                              latency_ms=latency, probe_error=error)
-            + (health_contract.chat_provider_check(chat_provider_mode(settings)),)
+            + (health_contract.chat_provider_check(chat_provider_mode(settings)), driver.health())
             + (projections or unanswered_checks(late or "PROBE_FAILED")))
 
     @app.get("/health/ready")
@@ -609,9 +616,9 @@ def create_app() -> FastAPI:
     def control_get_loop(loop_id: str, _: ControlAuth) -> object:
         def _get() -> dict[str, Any]:
             with session_scope(settings) as session:
-                return loop_service.get_loop(session, loop_id)
+                return {"loop": loop_service.get_loop(session, loop_id), "driver": driver.about(session, loop_id)}
 
-        return guarded(lambda: {"status": "ok", "loop": _get()})
+        return guarded(lambda: {"status": "ok", **_get()})
 
     @app.post("/control/loops/{loop_id}/result-candidate")
     def control_submit_result_candidate(loop_id: str, _: ControlAuth) -> object:
@@ -645,13 +652,8 @@ def create_app() -> FastAPI:
 
         def _step() -> dict[str, Any]:
             # A local-model call runs after the routing transaction commits (RC2 SEC-9).
-            return loop_service.run_step(
-                settings,
-                loop_id=loop_id,
-                artifact_root=artifact_root(settings),
-                idempotency_key=payload["idempotency_key"],
-                session_factory=session_scope,
-            )
+            return step_loop(settings, loop_id=loop_id, artifact_root=artifact_root(settings),
+                             idempotency_key=payload["idempotency_key"], session_factory=session_scope)
 
         return guarded(lambda: {"status": "ok", **_step()})
 
@@ -673,11 +675,8 @@ def create_app() -> FastAPI:
 
     @app.post("/control/loops/{loop_id}/cancel")
     def control_cancel_loop(loop_id: str, _: ControlAuth) -> object:
-        def _cancel() -> dict[str, Any]:
-            with session_scope(settings) as session:
-                return loop_service.cancel_loop(session, loop_id)
-
-        return guarded(lambda: {"status": "ok", "loop": _cancel()})
+        # Also ends the registered command or the model call that the run is waiting for.
+        return guarded(lambda: {"status": "ok", "loop": cancel_run(settings, loop_id, session_factory=session_scope)})
 
     @app.get("/control/loops/{loop_id}/iterations")
     def control_loop_iterations(loop_id: str, _: ControlAuth) -> object:
@@ -703,9 +702,9 @@ def create_app() -> FastAPI:
     provider_diagnostics = register_provider_routes(app, settings, control_auth=Depends(control_auth))
     # Project knowledge (pados.project_knowledge.routes): always scoped by the project in the path, same control_auth.
     knowledge = register_knowledge_routes(app, settings, control_auth=Depends(control_auth))
-    # Goals, tasks, plans, monitor, decisions, recovery and settings (pados.work_management.routes), same control_auth.
-    register_work_routes(app, settings, control_auth=Depends(control_auth),
-                         session_scope=lambda chosen: session_scope(chosen))
+    # Goals, planning, memory and Obsidian (pados.api.project_surfaces), same control_auth.
+    register_project_surfaces(app, settings, control_auth=Depends(control_auth), knowledge=knowledge,
+                              session_scope=lambda chosen: session_scope(chosen))
     # Models, capacity, usage and prices (pados.runtime_plane.routes) and AI Chat (pados.chat.routes), same control_auth.
     register_runtime_plane_routes(app, settings, control_auth=Depends(control_auth), diagnostics=provider_diagnostics,
                                   session_scope=lambda chosen: session_scope(chosen))
@@ -719,7 +718,7 @@ def create_app() -> FastAPI:
         if settings.api_host not in {"127.0.0.1", "localhost"}:
             raise HTTPException(status_code=503, detail="operator surfaces require localhost binding")
 
-    @app.get("/api/projects")
+    @app.get("/api/projects", dependencies=[Depends(control_auth)])
     def integrated_projects(
         request: Request,
         q: Annotated[str, Query(max_length=200)] = "",
@@ -754,7 +753,7 @@ def create_app() -> FastAPI:
         projects = [{**item, **({"corpus_status": corpus_by_id[str(item["id"])].get("corpus_status")} if "corpus_status" in corpus_by_id.get(str(item["id"]), {}) else {})} for item in web_payload["projects"]]
         return {**corpus_payload, "projects": projects, "pagination": web_payload["pagination"]}
 
-    @app.get("/api/projects/{project_id}")
+    @app.get("/api/projects/{project_id}", dependencies=[Depends(control_auth)])
     def integrated_project(project_id: str, request: Request) -> dict[str, Any]:
         integrated_local_guard(request)
         corpus_payload = corpus_operator.get_project(project_id)
@@ -773,8 +772,8 @@ def create_app() -> FastAPI:
         return {**corpus_payload, "project": project}
 
     register_corpus_routes(app, settings, content_auth=Depends(control_auth), include_project_routes=False)
-    register_web_routes(app, settings, include_project_routes=False)
-    register_operations_routes(app, settings)
+    register_web_routes(app, settings, control_auth=Depends(control_auth), include_project_routes=False)
+    register_operations_routes(app, settings, control_auth=Depends(control_auth))
     register_operations_control_routes(app, settings, Depends(control_auth), session_scope, readiness_report)
     register_external_integration_routes(app, settings, control_auth=Depends(control_auth))
     register_graph_routes(app, settings)
@@ -783,6 +782,7 @@ def create_app() -> FastAPI:
     # Unified Identity & Session: /identity/v1 (IDENTITY_DISABLED unless PADOS_IDENTITY_SESSIONS_ENABLED). Phase 2
     # adds OIDC sign-in and the actor surface, whose one write delegates to the work-request entry above.
     mount_identity(app, settings, create_work_request=create_work_request_entry)
+    app.add_middleware(LoopbackHostGuard, origins=settings.identity_origins)  # DNS rebinding: before every route
     # OP-001: outermost layer, so the request context and error envelope also cover every route above.
     install_operability(app, component="api")
     return app

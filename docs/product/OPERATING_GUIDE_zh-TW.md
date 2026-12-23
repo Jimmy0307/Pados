@@ -111,12 +111,14 @@ PostgreSQL、自己的連接埠：啟動、就緒、`operator.html` 回應 200�
 
    輸出 `Pairing code: XXXXX-XXXXX` 與到期時間。這個指令用 `runtime\local\control.token` 向本機 API 申請配對碼；
    token 本身不會被印出。
-2. 在瀏覽器的 `operator.html` 按右上角 **Control Center**，左側選 **This browser & devices**，在
-   **Pair this browser** 輸入配對碼（可填裝置名稱），按 **Pair this browser**。
-3. 成功後，頁面上方會顯示 **Paired as …（device dev_…）, expires …**，並說明
-   「Changes on this page use this browser's paired session; no control token is needed.」
+2. 在瀏覽器開啟 `operator.html`。頁面上方的 **配對這個瀏覽器** 輸入配對碼（可填裝置名稱），按 **配對這個瀏覽器**。
+3. 成功後，頁面上方會顯示 **已配對為 …（裝置 dev_…），到期時間 …**，並說明這個頁面的變更不需要 control token。
 
 之後重新整理頁面會自動恢復工作階段；**不需要再複製 control token**。
+
+**配對另一個瀏覽器**：在 **設定與狀態 → 這個瀏覽器與裝置** 的 **配對另一個瀏覽器** 輸入 control token，即可取得一次性配對碼，
+與上面的指令相同。已配對的瀏覽器不能只靠自己的工作階段建立配對碼，這是刻意的限制：開著的瀏覽器不能讓其他人進入。
+token 只用於那一次要求，不會保留。配對碼只適用於這台電腦上的瀏覽器；手機請使用 Remote 主控台。
 
 | 規則 | 數值 |
 | --- | --- |
@@ -254,6 +256,7 @@ control token 都不能接受結果（`RESULT_ACCEPTANCE_REQUIRES_STEP_UP`）。
 ## 9. 工作心智圖（Work Map）
 
 目標、任務、執行監看、待我決定、復原與設定頁面見 [WORK_MANAGEMENT_GUIDE_zh-TW.md](WORK_MANAGEMENT_GUIDE_zh-TW.md)。
+記憶與 Obsidian 見 [MEMORY_AND_OBSIDIAN_GUIDE_zh-TW.md](MEMORY_AND_OBSIDIAN_GUIDE_zh-TW.md)。
 有目標的專案會先顯示可編輯的 **目標與任務**；以下說明 **執行與紀錄** 檢視。
 
 左側 **工作心智圖 (Work Map)**，選擇專案。結構是 專案 → 目標 → 任務 → 子任務 → 執行 → Evidence → 決策。
@@ -301,6 +304,15 @@ M4.1 受治理流程跑一次真實任務 `REAL_TASK_DOGFOOD=PASS`：臨時的�
 
 **AI 對話**、**模型管理**、**AI 容量與用量** 三個頁面，以及 llama.cpp 與 OpenAI 相容伺服器的用法，見
 [AI_RUNTIME_AND_CHAT.md](../local-intelligence/AI_RUNTIME_AND_CHAT.md)。
+
+使用 **AI 對話** 時：
+
+- **追問**：像「那第二個呢？」這樣的問題，會連同您的前一個問題一起搜尋專案內容；不會由模型暗中改寫問題。
+- **來源**：來自知識庫的來源有 **開啟證據** 按鈕，會顯示原文與前後文。
+- **由我選擇文件**：可以同時勾選專案的 Markdown 檔案與知識庫中的文件（各最多 20 份）。
+- **對話太長**：較早的問題放不進模型視窗，或對話已滿時，頁面會提供 **用模型產生摘要** 與 **帶入最後幾則問答**。
+  摘要由您選擇的本機模型撰寫，先讓您閱讀和修改，按下 **使用這段文字並繼續** 之後才會成為新對話的開頭。
+  它一直標示為未經驗證的模型輸出，原本的對話不會改變。
 
 ### 10.2 企業 AI 閘道
 

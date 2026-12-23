@@ -11,6 +11,7 @@ import { useT } from "./i18n";
 import { message, say, type Message } from "./i18n/message";
 import { RichText, useFormatDate } from "./i18n/page-locale";
 import { pageHref } from "./page-links";
+import { PairingCodeForm } from "./pairing-code-form";
 import { SsoPanel } from "./sso-panel";
 import {
   PAIR_COMMAND,
@@ -213,7 +214,7 @@ export function DeviceList({ devices, busy, onRevoke }: { devices: Device[]; bus
   const t = useT();
   const formatDate = useFormatDate();
   if (!devices.length) return <p className="control-muted">{t("devices.none")}</p>;
-  return <div className="control-table-wrap"><table className="control-table" aria-label={t("devices.table")}>
+  return <div className="control-table-wrap" tabIndex={0}><table className="control-table" aria-label={t("devices.table")}>
     <thead><tr><th>{t("devices.col.device")}</th><th>{t("devices.col.paired")}</th><th>{t("devices.col.lastSeen")}</th><th>{t("devices.col.state")}</th><th /></tr></thead>
     <tbody>{devices.map((device) => <tr key={device.deviceId}>
       <td><strong>{device.deviceLabel}</strong>{device.current && <span className="control-status control-status-ok"> {t("devices.current")}</span>}<small>{device.deviceId}</small></td>
@@ -282,6 +283,7 @@ export function IdentityPage({ identity, auth, controlValue, onControlValue }: A
     <SsoPanel />
     {devicesOffered && <DevicesPanel auth={auth} onSessionLost={identity.sessionLost}
       onCurrentRevoked={() => void identity.refresh(say("pair.currentRevoked"))} />}
+    {devicesOffered && <PairingCodeForm />}
     <p className="control-muted"><RichText text={t("pair.limits")} parts={{
       console: <a href={pageHref("remote", import.meta.env.BASE_URL, { view: "actions" })}>{t("remoteConsole")}</a>,
       command: <code>{PAIR_COMMAND}</code>,

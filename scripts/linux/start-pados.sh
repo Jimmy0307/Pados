@@ -49,9 +49,15 @@ describe() { if alive "$2" "$3"; then say " OK " "$1 is running (PID $2, port $4
 end() {
   alive "$2" "$3" || return 0
   kill -TERM -- "-$2" 2>/dev/null
-  for _ in {1..50}; do kill -0 -- "-$2" 2>/dev/null || break; sleep 0.1; done
-  kill -KILL -- "-$2" 2>/dev/null
-  say " OK " "$1 stopped (PID $2)"
+  gone "$2" || kill -KILL -- "-$2" 2>/dev/null
+  if gone "$2"; then say " OK " "$1 stopped (PID $2)"; else say WARN "$1 (process group $2) is still ending"; fi
+}
+gone() {  # waits up to 5 s until no program of the group runs; one that ended but was not collected (Z) does not run
+  for _ in {1..50}; do
+    [[ -z $(ps -eo pgid=,stat= | awk -v g="$1" '$1 == g && $2 !~ /^Z/') ]] && return 0
+    sleep 0.1
+  done
+  return 1
 }
 stop_all() { each_recorded end; rm -f -- "$state"; }
 

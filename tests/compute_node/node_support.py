@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from pados.compute_node.config import NodeConfig
+from pados.compute_node.identity import sign_in_token
 from pados.compute_node.registry import NodeRegistration, NodeRegistry
 from pados.compute_node.service import NodeRuntime, create_node_app
 from pados.enterprise import observability
@@ -118,4 +119,4 @@ def events() -> Iterator[list[dict[str, Any]]]:
 
 
 def auth() -> dict[str, str]:
-    return {"authorization": f"Bearer {CREDENTIAL_VALUE}"}
+    return {"authorization": f"Bearer {sign_in_token(CREDENTIAL_VALUE)}"}

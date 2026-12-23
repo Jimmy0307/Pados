@@ -136,6 +136,11 @@ NOT_LIVE_VALIDATED.**
   evidence keeps pointing at the old version and says that it is not the latest. Search reads the latest version.
 - **Search** joins a keyword ranking (BM25; two-character pairs for Chinese, Japanese and Korean) with a similarity
   ranking, if its model is installed ("Search by meaning"). The reranker is in SHADOW and does not change the order.
+- **Long questions** are read to their end. Of many words, the 48 that occur in the fewest passages are used; words such
+  as "please" or 「請問」 are dropped. The last sentence is also compared on its own, because people often tell the
+  circumstances first. If words had to be left out, the page says so.
+- In a large project the best 2,000 passages by keyword go into the ranking, not the first 2,000 found, and the page says
+  when there were more.
 - **Reindex** (one document or the project) adds only the missing embeddings. Running it again changes nothing, and a
   stopped run goes on where it was. A search during a long run waits for a few passages, not for the run.
 - An import has at most three automatic attempts for passing problems. After that, the page shows the reason and
@@ -203,21 +208,32 @@ To go back in that case:
 
 ## Measured search quality
 
-Measured on 2026-12-24 on Windows 11, processor only, while other programs were running. The set has 37 English Markdown
-documents of this repository (354 passages) and 16 synthetic Traditional Chinese ones, 16 passages
-(`scripts/benchmarks/knowledge_multilingual_set.py`), together in one project.
+Measured on 2026-12-24 on Windows 11, processor only, while other programs were running, with the installed multilingual
+model. The set has 37 English Markdown documents of this repository (355 passages) and 16 synthetic Traditional Chinese ones
+(16 passages, `scripts/benchmarks/knowledge_multilingual_set.py`), together in one project.
 
-**What a search returns** (`knowledge_multilingual_benchmark.py`: real import, index and search; MRR@10, in brackets the share
-of questions with the right document in the first five):
+**What a search returns** (real import, index and search; MRR@10, in brackets the share of questions with the right document in
+the first five):
 
 | Questions | Keyword only | Similarity only | Joined (used) |
 |---|---|---|---|
-| 24 English | 0.788 (0.875) | 0.924 (1.000) | 0.913 (1.000) |
-| 16 Chinese about Chinese documents | 0.328 (0.375) | 0.797 (0.875) | 0.825 (0.875) |
+| 24 English | 0.818 (0.875) | 0.924 (1.000) | 0.931 (1.000) |
+| 16 Chinese about Chinese documents | 0.266 (0.312) | 0.797 (0.875) | 0.794 (0.875) |
 | 6 mixed | 1.000 (1.000) | 0.833 (0.833) | 0.875 (1.000) |
-| 10 Chinese about English documents | 0.033 (0.100) | 0.500 (0.700) | 0.484 (0.600) |
+| 10 Chinese about English documents | 0.033 (0.100) | 0.525 (0.700) | 0.348 (0.600) |
+| 8 long, English | 0.408 (0.375) | 1.000 (1.000) | 0.812 (1.000) |
+| 12 long, Chinese, about the Chinese guides | 1.000 (1.000) | 0.692 (0.750) | 0.875 (1.000) |
 
-A search took 48 to 130 ms (median of each group). Importing and embedding all documents took 229 s.
+The first four rows come from `knowledge_multilingual_benchmark.py`, the long ones from `knowledge_retrieval_benchmark.py`,
+which imports only the documents that each set needs. The long Chinese questions are judged by the section of the found
+passage, the others by the document. A search took 47 to 86 ms (median of each group), a long one 111 to 266 ms. Importing and
+embedding all documents took 227 s.
+
+- **Joining is not better everywhere.** For long questions the better of the two rankings alone would win: similarity in
+  English, keywords in Chinese. The joined ranking is used because neither is good on every row.
+- **Equal ranks are ordered by chance.** Two passages that are first in one ranking each get the same score, and their
+  random ids decide. On the same data, twelve other orders gave 0.794 to 0.825 for the Chinese row and 0.346 to 0.548 for
+  Chinese about English documents; the other two short rows did not change.
 
 **Which model** (`embedding_model_benchmark.py`: similarity only, MRR@10; every model on the same 370 passages):
 
@@ -233,12 +249,15 @@ Arctic was chosen: it is the best over all questions, does not lose English, and
 also the largest and slowest. PADOS therefore runs it with 4 passages at a time instead of the 16 of this table, which
 needs 1280 MiB at the peak, and with up to 4 threads (1.6 passages per second).
 
-**The similarity limit of 0.28** keeps the right document for 51 of the 56 questions and refuses 14 of 16 questions that
-nothing answers. The other two can still show unrelated passages.
+**The similarity limit of 0.28** keeps the right document for 51 of the 56 short questions and refuses 14 of 16 short questions
+that nothing answers. **It does not protect a long question that tells the circumstances first:** the same 16 questions after
+such an introduction found passages above the limit in 11 cases (English) and in all 16 (Chinese). Those passages are near to the
+circumstances, not to the question. A result is a passage to read, not a sign that the documents answer the question.
 
 Read these numbers with care. One author wrote the questions and chose the right documents, the Chinese documents are short
-and synthetic, and the groups are small: with 16 questions, one question is 0.06. Model and limit were chosen on this same
-set, so the table is not an independent test of them. The reranker was not measured and stays in SHADOW.
+and synthetic, and the groups are small: with 16 questions, one question is 0.06. Model and limit were chosen on the short
+sets, and the rule for the last sentence after the first result of the long ones, so the table is not an independent test
+of them. The reranker was not measured and stays in SHADOW.
 
 ## Checks
 

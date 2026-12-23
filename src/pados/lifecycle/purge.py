@@ -661,7 +661,8 @@ def _apply_staged(item: PurgeItem, root: Path, ctx: _ApplyContext) -> tuple[Item
         with pinned_root.child(item.relpath) as directory:
             if directory.identity() != item.dir_identity:
                 return ItemStatus.SKIPPED_CHANGED, 0
-            for name, identity in item.members:
+            # The record goes last: after an interruption the rest still counts as this expired record and is planned again.
+            for name, identity in sorted(item.members, key=lambda member: member[0] == _RECORD):
                 if not directory.unlink_verified(name, identity):
                     return ItemStatus.PARTIAL_DIRECTORY_RETAINED if freed else ItemStatus.SKIPPED_CHANGED, freed
                 freed += identity.size

@@ -4,6 +4,7 @@
 import type { ReactElement } from "react";
 import type { ControlAuth } from "./control-auth";
 import { DisplaySection, StoredSection } from "./settings-parts";
+import { SpendingPanel } from "./spending-panel";
 import type { MessageKey } from "./i18n";
 import type { Page } from "./navigation";
 import type { SettingsView } from "./work-types";
@@ -20,6 +21,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   stored("sessions", "settings.section.sessions"),
   stored("storage", "settings.section.storage"),
   stored("optional", "settings.section.optional"),
+  { id: "spending", title: "settings.section.spending", render: (context) => <SpendingPanel auth={context.auth} /> },
   stored("protected", "settings.section.protected", "settings.section.protected.detail"),
   { id: "providers", title: "nav.providers", detail: "settings.section.providers.detail", page: "providers" },
   { id: "integrations", title: "nav.integrations", detail: "settings.section.integrations.detail", page: "integrations" },

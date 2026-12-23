@@ -86,6 +86,7 @@ def test_an_old_page_can_not_overwrite_and_the_same_value_is_no_change(store: Pa
 
 @pytest.mark.parametrize(("key", "value", "code"), [
     (TTL, "10", "SETTING_VALUE_INVALID"), (TTL, "1e3", "SETTING_VALUE_INVALID"), (TTL, "", "SETTING_VALUE_INVALID"),
+    ("PADOS_STEP_DRIVER_ENABLED", "maybe", "SETTING_VALUE_INVALID"),
     ("PADOS_LOG_LEVEL", "LOUD", "SETTING_VALUE_INVALID"), ("PADOS_DB_HOST", "example.org", "SETTING_NOT_EDITABLE"),
     ("PADOS_CONTROL_API_TOKEN_HASH", "x", "SETTING_NOT_EDITABLE"),
     ("PADOS_IDENTITY_SESSION_TTL_SECONDS", "600", "SETTINGS_DO_NOT_FIT_TOGETHER"),  # below the idle time
@@ -94,6 +95,14 @@ def test_what_is_refused_changes_nothing(store: Path, key: str, value: str, code
     with pytest.raises(WorkRefused, match=code):
         change(key, value)
     assert not store.exists()
+
+
+def test_background_runs_can_be_switched_off(store: Path) -> None:
+    assert Settings().step_driver_enabled is True
+    change("PADOS_STEP_DRIVER_ENABLED", "FALSE")
+    assert Settings().step_driver_enabled is False
+    shown = entry(settings_view(Settings()), "PADOS_STEP_DRIVER_ENABLED")
+    assert (shown["value"], shown["choices"], shown["editable"]) == (False, ["true", "false"], True)
 
 
 def test_a_setting_of_the_environment_is_shown_and_not_editable(store: Path, monkeypatch: pytest.MonkeyPatch) -> None:

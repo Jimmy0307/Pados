@@ -17,6 +17,7 @@ import { Answer, Command, Status, type SectionProps } from "./operations-parts";
 import { useLoad } from "./product-load";
 import { Completed, Disabled, Failed, Loading, Section } from "./product-ui";
 import { formatBytes } from "./resources";
+import { ServerText } from "./status-label";
 
 export function OperationsPage({ auth, onSessionLost }: SectionProps): ReactElement {
   const t = useT();
@@ -48,7 +49,7 @@ export function HealthView({ health }: { health: Health }): ReactElement {
   return <>
     <div className="control-row"><span>{t("ops.health.overall")} · {health.version}</span><span><Status value={health.status} /></span></div>
     <ul className="res-list">{health.checks.map((check) => <li key={check.name}><strong>{check.name}</strong>
-      <small>{check.required ? t("ops.health.required") : t("ops.health.optional")}</small><Status value={check.status} />{check.reason && <code>{check.reason}</code>}</li>)}</ul>
+      <small>{check.required ? t("ops.health.required") : t("ops.health.optional")}</small><Status value={check.status} />{check.reason && <ServerText value={check.reason} />}</li>)}</ul>
     <p className="control-muted">{t("ops.health.doctor")}</p>
     <Command lines={[["pados", "doctor"].join(" ")]} />
   </>;
@@ -90,7 +91,9 @@ function DuplicatesPart({ auth, onSessionLost }: SectionProps): ReactElement {
 }
 
 export function className(name: string): MessageKey {
-  return name === "runtime_logs" ? "ops.class.runtime_logs" : name === "runtime_cache" ? "ops.class.runtime_cache" : "ops.class.restore_leftovers";
+  if (name === "runtime_logs") return "ops.class.runtime_logs";
+  if (name === "runtime_cache") return "ops.class.runtime_cache";
+  return name === "remote_staging" ? "ops.class.remote_staging" : "ops.class.restore_leftovers";
 }
 
 // ``runs`` starts the confirmation again after every attempt: one tick is good for one deletion.

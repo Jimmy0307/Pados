@@ -3,6 +3,7 @@
 // Blocked with the next step, Failed in plain words with the technical code on demand, Completed), a status chip, and
 // a Markdown preview that renders text and links as text only (no HTML is ever injected).
 import type { ReactElement, ReactNode } from "react";
+import { StatusLabel } from "./status-label";
 import { useT, type MessageKey } from "./i18n";
 import { failureView, markdownBlocks, type InlinePart } from "./product-flow";
 
@@ -31,7 +32,7 @@ export function Failed({ error, onRetry }: { error: unknown; onRetry?: () => voi
   return <div className="product-state product-state-failed" role="alert" data-code={view.code}>
     <strong>{t("state.failed")}</strong><span>{t(view.key)}</span>
     <details><summary>{t("state.technical")}</summary><code>{view.code}</code>{view.status ? <small> HTTP {view.status}</small> : null}
-      {view.requestId && <small> · request {view.requestId}</small>}</details>
+      {view.requestId && <small> {t("state.request", { id: view.requestId })}</small>}</details>
     {onRetry && <button className="control-button" type="button" onClick={onRetry}>{t("state.retry")}</button>}
   </div>;
 }
@@ -44,11 +45,7 @@ export function Completed({ message, children }: { message: string; children?: R
 }
 
 export function Chip({ value }: { value?: string | null }): ReactElement {
-  const normalized = (value || "UNKNOWN").toUpperCase();
-  const tone = /COMPLETED|PASSED|APPROVED|SUCCEEDED|ACCEPTED|APPROVE$|READY|VERIFIED|ACTIVE/.test(normalized) ? "ok"
-    : /FAIL|REJECT|CANCEL|BLOCKED|TIMED_OUT|ERROR/.test(normalized) ? "error"
-      : /WAIT|PENDING|PAUSED|REVISION|RUNNING|ROUTED|QUEUED/.test(normalized) ? "warning" : "unknown";
-  return <span className={`control-status control-status-${tone}`}>{normalized}</span>;
+  return <StatusLabel value={value} />;
 }
 
 export function Section({ title, children, testId }: { title: string; children: ReactNode; testId?: string }): ReactElement {

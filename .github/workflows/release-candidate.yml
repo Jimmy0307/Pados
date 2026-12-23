@@ -43,7 +43,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install locked dependencies and exactly pinned build tooling
-        run: python -m pip install -c requirements.lock -r scripts/release/build-requirements.lock -e ".[dev]"
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.lock && python -m pip install --no-deps --no-build-isolation -e . && python -m pip check
       - name: Pre-build gates
         run: |
           python scripts/release/ci_policy_check.py ci-policy.json

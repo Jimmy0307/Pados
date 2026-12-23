@@ -82,10 +82,14 @@ class SandboxRun:
     artifacts: tuple[Artifact, ...] = ()
     semantic_authority: str = "NONE"
     failure: str | None = None
+    adapter_kind: str = "UNKNOWN"
+    enforced: bool = False  # True only from an adapter that really isolates the step; none exists yet
 
     def to_dict(self) -> dict[str, object]:
         return {
             "run_id": self.run_id,
+            "adapter_kind": self.adapter_kind,
+            "enforced": self.enforced,
             "profile": self.request.profile.value,
             "isolation": self.request.isolation.value,
             "phases": list(self.phases),
@@ -110,6 +114,8 @@ StepFunction = Callable[[Mapping[str, bytes]], Mapping[str, bytes]]
 
 
 class SimulatedSandboxAdapter:
+    """Runs the step function in this process, with this process's rights. It isolates nothing."""
+
     adapter_kind = "SIMULATED_DETERMINISTIC"
 
     def __init__(self, step: StepFunction, *, base_dir: Path | None = None) -> None:
@@ -119,7 +125,7 @@ class SimulatedSandboxAdapter:
     def run(
         self, request: SandboxRequest, inputs: Mapping[str, bytes], egress: DataEgressPolicy
     ) -> SandboxRun:
-        run = SandboxRun(run_id=f"sbx-{uuid.uuid4().hex[:16]}", request=request)
+        run = SandboxRun(run_id=f"sbx-{uuid.uuid4().hex[:16]}", request=request, adapter_kind=self.adapter_kind)
         workspace = Path(tempfile.mkdtemp(prefix="pados-sbx-", dir=self._base))
         try:
             validate_request(request)

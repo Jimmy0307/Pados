@@ -1,0 +1,54 @@
+/* The frame of the Control Center: top bar, skip link, navigation, and what every page shares (focus, status labels). */
+.app-shell { display: flex; flex-direction: column; min-height: 100vh; }
+.skip-link { background: var(--accent-solid); border-radius: 0 0 8px 8px; color: var(--on-accent); font-weight: 700; left: 16px; padding: 10px 14px; position: absolute; top: -80px; z-index: 20; }
+.skip-link:focus { top: 0; }
+.shell-topbar { align-items: center; background: var(--panel); border-bottom: 1px solid var(--line); display: flex; gap: 12px; justify-content: space-between; padding: 10px 20px; }
+.shell-brand { align-items: baseline; background: none; border: 0; border-radius: 8px; color: var(--text); display: flex; gap: 10px; padding: 6px; }
+.shell-brand strong { font-size: 17px; letter-spacing: .14em; }
+.shell-brand span { color: var(--muted); font-size: 13px; }
+.shell-brand:hover span { color: var(--text); }
+.control-shell { flex: 1; min-height: 0; }
+.control-sidebar { flex-basis: 232px; padding: 18px 14px; }
+.control-sidebar nav button { font-size: 13px; padding: 8px 10px; }
+.control-sidebar nav button.active { box-shadow: inset 3px 0 0 var(--accent-line); font-weight: 700; }
+.control-sidebar nav button.nav-fold { color: var(--muted); font-size: 11px; font-weight: 700; margin: 4px 0; text-align: left; }
+.control-side-note { margin-top: 0; }
+.control-main:focus, .control-main:focus-visible { outline: none; }
+/* One focus ring for everything that takes the keyboard. */
+.app-shell :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.app-shell .control-main:focus-visible { outline: none; }
+.control-status, .state { font-size: 11px; font-weight: 700; letter-spacing: 0; text-transform: none; }
+.control-status[title], [data-code][title] { cursor: help; }
+[aria-busy="true"] { opacity: .7; }
+.corpus-operator .workspace { margin: 0; max-width: none; padding: 0; }
+.dropzone input { clip-path: inset(50%); display: block; height: 1px; overflow: hidden; padding: 0; position: absolute; width: 1px; }
+.dropzone:focus-within { border-color: var(--accent-line); outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.first-steps { margin-bottom: 24px; }
+.first-steps ol { display: grid; gap: 10px; list-style: none; margin: 12px 0 0; padding: 0; }
+.first-steps li { display: grid; gap: 10px; grid-template-columns: 22px 1fr; }
+.first-steps li p { margin: 2px 0 0; }
+.first-steps [data-state="done"] a { color: var(--muted); }
+.first-steps-again { margin: 0 0 12px; }
+.pairing-code { font-size: 24px; letter-spacing: .1em; user-select: all; }
+.viewer-backdrop { background: var(--overlay); display: grid; inset: 0; padding: 20px; place-items: center; position: fixed; z-index: 30; }
+.viewer { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; color: var(--text); display: flex; flex-direction: column; gap: 12px; max-height: calc(100vh - 40px); max-width: 1000px; overflow: hidden; padding: 18px; width: 100%; }
+.viewer-head, .viewer-facts { align-items: center; display: flex; flex-wrap: wrap; gap: 10px 16px; justify-content: space-between; }
+.viewer-head h2 { font-size: 18px; margin: 0; overflow-wrap: anywhere; }
+.viewer-facts code { overflow-wrap: anywhere; }
+.viewer-text, .pdf-page { min-height: 0; overflow: auto; }
+.viewer-image { align-self: center; max-height: 65vh; max-width: 100%; object-fit: contain; }
+.viewer-table { border-collapse: collapse; font-size: 13px; }
+.viewer-table :is(th, td) { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+.viewer-table th { background: var(--panel-2, var(--panel)); }
+.pdf-page canvas { background: var(--paper); display: block; margin: 0 auto; }
+.local-original { font-size: 13px; }
+@media (max-width: 600px) {
+  .viewer-backdrop { padding: 8px; }
+  .viewer { max-height: calc(100vh - 16px); padding: 12px; }
+  .shell-topbar { padding: 8px 12px; }
+  .shell-brand span, .shell-topbar .runtime-pill { display: none; }
+  .control-sidebar { flex-basis: auto; }
+  .control-sidebar .control-side-note { display: none; }
+  .control-sidebar nav button { min-height: 40px; }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; scroll-behavior: auto !important; transition: none !important; } }

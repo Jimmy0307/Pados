@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+"""Writer of the wiki_pages projection (P6). NOT WIRED: no command or route writes wiki pages.
+"""
 from pathlib import Path
 
 from sqlalchemy import text

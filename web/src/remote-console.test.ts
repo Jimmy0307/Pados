@@ -3,7 +3,7 @@ import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { LocaleContext, translator } from "./i18n";
-import { RemoteClient, projectsOf, type AttentionProjection, type RemoteRun, type WorkMapProjection } from "./remote-api";
+import { RemoteClient, projectsOf, unseen, type AttentionProjection, type RemoteRun, type WorkMapProjection } from "./remote-api";
 import { ActionsView, AttentionView, JobsView, NodesView, ProjectsView, REMOTE_VIEWS, TaskAssignmentView, WorkMapView } from "./remote-console";
 const en = translator("en");
 const zh = translator("zh-TW");
@@ -41,6 +41,18 @@ describe("remote console", () => {
     for (const title of ["Needs attention", "Running", "Waiting approval", "Failed", "Completed"]) expect(html).toContain(title);
     expect(html).toContain("Tighten README");
     expect(html).toContain("Nothing here.");
+  });
+
+  it("lists notifications, marks the new ones and says that nothing is pushed", () => {
+    const item = (id: string, created_at: string) => ({ notification_id: id, kind: "UPLOAD_QUARANTINED" as const, project_id: "proj-a",
+      subject_id: "stg-1", detail: { title: "tool.exe" }, created_at });
+    const items = [item("nf-2", "2026-12-24T02:00:00+00:00"), item("nf-1", "2026-12-24T01:00:00+00:00")];
+    const fresh = new Set(unseen(items, "2026-12-24T01:00:00+00:00").map((n) => n.notification_id));
+    expect([...fresh]).toEqual(["nf-2"]);
+    const html = renderEn(createElement(AttentionView, { view, notifications: items, fresh }));
+    expect(html).toContain("An uploaded file is in quarantine");
+    expect(html.split(">New<")).toHaveLength(2);
+    expect(html).toContain("PADOS sends no push message or e-mail");
   });
 
   it("offers approve/reject only for pending decisions", () => {

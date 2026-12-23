@@ -63,8 +63,10 @@ def model_measure(
     out = measurements_dir(settings) / directory_name(provider_id, model)
     book = reservation_book(settings)
     try:
-        target = measurement_target(provider_entry(settings, provider_id), model, models_dir)
-        demand = Demand(provider_id, model, "MEASUREMENT", hold_seconds=MEASURE_SECONDS, exclusive=True)
+        item = provider_entry(settings, provider_id)
+        target = measurement_target(item, model, models_dir)
+        demand = Demand(provider_id, model, "MEASUREMENT", hold_seconds=MEASURE_SECONDS, exclusive=True,
+                        endpoint=item.endpoint)
         with book.reserve(demand, CancelToken()):
             profile, report = measure(target, out, spdx=license_spdx, log=lambda line: typer.echo(line, err=True))
         _show({"measured": profile.artifact.model_ref, "profile_id": profile.profile_id, "report": str(report),

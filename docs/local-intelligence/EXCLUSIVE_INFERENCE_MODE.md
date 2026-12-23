@@ -1,8 +1,8 @@
 # Exclusive Inference Mode
 
 One large local model uses this machine for a while, then the machine is put back as it was. Code:
-`src/pados/exclusive_inference/`. It manages resources only: it does not register, admit or route the model, and the
-model's output stays model output.
+`src/pados/exclusive_inference/`. It manages resources only: it does not measure, register or authorize the model, and
+the model's output stays model output.
 
 ## Use
 
@@ -16,6 +16,7 @@ pados exclusive restore                                       # after a crash or
 These are commands of the Python `pados` program (`.venv\Scripts\pados.exe` in a checkout). `--approve` takes the
 `plan_id` you reviewed. It covers the configuration and the set of programs, so a changed plan needs a new review.
 `--probe-only` measures one generation and restores; `--evaluate FILE` also runs the 22 fixed quality tasks.
+Without `--config` the commands read `<PADOS_HOME>/exclusive-inference/config.json`, the file that the web page checks.
 
 ```json
 {
@@ -42,6 +43,29 @@ A split model is named by its first part. All parts must be there, in one folder
 The plan estimates the memory the model needs outside the GPU and refuses with `MODEL_DOES_NOT_FIT` when that plus
 `ram_margin_mib` is not available. `accept_paging: true` accepts a model that Windows must read from disk again and
 again; the machine can then become very slow for everybody.
+
+## Use the model while the session runs
+
+The running model appears as the connection `exclusive-session` on **AI models & connections** and on **Models**. It is
+there only while its session runs, and PADOS may call only this model then; every other model call on this computer is
+refused with `EXCLUSIVE_SESSION_ACTIVE`. Nothing is authorized by itself. The steps are the ones of every local model:
+
+```powershell
+pados model measure exclusive-session <model> --license <SPDX id>
+pados model register <report> --profile-id <id>
+pados model authorize <model_ref> --project <project id>     # a person confirms at the terminal
+```
+
+After that, AI Chat and governed tasks can use it. A later session with the same file, server version and window needs no
+new measurement. When the session ends, crashes or is being restored, the connection is gone at once and calls fail before
+anything is sent. After a crash all model calls stay refused until `pados exclusive restore` has run.
+
+## On the web
+
+The **Models** page shows the state, the paused programs, the last session, and on request a check of this computer: free
+memory, what the model needs, which listed programs would be paused, and the exact command. It cannot start or end a
+session. That is a deliberate limit: a start pauses programs and runs an executable, and only a person at the computer sees
+what this interrupts. Both routes only read.
 
 ## Rules
 
@@ -94,13 +118,20 @@ One run of the 22 quality tasks each.
 3. the large model in an exclusive session, if it did and nobody is waiting;
 4. otherwise an escalation **request**. It never sends anything to a cloud service.
 
-It is advice with authority `NONE`, marked `thin_evidence` below five tasks, and is not connected to the worker router:
-measured profiles, registration, approval and policy still decide what runs.
+It is advice with authority `NONE`, marked `thin_evidence` below five tasks. The model suggestion in AI Chat shows it, from
+the last results of `--evaluate` in `<PADOS_HOME>/exclusive-inference/`. Measured profiles, registration, approval and
+policy still decide what runs.
+
+## Checked with real programs on 2026-12-24
+
+`scripts/dogfood/exclusive_chat_e2e.py` on Windows 11 with llama.cpp and a 0.5B model: 21 of 21 steps. The command of the page
+started the session; another model was refused; the model was measured, registered, and answered in AI Chat and in a
+governed call. After the session's process was killed every call was refused until `restore`. A second session needed no new
+measurement. The authorization in that script is a test fixture. No program was paused in this run.
 
 ## Not done
 
-- The model is not a measured profile or a registered compute node, so governed work cannot use it. Split GGUF files
-  have an identity now, but nobody has measured this model through `pados model measure`.
+- Nobody has measured the 35B model through `pados model measure`, so it is not authorized for anything.
 - With the memory check of 2026-12-23 the 35B model was refused on this machine: it needs 20,310 MiB and about 13 GB
   were available (`MODEL_DOES_NOT_FIT`, server not started). The table above is from an earlier run without this check.
   The whole path was rehearsed with a 0.5B model and a test process: start, 327 tokens/s, stop, process resumed.

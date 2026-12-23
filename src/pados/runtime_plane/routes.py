@@ -28,7 +28,9 @@ from pados.runtime_plane import usage
 from pados.runtime_plane.capacity import exclusive_session_active, reservation_book
 from pados.runtime_plane.lifecycle import LifecycleError, RuntimeLifecycle
 from pados.runtime_plane.models import model_rows
+from pados.runtime_plane.owner_routes import register_owner_routes
 from pados.runtime_plane.reservations import ReservationRefused
+from pados.runtime_plane.spending_guard import SpendingGuard
 
 _LOG = get_logger("pados.runtime_plane.routes")
 Price = Annotated[Decimal, Field(ge=0, le=Decimal(1_000_000), max_digits=14, decimal_places=6)]
@@ -60,6 +62,9 @@ def register_runtime_plane_routes(app: FastAPI, settings: Settings, *, control_a
                                   diagnostics: ProviderDiagnostics) -> None:
     ControlAuth = Annotated[None, control_auth]
     lifecycle = RuntimeLifecycle(settings)
+    guard = SpendingGuard(settings, lambda: session_scope(settings))
+    diagnostics.spending = guard  # a chat probe of a gateway is a paid call as well
+    register_owner_routes(app, settings, control_auth=control_auth, guard=guard, diagnostics=diagnostics)
 
     def run(handler: Callable[[], dict[str, Any]]) -> dict[str, Any]:
         try:

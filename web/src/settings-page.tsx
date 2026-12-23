@@ -15,6 +15,13 @@ import { codeText, PageTitle, WorkFailed, type Access } from "./work-ui";
 
 type SettingsPageProps = Access & { onPage: (page: Page) => void };
 
+/** Moves to a section of this page. The address names the page, so it is not a link. */
+function toSection(id: string): void {
+  const section = document.getElementById(`settings-${id}`);
+  section?.scrollIntoView({ block: "start" });
+  section?.focus({ preventScroll: true });
+}
+
 export function SettingsPage({ auth, onSessionLost, onPage }: SettingsPageProps): ReactElement {
   const t = useT();
   const allowed = hasControlAuth(auth);
@@ -26,13 +33,13 @@ export function SettingsPage({ auth, onSessionLost, onPage }: SettingsPageProps)
     <PageTitle title="settings.title" detail="settings.detail" />
     <nav className="work-jump" aria-label={t("settings.sections")}>{SETTINGS_SECTIONS.map((section) => section.page
       ? <button key={section.id} type="button" className="control-button" onClick={() => onPage(section.page ?? "settings")}>{t(section.title)} →</button>
-      : <a key={section.id} className="control-button" href={`#settings-${section.id}`}>{t(section.title)}</a>)}</nav>
+      : <button key={section.id} type="button" className="control-button" onClick={() => toSection(section.id)}>{t(section.title)}</button>)}</nav>
     {view?.restart_required && <p className="work-note" role="status" data-testid="restart-required">{t("settings.restart")}</p>}
     {!allowed && <p className="control-muted">{t("auth.required")}</p>}
     {allowed && !isOperatorAuth(auth) && <p className="control-muted">{t("settings.needsToken")}</p>}
     {loaded.loading && !view && <Loading />}
     {Boolean(loaded.error) && <WorkFailed error={loaded.error} onRetry={loaded.reload} />}
-    {SETTINGS_SECTIONS.filter((section) => section.render && (section.id === "display" || view)).map((section) => <div key={section.id} id={`settings-${section.id}`}>
+    {SETTINGS_SECTIONS.filter((section) => section.render && (section.id === "display" || view)).map((section) => <div key={section.id} id={`settings-${section.id}`} tabIndex={-1}>
       <Section title={t(section.title)} testId={`settings-${section.id}`}>{section.detail && <p className="control-muted">{t(section.detail)}</p>}{section.render?.(context)}</Section></div>)}
     {view && view.history.length > 0 && <Section title={t("settings.history")} testId="settings-history"><SettingsHistoryList view={view} /></Section>}
   </>;

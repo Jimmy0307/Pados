@@ -17,6 +17,7 @@ import { Chip, Disabled, Empty, Failed, Loading, Section } from "./product-ui";
 import {
   allIds, buildWorkTree, expandedSet, searchNodes, selectNode, selectedNode, toggleNode, withExpanded, type MapMemory, type MapNode, type WorkMapData,
 } from "./work-map";
+import { StatusLabel } from "./status-label";
 
 export { textOf };
 export type OpenWork = (projectId: string, loopId?: string, draft?: { title: string; text: string }) => void;
@@ -96,6 +97,8 @@ export function WorkMapView({ data, memory, onMemory, onOpenWork, onRefresh }: {
   </div>;
 }
 
+const DATE_FACT = /^map\.fact\.\w+At$/;
+
 function NodeDetail({ node, onOpenWork }: { node: MapNode | null; onOpenWork: OpenWork }): ReactElement {
   const t = useT();
   if (!node) return <Section title={t("map.details")} testId="work-map-detail"><p className="control-muted">{t("map.selectHint")}</p></Section>;
@@ -111,8 +114,8 @@ function NodeDetail({ node, onOpenWork }: { node: MapNode | null; onOpenWork: Op
       <div><dt>{t("map.next")}</dt><dd data-testid="map-detail-next">{node.next ? textOf(t, node.next) : t("map.none")}</dd></div>
       <div><dt>{t("map.dependencies")}</dt><dd>{node.dependencies.length ? <ul className="map-plain">{node.dependencies.map((d, i) => <li key={i}>{textOf(t, d)}</li>)}</ul> : t("map.none")}</dd></div>
       <div><dt>{t("map.history")}</dt><dd data-testid="map-detail-history">{node.history.length
-        ? <ul className="map-plain">{node.history.map((h, i) => <li key={i}>{textOf(t, h.title)} · <code>{h.status}</code> <small>{formatDate(h.at || undefined)}</small></li>)}</ul> : t("map.none")}</dd></div>
-      {node.facts.map((fact) => <div key={fact.term}><dt>{t(fact.term)}</dt><dd><code className="map-fact">{fact.value}</code></dd></div>)}
+        ? <ul className="map-plain">{node.history.map((h, i) => <li key={i}>{textOf(t, h.title)} · <StatusLabel value={h.status} /> <small>{formatDate(h.at || undefined)}</small></li>)}</ul> : t("map.none")}</dd></div>
+      {node.facts.map((fact) => <div key={fact.term}><dt>{t(fact.term)}</dt><dd>{DATE_FACT.test(fact.term) ? formatDate(fact.value === "—" ? undefined : fact.value) : <code className="map-fact">{fact.value}</code>}</dd></div>)}
     </dl>
     <div className="product-actions">
       {canCreate && <button className="control-button product-primary" type="button" onClick={() => onOpenWork(node.refs.projectId, undefined, draft)}>{t("map.createWork")}</button>}

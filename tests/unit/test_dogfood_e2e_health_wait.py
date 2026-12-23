@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The live dogfood E2E waits for ``pados serve`` to answer /api/health.
+"""The live dogfood E2E waits for ``pados serve`` to answer /health.
 
-/api/health opens fresh engines for two databases and reads metrics, so one answer takes about 2-3.5 seconds on the
+It used to ask /api/health, which reads two databases and metrics, so one answer took about 2-3.5 seconds on the
 validation hosts (1.8 s on the VMware VM, 2.0-3.5 s on Windows). A 2-second per-probe timeout therefore abandoned
 answers that were on their way and failed the whole run on a healthy server (VMware run -claude-20261110-r2). The wait
 must allow a slow answer while still refusing a server that exits or never becomes healthy.
@@ -45,7 +45,7 @@ def _http(status: int, delay: float) -> Iterator[str]:
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
     try:
-        yield f"http://127.0.0.1:{httpd.server_address[1]}/api/health"
+        yield f"http://127.0.0.1:{httpd.server_address[1]}/health"
     finally:
         httpd.shutdown()
         httpd.server_close()

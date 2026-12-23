@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The two display preferences this browser keeps: language and theme. They are the only things the pages write to browser
-// storage. Tokens, sessions, pairing codes and project data are never stored here.
+// The display preferences this browser keeps: language, theme, and that the first steps were hidden. They are the only
+// things the pages write to browser storage. Tokens, sessions, pairing codes and project data are never stored here.
 export type Theme = "dark" | "light" | "system";
-export type Preferences = { locale: "zh-TW" | "en"; theme: Theme };
+export type Preferences = { locale: "zh-TW" | "en"; theme: Theme; firstSteps?: "hidden" };
 
 export const PREFERENCES_KEY = "pados.preferences.v1";
 export const DEFAULT_PREFERENCES: Preferences = { locale: "zh-TW", theme: "dark" };
@@ -29,6 +29,7 @@ export function parsePreferences(raw: string | null): Preferences {
   return {
     locale: found.locale === "en" || found.locale === "zh-TW" ? found.locale : DEFAULT_PREFERENCES.locale,
     theme: THEMES.find((theme) => theme === found.theme) ?? DEFAULT_PREFERENCES.theme,
+    ...(found.firstSteps === "hidden" ? { firstSteps: "hidden" as const } : {}),
   };
 }
 
@@ -40,7 +41,7 @@ export function loadPreferences(store: Store | null = browserStore()): Preferenc
   }
 }
 
-/** Save one or both; answers whether the browser really kept it. */
+/** Save one or more; answers whether the browser really kept it. */
 export function savePreferences(change: Partial<Preferences>, store: Store | null = browserStore()): boolean {
   try {
     if (!store) return false;

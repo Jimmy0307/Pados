@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Cleanup of the files PADOS owns and can do without: a preview, then a confirmation bound to that preview.
 
-This is the operator's entry to ``pados.lifecycle.purge``. Three classes can be removed, and only after their retention
-window: runtime logs (R1), the rebuildable cache, and restore scripts that an interrupted restore left in the temporary
-directory (R0). In the log directory only names that PADOS writes are considered, because the owner may point it at a
+This is the operator's entry to ``pados.lifecycle.purge``. Four classes can be removed, and only after their retention
+window: runtime logs (R1), the rebuildable cache, restore scripts that an interrupted restore left in the temporary
+directory (R0), and files uploaded through Remote Operations (R0, or R1 while in quarantine), a whole record at a time.
+In the log directory only names that PADOS writes are considered, because the owner may point it at a
 shared place, and the newest file of every running component stays. Evidence, artifacts, project documents, backups,
 decisions, audit records and research material are never in a plan.
 
@@ -25,6 +26,7 @@ from pados.config import Settings
 from pados.control.resource_summary import load_policy, runtime_root, storage_locations
 from pados.install import backup
 from pados.install.backup_targets import SCRIPT_PREFIX
+from pados.lifecycle.accounting import PurgeUnit
 from pados.lifecycle.fswalk import FsPolicyError
 from pados.lifecycle.purge import (
     ItemStatus,
@@ -45,6 +47,7 @@ SCHEMA = "pados.operations.storage-cleanup.v1"
 PLAN_LIFETIME = timedelta(minutes=15)
 _LISTED = 200
 _LOGS, _CACHE, _RESTORE = "runtime_logs", "runtime_cache", "restore_leftovers"
+_UPLOADS = "remote_staging"  # the location id of pados.lifecycle.accounting
 _LOG = get_logger("pados.operations.storage")
 
 
@@ -60,11 +63,12 @@ def _restore_leftovers() -> Iterable[Path]:
 
 
 def _scopes(settings: Settings) -> tuple[list[PurgeScope], list[Path]]:
-    _, protected = scopes_from_locations(storage_locations(settings))
+    owned, protected = scopes_from_locations(storage_locations(settings))
     scopes = [PurgeScope(_LOGS, log_policy(settings).directory, DataKind.OPERATIONAL_LOG),
               PurgeScope(_CACHE, runtime_root(settings) / "cache", DataKind.CACHE_ENTRY)]
     scopes += [PurgeScope(f"{_RESTORE}_{number}", path, DataKind.SANDBOX_WORKING_DATA)
                for number, path in enumerate(_restore_leftovers())]
+    scopes += [scope for scope in owned if scope.scope_id == _UPLOADS and scope.unit is PurgeUnit.STAGED_RECORD]
     return [scope for scope in scopes if scope.root.is_dir()], protected
 
 
@@ -104,7 +108,7 @@ def preview(settings: Settings, *, now: datetime | None = None) -> dict[str, Any
     moment = now or datetime.now(UTC)
     plan = _plan(settings, moment)
     classes: dict[str, dict[str, Any]] = {
-        name: {"class": name, "items": 0, "bytes": 0} for name in (_LOGS, _CACHE, _RESTORE)}
+        name: {"class": name, "items": 0, "bytes": 0} for name in (_LOGS, _CACHE, _RESTORE, _UPLOADS)}
     for item in plan.items:
         row = classes[_class_of(item)]
         row["items"], row["bytes"] = row["items"] + 1, row["bytes"] + item.size_bytes

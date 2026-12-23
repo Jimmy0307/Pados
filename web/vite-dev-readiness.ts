@@ -13,7 +13,7 @@ export const HTML_ENTRIES = { main: "index.html", remote: "remote.html", operato
 /** The module scripts those pages load (a config test checks the HTML files against this list). */
 export const ENTRY_MODULES = ["/src/main.tsx", "/src/remote-main.tsx"] as const;
 /** Every bare import of the app (a config test checks src/ against this list), pre-bundled before the first page. */
-export const PREBUNDLED_DEPS = ["react", "react/jsx-dev-runtime", "react-dom/client"] as const;
+export const PREBUNDLED_DEPS = ["react", "react/jsx-dev-runtime", "react-dom/client", "pdfjs-dist/legacy/build/pdf.mjs"] as const;
 
 export type DevReadiness = { ready: true; entryModules: string[]; optimizedDeps: string[] };
 

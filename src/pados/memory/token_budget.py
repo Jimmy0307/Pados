@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from pados.models.context_memory import ExclusionReason, MemoryCandidate
+from pados.runtime_plane.tokens import estimate_tokens
 
 
 class TokenEstimator(Protocol):
@@ -12,7 +13,7 @@ class TokenEstimator(Protocol):
 
 class FallbackTokenEstimator:
     def estimate(self, text: str) -> int:
-        return max(1, (len(text) + 3) // 4)
+        return max(1, estimate_tokens(text))
 
 
 @dataclass(frozen=True)
