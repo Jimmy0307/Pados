@@ -7,6 +7,10 @@ queue depth, timeout, input budget); it never schedules work elsewhere.
 
 With a journal (``journal.py``) an ended job still answers after a restart, and
 a job that was open when the node stopped answers INTERRUPTED.
+
+The text of the work does not stay: the input is dropped when the job ended, the
+answer when the home computer confirmed that it has it, cancelled the job, or
+after ``answer_seconds``. The record (ids, states, digests) stays longer.
 """
 from __future__ import annotations
 
@@ -54,6 +58,8 @@ class JobState(StrEnum):
 TERMINAL = frozenset({JobState.SUCCEEDED, JobState.FAILED, JobState.CANCELLED, JobState.TIMED_OUT,
                       JobState.INTERRUPTED})
 MAX_JOBS_IN_MEMORY = 500
+ANSWER_SECONDS = 3600.0  # as long as a home computer can be set to wait for a lost device
+SWEEP_SECONDS = 60.0
 
 
 class ExecuteRequest(BaseModel):
@@ -96,6 +102,8 @@ class Job:
     created_at: str
     created_monotonic: float
     input_sha256: str
+    request_sha256: str
+    input_items: int
     manifest_hash: str
     state: JobState = JobState.QUEUED
     started_at: str | None = None
@@ -114,7 +122,7 @@ class JobManager:
         backends: Mapping[str, InferenceBackend], credential: str,
         models: Callable[[], list[ModelManifest]], manifest_hash: Callable[[], str],
         privacy_class: DataClassification, capabilities: frozenset[NodeCapability],
-        journal: JobJournal | None = None,
+        journal: JobJournal | None = None, answer_seconds: float = ANSWER_SECONDS,
     ) -> None:
         self.node_id = node_id
         self.limits = limits
@@ -127,16 +135,53 @@ class JobManager:
         self.capabilities = capabilities
         self._jobs: dict[str, Job] = {}
         self._by_request: dict[str, str] = {}
+        self._answer_gone: set[str] = set()
         self._journal = journal
         # Jobs of an earlier run of this node, by request id: their final records, without the request text.
         self._earlier: dict[str, JournalEntry] = {} if journal is None else {
             entry.request_id: entry for entry in journal.load(now=_now())}
+        self._answer_seconds = answer_seconds
         self._lock = threading.RLock()
         # Admitted jobs whose worker call has not yet returned. Capacity is reserved here at admission, not
         # inferred from job states: a worker thread that has not been scheduled yet (QUEUED) or is still busy
         # after a cancel/timeout (terminal state, live thread) occupies a slot all the same.
         self._occupied = 0
         self._executor = ThreadPoolExecutor(max_workers=limits.max_concurrent_jobs, thread_name_prefix="pados-lcn")
+        self._stopped = threading.Event()
+        self.sweep()
+        threading.Thread(target=self._sweeping, name="pados-lcn-sweep", daemon=True).start()
+
+    # -- what does not stay ----------------------------------------------------
+    def sweep(self) -> None:
+        """Delete answers nobody fetched in time, also those of an earlier run, and old journal entries."""
+        try:
+            self.store.delete_older_than(self._answer_seconds)
+            if self._journal is not None:
+                self._journal.prune()
+        except OSError as exc:
+            get_logger("pados.compute_node").error("node.sweep_failed", error=type(exc).__name__)
+
+    def _sweeping(self) -> None:
+        while not self._stopped.wait(min(SWEEP_SECONDS, self._answer_seconds)):
+            self.sweep()
+
+    def received(self, job_id: str) -> dict[str, Any]:
+        """The home computer has the answer. The record still says what the answer was, by its digest."""
+        record = self.get(job_id)
+        self._delete_answer(job_id, record)
+        return {"job_id": job_id, "answer": "DELETED"}
+
+    def _delete_answer(self, job_id: str, record: Mapping[str, Any]) -> None:
+        """Equal answers of two jobs are one file: it goes when the last of them does not need it any more."""
+        with self._lock:
+            self._answer_gone.add(job_id)
+            needed = {item["sha256"] for job in self._jobs.values() if job.job_id not in self._answer_gone
+                      for item in job.artifacts}
+            needed |= {item["sha256"] for entry in self._earlier.values() if entry.job_id not in self._answer_gone
+                       for item in entry.record.get("artifacts") or []}
+            for item in record.get("artifacts") or []:
+                if item["sha256"] not in needed:
+                    self.store.delete(str(item["sha256"]))
 
     # -- admission -----------------------------------------------------------
     def submit(self, request: ExecuteRequest) -> dict[str, Any]:
@@ -180,6 +225,7 @@ class JobManager:
             job = Job(job_id=f"job-{uuid.uuid4()}", request=request, model=model, created_at=_now(),
                       created_monotonic=time.monotonic(),
                       input_sha256=hashlib.sha256(encoded.encode("utf-8")).hexdigest(),
+                      request_sha256=request_sha256(request.model_dump(mode="json")), input_items=len(request.inputs),
                       manifest_hash=self._manifest_hash())
             try:
                 self._remember(job)  # before the acknowledgement: an admitted job is never forgotten
@@ -210,8 +256,7 @@ class JobManager:
 
     def _remember(self, job: Job) -> None:
         if self._journal is not None:
-            self._journal.write(JournalEntry(job.request.request_id,
-                                             request_sha256(job.request.model_dump(mode="json")), self._facts(job)))
+            self._journal.write(JournalEntry(job.request.request_id, job.request_sha256, self._facts(job)))
 
     def _remember_end(self, job: Job) -> None:
         """A disk error here must not turn a finished job into a failed one; after a restart it would be INTERRUPTED."""
@@ -230,9 +275,9 @@ class JobManager:
         self._jobs.pop(ended.job_id)
         self._by_request.pop(ended.request.request_id, None)
         self._earlier[ended.request.request_id] = JournalEntry(
-            ended.request.request_id, request_sha256(ended.request.model_dump(mode="json")), self._facts(ended))
+            ended.request.request_id, ended.request_sha256, self._facts(ended))
         if len(self._earlier) > MAX_JOBS_IN_MEMORY:
-            self._earlier.pop(next(iter(self._earlier)))
+            self._answer_gone.discard(self._earlier.pop(next(iter(self._earlier))).job_id)
 
     def _replay_unlocked(self, request: ExecuteRequest) -> Job | None:
         """The job already admitted for this request id, if any. Replaying is allowed only for the identical
@@ -241,7 +286,7 @@ class JobManager:
         if existing is None:
             return None
         job = self._jobs[existing]
-        if job.request != request:
+        if job.request_sha256 != request_sha256(request.model_dump(mode="json")):
             raise NodeRejection("REQUEST_ID_CONFLICT", 409)
         return job
 
@@ -249,6 +294,10 @@ class JobManager:
         try:
             self._run(job_id)
         finally:
+            with self._lock:  # the text of the work is needed no more; its digest answers a repeated request
+                job = self._jobs.get(job_id)
+                if job is not None and job.state in TERMINAL:
+                    job.request = job.request.model_copy(update={"inputs": []})
             self._release()
 
     def _release(self) -> None:
@@ -337,9 +386,21 @@ class JobManager:
         with self._lock:
             job = self._jobs.get(job_id)
         if job is None:
-            return self._earlier_record(job_id)  # it ended before this node started: there is nothing to stop
-        self._finish(job_id, JobState.CANCELLED, error="CANCELLED_BY_REQUEST")
-        return self._record(job)
+            record = self._earlier_record(job_id)  # it ended before this node started: there is nothing to stop
+        else:
+            self._finish(job_id, JobState.CANCELLED, error="CANCELLED_BY_REQUEST")
+            record = self._record(job)
+        self._delete_answer(job_id, record)  # it had ended already, and nobody will fetch what it made
+        return record
+
+    def cancel_request(self, request_id: str) -> dict[str, Any]:
+        """Cancel by the request id, for a computer that never learned the job id."""
+        with self._lock:
+            job_id = self._by_request.get(request_id)
+            earlier = self._earlier.get(request_id)
+        if job_id is None and earlier is None:
+            raise NodeRejection("JOB_NOT_FOUND", 404)
+        return self.cancel(job_id if job_id is not None else earlier.job_id if earlier is not None else "")
 
     def get(self, job_id: str) -> dict[str, Any]:
         with self._lock:
@@ -370,7 +431,7 @@ class JobManager:
                 "request_id": job.request.request_id, "work_package_id": job.request.work_package_id,
                 "run_id": job.request.run_id, "capability": job.request.capability.value,
                 "model_id": job.model.model_id, "classification": job.request.classification.value,
-                "input_sha256": job.input_sha256, "input_items": len(job.request.inputs),
+                "input_sha256": job.input_sha256, "input_items": job.input_items,
                 "output_path": job.request.output_path, "created_at": job.created_at,
                 "started_at": job.started_at, "finished_at": job.finished_at,
                 "queue_delay_ms": job.queue_delay_ms, "inference_ms": job.inference_ms,
@@ -381,6 +442,7 @@ class JobManager:
             }
 
     def shutdown(self) -> None:
+        self._stopped.set()
         self._executor.shutdown(wait=False, cancel_futures=True)
 
 

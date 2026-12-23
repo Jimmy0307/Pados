@@ -18,6 +18,7 @@ from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.base import RequestResponseEndpoint
 
 from pados.compute_node.artifacts import ArtifactIntegrityError, ArtifactStore
@@ -52,6 +53,12 @@ DISCOVERY_TTL_SECONDS = 10.0
 MAX_BODY_BYTES = 16 * 1024 * 1024  # above the largest ``max_input_chars`` in UTF-8
 
 
+class CancelRequest(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    request_id: str = Field(min_length=1, max_length=120)
+
+
 class NodeRuntime:
     """Everything the node service needs, built once from configuration."""
 
@@ -65,6 +72,7 @@ class NodeRuntime:
         credential = resolver.resolve(config.credential_ref)
         if credential is None:
             raise PermissionError("NODE_CREDENTIAL_UNAVAILABLE")
+        self._resolver = resolver
         self._credential = credential.reveal()
         unsupported = set(config.capabilities) - IMPLEMENTED_CAPABILITIES
         if unsupported:
@@ -96,7 +104,7 @@ class NodeRuntime:
             credential=self._credential, models=lambda: self.models()[0],
             manifest_hash=lambda: self.descriptor().manifest_hash,
             privacy_class=config.privacy_class, capabilities=frozenset(config.capabilities),
-            journal=JobJournal(config.state_dir),
+            journal=JobJournal(config.state_dir), answer_seconds=config.answer_seconds,
         )
 
     @staticmethod
@@ -125,6 +133,11 @@ class NodeRuntime:
     def authenticate(self, authorization: str | None) -> None:
         expected = f"Bearer {sign_in_token(self._credential)}"
         if authorization is None or not hmac.compare_digest(authorization.encode(), expected.encode()):
+            raise HTTPException(status_code=401, detail="NODE_UNAUTHENTICATED")
+        # Read again each time: after ``pados node rotate`` the old credential is refused at once, also by a node that
+        # was not restarted yet.
+        current = self._resolver.resolve(self.config.credential_ref)
+        if current is None or not hmac.compare_digest(current.reveal().encode(), self._credential.encode()):
             raise HTTPException(status_code=401, detail="NODE_UNAUTHENTICATED")
 
     def models(self) -> tuple[list[ModelManifest], list[str]]:
@@ -277,6 +290,20 @@ def create_node_app(runtime: NodeRuntime) -> FastAPI:
     def cancel(job_id: str) -> dict[str, Any]:
         try:
             return runtime.jobs.cancel(job_id)
+        except NodeRejection as exc:
+            raise rejection(exc) from None
+
+    @app.post("/requests/cancel", dependencies=guarded)
+    def cancel_request(asked: CancelRequest) -> dict[str, Any]:
+        try:
+            return runtime.jobs.cancel_request(asked.request_id)
+        except NodeRejection as exc:
+            raise rejection(exc) from None
+
+    @app.post("/jobs/{job_id}/received", dependencies=guarded)
+    def received(job_id: str) -> dict[str, Any]:
+        try:
+            return runtime.jobs.received(job_id)
         except NodeRejection as exc:
             raise rejection(exc) from None
 

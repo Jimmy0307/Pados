@@ -22,6 +22,7 @@ from typing import Any
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator, model_validator
 
+from pados.compute_node.bounded_http import AnswerRefused
 from pados.compute_node.config import private_http_url
 from pados.compute_node.credentials import NodeSecretResolver
 from pados.compute_node.identity import identity_proof, sign_in_token, verify
@@ -181,7 +182,7 @@ def _error_detail(response: httpx.Response) -> str:
     """The ``detail`` of an error body only when the body is a JSON object with a short string detail."""
     try:
         body = response.json()
-    except ValueError:
+    except (ValueError, RecursionError):
         return ""
     detail = body.get("detail") if isinstance(body, dict) else None
     return detail if isinstance(detail, str) and len(detail) <= MAX_NODE_ERROR_CODE else ""
@@ -216,6 +217,8 @@ def local_reasons(descriptor: NodeDescriptor) -> list[str]:
     return mapped
 
 
+SEND_SECONDS = 30.0  # the whole text of the work goes up in this time
+ARTIFACT_SECONDS = 60.0
 _READ_RETRY = RetryPolicy(max_attempts=2, base_delay_s=0.1, max_delay_s=0.5)
 
 
@@ -243,10 +246,14 @@ class NodeClient:
             raise NodeClientError("NODE_DEADLINE_EXCEEDED") from None
         try:
             # OP-001: the caller's request context travels with the call; it never replaces the credential.
+            # The read limit is the limit of the whole exchange (``bounded_http``).
             response = self._http.request(method, path, json=json_body, params=params,
                                           headers={**downstream_headers(),
                                                    "authorization": f"Bearer {sign_in_token(self._credential)}"},
-                                          timeout=bounded_timeout)
+                                          timeout=httpx.Timeout(bounded_timeout,
+                                                                connect=min(self._timeout, bounded_timeout)))
+        except AnswerRefused as exc:
+            raise NodeClientError(exc.code) from None
         except httpx.TimeoutException:
             raise NodeClientError("NODE_TIMEOUT") from None
         except httpx.HTTPError as exc:
@@ -260,7 +267,7 @@ class NodeClient:
             return response
         try:
             body = response.json()
-        except ValueError:
+        except (ValueError, RecursionError):  # a deeply nested answer ends in the latter
             raise NodeClientError("NODE_SCHEMA_INVALID") from None
         if not isinstance(body, dict):  # every node endpoint answers with a JSON object
             raise NodeClientError("NODE_SCHEMA_INVALID")
@@ -290,7 +297,7 @@ class NodeClient:
         return dict(body)
 
     def execute(self, request: dict[str, Any]) -> dict[str, Any]:
-        return dict(self._request("POST", "/execute", json_body=request))
+        return dict(self._request("POST", "/execute", json_body=request, timeout=SEND_SECONDS))
 
     def job(self, job_id: str) -> dict[str, Any]:
         # OP-004: an idempotent status read; only a transient timeout or offline answer is retried, inside the
@@ -301,8 +308,16 @@ class NodeClient:
     def cancel(self, job_id: str) -> dict[str, Any]:
         return dict(self._request("POST", f"/jobs/{job_id}/cancel"))
 
+    def cancel_request(self, request_id: str) -> dict[str, Any]:
+        """Cancel by the id fixed before sending, for a job whose own id never arrived here."""
+        return dict(self._request("POST", "/requests/cancel", json_body={"request_id": request_id}))
+
+    def delete_answer(self, job_id: str) -> dict[str, Any]:
+        """The answer is recorded here: the node may delete its copy."""
+        return dict(self._request("POST", f"/jobs/{job_id}/received"))
+
     def artifact(self, artifact_id: str) -> tuple[bytes, str | None]:
-        response = self._request("GET", f"/artifacts/{artifact_id}", raw=True, timeout=30)
+        response = self._request("GET", f"/artifacts/{artifact_id}", raw=True, timeout=ARTIFACT_SECONDS)
         return bytes(response.content), response.headers.get("X-PADOS-Artifact-SHA256")
 
     def close(self) -> None:

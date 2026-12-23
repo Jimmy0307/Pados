@@ -26,6 +26,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
+from pados.compute_node.bounded_http import BoundedTransport
 from pados.compute_node.config import is_loopback_host
 from pados.identity import fs_security
 
@@ -131,4 +132,5 @@ def node_http(endpoint: str, certificate_pem: str | None = None) -> httpx.Client
     if refused is not None:
         raise TransportRefused(refused)
     verify: ssl.SSLContext | bool = pinned_context(certificate_pem) if certificate_pem else True
-    return httpx.Client(base_url=endpoint, verify=verify, trust_env=False, follow_redirects=False)
+    return httpx.Client(base_url=endpoint, transport=BoundedTransport(httpx.HTTPTransport(verify=verify, trust_env=False)),
+                        trust_env=False, follow_redirects=False)

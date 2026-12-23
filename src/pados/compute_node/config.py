@@ -107,6 +107,8 @@ class NodeConfig(BaseModel):
     accelerators: tuple[Accelerator, ...] = (Accelerator.CPU,)
     capabilities: tuple[NodeCapability, ...] = Field(min_length=1)
     limits: NodeLimits = Field(default_factory=NodeLimits)
+    # An answer nobody confirmed is deleted after this time. The home computer waits at most an hour for a device.
+    answer_seconds: float = Field(default=3600, ge=60, le=86_400)
     backends: tuple[BackendConfig, ...] = Field(min_length=1)
     models: tuple[ModelConfig, ...] = Field(min_length=1)
 

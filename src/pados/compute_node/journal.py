@@ -9,14 +9,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from pados.compute_node.artifacts import private_directory
 from pados.connectivity.storage import atomic_write_json, read_json
 
 JOURNAL_SCHEMA = "pados.compute-node.job-journal.v1"
 MAX_ENTRIES = 500
+MAX_AGE_SECONDS = 7 * 86_400.0  # far longer than any computer waits for a device
 _TERMINAL = frozenset({"SUCCEEDED", "FAILED", "CANCELLED", "TIMED_OUT", "INTERRUPTED"})
 
 
@@ -52,7 +55,7 @@ def _entry(document: Any) -> JournalEntry | None:
 
 class JobJournal:
     def __init__(self, state_dir: Path, *, max_entries: int = MAX_ENTRIES) -> None:
-        self.root = state_dir / "jobs"
+        self.root = private_directory(state_dir.resolve() / "jobs")
         self.max_entries = max_entries
 
     def _path(self, request_id: str) -> Path:
@@ -66,9 +69,9 @@ class JobJournal:
 
     def load(self, *, now: str) -> list[JournalEntry]:
         """Every readable entry, oldest first; a job that was open when the node stopped is closed as INTERRUPTED."""
-        files = sorted(self.root.glob("*.json"), key=lambda path: path.stat().st_mtime) if self.root.is_dir() else []
+        self.prune()
         entries: list[JournalEntry] = []
-        for path in files:
+        for path in self._files():
             entry = _entry(read_json(path))
             if entry is None:
                 continue  # unreadable: the job is unknown here, and the controller hears JOB_NOT_FOUND
@@ -77,9 +80,15 @@ class JobJournal:
                     **entry.record, "state": "INTERRUPTED", "error_code": "NODE_RESTARTED", "finished_at": now})
                 self.write(entry)
             entries.append(entry)
-        return self._pruned(entries)
+        return entries
 
-    def _pruned(self, entries: list[JournalEntry]) -> list[JournalEntry]:
-        for old in entries[:-self.max_entries]:
-            self._path(old.request_id).unlink(missing_ok=True)
-        return entries[-self.max_entries:]
+    def _files(self) -> list[Path]:
+        return sorted(self.root.glob("*.json"), key=lambda path: path.stat().st_mtime)
+
+    def prune(self) -> None:
+        """Keep the newest entries, and none that is too old. Called while the node runs, so it never grows on."""
+        files, limit = self._files(), time.time() - MAX_AGE_SECONDS
+        surplus = set(files[:max(0, len(files) - self.max_entries)])
+        for path in files:
+            if path in surplus or path.stat().st_mtime < limit:
+                path.unlink(missing_ok=True)

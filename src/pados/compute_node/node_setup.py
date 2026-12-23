@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
 import json
 import re
 import secrets
@@ -18,6 +19,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from pados.compute_node.artifacts import ArtifactStore, private_directory
 from pados.compute_node.backends import (
     BackendError,
     DeterministicBackend,
@@ -32,12 +34,24 @@ from pados.compute_node.config import (
     private_http_url,
     validate_bind,
 )
-from pados.compute_node.credentials import MIN_CREDENTIAL_CHARS, NodeCredentialStore, new_credential
+from pados.compute_node.credentials import (
+    MIN_CREDENTIAL_CHARS,
+    REF_PREFIX,
+    NodeCredentialStore,
+    new_credential,
+)
 from pados.compute_node.device_registry import DeviceError
 from pados.compute_node.identity import load_or_create_identity
 from pados.compute_node.manifest import ModelManifest
-from pados.compute_node.transport import certificate_fingerprint, create_certificate
+from pados.compute_node.transport import (
+    CERTIFICATE_NAME,
+    PRIVATE_KEY_NAME,
+    NodeTls,
+    certificate_fingerprint,
+    create_certificate,
+)
 from pados.connectivity.storage import atomic_write_json
+from pados.identity import fs_security
 
 CONFIG_NAME = "node.json"
 SELF_CREDENTIAL = "self"
@@ -181,6 +195,12 @@ def _configuration(plan: NodePlan, directory: Path, models: list[dict[str, Any]]
         "models": models}
 
 
+def _new_certificate(state: Path, address: str) -> NodeTls:
+    generation = state / f"tls-{secrets.token_hex(4)}"  # new each time: an interrupted set-up can be run again
+    fs_security.make_private_directory(generation)
+    return create_certificate(generation, hosts=(address,))
+
+
 def init_node(directory: Path, plan: NodePlan, *, now: Callable[[], str]) -> tuple[NodeConfig, JoinCode]:
     """Write the configuration, the certificate and the credential. An existing device is never overwritten."""
     path = directory / CONFIG_NAME
@@ -189,11 +209,10 @@ def init_node(directory: Path, plan: NodePlan, *, now: Callable[[], str]) -> tup
     lan = _checked_address(plan)
     models = offered_models(plan)
     state = directory / "state"
+    private_directory(state)
     credential = new_credential()
     NodeCredentialStore(state).save(SELF_CREDENTIAL, credential)
-    generation = state / f"tls-{secrets.token_hex(4)}"  # new each time: an interrupted set-up can be run again
-    generation.mkdir(parents=True)
-    tls = create_certificate(generation, hosts=(plan.address,))
+    tls = _new_certificate(state, plan.address)
     config = NodeConfig.model_validate({**_configuration(plan, directory, models, lan=lan),
                                         "tls_certificate": str(tls.certificate), "tls_private_key": str(tls.private_key)})
     validate_bind(config)
@@ -203,12 +222,40 @@ def init_node(directory: Path, plan: NodePlan, *, now: Callable[[], str]) -> tup
                             fingerprint=tls.fingerprint, credential=credential)
 
 
-def join_code(directory: Path, *, now: Callable[[], str]) -> JoinCode:
-    """The join code of the device already set up here, for a home computer that lost it."""
+def _existing(directory: Path) -> NodeConfig:
     path = directory / CONFIG_NAME
     if not path.is_file():
         raise DeviceError("DEVICE_NOT_SET_UP")
-    config = NodeConfig.model_validate(json.loads(path.read_text(encoding="utf-8")))
+    return NodeConfig.model_validate(json.loads(path.read_text(encoding="utf-8")))
+
+
+def rotate_node(directory: Path, *, now: Callable[[], str]) -> JoinCode:
+    """A new credential and a new certificate for the device set up here; its id and its models stay.
+
+    The credential changes first: from that moment the old code is refused, also by a running ``serve`` (it reads the
+    credential for every request) and also if this function is interrupted. The stored answers were made for whoever
+    had the old code, so they are deleted."""
+    config = _existing(directory)
+    if config.credential_ref != REF_PREFIX + SELF_CREDENTIAL or config.tls_certificate is None:
+        raise DeviceError("DEVICE_NOT_SET_UP_BY_INIT")
+    old = config.tls_certificate.parent
+    NodeCredentialStore(config.state_dir).save(SELF_CREDENTIAL, new_credential())
+    ArtifactStore(config.state_dir / "artifacts").delete_older_than(-1)
+    tls = _new_certificate(config.state_dir, config.bind_host)
+    changed = NodeConfig.model_validate({**config.model_dump(mode="json"), "tls_certificate": str(tls.certificate),
+                                         "tls_private_key": str(tls.private_key)})
+    atomic_write_json(directory / CONFIG_NAME, changed.model_dump(mode="json"))
+    if old.parent == config.state_dir and old.name.startswith("tls-"):
+        for name in (PRIVATE_KEY_NAME, CERTIFICATE_NAME):
+            (old / name).unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            old.rmdir()
+    return join_code(directory, now=now)
+
+
+def join_code(directory: Path, *, now: Callable[[], str]) -> JoinCode:
+    """The join code of the device set up here. The same one every time, until ``rotate_node``."""
+    config = _existing(directory)
     credential = NodeCredentialStore(config.state_dir).read(SELF_CREDENTIAL)
     if credential is None or config.tls_certificate is None:
         raise DeviceError("DEVICE_NOT_SET_UP")

@@ -39,13 +39,19 @@ from pados.compute_node.node_setup import (
     decode_join_code,
     init_node,
     join_code,
+    rotate_node,
 )
+from pados.compute_node.node_server import server_options
+from pados.compute_node.targets import approval_notice
 from pados.config import Settings, get_settings
+from pados.enterprise.classification import DataClassification
 from pados.identity import fs_security
 from pados.identity.person import NotConfirmed, confirmed
 
 node_app = typer.Typer(no_args_is_help=True, help="Other computers: make this one a device, or add and authorize one.")
 DeviceArgument = Annotated[str, typer.Argument(help="The lcn-... id shown by 'pados node list'.")]
+_WHEN_TO_ROTATE = ("The device still accepts its join code. Run 'pados node rotate' on the device if somebody else may have "
+                   "the code, or if this computer will no longer be yours.")
 _ERRORS = (DeviceError, NotConfirmed, PermissionError, OSError, ValueError)
 
 
@@ -129,24 +135,30 @@ def _give_code(code: str, code_file: Path | None) -> None:
 
 @node_app.command("code")
 def node_code(code_file: Annotated[Path | None, typer.Option("--code-file")] = None) -> None:
-    """Show the join code of THIS computer again."""
+    """Show the join code of THIS computer again. It is the same code: whoever had it can still use it.
+
+    'pados node rotate' makes a new one and refuses the old one."""
     try:
         _give_code(join_code(_directory(get_settings()), now=_now).encode(), code_file)
     except _ERRORS as exc:
         raise _refuse(exc) from None
 
 
-def server_options(config: NodeConfig) -> dict[str, Any]:
-    """The TLS part of the server's options; a key that other accounts can read is refused."""
-    if config.tls_certificate is None or config.tls_private_key is None:
-        return {}
+@node_app.command("rotate")
+def node_rotate(code_file: Annotated[Path | None, typer.Option("--code-file")] = None) -> None:
+    """Give THIS computer a new credential and certificate. The old join code stops working at once.
+
+    Do this when a join code may have been seen by somebody else, and after a home computer was lost, sold or removed
+    this device."""
     try:
-        reason = fs_security.problem(config.tls_private_key)
-    except fs_security.StoreInsecure:
-        reason = "unreadable"
-    if reason is not None:
-        raise PermissionError("NODE_PRIVATE_KEY_NOT_PRIVATE")
-    return {"ssl_certfile": str(config.tls_certificate), "ssl_keyfile": str(config.tls_private_key)}
+        code = rotate_node(_directory(get_settings()), now=_now)
+        _show({"device": code.node_id, "certificate_sha256": code.fingerprint, "old_join_code": "REFUSED_NOW",
+               "next": ["on this computer: stop 'pados node serve' and start it again",
+                        f"on the home computer: pados node remove {code.node_id}, pados node add, pados node authorize",
+                        "approvals given before name the old certificate and no longer cover this device"]})
+        _give_code(code.encode(), code_file)
+    except _ERRORS as exc:
+        raise _refuse(exc) from None
 
 
 @node_app.command("serve")
@@ -260,9 +272,9 @@ def node_authorize(
 
 @node_app.command("revoke")
 def node_revoke(node_id: DeviceArgument) -> None:
-    """Take the authorization away. The device stays in the list; the next piece of work is refused."""
+    """Take the authorization away. Work it has now is ended there; the device stays in the list."""
     try:
-        _show({"revoked": revoke_device(get_settings(), node_id).node_id})
+        _show({"revoked": revoke_device(get_settings(), node_id).node_id, "note": _WHEN_TO_ROTATE})
     except _ERRORS as exc:
         raise _refuse(exc) from None
 
@@ -271,7 +283,25 @@ def node_revoke(node_id: DeviceArgument) -> None:
 def node_remove(node_id: DeviceArgument) -> None:
     """Forget a device and its credential. Receipts of its work stay."""
     try:
-        _show({"removed": remove_device(get_settings(), node_id).node_id})
+        _show({"removed": remove_device(get_settings(), node_id).node_id, "note": _WHEN_TO_ROTATE})
+    except _ERRORS as exc:
+        raise _refuse(exc) from None
+
+
+@node_app.command("approval-line")
+def node_approval_line(
+    project: Annotated[str, typer.Option("--project", help="The project the work belongs to.")],
+) -> None:
+    """Print the end of an approval text that lets the project's devices do the work, under its present rule.
+
+    Work asked for on the page gets it by itself. An approval for a Product Loop run is written by whoever asks for it:
+    without this text as its end, no device gets that work."""
+    try:
+        text = approval_notice(get_settings(), project_id=_project_ids([project])[0], request_id=None,
+                               classification=DataClassification.PUBLIC)
+        if not text:
+            raise DeviceError("NO_DEVICE_ALLOWED_FOR_PROJECT")
+        typer.echo(text.strip("\n"))
     except _ERRORS as exc:
         raise _refuse(exc) from None
 
