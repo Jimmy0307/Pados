@@ -2,7 +2,7 @@
 """Child-process entry point for untrusted PDF parsing (launched only by ``_isolated.isolated_pdf``).
 
 Run as ``python -I -B -m pados.packs.ocr._pdf_worker <limits>``. Its FIRST action (``main``) applies
-the resource limits named by the single ``<limits>`` argv token (``_rlimit_exec``: address space, CPU,
+the resource limits named by the single ``<limits>`` argv token (``rlimit_exec``: address space, CPU,
 no file growth, descriptors, no core and ``RLIMIT_NPROC = 0``, so it can start no process and no
 thread); if the token is malformed or any limit does not hold it exits ``EXIT_LIMITS_REFUSED`` before
 reading stdin or importing pypdf. Then stdin carries one canonical JSON header line (operation and
@@ -10,7 +10,7 @@ bounds) followed by the PDF bytes; stdout carries exactly one canonical ASCII JS
 ``{"ok": true, "result": ...}`` or ``{"ok": false, "code": <closed>}``. Nothing is written anywhere
 else, nothing is logged and no exception text leaves the process. Exit status: 0 = a reply was
 written, 3 = the memory budget was exhausted (``MemoryError``), 4 = protocol violation, 117 = limits
-refused. Imports only the standard library, the stdlib-only ``_rlimit_exec`` and (lazily) pypdf, so
+refused. Imports only the standard library, the stdlib-only ``rlimit_exec`` and (lazily) pypdf, so
 the child stays small under its address-space limit; pypdf creates no thread or process.
 
 Decoding is bounded BEFORE parsing: every operation runs inside ``decode_budget``, which applies
@@ -44,7 +44,7 @@ from contextlib import contextmanager
 from functools import wraps
 from typing import Any
 
-from pados.packs.ocr._rlimit_exec import EXIT_LIMITS_REFUSED, enter_limits
+from pados.execution.rlimit_exec import EXIT_LIMITS_REFUSED, enter_limits
 
 EXIT_OK, EXIT_BUDGET, EXIT_PROTOCOL = 0, 3, 4
 BUDGET_EXCEEDED = "OCR_PARSE_BUDGET_EXCEEDED"

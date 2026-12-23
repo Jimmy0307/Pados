@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Resource limits applied by the child itself, and the launcher that execs an engine binary under them.
 
-No Python code runs between ``fork`` and ``exec`` in the PADOS process: ``_isolated`` starts every
+No Python code runs between ``fork`` and ``exec`` in the PADOS process: ``bounded_process`` starts every
 child with a plain fork+exec (``_posixsubprocess``, no ``preexec_fn``), so a multithreaded caller
 cannot deadlock a half-forked child. The limits are applied afterwards, by the
 freshly started child, as its first action:
 
-* the PDF worker (``_pdf_worker.main``) and the engine-binding worker (``_binding_worker.main``) apply
-  them before they read stdin or import anything else;
+* a PADOS worker module (for PDF pages, documents or operator engine bindings) applies them before it reads
+  stdin or imports anything else;
 * an engine binary (Tesseract) is started through this module,
-  ``python -I -B -m pados.packs.ocr._rlimit_exec <limits> -- <absolute binary> [args...]``, which
+  ``python -I -B -m pados.execution.rlimit_exec <limits> -- <absolute binary> [args...]``, which
   re-validates the binary (``executable_refusal``), applies the limits to itself and then replaces
   itself with the binary (``os.execv``; limits survive exec).
 
@@ -49,7 +49,7 @@ from pados.execution import windows_job
 if sys.platform != "win32":
     import resource
 
-RLIMIT_EXEC_MODULE = "pados.packs.ocr._rlimit_exec"
+RLIMIT_EXEC_MODULE = "pados.execution.rlimit_exec"
 EXIT_LIMITS_REFUSED = 117  # malformed limits, a privileged process, or a limit could not be applied
 EXIT_EXEC_FAILED = 118  # the launcher could not exec the configured binary
 EXIT_EXECUTABLE_REFUSED = 119  # the configured binary failed re-validation in the launcher

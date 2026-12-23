@@ -51,12 +51,15 @@ CODES: Final = MappingProxyType({
     "KNOWLEDGE_INTERRUPTED": (503, True),
     "KNOWLEDGE_PROCESSING_FAILED": (500, True),
     "KNOWLEDGE_CONTENT_CHANGED": (503, True),
+    # the tools of the capability packs (tools.py): retryable, because the installation can be repaired
+    "KNOWLEDGE_TOOLS_NOT_INSTALLED": (503, True),
+    "KNOWLEDGE_TOOLS_REFUSED": (503, True),
     # OCR: retryable, because the person can install or configure the engine and try the same file again
     "OCR_ENGINE_NOT_INSTALLED": (503, True),
     "OCR_RASTER_ENGINE_NOT_INSTALLED": (503, True),
     "OCR_FAILED": (422, True),
 })
-# A new attempt is made automatically only for these; OCR codes need the person to change something first.
+# A new attempt is made automatically only for these; OCR and tool codes need the person to change something first.
 AUTOMATIC_RETRY: Final = frozenset({
     "KNOWLEDGE_PARSE_TIMEOUT", "KNOWLEDGE_PARSE_RESOURCE_LIMIT", "KNOWLEDGE_PARSE_BUSY", "KNOWLEDGE_UNAVAILABLE",
     "KNOWLEDGE_ISOLATION_UNAVAILABLE", "KNOWLEDGE_CONTENT_CHANGED", "KNOWLEDGE_MALWARE_SCAN_UNAVAILABLE"})

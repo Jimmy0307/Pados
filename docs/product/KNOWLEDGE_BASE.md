@@ -23,6 +23,14 @@ Make a backup before you migrate (`python -m pados.install backup`): see "Going 
 | `PADOS_KNOWLEDGE_EMBEDDING_ENABLED` | Default `true`. The local model `bge-small-en-v1.5-onnx-q` is used when its verified files are present. PADOS never downloads it. Without it, search works by keyword and says so. |
 | `PADOS_KNOWLEDGE_TESSERACT_PATH`, `_TESSERACT_VERSION`, `_TESSDATA_DIR`, `_OCR_LANGUAGES` | A Tesseract that you installed. See "Scans and pictures". |
 
+### Where the readers come from
+
+PADOS Core does not import a capability pack. `src/pados/project_knowledge/tools.py` defines a port with three tools: OCR,
+the reader for Word, Excel and CSV, and the local model. The packs implement it in `src/pados/packs/knowledge/provider.py`
+and register it as the entry point `pados.knowledge_tools`; the separate reading process loads it for itself. Only the
+`pados` package may provide it. If another installed package registers one, none is loaded (`KNOWLEDGE_TOOLS_REFUSED`).
+Without it (`KNOWLEDGE_TOOLS_NOT_INSTALLED`), PDF text, Markdown, text, HTML, JSON and keyword search still work.
+
 ## Formats and limits
 
 | Format | Extensions | Largest file | An evidence reference points at |
@@ -122,6 +130,8 @@ their staged copy under the artifact root.
 | `KNOWLEDGE_NO_TEXT`, `KNOWLEDGE_PDF_ENCRYPTED` | Use a file with text, or remove the encryption |
 | `KNOWLEDGE_MALWARE_FOUND`, `KNOWLEDGE_MALWARE_SCAN_UNAVAILABLE` | Do not use the file; check the scanner |
 | `KNOWLEDGE_PARSE_TIMEOUT`, `KNOWLEDGE_PARSE_RESOURCE_LIMIT`, `KNOWLEDGE_PARSE_BUSY`, `KNOWLEDGE_INTERRUPTED` | Retry |
+| `KNOWLEDGE_TOOLS_NOT_INSTALLED` | Install PADOS again (source checkout: `pip install -e .`) and restart it |
+| `KNOWLEDGE_TOOLS_REFUSED` | Another package registers itself as `pados.knowledge_tools`. Remove it and restart PADOS |
 | `OCR_ENGINE_NOT_INSTALLED`, `OCR_RASTER_ENGINE_NOT_INSTALLED`, `OCR_FAILED` | See "Scans and pictures" |
 
 The complete list is `src/pados/project_knowledge/errors.py`.

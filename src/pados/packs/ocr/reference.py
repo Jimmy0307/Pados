@@ -32,10 +32,10 @@ from pados.capability.adapter import CapabilityAdapterError, StageContext, Stage
 from pados.capability.model import AdapterDescriptor, Determinism, LicenseInfo, descriptor_digest
 from pados.connectivity.requirements import NetworkRequirement
 from pados.enterprise.classification import DataClassification
+from pados.execution.bounded_process import ProcessBudget
 from pados.packs.ocr._isolated import (
     OCR_PARSE_FAILED,
     PDF_PARSE_BUDGET,
-    ProcessBudget,
     as_dimension,
     as_int,
     as_list,

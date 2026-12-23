@@ -23,8 +23,9 @@ from ocr_support import fixture_bytes, put_source, run_stage, task
 
 from pados.capability.adapter import CapabilityAdapter, CapabilityAdapterError
 from pados.capability.artifacts import ArtifactRef, ObjectStoreArtifacts
+from pados.execution import bounded_process
 from pados.packs.ocr import _isolated
-from pados.packs.ocr._isolated import (
+from pados.execution.bounded_process import (
     BoundedRunError,
     ProcessBudget,
     RunFailure,
@@ -82,7 +83,7 @@ def _worker_hook(marks: Path, body: str, budget: ProcessBudget) -> list[str]:
              "for name in list(worker.OPERATIONS):",
              "    worker.OPERATIONS[name] = work",
              "sys.exit(worker.main())"]
-    return [sys.executable, "-I", "-B", "-c", "\n".join(lines), _isolated.limits_token(budget)]
+    return [sys.executable, "-I", "-B", "-c", "\n".join(lines), bounded_process.limits_token(budget)]
 
 
 def _program(marks: Path, body: str) -> list[str]:

@@ -58,7 +58,7 @@ from pados.capability.policy import AuthorizedScope, PolicyCode, PolicyContext, 
 from pados.capability.receipts import PlanReceipt, StageReceipt, VerificationStatus, chain, parameters_hash
 from pados.capability.seams import InferenceRequest, ModelInferenceDelegate
 from pados.execution.context import canonical_hash
-from pados.packs.ocr._isolated import ProcessBudget
+from pados.execution.bounded_process import ProcessBudget
 from pados.packs.ocr._stage import OCR_STAGE_FAILED, closed_code, engine_record
 from pados.packs.ocr.contracts import (
     IMAGE_MEDIA_TYPES,

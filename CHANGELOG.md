@@ -36,6 +36,9 @@
 - **Fixed:** backups did not contain the project folders that PADOS makes, and a restored installation looked for evidence
   and projects at the paths of the old computer. Both are restored now, the databases name the new places, and
   `pados restore` prints the settings to use.
+- Core no longer imports capability packs. Project knowledge gets OCR, Office reading and the local model through a typed
+  port that the packs register as an entry point (`pados.knowledge_tools`). **In a source checkout, run `pip install -e .`
+  again**; until then Word, Excel, CSV and scans answer `KNOWLEDGE_TOOLS_NOT_INSTALLED` and search works by keyword.
 - `pados init --browser-pairing`. A `.env` in the current directory no longer affects an installation.
 
 ### Security review fixes

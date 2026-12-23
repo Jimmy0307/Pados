@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from pados.config import Settings, artifact_root
 from pados.lifecycle.fswalk import FsPolicyError, WalkStats, walk_files
 from pados.lifecycle.storage_flexibility import StorageBudget
+from pados.project_knowledge.tools import ToolError, load_tools
 
 _WARN_FRACTION = 0.85
 _MAX_PROJECTS = 200
@@ -174,10 +175,15 @@ def _ollama(settings: Settings, fetch: Callable[[str], bytes]) -> dict[str, Any]
     return {**row, "status": "REPORTED_BY_RUNTIME", "bytes": sum(sizes), "models": len(sizes)}
 
 
-def model_caches(settings: Settings, *, fetch: Callable[[str], bytes] = _ollama_tags) -> list[dict[str, Any]]:
-    from pados.packs.document_intelligence.local_models import default_model_root
+def _model_root() -> dict[str, Any]:
+    try:
+        return _measure(load_tools().models.root())
+    except ToolError as exc:
+        return {"status": exc.code, "bytes": None, "files": None}
 
+
+def model_caches(settings: Settings, *, fetch: Callable[[str], bytes] = _ollama_tags) -> list[dict[str, Any]]:
     hub = Path(os.environ.get("HF_HOME") or Path.home() / ".cache" / "huggingface") / "hub"
     return [_ollama(settings, fetch),
-            {"cache": "pados_model_root", "source": _CATALOG, "models": None, **_measure(default_model_root())},
+            {"cache": "pados_model_root", "source": _CATALOG, "models": None, **_model_root()},
             {"cache": "huggingface_hub", "source": "HF_HOME", "models": None, **_measure(hub)}]

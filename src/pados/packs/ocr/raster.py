@@ -19,15 +19,14 @@ import sys
 from collections.abc import Sequence
 
 from pados.capability.adapter import CapabilityAdapterError
-from pados.packs.ocr._isolated import (
-    PDF_PARSE_BUDGET,
+from pados.execution.bounded_process import (
     BoundedRunError,
     ProcessBudget,
-    isolation_unavailable_reason,
     limits_token,
     minimal_environment,
     run_bounded,
 )
+from pados.packs.ocr._isolated import PDF_PARSE_BUDGET, isolation_unavailable_reason
 from pados.packs.ocr._raster_worker import CODES as RASTER_CODES
 from pados.packs.ocr.engines import TesseractConfig, parse_tesseract_tsv, tesseract_argv, tesseract_environment
 from pados.packs.ocr.normalize import EnginePage, EngineResult
