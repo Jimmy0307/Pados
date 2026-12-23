@@ -12,7 +12,7 @@ import pytest
 
 from pados.packs.decisions import drsa as kind_drsa
 from pados.packs.algorithms.contracts import AlgorithmError
-from pados.packs.decisions.report import refusals
+from pados.packs.decisions.report import refusals, shown
 from pados.work_kinds import inputs, registry
 from pados.work_kinds.contract import Document, Outcome, ToolInput, ToolRefused, ToolResult
 from pados.work_kinds.inputs import InputRefused
@@ -132,10 +132,15 @@ def test_a_table_is_given_once_and_numbers_are_numbers() -> None:
 
 
 @pytest.mark.parametrize(("table", "code"), [("x,a,b\na,0,0\nb,0,0", "MATRIX_ALL_ZERO"), ("x,a,b\na,0,1\nb,1,0",
-                          "DEMATEL_HAS_NO_SOLUTION"), ("x,a,b\na,0,0.12345678901\nb,1,0", "TABLE_VALUE_TOO_PRECISE")])
+                          "DEMATEL_HAS_NO_SOLUTION")])
 def test_a_matrix_without_an_answer_says_so(table: str, code: str) -> None:
     with pytest.raises(ToolRefused, match=code):
         run("DEMATEL_ANALYSIS", table=table, language="en")
+
+
+def test_a_value_with_too_many_decimals_is_named_before_anything_is_stored() -> None:
+    assert refused("DEMATEL_ANALYSIS", table="x,a,b\na,0,0.1234567891\nb,1,0", language="en") == (
+        "TABLE_VALUE_TOO_PRECISE: C2 (0.1234567891)")
 
 
 # --- DRSA -------------------------------------------------------------------------------------------------------------
@@ -162,13 +167,13 @@ def test_drsa_says_what_it_left_out() -> None:
     found = run("DRSA_RULES", table=table, missing="DROP", **chosen)
     assert result(found)["result"]["dropped_objects"] == 1 and found.evidence["rows_left_out"] == 1
     text = found.files["report.md"].decode()
-    assert "| 未使用的欄 | Note |" in text and "| 因缺值略過的列 | 1 |" in text and "Cost ≤ 10" in text
+    assert "| 未使用的欄 | Note |" in text and "| 因缺值略過的案例 | c (列 4) |" in text and "Cost ≤ 10" in text
 
 
 @pytest.mark.parametrize(("change", "message"), [
     ({"decision": "Grade"}, "TABLE_COLUMN_NOT_FOUND: Grade"),
     ({"classes": "good"}, "DRSA_CLASSES_INVALID"),
-    ({"classes": "bad, good"}, "TABLE_VALUE_NOT_IN_LIST: E3"),
+    ({"classes": "bad, good"}, "TABLE_VALUE_NOT_IN_LIST: E3 (medium)"),
     ({"criteria": [{"column": "Physics", "direction": "GAIN"}]}, "DRSA_ORDER_MISSING: Physics"),
     ({"criteria": [{"column": "Overall", "direction": "GAIN"}]}, "DRSA_CRITERION_INVALID: Overall"),
     ({"criteria": [{"column": "Student", "direction": "NONE"}]}, "DRSA_FIRST_COLUMN_IS_THE_NAME"),
@@ -200,9 +205,9 @@ def test_fcm_reaches_the_fixed_point_computed_by_hand() -> None:
 def test_fcm_says_when_there_is_no_single_answer() -> None:
     table = "x,A,B\nA,0,1\nB,-1,0"
     cycle = run("FCM_SIMULATION", table=table, start=start(A="1", B="0"), **{**FCM, "transfer": "TRIVALENT"})
-    assert result(cycle)["result"]["period"] == 4 and "repeats every 4 steps" in cycle.files["report.md"].decode()
+    assert result(cycle)["result"]["period"] == 4 and "repeats exactly every 4 steps" in cycle.files["report.md"].decode()
     short = run("FCM_SIMULATION", table=table, start=start(A="1", B="0"), max_iterations="1", **FCM)
-    assert short.outcome is Outcome.PARTIAL and "not converged" in short.files["report.md"].decode()
+    assert short.outcome is Outcome.PARTIAL and "Undecided after 1 iterations" in short.files["report.md"].decode()
 
 
 def test_fcm_keeps_a_fixed_concept() -> None:
@@ -220,8 +225,8 @@ def test_fcm_needs_a_start_for_every_concept(first: list[dict[str, str]], messag
 
 
 def test_zero_steepness_is_not_accepted() -> None:
-    with pytest.raises(ToolRefused):
-        run("FCM_SIMULATION", table="x,A,B\nA,0,1\nB,0,0", start=start(A="1", B="1"), steepness="0", **FCM)
+    assert refused("FCM_SIMULATION", table="x,A,B\nA,0,1\nB,0,0", start=start(A="1", B="1"), steepness="0",
+                   **FCM).startswith("WORK_NUMBER_INVALID: steepness")
 
 
 # --- all --------------------------------------------------------------------------------------------------------------
@@ -242,3 +247,51 @@ def test_methods_without_an_implementation_are_not_offered() -> None:
     assert registry.discover().problems == ()
     assert not [name for name in registry.discover().kinds if any(word in name for word in ("DANP", "CHOQUET", "ROV"))]
     assert isinstance(given(), ToolInput)
+
+
+def test_a_damped_swing_is_no_cycle_and_an_undecided_map_says_so() -> None:
+    table = "x,A,B\nA,0,-0.7\nB,-0.7,0"
+    chosen = {**FCM, "transfer": "TANH"}
+    found = run("FCM_SIMULATION", table=table, start=start(A="0.8", B="0.8"), **chosen)
+    assert result(found)["result"]["status"] == "FIXED_POINT" and found.outcome is Outcome.COMPLETE
+    assert "no value changed by more than 1e-06" in found.files["report.md"].decode()
+    slow = run("FCM_SIMULATION", table=table.replace("0.7", "1"), start=start(A="0.8", B="0.8"), max_iterations="500", **chosen)
+    assert result(slow)["result"]["status"] == "MAX_ITERATIONS" and slow.outcome is Outcome.PARTIAL
+
+
+def test_fcm_states_its_formula_and_refuses_a_rule_that_does_not_fit() -> None:
+    values = {"table": "x,A,B\nA,0,1\nB,0,0", "start": start(A="1", B="0"), "language": "en", "update_rule": "RESCALED"}
+    assert refused("FCM_SIMULATION", **values, transfer="TANH") == "FCM_RULE_NEEDS_0_TO_1"
+    report = run("FCM_SIMULATION", **values, transfer="SIGMOID").files["report.md"].decode()
+    assert "2A" in report and "1 / (1 + e^(−λx))" in report
+
+
+def test_a_class_without_a_case_is_named_and_gives_no_rule() -> None:
+    table = STUDENTS.replace(",medium\nS4", ",good\nS4").replace("S2,medium,medium,bad,medium", "S2,medium,medium,bad,bad")
+    found = run("DRSA_RULES", table=table, **DRSA)
+    data = result(found)
+    assert data["parameters"]["classes_without_cases"] == ["medium"]
+    assert {item["decision_class"] for item in data["result"]["approximations"]} == {"bad", "good"}
+    assert all(rule["conditions"] for rule in data["result"]["rules"])
+    assert "| Classes without a case (not used) | medium |" in found.files["report.md"].decode()
+    same = STUDENTS.splitlines()[0] + "\nS1,good,good,good,good\nS2,bad,bad,bad,good"
+    assert refused("DRSA_RULES", table=same, **DRSA) == "DRSA_ONE_CLASS_ONLY: good"
+
+
+def test_dematel_checks_hold_near_a_matrix_without_a_solution_and_the_divisor_is_stated() -> None:
+    found = run("DEMATEL_ANALYSIS", table="x,a,b\na,0,1\nb,0.9999999,0", language="en")
+    assert found.outcome is Outcome.COMPLETE and all(item["passed"] for item in result(found)["checks"])
+    assert "largest of all row sums and column sums" in found.files["report.md"].decode()
+
+
+def test_no_number_is_a_negative_zero() -> None:
+    assert (shown(-0.00001), shown(-0.5), shown(0.0)) == ("0.0000", "-0.5000", "0.0000")
+
+
+@pytest.mark.parametrize(("cell", "code"), [("odd", "TABLE_VALUE_NOT_IN_LIST: B2 (odd)"), ('"go\nod"', "TABLE_TEXT_HAS_LINE_BREAK: B2"),
+                                            ("x" * 65, "TABLE_TEXT_TOO_LONG: B2")])
+def test_a_word_in_the_first_row_that_does_not_fit_is_named(cell: str, code: str) -> None:
+    order = "" if "odd" not in cell else "bad, good"
+    criteria = [{"column": "q", "direction": "GAIN" if order else "NONE", "order": order}]
+    assert refused("DRSA_RULES", table=f"n,q,d\nA,{cell},lo\nB,good,hi", decision="d", classes="lo, hi", criteria=criteria,
+                   missing="REJECT", language="en") == code

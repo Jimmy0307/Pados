@@ -13,8 +13,9 @@ from dataclasses import dataclass
 from enum import StrEnum
 from fractions import Fraction
 
+from pados.work_kinds.cells import DATE, looks_numeric
 from pados.work_kinds.contract import ToolRefused
-from pados.work_kinds.tables import Table, column_letters, number_of
+from pados.work_kinds.tables import Table, column_letters
 
 GROUPS_MAX = 50
 PAIRS_MIN, DIFFERENT_MIN, CORRELATED_MAX = 10, 3, 20
@@ -50,6 +51,8 @@ class ColumnSummary:
     odd_numbers: int  # cells of a TEXT column that are numbers
     odd_cell: str  # the first cell of a mostly numeric column that is not a number
     values: tuple[Fraction | None, ...]  # by row; None is no value
+    like_numbers: tuple[tuple[str, int, str], ...] = ()  # (reason, how many, first cell) of texts that look like numbers
+    dates: int = 0
 
 
 @dataclass(frozen=True)
@@ -91,18 +94,23 @@ def column_name(table: Table, index: int) -> str:
 
 def describe(table: Table, index: int) -> ColumnSummary:
     cells = [row[index] for row in table.rows]
-    parsed = [number_of(cell) if cell else None for cell in cells]
+    parsed = [table.number(number, index) if cell else None for number, cell in enumerate(cells)]
     filled = [cell for cell in cells if cell]
     real = [value for value in parsed if value is not None]
     all_numbers = bool(filled) and len(real) == len(filled)
     odd = next((number for number, cell in enumerate(cells) if cell and parsed[number] is None), 0)
     counted = Counter(filled)
+    like: dict[str, list[str]] = {}
+    for number, row in enumerate(table.cells):
+        if reason := looks_numeric(row[index]):
+            like.setdefault(reason, []).append(table.at(number, index))
     return ColumnSummary(
         column_name(table, index), Holds.NOTHING if not filled else Holds.NUMBERS if all_numbers else Holds.TEXT,
         len(filled), len(cells) - len(filled), len(set(real)) if all_numbers else len(counted),
         numbers(real) if all_numbers else None, tuple(sorted(counted.items(), key=lambda item: -item[1])),
         0 if all_numbers else len(real), "" if all_numbers or not real else table.at(odd, index),
-        tuple(parsed) if all_numbers else ())
+        tuple(parsed) if all_numbers else (), tuple((reason, len(places), places[0]) for reason, places in like.items()),
+        sum(row[index].kind == DATE for row in table.cells))
 
 
 def counts_rows(values: Sequence[Fraction | None]) -> bool:

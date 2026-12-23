@@ -25,12 +25,13 @@ from pados.work_kinds.contract import (
     ToolResult,
     WorkKind,
 )
-from pados.work_kinds.tables import TABLE_INPUTS, Table, check_table, number_of, read_table
+from pados.work_kinds.tables import TABLE_INPUTS, Table, check_table, read_table
 from pados.work_kinds.writing import LANGUAGE, csv_file, markdown_table, plain
 
 _REFERENCE = ("Greco, Matarazzo & Slowinski, EJOR 129 (2001); Greco, Matarazzo, Slowinski & Stefanowski, RSCTC 2000 "
               "(DOMLEM)")
 _ROWS_MIN, _LISTED = 2, 30
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")  # what the method refuses in a word
 _BETWEEN = re.compile(r"[,，、;；\n]")
 _TEXT: Mapping[str, Mapping[str, Any]] = {
     "zh": {
@@ -40,7 +41,7 @@ _TEXT: Mapping[str, Mapping[str, Any]] = {
         "rules": "規則", "rule": ("規則", "符合的案例數", "案例"), "if": "若", "then": "則", "and": " 且 ",
         "AT_LEAST": "{d} 至少為「{c}」", "AT_MOST": "{d} 至多為「{c}」", "no_rules": "資料中沒有確定規則。",
         "approx": "各類別的近似", "approx_head": ("類別範圍", "案例數", "確定屬於", "可能屬於", "邊界", "準確度"),
-        "facts": ("決策欄", "類別（由差到好）", "準則", "未使用的欄", "因缺值略過的列"), "none": "無",
+        "facts": ("決策欄", "類別（由差到好）", "準則", "未使用的欄", "沒有案例的類別（未參與計算）", "因缺值略過的案例"), "none": "無", "row": "列",
         "gain": "越高越好", "cost": "越低越好", "equal": "只比較是否相同", "more": "…（另 {n} 個）",
         "checks": ("每條規則都符合表格中的所有案例", "下近似都包含於上近似"),
         "limits": ("規則描述您提供的案例，不保證適用於新的案例。", "案例很少時，規則可能只是巧合。請看每條規則符合的案例數。",
@@ -54,8 +55,9 @@ _TEXT: Mapping[str, Mapping[str, Any]] = {
         "if": "If", "then": "then", "and": " and ", "AT_LEAST": "{d} is at least \"{c}\"", "AT_MOST": "{d} is at most \"{c}\"",
         "no_rules": "The data gives no certain rule.", "approx": "Approximation of the classes",
         "approx_head": ("Classes", "Cases", "Certainly", "Possibly", "Boundary", "Accuracy"),
-        "facts": ("Decision column", "Classes (worst to best)", "Criteria", "Columns not used", "Rows left out (empty cells)"),
-        "none": "none", "gain": "higher is better", "cost": "lower is better", "equal": "compared for equality only",
+        "facts": ("Decision column", "Classes (worst to best)", "Criteria", "Columns not used",
+                  "Classes without a case (not used)", "Cases left out (empty cells)"),
+        "none": "none", "row": "row", "gain": "higher is better", "cost": "lower is better", "equal": "compared for equality only",
         "more": "… ({n} more)", "checks": ("Every rule holds for every case in the table", "Lower approximations are inside the "
                                            "upper ones"),
         "limits": ("The rules describe the cases you gave. They may not hold for new cases.", "With few cases a rule can be "
@@ -101,25 +103,44 @@ def plan_of(table: Table, values: Mapping[str, Any]) -> Plan:
 
 
 def _column(table: Table, key: str, index: int, direction: str, order: tuple[str, ...]) -> dict[str, Any]:
-    cells = [row[index] for row in table.rows if row[index]]
-    words = [cell for cell in cells if number_of(cell) is None]
+    filled = [number for number, row in enumerate(table.rows) if row[index]]
+    cells = [table.rows[number][index] for number in filled]
+    words = [] if order else [number for number in filled if table.number(number, index) is None]
     if not order and not words:
         return {"name": key, "type": "NUMERIC", "criterion": direction}
     if not order and direction != "NONE":
         if len(words) == len(cells):
             raise ToolRefused("DRSA_ORDER_MISSING", table.header[index][:80])
-        raise ToolRefused("TABLE_VALUE_NOT_A_NUMBER", _where(table, index, words[0]))
+        raise ToolRefused("TABLE_VALUE_NOT_A_NUMBER", f"{table.at(words[0], index)} ({table.rows[words[0]][index][:40]})")
     domain = order or tuple(sorted(set(cells)))
-    if other := next((cell for cell in cells if cell not in domain), None):
-        raise ToolRefused("TABLE_VALUE_NOT_IN_LIST", _where(table, index, other))
+    for number in filled:  # the first cell that the method can not take is named
+        cell = table.rows[number][index]
+        if cell not in domain:
+            raise ToolRefused("TABLE_VALUE_NOT_IN_LIST", f"{table.at(number, index)} ({cell[:40]})")
+        if len(cell) > MAX_LABEL:
+            raise ToolRefused("TABLE_TEXT_TOO_LONG", table.at(number, index))
+        if _CONTROL.search(cell):
+            raise ToolRefused("TABLE_TEXT_HAS_LINE_BREAK", table.at(number, index))
     if any(len(word) > MAX_LABEL for word in domain):
         raise ToolRefused("TABLE_TEXT_TOO_LONG")
     return {"name": key, "type": "NOMINAL" if direction == "NONE" else "ORDINAL", "criterion": direction,
             "domain": domain}
 
 
-def _where(table: Table, column: int, cell: str) -> str:
-    return table.at(next(number for number, row in enumerate(table.rows) if row[column] == cell), column)
+def _used(plan: Plan) -> list[int]:
+    return [*(index for index, _, _ in plan.criteria), plan.decision]
+
+
+def left_out(table: Table, plan: Plan) -> list[int]:
+    """The rows with an empty cell in a column that is used."""
+    return [number for number, row in enumerate(table.rows) if any(not row[index] for index in _used(plan))]
+
+
+def classes_with_cases(table: Table, plan: Plan) -> tuple[str, ...]:
+    """A class without a case can give no rule, so the calculation gets only the others and the report names it."""
+    out = set(left_out(table, plan))
+    found = {row[plan.decision] for number, row in enumerate(table.rows) if number not in out}
+    return tuple(name for name in plan.classes if name in found)
 
 
 def dataset_of(table: Table, plan: Plan) -> Dataset:
@@ -133,23 +154,31 @@ def dataset_of(table: Table, plan: Plan) -> Dataset:
             raise ToolRefused("TABLE_VALUE_MISSING", table.at(number, 0))
         if name in names[:number]:
             raise ToolRefused("TABLE_NAMES_REPEATED", table.at(number, 0))
-    used = [*(index for index, _, _ in plan.criteria), plan.decision]
-    if not plan.drop:
-        for number, row in enumerate(table.rows):
-            if empty := next((index for index in used if not row[index]), None):
-                raise ToolRefused("TABLE_VALUE_MISSING", table.at(number, empty))
+    used, missing = _used(plan), left_out(table, plan)
+    if missing and not plan.drop:
+        raise ToolRefused("TABLE_VALUE_MISSING", table.at(missing[0], next(
+            index for index in used if not table.rows[missing[0]][index])))
     columns = [_column(table, f"c{number}", *item) for number, item in enumerate(plan.criteria, start=1)]
-    columns.append(_column(table, "decision", plan.decision, "GAIN", plan.classes))
-    rows = [[_value(row[index], column) for index, column in zip(used, columns, strict=True)] for row in table.rows]
+    _column(table, "decision", plan.decision, "GAIN", plan.classes)  # a word that is no class is named here
+    if len(names) - len(missing) < _ROWS_MIN:
+        raise ToolRefused("TABLE_TOO_FEW_ROWS")
+    if len(classes := classes_with_cases(table, plan)) < 2:
+        raise ToolRefused("DRSA_ONE_CLASS_ONLY", ", ".join(classes)[:80])
+    columns.append({"name": "decision", "type": "ORDINAL", "criterion": "GAIN", "domain": classes})
+    rows = [[_value(table, number, index, column) for index, column in zip(used, columns, strict=True)]
+            for number in range(len(names))]
+    if plan.drop:  # a dropped row must not be refused for a class that only it has
+        rows = [[None] * len(used) if number in set(missing) else row for number, row in enumerate(rows)]
     with refusals():
         return dataset({"columns": columns, "decision": "decision", "object_ids": [f"o{n}" for n in range(1, len(names) + 1)],
                         "missing": "DROP_OBJECT" if plan.drop else "REJECT", "rows": rows})
 
 
-def _value(cell: str, column: Mapping[str, Any]) -> float | str | None:
+def _value(table: Table, row: int, index: int, column: Mapping[str, Any]) -> float | str | None:
+    cell = table.rows[row][index]
     if not cell:
         return None
-    number = number_of(cell) if column["type"] == "NUMERIC" else None
+    number = table.number(row, index) if column["type"] == "NUMERIC" else None
     return cell if number is None else float(number)
 
 
@@ -231,8 +260,10 @@ def _facts(result: Mapping[str, Any], table: Table, plan: Plan, text: Mapping[st
                          for index, way, order in plan.criteria)
     used = {0, plan.decision, *(index for index, _, _ in plan.criteria)}
     unused = ", ".join(name for index, name in enumerate(table.header) if index not in used)
+    empty = ", ".join(name for name in plan.classes if name not in classes_with_cases(table, plan))
+    out = [f"{table.rows[number][0]} ({text['row']} {table.numbers[number]})" for number in left_out(table, plan)]
     return list(zip(text["facts"], (result["decision"], " < ".join(plan.classes), criteria, unused or text["none"],
-                                    result["dropped_objects"]), strict=True))
+                                    empty or text["none"], _some(out, text) or text["none"]), strict=True))
 
 
 def drsa(given: ToolInput) -> ToolResult:
@@ -247,6 +278,8 @@ def drsa(given: ToolInput) -> ToolResult:
     result = _named(found, table, plan)
     checks = _checks(found, data, text["checks"])
     choices = {"decision": result["decision"], "classes": list(plan.classes), "missing": "DROP" if plan.drop else "REJECT",
+               "classes_without_cases": [name for name in plan.classes if name not in classes_with_cases(table, plan)],
+               "rows_left_out": [{"name": table.rows[number][0], "row": table.numbers[number]} for number in left_out(table, plan)],
                "criteria": [{"column": table.header[index], "direction": way, "order": list(order)}
                             for index, way, order in plan.criteria]}
     rules = [(_sentence(rule, result["decision"], text), rule["support"], rule["strength"], "; ".join(rule["covered_objects"]))
@@ -264,7 +297,7 @@ def drsa(given: ToolInput) -> ToolResult:
 
 
 KIND = WorkKind(
-    "DRSA_RULES", "1", Label("從案例歸納決策規則（DRSA）", "Learn decision rules from cases (DRSA)"),
+    "DRSA_RULES", "2", Label("從案例歸納決策規則（DRSA）", "Learn decision rules from cases (DRSA)"),
     Label("由已知結果的案例表，找出確定的「若…則…」規則，並指出互相矛盾的案例。第一欄是案例名稱，每列一個案例。",
           "From a table of cases with a known result, finds certain \"if ... then ...\" rules and names the cases that "
           "contradict each other. The first column holds the name of the case; one row for each case."), Runs.TOOL,

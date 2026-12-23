@@ -80,6 +80,9 @@ class InputField:
     choices: tuple[Choice, ...] = ()
     columns: tuple[Column, ...] = ()
     minimum: int = 0  # the smallest NUMBER
+    # DOCUMENTS: the formats of which the tool gets ``Passage.source``. Such a document that was imported before that was
+    # kept is refused when a person asks.
+    exact: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         shaped = {FieldKind.CHOICE: bool(self.choices), FieldKind.TABLE: bool(self.columns)}.get(self.kind, True)
@@ -104,7 +107,8 @@ class Passage:
     number: int
     anchor: Mapping[str, Any]
     section: str | None
-    text: str
+    text: str  # made for people and search: white space is collapsed, and a cell can not be told from the next
+    source: Any = None  # with ``InputField.exact``: the cells (``pados.work_kinds.cells``) or the lines as they are in the file
 
 
 @dataclass(frozen=True)
@@ -118,6 +122,7 @@ class Document:
     format: str
     sha256: str
     passages: tuple[Passage, ...]
+    warnings: tuple[str, ...] = ()  # what the import said it did not read, as closed codes
 
 
 @dataclass(frozen=True)

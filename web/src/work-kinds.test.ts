@@ -39,6 +39,12 @@ describe("typed inputs", () => {
     expect(sentInputs(report, { ...values, documents: [{ document_id: "a", version: 2, title: "Plan" }] }).documents).toEqual([{ document_id: "a", version: 2 }]);
   });
 
+  it("keep the empty first cell of a pasted table and the indentation of Markdown", () => {
+    const paste = kind("PASTE", [field("table", "TEXT", { maximum: 60_000 }), field("group", "TEXT", { maximum: 80 })]);
+    expect(sentInputs(paste, { table: "\tA\tB\nx\t1\t2\n", group: " A " })).toEqual({ table: "\tA\tB\nx\t1\t2", group: "A" });
+    expect(sentInputs(paste, { table: " \n ", group: "" })).toEqual({});
+  });
+
   it("keep a row that lacks a required cell from being sent", () => {
     expect(inputsReady(report, { facts: [{ section: "D1", fact: "", source: "minutes" }], documents: [], language: "zh" })).toBe(false);
   });
@@ -76,6 +82,12 @@ describe("files of a run", () => {
     expect(asked).toEqual(["/control/loops/l1/iterations", "/control/jobs/j1/outputs", "/control/jobs/j1/outputs/table.csv"]);
     await expect(outputFile("token", files[0].job_id, "gone")).rejects.toMatchObject({ code: "OUTPUT_NOT_FOUND", status: 404 });
   });
+});
+
+it("shows a file that a second try made again only once, and a different one of the same name too", async () => {
+  const f = (async (url: string) => Response.json(url.endsWith("iterations") ? { iterations: ["j1", "j2", "j3"].map((job_id) => ({ job_id })) }
+    : { outputs: [{ name: "a.md", sha256: url.includes("j3") ? "new" : "old" }] })) as unknown as typeof fetch;
+  expect(await loopOutputs("token", "l1", f)).toEqual([{ job_id: "j2", name: "a.md", sha256: "old" }, { job_id: "j3", name: "a.md", sha256: "new" }]);
 });
 
 describe("the parts for new kinds", () => {

@@ -28,6 +28,7 @@ from pados.work_kinds.registry import work_kind
 
 INPUTS_FILE = "inputs.json"
 SCHEMA = "pados.work-inputs.v1"
+SHORT_TEXT = 1000  # up to here a field holds a name or a list, and outer white space means nothing
 INPUTS_MAX_CHARS = 20_000  # of one step, as stored in the request
 DOCUMENT_TEXT_MAX_CHARS = 4_000_000  # of all documents of one step
 MODEL_TEXT_MAX_CHARS = 6_000
@@ -49,7 +50,8 @@ class DocumentReader(Protocol):
 
 # --- clean ------------------------------------------------------------------------------------------------------------
 def _text(value: object, limit: int, name: str) -> str:
-    cleaned = value.strip() if isinstance(value, str) else None
+    # A long text can begin with the empty first cell of a table or the indentation of code, so only its end is cut.
+    cleaned = None if not isinstance(value, str) else value.strip() if limit <= SHORT_TEXT or not value.strip() else value.rstrip()
     if cleaned is None or len(cleaned) > limit or any(
             unicodedata.category(ch) in {"Cc", "Cf", "Cs", "Zl", "Zp"} and ch not in "\n\t\r" for ch in cleaned):
         raise InputRefused("WORK_INPUT_INVALID", name)
@@ -151,6 +153,10 @@ def _load(reader: DocumentReader, project_id: str, level: DataClassification, it
     return found
 
 
+def _fixed(field: InputField, item: Mapping[str, Any]) -> tuple[str, ...]:
+    return (*_BOUND, "source_sha256") if item["format"] in field.exact else _BOUND
+
+
 def _named(kind: WorkKind, values: Mapping[str, Any]) -> list[tuple[InputField, list[dict[str, Any]]]]:
     return [(field, values[field.name]) for field in kind.inputs
             if field.kind is FieldKind.DOCUMENTS and field.name in values]
@@ -170,7 +176,9 @@ def bind(kind: WorkKind, raw: Mapping[str, Any], *, project_id: str, level: Call
             if not item["characters"]:
                 raise InputRefused("WORK_DOCUMENT_HAS_NO_TEXT", str(item["title"]))
             characters += int(item["characters"])
-        bound[field.name] = [{key: item[key] for key in _BOUND} for item in found]
+            if item["format"] in field.exact and item["source_sha256"] is None and int(item["characters"]) <= DOCUMENT_TEXT_MAX_CHARS:
+                raise InputRefused("WORK_DOCUMENT_IMPORT_AGAIN", str(item["title"]))
+        bound[field.name] = [{key: item[key] for key in _fixed(field, item)} for item in found]
     if characters > DOCUMENT_TEXT_MAX_CHARS or len(json.dumps(bound, ensure_ascii=False)) > INPUTS_MAX_CHARS:
         raise InputRefused("WORK_INPUT_TOO_LARGE")
     return bound
@@ -225,13 +233,15 @@ def _payload(step: Mapping[str, Any], *, project_id: str, level: DataClassificat
         raise InputRefused("WORK_KIND_NOT_AVAILABLE")
     values, documents = dict(step["values"]), {}
     for field, chosen in _named(kind, values):
-        loaded = []
+        loaded: list[dict[str, Any]] = []
         for item in chosen:
             found = _load(reader, project_id, level, item)
-            if (found["sha256"], found["text_sha256"]) != (item["sha256"], item["text_sha256"]):
+            if any(found[key] != item.get(key) for key in _fixed(field, found) if key.endswith("sha256")):
                 raise InputRefused("WORK_DOCUMENT_CHANGED")
+            exact = found["format"] in field.exact
+            passages = [{**unit, "source": unit["source"] if exact else None} for unit in found["units"]]
             loaded.append({**{key: found[key] for key in ("document_id", "version", "title", "file_name", "format",
-                                                          "sha256")}, "passages": found["units"]})
+                                                          "sha256", "warnings")}, "passages": passages})
         documents[field.name] = loaded
         del values[field.name]
     return {"title": step["title"], "text": step["text"], "values": values, "documents": documents}

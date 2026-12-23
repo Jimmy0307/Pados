@@ -9,6 +9,7 @@ from __future__ import annotations
 import unicodedata
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
+from itertools import zip_longest
 
 from pados.packs.files.blocks import Block, Code, Grid, Heading, Item, Paragraph, Rule, Run, Runs, words
 from pados.packs.files.package import Part, write
@@ -41,9 +42,8 @@ def _lines(text: str, room: int) -> int:
     return sum(max(1, -(-_wide(line) // room)) for line in text.split("\n"))
 
 
-def _pieces(runs: Runs) -> Iterator[Runs]:
-    """Parts of a very long paragraph, each at most one slide."""
-    room = _LINES * _LINE_CHARS // 2
+def _pieces(runs: Runs, room: int = _LINES * _LINE_CHARS // 2) -> Iterator[Runs]:
+    """Parts of a very long text, each at most ``room`` characters: one slide, unless a table says less."""
     current: list[Run] = []
     left = room
     for run in runs:
@@ -83,6 +83,14 @@ def _size(block: Paragraph | Item | Code) -> int:
     return _lines(block.text if isinstance(block, Code) else words(block.runs), _LINE_CHARS)
 
 
+def _row_parts(row: tuple[Runs, ...], room: int, lines: int) -> Iterator[tuple[Runs, ...]]:
+    """The row, or several rows when it is taller than a slide: each cell goes on where it was cut."""
+    if max((_lines(words(cell), room) for cell in row), default=1) <= lines:
+        yield row
+    else:
+        yield from zip_longest(*(_pieces(cell, max(1, room // 2) * lines) for cell in row), fillvalue=())
+
+
 def _table_slides(title: str, grid: Grid) -> Iterator[Slide]:
     columns = max(map(len, grid.rows))
     if columns > TABLE_COLUMNS_MAX:
@@ -91,7 +99,9 @@ def _table_slides(title: str, grid: Grid) -> Iterator[Slide]:
     room = _TABLE_CHARS // columns
     rows: list[tuple[Runs, ...]] = []
     used = first = max((_lines(words(cell), room) for cell in head), default=1)
-    for row in body:
+    if first > _TABLE_LINES // 2:
+        raise TooWide
+    for row in (part for row in body for part in _row_parts(row, room, _TABLE_LINES - first)):
         size = max((_lines(words(cell), room) for cell in row), default=1)
         if rows and used + size > _TABLE_LINES:
             yield Slide(title, grid=Grid((head, *rows)))

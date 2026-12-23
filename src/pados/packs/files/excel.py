@@ -8,7 +8,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from pados.packs.files.package import OFFICE, Part, write
-from pados.work_kinds.tables import column_letters, number_of
+from pados.work_kinds.cells import NUMBER, Cell, Marks, ambiguous, value_of
+from pados.work_kinds.tables import column_letters
 from pados.work_kinds.writing import starts_formula, xml_text
 
 ROWS_MAX, COLUMNS_MAX, CELL_CHARS_MAX, SHEETS_MAX = 1_048_576, 16_384, 32_767, 50
@@ -22,18 +23,19 @@ _DIGITS = 15  # Excel keeps no more
 @dataclass(frozen=True)
 class Sheet:
     name: str
-    rows: tuple[tuple[str, ...], ...]
+    rows: tuple[tuple[Cell, ...], ...]
+    marks: Marks = Marks(thousands=False, decimal_comma=False)
 
 
-def as_number(cell: str) -> str | None:
-    """The cell as Excel's number, only when nothing is lost: ``007``, ``+3`` and long digit strings stay text."""
-    if number_of(cell) is None or cell.startswith("+"):
+def as_number(cell: Cell, marks: Marks) -> str | None:
+    """The cell as Excel's number, only when nothing is lost: ``007``, ``+3``, ``1.10``, ``1E5``, a lone ``1,234`` that could
+    mean two numbers, and long digit strings stay text."""
+    text = cell.text.replace(",", "")
+    if value_of(cell) is None or ambiguous(cell, marks):
         return None
-    digits = cell.replace(",", "").lstrip("-")
-    whole = digits.partition(".")[0]
-    if len(whole) > 1 and whole.startswith("0") or len(re.sub(r"[eE].*|\.", "", digits).strip("0")) > _DIGITS:
+    if cell.kind != NUMBER and (text[0] in "+." or "e" in text.lower() or "." in text and text.endswith("0")):
         return None
-    return cell.replace(",", "")
+    return None if len(re.sub(r"[eE].*|[.-]", "", text).strip("0")) > _DIGITS else text
 
 
 def sheet_names(names: Sequence[str]) -> list[str]:
@@ -55,11 +57,12 @@ def _would_change(text: str) -> bool:
     return starts_formula(text) or text[0] in "'.+-0123456789"
 
 
-def _cell(row: int, column: int, value: str) -> str:
+def _cell(row: int, column: int, cell: Cell, marks: Marks) -> str:
+    value = cell.text
     if not value:
         return ""
     at = f"{column_letters(column)}{row}"
-    if row > 1 and (number := as_number(value)) is not None:
+    if row > 1 and (number := as_number(cell, marks)) is not None:
         return f'<c r="{at}"><v>{number}</v></c>'
     # The quote mark of the style keeps it text also when a person edits the cell.
     style = _HEADER if row == 1 else _QUOTED if _would_change(value) else _PLAIN
@@ -74,10 +77,11 @@ def _width(cells: Sequence[str]) -> int:
 
 def _sheet(sheet: Sheet) -> str:
     columns = max(map(len, sheet.rows))
-    rows = "".join(f'<row r="{number}">{"".join(_cell(number, place, cell) for place, cell in enumerate(row, start=1))}</row>'
+    words = [[cell.text for cell in row] for row in sheet.rows]
+    rows = "".join(f'<row r="{number}">{"".join(_cell(number, place, cell, sheet.marks) for place, cell in enumerate(row, start=1))}</row>'
                    for number, row in enumerate(sheet.rows, start=1))
     widths = "".join(f'<col min="{place + 1}" max="{place + 1}" customWidth="1" '
-                     f'width="{_width([row[place] for row in sheet.rows if place < len(row)])}"/>' for place in range(columns))
+                     f'width="{_width([row[place] for row in words if place < len(row)])}"/>' for place in range(columns))
     return (f'<worksheet {_S}><dimension ref="A1:{column_letters(columns)}{len(sheet.rows)}"/><sheetViews><sheetView '
             'workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView>'
             f'</sheetViews><cols>{widths}</cols><sheetData>{rows}</sheetData></worksheet>')

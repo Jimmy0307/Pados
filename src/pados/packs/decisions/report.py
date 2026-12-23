@@ -14,7 +14,7 @@ from typing import Any
 from pados.packs.algorithms.contracts import DATASET_SCHEMA, AlgorithmError, Dataset, dataset_hash, validated
 from pados.packs.algorithms.registry import AlgorithmSpec
 from pados.work_kinds.contract import ToolRefused
-from pados.work_kinds.tables import Table, number_of
+from pados.work_kinds.tables import Table, number_rule
 from pados.work_kinds.writing import json_file, markdown_table, plain, source_line
 
 RESULT_SCHEMA = "pados.decision-report.v1"
@@ -58,14 +58,15 @@ def cell_number(table: Table, row: int, column: int) -> float:
     cell = table.rows[row][column]
     if not cell:
         raise ToolRefused("TABLE_VALUE_MISSING", table.at(row, column))
-    value = number_of(cell)
+    value = table.number(row, column)
     if value is None:
         raise ToolRefused("TABLE_VALUE_NOT_A_NUMBER", table.at(row, column))
     return float(value)
 
 
-def matrix_of(table: Table, *, low: float, high: float, size: int) -> Matrix:
-    """Names in the first row and the first column; the rows may come in another order than the columns."""
+def matrix_of(table: Table, *, low: float, high: float, size: int, places: int = 0) -> Matrix:
+    """Names in the first row and the first column; the rows may come in another order than the columns.
+    ``places``: the most decimals that the method computes with exactly."""
     names = table.header[1:]
     rows = [row[0] for row in table.rows]
     if len(names) < 2:
@@ -81,6 +82,9 @@ def matrix_of(table: Table, *, low: float, high: float, size: int) -> Matrix:
         for column, value in enumerate(cells, start=1):
             if not low <= value <= high:
                 raise ToolRefused("TABLE_VALUE_OUT_OF_RANGE", f"{table.at(row, column)} ({low:g} - {high:g})")
+            exact = table.number(row, column)
+            if places and exact is not None and (exact * 10**places).denominator != 1:
+                raise ToolRefused("TABLE_VALUE_TOO_PRECISE", f"{table.at(row, column)} ({table.rows[row][column]})")
         values.append(cells)
     return Matrix(names, tuple(values))
 
@@ -96,7 +100,8 @@ def dataset(document: Mapping[str, Any]) -> Dataset:
 
 
 def shown(value: float) -> str:
-    return f"{value:.{SHOWN}f}"
+    text = f"{value:.{SHOWN}f}"
+    return text.removeprefix("-") if not float(text) else text
 
 
 def record(spec: AlgorithmSpec, table: Table, data: Dataset, *, parameters: Mapping[str, Any], result: Mapping[str, Any],
@@ -105,6 +110,7 @@ def record(spec: AlgorithmSpec, table: Table, data: Dataset, *, parameters: Mapp
     return json_file({
         "schema": RESULT_SCHEMA, "method": spec.algorithm_id, "method_version": spec.algorithm_version,
         "reference": reference, "input": dict(table.source), "dataset_sha256": dataset_hash(data),
+        "number_rule": number_rule(table.marks, "en"),
         "parameters": dict(parameters), "result": dict(result), "limits": list(limits),
         "checks": [{"name": item.name, "passed": item.passed, "value": item.value} for item in checks]})
 
@@ -124,6 +130,7 @@ def report(title: str, spec: AlgorithmSpec, table: Table, data: Dataset, languag
         *markdown_table(("項目", "內容") if zh else ("Item", "Value"),
                         [("方法" if zh else "Method", f"{spec.algorithm_id}, v{spec.algorithm_version}"), *parameters]),
         f"- {'文獻' if zh else 'Reference'}: {reference}",
+        f"- {'數字的讀法' if zh else 'How numbers are read'}: {number_rule(table.marks, language)}",
         f"- {'輸入' if zh else 'Input'}: {source_line(table.source, language)}",
         f"- {'計算所用數值的 SHA-256' if zh else 'SHA-256 of the values used'}: `{dataset_hash(data)}`", ""]
     return "\n".join(lines).encode("utf-8")

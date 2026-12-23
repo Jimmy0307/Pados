@@ -12,13 +12,14 @@ from xml.etree import ElementTree as ET
 import pytest
 
 from pados.packs.files import excel, slides
-from pados.packs.files.blocks import Grid, parse
+from pados.packs.files.blocks import Code, Grid, parse
 from pados.packs.files.errors import ReadError
 from pados.packs.files.office import read_office
 from pados.packs.files.package import Part, write
 from pados.packs.files.work_kinds import original
 from pados.project_knowledge.parsers import parse as import_file
 from pados.work_kinds import inputs
+from pados.work_kinds.cells import Cell
 from pados.work_kinds.contract import Document, Outcome, ToolRefused, ToolResult
 from pados.work_kinds.inputs import InputRefused
 from tests.work_kinds.test_work_kinds import document, given, kind
@@ -138,20 +139,24 @@ def test_a_long_table_repeats_its_header_and_a_wide_one_is_refused() -> None:
         run("TEXT_TO_SLIDES", source="|" + "a|" * 11 + "\n|" + "-|" * 11)
 
 
+def cells_of(*rows: tuple[str, ...]) -> tuple[tuple[Cell, ...], ...]:
+    return tuple(tuple(map(Cell, row)) for row in rows)
+
+
 def test_excel_numbers_keep_their_digits_and_nothing_is_a_formula() -> None:
-    table = 'code,amount,text\n007,"1,234.50",=1+1\n12345678901234567,-3,+886\n1e3,0.1,@x\n_x0041_,,\'q\n'
+    table = 'code,amount,text\n007,"1,234.5",=1+1\n12345678901234567,-3,+886\n1000,0.1,@x\n_x0041_,,\'q\n'
     data = only(run("TABLE_TO_EXCEL", table=table))
     check_package(data)
     cells = {item["at"]: (item["type"], item["value"]) for item in read_office(data, OFFICE)["sheets"][0]["cells"]}
     assert {at for at, (sort, _) in cells.items() if sort == "number"} == {"B2", "B3", "A4", "B4"}
-    assert cells["B2"][1] == "1234.50" and cells["A2"] == ("text", "007") and cells["C2"] == ("text", "=1+1")
+    assert cells["B2"][1] == "1234.5" and cells["A2"] == ("text", "007") and cells["C2"] == ("text", "=1+1")
     assert cells["A3"] == ("text", "12345678901234567") and cells["C3"] == ("text", "+886") and "B5" not in cells
     assert cells["A5"][1] == "_x005F_x0041_"  # Excel shows _x0041_
 
 
-@pytest.mark.parametrize("cell", ["=1", "+1", "-A1", "@SUM", "'x", "007", "1" * 20])
+@pytest.mark.parametrize("cell", ["=1", "+1", "-A1", "@SUM", "'x", "007", "1" * 20, "1.10", "1E5", "1,234", "＝1+1"])
 def test_text_that_excel_would_change_is_marked_as_text(cell: str) -> None:
-    sheet = check_package(excel.xlsx("t", [excel.Sheet("s", (("h",), (cell,)))]))["xl/worksheets/sheet1.xml"]
+    sheet = check_package(excel.xlsx("t", [excel.Sheet("s", cells_of(("h",), (cell,)))]))["xl/worksheets/sheet1.xml"]
     [second] = [item for item in sheet.iter("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}c") if item.get("r") == "A2"]
     assert second.get("s") == "2" and second.get("t") == "inlineStr"
 
@@ -165,9 +170,10 @@ def test_every_table_of_a_markdown_document_gets_a_sheet() -> None:
         run("TABLE_TO_EXCEL", document("t.md", "no table"))
 
 
-def test_a_csv_row_with_two_readings_makes_the_result_partial() -> None:
-    assert run("TABLE_TO_EXCEL", document("t.csv", "a,b\n1,x | b: y\n")).outcome is Outcome.PARTIAL
-    assert run("TABLE_TO_EXCEL", document("t.csv", "a,b\n1,y\n")).outcome is Outcome.COMPLETE
+def test_a_csv_file_with_two_readings_is_refused() -> None:
+    with pytest.raises(ToolRefused, match="TABLE_SEPARATOR_NOT_CERTAIN"):
+        run("TABLE_TO_EXCEL", document("t.csv", "a;b,c\n1;2,3\n"))
+    assert run("TABLE_TO_EXCEL", document("t.csv", "a,b\n1,x | b: y\n")).outcome is Outcome.COMPLETE
 
 
 def test_sheet_names_are_accepted_by_excel() -> None:
@@ -177,7 +183,7 @@ def test_sheet_names_are_accepted_by_excel() -> None:
 
 
 def test_control_characters_do_not_break_the_file() -> None:
-    assert check_package(excel.xlsx("a\x00b", [excel.Sheet("s", (("h\x0b",), ("\ud800",)))]))
+    assert check_package(excel.xlsx("a\x00b", [excel.Sheet("s", cells_of(("h\x0b",), ("\ud800",)))]))
 
 
 def test_the_container_refuses_an_outside_target() -> None:
@@ -193,3 +199,47 @@ def test_same_bytes_and_one_source(name: str) -> None:
         run(name)
     with pytest.raises(ToolRefused, match="SOURCE_GIVEN_TWICE"):
         run(name, document("t.md", "x"), **{field: "x"})
+
+
+@pytest.mark.parametrize("prefix", ["", "> ", "  "])
+def test_a_table_row_with_more_cells_than_the_header_is_refused_with_its_line(prefix: str) -> None:
+    text = "\n".join(f"{prefix}{line}" for line in ("| a | b |", "| - | - |", "| 1 | 2 | |", "| 1 | x \\| y | LOST |"))
+    for name in ("TEXT_TO_WORD", "TEXT_TO_SLIDES"):
+        with pytest.raises(InputRefused, match="MARKDOWN_ROW_TOO_LONG: 6"):
+            run(name, source=f"Text.\n\n{text}")
+    with pytest.raises(ToolRefused, match="MARKDOWN_ROW_TOO_LONG"):
+        run("TABLE_TO_EXCEL", document("t.md", text))
+
+
+def test_a_deep_list_is_whole_or_refused() -> None:
+    deep = "\n".join(f"{'  ' * level}- level {level}" for level in range(30))
+    text = "\n".join(block["text"] for block in read_office(only(run("TEXT_TO_WORD", source=deep)), OFFICE)["blocks"])
+    assert all(f"level {level}" in text for level in range(30))
+    for source in ("- " * 80 + "end", ">" * 120 + "end"):
+        with pytest.raises(InputRefused, match="MARKDOWN_TOO_DEEP: 1"):
+            run("TEXT_TO_WORD", source=source)
+
+
+def test_unused_addresses_titles_and_a_very_high_number_stay_in_the_text() -> None:
+    source = "[a](https://example.org/a \"Tip\") [b][used]\n\n[used]: https://example.org/u\n[spare]: https://example.org/s\n\n123456789. item"
+    data = only(run("TEXT_TO_WORD", source=source))
+    text = "\n".join(block["text"] for block in read_office(data, OFFICE)["blocks"])
+    assert 'https://example.org/a, "Tip"' in text and "[spare]: https://example.org/s" in text and "[used]" not in text
+    assert "123456789. item" in text
+    starts = [int(found) for found in re.findall(rb'startAt="(\d+)"', only(run("TEXT_TO_SLIDES", source="40000. a\n\n7. b")))]
+    assert all(number <= 32_767 for number in starts)
+
+
+def test_indented_code_of_an_imported_document_keeps_its_indentation() -> None:
+    source = "Intro\n\n" + "\n".join(f"    line {n}\n        deep  {n}" for n in range(200))
+    [code] = [block for block in parse(original(document("t.md", source))).blocks if isinstance(block, Code)]
+    assert code.text.split("\n")[1] == "    deep  0" and len(code.text.split("\n")) == 400
+
+
+def test_a_very_tall_table_row_goes_on_over_several_slides() -> None:
+    [grid] = parse(f"| n | t |\n| - | - |\n| 1 | {'word ' * 900}|\n| 2 | end |").blocks
+    assert isinstance(grid, Grid)
+    made = [slide.grid for slide in slides.slides_of("T", [grid]) if slide.grid]
+    assert len(made) > 3 and "".join("".join(run.text for run in row[1]) for item in made for row in item.rows[1:]) == "word " * 899 + "wordend"
+    assert all(slides._lines("".join(run.text for run in row[1]), slides._TABLE_CHARS // 2) <= slides._TABLE_LINES
+               for item in made for row in item.rows)

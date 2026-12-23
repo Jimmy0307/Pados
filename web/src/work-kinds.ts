@@ -23,6 +23,7 @@ export type KindValue = string | DocumentRef[] | TableRow[];
 export type KindInputs = Record<string, KindValue>;
 
 export const CHECK_KIND = "CHECK_LINKS";
+export const ONE_LINE = 1000;  // SHORT_TEXT of the server: a longer text field has lines whose first characters count
 export const SUMMARY_KIND = "SUMMARIZE";
 
 export const labelText = (label: Label | null | undefined, locale: Locale): string => label ? (locale === "en" ? label.en : label.zh) : "";
@@ -46,7 +47,9 @@ export function sentInputs(kind: WorkKindView | undefined, values: KindInputs): 
     if (field.kind === "DOCUMENTS") return [field.name, documentsOf(value).map(({ document_id, version }) => ({ document_id, version }))];
     if (field.kind === "TABLE") return [field.name, rowsOf(value).filter((row) => typed(field, row))
       .map((row) => Object.fromEntries(field.columns.filter((column) => row[column.name]?.trim()).map((column) => [column.name, row[column.name].trim()])))];
-    return [field.name, typeof value === "string" ? value.trim() : ""];
+    if (typeof value !== "string" || !value.trim()) return [field.name, ""];
+    // A pasted table may start with an empty cell, and Markdown with an indented line: only one-line fields are trimmed.
+    return [field.name, field.kind === "TEXT" && field.maximum > ONE_LINE ? value.trimEnd() : value.trim()];
   });
   return Object.fromEntries(found.filter(([, value]) => value.length > 0));
 }

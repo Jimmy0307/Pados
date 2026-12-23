@@ -50,8 +50,8 @@ def test_missing_cells_and_groups_are_counted() -> None:
     region, sales, _ = record(found)["columns"]
     assert (region["missing"], region["distinct"], sales["missing"], sales["numbers"]["mean"]) == (1, 2, 1, 16.25)
     rows = list(csv.reader(io.StringIO(found.files["groups.csv"].decode("utf-8-sig"))))
-    assert [row[:5] for row in rows[1:]] == [["北", "2", "銷售", "2", "20.0"], ["南", "2", "銷售", "1", "20.0"],
-                                             ["（空白）", "1", "銷售", "1", "5.0"]]
+    assert [row[:5] for row in rows[1:]] == [["北", "2", "銷售", "2", "20"], ["南", "2", "銷售", "1", "20"],
+                                             ["（空白）", "1", "銷售", "1", "5"]]
     assert "correlation.csv" not in found.files and "沒有符合條件" in found.files["summary.md"].decode()
 
 
@@ -104,9 +104,31 @@ def test_refusals() -> None:
             run(**values)
     with pytest.raises(ToolRefused, match="TABLE_TOO_MANY_GROUPS"):
         run(table="a,b\n" + "\n".join(f"g{n},1" for n in range(60)), group_by="a")
-    with pytest.raises(ToolRefused, match="TABLE_ROW_NOT_CERTAIN"):
-        run(document("t.csv", "a,b\n1,x | b: y\n"))
+    with pytest.raises(ToolRefused, match="TABLE_SEPARATOR_NOT_CERTAIN"):
+        run(document("t.csv", "a;b,c\n1;2,3\n"))
 
 
 def test_same_bytes_every_time() -> None:
     assert run(table=SHOP) == run(table=SHOP)
+
+
+def test_numbers_are_written_with_all_their_digits_and_the_files_agree() -> None:
+    found = run(table="n,d\n123456789012345,0.1234567890123\n123456789012346,0.2")
+    whole, part = (item["numbers"] for item in record(found)["columns"])
+    assert (whole["minimum"], whole["maximum"], part["minimum"]) == (123456789012345, 123456789012346, 0.1234567890123)
+    columns, report = found.files["columns.csv"].decode(), found.files["summary.md"].decode()
+    for value in ("123456789012345", "123456789012346", "0.1234567890123"):
+        assert value in columns and value in report
+
+
+@pytest.mark.parametrize(("cell", "why"), [("0,5", "decimal comma"), ("１２", "full-width"), ("9" * 17, "power 15"), ("007", "leading zero")])
+def test_a_text_that_looks_like_a_number_is_named(cell: str, why: str) -> None:
+    report = run(table=f"a\tb\nx\t{cell}").files["summary.md"].decode()
+    assert why in report and "the first is B2" in report
+
+
+def test_row_numbers_cut_texts_and_the_number_rule_are_named() -> None:
+    lines = "\n".join(f"{n},{n * n % 7},{'x' * 201 if n == 3 else 'y'}" for n in range(1, 15))
+    report = run(table=f"no,value,words\n{lines}").files["summary.md"].decode()
+    assert '"no" only numbers the rows' in report and "longer than 200 characters" in report
+    assert "a comma counts only between groups of three digits" in report

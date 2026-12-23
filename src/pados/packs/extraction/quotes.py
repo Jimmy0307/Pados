@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from pados.packs.extraction.places import place
+from pados.packs.extraction.places import import_notes, place
 from pados.work_kinds.contract import (
     Document,
     FieldKind,
@@ -31,13 +32,14 @@ from pados.work_kinds.writing import LANGUAGE, csv_file, json_file, markdown_tab
 
 TERMS_MAX, QUOTES_MAX, QUOTE_CHARS = 20, 500, 400
 _WORDS = {
-    "zh": {"title": "引文報告", "method": "逐字搜尋所選文件（不分大小寫），沒有使用 AI，也沒有摘要或解釋。只找相同的字，不找相同的意思。",
-           "sources": "來源文件", "found": "找到的引文", "none": "所選文件中沒有這個詞。", "cut": "引文超過 {max} 則，其餘 {left} 則未列出。",
-           "head": ("詞", "引文數"), "source_head": ("編號", "文件", "版本", "SHA-256"), "digest": "段落 SHA-256"},
+    "zh": {"title": "引文報告", "method": "逐字搜尋所選文件（不分大小寫），沒有使用 AI，也沒有摘要或解釋。只找相同的字，不找相同的意思；字詞的一部分相同也算，例如 art 也會在 part 中找到。",
+           "sources": "來源文件", "found": "找到的引文", "none": "在匯入時讀到的文字中沒有這個詞。圖片與下列未讀取的部分沒有搜尋。", "cut": "引文超過 {max} 則，其餘 {left} 則未列出。",
+           "head": ("詞", "引文數", "出現次數"), "times": "在此引文中出現 {n} 次", "notes": "匯入時的說明", "source_head": ("編號", "文件", "版本", "SHA-256"), "digest": "段落 SHA-256"},
     "en": {"title": "Report of quotes", "method": "Searched the chosen documents for the exact words, upper or lower case. No "
-           "AI, no summary and no interpretation. It finds the same words, not the same meaning.",
-           "sources": "Source documents", "found": "Quotes", "none": "The chosen documents do not contain this.",
-           "cut": "More than {max} quotes were found; {left} are not listed.", "head": ("Words", "Quotes"),
+           "AI, no summary and no interpretation. It finds the same letters, not the same meaning, also inside a longer word: art is found in part.",
+           "sources": "Source documents", "found": "Quotes", "none": "This is not in the text that was imported. Pictures and the parts listed as not read were not searched.",
+           "cut": "More than {max} quotes were found; {left} are not listed.", "head": ("Words", "Quotes", "Times found"),
+           "times": "found {n} times in this quote", "notes": "Notes of the import",
            "source_head": ("No.", "Document", "Version", "SHA-256"), "digest": "SHA-256 of the passage"}}
 
 
@@ -49,6 +51,7 @@ class Quote:
     section: str
     quote: str
     passage_sha256: str
+    times: int  # how often the words are in this quote
 
 
 def terms_of(values: Mapping[str, Any]) -> list[str]:
@@ -76,12 +79,9 @@ def _around(text: str, start: int, end: int) -> str:
 def _in_passage(term: str, number: int, passage: Passage) -> Iterator[Quote]:
     pattern = re.compile(r"\s+".join(re.escape(word) for word in term.split()), re.IGNORECASE)
     digest = hashlib.sha256(passage.text.encode("utf-8")).hexdigest()
-    seen: set[str] = set()
-    for hit in pattern.finditer(passage.text):
-        quote = _around(passage.text, *hit.span())
-        if quote not in seen:
-            seen.add(quote)
-            yield Quote(term, number, place(passage), passage.section or "", quote, digest)
+    found = Counter(_around(passage.text, *hit.span()) for hit in pattern.finditer(passage.text))
+    for quote, times in found.items():
+        yield Quote(term, number, place(passage), passage.section or "", quote, digest, times)
 
 
 def find(terms: Sequence[str], documents: Sequence[Document]) -> list[Quote]:
@@ -91,21 +91,25 @@ def find(terms: Sequence[str], documents: Sequence[Document]) -> list[Quote]:
 
 def _report(title: str, terms: Sequence[str], documents: Sequence[Document], quotes: Sequence[Quote], left: int,
             words: Mapping[str, Any]) -> str:
-    counts = [(term, sum(quote.term == term for quote in quotes)) for term in terms]
+    counts = [(term, sum(quote.term == term for quote in quotes), sum(quote.times for quote in quotes if quote.term == term))
+              for term in terms]
+    language = "en" if words is _WORDS["en"] else "zh"
+    notes = [f"- [{number}] {plain(note)}" for number, item in enumerate(documents, start=1) for note in import_notes(item, language)]
     lines = [f"# {words['title']}: {plain(title)}", "", words["method"], "",
              *markdown_table(words["head"], counts), f"## {words['sources']}", "",
              *markdown_table(words["source_head"], [(number, item.title, item.version, item.sha256)
                                                     for number, item in enumerate(documents, start=1)]),
-             f"## {words['found']}", ""]
+             *([f"### {words['notes']}", "", *notes, ""] if notes else []), f"## {words['found']}", ""]
     if left:
         lines += [words["cut"].format(max=QUOTES_MAX, left=left), ""]
-    for term, count in counts:
+    for term, count, _ in counts:
         lines += [f"### {plain(term)}", "", *([] if count else [words["none"], ""])]
         for quote in quotes:
             if quote.term == term:
                 section = f", {plain(quote.section)}" if quote.section else ""
                 lines += [f"> {plain(quote.quote, QUOTE_CHARS + len(term))}", "",
-                          f"[{quote.document}] {plain(quote.place)}{section}; {words['digest']} `{quote.passage_sha256}`", ""]
+                          f"[{quote.document}] {plain(quote.place)}{section}; {words['digest']} `{quote.passage_sha256}`"
+                          + (f"; {words['times'].format(n=quote.times)}" if quote.times > 1 else ""), ""]
     return "\n".join(lines)
 
 
@@ -117,22 +121,22 @@ def quote_report(given: ToolInput) -> ToolResult:
     quotes, left = found[:QUOTES_MAX], max(0, len(found) - QUOTES_MAX)
     without = [term for term in terms if not any(quote.term == term for quote in found)]
     sources = [{"number": number, "title": item.title, "file_name": item.file_name, "version": item.version,
-                "sha256": item.sha256} for number, item in enumerate(documents, start=1)]
+                "sha256": item.sha256, "import_warnings": list(item.warnings)} for number, item in enumerate(documents, start=1)]
     record = {"schema": "pados.quote-report.v1", "terms": terms, "sources": sources, "quotes": [asdict(item) for item in quotes],
               "without_quote": without, "not_listed": left}
-    rows = [("term", "document", "version", "place", "section", "quote", "document_sha256", "passage_sha256"),
+    rows = [("term", "document", "version", "place", "section", "quote", "times", "document_sha256", "passage_sha256"),
             *((item.term, documents[item.document - 1].title, documents[item.document - 1].version, item.place, item.section,
-               item.quote, documents[item.document - 1].sha256, item.passage_sha256) for item in quotes)]
+               item.quote, item.times, documents[item.document - 1].sha256, item.passage_sha256) for item in quotes)]
     words = _WORDS[str(given.values.get("language") or "zh")]
     return ToolResult(Outcome.PARTIAL if without or left else Outcome.COMPLETE,
                       {"quotes.md": _report(given.title, terms, documents, quotes, left, words).encode("utf-8"),
                        "quotes.csv": csv_file(rows), "quotes.json": json_file(record)},
-                      {"documents": len(documents), "words": len(terms), "quotes": len(found), "not_listed": left,
+                      {"documents": len(documents), "words": len(terms), "quotes": len(found), "times_found": sum(item.times for item in found), "not_listed": left,
                        "words_without_quote": len(without)})
 
 
 QUOTE_REPORT = WorkKind(
-    "QUOTE_REPORT", "1", Label("從文件找出引文", "Find quotes in documents"),
+    "QUOTE_REPORT", "2", Label("從文件找出引文", "Find quotes in documents"),
     Label("列出所選文件中含有指定詞語的每一處原文，附上位置與雜湊值。只找相同的字，不判斷意思；有詞語找不到時，結果會標示為不完整。",
           "Lists every place where the chosen documents contain your words: the exact text, where it is, and its digest. It "
           "finds the same words, not the same meaning. When a word is not found, the result is marked as not complete."),

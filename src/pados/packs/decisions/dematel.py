@@ -15,7 +15,7 @@ from pados.packs.decisions.report import (
     report,
     shown,
 )
-from pados.packs.algorithms.mcdm import MAX_DIRECT_VALUE, MAX_FACTORS
+from pados.packs.algorithms.mcdm import DECIMAL_PLACES, MAX_DIRECT_VALUE, MAX_FACTORS
 from pados.packs.algorithms.registry import DEMATEL
 from pados.work_kinds.contract import (
     FieldKind,
@@ -41,8 +41,8 @@ _TEXT: Mapping[str, Mapping[str, Any]] = {
         "scores": ("因素", "影響他人 D", "受影響 R", "中心度 D+R", "原因度 D-R", "類別"),
         "groups": {"CAUSE": "原因", "EFFECT": "結果", "NEUTRAL": "中性"}, "total": "總影響矩陣 T（列影響欄）",
         "edges": "高於門檻的影響", "edge": ("由", "影響", "強度"), "no_edges": "沒有任何影響高於門檻。",
-        "threshold": "門檻", "mean": "T 的平均值", "chosen": "自行指定", "scale": "正規化除數",
-        "checks": ("T = N + N×T 的最大誤差", "D 總和等於 R 總和"),
+        "threshold": "門檻", "mean": "T 的平均值", "chosen": "自行指定", "scale": "正規化除數 s（各列總和與各欄總和中最大的一個，N = A / s）",
+        "checks": ("T = N + N×T 的最大相對誤差", "D 總和等於 R 總和（相對誤差）"),
         "limits": ("結果完全取決於您輸入的評分；PADOS 不判斷評分是否正確。", "只處理一個矩陣。多位專家的評分請先自行平均。",
                    "門檻會改變列出的影響，但不會改變 D、R 或類別。", "這是影響關係的分析，不是因果關係的證明。")},
     "en": {
@@ -53,15 +53,15 @@ _TEXT: Mapping[str, Mapping[str, Any]] = {
         "groups": {"CAUSE": "cause", "EFFECT": "effect", "NEUTRAL": "neutral"},
         "total": "Total relation matrix T (a row influences a column)", "edges": "Influences above the threshold",
         "edge": ("From", "To", "Strength"), "no_edges": "No influence is above the threshold.", "threshold": "Threshold",
-        "mean": "mean of T", "chosen": "chosen", "scale": "Divisor of the normalization",
-        "checks": ("Largest error of T = N + N×T", "Sum of D equals sum of R"),
+        "mean": "mean of T", "chosen": "chosen", "scale": "Divisor s of the normalization (the largest of all row sums and column sums, N = A / s)",
+        "checks": ("Largest relative error of T = N + N×T", "Sum of D equals sum of R (relative error)"),
         "limits": ("The result rests on the scores you entered; PADOS does not judge them.", "One matrix only. Average the "
                    "scores of several experts first.", "The threshold changes the listed influences, not D, R or the group.",
                    "This analyses judged influence. It does not prove cause and effect.")}}
 
 
 def _matrix(table: Table) -> Matrix:
-    matrix = matrix_of(table, low=0.0, high=MAX_DIRECT_VALUE, size=MAX_FACTORS)
+    matrix = matrix_of(table, low=0.0, high=MAX_DIRECT_VALUE, size=MAX_FACTORS, places=DECIMAL_PLACES)
     for index, row in enumerate(matrix.values):
         if row[index]:
             raise ToolRefused("MATRIX_DIAGONAL_NOT_ZERO", matrix.names[index][:80])
@@ -77,8 +77,10 @@ def _check(values: Mapping[str, Any]) -> None:
 def _checks(result: Mapping[str, Any], names: Sequence[str]) -> list[Check]:
     normal, total = result["normalized"], result["total_relation"]
     size = range(len(total))
-    error = max(abs(total[i][j] - normal[i][j] - sum(normal[i][k] * total[k][j] for k in size)) for i in size for j in size)
-    gap = abs(sum(item["dispatch"] for item in result["scores"]) - sum(item["receive"] for item in result["scores"]))
+    # The reported values are rounded, and near a matrix without a solution they are very large: compare with their size.
+    scale = max(1.0, *(abs(value) for row in total for value in row))
+    error = max(abs(total[i][j] - normal[i][j] - sum(normal[i][k] * total[k][j] for k in size)) for i in size for j in size) / scale
+    gap = abs(sum(item["dispatch"] for item in result["scores"]) - sum(item["receive"] for item in result["scores"])) / (scale * len(total))
     return [Check(names[0], error <= _TOLERANCE, f"{error:.1e}"), Check(names[1], gap <= _TOLERANCE, f"{gap:.1e}")]
 
 
@@ -139,7 +141,7 @@ def dematel(given: ToolInput) -> ToolResult:
 
 
 KIND = WorkKind(
-    "DEMATEL_ANALYSIS", "1", Label("DEMATEL 因素影響分析", "DEMATEL analysis of influence"),
+    "DEMATEL_ANALYSIS", "2", Label("DEMATEL 因素影響分析", "DEMATEL analysis of influence"),
     Label("由「誰影響誰」的評分表，找出哪些因素是原因、哪些是結果，以及最強的影響。第一列與第一欄都是因素名稱，對角線填 0。",
           "From a table of who influences whom, finds which factors are causes, which are effects, and the strongest "
           "influences. The first row and the first column hold the factors; the diagonal is 0."), Runs.TOOL,

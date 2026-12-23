@@ -8,7 +8,7 @@ import io
 import json
 import subprocess
 import sys
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -18,13 +18,18 @@ from pados.enterprise.classification import DataClassification
 from pados.packs.extraction.work_kinds import to_csv, to_markdown
 from pados.packs.problem_solving.work_kinds import eight_d
 from pados.project_knowledge import parsers
+from pados.project_knowledge.documents import SOURCE_KEY
+from pados.project_knowledge.exact import _source
+from pados.project_knowledge.extraction import _units
 from pados.project_knowledge.publishing import normalized
+from pados.project_knowledge.units import Unit
 from pados.project_knowledge.errors import KnowledgeError
 from pados.work_kinds import inputs, registry, runner
 from pados.work_kinds.contract import Document, Label, Outcome, OutputFile, Passage, Runs, ToolInput, ToolResult, WorkKind
 from pados.work_kinds.inputs import InputRefused
 from pados.worker.command import TOOL_NOT_INSTALLED, build_argv, run_registered_command, unavailable
 from pados.worker.schemas import CommandInvocation
+from tests.project_knowledge.files import xlsx
 
 INTERNAL = DataClassification.INTERNAL
 
@@ -33,11 +38,18 @@ def document(name: str, data: str | bytes) -> Document:
     """The document as a tool gets it: read by the real parser and with the white space that the import really stores."""
     raw = data.encode() if isinstance(data, str) else data
     kind = {"csv": "csv", "xlsx": "xlsx", "md": "markdown", "txt": "text"}[name.rsplit(".", 1)[1]]
-    units = parsers.parse(kind, raw).units
+    parsed = parsers.parse(kind, raw)
+    units = _units([[unit.anchor, unit.section, unit.text, unit.source] for unit in parsed.units])  # as the worker sends it
     label = {"csv": "CSV", "xlsx": "Excel", "markdown": "Markdown", "text": "Text"}[kind]
     return Document("d-1", 1, name, name, label, hashlib.sha256(raw).hexdigest(),
-                    tuple(Passage(number, unit.anchor, unit.section, normalized(unit))
-                          for number, unit in enumerate(units, start=1)))
+                    tuple(Passage(number, unit.anchor, unit.section, normalized(unit), kept(unit))
+                          for number, unit in enumerate(units, start=1)), tuple(parsed.warnings))
+
+
+def kept(unit: Unit) -> Any:
+    """What ``exact_version`` gives back for the stored unit."""
+    stored = {"anchor": {**unit.anchor, SOURCE_KEY: unit.source}, "text_content": unit.text}
+    return _source(json.loads(json.dumps(stored)))
 
 
 def given(field: str = "", *documents: Document, **values: Any) -> ToolInput:
@@ -54,7 +66,8 @@ class Reader:
         return {"document_id": document_id, "version": version, "title": "Plan", "file_name": "plan.md",
                 "format": "Markdown", "sha256": "a" * 64, "text_sha256": "b" * 64, "characters": 9000,
                 "classification": "INTERNAL",
-                "units": [{"number": 1, "anchor": {"kind": "page", "page": 1}, "section": None, "text": "x" * 9000}],
+                "units": [{"number": 1, "anchor": {"kind": "page", "page": 1}, "section": None, "text": "x" * 9000,
+                           "source": "x" * 9000}], "source_sha256": "d" * 64, "warnings": [],
                 **self.change}
 
 
@@ -109,7 +122,8 @@ def test_a_document_stricter_than_the_project_is_refused() -> None:
 
 
 def body(name: str, values: dict[str, Any]) -> str:
-    step = {"kind": name, "kind_version": "1", "title": "T", "text": "words", "values": values,
+    item = kind(name)
+    step = {"kind": name, "kind_version": item.version, "title": "T", "text": "words", "values": values,
             "digest": inputs.digest(name, values)}
     return json.dumps({"work": {"schema": inputs.SCHEMA, "steps": {"1": step}}})
 
@@ -125,6 +139,7 @@ def test_the_step_gets_exactly_what_was_bound_or_a_refusal(tmp_path: Path) -> No
     text = body("DOCUMENT_TO_MARKDOWN", values)
     assert write(tmp_path, text, Reader())["documents"]["documents"][0]["version"] == 2
     assert write(tmp_path, text, Reader(text_sha256="c" * 64))["refused"] == "WORK_DOCUMENT_CHANGED"
+    assert write(tmp_path, text, Reader(source_sha256="c" * 64))["refused"] == "WORK_DOCUMENT_CHANGED"
     assert write(tmp_path, text, Reader(classification="RESTRICTED"))["refused"] == "WORK_DOCUMENT_ABOVE_PROJECT_LEVEL"
     assert write(tmp_path, text.replace('"version": 2', '"version": 3'), Reader())["refused"] == "WORK_INPUT_DIGEST_MISMATCH"
     assert inputs.write_job_inputs(tmp_path, "plain text", 1, project_id="p", level=INTERNAL, reader=Reader) is None
@@ -220,16 +235,28 @@ def test_a_csv_comes_back_cell_by_cell() -> None:
     assert result.evidence["guarded_cells"] == 1
 
 
-def test_a_cell_that_looks_like_the_separator_is_not_called_complete() -> None:
+def test_a_cell_that_looks_like_the_separator_stays_one_cell() -> None:
     result = to_csv(given("document", document("t.csv", "a,b\n1,x | b: y\n")))
-    assert result.outcome is Outcome.PARTIAL and result.evidence["uncertain_rows"] == 1
+    assert table(result) == [["a", "b"], ["1", "x | b: y"]] and result.outcome is Outcome.COMPLETE
 
 
 def test_a_sheet_keeps_empty_cells_in_place() -> None:
-    passages = (Passage(1, {"kind": "cells", "sheet": "S", "range": "A1:C2"}, None, "A1: a | C1: c\nB2: line\nmore | C2: 5"),)
-    source = replace(document("t.csv", "a,b\n1,2\n"), format="Excel", passages=passages)
-    result = to_csv(given("document", source))
+    sheet = xlsx('<row r="1"><c r="A1" t="str"><v>a</v></c><c r="C1" t="str"><v>c</v></c></row>'
+                 '<row r="2"><c r="B2" t="str"><v>line\nmore</v></c><c r="C2"><v>5</v></c></row>')
+    result = to_csv(given("document", document("t.xlsx", sheet)))
     assert table(result) == [["a", "", "c"], ["", "line\nmore", "5"]] and result.outcome is Outcome.COMPLETE
+
+
+def test_markdown_keeps_its_white_space() -> None:
+    source = "# T\n\n```\ndef f():\n    return  1\n```\n"
+    assert source.strip("\n") in to_markdown(given("documents", document("t.md", source))).files["documents.md"].decode()
+
+
+def test_a_document_without_its_exact_cells_is_refused_when_it_is_chosen() -> None:
+    chosen = {"document": [{"document_id": "a", "version": 1}]}
+    with pytest.raises(InputRefused, match="WORK_DOCUMENT_IMPORT_AGAIN: Plan"):
+        bound("SPREADSHEET_TO_CSV", chosen, Reader(format="CSV", source_sha256=None))
+    assert bound("SPREADSHEET_TO_CSV", chosen, Reader(format="CSV"))["document"][0]["source_sha256"] == "d" * 64
 
 
 # --- 8D ---------------------------------------------------------------------------------------------------------------

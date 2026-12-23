@@ -31,32 +31,40 @@ from pados.work_kinds.contract import (
     ToolResult,
     WorkKind,
 )
-from pados.work_kinds.tables import TABLE_INPUTS, Table, check_table, number_of, read_table
+from pados.work_kinds.tables import TABLE_INPUTS, Table, check_table, read_table
+from pados.work_kinds.cells import number_of
 from pados.work_kinds.writing import LANGUAGE, csv_file, markdown_table
 
 _REFERENCE = "Kosko, Int. J. Man-Machine Studies 24 (1986); Stylios & Groumpos (2004); Papageorgiou (2011)"
 _DEFAULTS = {"steepness": "1", "max_iterations": "100"}
 _SIGNED = {"TANH", "TRIVALENT"}
+_TRANSFER = {"SIGMOID": "f(x) = 1 / (1 + e^(−λx))", "TANH": "f(x) = tanh(λx)", "BIVALENT": "f(x) = 1 (x > 0), 0 (x ≤ 0)",
+             "TRIVALENT": "f(x) = 1 (x > 0), 0 (x = 0), −1 (x < 0)"}
 _TEXT: Mapping[str, Mapping[str, Any]] = {
     "zh": {
         "method": "模糊認知圖從起始狀態開始，依概念之間的權重反覆計算，直到狀態不再改變、開始循環，或達到計算次數上限。",
-        "FIXED_POINT": "計算 {n} 次後狀態不再改變（已收斂）。",
-        "LIMIT_CYCLE": "計算 {n} 次後進入每 {p} 步重複一次的循環，沒有單一的最終狀態。下表是最後一步。",
-        "MAX_ITERATIONS": "計算 {n} 次後仍在改變（未收斂）。下表不是最終答案。",
+        "FIXED_POINT": "計算 {n} 次後已收斂：最後一步中每個數值的改變都不超過 {e}。",
+        "LIMIT_CYCLE": "計算 {n} 次後，狀態每 {p} 步完全重複一次（循環），沒有單一的最終狀態。下表是最後一步。",
+        "MAX_ITERATIONS": "計算 {n} 次後仍無法判定：狀態還在改變，可能會收斂、循環或兩者皆非。下表不是最終答案；可提高計算次數上限再試。",
         "head": ("概念", "起始", "結束", "改變", "固定"), "yes": "是", "no": "",
-        "facts": ("轉換函數", "更新規則", "陡峭度", "計算次數上限", "收斂誤差"),
+        "facts": ("公式", "轉換函數", "更新規則", "陡峭度 λ", "計算次數上限", "收斂誤差"),
+        "formula": {"KOSKO": "A(t+1) = f(Σ A_j(t)·w_ji)，j ≠ i", "MODIFIED_KOSKO": "A(t+1) = f(A_i(t) + Σ A_j(t)·w_ji)，j ≠ i",
+                    "RESCALED": "A(t+1) = f((2A_i(t) − 1) + Σ (2A_j(t) − 1)·w_ji)，j ≠ i"}, "with": "其中",
         "checks": ("已收斂或進入循環", "所有數值都在允許範圍內"),
         "limits": ("結果完全取決於您輸入的權重與起始狀態。", "數值只能互相比較，不是機率也不是預測。",
                    "不同的轉換函數、更新規則或陡峭度會得到不同的結果。")},
     "en": {
         "method": "A fuzzy cognitive map starts from the start state and applies the weights between the concepts again and "
                   "again, until the state no longer changes, repeats, or the limit of iterations is reached.",
-        "FIXED_POINT": "The state no longer changed after {n} iterations (converged).",
-        "LIMIT_CYCLE": "After {n} iterations the state repeats every {p} steps. There is no single final state; the table "
+        "FIXED_POINT": "Converged after {n} iterations: in the last step no value changed by more than {e}.",
+        "LIMIT_CYCLE": "After {n} iterations the state repeats exactly every {p} steps (a cycle). There is no single final state; the table "
                        "shows the last step.",
-        "MAX_ITERATIONS": "The state still changed after {n} iterations (not converged). The table is not a final answer.",
+        "MAX_ITERATIONS": "Undecided after {n} iterations: the state still changes. It may settle, repeat or do neither. The "
+                          "table is not a final answer; a higher limit of iterations may decide it.",
         "head": ("Concept", "Start", "End", "Change", "Fixed"), "yes": "yes", "no": "",
-        "facts": ("Transfer function", "Update rule", "Steepness", "Limit of iterations", "Convergence tolerance"),
+        "facts": ("Formula", "Transfer function", "Update rule", "Steepness λ", "Limit of iterations", "Convergence tolerance"),
+        "formula": {"KOSKO": "A(t+1) = f(Σ A_j(t)·w_ji), j ≠ i", "MODIFIED_KOSKO": "A(t+1) = f(A_i(t) + Σ A_j(t)·w_ji), j ≠ i",
+                    "RESCALED": "A(t+1) = f((2A_i(t) − 1) + Σ (2A_j(t) − 1)·w_ji), j ≠ i"}, "with": "with",
         "checks": ("Converged, or repeats", "Every value is in the allowed range"),
         "limits": ("The result rests on the weights and the start state you entered.", "Values can be compared with each "
                    "other. They are neither probabilities nor forecasts.", "Another transfer function, update rule or "
@@ -72,6 +80,12 @@ def _matrix(table: Table) -> Matrix:
 
 
 def _start(values: Mapping[str, Any]) -> dict[str, tuple[float, bool]]:
+    if values.get("update_rule") == "RESCALED" and values.get("transfer") in _SIGNED:
+        raise ToolRefused("FCM_RULE_NEEDS_0_TO_1")  # 2A - 1 maps 0..1 to -1..1; from -1..1 it would leave the range
+    if not float(values.get("steepness") or 1):
+        raise ToolRefused("WORK_NUMBER_INVALID", "steepness (> 0)")
+    if not float(values.get("max_iterations") or 1).is_integer():
+        raise ToolRefused("WORK_NUMBER_INVALID", "max_iterations")
     low = -1 if values.get("transfer") in _SIGNED else 0
     found: dict[str, tuple[float, bool]] = {}
     for row in values.get("start") or ():
@@ -105,13 +119,10 @@ def _check(values: Mapping[str, Any]) -> None:
 
 def _parameters(values: Mapping[str, Any], start: Sequence[tuple[float, bool]]) -> dict[str, Any]:
     given = {**_DEFAULTS, **{key: values[key] for key in _DEFAULTS if values.get(key)}}
-    steps = float(given["max_iterations"])
-    if not steps.is_integer():
-        raise ToolRefused("WORK_NUMBER_INVALID", "max_iterations")
     return {"initial_state": {f"c{number}": value for number, (value, _) in enumerate(start, start=1)},
             "clamped": [f"c{number}" for number, (_, fixed) in enumerate(start, start=1) if fixed],
             "transfer": values["transfer"], "update_rule": values["update_rule"],
-            "steepness": float(given["steepness"]), "max_iterations": int(steps)}
+            "steepness": float(given["steepness"]), "max_iterations": int(float(given["max_iterations"]))}
 
 
 def _named(found: Mapping[str, Any], names: Sequence[str]) -> dict[str, Any]:
@@ -140,9 +151,10 @@ def fcm(given: ToolInput) -> ToolResult:
     checks = _checks(result, raw["transfer"], text["checks"])
     rows = [(name, shown(value), shown(end), shown(end - value), text["yes"] if fixed else text["no"])
             for (value, fixed), (name, end) in zip(start, result["final_state"].items(), strict=True)]
-    words = text[result["status"]].format(n=result["iterations"], p=result["period"])
     used = parameters.model_dump(mode="json")
-    facts = list(zip(text["facts"], (used["transfer"], used["update_rule"], used["steepness"], used["max_iterations"],
+    words = text[result["status"]].format(n=result["iterations"], p=result["period"], e=f"{used['epsilon']:g}")
+    facts = list(zip(text["facts"], (
+        f"{text['formula'][used['update_rule']]}; {text['with']} {_TRANSFER[used['transfer']]}", used["transfer"], used["update_rule"], used["steepness"], used["max_iterations"],
                                      used["epsilon"]), strict=True))
     clean = {**used, "initial_state": dict(zip(matrix.names, (value for value, _ in start), strict=True)),
              "clamped": [name for name, (_, fixed) in zip(matrix.names, start, strict=True) if fixed]}
@@ -163,7 +175,7 @@ def _choices(*items: tuple[str, str, str]) -> tuple[Choice, ...]:
 
 
 KIND = WorkKind(
-    "FCM_SIMULATION", "1", Label("模糊認知圖模擬", "Fuzzy cognitive map"),
+    "FCM_SIMULATION", "2", Label("模糊認知圖模擬", "Fuzzy cognitive map"),
     Label("由概念之間的影響權重（-1 到 1）與起始狀態，計算整個系統最後會停在哪裡。第一列與第一欄都是概念名稱，對角線填 0；列影響欄。",
           "From weights between concepts (-1 to 1) and a start state, computes where the whole system settles. The first row "
           "and the first column hold the concepts; the diagonal is 0; a row influences a column."), Runs.TOOL,
@@ -182,7 +194,7 @@ KIND = WorkKind(
             InputField("update_rule", FieldKind.CHOICE, Label("更新規則", "Update rule"), 1, choices=_choices(
                 ("KOSKO", "Kosko：只看其他概念", "Kosko: the other concepts only"),
                 ("MODIFIED_KOSKO", "修正 Kosko：加上概念原本的值", "Modified Kosko: adds the concept's own value"),
-                ("RESCALED", "重新尺度化", "Rescaled"))),
+                ("RESCALED", "重新尺度化（只適用 0 到 1 的函數）", "Rescaled (only with a function from 0 to 1)"))),
             InputField("steepness", FieldKind.NUMBER, Label("陡峭度", "Steepness"), 100,
                        Label("選填，大於 0；留空為 1。", "Optional, above 0. Empty: 1."), required=False),
             InputField("max_iterations", FieldKind.NUMBER, Label("計算次數上限", "Limit of iterations"), 500,

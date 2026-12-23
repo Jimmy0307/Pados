@@ -32,7 +32,7 @@ INPUTS, OUTPUTS = "inputs.json", "outputs"
 
 
 def _document(raw: dict[str, Any]) -> Document:
-    return Document(**{**raw, "passages": tuple(Passage(**item) for item in raw["passages"])})
+    return Document(**{**raw, "warnings": tuple(raw["warnings"]), "passages": tuple(Passage(**item) for item in raw["passages"])})
 
 
 def read_input(raw: dict[str, Any]) -> ToolInput:
@@ -52,8 +52,10 @@ def run(kind: WorkKind, folder: Path) -> tuple[Outcome, dict[str, Any]]:
     result = kind.tool(given)
     declared = {item.name: item for item in kind.outputs}
     missing = [item.name for item in kind.outputs if item.always and item.name not in result.files]
-    if set(result.files) - set(declared) or missing or sum(map(len, result.files.values())) > OUTPUT_MAX_BYTES:
+    if set(result.files) - set(declared) or missing:
         raise ToolRefused("WORK_OUTPUT_NOT_AS_DECLARED")
+    if sum(map(len, result.files.values())) > OUTPUT_MAX_BYTES:
+        raise ToolRefused("OUTPUT_TOO_LARGE")
     target = folder / OUTPUTS
     target.mkdir()
     for name, data in result.files.items():

@@ -14,6 +14,8 @@ from pados.work_kinds.contract import Choice, FieldKind, InputField, Label
 LANGUAGE = InputField("language", FieldKind.CHOICE, Label("報告語言", "Language of the report"), 1, choices=(
     Choice("zh", Label("繁體中文", "Traditional Chinese")), Choice("en", Label("英文", "English"))))
 _NUMBER = re.compile(r"[+-]?[0-9][0-9.,]*([eE][+-]?[0-9]+)?%?")
+_FORMULA_SIGNS = frozenset("=+-@\t\r\n＝＋－＠")  # some versions of Excel take the full-width signs too
+_AFTER_SEMICOLON = re.compile(r"(;[ \t]*)([=+\-@＝＋－＠][^;]*)")
 _NOT_XML = re.compile("[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 
 
@@ -27,12 +29,14 @@ def xml_text(value: str) -> str:
 
 def starts_formula(cell: str) -> bool:
     """A spreadsheet program would run a cell that starts like this."""
-    return cell[:1] in {"=", "+", "-", "@", "\t", "\r"} and not _NUMBER.fullmatch(cell)
+    return cell[:1] in _FORMULA_SIGNS and not _NUMBER.fullmatch(cell)
 
 
 def text_cell(cell: str) -> str:
-    """An apostrophe keeps a cell that starts like a formula text."""
-    return f"'{cell}" if starts_formula(cell) else cell
+    """An apostrophe keeps a cell that starts like a formula text. So does one after a semicolon inside the cell: where the
+    semicolon separates the cells of a CSV file, the rest of the cell would be a cell of its own."""
+    kept = _AFTER_SEMICOLON.sub(lambda match: f"{match[1]}'{match[2]}" if starts_formula(match[2]) else match[0], cell)
+    return f"'{kept}" if starts_formula(cell) else kept
 
 
 def csv_file(rows: Iterable[Sequence[object]]) -> bytes:

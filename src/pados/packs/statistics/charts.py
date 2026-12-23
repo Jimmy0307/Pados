@@ -66,7 +66,7 @@ def bins_of(values: Sequence[Fraction]) -> list[tuple[Fraction, Fraction, int]]:
 
 
 def edge(value: Fraction) -> str:
-    return f"{float(value):.10g}"
+    return f"{float(value):.15g}"
 
 
 def histogram(column: ColumnSummary, subtitle: str) -> bytes:
