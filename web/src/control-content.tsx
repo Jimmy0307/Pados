@@ -28,6 +28,8 @@ import { ProvidersPage } from "./providers-page";
 import { RecoveryPage } from "./recovery-page";
 import { ResourcesPage } from "./resources-page";
 import type { Route } from "./router";
+import { ResearchPage } from "./research-page";
+import { SchedulesPage } from "./schedules-page";
 import { SearchPage } from "./search-page";
 import { SettingsPage } from "./settings-page";
 import { TimelinePage } from "./timeline-page";
@@ -78,7 +80,9 @@ export function PageContent(props: ContentProps): ReactElement {
   const shared = { auth: access.auth, onSessionLost: access.onSessionLost };
   const page = (next: Page) => (): void => { go({ page: next }); };
   const pages: Record<Page, () => ReactElement> = {
-    today: () => <TodayPage {...shared} onOpenGoal={openGoal} onOpenRun={openWork} onDecisions={page("decisions")} />,
+    today: () => <TodayPage {...shared} onOpenGoal={openGoal} onOpenRun={openWork} onDecisions={page("decisions")} onSchedules={page("schedules")} onOpenRequest={openRequest} />,
+    schedules: () => <SchedulesPage {...shared} selected={route.project ?? null} onSelect={(project) => { go({ page: "schedules", project }); }} onOpenRequest={openRequest} onOpenRun={openWork} />,
+    research: () => <ResearchPage {...shared} selected={route.project ?? null} goalId={route.goal ?? null} onSelect={(project, goal) => { go({ page: "research", project, goal }); }} onOpenRequest={openRequest} onOpenRun={openWork} onOpenGoal={openGoal} />,
     board: () => <BoardPage {...shared} selected={route.project ?? null} onSelect={(project) => { go({ page: "board", project }); }} onOpenGoal={openGoal} />,
     timeline: () => <TimelinePage {...shared} selected={route.project ?? null} onSelect={(project) => { go({ page: "timeline", project }); }} onOpenGoal={openGoal} />,
     search: () => <SearchPage {...shared} onOpenGoal={openGoal} onOpenRun={openWork} onOpenProject={(project) => { go({ page: "product", project }); }}
@@ -88,7 +92,7 @@ export function PageContent(props: ContentProps): ReactElement {
     workmap: () => <WorkMap {...props} memory={map} onMemory={setMap} />,
     decisions: () => <DecisionsPage {...shared} onOpenGoal={openGoal} onReview={review} onRecovery={page("recovery")} onOpenRequest={openRequest} />,
     workloop: () => <Work {...props} />,
-    monitor: () => <MonitorPage {...shared} onOpenRequest={openRequest} onOpenRun={openWork} onOpenGoal={openGoal} />,
+    monitor: () => <MonitorPage {...shared} onSchedules={page("schedules")} onOpenRequest={openRequest} onOpenRun={openWork} onOpenGoal={openGoal} />,
     factory: () => <FactoryPage {...shared} target={{ run: route.run, draft: route.draft }} onTarget={(target) => { go({ page: "factory", ...target }); }} />,
     recovery: () => <RecoveryPage {...shared} onOpenRun={openWork} onOpenGoal={openGoal} onNewRequest={(project) => openWork(project)} onOpenRequest={openRequest} />,
     chat: () => <ChatPage {...shared} onOpenWork={openWork} onOpenModels={page("models")} />,

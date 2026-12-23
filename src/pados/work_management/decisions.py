@@ -27,10 +27,15 @@ _LIMIT = 200
 _APPROVALS = """
     SELECT a.id::text AS id, a.version, a.project_id::text AS project_id, p.name AS project_name, a.subject_kind,
            a.subject_json, a.proposal_summary, a.created_at, r.id::text AS request_id, r.title AS request_title, r.body AS request_body,
-           pl.id::text AS plan_id, pl.project_goal_id::text AS goal_id, pl.task_graph
+           pl.id::text AS plan_id, pl.project_goal_id::text AS goal_id, pl.task_graph, sc.schedule
     FROM control_approvals a JOIN projects p ON p.id = a.project_id
     LEFT JOIN control_work_requests r ON r.id::text = a.subject_json->>'request_id'
     LEFT JOIN LATERAL (SELECT * FROM project_plans WHERE task_graph->>'approval_id' = a.id::text LIMIT 1) pl ON true
+    LEFT JOIN LATERAL (
+      SELECT jsonb_build_object('id', s.id, 'title', s.title, 'document_version', x.document_version,
+               'closes_at', x.created_at + s.wait_hours * interval '1 hour') AS schedule
+      FROM work_schedule_runs x JOIN work_schedules s ON s.id = x.schedule_id
+      WHERE x.request_id = r.id AND x.state = 'ASKED' LIMIT 1) sc ON true
     WHERE a.status = 'PENDING' AND (CAST(:project AS uuid) IS NULL OR a.project_id = CAST(:project AS uuid))
     ORDER BY a.created_at LIMIT :limit"""
 _CANDIDATES = """
@@ -83,7 +88,8 @@ def _approval(row: dict[str, Any], candidates: dict[str, dict[str, Any]]) -> dic
                          "routes_work": row["subject_kind"] == "WORK_ROUTE",
                          "worker_types": subject.get("actor", {}).get("worker_types", []),
                          "operations": subject.get("operations", []), "steps": labelled(plan.get("steps", [])),
-                         "left_out": plan.get("left_out", []), "plan_id": row["plan_id"]}}
+                         "left_out": plan.get("left_out", []), "plan_id": row["plan_id"],
+                         "schedule": row["schedule"]}}
 
 
 def _factory(root: Path | None) -> list[dict[str, Any]]:

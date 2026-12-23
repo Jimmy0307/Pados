@@ -19,7 +19,8 @@ Capabilities become governed, replaceable, measurable extensions around the froz
   existing Capability Fabric, not a new authority
   (`docs/superpowers/specs/2026-10-31-capability-pack-v1-design.md`)
 - Structured Problem Solving reference pack, with 8D as the first profile
-- Next: AI Scientist (draft PR #17) as a Pack V1 consumer for `RESEARCH_CAMPAIGN`; real runtime not yet validated
+- Research campaigns with the user's own documents (`docs/product/SCHEDULES_AND_RESEARCH.md`). Not included: an external AI
+  Scientist runtime (draft PR #17, not validated) and running experiment code, which needs its own sandbox and approval
 
 Invariants: MODEL OUTPUT != TRUTH; EXECUTION COMPLETE != SEMANTIC ACCEPTANCE; PROVIDER IS NOT AUTHORITY;
 DISCOVERED != VALIDATED; PACK INSTALLED != AUTHORIZED; PACK EXECUTION SUCCESS != SEMANTIC ACCEPTANCE. A capability
