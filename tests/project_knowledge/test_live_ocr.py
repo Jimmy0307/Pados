@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Real OCR through the product path. Runs when ``PADOS_TESSERACT`` and ``PADOS_TESSDATA`` name an installed engine."""
+from __future__ import annotations
+
+import io
+import os
+from pathlib import Path
+
+import pytest
+
+from pados.project_knowledge.extraction import OcrSettings, extract
+from pados.project_knowledge.formats import format_of
+
+pytestmark = pytest.mark.skipif(not (os.environ.get("PADOS_TESSERACT") and os.environ.get("PADOS_TESSDATA")),
+                                reason="live OCR needs a Tesseract engine (PADOS_TESSERACT, PADOS_TESSDATA)")
+
+
+def _settings(*languages: str) -> OcrSettings:
+    return OcrSettings(executable=os.environ["PADOS_TESSERACT"], engine_version="5",
+                       tessdata_dir=os.environ["PADOS_TESSDATA"], languages=languages)
+
+
+def _picture(text: str, font: str | None = None) -> bytes:
+    image_module, draw, fonts = (pytest.importorskip(f"PIL.{name}") for name in ("Image", "ImageDraw", "ImageFont"))
+    image = image_module.new("RGB", (1500, 120 + 80 * len(text.splitlines())), "white")
+    face = fonts.truetype(font, 44) if font else fonts.load_default(64)
+    draw.Draw(image).multiline_text((60, 60), text, fill="black", font=face, spacing=24)
+    out = io.BytesIO()
+    image.save(out, format="PNG", dpi=(300, 300))
+    return out.getvalue()
+
+
+def _scan(picture: bytes) -> bytes:
+    out = io.BytesIO()
+    pytest.importorskip("PIL.Image").open(io.BytesIO(picture)).save(out, format="PDF", resolution=200)
+    return out.getvalue()
+
+
+def test_an_image_and_a_scanned_pdf_become_text_marked_as_ocr() -> None:
+    picture = _picture("Reservoir pressure 4182 kPa")
+    pytest.importorskip("pypdfium2")
+    for name, data in (("scan.png", picture), ("scan.pdf", _scan(picture))):
+        found = extract(format_of(name), data, _settings("eng"))
+        assert "4182" in found.units[0].text and "pressure" in found.units[0].text
+        assert found.units[0].anchor["source"] == "ocr" and "TEXT_FROM_OCR" in found.warnings
+
+
+def test_traditional_chinese_is_read() -> None:
+    font = os.environ.get("PADOS_TEST_CJK_FONT", "")
+    if not Path(font).is_file():
+        pytest.skip("needs a font with Chinese characters (PADOS_TEST_CJK_FONT)")
+    lines = ("本文件說明專案的知識管理方式。", "每一份文件都有版本與來源紀錄。", "搜尋結果會顯示引用的段落。")
+    text = extract(format_of("scan.png"), _picture("\n".join(lines), font), _settings("chi_tra")).units[0].text.replace(" ", "")
+    assert all(word in text for word in ("知識管理", "來源紀錄", "搜尋結果")), text

@@ -6,7 +6,7 @@
 
 - New page "Knowledge" for a project: import PDF, Markdown, text, HTML, Word, Excel, CSV and JSON, search with evidence that
   opens the page, lines, cells or JSON path, versions, relationships, reindex, and removal with a preview. Pictures and
-  scans need a Tesseract that you install; OCR with a real engine is NOT_LIVE_VALIDATED.
+  scans need a Tesseract that you install; OCR ran live on Linux only.
 - One document may belong to several projects. Content is stored once; each project has its own title, tags, notes,
   level and versions, and cannot learn that another project has the same content.
 - **Migration `20261223_0021` on the corpus database.** Run `python -m pados.install migrate` and make a backup first.

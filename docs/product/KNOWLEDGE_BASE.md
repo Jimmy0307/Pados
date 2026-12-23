@@ -60,7 +60,9 @@ OCR uses Tesseract, which PADOS does not include. Until it is installed and conf
 `OCR_ENGINE_NOT_INSTALLED`; the import stays in the list and can be tried again after the installation. Pages of a
 scanned PDF also need a page renderer (`OCR_RASTER_ENGINE_NOT_INSTALLED`). At most 200 pages are read.
 
-**OCR with a real engine is NOT_LIVE_VALIDATED.** Only the adapter and its failures were tested.
+OCR was run with a real Tesseract 5.3.4 on Linux: an English picture, an English scanned PDF and a page of Traditional
+Chinese, all made for the test (`tests/project_knowledge/test_live_ocr.py`). **On Windows, and with real scans, it is
+NOT_LIVE_VALIDATED.**
 
 ## Who sees what
 

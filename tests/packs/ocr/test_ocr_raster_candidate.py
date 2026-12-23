@@ -66,7 +66,8 @@ def test_refusals_are_closed_codes(pdf: object, page: int, kwargs: dict[str, int
 def test_live_scanned_pdf_ocr() -> None:  # pragma: no cover - environment dependent
     from pados.packs.ocr.engines import TesseractConfig
 
-    config = TesseractConfig(executable=Path(os.environ["PADOS_TESSERACT"]), engine_version="5")
+    config = TesseractConfig(executable=Path(os.environ["PADOS_TESSERACT"]), engine_version="5",
+                             tessdata_dir=Path(data) if (data := os.environ.get("PADOS_TESSDATA")) else None)
     pdf = Path(os.environ.get("PADOS_SCANNED_PDF", FIXTURES / "text_and_scan.pdf")).read_bytes()
     result = ocr_pdf_pages(pdf, [1], config)
     assert result.pages and result.pages[0].lines
