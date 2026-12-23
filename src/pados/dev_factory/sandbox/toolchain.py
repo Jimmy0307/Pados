@@ -12,8 +12,10 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from pados.dev_factory.plan import FactoryError
@@ -31,7 +33,8 @@ def mkdir(path, mode=0o777, *, dir_fd=None):
 os.mkdir = mkdir
 """
 _FORMAT = "2"  # of the copy itself
-_SKIP_BASE = shutil.ignore_patterns("site-packages", "__pycache__", "test", "tests", "idlelib", "turtledemo")
+_SKIP_BASE = ("site-packages", "__pycache__", "test", "tests", "idlelib", "turtledemo")
+_REPARSE_POINT = 0x400  # symbolic links, junctions and the like
 
 
 def _inspect(python: str) -> tuple[Path, Path, tuple[Path, ...]]:
@@ -55,21 +58,49 @@ def _key(base: Path, packages: tuple[Path, ...]) -> str:
     return digest.hexdigest()[:24]
 
 
+def _inside(roots: tuple[Path, ...], *patterns: str) -> Callable[[str, list[str]], set[str]]:
+    """The names a copy leaves out. A link that leads out of the approved directories ends the copy: following it would
+    put a file of the user where the checks can read it. (Hard links are how some installers store packages.)"""
+    skip, allowed = shutil.ignore_patterns(*patterns), tuple(root.resolve() for root in roots)
+
+    def ignore(folder: str, names: list[str]) -> set[str]:
+        left_out = skip(folder, names)
+        for name in names:
+            if name not in left_out:
+                _refuse_way_out(Path(folder) / name, allowed)
+        return left_out
+
+    return ignore
+
+
+def _refuse_way_out(path: Path, allowed: tuple[Path, ...]) -> None:
+    facts = os.lstat(path)
+    if stat.S_ISLNK(facts.st_mode) or getattr(facts, "st_file_attributes", 0) & _REPARSE_POINT:
+        target = path.resolve()
+        if not any(target.is_relative_to(root) for root in allowed):
+            raise FactoryError("PLAN_PYTHON_LINKS_OUTSIDE")
+
+
 def _copy(base: Path, prefix: Path, packages: tuple[Path, ...], target: Path) -> None:
     from pados.dev_factory.sandbox.windows import admit
 
+    roots = (base, prefix, *packages)
+    allowed = tuple(root.resolve() for root in roots)
     target.mkdir(parents=True)
     admit(target, _ALL_CONTAINERS, write=False)
     for item in base.iterdir():
         if item.is_file() and item.suffix.lower() in (".exe", ".dll"):
+            _refuse_way_out(item, allowed)
             shutil.copyfile(item, target / item.name)
     for folder in ("DLLs", "Lib"):
-        shutil.copytree(base / folder, target / folder, ignore=_SKIP_BASE, copy_function=shutil.copyfile)
+        _refuse_way_out(base / folder, allowed)
+        shutil.copytree(base / folder, target / folder, ignore=_inside(roots, *_SKIP_BASE), copy_function=shutil.copyfile)
     for root in packages:
         shutil.copytree(root, target / "Lib" / "site-packages", dirs_exist_ok=True, copy_function=shutil.copyfile,
-                        ignore=shutil.ignore_patterns("__pycache__", "*.pth", "__editable__*"))
+                        ignore=_inside(roots, "__pycache__", "*.pth", "__editable__*"))
     if (prefix / "Scripts").is_dir():  # native tools; launchers that name the original interpreter do not work inside
-        shutil.copytree(prefix / "Scripts", target / "Scripts", copy_function=shutil.copyfile)
+        _refuse_way_out(prefix / "Scripts", allowed)
+        shutil.copytree(prefix / "Scripts", target / "Scripts", ignore=_inside(roots), copy_function=shutil.copyfile)
     (target / "Lib" / "sitecustomize.py").write_text(_SITE, encoding="utf-8")
 
 

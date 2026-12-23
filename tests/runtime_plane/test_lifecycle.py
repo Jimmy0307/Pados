@@ -17,7 +17,7 @@ from pados.cli.runtime import configure_launch
 from pados.config import Settings
 from pados.exclusive_inference.inventory import Resources
 from pados.providers.setup import ProvidersSetupStore, SetupError, set_enabled
-from pados.runtime_plane.lifecycle import RUNNING, STOPPED, LifecycleError, RuntimeLifecycle
+from pados.runtime_plane.lifecycle import RUNNING, STOPPED, LifecycleError, RuntimeLifecycle, Started
 
 SCRIPT = Path(__file__).with_name("server_script.py")
 FREE = Resources(ram_total_mib=32000, ram_available_mib=16000, vram_total_mib=None, vram_used_mib=None,
@@ -153,3 +153,40 @@ def test_only_the_native_kind_can_have_a_launch_entry(world: World) -> None:
         "provider_id": "lan", "kind": "openai_compatible", "endpoint": "http://127.0.0.1:9"}))
     with pytest.raises(SetupError, match="PROVIDER_LAUNCH_ONLY_FOR_LLAMA_CPP_NATIVE"):
         configure_launch(setup, "lan", 1234, {"model": str(world.model), "executable": sys.executable})
+
+
+def test_a_server_that_cannot_be_recorded_is_ended(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    def full(_records: object) -> None:
+        raise OSError("disk full")
+
+    started: list[int] = []
+    launch = world.lifecycle._launch
+
+    def remember(*values: Any) -> subprocess.Popen[bytes]:
+        process = launch(*values)
+        started.append(process.pid)
+        return process
+
+    monkeypatch.setattr(world.lifecycle, "_launch", remember)
+    monkeypatch.setattr(world.lifecycle, "_save", full)
+    assert code(lambda: world.lifecycle.start("tiny")) == "RUNTIME_NOT_RECORDED"
+    assert len(started) == 1 and not psutil.pid_exists(started[0])
+
+
+def test_stopping_also_ends_what_the_server_started_and_nothing_else(world: World) -> None:
+    child_code = "import subprocess,sys,time;print(subprocess.Popen([sys.executable,'-c','import time;time.sleep(90)']).pid,flush=True);time.sleep(90)"
+    parent = subprocess.Popen([sys.executable, "-c", child_code], stdout=subprocess.PIPE)
+    other = subprocess.Popen([sys.executable, "-c", "import time;time.sleep(90)"])
+    try:
+        assert parent.stdout is not None
+        child = psutil.Process(int(parent.stdout.readline()))
+        record = Started(parent.pid, psutil.Process(parent.pid).create_time(), "2026-12-23T00:00:00+00:00", "tiny.gguf")
+        world.lifecycle.directory.mkdir(parents=True, exist_ok=True)
+        world.lifecycle._save({"tiny": record})
+        assert world.lifecycle.stop("tiny")["was_running"] is True
+        assert not child.is_running() and other.poll() is None
+    finally:
+        other.kill()
+        parent.kill()
+        parent.communicate()
+        other.wait()

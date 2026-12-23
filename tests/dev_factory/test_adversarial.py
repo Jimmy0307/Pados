@@ -263,6 +263,15 @@ def test_an_agent_that_used_or_has_a_tool_is_not_believed() -> None:
 def test_a_codex_that_offers_a_shell_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     request = {"input": [{"type": "additional_tools", "tools": [{"type": "namespace", "name": "functions", "tools": [
         {"type": "custom", "name": "exec", "description": "x\n\n### `exec_command`\nRuns a command\n"}]}]}]}
+    for form in ("Runs code", "x\n\ndeclare function exec_command(): void", "### exec_command"):  # not the known form
+        unknown = {"tools": [{"type": "custom", "name": "exec", "description": form}, {"name": "wait"}]}
+        assert offered_tools(unknown) - agent_module._CODEX_HARMLESS
+    intro = " ".join(agent_module._CODEX_EXAMPLES)
+    assert offered_tools({"tools": [{"name": "exec", "description": f"{intro}\n\n### `wait`\nWaits"}]}) == {"exec", "wait"}
+    for real in (f"{intro}\n\n### `exec_command`\nRuns", f"{intro} {intro}\n\n### `wait`", intro.replace("for example", "such as") + "\n\n### `wait`"):
+        assert "exec_command" in offered_tools({"tools": [{"name": "exec", "description": real}]})
+    mixed = "### `wait`\nWaits\n\nawait tools.read_file({})"
+    assert "read_file" in offered_tools({"tools": [{"name": "exec", "description": mixed}]})
     assert offered_tools(request) == {"exec", "exec_command"} and offered_tools(request) - agent_module._CODEX_HARMLESS == {"exec_command"}
 
 
@@ -380,3 +389,15 @@ def test_second_a_torn_log_line_does_not_stop_the_run(tmp_path: Path, repository
 
 def test_second_the_approval_shows_the_interpreter(repository: Path) -> None:
     assert sys.executable in describe(plan(repository, task("one", "a.py")))["python"]
+
+
+def test_an_agent_that_uses_a_tool_is_ended_at_once(tmp_path: Path) -> None:
+    event = json.dumps({"type": "item.started", "item": {"type": "command_execution"}})
+    late = tmp_path / "late"
+    code = (f"import sys,time;print({event!r},flush=True);time.sleep(4);open({str(late)!r},'w').close();time.sleep(60)")
+    started = time.monotonic()
+    result = bounded([sys.executable, "-c", code], cwd=tmp_path, env=dict(os.environ), data=b"", timeout=60, logs=tmp_path,
+                     end_when=agent_module._codex_acts)
+    assert result.stopped == "ENDED_BY_CALLER" and time.monotonic() - started < 20
+    time.sleep(4)
+    assert not late.exists()

@@ -24,6 +24,7 @@ from pados.dev_factory.sandbox.base import Limits, SandboxResult, SandboxUnavail
 from pados.dev_factory.sandbox.syscalls import LAUNCHER
 
 CPU_SHARE_PERCENT = 400
+SCOPE_SECONDS = 20.0
 SETUP_FAILED = 121  # distinct from the check's own codes because READY is only printed once the check is about to start
 _READY = b"PADOS-SANDBOX-READY\n"
 _TOOLS = ("systemd-run", "unshare", "setpriv", "prlimit", "mount", "umount", "pivot_root", "awk", "sh")
@@ -34,6 +35,7 @@ _SETUP = r"""
 set -eu
 fail() { exit 121; }
 trap fail EXIT
+read -r go; [ "$go" = go ]; exec < /dev/null  # PADOS has seen this process in its own scope, or nothing runs
 root=$1 tree=$2 memory=$3 tasks=$4; shift 4
 group=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)
 [ "$(cat "$group/memory.max")" -le "$memory" ] && [ "$(cat "$group/memory.swap.max")" = 0 ]
@@ -111,6 +113,23 @@ def _members(pid: int, unit: str) -> Path | None:
         return None
 
 
+def _admit(process: subprocess.Popen[bytes], unit: str) -> Path:
+    """Wait until the waiting setup script is seen in its own scope, then let it go on. Without the scope the process
+    tree could be neither bounded nor ended for certain, so nothing is run."""
+    deadline = time.monotonic() + SCOPE_SECONDS
+    while (members := _members(process.pid, unit)) is None:
+        if process.poll() is not None or time.monotonic() > deadline:
+            raise SandboxUnavailable("SANDBOX_SCOPE_NOT_CONFIRMED")
+        time.sleep(0.02)
+    assert process.stdin is not None
+    try:
+        with process.stdin as gate:
+            gate.write(b"go\n")
+    except OSError:
+        raise SandboxUnavailable("SANDBOX_SETUP_FAILED") from None
+    return members
+
+
 def _end(process: subprocess.Popen[bytes], members: Path | None) -> int:
     """End what is left and wait until the kernel reports an empty scope."""
     def left() -> list[int]:
@@ -142,12 +161,13 @@ def run(name: str, argv: list[str], tree: Path, toolchain: Toolchain, scratch: P
         new_root.mkdir()
         with log.open("wb") as out:
             process = subprocess.Popen(_command(unit, argv, tree.resolve(), new_root.resolve(), toolchain, limits), stdout=out,
-                                       stderr=out, stdin=subprocess.DEVNULL, env=_environment(toolchain, limits),
+                                       stderr=out, stdin=subprocess.PIPE, env=_environment(toolchain, limits),
                                        start_new_session=True, close_fds=True)
-        members, stopped, deadline = None, None, time.monotonic() + timeout
+        members, stopped = None, None
         try:
+            members = _admit(process, unit)
+            deadline = time.monotonic() + timeout
             while process.poll() is None and stopped is None:
-                members = members or _members(process.pid, unit)
                 stopped = "TIMEOUT" if time.monotonic() > deadline else "DISK_LOW" if disk_low(log.parent) else None
                 time.sleep(0.02)
         finally:

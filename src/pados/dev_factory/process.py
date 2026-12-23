@@ -12,7 +12,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 import psutil  # type: ignore[import-untyped]  # no stubs are pinned
@@ -54,7 +54,9 @@ def programs() -> dict[str, str | None]:
     return found
 
 
-def bounded(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str], data: bytes, timeout: float, logs: Path) -> SandboxResult:
+def bounded(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str], data: bytes, timeout: float, logs: Path,
+            end_when: Callable[[bytes], bool] | None = None) -> SandboxResult:
+    """``end_when`` reads the output so far and can end the program before it does more."""
     source, log = logs / "input", logs / "output"
     source.write_bytes(data)
     job = EndsWithParent() if sys.platform == "win32" else None
@@ -67,9 +69,7 @@ def bounded(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str], data: byt
         try:
             if job:
                 job.adopt(process.pid)
-            code: int | None = process.wait(timeout)
-        except subprocess.TimeoutExpired:
-            code = None
+            code, stopped = _wait(process, timeout, log, end_when)
         finally:
             _end(process, job, others)
     except (OSError, ContainmentError):
@@ -78,7 +78,24 @@ def bounded(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str], data: byt
         if job:
             job.close()
     with log.open("rb") as stream:
-        return SandboxResult(code, stream.read(MAX_READ), None if code is not None else "TIMEOUT")
+        return SandboxResult(code, stream.read(MAX_READ), stopped)
+
+
+def _wait(process: subprocess.Popen[bytes], timeout: float, log: Path,
+          end_when: Callable[[bytes], bool] | None) -> tuple[int | None, str | None]:
+    deadline, seen = time.monotonic() + timeout, -1
+    while True:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return None, "TIMEOUT"
+        try:
+            return process.wait(left if end_when is None else min(left, 0.2)), None
+        except subprocess.TimeoutExpired:
+            if end_when is not None and (size := log.stat().st_size) != seen:
+                seen = size
+                with log.open("rb") as stream:
+                    if end_when(stream.read(MAX_READ)):
+                        return None, "ENDED_BY_CALLER"
 
 
 def _adopt_orphans() -> set[int]:

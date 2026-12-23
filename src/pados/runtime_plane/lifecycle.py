@@ -62,6 +62,21 @@ def _process(item: Started) -> psutil.Process | None:
         raise LifecycleError("RUNTIME_PROCESS_UNREADABLE") from None
 
 
+def _end_tree(process: psutil.Process) -> None:
+    """End the server and every program it started. Only those: each is known by its process id and creation time."""
+    tree = [process, *process.children(recursive=True)]
+    for signal_ in ("terminate", "kill"):
+        for item in tree:
+            try:
+                getattr(item, signal_)()
+            except psutil.NoSuchProcess:
+                continue
+        _, tree = psutil.wait_procs(tree, timeout=STOP_SECONDS)
+        if not tree:
+            return
+    raise psutil.TimeoutExpired(STOP_SECONDS, process.pid)
+
+
 def runtime_config(item: ProviderSettings) -> RuntimeConfig:
     port = loopback_port(item.endpoint)
     if item.launch is None or port is None:
@@ -157,11 +172,23 @@ class RuntimeLifecycle:
             self._refuse_while_loading(records)
             self._preflight(item, config)
             process = self._launch(provider_id, config)
-            record = Started(process.pid, psutil.Process(process.pid).create_time(), datetime.now(UTC).isoformat(),
-                             Path(config.model).name)
-            self._save({**records, provider_id: record})
+            record = self._record(process, provider_id, records, Path(config.model).name)
         _LOG.info("runtime.started", provider_id=provider_id, model=record.model)
         return self.status(item)
+
+    def _record(self, process: subprocess.Popen[bytes], provider_id: str, records: dict[str, Started], model: str) -> Started:
+        """A server that cannot be recorded could never be stopped by PADOS, so it is ended at once."""
+        try:
+            record = Started(process.pid, psutil.Process(process.pid).create_time(), datetime.now(UTC).isoformat(), model)
+            self._save({**records, provider_id: record})
+            return record
+        except (OSError, psutil.Error):
+            try:
+                _end_tree(psutil.Process(process.pid))
+            except psutil.NoSuchProcess:
+                pass
+            process.wait(STOP_SECONDS)
+            raise LifecycleError("RUNTIME_NOT_RECORDED", 503) from None
 
     def _launch(self, provider_id: str, config: RuntimeConfig) -> subprocess.Popen[bytes]:
         env = {key: value for key, value in os.environ.items() if key.upper() in _SERVER_ENV}
@@ -209,8 +236,7 @@ class RuntimeLifecycle:
             process = _process(record)
             if process is not None:
                 try:
-                    process.terminate()
-                    process.wait(STOP_SECONDS)
+                    _end_tree(process)
                 except psutil.NoSuchProcess:
                     pass
                 except psutil.Error:

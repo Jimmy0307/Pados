@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -14,7 +16,8 @@ from factory_support import Agents, edit, factory, git, make_repository, plan, t
 from pados.dev_factory import process
 from pados.dev_factory.cli import describe
 from pados.dev_factory.plan import FactoryError
-from pados.dev_factory.sandbox import toolchain
+from pados.dev_factory.sandbox import linux, toolchain
+from pados.dev_factory.sandbox.base import SandboxUnavailable
 from pados.dev_factory.tree import Repository
 
 REWRITES = "import pathlib; pathlib.Path('a.py').write_text('A = 1  # what the check wanted')"
@@ -135,3 +138,27 @@ def test_a_program_that_appears_after_the_approval_is_refused(tmp_path: Path, mo
     monkeypatch.setattr(process, "trusted_program", lambda name: real("git") if name == "codex" else real(name))
     with pytest.raises(FactoryError, match="^PROGRAM_NOT_THE_APPROVED_ONE$"):
         run.advance()
+
+
+def test_a_package_that_links_out_of_the_environment_is_not_copied_for_the_checks(tmp_path: Path) -> None:
+    root, outside, target = tmp_path / "env", tmp_path / "private", tmp_path / "copy"
+    (root / "package").mkdir(parents=True)
+    outside.mkdir()
+    (outside / "credential.txt").write_text("secret", encoding="utf-8")
+    _link(root / "inner", root / "package")
+    shutil.copytree(root, target / "first", ignore=toolchain._inside((root,)), copy_function=shutil.copyfile)
+    _link(root / "package" / "data", outside)
+    with pytest.raises(FactoryError, match="^PLAN_PYTHON_LINKS_OUTSIDE$"):
+        shutil.copytree(root, target / "second", ignore=toolchain._inside((root,)), copy_function=shutil.copyfile)
+    assert not list(target.rglob("credential.txt"))
+
+
+def test_nothing_runs_until_the_scope_is_confirmed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A process that is never seen in its own scope gets no permission to go on."""
+    monkeypatch.setattr(linux, "SCOPE_SECONDS", 0.2)
+    monkeypatch.setattr(linux, "_members", lambda _pid, _unit: None)
+    waiting = subprocess.Popen([sys.executable, "-c", "import sys; sys.exit(7 if sys.stdin.readline() else 0)"], stdin=subprocess.PIPE)
+    with pytest.raises(SandboxUnavailable, match="SANDBOX_SCOPE_NOT_CONFIRMED"):
+        linux._admit(waiting, "unit")
+    waiting.communicate()
+    assert waiting.returncode == 0

@@ -85,6 +85,18 @@ The same reviewer then read the changes (text only) and still answered BLOCKED. 
 
 No reviewer has approved the state after these last changes; they are covered by the tests named here.
 
+A further review of the merged increment (commit `6b8bee9`, Codex, source read-only) answered BLOCKED again:
+
+| Finding | Answer |
+|---|---|
+| Linux: a check ran on when its cgroup scope could not be identified (HIGH) | Fixed: the setup script waits until PADOS has seen it in its own scope; otherwise nothing is run |
+| Windows: the interpreter copy followed links out of the environment (MEDIUM) | Fixed: such a link ends the copy with `PLAN_PYTHON_LINKS_OUTSIDE`. Hard links stay allowed, some installers store packages that way |
+| Codex tool inspection could pass an `exec` in an unknown form, and a tool use ended the run only afterwards (MEDIUM) | Fixed: an unknown form is refused, and the first event that is not speech ends the agent |
+| A model server that could not be recorded kept running (MEDIUM) | Fixed: it is ended and `RUNTIME_NOT_RECORDED` returned |
+| Stopping a model server left programs it had started (MEDIUM) | Fixed: its process tree is ended. A program that detached after its parent ended is not found |
+
+The stricter inspection was run against the installed `codex-cli 0.172.0`.
+
 Interfaces the second review had not tested are now probed from inside the real AppContainer
 (`tests/dev_factory/test_windows_boundary.py`): a named pipe of the same user, memory and handles of another process, the
 task scheduler, raw volume and disk reads, the user's registry hive, the home directory and the credential store are all

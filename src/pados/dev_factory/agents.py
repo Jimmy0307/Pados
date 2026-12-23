@@ -37,6 +37,10 @@ _CODEX_HARMLESS = frozenset({"exec", "wait", "request_user_input", "request_user
                              "followup_task", "interrupt_agent", "list_agents", "send_message", "spawn_agent", "wait_agent",
                              "apply_patch", "clock__curr_time", "list_mcp_resource_templates", "list_mcp_resources",
                              "read_mcp_resource", "update_plan"})
+UNNAMED_TOOLS = "exec without a list of its tools"
+# How Codex explains calling any tool, offered or not. Only these exact words are passed over; other wording is refused.
+_CODEX_EXAMPLES = ("All nested tools are available on the global `tools` object, for example `await tools.exec_command(...)`.",
+                   "Tool names are exposed as normalized JavaScript identifiers, for example `await tools.mcp__ologs__get_profile(...)`.")
 _CODEX_SPEECH = frozenset({"agent_message", "reasoning", "error"})
 _CLAUDE = ("--print", "--output-format", "stream-json", "--verbose", "--restricted", "--safe-mode", "--strict-mcp-config",
            "--no-session-persistence", "--permission-prompts", "none", "--permission-mode", "dontAsk", "--tools", "")
@@ -70,6 +74,16 @@ def _events(output: bytes) -> Iterator[dict[str, Any]]:
                 yield event
 
 
+def _codex_acts(output: bytes) -> bool:
+    """Whether the output so far shows anything but speech. An unfinished last line is read again next time."""
+    try:
+        items = [event["item"] for event in _events(output[:output.rfind(b"\n") + 1])
+                 if event.get("type") in ("item.started", "item.completed")]
+        return any(item.get("type") not in _CODEX_SPEECH for item in items)
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return False  # judged when the answer is read
+
+
 def _codex_answer(output: bytes) -> str:
     items = [event["item"] for event in _events(output) if event.get("type") in ("item.started", "item.completed")]
     if any(item.get("type") not in _CODEX_SPEECH for item in items):
@@ -97,7 +111,9 @@ def call(agent: Agent, prompt: str, *, timeout: int) -> AgentResult:
         empty = Path(directory) / "empty"
         empty.mkdir()
         done = bounded(_argv(agent, empty), cwd=empty, env=CodexCliMaker._environment(), data=prompt.encode("utf-8"),
-                       timeout=timeout, logs=Path(directory))
+                       timeout=timeout, logs=Path(directory), end_when=_codex_acts if agent == "CODEX" else None)
+    if done.stopped == "ENDED_BY_CALLER":  # it did something: end the run, do not retry
+        raise FactoryError("AGENT_USED_A_TOOL")
     if done.stopped or done.exit_code != 0:
         return AgentResult(False, "", "AGENT_TIMEOUT" if done.stopped else "AGENT_FAILED")
     try:
@@ -122,6 +138,16 @@ class _Recorder(BaseHTTPRequestHandler):
         """Silent."""
 
 
+def _nested(description: str) -> set[str]:
+    """The tools ``exec`` can call. One that is declared without the usual heading counts too, and an ``exec`` that names
+    none has a form this code does not know: what it can do is then unknown, not harmless."""
+    named = set(re.findall(r"(?m)^#+ `([\w.]+)`", description))
+    for example in _CODEX_EXAMPLES:
+        description = description.replace(example, "", 1)
+    called = set(re.findall(r"\btools\.(\w+)\s*\(", description)) | set(re.findall(r"\bdeclare (?:async )?function (\w+)", description))
+    return named | called if named else {UNNAMED_TOOLS}
+
+
 def offered_tools(request: dict[str, Any]) -> set[str]:
     """Every tool name in a Codex model request, including those only described inside its ``exec`` tool."""
     names: set[str] = set()
@@ -133,7 +159,7 @@ def offered_tools(request: dict[str, Any]) -> set[str]:
                 continue
             names.add(str(tool.get("name") or tool.get("type")))
             if tool.get("name") == "exec":
-                names.update(re.findall(r"(?m)^#+ `([\w.]+)`", str(tool.get("description"))))
+                names.update(_nested(str(tool.get("description"))))
 
     visit(request.get("tools", []))
     for item in request.get("input", []):
@@ -163,7 +189,7 @@ def inspect_codex() -> None:
         offered = offered_tools(json.loads(seen[0]))
     except (IndexError, ValueError):
         raise FactoryError("CODEX_TOOLS_NOT_INSPECTED") from None
-    if "exec" in offered and len(offered) < 2 or not offered or offered - _CODEX_HARMLESS:  # "exec" must name its tools
+    if not offered or offered - _CODEX_HARMLESS:
         raise FactoryError("CODEX_OFFERS_TOOLS")
 
 
