@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""The Python the checks run with.
+
+On Windows the container cannot open an interpreter in the user's profile, and changing the access list of the user's
+own installation is out of the question. The factory therefore keeps a merged, read-only copy: the base installation
+plus the environment's packages. ``.pth`` files are left out: an editable install would point back at the real
+repository. On Linux the original directories are mounted read-only at the same paths.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from pados.dev_factory.plan import FactoryError
+from pados.dev_factory.sandbox.base import Toolchain
+
+_ASK = ("import json,sys,sysconfig;print(json.dumps([sys.base_prefix,sys.prefix,sysconfig.get_path('purelib'),"
+        "sysconfig.get_path('platlib')]))")
+_ALL_CONTAINERS = "S-1-15-2-1"
+# Since Python 3.12.4, mkdir(mode=0o700) on Windows writes an access list naming only the user account, which would lock
+# the container out of its own temporary directories. Inside the container the directory is private anyway.
+_SITE = """import os
+_mkdir = os.mkdir
+def mkdir(path, mode=0o777, *, dir_fd=None):
+    return _mkdir(path, 0o777 if mode == 0o700 else mode, dir_fd=dir_fd)
+os.mkdir = mkdir
+"""
+_FORMAT = "2"  # of the copy itself
+_SKIP_BASE = shutil.ignore_patterns("site-packages", "__pycache__", "test", "tests", "idlelib", "turtledemo")
+
+
+def _inspect(python: str) -> tuple[Path, Path, tuple[Path, ...]]:
+    try:
+        done = subprocess.run([python, "-I", "-c", _ASK], capture_output=True, text=True, timeout=60, check=True)
+        base, prefix, pure, plat = (Path(item) for item in json.loads(done.stdout))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        raise FactoryError("PLAN_PYTHON_UNUSABLE") from None
+    return base, prefix, tuple(dict.fromkeys((pure, plat)))
+
+
+def _key(base: Path, packages: tuple[Path, ...]) -> str:
+    """Changes when the interpreter or any installed file changes."""
+    digest = hashlib.sha256(f"{_FORMAT}|{base}|{(base / 'python.exe').stat().st_mtime_ns}".encode())
+    for root in packages:
+        for folder, names, files in os.walk(root):
+            names[:] = sorted(name for name in names if name != "__pycache__")
+            for name in sorted(files):
+                facts = os.stat(os.path.join(folder, name))
+                digest.update(f"{folder}|{name}|{facts.st_size}|{facts.st_mtime_ns}\n".encode())
+    return digest.hexdigest()[:24]
+
+
+def _copy(base: Path, prefix: Path, packages: tuple[Path, ...], target: Path) -> None:
+    from pados.dev_factory.sandbox.windows import admit
+
+    target.mkdir(parents=True)
+    admit(target, _ALL_CONTAINERS, write=False)
+    for item in base.iterdir():
+        if item.is_file() and item.suffix.lower() in (".exe", ".dll"):
+            shutil.copyfile(item, target / item.name)
+    for folder in ("DLLs", "Lib"):
+        shutil.copytree(base / folder, target / folder, ignore=_SKIP_BASE, copy_function=shutil.copyfile)
+    for root in packages:
+        shutil.copytree(root, target / "Lib" / "site-packages", dirs_exist_ok=True, copy_function=shutil.copyfile,
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pth", "__editable__*"))
+    if (prefix / "Scripts").is_dir():  # native tools; launchers that name the original interpreter do not work inside
+        shutil.copytree(prefix / "Scripts", target / "Scripts", copy_function=shutil.copyfile)
+    (target / "Lib" / "sitecustomize.py").write_text(_SITE, encoding="utf-8")
+
+
+def prepare(python: str, cache: Path) -> Toolchain:
+    base, prefix, packages = _inspect(python)
+    if sys.platform != "win32":
+        return Toolchain(python, tuple(dict.fromkeys((prefix, base))))
+    if (base / "Lib" / "site-packages") in packages:  # not a virtual environment: only its own packages exist
+        packages = (base / "Lib" / "site-packages",)
+    target = cache / _key(base, packages)
+    if not target.is_dir():
+        building = target.with_name(f"{target.name}.{os.getpid()}.building")
+        shutil.rmtree(building, ignore_errors=True)
+        _copy(base, prefix, packages, building)
+        try:
+            building.rename(target)
+        except OSError:
+            if not target.is_dir():
+                raise FactoryError("TOOLCHAIN_NOT_PREPARED") from None
+    return Toolchain(str(target / "python.exe"), (target,))

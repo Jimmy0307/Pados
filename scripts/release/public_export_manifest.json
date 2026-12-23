@@ -148,6 +148,20 @@
   ],
   "allowed_findings": [
     {
+      "path": "src/pados/install/backup.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Hands the configured database password to pg_dump by variable; no value in the source"
+    },
+    {
+      "path": "tests/exclusive_inference/test_exclusive_inference.py",
+      "rules": [
+        "private_ipv4"
+      ],
+      "reason": "Synthetic RFC1918 address that the test expects to be refused as not loopback"
+    },
+    {
       "path": ".github/workflows/release-candidate.yml",
       "rules": [
         "secret_like"

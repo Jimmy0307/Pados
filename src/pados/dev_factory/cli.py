@@ -1,0 +1,157 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""``pados factory``: draft, show, start, run, status, decide.
+
+``start`` and ``decide`` are a person's decisions: they need a real terminal and a typed confirmation, so neither a
+script nor an agent with piped input can give them. ``run`` needs neither and may be left alone overnight.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import tempfile
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Annotated, Any
+from uuid import uuid4
+
+import typer
+
+from pados.config import get_settings
+from pados.connectivity.storage import atomic_write_json
+from pados.dev_factory.draft import draft_plan, ollama_chat
+from pados.dev_factory.person import confirmed
+from pados.dev_factory.plan import Check, FactoryError, Plan, load_plan
+from pados.dev_factory.runner import Factory
+from pados.dev_factory.tree import Repository
+from pados.install.home import resolve_home
+
+factory_app = typer.Typer(no_args_is_help=True, help="Unattended development runs over one approved plan.")
+PlanArgument = Annotated[Path, typer.Argument(help="The plan (JSON).")]
+RunArgument = Annotated[str, typer.Argument(help="The run id.")]
+_RUN_ID = re.compile(r"^[0-9]{8}-[0-9a-f]{8}$")
+
+
+def _runs() -> Path:
+    return resolve_home(os.environ) / "factory"
+
+
+def _factory(run_id: str) -> Factory:
+    if not _RUN_ID.fullmatch(run_id) or not (_runs() / run_id).is_dir():
+        raise FactoryError("RUN_NOT_FOUND")
+    return Factory(_runs() / run_id, get_settings())
+
+
+def _show(document: Any) -> None:
+    """Print JSON. Characters that would steer the terminal or reorder the text (an agent can write them) are escaped."""
+    text = json.dumps(document, indent=2, ensure_ascii=False)
+    typer.echo("".join(item if item.isprintable() or item == "\n" else f"\\u{ord(item):04x}" for item in text))
+
+
+def _refuse(exc: Exception) -> typer.Exit:
+    typer.echo(f"REFUSED {getattr(exc, 'code', type(exc).__name__)}", err=True)
+    return typer.Exit(1)
+
+
+def describe(plan: Plan) -> dict[str, Any]:
+    return {"digest": plan.digest, "goal": plan.goal, "repository": plan.repository, "base": plan.base,
+            "classification": plan.classification.value,
+            "sent_to": "OpenAI (Codex) and Anthropic (Claude Code) may ask for any file of the repository at this commit",
+            "runs_on_this_computer": "the checks run code the agents wrote, in a sandbox without network or your files",
+            "python": f"{plan.python} (asked for its paths outside the sandbox, then copied or mounted read-only)",
+            "checks": {check.name: plan.argv(check.name)[0] for check in plan.checks},
+            "tasks": [{"task_id": task.task_id, "objective": task.objective, "depends_on": list(task.depends_on),
+                       "may_change": list(task.paths), "risk": task.risk.value, "worker": task.worker,
+                       "checks": list(task.checks)} for task in plan.tasks],
+            "max_attempts_per_task": plan.max_repairs + 1, "max_agent_calls": plan.max_agent_calls}
+
+
+@factory_app.command("draft")
+def factory_draft(
+    goal: Annotated[str, typer.Option("--goal", help="What should be done.")],
+    repository: Annotated[Path, typer.Option("--repository", help="The Git repository.")],
+    classification: Annotated[str, typer.Option("--classification", help="PUBLIC, INTERNAL or CONFIDENTIAL.")],
+    check: Annotated[list[str], typer.Option("--check", help='A check as JSON, e.g. ["{python}","-m","pytest","-q"].')],
+    out: Annotated[Path, typer.Option("--out", help="Where the draft is written.")],
+    python: Annotated[str, typer.Option("--python", help="The interpreter for {python}.")] = sys.executable,
+    model: Annotated[str, typer.Option("--model", help="A model of the local Ollama.")] = "qwen3:8b",
+    endpoint: Annotated[str, typer.Option("--endpoint", help="Loopback Ollama endpoint.")] = "http://127.0.0.1:11434",
+) -> None:
+    """Let a local model propose the tasks. Read and edit the draft before you start it."""
+    try:
+        root = repository.resolve()
+        with tempfile.TemporaryDirectory() as records:
+            found = Repository.open(root, "draft", Path(records))
+            base = found.commit_of("HEAD", root)
+            files = [item.path for item in found.entries(found.tree_of(base))]
+        checks = [Check(name=f"check-{index}", argv=tuple(json.loads(item))) for index, item in enumerate(check, 1)]
+        plan = draft_plan(goal, repository=str(root), base=base, classification=classification, files=files,
+                          checks=checks, python=python, chat=ollama_chat(endpoint, model))
+        atomic_write_json(out, plan.model_dump(mode="json", by_alias=True))
+        _show({"draft": str(out), **describe(plan)})
+    except (FactoryError, ValueError) as exc:
+        raise _refuse(exc) from None
+
+
+@factory_app.command("show")
+def factory_show(plan: PlanArgument) -> None:
+    """Everything the plan would allow. Changes nothing."""
+    try:
+        _show(describe(load_plan(plan)))
+    except FactoryError as exc:
+        raise _refuse(exc) from None
+
+
+@factory_app.command("start")
+def factory_start(plan: PlanArgument) -> None:
+    """Approve the plan at this terminal and create the run. Continue with 'factory run'."""
+    try:
+        loaded = load_plan(plan)
+        _show(describe(loaded))
+        word = loaded.digest[:8]
+        person = confirmed(f"Type {word} to approve this plan: ", word)
+        run_id = f"{datetime.now(UTC):%Y%m%d}-{uuid4().hex[:8]}"
+        Factory(_runs() / run_id, get_settings()).start(loaded, approved_digest=loaded.digest, approved_by=person)
+        _show({"run_id": run_id, "next": f"pados factory run {run_id}"})
+    except FactoryError as exc:
+        raise _refuse(exc) from None
+
+
+@factory_app.command("run")
+def factory_run(run_id: RunArgument) -> None:
+    """Work until everything is finished or waits for you. Safe to stop and start again."""
+    try:
+        _show(_factory(run_id).advance())
+    except FactoryError as exc:
+        raise _refuse(exc) from None
+
+
+@factory_app.command("status")
+def factory_status(run_id: Annotated[str | None, typer.Argument(help="One run; without it, all runs.")] = None) -> None:
+    """Task states and open Decision Requests."""
+    try:
+        found = [run_id] if run_id else sorted(item.name for item in _runs().glob("*") if _RUN_ID.fullmatch(item.name))
+        _show([_factory(item).summary() for item in found])
+    except FactoryError as exc:
+        raise _refuse(exc) from None
+
+
+@factory_app.command("decide")
+def factory_decide(
+    run_id: RunArgument, decision_id: Annotated[str, typer.Argument(help="From 'factory status'.")],
+    answer: Annotated[str, typer.Argument(help="One of the request's options.")],
+    reason: Annotated[str, typer.Option("--reason", help="Why; a retry passes it to the worker.")] = "",
+) -> None:
+    """Answer one Decision Request at this terminal."""
+    try:
+        factory = _factory(run_id)
+        request = next((item for item in factory.summary()["decisions"] if item["decision_id"] == decision_id), None)
+        if request is None:
+            raise FactoryError("DECISION_NOT_OPEN")
+        _show(request)
+        word = f"{answer} {decision_id[:4]}"
+        person = confirmed(f"Type '{word}' to record this decision: ", word)
+        _show(factory.decide(decision_id, answer, decided_by=person, reason=reason))
+    except FactoryError as exc:
+        raise _refuse(exc) from None

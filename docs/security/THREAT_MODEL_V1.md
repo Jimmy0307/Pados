@@ -191,6 +191,28 @@ one semantic commit path, one audit authority.
   future/naive timestamp defects as compute-node visibility had: `connectivity/config.py:91` reports a
   future snapshot as fresh and crashes on a naive one (F-22, REQUIRED_FOR_CONNECTIVITY).
 
+## 10. Development factory (`src/pados/dev_factory`)
+
+Two untrusted parties: the cloud agents (their answers may be wrong or steered by text in the repository) and the code
+they write, which the checks execute. Protected: the real repository and its other branches, the user's files and
+credentials, the run's records, and the claim that what was checked and reviewed is what was committed.
+
+| Threat | Control | Test |
+|---|---|---|
+| Agent reads or changes the computer | No tools, empty directory, environment allowlist; the tool list is inspected and any tool use stops the run | `test_an_agent_that_used_or_has_a_tool_is_not_believed`, `test_a_codex_that_offers_a_shell_is_refused` |
+| Hooks, Git configuration, filters or attributes run code or hide content | Git plumbing only, everything configurable switched off; content is scanned and shown as raw bytes | `test_critical_*`, `test_high_5_*` |
+| Path traversal, reserved names, links, modules, names that differ in case | `safe_path`; links and modules are never written or followed | `test_high_4_*`, `test_names_that_differ_only_in_case_are_refused` |
+| Time of check, time of use | Candidate = immutable tree id; one new export per check and review, hashed again from disk; the same id is committed | `test_an_export_that_is_not_the_candidate_is_refused`, `test_a_check_cannot_change_what_is_committed` |
+| A check reads files, links out of its directory, connects or reads the environment | AppContainer without capabilities; Linux namespaces, new root and system-call filter; tested before each run | `test_sandbox.py` |
+| A check leaves something for the next | New export, new temporary directory, new container profile | `test_second_2_*`, `test_high_3_*` |
+| Processes outlive a check or exhaust the computer | Job Object; cgroup and PID namespace | `test_no_process_outlives_its_check`, `test_memory_and_processes_are_bounded_for_the_whole_tree` |
+| An agent approves its own work | The other provider reviews; HIGH risk and every plan need a person at a console | `test_dev_factory.py` |
+
+A Job Object bounds and ends processes. It is not a file or network boundary; the AppContainer is, and it is tested
+separately. Remaining risk: the two agent programs run with the user's account and are trusted to honour their switches;
+prompts and requested files go to their cloud services; kernel and hypervisor vulnerabilities. Reviews and evidence:
+`DEVELOPMENT_FACTORY_SECURITY_REVIEW_2026-12-23.md`.
+
 ## Findings
 
 | ID | Sev | Surface | Description | Evidence | Fix / recommendation |

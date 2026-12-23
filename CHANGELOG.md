@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Final convergence sprint 2026-12-23 (branch `feat/final-convergence-sprint-20261223`)
+
+- Development factory (`pados factory draft | show | start | run | status | decide`): a local model drafts a plan, a
+  person approves it, Codex and Claude Code work and review each other, checks run in a sandbox, HIGH risk results wait
+  for a person. Never merges or pushes. Two independent security reviews; all findings above "low" are fixed.
+- Files capability pack: governed reading of Office, spreadsheet, code and Git data (`docs/packs/files/`).
+- Local runtime: a circuit breaker per Ollama endpoint (`LOCAL_RUNTIME_CIRCUIT_OPEN`), and answers to a constrained JSON
+  request are validated against their schema.
+- Remote: the `malware_scanner` setting was accepted and ignored. It now runs ClamAV, and an unsupported value or a scan
+  without a verdict is refused.
+- Linux launcher `scripts/linux/start-pados.sh`; a CycloneDX SBOM in every npm runtime package.
+- Dependencies: pypdf 7 and fastembed 0.10 are allowed (the content of PR #40 and #41); the lock is unchanged.
+- New setting `PADOS_PRODUCT_LOOP_CODEX_UNELEVATED_SANDBOX` (off): lets the product loop's Codex write its workspace on
+  Windows, with the disclosed limits of that sandbox.
+- Earlier commits of this sprint: Job Object isolation for OCR and PDF workers, Windows SID operators, lease renewal,
+  transient corpus retry, exclusive inference mode, reranker in SHADOW, product backup and restore scripts.
+
 ### Windows launcher, zh-TW operating guide and product acceptance report (docs PR on the #35–#38 stack)
 
 - `scripts/windows/Start-PADOS.ps1` (and `Start-PADOS.cmd`), Windows PowerShell 5.1:

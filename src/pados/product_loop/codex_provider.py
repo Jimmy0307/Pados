@@ -43,6 +43,16 @@ _SECRET_REFERENCE = re.compile(r"secretref://[^\s\"']+")
 _DEFAULT_CLOUD_CEILING = "PUBLIC"  # unlabelled projects default to internal
 
 
+def windows_sandbox() -> tuple[str, ...]:
+    """Turn on Codex's own Windows sandbox for this call; without it ``workspace-write`` can write nothing there.
+
+    "unelevated" needs no administrator setup. It blocks writes outside the workspace. It does NOT block network
+    connections or reading other files of this account, so ``CodexCliMaker`` uses it only if the owner turned on
+    PADOS_PRODUCT_LOOP_CODEX_UNELEVATED_SANDBOX.
+    """
+    return ("-c", 'windows.sandbox="unelevated"') if os.name == "nt" else ()
+
+
 class CodexCliMaker:
     """Execute one governed WorkContract in an allowlist-only temporary tree.
 
@@ -232,6 +242,7 @@ class CodexCliMaker:
             executable,
             "exec",
             "--sandbox", "workspace-write",
+            *(windows_sandbox() if getattr(self.settings, "product_loop_codex_unelevated_sandbox", False) else ()),
             "--ephemeral",
             "--ignore-user-config",
             "--skip-git-repo-check",

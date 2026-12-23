@@ -112,6 +112,8 @@ class Settings(BaseSettings):
     # A proof DB for P6.10 acceptance must not implicitly enable the separate Product Loop runtime.
     product_loop_enabled: bool = Field(default=False, alias="PADOS_PRODUCT_LOOP_ENABLED")
     product_loop_provider: str = Field(default="AUTO", alias="PADOS_PRODUCT_LOOP_PROVIDER")
+    # Windows only. Lets Codex write its workspace; its commands can then also read this account's files and connect.
+    product_loop_codex_unelevated_sandbox: bool = Field(default=False, alias="PADOS_PRODUCT_LOOP_CODEX_UNELEVATED_SANDBOX")
     # RC2 SEC-2: the most sensitive project data the Product Loop may send to a cloud worker. Parsed fail-closed at
     # dispatch; RESTRICTED is never released, whatever is configured. Projects default to ``internal``, so by default
     # only a project explicitly classified PUBLIC is released; raising the ceiling is an operator decision.

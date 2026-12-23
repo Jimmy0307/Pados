@@ -1,3 +1,4 @@
+import os
 import asyncio
 import json
 from pathlib import Path
@@ -97,6 +98,10 @@ def test_codex_exec_runs_in_allowlisted_workspace_and_returns_live_receipt(tmp_p
     assert (tmp_path / "result.py").read_text() == "result = 42\n"
     argv, kwargs = calls[0]
     assert "--sandbox" in argv and argv[argv.index("--sandbox") + 1] == "workspace-write"
+    assert 'windows.sandbox="unelevated"' not in argv  # its commands could read this account's files: the owner turns it on
+    chosen = CodexCliMaker(tmp_path, settings=SimpleNamespace(product_loop_codex_unelevated_sandbox=True),
+                           executable_resolver=lambda: "/usr/bin/codex")._argv(tmp_path)
+    assert ('windows.sandbox="unelevated"' in chosen) == (os.name == "nt")
     assert Path(kwargs["cwd"]) != tmp_path
     assert kwargs["cwd"].is_relative_to(tmp_path)
     assert "secret_refs" not in kwargs["input"]

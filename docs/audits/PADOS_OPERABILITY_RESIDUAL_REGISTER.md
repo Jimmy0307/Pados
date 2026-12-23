@@ -296,3 +296,7 @@ Branch `feat/final-convergence-sprint-20261223`, from `main` at `8dd1253`. This 
 | CORPUS-RETRY | **CLOSED** | `9ae4cff` | A transient failure stores nothing; the batch stays retryable for 3 attempts, then the document is recorded UNSUPPORTED. |
 | CORPUS-DEDUP (new, found here) | **PARTIAL** | `9ae4cff` | One known document no longer hides the rest of its batch. **Open:** `corpus_document_versions` is unique on `content_hash` across projects, so a document held by project A cannot be registered in project B. That needs a corpus migration. |
 | TRAINING-WIN-SID (new) | OPEN | - | Training decisions still fail closed on Windows: the operator registry schema has no SID field. |
+| FACTORY (Phase E, new) | **CLOSED** | this branch | `src/pados/dev_factory`; `docs/security/DEVELOPMENT_FACTORY_SECURITY_REVIEW_2026-12-23.md`. Residual: the agent programs themselves run with the user's account. |
+| REMOTE-SCANNER (new, found here) | **CLOSED**, NOT_LIVE_VALIDATED | this branch | The configured scanner was ignored. `src/pados/remote/scanner.py`; needs a run with a real ClamAV. |
+| RUNTIME-BREAKER (Phase C) | **CLOSED** | this branch | `providers/ollama.py`: circuit breaker per endpoint. No automatic substitute model, by design: another model needs its own admission. |
+| DEPS-40-41 | **VERIFIED** | this branch | Tests that use pypdf 7.4.2 and fastembed 0.10.0 pass; the ranges are widened. Merging or closing the two PRs is the owner's step. |

@@ -27,6 +27,7 @@ from pados.config import (
 from pados.db import check_database, get_engine, session_scope
 from pados.db.relations import relation_visible
 from pados.identity.cli import device_app
+from pados.dev_factory.cli import factory_app
 from pados.exclusive_inference.cli import exclusive_app
 from pados.logging_config import configure_logging, get_logger, resolve_log_level
 from pados.operability.context import bind_context, context_from_headers
@@ -56,6 +57,7 @@ app.add_typer(storage_app, name="storage")
 app.add_typer(machine_app, name="machine")
 app.add_typer(device_app, name="device")
 app.add_typer(exclusive_app, name="exclusive")
+app.add_typer(factory_app, name="factory")
 
 EVENT_TYPE_HELP = "Allowed values: " + ", ".join(sorted(memory_service.VALID_EVENT_PAYLOAD_KEYS))
 

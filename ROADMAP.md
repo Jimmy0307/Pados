@@ -54,6 +54,12 @@ Status and evidence: `docs/product/PRODUCT_ACCEPTANCE_REPORT_2026-11-16.md`. Nex
 
 Production stays NOT_READY.
 
+## Final Convergence Sprint 2026-12-23 (branch, not merged)
+
+- Done: Windows full suite without failures, worker isolation, lease renewal, corpus retry, exclusive inference mode,
+  local runtime circuit breaker, development factory, files pack, Linux launcher, runtime SBOM.
+- Open rows and owner decisions: `docs/audits/PADOS_OPERABILITY_RESIDUAL_REGISTER.md`, last section.
+
 ## Controlled Dogfood
 
 Begin only after critical and high findings are closed, the task-to-acceptance path is validated on Windows and VMware Linux, mobile remote intent behavior is verified, and repository/publication boundaries are reviewed.

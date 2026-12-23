@@ -110,6 +110,14 @@ are in `docs/packs/document_intelligence/README.md`. The 2026-11-14 snapshot of 
 
 An optional provider being unavailable does not block the platform. REA (capability discovery) and OpenMAIC (adaptive learning) are optional external runtimes behind `pados.capability_loop`. When one is absent, unhealthy, incompatible, or returns malformed data, the dependent capability reports unavailable or degraded, fails closed, and leaves PADOS state unchanged.
 
+## Development Factory
+
+`pados factory` (`src/pados/dev_factory`) drives Codex and Claude Code through an approved development plan and leaves a
+branch for a person to review. It is a developer tool beside the Authority Core: it imports none of its scheduler,
+approval, CAS or memory code, and its result is not a `ResultCandidate`. Agents have no tools and only exchange text; a
+candidate is a Git tree id; checks run in an operating-system sandbox on verified exports; the other provider reviews.
+See `docs/development/DEVELOPMENT_FACTORY.md` and `docs/architecture/public/development-factory-2026-12-23.mmd`.
+
 ## Implementation State
 
 Release baseline 2026-11-14: see `docs/releases/PADOS_LOCAL_DOGFOOD_BASELINE_2026-11-14.md` for what is implemented, validated synthetic, validated with a real runtime, experimental, disabled and blocked, with the diagrams in `docs/architecture/public/release-baseline-2026-11-14.mmd` and `capability-status-2026-11-14.mmd`. No new authority path was added. The existing result-acceptance guard was tightened (the control token can no longer decide a ResultCandidate approval, and since PR #27 the guard does not depend on the PostgreSQL schema), and one owner-accepted Core change bounded artifact reads (DI-9).
