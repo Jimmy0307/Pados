@@ -40,7 +40,7 @@ def build_handoff(
         "constraints": ["no merge", "no push", "no release", "stay inside allowed paths"],
         "allowed_actions": allowed_actions,
         "prohibited_actions": prohibited_actions,
-        "relevant_facts": packet.get("verified_facts", []),
+        "relevant_facts": [*packet.get("verified_facts", []), *packet.get("procedural_memory", [])],
         "locked_decisions": packet.get("locked_decisions", []),
         "recent_failures": packet.get("known_failures", []),
         "artifacts": packet.get("relevant_artifacts", []),
