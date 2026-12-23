@@ -9,7 +9,6 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import AsyncIterator, Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,6 +35,7 @@ from pados.project_knowledge.availability import (
     configuration,
     staging_root,
 )
+from pados.project_knowledge.background import WorkerPool
 from pados.project_knowledge.errors import AUTOMATIC_RETRY, KnowledgeError
 from pados.project_knowledge.extraction import OcrSettings, extract
 from pados.project_knowledge.formats import FORMATS, format_of, safe_file_name
@@ -75,7 +75,7 @@ class KnowledgeService:
         self._staging_folder = staging_folder
         self._lock = threading.Lock()
         self._active: set[UUID] = set()
-        self._pool: ThreadPoolExecutor | None = None
+        self._pool: WorkerPool | None = None
 
     # -- plumbing ---------------------------------------------------------------------------------------------------
     @property
@@ -324,16 +324,23 @@ class KnowledgeService:
     def _submit(self, project: UUID, identity: UUID) -> None:
         with self._lock:
             if self._pool is None:
-                self._pool = ThreadPoolExecutor(WORKERS, thread_name_prefix="pados-knowledge")
+                self._pool = WorkerPool(WORKERS, "pados-knowledge")
             self._active.add(identity)
             self._pool.submit(self._run, project, identity)
 
     def close(self) -> None:
-        """Wait for running jobs (tests and shutdown)."""
+        """Wait for every accepted job (tests)."""
         with self._lock:
             pool, self._pool = self._pool, None
         if pool is not None:
-            pool.shutdown(wait=True)
+            pool.close()
+
+    def stop(self) -> None:
+        """The server ends: drop what waits, wait for nothing. ``mark_interrupted`` reports the open rows later."""
+        with self._lock:
+            pool, self._pool = self._pool, None
+            if pool is not None:
+                self._active -= {identity for _, identity in pool.stop()}
 
     def _run(self, project: UUID, identity: UUID) -> None:
         try:

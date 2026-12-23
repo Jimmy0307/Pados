@@ -51,6 +51,7 @@ from pados.operability import health as health_contract
 from pados.operability.metrics import METRICS
 from pados.operability.http import install_operability
 from pados.providers.factory import chat_provider_mode
+from pados.project_knowledge.background import knowledge_lifespan
 from pados.project_knowledge.routes import register_knowledge_routes
 from pados.providers.routes import register_provider_routes
 from pados.runtime_plane.plan import ModelPlanner
@@ -72,7 +73,8 @@ def create_app() -> FastAPI:
 
     # Background connectivity probe only when configured; unset starts nothing.
     app = FastAPI(title="Personal Autonomous Development OS", version=__version__,
-                  lifespan=audit_lifespan(settings, connectivity_lifespan(settings.connectivity_config)))
+                  lifespan=knowledge_lifespan(audit_lifespan(
+                      settings, connectivity_lifespan(settings.connectivity_config))))
 
     def control_auth(
         request: Request,
