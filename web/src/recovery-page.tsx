@@ -11,6 +11,8 @@ import { recoveryItems } from "./work-api";
 import type { RecoveryItem } from "./work-types";
 import { codeText, PageTitle, WorkFailed, type Access } from "./work-ui";
 
+const CHIP: Readonly<Record<RecoveryItem["severity"], string>> = { FAILED: "failed", BLOCKED: "blocked", STALE: "blocked", UNKNOWN: "unknown" };
+
 type RecoveryPageProps = Access & {
   onOpenRun: (projectId: string, loopId: string) => void; onOpenGoal: (projectId: string, goalId: string) => void; onNewRequest: (projectId: string) => void;
 };
@@ -21,16 +23,23 @@ export function RecoveryPage(props: RecoveryPageProps): ReactElement {
   const allowed = hasControlAuth(auth);
   const found = useLoad(allowed ? () => recoveryItems(auth) : null, [auth, allowed], onSessionLost);
   if (!allowed) return <Disabled reason={t("auth.required")} />;
-  const items = found.data?.items ?? [];
+  const problems = found.data?.items.filter((item) => item.severity !== "UNKNOWN") ?? [];
+  const unknown = found.data?.items.filter((item) => item.severity === "UNKNOWN") ?? [];
+  const card = (item: RecoveryItem): ReactElement => <RecoveryCard key={`${item.kind}-${item.id}`} item={item} {...props} onDone={found.reload} />;
   return <>
     <PageTitle title="recovery.title" detail="recovery.detail" onRefresh={found.reload} />
-    <Section title={t("recovery.count", { count: items.length })} testId="recovery-list">
+    <Section title={t("recovery.count", { count: problems.length })} testId="recovery-list">
       {found.loading && !found.data && <Loading />}
       {Boolean(found.error) && <WorkFailed error={found.error} onRetry={found.reload} />}
-      {found.data && !items.length && <Empty messageKey="recovery.empty" />}
-      {items.map((item) => <RecoveryCard key={`${item.kind}-${item.id}`} item={item} {...props} onDone={found.reload} />)}
+      {found.data && !problems.length && <Empty messageKey="recovery.empty" />}
+      {problems.map(card)}
+      {found.data?.truncated && <p className="control-muted" data-testid="recovery-truncated">{t("recovery.truncated")}</p>}
       {found.data && <p className="control-muted">{t("recovery.recent", { days: found.data.recent_days })}</p>}
     </Section>
+    {unknown.length > 0 && <Section title={t("recovery.unknown", { count: unknown.length })} testId="recovery-unknown">
+      <p className="control-muted">{t("recovery.unknown.detail")}</p>
+      {unknown.map(card)}
+    </Section>}
   </>;
 }
 
@@ -40,7 +49,7 @@ function RecoveryCard({ item, auth, onSessionLost, onOpenRun, onOpenGoal, onNewR
   const { project_id: projectId, goal_id: goalId } = item;
   return <article className="work-item" data-testid="recovery-item" data-kind={item.kind} data-code={item.code}>
     <h3>{item.objective}</h3>
-    <p><span className={`work-chip work-chip-${item.severity === "FAILED" ? "failed" : "blocked"}`}>{t(`recovery.severity.${item.severity}`)}</span> <small className="control-muted">{[item.project_name, date(item.last_activity_at ?? undefined)].filter(Boolean).join(" · ")}</small></p>
+    <p><span className={`work-chip work-chip-${CHIP[item.severity]}`}>{t(`recovery.severity.${item.severity}`)}</span> <small className="control-muted">{[item.project_name, date(item.last_activity_at ?? undefined)].filter(Boolean).join(" · ")}</small></p>
     <dl className="work-facts"><div><dt>{t("monitor.cause")}</dt><dd>{codeText(t, "cause", item.code)} <code>{item.code}</code></dd></div>
       {item.step && <div><dt>{t("monitor.step")}</dt><dd>{item.step.sequence}. {item.step.title}</dd></div>}
       {item.reason && <div><dt>{t("fact.reason")}</dt><dd>{item.reason}</dd></div>}

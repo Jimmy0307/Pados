@@ -81,13 +81,12 @@ def create(settings: Settings, destination: Path, owner: Secret, *, recovery: Se
         raise BackupError("BACKUP_INSIDE_A_STORE")
     client.path("pg_dump")  # a missing program is reported before anything is written
     lanes, absent = backup.lanes_of(settings, backup.databases_of(settings))
-    links = {name: list[str]() for name in stores}
+    links: dict[str, list[str]] = {}
     with _new_file(target) as handle:
         opened = backup_crypto.begin(handle, owner, recovery=recovery, cost=cost)
         writer = backup_crypto.ChunkWriter(handle, opened)
         databases = [_add_database(settings, client, writer, lane, name) for lane, name in lanes.items()]
-        files = [_add_file(writer, f"files/{name}/{source.relative_to(store).as_posix()}", source)
-                 for name, store in stores.items() for source in backup.files_of(store, links[name])]
+        files = [_add_file(writer, name, source) for name, source in backup.saved_files(settings, stores, links)]
         manifest = backup.manifest_of(settings, databases, files, links=links, missing=missing, absent=absent,
                                       encrypted=True)
         backup_archive.add(writer, MANIFEST_ENTRY, [json.dumps(manifest, sort_keys=True).encode("utf-8")])

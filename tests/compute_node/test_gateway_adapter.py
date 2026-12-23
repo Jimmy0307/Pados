@@ -3,6 +3,7 @@
 retry rules, circuit transitions, data classification and attempt receipts."""
 from __future__ import annotations
 
+import contextlib
 import json
 import socket
 import ssl
@@ -309,3 +310,27 @@ def test_ssl_module_is_the_tls_classifier_source() -> None:
     assert classify_transport_error(cause, sent=False).failure is GatewayFailure.TLS_FAILED
     assert classify_transport_error(httpx.ReadTimeout("t"), sent=True).write_outcome.value == "UNKNOWN"
     assert classify_transport_error(httpx.ConnectTimeout("t"), sent=True).failure is GatewayFailure.NETWORK_UNREACHABLE
+
+
+def _sent(gateway: GatewayBackend, *, output: int = 32,
+          classification: DataClassification = DataClassification.INTERNAL) -> int:
+    marks: list[int] = []
+    with contextlib.suppress(BackendError):
+        gateway.run(CHAT, "sim-small", PROMPT, max_output_tokens=output, timeout_seconds=10,
+                    classification=classification, on_sent=lambda: marks.append(1))
+    return len(marks)
+
+
+def test_the_caller_learns_whether_a_request_left_for_the_gateway(sim: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _sent(backend(sim)) == 1
+    assert _sent(backend(sim), output=99_999) == 0  # INPUT_BUDGET_EXCEEDED
+    assert _sent(backend(sim), classification=DataClassification.RESTRICTED) == 0
+    assert _sent(backend(_closed_port())) == 0
+    reset_circuits()
+    sim_control(sim, "rate_limited")
+    assert _sent(backend(sim)) == 1  # refused by the gateway itself: the request was there
+    sim_control(sim, "slow", delay=3)
+    assert _sent(backend(sim)) == 1  # no answer, but it may have been processed
+    reset_circuits()
+    monkeypatch.delenv(KEY_ENV)
+    assert _sent(backend(sim)) == 0

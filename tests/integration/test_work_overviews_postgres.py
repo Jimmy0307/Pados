@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from pados.loop import service as loop_service
 from pados.memory import service as memory_service
-from pados.work_management import routes, runs
+from pados.work_management import factory_view, routes, runs
 from pados.work_management.decisions import decision_queue
 from pados.work_management.recovery import recovery_items
 from pados.work_management.runs import list_runs
@@ -117,6 +117,41 @@ def test_factory_decisions_are_in_the_queue_with_their_terminal_command(desk: De
     found = [item for item in decision_queue(desk.session, tmp_path / "factory")["items"] if item["kind"] == "FACTORY"]
     assert found[0]["where"] == "TERMINAL" and found[0]["commands"][0].startswith("pados factory decide ")
     assert not any(item["kind"] == "FACTORY" for item in waiting(desk))  # it belongs to no PADOS project
+
+
+def _ended_job(desk: Desk, loop_id: str, status: str, days: int) -> str:
+    """A worker job outside a loop, as an ended one is stored."""
+    key = str(uuid4())
+    update(desk, """
+        INSERT INTO worker_jobs(request_id, project_id, worker_id, worker_type, status, capability_id, approval_id,
+          working_directory, isolation_type, timeout_seconds, queued_at, completed_at, routing_explanation, idempotency_key)
+        SELECT request_id, project_id, 'w', 'DETERMINISTIC_TOOL', :s, 'check-links', approval_id, '.', 'READ_ONLY', 60,
+          now() - make_interval(days => :d), now() - make_interval(days => :d), 'test', :k
+        FROM task_loops WHERE id = CAST(:l AS uuid)""", s=status, d=days, k=key, l=loop_id)
+    return str(desk.session.execute(text("SELECT id::text FROM worker_jobs WHERE idempotency_key = :k"), {"k": key}).scalar_one())
+
+
+@pytest.mark.parametrize("status", ["FAILED", "TIMED_OUT"])
+def test_an_ended_job_outside_a_loop_leaves_the_list_like_an_ended_run(desk: Desk, status: str) -> None:
+    loop_id, _ = started(desk)
+    recent, _old = _ended_job(desk, loop_id, status, 13), _ended_job(desk, loop_id, status, 15)
+    assert [item["id"] for item in recover(desk) if item["kind"] == "JOB"] == [recent]
+
+
+def test_a_factory_run_nobody_can_judge_is_not_called_blocked(desk: Desk, tmp_path: Path) -> None:
+    made(tmp_path, decisions=[])
+    made(tmp_path, "20261224-0a1b2c3d", decisions=[])
+    (tmp_path / "20261224-0a1b2c3d" / "state.json").write_text("{", encoding="utf-8")
+    found = [item for item in recovery_items(desk.session, tmp_path)["items"] if item["kind"] == "FACTORY"]
+    assert {item["code"]: item["severity"] for item in found} == {
+        "STOPPED_OR_WORKING": "UNKNOWN", "RUN_STATE_UNREADABLE": "FAILED"}
+
+
+def test_a_shortened_list_of_factory_runs_is_said(desk: Desk, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    made(tmp_path, decisions=[])
+    assert recovery_items(desk.session, tmp_path)["truncated"] is False
+    monkeypatch.setattr(factory_view, "RUNS_MAX", 0)
+    assert recovery_items(desk.session, tmp_path)["truncated"] is True
 
 
 # --- routes -----------------------------------------------------------------------------------------------------------

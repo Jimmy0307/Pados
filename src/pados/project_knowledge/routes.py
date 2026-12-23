@@ -107,7 +107,7 @@ def _actor(request: Request) -> str:
 
 def register_knowledge_routes(app: FastAPI, settings: Settings, *, control_auth: Any,
                               service: KnowledgeService | None = None) -> KnowledgeService:
-    knowledge = service or KnowledgeService(settings)
+    knowledge = app.state.pados_knowledge = service or KnowledgeService(settings)  # knowledge_lifespan stops it
     ControlAuth = Annotated[None, control_auth]
     _register_reads(app, knowledge, ControlAuth)
     _register_documents(app, knowledge, ControlAuth)

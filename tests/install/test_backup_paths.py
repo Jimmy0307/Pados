@@ -10,6 +10,7 @@ import pytest
 from pados.config import Settings
 from pados.install import backup, backup_archive
 from pados.install.backup import BackupError
+from pados.owner_settings import SCHEMA
 
 
 def _manifest(root: Path, document: dict[str, object]) -> None:
@@ -96,3 +97,15 @@ def test_a_file_name_that_is_not_utf8_survives_the_container() -> None:
     name = b"files/s/caf\xe9".decode("utf-8", "surrogateescape")
     backup_archive.add(Sink(), name, [b"x"])
     assert [entry.name for entry in backup_archive.entries(iter([bytes(kept)]))] == [name]
+
+
+def test_saved_settings_behind_a_link_are_named_and_not_followed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    owner = tmp_path / "settings.json"
+    owner.write_text(json.dumps({"schema": SCHEMA, "revision": 0, "values": {}, "history": []}), encoding="utf-8")
+    settings = Settings(_env_file=None, PADOS_SETTINGS_FILE=str(owner))
+    links: dict[str, list[str]] = {}
+    assert list(backup.saved_files(settings, {}, links)) == [("files/owner-settings/settings.json", owner)]
+    assert links == {"owner-settings": []}
+    monkeypatch.setattr(backup, "_is_link", lambda path: path == owner)
+    assert list(backup.saved_files(settings, {}, links)) == []
+    assert links == {"owner-settings": ["settings.json"]}

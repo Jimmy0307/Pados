@@ -1,6 +1,7 @@
 # Backup and recovery
 
-For the owner of a PADOS installation. A backup holds the databases, the stored documents and evidence. It does **not**
+For the owner of a PADOS installation. A backup holds the databases, the stored documents and evidence, and
+the settings saved on the settings page. It does **not**
 hold passwords, tokens, the identity store, model files or your project folders; the command names what it left out.
 
 ## Make a backup

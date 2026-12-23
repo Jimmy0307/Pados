@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
 import { buildGoalTree, goalLinks, taskNodeId } from "./goal-map";
+import { translator, type Locale } from "./i18n";
+import { textOf } from "./map-canvas";
 import { clampZoom, CULL_ABOVE, drawn, fitZoom, keyMove, ZOOM } from "./map-view";
 import { allIds, layoutTree } from "./work-map";
 import type { GoalMapData, MapTask } from "./work-types";
@@ -27,7 +29,8 @@ describe("goal map", () => {
     const [goal] = root.children;
     expect(goal.children.map((node) => [node.id, node.kind, node.state])).toEqual([[taskNodeId("a"), "task", "waiting"], [taskNodeId("b"), "task", "blocked"]]);
     expect(goal.children[0].children[0].kind).toBe("subtask");
-    expect(goal.children[1].blocking).toEqual({ key: "task.waitingFor", params: { names: "Task a" } });
+    expect(goal.children[1].blocking).toEqual({ key: "task.waitingFor", params: { names: ["Task a"] } });
+    expect(["en", "zh-TW"].map((locale) => textOf(translator(locale as Locale), { key: "task.waitingFor", params: { names: ["A", "B"] } }))).toEqual(["Waits for: A, B", "等待：A、B"]);
     expect(goalLinks(data)).toEqual([{ from: taskNodeId("a"), to: taskNodeId("b") }]);
   });
 

@@ -54,6 +54,7 @@ class Generation:
     _pieces: list[str] = field(default_factory=list)
     _lock: threading.Lock = field(default_factory=threading.Lock)
     _started: float | None = None
+    _sent: bool = False  # a request left for the model; having a place in the queue is not a call
     _size: int = 0
 
     @property
@@ -70,6 +71,9 @@ class Generation:
 
     def _begin(self) -> None:
         self.state, self._started = "STREAMING", time.monotonic()
+
+    def _mark_sent(self) -> None:
+        self._sent = True
 
     def start(self) -> None:
         threading.Thread(target=self._run, name="pados-chat", daemon=True).start()
@@ -104,7 +108,7 @@ class Generation:
             except QuestionTooLong:
                 raise exc from None
             self._record_usage(None, exc.code)
-            self.plan, self.state, self._started = other, "QUEUED", None
+            self.plan, self.state, self._started, self._sent = other, "QUEUED", None, False
             shown = {**other.view(), "fallback_from": {"model": failed.model, "code": exc.code}}
             with self.sessions() as session:
                 store.switch_model(session, self.message_id, model=shown, context=self.prompt.context)
@@ -112,7 +116,8 @@ class Generation:
 
     def _attempt(self) -> CallResult:
         return run_call(self.plan, self.prompt.messages, book=self.book, cancel=self.cancel, purpose=PURPOSE,
-                        call_id=self.message_id, on_start=self._begin, on_text=self._append)
+                        call_id=self.message_id, on_start=self._begin, on_text=self._append,
+                        on_sent=self._mark_sent)
 
     def _save_loop(self) -> None:
         saved: tuple[str, str] | None = None
@@ -152,17 +157,18 @@ class Generation:
         self.state = state
 
     def _record_usage(self, result: CallResult | None, code: str | None) -> None:
-        if self._started is None:
+        if self._started is None or not self._sent:
             return  # the call never reached a model, so nothing was used
         elapsed = result.duration_ms if result else round((time.monotonic() - self._started) * 1000)
         text = self.text
+        answered = result is not None or bool(text)  # without any answer nobody knows what was used: no estimate
         outcome = "SUCCEEDED" if result and text.strip() else "CANCELLED" if code == CANCELLED else \
             "TIMED_OUT" if code == BACKEND_TIMEOUT else "FAILED"
         record = UsageRecord(
             self.plan.provider.provider_id, self.plan.provider.kind, self.plan.model, self.plan.model_ref,
             self.project_id, PURPOSE, outcome, None if outcome == "SUCCEEDED" else code,
-            Quantity.of(result.input_tokens if result else None, self.prompt.estimated_tokens),
-            Quantity.of(result.output_tokens if result else None, estimate_tokens(text)),
+            Quantity.of(result.input_tokens if result else None, self.prompt.estimated_tokens if answered else None),
+            Quantity.of(result.output_tokens if result else None, estimate_tokens(text) if answered else None),
             Quantity.of(elapsed), chat_message_id=self.message_id)
         try:
             with self.sessions() as session:

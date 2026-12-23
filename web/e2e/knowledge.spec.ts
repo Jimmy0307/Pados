@@ -151,3 +151,21 @@ test("a new version started inside a document appears among the import jobs", as
   await expect(page.getByTestId("knowledge-jobs").getByText("已結束（1）")).toBeVisible();
   expect(new URL(state.writes[0].url()).searchParams.get("document_id")).toBe(doc);
 });
+
+test("one failed poll does not end the tracking of an import", async ({ page }) => {
+  const state = world({ jobs: [job({ status: "RUNNING", error_code: null, retryable: false, file_name: "plan.md", finished_at: null })] });
+  await open(page, state);
+  const jobs = page.getByTestId("knowledge-jobs");
+  await expect(jobs.locator("[data-status=RUNNING]")).toBeVisible();
+  let broken = true;  // also for the retries that every read makes by itself
+  await page.route((url) => url.pathname === `${base}/jobs`, (route) => {
+    if (!broken) return route.fallback();
+    return route.fulfill({ status: 503, json: { error: { code: "KNOWLEDGE_UNAVAILABLE", retryable: true, write_occurred: "NO" } } });
+  });
+  await expect(jobs.getByRole("alert")).toBeVisible();
+  broken = false;
+  await expect(jobs.locator("[data-status=RUNNING]")).toBeVisible();  // the last known state stays
+  state.jobs = [job({ status: "SUCCEEDED", outcome: "NEW_DOCUMENT", error_code: null, retryable: false, file_name: "plan.md" })];
+  await expect(jobs.locator("[data-status=SUCCEEDED]")).toHaveCount(1);
+  await expect(jobs.getByRole("alert")).toHaveCount(0);
+});

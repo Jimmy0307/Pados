@@ -8,9 +8,9 @@ import { NewTask, TaskPanel } from "./goal-task-editor";
 import { EMPTY_GOAL_FORM, goalReady, goalText, taskRows } from "./goal-tasks";
 import { useT } from "./i18n";
 import { listProjects } from "./product-api";
-import { newKey } from "./product-flow";
 import { useLoad } from "./product-load";
 import { Chip, Disabled, Empty, Loading, Section } from "./product-ui";
+import { requestKey } from "./request-key";
 import { createGoal, goalClient, listGoals, type GoalClient } from "./work-api";
 import type { Goal, GoalPage, TaskText } from "./work-types";
 import { PageTitle, ProjectSelect, useAction, WorkFailed, type Access } from "./work-ui";
@@ -66,8 +66,8 @@ function NewGoal({ auth, onSessionLost, projectId, onCreated }: Access & { proje
   const t = useT();
   const action = useAction(onSessionLost);
   const [form, setForm] = useState(EMPTY_GOAL_FORM);
-  const [key] = useState(() => newKey("web-goal"));
-  const submit = (event: FormEvent): void => { event.preventDefault(); void action.run(async () => { onCreated((await createGoal(auth, projectId, goalText(form), key)).goal.id); }); };
+  const [key] = useState(() => requestKey("web-goal"));
+  const submit = (event: FormEvent): void => { event.preventDefault(); const text = goalText(form); void action.run(async () => { const { goal } = await createGoal(auth, projectId, text, key.of(text)); key.settle(); onCreated(goal.id); }); };
   return <Section title={t("goals.new")} testId="new-goal"><form className="control-form work-form" onSubmit={submit}><GoalFields form={form} onForm={setForm} />
     {Boolean(action.error) && <WorkFailed error={action.error} />}
     <div className="product-actions"><button className="control-button product-primary" type="submit" disabled={action.busy || !goalReady(form)}>{t("goals.create")}</button></div></form></Section>;
@@ -99,12 +99,12 @@ function TaskSection({ page, client, selectedId, onSelect, onPage, onReload, onO
   const action = useAction(onSessionLost);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [childOf, setChildOf] = useState<string | null>(null);
-  const [key, setKey] = useState(() => newKey("web-task"));
+  const [key] = useState(() => requestKey("web-task"));
   const { tasks, goal } = page;
   const selected = tasks.find((task) => task.id === selectedId) ?? null;
   const parent = tasks.find((task) => task.id === childOf) ?? null;
   const toggle = (id: string): void => setCollapsed((now) => new Set(now.has(id) ? [...now].filter((item) => item !== id) : [...now, id]));
-  const create = (text: TaskText): Promise<boolean> => action.run(async () => { onPage(await client.addTask(text, parent?.id ?? null, key)); setKey(newKey("web-task")); setChildOf(null); });
+  const create = (text: TaskText): Promise<boolean> => action.run(async () => { const parentId = parent?.id ?? null; onPage(await client.addTask(text, parentId, key.of([parentId, text]))); key.settle(); setChildOf(null); });
   const restore = (id: string, revision: number): void => { void action.run(async () => { onPage(await client.restoreTask(id, revision)); }); };
   return <div className="work-columns">
     <Section title={t("tasks.title")} testId="goal-tasks">

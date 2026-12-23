@@ -7,7 +7,7 @@ import { NewTask } from "./goal-task-editor";
 import { buildGoalTree, goalLinks } from "./goal-map";
 import { useT } from "./i18n";
 import { MindMap, textOf, TreeList } from "./map-canvas";
-import { newKey } from "./product-flow";
+import { requestKey } from "./request-key";
 import { Empty, Section } from "./product-ui";
 import { allIds, expandedSet, searchNodes, selectNode, selectedNode, toggleNode, withExpanded, type MapMemory, type MapNode } from "./work-map";
 import { goalClient, type GoalClient } from "./work-api";
@@ -74,17 +74,18 @@ type GoalNodePanelProps = { node: MapNode | null; busy: boolean; onOpen: (node: 
 
 function GoalNodePanel({ node, busy, onOpen, onLink, onCreate }: GoalNodePanelProps): ReactElement {
   const t = useT();
-  const [adding, setAdding] = useState<{ nodeId: string; key: string } | null>(null);
+  const [adding, setAdding] = useState<string | null>(null);
+  const [key] = useState(() => requestKey("web-map-task"));
   if (!node || !node.refs.goalId) return <Section title={t("map.details")} testId="goal-map-detail"><p className="control-muted">{t("map.goalHint")}</p></Section>;
-  const form = adding?.nodeId === node.id ? adding : null;
-  const create = async (text: TaskText): Promise<boolean> => { const done = form ? await onCreate(node, text, form.key) : false; if (done) setAdding(null); return done; };
+  const form = adding === node.id;
+  const create = async (text: TaskText): Promise<boolean> => { const done = await onCreate(node, text, key.of([node.id, text])); if (done) { key.settle(); setAdding(null); } return done; };
   return <Section title={t("map.details")} testId="goal-map-detail">
     <h3 className="map-detail-title">{textOf(t, node.title)}</h3>
     <dl className="work-facts"><div><dt>{t("map.status")}</dt><dd>{node.statusText ? textOf(t, node.statusText) : node.status}</dd></div>
       {node.blocking && <div><dt>{t("map.blocking")}</dt><dd>{textOf(t, node.blocking)}</dd></div>}
-      {node.dependencies.length > 0 && <div><dt>{t("map.dependencies")}</dt><dd>{node.dependencies.map((item) => textOf(t, item)).join("、")}</dd></div>}</dl>
+      {node.dependencies.length > 0 && <div><dt>{t("map.dependencies")}</dt><dd>{t("list.names", { names: node.dependencies.map((item) => textOf(t, item)) })}</dd></div>}</dl>
     <div className="product-actions"><button className="control-button product-primary" type="button" onClick={() => onOpen(node)}>{t("map.openItem")}</button>
-      <button className="control-button" type="button" disabled={busy} onClick={() => setAdding({ nodeId: node.id, key: newKey("web-map-task") })}>{t(node.refs.taskId ? "task.addChild" : "map.addTask")}</button>
+      <button className="control-button" type="button" disabled={busy} onClick={() => setAdding(node.id)}>{t(node.refs.taskId ? "task.addChild" : "map.addTask")}</button>
       {node.refs.taskId && <button className="control-button" type="button" disabled={busy} onClick={() => onLink(node)}>{t("map.addDependency")}</button>}</div>
     {form && <NewTask heading={t(node.refs.taskId ? "task.addChild" : "map.addTask")} busy={busy} onCreate={create} onCancel={() => setAdding(null)} />}
   </Section>;

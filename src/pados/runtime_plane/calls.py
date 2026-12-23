@@ -75,12 +75,16 @@ def _request(plan: CallPlan, messages: Messages) -> StreamRequest:
                          declared_context=bound.selection.declared_context)
 
 
-def _attempt(request: StreamRequest, cancel: CancelToken, on_text: _Watch) -> StreamResult:
+def _nothing() -> None:
+    return None
+
+
+def _attempt(request: StreamRequest, cancel: CancelToken, on_text: _Watch, on_sent: Callable[[], None]) -> StreamResult:
     circuit = circuit_for(f"local:{request.endpoint}")
     if not circuit.acquire():
         raise BackendError(CIRCUIT_OPEN)
     try:
-        result = stream_chat(request, cancel=cancel, on_text=on_text)
+        result = stream_chat(request, cancel=cancel, on_text=on_text, on_sent=on_sent)
     except BackendError as exc:
         if exc.code.startswith(_DOWN):
             circuit.record_failure(exc.code)
@@ -96,7 +100,8 @@ def _attempt(request: StreamRequest, cancel: CancelToken, on_text: _Watch) -> St
     return result
 
 
-def _stream(plan: CallPlan, messages: Messages, cancel: CancelToken, on_text: _Watch) -> StreamResult:
+def _stream(plan: CallPlan, messages: Messages, cancel: CancelToken, on_text: _Watch,
+            on_sent: Callable[[], None]) -> StreamResult:
     request = _request(plan, messages)
 
     def retryable(exc: BaseException) -> bool:
@@ -106,17 +111,17 @@ def _stream(plan: CallPlan, messages: Messages, cancel: CancelToken, on_text: _W
     def pause(seconds: float) -> None:
         cancel.wait(seconds)
 
-    return retry_call(lambda: _attempt(request, cancel, on_text), operation="runtime.chat", policy=RETRY,
+    return retry_call(lambda: _attempt(request, cancel, on_text, on_sent), operation="runtime.chat", policy=RETRY,
                       retryable=retryable, sleep=pause)
 
 
-def _gateway(plan: CallPlan, messages: Messages, on_text: _Watch, key: str) -> StreamResult:
+def _gateway(plan: CallPlan, messages: Messages, on_text: _Watch, key: str, on_sent: Callable[[], None]) -> StreamResult:
     """The gateway adapter retries by its own contract, answers in one piece and cannot be stopped half way."""
     assert plan.gateway is not None
     output = plan.gateway.run(NodeCapability.LOCAL_INFERENCE, plan.model, {"messages": messages},
                               max_output_tokens=plan.max_output_tokens,
                               timeout_seconds=plan.gateway.contract.timeouts.read_seconds,
-                              classification=plan.classification, idempotency_key=key)
+                              classification=plan.classification, idempotency_key=key, on_sent=on_sent)
     on_text(output.content)
     usage = output.runtime.get("usage") or {}
     return StreamResult(output.content, "length" if output.runtime.get("truncated") else "stop",
@@ -135,16 +140,18 @@ def _demand(plan: CallPlan, purpose: str) -> Demand:
 
 
 def run_call(plan: CallPlan, messages: Messages, *, book: ReservationBook, cancel: CancelToken, purpose: str,
-             call_id: str, on_start: Callable[[], None], on_text: Callable[[str], None]) -> CallResult:
-    """Make the call. ``on_start`` runs once the call has its place. Raises ``CallFailed``."""
+             call_id: str, on_start: Callable[[], None], on_text: Callable[[str], None],
+             on_sent: Callable[[], None] = _nothing) -> CallResult:
+    """Make the call. ``on_start`` runs once the call has its place, ``on_sent`` whenever a request has left for the
+    model: having a place is not a call yet. Raises ``CallFailed``."""
     queued = time.monotonic()
     watch = _Watch(on_text)
     try:
         with book.reserve(_demand(plan, purpose), cancel):
             on_start()
             started = time.monotonic()
-            result = _stream(plan, messages, cancel, watch) if plan.bound is not None \
-                else _gateway(plan, messages, watch, call_id)
+            result = _stream(plan, messages, cancel, watch, on_sent) if plan.bound is not None \
+                else _gateway(plan, messages, watch, call_id, on_sent)
             if cancel.reason == CANCELLED:
                 raise CallFailed(CANCELLED)
             ended = time.monotonic()
