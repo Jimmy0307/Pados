@@ -63,7 +63,7 @@ export function RunPanel({ auth, onSessionLost, loopId, onCheckAgain, onOpenProj
     }, STEP_DELAY_MS);
     return () => clearTimeout(timer);
   }, [auth, loopId, loop, running, driver, busy, error, refresh]);
-  async function control(verb: "pause" | "resume" | "cancel"): Promise<void> {
+  async function control(verb: "pause" | "resume" | "cancel" | "close"): Promise<void> {
     setError(null);
     try {
       await controlLoop(auth, loopId, verb);
@@ -84,7 +84,7 @@ export function RunPanel({ auth, onSessionLost, loopId, onCheckAgain, onOpenProj
       {phase === "running" && driver && <p className={driver.code ? "work-note" : "control-muted"} data-testid="run-driver">{t(driver.drives ? "work.run.background" : "work.run.foreground")}
         {driver.code && <> {codeText(t, "driver.loop", driver.state || "RETRYING")} <code>{driver.code}</code></>}</p>}
       {phase === "paused" && <Blocked message={t("work.run.paused")} />}
-      {phase === "cancelled" && <Completed message={t("work.run.cancelled")} />}
+      {phase === "cancelled" && <Completed message={t(events.some((event) => event.event_type === "RUN_CLOSED_FILES_KEPT") ? "outputs.closed" : "work.run.cancelled")} />}
       <div className="product-actions">
         {isOperatorAuth(auth) && <>
           <button className="control-button" type="button" disabled={phase !== "running"} onClick={() => void control("pause")}>{t("work.run.pause")}</button>
@@ -96,7 +96,7 @@ export function RunPanel({ auth, onSessionLost, loopId, onCheckAgain, onOpenProj
       <ul className="product-log" data-testid="loop-log">{events.map((event, index) => <li key={index}><EventName value={event.event_type} /> <small>{formatDate(event.event_time)}</small></li>)}</ul>
       {Boolean(error) && <Failed error={error} onRetry={() => { setError(null); steps.current = 0; void refresh(); }} />}
     </Section>
-    {isStopped(loop.status) && <RunOutputs auth={auth} loopId={loopId} />}
+    {isStopped(loop.status) && <RunOutputs auth={auth} loopId={loopId} onClose={loop.status === "WAITING_HUMAN" ? () => control("close") : undefined} />}
     {isStopped(loop.status) && phase !== "cancelled" && <EvidencePanel auth={auth} loopId={loopId} completed={phase === "completed"} />}
     {isStopped(loop.status) && projectId && <ResultPanel auth={auth} onSessionLost={onSessionLost} loop={loop} projectId={projectId}
       onCheckAgain={() => onCheckAgain(projectId, loop.request_id || null)} onOpenProject={() => onOpenProject(projectId)} />}

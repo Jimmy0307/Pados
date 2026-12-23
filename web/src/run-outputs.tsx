@@ -21,7 +21,8 @@ export async function loopOutputs(auth: ControlAuth, loopId: string, f?: Fetcher
   const jobs = [...new Set(iterations.flatMap((row) => row.job_id ? [row.job_id] : []))];
   const found = await Promise.all(jobs.map((job) => controlRequest<{ outputs: Array<{ name: string; sha256: string }> }>(path(job), auth, {}, f)
     .then(({ outputs }) => outputs.map(({ name, sha256 }) => ({ job_id: job, name, sha256 })))));
-  return found.flat();
+  // A step that was tried again made the same files again: the same name and digest is shown once, the newest job last.
+  return [...new Map(found.flat().map((file) => [`${file.name} ${file.sha256}`, file])).values()];
 }
 
 function save(blob: Blob, name: string): void {
@@ -31,13 +32,17 @@ function save(blob: Blob, name: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-export function RunOutputs({ auth, loopId }: { auth: ControlAuth; loopId: string }): ReactElement | null {
+/** ``onClose``: the run waits for a person; they have seen what is missing and end it, and the files stay. */
+export function RunOutputs({ auth, loopId, onClose }: { auth: ControlAuth; loopId: string; onClose?: () => Promise<void> }): ReactElement | null {
   const t = useT();
+  const closing = useAction();
   const files = useLoad(() => loopOutputs(auth, loopId), [auth, loopId]);
   if (files.error) return <WorkFailed error={files.error} onRetry={files.reload} />;
   if (!files.data?.length) return null;
   return <Section title={t("outputs.title")} testId="run-outputs"><p className="control-muted">{t("outputs.detail")}</p>
-    {files.data.map((file) => <OutputRow key={`${file.job_id}-${file.name}`} auth={auth} file={file} />)}</Section>;
+    {files.data.map((file) => <OutputRow key={`${file.job_id}-${file.name}`} auth={auth} file={file} />)}
+    {onClose && <div className="product-actions"><button className="control-button" type="button" disabled={closing.busy} onClick={() => void closing.run(onClose)}>{t("outputs.close")}</button>
+      <small className="control-muted">{t("outputs.close.help")}</small></div>}</Section>;
 }
 
 /** Text, tables and pictures open in the page; an Office file is only saved. */

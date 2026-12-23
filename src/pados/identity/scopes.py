@@ -173,6 +173,7 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/jobs/{job_id}/cancel",
     "/control/loops",
     "/control/loops/{loop_id}/cancel",
+    "/control/loops/{loop_id}/close",  # the same cancel for a waiting run that made files, which stay
     "/control/loops/{loop_id}/result-candidate",  # submission only; acceptance stays with step-up
     "/control/loops/{loop_id}/start",
     "/control/loops/{loop_id}/step",

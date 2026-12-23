@@ -23,7 +23,7 @@ from pados.control import service as control_service
 from pados.enterprise.classification import DataClassification
 from pados.loop import service as loop_service
 from pados.work_kinds import inputs
-from pados.work_management import achievement, goals, outputs, recovery, request_runs, tasks
+from pados.work_management import achievement, goals, outputs, recovery, request_runs, run_close, runs, tasks
 from pados.work_management.achievement import GoalAchieve
 from pados.work_management.common import load_goal
 from pados.work_management.goals import GoalCreate
@@ -302,3 +302,58 @@ def test_an_approved_kind_makes_checked_files(asker: Asker, tmp_path: Path) -> N
     Path(path).write_text("changed", encoding="utf-8")
     refused("ARTIFACT_INTEGRITY_MISMATCH",
             lambda: outputs.read_output(asker.session, tmp_path / "artifacts", job_id, "8d-report.md"))
+
+
+def _stepped(asker: Asker, tmp_path: Path, facts: list[dict[str, str]]) -> str:
+    (tmp_path / "project").mkdir()
+    asker.session.execute(text("UPDATE projects SET root_path = :r WHERE id = CAST(:p AS uuid)"),
+                          {"r": str(tmp_path / "project"), "p": asker.desk.project_id})
+    run = asker.ask("EIGHT_D_REPORT", {"facts": facts, "language": "en"}, title="Scratches")
+    asker.decide(run)
+    loop_id = str(asker.start(run)["loop_id"])
+
+    @contextmanager
+    def same(_settings: Any) -> Iterator[Any]:
+        yield asker.session
+
+    for number in range(1, 9):  # what is left of an incomplete result is tried again until a limit of the loop
+        if loop_service.get_loop(asker.session, loop_id)["status"] == "RUNNING":
+            loop_service.run_step(get_settings(), loop_id=loop_id, artifact_root=tmp_path / "artifacts",
+                                  idempotency_key=f"step-{number}", session_factory=same)
+    return loop_id
+
+
+def _offered(asker: Asker, loop_id: str) -> list[str]:
+    [run] = [item for item in runs.list_runs(asker.session, asker.desk.project_id)["loops"] if item["id"] == loop_id]
+    return [action["id"] for action in run["actions"]]
+
+
+def test_a_person_closes_a_run_with_a_remark_and_keeps_its_files(asker: Asker, tmp_path: Path) -> None:
+    loop_id = _stepped(asker, tmp_path, [{"section": "D2", "fact": "Scratches", "kind": "OBSERVATION"}])
+    assert loop_service.get_loop(asker.session, loop_id)["status"] == "WAITING_HUMAN"
+    second = asker.ask(key="r-2", title="Another")
+    asker.decide(second)
+    refused("PROJECT_HAS_ACTIVE_RUN", lambda: asker.start(second))
+    assert "close" in _offered(asker, loop_id)
+    closed = run_close.close_seen(asker.session, loop_id)
+    assert closed["status"] == "CANCELLED"  # never a success: nothing can be submitted for acceptance
+    assert run_close.close_seen(asker.session, loop_id)["status"] == "CANCELLED"  # pressed twice: the same answer
+    events = [row["event_type"] for row in loop_service.loop_events(asker.session, loop_id)]
+    assert events[-2:] == ["RUN_CLOSED_FILES_KEPT", "LOOP_CANCELLED"] and events.count("RUN_CLOSED_FILES_KEPT") == 1
+    job_id = str(loop_service.loop_iterations(asker.session, loop_id)[-1]["job_id"])
+    names = [item["name"] for item in outputs.list_outputs(asker.session, job_id)]
+    assert names and outputs.read_output(asker.session, tmp_path / "artifacts", job_id, names[0]).data
+    assert asker.start(second)["state"] == "STARTED" and _offered(asker, loop_id) == []
+
+
+def test_only_a_waiting_run_with_files_can_be_closed_this_way(asker: Asker) -> None:
+    run = asker.ask()
+    asker.decide(run)
+    loop_id = str(asker.start(run)["loop_id"])
+    refused("RUN_IS_NOT_WAITING", lambda: run_close.close_seen(asker.session, loop_id))
+    asker.session.execute(text("UPDATE task_loops SET status = 'WAITING_HUMAN' WHERE id = CAST(:l AS uuid)"), {"l": loop_id})
+    refused("RUN_HAS_NO_FILES", lambda: run_close.close_seen(asker.session, loop_id))
+    assert "close" not in _offered(asker, loop_id)
+    loop_service.cancel_loop(asker.session, loop_id)
+    refused("RUN_IS_NOT_WAITING", lambda: run_close.close_seen(asker.session, loop_id))
+    refused("RUN_IS_UNKNOWN", lambda: run_close.close_seen(asker.session, str(uuid4())))

@@ -22,6 +22,7 @@ class Server {
   goalStatus = "ACTIVE";
   recovery: Row[] = [];
   runs: Row[] = [];
+  closed = false;
   files = ["8d-report.md"];
 
   loop(): Row {
@@ -40,7 +41,7 @@ class Server {
       plans: [{ id: "plan-1", task_goal_id: "g", status: "ACTIVE", steps: [{ sequence: 1, title: "8D", required_capability: "RUN_STATIC_ANALYSIS", command_id: "kind_eight_d_report", risk_level: "LOW", status: "PASSED" }] }],
       loops: [], candidates: [], events: [], step_up: {} };
     const answers: Record<string, unknown> = {
-      [`/control/loops/${loopId}`]: { loop: this.loop(), driver: { drives: this.drives, state: this.drives ? "WAITING" : null, code: null } }, [`/control/loops/${loopId}/events`]: { events: [{ event_type: "LOOP_STARTED" }] },
+      [`/control/loops/${loopId}`]: { loop: this.loop(), driver: { drives: this.drives, state: this.drives ? "WAITING" : null, code: null } }, [`/control/loops/${loopId}/events`]: { events: [{ event_type: "LOOP_STARTED" }, ...(this.closed ? [{ event_type: "RUN_CLOSED_FILES_KEPT" }, { event_type: "LOOP_CANCELLED" }] : [])] },
       [`/control/loops/${loopId}/iterations`]: { iterations: [{ id: "i", iteration_number: 1, job_id: jobId, status: "DECIDED" }] }, [`/control/jobs/${jobId}/artifacts`]: { artifacts: [] },
       [`/control/jobs/${jobId}/outputs`]: { outputs: this.files.map((name) => ({ name, sha256: "c".repeat(64) })) }, [`/control/projects/${projectId}/work`]: work,
       [`/control/projects/${projectId}/documents`]: { documents: [], writable: true, truncated: false }, [`/control/projects/${projectId}/context-summary`]: { context: { memory_counts: [] } },
@@ -65,6 +66,7 @@ class Server {
     }
     if (request.method() === "GET") return route.fulfill({ json: this.read(path) });
     this.writes.push(request);
+    if (path.endsWith("/close")) { this.closed = true; this.loopStatus = "CANCELLED"; }
     if (path.endsWith("/achieve")) this.goalStatus = String((request.postDataJSON() as Row).outcome);
     return route.fulfill({ json: path.includes("/goals/") ? this.goalPage() : { approval: { id: "a-work", status: "APPROVED", version: 2 } } });
   }
@@ -138,6 +140,24 @@ test("a report with a table, a chart and an Office file of a run, on a phone", a
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
+test("a run with a remark is closed after it was seen, keeps its files and is not called a success", async ({ page }) => {
+  const server = new Server();
+  server.loopStatus = "WAITING_HUMAN";
+  server.request = requestRun({ project_id: projectId, state: "STARTED", loop_id: loopId, loop_status: "WAITING_HUMAN" });
+  await open(page, server, "專案 Projects");
+  await openRequest(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByTestId("run-outputs")).toContainText("不算成功");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.getByRole("button", { name: "我已看過，結束並保留檔案" }).click();
+  await expect(page.getByTestId("work-run")).toContainText("這次執行不算完成");
+  await expect(page.getByTestId("loop-status").locator("[data-code]")).toHaveAttribute("data-code", "CANCELLED");
+  expect(server.paths()).toEqual([`/control/loops/${loopId}/close`]);
+  await expect(page.getByRole("button", { name: "儲存檔案 8d-report.md" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "我已看過，結束並保留檔案" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "提交候選結果" })).toHaveCount(0);
+});
+
 test("a pasted table and a number go to the server, and a refusal names the cell", async ({ page }) => {
   const server = new Server();
   await open(page, server, "工作需求 → 執行");
@@ -154,7 +174,7 @@ test("a pasted table and a number go to the server, and a refusal names the cell
   await plan.click();
   await expect(page.getByText("有儲存格是空的。", { exact: false })).toBeVisible();
   await expect(page.getByTestId("refusal-detail")).toHaveText("B3");
-  expect(server.writes[0].postDataJSON()).toMatchObject({ work_kind: "FCM_SIMULATION", inputs: { rounds: "50" } });
+  expect(server.writes[0].postDataJSON()).toMatchObject({ work_kind: "FCM_SIMULATION", inputs: { rounds: "50", table: "\tA\tB\nA\t0\t0.5\nB\t\t0" } });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 

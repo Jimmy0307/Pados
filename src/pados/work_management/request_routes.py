@@ -21,7 +21,7 @@ from pados.loop import scope_authority
 from pados.project_knowledge.service import KnowledgeService
 from pados.work_kinds import registry
 from pados.work_kinds.contract import Runs
-from pados.work_management import outputs, request_runs
+from pados.work_management import outputs, request_runs, run_close
 from pados.work_management.common import WorkRefused
 from pados.work_management.http import model_ready, run
 from pados.work_management.tasks import InputBinder
@@ -96,6 +96,15 @@ def register_request_routes(app: FastAPI, settings: Any, *, control_auth: Any, s
     @app.post(REQUEST + "/start")
     def work_request_start(request_id: UUID, _: ControlAuth) -> object:
         return _on(request_id, lambda session, wanted: request_runs.start(session, wanted, settings=settings))
+
+    @app.post("/control/loops/{loop_id}/close")
+    def work_run_close(loop_id: UUID, _: ControlAuth) -> object:
+        """Ends a waiting run that made files. The person has seen what is missing; it is not a success."""
+        def _close() -> dict[str, Any]:
+            with session_scope(settings) as session:
+                return {"loop": run_close.close_seen(session, str(loop_id))}
+
+        return run(_close)
 
     @app.get("/control/jobs/{job_id}/outputs")
     def work_job_outputs(job_id: UUID, _: ControlAuth) -> object:

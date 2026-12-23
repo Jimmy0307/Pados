@@ -90,7 +90,7 @@ export const stepLoop = (auth: ControlAuth, loopId: string, f?: Fetcher) =>
   controlRequest<{ loop?: Loop; decision?: string; decision_reason?: string; status?: string }>(`/control/loops/${id(loopId)}/step`, auth,
     json("POST", { idempotency_key: newKey("web-step") }), f);
 
-export const controlLoop = (auth: ControlAuth, loopId: string, verb: "pause" | "resume" | "cancel", f?: Fetcher) =>
+export const controlLoop = (auth: ControlAuth, loopId: string, verb: "pause" | "resume" | "cancel" | "close", f?: Fetcher) =>
   controlRequest<{ loop: Loop }>(`/control/loops/${id(loopId)}/${verb}`, auth, json("POST", {}), f);
 
 export const loopEvents = (auth: ControlAuth, loopId: string, f?: Fetcher) =>
