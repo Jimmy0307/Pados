@@ -54,10 +54,16 @@ function layout(home) {
   };
 }
 
+// Windows programs by their full path: a program of the same name in the current directory or on PATH is never run.
+function systemProgram(...parts) {
+  const root = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
+  return path.win32.join(path.win32.isAbsolute(root) ? root : 'C:\\Windows', 'System32', ...parts);
+}
+
 let cachedWindowsPrincipal;
 function windowsPrincipal() {
   if (cachedWindowsPrincipal !== undefined) return cachedWindowsPrincipal;
-  const result = spawnSync('whoami', [], { encoding: 'utf8', windowsHide: true });
+  const result = spawnSync(systemProgram('whoami.exe'), [], { encoding: 'utf8', windowsHide: true });
   const name = result.status === 0 ? result.stdout.trim() : '';
   cachedWindowsPrincipal = name || os.userInfo().username;
   return cachedWindowsPrincipal;
@@ -109,7 +115,7 @@ function restrictToOwner(target, { directory = false, platform = process.platfor
     return { method: 'chmod', mode: directory ? '0700' : '0600' };
   }
   const grant = directory ? `${windowsPrincipal()}:(OI)(CI)F` : `${windowsPrincipal()}:F`;
-  const result = spawnSync('icacls', [target, '/inheritance:r', '/grant:r', grant], { encoding: 'utf8', windowsHide: true });
+  const result = spawnSync(systemProgram('icacls.exe'), [target, '/inheritance:r', '/grant:r', grant], { encoding: 'utf8', windowsHide: true });
   if (result.status !== 0) throw new PadosError('INTERNAL_ERROR', { cause: 'Could not restrict file permissions.', details: result.stderr });
   return { method: 'icacls', grant };
 }
@@ -125,4 +131,4 @@ function ensureLayout(home, { platform = process.platform } = {}) {
   restrictToOwner(path.join(home, 'config'), { directory: true, platform });
 }
 
-module.exports = { LAYOUT, resolveHome, layout, ensureLayout, restrictToOwner, classifyWindowsAcl };
+module.exports = { LAYOUT, resolveHome, layout, ensureLayout, restrictToOwner, classifyWindowsAcl, systemProgram };

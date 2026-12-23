@@ -43,6 +43,13 @@ KEY_MESSAGES: Mapping[str, str] = MappingProxyType({
     "BACKUP_TOO_MANY_FILES": "There are too many files for one encrypted backup. Nothing was saved. Try --without-projects.",
     "BACKUP_FOLDER_NAME": "The name of a data folder has a character that a backup cannot restore. Nothing was saved. Rename the folder.",
     "BACKUP_BUSY": "Another program changes or moves this backup now. Try again when it is done.",
+    "RESTORED_COPY_NOT_USABLE": "The copy was restored but this PADOS cannot use it: it was made by a newer version. PADOS goes on "
+                                "using what it used before. Install the newer version first.",
+    "RESTORED_COPY_NOT_MIGRATED": "The copy was restored but could not be brought up to this version. PADOS goes on using what it "
+                                  "used before.",
+    "RESTORE_TARGETS_REQUIRED": "Give --suffix and --files-to, or --activate.",
+    "NOTHING_TO_SWITCH_BACK": "No restored copy was activated here, so there is nothing to go back to.",
+    "BACKUP_OF_OTHER_DATABASES": "This backup was made from databases with other names. Use pados restore for it.",
     "DISK_FULL": "There is no space left. Nothing incomplete was kept; free some space and run it again.",
     "RECOVERY_KEY_NEEDS_A_TERMINAL": "There is no terminal to show the recovery key on. Use --recovery-key-file.",
 })

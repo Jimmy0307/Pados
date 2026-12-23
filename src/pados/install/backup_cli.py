@@ -10,9 +10,10 @@ from pathlib import Path
 from typing import Any
 
 from pados.config import Settings
-from pados.install import backup, backup_crypto, backup_encrypted, backup_keys
+from pados.install import activation, backup, backup_crypto, backup_encrypted, backup_keys
 from pados.install.backup_errors import KEY_MESSAGES, BackupError
 from pados.install.backup_keys import KeySource
+from pados.install.home import resolve_home
 
 __all__ = ["BACKUP_FAILED", "RESTORE_FAILED", "BackupError", "add_arguments", "message", "run_backup", "run_restore"]
 BACKUP_FAILED = "The backup was not completed."
@@ -33,9 +34,12 @@ def add_arguments(saved: argparse.ArgumentParser, restored: argparse.ArgumentPar
     saved.add_argument("--without-projects", action="store_true",
                        help="leave out the project folders below PADOS_PRODUCT_WORKSPACE_ROOT")
     saved.add_argument("--new-passphrase-file", type=Path, default=None, help="with --change-passphrase")
-    restored.add_argument("--from", dest="source", required=True, help="the backup")
-    restored.add_argument("--suffix", required=True, help="databases are created as <name>_<suffix>")
-    restored.add_argument("--files-to", required=True, help="a new directory for the stored files")
+    what = restored.add_mutually_exclusive_group(required=True)
+    what.add_argument("--from", dest="source", default=None, help="the backup")
+    what.add_argument("--switch-back", action="store_true", help="use again what was used before --activate")
+    restored.add_argument("--activate", action="store_true", help="use the restored copy; what was used before is kept")
+    restored.add_argument("--suffix", default=None, help="databases are created as <name>_<suffix>")
+    restored.add_argument("--files-to", default=None, help="a new directory for the stored files")
     for item in (saved, restored):
         source = item.add_mutually_exclusive_group()
         source.add_argument("--passphrase-file", type=Path, default=None, help="read the passphrase from this file")
@@ -120,9 +124,27 @@ def run_backup(args: argparse.Namespace, settings_of: SettingsOf) -> dict[str, A
     return backup.create(settings, Path(args.to), tools=backup.Tools(args.pg_bin))
 
 
-def run_restore(args: argparse.Namespace, settings_of: SettingsOf) -> dict[str, Any]:
-    source, files_to, tools = Path(args.source), Path(args.files_to), backup.Tools(args.pg_bin)
+def _restore(args: argparse.Namespace, settings: Settings, suffix: str, files_to: Path) -> dict[str, Any]:
+    source, tools = Path(args.source), backup.Tools(args.pg_bin)
     if backup_encrypted.is_encrypted(source):
-        return backup_encrypted.restore(settings_of(args), source, _existing_key(args), suffix=args.suffix,
-                                        files_to=files_to, tools=tools)
-    return backup.restore(settings_of(args), source, suffix=args.suffix, files_to=files_to, tools=tools)
+        return backup_encrypted.restore(settings, source, _existing_key(args), suffix=suffix, files_to=files_to, tools=tools)
+    return backup.restore(settings, source, suffix=suffix, files_to=files_to, tools=tools)
+
+
+def run_restore(args: argparse.Namespace, settings_of: SettingsOf) -> dict[str, Any]:
+    if not (args.activate or args.switch_back):
+        if not args.suffix or not args.files_to:
+            raise BackupError("RESTORE_TARGETS_REQUIRED")
+        return _restore(args, settings_of(args), args.suffix, Path(args.files_to))
+    if args.from_environment:  # a checkout has no configuration file that a command may change
+        raise BackupError("INSTALLATION_REQUIRED")
+    settings = settings_of(args)
+    refuse_while_running(settings)
+    home = resolve_home()
+    if args.switch_back:
+        return {**activation.switch_back(home), "next": "Start PADOS: pados up"}
+    suffix, folder = activation.default_targets(home)
+    result = _restore(args, settings, args.suffix or suffix, Path(args.files_to) if args.files_to else folder)
+    schema = activation.prepare(settings, result["databases"])
+    return {**result, **activation.activate(home, result["settings"]), "schema": schema,
+            "next": "Start PADOS: pados up. To go back to what was used before: pados restore --switch-back"}

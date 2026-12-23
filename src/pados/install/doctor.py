@@ -37,6 +37,17 @@ class Level(StrEnum):
     BLOCKED = "BLOCKED"
 
 
+VECTOR_PROBLEMS = {
+    "PGVECTOR_MISSING": (
+        "This PostgreSQL server does not have the pgvector extension.",
+        "install pgvector for this server's major version (https://github.com/pgvector/pgvector#installation), or use the "
+        "PADOS installer, which brings its own PostgreSQL; then: pados doctor"),
+    "PGVECTOR_NOT_ENABLED": (
+        "pgvector is installed, but this database role may not add it.",
+        "let an administrator of the server run in each PADOS database: CREATE EXTENSION vector; then: pados doctor"),
+}
+
+
 def finding(area: str, level: Level, code: str, summary: str, action: str | None = None,
             **details: Any) -> dict[str, Any]:
     item: dict[str, Any] = {"area": area, "status": level.value, "code": code, "summary": summary}
@@ -97,6 +108,10 @@ def check_database(settings: Any) -> tuple[dict[str, Any], dict[str, Any], dict[
                           "install your distribution's libpq package (Debian/Ubuntu: libpq5; Fedora/RHEL: libpq), "
                           "then: pados doctor")
         return blocked, finding("migrations", Level.WARNING, "NOT_ASSESSED", "Migrations cannot be checked."), report
+    if report.get("error") in VECTOR_PROBLEMS:
+        summary, action = VECTOR_PROBLEMS[report["error"]]
+        return finding("database", Level.BLOCKED, str(report["error"]), summary, action), finding(
+            "migrations", Level.BLOCKED, "NOT_ASSESSED", "The databases cannot be filled without pgvector."), report
     if report.get("error"):
         blocked = finding("database", Level.BLOCKED, str(report["error"]), "Database targets are not allowed.",
                           "choose dedicated database names (pados init --db-name ...)")

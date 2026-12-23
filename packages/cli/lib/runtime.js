@@ -10,6 +10,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { PadosError } = require('./errors');
 const { layout } = require('./home');
+const { CLI_ROOT } = require('./platform');
 
 const MANIFEST_RELATIVE = 'app/runtime-manifest.json';
 
@@ -75,11 +76,22 @@ function isInstalled(home, version, expectedDigest) {
   }
 }
 
-// Copy runtimePackage.runtimeDir into PADOS_HOME/runtime/<version>, verifying the manifest digest of the copy.
-function installRuntime(home, runtimePackage) {
-  const { version, manifest } = runtimePackage;
-  const finalDir = versionDir(home, version);
-  if (isInstalled(home, version, manifest.files.digest)) return { dir: finalDir, installed: false };
+// The directory that current.json names. Records of earlier versions have none: there it is the version.
+function directoryOf(current) {
+  return current.directory || current.version;
+}
+
+// Another build with the version of the one in use gets its own directory, so the way back stays open.
+function directoryFor(home, current, { version, manifest }) {
+  const taken = current && directoryOf(current) === version && !isInstalled(home, version, manifest.files.digest);
+  return taken ? `${version.slice(0, 40)}+${manifest.files.digest.slice(0, 12)}` : version;
+}
+
+// Copy runtimePackage.runtimeDir into PADOS_HOME/runtime/<directory>, verifying the manifest digest of the copy.
+function installRuntime(home, runtimePackage, directory = runtimePackage.version) {
+  const { manifest } = runtimePackage;
+  const finalDir = versionDir(home, directory);
+  if (isInstalled(home, directory, manifest.files.digest)) return { dir: finalDir, installed: false };
   const staging = `${finalDir}.partial-${process.pid}`;
   fs.rmSync(staging, { recursive: true, force: true });
   fs.cpSync(runtimePackage.runtimeDir, staging, { recursive: true, dereference: false, errorOnExist: true });
@@ -117,7 +129,7 @@ function activeRuntime(home, env = process.env) {
   }
   const current = readCurrent(home);
   if (!current || !current.version) throw new PadosError('RUNTIME_NOT_INSTALLED');
-  return runtimeAt(versionDir(home, current.version), current.version);
+  return runtimeAt(versionDir(home, directoryOf(current)), current.version);
 }
 
 function runtimeAt(dir, version) {
@@ -136,6 +148,9 @@ function runtimeAt(dir, version) {
 
 function childEnv(home, env = process.env) {
   const result = { ...env, PADOS_HOME: home, PYTHONNOUSERSITE: '1', PYTHONUTF8: '1', PYTHONDONTWRITEBYTECODE: '1' };
+  // The PostgreSQL that the installer puts beside this command line; without one PADOS uses the owner's server.
+  const bundled = path.join(CLI_ROOT, '..', 'postgres');
+  if (fs.existsSync(path.join(bundled, 'component.json'))) result.PADOS_POSTGRES_DIR = bundled;
   delete result.PYTHONPATH;
   delete result.PYTHONHOME;
   delete result.PYTHONSTARTUP;
@@ -190,6 +205,6 @@ function tail(text, lines = 20) {
 }
 
 module.exports = {
-  MANIFEST_RELATIVE, listFiles, treeDigest, readCurrent, writeCurrent, versionDir, readManifest, installRuntime,
+  MANIFEST_RELATIVE, listFiles, treeDigest, readCurrent, writeCurrent, versionDir, directoryOf, directoryFor, readManifest, installRuntime,
   verifyInstalled, activeRuntime, runtimeAt, childEnv, pythonArgs, workingDirectory, runPython, terminalStdio, tail,
 };

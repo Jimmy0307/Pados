@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""``python -m pados.install postgres <action>``: what the ``pados`` command does with the private PostgreSQL."""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from pados.connectivity.storage import store_lock
+from pados.install import credentials, local_postgres
+from pados.install.config_edit import update_config
+from pados.install.credentials import CredentialError
+from pados.install.envfile import is_managed, read_config
+from pados.install.home import config_file, ensure_layout
+from pados.install.local_postgres import Cluster, PostgresError
+
+ACTIONS = ("create", "start", "stop", "status")
+_WAIT_SECONDS = 180.0
+# What the owner reads. The code alone is enough for a program.
+MESSAGES = {
+    "POSTGRES_COMPONENT_MISSING": "This installation has no PostgreSQL of its own. Install PADOS again with the installer.",
+    "POSTGRES_COMPONENT_INCOMPLETE": "Files of the PostgreSQL that came with PADOS are missing. Install PADOS again; your data stays.",
+    "POSTGRES_COMPONENT_CHANGED": "Files of the PostgreSQL that came with PADOS were changed or damaged. Install PADOS again; "
+                                  "your data stays.",
+    "POSTGRES_OTHER_VERSION_PRESENT": "The database was made by another major version of PostgreSQL. Nothing was changed. Use the "
+                                      "PADOS version that made it, make a backup there, and restore that one here.",
+    "POSTGRES_DATA_MISSING": "The database folder of PADOS is missing. Nothing was created in its place. Restore a backup.",
+    "POSTGRES_NEEDS_NORMAL_RIGHTS": "The password of the database must be renewed. Start PADOS once without administrator rights.",
+    "POSTGRES_PATH_NOT_SUPPORTED": "The folder of PADOS has characters that PostgreSQL cannot read on this Windows. Choose "
+                                   "another folder with PADOS_HOME.",
+    "POSTGRES_NOT_STARTED": "The database did not start. See logs/postgres-setup.log and the folder log in the database folder.",
+}
+_OTHERWISE = "The database of PADOS could not be used. See logs/postgres-setup.log."
+
+
+def message(code: str) -> str:
+    return MESSAGES.get(code, _OTHERWISE)
+
+
+def _create(home: Path) -> dict[str, Any]:
+    """Make the cluster if there is none, start it, and return what the configuration needs."""
+    ensure_layout(home)
+    cluster = local_postgres.cluster(home)
+    created = not cluster.exists
+    if created:
+        cluster.programs.verify()
+        cluster.create(credentials.store_for(home), local_postgres.free_port())
+    port = _start_with_password(home, cluster, 0)
+    return {"status": "RUNNING", "created": created, "port": port, "user": local_postgres.ROLE,
+            "password_ref": local_postgres.PASSWORD_REF}
+
+
+def _start_with_password(home: Path, cluster: Cluster, port: int) -> int:
+    """Start it, and renew a password that is lost or that the server does not know (another computer or account)."""
+    store = credentials.store_for(home)
+    used = cluster.start(port)
+    password = store.get(credentials.DATABASE)
+    if password and cluster.accepts(used, password):
+        return used
+    cluster.stop()
+    cluster.reset_password(store)
+    return cluster.start(used)
+
+
+def _start(home: Path, values: dict[str, str]) -> dict[str, Any]:
+    cluster = local_postgres.cluster(home)
+    configured = values.get("PADOS_DB_PORT", "")
+    was_running = cluster.process() is not None
+    port = _start_with_password(home, cluster, int(configured) if configured.isdigit() else 0)
+    if str(port) != configured:
+        update_config(home, {"PADOS_DB_PORT": str(port)})
+    return {"status": "RUNNING", "started": not was_running, "port": port}
+
+
+def run(action: str, home: Path) -> dict[str, Any]:
+    with store_lock(home / "state" / "postgres", timeout=_WAIT_SECONDS):
+        if action == "create":
+            return {"managed": True, **_create(home)}
+        values = read_config(config_file(home))
+        if not is_managed(values):
+            return {"managed": False, "status": "NOT_MANAGED"}
+        if action == "start":
+            return {"managed": True, **_start(home, values)}
+        cluster = local_postgres.cluster(home)
+        if action == "stop":
+            return {"managed": True, "status": "STOPPED" if cluster.stop() else "NOT_RUNNING"}
+        process = cluster.process()
+        return {"managed": True, "status": "RUNNING" if process else "NOT_RUNNING", "port": process[1] if process else None,
+                "version": cluster.programs.manifest()["postgresql"]["version"]}
+
+
+__all__ = ["ACTIONS", "CredentialError", "PostgresError", "message", "run"]

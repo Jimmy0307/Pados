@@ -73,6 +73,7 @@ function buildConfig(home, options = {}) {
   ];
   // Off unless asked for: the owner decides whether browsers may hold a session.
   if (merged.browserPairing) entries.push(['PADOS_IDENTITY_SESSIONS_ENABLED', 'true']);
+  if (merged.dbManaged) entries.push(['PADOS_DB_MANAGED', 'true']);
   if (merged.dbPassfile) entries.push(['PADOS_DB_PASSFILE', plainValue(path.resolve(merged.dbPassfile), '--db-passfile')]);
   return entries;
 }

@@ -10,7 +10,7 @@ const net = require('node:net');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { PadosError } = require('./errors');
-const { layout } = require('./home');
+const { layout, systemProgram } = require('./home');
 const { childEnv, pythonArgs, workingDirectory } = require('./runtime');
 
 function readState(home) {
@@ -44,7 +44,7 @@ function commandLineOf(pid, platform = process.platform) {
   }
   if (platform === 'win32') {
     const script = `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${pid}"; if ($p) { $p.CommandLine }`;
-    const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
+    const result = spawnSync(systemProgram('WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', script],
       { encoding: 'utf8', windowsHide: true, timeout: 20000 });
     const text = (result.stdout || '').trim();
     return result.status === 0 && text ? text : null;
@@ -174,7 +174,7 @@ async function stopProcess(pid, { timeoutMs = 15000, gracefulMs = 10000, platfor
       fs.rmSync(stopFile, { force: true });
       if (graceful) return { stopped: true, forced: false };
     }
-    spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, encoding: 'utf8' });
+    spawnSync(systemProgram('taskkill.exe'), ['/PID', String(pid), '/T', '/F'], { windowsHide: true, encoding: 'utf8' });
     if (await waitExit(pid, timeoutMs)) return { stopped: true, forced: true };
   } else {
     try { process.kill(pid, 'SIGTERM'); } catch { /* already gone */ }

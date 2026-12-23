@@ -194,7 +194,35 @@ def check(settings: Settings) -> dict[str, Any]:
     if error:
         return {"status": "BLOCKED", "error": error, "lanes": []}
     statuses = [lane_status(settings, lane) for lane in managed_lanes(settings)]
-    return {"status": _summary(statuses), "lanes": [item.as_dict() for item in statuses]}
+    lanes = [item.as_dict() for item in statuses]
+    missing = _vector_problem(settings, statuses)
+    if missing:
+        return {"status": "BLOCKED", "error": missing, "lanes": lanes}
+    return {"status": _summary(statuses), "lanes": lanes}
+
+
+def _vector_problem(settings: Settings, statuses: list[LaneStatus]) -> str | None:
+    """Before a new database is filled: does this server have pgvector, and may this role add it? Without the check the
+    migration would fail halfway with a message of the driver. An existing PADOS database has it already."""
+    states = {item.state for item in statuses}
+    empty = [item.database for item in statuses if item.state is LaneState.UNINITIALIZED]
+    if states & {LaneState.UNREACHABLE, LaneState.AUTHENTICATION_FAILED} or not (empty or LaneState.DATABASE_MISSING in states):
+        return None
+    from pados.db import get_engine
+
+    engine = get_engine(lane_settings(settings, empty[0] if empty else "postgres"))
+    try:
+        with engine.connect() as connection:
+            row = connection.execute(text(
+                "SELECT bool_or(installed), bool_or(trusted), (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) "
+                "FROM pg_available_extension_versions WHERE name = 'vector'")).one()
+    except (DBAPIError, SQLAlchemyError):
+        return None  # the migration itself will say what is wrong
+    finally:
+        engine.dispose()
+    if row[0] is None:
+        return "PGVECTOR_MISSING"
+    return None if row[0] or row[1] or row[2] or not empty else "PGVECTOR_NOT_ENABLED"
 
 
 def _summary(statuses: list[LaneStatus]) -> str:

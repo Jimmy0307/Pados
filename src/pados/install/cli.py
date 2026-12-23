@@ -21,7 +21,7 @@ EXIT_BLOCKED = 1
 EXIT_ERROR = 2
 # Mirrored by packages/cli/lib/commands/core.js. The rest of Core's command line needs a checkout or has its own command.
 CORE_GROUPS = ("context", "device", "exclusive", "factory", "loop", "machine", "memory", "model", "node", "project",
-               "runtime", "worker")
+               "remote", "runtime", "secret", "worker")
 
 
 class InstallCommandError(RuntimeError):
@@ -151,6 +151,30 @@ def cmd_restore(args: argparse.Namespace) -> int:
         raise InstallCommandError(exc.code, backup_cli.message(exc.code, backup_cli.RESTORE_FAILED)) from None
 
 
+def cmd_update_data(args: argparse.Namespace) -> int:
+    from pados.install import update_safety
+    from pados.install.backup_errors import BackupError
+
+    home, settings = _bootstrapped(args)
+    try:
+        _emit({"ok": True, **(update_safety.save(settings, home, args.version) if args.action == "save"
+                              else update_safety.undo(settings, home, Path(args.backup)))})
+        return 0
+    except BackupError as exc:
+        raise InstallCommandError(exc.code, "The databases were not changed by this step.") from None
+
+
+def cmd_control_token(args: argparse.Namespace) -> int:
+    from pados.install import control_token
+    from pados.install.credentials import CredentialError
+
+    try:
+        _emit({"ok": True, "store": control_token.rotate(_bootstrapped(args)[0])})
+        return 0
+    except CredentialError as exc:
+        raise InstallCommandError(exc.code, "The control token could not be stored.") from None
+
+
 def cmd_storage(args: argparse.Namespace) -> int:
     from pados.install.backup_errors import BackupError
     from pados.operations import backup_sets, storage_cleanup
@@ -167,6 +191,16 @@ def cmd_storage(args: argparse.Namespace) -> int:
         raise InstallCommandError(exc.code, "Nothing was deleted; see docs/operations/OPERATIONS_GUIDE.md.") from None
     _emit({"ok": True, **result})
     return 0
+
+
+def cmd_postgres(args: argparse.Namespace) -> int:
+    from pados.install import postgres_cli
+
+    try:
+        _emit({"ok": True, **postgres_cli.run(args.action, _home(args.home))})
+        return 0
+    except (postgres_cli.PostgresError, postgres_cli.CredentialError) as exc:
+        raise InstallCommandError(exc.code, postgres_cli.message(exc.code)) from None
 
 
 def cmd_version(args: argparse.Namespace) -> int:
@@ -220,6 +254,12 @@ def build_parser() -> argparse.ArgumentParser:
     serve = command("serve", cmd_serve)
     serve.add_argument("--instance-id", required=True)
     command("version", cmd_version)
+    command("postgres", cmd_postgres).add_argument("action", choices=("create", "start", "stop", "status"))
+    command("control-token", cmd_control_token)
+    data = command("update-data", cmd_update_data)
+    data.add_argument("action", choices=("save", "undo"))
+    data.add_argument("--version", default="unknown", help="save: the version in use until now")
+    data.add_argument("--backup", default="", help="undo: the backup that save made")
     space = command("storage", cmd_storage)
     space.add_argument("action", choices=("cleanup", "move-backup"))
     space.add_argument("--name", default="")

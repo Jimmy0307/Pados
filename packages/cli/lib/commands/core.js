@@ -5,25 +5,32 @@
 
 const { spawn } = require('node:child_process');
 const { PadosError } = require('../errors');
+const { withDatabase } = require('../database');
 const { activeRuntime, childEnv, pythonArgs } = require('../runtime');
 
 const CORE_GROUPS = ['context', 'device', 'exclusive', 'factory', 'loop', 'machine', 'memory', 'model', 'node', 'project',
-  'runtime', 'worker'];
+  'remote', 'runtime', 'secret', 'worker'];
+const WITHOUT_DATABASE = new Set(['factory', 'secret']); // `secret rotate database` starts it itself
+
+function runCore(ctx, runtime, name) {
+  const env = childEnv(ctx.home, ctx.env);
+  if (runtime.dev && ctx.env.PADOS_CLI_DEV_PYTHONPATH) env.PYTHONPATH = ctx.env.PADOS_CLI_DEV_PYTHONPATH;
+  // The current directory stays the user's: file arguments are relative to it.
+  const child = spawn(runtime.python, pythonArgs(runtime, ['core', '--home', ctx.home, name, ...ctx.positionals]),
+    { env, stdio: 'inherit' });
+  const wait = () => {}; // Ctrl+C reaches the command too; it ends in its own order (pados exclusive run restores first)
+  process.on('SIGINT', wait);
+  return new Promise((resolve, reject) => {
+    child.on('error', (error) => reject(new PadosError('RUNTIME_COMMAND_FAILED', { details: { error: error.message } })));
+    child.on('close', (status) => resolve(status === null ? 1 : status));
+  }).finally(() => process.removeListener('SIGINT', wait));
+}
 
 function core(name) {
   return (ctx) => {
     const runtime = activeRuntime(ctx.home, ctx.env);
-    const env = childEnv(ctx.home, ctx.env);
-    if (runtime.dev && ctx.env.PADOS_CLI_DEV_PYTHONPATH) env.PYTHONPATH = ctx.env.PADOS_CLI_DEV_PYTHONPATH;
-    // The current directory stays the user's: file arguments are relative to it.
-    const child = spawn(runtime.python, pythonArgs(runtime, ['core', '--home', ctx.home, name, ...ctx.positionals]),
-      { env, stdio: 'inherit' });
-    const wait = () => {}; // Ctrl+C reaches the command too; it ends in its own order (pados exclusive run restores first)
-    process.on('SIGINT', wait);
-    return new Promise((resolve, reject) => {
-      child.on('error', (error) => reject(new PadosError('RUNTIME_COMMAND_FAILED', { details: { error: error.message } })));
-      child.on('close', (status) => resolve(status === null ? 1 : status));
-    }).finally(() => process.removeListener('SIGINT', wait));
+    const work = () => runCore(ctx, runtime, name);
+    return WITHOUT_DATABASE.has(name) ? work() : withDatabase(ctx, runtime, work);
   };
 }
 

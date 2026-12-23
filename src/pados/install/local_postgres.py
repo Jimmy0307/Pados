@@ -1,0 +1,383 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""The private PostgreSQL of an installation: made, started and stopped by PADOS, for this Windows account only.
+
+It belongs to one ``PADOS_HOME`` (``data/postgres/<major>``), listens on 127.0.0.1 at a port of its own, and is never a
+Windows service. Another PostgreSQL on the computer is neither used nor touched: every call names our own programs and
+our own data directory.
+
+* The database role ``pados`` owns the PADOS databases and is no superuser. The superuser ``postgres`` cannot sign in at
+  all: ``pg_hba.conf`` names only ``pados``.
+* The password is random and is kept by the operating system (``pados.install.credentials``). If it is lost (another
+  computer, another Windows account, a reset Windows password) a new one is set in single-user mode, which only the
+  owner of the data directory can start. The data stays.
+* After a crash or a power failure PostgreSQL repairs itself from its log at the next start.
+
+The programs come from the installer package (``PADOS_POSTGRES_DIR``). Without them PADOS uses the PostgreSQL that the
+owner names, as before.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from pados.install import credentials
+from pados.install.credentials import CredentialStore
+from pados.lifecycle.atomic_replace import replace_with_retry
+
+COMPONENT_VARIABLE = "PADOS_POSTGRES_DIR"
+MANAGED_KEY = "PADOS_DB_MANAGED"
+MANIFEST = "component.json"
+ROLE = "pados"
+HOST = "127.0.0.1"
+PASSWORD_REF = credentials.REF_PREFIX + credentials.DATABASE
+_SECONDS = 120
+_SCRAM_ROUNDS = 4096
+_REPAIR_SECONDS = 600
+_LOG_TAIL = 4096
+_START_DIFFERENCE = 120  # seconds between the start of the process and the time it writes into its lock file
+_HBA = f"# Written by PADOS. Only the role of PADOS, only from this computer, only with its password.\n" \
+       f"host all {ROLE} {HOST}/32 scram-sha-256\n"
+_SETUP_HBA = f"host all postgres {HOST}/32 scram-sha-256\n"
+_CONFIGURATION = f"""
+# Added by PADOS.
+listen_addresses = '{HOST}'
+unix_socket_directories = ''
+password_encryption = 'scram-sha-256'
+logging_collector = on
+log_directory = 'log'
+log_filename = 'postgresql-%a.log'
+log_truncate_on_rotation = on
+log_rotation_age = 1d
+log_rotation_size = 0
+log_statement = 'none'
+log_min_error_statement = 'panic'
+log_parameter_max_length_on_error = 0
+"""
+
+
+class PostgresError(RuntimeError):
+    def __init__(self, code: str, detail: str = "") -> None:
+        super().__init__(code)
+        self.code = code
+        self.detail = detail
+
+
+@dataclass(frozen=True)
+class Component:
+    """The PostgreSQL programs of the package."""
+
+    root: Path
+
+    @property
+    def bin(self) -> Path:
+        return self.root / "bin"
+
+    def program(self, name: str) -> str:
+        path = self.bin / (f"{name}.exe" if os.name == "nt" else name)
+        if not path.is_file():
+            raise PostgresError("POSTGRES_COMPONENT_INCOMPLETE", name)
+        return str(path)
+
+    def manifest(self) -> dict[str, Any]:
+        try:
+            document: dict[str, Any] = json.loads((self.root / MANIFEST).read_text(encoding="utf-8"))
+            str(document["postgresql"]["version"]), str(document["files"]["digest"])
+        except (OSError, ValueError, KeyError, TypeError):
+            raise PostgresError("POSTGRES_COMPONENT_INCOMPLETE", MANIFEST) from None
+        return document
+
+    @property
+    def major(self) -> str:
+        return str(self.manifest()["postgresql"]["version"]).split(".")[0]
+
+    def verify(self) -> None:
+        """Every file is the one the build recorded. It finds damage and a mixed-up copy, not a forger who also
+        rewrites the manifest: that is what the checksum of the download is for."""
+        index = hashlib.sha256()
+        names = sorted(path.relative_to(self.root).as_posix() for path in self.root.rglob("*") if path.is_file())
+        for name in names:
+            if name != MANIFEST:
+                raw = (self.root / name).read_bytes()
+                index.update(f"{name}\0{len(raw)}\0{hashlib.sha256(raw).hexdigest()}\n".encode())
+        if not hmac.compare_digest(index.hexdigest(), str(self.manifest()["files"]["digest"])):
+            raise PostgresError("POSTGRES_COMPONENT_CHANGED")
+
+
+def component() -> Component:
+    named = os.environ.get(COMPONENT_VARIABLE, "").strip()
+    if not named or not Path(named).is_absolute() or not (Path(named) / MANIFEST).is_file():
+        raise PostgresError("POSTGRES_COMPONENT_MISSING")
+    return Component(Path(named))
+
+
+def scram_verifier(password: str, salt: bytes | None = None) -> str:
+    """What PostgreSQL stores for a password (RFC 5802), so that no statement ever contains the password itself."""
+    used = salt or secrets.token_bytes(16)
+    salted = hashlib.pbkdf2_hmac("sha256", password.encode("ascii"), used, _SCRAM_ROUNDS)
+    stored = hashlib.sha256(hmac.digest(salted, b"Client Key", "sha256")).digest()
+    server = hmac.digest(salted, b"Server Key", "sha256")
+
+    def text(raw: bytes) -> str:
+        return base64.b64encode(raw).decode("ascii")
+
+    return f"SCRAM-SHA-256${_SCRAM_ROUNDS}:{text(used)}${text(stored)}:{text(server)}"
+
+
+def free_port(preferred: int = 0) -> int:
+    """``preferred`` when nothing listens there, otherwise a port the system gives out."""
+    for candidate in (preferred, 0):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            if sys.platform == "win32":
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            try:
+                probe.bind((HOST, candidate))
+            except OSError:
+                continue
+            return int(probe.getsockname()[1])
+    raise PostgresError("NO_FREE_PORT")
+
+
+def usable_path(path: Path) -> str:
+    """The path as the PostgreSQL programs can read it: on Windows they know only the characters of the system's code
+    page. A folder with other characters is named by its short name, if the drive has one."""
+    text = str(path)
+    if sys.platform != "win32" or _in_code_page(text):
+        return text
+    import ctypes
+
+    buffer = ctypes.create_unicode_buffer(32768)
+    length = ctypes.windll.kernel32.GetShortPathNameW(text, buffer, len(buffer))
+    if not length or not _in_code_page(buffer.value):
+        raise PostgresError("POSTGRES_PATH_NOT_SUPPORTED")
+    return buffer.value
+
+
+def _in_code_page(text: str) -> bool:
+    try:
+        return text.encode("mbcs", errors="strict").decode("mbcs") == text
+    except UnicodeError:
+        return False
+
+
+@dataclass(frozen=True)
+class Cluster:
+    home: Path
+    programs: Component
+
+    @property
+    def data(self) -> Path:
+        return self.home / "data" / "postgres" / self.programs.major
+
+    @property
+    def exists(self) -> bool:
+        return (self.data / "PG_VERSION").is_file()
+
+    def _run(self, name: str, arguments: list[str], *, given: str = "", log: Path | None = None) -> int:
+        """Run one program without a window. It writes to a file and not to a pipe: the server it starts keeps the
+        handle open for as long as it runs."""
+        output = log or self.home / "logs" / "postgres-setup.log"
+        output.parent.mkdir(parents=True, exist_ok=True)
+        # Nothing of a developer's environment (PGDATA, PGPORT, PGOPTIONS, ...) reaches these programs, and libraries are
+        # looked for next to the program and in Windows only.
+        environment = {key: value for key, value in os.environ.items()
+                       if not key.upper().startswith(("PG", "PADOS_")) and key.upper() != "PATH"}
+        system = Path(os.environ.get("SYSTEMROOT", "C:/Windows")) / "System32"
+        environment["PATH"] = os.pathsep.join([str(self.programs.bin), *([str(system)] if os.name == "nt" else ["/usr/bin", "/bin"])])
+        with output.open("ab") as stream:
+            try:
+                return subprocess.run(
+                    [self.programs.program(name), *arguments], cwd=self.programs.bin, env=environment, stdout=stream,
+                    stderr=stream, timeout=_SECONDS, check=False, input=given.encode("ascii"),
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).returncode
+            except subprocess.TimeoutExpired:
+                raise PostgresError("POSTGRES_TIMEOUT", name) from None
+            except OSError as error:
+                raise PostgresError("POSTGRES_NOT_STARTED", type(error).__name__) from None
+
+    # -- making one -----------------------------------------------------------------------------------------------
+    def create(self, store: CredentialStore, port: int) -> None:
+        """A new cluster, complete or not at all: it is made beside its place and moved there at the end."""
+        older = sorted(path.name for path in self.data.parent.glob("[0-9]*") if (path / "PG_VERSION").is_file())
+        if older:
+            raise PostgresError("POSTGRES_OTHER_VERSION_PRESENT", ",".join(older))
+        self.data.parent.mkdir(parents=True, exist_ok=True)
+        staging = self.data.parent / f"new-{secrets.token_hex(4)}"
+        superuser = credentials.new_secret()  # used for the next seconds only and never stored
+        secret_file = staging.with_name(staging.name + ".key")
+        try:
+            descriptor = os.open(secret_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(descriptor, "w", encoding="ascii") as handle:
+                handle.write(superuser + "\n")
+            if self._run("initdb", ["-D", usable_path(staging.parent) + os.sep + staging.name, "-U", "postgres", "-A", "scram-sha-256",
+                                    "--pwfile", usable_path(secret_file), "-E", "UTF8", "--locale=C",
+                                    "--locale-provider=builtin", "--builtin-locale=C.UTF-8", "--data-checksums"]) != 0:
+                raise PostgresError("POSTGRES_NOT_CREATED", self._tail())
+        finally:
+            secret_file.unlink(missing_ok=True)
+        try:
+            with (staging / "postgresql.conf").open("a", encoding="ascii") as handle:
+                handle.write(_CONFIGURATION)
+            (staging / "pg_hba.conf").write_text(_SETUP_HBA, encoding="ascii")
+            self._make_role(staging, store, superuser, port)
+            (staging / "pg_hba.conf").write_text(_HBA, encoding="ascii")
+            replace_with_retry(staging, self.data)
+        except BaseException:
+            self._stop(staging, "immediate")
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+
+    def _make_role(self, directory: Path, store: CredentialStore, superuser: str, port: int) -> None:
+        import psycopg
+        from psycopg import sql
+
+        password = credentials.new_secret()
+        self._start(directory, port)
+        try:
+            with psycopg.connect(host=HOST, port=port, user="postgres", password=superuser, dbname="postgres",
+                                 autocommit=True, connect_timeout=10) as connection:
+                connection.execute(sql.SQL("CREATE ROLE {} LOGIN CREATEDB NOSUPERUSER PASSWORD {}").format(
+                    sql.Identifier(ROLE), sql.Literal(scram_verifier(password))))
+        except psycopg.Error:
+            raise PostgresError("POSTGRES_NOT_CREATED") from None
+        self._stop(directory, "fast")
+        store.set(credentials.DATABASE, password)
+
+    # -- running it ----------------------------------------------------------------------------------------------
+    def _start(self, directory: Path, port: int) -> None:
+        if self._run("pg_ctl", ["start", "-D", usable_path(directory), "-w", "-t", str(_SECONDS - 20), "-s",
+                                "-o", f"-p {port}"]) != 0:
+            raise PostgresError("POSTGRES_NOT_STARTED", self._tail())
+        # After a crash the old lock file can look like a finished start to pg_ctl while the repair still runs.
+        deadline = time.monotonic() + _REPAIR_SECONDS
+        while self._run("pg_isready", ["-q", "-h", HOST, "-p", str(port), "-t", "5"]) != 0:
+            if time.monotonic() > deadline:
+                raise PostgresError("POSTGRES_NOT_STARTED", self._tail())
+            time.sleep(0.2)
+
+    def _stop(self, directory: Path, mode: str) -> bool:
+        if not (directory / "postmaster.pid").exists():
+            return False
+        return self._run("pg_ctl", ["stop", "-D", usable_path(directory), "-w", "-t", "60", "-s", "-m", mode]) == 0
+
+    def _tail(self) -> str:
+        """The last lines of our own setup log. PostgreSQL writes no password there."""
+        try:
+            return (self.home / "logs" / "postgres-setup.log").read_bytes()[-_LOG_TAIL:].decode("utf-8", "replace")
+        except OSError:
+            return ""
+
+    def process(self) -> tuple[int, int] | None:
+        """(process id, port) of our running server. A process id that Windows gave to another program is not ours."""
+        import psutil  # type: ignore[import-untyped]
+
+        try:
+            lines = (self.data / "postmaster.pid").read_text(encoding="utf-8", errors="replace").splitlines()
+            pid, started, port = int(lines[0]), int(lines[2]), int(lines[3])
+            process = psutil.Process(pid)
+            name, created = process.name().casefold(), process.create_time()
+        except (OSError, ValueError, IndexError, psutil.Error):
+            return None
+        # The server writes its start time a moment after its process began; another program has another time.
+        return (pid, port) if name.startswith("postgres") and abs(created - started) < _START_DIFFERENCE else None
+
+    def start(self, port: int) -> int:
+        """Start it if it does not run; returns the port in use, a new one when another program took ``port``."""
+        if not self.exists:
+            raise PostgresError("POSTGRES_DATA_MISSING")
+        if (self.data / "PG_VERSION").read_text(encoding="ascii").strip() != self.programs.major:
+            raise PostgresError("POSTGRES_OTHER_VERSION_PRESENT")
+        running = self.process()
+        if running:
+            return running[1]
+        self._remove_stale_lock()
+        chosen = free_port(port)
+        self._start(self.data, chosen)
+        return chosen
+
+    def _remove_stale_lock(self) -> None:
+        """After a crash the lock file names a process that is gone. PostgreSQL sees that itself, except when Windows
+        gave the number to a server of another installation."""
+        import psutil
+
+        lock = self.data / "postmaster.pid"
+        try:
+            lines = lock.read_text(encoding="utf-8", errors="replace").splitlines()
+            process = psutil.Process(int(lines[0]))
+            other = process.name().casefold().startswith("postgres") and \
+                abs(process.create_time() - int(lines[2])) >= _START_DIFFERENCE  # a lock being written has no third line
+        except (OSError, ValueError, IndexError, psutil.Error):
+            return
+        if other:
+            lock.unlink(missing_ok=True)
+
+    def stop(self) -> bool:
+        if self.process() is None:
+            return False
+        if not self._stop(self.data, "fast") and self.process() is not None and not self._stop(self.data, "immediate"):
+            raise PostgresError("POSTGRES_NOT_STOPPED")
+        deadline = time.monotonic() + 10
+        while self.process() is not None and time.monotonic() < deadline:
+            time.sleep(0.2)
+        return True
+
+    # -- the password --------------------------------------------------------------------------------------------
+    def accepts(self, port: int, password: str) -> bool:
+        import psycopg
+
+        try:
+            with psycopg.connect(host=HOST, port=port, user=ROLE, password=password, dbname="postgres", connect_timeout=10):
+                return True
+        except psycopg.OperationalError as error:
+            if "authentication failed" in str(error).casefold() or getattr(error, "sqlstate", None) in {"28P01", "28000"}:
+                return False
+            raise PostgresError("POSTGRES_NOT_ANSWERING") from None
+
+    def rotate_password(self, store: CredentialStore, port: int, current: str) -> None:
+        """A new password. It is stored after the server has it: a loss in between is repaired at the next start."""
+        import psycopg
+        from psycopg import sql
+
+        password = credentials.new_secret()
+        try:
+            with psycopg.connect(host=HOST, port=port, user=ROLE, password=current, dbname="postgres", autocommit=True,
+                                 connect_timeout=10) as connection:
+                connection.execute(sql.SQL("ALTER ROLE {} PASSWORD {}").format(sql.Identifier(ROLE),
+                                                                              sql.Literal(scram_verifier(password))))
+        except psycopg.Error:
+            raise PostgresError("POSTGRES_PASSWORD_NOT_CHANGED") from None
+        store.set(credentials.DATABASE, password)
+
+    def reset_password(self, store: CredentialStore) -> None:
+        """For a lost password: single-user mode, while the server is stopped. Windows allows it only to an account
+        that does not run with administrator rights at this moment."""
+        if self.process() is not None:
+            raise PostgresError("POSTGRES_RUNNING")
+        password = credentials.new_secret()
+        statement = f"ALTER ROLE \"{ROLE}\" PASSWORD '{scram_verifier(password)}';\n"  # base64 and digits only
+        log = self.home / "logs" / "postgres-setup.log"
+        before = log.stat().st_size if log.is_file() else 0
+        status = self._run("postgres", ["--single", "-D", usable_path(self.data), "-c", "exit_on_error=true",
+                                        "-c", "logging_collector=off", "postgres"], given=statement, log=log)
+        written = log.read_bytes()[before:].decode("utf-8", "replace")
+        if re.search(r"administrative permissions", written):
+            raise PostgresError("POSTGRES_NEEDS_NORMAL_RIGHTS")
+        if status != 0 or "ERROR:" in written or "FATAL:" in written:
+            raise PostgresError("POSTGRES_PASSWORD_NOT_CHANGED")
+        store.set(credentials.DATABASE, password)
+
+
+def cluster(home: Path) -> Cluster:
+    return Cluster(home, component())

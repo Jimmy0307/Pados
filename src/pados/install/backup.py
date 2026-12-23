@@ -157,8 +157,9 @@ def created(manifest: dict[str, Any], path: Path) -> dict[str, Any]:
             "bytes": sum(int(item["bytes"]) for item in (*databases, *files))}
 
 
-def create(settings: Settings, destination: Path, *, tools: Tools | None = None) -> dict[str, Any]:
-    """Write a new backup set. A killed run leaves a directory without a manifest, which ``verify`` refuses."""
+def create(settings: Settings, destination: Path, *, tools: Tools | None = None,
+           lanes: frozenset[str] | None = None) -> dict[str, Any]:
+    """Write a new backup set. ``lanes`` limits it to databases that have a schema (``pados.install.update_safety``). A killed run leaves a directory without a manifest, which ``verify`` refuses."""
     client, root = tools or Tools(), destination.resolve()
     stores, missing = stores_of(settings)
     if any(root.is_relative_to(path) for path in stores.values()):
@@ -170,7 +171,7 @@ def create(settings: Settings, destination: Path, *, tools: Tools | None = None)
     except OSError as error:
         raise BackupError(disk_code(error, "BACKUP_NOT_WRITTEN")) from None
     try:
-        return _write_set(settings, client, root, stores, missing)
+        return _write_set(settings, client, root, stores, missing, lanes)
     except BaseException as error:
         shutil.rmtree(root, ignore_errors=True)  # this run created it; half a set is of no use to anyone
         if isinstance(error, OSError):
@@ -179,9 +180,10 @@ def create(settings: Settings, destination: Path, *, tools: Tools | None = None)
 
 
 def _write_set(settings: Settings, client: Tools, root: Path, stores: dict[str, Path],
-               missing: list[str]) -> dict[str, Any]:
+               missing: list[str], only: frozenset[str] | None) -> dict[str, Any]:
     databases = []
     lanes, absent = lanes_of(settings, databases_of(settings))
+    lanes = {lane: name for lane, name in lanes.items() if only is None or lane in only}
     for lane, database in lanes.items():
         dump = root / f"{lane}.dump"
         revision = revision_of(settings, database)

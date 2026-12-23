@@ -1,0 +1,170 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""The private PostgreSQL, with real servers in temporary folders. They run only where the component was built
+(``python packages/installer/build_postgres.py``); the rules that need no server run everywhere."""
+from __future__ import annotations
+
+import os
+import socket
+from collections.abc import Iterator
+from pathlib import Path
+
+import psutil
+import psycopg
+import pytest
+
+from pados.install import credentials, local_postgres
+from pados.install.credentials import FileStore
+from pados.install.local_postgres import Cluster, Component, PostgresError
+
+BUILT = Path(__file__).resolve().parents[2] / "packages" / "installer" / "build" / "postgres"
+needs_component = pytest.mark.skipif(os.name != "nt" or not (BUILT / "component.json").is_file(),
+                                     reason="the PostgreSQL component is not built")
+
+
+def test_the_verifier_is_the_one_of_the_standard() -> None:
+    """The example of RFC 7677 (SCRAM-SHA-256): user "pencil", 4096 rounds."""
+    import base64
+
+    value = local_postgres.scram_verifier("pencil", base64.b64decode("W22ZaJ0SNY7soEsUEjb6gQ=="))
+    assert value == ("SCRAM-SHA-256$4096:W22ZaJ0SNY7soEsUEjb6gQ==$WG5d8oPm3OtcPnkdi4Uo7BkeZkBFzpcXkuLmtbsT4qY="
+                     ":wfPLwcE6nTWhTAmQ7tl2KeoiWGPlZqQxSrmfPwDl2dU=")
+
+
+def test_a_port_in_use_is_not_chosen() -> None:
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        busy = int(taken.getsockname()[1])
+        assert local_postgres.free_port(busy) != busy
+    assert local_postgres.free_port(busy) == busy
+
+
+def test_without_the_component_there_is_a_clear_code(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    for value in ("", "relative/postgres", str(tmp_path)):
+        monkeypatch.setenv(local_postgres.COMPONENT_VARIABLE, value)
+        with pytest.raises(PostgresError, match="POSTGRES_COMPONENT_MISSING"):
+            local_postgres.component()
+
+
+def test_data_of_another_major_version_is_never_overwritten(tmp_path: Path) -> None:
+    older = tmp_path / "data" / "postgres" / "17"
+    older.mkdir(parents=True)
+    (older / "PG_VERSION").write_text("17", encoding="ascii")
+
+    class Newer(Component):
+        major = "18"  # type: ignore[assignment]
+
+    with pytest.raises(PostgresError, match="POSTGRES_OTHER_VERSION_PRESENT"):
+        Cluster(tmp_path, Newer(tmp_path)).create(credentials.file_store(tmp_path), 0)
+    assert [path.name for path in older.parent.iterdir()] == ["17"]
+
+
+def test_a_lock_file_of_another_program_is_not_our_server(tmp_path: Path) -> None:
+    class Any18(Component):
+        major = "18"  # type: ignore[assignment]
+
+    cluster = Cluster(tmp_path, Any18(tmp_path))
+    cluster.data.mkdir(parents=True)
+    (cluster.data / "postmaster.pid").write_text(f"{os.getpid()}\nx\n1\n5432\n", encoding="ascii")
+    assert cluster.process() is None and cluster.stop() is False
+
+
+@pytest.fixture(scope="module", params=["plain", "with space 使用者"])
+def made(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[Cluster, FileStore]]:
+    home = tmp_path_factory.mktemp("pg") / str(request.param)
+    cluster, store = Cluster(home, Component(BUILT)), credentials.file_store(home)
+    cluster.create(store, local_postgres.free_port())
+    yield cluster, store
+    cluster.stop()
+
+
+def _connect(cluster: Cluster, store: FileStore, port: int, **other: str) -> psycopg.Connection[tuple[object, ...]]:
+    password = store.get(credentials.DATABASE)
+    options = {"host": "127.0.0.1", "user": "pados", "password": password or "", "dbname": "postgres"} | other
+    return psycopg.connect(port=port, autocommit=True, connect_timeout=5, **options)  # type: ignore[arg-type]
+
+
+@needs_component
+def test_the_component_is_the_one_that_was_built() -> None:
+    Component(BUILT).verify()
+
+
+@needs_component
+def test_only_the_role_of_pados_gets_in_and_it_is_no_superuser(made: tuple[Cluster, FileStore]) -> None:
+    cluster, store = made
+    port = cluster.start(0)
+    with _connect(cluster, store, port) as connection:
+        row = connection.execute("SELECT rolsuper, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname = 'pados'").fetchone()
+        assert row == (False, True, False)
+        shown = {name: connection.execute(f"SHOW {name}").fetchone() for name in
+                 ("listen_addresses", "password_encryption", "data_checksums", "server_encoding")}
+        assert shown == {"listen_addresses": ("127.0.0.1",), "password_encryption": ("scram-sha-256",),
+                         "data_checksums": ("on",), "server_encoding": ("UTF8",)}
+        connection.execute("DROP DATABASE IF EXISTS pados_try")
+        connection.execute("CREATE DATABASE pados_try")
+    with _connect(cluster, store, port, dbname="pados_try") as connection:
+        connection.execute("CREATE EXTENSION vector")
+        connection.execute("CREATE EXTENSION pgcrypto")
+        assert connection.execute("SELECT '[1,2]'::vector <-> '[1,3]'::vector").fetchone() == (1.0,)
+    for wrong in ({"password": "wrong"}, {"user": "postgres"}):
+        with pytest.raises(psycopg.OperationalError):
+            _connect(cluster, store, port, **wrong)
+    assert {item.laddr.ip for item in psutil.Process(cluster.process()[0]).net_connections() if item.status == "LISTEN"} \
+        == {"127.0.0.1"}  # type: ignore[index]
+
+
+@needs_component
+def test_stop_start_and_a_port_that_was_taken(made: tuple[Cluster, FileStore]) -> None:
+    cluster, store = made
+    port = cluster.start(0)
+    assert cluster.start(port) == port  # already running
+    assert cluster.stop() is True and cluster.process() is None and cluster.stop() is False
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", port))
+        taken.listen()
+        other = cluster.start(port)
+        assert other != port
+    _connect(cluster, store, other).close()
+
+
+@needs_component
+def test_data_survives_a_crash(made: tuple[Cluster, FileStore]) -> None:
+    cluster, store = made
+    port = cluster.start(0)
+    with _connect(cluster, store, port) as connection:
+        connection.execute("DROP DATABASE IF EXISTS pados_kept")
+        connection.execute("CREATE DATABASE pados_kept")
+    with _connect(cluster, store, port, dbname="pados_kept") as connection:
+        connection.execute("CREATE TABLE kept (n int)")
+        connection.execute("INSERT INTO kept VALUES (7)")
+    running = cluster.process()
+    assert running is not None
+    server = psutil.Process(running[0])
+    family = [server, *server.children(recursive=True)]
+    for process in family:
+        process.kill()
+    psutil.wait_procs(family, timeout=20)
+    assert cluster.process() is None
+    with _connect(cluster, store, cluster.start(port), dbname="pados_kept") as connection:
+        assert connection.execute("SELECT n FROM kept").fetchone() == (7,)
+
+
+@needs_component
+def test_a_rotated_and_a_lost_password(made: tuple[Cluster, FileStore]) -> None:
+    cluster, store = made
+    port = cluster.start(0)
+    first = store.get(credentials.DATABASE) or ""
+    cluster.rotate_password(store, port, first)
+    second = store.get(credentials.DATABASE) or ""
+    assert not cluster.accepts(port, first) and cluster.accepts(port, second)
+    with pytest.raises(PostgresError, match="POSTGRES_RUNNING"):
+        cluster.reset_password(store)
+    cluster.stop()
+    store.remove(credentials.DATABASE)
+    cluster.reset_password(store)
+    port = cluster.start(port)
+    third = store.get(credentials.DATABASE) or ""
+    assert cluster.accepts(port, third) and not cluster.accepts(port, second)
+    texts = b"".join(path.read_bytes() for folder in (cluster.home / "logs", cluster.data / "log")
+                     for path in folder.glob("*"))
+    assert not any(secret.encode() in texts for secret in (first, second, third))

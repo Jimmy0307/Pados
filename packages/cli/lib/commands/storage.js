@@ -3,6 +3,7 @@
 // pados.operations.backup_sets decide; this file only passes the arguments on).
 
 const { PadosError } = require('../errors');
+const { withDatabase } = require('../database');
 const { activeRuntime, runPython } = require('../runtime');
 const { write } = require('../output');
 
@@ -45,7 +46,8 @@ function text(result) {
 
 async function run(ctx) {
   const args = storageArguments(ctx.positionals, ctx.flags);
-  const { json } = runPython(activeRuntime(ctx.home, ctx.env), ctx.home, args, { env: ctx.env, timeoutMs: TIMEOUT_MS });
+  const runtime = activeRuntime(ctx.home, ctx.env);
+  const { json } = await withDatabase(ctx, runtime, () => runPython(runtime, ctx.home, args, { env: ctx.env, timeoutMs: TIMEOUT_MS }));
   if (json.ok !== true) throw new PadosError('STORAGE_FAILED', { cause: `${json.message} (${json.code})`, details: json });
   write(ctx.json ? JSON.stringify(json, null, 2) : text(json));
   return 0;
