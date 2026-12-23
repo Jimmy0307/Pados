@@ -195,6 +195,7 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     ("POST", "/control/chat/conversations/{conversation_id}/summary"): _STATE,  # once; the same text again changes nothing
     ("POST", "/control/chat/conversations/{conversation_id}/pictures"): _STATE,  # the same picture again is the same row
     ("POST", "/control/chat/conversations/{conversation_id}/picture-files"): _STATE,
+    ("POST", "/control/chat/conversations/{conversation_id}/made-pictures"): _RECONCILE,  # each asks the model again
     ("POST", "/control/chat/pictures/{picture_id}/discard"): _STATE,
     ("POST", "/control/model-downloads/offer"): _NO_WRITE,  # asks the publisher
     ("POST", "/control/model-downloads"): _STATE,  # one at a time; the same start continues the same download

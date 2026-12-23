@@ -36,6 +36,7 @@ ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
 LOCAL_KINDS = ("ollama", "llama_cpp", "llama_cpp_native", "openai_compatible", "mlx_openai_compatible")
 GATEWAY_KIND = "enterprise_gateway"
 NATIVE_KIND = "llama_cpp_native"
+IMAGE_KIND = "openai_compatible"
 ProviderKind = Literal["ollama", "llama_cpp", "llama_cpp_native", "openai_compatible", "mlx_openai_compatible",
                        "enterprise_gateway"]
 SESSION_PROVIDER_ID = "exclusive-session"  # the model of a running exclusive session; never a setup entry
@@ -77,15 +78,18 @@ class RuntimeLaunch(BaseModel):
 
     executable: str = Field(max_length=400)
     model: str = Field(max_length=400)
+    projector: str | None = Field(default=None, max_length=400)  # the file with which the model sees pictures
     context_tokens: int = Field(default=8192, ge=512, le=262_144)
     gpu_layers: int | Literal["auto", "all"] = "auto"
     cpu_moe_layers: int | None = Field(default=None, ge=0, le=512)
     threads: int | None = Field(default=None, ge=1, le=256)
     ready_timeout_seconds: int = Field(default=600, ge=5, le=3600)
 
-    @field_validator("executable", "model")
+    @field_validator("executable", "model", "projector")
     @classmethod
-    def local_file(cls, value: str) -> str:
+    def local_file(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         if "\x00" in value or not Path(value).is_absolute() or value.startswith(("\\\\", "//")):
             raise ValueError("PROVIDER_LAUNCH_PATH_MUST_BE_LOCAL_ABSOLUTE")
         return value
@@ -110,6 +114,8 @@ class ProviderSettings(BaseModel):
     # llama.cpp reports a file path but no digest. PADOS hashes the served file itself, only inside this directory.
     artifact_root: str | None = Field(default=None, max_length=400)
     launch: RuntimeLaunch | None = None
+    # The model this server makes pictures with (/v1/images/generations). None: PADOS never asks it for one.
+    image_model: str | None = Field(default=None, min_length=1, max_length=160)
 
     @field_validator("auth_env")
     @classmethod
@@ -136,6 +142,8 @@ class ProviderSettings(BaseModel):
             raise ValueError("PROVIDER_ARTIFACT_ROOT_MUST_BE_ABSOLUTE")
         if self.launch is not None and loopback_port(self.endpoint) is None:
             raise ValueError("PROVIDER_LAUNCH_NEEDS_A_LOOPBACK_ENDPOINT")
+        if self.image_model is not None and (self.kind != IMAGE_KIND or loopback_port(self.endpoint) is None):
+            raise ValueError("PROVIDER_IMAGES_ONLY_FROM_A_SERVER_ON_THIS_COMPUTER")
         return self
 
     @model_validator(mode="after")

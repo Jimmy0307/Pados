@@ -66,10 +66,11 @@ export type Suggestion = {
 export const suggestModel = (auth: ControlAuth, projectId: string, task: Task, tokens: number, f?: Fetcher) =>
   controlRequest<Suggestion>(`/control/chat/model-suggestion?project_id=${id(projectId)}&task=${task}&context_tokens=${tokens}`, auth, {}, f);
 
-export type CloudRequest = { question: string; message_id: string | null; mode: ContextMode; documents: string[]; knowledge_documents: string[]; task: Task | null };
+export type CloudRequest = { question: string; message_id: string | null; mode: ContextMode; documents: string[]; knowledge_documents: string[]; pictures: string[]; task: Task | null };
 export type CloudOffer = {
   offer_id: string; provider_id: string; provider_name: string; model: string; destination: string;
-  leaves: { earlier_turns: number; summary: boolean; estimated_tokens: number; documents: string[]; left_out: number };
+  leaves: { earlier_turns: number; summary: boolean; estimated_tokens: number; documents: string[]; left_out: number;
+    pictures?: { id: string; name: string; width: number; height: number }[] };
   classification: { project: string; highest_that_may_leave: string; permitted: boolean };
   cost: { basis: "ESTIMATED" | "UNKNOWN"; currency: string | null; likely: string | null; most: string | null; used: string | null;
     limit: string | null; limit_currency: string | null; month: string; refusal: string | null };

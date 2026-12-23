@@ -130,7 +130,7 @@ def runtime_config(item: ProviderSettings) -> RuntimeConfig:
     if item.launch is None or port is None:
         raise LifecycleError("RUNTIME_NOT_STARTED_BY_PADOS")
     launch = item.launch
-    return RuntimeConfig(executable=launch.executable, model=launch.model, port=port,
+    return RuntimeConfig(executable=launch.executable, model=launch.model, projector=launch.projector, port=port,
                          context_tokens=launch.context_tokens, gpu_layers=launch.gpu_layers,
                          cpu_moe_layers=launch.cpu_moe_layers, threads=launch.threads,
                          ready_timeout_seconds=launch.ready_timeout_seconds)

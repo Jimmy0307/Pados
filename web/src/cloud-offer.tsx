@@ -25,6 +25,7 @@ function Offer({ offer, busy, onApprove }: { offer: CloudOffer; busy: boolean; o
       <li>{t("cloud.leaves", { turns: leaves.earlier_turns, tokens: leaves.estimated_tokens })}</li>
       {leaves.summary && <li>{t("cloud.summary")}</li>}
       <li>{leaves.documents.length ? t("cloud.documents", { names: leaves.documents }) : t("cloud.documents.none")}</li>
+      {Boolean(leaves.pictures?.length) && <li data-testid="cloud-pictures">{t("cloud.pictures", { names: (leaves.pictures ?? []).map((item) => item.name) })}</li>}
       <li>{t("cloud.level", { level: offer.classification.project, highest: offer.classification.highest_that_may_leave })}</li>
       <Cost cost={offer.cost} /></ul>
     {offer.cost.refusal ? <p className="control-error" role="alert">{t(reasonKey(offer.cost.refusal))} <code>{offer.cost.refusal}</code></p>

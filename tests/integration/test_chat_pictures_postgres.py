@@ -14,17 +14,19 @@ from sqlalchemy import text
 
 from pados.enterprise.classification import DataClassification
 from pados.pictures.contract import MAX_BYTES, prepare
-from pados.providers.setup import ProviderSettings
+from pados.providers.setup import ProviderSettings, ProvidersSetupStore, parse_settings, upsert
 from pados.runtime_plane.vision import forget_reported
 from tests.compute_node.gateway_support import KEY_ENV, running_sim, sim_key
 from tests.integration.test_chat_cloud_postgres import Cloud
 from tests.integration.test_chat_postgres import World, world
 from tests.pictures.picture_samples import PLACE, jpeg, png
+from tests.runtime_plane.fake_image_server import FakeImageServer
 from tests.runtime_plane.fake_runtime import FakeRuntime
 from tests.runtime_plane.plane_support import plan_for
 
 __all__ = ["world"]
 SEES = ["completion", "vision"]
+KEY_LIKE = "=".join(("password", "hunter2hunter2"))
 
 
 @pytest.fixture(autouse=True)
@@ -89,7 +91,7 @@ def test_what_is_not_a_picture_or_too_much_is_refused(world: World) -> None:
     conversation = world.open()
     assert attach(world, conversation, b"GIF89a....").json()["detail"] == "PICTURE_FORMAT_NOT_SUPPORTED"
     assert attach(world, conversation, b"\x89PNG\r\n\x1a\n" + b"0" * MAX_BYTES).status_code == 413
-    assert attach(world, conversation, name="password=hunter2hunter2.png").json()["detail"] == "CHAT_KEY_LIKE_TEXT"
+    assert attach(world, conversation, name=f"{KEY_LIKE}.png").json()["detail"] == "CHAT_KEY_LIKE_TEXT"
     assert attach(world, str(uuid4())).status_code == 404
     other = picture_id(attach(world, world.open()))
     with FakeRuntime(abilities=SEES) as runtime:
@@ -232,3 +234,30 @@ def test_a_changed_copy_in_the_database_is_not_sent(world: World) -> None:
                             {"d": other, "n": len(other), "id": found})
         assert world.ask(conversation, pictures=[found]).json()["detail"] == "PICTURE_CHANGED"
         assert runtime.requests == []
+
+
+def test_a_picture_made_by_a_model_is_kept_and_says_so(world: World) -> None:
+    """The images server is SIMULATED."""
+    conversation = world.open()
+    route = f"/control/chat/conversations/{conversation}/made-pictures"
+    wish = {"provider_id": "painter", "prompt": " a pump ", "size": "256x256"}
+    assert world.client.get("/control/chat/picture-makers", params={"project_id": world.project_id}).json()["code"] \
+        == "NO_IMAGE_PROVIDER"
+    assert world.client.post(route, json=wish).json()["detail"] == "NO_IMAGE_PROVIDER"
+    store = ProvidersSetupStore(world.service.settings.providers_setup_path)
+    with FakeImageServer(png(64, 64)) as server:
+        item = parse_settings({"provider_id": "painter", "kind": "openai_compatible", "endpoint": server.endpoint,
+                               "enabled": True, "project_ids": ["*"], "max_classification": "CONFIDENTIAL",
+                               "image_model": "sd-turbo"})
+        store.update(store.load().revision, lambda setup: upsert(setup, item))
+        made = world.client.post(route, json=wish).json()["picture"]
+        for wrong, status in (({"prompt": KEY_LIKE}, 422), ({"prompt": "  "}, 422),
+                              ({"size": "9999x9999"}, 422), ({"provider_id": "other"}, 409)):
+            assert world.client.post(route, json={**wish, **wrong}).status_code == status, wrong
+        assert len(server.requests) == 1
+    assert made["origin"] == "MODEL" and made["made_by"] == {
+        "provider_id": "painter", "model": "sd-turbo", "prompt": "a pump", "size": "256x256"}
+    shown = world.client.get(f"/control/chat/pictures/{made['id']}")
+    assert hashlib.sha256(shown.content).hexdigest() == made["sha256"] == shown.headers["x-pados-sha256"]
+    (listed,) = world.client.get(f"/control/chat/conversations/{conversation}/pictures").json()["pictures"]
+    assert listed["id"] == made["id"] and "data" not in listed

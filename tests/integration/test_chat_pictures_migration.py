@@ -30,12 +30,12 @@ def _conversation(engine: Engine) -> str:
                                            "(CAST(:p AS uuid), 'before') RETURNING id::text"), {"p": project}).scalar_one())
 
 
-def _picture(engine: Engine, conversation: str, *, size: int = 3, kind: str = "image/png") -> None:
+def _picture(engine: Engine, conversation: str, *, size: int = 3, kind: str = "image/png", origin: str = "UPLOAD") -> None:
     with engine.begin() as connection:
         connection.execute(text(
             "INSERT INTO chat_pictures(conversation_id, name, origin, media_type, width, height, size_bytes, sha256, "
-            "source_sha256, data) VALUES (CAST(:c AS uuid), 'a.png', 'UPLOAD', :kind, 1, 1, :size, :h, :h, 'abc')"),
-            {"c": conversation, "h": uuid4().hex * 2, "size": size, "kind": kind})
+            "source_sha256, data) VALUES (CAST(:c AS uuid), 'a.png', :origin, :kind, 1, 1, :size, :h, :h, 'abc')"),
+            {"c": conversation, "h": uuid4().hex * 2, "size": size, "kind": kind, "origin": origin})
 
 
 def _count(engine: Engine, table: str) -> int:
@@ -49,7 +49,7 @@ def test_the_table_is_added_bounded_and_dropped_again(engine: Engine) -> None:
     conversation = _conversation(engine)
     _alembic("upgrade", HEAD)
     _picture(engine, conversation)
-    for wrong in ({"size": 4}, {"kind": "image/svg+xml"}):
+    for wrong in ({"size": 4}, {"kind": "image/svg+xml"}, {"origin": "MODEL"}):  # a made picture must say who made it
         with pytest.raises(IntegrityError):
             _picture(engine, conversation, **wrong)  # type: ignore[arg-type]
     with engine.begin() as connection:

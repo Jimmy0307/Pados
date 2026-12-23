@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Pictures in a conversation: attached by a person, kept with it, and removed with it.
+"""Pictures in a conversation: attached by a person or made by a model, kept with it, and removed with it.
 
 A picture is stored after ``pados.pictures`` rebuilt it, so the copy that is shown is the copy that is sent. It goes
 to a model only with the question it was attached to; a later question that is about it needs it attached again. It is
@@ -8,22 +8,28 @@ base knows under a stricter level is refused, also in the moment before it is se
 """
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+from sqlalchemy.orm import Session
 
 from pados.chat import store
 from pados.chat.key_like import is_key_like
 from pados.control.product_errors import require_uuid
 from pados.pictures.contract import MAX_PICTURES, Picture, PictureRefused, verified
 from pados.pictures.intake import Received, list_files, read_file, receive, shown_name
+from pados.runtime_plane import image_generation
+from pados.runtime_plane.calls import CallFailed
+from pados.runtime_plane.image_generation import Wish
 
 if TYPE_CHECKING:
     from pados.chat.service import ChatService
     from pados.runtime_plane.plan import CallPlan
 
-UPLOAD, PROJECT_FILE = "UPLOAD", "PROJECT_FILE"
+UPLOAD, PROJECT_FILE, MODEL = "UPLOAD", "PROJECT_FILE", "MODEL"
 KEPT_AT_MOST, KEPT_BYTES = 40, 64 * 1024 * 1024  # of one conversation
 _SHOWN = ("id", "name", "origin", "media_type", "width", "height", "size_bytes", "sha256", "source_sha256")
 
@@ -69,6 +75,15 @@ class ChatPictures:
         if is_key_like(name):
             self.service.refuse("CHAT_KEY_LIKE_TEXT", 422)
         found: Received = self._refusing(lambda: receive(self.service.settings, data))
+        return self._keep(conversation_id, found, name=name, origin=origin)
+
+    def _room(self, session: Session, conversation_id: str, more: int) -> None:
+        count, size = store.pictures_kept(session, conversation_id)
+        if count >= KEPT_AT_MOST or size + more > KEPT_BYTES:
+            self.service.refuse("CHAT_TOO_MANY_PICTURES")
+
+    def _keep(self, conversation_id: str, found: Received, *, name: str, origin: str,
+              made_by: dict[str, Any] | None = None) -> dict[str, Any]:
         with self.service.sessions() as session:
             conversation = self.service.conversation(session, conversation_id, lock=True)
             level = self.service.level(session, conversation["project_id"])
@@ -78,11 +93,44 @@ class ChatPictures:
             known = store.same_picture(session, conversation["id"], found.picture.sha256, found.source_sha256)
             if known is not None:
                 return known
-            count, size = store.pictures_kept(session, conversation["id"])
-            if count >= KEPT_AT_MOST or size + len(found.picture.data) > KEPT_BYTES:
-                self.service.refuse("CHAT_TOO_MANY_PICTURES")
+            self._room(session, conversation["id"], len(found.picture.data))
             return store.add_picture(session, conversation["id"], name=name, origin=origin, picture=found.picture,
-                                     source_sha256=found.source_sha256)
+                                     source_sha256=found.source_sha256, made_by=made_by)
+
+    def list(self, conversation_id: str) -> list[dict[str, Any]]:
+        with self.service.sessions() as session:
+            return store.list_pictures(session, self.service.conversation(session, conversation_id)["id"])
+
+    # -- made by a model -----------------------------------------------------------------------------------------------
+    def makers(self, project_id: str) -> dict[str, Any]:
+        """The servers of this computer that may make a picture for this project, or why there is none."""
+        with self.service.sessions() as session:
+            level = self.service.level(session, project_id)
+        found, code = image_generation.usable(self.service.settings, project_id, level)
+        return {"code": code, "makers": [{"provider_id": item.provider_id, "model": item.image_model,
+                                          "name": item.display_name or item.provider_id} for item in found]}
+
+    def make(self, conversation_id: str, provider_id: str, wish: Wish) -> dict[str, Any]:
+        """Ask one of them. The result is kept like an attached picture and says which model made it from which words."""
+        prompt = wish.prompt.strip()
+        if not prompt or is_key_like(prompt):
+            self.service.refuse("CHAT_KEY_LIKE_TEXT" if prompt else "PICTURE_WISH_EMPTY", 422)
+        with self.service.sessions() as session:
+            conversation = self.service.conversation(session, conversation_id)
+            level = self.service.level(session, conversation["project_id"])
+            self._room(session, conversation["id"], 0)
+        found, code = image_generation.usable(self.service.settings, conversation["project_id"], level)
+        item = next((one for one in found if one.provider_id == provider_id), None)
+        if item is None:
+            self.service.refuse(code or image_generation.NOT_FOR_PROJECT)
+        try:
+            picture, raw = image_generation.make(item, replace(wish, prompt=prompt), book=self.service.book)
+        except CallFailed as exc:
+            self.service.refuse(exc.code, 502)
+        received = Received(picture, hashlib.sha256(raw).hexdigest())
+        made_by = {"provider_id": item.provider_id, "model": item.image_model, "prompt": prompt, "size": wish.size}
+        name = f"made-by-a-model-{received.source_sha256[:8]}{'.png' if picture.media_type == 'image/png' else '.jpg'}"
+        return self._keep(conversation_id, received, name=name, origin=MODEL, made_by=made_by)
 
     def read(self, picture_id: str) -> Attached:
         with self.service.sessions() as session:

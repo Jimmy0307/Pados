@@ -189,17 +189,17 @@ def usage_of(session: Session, message_ids: list[str]) -> dict[str, dict[str, An
 
 
 # --- pictures (see ``pictures``) --------------------------------------------------------------------------------------
-_PICTURE = ("id::text, conversation_id::text, name, origin, media_type, width, height, size_bytes, sha256, source_sha256, "
+_PICTURE = ("id::text, conversation_id::text, name, origin, made_by, media_type, width, height, size_bytes, sha256, source_sha256, "
             "created_at")
 
 
 def add_picture(session: Session, conversation_id: str, *, name: str, origin: str, picture: Picture,
-                source_sha256: str) -> dict[str, Any]:
+                source_sha256: str, made_by: dict[str, Any] | None = None) -> dict[str, Any]:
     return dict(session.execute(text(
         "INSERT INTO chat_pictures(conversation_id, name, origin, media_type, width, height, size_bytes, sha256, "
-        "source_sha256, data) VALUES (CAST(:c AS uuid), :name, :origin, :type, :width, :height, :size, :sha, :source, "
-        f":data) RETURNING {_PICTURE}"),
-        {"c": conversation_id, "name": name, "origin": origin, "type": picture.media_type, "width": picture.width,
+        "source_sha256, data, made_by) VALUES (CAST(:c AS uuid), :name, :origin, :type, :width, :height, :size, :sha, "
+        f":source, :data, CAST(:made AS jsonb)) RETURNING {_PICTURE}"),
+        {"made": json.dumps(made_by) if made_by else None, "c": conversation_id, "name": name, "origin": origin, "type": picture.media_type, "width": picture.width,
          "height": picture.height, "size": len(picture.data), "sha": picture.sha256, "source": source_sha256,
          "data": picture.data}).mappings().one())
 
@@ -209,6 +209,13 @@ def same_picture(session: Session, conversation_id: str, sha256: str, source_sha
                                "AND sha256 = :sha AND source_sha256 = :source"),
                           {"c": conversation_id, "sha": sha256, "source": source_sha256}).mappings().first()
     return dict(row) if row else None
+
+
+def list_pictures(session: Session, conversation_id: str) -> list[dict[str, Any]]:
+    """Without their bytes, the oldest first."""
+    return [dict(row) for row in session.execute(text(
+        f"SELECT {_PICTURE} FROM chat_pictures WHERE conversation_id = CAST(:c AS uuid) ORDER BY created_at, id"),
+        {"c": conversation_id}).mappings()]
 
 
 def pictures_kept(session: Session, conversation_id: str) -> tuple[int, int]:

@@ -3,7 +3,8 @@
 
 SESSION SCOPES: a paired browser may attach, see and take back a picture and check whether a model sees one, because it
 may already ask the same models the same way. A check of a gateway model is a paid call and stays within the spending
-limit, like a question.
+limit, like a question. It may ask for a made picture: only a server on this computer that the owner named and enabled
+with the control token can make one.
 """
 # No ``from __future__ import annotations``: FastAPI must see the annotations built from the local ``control_auth``.
 from collections.abc import Callable
@@ -17,6 +18,7 @@ from pados.chat.service import ChatService
 from pados.file_response import file_response
 from pados.pictures.contract import PictureRefused
 from pados.pictures.intake import read_stream
+from pados.runtime_plane.image_generation import MAX_PROMPT_CHARS, Size, Wish
 
 Run = Callable[[Callable[[], dict[str, Any]]], dict[str, Any]]
 
@@ -25,6 +27,14 @@ class PictureFile(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     path: str = Field(min_length=1, max_length=400)
+
+
+class PictureWish(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider_id: str = Field(max_length=40)
+    prompt: str = Field(min_length=1, max_length=MAX_PROMPT_CHARS)
+    size: Size = "512x512"
 
 
 class PictureCheck(BaseModel):
@@ -41,6 +51,21 @@ def register_picture_routes(app: FastAPI, service: ChatService, *, control_auth:
     @app.get("/control/chat/picture-files")
     def chat_picture_files(project_id: Annotated[str, Query(max_length=40)], _: ControlAuth) -> object:
         return run(lambda: service.pictures.files(project_id))
+
+    @app.get("/control/chat/conversations/{conversation_id}/pictures")
+    def chat_pictures(conversation_id: str, _: ControlAuth) -> object:
+        """Every picture of the conversation, also one that no question used yet."""
+        return run(lambda: {"pictures": service.pictures.list(conversation_id)})
+
+    @app.get("/control/chat/picture-makers")
+    def chat_picture_makers(project_id: Annotated[str, Query(max_length=40)], _: ControlAuth) -> object:
+        return run(lambda: service.pictures.makers(project_id))
+
+    @app.post("/control/chat/conversations/{conversation_id}/made-pictures")
+    def chat_picture_make(conversation_id: str, payload: PictureWish, _: ControlAuth) -> object:
+        """Answers when the server on this computer has made it, at the latest after the provider's own timeout."""
+        wish = Wish(payload.prompt, payload.size)
+        return run(lambda: {"picture": service.pictures.make(conversation_id, payload.provider_id, wish)})
 
     @app.post("/control/chat/conversations/{conversation_id}/pictures")
     async def chat_picture_attach(conversation_id: str, request: Request, _: ControlAuth,

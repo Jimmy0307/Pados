@@ -71,6 +71,8 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/chat/messages/{message_id}/stream",  # a view of a saved answer
     "/control/chat/model-suggestion",  # a suggestion with its reasons; changes nothing
     "/control/chat/models",
+    "/control/chat/conversations/{conversation_id}/pictures",
+    "/control/chat/picture-makers",
     "/control/chat/picture-files",  # names and sizes of the picture files in the project folder
     "/control/chat/pictures/{picture_id}",  # a picture of a conversation the browser may read
     "/control/exclusive-inference",  # the running session and what to type; starting it has no route at all
@@ -100,6 +102,7 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/model-prices",
     "/control/model-usage",
     "/control/models",  # carries the commands for the terminal; measures and authorizes nothing
+    "/control/picture-features",  # what works here with pictures and downloads, and why not
     "/control/projects",
     "/control/projects/{project_id}",
     "/control/projects/{project_id}/activity",
@@ -168,6 +171,7 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/chat/conversations/{conversation_id}/continue",  # a new conversation; the first one is not changed
     "/control/chat/conversations/{conversation_id}/cloud-approval",  # one question, only to an already authorized model
     "/control/chat/conversations/{conversation_id}/cloud-offer",  # shows what an approval would send; sends nothing
+    "/control/chat/conversations/{conversation_id}/made-pictures",  # by a server of this computer that the owner enabled
     "/control/chat/conversations/{conversation_id}/messages",
     "/control/chat/conversations/{conversation_id}/picture-files",  # copies one picture file of the project
     "/control/chat/conversations/{conversation_id}/pictures",

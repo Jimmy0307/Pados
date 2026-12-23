@@ -76,6 +76,13 @@ class ModelDownloads:
         home = Path(settings.providers_setup_path).resolve().parent
         self.records, self.files = home / "model-downloads", home / "models"
 
+    def shown_folder(self) -> str:
+        """Where GGUF files arrive, with ``~`` for the home folder: a paired browser need not learn the account's name."""
+        try:
+            return str(Path("~") / self.files.relative_to(Path.home()))
+        except ValueError:
+            return str(self.files)
+
     # -- what it would be ----------------------------------------------------------------------------------------------
     def _offer(self, wanted: Wanted) -> Offer:
         if (wanted.model is None) == (wanted.url is None):
@@ -131,6 +138,10 @@ class ModelDownloads:
     def _shown(self, record: dict[str, Any]) -> dict[str, Any]:
         state = INTERRUPTED if record["state"] == RUNNING and not self._working() else record["state"]
         return {key: value for key, value in {**record, "state": state}.items() if key != "schema"}
+
+    def list_shown(self) -> list[dict[str, Any]]:
+        """For the page: without the path of the file and without the account that asked for it."""
+        return [{key: value for key, value in item.items() if key not in ("file", "started_by")} for item in self.list()]
 
     def read(self, download_id: str) -> dict[str, Any]:
         found = _load(self._path(download_id))

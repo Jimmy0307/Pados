@@ -2,8 +2,8 @@
 """Model downloads for the models page, behind the single ``control_auth``.
 
 SESSION SCOPES (``src/pados/identity/scopes.py``): a paired browser may see the downloads. Asking a publisher, starting
-and cancelling stay with the control token: they contact an address that the caller names and fill this computer's disk.
-The page shows a paired browser the command for the terminal instead.
+and cancelling need the control token, because they contact an address that the caller names and fill this computer's
+disk. The page shows a paired browser the command for the terminal instead.
 """
 # No ``from __future__ import annotations``: FastAPI must see the annotations built from the local ``control_auth``.
 from collections.abc import Callable
@@ -16,7 +16,7 @@ from pados.config import Settings
 from pados.model_downloads.https import DownloadRefused
 from pados.model_downloads.service import ModelDownloads, Wanted
 
-ROOT = "/control/model-downloads"
+ROOT, BY_OWNER = "/control/model-downloads", "control-token"
 
 
 class DownloadWanted(BaseModel):
@@ -51,7 +51,7 @@ def register_download_routes(app: FastAPI, settings: Settings, *, control_auth: 
 
     @app.get(ROOT)
     def model_downloads(_: ControlAuth) -> object:
-        return run(lambda: {"downloads": desk.list()})
+        return run(lambda: {"downloads": desk.list_shown()})
 
     @app.post(ROOT + "/offer")
     def model_download_offer(payload: DownloadWanted, _: ControlAuth) -> object:
@@ -60,7 +60,7 @@ def register_download_routes(app: FastAPI, settings: Settings, *, control_auth: 
 
     @app.post(ROOT)
     def model_download_start(payload: DownloadStart, _: ControlAuth) -> object:
-        return run(lambda: {"download": desk.start(payload.wanted(), payload.offer_id, by="control-token")})
+        return run(lambda: {"download": desk.start(payload.wanted(), payload.offer_id, by=BY_OWNER)})
 
     @app.post(ROOT + "/{download_id}/cancel")
     def model_download_cancel(download_id: str, _: ControlAuth) -> object:

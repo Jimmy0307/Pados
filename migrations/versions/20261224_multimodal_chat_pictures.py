@@ -1,4 +1,4 @@
-"""Pictures that a person attached to a conversation (chat_pictures).
+"""Pictures of a conversation: attached by a person, or made by a model (chat_pictures).
 
 Revision ID: 20261224_multimodal
 Revises: 20261224_0026
@@ -26,7 +26,8 @@ def upgrade() -> None:
           id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
           conversation_id uuid NOT NULL REFERENCES chat_conversations(id) ON DELETE CASCADE,
           name varchar(200) NOT NULL,
-          origin varchar(12) NOT NULL CHECK (origin IN ('UPLOAD', 'PROJECT_FILE')),
+          origin varchar(12) NOT NULL CHECK (origin IN ('UPLOAD', 'PROJECT_FILE', 'MODEL')),
+          made_by jsonb,
           media_type varchar(20) NOT NULL CHECK (media_type IN ('image/png', 'image/jpeg')),
           width integer NOT NULL CHECK (width >= 1),
           height integer NOT NULL CHECK (height >= 1),
@@ -35,6 +36,7 @@ def upgrade() -> None:
           source_sha256 char(64) NOT NULL CHECK (source_sha256 ~ '^[0-9a-f]{64}$'),
           data bytea NOT NULL,
           created_at timestamptz NOT NULL DEFAULT now(),
+          CONSTRAINT ck_chat_pictures_made_by CHECK ((origin = 'MODEL') = (made_by IS NOT NULL)),
           CONSTRAINT ck_chat_pictures_size CHECK (octet_length(data) = size_bytes),
           CONSTRAINT uq_chat_pictures_content UNIQUE (conversation_id, sha256, source_sha256)
         )

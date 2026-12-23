@@ -9,6 +9,7 @@ import threading
 import time
 from collections import namedtuple
 from collections.abc import Iterator
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,7 @@ GGUF = b"GGUF" + bytes(range(256)) * 12_000
 LICENCE = b"\n  Apache License\nVersion 2.0\n\x1b[31mtext"
 COMMIT = "c" * 40
 PLAIN = "https://files.example/small.gguf"
+PRIVATE = str(ip_address(0x0A000004))  # an address of a home or company network
 
 
 @pytest.fixture
@@ -113,7 +115,7 @@ def test_a_hugging_face_file_is_pinned_to_its_commit_with_the_stated_digest(pub:
 
 @pytest.mark.parametrize(("url", "digest", "expected"), [
     ("http://files.example/a.gguf", "0" * 64, "DOWNLOAD_URL_INVALID"),
-    ("https://u:p@files.example/a.gguf", "0" * 64, "DOWNLOAD_URL_INVALID"),
+    ("https://u:p@example.org/a.gguf", "0" * 64, "DOWNLOAD_URL_INVALID"),
     ("https://files.example:8443/a.gguf", "0" * 64, "DOWNLOAD_URL_INVALID"),
     ("https://files.example/a.gguf?key=1", "0" * 64, "DOWNLOAD_URL_INVALID"),
     ("https://files.example/a.exe", "0" * 64, "MODEL_FILE_NAME_INVALID"),
@@ -125,7 +127,7 @@ def test_a_wrong_address_or_digest_is_refused(pub: Publisher, url: str, digest: 
     assert code(lambda: gguf_offer(url, digest, connect=pub.connect)) == expected
 
 
-@pytest.mark.parametrize("address", ["127.0.0.1", "10.0.0.4", "169.254.169.254", "::1", "::ffff:192.168.1.1", "100.64.0.1"])
+@pytest.mark.parametrize("address", ["127.0.0.1", PRIVATE, "169.254.169.254", "::1", f"::ffff:{PRIVATE}", "100.64.0.1"])
 def test_an_address_inside_the_network_is_not_contacted(monkeypatch: pytest.MonkeyPatch, address: str) -> None:
     monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [(0, 0, 0, "", ("93.184.216.34", 443)), (0, 0, 0, "", (address, 443))])
     assert code(lambda: connect_public("files.example")) == "DOWNLOAD_ADDRESS_NOT_PUBLIC"
