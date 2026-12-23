@@ -23,6 +23,7 @@ MAX_TOTAL_BYTES = 128 * 1024 * 1024
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 _P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
+_MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
 _S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 _REL = "{http://schemas.openxmlformats.org/package/2006/relationships}Relationship"
@@ -93,7 +94,9 @@ def read_office(data: bytes, media_type: str) -> dict[str, Any]:
     package = _Package(data)
     for part, reader in (("word/document.xml", _docx), ("ppt/presentation.xml", _pptx), ("xl/workbook.xml", _xlsx)):
         if part in package.names:
-            return {**reader(package, part), "not_read": package.not_read()}
+            result = reader(package, part)
+            read = set(result.pop("read", ()))
+            return {**result, "not_read": [label for label in package.not_read() if label not in read]}
     raise ReadError("OFFICE_FORMAT_UNSUPPORTED")
 
 
@@ -130,15 +133,59 @@ def _docx(package: _Package, part: str) -> dict[str, Any]:
 
 
 # -- PowerPoint ----------------------------------------------------------------------------------------------------
+_FURNITURE = {"sldNum", "dt", "ftr", "hdr", "sldImg"}  # slide number, date, footer: the same on every slide
+
+
+def _slide_shapes(node: ET.Element) -> Iterator[tuple[str, ET.Element]]:
+    """(placeholder type, shape or table) in document order. Of two versions of one shape only the first is read."""
+    for item in node:
+        if item.tag == f"{_MC}AlternateContent":
+            choice = item.find(f"{_MC}Choice")
+            yield from _slide_shapes(choice) if choice is not None else ()
+        elif item.tag == f"{_P}grpSp":
+            yield from _slide_shapes(item)
+        elif item.tag in (f"{_P}sp", f"{_P}graphicFrame"):
+            holder = item.find(f"{_P}nvSpPr/{_P}nvPr/{_P}ph")
+            yield holder.get("type", "obj") if holder is not None else "", item
+
+
+def _slide_text(node: ET.Element) -> str:
+    marks = {f"{_A}br": "\n", f"{_A}tab": "\t"}
+    lines = ("".join(run.text or "" if run.tag == f"{_A}t" else marks.get(run.tag, "") for run in paragraph.iter())
+             for paragraph in node.iter(f"{_A}p"))
+    return "\n".join(line for line in lines if line.strip())
+
+
+def _slide(root: ET.Element) -> tuple[str, str]:
+    """(title, all text)."""
+    tree = root.find(f"{_P}cSld/{_P}spTree")
+    if tree is None:
+        return "", _slide_text(root)
+    title, parts = "", []
+    for holder, shape in _slide_shapes(tree):
+        rows = [" | ".join(_slide_text(cell).replace("\n", " ") for cell in row.findall(f"{_A}tc")) for row in shape.iter(f"{_A}tr")]
+        text = "\n".join(rows) if rows else _slide_text(shape)
+        if holder in ("title", "ctrTitle") and not title:
+            title = " ".join(text.split())
+        if text and holder not in _FURNITURE:
+            parts.append(text)
+    return title, "\n".join(parts)
+
+
 def _pptx(package: _Package, part: str) -> dict[str, Any]:
-    targets, blocks = package.targets(part), []
+    targets, blocks, noted = package.targets(part), [], set()
     for number, slide in enumerate(package.xml(part).iter(f"{_P}sldId"), start=1):
         name = targets.get(str(slide.get(f"{_R}id")))
         if name is None:
             raise ReadError("OFFICE_FILE_DAMAGED")
-        lines = ["".join(run.text or "" for run in paragraph.iter(f"{_A}t")) for paragraph in package.xml(name).iter(f"{_A}p")]
-        blocks.append({"at": f"slide {number}", "text": "\n".join(line for line in lines if line)})
-    return {"format": "pptx", "blocks": blocks}
+        root = package.xml(name)
+        title, text = _slide(root)
+        pages = [target for target in package.targets(name).values() if "/notesSlides/" in f"/{target}"]
+        noted.update(pages)
+        blocks.append({"at": f"slide {number}", "text": text, "title": title, "hidden": root.get("show") in ("0", "false"),
+                       "notes": "\n".join(notes for page in pages if (notes := _slide(package.xml(page))[1]))})
+    all_notes = {item for item in package.names if "/notesSlides/" in f"/{item}" and not item.endswith(".rels")}
+    return {"format": "pptx", "blocks": blocks, "read": ["speaker_notes"] if all_notes <= noted else []}
 
 
 # -- Excel ---------------------------------------------------------------------------------------------------------

@@ -21,6 +21,7 @@ MAX_UNITS = 20_000
 MAX_TEXT_CHARS = 24_000_000
 MAX_JSON_DEPTH = 100
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 _HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$")
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
@@ -216,6 +217,22 @@ def parse_docx(data: bytes) -> Parsed:
     return Parsed(units, titles[0] if titles else None, _not_read(result))
 
 
+def parse_pptx(data: bytes) -> Parsed:
+    """One unit for a slide and one for its speaker notes, so that a quotation never mixes the two."""
+    result = _office(data, PPTX)
+    if result["format"] != "pptx":
+        raise ParseRefused("KNOWLEDGE_CONTENT_MISMATCH")
+    units, warnings = [], _not_read(result)
+    for block in result["blocks"]:
+        anchor, section = {"kind": "slide", "slide": int(str(block["at"]).split()[1])}, block["title"][:200] or None
+        units += [Unit(anchor, block["text"], section)] if block["text"].strip() else []
+        units += [Unit({**anchor, "part": "notes"}, block["notes"], section)] if block["notes"].strip() else []
+        if block["hidden"]:
+            warnings.append("HIDDEN_SLIDE_INCLUDED")
+    title = next((block["title"] for block in result["blocks"] if block["title"]), None)
+    return Parsed(units, title, sorted(set(warnings)))
+
+
 def column_name(index: int) -> str:
     """0 -> A, 25 -> Z, 26 -> AA."""
     name, index = "", index + 1
@@ -344,8 +361,8 @@ def parse_json(data: bytes) -> Parsed:
 
 
 PARSERS: dict[str, Callable[[bytes], Parsed]] = {
-    "text": parse_text, "markdown": parse_markdown, "html": parse_html, "docx": parse_docx, "xlsx": parse_xlsx,
-    "csv": parse_csv, "json": parse_json}
+    "text": parse_text, "markdown": parse_markdown, "html": parse_html, "docx": parse_docx, "pptx": parse_pptx,
+    "xlsx": parse_xlsx, "csv": parse_csv, "json": parse_json}
 
 
 def parse(kind: str, data: bytes) -> Parsed:

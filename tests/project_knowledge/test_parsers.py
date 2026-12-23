@@ -8,7 +8,7 @@ import pytest
 
 from pados.project_knowledge.parsers import ParseRefused, parse
 from pados.project_knowledge.units import UNIT_CHARS, anchor_label
-from tests.project_knowledge.files import cell, docx, package, paragraph, xlsx
+from tests.project_knowledge.files import cell, docx, package, paragraph, pptx, shape, xlsx
 
 
 def _labels(kind: str, data: bytes) -> list[tuple[str, str]]:
@@ -48,6 +48,26 @@ def test_docx_blocks_headings_tables_and_unread_macros() -> None:
     assert [(anchor_label(unit.anchor), unit.text) for unit in parsed.units] == [("block 1-3", "Intro\nBody\na | b")]
 
 
+def test_pptx_gives_the_slide_number_and_keeps_speaker_notes_apart() -> None:
+    table = ("<p:graphicFrame><a:tbl><a:tr><a:tc><a:txBody><a:p><a:r><a:t>a</a:t></a:r></a:p></a:txBody></a:tc><a:tc><a:txBody>"
+             "<a:p><a:r><a:t>b</a:t></a:r></a:p></a:txBody></a:tc></a:tr></a:tbl></p:graphicFrame>")
+    data = pptx((shape("Plan", "title") + shape("Body") + table + shape("7", "sldNum"),
+                 shape("Say this", "body") + shape("1", "sldNum") + shape("", "sldImg")), (" ", ""),
+                (f"<p:grpSp>{shape('Inside a group')}</p:grpSp>", ""), hidden=3, ppt__media__image1_dot_png=b"x")
+    parsed = parse("pptx", data)
+    assert parsed.title == "Plan" and parsed.warnings == ["HIDDEN_SLIDE_INCLUDED", "NOT_READ:media"]
+    assert [(anchor_label(unit.anchor), unit.text, unit.section) for unit in parsed.units] == [
+        ("slide 1", "Plan\nBody\na | b", "Plan"), ("slide 1 (speaker notes)", "Say this", "Plan"),
+        ("slide 3", "Inside a group", None)]
+
+
+def test_of_two_versions_of_one_shape_only_one_is_read_and_loose_notes_are_reported() -> None:
+    both = ('<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice>'
+            f"{shape('new')}</mc:Choice><mc:Fallback>{shape('old')}</mc:Fallback></mc:AlternateContent>")
+    parsed = parse("pptx", pptx((both, ""), ppt__notesSlides__notesSlide9_dot_xml=b"<x/>"))
+    assert [unit.text for unit in parsed.units] == ["new"] and parsed.warnings == ["NOT_READ:speaker_notes"]
+
+
 def test_xlsx_gives_sheet_and_range_and_never_evaluates_a_formula() -> None:
     rows = f'<row r="1">{cell("A1", "Name")}{cell("C1", "Sum")}</row><row r="2">{cell("A2", "x")}' \
            f'{cell("C2", "7", "WEBSERVICE(1)")}</row>'
@@ -83,8 +103,13 @@ BOMB = "<!DOCTYPE x [<!ENTITY a 'aaaa'>]>"
     ("docx", package({"word/document.xml": "<a>"}), "KNOWLEDGE_FILE_MALFORMED"),
     ("docx", xlsx(cell("A1", "x")), "KNOWLEDGE_CONTENT_MISMATCH"),
     ("xlsx", xlsx(cell("bad", "x")), "KNOWLEDGE_FILE_MALFORMED"),
+    ("pptx", docx(paragraph("x")), "KNOWLEDGE_CONTENT_MISMATCH"),
+    ("pptx", pptx((shape(""), "")), "KNOWLEDGE_NO_TEXT"),
+    ("pptx", pptx((shape("x"), ""), ppt__slides__slide1_dot_xml=BOMB + "<a/>"), "KNOWLEDGE_XML_REFUSED"),
+    ("pptx", pptx((shape("x"), ""), ppt__slides__slide1_dot_xml=b" " * (65 * 1024 * 1024)), "KNOWLEDGE_EXPANSION_LIMIT"),
+    ("pptx", pptx((shape("x"), shape("y")), ppt__notesSlides__notesSlide1_dot_xml="<a>"), "KNOWLEDGE_FILE_MALFORMED"),
     ("docx", package({"word/document.xml": b" " * (65 * 1024 * 1024)}), "KNOWLEDGE_EXPANSION_LIMIT"),
-], ids=[f"case{number}" for number in range(16)])
+], ids=[f"case{number}" for number in range(21)])
 def test_a_hostile_or_damaged_file_gives_one_closed_code(kind: str, data: bytes, code: str) -> None:
     with pytest.raises(ParseRefused) as refused:
         parse(kind, data)

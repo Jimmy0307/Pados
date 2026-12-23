@@ -24,7 +24,7 @@ from pados.project_knowledge.relationships import NewRelationship, RelationshipT
 from pados.project_knowledge.service import KnowledgeService
 from tests.integration.project_knowledge_support import WordEmbedder, add, new_project, service, start
 from tests.integration.test_sec9_model_call_outside_transaction_postgres import engine  # noqa: F401 - fixture
-from tests.project_knowledge.files import cell, docx, paragraph, xlsx
+from tests.project_knowledge.files import cell, docx, paragraph, pptx, shape, xlsx
 from tests.unit.test_p2_11_pdf_isolation import text_pdf
 
 LEVEL = DataClassification
@@ -50,6 +50,7 @@ def _code(call: Any) -> str:
     ("a.txt", lambda w: f"first\nThe {w} is here.", "lines", "L1-2"),
     ("a.html", lambda w: f"<html><body><p>The {w} is here.</p></body></html>", "lines", "L1"),
     ("a.docx", lambda w: docx(paragraph(f"The {w} is here.")), "blocks", "block 1"),
+    ("a.pptx", lambda w: pptx((shape("Plan", "title"), shape(f"The {w} is here.", "body"))), "slide", "slide 1 (speaker notes)"),
     ("a.xlsx", lambda w: xlsx(f'<row r="1">{cell("A1", w)}</row>'), "cells", "Data!A1"),
     ("a.csv", lambda w: f"name,value\n{w},1\n", "cells", None),
     ("a.json", lambda w: '{"outer": {"inner": "' + w + '"}}', "json", None),
