@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Runs without an open page, and more kinds of work (branch `inc3/execution-path`)
+
+- A run that you approved and started goes on in the server when the browser is closed, and after a restart. The page only
+  shows it. The server approves nothing and stops for a decision, a pause, a cancel or a limit. The monitor and
+  `/health/ready` show its state. `PADOS_STEP_DRIVER_ENABLED=false` turns it off.
+- Cancel ends a running command or model call. Temporary failures of a plan's steps are retried within a limit.
+- **Fixed:** an approved work request was lost when its page was closed. It can now be opened, started or asked for again
+  from the project, the decisions and Problems & recovery.
+- New kinds of work for requests and tasks: documents to Markdown, spreadsheet to CSV, 8D report. Each makes files with a
+  SHA-256 that can be read and saved on the run's page. Packs can register more: `docs/product/WORK_KINDS.md`.
+- A summary can use imported project documents, bound to the approved version.
+- A goal shows its progress, and you can mark it achieved or partly achieved. PADOS never does.
+- **Fixed:** "New work request" made a request that nothing could run. It now opens the working path.
+- Work requests: the web no longer builds the plan. `POST /control/projects/{id}/work-requests` does, on the server.
+- Migration `20261224_0026` (one column with a default).
+
 ### Installed package
 
 - **Fixed:** an installation had no proof database, so no plan could be submitted, approved or run. `pados init` now makes
