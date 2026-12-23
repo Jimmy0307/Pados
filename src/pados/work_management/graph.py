@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import heapq
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 Event = tuple[str, str]  # (task id, "start" | "end")
 
@@ -25,15 +25,18 @@ class Node:
 class TaskGraph:
     nodes: Mapping[str, Node]
     depends_on: Mapping[str, tuple[str, ...]]
+    # Unfinished work of other goals that a task waits for, by the id of the link (``links``).
+    outside: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
     @classmethod
-    def build(cls, nodes: Iterable[Node], edges: Iterable[tuple[str, str]]) -> TaskGraph:
+    def build(cls, nodes: Iterable[Node], edges: Iterable[tuple[str, str]],
+              outside: Mapping[str, tuple[str, ...]] | None = None) -> TaskGraph:
         by_id = {node.id: node for node in nodes}
         depends: dict[str, tuple[str, ...]] = {}
         for task, needed in edges:
             if task in by_id and needed in by_id:
                 depends[task] = (*depends.get(task, ()), needed)
-        return cls(nodes=by_id, depends_on=depends)
+        return cls(nodes=by_id, depends_on=depends, outside=dict(outside or {}))
 
     def children(self) -> dict[str | None, list[str]]:
         result: dict[str | None, list[str]] = {}
@@ -112,6 +115,12 @@ def waiting_for(graph: TaskGraph, task_id: str, done: Iterable[str]) -> list[str
     finished = set(done)
     needed = [item for owner in (task_id, *graph.ancestors(task_id)) for item in graph.depends_on.get(owner, ())]
     return [item for item in dict.fromkeys(needed) if item not in finished]
+
+
+def waiting_outside(graph: TaskGraph, task_id: str) -> list[str]:
+    """The links to unfinished work of other goals that hold this task back, its own and those of the tasks above it."""
+    return list(dict.fromkeys(link for owner in (task_id, *graph.ancestors(task_id))
+                              for link in graph.outside.get(owner, ())))
 
 
 def leaf_dependencies(graph: TaskGraph) -> dict[str, list[str]]:

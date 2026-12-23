@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+"""Early agent role files (P6). NOT WIRED: nothing in the product reads this registry.
+"""
 from dataclasses import dataclass
 from pathlib import Path
 

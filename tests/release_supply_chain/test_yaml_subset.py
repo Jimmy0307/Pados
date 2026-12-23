@@ -41,6 +41,8 @@ def test_block_scalar_chomping_and_folding() -> None:
     ("a: [1,\n  2]\n", "UNTERMINATED_FLOW"),
     ("a: b\n  c\n", "MULTILINE_SCALAR_UNSUPPORTED"),
     ("? a\n: b\n", "UNSUPPORTED_SCALAR"),
+    ("run: pip install --only-binary=:all: -r x.lock\n", "UNSUPPORTED_SCALAR"),  # GitHub refuses the whole file
+    ("a: b:\n", "UNSUPPORTED_SCALAR"),
     ("a: |+\n  x\n", "UNSUPPORTED_BLOCK_SCALAR"),
     ("a: 'open\n", "UNTERMINATED_QUOTE"),
     ("a: \"bad \\q\"\n", "UNSUPPORTED_ESCAPE"),

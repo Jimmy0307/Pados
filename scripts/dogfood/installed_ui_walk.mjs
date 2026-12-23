@@ -14,13 +14,24 @@ const SIZES = [{ name: "wide", width: 1366, height: 900 }, { name: "phone", widt
 
 async function open(page) {
   await page.goto(`${url}/ui/operator.html`);
-  await page.getByRole("button", { name: "Control Center" }).click();
+  await page.locator("#control-nav [data-page]").first().waitFor({ state: "attached" });
 }
 
-async function choose(page, index) {
+/** The pages of the folded "advanced" group are pages too: the walk opens it, so nothing is left out. */
+async function unfold(page) {
+  const fold = page.locator('#control-nav [data-fold="advanced"]');
+  if (await fold.getAttribute("aria-expanded") === "false") await fold.click();
+}
+
+async function openMenu(page) {
   const menu = page.locator("button.nav-menu");
-  if (await menu.isVisible()) await menu.click();
-  const button = page.locator("#control-nav button").nth(index);
+  if (await menu.isVisible() && await menu.getAttribute("aria-expanded") === "false") await menu.click();
+  await unfold(page);
+}
+
+async function choose(page, id) {
+  await openMenu(page);
+  const button = page.locator(`#control-nav [data-page="${id}"]`);
   const label = (await button.innerText()).trim();
   await button.click();
   return label;
@@ -28,7 +39,6 @@ async function choose(page, index) {
 
 async function pair(page) {
   await open(page);
-  await page.getByRole("navigation", { name: "控制中心導覽" }).getByRole("button", { name: "新增工作需求" }).click();
   await page.locator("input[name=pairing-code]").fill(code);
   await page.locator("input[name=device-label]").fill("Installed walk");
   await page.getByRole("button", { name: "配對這個瀏覽器", exact: true }).click();
@@ -39,15 +49,17 @@ async function walk(page, size, problems) {
   await page.setViewportSize(size);
   await open(page);
   const pages = [];
-  const count = await page.locator("#control-nav button").count();
-  for (let index = 0; index < count; index += 1) {
-    const label = await choose(page, index);
+  await openMenu(page);
+  const ids = await page.locator("#control-nav [data-page]").evaluateAll((items) => items.map((item) => item.dataset.page));
+  for (const [index, id] of ids.entries()) {
+    const label = await choose(page, id);
     await page.waitForTimeout(300); // the page starts its requests
     const ready = await page.waitForFunction((loading) => !new RegExp(loading).test(document.body.innerText), LOADING,
       { timeout: 45_000 }).then(() => true, () => false);
     if (!ready) problems.push(`${size.name} ${label}: still loading after 45 s`);
     const seen = await page.evaluate(() => ({
       text: document.body.innerText, over: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
+    if (!page.url().includes(`#/${id}`)) problems.push(`${size.name} ${label}: no address`);
     if (seen.over > 0) problems.push(`${size.name} ${label}: ${seen.over} px too wide`);
     if (seen.text.length < 80) problems.push(`${size.name} ${label}: empty`);
     await page.screenshot({ path: path.join(out, `${size.name}-${String(index + 1).padStart(2, "0")}.png`), fullPage: true });

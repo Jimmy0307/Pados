@@ -160,8 +160,9 @@ def _estimate_tokens(value: str) -> int:
 def _fit_text(value: str, budget: int) -> tuple[str, bool]:
     if _estimate_tokens(value) <= budget:
         return value, False
-    max_chars = max(4, budget * 4)
-    return value[:max_chars].rstrip() + "…", True
+    if budget <= 0:
+        return "", True
+    return value[:budget * 4 - 1].rstrip() + "…", True  # the mark counts too, or the text would be over its budget
 
 
 def _fit_records(
@@ -184,12 +185,8 @@ def _fit_records(
             continue
         bounded, was_truncated = _fit_text(text, remaining)
         item[text_key] = bounded
-        used = _estimate_tokens(bounded)
-        if used > remaining:
-            truncated = True
-            break
         selected.append(item)
-        remaining -= used
+        remaining -= _estimate_tokens(bounded)
         truncated = truncated or was_truncated
     return selected, remaining, truncated
 

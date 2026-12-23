@@ -30,17 +30,9 @@ async function openExtensions(page: Page): Promise<Request[]> {
     requests.push(route.request());
     return route.fulfill({ json: { status: "ok", ...extensions } });
   });
-  await page.goto("/operator.html");
-  await page.getByRole("button", { name: "Control Center" }).click();
-  await openPage(page, "擴充功能");
+  await page.goto("/operator.html#/extensions");
   await expect(page.getByRole("heading", { level: 1, name: "擴充功能" })).toBeVisible();
   return requests;
-}
-
-async function openPage(page: Page, name: string): Promise<void> {
-  const menu = page.locator(".nav-menu"); // on a narrow screen the pages are behind it
-  if (await menu.isVisible()) await menu.click();
-  await page.getByRole("navigation", { name: "控制中心導覽" }).getByRole("button", { name, exact: true }).click();
 }
 
 const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -48,7 +40,7 @@ const overflow = (page: Page) => page.evaluate(() => document.documentElement.sc
 test("shows the real states, a stranger's words as text, and writes nothing", async ({ page }) => {
   const requests = await openExtensions(page);
   const servers = page.getByTestId("extensions-servers");
-  await expect(servers.getByText("AUTHORISED", { exact: true })).toBeVisible();
+  await expect(servers.locator('[data-code="AUTHORISED"]').first()).toBeVisible();
   await expect(servers).toContainText("重新核准之前不能使用");
   await expect(servers).toContainText("<img src=x onerror=alert(1)>");
   await expect(servers.locator("img")).toHaveCount(0);

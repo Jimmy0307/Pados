@@ -7,21 +7,26 @@ the one place that translates the generic ``ExecutionConfig`` into runtime reque
 configuration must equal the bound one, otherwise the call is refused (``MEASURED_EXECUTION_CONFIG_NOT_APPLIED``).
 
 A runtime that keeps failing is left alone for a while: after three dependency failures with no success between them, calls to that
-endpoint are refused (``LOCAL_RUNTIME_CIRCUIT_OPEN``) until one trial call succeeds. No other model is tried instead,
-because a substitute would run without its own measured binding.
+endpoint are refused (``LOCAL_RUNTIME_CIRCUIT_OPEN``) until one trial call succeeds.
+
+With ``alternatives`` one other model is tried when the first one could not answer at all. It brings its own measured
+binding, the evidence names the model that failed and why, and both together stay within the timeout of the first.
 
 With ``reservations`` the call first takes a place in this machine's waiting line, which every PADOS process shares.
 """
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import replace
 from typing import Any
 
 from pydantic import ValidationError
 
 from pados.compute_node.backends import (
     LLAMA_CPP_NATIVE,
+    STOPPABLE_CALL,
     BackendError,
     BackendOutput,
     InferenceBackend,
@@ -31,6 +36,7 @@ from pados.compute_node.backends import (
 from pados.compute_node.circuit import circuit_for
 from pados.compute_node.line_stream import CancelToken
 from pados.compute_node.manifest import NodeCapability
+from pados.operability.stop_signal import is_watched, stop_reason
 from pados.providers.declared_backend import DeclaredBackend
 from pados.providers.execution_binding import (
     MEASURED_EXECUTION_CONFIG_MISMATCH,
@@ -39,12 +45,15 @@ from pados.providers.execution_binding import (
     refuse,
 )
 from pados.resources.capability_profile import ExecutionConfig, OutputConstraint
-from pados.runtime_plane.reservations import ReservationBook, ReservationRefused
+from pados.runtime_plane.reservations import EXCLUSIVE_ACTIVE, ReservationBook, ReservationRefused
 
 _RUNTIME_METRICS = ("done_reason", "eval_count", "prompt_eval_count", "total_duration", "response_schema_sha256", "context_basis")
 BACKEND_TIMEOUT = "BACKEND_TIMEOUT"
 CIRCUIT_OPEN = "LOCAL_RUNTIME_CIRCUIT_OPEN"
 _RUNTIME_DOWN = (BACKEND_TIMEOUT, "ENDPOINT_FAILURE:", "BACKEND_HTTP_5")  # every other code shows that it answered
+# No answer was begun. A timeout is not here: the time of the caller is used up then, and the model may have worked.
+_NO_ANSWER = (CIRCUIT_OPEN, "ENDPOINT_FAILURE:", "BACKEND_HTTP_5", "MODEL_NOT_FOUND", EXCLUSIVE_ACTIVE)
+Alternatives = Callable[[BoundExecution], Iterable[BoundExecution]]
 
 
 class MeasuredExecutionFailed(RuntimeError):
@@ -71,10 +80,14 @@ def _backend(bound: BoundExecution) -> InferenceBackend:
 
 class MeasuredChatProvider:
     def __init__(self, bound: BoundExecution, *, backend: InferenceBackend | None = None,
-                 reservations: ReservationBook | None = None) -> None:
+                 reservations: ReservationBook | None = None, alternatives: Alternatives | None = None,
+                 fallback_from: Mapping[str, Any] | None = None, chosen_by: str | None = None) -> None:
         self.bound = bound
         self.backend: InferenceBackend = backend or _backend(bound)
         self.reservations = reservations
+        self._alternatives = alternatives
+        self._origin: dict[str, Any] = {**({"fallback_from": dict(fallback_from)} if fallback_from else {}),
+                                        **({"chosen_by": chosen_by} if chosen_by else {})}
         self.last_evidence: dict[str, Any] | None = None
 
     def _item(self, prompt: str, response_schema: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -96,6 +109,7 @@ class MeasuredChatProvider:
         def run() -> BackendOutput:
             if cancel.cancelled:  # the caller gave up while this waited
                 raise BackendError(cancel.reason or BACKEND_TIMEOUT)
+            STOPPABLE_CALL.set(cancel if is_watched() else None)  # this thread's own copy of the context
             return self.backend.run(NodeCapability.LOCAL_INFERENCE, self.bound.runtime_ref, item,
                                     max_output_tokens=self.bound.execution.max_output_tokens,
                                     timeout_seconds=float(self.bound.timeout_seconds), execution=self.bound.execution)
@@ -111,30 +125,59 @@ class MeasuredChatProvider:
         except ReservationRefused as exc:
             raise BackendError(exc.code) from None
 
+    def _evidence(self) -> dict[str, Any]:
+        return {**self.bound.evidence(), **self._origin}
+
+    def _switch(self, code: str, seconds_left: int) -> bool:
+        """Take the next suitable model, if there is one and time is left for it."""
+        if self._alternatives is None or seconds_left < 1 or not code.startswith(_NO_ANSWER):
+            return False
+        failed, other = self.bound, next(iter(self._alternatives(self.bound)), None)
+        if other is None:
+            return False
+        self._alternatives = None  # one other model, never a tour through all of them
+        self._origin = {**self._origin, "fallback_from": {"model": failed.runtime_ref, "model_ref": failed.model_ref,
+                                                          "code": code}}
+        self.bound = replace(other, timeout_seconds=min(other.timeout_seconds, seconds_left))
+        self.backend = _backend(self.bound)
+        return True
+
     async def chat(self, prompt: str, *, response_schema: Mapping[str, Any] | None = None) -> str:
+        started, seconds = time.monotonic(), self.bound.timeout_seconds
+        try:
+            return await self._chat(prompt, response_schema)
+        except MeasuredExecutionFailed as exc:
+            left = int(seconds - (time.monotonic() - started))
+            if not await asyncio.to_thread(self._switch, exc.code, left):
+                raise
+        return await self._chat(prompt, response_schema)
+
+    async def _chat(self, prompt: str, response_schema: Mapping[str, Any] | None) -> str:
         item = self._item(prompt, response_schema)
         self.last_evidence = None
         circuit = circuit_for(f"local:{self.bound.endpoint}")
         if not circuit.acquire():
-            self.last_evidence = {**self.bound.evidence(), "error_code": CIRCUIT_OPEN}
+            self.last_evidence = {**self._evidence(), "error_code": CIRCUIT_OPEN}
             raise MeasuredExecutionFailed(CIRCUIT_OPEN)
         cancel = CancelToken()
         try:
             output = await asyncio.to_thread(self._run, item, cancel)
         except BackendError as exc:
             (circuit.record_failure if exc.code.startswith(_RUNTIME_DOWN) else circuit.record_neutral)(exc.code)
-            self.last_evidence = {**self.bound.evidence(), "error_code": exc.code, "runtime": dict(exc.detail)}
+            self.last_evidence = {**self._evidence(), "error_code": exc.code, "runtime": dict(exc.detail)}
             if exc.code == BACKEND_TIMEOUT:
                 raise MeasuredExecutionTimeout(exc.code) from None
             raise MeasuredExecutionFailed(exc.code) from None
         except BaseException:
             cancel.cancel()
-            circuit.record_failure("CALL_ABORTED")  # also ends a trial call, which would otherwise block all later ones
+            # Both also end a trial call, which would otherwise block all later ones. A person's cancel says nothing
+            # about the runtime.
+            (circuit.record_failure if stop_reason() is None else circuit.record_neutral)("CALL_ABORTED")
             raise
         circuit.record_success()
         self._verify_applied(output.runtime)
         metrics = {key: output.runtime[key] for key in _RUNTIME_METRICS if key in output.runtime}
-        self.last_evidence = {**self.bound.evidence(), "runtime": metrics}
+        self.last_evidence = {**self._evidence(), "runtime": metrics}
         return output.content
 
     async def healthcheck(self) -> dict[str, str]:

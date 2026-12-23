@@ -24,7 +24,12 @@ export type ChatSource = { id: string; document: string; sha256: string; first_l
 export type ChatContext = {
   mode?: ContextMode; sources?: ChatSource[]; omitted?: { document: string; reason: string }[]; history_turns?: number;
   history_dropped?: number; window?: number; reserved_for_answer?: number; estimated_input_tokens?: number; truncated?: boolean;
+  earlier_question_used?: boolean; summary_included?: boolean; history_shortened?: number;
+  // The first row of a conversation that continues another one, and the answers that draft its summary.
+  kind?: "CARRIED_SUMMARY" | "SUMMARY"; status?: "DRAFT" | "USED"; method?: SummaryMethod; edited?: boolean;
+  model?: string | null; from?: string; from_title?: string; fallback?: string;
 };
+export type SummaryMethod = "MODEL" | "LAST_TURNS";
 export type Citation = { reference: string; status: "GIVEN" | "UNVERIFIED"; source: string | null };
 export type ChatUsage = {
   input_tokens: number | null; input_basis: Basis; output_tokens: number | null; output_basis: Basis;
@@ -33,10 +38,11 @@ export type ChatUsage = {
 export type ChatMessage = {
   id: string; conversation_id: string; seq: number; role: "user" | "assistant"; state: AnswerState; content: string;
   length: number; reply_to: string | null; error_code: string | null; citations: Citation[]; context: ChatContext;
-  model: { model?: string; provider_id?: string; model_ref?: string; streaming?: boolean; measured?: boolean; fallback_from?: { model: string; code: string } };
+  model: { model?: string; provider_id?: string; model_ref?: string; streaming?: boolean; measured?: boolean; fallback_from?: { model: string; code: string }; escalation?: { offer_id: string; reasons: string[] } };
   usage: ChatUsage | null; label: string | null;
 };
-export type ModelChoice = { provider_id: string; model_ref: string; mode: ContextMode; documents: string[]; fallback: boolean };
+export type ModelChoice = { provider_id: string; model_ref: string; mode: ContextMode; documents: string[]; knowledge_documents: string[]; fallback: boolean };
+export type ConversationView = { conversation: Conversation; full?: boolean; messages: ChatMessage[] };
 
 export const chatModels = (auth: ControlAuth, projectId: string, f?: Fetcher) =>
   controlRequest<{ classification: Classification; models: ChatModel[] }>(`/control/chat/models?project_id=${id(projectId)}`, auth, {}, f);
@@ -45,7 +51,13 @@ export const listConversations = (auth: ControlAuth, projectId: string, f?: Fetc
 export const createConversation = (auth: ControlAuth, projectId: string, title: string, f?: Fetcher) =>
   controlRequest<{ conversation: Conversation }>("/control/chat/conversations", auth, json("POST", { project_id: projectId, title }), f);
 export const readConversation = (auth: ControlAuth, conversationId: string, f?: Fetcher) =>
-  controlRequest<{ conversation: Conversation; messages: ChatMessage[] }>(`/control/chat/conversations/${id(conversationId)}`, auth, {}, f);
+  controlRequest<ConversationView>(`/control/chat/conversations/${id(conversationId)}`, auth, {}, f);
+/** A new conversation that waits for its summary. ``model`` drafts it; null carries over the last questions and answers. */
+export const continueConversation = (auth: ControlAuth, conversationId: string, title: string, model: Pick<ModelChoice, "provider_id" | "model_ref"> | null, key: string, f?: Fetcher) =>
+  controlRequest<{ conversation: Conversation }>(`/control/chat/conversations/${id(conversationId)}/continue`, auth,
+    json("POST", { idempotency_key: key, title, model }), f);
+export const applySummary = (auth: ControlAuth, conversationId: string, text: string, method: SummaryMethod, f?: Fetcher) =>
+  controlRequest<ConversationView>(`/control/chat/conversations/${id(conversationId)}/summary`, auth, json("POST", { text, method }), f);
 export const deleteConversation = (auth: ControlAuth, conversationId: string, f?: Fetcher) =>
   controlRequest<{ deleted: string }>(`/control/chat/conversations/${id(conversationId)}`, auth, { method: "DELETE" }, f);
 export const askQuestion = (auth: ControlAuth, conversationId: string, question: string, choice: ModelChoice, key: string, f?: Fetcher) =>

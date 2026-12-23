@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { openMenu } from "./navigation";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
@@ -81,10 +82,12 @@ test.describe("live AI chat", () => {
     await shot(page, "03-phone");
     await page.setViewportSize({ width: 1280, height: 900 });
 
+    await openMenu(page);
     await nav(page, "模型管理").click();
     await page.getByRole("button", { name: "尋找模型" }).click();
     await expect(page.locator("[data-step=READY]")).toHaveCount(1, { timeout: 60_000 });
     await shot(page, "04-models");
+    await openMenu(page);
     await nav(page, "AI 容量與用量").click();
     await expect(page.getByTestId("usage-by-model")).toContainText("qwen3:8b");
     await expect(page.getByTestId("capacity")).toContainText("GiB");

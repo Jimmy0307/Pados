@@ -48,25 +48,6 @@ export type ControlHealth = {
   checks: Array<{ name: string; status: ApiStatus; detail?: string }>;
 };
 
-export type ControlMemory = {
-  memory_id: string;
-  project_id: string;
-  memory_type: string;
-  title: string;
-  content_summary: string;
-  source_type: string;
-  source_uri: string;
-  source_hash?: string | null;
-  source_trust_level: string;
-  verification_status: string;
-  freshness_status: string;
-  importance: number;
-  retrieval_priority: number;
-  estimated_tokens: number;
-  score: number;
-  retrieval_reason: string;
-};
-
 export type ControlDatabaseTable = {
   schema: string;
   name: string;
@@ -318,7 +299,7 @@ export type ApiError = Error & {
 };
 
 // OP-007: keep the existing ApiError shape and add the request id and the distinct outcome from requestJson.
-function toApiError(error: unknown): unknown {
+export function toApiError(error: unknown): unknown {
   if (!(error instanceof HttpError)) return error;
   const detail = error.detail as { message?: string; code?: string; write_occurred?: boolean } | string | undefined;
   const serverMessage = typeof detail === "string" ? detail : detail?.message;
@@ -348,9 +329,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return method !== "GET" && typeof init?.body === "string" ? singleFlight(actionKey(method, path, init.body), send) : send();
 }
 
-export async function getJson<T>(path: string): Promise<T> {
+/** A read. Every /api read needs the paired session (its cookie travels by itself) or, with ``auth``, the typed token. */
+export async function getJson<T>(path: string, auth: ControlAuth = ""): Promise<T> {
+  const { "Content-Type": _none, ...headers } = (auth ? authorizedInit(auth).headers : { Accept: "application/json" }) as Record<string, string>;
   try {
-    return await requestJson<T>(path, { headers: { Accept: "application/json" } });
+    return await requestJson<T>(path, { headers });
   } catch (error) {
     throw toApiError(error);
   }
@@ -365,11 +348,16 @@ export function queryString(values: Record<string, string | number | undefined |
   return result ? `?${result}` : "";
 }
 
-/** ``value`` as a local date and time, written in the page's language when ``locale`` is given. */
+/** The language the page is written in (<html lang>), which the language switch sets; not the browser's own. */
+function pageLanguage(): string | undefined {
+  return typeof document === "undefined" ? undefined : document.documentElement.lang || undefined;
+}
+
+/** ``value`` as a local date and time in the page's language. */
 export function formatDate(value?: string, locale?: Locale): string {
   if (!value) return "—";
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(locale);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(locale ?? pageLanguage());
 }
 
 export function shortId(value: string): string {
@@ -412,41 +400,46 @@ export function getBatch(projectId: string, batchId: string): Promise<BatchRespo
   return request<BatchResponse>(corpusPath(projectId, `batches/${encodeURIComponent(batchId)}`)).then(normalizeBatchResponse);
 }
 
-export function createBatch(projectId: string, files: File[]): Promise<BatchResponse> {
+/** A multipart write: the browser sets the Content-Type with its boundary itself. */
+function uploadInit(auth: ControlAuth, body: FormData): RequestInit {
+  const { headers, ...init } = authorizedInit(auth, { method: "POST" });
+  const { "Content-Type": _json, ...rest } = headers as Record<string, string>;
+  return { ...init, headers: rest, body };
+}
+
+export function createBatch(auth: ControlAuth, projectId: string, files: File[]): Promise<BatchResponse> {
   const body = new FormData();
   files.forEach((file) => body.append("files", file, file.name));
-  return request<BatchResponse>(`/api/projects/${encodeURIComponent(projectId)}/corpus/batches`, { method: "POST", body }).then(normalizeBatchResponse);
+  return request<BatchResponse>(`/api/projects/${encodeURIComponent(projectId)}/corpus/batches`, uploadInit(auth, body)).then(normalizeBatchResponse);
 }
 
-export function scanBatch(projectId: string, batchId: string): Promise<BatchResponse> {
-  return request<BatchResponse>(corpusPath(projectId, `batches/${encodeURIComponent(batchId)}/scan`), { method: "POST" }).then(normalizeBatchResponse);
+export function scanBatch(auth: ControlAuth, projectId: string, batchId: string): Promise<BatchResponse> {
+  return request<BatchResponse>(corpusPath(projectId, `batches/${encodeURIComponent(batchId)}/scan`), authorizedInit(auth, { method: "POST" })).then(normalizeBatchResponse);
 }
 
-export function reviewBatch(projectId: string, batchId: string, selectedFiles: string[]): Promise<BatchResponse> {
-  return request<BatchResponse>(corpusPath(projectId, `batches/${encodeURIComponent(batchId)}/review`), {
+export function reviewBatch(auth: ControlAuth, projectId: string, batchId: string, selectedFiles: string[]): Promise<BatchResponse> {
+  return request<BatchResponse>(corpusPath(projectId, `batches/${encodeURIComponent(batchId)}/review`), authorizedInit(auth, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ selected_files: selectedFiles }),
-  }).then(normalizeBatchResponse);
+  })).then(normalizeBatchResponse);
 }
 
-export function authorizeBatch(projectId: string, batch: Batch): Promise<Record<string, unknown>> {
-  return request(corpusPath(projectId, `batches/${encodeURIComponent(batch.batch_id)}/authorize`), {
+export function authorizeBatch(auth: ControlAuth, projectId: string, batch: Batch): Promise<Record<string, unknown>> {
+  return request(corpusPath(projectId, `batches/${encodeURIComponent(batch.batch_id)}/authorize`), authorizedInit(auth, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       manifest_sha256: batch.manifest_sha256,
       selected_file_hashes: batch.selected_file_hashes,
     }),
-  });
+  }));
 }
 
-export function ingestBatch(projectId: string, batchId: string): Promise<Record<string, unknown>> {
-  return request(corpusPath(projectId, `batches/${encodeURIComponent(batchId)}/ingest`), { method: "POST" });
+export function ingestBatch(auth: ControlAuth, projectId: string, batchId: string): Promise<Record<string, unknown>> {
+  return request(corpusPath(projectId, `batches/${encodeURIComponent(batchId)}/ingest`), authorizedInit(auth, { method: "POST" }));
 }
 
-export function retryBatch(projectId: string, batchId: string): Promise<Record<string, unknown>> {
-  return request(corpusPath(projectId, `batches/${encodeURIComponent(batchId)}/retry`), { method: "POST" });
+export function retryBatch(auth: ControlAuth, projectId: string, batchId: string): Promise<Record<string, unknown>> {
+  return request(corpusPath(projectId, `batches/${encodeURIComponent(batchId)}/retry`), authorizedInit(auth, { method: "POST" }));
 }
 
 export function searchCorpus(auth: ControlAuth, projectId: string, query: string): Promise<{ results: SearchResult[]; result_count: number }> {

@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""What stopped and what can be done about it: loops, jobs, unused plan approvals and factory runs. PROJECTION ONLY.
+"""What stopped or never started, and what can be done about it: loops, jobs, approvals nobody used, factory runs.
+
+PROJECTION ONLY.
 
 ``actions`` are the routes that exist and that this state accepts. ``advice`` is a closed code the page explains; it
 is there also when there is nothing to press, so an item never ends in a dead end. Whatever a person does here goes
@@ -44,6 +46,25 @@ _STALE_APPROVALS = """
       AND (CAST(:project AS uuid) IS NULL OR g.project_id = CAST(:project AS uuid))
     ORDER BY a.expires_at DESC LIMIT 50"""
 
+# Asked for and approved, and nobody pressed start (a closed page, another device), or the approval ran out meanwhile.
+_UNSTARTED = """
+    SELECT r.id::text AS id, r.id::text AS request_id, r.project_id::text AS project_id, p.name AS project_name,
+           r.title AS objective, a.expires_at <= now() AS expired, g.goal_id,
+           COALESCE(a.decided_at, a.created_at) AS last_activity_at
+    FROM control_work_requests r JOIN projects p ON p.id = r.project_id
+    JOIN LATERAL (SELECT * FROM control_approvals WHERE subject_kind = 'WORK_ROUTE' AND project_id = r.project_id
+                    AND subject_json->>'request_id' = r.id::text ORDER BY (status IN ('PENDING','APPROVED')) DESC,
+      created_at DESC, id DESC LIMIT 1) a ON true
+    LEFT JOIN LATERAL (SELECT project_goal_id::text AS goal_id, status FROM project_plans
+                       WHERE task_graph->>'request_id' = r.id::text LIMIT 1) g ON true
+    WHERE a.status = 'APPROVED' AND a.consumed_by_loop_id IS NULL AND r.body LIKE '{%'
+      AND NOT EXISTS (SELECT 1 FROM task_loops l WHERE l.request_id = r.id)
+      AND NOT EXISTS (SELECT 1 FROM worker_jobs j WHERE j.request_id = r.id)
+      AND (g.goal_id IS NULL OR (g.status = 'DRAFT' AND a.expires_at > now()))
+      AND a.created_at > now() - make_interval(days => :days)
+      AND (CAST(:project AS uuid) IS NULL OR r.project_id = CAST(:project AS uuid))
+    ORDER BY last_activity_at DESC LIMIT 50"""
+
 
 def _advice(run: dict[str, Any]) -> str:
     if run["stale"]:
@@ -72,6 +93,14 @@ def _from_factory(run: dict[str, Any]) -> dict[str, Any]:
             "advice": "FACTORY_FILES_DAMAGED" if unreadable else "FACTORY_TERMINAL"}
 
 
+def _from_request(row: dict[str, Any]) -> dict[str, Any]:
+    expired = bool(row["expired"])
+    code = "APPROVAL_EXPIRED" if expired else "APPROVED_NOT_STARTED"
+    return {**{key: value for key, value in row.items() if key != "expired"}, "kind": "PLAN" if row["goal_id"] else "REQUEST",
+            "status": code, "code": code, "reason": None, "severity": "BLOCKED", "actions": [],
+            "advice": "START_PLAN" if row["goal_id"] else "ASK_AGAIN" if expired else "START_REQUEST"}
+
+
 def recovery_items(session: Session, factory: Path | None, project_id: str | None = None) -> dict[str, Any]:
     found = list_runs(session, project_id)
     old = {row["id"] for row in rows(session, _REPLACED, {"ended": sorted(_ENDED_BADLY), "days": RECENT_DAYS})}
@@ -83,6 +112,7 @@ def recovery_items(session: Session, factory: Path | None, project_id: str | Non
     items += [{**row, "kind": "PLAN", "status": "APPROVAL_EXPIRED", "code": "APPROVAL_EXPIRED", "reason": None,
                "severity": "BLOCKED", "actions": [], "advice": "NEW_PLAN"}
               for row in rows(session, _STALE_APPROVALS, {"project": project_id})]
+    items += [_from_request(row) for row in rows(session, _UNSTARTED, {"project": project_id, "days": RECENT_DAYS})]
     truncated = found["truncated"]
     if project_id is None:
         factory_runs = list_factory_runs(factory)

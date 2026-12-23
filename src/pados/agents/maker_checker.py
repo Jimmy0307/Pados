@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+"""Early maker/checker verdicts (P6). NOT WIRED: product results are accepted through the product loop instead.
+"""
 from dataclasses import dataclass
 
 from sqlalchemy import text

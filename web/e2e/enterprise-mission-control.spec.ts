@@ -1,4 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
+import { enterControlToken, readLive } from "./live-access";
+import { mockPairedSession } from "./paired-session";
+import { openPage } from "./navigation";
 
 // Mocked projection: verifies only the minimal Enterprise visibility in Mission Control.
 const projectId = "325f8168-efec-4818-99ac-b00a03d6accd";
@@ -29,10 +32,11 @@ function mission(enterprise: boolean) {
 
 async function open(page: Page, enterprise: boolean) {
   await page.route("**/api/**", (route) => route.fulfill({ json: {} }));
+  await mockPairedSession(page);
   await page.route("**/api/projects", (route) => route.fulfill({ json: { projects: [] } }));
   await page.route("**/api/mission-control", (route) => route.fulfill({ json: mission(enterprise) }));
   await page.goto("/operator.html");
-  await page.getByRole("button", { name: "Control Center" }).click();
+  await openPage(page, "mission");
   await expect(page.getByRole("heading", { name: "Mission Control" })).toBeVisible();
 }
 
@@ -40,32 +44,33 @@ test("Mission Control shows enterprise health, provenance, provider, execution c
   await open(page, true);
   const card = page.getByRole("region", { name: "企業擴充能力" });
   await expect(card.getByRole("heading", { name: "企業擴充能力" })).toBeVisible();
-  await expect(card.getByText("knowledge.local · KNOWLEDGE_RETRIEVAL · IN_PROCESS · 上限 RESTRICTED")).toBeVisible();
-  await expect(card.getByText("PADOS_FILE_DIRECT_MAKER · LOCAL · 2 個來源（INTERNAL, PUBLIC）")).toBeVisible();
-  await expect(card.getByText("EVIDENCE_WITHHELD")).toBeVisible();
-  await expect(card.getByText("CAPABILITY_UNAUTHORIZED")).toBeVisible();
-  await expect(card.getByText(/CORE READY/)).toBeVisible();
+  await expect(card.getByText("knowledge.local · KNOWLEDGE_RETRIEVAL · 在 PADOS 內執行 · 上限 限制")).toBeVisible();
+  await expect(card.getByText("PADOS_FILE_DIRECT_MAKER · 在這台電腦上 · 2 個來源（內部、公開）")).toBeVisible();
+  await expect(card.locator('[data-code="EVIDENCE_WITHHELD"]')).toHaveText("部分證據未提供");
+  await expect(card.locator('[data-code="CAPABILITY_UNAUTHORIZED"]')).toHaveText("能力未獲授權");
+  await expect(card.getByText(/Core 已就緒/)).toBeVisible();
 });
 
 test("without the optional extension block Mission Control is unchanged", async ({ page }) => {
   await open(page, false);
-  await expect(page.getByRole("heading", { name: "系統健康狀態 · READY" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "系統健康狀態 · 就緒" })).toBeVisible();
   await expect(page.getByRole("region", { name: "企業擴充能力" })).toHaveCount(0);
   await expect(page.locator(".control-metric .control-status-warning")).toHaveCount(0); // "degraded: no" is good news
 });
 
 test("live: enterprise block renders from the running PADOS API without changing Core health", async ({ page }) => {
   test.skip(process.env.PADOS_E2E_LIVE !== "ready", "requires a live PADOS API with PADOS_ENTERPRISE_CONFIG");
-  const live = await (await page.request.get("/api/mission-control")).json();
+  const live = await readLive<any>(page, "/api/mission-control");
   expect(live.enterprise, "optional enterprise block").toBeTruthy();
   await page.goto("/operator.html");
-  await page.getByRole("button", { name: "Control Center" }).click();
-  await expect(page.getByRole("heading", { name: `系統健康狀態 · ${live.system_health.state.toUpperCase()}` })).toBeVisible();
+  await openPage(page, "mission");
+  await enterControlToken(page);
+  await expect(page.locator(`h2[title="${live.system_health.state.toUpperCase()}"]`).filter({ hasText: "系統健康狀態 · " })).toBeVisible();
   const card = page.getByRole("region", { name: "企業擴充能力" });
   for (const capability of live.enterprise.capabilities) {
     await expect(card.getByText(new RegExp(`^${capability.capability_id} · `))).toBeVisible();
   }
   for (const evidence of live.enterprise.recent_evidence.slice(0, 1)) {
-    await expect(card.getByText(new RegExp(`${evidence.provider_id} · ${evidence.execution_class}`)).first()).toBeVisible();
+    await expect(card.getByText(new RegExp(`${evidence.provider_id} · `)).first()).toBeVisible();
   }
 });

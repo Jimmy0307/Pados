@@ -32,6 +32,7 @@ from pados.work_management.common import (
     clean_text,
     load_goal,
     record,
+    require_live_project,
     require_open,
     rows,
 )
@@ -117,6 +118,7 @@ def _insert(session: Session, project_id: str, content: dict[str, Any], key: str
 
 def create_goal(session: Session, project_id: str, payload: GoalCreate) -> GoalLineage:
     content = _clean(payload)
+    require_live_project(session, project_id)
     known = session.execute(text("SELECT id FROM projects WHERE id = CAST(:id AS uuid) FOR UPDATE"),
                             {"id": project_id}).first()
     if known is None:

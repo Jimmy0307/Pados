@@ -35,6 +35,16 @@ class Paused:
 
 
 @dataclass(frozen=True)
+class Served:
+    """What the session's server was verified to serve. Recorded once it is ready, removed before it is stopped."""
+
+    endpoint: str
+    model: str  # the name the server lists
+    model_path: str
+    context_tokens: int
+
+
+@dataclass(frozen=True)
 class SessionState:
     session_id: str
     started_at: str
@@ -43,12 +53,22 @@ class SessionState:
     paused: tuple[Paused, ...] = ()
     server_pid: int | None = None
     server_created: float | None = None
+    served: Served | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {"schema": STATE_SCHEMA, "session_id": self.session_id, "started_at": self.started_at,
                 "owner": {"pid": self.owner_pid, "created": self.owner_created},
                 "paused": [vars(item) for item in self.paused],
-                "server": None if self.server_pid is None else {"pid": self.server_pid, "created": self.server_created}}
+                "server": None if self.server_pid is None else {"pid": self.server_pid, "created": self.server_created},
+                "served": None if self.served is None else vars(self.served)}
+
+
+def _served(item: Any) -> Served | None:
+    if item is None:
+        return None
+    if not all(isinstance(item[name], str) for name in ("endpoint", "model", "model_path")):
+        raise ValueError
+    return Served(item["endpoint"], item["model"], item["model_path"], int(item["context_tokens"]))
 
 
 def _parse(document: Any) -> SessionState:
@@ -62,7 +82,8 @@ def _parse(document: Any) -> SessionState:
             paused=tuple(Paused(int(item["pid"]), float(item["created"]), str(item["name"]), str(item["executable"]),
                                 str(item["outcome"])) for item in document["paused"]),
             server_pid=None if server is None else int(server["pid"]),
-            server_created=None if server is None else float(server["created"]))
+            server_created=None if server is None else float(server["created"]),
+            served=_served(document.get("served")))  # absent in records of an earlier version
     except (KeyError, TypeError, ValueError):
         raise ExclusiveError("EXCLUSIVE_STATE_UNREADABLE") from None
 
@@ -186,9 +207,20 @@ def stop_server(state: SessionState) -> str:
         return "STOP_FAILED"
 
 
+def server_alive(state: SessionState) -> bool:
+    if state.server_pid is None or state.server_created is None:
+        return False
+    try:
+        return _same(state.server_pid, state.server_created) is not None
+    except psutil.Error:
+        return False
+
+
 def restore(store: StateStore, state: SessionState) -> tuple[SessionState, str, bool]:
     """Stop the server, then resume everything paused. True when nothing is left to put back."""
     try:
+        if state.served is not None:  # no new call may choose a model that is about to end
+            state = store.save(replace(state, served=None))
         server = stop_server(state)
     finally:  # an interrupted stop (a second Ctrl+C) must not leave the programs paused
         state = store.save(replace(state, paused=tuple(_resume(item) for item in state.paused)))

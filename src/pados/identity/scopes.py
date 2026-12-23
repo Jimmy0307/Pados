@@ -31,11 +31,36 @@ RouteKey = tuple[str, str]
 # What a paired browser may call (the Control Center's own needs). Grouped by surface; keep each list sorted.
 _SESSION_READS: Final[tuple[str, ...]] = (
     # The corpus workspace's document reads: the same text the knowledge routes below give a paired browser.
+    # The corpus workspace's other reads and the console's read-only pages. Until 2026-12-24 these answered any program
+    # on this computer without a credential, so listing them here narrows who may read them.
+    "/api/corpus/batches/{batch_id}",
+    "/api/corpus/batches/{batch_id}/file",  # one staged PDF of the project, to look at it before it is authorized
     "/api/corpus/documents/{document_id}",
     "/api/corpus/documents/{document_id}/pages/{page_number}",
     "/api/corpus/documents/{document_id}/versions",
     "/api/corpus/evidence/{evidence_span_id}",
+    "/api/database/overview",  # the explorer hides conversations and sign-in events and redacts secrets
+    "/api/database/relationships",
+    "/api/database/schemas",
+    "/api/database/tables",
+    "/api/database/tables/{schema}/{table_name}",
+    "/api/database/tables/{schema}/{table_name}/columns",
+    "/api/database/tables/{schema}/{table_name}/rows",
+    "/api/decision-inbox",  # projection only
+    "/api/events",
+    "/api/health",  # names the database and counts rows; the probe without a credential is /health
+    "/api/memories",
+    "/api/memories/search",
+    "/api/memories/{memory_id}",
+    "/api/mission-control",  # projection only
+    "/api/projects",
+    "/api/projects/{project_id}",
+    "/api/projects/{project_id}/corpus/batches",
     "/api/projects/{project_id}/corpus/documents",
+    "/api/projects/{project_id}/corpus/status",
+    "/api/runs",
+    "/api/runtime",
+    "/api/system",
     "/control/approvals",
     "/control/approvals/{approval_id}",
     "/control/decisions",  # projection only (every waiting decision and where it is decided)
@@ -45,13 +70,19 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/chat/conversations",
     "/control/chat/conversations/{conversation_id}",
     "/control/chat/messages/{message_id}/stream",  # a view of a saved answer
+    "/control/chat/model-suggestion",  # a suggestion with its reasons; changes nothing
     "/control/chat/models",
+    "/control/exclusive-inference",  # the running session and what to type; starting it has no route at all
+    "/control/exclusive-inference/preflight",  # the check only; other programs of the computer appear as one number
     "/control/health",  # no control_auth at all (public); listed so the UI contract is complete
     "/control/integrations",  # what is configured and what is missing; names and codes only, and nothing is contacted
     "/control/jobs",
     "/control/jobs/{job_id}",
     "/control/jobs/{job_id}/artifacts",
     "/control/jobs/{job_id}/artifacts/{artifact_type}/content",  # digest-verified evidence text, read only
+    "/control/jobs/{job_id}/artifacts/{artifact_type}/file",  # the same evidence as a file; a worker's handoff is refused
+    "/control/jobs/{job_id}/outputs",
+    "/control/jobs/{job_id}/outputs/{name}",  # a file the job made, digest-verified, as a download
     "/control/loops",
     "/control/loops/{loop_id}",
     "/control/loops/{loop_id}/events",
@@ -82,10 +113,19 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/projects/{project_id}/knowledge/jobs",
     "/control/projects/{project_id}/knowledge/jobs/{job_id}",
     "/control/projects/{project_id}/knowledge/relationships",
+    "/control/projects/{project_id}/export",  # the person's own text and dates; no id, state or result
+    "/control/projects/{project_id}/export/tasks-csv",
     "/control/projects/{project_id}/goal-map",
     "/control/projects/{project_id}/goals",
     "/control/projects/{project_id}/goals/{goal_id}",
+    "/control/projects/{project_id}/memory",
+    "/control/projects/{project_id}/memory/results",  # accepted results for which no memory was proposed
+    "/control/projects/{project_id}/memory/{memory_id}",
     "/control/projects/{project_id}/messages",
+    "/control/projects/{project_id}/vault",
+    "/control/projects/{project_id}/vault/archive",  # the project's notes as a ZIP: texts this session reads anyway
+    "/control/projects/{project_id}/vault/preview",
+    "/control/projects/{project_id}/planning",  # projection only (board and timeline)
     "/control/projects/{project_id}/work",  # projection only
     "/control/projects/{project_id}/work-map",  # projection only (Work Map)
     "/control/providers",
@@ -93,16 +133,28 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/recovery",  # projection only
     "/control/resources",  # read-only measured/UNKNOWN metrics and a cleanup preview (no deletion)
     "/control/runs",  # projection only (live loops and jobs)
+    "/control/search",  # names only, of what the pages above already show
+    "/control/spending-limits",
     "/control/settings",  # effective settings and their source; a secret is only "set" or "not set"
     "/control/sync/events",
     "/control/task-goals/{goal_id}",
+    "/control/today",  # projection only
     "/control/task-plans/{plan_id}",
+    "/control/work-kinds",  # what can be asked for, and the form each kind needs
     "/control/work-requests/{request_id}",
+    "/control/work-requests/{request_id}/run",
     "/control/workers",
     "/control/workers/{worker_id}/health",
     "/memory/search",
 )
 _SESSION_WRITES: Final[tuple[str, ...]] = (
+    # The corpus workspace stages, checks and ingests the person's own PDFs. These also took no credential before.
+    "/api/corpus/batches/{batch_id}/authorize",
+    "/api/corpus/batches/{batch_id}/ingest",
+    "/api/corpus/batches/{batch_id}/retry",
+    "/api/corpus/batches/{batch_id}/review",
+    "/api/corpus/batches/{batch_id}/scan",
+    "/api/projects/{project_id}/corpus/batches",
     "/api/projects/{project_id}/corpus/search",  # a ranked read
     "/control/approvals",
     "/control/approvals/{approval_id}/approve",  # a ResultCandidate approval still needs WebAuthn step-up
@@ -111,7 +163,11 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/approvals/{approval_id}/revoke",
     # AI Chat has no side effect beyond its own record: no tool, no work, only models already authorized for the project.
     "/control/chat/conversations",
+    "/control/chat/conversations/{conversation_id}/continue",  # a new conversation; the first one is not changed
+    "/control/chat/conversations/{conversation_id}/cloud-approval",  # one question, only to an already authorized model
+    "/control/chat/conversations/{conversation_id}/cloud-offer",  # shows what an approval would send; sends nothing
     "/control/chat/conversations/{conversation_id}/messages",
+    "/control/chat/conversations/{conversation_id}/summary",  # what the person read becomes its start, once
     "/control/chat/messages/{message_id}/cancel",
     "/control/chat/messages/{message_id}/retry",
     "/control/jobs/{job_id}/cancel",
@@ -135,6 +191,7 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/projects/{project_id}/knowledge/search",  # a ranked read
     # Goals and tasks are the person's own text and authorize nothing; a plan still needs its WORK_ROUTE approval.
     "/control/projects/{project_id}/goals",
+    "/control/projects/{project_id}/goals/{goal_id}/achieve",  # the person's statement; accepts no result
     "/control/projects/{project_id}/goals/{goal_id}/archive",
     "/control/projects/{project_id}/goals/{goal_id}/confirm",
     "/control/projects/{project_id}/goals/{goal_id}/edit",
@@ -149,13 +206,35 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/move",
     "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/report",
     "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/restore",
+    # Memory: a browser proposes and declines. What workers are given changes with the control token only (denied below).
+    "/control/projects/{project_id}/memory/check",  # compares sources; can only mark a memory STALE
+    "/control/projects/{project_id}/memory/decisions",  # a PROPOSED decision
+    "/control/projects/{project_id}/memory/notes",  # a CANDIDATE
+    "/control/projects/{project_id}/memory/results/{candidate_id}/propose",  # a CANDIDATE of a committed acceptance
+    "/control/projects/{project_id}/memory/{memory_id}/decline",  # closes a CANDIDATE that no worker was given
+    # Planning: dates, links and names. None of them changes a state, approves or starts anything; archive has a restore.
+    "/control/projects/{project_id}/archive",
+    "/control/projects/{project_id}/goals/{goal_id}/links",
+    "/control/projects/{project_id}/goals/{goal_id}/links/remove",
+    "/control/projects/{project_id}/goals/{goal_id}/schedule",
+    "/control/projects/{project_id}/import",  # draft goals only
+    "/control/projects/{project_id}/import/preview",
+    "/control/projects/{project_id}/milestones",
+    "/control/projects/{project_id}/milestones/{milestone_id}/archive",
+    "/control/projects/{project_id}/milestones/{milestone_id}/edit",
+    "/control/projects/{project_id}/rename",
+    "/control/projects/{project_id}/restore",
     "/control/projects/{project_id}/messages",
+    "/control/projects/{project_id}/vault/import",  # candidates, proposed decisions and work requests only
     "/control/providers/{provider_id}/diagnostics",  # observes; writes only content-free attempt receipts
     "/control/providers/{provider_id}/disable",  # narrows within the configured setup
+    "/control/projects/{project_id}/work-requests",  # stores the request and asks for its approval
     "/control/task-goals",
     "/control/task-plans",
     "/control/work-requests",
+    "/control/work-requests/{request_id}/plan",  # asks for an approval; approves nothing
     "/control/work-requests/{request_id}/route",
+    "/control/work-requests/{request_id}/start",  # needs an approval in force
 )
 
 SESSION_ALLOWED: Final[frozenset[RouteKey]] = frozenset(
@@ -167,6 +246,12 @@ SESSION_DENIED: Final[Mapping[RouteKey, str]] = MappingProxyType({
                                    "(control token) action, not a browser one",
     ("POST", "/memory/facts"): "memory write: adds a fact to long-term memory",
     ("POST", "/memory/facts/{memory_id}/promote"): "memory write: promotes a fact's trust level",
+    ("POST", "/control/projects/{project_id}/memory/{memory_id}/confirm"): "puts a text into the context of every "
+        "worker of the project",
+    ("POST", "/control/projects/{project_id}/memory/{memory_id}/retire"): "takes a confirmed text away from workers; "
+        "there is no way back except a new memory",
+    ("POST", "/control/projects/{project_id}/memory/decisions/{decision_id}/answer"): "answers a project decision, which "
+        "until now needed a terminal",
     ("POST", "/control/providers/{provider_id}/enable"): "lifts a restriction the operator set (a disabled "
         "provider); kept to the control token (CLI). A session may still disable, which only narrows",
     ("PUT", "/control/providers/{provider_id}"): "operator configuration: can repoint a runtime endpoint or a gateway "
@@ -184,9 +269,13 @@ SESSION_DENIED: Final[Mapping[RouteKey, str]] = MappingProxyType({
     ("DELETE", "/control/providers/{provider_id}"): "destroys operator configuration",
     ("POST", "/control/providers/{provider_id}/start"): "runs a program on this computer",
     ("POST", "/control/providers/{provider_id}/stop"): "a session could not start the server again; kept with start",
+    ("POST", "/control/provider-templates/openai-compatible"): "names a new address on the internet and the key sent to it",
+    ("PUT", "/control/spending-limits"): "decides how much money may be spent",
+    ("DELETE", "/control/spending-limits"): "lifts a limit on spending",
     ("PUT", "/control/model-prices"): "sets what every later cost is computed from",
     ("DELETE", "/control/model-prices"): "changes what every later cost is computed from",
     ("DELETE", "/control/chat/conversations/{conversation_id}"): "destroys a conversation and its evidence references",
+    ("POST", "/control/projects/{project_id}/vault/export"): "writes files into the vault folder on disk",
     ("POST", "/control/projections/render"): "writes projection files into the vault on disk",
     ("POST", "/control/loops/{loop_id}/pause"): "with resume, a pause from a budget or human-wait stop returns the "
         "loop to RUNNING past its iteration budget (security review 2026-11-16); the Control Center does not pause, "

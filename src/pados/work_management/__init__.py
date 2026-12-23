@@ -9,6 +9,9 @@ Question               Authority                                           Writt
 What do I want?        ``project_goals`` (P6.11), versioned                ``goals`` through ``ProjectGoalService``
 What happened to it?   ``project_goal_events`` (append-only)               every mutation here
 Which tasks, now?      ``project_task_drafts`` (20261223_0024)             ``tasks``; text only, no execution state
+When, who, what first? planning columns, ``project_milestones``,           ``tasks``, ``planning``, ``links``; never a
+                       ``project_goal_schedules``,                         state of a task
+                       ``project_item_links`` (20261224_0025)
 What was approved?     ``project_plans`` snapshot + WORK_ROUTE approval    ``plans`` through ``ProjectPlanService``
 What is running?       ``task_goals``/``task_plans``/``task_loops``        the TaskLoop (P6.10), unchanged
 Is a result accepted?  ``result_acceptance_decisions``                     the Remote console, with WebAuthn step-up

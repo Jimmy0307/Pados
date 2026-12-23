@@ -17,7 +17,8 @@ mode: [EXCLUSIVE_INFERENCE_MODE.md](EXCLUSIVE_INFERENCE_MODE.md).
   and cannot notice an exchanged model. Prefer Ollama or llama.cpp.
 - A server at another private address can be entered and is shown, but it is not used for measured work: a measurement
   is about this computer.
-- Claude Code and Codex are listed as workers. They work on approved tasks and are not available in AI Chat.
+- Claude Code and Codex are listed as workers that were found, with the note that PADOS gives them no work requests: no
+  executor exists for that. `pados factory` can use them for a development run. They are not available in AI Chat.
 
 ## From a model to its first answer
 
@@ -75,22 +76,39 @@ Each call reserves its place before it starts, in a file that all PADOS processe
 - The reservation of a process that ended is released by the next caller. A measurement and Exclusive Inference Mode
   take the whole GPU.
 - A connection error is tried once more, only while no text has arrived. Repeated failures open the circuit breaker.
-- Another model answers only if you allow it for that question, only if it is authorized for the project and its
+- In AI Chat another model answers only if you allow it for that question, only if it is authorized for the project and its
   classification, and never from a local model to a gateway. The answer says which model failed.
+- A governed task changes its model once at most, only when the first one failed before any text arrived, and only to
+  another authorized model on this computer. The evidence of the job names both (`chosen_by`, `fallback_from`).
+- The order of candidates is: measured for the kind of work, fits into the free memory, lowest measured success rate,
+  already loaded, time to the first word. The same facts always give the same order.
 
 ## AI Chat
 
 - Only models that are authorized for the project and its data classification can be chosen. A project whose
   classification PADOS does not know sends nothing.
-- Project Markdown files can be given as context: chosen by you, or found by words of the question. What did not fit is
+- **Suggest a model** compares the authorized models on this computer for a kind of question and says why. It never suggests
+  a gateway and changes nothing until you take the suggestion. A gateway is never selected by itself.
+- Project Markdown files and documents of the knowledge base can be given as context: chosen by you (up to 20 of each), or
+  found by the question. A chosen document is given whole if it fits, otherwise its best passages. What did not fit is
   listed. A file that contains something that looks like a key is not sent.
+- A follow-up such as "and the second one?" is searched twice: alone, and together with your question before it. No model
+  rewrites the question. The answer says when the earlier question was used.
 - `[S1]` in an answer refers to a given passage. A reference to anything else is shown as unverified. A resolved
-  reference proves that the passage was given, not that it supports the sentence.
+  reference proves that the passage was given, not that it supports the sentence. A source from the knowledge base has a
+  button that opens the passage in its surroundings.
 - Every answer is unverified model output. The chat has no tools. **Create a work request** opens the work page with a
   draft; nothing is sent before you review it.
 - The server saves the answer every quarter of a second. Reloading the page continues it. **Stop** closes the
   connection to the runtime, which ends the generation. If PADOS itself is killed, the saved part stays and is shown as
   interrupted.
+- **Going on in a new conversation.** The page offers it when earlier questions no longer fit into the window and when the
+  conversation is full (about 200 questions). You choose: the selected model on this computer writes a summary, or the
+  last questions and answers are carried over without a model. You read the text and can change it; only then does the
+  new conversation start. The text stays marked as unverified model output, is sent as data in its own frame, counts in
+  the window, and keeps the strictest level and all sources of what it covers, so it is held back like an answer. The
+  call is recorded as `CHAT_SUMMARY`. If the model fails, the last questions and answers are already in the editor. A
+  summary is never written by a gateway model, and the earlier conversation is not changed.
 - Conversations are in the operational database (migration `20261223_0022`). Deleting one needs the control token and
   removes its text; the usage record stays.
 
@@ -103,6 +121,20 @@ Each call reserves its place before it starts, in a file that all PADOS processe
 `pados.chat.context.ContextSource` is the port for retrieval: `ProjectMarkdownSource` (files) and `KnowledgeSource`
 (knowledge base), joined by `ProjectSources`.
 
+## Sending one question to a cloud model
+
+**No local answer? See cloud options** makes an offer only when no local model may answer, the text does not fit into any
+local model, local answers to this question failed at least twice, or the quality results say that no local model is good
+enough for this kind of work. Looking at the offer sends nothing.
+
+- The offer names the provider and its address, how many earlier turns and which documents would leave, the project's level,
+  the estimated and the highest possible cost, and the monthly limit.
+- CONFIDENTIAL and RESTRICTED projects get no offer. A document above the level is left out.
+- Each approval is for one question. PADOS makes the offer again at that moment; if the text, the documents, the model, its
+  address or the price changed, it sends nothing (`CLOUD_OFFER_CHANGED`). The audit record is written first, without the
+  text; if it cannot be written, nothing is sent (`AUDIT_NOT_WRITTEN`). Asking again needs a new approval.
+- Governed tasks have no such offer.
+
 ## Usage and cost
 
 Each number says `MEASURED` (the runtime counted it), `ESTIMATED` (PADOS computed it from the text) or `UNKNOWN`. A sum
@@ -110,8 +142,31 @@ is as good as its weakest part. PADOS knows no prices. You enter one per connect
 without it the cost is unknown, not zero. A new price does not change earlier costs. Worker calls refer to their job and
 its receipt.
 
-## Checked with real programs on 2026-12-23
+**Monthly spending limit.** On **AI capacity & usage** or **Settings** you set the most a gateway may cost in a calendar month
+(UTC). Only the control token can change it, and every change is in the audit log.
 
-`scripts/dogfood/chat_e2e.py --playwright` on Windows 11 with Ollama 0.40.22 and `qwen3:8b`: 20 of 20 steps, among them
-stop, a killed server, a reload in mid-answer and an instruction hidden in a document. The authorization in that script
+- Before each call PADOS reserves the most this call can cost, under one lock for all PADOS processes on this computer, and
+  refuses the call when the month could pass the limit (`SPENDING_LIMIT_REACHED`). Two calls at the same moment cannot both
+  take the last amount.
+- A gateway with a limit but without a price gets no calls (`SPENDING_COST_UNKNOWN`). PADOS never guesses a price.
+- When a call ends without reported tokens, the full reserved amount stays counted, as `UNKNOWN`. So does the reservation of a
+  process that died. Only a call that certainly never reached the gateway gives its amount back.
+- The limit is as right as the prices you entered. It does not see what other programs spend with the same key. Set a limit
+  at the provider too. A gateway that a remote compute node calls is not covered.
+
+## Images, embeddings and reranking
+
+- **Images: not available.** No model with image input is installed here, and four parts are missing: `MeasuredCapability`
+  has no entry for vision and the measurement no image tasks, so such a model cannot be measured for it; the messages of the
+  compute-node backends (`compute_node/backends.py`, `_messages`) carry text only; the call path has no size, type and pixel
+  check for an image; and nothing binds the existing contract `VisionModelBinding` (`packs/ocr/engines.py`) to a model.
+  Its descriptors stay `EXPERIMENTAL` and the adapter reports itself unavailable. The order to build it: image tasks and the
+  capability entry, an `images` field with limits in the local backend only, then the binding.
+- **Embeddings** come from the pinned local model of the document pack, not from a connection on the models page.
+- **Reranking** runs as `SHADOW`: it is recorded and never changes an order.
+
+## Checked with real programs on 2026-12-24
+
+`scripts/dogfood/chat_e2e.py --playwright` on Windows 11 with Ollama 0.40.22 and `qwen3:8b`: 26 of 26 steps, among them a
+follow-up question, a summary that starts a new conversation, stop, a killed server, a reload in mid-answer and an instruction hidden in a document. The authorization in that script
 is a test fixture. Not checked with a real server: an enterprise gateway in AI Chat, more than one GPU, Linux.

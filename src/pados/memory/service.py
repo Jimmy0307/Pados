@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from pados.core.task_service import create_project
 from pados.memory import repository
-from pados.memory.security import assert_no_secret, validate_payload, validate_summary
+from pados.memory.security import assert_memory_content, validate_payload, validate_summary
 from pados.models.context_memory import (
     FreshnessStatus,
     MemoryType,
@@ -154,7 +154,7 @@ def register_markdown_source(
     if resolved.suffix.lower() != ".md":
         raise ValueError("only selected Markdown sources are supported")
     payload = resolved.read_text(encoding="utf-8")
-    assert_no_secret(payload, field_name="markdown_source")
+    assert_memory_content(payload, field_name="markdown_source")
     return repository.register_source(
         session,
         project_id=project_id,
@@ -744,7 +744,7 @@ def record_decision(
         "decision": decision,
         "rationale": rationale,
     }.items():
-        assert_no_secret(value, field_name=field_name)
+        assert_memory_content(value, field_name=field_name)
     decision_id = repository.insert_decision(
         session,
         project_id=project_id,

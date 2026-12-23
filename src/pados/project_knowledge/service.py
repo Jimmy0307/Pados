@@ -27,7 +27,7 @@ from pados.corpus.operator_config import corpus_settings
 from pados.db.engine import bind_parent_deadline
 from pados.enterprise.classification import DataClassification
 from pados.logging_config import get_logger
-from pados.project_knowledge import documents, indexing, jobs, relationships, removal, staging
+from pados.project_knowledge import documents, exact, indexing, jobs, relationships, removal, staging
 from pados.project_knowledge.availability import (
     OperationalProjects,
     ProjectAuthority,
@@ -140,6 +140,11 @@ class KnowledgeService:
             raise KnowledgeError("KNOWLEDGE_UNAVAILABLE") from None
 
     # -- reads --------------------------------------------------------------------------------------------------------
+    def find_titles(self, project_ids: list[str], patterns: list[str], limit: int) -> list[dict[str, Any]]:
+        """For the search over everything; the caller names the projects, and only those are looked at."""
+        with self._session() as session:
+            return documents.find_titles(session, [UUID(item) for item in project_ids], patterns, limit)
+
     def status(self, project_id: str) -> dict[str, Any]:
         _, level = self._project(project_id)
         state = availability(self._settings).view() if self._engine is None or self._staging_folder is None else {
@@ -170,6 +175,13 @@ class KnowledgeService:
         with self._scope(project_id) as (session, project):
             return documents.unit(session, project, documents.uuid_or_missing(document_id), version, number)
 
+    def exact_version(self, project_id: str, document_id: str, version: int) -> dict[str, Any]:
+        """One version with all its text (``exact``): the input of work that names this document."""
+        project, level = self._project(project_id)
+        with self._session() as session:
+            return _effective(exact.exact_version(session, project, documents.uuid_or_missing(document_id), version),
+                              level)
+
     def evidence(self, project_id: str, evidence_id: str) -> dict[str, Any]:
         project, level = self._project(project_id)
         with self._session() as session:
@@ -186,12 +198,21 @@ class KnowledgeService:
                 found[key] = max(found.get(key, level), recorded, key=lambda item: item.rank)
         return found
 
-    def search(self, project_id: str, query: str, *, ceiling: DataClassification, limit: int) -> dict[str, Any]:
+    def search(self, project_id: str, query: str, *, ceiling: DataClassification, limit: int,
+               document_ids: Collection[str] | None = None) -> dict[str, Any]:
         project, level = self._project(project_id)
+        chosen = None if document_ids is None else [documents.uuid_or_missing(item) for item in document_ids]
         with self._session() as session:
             found = search(session, project, query, ceiling=ceiling, project_level=level, embedder=self.embedder,
-                           limit=limit)
+                           limit=limit, documents=chosen)
         return {**found, "results": [_effective(item, level) for item in found["results"]]}
+
+    def reading_order(self, project_id: str, document_ids: Collection[str], *, limit: int) -> list[dict[str, Any]]:
+        """The passages of some documents in the order of their text; ids that are not this project's give nothing."""
+        project, level = self._project(project_id)
+        ids = [documents.uuid_or_missing(item) for item in document_ids]
+        with self._session() as session:
+            return [_effective(item, level) for item in documents.reading_order(session, project, ids, limit=limit)]
 
     # -- metadata, classification, removal -----------------------------------------------------------------------------
     def update_metadata(self, project_id: str, document_id: str, *, title: str | None, tags: list[str], notes: str,
@@ -347,6 +368,13 @@ class KnowledgeService:
             pool, self._pool = self._pool, None
         if pool is not None:
             pool.close()
+
+    def dispose(self) -> None:
+        """Close the database connections of a service that only read (one job, one request)."""
+        with self._lock:
+            engine, self._engine = self._engine, None
+        if engine is not None:
+            engine.dispose()
 
     def stop(self) -> None:
         """The server ends: drop what waits, wait for nothing. ``mark_interrupted`` reports the open rows later."""

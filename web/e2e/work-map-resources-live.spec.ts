@@ -1,4 +1,5 @@
 import { test, expect, request as apiRequest, type Page, type Request } from "@playwright/test";
+import { openMenu } from "./navigation";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -28,6 +29,7 @@ async function shot(page: Page, name: string): Promise<void> {
 }
 
 async function openPage(page: Page, name: string): Promise<void> {
+  await openMenu(page);
   await page.getByRole("navigation", { name: "控制中心導覽" }).getByRole("button", { name }).click();
 }
 
@@ -80,9 +82,9 @@ test.describe("live work map and resources", () => {
     await page.locator("input[name=map-search]").fill("重新檢查文件連結");
     const detail = page.getByTestId("work-map-detail");
     await expect(detail.getByTestId("map-detail-title")).toHaveText("重新檢查文件連結");
-    await expect(detail.getByTestId("map-detail-status")).toContainText("COMPLETED");
+    await expect(detail.getByTestId("map-detail-status").locator('[data-code="COMPLETED"]').first()).toBeVisible();
     await expect(detail.getByTestId("map-detail-blocking")).toContainText("尚未設定 Remote 主控台");
-    await expect(detail.getByTestId("map-detail-history")).toContainText("COMPLETED");
+    await expect(detail.getByTestId("map-detail-history").locator('[data-code="COMPLETED"]').first()).toBeVisible();
 
     // Expand everything: the run's Evidence (job artifacts with SHA-256) and the ResultCandidate decision are in the map.
     await page.getByRole("button", { name: "全部展開" }).click();
@@ -96,15 +98,15 @@ test.describe("live work map and resources", () => {
     const decision = canvas.locator("[data-node-id^='decision:candidate:']");
     await expect(decision).toHaveCount(1);
     await decision.locator(".map-node-main").click();
-    await expect(detail.getByTestId("map-detail-status")).toContainText("WAITING_STEP_UP");
-    await expect(detail).toContainText("PENDING");
-    await expect(canvas.getByText("ACCEPTED", { exact: true })).toHaveCount(0);
+    await expect(detail.getByTestId("map-detail-status").locator('[data-code="WAITING_STEP_UP"]').first()).toBeVisible();
+    await expect(detail).toContainText("等待您確認");
+    await expect(canvas.locator('[data-code="ACCEPTED"]')).toHaveCount(0);
     await shot(page, "03-work-map-decision-waiting");
 
     // The first check: its run was cancelled after the check waited for a human (WAIT_FOR_HUMAN).
-    const cancelled = canvas.locator("[data-kind=execution][data-node-id^='execution:loop:']", { hasText: "TaskLoop" }).filter({ hasText: "CANCELLED" });
+    const cancelled = canvas.locator("[data-kind=execution][data-node-id^='execution:loop:']", { hasText: "TaskLoop" }).filter({ has: page.locator('[data-code="CANCELLED"]') });
     await expect(cancelled).toHaveCount(1);
-    await expect(canvas.locator("[data-kind=execution]", { hasText: "WAIT_FOR_HUMAN" }).first()).toBeVisible();
+    await expect(canvas.locator("[data-kind=execution]", { has: page.locator('[data-code="WAIT_FOR_HUMAN"]') }).first()).toBeVisible();
 
     // List view shows the same tree; the view state survives a page switch (page memory, data re-read).
     await page.getByRole("button", { name: "清單", exact: true }).click();
@@ -116,7 +118,7 @@ test.describe("live work map and resources", () => {
     await openPage(page, "工作心智圖 (Work Map)");
     await expect(page.getByTestId("work-map-list")).toBeVisible();
     await expect(page.getByRole("button", { name: "清單", exact: true })).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByTestId("work-map-detail").getByTestId("map-detail-status")).toContainText("WAITING_STEP_UP");
+    await expect(page.getByTestId("work-map-detail").getByTestId("map-detail-status").locator('[data-code="WAITING_STEP_UP"]').first()).toBeVisible();
 
     // A new work request from a goal opens the existing governed flow with the goal's words (not submitted here).
     await list.locator("[data-node-id^='goal:']", { hasText: "重新檢查文件連結" }).locator(".map-row-main").click();
@@ -134,11 +136,11 @@ test.describe("live work map and resources", () => {
     }
     const model = page.getByTestId("metric-model_resident_memory");
     await expect(model).toHaveAttribute("data-status", "UNKNOWN");
-    await expect(model).toContainText("MODEL_RUNTIME_NOT_CONFIGURED");
+    await expect(model.locator('[data-code="MODEL_RUNTIME_NOT_CONFIGURED"]')).toBeVisible();
     await expect(page.getByTestId("metric-token_usage")).toHaveAttribute("data-status", "UNKNOWN");
     await expect(page.getByTestId("metric-database_size")).toContainText("PostgreSQL pg_database_size");
     await expect(page.getByTestId("resources-budget")).toContainText("可用低於 15% 時警告");
-    await expect(page.getByTestId("trend-storage-unknown")).toContainText("HISTORY_NOT_RECORDED");
+    await expect(page.getByTestId("trend-storage-unknown").locator('[data-code="HISTORY_NOT_RECORDED"]')).toBeVisible();
     await shot(page, "06-resources");
     const cleanup = page.getByTestId("resources-cleanup");
     await expect(cleanup).toContainText("需要 Owner 授權");

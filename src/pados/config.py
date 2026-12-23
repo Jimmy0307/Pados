@@ -13,7 +13,7 @@ from pados.owner_settings import DEFAULT_FILE, FILE_VARIABLE, stored_values
 
 OPERATIONAL_DATABASE_DEFAULT = "pados_local_runtime"
 CORPUS_DATABASE_DEFAULT = "pados_corpus_runtime"
-OPERATIONAL_REVISION_DEFAULT = "20261223_0024"
+OPERATIONAL_REVISION_DEFAULT = "20261224_0026"
 CORPUS_REVISION_DEFAULT = "20261223_0021"
 EXCLUDED_REVISION_DEFAULT = "20260730_0012"
 IDENTITY_ALLOWED_ORIGINS_DEFAULT = (
@@ -85,6 +85,9 @@ class Settings(BaseSettings):
     log_files: int = Field(default=5, ge=2, le=100, alias="PADOS_LOG_FILES")
     backup_root: str = Field(default="", alias="PADOS_BACKUP_ROOT")  # empty: <PADOS_HOME>/backups, else runtime/backups
     cold_storage_root: str = Field(default="", alias="PADOS_COLD_STORAGE_ROOT")
+    # The Obsidian vault project notes are exported to (pados.vault); empty: no folder export, a ZIP still works.
+    obsidian_vault: str = Field(default="", alias="PADOS_OBSIDIAN_VAULT")
+    obsidian_max_classification: str = Field(default="INTERNAL", alias="PADOS_OBSIDIAN_MAX_CLASSIFICATION")
     db_host: str = Field(default="127.0.0.1", alias="PADOS_DB_HOST")
     db_port: int = Field(default=5432, alias="PADOS_DB_PORT")
     db_name: str = Field(default="pados_p6_7_validation", alias="PADOS_DB_NAME")
@@ -146,6 +149,9 @@ class Settings(BaseSettings):
     control_request_max_bytes: int = Field(default=8192, alias="PADOS_CONTROL_REQUEST_MAX_BYTES")
     # How long an approved WORK_ROUTE approval may authorize new work (RC2 SEC-4); 5 minutes to 7 days.
     approval_ttl_seconds: int = Field(default=86400, ge=300, le=604800, alias="PADOS_APPROVAL_TTL_SECONDS")
+    # Runs a person started go on in the server without an open page (pados.step_driver). Off: the page steps them.
+    step_driver_enabled: bool = Field(default=True, alias="PADOS_STEP_DRIVER_ENABLED")
+    step_driver_workers: int = Field(default=2, ge=1, le=8, alias="PADOS_STEP_DRIVER_WORKERS")
     product_workspace_root: str = Field(default="", alias="PADOS_PRODUCT_WORKSPACE_ROOT")
     product_object_root: str = Field(default="", alias="PADOS_PRODUCT_OBJECT_ROOT")
     # Optional storage policy document (pados.lifecycle.storage_policy: budget, warning fractions, retention windows)

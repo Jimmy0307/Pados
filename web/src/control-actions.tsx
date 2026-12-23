@@ -8,16 +8,17 @@
 // When this browser is paired (docs/identity/UNIFIED_IDENTITY_SESSION_DESIGN.md §3), the same requests go without any
 // control token. The HttpOnly session cookie travels by itself and every write carries X-PADOS-CSRF (control-auth.ts).
 // A session that turns out expired, revoked or refused is reported and read again; the write is never retried.
-import { useEffect, useState, type FormEvent, type ReactElement } from "react";
+import { useEffect, useState, type ReactElement } from "react";
 import { HttpError, describeFailure, requestJson } from "./http";
 import { inboxAction, pageHref } from "./page-links";
 import { authDescription, authorizedInit, hasControlAuth, type ControlAuth } from "./control-auth";
-import { useT, type MessageKey, type Translate } from "./i18n";
-import { message, say, type Message } from "./i18n/message";
-import { RichText } from "./i18n/page-locale";
+import { hasMessage, useT, type MessageKey, type Translate } from "./i18n";
+import { message, type Message } from "./i18n/message";
+import { RichText, useFormatDate } from "./i18n/page-locale";
 import { hasIdentityMessage, identityFailure, isSessionLost } from "./identity";
 import { isLocalPage } from "./local-page";
-import type { DecisionInboxItem, Project } from "./api";
+import type { DecisionInboxItem } from "./api";
+import { StatusLabel, statusText } from "./status-label";
 
 export { CONTROL_TOKEN_HEADER } from "./control-auth";
 export { isLocalPage } from "./local-page";
@@ -62,6 +63,11 @@ export function controlRequest<T>(path: string, auth: ControlAuth, init: Request
 /** A failed control call in plain words: identity codes and the step-up refusal get their guidance. */
 export function controlFailure(error: unknown, t: Translate): string {
   return error instanceof HttpError && hasIdentityMessage(error.code) ? identityFailure(error, t) : describeFailure(error, t);
+}
+
+function capabilityText(t: Translate, id: string): string {
+  const key = `cap.${id}`;
+  return hasMessage(key) ? t(key) : id;
 }
 
 // The capabilities a work request may name (pados.worker.schemas.CapabilityId). Naming one makes the server record
@@ -123,8 +129,8 @@ export function describeSubject(approval: ControlApproval, t: Translate): string
   const subject = approval.subject_json;
   if (!subject) return [approval.subject_kind ? t("subject.unreadable", { kind: approval.subject_kind }) : t("subject.none")];
   const operations = (subject.operations ?? []).map((operation) =>
-    t("subject.operation", { operation: `${operation.capability_id ?? "?"}${operation.command_id ? ` ${operation.command_id}` : ""}`,
-      risk: operation.max_risk_level ?? "?" }));
+    t("subject.operation", { operation: `${capabilityText(t, operation.capability_id ?? "?")}${operation.command_id ? ` ${operation.command_id}` : ""}`,
+      risk: operation.max_risk_level ? t("subject.risk", { code: operation.max_risk_level, words: statusText(t, operation.max_risk_level) }) : "?" }));
   return [t("subject.request", { request: subject.request_id ?? "?", workers: (subject.actor?.worker_types ?? []).join(", ") || "?" }), ...operations];
 }
 
@@ -168,52 +174,11 @@ export function missingAuthText(pairingOffered: boolean, t: Translate): string {
 
 type WriteProps = { auth: ControlAuth; pairingOffered?: boolean; onSessionLost?: (error: unknown) => void };
 
-export function WorkRequestPage({ auth, projects, pairingOffered = false, onSessionLost }: WriteProps & { projects: Project[] }): ReactElement {
+/** What the person has to do, in the page's language by the item's type; the server's own sentence stays in the tooltip. */
+export function InboxNeeds({ item }: { item: DecisionInboxItem }): ReactElement {
   const t = useT();
-  const [projectId, setProjectId] = useState("");
-  // One key per request being written: a retry after an unknown outcome is the same request, not a second one.
-  const [requestKey, setRequestKey] = useState(() => idempotencyKey("web-work"));
-  const [notice, setNotice] = useState<Message | null>(null);
-  const [created, setCreated] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault();
-    const formElement = event.currentTarget;
-    const form = new FormData(formElement);
-    setBusy(true);
-    setNotice(null);
-    try {
-      const result = await createWorkRequest(auth, projectId, String(form.get("title") || ""), String(form.get("body") || ""),
-        undefined, requestKey, String(form.get("capability") || ""));
-      setCreated(result.work_request.id);
-      setRequestKey(idempotencyKey("web-work"));
-      formElement.reset();
-    } catch (error) {
-      setNotice(message((translate) => translate("request.failed", { reason: workRequestFailure(error, translate) })));
-      if (isSessionLost(error)) onSessionLost?.(error);  // read the session again; never resend the write
-    } finally {
-      setBusy(false);
-    }
-  }
-  return <section className="control-card"><h2>{t("newWork.title")}</h2>
-    <p className="control-muted">{t("request.help")}</p>
-    {!projects.length && <p className="control-muted">{t("request.noProjects")}</p>}
-    <form className="control-form" aria-label={t("newWork.title")} onSubmit={(event) => void submit(event)}>
-      <label>{t("request.project")}<select className="control-input" required value={projectId} onChange={(event) => setProjectId(event.target.value)}>
-        <option value="">{t("request.chooseProject")}</option>
-        {projects.map((project) => <option key={project.id} value={project.id}>{project.name || project.slug || project.id}</option>)}
-      </select></label>
-      <label>{t("request.title")}<input className="control-input" name="title" required maxLength={300} /></label>
-      <label>{t("request.capability")}<select className="control-input" name="capability" required defaultValue="">
-        <option value="">{t("request.chooseCapability")}</option>
-        {WORK_CAPABILITIES.map((item) => <option key={item.id} value={item.id}>{t(item.label)}</option>)}
-      </select></label>
-      <label>{t("request.body")}<textarea className="control-input" name="body" required rows={5} maxLength={WORK_TEXT_MAX_LENGTH} /></label>
-      <button className="control-button" type="submit" disabled={!hasControlAuth(auth) || busy}>{hasControlAuth(auth) ? t("request.submit") : missingAuthText(pairingOffered, t)}</button>
-    </form>
-    {created && <p role="status">{t("request.created", { id: created })}</p>}
-    {notice && <p className="control-error" role="alert">{notice.render(t)}</p>}
-  </section>;
+  const key = `inbox.needs.${item.open?.surface === "REMOTE_CONSOLE" ? "RESULT" : item.type}`;
+  return <span title={item.required_human_action}>{hasMessage(key) ? t(key) : item.required_human_action}</span>;
 }
 
 export function ApprovalsPage({ auth, items, focus, pairingOffered = false, onSessionLost }: WriteProps & { items: DecisionInboxItem[]; focus: string | null }): ReactElement {
@@ -223,10 +188,10 @@ export function ApprovalsPage({ auth, items, focus, pairingOffered = false, onSe
   useEffect(() => setSelected(focus), [focus]);
   return <section className="control-card"><h2>{t("review.pending")}</h2>
     {approvals.length === 0 && <p className="control-muted">{t("review.none")}</p>}
-    <div className="control-table-wrap"><table className="control-table"><thead><tr><th>{t("ctl.col.project")}</th><th>{t("inbox.col.item")}</th><th>{t("inbox.col.action")}</th><th /></tr></thead>
+    <div className="control-table-wrap" tabIndex={0}><table className="control-table"><thead><tr><th>{t("ctl.col.project")}</th><th>{t("inbox.col.item")}</th><th>{t("inbox.col.action")}</th><th /></tr></thead>
       <tbody>{approvals.map((item) => {
         const action = inboxAction(item.open, item.target, import.meta.env.BASE_URL, t);
-        return <tr key={item.id}><td>{item.project}</td><td>{item.item}</td><td>{item.required_human_action}</td><td>
+        return <tr key={item.id}><td>{item.project}</td><td>{item.item}</td><td><InboxNeeds item={item} /></td><td>
           {action.kind === "link" && <a href={action.href}>{action.label}</a>}
           {action.kind === "in-console" && <button className="control-button" type="button" onClick={() => setSelected(action.approvalId)}>{t("review.open")}</button>}
         </td></tr>;
@@ -237,6 +202,7 @@ export function ApprovalsPage({ auth, items, focus, pairingOffered = false, onSe
 
 function ApprovalReview({ auth, approvalId, pairingOffered = false, onSessionLost }: WriteProps & { approvalId: string }): ReactElement {
   const t = useT();
+  const formatDate = useFormatDate();
   const [approval, setApproval] = useState<ControlApproval | null>(null);
   const [notice, setNotice] = useState<Message | null>(null);
   const [reason, setReason] = useState("");
@@ -263,7 +229,7 @@ function ApprovalReview({ auth, approvalId, pairingOffered = false, onSessionLos
     try {
       const result = await decideApproval(auth, approval, verb, reason);
       setApproval(result.approval);
-      setNotice(say("review.recorded", { status: result.approval.status }));
+      setNotice(message((translate) => translate("review.recorded", { status: statusText(translate, result.approval.status) })));
     } catch (error) {
       setNotice(message((translate) => translate("review.failed", { reason: controlFailure(error, translate) })));
       if (isSessionLost(error)) onSessionLost?.(error);  // read the session again; never resend the decision
@@ -275,12 +241,12 @@ function ApprovalReview({ auth, approvalId, pairingOffered = false, onSessionLos
   return <div className="control-review" aria-label={t("review.title", { id: approval.id })}>
     <h3>{t("review.title", { id: approval.id })}</h3>
     <dl className="control-details">
-      <div><dt>{t("ctl.col.status")}</dt><dd>{approval.status}</dd></div>
+      <div><dt>{t("ctl.col.status")}</dt><dd><StatusLabel value={approval.status} /></dd></div>
       <div><dt>{t("ctl.col.project")}</dt><dd>{approval.project_id}</dd></div>
       <div><dt>{t("review.version")}</dt><dd>{String(approval.version)}</dd></div>
       <div><dt>{t("review.authorizes")}</dt><dd>{describeSubject(approval, t).map((line) => <div key={line}>{line}</div>)}</dd></div>
       <div><dt>{t("review.summary")}</dt><dd>{approval.proposal_summary || "—"}</dd></div>
-      <div><dt>{t("review.expires")}</dt><dd>{approval.expires_at || "—"}</dd></div>
+      <div><dt>{t("review.expires")}</dt><dd>{formatDate(approval.expires_at ?? undefined)}</dd></div>
     </dl>
     {pending && <><label>{t("review.reason")}<input className="control-input" maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} /></label>
       <div className="control-row">

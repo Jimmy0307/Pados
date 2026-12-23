@@ -5,7 +5,8 @@ import type { Task } from "./work-types";
 
 function task(id: string, parent: string | null, position: number, change: Partial<Task> = {}): Task {
   return { id, parent_id: parent, position, title: id, description: "", acceptance_criteria: [], work_kind: "CHECK_LINKS", revision: 1, reported_done_at: null, archived_at: null,
-    state: "READY", source: "DEPENDENCIES", waiting_for: [], subtasks: 0, subtasks_done: 0, run: null, depends_on: [], ...change };
+    state: "READY", source: "DEPENDENCIES", waiting_for: [], waiting_outside: [], subtasks: 0, subtasks_done: 0, run: null, depends_on: [],
+    start_date: null, due_date: null, priority: "NORMAL", milestone_id: null, owner_label: "", ...change };
 }
 
 const tasks = [task("b", null, 1), task("a", null, 0), task("a2", "a", 1), task("a1", "a", 0), task("c", null, 2, { depends_on: ["a"] })];
@@ -43,6 +44,8 @@ describe("forms", () => {
 
   it("keeps a manual task manual", () => {
     expect(taskText(taskForm(task("x", null, 0, { work_kind: null }))).work_kind).toBeNull();
+    const planning = { start_date: null, due_date: "2026-12-24", priority: "HIGH", milestone_id: "m", owner_label: "A" } as const;
+    expect(taskText(taskForm(task("x", null, 0, planning))).planning).toEqual(planning);
   });
 
   it("shows a duration, or a dash when there is none", () => {

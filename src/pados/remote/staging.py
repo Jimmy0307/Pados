@@ -17,7 +17,9 @@ import re
 import secrets
 import shutil
 import stat
-from collections.abc import Callable
+import threading
+import time
+from collections.abc import Callable, Collection
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -44,6 +46,19 @@ class StagingError(ValueError):
         self.code = code
 
 
+class StagingQuotaExceeded(StagingError):
+    """The actor, or the staging area, holds as much as it may until old uploads are removed."""
+
+
+@dataclass(frozen=True)
+class StagingQuota:
+    """What may wait in the staging area (F-11). Room comes back when `pados storage cleanup` removes expired uploads."""
+
+    actor_files: int = 500
+    actor_bytes: int = 1024 * 1024 * 1024
+    total_bytes: int = 4 * 1024 * 1024 * 1024
+
+
 # A scanner returns True when content is clean. None means "not configured".
 Scanner = Callable[[bytes], bool]
 
@@ -51,6 +66,10 @@ MAX_UPLOAD_BYTES = 64 * 1024 * 1024
 _QUARANTINE_SUFFIXES = frozenset(
     {".exe", ".dll", ".bat", ".cmd", ".ps1", ".sh", ".msi", ".scr", ".com", ".vbs", ".jar"}
 )
+# Unfinished work of this module: an upload being written, an inbox file being copied. Never a finished record.
+_PARTIAL = re.compile(r"\.(inbox|upload)-[0-9a-f]{20}")
+_STAGED_ID = re.compile(r"stg-[0-9a-f]{20}")
+_PARTIAL_LIFETIME_SECONDS = 24 * 3600
 _WINDOWS_DEVICE = re.compile(r"(?i)^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _.()+-]{0,199}")
 
@@ -111,12 +130,16 @@ class StagingArea:
         scanner: Scanner | None = None,
         project_ceiling: Callable[[str], DataClassification | None],
         max_bytes: int = MAX_UPLOAD_BYTES,
+        quota: StagingQuota | None = None,
     ) -> None:
         self.root = Path(root).resolve()
         make_private_directory(self.root)
         self._scanner = scanner
         self._ceiling = project_ceiling
         self._max_bytes = max_bytes
+        self._quota = quota or StagingQuota()
+        self._writing = threading.Lock()
+        self._remove_partials()
 
     @property
     def scanner_configured(self) -> bool:
@@ -125,6 +148,58 @@ class StagingArea:
     @property
     def max_bytes(self) -> int:
         return self._max_bytes
+
+    def _remove_partials(self) -> None:
+        """Folders a stopped process left half written or half removed. Without a record no upload can be read back."""
+        oldest = time.time() - _PARTIAL_LIFETIME_SECONDS
+        for entry in self.root.iterdir():
+            unfinished = _PARTIAL.fullmatch(entry.name) or (
+                _STAGED_ID.fullmatch(entry.name) and not (entry / "record.json").exists())
+            if unfinished and not entry.is_symlink() and entry.lstat().st_mtime < oldest:
+                shutil.rmtree(entry, ignore_errors=True)
+
+    def _records(self) -> list[dict[str, object]]:
+        names = [entry.name for entry in self.root.iterdir() if entry.name.startswith("stg-")]
+        return [record for name in names if (record := self.get(name)) is not None]
+
+    def uploads_of(self, actor_id: str, project_ids: Collection[str]) -> list[dict[str, object]]:
+        """The records one actor uploaded to projects it may still see."""
+        return [record for record in self._records() if record.get("project_id") in project_ids
+                and isinstance(source := record.get("source"), dict) and source.get("actor_id") == actor_id]
+
+    def _admit(self, actor_id: str, size: int, digest: str) -> Path | None:
+        """Refuse an upload that does not fit; otherwise the stored copy of the same bytes, if there is one."""
+        files = held = total = 0
+        same: Path | None = None
+        for record in self._records():
+            record_size = record.get("size_bytes")
+            bytes_held = record_size if isinstance(record_size, int) else 0
+            total += bytes_held
+            source = record.get("source")
+            if isinstance(source, dict) and source.get("actor_id") == actor_id:
+                files, held = files + 1, held + bytes_held
+            if record.get("sha256") == digest:
+                same = self._record_dir(str(record["staged_id"])) / "content.bin"
+        if files + 1 > self._quota.actor_files or held + size > self._quota.actor_bytes:
+            raise StagingQuotaExceeded("UPLOAD_QUOTA_EXCEEDED")
+        if total + size > self._quota.total_bytes:
+            raise StagingQuotaExceeded("STAGING_AREA_FULL")
+        return same
+
+    def _write(self, staged: StagedFile, content: bytes, same: Path | None) -> None:
+        """All of a record or nothing: it is written beside its place and moved there when it is complete."""
+        waiting = self.root / f".upload-{secrets.token_hex(10)}"
+        make_private_directory(waiting)  # also below a folder that others can read
+        try:
+            # Stored under a fixed name: the client-chosen name is metadata only.
+            if not _linked_copy(same, waiting / "content.bin", staged.sha256):
+                (waiting / "content.bin").write_bytes(content)
+            (waiting / "record.json").write_text(
+                json.dumps(staged.to_dict(), sort_keys=True, indent=2), encoding="utf-8"
+            )
+            waiting.rename(self._record_dir(staged.staged_id))
+        finally:
+            shutil.rmtree(waiting, ignore_errors=True)
 
     def _record_dir(self, staged_id: str) -> Path:
         return self.root / staged_id
@@ -143,6 +218,8 @@ class StagingArea:
         if len(content) > self._max_bytes:
             raise StagingError("UPLOAD_TOO_LARGE")
         level = parse_classification(classification)
+        digest = hashlib.sha256(content).hexdigest()
+        self._admit(actor_id, len(content), digest)  # before the scanner reads a file that would not be kept
         ceiling = self._ceiling(project_id)
         if ceiling is None:
             raise StagingError("PROJECT_NOT_REGISTERED")
@@ -160,7 +237,7 @@ class StagingArea:
         staged = StagedFile(
             staged_id=f"stg-{secrets.token_hex(10)}",
             project_id=project_id,
-            sha256=hashlib.sha256(content).hexdigest(),
+            sha256=digest,
             size_bytes=len(content),
             classification=level.value,
             state=StagingState.QUARANTINED if reasons else StagingState.STAGED,
@@ -173,13 +250,8 @@ class StagingArea:
                 received_at=datetime.now(UTC).isoformat(),
             ),
         )
-        directory = self._record_dir(staged.staged_id)
-        make_private_directory(directory)  # also below a folder that others can read
-        # Stored under a fixed name: the client-chosen name is metadata only.
-        (directory / "content.bin").write_bytes(content)
-        (directory / "record.json").write_text(
-            json.dumps(staged.to_dict(), sort_keys=True, indent=2), encoding="utf-8"
-        )
+        with self._writing:  # the listener is one process; two uploads cannot both take the last room
+            self._write(staged, content, self._admit(actor_id, len(content), digest))
         return staged
 
     def get(self, staged_id: str) -> dict[str, object] | None:
@@ -197,6 +269,24 @@ class StagingArea:
             return False
         content = (self._record_dir(staged_id) / "content.bin").read_bytes()
         return hashlib.sha256(content).hexdigest() == record["sha256"]
+
+
+def _linked_copy(same: Path | None, target: Path, digest: str) -> bool:
+    """One stored copy for the same bytes: a second name for a file that still has exactly this content.
+
+    The file system counts the names, so removing one upload never takes the bytes of another. Where hard links are
+    not possible the caller writes a copy.
+    """
+    if same is None:
+        return False
+    try:
+        os.link(same, target, follow_symlinks=False)
+        if hashlib.sha256(target.read_bytes()).hexdigest() == digest:
+            return True
+        target.unlink()
+    except (OSError, NotImplementedError):
+        target.unlink(missing_ok=True)
+    return False
 
 
 class BulkInbox:

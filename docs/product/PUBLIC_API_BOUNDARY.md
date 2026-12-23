@@ -39,14 +39,12 @@ Before 1.0 nothing is frozen by semver, but PUBLIC_STABLE items change only with
 | `mission-control.enterprise`, `mission-control.compute_nodes` blocks | PUBLIC_EXPERIMENTAL (optional; absent when not configured) |
 | `/control/*` (approvals, jobs, loops, …) | PUBLIC_EXPERIMENTAL |
 | `/api/graph/*`, `/api/corpus/*`, `/memory/*`, `/context/assemble`, other `/api/*` | INTERNAL until reviewed individually (used by the bundled UI) |
-| `/control/chat/*`, `/control/projects/{id}/knowledge/*`, `/control/providers/*`, `/control/models/*`, `/control/projects/{id}/goals/*`, `/control/decisions`, `/control/recovery`, `/control/settings`, `/control/operations/*`, `GET /control/extensions` | PUBLIC_EXPERIMENTAL |
+| `/control/chat/*`, `/control/projects/{id}/knowledge/*`, `/control/providers/*`, `/control/models/*`, `/control/projects/{id}/goals/*`, `/control/projects/{id}/{planning,milestones,rename,archive,restore,export,import}`, `/control/today`, `/control/search`, `/control/decisions`, `/control/recovery`, `/control/settings`, `/control/operations/*`, `GET /control/extensions` | PUBLIC_EXPERIMENTAL |
 | `/docs`, `/redoc`, `/openapi.json` | INTERNAL (developer aids) |
 
-**What needs no credential.** The health checks and some read-only pages (project list, table explorer, graph, memories,
-Mission Control) answer without one. They answer only when the request comes from this computer and names it (`localhost`,
-`127.0.0.1`, `[::1]`), so a web page on another site cannot read them. Every program of every user of this computer can.
-Document text, evidence, conversations, sign-in records and everything that changes something need the control token or a
-paired browser.
+**What needs no credential.** Only the health checks and the static files of the web pages. Since 2026-12-24 every other
+route needs the control token or a paired browser, also for reading. All of them answer only when the request comes from
+this computer and names it (`localhost`, `127.0.0.1`, `[::1]`), so a web page on another site cannot read them.
 
 ### Product Loop dispatch authority (RC2 ARCH-1 / SEC-1, SEC-2)
 

@@ -77,6 +77,10 @@ def test_the_deliberate_denials() -> None:
                                    ("POST", "/control/projects/{project_id}/knowledge/documents/{document_id}/classification"),
                                    ("POST", "/control/projects/{project_id}/knowledge/documents/{document_id}/remove"),
                                    ("POST", "/control/projects/{project_id}/knowledge/relationships/{relationship_id}/delete"),
+                                   ("POST", "/control/projects/{project_id}/memory/{memory_id}/confirm"),
+                                   ("POST", "/control/projects/{project_id}/memory/{memory_id}/retire"),
+                                   ("POST", "/control/projects/{project_id}/memory/decisions/{decision_id}/answer"),
+                                   ("POST", "/control/projects/{project_id}/vault/export"),
                                    ("POST", "/control/operations/storage/cleanup"),
                                    ("POST", "/control/projections/render"),
                                    ("PUT", "/control/providers/{provider_id}"),
@@ -85,6 +89,9 @@ def test_the_deliberate_denials() -> None:
                                    ("DELETE", "/control/providers/{provider_id}"),
                                    ("POST", "/control/providers/{provider_id}/start"),
                                    ("POST", "/control/providers/{provider_id}/stop"),
+                                   ("POST", "/control/provider-templates/openai-compatible"),
+                                   ("PUT", "/control/spending-limits"),
+                                   ("DELETE", "/control/spending-limits"),
                                    ("PUT", "/control/model-prices"),
                                    ("DELETE", "/control/model-prices"),
                                    ("DELETE", "/control/chat/conversations/{conversation_id}"),
@@ -97,9 +104,20 @@ def test_the_allowlist_is_only_get_and_post_of_the_control_center_contract() -> 
     assert {method for method, _ in SESSION_ALLOWED} == {"GET", "POST"}
     # The corpus document reads outside /control answered without any credential before; now they need one.
     corpus = {path for _, path in SESSION_ALLOWED if path.startswith("/api/")}
-    assert corpus == {"/api/projects/{project_id}/corpus/documents", "/api/projects/{project_id}/corpus/search",
+    # Since 2026-12-24 the console's read-only pages and the corpus batches need one too.
+    batches = {f"/api/corpus/batches/{{batch_id}}{step}"
+               for step in ("", "/file", "/scan", "/review", "/authorize", "/ingest", "/retry")}
+    console = {"/api/health", "/api/system", "/api/runtime", "/api/projects", "/api/projects/{project_id}",
+               "/api/projects/{project_id}/corpus/status", "/api/projects/{project_id}/corpus/batches", "/api/memories",
+               "/api/memories/search", "/api/memories/{memory_id}", "/api/runs", "/api/events", "/api/mission-control",
+               "/api/decision-inbox", "/api/database/overview", "/api/database/schemas", "/api/database/tables",
+               "/api/database/relationships", "/api/database/tables/{schema}/{table_name}",
+               "/api/database/tables/{schema}/{table_name}/columns", "/api/database/tables/{schema}/{table_name}/rows"}
+    assert corpus - batches - console == {"/api/projects/{project_id}/corpus/documents", "/api/projects/{project_id}/corpus/search",
                       "/api/corpus/documents/{document_id}", "/api/corpus/documents/{document_id}/versions",
                       "/api/corpus/documents/{document_id}/pages/{page_number}", "/api/corpus/evidence/{evidence_span_id}"}
+    assert batches | console <= corpus
+    assert not any(path.startswith("/api/graph") for _, path in SESSION_ALLOWED)  # the graph API is token-only
     assert all(path.startswith(("/control/", "/memory/search")) for _, path in SESSION_ALLOWED if path not in corpus)
     assert ("GET", "/memory/search") in SESSION_ALLOWED
     assert not any(path.startswith("/memory/facts") for _, path in SESSION_ALLOWED)
@@ -109,6 +127,7 @@ def test_the_allowlist_is_only_get_and_post_of_the_control_center_contract() -> 
                 ("GET", "/control/projects/{project_id}/documents/content"),
                 ("GET", "/control/projects/{project_id}/work"),
                 ("GET", "/control/jobs/{job_id}/artifacts/{artifact_type}/content"),
+                ("GET", "/control/jobs/{job_id}/artifacts/{artifact_type}/file"),
                 ("GET", "/control/projects/{project_id}/work-map"), ("GET", "/control/resources"),
                 ("GET", "/control/providers"), ("GET", "/control/providers/{provider_id}"),
                 ("POST", "/control/providers/{provider_id}/diagnostics"),

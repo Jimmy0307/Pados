@@ -5,9 +5,11 @@ import { useState, type ReactElement, type ReactNode } from "react";
 import { hasControlAuth } from "./control-auth";
 import { clientCommands, readExtensions, runtimeCommands, serverCommands, skillCommands, stepCommand, toneOfExtension, type Extensions, type ExternalRuntime, type McpClient, type McpServer, type McpStep, type Part, type Skill } from "./extensions";
 import { useT } from "./i18n";
+import { useFormatDate } from "./i18n/page-locale";
 import { Answer, type SectionProps } from "./operations-parts";
 import { useLoad } from "./product-load";
 import { Disabled, Section } from "./product-ui";
+import { ServerText, StatusLabel } from "./status-label";
 import { codeText, PageTitle } from "./work-ui";
 
 type OpenApproval = { onOpenApproval: (approvalId: string) => void };
@@ -39,16 +41,20 @@ function Group<Item>({ id, part, add, children }: { id: string; part: Part<Item>
   const t = useT();
   return <Section title={codeText(t, "extensions.group", id)} testId={`extensions-${id}`}>
     <p>{codeText(t, "extensions.about", id)}</p>
-    {part.code && <p role="alert">{t("extensions.unreadable")} <code>{part.code}</code></p>}
+    {part.code && <p role="alert">{t("extensions.unreadable")} <ServerText value={part.code} /></p>}
     {!part.code && part.items.length === 0 && <p className="control-muted">{t("extensions.none")}</p>}
     {part.items.map(children)}
     {add && <Commands title={t("extensions.add")} commands={[add]} />}
   </Section>;
 }
 
-function State({ value }: { value: string }): ReactElement {
+function StateLabel({ value }: { value: string }): ReactElement {
   const t = useT();
-  return <li><span className={`control-status control-status-${toneOfExtension(value)}`}>{value}</span><small>{codeText(t, "extensions.state", value)}</small></li>;
+  return <span className={`control-status control-status-${toneOfExtension(value)}`} data-code={value} title={value}>{codeText(t, "extensions.state", value)}</span>;
+}
+
+function State({ value }: { value: string }): ReactElement {
+  return <li><StateLabel value={value} /></li>;
 }
 
 function Entry({ name, children }: { name: string; children: ReactNode }): ReactElement {
@@ -58,18 +64,19 @@ function Entry({ name, children }: { name: string; children: ReactNode }): React
 function Reach({ projects, level }: { projects: string[]; level: string | null }): ReactElement {
   const t = useT();
   return <>
-    {level && <li><small>{t("extensions.level")}</small><span>{level}</span></li>}
+    {level && <li><small>{t("extensions.level")}</small><StatusLabel value={level} /></li>}
     {projects.map((project) => <li key={project}><small>{t("extensions.project")}</small><code>{project}</code></li>)}
   </>;
 }
 
 function ClientView({ item }: { item: McpClient }): ReactElement {
   const t = useT();
+  const formatDate = useFormatDate();
   return <Entry name={item.name}><ul className="res-list">
     <State value={item.state} />
     {item.scopes.map((scope) => <li key={scope}><code>{scope}</code><small>{codeText(t, "extensions.scope", scope)}</small></li>)}
     <Reach projects={item.project_ids} level={item.max_classification} />
-    <li><small>{t("extensions.expires")}</small><span>{item.expires_at.slice(0, 10)}</span></li>
+    <li><small>{t("extensions.expires")}</small><span>{formatDate(item.expires_at)}</span></li>
   </ul><Commands commands={clientCommands(item)} /></Entry>;
 }
 
@@ -89,7 +96,7 @@ function ServerView({ item }: { item: McpServer }): ReactElement {
 function StepView({ item, onOpenApproval }: { item: McpStep } & OpenApproval): ReactElement {
   const t = useT();
   return <Entry name={`${item.server_id} / ${item.tool}`}>
-    <ul className="res-list"><State value={item.status} />{item.code && <li><code>{item.code}</code></li>}<Reach projects={[item.project_id]} level={null} /></ul>
+    <ul className="res-list"><State value={item.status} />{item.code && <li><ServerText value={item.code} /></li>}<Reach projects={[item.project_id]} level={null} /></ul>
     {item.status === "PROPOSED" && <button className="control-button" type="button" onClick={() => onOpenApproval(item.approval_id)}>{t("extensions.openApproval")}</button>}
     <Commands commands={[stepCommand(item)]} />
   </Entry>;
@@ -101,7 +108,7 @@ function SkillView({ item }: { item: Skill }): ReactElement {
     <p>{item.purpose}</p>
     <ul className="res-list">
       {item.projects.length === 0 && <State value="NOT_ENABLED" />}
-      {item.projects.map((project) => <li key={project.project_id}><span className={`control-status control-status-${toneOfExtension(project.state)}`}>{project.state}</span><code>{project.project_id}</code></li>)}
+      {item.projects.map((project) => <li key={project.project_id}><StateLabel value={project.state} /><code>{project.project_id}</code></li>)}
       <li><small>{t("extensions.licence")}</small><span>{item.licence}</span></li>
       <li><small>{t("extensions.source")}</small><span>{item.source}</span></li>
       {item.requires.length > 0 && <li><small>{t("extensions.requires")}</small><span>{item.requires.join(", ")}</span></li>}

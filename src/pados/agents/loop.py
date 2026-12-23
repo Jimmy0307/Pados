@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+"""Early single-agent loop (P6). NOT WIRED: no command, route or worker starts it; only its contract tests use it.
+"""
 import asyncio
 import hashlib
 import json

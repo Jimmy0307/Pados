@@ -14,7 +14,7 @@ import { codeText, PageTitle, WorkFailed, type Access } from "./work-ui";
 const CHIP: Readonly<Record<RecoveryItem["severity"], string>> = { FAILED: "failed", BLOCKED: "blocked", STALE: "blocked", UNKNOWN: "unknown" };
 
 type RecoveryPageProps = Access & {
-  onOpenRun: (projectId: string, loopId: string) => void; onOpenGoal: (projectId: string, goalId: string) => void; onNewRequest: (projectId: string) => void;
+  onOpenRun: (projectId: string, loopId: string) => void; onOpenGoal: (projectId: string, goalId: string) => void; onNewRequest: (projectId: string) => void; onOpenRequest: (projectId: string, requestId: string) => void;
 };
 
 export function RecoveryPage(props: RecoveryPageProps): ReactElement {
@@ -43,10 +43,10 @@ export function RecoveryPage(props: RecoveryPageProps): ReactElement {
   </>;
 }
 
-function RecoveryCard({ item, auth, onSessionLost, onOpenRun, onOpenGoal, onNewRequest, onDone }: RecoveryPageProps & { item: RecoveryItem; onDone: () => void }): ReactElement {
+function RecoveryCard({ item, auth, onSessionLost, onOpenRun, onOpenGoal, onNewRequest, onOpenRequest, onDone }: RecoveryPageProps & { item: RecoveryItem; onDone: () => void }): ReactElement {
   const t = useT();
   const date = useFormatDate();
-  const { project_id: projectId, goal_id: goalId } = item;
+  const { project_id: projectId, goal_id: goalId, request_id: requestId } = item;
   return <article className="work-item" data-testid="recovery-item" data-kind={item.kind} data-code={item.code}>
     <h3>{item.objective}</h3>
     <p><span className={`work-chip work-chip-${CHIP[item.severity]}`}>{t(`recovery.severity.${item.severity}`)}</span> <small className="control-muted">{[item.project_name, date(item.last_activity_at ?? undefined)].filter(Boolean).join(" · ")}</small></p>
@@ -59,6 +59,7 @@ function RecoveryCard({ item, auth, onSessionLost, onOpenRun, onOpenGoal, onNewR
     <div className="product-actions">
       {projectId && goalId && <button className="control-button" type="button" onClick={() => onOpenGoal(projectId, goalId)}>{t("monitor.openGoal")}</button>}
       {projectId && item.kind === "LOOP" && <button className="control-button" type="button" onClick={() => onOpenRun(projectId, item.id)}>{t("map.openRun")}</button>}
+      {projectId && requestId && !goalId && item.kind === "REQUEST" && <button className="control-button product-primary" type="button" onClick={() => onOpenRequest(projectId, requestId)}>{t("recovery.openRequest")}</button>}
       {projectId && item.advice === "NEW_REQUEST" && <button className="control-button" type="button" onClick={() => onNewRequest(projectId)}>{t("recovery.newRequest")}</button>}</div>
   </article>;
 }

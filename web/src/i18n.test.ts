@@ -5,7 +5,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { CATALOGUE_MODULES, englishKeys, missingTranslations, translate } from "./i18n";
+import { CATALOGUE_MODULES, englishKeys, hasMessage, missingTranslations, translate } from "./i18n";
 import { RichText } from "./i18n/page-locale";
 
 const placeholders = (text: string): string[] => [...new Set(text.match(/\{\w+\}/g) ?? [])].sort();
@@ -41,13 +41,15 @@ const CHINESE = /[\u4e00-\u9fff]/;
 // technical detail of errors that are matched by their code (http.ts describes them), a command or pattern the user
 // types, a file type and a CSS value.
 const ALLOWED = new Set(["PADOS", "XXXXX-XXXXX", "https://pados.example.com", "Edge browser", "Firefox browser", "Chrome browser", "Safari browser",
-  "pados device pair", "pados model revoke", "PDF", "top left"]);
+  "pados device pair", "pados model revoke", "PDF", "top left",
+  // Names and units that are the same in both languages, the names of the languages themselves, and one command.
+  "SHA-256", "B · SHA-256", "HTTP", "TaskLoop", "繁體中文", "English", "pados loop", "--loop-id"]);
 
 function hardCodedText(name: string, source: string): string[] {
   const file = ts.createSourceFile(name, source, ts.ScriptTarget.ES2022, true, name.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const found: string[] = [];
   const report = (node: ts.Node, text: string) => {
-    if (!ALLOWED.has(text.trim())) found.push(`${name}:${file.getLineAndCharacterOfPosition(node.getStart()).line + 1} ${text.trim()}`);
+    if (!ALLOWED.has(text.trim()) && !hasMessage(text)) found.push(`${name}:${file.getLineAndCharacterOfPosition(node.getStart()).line + 1} ${text.trim()}`);
   };
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node) || ts.isTypeNode(node)) return;
@@ -71,13 +73,8 @@ function hardCodedText(name: string, source: string): string[] {
 
 describe("the pages' own text", () => {
   const sources = import.meta.glob([
-    "./main.tsx", "./control-center.tsx", "./control-actions.tsx", "./identity-panel.tsx", "./enterprise-panel.tsx",
-    "./compute-nodes-panel.tsx", "./sso-panel.tsx", "./remote-main.tsx", "./remote-console.tsx", "./identity.ts", "./sso.ts",
-    "./chat-page.tsx", "./chat-answer.tsx", "./chat-form.tsx", "./models-page.tsx", "./usage-page.tsx", "./provider-setup.tsx",
-    "./page-links.ts", "./remote-api.ts", "./authorization.ts", "./control-auth.ts", "./project-placeholder.ts", "./http.ts",
-    "./knowledge-page.tsx", "./knowledge-import.tsx", "./knowledge-documents.tsx", "./knowledge-search.tsx",
-    "./knowledge-relationships.tsx", "./knowledge-action.tsx", "./knowledge-view.ts", "./integrations.ts", "./integrations-page.tsx",
-    "./extensions.ts", "./extensions-page.tsx",
+    "./*.tsx", "!./*.test.tsx", "./identity.ts", "./sso.ts", "./page-links.ts", "./remote-api.ts", "./authorization.ts", "./control-auth.ts",
+    "./project-placeholder.ts", "./http.ts", "./knowledge-view.ts", "./integrations.ts", "./extensions.ts", "./navigation.ts", "./router.ts", "./unsaved.ts", "./ai-options-api.ts",
   ], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 
   it("finds hard-coded text when there is some", () => {
@@ -87,7 +84,7 @@ describe("the pages' own text", () => {
   });
 
   it("comes from the catalogue", () => {
-    expect(Object.keys(sources)).toHaveLength(34);
+    expect(Object.keys(sources).length).toBeGreaterThanOrEqual(65);  // every page: a new one is checked without being listed
     expect(Object.entries(sources).flatMap(([name, source]) => hardCodedText(name, source))).toEqual([]);
   });
 });

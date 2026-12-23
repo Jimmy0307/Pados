@@ -106,7 +106,7 @@ describe("work map tree", () => {
 
   it("keeps dependencies and execution history", () => {
     const loop = findNode(root, "execution:loop:loop-completed")!;
-    expect(loop.dependencies.map((d) => textOf(t, d))).toEqual(["Task Plan plan-1", "Approval ap-done (CONSUMED)"]);
+    expect(loop.dependencies.map((d) => textOf(t, d))).toEqual(["Task Plan plan-1", "Approval ap-done (Used)"]);
     expect(loop.history.map((h) => h.status)).toEqual(["COMPLETE"]);
     expect(findNode(root, "goal:req-done")!.history.map((h) => h.status)).toEqual(["COMPLETED", "CANCELLED"]);
     expect(findNode(root, "execution:iteration:it-2")!.history.map((h) => textOf(t, h.title))).toEqual(["Queued", "Started", "Finished"]);
@@ -196,10 +196,11 @@ describe("work map page states", () => {
     const html = render(fixture(), memory);
     expect(html).toContain('data-testid="work-map-list"');
     expect(html).toContain('role="tree"');
-    expect(html).toContain("WAITING_STEP_UP");
+    expect(html).toContain('data-code="WAITING_STEP_UP" title="WAITING_STEP_UP">等待您確認</span>');
     expect(html).toContain("尚未設定 Remote 主控台");
     expect(html).toContain("在 Remote 主控台決策");
     expect(html).not.toContain("ACCEPTED");
+    expect(html).not.toContain("已接受");
   });
 
   it("an empty project offers a work request, in either language", () => {

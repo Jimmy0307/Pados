@@ -30,23 +30,28 @@ def register_web_routes(
     app: FastAPI,
     settings: Settings,
     *,
+    control_auth: Any,
     include_project_routes: bool = True,
 ) -> None:
+    """``control_auth`` is the control plane's dependency: these reads show projects, memories and database rows, so
+    being on this computer is not enough. ``/health`` stays the probe that needs no credential."""
+    auth = [control_auth]
+
     def guard(request: Request) -> None:
         _local_only(request, settings)
 
-    @app.get("/api/health", response_model=HealthResponse)
+    @app.get("/api/health", response_model=HealthResponse, dependencies=auth)
     def web_health(request: Request) -> dict[str, Any]:
         guard(request)
         return service.health(settings)
 
-    @app.get("/api/system")
+    @app.get("/api/system", dependencies=auth)
     def web_system(request: Request) -> dict[str, Any]:
         guard(request)
         return service.system_info(settings)
 
     if include_project_routes:
-        @app.get("/api/projects", response_model=ProjectListResponse)
+        @app.get("/api/projects", response_model=ProjectListResponse, dependencies=auth)
         def web_projects(
             request: Request,
             q: Annotated[str, Query(max_length=200)] = "",
@@ -62,7 +67,7 @@ def register_web_routes(
             finally:
                 engine.dispose()
 
-        @app.get("/api/projects/{project_id}")
+        @app.get("/api/projects/{project_id}", dependencies=auth)
         def web_project(project_id: str, request: Request) -> dict[str, Any]:
             guard(request)
             engine = get_engine(settings)
@@ -77,7 +82,7 @@ def register_web_routes(
             finally:
                 engine.dispose()
 
-    @app.get("/api/memories", response_model=MemoryListResponse)
+    @app.get("/api/memories", response_model=MemoryListResponse, dependencies=auth)
     def web_memories(
         request: Request,
         project_id: Annotated[str | None, Query(max_length=100)] = None,
@@ -101,7 +106,7 @@ def register_web_routes(
         finally:
             engine.dispose()
 
-    @app.get("/api/memories/search", response_model=MemoryListResponse)
+    @app.get("/api/memories/search", response_model=MemoryListResponse, dependencies=auth)
     def web_memory_search(
         request: Request,
         q: Annotated[str, Query(min_length=1, max_length=200)],
@@ -111,7 +116,7 @@ def register_web_routes(
     ) -> dict[str, Any]:
         return web_memories(request, project_id=project_id, q=q, page=page, page_size=page_size)
 
-    @app.get("/api/memories/{memory_id}")
+    @app.get("/api/memories/{memory_id}", dependencies=auth)
     def web_memory(memory_id: str, request: Request) -> dict[str, Any]:
         guard(request)
         engine = get_engine(settings)
@@ -124,7 +129,7 @@ def register_web_routes(
         finally:
             engine.dispose()
 
-    @app.get("/api/database/overview")
+    @app.get("/api/database/overview", dependencies=auth)
     def web_database_overview(request: Request) -> dict[str, Any]:
         guard(request)
         try:
@@ -132,7 +137,7 @@ def register_web_routes(
         except Exception:  # noqa: BLE001 - unavailable authority maps to 503, never 500
             raise HTTPException(status_code=503, detail="database overview unavailable")
 
-    @app.get("/api/database/schemas")
+    @app.get("/api/database/schemas", dependencies=auth)
     def web_database_schemas(request: Request) -> dict[str, Any]:
         guard(request)
         engine = get_engine(settings)
@@ -142,7 +147,7 @@ def register_web_routes(
         finally:
             engine.dispose()
 
-    @app.get("/api/database/tables")
+    @app.get("/api/database/tables", dependencies=auth)
     def web_database_tables(request: Request) -> dict[str, Any]:
         guard(request)
         engine = get_engine(settings)
@@ -151,7 +156,7 @@ def register_web_routes(
         finally:
             engine.dispose()
 
-    @app.get("/api/database/tables/{schema}/{table_name}")
+    @app.get("/api/database/tables/{schema}/{table_name}", dependencies=auth)
     def web_database_table(schema: str, table_name: str, request: Request) -> dict[str, Any]:
         guard(request)
         engine = get_engine(settings)
@@ -165,7 +170,7 @@ def register_web_routes(
         finally:
             engine.dispose()
 
-    @app.get("/api/database/tables/{schema}/{table_name}/columns")
+    @app.get("/api/database/tables/{schema}/{table_name}/columns", dependencies=auth)
     def web_database_columns(schema: str, table_name: str, request: Request) -> dict[str, Any]:
         guard(request)
         engine = get_engine(settings)
@@ -180,7 +185,7 @@ def register_web_routes(
         finally:
             engine.dispose()
 
-    @app.get("/api/database/tables/{schema}/{table_name}/rows")
+    @app.get("/api/database/tables/{schema}/{table_name}/rows", dependencies=auth)
     def web_database_rows(
         schema: str,
         table_name: str,
@@ -221,7 +226,7 @@ def register_web_routes(
         finally:
             engine.dispose()
 
-    @app.get("/api/database/relationships")
+    @app.get("/api/database/relationships", dependencies=auth)
     def web_database_relationships(request: Request) -> dict[str, Any]:
         guard(request)
         engine = get_engine(settings)
@@ -230,7 +235,7 @@ def register_web_routes(
         finally:
             engine.dispose()
 
-    @app.get("/api/runs")
+    @app.get("/api/runs", dependencies=auth)
     def web_runs(
         request: Request,
         page: Annotated[int, Query(ge=1)] = 1,
@@ -244,7 +249,7 @@ def register_web_routes(
         finally:
             engine.dispose()
 
-    @app.get("/api/events")
+    @app.get("/api/events", dependencies=auth)
     def web_events(
         request: Request,
         page: Annotated[int, Query(ge=1)] = 1,

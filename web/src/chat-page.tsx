@@ -3,11 +3,15 @@
 // context. The page reads and asks; it has no control that changes a project. "Create a work request" only opens the
 // existing work page with a draft.
 import { useEffect, useRef, useState, type ReactElement } from "react";
-import { askAgain, askQuestion, cancelAnswer, chatModels, createConversation, deleteConversation, listConversations, readConversation, type ChatMessage, type ChatModel, type ModelChoice, type StreamEvent } from "./chat-api";
+import { AskFirst } from "./ask-first";
+import { applySummary, askAgain, askQuestion, cancelAnswer, chatModels, continueConversation, createConversation, deleteConversation, listConversations, readConversation, type ChatMessage, type ChatModel, type ModelChoice, type StreamEvent, type SummaryMethod } from "./chat-api";
+import { approveCloud, cloudOffers, type CloudOffer, type CloudOffers, type CloudRequest } from "./ai-options-api";
 import { Answer } from "./chat-answer";
+import { ContinueOffer, SummaryDraft, UsedSummary } from "./chat-continue";
 import { ChatForm, type Ask } from "./chat-form";
 import { useAnswerStream } from "./chat-stream";
-import { applyEvent, isActive, mergeSaved, titleFrom, workDraft } from "./chat-view";
+import { applyEvent, continuedTitle, dropsHistory, isActive, isCarrier, isSummaryDraft, mergeSaved, titleFrom, workDraft } from "./chat-view";
+import { CloudPanel } from "./cloud-offer";
 import { hasControlAuth, isOperatorAuth, type ControlAuth } from "./control-auth";
 import { HttpError } from "./http";
 import { useT } from "./i18n";
@@ -50,9 +54,8 @@ function ProjectChat({ auth, onSessionLost, projectId, onWork, onOpenModels }: A
   const [error, setError] = useState<unknown>(null);
   const models = useLoad(() => chatModels(auth, projectId), [auth, projectId], onSessionLost);
   const conversations = useLoad(() => listConversations(auth, projectId), [auth, projectId], onSessionLost);
-  const [confirming, setConfirming] = useState(false);
   const rows = conversations.data?.conversations ?? [];
-  function open(id: string | null): void { setConversationId(id); setOpened((now) => now + 1); setConfirming(false); setError(null); }
+  function open(id: string | null): void { setConversationId(id); setOpened((now) => now + 1); setError(null); }
   async function removeConversation(id: string): Promise<void> {
     try { await deleteConversation(auth, id); setUnused((now) => now === id ? null : now); open(null); conversations.reload(); } catch (failure) { setError(failure); }
   }
@@ -63,17 +66,14 @@ function ProjectChat({ auth, onSessionLost, projectId, onWork, onOpenModels }: A
       {conversations.data && !rows.length && <Empty messageKey="chat.conversations.empty" />}
       <ul className="chat-conversations">{rows.map((item) => <li key={item.id}>
         <button type="button" className="control-table-button" aria-current={item.id === conversationId} onClick={() => open(item.id)}>{item.title}</button></li>)}</ul>
-      {conversationId && isOperatorAuth(auth) && !confirming && <button className="control-button" type="button" onClick={() => setConfirming(true)}>{t("chat.delete")}</button>}
-      {conversationId && confirming && <div className="product-waiting" role="alertdialog" aria-label={t("chat.delete")}><p>{t("chat.delete.confirm")}</p><div className="product-actions">
-        <button className="control-button" type="button" onClick={() => void removeConversation(conversationId)}>{t("chat.delete.yes")}</button>
-        <button className="control-button" type="button" autoFocus onClick={() => setConfirming(false)}>{t("chat.delete.no")}</button></div></div>}
+      {conversationId && isOperatorAuth(auth) && <AskFirst key={conversationId} label={t("chat.delete")} question={t("chat.delete.confirm")} yes={t("chat.delete.yes")} no={t("chat.delete.no")} onConfirm={() => void removeConversation(conversationId)} />}
       {Boolean(error) && <Failed error={error} />}
     </Section>
     <div>
       {models.loading && !models.data && <Loading />}
       {Boolean(models.error) && <><Failed error={models.error} onRetry={models.reload} /><p className="control-muted" data-testid="chat-asking-off">{t("chat.askingOff")}</p></>}
       <Thread key={opened} auth={auth} onSessionLost={onSessionLost} projectId={projectId} conversationId={conversationId}
-        classification={models.data?.classification ?? ""} models={models.data?.models ?? null} onWork={onWork} onOpenModels={onOpenModels} unused={unused} onUnused={setUnused}
+        classification={models.data?.classification ?? ""} models={models.data?.models ?? null} onWork={onWork} onOpenModels={onOpenModels} unused={unused} onUnused={setUnused} onOpen={(id) => { open(id); conversations.reload(); }}
         onStarted={(id) => { if (shown.current === opened) setConversationId(id); conversations.reload(); }} />
     </div>
   </div>;
@@ -81,9 +81,9 @@ function ProjectChat({ auth, onSessionLost, projectId, onWork, onOpenModels }: A
 
 type ThreadProps = Access & { projectId: string; conversationId: string | null; classification: string; models: ChatModel[] | null;  // null: not known, so nobody can ask
   unused: string | null; onUnused: (conversationId: string | null) => void;
-  onWork: (draft: Draft) => void; onOpenModels: () => void; onStarted: (conversationId: string) => void };
+  onWork: (draft: Draft) => void; onOpenModels: () => void; onStarted: (conversationId: string) => void; onOpen: (conversationId: string) => void };
 
-function Thread({ auth, onSessionLost, projectId, conversationId, classification, models, unused, onUnused, onWork, onOpenModels, onStarted }: ThreadProps): ReactElement {
+function Thread({ auth, onSessionLost, projectId, conversationId, classification, models, unused, onUnused, onWork, onOpenModels, onStarted, onOpen }: ThreadProps): ReactElement {
   const t = useT();
   const usable = models?.filter((item) => item.usable) ?? [];
   const saved = useLoad(conversationId ? () => readConversation(auth, conversationId) : null, [auth, conversationId], onSessionLost);
@@ -92,6 +92,7 @@ function Thread({ auth, onSessionLost, projectId, conversationId, classification
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState("");
+  const [cloud, setCloud] = useState<{ conversationId: string; request: CloudRequest; found: CloudOffers } | null>(null);
   const [attempt, setAttempt] = useState<{ signature: string; key: string } | null>(null);
   // A failed read has no data: what is on the page stays, and so does a running answer.
   useEffect(() => { if (saved.data) setMessages((now) => mergeSaved(now, saved.data?.messages ?? [])); }, [saved.data]);
@@ -143,21 +144,83 @@ function Thread({ auth, onSessionLost, projectId, conversationId, classification
       saved.reload();
     } catch (failure) { failed(failure); } finally { setBusy(false); }
   }
+  // Looking sends nothing to anybody; only the button inside the offer does.
+  async function lookAtCloud(request: CloudRequest): Promise<void> {
+    setBusy(true);
+    setError(null);
+    setCloud(null);
+    let target = conversationId ?? unused;
+    try {
+      target ??= (await createConversation(auth, projectId, titleFrom(request.question))).conversation.id;
+      if (!conversationId) onUnused(target);
+      setCloud({ conversationId: target, request, found: await cloudOffers(auth, target, request) });
+    } catch (failure) { failed(failure); } finally { setBusy(false); }
+  }
+  async function approve(offer: CloudOffer): Promise<void> {
+    if (!cloud) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await approveCloud(auth, cloud.conversationId, cloud.request, offer.offer_id, keyFor(JSON.stringify([offer.offer_id, cloud.request])));
+      setAttempt(null);
+      setCloud(null);
+      if (cloud.conversationId === unused) onUnused(null);
+      if (cloud.conversationId !== conversationId) onStarted(cloud.conversationId);
+      else saved.reload();
+    } catch (failure) {
+      failed(failure);
+      if (failure instanceof HttpError && failure.status === 409) setCloud(null);  // the offer is not valid any more
+    } finally { setBusy(false); }
+  }
+  const cloudFor = (message: ChatMessage) => message.model.measured || message.model.escalation
+    ? () => void lookAtCloud({ question: "", message_id: message.id, mode: message.context.mode ?? "OFF", documents: [], knowledge_documents: [], task: null }) : undefined;
   async function stop(message: ChatMessage): Promise<void> {
     setStopping(message.id);
     try { await cancelAnswer(auth, message.id); } catch (failure) { failed(failure); setStopping(""); }
   }
+  async function goOn(withModel: boolean): Promise<void> {
+    if (!conversationId || !saved.data) return;
+    setBusy(true);
+    setError(null);
+    const model = withModel && form.choice ? { provider_id: form.choice.provider_id, model_ref: form.choice.model_ref } : null;
+    try {
+      const key = keyFor(JSON.stringify(["continue", conversationId, model]));
+      const made = await continueConversation(auth, conversationId, continuedTitle(saved.data.conversation.title, t), model, key);
+      onOpen(made.conversation.id);
+    } catch (failure) { failed(failure); setBusy(false); }
+  }
+  async function takeSummary(text: string, method: SummaryMethod): Promise<void> {
+    if (!conversationId) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const found = await applySummary(auth, conversationId, text, method);
+      setMessages((now) => mergeSaved(now, found.messages));
+    } catch (failure) { failed(failure); } finally { setBusy(false); }
+  }
+  const carrier = messages.find(isCarrier);
+  const drafting = carrier !== undefined && carrier.context.status !== "USED";
+  const full = saved.data?.full === true || (error instanceof HttpError && error.code === "CHAT_CONVERSATION_FULL");
+  const local = usable.find((item) => item.measured && item.provider_id === form.choice?.provider_id && item.model_ref === form.choice?.model_ref);
+  const access = { auth, project: projectId, onSessionLost };
+  const shown = messages.filter((item) => !isCarrier(item) && (drafting || !isSummaryDraft(item)));
   const questionOf = (message: ChatMessage) => messages.find((item) => item.id === message.reply_to)?.content ?? "";
   return <Section title={t("chat.title")} testId="chat-thread">
     {saved.loading && !saved.data && <Loading />}
     {Boolean(saved.error) && <Failed error={saved.error} onRetry={saved.reload} />}
-    <div className="chat-messages">{messages.map((message) => message.role === "user"
+    {carrier && !drafting && <UsedSummary carrier={carrier} onOpen={onOpen} />}
+    <div className="chat-messages">{shown.map((message) => message.role === "user"
       ? <div className="chat-question" key={message.id}><strong>{t("chat.you")}</strong><p>{message.content}</p></div>
-      : <Answer key={message.id} message={message} link={stream.link} busy={busy || Boolean(active)} stopping={stopping === message.id} canAskAgain={usable.length > 0}
+      : <Answer key={message.id} message={message} access={access} link={stream.link} busy={busy || Boolean(active)} stopping={stopping === message.id} canAskAgain={usable.length > 0}
         onStop={() => void stop(message)} onAgain={() => void again(message)} onReload={() => { saved.reload(); stream.again(); }}
-        onWorkRequest={() => onWork(workDraft(questionOf(message), message.content, t))} />)}</div>
+        onCloud={isSummaryDraft(message) ? undefined : cloudFor(message)}
+        onWorkRequest={isSummaryDraft(message) ? undefined : () => onWork(workDraft(questionOf(message), message.content, t))} />)}</div>
+    {carrier && drafting && <SummaryDraft carrier={carrier} drafts={shown.filter(isSummaryDraft)} writing={Boolean(active)} busy={busy} onUse={(text, method) => void takeSummary(text, method)} />}
+    {conversationId && !drafting && !active && (full || dropsHistory(messages)) && <ContinueOffer full={full} model={local?.model ?? null} busy={busy} onContinue={(withModel) => void goOn(withModel)} />}
     {Boolean(error) && <Failed error={error} />}
-    {models && <ChatForm auth={auth} projectId={projectId} classification={classification} models={models} busy={busy} blocked={Boolean(active)} onSend={send}
-      onChoice={(choice, changed) => setForm({ choice, changed })} onOpenModels={onOpenModels} />}
+    {cloud && <CloudPanel found={cloud.found} busy={busy} onApprove={(offer) => void approve(offer)} onClose={() => setCloud(null)} />}
+    {models && <ChatForm auth={auth} projectId={projectId} classification={classification} models={models} busy={busy} blocked={Boolean(active) || drafting || full} onSend={send}
+      onChoice={(choice, changed) => setForm({ choice, changed })} onOpenModels={onOpenModels}
+      onCloud={(ask) => void lookAtCloud({ ...ask, message_id: null })} />}
   </Section>;
 }

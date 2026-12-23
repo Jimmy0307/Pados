@@ -62,13 +62,13 @@ DEFAULT_TOKEN_PLAINTEXT = "pados-local-control-" + "token"  # the publicly known
 LANES = {"operational": "pados_dogfood_operational", "proof": "pados_dogfood_proof", "corpus": "pados_dogfood_corpus"}
 ACCEPT_LANES = {"operational": "pados_dogfood_accept_operational", "proof": "pados_dogfood_accept_proof"}
 # docs/product/QUICKSTART.md, verbatim explicit revisions (never the plural heads target on the proof lane)
-MIGRATIONS = [("operational", "alembic.ini", "20261223_0024"), ("proof", "alembic.ini", "20260730_0011"),
+MIGRATIONS = [("operational", "alembic.ini", "20261224_0026"), ("proof", "alembic.ini", "20260730_0011"),
               ("proof", "alembic.ini", "20260808_0013"), ("proof", "alembic_p6_19b.ini", "head"),
               ("corpus", "alembic.ini", "20261223_0021")]
 SUBJECT_SCHEMA = "pados.approval-subject.v1"
 PROBE = "markdown_reference_check"  # emits pados.capability-outcome.v1 derived from what it checked
-# /api/health opens fresh engines for two databases and reads metrics: one answer takes about 2-3.5 s on the
-# validation hosts, so a probe must be allowed to wait for it; the whole wait stays bounded.
+# /health opens a database connection. An answer of the former /api/health probe took about 2-3.5 s on the validation
+# hosts, so a probe must be allowed to wait; the whole wait stays bounded. (/api/health now needs a credential.)
 HEALTH_DEADLINE_SECONDS = 300.0
 HEALTH_PROBE_TIMEOUT_SECONDS = 30.0
 OPS = [{"step_sequence": 1, "capability_id": "RUN_STATIC_ANALYSIS", "command_id": PROBE, "max_risk_level": "LOW"}]
@@ -191,6 +191,8 @@ def create_databases(host: str, port: int, user: str, db_pass: str, names: list[
 def base_env(args: argparse.Namespace, root: Path, db_pass: str) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if not k.startswith("PADOS_")}
     env.update({
+        # These runs step their loops themselves; scripts/dogfood/background_run_e2e.py is the one for the step driver.
+        "PADOS_STEP_DRIVER_ENABLED": "false",
         "PYTHONUTF8": "1", "PADOS_ENV": "local", "PADOS_RUNTIME_MODE": "native", "PADOS_API_HOST": "127.0.0.1",
         "PADOS_API_PORT": str(args.api_port), "PADOS_DB_HOST": args.pg_host, "PADOS_DB_PORT": str(args.pg_port),
         "PADOS_DB_USER": args.pg_user, "PADOS_DB_PASSWORD": db_pass or "trust-auth-no-password",
@@ -234,7 +236,7 @@ def start_server(run: Run, env: dict[str, str], port: int, name: str, cwd: Path 
     server = subprocess.Popen([sys.executable, "-m", "pados.cli.main", "serve"], cwd=cwd, env=env, stdout=log,
                               stderr=subprocess.STDOUT, text=True, creationflags=flags)
     try:
-        wait_until_healthy(f"http://127.0.0.1:{port}/api/health", server, name)
+        wait_until_healthy(f"http://127.0.0.1:{port}/health", server, name)
     except BaseException:
         # Never leave a server behind: it would keep the port and answer the next run. A cleanup error (a process
         # that exited unpolled) must not replace the error that explains the failure.

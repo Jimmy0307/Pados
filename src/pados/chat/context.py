@@ -24,6 +24,7 @@ MAX_CHUNK_LINES = 40
 MAX_CHUNK_CHARS = 2400
 OVER_BUDGET, NOT_RELEVANT, UNREADABLE = "OVER_BUDGET", "NOT_RELEVANT", "UNREADABLE"
 KEY_LIKE_TEXT = "KEY_LIKE_TEXT"
+SOURCE_OVERHEAD = 40  # tokens of the frame around one passage
 _WORD = re.compile(r"[a-z0-9_]{2,}")
 _WIDE = re.compile(r"[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]+")
 
@@ -36,6 +37,8 @@ class ContextRequest:
     documents: tuple[str, ...]
     max_tokens: int
     classification: DataClassification  # what the chosen model is authorized for: nothing above it may be returned
+    earlier: str = ""  # the person's question before this one: "and the second one?" means nothing alone
+    knowledge_documents: tuple[str, ...] = ()  # SELECTED: ids of documents of the knowledge base
 
 
 @dataclass(frozen=True)
@@ -112,8 +115,9 @@ def _choose(passages: list[Passage], request: ContextRequest) -> set[int]:
     """Indexes of the passages that fit: all of them if possible, otherwise the best matches first."""
     if request.mode == SELECTED and sum(item.tokens for item in passages) <= request.max_tokens:
         return set(range(len(passages)))
-    wanted = terms(request.question)
-    scored = [(len(wanted & terms(f"{item.document}\n{item.text}")), index) for index, item in enumerate(passages)]
+    wanted, before = terms(request.question), terms(request.earlier)
+    held = [terms(f"{item.document}\n{item.text}") for item in passages]
+    scored = [(2 * len(wanted & found) + len((before - wanted) & found), index) for index, found in enumerate(held)]
     if request.mode == SEARCH:
         scored = [item for item in scored if item[0] > 0]
     chosen, left = set(), request.max_tokens

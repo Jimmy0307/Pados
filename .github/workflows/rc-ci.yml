@@ -50,7 +50,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install locked dependencies
-        run: python -m pip install -c requirements.lock -e ".[dev]"
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.lock && python -m pip install --no-deps --no-build-isolation -e . && python -m pip check
       # Disposable databases on the service container only; every suite must run with zero skips and at
       # least its accepted test count (scripts/release/postgres_integration_gate.py).
       - name: PostgreSQL integration gate
@@ -100,7 +101,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install locked dependencies
-        run: python -m pip install -c requirements.lock -e ".[dev]"
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.lock && python -m pip install --no-deps --no-build-isolation -e . && python -m pip check
       # Bootstraps two new disposable lane databases through the installer's own upgrade path.
       - name: Migration head gate (fresh install)
         run: mkdir -p gates && python scripts/release/migration_gate.py gates/migration-fresh-install.json --fresh-install

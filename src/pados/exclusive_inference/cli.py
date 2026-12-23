@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import time
 from pathlib import Path
 from typing import Annotated, Any
@@ -11,19 +10,24 @@ from typing import Annotated, Any
 import typer
 
 from pados.connectivity.storage import atomic_write_json
-from pados.exclusive_inference.config import ExclusiveError, load_config
+from pados.exclusive_inference.config import ExclusiveConfig, ExclusiveError, load_config
 from pados.exclusive_inference.control import StateStore, owner_alive
 from pados.exclusive_inference.evaluate import evaluate, llama_server_call, ollama_call
+from pados.exclusive_inference.live import LARGE, SMALL, config_file, evaluation_file, session_store
 from pados.exclusive_inference.model_files import manifest_digest, model_parts
 from pados.exclusive_inference.session import ExclusiveSession, measure, plan, recover
-from pados.install.home import resolve_home
 
 exclusive_app = typer.Typer(no_args_is_help=True, help="Exclusive Inference Mode for one large local model.")
-ConfigOption = Annotated[Path, typer.Option("--config", help="Exclusive inference configuration (JSON).")]
+ConfigOption = Annotated[Path | None, typer.Option(
+    "--config", help="Exclusive inference configuration (JSON). Default: exclusive-inference/config.json in PADOS_HOME.")]
 
 
 def _store() -> StateStore:
-    return StateStore(resolve_home(os.environ) / "exclusive-inference")
+    return session_store()
+
+
+def _config(named: Path | None) -> ExclusiveConfig:
+    return load_config(named or config_file())
 
 
 def _show(document: dict[str, Any]) -> None:
@@ -36,19 +40,19 @@ def _refuse(exc: ExclusiveError) -> typer.Exit:
 
 
 @exclusive_app.command("plan")
-def exclusive_plan(config: ConfigOption) -> None:
+def exclusive_plan(config: ConfigOption = None) -> None:
     """Show what would be paused and whether the model can start. Changes nothing."""
     try:
-        _show(plan(load_config(config), _store()).as_dict())
+        _show(plan(_config(config), _store()).as_dict())
     except ExclusiveError as exc:
         raise _refuse(exc) from None
 
 
 @exclusive_app.command("identity")
-def exclusive_identity(config: ConfigOption) -> None:
+def exclusive_identity(config: ConfigOption = None) -> None:
     """Hash every part of the model and print its manifest digest, for 'expected_manifest_digest'. Reads all bytes."""
     try:
-        model = Path(load_config(config).runtime.model)
+        model = Path(_config(config).runtime.model)
         parts = model_parts(model)
         _show({"parts": [part.name for part in parts], "manifest_digest": manifest_digest(model)})
     except ExclusiveError as exc:
@@ -57,18 +61,20 @@ def exclusive_identity(config: ConfigOption) -> None:
 
 @exclusive_app.command("run")
 def exclusive_run(
-    config: ConfigOption,
     approve: Annotated[str, typer.Option("--approve", help="The plan_id you reviewed with 'exclusive plan'.")],
+    config: ConfigOption = None,
     probe_only: Annotated[bool, typer.Option("--probe-only", help="Measure one generation, then restore.")] = False,
     evaluation: Annotated[Path | None, typer.Option("--evaluate", help="Also run the quality tasks; write the result here.")] = None,
 ) -> None:
     """Pause the approved programs, run the model until Ctrl+C, then put everything back."""
     try:
-        session = ExclusiveSession(load_config(config), _store(), approved_plan_id=approve)
+        session = ExclusiveSession(_config(config), _store(), approved_plan_id=approve)
         with session as running:
             session.receipt["measurement"] = measure(running)
             if evaluation is not None:
-                atomic_write_json(evaluation, evaluate(Path(running.model_path).stem, llama_server_call(running.endpoint)))
+                measured = evaluate(Path(running.model_path).stem, llama_server_call(running.endpoint))
+                atomic_write_json(evaluation, measured)
+                atomic_write_json(evaluation_file(LARGE), measured)  # what the model suggestion reads
             if not probe_only:
                 _show({"status": "READY", "endpoint": running.endpoint, "ready_seconds": running.ready_seconds,
                        "measurement": session.receipt["measurement"], "stop": "Ctrl+C"})
@@ -93,6 +99,7 @@ def exclusive_evaluate_ollama(
     """Run the same quality tasks on a small model served by Ollama, for comparison."""
     result = evaluate(model, ollama_call(endpoint, model))
     atomic_write_json(out, result)
+    atomic_write_json(evaluation_file(SMALL), result)  # what the model suggestion reads
     _show({key: value for key, value in result.items() if key != "tasks"})
 
 

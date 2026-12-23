@@ -2,6 +2,7 @@
 """Cleanup: preview, confirmation bound to it, and the classes that can never be in a plan."""
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 from collections.abc import Iterator
@@ -11,8 +12,10 @@ from pathlib import Path
 import pytest
 
 from pados.config import Settings
+from pados.enterprise.classification import DataClassification
 from pados.operations import storage_cleanup
 from pados.operations.storage_cleanup import CleanupRefused
+from pados.remote.staging import StagingArea
 
 NOW = datetime(2026, 12, 23, 12, tzinfo=UTC)
 OLD = (NOW - timedelta(days=40)).timestamp()
@@ -130,3 +133,74 @@ def test_an_empty_restore_folder_that_was_not_planned_stays(world: tuple[Setting
     storage_cleanup.apply(settings, plan_hash=plan["plan_hash"], generated_at=plan["generated_at"], now=now)
     assert not planned.exists() and not empty.exists()
     assert sorted(path.name for path in temporary.iterdir()) == ["pados-restore-later", "pados-restore-running"]
+
+
+def test_expired_uploads_go_as_whole_records_and_only_after_their_window(world: tuple[Settings, Path],
+                                                                         tmp_path: Path) -> None:
+    settings, _ = world
+    area = StagingArea(tmp_path / "remote" / "staging", project_ceiling=lambda _: DataClassification.INTERNAL)
+
+    def upload(name: str, days: float) -> Path:
+        staged = area.stage(project_id="p", actor_id="owner", name=name, content=b"same", classification="INTERNAL")
+        folder = area.root / staged.staged_id
+        stamp = (NOW - timedelta(days=days)).timestamp()
+        for path in folder.iterdir():
+            os.utime(path, (stamp, stamp))
+        return folder
+
+    expired, second = upload("a.txt", 3), upload("a.txt", 3)  # one stored copy under two names
+    quarantined, fresh = upload("tool.exe", 3), upload("b.txt", 0.5)
+    ledger = _file(tmp_path / "remote" / "ledger.jsonl")
+    remote = tmp_path / "remote.json"
+    remote.write_text(json.dumps({"bind_host": "127.0.0.1", "staging_root": str(area.root), "ledger_path": str(ledger),
+                                  "actors": []}), encoding="utf-8")
+    settings = settings.model_copy(update={"remote_config": str(remote)})
+
+    plan = storage_cleanup.preview(settings, now=NOW)
+
+    assert {row["name"] for row in plan["files"] if row["class"] == "remote_staging"} == {expired.name, second.name}
+    result = storage_cleanup.apply(settings, plan_hash=plan["plan_hash"], generated_at=plan["generated_at"], now=NOW)
+    assert result["not_deleted"] == []
+    assert not expired.exists() and not second.exists()
+    assert quarantined.exists() and fresh.exists() and ledger.exists()
+
+
+def test_an_interrupted_removal_of_an_upload_is_finished_by_the_next_cleanup(
+        world: tuple[Settings, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The process ends after the first file of the record went; nothing may be left that no later plan can see."""
+    from pados.lifecycle.fswalk import FileIdentity, PinnedDir, WalkStats, open_root
+    from pados.lifecycle.purge import PurgeScope, apply_purge, plan_purge
+    from pados.lifecycle.accounting import PurgeUnit
+    from pados.lifecycle.retention import DataKind
+
+    area = StagingArea(tmp_path / "staging", project_ceiling=lambda _: DataClassification.INTERNAL)
+    staged = area.stage(project_id="p", actor_id="owner", name="a.txt", content=b"x", classification="INTERNAL")
+    folder = area.root / staged.staged_id
+    stamp = (NOW - timedelta(days=3)).timestamp()
+    for path in folder.iterdir():
+        os.utime(path, (stamp, stamp))
+    scope = PurgeScope("remote_staging", area.root, DataKind.TEMPORARY_UPLOAD, PurgeUnit.STAGED_RECORD)
+    with open_root(area.root) as opened:
+        platform_dir = type(opened)
+    scan, unlink, removed = platform_dir.scan, platform_dir.unlink_verified, []
+
+    def record_first(self: PinnedDir, budget: WalkStats) -> list[tuple[str, os.stat_result]]:
+        return sorted(scan(self, budget), key=lambda entry: entry[0], reverse=True)  # a directory has no fixed order
+
+    def interrupted(self: PinnedDir, name: str, identity: FileIdentity) -> bool:
+        if removed:
+            raise KeyboardInterrupt
+        removed.append(name)
+        return unlink(self, name, identity)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(platform_dir, "scan", record_first)
+        patch.setattr(platform_dir, "unlink_verified", interrupted)
+        plan = plan_purge([scope], now=NOW)
+        assert plan.items
+        with pytest.raises(KeyboardInterrupt):
+            apply_purge(plan, approved_plan_hash=plan.plan_hash, now=NOW)
+    assert [path.name for path in folder.iterdir()] == ["record.json"]
+    again = plan_purge([scope], now=NOW)
+    apply_purge(again, approved_plan_hash=again.plan_hash, now=NOW)
+    assert not folder.exists()

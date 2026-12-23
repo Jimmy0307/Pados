@@ -16,7 +16,7 @@ import ssl
 import threading
 from collections.abc import Callable, Iterator, Mapping
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 from pados.compute_node.backends import BackendError
 from pados.compute_node.config import private_http_url
@@ -147,3 +147,15 @@ def post_lines(endpoint: str, path: str, body: Mapping[str, Any], *, timeout_sec
             opened.close()  # the runtime stops generating when this connection goes away
     if stop.reason is not None:
         raise BackendError(stop.reason)
+
+
+def post_json(url: str, body: Mapping[str, Any], *, timeout_seconds: float, cancel: CancelToken,
+              credential: SecretValue | None = None) -> Any:
+    """One JSON answer from ``url``, stoppable like ``post_lines``. None when the answer is not JSON."""
+    parsed = urlsplit(url)
+    lines = post_lines(urlunsplit((parsed.scheme, parsed.netloc, "", "", "")), parsed.path, body,
+                       timeout_seconds=timeout_seconds, cancel=cancel, credential=credential)
+    try:
+        return json.loads(b"".join(lines))
+    except ValueError:
+        return None
