@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from pados.config import Settings
-from pados.install import backup, backup_crypto
+from pados.install import backup, backup_crypto, backup_encrypted
 from pados.install.backup_errors import BackupError
+from pados.lifecycle import durable
 from pados.operations import backup_sets
+from tests.windows_links import create_link_or_skip
 
 CHEAP = backup_crypto.KdfCost(memory_kib=19 * 1024, iterations=1, lanes=1)
 
@@ -113,3 +117,101 @@ def test_cold_storage_must_be_configured_reachable_and_elsewhere(settings: Setti
                         (str(tmp_path / "backups" / "cold"), "COLD_STORAGE_OVERLAPS_BACKUPS")):
         with pytest.raises(BackupError, match=code):
             backup_sets.plan_move(settings.model_copy(update={"cold_storage_root": value}), "monday")
+
+
+def test_a_linked_folder_is_not_a_backup(settings: Settings, tmp_path: Path) -> None:
+    (tmp_path / "elsewhere").mkdir()
+    outside = _plain(tmp_path / "elsewhere", "private")
+    create_link_or_skip(outside, tmp_path / "backups" / "monday", directory=True)
+    assert backup_sets.list_sets(tmp_path / "backups")["sets"] == []
+    with pytest.raises(BackupError, match="BACKUP_NOT_FOUND"):
+        backup_sets.plan_move(settings, "monday")
+
+
+def _added(source: Path) -> Path:
+    path = source / "files" / "artifacts" / "new.txt"
+    path.write_text("written during the move", encoding="utf-8")
+    return path
+
+
+def _changed(source: Path) -> Path:
+    path = source / "files" / "artifacts" / "a.txt"
+    path.write_text("EVIDENCE", encoding="utf-8")  # the same size
+    return path
+
+
+@pytest.mark.parametrize("change", [_added, _changed])
+def test_a_backup_that_changes_during_the_move_is_kept(settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                       change: Callable[[Path], Path]) -> None:
+    source, original = _plain(tmp_path / "backups", "monday"), Path.rename
+    plan, touched = backup_sets.plan_move(settings, "monday"), list[Path]()
+
+    def rename(path: Path, target: Path) -> Path:
+        touched.append(change(source))
+        return original(path, target)
+
+    monkeypatch.setattr(Path, "rename", rename)
+    result = backup_sets.apply_move(settings, "monday", plan_hash=plan["plan_hash"])
+    assert (result["status"], result["reason"]) == ("COPIED_ORIGINAL_KEPT", "ORIGINAL_CHANGED")
+    assert touched[0].exists() and (source / backup.MANIFEST).exists()
+    assert backup.verify(tmp_path / "cold" / "monday")["files"]  # the copy is what the preview showed
+
+
+def test_only_planned_files_are_deleted(settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A file that appears after the last check is still not deleted."""
+    source, original = _plain(tmp_path / "backups", "monday"), Path.unlink
+    plan, late = backup_sets.plan_move(settings, "monday"), list[Path]()
+
+    def unlink(path: Path, missing_ok: bool = False) -> None:
+        if not late and path.is_relative_to(source):
+            late.append(_added(source))
+        original(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", unlink)
+    result = backup_sets.apply_move(settings, "monday", plan_hash=plan["plan_hash"])
+    assert (result["status"], result["reason"]) == ("COPIED_ORIGINAL_KEPT", "ORIGINAL_NOT_DELETED")
+    assert late[0].read_text(encoding="utf-8") == "written during the move"
+
+
+def test_the_copy_is_durable_before_the_original_goes(settings: Settings, tmp_path: Path,
+                                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    source, cold = _plain(tmp_path / "backups", "monday"), tmp_path / "cold"
+    plan, seen = backup_sets.plan_move(settings, "monday"), list[tuple[str, bool, bool]]()
+    monkeypatch.setattr(durable, "_flush",
+                        lambda path: seen.append((path.name, (cold / "monday").exists(), source.exists())))
+    assert backup_sets.apply_move(settings, "monday", plan_hash=plan["plan_hash"])["status"] == "MOVED"
+    assert {("artifacts", False, True), ("files", False, True), ("monday", False, True)} <= set(seen)
+    assert seen[-2:] == [("cold", True, True), ("backups", True, False)]
+
+
+def test_a_copy_whose_name_may_be_lost_does_not_replace_the_original(settings: Settings, tmp_path: Path,
+                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    source = _encrypted(tmp_path / "backups", "tuesday")
+    plan = backup_sets.plan_move(settings, "tuesday")
+
+    def flush(path: Path) -> None:
+        if path == tmp_path / "cold":
+            raise OSError(22, "not supported")
+
+    monkeypatch.setattr(durable, "_flush", flush)
+    result = backup_sets.apply_move(settings, "tuesday", plan_hash=plan["plan_hash"])
+    assert (result["status"], result["reason"]) == ("COPIED_ORIGINAL_KEPT", "COLD_STORAGE_NOT_DURABLE")
+    assert source.exists() and (tmp_path / "cold" / "tuesday").exists()
+
+
+def test_a_move_and_a_change_of_the_passphrase_exclude_each_other(settings: Settings, tmp_path: Path,
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    source = _encrypted(tmp_path / "backups", "tuesday")
+    plan = backup_sets.plan_move(settings, "tuesday")
+    monkeypatch.setattr(backup_encrypted, "LOCK_SECONDS", 0.05)
+    with backup_encrypted.exclusive(source), pytest.raises(BackupError, match="^BACKUP_BUSY$"):
+        backup_sets.apply_move(settings, "tuesday", plan_hash=plan["plan_hash"])
+    assert source.exists() and list((tmp_path / "cold").iterdir()) == []
+    assert [row["name"] for row in backup_sets.list_sets(tmp_path / "backups")["sets"]] == ["tuesday"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the POSIX half is fsync of a directory")
+def test_a_directory_can_be_flushed_on_windows(tmp_path: Path) -> None:
+    durable.flush_tree(tmp_path)
+    with pytest.raises(FileNotFoundError):
+        durable.flush_directory(tmp_path / "gone")

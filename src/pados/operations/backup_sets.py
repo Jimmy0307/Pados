@@ -6,8 +6,9 @@ stay in the terminal (``pados backup``, ``pados restore``): both need PADOS stop
 not pass through a browser.
 
 A move to cold storage (``PADOS_COLD_STORAGE_ROOT``, for example a second disk) copies, reads the copy back, compares
-every SHA-256 and only then deletes the original. It is previewed first, and the confirmation is the hash of that
-preview. Backups are the only thing that moves: evidence and research material stay where their records say they are.
+every SHA-256, makes the copy durable, reads the original once more and only then deletes it. It is previewed first, and
+the confirmation is the hash of that preview. Only the files of the preview are deleted. Backups are the only thing that
+moves: evidence and research material stay where their records say they are.
 """
 from __future__ import annotations
 
@@ -26,6 +27,7 @@ from pados.execution.context import canonical_hash
 from pados.install import backup, backup_crypto, backup_encrypted
 from pados.install.backup_errors import BackupError
 from pados.install.backup_process import disk_code
+from pados.lifecycle import durable
 
 _NAME = re.compile(r"^(?!\.)[\w.\- ]{1,120}(?<![. ])$")
 _MAX_LISTED = 200
@@ -45,7 +47,7 @@ def _files(path: Path) -> list[Path]:
 
 
 def _kind(path: Path) -> str | None:
-    if path.is_symlink():
+    if backup.is_link(path):  # a junction too: it would lead out of the backup folder
         return None
     if path.is_file():
         return "ENCRYPTED" if backup_encrypted.is_encrypted(path) else None
@@ -127,21 +129,37 @@ def _places(settings: Settings, name: str) -> tuple[Path, Path]:
     return source, cold / name
 
 
+def _snapshot(source: Path) -> list[dict[str, Any]]:
+    return [{"path": item.relative_to(source.parent).as_posix(), "bytes": item.stat().st_size, "sha256": _digest(item)}
+            for item in _files(source)]
+
+
 def plan_move(settings: Settings, name: str) -> dict[str, Any]:
     """What a move would copy and then delete; it changes nothing."""
     source, target = _places(settings, name)
     verify_set(source.parent, name)
-    base = source.parent
-    files = [{"path": item.relative_to(base).as_posix(), "bytes": item.stat().st_size, "sha256": _digest(item)}
-             for item in _files(source)]
+    files = _snapshot(source)
     body = {"name": name, "from": str(source), "to": str(target), "files": files}
     return {**body, "bytes": sum(int(str(item["bytes"])) for item in files), "plan_hash": canonical_hash(body)}
 
 
 def apply_move(settings: Settings, name: str, *, plan_hash: str) -> dict[str, Any]:
-    plan = plan_move(settings, name)
-    if not hmac.compare_digest(plan["plan_hash"].encode(), plan_hash.encode()):
-        raise BackupError("STORAGE_PLAN_CHANGED")
+    source, _ = _places(settings, name)
+    try:
+        with backup_encrypted.exclusive(source):  # a passphrase must not change between the last check and the deletion
+            plan = plan_move(settings, name)
+            if not hmac.compare_digest(plan["plan_hash"].encode(), plan_hash.encode()):
+                raise BackupError("STORAGE_PLAN_CHANGED")
+            _copy(plan)
+            kept = _delete_original(plan)
+    except OSError as error:
+        raise BackupError(disk_code(error, "COLD_STORAGE_NOT_WRITTEN")) from error
+    result = {"status": "MOVED", "name": name, "to": plan["to"], "bytes": plan["bytes"]}
+    return result if kept is None else {**result, "status": "COPIED_ORIGINAL_KEPT", "reason": kept}
+
+
+def _copy(plan: dict[str, Any]) -> None:
+    """A verified copy under its real name. When this raises, cold storage has no new backup."""
     source, target = Path(plan["from"]), Path(plan["to"])
     staged = target.with_name(f".{target.name}{backup_encrypted.PARTIAL}")
     if os.path.lexists(staged):
@@ -154,17 +172,44 @@ def apply_move(settings: Settings, name: str, *, plan_hash: str) -> dict[str, An
             _flush(copy)
             if _digest(copy) != item["sha256"]:
                 raise BackupError("COLD_STORAGE_COPY_MISMATCH")
-        (staged / name).rename(target)
-    except OSError as error:
-        raise BackupError(disk_code(error, "COLD_STORAGE_NOT_WRITTEN")) from error
+        durable.flush_tree(staged)
+        if os.path.lexists(target):  # POSIX would replace a file of this name without a word
+            raise BackupError("BACKUP_DESTINATION_EXISTS")
+        (staged / target.name).rename(target)
     finally:
         shutil.rmtree(staged, ignore_errors=True)
-    # The verified copy is in place, so the original may go; a file that cannot be deleted leaves two good copies.
+
+
+def _delete_original(plan: dict[str, Any]) -> str | None:
+    """Delete exactly the files of the plan, or say why the original stays. From here on two good copies are the worst
+    case: the copy is never taken back, because an original that changed may be the damaged one of the two."""
+    source, target = Path(plan["from"]), Path(plan["to"])
     try:
-        shutil.rmtree(source) if source.is_dir() else source.unlink()
+        durable.flush_directory(target.parent)
     except OSError:
-        return {"status": "COPIED_ORIGINAL_KEPT", "name": name, "to": str(target), "bytes": plan["bytes"]}
-    return {"status": "MOVED", "name": name, "to": str(target), "bytes": plan["bytes"]}
+        return "COLD_STORAGE_NOT_DURABLE"
+    try:
+        if _snapshot(source) != plan["files"] or _has_links(source):
+            return "ORIGINAL_CHANGED"
+    except (OSError, BackupError):
+        return "ORIGINAL_CHANGED"
+    try:
+        for item in plan["files"]:
+            (source.parent / item["path"]).unlink()
+        for directory, _, _ in os.walk(source, topdown=False):
+            os.rmdir(directory)  # refuses when something appeared that nobody planned to delete
+        durable.flush_directory(source.parent)
+    except OSError:
+        return "ORIGINAL_NOT_DELETED" if os.path.lexists(source) else None
+    return None
+
+
+def _has_links(source: Path) -> bool:
+    links: list[str] = []
+    if source.is_dir():
+        for _ in backup.files_of(source, links):
+            pass
+    return bool(links)
 
 
 def _flush(path: Path) -> None:
