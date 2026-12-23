@@ -44,7 +44,7 @@ def test_a_worker_past_its_time_is_stopped_and_can_be_tried_again(monkeypatch: p
     monkeypatch.setattr(extraction, "BUDGET", dataclasses.replace(extraction.BUDGET, wall_seconds=1.0))
     hangs = [sys.executable, "-I", "-c", "import time; time.sleep(60)"]
     real = extraction.run_bounded
-    monkeypatch.setattr(extraction, "run_bounded", lambda _command, **options: real(hangs, **{**options, "self_limiting": False}))
+    monkeypatch.setattr(extraction, "run_bounded", lambda _command, **options: real(hangs, **options))
     code = _code("a.txt", b"hello")
     assert code == "KNOWLEDGE_PARSE_TIMEOUT" and KnowledgeError(code).retryable
 
