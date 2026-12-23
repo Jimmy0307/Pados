@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from pados.config import Settings
+from pados.remote.staging import StagingQuota
 
 from .remote_slice_support import PROJECT, build_slice
 
@@ -257,3 +259,17 @@ def test_device_enrollment_uses_server_challenge_and_changes_no_identity(tmp_pat
     assert descriptor["attestation_verified"] is False
     actor = s.service.registry.get("owner")
     assert actor is not None and descriptor["credential_id"] not in {c.credential_id for c in actor.presence_credentials}
+
+
+def test_an_upload_beyond_the_quota_is_refused_and_leaves_nothing(tmp_path: Path) -> None:
+    s = build_slice(tmp_path)
+    s.service.staging._quota = StagingQuota(actor_files=1)
+
+    def send() -> Any:
+        return s.client.post("/remote/v1/uploads", content=b"x", headers=s.owner_headers,
+                             params={"project_id": PROJECT, "name": "a.md", "classification": "internal"})
+
+    assert send().status_code == 200
+    refused = send()
+    assert refused.status_code == 507 and refused.json()["detail"] == "UPLOAD_QUOTA_EXCEEDED"
+    assert len(list(s.service.staging.root.iterdir())) == 1

@@ -5,6 +5,8 @@ import {
   type AttentionProjection,
   type Banner,
   type RemoteNodes,
+  type RemoteNotification,
+  type NotificationKind,
   type RemoteRun,
   type RemoteTaskProjection,
   type WorkMapProjection,
@@ -65,9 +67,29 @@ function Section({ title, runs }: { title: string; runs: RemoteRun[] }): ReactEl
   </section>;
 }
 
-export function AttentionView({ view }: { view: AttentionProjection }): ReactElement {
+const NOTIFICATION_TEXT: Record<NotificationKind, MessageKey> = {
+  APPROVAL_REQUIRED: "remote.notification.approval", JOB_FAILED: "remote.notification.failed",
+  JOB_COMPLETED: "remote.notification.completed", UPLOAD_QUARANTINED: "remote.notification.quarantined",
+};
+
+export function NotificationList({ items, fresh }: { items: RemoteNotification[]; fresh: ReadonlySet<string> }): ReactElement {
+  const t = useT();
+  return <section className="rc-section" aria-label={t("remote.notifications")}>
+    <h2>{t("remote.notifications")} <span className="rc-count">{items.length}</span></h2>
+    {items.length === 0 ? <p className="rc-empty">{t("remote.nothing")}</p> : <ul>{items.map((item) =>
+      <li key={item.notification_id} className="rc-run">
+        <div className="rc-run-head"><strong>{t(NOTIFICATION_TEXT[item.kind])}</strong>
+          {fresh.has(item.notification_id) && <span className="rc-tag">{t("remote.notification.new")}</span>}</div>
+        <small>{[item.detail.title || item.subject_id, item.project_id, item.created_at && new Date(item.created_at).toLocaleString()].filter(Boolean).join(" · ")}</small>
+      </li>)}</ul>}
+    <p className="rc-note">{t("remote.notifications.help")}</p>
+  </section>;
+}
+
+export function AttentionView({ view, notifications = [], fresh = new Set() }: { view: AttentionProjection; notifications?: RemoteNotification[]; fresh?: ReadonlySet<string> }): ReactElement {
   const t = useT();
   return <div>
+    <NotificationList items={notifications} fresh={fresh} />
     <Section title={t("remote.section.attention")} runs={view.needs_attention} />
     <Section title={t("remote.section.running")} runs={view.running} />
     <Section title={t("remote.section.waiting")} runs={view.waiting_approval} />

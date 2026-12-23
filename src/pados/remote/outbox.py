@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Durable notification outbox (DataKind.NOTIFICATION_DELIVERY, R1_OPERATIONAL).
 
+NOT STARTED BY THE PRODUCT: there is no push or e-mail sender, so no installation writes this file. It is the tested
+delivery contract for a later sender.
+
 A PADOS-owned file (atomic write + fsync + replace, mode 0600) holding push
 delivery metadata only: notification id, kind, the opaque push ``ref`` hash,
 timestamps, attempt counters, delivery status, expiry and an opaque provider

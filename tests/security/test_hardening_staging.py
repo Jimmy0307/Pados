@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +12,16 @@ import pytest
 from pados.enterprise.classification import DataClassification
 from pados.identity import fs_security
 from pados.remote import staging as staging_module
-from pados.remote.staging import BulkInbox, StagingArea, StagingError, StagingState, validate_upload_name
+from pados.remote.staging import (
+    BulkInbox,
+    StagedFile,
+    StagingArea,
+    StagingError,
+    StagingQuota,
+    StagingQuotaExceeded,
+    StagingState,
+    validate_upload_name,
+)
 
 
 def _area(tmp_path: Path) -> StagingArea:
@@ -103,3 +114,61 @@ def test_staged_documents_belong_to_this_account_only_also_in_an_open_folder(tmp
     assert fs_security.problem(folder) is None
     new = StagingArea(tmp_path / "new", project_ceiling=lambda _: DataClassification.INTERNAL)
     assert fs_security.problem(new.root) is None
+
+
+def _stage(area: StagingArea, content: bytes, actor: str = "owner") -> StagedFile:
+    return area.stage(project_id="proj", actor_id=actor, name="a.txt", content=content, classification="INTERNAL")
+
+
+def test_the_staging_area_has_a_quota_for_each_actor_and_for_all(tmp_path: Path) -> None:
+    area = StagingArea(tmp_path / "staging", project_ceiling=lambda _: DataClassification.INTERNAL,
+                       quota=StagingQuota(actor_files=3, actor_bytes=10, total_bytes=15))
+    _stage(area, b"12345678")
+    with pytest.raises(StagingQuotaExceeded, match="UPLOAD_QUOTA_EXCEEDED"):
+        _stage(area, b"123")
+    _stage(area, b"1")
+    _stage(area, b"2")
+    with pytest.raises(StagingQuotaExceeded, match="UPLOAD_QUOTA_EXCEEDED"):
+        _stage(area, b"")
+    with pytest.raises(StagingQuotaExceeded, match="STAGING_AREA_FULL"):
+        _stage(area, b"123456", actor="other")
+    assert len(list((tmp_path / "staging").iterdir())) == 3
+
+
+def test_the_same_bytes_are_stored_once_and_survive_the_removal_of_one_upload(tmp_path: Path) -> None:
+    area = _area(tmp_path)
+    first, second = _stage(area, b"same bytes"), _stage(area, b"same bytes", actor="other")
+    stored = [tmp_path / "staging" / item.staged_id / "content.bin" for item in (first, second)]
+    assert os.path.samefile(*stored)
+    shutil.rmtree(stored[0].parent)
+    assert area.verify(second.staged_id) and stored[1].read_bytes() == b"same bytes"
+
+
+def test_a_changed_copy_is_not_reused_for_the_same_digest(tmp_path: Path) -> None:
+    area = _area(tmp_path)
+    first = _stage(area, b"same bytes")
+    (tmp_path / "staging" / first.staged_id / "content.bin").write_bytes(b"other bytes")
+    second = _stage(area, b"same bytes")
+    assert area.verify(second.staged_id)
+
+
+def test_an_upload_that_stops_half_way_leaves_no_record_and_is_removed_later(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    area = _area(tmp_path)
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", lambda *_a: (_ for _ in ()).throw(OSError("disk")))
+        with pytest.raises(OSError, match="disk"):
+            _stage(area, b"x")
+    root = tmp_path / "staging"
+    assert list(root.iterdir()) == []
+    old, new = root / f".upload-{'a' * 20}", root / f".inbox-{'b' * 20}"
+    for folder in (old, new):
+        folder.mkdir()
+    interrupted, complete = root / f"stg-{'c' * 20}", root / _stage(area, b"kept").staged_id
+    interrupted.mkdir()
+    (interrupted / "content.bin").write_bytes(b"half a removal")
+    for folder in (old, interrupted, complete):
+        os.utime(folder, (1, 1))
+    _area(tmp_path)
+    assert not old.exists() and not interrupted.exists()
+    assert new.exists() and complete.exists()

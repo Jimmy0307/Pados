@@ -22,6 +22,7 @@ from pados.config import Settings
 from pados.product_loop.schemas import GoalRequest
 from pados.remote import auth as remote_auth
 from pados.remote import routes as remote_routes
+from pados.remote.sign_in_budget import SignInBudget
 from pados.remote.auth import RemoteActor, RemoteActorRegistry
 from pados.remote.deployment import check_remote_deployment, classify_bind_address
 from pados.remote.intent import FORBIDDEN_CONTEXT_KEYS, RemoteIntentError
@@ -62,7 +63,8 @@ def _remote_requests(s: Slice) -> Iterator[tuple[str, str, dict[str, Any]]]:
 
 
 def test_every_remote_route_requires_an_authenticated_actor(tmp_path: Path) -> None:
-    s = build_slice(tmp_path)
+    # Hundreds of wrong proofs from one address: a budget that never runs out, so that each answer is the check's own.
+    s = build_slice(tmp_path, budget=SignInBudget(per_actor=100_000, per_source=100_000))
     requests = list(_remote_requests(s))
     covered = {url for _, url, _ in requests}
     assert {f"{PREFIX}/intents", f"{PREFIX}/uploads", f"{PREFIX}/attention", f"{PREFIX}/nodes",

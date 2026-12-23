@@ -36,7 +36,7 @@ Usage: pados <command> [options]
              or read from --passphrase-file FILE / --passphrase-fd N; --use-recovery-key [--recovery-key-file FILE]
   version    show CLI, runtime and PADOS versions
   uninstall  remove the application only (dry run unless --apply; --all-data prints a plan)
-  storage    cleanup  show old logs, cache and restore leftovers that can go; deletes only with --confirm HASH --at TIME
+  storage    cleanup  show old logs, cache, restore leftovers and expired uploads that can go; deletes only with --confirm HASH --at TIME
              move-backup NAME  show the move of a backup to PADOS_COLD_STORAGE_ROOT; moves only with --confirm HASH
 
 Commands of PADOS itself (each explains itself with --help):
