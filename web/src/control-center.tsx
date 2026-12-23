@@ -25,10 +25,12 @@ import { WorkMapPage } from "./work-map-page";
 import { ControlNav } from "./control-nav";
 import { DecisionsPage } from "./decisions-page";
 import { GoalsPage, NO_GOAL, type GoalTarget } from "./goals-page";
+import { MemoryPage } from "./memory-page";
 import { MonitorPage } from "./monitor-page";
 import { CONTROL_PAGES, type Page } from "./navigation";
 import { RecoveryPage } from "./recovery-page";
 import { SettingsPage } from "./settings-page";
+import { VaultPage } from "./vault-page";
 import {
   apiFailureText,
   getJson,
@@ -38,7 +40,6 @@ import {
   type ControlActivity,
   type ControlDatabaseOverview,
   type ControlHealth,
-  type ControlMemory,
   type ControlTableRows,
   type DecisionInbox,
   type MissionControl,
@@ -152,14 +153,6 @@ function ProjectsPage(): ReactElement {
   return <><Header title={t("registered.title")} detail={t("registered.detail", { count: result.data.pagination.total })} /><section className="control-card"><input className="control-input" aria-label={t("registered.search")} placeholder={t("registered.search")} value={query} onChange={(event) => setQuery(event.target.value)} /><div className="control-table-wrap"><table className="control-table"><thead><tr><th>{t("ctl.col.project")}</th><th>{t("ctl.col.status")}</th><th>{t("registered.col.memory")}</th><th>{t("registered.col.tasks")}</th><th>{t("registered.col.runs")}</th><th>{t("registered.col.updated")}</th></tr></thead><tbody>{result.data.projects.map((project) => <tr key={project.id}><td><strong>{project.name || project.slug || shortId(project.id)}</strong><small>{project.root_path || t("registered.noRoot")}</small></td><td><StatusTag status={project.status} /></td><td>{project.memory_count ?? 0}</td><td>{project.task_count ?? 0}</td><td>{project.run_count ?? 0}</td><td>{formatDate(project.updated_at)}</td></tr>)}</tbody></table></div></section></>;
 }
 
-function MemoryPage(): ReactElement {
-  const t = useT();
-  const [query, setQuery] = useState("");
-  const result = useJson<{ memories: ControlMemory[]; pagination: { total: number } }>(`/api/memories${queryString({ q: query, page_size: 25 })}`);
-  if (result.loading || result.error || !result.data) return <StatePanel loading={result.loading} error={result.error} />;
-  return <><Header title={t("memory.title")} detail={t("memory.detail")} /><section className="control-card"><input className="control-input" aria-label={t("memory.search")} placeholder={t("memory.search.placeholder")} value={query} onChange={(event) => setQuery(event.target.value)} /><div className="control-table-wrap"><table className="control-table"><thead><tr><th>{t("memory.col.memory")}</th><th>{t("memory.col.verification")}</th><th>{t("memory.col.freshness")}</th><th>{t("memory.col.importance")}</th><th>{t("memory.col.source")}</th></tr></thead><tbody>{result.data.memories.map((memory) => <tr key={memory.memory_id}><td><strong>{memory.title}</strong><small>{memory.content_summary}</small></td><td><StatusTag status={memory.verification_status} /></td><td><StatusTag status={memory.freshness_status} /></td><td>{memory.importance}</td><td>{memory.source_type}</td></tr>)}</tbody></table></div></section></>;
-}
-
 function DatabasePage(): ReactElement {
   const t = useT();
   const overview = useJson<ControlDatabaseOverview>("/api/database/overview");
@@ -250,6 +243,8 @@ export function ControlCenter({ onBack }: { onBack: () => void }): ReactElement 
     : page === "settings" ? <SettingsPage auth={auth} onSessionLost={identity.sessionLost} onPage={setPage} />
     : page === "product" ? <ProductProjectsPage auth={auth} onSessionLost={identity.sessionLost} selected={productProject} onSelect={setProductProject} onOpenWork={openWork} />
     : page === "knowledge" ? <KnowledgePage auth={auth} onSessionLost={identity.sessionLost} selected={productProject} onSelect={setProductProject} />
+    : page === "memory" ? <MemoryPage auth={auth} onSessionLost={identity.sessionLost} selected={productProject} onSelect={setProductProject} />
+    : page === "obsidian" ? <VaultPage auth={auth} onSessionLost={identity.sessionLost} selected={productProject} onSelect={setProductProject} />
     : page === "workloop" ? <WorkPage key={workTarget.nonce} auth={auth} onSessionLost={identity.sessionLost} initialProjectId={workTarget.projectId} resumeLoopId={workTarget.loopId} initialDraft={workTarget.draft} onOpenProject={openProject} />
     : page === "workmap" ? <WorkMapPage auth={auth} onSessionLost={identity.sessionLost} memory={mapMemory} onMemory={setMapMemory} onOpenWork={openWork} onOpenGoal={openGoal} />
     : page === "resources" ? <ResourcesPage auth={auth} onSessionLost={identity.sessionLost} />
@@ -259,6 +254,6 @@ export function ControlCenter({ onBack }: { onBack: () => void }): ReactElement 
     : page === "chat" ? <ChatPage auth={auth} onSessionLost={identity.sessionLost} onOpenWork={openWork} onOpenModels={() => setPage("models")} />
     : page === "models" ? <ModelsPage auth={auth} onSessionLost={identity.sessionLost} />
     : page === "usage" ? <UsagePage auth={auth} onSessionLost={identity.sessionLost} />
-    : page === "mission" ? <MissionControlPage /> : page === "inbox" ? <DecisionInboxPage onReview={review} /> : page === "approvals" ? <ApprovalsSurface access={access} focus={focus} /> : page === "work" ? <WorkRequestSurface access={access} /> : page === "identity" ? <><Header title={t("device.title")} detail={t("device.detail")} /><IdentityPage identity={identity} auth={auth} controlValue={controlValue} onControlValue={setControlValue} /></> : page === "dashboard" ? <DashboardPage /> : page === "projects" ? <ProjectsPage /> : page === "memory" ? <MemoryPage /> : page === "database" ? <DatabasePage /> : page === "runs" ? <ActivityPage /> : <SystemPage />;
+    : page === "mission" ? <MissionControlPage /> : page === "inbox" ? <DecisionInboxPage onReview={review} /> : page === "approvals" ? <ApprovalsSurface access={access} focus={focus} /> : page === "work" ? <WorkRequestSurface access={access} /> : page === "identity" ? <><Header title={t("device.title")} detail={t("device.detail")} /><IdentityPage identity={identity} auth={auth} controlValue={controlValue} onControlValue={setControlValue} /></> : page === "dashboard" ? <DashboardPage /> : page === "projects" ? <ProjectsPage /> : page === "database" ? <DatabasePage /> : page === "runs" ? <ActivityPage /> : <SystemPage />;
   return <div className="control-shell"><aside className="control-sidebar"><div className="control-brand"><strong>PADOS</strong><span>{t("nav.brand")}</span></div><ControlNav page={page} onPage={setPage} /><div className="control-identity-side"><IdentityStatus view={identity.view} /></div><button className="control-back" onClick={onBack}>{t("nav.back")}</button><p className="control-muted">{t("nav.note")}</p></aside><main className="control-main" lang={locale}>{writes && <ControlAccessPanel identity={identity} controlValue={controlValue} onControlValue={setControlValue} />}{content}</main></div>;
 }

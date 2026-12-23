@@ -62,6 +62,18 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     # A started plan answers with its own run; a withdrawn one is refused as closed.
     ("POST", "/control/projects/{project_id}/goals/{goal_id}/plans/{plan_id}/start"): _STATE,
     ("POST", "/control/projects/{project_id}/goals/{goal_id}/plans/{plan_id}/withdraw"): _STATE,
+    # Memory page and Obsidian. A repeat of a proposal finds the first one: by key (notes), by its text while it is open
+    # (decisions), by the accepted result, or by the hash of the edited note.
+    ("POST", "/control/projects/{project_id}/memory/notes"): _KEY,
+    ("POST", "/control/projects/{project_id}/memory/decisions"): _STATE,
+    ("POST", "/control/projects/{project_id}/memory/results/{candidate_id}/propose"): _STATE,
+    ("POST", "/control/projects/{project_id}/memory/check"): _STATE,  # marks only what is still CURRENT
+    ("POST", "/control/projects/{project_id}/memory/{memory_id}/decline"): _STATE,  # needs the authority version
+    ("POST", "/control/projects/{project_id}/memory/{memory_id}/confirm"): _STATE,
+    ("POST", "/control/projects/{project_id}/memory/{memory_id}/retire"): _STATE,
+    ("POST", "/control/projects/{project_id}/memory/decisions/{decision_id}/answer"): _STATE,  # answered once
+    ("POST", "/control/projects/{project_id}/vault/import"): _STATE,
+    ("POST", "/control/projects/{project_id}/vault/export"): _STATE,  # unchanged notes are not written again
     ("PUT", "/control/settings/{key}"): _STATE,  # guarded by the revision of the owner settings file
     ("POST", "/control/work-requests"): _KEY,
     # A different route under a reused key is refused by the approval-binding check (audited), never replayed.

@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 from sqlalchemy.orm import Session
 
-from pados.memory import repository
+from pados.memory import freshness, search_rows
 from pados.memory.token_budget import BudgetRequest, BudgetResult, calculate_budget
 from pados.models.context_memory import MemoryCandidate
 
@@ -25,13 +25,13 @@ class RetrievalRequest:
 
 
 def search_memory(session: Session, request: RetrievalRequest) -> list[MemoryCandidate]:
-    candidates = repository.search_memory_rows(
+    candidates = freshness.refresh(session, search_rows.search_memory_rows(
         session,
         project_id=request.project_id,
         query=request.query,
         memory_types=request.allowed_memory_types,
         include_cross_project=request.include_cross_project,
-    )
+    ))
     return sorted(
         candidates,
         key=lambda item: (

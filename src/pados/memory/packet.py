@@ -249,7 +249,7 @@ def context_packet_json(
                 "excluded_count": len(excluded_sources),
                 "retrieval_reasons": sorted({item["reason"] for item in selected}),
                 "vector_status": "disabled_mock_embedding_not_semantic",
-                "multilingual_status": "ascii_keyword_fallback_only",
+                "multilingual_status": "cjk_character_pairs",
             },
         }
     }

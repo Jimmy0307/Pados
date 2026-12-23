@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Memory and Obsidian
+
+- An accepted result proposes one memory with its evidence (result, run, receipts). It is a candidate: a person confirms it. A
+  failure does not affect the acceptance; the result is listed on the memory page and can be proposed again.
+- **Memory** page (zh-TW and English): filter, search, evidence and history, notes, replacements, decisions, decline. Confirming,
+  retiring and answering a decision need the control token.
+- Memory search finds Chinese text, for people and for the context of workers.
+- A memory whose source file, evidence file or accepted result changed is marked STALE when it is read or checked.
+- **Obsidian** page: a project as linked notes, as a ZIP or in the folder `PADOS_OBSIDIAN_VAULT`
+  (`PADOS_OBSIDIAN_MAX_CLASSIFICATION`, default `INTERNAL`). Edits come back as proposals only, with a preview and conflict detection.
+- **Fixed:** the Obsidian plugin could not load: its built file contained TypeScript. It now refreshes the notes, lists open
+  decisions and submits work requests. See `docs/product/MEMORY_AND_OBSIDIAN_GUIDE_zh-TW.md`.
+
 ### Installed package
 
 - **Fixed:** an installation had no proof database, so no plan could be submitted, approved or run. `pados init` now makes
