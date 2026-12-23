@@ -164,7 +164,7 @@ function App({ locale, onLocale }: LocaleProps) {
       <header className="topbar">
         <div>
           <p className="eyebrow">{t("corpus.eyebrow")}</p>
-          <h1>{t("corpus.title")}</h1>
+          <h1>{t(surface === "control" ? "corpus.title.control" : "corpus.title")}</h1>
         </div>
         <div className="runtime-actions"><button className={surface === "operator" ? "surface-active" : ""} onClick={() => setSurface("operator")}>{t("corpus.surface.operator")}</button><button className={surface === "control" ? "surface-active" : ""} onClick={() => setSurface("control")}>{t("corpus.surface.control")}</button><LocaleSwitch locale={locale} onChange={onLocale} /><div className="runtime-pill"><span className="pulse" /> {t("corpus.localhostOnly")} · {status?.embedding_policy || "KEYWORD_ONLY"}</div></div>
       </header>

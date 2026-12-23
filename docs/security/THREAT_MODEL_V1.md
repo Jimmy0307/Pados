@@ -219,6 +219,22 @@ pseudo-terminal, and it can edit the run's records and the database. The factory
 untrusted agents. Reviews and evidence:
 `DEVELOPMENT_FACTORY_SECURITY_REVIEW_2026-12-23.md`.
 
+## Knowledge, chat, model servers and backups (2026-12-23)
+
+| Threat | Control | Test |
+|---|---|---|
+| A project learns that another project has the same document, or reads it | Every read starts from the association of the asking project; content is stored once, but its existence is not told | `tests/integration/test_project_knowledge_postgres.py` |
+| A document lowers or loses its level and reaches a model | The highest level counts, also after removal; asked again before each request and each retry; the history is cut at the first answer that may not be sent | `tests/integration/test_chat_postgres.py`, `tests/chat/test_chat_text.py` |
+| Text in a document gives orders | The chat has no tool and no writer of work, approvals, memory or documents; answers are labelled unverified | `test_an_instruction_in_a_document_triggers_nothing` |
+| Another program answers in place of a model server | Exact address `127.0.0.1`; the listener must be the process PADOS started, or its child | `tests/runtime_plane/test_lifecycle.py` |
+| A crafted document exhausts or escapes the reader | A contained process with memory and time limits; no entities, no extraction to disk | `tests/project_knowledge/test_extraction.py` |
+| A backup is read, changed or exchanged | Argon2id and AES-256-GCM in chunks bound to their order; checked bytes only go to PostgreSQL. An unencrypted backup is **not** authenticated | `tests/integration/test_backup_restore_postgres.py`, `docs/operations/BACKUP_FORMAT.md` |
+| A crafted backup writes outside its folder or points at the live installation | Names and places are checked for both kinds of path; all stored paths move into the restored files | `tests/install/test_backup_places.py` |
+| Clean-up deletes something the owner did not see | Bound to the hash of the preview; links are not followed; artifacts are never in it | `tests/operations` |
+
+Accepted: programs of the same account of the operating system are not a boundary; a few read-only pages answer on loopback
+without a credential (owner decision 13 of `docs/releases/PADOS_CONVERGENCE_2026-12-23.md`).
+
 ## Findings
 
 | ID | Sev | Surface | Description | Evidence | Fix / recommendation |

@@ -3,6 +3,7 @@
 export const corpusEn = {
   "corpus.eyebrow": "PADOS / LOCAL OPERATOR",
   "corpus.title": "Corpus workspace",
+  "corpus.title.control": "Control Center",
   "corpus.surface.operator": "Corpus Operator",
   "corpus.surface.control": "Control Center",
   "corpus.localhostOnly": "localhost only",
@@ -113,6 +114,7 @@ export const corpusEn = {
 export const corpusZhTW: Record<keyof typeof corpusEn, string> = {
   "corpus.eyebrow": "PADOS／本機操作",
   "corpus.title": "Corpus 文件工作區",
+  "corpus.title.control": "控制中心",
   "corpus.surface.operator": "文件庫 Corpus Operator",
   "corpus.surface.control": "控制中心 Control Center",
   "corpus.localhostOnly": "僅限 localhost",

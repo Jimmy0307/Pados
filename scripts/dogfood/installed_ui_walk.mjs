@@ -2,13 +2,14 @@
 // Pairs a real browser with an installed PADOS and opens every page of its Control Center, wide and phone sized.
 // Used by continuous_e2e.py. Environment: PADOS_WALK_URL, PADOS_WALK_CODE (one-time pairing code), PADOS_WALK_OUT,
 // PADOS_WALK_TEXT (a text that must be seen on some page: it shows that the pages have real data).
-// Prints one JSON object. Every failed request, script error, empty page and sideways overflow is a problem.
+// Prints one JSON object. Every failed request, script error, page that keeps loading, empty page and sideways overflow is a problem.
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
 const { chromium } = createRequire(new URL("../../web/package.json", import.meta.url))("@playwright/test");
 const { PADOS_WALK_URL: url, PADOS_WALK_CODE: code, PADOS_WALK_OUT: out, PADOS_WALK_TEXT: expected } = process.env;
+const LOADING = "載入中|正在載入"; // the loading texts of web/src/i18n
 const SIZES = [{ name: "wide", width: 1366, height: 900 }, { name: "phone", width: 390, height: 844 }];
 
 async function open(page) {
@@ -41,7 +42,10 @@ async function walk(page, size, problems) {
   const count = await page.locator("#control-nav button").count();
   for (let index = 0; index < count; index += 1) {
     const label = await choose(page, index);
-    await page.waitForLoadState("networkidle", { timeout: 8000 }).catch(() => undefined); // pages that poll never rest
+    await page.waitForTimeout(300); // the page starts its requests
+    const ready = await page.waitForFunction((loading) => !new RegExp(loading).test(document.body.innerText), LOADING,
+      { timeout: 45_000 }).then(() => true, () => false);
+    if (!ready) problems.push(`${size.name} ${label}: still loading after 45 s`);
     const seen = await page.evaluate(() => ({
       text: document.body.innerText, over: document.documentElement.scrollWidth - document.documentElement.clientWidth }));
     if (seen.over > 0) problems.push(`${size.name} ${label}: ${seen.over} px too wide`);

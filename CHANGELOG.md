@@ -27,7 +27,9 @@
   still depends on the sources of answers that were dropped. Staged uploads belong to this account only.
 - **Security review, fourth round.** A backup that could not be restored is never called created; folder names with unusual
   spaces work. PADOS starts model servers at `127.0.0.1` only. A conversation takes about 200 questions, then a new one starts.
+- The Control Center has its own title instead of the title of the document workspace.
 - The package builder refuses web pages that were built for another address (they would be blank).
+- A proposed project decision can be answered in the terminal: `pados memory decision-answer`.
 - **Fixed:** a form that was sent again after a change was refused as a conflict for as long as the page was open.
 - **Fixed:** backups did not contain the project folders that PADOS makes, and a restored installation looked for evidence
   and projects at the paths of the old computer. Both are restored now, the databases name the new places, and
