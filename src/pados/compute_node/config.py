@@ -89,6 +89,11 @@ class NodeConfig(BaseModel):
     bind_host: str = "127.0.0.1"
     port: int = Field(default=8765, ge=1, le=65535)
     allow_lan: bool = False
+    # An overlay network (Tailscale, 100.64.0.0/10) is not a LAN range: it is admitted only when named here.
+    allow_overlay: bool = False
+    # PEM files written by ``pados node init``; required for every address except this computer itself.
+    tls_certificate: Path | None = None
+    tls_private_key: Path | None = None
     advertised_endpoint: str | None = None
     state_dir: Path
     credential_ref: str
@@ -116,7 +121,14 @@ class NodeConfig(BaseModel):
 
     @property
     def endpoint(self) -> str:
-        return self.advertised_endpoint or f"http://{self.bind_host}:{self.port}"
+        host = f"[{self.bind_host}]" if ":" in self.bind_host else self.bind_host
+        return self.advertised_endpoint or f"{'https' if self.tls_certificate else 'http'}://{host}:{self.port}"
+
+    @model_validator(mode="after")
+    def tls_pair(self) -> NodeConfig:
+        if (self.tls_certificate is None) != (self.tls_private_key is None):
+            raise ValueError("NODE_TLS_CERTIFICATE_AND_KEY_REQUIRED")
+        return self
 
 
 # Explicit allowlist (RFC 1918, link-local, IPv6 ULA and link-local). ``ipaddress.is_private``
@@ -132,7 +144,20 @@ _LAN_NETWORKS = tuple(ipaddress.ip_network(net) for net in (
 ))
 
 
-def is_private_host(host: str, *, allow_lan: bool) -> bool:
+# RFC 6598 shared address space, used by Tailscale. Carriers use it too, so it is never admitted by default.
+_OVERLAY_NETWORK = ipaddress.ip_network("100.64.0.0/10")
+
+
+def is_loopback_host(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def is_private_host(host: str, *, allow_lan: bool, allow_overlay: bool = False) -> bool:
     """Plain loopback always; mapped IPv4 and LAN ranges require ``allow_lan``.
     Wildcard binds and public addresses are refused: V1 is never exposed to the Internet."""
     if host == "localhost":
@@ -149,12 +174,14 @@ def is_private_host(host: str, *, allow_lan: bool) -> bool:
         return False
     if address.is_loopback:
         return True
+    if allow_overlay and address.version == 4 and address in _OVERLAY_NETWORK:
+        return True
     if not allow_lan:
         return False
     return any(address.version == net.version and address in net for net in _LAN_NETWORKS)
 
 
-def private_http_url(value: str) -> str | None:
+def private_http_url(value: str, *, allow_overlay: bool = False) -> str | None:
     """Parse ``value`` the way the HTTP client will and return it only if it is a private
     http(s) base URL: no userinfo, query or fragment, a valid optional port, and a host on the
     private allowlist. ``None`` means refused."""
@@ -167,14 +194,17 @@ def private_http_url(value: str) -> str | None:
         return None
     if port is not None and not 1 <= port <= 65_535:
         return None
-    if not is_private_host(url.host, allow_lan=True):
+    if not is_private_host(url.host, allow_lan=True, allow_overlay=allow_overlay):
         return None
     return str(url)
 
 
 def validate_bind(config: NodeConfig) -> None:
-    if not is_private_host(config.bind_host, allow_lan=config.allow_lan):
+    if not is_private_host(config.bind_host, allow_lan=config.allow_lan, allow_overlay=config.allow_overlay):
         raise PermissionError("NODE_BIND_HOST_NOT_PRIVATE")
+    if config.tls_certificate is None and not is_loopback_host(config.bind_host):
+        # The node credential and the work itself would cross the network in clear text.
+        raise PermissionError("NODE_TLS_REQUIRED_OFF_LOOPBACK")
 
 
 def detect_platform() -> tuple[NodePlatform, str]:

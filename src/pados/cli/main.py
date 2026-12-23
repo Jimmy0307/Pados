@@ -29,6 +29,7 @@ from pados.db.relations import relation_visible
 from pados.identity.cli import device_app
 from pados.cli.model import model_app
 from pados.cli.model_measure import model_measure as _model_measure  # noqa: F401 - adds commands to model_app
+from pados.cli.node import node_app
 from pados.cli.runtime import runtime_app
 from pados.dev_factory.cli import factory_app
 from pados.exclusive_inference.cli import exclusive_app
@@ -47,7 +48,6 @@ memory_app = typer.Typer(no_args_is_help=True)
 context_app = typer.Typer(no_args_is_help=True)
 worker_app = typer.Typer(no_args_is_help=True)
 loop_app = typer.Typer(no_args_is_help=True)
-node_app = typer.Typer(no_args_is_help=True, help="Local Compute Node (optional execution substrate).")
 storage_app = typer.Typer(no_args_is_help=True, help="Storage report, cleanup and cold storage. Nothing is deleted without a confirmed preview.")
 machine_app = typer.Typer(no_args_is_help=True, help="Machine connections (SSH key / ssh-agent / OS credential refs).")
 app.add_typer(memory_app, name="memory")
@@ -886,40 +886,6 @@ def serve() -> None:
     with server_log("api", settings):
         uvicorn.run("pados.api.app:app", host=settings.api_host, port=settings.api_port, log_level="info",
                     **options)  # type: ignore[arg-type]
-
-
-@node_app.command("serve")
-def node_serve(
-    config: Annotated[Path, typer.Option("--config", help="Node config (pados.compute-node.config.v1).")],
-) -> None:
-    """Run this host as a Local Compute Node (loopback/private network only)."""
-    import uvicorn
-
-    from pados.compute_node.config import NodeConfig, validate_bind
-    from pados.compute_node.service import NodeRuntime, create_node_app
-    from pados.operability.log_settings import server_log
-
-    node_config = NodeConfig.model_validate(json.loads(config.read_text(encoding="utf-8")))
-    validate_bind(node_config)
-    runtime = NodeRuntime(node_config)
-    typer.echo(json.dumps({"node_id": runtime.identity.node_id, "endpoint": node_config.endpoint}))
-    with server_log("node", get_settings()):
-        uvicorn.run(create_node_app(runtime), host=node_config.bind_host, port=node_config.port, log_level="warning")
-
-
-@node_app.command("probe")
-def node_probe(json_output: Annotated[bool, typer.Option("--json")] = False) -> None:
-    """Probe registered nodes and persist evidence-derived state (PADOS_COMPUTE_NODES_CONFIG)."""
-    from pados.compute_node.status import compute_nodes_status
-
-    payload = compute_nodes_status(get_settings().compute_nodes_config, core_ready=False)
-    payload.pop("core", None)
-    if json_output:
-        typer.echo(json.dumps(payload, indent=2, sort_keys=True))
-    else:
-        for node in payload["nodes"]:
-            typer.echo(f"{node['node_id']} {node['state']} {','.join(node['reasons'][:2])}")
-        typer.echo(f"compute_nodes={payload['status']}")
 
 
 @worker_app.command("list")

@@ -13,11 +13,11 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from pados.compute_node.failures import NodeExecutionError
 from pados.compute_node.manifest import NodeCapability
 from pados.compute_node.provider import (
     PROVIDER_ID,
     LocalInferenceProvider,
-    NodeExecutionError,
     RouteIntent,
     RoutingDenied,
 )

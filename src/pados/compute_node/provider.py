@@ -39,14 +39,15 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
-import time
 import uuid
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from pados.compute_node.backends import safe_detail
+from pados.compute_node.attachment import JobAttachment, JobWatch
+from pados.compute_node.credentials import NodeSecretResolver
+from pados.compute_node.failures import NodeExecutionError as NodeExecutionError
+from pados.compute_node.failures import bounded_code, failure_evidence
 from pados.compute_node.identity import record_mac, verify
 from pados.compute_node.manifest import (
     ModelAvailability,
@@ -66,7 +67,7 @@ from pados.compute_node.registry import (
 from pados.enterprise import observability
 from pados.enterprise.classification import DataClassification, lowest
 from pados.enterprise.compute import Locality, ProviderCapabilityProfile
-from pados.enterprise.secrets import EnvironmentSecretResolver, SecretBoundary, SecretResolver
+from pados.enterprise.secrets import SecretBoundary, SecretResolver
 from pados.resources.capability_profile import (
     MEASURED_EXECUTION_CONFIG_MISMATCH,
     CapabilityRequirement,
@@ -100,14 +101,6 @@ class RoutingDenied(PermissionError):
         super().__init__(code)
         self.code = code
         self.considered = considered
-
-
-class NodeExecutionError(RuntimeError):
-    def __init__(self, code: str, *, retryable: bool = False, failure: dict[str, Any] | None = None) -> None:
-        super().__init__(code)
-        self.code = code
-        self.retryable = retryable
-        self.failure = failure  # diagnostic evidence of a failed node job (never a receipt, never authority)
 
 
 @dataclass(frozen=True)
@@ -180,9 +173,10 @@ class LocalInferenceProvider:
 
     def __init__(self, registry: NodeRegistry, *, resolver: SecretResolver | None = None,
                  http: HttpFactory | None = None, poll_interval: float = 0.05,
-                 measured: MeasuredExecutionGate | None = None) -> None:
+                 measured: MeasuredExecutionGate | None = None, reattach_seconds: float = 0.0) -> None:
         self.registry = registry
-        self.resolver = resolver or EnvironmentSecretResolver()
+        self.reattach_seconds = reattach_seconds  # how long a job is waited for after its node stopped answering
+        self.resolver = resolver or NodeSecretResolver(registry.state_dir)
         self.prober = NodeProber(registry, resolver=self.resolver, http=http)
         self.poll_interval = poll_interval
         self.measured = measured
@@ -361,7 +355,10 @@ class LocalInferenceProvider:
     # -- execution ---------------------------------------------------------
     def execute(self, route: NodeRoute, *, run_id: str, work_package_id: str, inputs: list[dict[str, Any]],
                 output_path: str, allowed_paths: tuple[str, ...], timeout_seconds: float,
-                max_output_tokens: int | None = None) -> NodeExecution:
+                max_output_tokens: int | None = None, request_id: str | None = None,
+                watch: JobWatch | None = None) -> NodeExecution:
+        """Run one job and return its verified output. With a stable ``request_id`` the node runs it at most once,
+        however often it is sent: after a lost connection or a restart here the same id gets the same job back."""
         if output_path not in allowed_paths:
             raise NodeExecutionError("ARTIFACT_PATH_UNAUTHORIZED")
         self._revalidate(route, "EXECUTION_GATE_REFUSED")  # before anything is submitted to the node
@@ -373,7 +370,7 @@ class LocalInferenceProvider:
             max_output_tokens = execution.max_output_tokens
         registration = route.registration
         request = {
-            "request_id": f"{run_id}:{uuid.uuid4()}", "work_package_id": work_package_id, "run_id": run_id,
+            "request_id": request_id or f"{run_id}:{uuid.uuid4()}", "work_package_id": work_package_id, "run_id": run_id,
             "capability": route.intent.capability.value, "model_id": route.model.model_id,
             "classification": route.intent.classification.value, "inputs": inputs, "output_path": output_path,
             "max_output_tokens": max_output_tokens, "timeout_seconds": timeout_seconds,
@@ -383,16 +380,18 @@ class LocalInferenceProvider:
         boundary = SecretBoundary(self.resolver)
         with boundary.resolved({registration.auth_ref}, authorized_refs={registration.auth_ref}) as values:
             credential = values[registration.auth_ref].reveal()
-            client = self.prober.client(registration, credential)
             try:
-                record = self._run(client, request, timeout_seconds, credential)
+                client = self.prober.client(registration, credential)
+            except NodeClientError as exc:  # refused before anything was sent, e.g. an address without encryption
+                raise NodeExecutionError(exc.code, failure=failure_evidence(
+                    request, None, "NOT_ADMITTED", exc.code)) from None
+            attachment = JobAttachment(client, request, timeout_seconds=timeout_seconds, poll_interval=self.poll_interval,
+                                       reattach_seconds=self.reattach_seconds, watch=watch)
+            try:
+                record = self._finished(attachment, request, credential)
                 self._verify_record(record, request, input_sha, route, credential)
                 artifact = record["artifacts"][0]
-                try:
-                    payload, header = client.artifact(artifact["artifact_id"])
-                except NodeClientError as exc:
-                    raise NodeExecutionError("ARTIFACT_MISSING" if exc.status == 404 else
-                                             "ARTIFACT_TAMPERED" if exc.status == 409 else exc.code) from None
+                payload, header = attachment.artifact(str(artifact["artifact_id"]))
             finally:
                 client.close()
         digest = hashlib.sha256(payload).hexdigest()
@@ -411,42 +410,25 @@ class LocalInferenceProvider:
                                          execution_receipt_id=None, verification=verification)
         return NodeExecution(route, record, payload, receipt)
 
-    def _run(self, client: Any, request: dict[str, Any], timeout: float, credential: str) -> dict[str, Any]:
-        try:
-            record = client.execute(request)
-        except NodeClientError as exc:
-            raise NodeExecutionError(exc.code, retryable=exc.code in {"QUEUE_FULL", "NODE_TIMEOUT"},
-                                     failure=_failure(request, None, "NOT_ADMITTED", exc.code)) from None
-        deadline = time.monotonic() + timeout + 5
-        while record.get("state") in {"QUEUED", "RUNNING"}:
-            if time.monotonic() > deadline:
-                try:
-                    client.cancel(str(record["job_id"]))
-                except NodeClientError:
-                    pass
-                raise NodeExecutionError("JOB_TIMED_OUT", retryable=True,
-                                         failure=_failure(request, record, "CLIENT_DEADLINE", "JOB_TIMED_OUT"))
-            time.sleep(self.poll_interval)
-            try:
-                record = client.job(str(record["job_id"]))
-            except NodeClientError as exc:
-                raise NodeExecutionError(exc.code, retryable=True,
-                                         failure=_failure(request, record, "POLL_FAILED", exc.code)) from None
+    @staticmethod
+    def _finished(attachment: JobAttachment, request: dict[str, Any], credential: str) -> dict[str, Any]:
+        """The record of the ended job, once its MAC and the configuration it ran under are verified."""
+        record = attachment.follow()
         mac_ok = verify(record_mac(credential, record), record.get("record_mac"))
         if not mac_ok:
             raise NodeExecutionError("NODE_RECEIPT_INVALID",
-                                     failure=_failure(request, record, "RECORD_MAC_INVALID", "NODE_RECEIPT_INVALID"))
+                                     failure=failure_evidence(request, record, "RECORD_MAC_INVALID", "NODE_RECEIPT_INVALID"))
         state = record.get("state")
         if state != "SUCCEEDED":
-            code = f"JOB_{_bounded_code(state)}:{_bounded_code(record.get('error_code'))}"
+            code = f"JOB_{bounded_code(state)}:{bounded_code(record.get('error_code'))}"
             raise NodeExecutionError(code, retryable=state == "TIMED_OUT",
-                                     failure=_failure(request, record, str(state), code, mac_verified=True))
+                                     failure=failure_evidence(request, record, str(state), code, mac_verified=True))
         if record.get("execution") != request.get("execution") or (
                 request.get("execution") is not None
                 and (record.get("runtime") or {}).get("execution_requested") != request["execution"]):
             # the echo proves the configuration reached the runtime request; observable behaviour (reasoning
             # despite the switch, truncation, empty output) is checked by the backend itself
-            raise NodeExecutionError("MEASURED_EXECUTION_CONFIG_NOT_APPLIED", failure=_failure(
+            raise NodeExecutionError("MEASURED_EXECUTION_CONFIG_NOT_APPLIED", failure=failure_evidence(
                 request, record, "SUCCEEDED_UNBOUND", "MEASURED_EXECUTION_CONFIG_NOT_APPLIED", mac_verified=True))
         return dict(record)
 
@@ -468,41 +450,6 @@ class LocalInferenceProvider:
             raise NodeExecutionError("ARTIFACT_UNEXPECTED")
         if artifacts[0].get("path") != request["output_path"]:
             raise NodeExecutionError("ARTIFACT_PATH_UNAUTHORIZED")
-
-
-FAILURE_SCHEMA = "pados.compute-node.failure-evidence.v1"
-MAX_EVIDENCE_RECORD_CHARS = 32_768
-_CODE_UNSAFE = re.compile(r"[^A-Za-z0-9_:.\-]")
-
-
-def _bounded_code(value: object) -> str | None:
-    """A node-supplied code as evidence: code characters only, bounded (never free text)."""
-    return None if value is None else _CODE_UNSAFE.sub("_", str(value))[:160]
-
-
-def _failure(request: Mapping[str, Any], record: Mapping[str, Any] | None, terminal: str, code: str, *,
-             mac_verified: bool = False) -> dict[str, Any]:
-    """Diagnostic evidence of a failed node job: identities, the complete normalized failure code, the backend
-    detail re-filtered here (counters and short labels only) and the node record (ids, hashes and codes; never the
-    prompt, content or credential). Only a record whose MAC verified is kept whole, as ``signed_record``; any other
-    record contributes nothing but its bounded codes."""
-    raw_detail = None if record is None else record.get("error_detail")
-    signed: dict[str, Any] | None = dict(record) if record is not None and mac_verified else None
-    encoded = None if signed is None else json.dumps(signed, sort_keys=True, separators=(",", ":"))
-    oversized = encoded is not None and len(encoded) > MAX_EVIDENCE_RECORD_CHARS
-    return {
-        "schema": FAILURE_SCHEMA, "request_id": request.get("request_id"),
-        "job_id": None if record is None else _bounded_code(record.get("job_id")), "terminal_state": terminal,
-        "job_state": None if record is None else _bounded_code(record.get("state")),
-        "failure_code": _bounded_code(code),
-        "backend_error_code": None if record is None else _bounded_code(record.get("error_code")),
-        "backend_error_detail": safe_detail(raw_detail) if isinstance(raw_detail, dict) else None,
-        "execution": request.get("execution"),
-        "record_mac_verified": mac_verified, "node_receipt": "NOT_ISSUED_FOR_FAILED_EXECUTION",
-        "signed_record": None if oversized else signed,
-        "signed_record_sha256": None if encoded is None else hashlib.sha256(encoded.encode("utf-8")).hexdigest(),
-        "semantic_authority": "NONE",
-    }
 
 
 def _registration_gate(registration: NodeRegistration, intent: RouteIntent) -> str | None:

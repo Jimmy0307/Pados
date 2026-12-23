@@ -16,7 +16,9 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
+from starlette.middleware.base import RequestResponseEndpoint
 
 from pados.compute_node.artifacts import ArtifactIntegrityError, ArtifactStore
 from pados.compute_node.backends import (
@@ -27,8 +29,11 @@ from pados.compute_node.backends import (
     http_transport,
 )
 from pados.compute_node.config import NodeConfig
+from pados.compute_node.credentials import NodeSecretResolver
+from pados.compute_node.host_resources import HostResources
 from pados.compute_node.identity import NodeIdentity, identity_proof, load_or_create_identity
 from pados.compute_node.jobs import ExecuteRequest, JobManager, NodeRejection
+from pados.compute_node.journal import JobJournal
 from pados.compute_node.manifest import (
     IMPLEMENTED_CAPABILITIES,
     ModelAvailability,
@@ -36,19 +41,22 @@ from pados.compute_node.manifest import (
     NodeDescriptor,
     NodeState,
 )
-from pados.enterprise.secrets import EnvironmentSecretResolver, SecretResolver
+from pados.enterprise.secrets import SecretResolver
 
 DISCOVERY_TTL_SECONDS = 10.0
+MAX_BODY_BYTES = 16 * 1024 * 1024  # above the largest ``max_input_chars`` in UTF-8
 
 
 class NodeRuntime:
     """Everything the node service needs, built once from configuration."""
 
     def __init__(self, config: NodeConfig, *, resolver: SecretResolver | None = None,
-                 backends: Mapping[str, InferenceBackend] | None = None) -> None:
+                 backends: Mapping[str, InferenceBackend] | None = None,
+                 resources: HostResources | None = None) -> None:
         from pados.compute_node.config import detect_platform
 
-        resolver = resolver or EnvironmentSecretResolver()
+        self._resources = resources
+        resolver = resolver or NodeSecretResolver(config.state_dir)
         credential = resolver.resolve(config.credential_ref)
         if credential is None:
             raise PermissionError("NODE_CREDENTIAL_UNAVAILABLE")
@@ -83,6 +91,7 @@ class NodeRuntime:
             credential=self._credential, models=lambda: self.models()[0],
             manifest_hash=lambda: self.descriptor().manifest_hash,
             privacy_class=config.privacy_class, capabilities=frozenset(config.capabilities),
+            journal=JobJournal(config.state_dir),
         )
 
     @staticmethod
@@ -162,6 +171,7 @@ class NodeRuntime:
             current_load=load or NodeLoad(running=0, queued=0, max_concurrent_jobs=self.config.limits.max_concurrent_jobs,
                                           max_queue_depth=self.config.limits.max_queue_depth),
             limits=self.config.limits,
+            measured_resources=self._resources.current() if self._resources is not None else None,
         )
 
     def proof(self, nonce: str | None) -> str | None:
@@ -196,7 +206,21 @@ def _now() -> str:
 
 
 def create_node_app(runtime: NodeRuntime) -> FastAPI:
-    app = FastAPI(title="PADOS Local Compute Node", version=runtime.descriptor().runtime_version)
+    # No schema or documentation pages: every address of a node needs the credential.
+    app = FastAPI(title="PADOS Local Compute Node", version=runtime.descriptor().runtime_version, docs_url=None,
+                  redoc_url=None, openapi_url=None)
+
+    @app.middleware("http")
+    async def before_the_body(request: Request, call_next: RequestResponseEndpoint) -> Response:
+        """Refuse a stranger, and a body no job may have, before any of it is read into memory."""
+        try:
+            runtime.authenticate(request.headers.get("authorization"))
+        except HTTPException as exc:
+            return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+        length = request.headers.get("content-length", "0")
+        if request.headers.get("transfer-encoding") or not length.isdigit() or int(length) > MAX_BODY_BYTES:
+            return JSONResponse({"detail": "BODY_TOO_LARGE"}, status_code=413)
+        return await call_next(request)
 
     def auth(authorization: Annotated[str | None, Header()] = None) -> None:
         runtime.authenticate(authorization)

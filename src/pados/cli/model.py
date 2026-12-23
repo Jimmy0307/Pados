@@ -11,18 +11,23 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
 
 import typer
 
+from pados.compute_node.device_registry import (
+    change_registry,
+    load_registry,
+    owner_directory,
+    with_node,
+)
+from pados.compute_node.device_registry import registry_path as _registry_path
 from pados.compute_node.identity_providers import SecurityProfile
 from pados.compute_node.manifest import NodeCapability
 from pados.compute_node.registry import LOCAL_MODEL_AUTH_REF, NodeRegistration, NodeRegistry
 from pados.config import Settings, get_settings
-from pados.connectivity.storage import atomic_write_json, store_lock
 from pados.enterprise.classification import DataClassification
 from pados.identity.person import NotConfirmed, confirmed
 from pados.local_intelligence.catalog_store import CatalogStoreError, ModelCatalogStore
@@ -44,21 +49,8 @@ class ModelCommandError(ValueError):
         self.code = code
 
 
-def _local(settings: Settings) -> Path:
-    """The folder of the provider setup: it is the owner's in a checkout and in an installation."""
-    return Path(settings.providers_setup_path).parent
-
-
 def _catalog_path(settings: Settings) -> Path:
-    return Path(settings.model_catalog_path.strip() or _local(settings) / "model-catalog.json").resolve()
-
-
-def _registry_path(settings: Settings) -> Path:
-    return Path(settings.compute_nodes_config.strip() or _local(settings) / "compute-nodes.json").resolve()
-
-
-def _registry(path: Path) -> NodeRegistry:
-    return NodeRegistry.load(path) if path.is_file() else NodeRegistry(state_dir=path.parent / "pados-node-state")
+    return Path(settings.model_catalog_path.strip() or owner_directory(settings) / "model-catalog.json").resolve()
 
 
 def _missing_settings(settings: Settings, tag: str = "") -> list[str]:
@@ -78,19 +70,6 @@ def _measured(settings: Settings, model_ref: str) -> ModelCapabilityProfile:
     if found is None:
         raise ModelCommandError("MODEL_NOT_REGISTERED")
     return found
-
-
-def _change(path: Path, change: Callable[[NodeRegistry], NodeRegistry]) -> NodeRegistry:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with store_lock(path):
-        updated = NodeRegistry.model_validate(change(_registry(path)).model_dump(mode="json"))
-        atomic_write_json(path, updated.model_dump(mode="json"))
-    return updated
-
-
-def _with_node(registry: NodeRegistry, node: NodeRegistration) -> NodeRegistry:
-    others = tuple(item for item in registry.nodes if item.node_id != node.node_id)
-    return registry.model_copy(update={"nodes": (*others, node)})
 
 
 def register_report(settings: Settings, report: Path, expected: str) -> ModelCapabilityProfile:
@@ -158,13 +137,13 @@ def grant(settings: Settings, model_ref: str, projects: tuple[str, ...], *, endp
     def add(registry: NodeRegistry) -> NodeRegistry:
         # One registration per model, so that a project allowed to use one model is not given another.
         before = _authorized_projects(registry, model_ref)
-        return _with_node(registry, NodeRegistration(
+        return with_node(registry, NodeRegistration(
             node_id=node_id, node_name=node_name, endpoint=endpoint, auth_ref=LOCAL_MODEL_AUTH_REF,
             authorized=True, allowed_capabilities=(NodeCapability.LOCAL_INFERENCE,),
             max_classification=ceiling, project_ids=tuple(dict.fromkeys((*before, *projects))),
             allowed_models=(model_ref,), security_profile=SecurityProfile.LOCAL_SINGLE_USER))
 
-    return next(item for item in _change(path, add).nodes if item.node_id == node_id)
+    return next(item for item in change_registry(path, add).nodes if item.node_id == node_id)
 
 
 def revoke_model(settings: Settings, model_ref: str) -> int:
@@ -183,13 +162,13 @@ def revoke_model(settings: Settings, model_ref: str) -> int:
             "allowed_models": tuple(ref for ref in item.allowed_models if ref != model_ref),
             "authorized": item.authorized and item.allowed_models != (model_ref,)}) for item in registry.nodes)})
 
-    _change(path, remove)
+    change_registry(path, remove)
     return changed
 
 
 def _grants(settings: Settings) -> dict[str, list[str]]:
     """Every authorized model with its projects, over all registrations."""
-    nodes = [item for item in _registry(_registry_path(settings)).nodes if item.authorized]
+    nodes = [item for item in load_registry(_registry_path(settings)).nodes if item.authorized]
     return {ref: sorted({project for node in nodes if ref in node.allowed_models for project in node.project_ids})
             for ref in {ref for node in nodes for ref in node.allowed_models}}
 
@@ -255,7 +234,7 @@ def model_authorize(
     try:
         profile = _measured(settings, model_ref)
         projects = _project_ids(project)
-        already = _authorized_projects(_registry(_registry_path(settings)), model_ref)
+        already = _authorized_projects(load_registry(_registry_path(settings)), model_ref)
         _show({"authorize": model_ref, "projects": projects, "already_authorized": already, "highest_classification": "INTERNAL",
                "endpoint": model_endpoint(settings, profile), "identity": identity_basis(profile.artifact.runtime_family),
                **({"warning": DECLARED_WARNING} if identity_basis(profile.artifact.runtime_family) == OWNER_DECLARED else {})})

@@ -4,6 +4,9 @@
 Local execution state only: QUEUED -> RUNNING -> SUCCEEDED | FAILED |
 CANCELLED | TIMED_OUT. The node manages only its own capacity (concurrency,
 queue depth, timeout, input budget); it never schedules work elsewhere.
+
+With a journal (``journal.py``) an ended job still answers after a restart, and
+a job that was open when the node stopped answers INTERRUPTED.
 """
 from __future__ import annotations
 
@@ -24,6 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pados.compute_node.artifacts import ArtifactStore
 from pados.compute_node.backends import BackendError, InferenceBackend
 from pados.compute_node.identity import record_mac
+from pados.compute_node.journal import JobJournal, JournalEntry, request_sha256
 from pados.compute_node.manifest import (
     NODE_RUNTIME_VERSION,
     ModelAvailability,
@@ -33,6 +37,7 @@ from pados.compute_node.manifest import (
     NodeLoad,
 )
 from pados.enterprise.classification import DataClassification
+from pados.logging_config import get_logger
 from pados.resources.capability_profile import ExecutionConfig
 
 
@@ -43,9 +48,12 @@ class JobState(StrEnum):
     FAILED = "FAILED"
     CANCELLED = "CANCELLED"
     TIMED_OUT = "TIMED_OUT"
+    INTERRUPTED = "INTERRUPTED"  # the node stopped while the job was open; only ever read back from the journal
 
 
-TERMINAL = frozenset({JobState.SUCCEEDED, JobState.FAILED, JobState.CANCELLED, JobState.TIMED_OUT})
+TERMINAL = frozenset({JobState.SUCCEEDED, JobState.FAILED, JobState.CANCELLED, JobState.TIMED_OUT,
+                      JobState.INTERRUPTED})
+MAX_JOBS_IN_MEMORY = 500
 
 
 class ExecuteRequest(BaseModel):
@@ -106,6 +114,7 @@ class JobManager:
         backends: Mapping[str, InferenceBackend], credential: str,
         models: Callable[[], list[ModelManifest]], manifest_hash: Callable[[], str],
         privacy_class: DataClassification, capabilities: frozenset[NodeCapability],
+        journal: JobJournal | None = None,
     ) -> None:
         self.node_id = node_id
         self.limits = limits
@@ -118,6 +127,10 @@ class JobManager:
         self.capabilities = capabilities
         self._jobs: dict[str, Job] = {}
         self._by_request: dict[str, str] = {}
+        self._journal = journal
+        # Jobs of an earlier run of this node, by request id: their final records, without the request text.
+        self._earlier: dict[str, JournalEntry] = {} if journal is None else {
+            entry.request_id: entry for entry in journal.load(now=_now())}
         self._lock = threading.RLock()
         # Admitted jobs whose worker call has not yet returned. Capacity is reserved here at admission, not
         # inferred from job states: a worker thread that has not been scheduled yet (QUEUED) or is still busy
@@ -128,9 +141,9 @@ class JobManager:
     # -- admission -----------------------------------------------------------
     def submit(self, request: ExecuteRequest) -> dict[str, Any]:
         with self._lock:
-            replay = self._replay_unlocked(request)
-        if replay is not None:
-            return self._record(replay)
+            answered = self._answered_unlocked(request)
+        if answered is not None:
+            return answered
         if request.capability not in self.capabilities:
             raise NodeRejection("CAPABILITY_NOT_ENABLED", 403)
         if not self.privacy_class.permits(request.classification):
@@ -159,16 +172,21 @@ class JobManager:
         with self._lock:
             # Idempotency and admission decide under one lock: a concurrent duplicate either replays the job
             # admitted first or is refused; it can never be acknowledged without its own reservation.
-            replay = self._replay_unlocked(request)
-            if replay is not None:
-                return self._record(replay)
+            answered = self._answered_unlocked(request)
+            if answered is not None:
+                return answered
             if self._load_unlocked().saturated:
                 raise NodeRejection("QUEUE_FULL", 429)
-            self._occupied += 1
             job = Job(job_id=f"job-{uuid.uuid4()}", request=request, model=model, created_at=_now(),
                       created_monotonic=time.monotonic(),
                       input_sha256=hashlib.sha256(encoded.encode("utf-8")).hexdigest(),
                       manifest_hash=self._manifest_hash())
+            try:
+                self._remember(job)  # before the acknowledgement: an admitted job is never forgotten
+            except OSError:
+                raise NodeRejection("NODE_JOURNAL_UNAVAILABLE", 503) from None
+            self._occupied += 1
+            self._forget_oldest_unlocked()
             self._jobs[job.job_id] = job
             self._by_request[request.request_id] = job.job_id
         try:
@@ -177,6 +195,44 @@ class JobManager:
             self._release()
             raise
         return self._record(job)
+
+    def _answered_unlocked(self, request: ExecuteRequest) -> dict[str, Any] | None:
+        """The record of the job this request id already has, from this run of the node or an earlier one."""
+        replay = self._replay_unlocked(request)
+        if replay is not None:
+            return self._record(replay)
+        earlier = self._earlier.get(request.request_id)
+        if earlier is None:
+            return None
+        if earlier.request_sha256 != request_sha256(request.model_dump(mode="json")):
+            raise NodeRejection("REQUEST_ID_CONFLICT", 409)
+        return self._signed(earlier.record)
+
+    def _remember(self, job: Job) -> None:
+        if self._journal is not None:
+            self._journal.write(JournalEntry(job.request.request_id,
+                                             request_sha256(job.request.model_dump(mode="json")), self._facts(job)))
+
+    def _remember_end(self, job: Job) -> None:
+        """A disk error here must not turn a finished job into a failed one; after a restart it would be INTERRUPTED."""
+        try:
+            self._remember(job)
+        except OSError:
+            get_logger("pados.compute_node").error("node.journal.write_failed", job_id=job.job_id)
+
+    def _forget_oldest_unlocked(self) -> None:
+        """Bound the memory of a node that runs for months; ended jobs stay readable from the journal."""
+        if len(self._jobs) < MAX_JOBS_IN_MEMORY:
+            return
+        ended = next((job for job in self._jobs.values() if job.state in TERMINAL), None)
+        if ended is None:
+            return
+        self._jobs.pop(ended.job_id)
+        self._by_request.pop(ended.request.request_id, None)
+        self._earlier[ended.request.request_id] = JournalEntry(
+            ended.request.request_id, request_sha256(ended.request.model_dump(mode="json")), self._facts(ended))
+        if len(self._earlier) > MAX_JOBS_IN_MEMORY:
+            self._earlier.pop(next(iter(self._earlier)))
 
     def _replay_unlocked(self, request: ExecuteRequest) -> Job | None:
         """The job already admitted for this request id, if any. Replaying is allowed only for the identical
@@ -253,6 +309,7 @@ class JobManager:
             job.inference_ms = elapsed
             job.state = JobState.SUCCEEDED
             job.finished_at = _now()
+            self._remember_end(job)
 
     def _expire(self, job_id: str) -> None:
         self._finish(job_id, JobState.TIMED_OUT, error="JOB_TIMEOUT")
@@ -267,21 +324,27 @@ class JobManager:
             job.error_code = error
             job.error_detail = dict(detail or {})
             job.finished_at = _now()
+            self._remember_end(job)
+
+    def _earlier_record(self, job_id: str) -> dict[str, Any]:
+        with self._lock:
+            found = next((entry for entry in self._earlier.values() if entry.job_id == job_id), None)
+        if found is None:
+            raise NodeRejection("JOB_NOT_FOUND", 404)
+        return self._signed(found.record)
 
     def cancel(self, job_id: str) -> dict[str, Any]:
         with self._lock:
             job = self._jobs.get(job_id)
-            if job is None:
-                raise NodeRejection("JOB_NOT_FOUND", 404)
+        if job is None:
+            return self._earlier_record(job_id)  # it ended before this node started: there is nothing to stop
         self._finish(job_id, JobState.CANCELLED, error="CANCELLED_BY_REQUEST")
         return self._record(job)
 
     def get(self, job_id: str) -> dict[str, Any]:
         with self._lock:
             job = self._jobs.get(job_id)
-        if job is None:
-            raise NodeRejection("JOB_NOT_FOUND", 404)
-        return self._record(job)
+        return self._earlier_record(job_id) if job is None else self._record(job)
 
     def load(self) -> NodeLoad:
         with self._lock:
@@ -295,8 +358,14 @@ class JobManager:
                         max_queue_depth=self.limits.max_queue_depth)
 
     def _record(self, job: Job) -> dict[str, Any]:
+        return self._signed(self._facts(job))
+
+    def _signed(self, facts: dict[str, Any]) -> dict[str, Any]:
+        return {**facts, "record_mac": record_mac(self._credential, facts)}
+
+    def _facts(self, job: Job) -> dict[str, Any]:
         with self._lock:
-            record: dict[str, Any] = {
+            return {
                 "job_id": job.job_id, "node_id": self.node_id, "state": job.state.value,
                 "request_id": job.request.request_id, "work_package_id": job.request.work_package_id,
                 "run_id": job.request.run_id, "capability": job.request.capability.value,
@@ -310,8 +379,6 @@ class JobManager:
                 "artifacts": list(job.artifacts), "runtime": dict(job.runtime),
                 "manifest_hash": job.manifest_hash, "node_runtime_version": NODE_RUNTIME_VERSION,
             }
-        record["record_mac"] = record_mac(self._credential, record)
-        return record
 
     def shutdown(self) -> None:
         self._executor.shutdown(wait=False, cancel_futures=True)
