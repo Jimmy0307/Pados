@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Development factory, suggested tasks and memories in work
+
+- New page **Development factory**: write a plan from words with the local model or by hand, edit it, ask for approval; follow a
+  run with its checks, review findings, receipts and change; start an approved run, stop it, discard it. Approvals and
+  decisions stay at a terminal and the page shows the command: `pados factory approve` is new.
+- A run started from the page works in its own process, survives the page and goes on after a restart of the server.
+- `pados factory pr RUN` opens a **draft** pull request through the installed `gh` after a typed confirmation. It never merges,
+  forces or writes to the default branch.
+- **Suggest tasks** on a goal: the local model proposes tasks, kinds and dependencies. Only the rows that you choose are saved.
+- **Changed:** steps that use a model get the confirmed memories that fit the task instead of only the 12 newest, and memories
+  of the kind "procedure" too. The run lists what its model was given and offers the memory candidate of an accepted result.
+- **Changed:** plan and agent text is shown with every invisible or reordering character as an escape, in the terminal and on
+  the page.
+
 ### Memory and Obsidian
 
 - An accepted result proposes one memory with its evidence (result, run, receipts). It is a candidate: a person confirms it. A

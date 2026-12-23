@@ -211,6 +211,22 @@ credentials, the run's records, and the claim that what was checked and reviewed
 | An agent program's child leaves its process group | Job Object; on Linux all descendants are adopted and ended | `test_a_program_that_leaves_its_process_group_still_ends_with_the_call` |
 | Another repository or program than the approved one | Only the top directory of a repository; program paths are part of the approval | `test_a_directory_inside_another_repository_is_refused`, `test_the_approval_names_the_programs_and_a_run_uses_no_other` |
 | An agent approves its own work | The other provider reviews; HIGH risk and every plan need a person at a console | `test_dev_factory.py` |
+| A browser session approves, decides or publishes | No such route exists: the page shows the command. A session writes drafts and a wish; the process checks the approved digest itself | `test_no_route_approves_decides_or_publishes`, `test_a_plan_changed_after_the_approval_is_refused` |
+| A session names another folder or program | The page sends a project id; path, commit, level and interpreter are the server's. Check commands are shown whole before the approval | `test_words_become_a_draft_that_a_person_edits_and_asks_for`, `test_draft_store.py` |
+| Text looks different to the approving person than to the worker | One rule for every invisible or reordering character (`extensions.text.visible`); shown as escapes, given to the worker unchanged; refused in drafts from the page | `test_what_a_person_approves_is_what_the_worker_gets`, `test_invisible_text_is_shown_and_reaches_the_worker_unchanged` |
+| Two processes work on one run, or a run outlives the server | The run's lock; one supervisor; a lifeline that closes with the server; an interrupted attempt counts | `tests/factory_desk/`, `test_supervised_process.py` |
+| A started process inherits the server's secrets | Variables with secret names are not passed on | `tests/factory_desk/` |
+| A plan is written while a project is public and used after its level was raised | Asking for approval and starting from the page compare with the level now. The terminal and a run that goes on after a restart use the level of the approved plan | `test_a_project_whose_level_was_raised_does_not_go_to_the_cloud` |
+| A stop is lost because the process was not ready yet | A stop that is there when the process begins counts | `test_a_stop_before_the_process_was_ready_counts_for_work_that_the_page_asked_for` |
+| The page shows a key from a change | A change with text shaped like a key is withheld as a whole | `test_a_change_that_holds_a_key_is_withheld` |
+| A pull request sends more than the person saw | One commit to one new branch from an empty repository; the base must already be on GitHub; every commit is searched for keys; a public repository takes only a `PUBLIC` plan | `test_pull_request.py` |
+| A pull request merges, overwrites or speaks for somebody | Draft only, no force, never the default branch, typed confirmation; text of a plan is a code block | `test_pull_request.py` |
+
+A session can use the local model, write plan drafts and start or stop **approved** runs. A stolen session can thus spend
+the agent calls that a person already approved, or discard a run; it cannot widen a plan. `gh` runs with the user's own
+GitHub sign-in and is trusted like the two agent programs. Tasks a model suggests for a goal are checked against a schema,
+shown as a draft and stored only when a person saves the row; memories given to a model step are confirmed ones of the
+same project within the model's classification ceiling, and the run lists them.
 
 A Job Object bounds and ends processes. It is not a file or network boundary; the AppContainer is, and it is tested
 separately. Remaining risk: the two agent programs run with the user's account and are trusted to honour their switches;
