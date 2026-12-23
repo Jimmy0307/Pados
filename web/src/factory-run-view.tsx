@@ -41,6 +41,7 @@ function NextSteps({ auth, onSessionLost, run, supervisor, onRun }: NextStepsPro
   const action = useAction(onSessionLost);
   const press = (verb: RunVerb): void => { void action.run(async () => { onRun(await changeRun(auth, run.id, verb)); }); };
   const may = (verb: RunVerb): boolean => run.next.actions.includes(verb);
+  // A process that a terminal started is not known here, so a run that has begun can always be asked to stop.
   const canStart = supervisor === "WORKING" || supervisor === "TROUBLE";
   const begun = run.tasks.some((task) => task.attempts > 0 || task.status === "DONE");
   return <Section title={run.goal || run.id} testId="factory-next">
@@ -52,7 +53,7 @@ function NextSteps({ auth, onSessionLost, run, supervisor, onRun }: NextStepsPro
     {Boolean(action.error) && <WorkFailed error={action.error} />}
     <div className="product-actions">
       {may("start") && canStart && <button className="control-button product-primary" type="button" disabled={action.busy} onClick={() => press("start")}>{t(begun ? "factory.run.goOn" : "factory.run.start")}</button>}
-      {may("stop") && (run.drive || run.wanted === "RUN") && <button className="control-button" type="button" disabled={action.busy} onClick={() => press("stop")}>{t("factory.run.stop")}</button>}
+      {may("stop") && (run.drive || run.wanted === "RUN" || begun) && <button className="control-button" type="button" disabled={action.busy} onClick={() => press("stop")}>{t("factory.run.stop")}</button>}
       {may("discard") && <AskFirst label={t("factory.run.discard")} question={t("factory.run.discard.ask")} yes={t("factory.run.discard.yes")} no={t("factory.no")} busy={action.busy} onConfirm={() => press("discard")} />}</div>
     {run.next.commands.length > 0 && <><p className="control-muted">{t("factory.run.terminal")}</p>{run.next.commands.map((command) => <Command key={command} text={command} />)}</>}
     {run.pull_request && <p data-testid="factory-pull-request">{t("factory.run.pullRequest")} <a href={run.pull_request.url} target="_blank" rel="noreferrer">{run.pull_request.url}</a></p>}

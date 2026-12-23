@@ -174,6 +174,18 @@ def test_without_a_supervisor_a_start_says_so_and_wishes_nothing(root: Path, rep
     assert refused.json()["detail"] == "FACTORY_SUPERVISOR_OFF" and control.read(made.journal.directory).wanted == control.NONE
 
 
+def test_a_project_whose_level_was_raised_does_not_go_to_the_cloud(root: Path, repository: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    made = run(root, plan(repository, task("one", "a.py")), Agents([]), advance=False)
+    projects = Projects(repository)
+    web = client(projects, monkeypatch)
+    draft = web.post(f"/control/projects/{PROJECT}/factory-drafts", json={"goal": "Change it", "use_model": False}).json()["draft"]
+    projects.row["classification"] = "confidential"
+    for path, body in ((f"factory-runs/{RUN}/start", {}), (f"factory-drafts/{draft['id']}/submit", {"revision": draft["revision"]})):
+        refused = web.post(f"/control/{path}", json=body)
+        assert (refused.status_code, refused.json()["detail"]) == (409, "PROJECT_LEVEL_RAISED")
+    assert control.read(made.journal.directory).wanted == control.NONE
+
+
 def test_no_route_approves_decides_or_publishes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     app = client(Projects(tmp_path), monkeypatch).app
     assert isinstance(app, FastAPI)

@@ -23,6 +23,7 @@ from pados.dev_factory.plan import Agent, FactoryError, Plan, Task, high_risk, r
 from pados.dev_factory.process import programs
 from pados.dev_factory.sandbox import Limits, Sandbox, SandboxResult, Toolchain
 from pados.dev_factory.sandbox.toolchain import prepare
+from pados.dev_factory.shown import without_places
 from pados.dev_factory.tree import MAX_DIFF_CHARS, Export, Repository, outside, secret_shaped
 from pados.enterprise.classification import DataClassification, parse_classification
 from pados.execution.context import redact
@@ -125,10 +126,11 @@ class Factory:
             self.journal.event("SANDBOX_VERIFIED")
             yield sandbox
 
-    def advance(self, *, also: StopCheck | None = None) -> dict[str, Any]:
+    def advance(self, *, also: StopCheck | None = None, wished: bool = False) -> dict[str, Any]:
         """Work until every task is finished, waits for a person, or a person asks the run to stop. ``also`` is another
-        reason to stop, such as the server that started this process going down."""
-        with self._active() as plan, watching(control.stop_check(self.journal.directory, also=also)):
+        reason to stop, such as the server that started this process going down. ``wished``: a person asked for this work
+        on the page, so a stop asked before this process was ready counts too."""
+        with self._active() as plan, watching(control.stop_check(self.journal.directory, also=also, earlier=wished)):
             try:
                 return self._work_on(plan)
             except StepStopped as exc:
@@ -216,7 +218,8 @@ class Factory:
             self._accept(task, repository, commit)
 
     def _message(self, task: Task) -> str:
-        return (f"{task.task_id}: {task.objective.splitlines()[0][:100]}\n\n"
+        """No text of the plan: a commit on GitHub would notify a named person or close an issue."""
+        return (f"{task.task_id}: change by the development factory\n\n"
                 f"Worker: {task.worker}. Reviewer: {reviewer_of(task)}. Run: {self.journal.directory.name}.\n")
 
     def _produce(self, plan: Plan, task: Task, repository: Repository, sandbox: CheckSandbox, base: str, name: str) -> str:
@@ -294,7 +297,7 @@ class Factory:
                                    timeout=timeout)
                 raise_if_stopped()
                 unchanged = repository.unchanged(tree, export.directory)
-            output = redact(done.output.decode("utf-8", "replace"))
+            output = redact(without_places(done.output.decode("utf-8", "replace"), {self._work.parent.parent: "<pados>", Path.home(): "<home>"}))
             self.journal.evidence(f"{name}-check-{position}", {
                 "check": check, "argv": argv, "tree": tree, "export_sha256": export.manifest, "exit_code": done.exit_code,
                 "sources_unchanged": unchanged, "stopped": done.stopped, "processes_ended": done.processes_ended, "output": output[-20_000:]})

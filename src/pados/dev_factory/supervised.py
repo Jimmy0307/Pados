@@ -51,7 +51,7 @@ def _watch(lifeline: int, gone: threading.Event) -> None:
 
 def work(directory: Path, gone: threading.Event) -> dict[str, Any]:
     try:
-        done = Factory(directory, get_settings()).advance(also=lambda: SERVER_STOPPING if gone.is_set() else None)
+        done = Factory(directory, get_settings()).advance(also=lambda: SERVER_STOPPING if gone.is_set() else None, wished=True)
         return {"outcome": "ENDED", "status": done["status"], "stopped_by": done.get("stopped_by")}
     except FactoryError as exc:
         return {"outcome": "REFUSED", "code": exc.code}

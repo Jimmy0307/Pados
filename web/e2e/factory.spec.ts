@@ -33,7 +33,7 @@ class Backend {
   run(): Row {
     return { kind: "FACTORY", id: runId, status: "STOPPED_OR_WORKING", goal: plan.goal, repository: "repo", branch: `pados-factory/${runId}/main`, agent_calls: 2, tasks_done: 0, decisions: [], command: null, log: "VERIFIED", events: [{ at: "2026-12-24T01:00:00Z", event: "RUN_CREATED", task_id: null, detail: null }],
       tasks: [{ ...plan.tasks[0], status: "PENDING", attempts: 1, problem: "Empty input fails", asks_person: false, commit: null }], receipts: [receipt, review], plan_digest: "f".repeat(64), base: plan.base,
-      limits: { max_agent_calls: 12, max_attempts_per_task: 3 }, wanted: this.drive ? "RUN" : "IDLE", refusal: null, drive: this.drive, next: this.next, pull_request: null, ...this.change };
+      limits: { max_agent_calls: 12, max_attempts_per_task: 3 }, wanted: this.drive ? "RUN" : "NONE", refusal: null, drive: this.drive, next: this.next, pull_request: null, ...this.change };
   }
 
   goalPage(): Row {
@@ -47,7 +47,7 @@ class Backend {
     if (path.endsWith("/edit")) this.drafts = [{ ...draft, revision: 2, written_by: "PERSON", plan: { ...plan, ...body } }];
     if (path.endsWith("/submit")) this.drafts = [{ ...draft, revision: 3, status: "WAITING_FOR_APPROVAL", command: `pados factory approve ${draftId}` }];
     if (path.includes("/factory-drafts")) return { draft: this.drafts[0] };
-    if (path.endsWith("/start")) { this.drive = "STARTING"; this.next = { code: "WORKING", actions: ["stop", "discard"], commands: [] }; }
+    if (path.endsWith("/start")) { this.drive = "WORKING"; this.next = { code: "WORKING", actions: ["stop", "discard"], commands: [] }; }
     if (path.endsWith("/stop")) { this.drive = null; this.next = { code: "START", actions: ["start", "stop", "discard"], commands: [] }; }
     if (path.endsWith("/discard")) { this.drive = null; this.next = { code: "DISCARDED", actions: [], commands: [`git branch -D pados-factory/${runId}/main`] }; }
     if (path.includes("/factory-runs/")) return { run: this.run(), supervisor: this.supervisor };
@@ -145,7 +145,7 @@ test("a run shows its evidence, is started, stopped and discarded, and its chang
 
 test("without a starter there is a reason and a command instead of a button", async ({ page }) => {
   const backend = new Backend();
-  backend.supervisor = "DISABLED";
+  backend.supervisor = "OFF";
   await open(page, backend, `factory?run=${runId}`);
   const next = page.getByTestId("factory-next");
   await expect(next).toContainText(`pados factory run ${runId}`);

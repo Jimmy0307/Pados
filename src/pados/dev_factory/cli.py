@@ -66,11 +66,12 @@ def describe(plan: Plan) -> dict[str, Any]:
             "runs_on_this_computer": "the checks run code the agents wrote, in a sandbox without network or your files",
             "python": f"{plan.python} (asked for its paths outside the sandbox, then copied or mounted read-only)",
             "programs": programs(),
-            "checks": {check.name: plan.argv(check.name)[0] for check in plan.checks},
+            "checks": {check.name: {"command": plan.argv(check.name)[0], "timeout_seconds": check.timeout_seconds} for check in plan.checks},
             "tasks": [{"task_id": task.task_id, "objective": task.objective, "depends_on": list(task.depends_on),
                        "may_change": list(task.paths), "risk": task.risk.value, "worker": task.worker,
                        "checks": list(task.checks)} for task in plan.tasks],
-            "max_attempts_per_task": plan.max_repairs + 1, "max_agent_calls": plan.max_agent_calls}
+            "max_attempts_per_task": plan.max_repairs + 1, "max_agent_calls": plan.max_agent_calls,
+            "agent_timeout_seconds": plan.agent_timeout_seconds, "check_memory_mib": plan.check_memory_mib}
 
 
 @factory_app.command("draft")

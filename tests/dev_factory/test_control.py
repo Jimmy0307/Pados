@@ -95,3 +95,10 @@ def test_a_running_program_ends_soon_after_the_stop(tmp_path: Path) -> None:
         done = bounded([sys.executable, "-c", "import time; time.sleep(60)"], cwd=tmp_path, env=dict(os.environ),
                        data=b"", timeout=50, logs=tmp_path)
     assert (done.exit_code, done.stopped) == (None, "STOPPED") and time.monotonic() - begun < 20
+
+
+def test_a_stop_before_the_process_was_ready_counts_for_work_that_the_page_asked_for(tmp_path: Path) -> None:
+    control.want(tmp_path, control.RUN)
+    control.want(tmp_path, control.STOP)
+    assert control.stop_check(tmp_path, earlier=True)() == control.STOP_REQUESTED
+    assert control.stop_check(tmp_path)() is None  # a person who types 'factory run' goes on after an old stop

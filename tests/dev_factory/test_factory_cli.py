@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any
 
 import pytest
@@ -12,6 +12,7 @@ from factory_support import Agents, NoBoundary, edit, git, make_repository, plan
 from typer.testing import CliRunner
 
 from pados.dev_factory import cli, runner
+from pados.dev_factory.shown import without_places
 from pados.identity import person
 
 CLI = CliRunner()
@@ -118,3 +119,17 @@ def test_text_of_an_agent_cannot_steer_the_terminal(capsys: pytest.CaptureFixtur
     shown = capsys.readouterr().out
     assert "中文" in shown and all(item.isprintable() or item in "\r\n" for item in shown)
     assert json.loads(shown) == {"question": "a\u009b2J\u202e\x1b[0m 中文"}
+
+
+def test_every_limit_of_the_plan_is_shown_before_the_approval(tmp_path: Path) -> None:
+    made = plan(make_repository(tmp_path / "repo"), task("one", "a.py"))
+    shown = cli.describe(made)
+    assert {item["timeout_seconds"] for item in shown["checks"].values()} == {check.timeout_seconds for check in made.checks}
+    assert (shown["agent_timeout_seconds"], shown["check_memory_mib"], shown["max_agent_calls"]) == (
+        made.agent_timeout_seconds, made.check_memory_mib, made.max_agent_calls)
+
+
+def test_folders_of_this_computer_are_named_by_a_word() -> None:
+    for home, said in ((r"E:\People\jo.doe", r"E:\People\jo.doe\x e:/people/Jo.Doe/y 'E:\\People\\jo.doe\\z' D:\kept"), ("/people/jo", "/people/jo/x /srv/kept")):
+        shown = without_places(said, {PurePath(home): "<home>"})
+        assert "jo" not in shown.lower() and "<home>" in shown and "kept" in shown

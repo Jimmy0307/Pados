@@ -55,7 +55,7 @@ class Offer:
     into: str
     branch: str
     commit: str
-    commits: int
+    commits: tuple[str, ...]  # their messages, oldest first
     files: tuple[str, ...]
     title: str
     body: str
@@ -63,7 +63,7 @@ class Offer:
 
     def shown(self) -> dict[str, Any]:
         return {"repository": self.repository, "visibility": self.visibility, "draft_pull_request_into": self.into, "new_branch": self.branch,
-                "commit": self.commit, "commits": self.commits, "files": list(self.files), "title": self.title, "text": self.body,
+                "commit": self.commit, "commits": list(self.commits), "files": list(self.files), "title": self.title, "text": self.body,
                 "program": self.program, "what_happens": "One branch is pushed and one DRAFT pull request is opened. Nothing is merged."}
 
 
@@ -107,13 +107,21 @@ class GitHub:
         return found
 
     def open_request(self, offer: Offer) -> str | None:
-        """The address of an open pull request of this branch, from an attempt that was interrupted."""
-        said = self.call("pr", "list", "--repo", offer.repository, "--head", offer.branch, "--state", "open", "--json", "url",
+        """The address of the open draft of this branch, from an attempt that was interrupted. Any other is refused."""
+        said = self.call("pr", "list", "--repo", offer.repository, "--head", offer.branch, "--state", "open", "--json",
+                         "url,isDraft,baseRefName,headRefOid,isCrossRepository",
                          code="GITHUB_ANSWER_UNREADABLE")
         try:
-            return next((str(item["url"]) for item in json.loads(said) if _PULL_REQUEST.fullmatch(str(item["url"]))), None)
+            ours = [item for item in json.loads(said) if item["isCrossRepository"] is False]  # a fork may use the same name
+            if not ours:
+                return None
+            [item] = ours
+            url, same = str(item["url"]), (item["isDraft"], item["baseRefName"], item["headRefOid"]) == (True, offer.into, offer.commit)
         except (ValueError, KeyError, TypeError):
             raise FactoryError("GITHUB_ANSWER_UNREADABLE") from None
+        if not same or not _PULL_REQUEST.fullmatch(url):
+            raise FactoryError("ANOTHER_PULL_REQUEST_EXISTS")
+        return url
 
     def create_draft(self, offer: Offer) -> str:
         body = self._folder / "body.md"
@@ -197,15 +205,16 @@ def _accepted(journal: Journal, repository: Repository) -> str:
     return commit
 
 
-def _without_keys(repository: Repository, base: str, commit: str) -> int:
-    """How many commits would be sent. A line that was removed again later is sent as well, so each commit is searched."""
+def _without_keys(repository: Repository, base: str, commit: str) -> tuple[str, ...]:
+    """The messages of the commits that would be sent. A line that was removed again later is sent as well, so each commit is searched."""
     commits = repository.commits_between(base, commit)
     if not commits:
         raise FactoryError("RUN_CHANGED_NOTHING")
-    texts = [text for item in commits for text in (repository.message(item), repository.diff(f"{item}^", item).encode("utf-8", "replace"))]
+    messages = [repository.message(item) for item in commits]
+    texts = [*messages, *(repository.diff(f"{item}^", item).encode("utf-8", "replace") for item in commits)]
     if secret_shaped(texts):
         raise FactoryError("CHANGE_HOLDS_A_KEY")
-    return len(commits)
+    return tuple(item.decode("utf-8", "replace").strip() for item in messages)
 
 
 def _target(github: GitHub, repository: Repository, plan: Plan) -> dict[str, Any]:
@@ -226,7 +235,7 @@ def prepare(journal: Journal, plan: Plan, folder: Path) -> tuple[Offer, GitHub, 
     """Everything that can be refused before a person is asked. Reads GitHub and changes nothing there."""
     repository = Repository.open(Path(plan.repository), journal.directory.name, journal.directory)
     commit = _accepted(journal, repository)
-    count = _without_keys(repository, plan.base, commit)
+    messages = _without_keys(repository, plan.base, commit)
     github = GitHub(folder)
     about = _target(github, repository, plan)
     files = repository.changed(repository.tree_of(plan.base), repository.tree_of(commit))
@@ -236,7 +245,7 @@ def prepare(journal: Journal, plan: Plan, folder: Path) -> tuple[Offer, GitHub, 
     if outbox.remote(address, repository.branch) not in (None, commit):
         raise FactoryError("BRANCH_EXISTS_ON_GITHUB")
     return Offer(repository=about["name"], visibility=about["visibility"], address=address, into=about["default"], branch=repository.branch,
-                 commit=commit, commits=count, files=files, title=_title(plan), body=_body(plan, commit, files),
+                 commit=commit, commits=messages, files=files, title=_title(plan), body=_body(plan, commit, files),
                  program=github.program), github, outbox
 
 

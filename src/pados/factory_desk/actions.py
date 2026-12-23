@@ -7,20 +7,25 @@ terminal; the process that then works checks that approval again. Stopping and d
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
+
+from sqlalchemy.orm import Session
 
 from pados.dev_factory import control
 from pados.dev_factory.journal import Journal
 from pados.dev_factory.plan import FactoryError
+from pados.factory_desk.plans import refuse_raised_level
 from pados.factory_desk.run_detail import _directory, blocked_code, run_detail
 from pados.factory_desk.supervisor import FactorySupervisor
 from pados.work_management.common import WorkRefused
 
 
 class RunDesk:
-    def __init__(self, root: Callable[[], Path | None], supervisor: FactorySupervisor) -> None:
-        self._root, self._supervisor = root, supervisor
+    def __init__(self, root: Callable[[], Path | None], supervisor: FactorySupervisor,
+                 sessions: Callable[[], AbstractContextManager[Session]]) -> None:
+        self._root, self._supervisor, self._sessions = root, supervisor, sessions
 
     def page(self, run_id: str) -> dict[str, Any]:
         return {"run": run_detail(self._root(), run_id, drive=self._supervisor.about(run_id)),
@@ -32,8 +37,11 @@ class RunDesk:
             raise WorkRefused("FACTORY_SUPERVISOR_OFF")
         try:
             journal = Journal(directory)
-            if (blocked := blocked_code(journal.plan(), journal.state())) is not None:
+            plan = journal.plan()
+            if (blocked := blocked_code(plan, journal.state())) is not None:
                 raise WorkRefused(blocked)
+            with self._sessions() as session:
+                refuse_raised_level(session, plan)
             if control.refuse_discarded(directory).wanted != control.RUN:  # pressed twice, wished once
                 control.want(directory, control.RUN)
                 journal.event("START_REQUESTED")

@@ -71,10 +71,12 @@ def refuse_discarded(directory: Path) -> Control:
     return now
 
 
-def stop_check(directory: Path, *, also: Callable[[], str | None] | None = None) -> Callable[[], str | None]:
+def stop_check(directory: Path, *, also: Callable[[], str | None] | None = None, earlier: bool = False) -> Callable[[], str | None]:
     """The check a working process binds (``stop_signal.watching``). A reason once given stays: a person who starts the
-    run again meanwhile starts a new process, never revives an answer that was already cut off."""
-    begun, found, looked = read(directory).revision, list[str](), -1.0
+    run again meanwhile starts a new process, never revives an answer that was already cut off.
+
+    A person who types 'factory run' goes on after an old stop. With ``earlier`` a stop that is already there counts."""
+    begun, found, looked = -1 if earlier else read(directory).revision, list[str](), -1.0
 
     def check() -> str | None:
         nonlocal looked

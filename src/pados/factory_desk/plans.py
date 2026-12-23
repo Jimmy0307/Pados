@@ -5,6 +5,7 @@ The page names a registered project and never a path. Repository, commit, classi
 """
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 from collections.abc import Callable
@@ -107,6 +108,14 @@ def _source(session: Session, project_id: str) -> _Source:
     return _Source(root, base, files, level_of(found[0]["classification"]))
 
 
+def refuse_raised_level(session: Session, plan: Plan) -> None:
+    """The plan holds the level its project had when it was written. A level that was raised since then counts."""
+    here = os.path.normcase(plan.repository)
+    for row in rows(session, "SELECT root_path, classification FROM projects", {}):
+        if os.path.normcase(str(Path(str(row["root_path"])))) == here and not plan.classification.permits(level_of(row["classification"])):
+            raise WorkRefused("PROJECT_LEVEL_RAISED")
+
+
 def draft_view(draft: Draft | str, settings: Any) -> dict[str, Any]:
     if isinstance(draft, str):
         return {"id": draft, "status": "UNREADABLE"}
@@ -200,7 +209,12 @@ class PlanDesk:
         return self._after(lambda store: store.change(draft_id, payload.revision, plan=plan))
 
     def submit(self, draft_id: str, revision: int) -> dict[str, Any]:
-        return self._after(lambda store: store.change(draft_id, revision, status=ASKED))
+        def ask_person(store: DraftStore) -> Draft:
+            with self._sessions(self._settings) as session:
+                refuse_raised_level(session, store.read(draft_id).parsed())
+            return store.change(draft_id, revision, status=ASKED)
+
+        return self._after(ask_person)
 
     def _after(self, act: Callable[[DraftStore], Draft]) -> dict[str, Any]:
         try:

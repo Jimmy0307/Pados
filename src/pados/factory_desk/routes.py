@@ -33,7 +33,7 @@ def register_factory_routes(app: FastAPI, settings: Any, *, control_auth: Any,
     supervisor = FactorySupervisor(factory_view.factory_root, enabled=bool(getattr(settings, "step_driver_enabled", False)))
     supervise(app, supervisor)
     app.state.pados_factory_supervisor = supervisor
-    _register_runs(app, RunDesk(factory_view.factory_root, supervisor), control_auth)
+    _register_runs(app, RunDesk(factory_view.factory_root, supervisor, lambda: session_scope(settings)), control_auth)
     _register_drafts(app, PlanDesk(settings, session_scope, factory_view.factory_root), control_auth)
 
 

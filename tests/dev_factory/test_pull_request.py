@@ -127,6 +127,8 @@ def test_a_finished_run_becomes_one_branch_and_one_draft(hub: Hub, typing: Calla
     sent = calls[-1]["arguments"]
     assert "--draft" in sent and sent[sent.index("--base") + 1] == "trunk" and sent[sent.index("--head") + 1] == BRANCH
     assert "```text\nFix the value for @somebody, closes #12\n```" in calls[-1]["body"]  # inside a code block nobody is notified
+    message = git(hub.repository, "log", "-1", "--format=%B", commit)
+    assert message.startswith("one: change by the development factory") and "@" not in message and message.splitlines()[0] in result.output
     assert "someone" not in json.dumps(calls) and str(hub.folder) not in calls[-1]["body"]
     assert run_detail(cli._runs(), RUN)["pull_request"]["url"] == URL
     assert [item["event"] for item in made.journal.events()][-3:] == ["PULL_REQUEST_CONFIRMED", "BRANCH_PUSHED", "PULL_REQUEST_CREATED"]
@@ -214,11 +216,16 @@ def test_a_key_in_the_history_is_refused(hub: Hub, typing: Callable[..., None], 
 
 
 def test_a_failed_request_can_be_repeated_after_the_push(hub: Hub, typing: Callable[..., None]) -> None:
-    hub.run()
+    commit = hub.run().journal.state()["checkpoint"]
     hub.say("pr create", None)
     typing()
     assert "PULL_REQUEST_NOT_CREATED" in ask().output and f"refs/heads/{BRANCH}" in hub.branches()
-    hub.say("pr list", [{"url": URL}])  # GitHub had made it after all
+    ours = {"url": URL, "isDraft": True, "baseRefName": "trunk", "headRefOid": commit, "isCrossRepository": False}
+    for other in ({"isDraft": False}, {"baseRefName": "main"}, {"headRefOid": "0" * 40}):
+        hub.say("pr list", [{**ours, **other}])
+        assert "ANOTHER_PULL_REQUEST_EXISTS" in ask().output
+    fork = {**ours, "url": URL.replace("7", "8"), "isCrossRepository": True}
+    hub.say("pr list", [fork, ours])  # GitHub had made it after all; a fork used the same name
     assert ask().exit_code == 0 and run_detail(cli._runs(), RUN)["pull_request"]["url"] == URL
 
 
