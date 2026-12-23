@@ -121,6 +121,9 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/projects/{project_id}/memory/results",  # accepted results for which no memory was proposed
     "/control/projects/{project_id}/memory/{memory_id}",
     "/control/projects/{project_id}/messages",
+    "/control/projects/{project_id}/research",
+    "/control/projects/{project_id}/research/{goal_id}",
+    "/control/projects/{project_id}/schedules",
     "/control/projects/{project_id}/vault",
     "/control/projects/{project_id}/vault/archive",  # the project's notes as a ZIP: texts this session reads anyway
     "/control/projects/{project_id}/vault/preview",
@@ -132,6 +135,8 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/recovery",  # projection only
     "/control/resources",  # read-only measured/UNKNOWN metrics and a cleanup preview (no deletion)
     "/control/runs",  # projection only (live loops and jobs)
+    "/control/schedules",
+    "/control/schedules/{schedule_id}",
     "/control/search",  # names only, of what the pages above already show
     "/control/spending-limits",
     "/control/settings",  # effective settings and their source; a secret is only "set" or "not set"
@@ -228,6 +233,15 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/providers/{provider_id}/diagnostics",  # observes; writes only content-free attempt receipts
     "/control/providers/{provider_id}/disable",  # narrows within the configured setup
     "/control/projects/{project_id}/work-requests",  # stores the request and asks for its approval
+    # Research: the person's own question, hypotheses and judgements; a step is an ordinary request with its approval.
+    "/control/projects/{project_id}/research",
+    "/control/projects/{project_id}/research/{goal_id}/edit",
+    "/control/projects/{project_id}/research/{goal_id}/steps",
+    # A schedule asks for the same work again. Every time needs its own approval; nothing here approves.
+    "/control/projects/{project_id}/schedules",
+    "/control/schedules/{schedule_id}/delete",
+    "/control/schedules/{schedule_id}/pause",
+    "/control/schedules/{schedule_id}/resume",
     "/control/task-goals",
     "/control/task-plans",
     "/control/work-requests",
