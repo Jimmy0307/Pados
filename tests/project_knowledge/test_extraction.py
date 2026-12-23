@@ -41,7 +41,10 @@ def test_a_pdf_keeps_its_pages() -> None:
 
 
 def test_a_worker_past_its_time_is_stopped_and_can_be_tried_again(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(extraction, "BUDGET", dataclasses.replace(extraction.BUDGET, wall_seconds=0.1))
+    monkeypatch.setattr(extraction, "BUDGET", dataclasses.replace(extraction.BUDGET, wall_seconds=1.0))
+    hangs = [sys.executable, "-I", "-c", "import time; time.sleep(60)"]
+    real = extraction.run_bounded
+    monkeypatch.setattr(extraction, "run_bounded", lambda _command, **options: real(hangs, **{**options, "self_limiting": False}))
     code = _code("a.txt", b"hello")
     assert code == "KNOWLEDGE_PARSE_TIMEOUT" and KnowledgeError(code).retryable
 
