@@ -1,25 +1,37 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // One answer of AI Chat: its state, the text as it is, what was given to the model, what it refers to and what it used.
 // Every answer carries the unverified label. The only way from here to an action is a draft that a person reviews.
-import type { ReactElement } from "react";
+import { useState, type ReactElement } from "react";
 import type { ChatContext, ChatMessage, ChatSource, Citation } from "./chat-api";
 import type { Link } from "./chat-stream";
-import { amount, isActive, isPartial, reasonKey, stateTone, usageText } from "./chat-view";
+import { amount, isActive, isPartial, isSummaryDraft, reasonKey, stateTone, usageText } from "./chat-view";
 import { hasMessage, useT } from "./i18n";
+import type { KnowledgeAccess } from "./knowledge-api";
+import { EvidenceView } from "./knowledge-search";
 import { MarkdownPreview } from "./product-ui";
 
 const placeOf = (source: ChatSource, t: ReturnType<typeof useT>): string => source.place
   ? t("chat.source.place", { document: source.document, place: source.place })
   : t("chat.source.lines", { document: source.document, first: source.first_line, last: source.last_line });
 
-function Sources({ context }: { context: ChatContext }): ReactElement {
+/** Opens the passage in the knowledge base: the quotation inside the text around it. Project files have none. */
+function Passage({ access, source }: { access?: KnowledgeAccess; source: ChatSource | undefined }): ReactElement | null {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  if (!access || !source?.evidence_id) return null;
+  return <><button className="control-button chat-passage" type="button" aria-expanded={open} aria-label={`${t(open ? "knowledge.evidence.close" : "knowledge.evidence.open")} [${source.id}]`}
+    onClick={() => setOpen(!open)}>{t(open ? "knowledge.evidence.close" : "knowledge.evidence.open")}</button>
+    {open && <EvidenceView access={access} id={source.evidence_id} />}</>;
+}
+
+function Sources({ context, access }: { context: ChatContext; access?: KnowledgeAccess }): ReactElement {
   const t = useT();
   const sources = context.sources ?? [];
   if (!sources.length) return <p className="control-muted">{t("chat.sources.none")}</p>;
   return <details data-testid="chat-sources"><summary>{t("chat.sources", { count: sources.length })}</summary>
     <ul className="chat-list">{sources.map((source) => <li key={source.id}><code>[{source.id}]</code>{" "}
       {placeOf(source, t)}
-      <blockquote>{source.snippet}</blockquote></li>)}</ul></details>;
+      <blockquote>{source.snippet}</blockquote><Passage access={access} source={source} /></li>)}</ul></details>;
 }
 
 function Omitted({ context }: { context: ChatContext }): ReactElement | null {
@@ -35,21 +47,19 @@ function Omitted({ context }: { context: ChatContext }): ReactElement | null {
   </div>;
 }
 
-function Citations({ message }: { message: ChatMessage }): ReactElement | null {
+function Citations({ message, access }: { message: ChatMessage; access?: KnowledgeAccess }): ReactElement | null {
   const t = useT();
   if (!message.citations.length) return null;
-  const place = (citation: Citation) => {
-    const source = message.context.sources?.find((item) => item.id === citation.source);
-    return source ? placeOf(source, t) : "";
-  };
+  const sourceOf = (citation: Citation) => message.context.sources?.find((item) => item.id === citation.source);
+  const place = (citation: Citation) => { const source = sourceOf(citation); return source ? placeOf(source, t) : ""; };
   return <div data-testid="chat-citations"><h4>{t("chat.citations")}</h4>
     <ul className="chat-list">{message.citations.map((citation) => <li key={citation.reference} data-status={citation.status}>
-      <code>{citation.reference}</code> {place(citation)} <span className={`control-status control-status-${citation.status === "GIVEN" ? "unknown" : "warning"}`}>{t(`chat.citation.${citation.status}`)}</span></li>)}</ul></div>;
+      <code>{citation.reference}</code> {place(citation)} <span className={`control-status control-status-${citation.status === "GIVEN" ? "unknown" : "warning"}`}>{t(`chat.citation.${citation.status}`)}</span> <Passage access={access} source={sourceOf(citation)} /></li>)}</ul></div>;
 }
 
 export type AnswerProps = {
-  message: ChatMessage; link: Link; busy: boolean; stopping: boolean; canAskAgain: boolean;
-  onStop: () => void; onAgain: () => void; onReload: () => void; onWorkRequest: () => void;
+  message: ChatMessage; access?: KnowledgeAccess; link: Link; busy: boolean; stopping: boolean; canAskAgain: boolean;
+  onStop: () => void; onAgain: () => void; onReload: () => void; onWorkRequest?: () => void;
 };
 
 function Actions({ message, busy, stopping, canAskAgain, onStop, onAgain, onWorkRequest }: AnswerProps): ReactElement {
@@ -59,7 +69,7 @@ function Actions({ message, busy, stopping, canAskAgain, onStop, onAgain, onWork
   }
   return <div className="product-actions">
     <button className="control-button" type="button" disabled={busy || !canAskAgain} onClick={onAgain}>{t("chat.again")}</button>
-    <button className="control-button" type="button" title={t("chat.workRequest.help")} onClick={onWorkRequest}>{t("chat.workRequest")}</button>
+    {onWorkRequest && <button className="control-button" type="button" title={t("chat.workRequest.help")} onClick={onWorkRequest}>{t("chat.workRequest")}</button>}
   </div>;
 }
 
@@ -81,8 +91,10 @@ export function Answer(props: AnswerProps): ReactElement {
     {isPartial(message) && <p className="control-muted" data-testid="chat-partial">{t("chat.partial")}</p>}
     {message.error_code && <p className="chat-reason" data-testid="chat-reason">{t(reasonKey(message.error_code))} <code>{message.error_code}</code></p>}
     <Omitted context={message.context} />
-    <Citations message={message} />
-    <Sources context={message.context} />
+    {Boolean(message.context.history_shortened) && <small className="control-muted">{t("chat.summary.shortened", { count: message.context.history_shortened ?? 0 })}</small>}
+    {!isSummaryDraft(message) && <><Citations message={message} access={props.access} />
+      <Sources context={message.context} access={props.access} />
+      {message.context.earlier_question_used && <small className="control-muted" data-testid="chat-earlier">{t("chat.sources.earlier")}</small>}</>}
     {window !== undefined && <small className="control-muted">{t("chat.budget", { window, reserved: reserved ?? 0, input: input ?? 0 })}</small>}
     {!active && <small className="control-muted" data-testid="answer-usage">{usageText(message.usage, t)}
       {message.usage?.cost && <> · {message.usage.currency} {amount(message.usage.cost)} ({t(`basis.${message.usage.cost_basis}`)})</>}</small>}

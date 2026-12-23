@@ -14,8 +14,8 @@ from sqlalchemy import Engine, text
 from pados.config import get_settings
 from pados.enterprise.classification import DataClassification
 from pados.project_knowledge.errors import KnowledgeError
-from pados.project_knowledge.search import tokens
 from pados.project_knowledge.service import ImportRequest, KnowledgeService
+from pados.project_knowledge.terms import tokens
 
 
 class WordEmbedder:

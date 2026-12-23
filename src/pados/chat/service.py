@@ -21,10 +21,10 @@ import psutil  # type: ignore[import-untyped]
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from pados.chat import store
+from pados.chat import continuation, store
 from pados.chat.context import OFF, ContextSource, ProjectMarkdownSource
 from pados.chat.generation import Generation, record_lost_call
-from pados.chat.history import sendable, turns_of
+from pados.chat.history import Turn, sendable, turns_of
 from pados.chat.key_like import is_key_like
 from pados.chat.knowledge_source import Knowledge, KnowledgeSource, ProjectSources
 from pados.chat.prompt import Prompt, QuestionTooLong, build_prompt
@@ -45,6 +45,12 @@ class ChatRefused(Exception):
     def __init__(self, code: str, status: int = 409, reasons: tuple[str, ...] = ()) -> None:
         super().__init__(code)
         self.code, self.status, self.reasons = code, status, reasons
+
+
+class _AlreadyThere(Exception):
+    def __init__(self, conversation_id: str) -> None:
+        super().__init__(conversation_id)
+        self.conversation_id = conversation_id
 
 
 def _identity() -> tuple[int, float]:
@@ -135,7 +141,8 @@ class ChatService:
             self._settle(session, found["id"])
             messages = store.messages(session, found["id"])
             usage = store.usage_of(session, [item["id"] for item in messages])
-        return {"conversation": found, "messages": [self._shown(item, usage.get(item["id"])) for item in messages]}
+        return {"conversation": found, "full": len(messages) + 2 > store.MAX_MESSAGES,
+                "messages": [self._shown(item, usage.get(item["id"])) for item in messages]}
 
     def _shown(self, item: dict[str, Any], usage: dict[str, Any] | None = None) -> dict[str, Any]:
         live = self._live.get(item["id"]) if item["state"] in store.ACTIVE else None
@@ -143,7 +150,7 @@ class ChatService:
         # ``length`` is where a stream continues; the browser must not count characters itself (UTF-16).
         state = live.state if live is not None and live.state in store.ACTIVE else item["state"]
         return {**item, "state": state, "content": content, "length": len(content), "usage": usage,
-                "label": DISCLAIMER if item["role"] == "assistant" else None}
+                "label": DISCLAIMER if item["role"] == "assistant" or continuation.kind_of(item) else None}
 
     def message(self, message_id: str) -> dict[str, Any]:
         with self.sessions() as session:
@@ -187,6 +194,8 @@ class ChatService:
                 raise ChatRefused("MESSAGE_NOT_FOUND", 404)
             asked = store.message(session, found["reply_to"])
         assert asked is not None
+        if continuation.kind_of(asked):
+            return self._summarize_again(asked, client_key, request or found["request"])
         return self._start(found["conversation_id"], client_key=client_key, request=request or found["request"],
                            question=asked["content"], question_id=asked["id"])
 
@@ -202,14 +211,19 @@ class ChatService:
             messages = store.messages(session, found["id"])
             if len(messages) + 2 > store.MAX_MESSAGES:  # beyond it, the sources of the oldest answers could not be checked
                 raise ChatRefused("CHAT_CONVERSATION_FULL")
-            turns = turns_of(messages, before=question_id)
+            if continuation.is_draft(continuation.carrier_of(messages)):
+                raise ChatRefused("CHAT_SUMMARY_NOT_USED")
+            summary, turns = continuation.carried(messages), turns_of(messages, before=question_id)
         plan = self._plan(request, found["project_id"], level)
 
         def build(chosen: CallPlan) -> Prompt:
-            kept, held = sendable(turns, self.source, found["project_id"], chosen.classification)
-            return build_prompt(question=question, turns=kept, held_turns=held, window=chosen.context_window,
+            first = [summary] if summary is not None else []
+            kept, held = sendable([*first, *turns], self.source, found["project_id"], chosen.classification)
+            return build_prompt(question=question, summary=kept[0] if first and kept else None,
+                                turns=kept[len(first):], held_turns=held, window=chosen.context_window,
                                 max_output=chosen.max_output_tokens, project_id=found["project_id"],
                                 mode=request.get("mode") or OFF, documents=tuple(request.get("documents") or ()),
+                                knowledge_documents=tuple(request.get("knowledge_documents") or ()),
                                 classification=chosen.classification, retrieve=self.source.retrieve)
 
         try:
@@ -217,19 +231,133 @@ class ChatService:
         except QuestionTooLong:
             raise ChatRefused("CHAT_QUESTION_TOO_LONG", 422) from None
         message_id = str(uuid4())
-        self._starting.add(message_id)
+        generation = Generation(message_id, found["project_id"], plan, prompt, build,
+                                lambda failed: self._fallbacks(failed, found["project_id"], request),
+                                self.sessions, self.book, self._still_permitted)
         try:
-            self._save(message_id, found["id"], client_key, request, question, question_id, plan, prompt)
-            self._launch(Generation(message_id, found["project_id"], plan, prompt, build,
-                                    lambda failed: self._fallbacks(failed, found["project_id"], request),
-                                    self.sessions, self.book, self._still_permitted))
+            self._begin(generation, lambda: self._save(message_id, found["id"], client_key, request, question, question_id,
+                                                       plan, prompt))
         except ChatRefused:
             if (known := self._same_request(found["id"], client_key)) is None:
                 raise
             return self.message(known)
-        finally:
-            self._starting.discard(message_id)
         return self.message(message_id)
+
+    def _begin(self, generation: Generation, save: Callable[[], None]) -> None:
+        """Save the answer's row, then start its thread; in between, a reader must not take it for abandoned."""
+        self._starting.add(generation.message_id)
+        try:
+            save()
+            self._launch(generation)
+        finally:
+            self._starting.discard(generation.message_id)
+
+    # -- going on in a new conversation -------------------------------------------------------------------------------
+    def continue_in_new(self, conversation_id: str, *, client_key: str, title: str,
+                        request: dict[str, Any] | None) -> dict[str, Any]:
+        """A new conversation that waits for its summary. ``request`` names the model that drafts it; without one, the
+        draft is the last questions and answers. This conversation stays as it is."""
+        if is_key_like(title):
+            raise ChatRefused("CHAT_KEY_LIKE_TEXT", 422)
+        with self.sessions() as session:
+            source = self._conversation(session, conversation_id)
+            if (known := store.continuation_for_key(session, source["id"], client_key)) is not None:
+                return {"conversation": self._conversation(session, known)}
+            if self._settle(session, source["id"]):
+                raise ChatRefused("CHAT_ANSWER_IN_PROGRESS")
+            level = self._classification(self._project(session, source["project_id"]))
+            turns = continuation.whole_conversation(store.messages(session, source["id"]))
+        kept, _ = sendable(turns, self.source, source["project_id"],
+                           continuation.strictest((turn.level for turn in turns), level))
+        if not kept:
+            raise ChatRefused("CHAT_NOTHING_TO_CONTINUE")
+        planned = self._summary_plan(turns, source["project_id"], level, request) if request is not None else None
+        carrier = continuation.draft(kept, source=source, key=client_key, floor=level,
+                                     method=continuation.MODEL if planned else continuation.LAST_TURNS)
+        made, message_id = {"id": ""}, str(uuid4())
+
+        def save() -> None:
+            with self.sessions() as session:
+                self._conversation(session, source["id"], lock=True)  # two tabs with one key make one conversation
+                if (known := store.continuation_for_key(session, source["id"], client_key)) is not None:
+                    raise _AlreadyThere(known)
+                made.update(store.create_conversation(session, source["project_id"], title.strip()))
+                question = store.add_carrier(session, made["id"], carrier)
+                if planned is not None and request is not None:
+                    store.add_answer(session, made["id"], message_id=message_id, question_id=question, request=request,
+                                     model=planned[0].view(), context=planned[1].context, owner=self._owner)
+
+        try:
+            if planned is None:
+                save()
+            else:
+                self._begin(self._summary_generation(message_id, source["project_id"], *planned), save)
+        except _AlreadyThere as exc:
+            made["id"] = exc.conversation_id
+        with self.sessions() as session:
+            return {"conversation": self._conversation(session, made["id"])}
+
+    def _summary_plan(self, turns: list[Turn], project_id: str, level: DataClassification,
+                      request: dict[str, Any]) -> tuple[CallPlan, Prompt]:
+        plan = self._plan(request, project_id, level)
+        if plan.bound is None:  # a whole conversation goes to a model on this computer only
+            raise ChatRefused("CHAT_SUMMARY_NEEDS_LOCAL_MODEL")
+        kept, held = sendable(turns, self.source, project_id, plan.classification)
+        if not kept:
+            raise ChatRefused("CHAT_NOTHING_TO_CONTINUE")
+        try:
+            return plan, continuation.summary_prompt(kept, held=held, window=plan.context_window,
+                                                     max_output=plan.max_output_tokens, classification=plan.classification)
+        except QuestionTooLong:
+            raise ChatRefused("CHAT_QUESTION_TOO_LONG", 422) from None
+
+    def _summary_generation(self, message_id: str, project_id: str, plan: CallPlan, prompt: Prompt) -> Generation:
+        """Never another model: the person chose this one for this text, and can go on without any."""
+        return Generation(message_id, project_id, plan, prompt, lambda _: prompt, lambda _: (), self.sessions, self.book,
+                          self._still_permitted)
+
+    def _summarize_again(self, carrier: dict[str, Any], client_key: str, request: dict[str, Any]) -> dict[str, Any]:
+        with self.sessions() as session:
+            if (known := store.answer_for_key(session, carrier["conversation_id"], client_key)) is not None:
+                return self.message(known)
+            if not continuation.is_draft(carrier):
+                raise ChatRefused("CHAT_SUMMARY_ALREADY_USED")
+            if self._settle(session, carrier["conversation_id"]):
+                raise ChatRefused("CHAT_ANSWER_IN_PROGRESS")
+            if len(store.messages(session, carrier["conversation_id"])) + 2 > store.MAX_MESSAGES:
+                raise ChatRefused("CHAT_CONVERSATION_FULL")
+            source = self._conversation(session, carrier["context"]["from"])
+            level = self._classification(self._project(session, source["project_id"]))
+            turns = continuation.whole_conversation(store.messages(session, source["id"]))
+        plan, prompt = self._summary_plan(turns, source["project_id"], level, request)
+        message_id = str(uuid4())
+        self._begin(self._summary_generation(message_id, source["project_id"], plan, prompt),
+                    lambda: self._save(message_id, carrier["conversation_id"], client_key, request, "", carrier["id"],
+                                       plan, prompt))
+        return self.message(message_id)
+
+    def use_summary(self, conversation_id: str, *, text: str, method: str) -> dict[str, Any]:
+        """The text a person read and perhaps changed becomes the start of the conversation, once."""
+        text = text.strip()
+        if not text:
+            raise ChatRefused("CHAT_SUMMARY_EMPTY", 422)
+        if is_key_like(text):
+            raise ChatRefused("CHAT_KEY_LIKE_TEXT", 422)
+        with self.sessions() as session:
+            found = self._conversation(session, conversation_id, lock=True)
+            if self._settle(session, found["id"]):
+                raise ChatRefused("CHAT_ANSWER_IN_PROGRESS")
+            messages = store.messages(session, found["id"])
+            carrier = continuation.carrier_of(messages)
+            if carrier is None:
+                raise ChatRefused("CHAT_SUMMARY_NOT_FOUND", 404)
+            if continuation.is_draft(carrier):
+                drafts = [item for item in messages if item["reply_to"] == carrier["id"]]
+                store.use_carrier(session, carrier["id"], content=text,
+                                  context=continuation.used(carrier, drafts, text, method))
+            elif carrier["content"] != text:
+                raise ChatRefused("CHAT_SUMMARY_ALREADY_USED")
+        return self.read(conversation_id)
 
     def _still_permitted(self, project_id: str, plan: CallPlan, prompt: Prompt) -> bool:
         """Asked again right before the text leaves: an answer can wait in the queue while a person raises the level of

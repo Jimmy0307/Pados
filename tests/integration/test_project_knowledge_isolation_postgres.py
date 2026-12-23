@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 
 from pados.corpus import project_reads
 from pados.corpus.associations import Provenance
-from pados.chat.context import SEARCH, ContextRequest
+from pados.chat.context import SEARCH, SELECTED, UNREADABLE, ContextRequest
 from pados.chat.knowledge_source import ABOVE_LEVEL, KnowledgeSource
 from pados.enterprise.classification import DataClassification
 from pados.project_knowledge.errors import KnowledgeError
@@ -319,6 +319,23 @@ def test_a_conversation_gets_only_its_own_project_and_only_its_level(engine: Eng
     found = KnowledgeSource(knowledge).retrieve(ContextRequest(mine, "turbine seal", SEARCH, (), 2000, LEVEL.INTERNAL))
     assert {item.document for item in found.passages} == {"open.md"} and "400 hours" in found.passages[0].text
     assert [item.reason for item in found.omissions] == [ABOVE_LEVEL]
+
+
+def test_chosen_documents_are_read_in_order_and_never_from_another_project(engine: Engine, tmp_path: Path) -> None:
+    knowledge = service(engine, tmp_path)
+    mine, other = new_project(engine), new_project(engine)
+    text_of = "\n\n".join(f"# Part {number}\n" + f"The valve {number} is checked weekly. " * 20 for number in range(6))
+    chosen = add(knowledge, mine, "valves.md", text_of)["document_id"]
+    add(knowledge, mine, "unchosen.md", "# Valve\nNot asked for.\n")
+    closed = add(knowledge, mine, "closed.md", "# Valve\nSecret valve.\n", classification=LEVEL.RESTRICTED)["document_id"]
+    foreign = add(knowledge, other, "foreign.md", "# Valve\nThe valve of another project.\n")["document_id"]
+    request = ContextRequest(mine, "valve", SELECTED, (), 4000, LEVEL.INTERNAL, knowledge_documents=(chosen, closed, foreign))
+    found = KnowledgeSource(knowledge).retrieve(request)
+    assert {item.document for item in found.passages} == {"valves.md"}
+    parts = [int(item.text.split("Part ")[1][0]) for item in found.passages if "Part " in item.text]
+    assert parts == sorted(parts) and set(parts) == set(range(6))
+    assert {item.reason for item in found.omissions} == {ABOVE_LEVEL, UNREADABLE}
+    assert knowledge.reading_order(mine, [foreign], limit=10) == []
 
 
 def test_levels_name_the_strictest_record_of_the_asking_project_only(engine: Engine, tmp_path: Path) -> None:

@@ -56,7 +56,8 @@ SUITE_PATHS: dict[str, tuple[str, ...]] = {
                    "tests/integration/test_chat_postgres.py",
                    "tests/integration/test_memory_search_postgres.py",
                    "tests/integration/test_memory_desk_postgres.py",
-                   "tests/integration/test_vault_postgres.py"),
+                   "tests/integration/test_vault_postgres.py",
+                   "tests/integration/test_chat_continuation_postgres.py"),
     # SEC-9 (model call outside the routing transaction) uses the D4 handoff database.
     "d4-handoff": ("tests/integration/test_rc2_loop_model_handoff_postgres.py",
                    "tests/integration/test_sec9_model_call_outside_transaction_postgres.py",

@@ -171,6 +171,8 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     ("POST", "/control/chat/conversations"): _RECONCILE,
     ("DELETE", "/control/chat/conversations/{conversation_id}"): _STATE,
     ("POST", "/control/chat/conversations/{conversation_id}/messages"): _KEY,
+    ("POST", "/control/chat/conversations/{conversation_id}/continue"): _KEY,
+    ("POST", "/control/chat/conversations/{conversation_id}/summary"): _STATE,  # once; the same text again changes nothing
     ("POST", "/control/chat/messages/{message_id}/cancel"): _STATE,
     ("POST", "/control/chat/messages/{message_id}/retry"): _KEY,
 }

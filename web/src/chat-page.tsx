@@ -3,11 +3,12 @@
 // context. The page reads and asks; it has no control that changes a project. "Create a work request" only opens the
 // existing work page with a draft.
 import { useEffect, useRef, useState, type ReactElement } from "react";
-import { askAgain, askQuestion, cancelAnswer, chatModels, createConversation, deleteConversation, listConversations, readConversation, type ChatMessage, type ChatModel, type ModelChoice, type StreamEvent } from "./chat-api";
+import { applySummary, askAgain, askQuestion, cancelAnswer, chatModels, continueConversation, createConversation, deleteConversation, listConversations, readConversation, type ChatMessage, type ChatModel, type ModelChoice, type StreamEvent, type SummaryMethod } from "./chat-api";
 import { Answer } from "./chat-answer";
+import { ContinueOffer, SummaryDraft, UsedSummary } from "./chat-continue";
 import { ChatForm, type Ask } from "./chat-form";
 import { useAnswerStream } from "./chat-stream";
-import { applyEvent, isActive, mergeSaved, titleFrom, workDraft } from "./chat-view";
+import { applyEvent, continuedTitle, dropsHistory, isActive, isCarrier, isSummaryDraft, mergeSaved, titleFrom, workDraft } from "./chat-view";
 import { hasControlAuth, isOperatorAuth, type ControlAuth } from "./control-auth";
 import { HttpError } from "./http";
 import { useT } from "./i18n";
@@ -73,7 +74,7 @@ function ProjectChat({ auth, onSessionLost, projectId, onWork, onOpenModels }: A
       {models.loading && !models.data && <Loading />}
       {Boolean(models.error) && <><Failed error={models.error} onRetry={models.reload} /><p className="control-muted" data-testid="chat-asking-off">{t("chat.askingOff")}</p></>}
       <Thread key={opened} auth={auth} onSessionLost={onSessionLost} projectId={projectId} conversationId={conversationId}
-        classification={models.data?.classification ?? ""} models={models.data?.models ?? null} onWork={onWork} onOpenModels={onOpenModels} unused={unused} onUnused={setUnused}
+        classification={models.data?.classification ?? ""} models={models.data?.models ?? null} onWork={onWork} onOpenModels={onOpenModels} unused={unused} onUnused={setUnused} onOpen={(id) => { open(id); conversations.reload(); }}
         onStarted={(id) => { if (shown.current === opened) setConversationId(id); conversations.reload(); }} />
     </div>
   </div>;
@@ -81,9 +82,9 @@ function ProjectChat({ auth, onSessionLost, projectId, onWork, onOpenModels }: A
 
 type ThreadProps = Access & { projectId: string; conversationId: string | null; classification: string; models: ChatModel[] | null;  // null: not known, so nobody can ask
   unused: string | null; onUnused: (conversationId: string | null) => void;
-  onWork: (draft: Draft) => void; onOpenModels: () => void; onStarted: (conversationId: string) => void };
+  onWork: (draft: Draft) => void; onOpenModels: () => void; onStarted: (conversationId: string) => void; onOpen: (conversationId: string) => void };
 
-function Thread({ auth, onSessionLost, projectId, conversationId, classification, models, unused, onUnused, onWork, onOpenModels, onStarted }: ThreadProps): ReactElement {
+function Thread({ auth, onSessionLost, projectId, conversationId, classification, models, unused, onUnused, onWork, onOpenModels, onStarted, onOpen }: ThreadProps): ReactElement {
   const t = useT();
   const usable = models?.filter((item) => item.usable) ?? [];
   const saved = useLoad(conversationId ? () => readConversation(auth, conversationId) : null, [auth, conversationId], onSessionLost);
@@ -147,17 +148,46 @@ function Thread({ auth, onSessionLost, projectId, conversationId, classification
     setStopping(message.id);
     try { await cancelAnswer(auth, message.id); } catch (failure) { failed(failure); setStopping(""); }
   }
+  async function goOn(withModel: boolean): Promise<void> {
+    if (!conversationId || !saved.data) return;
+    setBusy(true);
+    setError(null);
+    const model = withModel && form.choice ? { provider_id: form.choice.provider_id, model_ref: form.choice.model_ref } : null;
+    try {
+      const key = keyFor(JSON.stringify(["continue", conversationId, model]));
+      const made = await continueConversation(auth, conversationId, continuedTitle(saved.data.conversation.title, t), model, key);
+      onOpen(made.conversation.id);
+    } catch (failure) { failed(failure); setBusy(false); }
+  }
+  async function takeSummary(text: string, method: SummaryMethod): Promise<void> {
+    if (!conversationId) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const found = await applySummary(auth, conversationId, text, method);
+      setMessages((now) => mergeSaved(now, found.messages));
+    } catch (failure) { failed(failure); } finally { setBusy(false); }
+  }
+  const carrier = messages.find(isCarrier);
+  const drafting = carrier !== undefined && carrier.context.status !== "USED";
+  const full = saved.data?.full === true || (error instanceof HttpError && error.code === "CHAT_CONVERSATION_FULL");
+  const local = usable.find((item) => item.measured && item.provider_id === form.choice?.provider_id && item.model_ref === form.choice?.model_ref);
+  const access = { auth, project: projectId, onSessionLost };
+  const shown = messages.filter((item) => !isCarrier(item) && (drafting || !isSummaryDraft(item)));
   const questionOf = (message: ChatMessage) => messages.find((item) => item.id === message.reply_to)?.content ?? "";
   return <Section title={t("chat.title")} testId="chat-thread">
     {saved.loading && !saved.data && <Loading />}
     {Boolean(saved.error) && <Failed error={saved.error} onRetry={saved.reload} />}
-    <div className="chat-messages">{messages.map((message) => message.role === "user"
+    {carrier && !drafting && <UsedSummary carrier={carrier} onOpen={onOpen} />}
+    <div className="chat-messages">{shown.map((message) => message.role === "user"
       ? <div className="chat-question" key={message.id}><strong>{t("chat.you")}</strong><p>{message.content}</p></div>
-      : <Answer key={message.id} message={message} link={stream.link} busy={busy || Boolean(active)} stopping={stopping === message.id} canAskAgain={usable.length > 0}
+      : <Answer key={message.id} message={message} access={access} link={stream.link} busy={busy || Boolean(active)} stopping={stopping === message.id} canAskAgain={usable.length > 0}
         onStop={() => void stop(message)} onAgain={() => void again(message)} onReload={() => { saved.reload(); stream.again(); }}
-        onWorkRequest={() => onWork(workDraft(questionOf(message), message.content, t))} />)}</div>
+        onWorkRequest={isSummaryDraft(message) ? undefined : () => onWork(workDraft(questionOf(message), message.content, t))} />)}</div>
+    {carrier && drafting && <SummaryDraft carrier={carrier} drafts={shown.filter(isSummaryDraft)} writing={Boolean(active)} busy={busy} onUse={(text, method) => void takeSummary(text, method)} />}
+    {conversationId && !drafting && !active && (full || dropsHistory(messages)) && <ContinueOffer full={full} model={local?.model ?? null} busy={busy} onContinue={(withModel) => void goOn(withModel)} />}
     {Boolean(error) && <Failed error={error} />}
-    {models && <ChatForm auth={auth} projectId={projectId} classification={classification} models={models} busy={busy} blocked={Boolean(active)} onSend={send}
+    {models && <ChatForm auth={auth} projectId={projectId} classification={classification} models={models} busy={busy} blocked={Boolean(active) || drafting || full} onSend={send}
       onChoice={(choice, changed) => setForm({ choice, changed })} onOpenModels={onOpenModels} />}
   </Section>;
 }
