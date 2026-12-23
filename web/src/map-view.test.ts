@@ -8,19 +8,29 @@ import { allIds, layoutTree } from "./work-map";
 import type { GoalMapData, MapTask } from "./work-types";
 
 function mapTask(id: string, parent: string | null, change: Partial<MapTask> = {}): MapTask {
-  return { id, parent_id: parent, title: `Task ${id}`, state: "READY", source: "DEPENDENCIES", waiting_for: [], depends_on: [], work_kind: "CHECK_LINKS", revision: 1, run: null, ...change };
+  return { id, parent_id: parent, title: `Task ${id}`, state: "READY", source: "DEPENDENCIES", waiting_for: [], waiting_outside: [], depends_on: [], work_kind: "CHECK_LINKS", revision: 1, run: null, ...change };
 }
 
 /** ``goals`` goals with ``size`` tasks each: every tenth task is a parent, each task waits for the one before it. */
 function project(goals: number, size: number): GoalMapData {
-  return { project_id: "p", closed_goals: 0, truncated: false, goals: Array.from({ length: goals }, (_, g) => ({ id: `g${g}`, objective: `Goal ${g}`, status: "ACTIVE", version: 1,
+  return { project_id: "p", closed_goals: 0, truncated: false, goals: Array.from({ length: goals }, (_, g) => ({ id: `g${g}`, objective: `Goal ${g}`, status: "ACTIVE", version: 1, links: [],
     tasks: Array.from({ length: size }, (_unused, n) => mapTask(`${g}-${n}`, n % 10 ? `${g}-${n - (n % 10)}` : null, n % 10 > 1 ? { depends_on: [`${g}-${n - 1}`] } : {})) })) };
 }
 
 const view = { left: 0, top: 0, width: 1300, height: 800 };
 
+describe("a task that waits for another project", () => {
+  it("names it, but not when its project has a higher classification", () => {
+    const link = (id: string, title: string | null) => ({ id, relation: "DEPENDS_ON", direction: "OUT", own_goal_id: "g", own_task_id: "a", finished: false, gone: false, withheld: title === null, project_id: null,
+      project_name: title && "Other", goal_id: null, task_id: null, title, due_date: null } as const);
+    const tree = buildGoalTree({ id: "p", name: "P" }, { project_id: "p", closed_goals: 0, truncated: false, goals: [{ id: "g", objective: "Tidy", status: "ACTIVE", version: 1, links: [link("1", "Print"), link("2", null)],
+      tasks: [mapTask("a", null, { state: "BLOCKED", waiting_outside: ["1", "2"] })] }] });
+    expect(tree.children[0].children[0].blocking).toEqual({ key: "task.waitingFor", params: { names: ["Print (Other)", "•••"] } });
+  });
+});
+
 describe("goal map", () => {
-  const data: GoalMapData = { project_id: "p", closed_goals: 0, truncated: false, goals: [{ id: "g", objective: "Tidy", status: "ACTIVE", version: 1,
+  const data: GoalMapData = { project_id: "p", closed_goals: 0, truncated: false, goals: [{ id: "g", objective: "Tidy", status: "ACTIVE", version: 1, links: [],
     tasks: [mapTask("a", null), mapTask("a1", "a"), mapTask("b", null, { state: "BLOCKED", waiting_for: ["a"], depends_on: ["a"] })] }] };
   const root = buildGoalTree({ id: "p", name: "Project" }, data);
   const layout = layoutTree(root, new Set(allIds(root)));

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // What the work routes answer (pados.work_management.routes). States, blocking and permitted actions are computed by the
 // server; the pages show them and never derive them.
+import type { GoalSchedule, ItemLink, Milestone, TaskPlanning } from "./planning-types";
+
 export type GoalStatus = "DRAFT" | "ACTIVE" | "APPROVED" | "ACHIEVED" | "ABANDONED" | "SUPERSEDED" | string;
 export type GoalText = { objective: string; desired_outcomes: string[]; success_criteria: string[]; constraints: string[] };
 export type GoalVersion = GoalText & { id: string; version: number; status: GoalStatus; created_at?: string; confirmed_at?: string | null };
@@ -13,10 +15,10 @@ export type WorkKind = "CHECK_LINKS" | "SUMMARIZE";
 export type TaskState = "READY" | "BLOCKED" | "RUNNING" | "DONE" | "FAILED";
 export type TaskSource = "DEPENDENCIES" | "EXECUTION" | "PERSON" | "SUBTASKS";
 export type TaskRun = { plan_id: string; loop_id: string; step_sequence: number; step_status: string; loop_status: string; result: string | null; changed_after_run: boolean };
-export type TaskText = { title: string; description: string; acceptance_criteria: string[]; work_kind: WorkKind | null };
-export type Task = TaskText & {
+export type TaskText = { title: string; description: string; acceptance_criteria: string[]; work_kind: WorkKind | null; planning?: TaskPlanning };
+export type Task = Omit<TaskText, "planning"> & TaskPlanning & {
   id: string; parent_id: string | null; position: number; revision: number; reported_done_at: string | null; archived_at: string | null;
-  state: TaskState; source: TaskSource; waiting_for: string[]; subtasks: number; subtasks_done: number; run: TaskRun | null; depends_on: string[];
+  state: TaskState; source: TaskSource; waiting_for: string[]; waiting_outside: string[]; subtasks: number; subtasks_done: number; run: TaskRun | null; depends_on: string[];
 };
 export type ArchivedTask = Pick<Task, "id" | "parent_id" | "title" | "revision" | "archived_at">;
 
@@ -32,10 +34,11 @@ export type GoalPlan = {
 export type GoalEvent = { sequence_number: number; event_type: string; event_time?: string; payload: Record<string, unknown> };
 export type GoalPage = {
   goal: Goal; tasks: Task[]; archived_tasks: ArchivedTask[]; plans: GoalPlan[]; preview: PlanPreview; model_ready: boolean | null; history: GoalEvent[];
+  schedule: GoalSchedule; milestones: Milestone[]; links: ItemLink[];
 };
 
-export type MapTask = Pick<Task, "id" | "parent_id" | "title" | "state" | "source" | "waiting_for" | "depends_on" | "work_kind" | "revision" | "run">;
-export type GoalMapData = { project_id: string; goals: Array<{ id: string; objective: string; status: GoalStatus; version: number; tasks: MapTask[] }>; closed_goals: number; truncated: boolean };
+export type MapTask = Pick<Task, "id" | "parent_id" | "title" | "state" | "source" | "waiting_for" | "waiting_outside" | "depends_on" | "work_kind" | "revision" | "run">;
+export type GoalMapData = { project_id: string; goals: Array<{ id: string; objective: string; status: GoalStatus; version: number; tasks: MapTask[]; links: ItemLink[] }>; closed_goals: number; truncated: boolean };
 
 export type RunAction = { id: string; method: "POST"; path: string; authority: "SESSION" | "CONTROL_TOKEN" };
 export type RunRow = {

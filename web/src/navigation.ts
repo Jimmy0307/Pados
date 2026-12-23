@@ -4,7 +4,7 @@
 import type { MessageKey } from "./i18n";
 
 export type Page =
-  | "goals" | "chat" | "workmap" | "decisions" | "monitor" | "recovery"
+  | "today" | "board" | "timeline" | "search" | "goals" | "chat" | "workmap" | "decisions" | "monitor" | "recovery"
   | "product" | "workloop" | "work" | "approvals" | "inbox"
   | "knowledge" | "memory" | "providers" | "models" | "usage"
   | "mission" | "operations" | "resources" | "dashboard" | "runs" | "projects" | "database" | "system"
@@ -14,6 +14,7 @@ export type NavGroup = { id: string; label: MessageKey; pages: readonly NavItem[
 
 export const NAV_GROUPS: readonly NavGroup[] = [
   { id: "work", label: "nav.group.work", pages: [
+    { id: "today", label: "nav.today" }, { id: "board", label: "nav.board" }, { id: "timeline", label: "nav.timeline" }, { id: "search", label: "nav.search" },
     { id: "goals", label: "nav.goals" }, { id: "chat", label: "nav.chat" }, { id: "workmap", label: "nav.workmap" }, { id: "decisions", label: "nav.decisions" },
     { id: "monitor", label: "nav.monitor" }, { id: "recovery", label: "nav.recovery" }] },
   { id: "projects", label: "nav.group.projects", pages: [
@@ -28,7 +29,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
 ];
 
 /** Pages whose calls need this browser's session or the control token (writes, and the /control read projections). */
-export const CONTROL_PAGES: ReadonlySet<Page> = new Set<Page>(["goals", "chat", "models", "usage", "workmap", "decisions", "monitor", "recovery", "product", "workloop", "work",
+export const CONTROL_PAGES: ReadonlySet<Page> = new Set<Page>(["today", "board", "timeline", "search", "goals", "chat", "models", "usage", "workmap", "decisions", "monitor", "recovery", "product", "workloop", "work",
   "approvals", "knowledge", "providers", "resources", "operations", "settings", "integrations"]);
 
 export function pageLabel(page: Page): MessageKey {

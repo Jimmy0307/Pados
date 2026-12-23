@@ -10,7 +10,8 @@ type Row = Record<string, unknown>;
 type Sent = { method: string; path: string; body: Row };
 
 const task = (id: string, title: string, change: Row = {}): Row => ({ id, parent_id: null, position: 0, title, description: "", acceptance_criteria: [], work_kind: "CHECK_LINKS", revision: 1,
-  reported_done_at: null, archived_at: null, state: "READY", source: "DEPENDENCIES", waiting_for: [], subtasks: 0, subtasks_done: 0, run: null, depends_on: [], ...change });
+  reported_done_at: null, archived_at: null, state: "READY", source: "DEPENDENCIES", waiting_for: [], waiting_outside: [], subtasks: 0, subtasks_done: 0, run: null, depends_on: [],
+  start_date: null, due_date: null, priority: "NORMAL", milestone_id: null, owner_label: "", ...change });
 const goal = (change: Row = {}): Row => ({ id: goalId, project_id: projectId, version_id: goalId, version: 1, status: "ACTIVE", content_hash: "a".repeat(64), closed: false, confirmed_version: 1, objective: "整理使用手冊",
   desired_outcomes: ["沒有壞連結"], success_criteria: ["每個連結都能開啟"], constraints: [], versions: [], ...change });
 const run = { kind: "LOOP", id: loopId, project_id: projectId, project_name: "示範專案", objective: "整理使用手冊", status: "RUNNING", goal_id: goalId, step: { sequence: 2, title: "檢查附錄", status: "READY" }, steps_total: 3, steps_passed: 1,
@@ -36,7 +37,7 @@ class Backend {
     { id: "work", settings: [setting("PADOS_APPROVAL_TTL_SECONDS", 86400, { editable: true, minimum: 300, maximum: 604800 })] }, { id: "protected", settings: [setting("PADOS_DB_PASSWORD", "SET", { source: "ENVIRONMENT" })] }] };
 
   page(): Row {
-    return { status: "ok", goal: this.goals[0] ?? goal(), tasks: this.tasks, archived_tasks: [], plans: [], model_ready: null, history: [],
+    return { status: "ok", goal: this.goals[0] ?? goal(), tasks: this.tasks, archived_tasks: [], plans: [], model_ready: null, history: [], schedule: { start_date: null, due_date: null, revision: 0 }, milestones: [], links: [],
       preview: { steps: this.tasks.map((item, index) => ({ sequence: index + 1, task_id: item.id, title: item.title, work_kind: "CHECK_LINKS" })), left_out: [], digest: "d", can_submit: this.tasks.length > 0, refusal: this.tasks.length ? null : "PLAN_HAS_NO_STEPS", differs_from_plan: null } };
   }
 
@@ -62,7 +63,7 @@ class Backend {
     const reads: Record<string, unknown> = { "/control/projects": { projects: [{ id: projectId, name: "示範專案" }] }, "/control/runs": { loops: [run], jobs: [], truncated: false, silent_after_seconds: 600 },
       "/control/factory-runs": { runs: [factory], truncated: false }, "/control/decisions": { items: decisions, truncated: false }, "/control/settings": this.settings,
       "/control/recovery": { truncated: false, recent_days: 14, items: [{ ...run, status: "FAILED_RECOVERABLE", severity: "FAILED", code: "COMMAND_FAILED", advice: "RESUME_OR_STOP", actions: [{ id: "resume", method: "POST", path: `/control/loops/${loopId}/resume`, authority: "CONTROL_TOKEN" }] }] },
-      [`/control/projects/${projectId}/goals`]: { goals: this.goals }, [`/control/projects/${projectId}/goal-map`]: { project_id: projectId, goals: [{ id: goalId, objective: "整理使用手冊", status: "ACTIVE", version: 1, tasks: this.mapTasks }], closed_goals: 0, truncated: false },
+      [`/control/projects/${projectId}/goals`]: { goals: this.goals }, [`/control/projects/${projectId}/goal-map`]: { project_id: projectId, goals: [{ id: goalId, objective: "整理使用手冊", status: "ACTIVE", version: 1, tasks: this.mapTasks, links: [] }], closed_goals: 0, truncated: false },
       [`/control/projects/${projectId}/work-map`]: { project: { id: projectId, name: "示範專案" }, work_requests: [], approvals: [], goals: [], plans: [], loops: [], candidates: [], execution: { iterations: [], jobs: [], artifacts: [] } } };
     return route.fulfill({ json: reads[path] ?? (path.includes("/goals/") ? this.page() : {}) });
   }
