@@ -1,10 +1,10 @@
 """Static boundaries of the OCR pack: additive, no authority imports, no shell, no network, documented.
 
-Process creation is allowed in exactly one module, ``_isolated.py`` (the bounded runner; on Windows it
-delegates to ``pados.execution.windows_job``): one
+The pack creates no process itself: it uses Core's bounded runner, ``pados.execution.bounded_process`` (on
+Windows it delegates to ``pados.execution.windows_job``). That module has exactly one
 ``subprocess.Popen``, ``shell=False``, an explicit environment, piped streams, its own session and NO
 ``preexec_fn``; never ``capture_output``/``communicate``/``run``. Resource limits are set only by
-``_rlimit_exec.py`` (in the child), which also holds the pack's single ``os.execv`` (the launcher)
+``pados.execution.rlimit_exec`` (in the child), which also holds the single ``os.execv`` (the launcher)
 and the only ``ctypes`` use (``PR_SET_NO_NEW_PRIVS`` in the child). Engine bindings are imported only
 by ``_binding_worker.py`` (in the child): no other module uses ``importlib.import_module``. Every
 other ban is unchanged.
@@ -19,18 +19,18 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 PACK = ROOT / "src" / "pados" / "packs" / "ocr"
+EXECUTION = ROOT / "src" / "pados" / "execution"
 MODULES = sorted(PACK.glob("*.py"))
 ALLOWED_PADOS = ("pados.capability", "pados.packs.ocr", "pados.enterprise.classification",
                  "pados.enterprise.lineage", "pados.connectivity.requirements", "pados.lifecycle.minimization",
                  "pados.execution")
-EXECUTION_MODULES = {"pados.execution.context", "pados.execution.windows_job"}
+EXECUTION_MODULES = {"pados.execution.context", "pados.execution.bounded_process", "pados.execution.rlimit_exec"}
 FORBIDDEN_MODULES = ("socket", "urllib", "http", "requests", "httpx", "sqlalchemy", "psycopg", "ftplib",
                      "smtplib", "threading", "multiprocessing", "asyncio", "sched", "shutil")
-PROCESS_MODULE = "_isolated.py"  # the only module that may create processes
-LIMITS_MODULE = "_rlimit_exec.py"  # the only module that sets rlimits or execs (in the child)
+PROCESS_MODULE = EXECUTION / "bounded_process.py"  # the runner: creates the processes
+LIMITS_MODULE = EXECUTION / "rlimit_exec.py"  # sets rlimits and execs (in the child)
 BINDING_MODULE = "_binding_worker.py"  # the only module that imports an operator binding (in the child)
-MODULE_ONLY_IMPORTS = {"subprocess": PROCESS_MODULE, "selectors": PROCESS_MODULE, "signal": PROCESS_MODULE,
-                       "resource": LIMITS_MODULE, "ctypes": LIMITS_MODULE}
+RUNNER_ONLY_IMPORTS = {"subprocess", "selectors", "signal", "resource", "ctypes"}  # never in the pack
 BANNED_CALLS = re.compile(r"\bos\.(system|popen|exec\w*|spawn\w*|fork\w*|posix_spawn\w*)\(|shell\s*=\s*True"
                           r"|capture_output\s*=|\.communicate\(|subprocess\.(run|call|check_call|check_output)\("
                           r"|preexec_fn\s*=")
@@ -67,13 +67,11 @@ def test_pack_imports_no_authority_or_network_modules(path: Path) -> None:
             if name.startswith("pados.execution"):
                 assert _execution_names(path) <= EXECUTION_MODULES, f"{path.name} imports {name}"
         assert name.split(".")[0] not in FORBIDDEN_MODULES, f"{path.name} imports {name}"
-        owner = MODULE_ONLY_IMPORTS.get(name.split(".")[0])
-        if owner is not None:
-            assert path.name == owner, f"{path.name} imports {name}"
+        assert name.split(".")[0] not in RUNNER_ONLY_IMPORTS, f"{path.name} imports {name}"
 
 
 def test_process_creation_is_confined_to_the_bounded_runner() -> None:
-    tree = ast.parse((PACK / PROCESS_MODULE).read_text(encoding="utf-8"))
+    tree = ast.parse(PROCESS_MODULE.read_text(encoding="utf-8"))
     calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
              and isinstance(node.func.value, ast.Name) and node.func.value.id == "subprocess"]
     assert [call.func.attr for call in calls] == ["Popen"]  # POSIX; Windows children start in windows_job
@@ -82,10 +80,11 @@ def test_process_creation_is_confined_to_the_bounded_runner() -> None:
     assert isinstance(keywords["start_new_session"], ast.Constant) and keywords["start_new_session"].value is True
     assert {"env", "stdin", "stdout", "stderr", "close_fds"} <= set(keywords)
     assert not {"capture_output", "input", "preexec_fn", "creationflags"} & set(keywords)
-    runner = (PACK / PROCESS_MODULE).read_text(encoding="utf-8")
+    runner = PROCESS_MODULE.read_text(encoding="utf-8")
     assert "killpg" in runner and "tempfile" not in runner and "CREATE_NEW_PROCESS_GROUP" not in runner
-    assert '"-I"' in runner and '"-m"' in runner  # the PDF worker runs as sys.executable -I -m
-    limits = (PACK / LIMITS_MODULE).read_text(encoding="utf-8")
+    workers = (PACK / "_isolated.py").read_text(encoding="utf-8")
+    assert '"-I"' in workers and '"-m"' in workers  # the PDF worker runs as sys.executable -I -m
+    limits = LIMITS_MODULE.read_text(encoding="utf-8")
     for limit in ("RLIMIT_AS", "RLIMIT_CPU", "RLIMIT_FSIZE", "RLIMIT_NOFILE", "RLIMIT_CORE", "RLIMIT_NPROC"):
         assert limit in limits
     assert len(re.findall(r"\bos\.execv\(", limits)) == 1 and "os.path.isabs(binary)" in limits
@@ -93,12 +92,14 @@ def test_process_creation_is_confined_to_the_bounded_runner() -> None:
     for module in MODULES:
         if module.name != BINDING_MODULE:
             assert "import_module" not in module.read_text(encoding="utf-8"), module.name
-    for module in MODULES:
+    for module in (*MODULES, PROCESS_MODULE, LIMITS_MODULE):
         source = module.read_text(encoding="utf-8")
-        checked = source.replace("os.execv(binary,", "") if module.name == LIMITS_MODULE else source
+        checked = source.replace("os.execv(binary,", "") if module == LIMITS_MODULE else source
         assert not BANNED_CALLS.search(checked), module.name
-        if module.name != PROCESS_MODULE:
+        if module != PROCESS_MODULE:
             assert "Popen" not in source, module.name
+    assert not {"resource", "ctypes"} & set(_imports(PROCESS_MODULE))
+    assert not {"subprocess", "selectors", "signal"} & set(_imports(LIMITS_MODULE))
 
 
 def test_pdf_parsing_never_happens_in_process() -> None:

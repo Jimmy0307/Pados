@@ -4,6 +4,7 @@ Layout produced (relocatable; copied into PADOS_HOME/runtime/<version>/ by ``pad
 
     runtime/python/            python-build-standalone CPython (install_only_stripped) + locked dependency wheels
     runtime/app/src/pados/     PADOS Core source (tracked + new unignored files of this checkout)
+    runtime/app/src/pados-<version>.dist-info/  name, version and entry points (Core finds the packs' tools there)
     runtime/app/migrations/    the existing Alembic graph; alembic.ini / alembic_p6_19b.ini next to it
     runtime/app/web-dist/      the prebuilt web UI (optional; base /ui/)
     runtime/app/runtime-manifest.json
@@ -328,6 +329,25 @@ def copy_app(app: Path) -> dict[str, object]:
     return {"commit": commit, "dirty": dirty, "files": count}
 
 
+def write_distribution_metadata(source: Path) -> Path:
+    """The ``pados`` dist-info next to the copied source, so that ``importlib.metadata`` finds PADOS's entry points.
+
+    The source is copied and never installed by pip, so nothing else would write it. Without it an installation has no
+    Word, Excel, CSV or OCR reading and no local model (``KNOWLEDGE_TOOLS_NOT_INSTALLED``)."""
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    name, version = project["name"], project["version"]
+    groups = {"console_scripts": project["scripts"], **project["entry-points"]}
+    target = source / f"{name}-{version}.dist-info"
+    target.mkdir(parents=True)
+    (target / "METADATA").write_text(
+        f"Metadata-Version: 2.4\nName: {name}\nVersion: {version}\nLicense-Expression: {project['license']}\n",
+        encoding="utf-8", newline="\n")
+    (target / "entry_points.txt").write_text("\n".join(
+        f"[{group}]\n" + "".join(f"{key} = {value}\n" for key, value in entries.items())
+        for group, entries in groups.items()), encoding="utf-8", newline="\n")
+    return target
+
+
 def collect_licenses(runtime: Path, spec: dict[str, str | None], full_archive: Path | None, work: Path) -> list[str]:
     licenses = runtime / "licenses"
     (licenses / "python-packages").mkdir(parents=True, exist_ok=True)
@@ -585,6 +605,7 @@ def main() -> int:
         removed = strip_python(runtime, spec)
         app = runtime / "app"
         source = copy_app(app)
+        write_distribution_metadata(app / "src")
         site = runtime / str(spec["site"])
         relative_src = os.path.relpath(app / "src", site).replace(os.sep, "/")
         (site / "pados-app.pth").write_text(relative_src + "\n", encoding="utf-8")
@@ -600,6 +621,7 @@ def main() -> int:
     links += remove_symlinks(runtime)
     compile_bytecode(python, runtime, spec)
     version_check = run([str(python), "-I", "-B", "-c", "import pados.install, sys; print(sys.version.split()[0])"]).strip()
+    run([str(python), "-I", "-B", "-c", "from pados.project_knowledge.tools import load_tools; load_tools()"])
     manifest = {
         "schema": "pados.runtime-manifest.v1", "platform": args.platform, "package": package_json["name"],
         "package_version": package_json["version"], "python_executable": spec["exe"],

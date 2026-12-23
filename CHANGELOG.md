@@ -27,6 +27,8 @@
   still depends on the sources of answers that were dropped. Staged uploads belong to this account only.
 - **Security review, fourth round.** A backup that could not be restored is never called created; folder names with unusual
   spaces work. PADOS starts model servers at `127.0.0.1` only. A conversation takes about 200 questions, then a new one starts.
+- **Fixed (Linux):** a program that a model server started just before it was stopped could stay running, and the launcher
+  said "stopped" before the programs had ended.
 - **Fixed:** Mission Control showed WARNING for "degraded" and "blocked" when neither was the case, the dashboard said "no events"
   while it was loading them, and events without a status were called UNKNOWN. Two pages were too wide on a phone.
 - The Control Center has its own title instead of the title of the document workspace.
@@ -36,6 +38,9 @@
 - **Fixed:** backups did not contain the project folders that PADOS makes, and a restored installation looked for evidence
   and projects at the paths of the old computer. Both are restored now, the databases name the new places, and
   `pados restore` prints the settings to use.
+- Core no longer imports capability packs. Project knowledge gets OCR, Office reading and the local model through a typed
+  port that the packs register as an entry point (`pados.knowledge_tools`). **In a source checkout, run `pip install -e .`
+  again**; until then Word, Excel, CSV and scans answer `KNOWLEDGE_TOOLS_NOT_INSTALLED` and search works by keyword.
 - `pados init --browser-pairing`. A `.env` in the current directory no longer affects an installation.
 
 ### Security review fixes

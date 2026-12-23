@@ -11,7 +11,7 @@ import json
 import sys
 from collections.abc import Sequence
 
-from pados.packs.ocr._rlimit_exec import EXIT_LIMITS_REFUSED, enter_limits
+from pados.execution.rlimit_exec import EXIT_LIMITS_REFUSED, enter_limits
 
 EXIT_OK, EXIT_BUDGET, EXIT_FAILED = 0, 3, 4
 

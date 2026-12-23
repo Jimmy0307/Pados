@@ -51,8 +51,9 @@ from ocr_support import (
 from pados.capability.adapter import CapabilityAdapterError, StageContext, StageOutput, StageRequest
 from pados.capability.artifacts import ObjectStoreArtifacts
 from pados.capability.policy import PolicyCode, evaluate
+from pados.execution import bounded_process
 from pados.packs.ocr import _isolated, _pdf_worker, engines, pipeline
-from pados.packs.ocr._isolated import BoundedRunError, ProcessBudget, RunFailure, run_bounded
+from pados.execution.bounded_process import BoundedRunError, ProcessBudget, RunFailure, run_bounded
 from pados.packs.ocr.contracts import (
     KIND_DOCUMENT,
     KIND_PREPROCESSED,
@@ -90,7 +91,7 @@ UNPRIVILEGED_STATUS = "CapInh:\t0000000000000000\nCapPrm:\t0000000000000000\nCap
 
 
 def _limits() -> Any:
-    return importlib.import_module("pados.packs.ocr._rlimit_exec")
+    return importlib.import_module("pados.execution.rlimit_exec")
 
 
 def _run(store: Any, template: Any, ocr_task: Any, assignments: Any, **kwargs: Any) -> PipelineResult:
@@ -223,7 +224,7 @@ def test_process_creation_can_no_longer_be_allowed(tmp_path: Path) -> None:
             make()
     limits = _limits()
     assert "deny_process_creation" not in limits.Limits.__dataclass_fields__
-    limits_arg = _isolated.limits_token(ProcessBudget())
+    limits_arg = bounded_process.limits_token(ProcessBudget())
     assert limits_arg.endswith(",nproc=0") and limits.parse_limits(limits_arg) is not None
     assert limits.parse_limits(limits_arg.replace("nproc=0", "nproc=inherit")) is None
 
@@ -272,7 +273,7 @@ def privileged(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[object]]:
 
 @posix_only
 def test_privileged_process_refuses_without_spawning(privileged: list[object], tmp_path: Path) -> None:
-    assert _isolated.isolation_refusal() == "CAP_SYS_RESOURCE"
+    assert bounded_process.isolation_refusal() == "CAP_SYS_RESOURCE"
     assert _isolated.isolation_unavailable_reason() == "OCR_ISOLATION_UNAVAILABLE"
     with pytest.raises(BoundedRunError) as refused:
         run_bounded([os.path.realpath(sys.executable), "-c", "pass"], stdin=b"", env={}, budget=ProcessBudget())
@@ -301,7 +302,7 @@ def test_privileged_child_refuses_before_any_limit_is_set(monkeypatch: pytest.Mo
     limits = _limits()
     monkeypatch.setattr(limits, "_identity", lambda: (0, 0))
     monkeypatch.setattr(resource, "setrlimit", lambda *a: pytest.fail("a limit was set"))
-    assert limits.enter_limits([_isolated.limits_token(ProcessBudget())]) is False
+    assert limits.enter_limits([bounded_process.limits_token(ProcessBudget())]) is False
 
 
 @linux_only
@@ -369,7 +370,7 @@ def test_symlinked_or_non_regular_engine_is_refused_without_spawning(tmp_path: P
         assert refused.value.reason.value == "EXECUTABLE_INVALID"
     assert spawned == []
     # The launcher re-validates in the child, right before its exec (checked here without exec'ing).
-    limits_arg = _isolated.limits_token(ProcessBudget())
+    limits_arg = bounded_process.limits_token(ProcessBudget())
     assert _limits().main([limits_arg, "--", str(link)]) == _limits().EXIT_EXECUTABLE_REFUSED
 
 
@@ -379,9 +380,9 @@ def test_popen_returning_after_the_deadline_kills_the_child_at_once(tmp_path: Pa
     marker = tmp_path / "read-stdin"
     body = f"import sys\nsys.stdin.buffer.read()\nopen({str(marker)!r}, 'w').close()\nimport time\ntime.sleep(60)"
     started: list[subprocess.Popen[bytes]] = []
-    real_start = _isolated._start  # noqa: SLF001
+    real_start = bounded_process._start  # noqa: SLF001
     now = [1000.0]
-    monkeypatch.setattr(_isolated, "_clock", lambda: now[0])
+    monkeypatch.setattr(bounded_process, "_clock", lambda: now[0])
 
     def late_start(*args: Any) -> Any:
         proc = real_start(*args)
@@ -389,7 +390,7 @@ def test_popen_returning_after_the_deadline_kills_the_child_at_once(tmp_path: Pa
         now[0] += 31.0  # Popen "took" longer than the 30 s wall budget
         return proc
 
-    monkeypatch.setattr(_isolated, "_start", late_start)
+    monkeypatch.setattr(bounded_process, "_start", late_start)
     begin = time.monotonic()
     with pytest.raises(BoundedRunError) as overrun:
         run_bounded([os.path.realpath(sys.executable), "-I", "-B", "-c", body], stdin=b"x" * 10, env={},
@@ -402,7 +403,7 @@ def test_popen_returning_after_the_deadline_kills_the_child_at_once(tmp_path: Pa
 
 @posix_only
 def test_reaping_after_the_kill_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
-    real_start = _isolated._start  # noqa: SLF001
+    real_start = bounded_process._start  # noqa: SLF001
     procs: list[subprocess.Popen[bytes]] = []
 
     def unreapable(*args: Any) -> Any:
@@ -410,7 +411,7 @@ def test_reaping_after_the_kill_is_bounded(monkeypatch: pytest.MonkeyPatch) -> N
         real_wait = proc.wait
 
         def wait(timeout: float | None = None) -> int:
-            if timeout == _isolated.REAP_SECONDS:  # as if stuck in uninterruptible sleep
+            if timeout == bounded_process.REAP_SECONDS:  # as if stuck in uninterruptible sleep
                 raise subprocess.TimeoutExpired(args[0], timeout)
             return real_wait(timeout)
 
@@ -418,7 +419,7 @@ def test_reaping_after_the_kill_is_bounded(monkeypatch: pytest.MonkeyPatch) -> N
         procs.append(proc)
         return proc
 
-    monkeypatch.setattr(_isolated, "_start", unreapable)
+    monkeypatch.setattr(bounded_process, "_start", unreapable)
     with pytest.raises(BoundedRunError) as stuck:
         run_bounded([os.path.realpath(sys.executable), "-I", "-B", "-c", "pass"], stdin=b"", env={},
                     budget=ProcessBudget())
@@ -447,7 +448,7 @@ def test_decompression_bomb_is_refused_before_text_extraction(streams: list[byte
     bomb = builder.flate_content_pdf(streams)
     assert len(bomb) < 64 * 1024  # a few KiB that decode to MiBs
     budget = ProcessBudget(max_page_text_bytes=64 * 1024)
-    assert budget.max_page_content_bytes == 64 * 1024 * _isolated.CONTENT_DECODE_FACTOR == 512 * 1024
+    assert budget.max_page_content_bytes == 64 * 1024 * bounded_process.CONTENT_DECODE_FACTOR == 512 * 1024
     with pytest.raises(CapabilityAdapterError) as refused:
         _layer(tmp_path / "bomb", bomb, budget)
     assert refused.value.code == "OCR_DECODE_BUDGET_EXCEEDED"

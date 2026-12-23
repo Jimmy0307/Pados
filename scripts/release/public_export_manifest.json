@@ -506,6 +506,41 @@
         "private_ipv4"
       ],
       "reason": "synthetic RFC 1918 / CGNAT endpoints proving the OpenMAIC adapter accepts only loopback"
+    },
+    {
+      "path": "scripts/acceptance/external_evidence.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "A field annotation of a token provider function; no value in the source"
+    },
+    {
+      "path": "tests/external_integrations/test_acceptance_services.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic tokens of local stand-in services"
+    },
+    {
+      "path": "tests/external_integrations/test_checks.py",
+      "rules": [
+        "private_ipv4"
+      ],
+      "reason": "A synthetic private address that the check must refuse"
+    },
+    {
+      "path": "tests/install/test_backup_places.py",
+      "rules": [
+        "local_user_path"
+      ],
+      "reason": "A made-up Windows home folder (C:/Users/a) that the path mapping tests need"
+    },
+    {
+      "path": "tests/operability/test_import_time_loggers.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic secret-shaped value that the test expects to be redacted"
     }
   ],
   "release_blocker_findings": [],

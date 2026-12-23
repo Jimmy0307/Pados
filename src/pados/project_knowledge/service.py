@@ -37,12 +37,13 @@ from pados.project_knowledge.availability import (
 )
 from pados.project_knowledge.background import WorkerPool
 from pados.project_knowledge.errors import AUTOMATIC_RETRY, KnowledgeError
-from pados.project_knowledge.extraction import OcrSettings, extract
+from pados.project_knowledge.extraction import extract
 from pados.project_knowledge.formats import FORMATS, format_of, safe_file_name
 from pados.project_knowledge.publishing import NewContent, publish
 from pados.project_knowledge.jobs import NewJob
 from pados.project_knowledge.relationships import NewRelationship
 from pados.project_knowledge.search import search
+from pados.project_knowledge.tools import OcrSettings
 
 _LOG = get_logger("pados.project_knowledge")
 MAX_ATTEMPTS = 3

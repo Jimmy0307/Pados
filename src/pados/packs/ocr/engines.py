@@ -7,9 +7,9 @@ operator-configured engine is present, so the shared policy refuses it with ``AD
 
 * ``TesseractCliAdapter`` (Apache-2.0): fixed argv, no shell, minimal environment
   (``OMP_THREAD_LIMIT=1``), input on stdin, run through the pack's bounded runner
-  (``_isolated.run_bounded``): the configured binary must pass ``executable_refusal`` (absolute, no
+  (``bounded_process.run_bounded``): the configured binary must pass ``executable_refusal`` (absolute, no
   symlinked component, regular, executable, not setuid/setgid, no file capabilities), and it is
-  started by the ``_rlimit_exec`` launcher, which re-validates it and applies rlimits for
+  started by the ``rlimit_exec`` launcher, which re-validates it and applies rlimits for
   memory/CPU/file writes/open files/core and, always, ``RLIMIT_NPROC = 0`` (no child process or
   thread) before it execs it; a wall-clock deadline that covers startup, incremental stdout/stderr
   caps and a SIGKILL of the original process group. A build that needs a thread fails closed
@@ -53,19 +53,21 @@ from pados.capability.model import (
 from pados.connectivity.requirements import NetworkRequirement
 from pados.enterprise.classification import DataClassification
 from pados.packs.ocr._binding_worker import BINDING_CODES, BINDING_IMPORT_FAILED, BindingRefusal
-from pados.packs.ocr._isolated import (
-    BINDING_TARGET,
+from pados.execution.bounded_process import (
     MAX_SOURCE_BYTES,
-    OCR_ISOLATION_UNAVAILABLE,
-    OCR_SOURCE_TOO_LARGE,
     BoundedRun,
     BoundedRunError,
     ProcessBudget,
     RunFailure,
-    isolated_binding,
     run_bounded,
 )
-from pados.packs.ocr._rlimit_exec import executable_refusal
+from pados.packs.ocr._isolated import (
+    BINDING_TARGET,
+    OCR_ISOLATION_UNAVAILABLE,
+    OCR_SOURCE_TOO_LARGE,
+    isolated_binding,
+)
+from pados.execution.rlimit_exec import executable_refusal
 from pados.packs.ocr._stage import OcrStageAdapter, read_manifest, recognition_output, source_input
 from pados.packs.ocr.contracts import (
     IMAGE_MEDIA_TYPES,

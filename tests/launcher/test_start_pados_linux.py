@@ -60,7 +60,10 @@ def _group(root: Path) -> int:
 
 
 def _members(group: int) -> list[str]:
-    return subprocess.run(["pgrep", "-g", str(group)], capture_output=True, text=True, check=False).stdout.split()
+    """The running programs of the group. One that ended and only waits to be collected by its parent (Z) is not running."""
+    listed = subprocess.run(["ps", "-eo", "pid=,pgid=,stat="], capture_output=True, text=True, check=True).stdout
+    rows = [line.split() for line in listed.splitlines()]
+    return [pid for pid, owner, state in rows if owner == str(group) and not state.startswith("Z")]
 
 
 def test_start_status_and_stop_of_the_whole_group(tmp_path: Path, port: int) -> None:

@@ -1,5 +1,8 @@
 # PLANS
 
+> **2026-12-24:** what is complete, partial or missing is recorded only in `docs/completion/PADOS_MASTER_COMPLETION_MATRIX.md`. Where this file says
+> COMPLETED, READY or "not built" and the matrix says something else, the matrix is right.
+
 Date: 2026-10-31
 Project branch: `feat/capability-expansion-v1` (base `main@e550141`)
 

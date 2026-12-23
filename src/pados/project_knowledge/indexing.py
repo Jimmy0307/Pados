@@ -14,12 +14,7 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from pados.packs.document_intelligence.local_models import (
-    LocalModelError,
-    PinnedTextEmbedder,
-    default_model_root,
-)
-from pados.packs.document_intelligence.model_pin import load_pin
+from pados.project_knowledge.tools import NOT_INSTALLED, PORT_CODES, LocalModel, ToolError, load_tools
 
 EMBEDDING_PIN = "bge-small-en-v1.5-onnx-q"
 BATCH = 32
@@ -27,7 +22,7 @@ BATCH = 32
 # the best passage for questions the documents do not answer reached 0.586, the weakest right one 0.659.
 MINIMUM_SIMILARITY = 0.6
 # Reasons that mean "no usable model on this computer". Search then works by keyword, which is not a failed job.
-NO_MODEL = frozenset({"ENGINE_NOT_INSTALLED", "EMBEDDING_DISABLED", "MODEL_DIR_MISSING", "MODEL_FILE_MISSING"})
+NO_MODEL = PORT_CODES | {"ENGINE_NOT_INSTALLED", "EMBEDDING_DISABLED", "MODEL_DIR_MISSING", "MODEL_FILE_MISSING"}
 
 
 @dataclass(frozen=True)
@@ -55,7 +50,12 @@ class LocalEmbedder:
 
     def __init__(self, *, enabled: bool = True) -> None:
         self._enabled = enabled
-        self._engine = PinnedTextEmbedder(load_pin(EMBEDDING_PIN), default_model_root() / EMBEDDING_PIN)
+        self._engine: LocalModel | None = None
+        self._missing: str | None = None
+        try:
+            self._engine = load_tools().models.embedder(EMBEDDING_PIN)
+        except ToolError as exc:
+            self._missing = exc.code
 
     @property
     def model(self) -> str:
@@ -66,10 +66,14 @@ class LocalEmbedder:
         return MINIMUM_SIMILARITY
 
     def unavailable(self) -> str | None:
-        return self._engine.status() if self._enabled else "EMBEDDING_DISABLED"
+        if not self._enabled:
+            return "EMBEDDING_DISABLED"
+        return self._engine.unavailable() if self._engine is not None else self._missing
 
     def embed(self, texts: Sequence[str]) -> list[tuple[float, ...]]:
-        return list(self._engine.embed(texts).vectors)
+        if self._engine is None:
+            raise ToolError(self._missing or NOT_INSTALLED)
+        return self._engine.embed(texts)
 
 
 def vector_literal(vector: Sequence[float]) -> str:
@@ -118,7 +122,7 @@ def embed_missing(session: Session, project: UUID, document: UUID | None, embedd
             session.commit()  # no transaction stays open while the model computes
             try:
                 vectors = embedder.embed([row[1] for row in rows]) if rows else []
-            except LocalModelError as exc:
+            except ToolError as exc:
                 return exc.code
             if rows:
                 _store(session, version, embedder.model, start, [row[0] for row in rows], vectors)

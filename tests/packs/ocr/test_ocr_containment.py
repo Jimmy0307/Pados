@@ -1,7 +1,7 @@
 """CR-15b OCR-08 / OCR-09 / OCR-10 / OCR-01 (decoded-text budget): process containment.
 
 * OCR-08: no ``preexec_fn``; the PDF worker applies its own limits first and refuses without them; an
-  engine binary gets them from the ``_rlimit_exec`` launcher; the wall deadline covers startup; a
+  engine binary gets them from the ``rlimit_exec`` launcher; the wall deadline covers startup; a
   multithreaded caller holding a lock still launches within the deadline.
 * OCR-09: on Windows the runner fails closed without spawning, and isolation-dependent adapters are
   unavailable with ``OCR_ISOLATION_UNAVAILABLE`` (``sys.platform`` is monkeypatched; nothing runs).
@@ -35,8 +35,9 @@ from pados.capability.adapter import CapabilityAdapterError, StageContext, Stage
 from pados.capability.artifacts import ObjectStoreArtifacts
 from pados.capability.policy import PolicyCode, evaluate
 from pados.execution import windows_job
+from pados.execution import bounded_process
 from pados.packs.ocr import _isolated, _pdf_worker
-from pados.packs.ocr._isolated import BoundedRunError, ProcessBudget, RunFailure, run_bounded
+from pados.execution.bounded_process import BoundedRunError, ProcessBudget, RunFailure, run_bounded
 from pados.packs.ocr.descriptors import OCR_CAPABILITIES
 from pados.packs.ocr.engines import TesseractCliAdapter, TesseractConfig
 from pados.packs.ocr.reference import (
@@ -57,11 +58,11 @@ ENGINE_PYTHON = os.path.realpath(sys.executable)
 
 
 def _launcher() -> Any:
-    return importlib.import_module("pados.packs.ocr._rlimit_exec")
+    return importlib.import_module("pados.execution.rlimit_exec")
 
 
 def _token(**overrides: Any) -> str:
-    return str(_isolated.limits_token(ProcessBudget(**overrides)))
+    return str(bounded_process.limits_token(ProcessBudget(**overrides)))
 
 
 def _pdf_bytes() -> bytes:
@@ -216,14 +217,14 @@ def test_launch_from_a_multithreaded_parent_holding_a_lock(monkeypatch: pytest.M
 
 @posix_only
 def test_wall_deadline_starts_before_the_spawn(monkeypatch: pytest.MonkeyPatch) -> None:
-    real_start = _isolated._start  # noqa: SLF001
+    real_start = bounded_process._start  # noqa: SLF001
 
     def slow_start(*args: Any) -> Any:  # startup that outlives the whole wall budget
         proc = real_start(*args)
         time.sleep(0.8)
         return proc
 
-    monkeypatch.setattr(_isolated, "_start", slow_start)
+    monkeypatch.setattr(bounded_process, "_start", slow_start)
     started = time.monotonic()
     with pytest.raises(BoundedRunError) as overrun:
         run_bounded([ENGINE_PYTHON, "-I", "-B", "-c", "pass"], stdin=b"", env={},
@@ -260,7 +261,7 @@ def test_an_elevated_windows_process_fails_closed_without_spawning(tmp_path: Pat
     monkeypatch.setattr(subprocess, "Popen", no_spawn)
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(windows_job, "elevated", lambda: True)
-    assert _isolated.isolation_refusal() == "PRIVILEGED_ELEVATED"
+    assert bounded_process.isolation_refusal() == "PRIVILEGED_ELEVATED"
     with pytest.raises(BoundedRunError) as refused:
         run_bounded([sys.executable, "-c", "pass"], stdin=b"", env={}, budget=ProcessBudget())
     assert refused.value.reason.value == "ISOLATION_UNAVAILABLE"
@@ -285,7 +286,7 @@ def test_an_elevated_windows_process_fails_closed_without_spawning(tmp_path: Pat
 
 
 def test_windows_runner_branch_was_removed() -> None:
-    runner = (PACK / "_isolated.py").read_text(encoding="utf-8")
+    runner = Path(bounded_process.__file__).read_text(encoding="utf-8")
     for residue in ("tempfile", "_windows_overrun", "CREATE_NEW_PROCESS_GROUP", "time.sleep"):
         assert residue not in runner
 
@@ -321,7 +322,7 @@ def test_pdf_worker_cannot_create_a_process_or_a_thread(monkeypatch: pytest.Monk
         "worker._dispatch = lambda raw: probe(None, raw)",
         "sys.exit(worker.main())"])
     monkeypatch.setattr(_isolated, "pdf_worker_command",
-                        lambda budget: [sys.executable, "-I", "-B", "-c", body, _isolated.limits_token(budget)])
+                        lambda budget: [sys.executable, "-I", "-B", "-c", body, bounded_process.limits_token(budget)])
     result = _isolated.isolated_pdf("inspect", _pdf_bytes(), {"max_pages": 5})
     assert result == {"fork": "refused", "spawn": "refused", "thread": "refused"}
 
@@ -387,7 +388,7 @@ def test_setsid_escape_cannot_be_attempted(tmp_path: Path) -> None:
         escaped = [int(p.name.split("-")[1]) for p in marks.glob("escaped-*")]
         assert escaped == [] and (marks / "fork-refused").exists()
         assert len(list(marks.glob("pid-*"))) == 1
-        assert getattr(_isolated, "CONTAINMENT_GUARANTEE", None) == "ORIGINAL_PROCESS_GROUP"
+        assert getattr(bounded_process, "CONTAINMENT_GUARANTEE", None) == "ORIGINAL_PROCESS_GROUP"
         doc = " ".join(ROOT_DOCS.read_text(encoding="utf-8").split())
         assert "descendants that stay in the original process group" in doc
         assert "deny_process_creation" not in doc.replace("`deny_process_creation` no longer exists", "")
