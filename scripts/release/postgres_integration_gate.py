@@ -40,7 +40,7 @@ PROOF = "pados_ci_rc2_proof"
 MIGRATION = "pados_fc_migration_ci"   # migration suites require a pados_fc_migration_* database
 DATABASES = (OPS, D4, RESIDUAL, PROOF, MIGRATION)
 # Minimum passing tests per suite (the RC2 acceptance counts), so a silently shrunken suite fails the gate.
-MIN_TESTS = {"d1-binding": 108, "d4-handoff": 93, "residual": 25, "proof-lane": 27, "p6-11": 7, "migration": 36}
+MIN_TESTS = {"d1-binding": 108, "d4-handoff": 108, "residual": 25, "proof-lane": 27, "p6-11": 7, "migration": 36}
 # The pytest paths of each suite. The runtime lane registry repeats them (``suite_paths``) and the lane reader
 # checks every suite report against them, so one suite's report cannot stand in for another's.
 SUITE_PATHS: dict[str, tuple[str, ...]] = {
@@ -61,7 +61,9 @@ SUITE_PATHS: dict[str, tuple[str, ...]] = {
                    "tests/integration/test_loop_continuity_postgres.py",
                    "tests/integration/test_corpus_ingest_postgres.py",
                    "tests/integration/test_project_knowledge_postgres.py",
-                   "tests/integration/test_project_knowledge_isolation_postgres.py"),
+                   "tests/integration/test_project_knowledge_isolation_postgres.py",
+                   "tests/integration/test_device_live_postgres.py",
+                   "tests/integration/test_remote_home_work_postgres.py"),
     # The residual database also carries the OP-001 trace continuity suite (API -> TaskLoop -> job -> receipt).
     "residual": ("tests/integration/test_residual_plan_amendment_postgres.py",
                  "tests/integration/test_op001_trace_continuity_postgres.py",

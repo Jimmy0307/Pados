@@ -202,7 +202,7 @@
         ],
         "min_passed": {
           "d1-binding": 108,
-          "d4-handoff": 93,
+          "d4-handoff": 108,
           "residual": 25,
           "proof-lane": 27,
           "p6-11": 7,
@@ -227,7 +227,9 @@
             "tests/integration/test_loop_continuity_postgres.py",
             "tests/integration/test_corpus_ingest_postgres.py",
             "tests/integration/test_project_knowledge_postgres.py",
-            "tests/integration/test_project_knowledge_isolation_postgres.py"
+            "tests/integration/test_project_knowledge_isolation_postgres.py",
+            "tests/integration/test_device_live_postgres.py",
+            "tests/integration/test_remote_home_work_postgres.py"
           ],
           "residual": [
             "tests/integration/test_residual_plan_amendment_postgres.py",
