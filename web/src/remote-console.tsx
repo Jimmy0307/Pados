@@ -13,7 +13,7 @@ import { useT, type MessageKey, type Translate } from "./i18n";
 import { RichText } from "./i18n/page-locale";
 import { pageHref } from "./page-links";
 
-export type RemoteView = "map" | "tasks" | "attention" | "actions";
+export type RemoteView = "map" | "tasks" | "jobs" | "projects" | "attention" | "actions";
 /** On the Remote sign-in: a local operator on this computer uses the local console, which needs no access proof. */
 export function LocalConsoleHint({ base = import.meta.env.BASE_URL }: { base?: string }): ReactElement {
   const t = useT();
@@ -34,6 +34,8 @@ export function ActionsSignInHint(): ReactElement {
 export const REMOTE_VIEWS: { id: RemoteView; label: MessageKey }[] = [
   { id: "map", label: "remote.view.map" },
   { id: "tasks", label: "remote.view.tasks" },
+  { id: "jobs", label: "remote.view.jobs" },
+  { id: "projects", label: "remote.view.projects" },
   { id: "attention", label: "remote.view.attention" },
   { id: "actions", label: "remote.view.actions" },
 ];
@@ -189,7 +191,7 @@ export function WorkMapView({
                 <span className="rc-node-kicker">{t("remote.map.goal", { state: goal.state })}</span><strong>{goal.title}</strong>
                 <small>{goal.required_capabilities.length ? goal.required_capabilities.join(" · ") : t("remote.map.noCapability")}</small>
               </button>
-              <div className="rc-worker-node"><span className="rc-worker-dot" />{t("remote.map.notAssigned")}</div>
+              <div className="rc-worker-node"><span className="rc-worker-dot" />{task.assignments[0] ? `${task.assignments[0].worker_id} · ${task.assignments[0].reason ?? ""}` : t("remote.map.notAssigned")}</div>
             </div>)}
           </div>}
           {!collapsed.has(task.task_id) && <button className="rc-lineage-link" type="button" onClick={() => onSelect(task.task_id)}>{t("remote.map.openDetails")}</button>}
@@ -206,6 +208,7 @@ export function WorkMapView({
         <button type="button" className="rc-close" aria-label={t("remote.detail.close")} onClick={() => onSelect(null)}>×</button></div>
       <dl>
         <dt>{t("remote.detail.status")}</dt><dd>{selectedGoal?.goal.state || selectedTask?.work_request_status || selectedRun?.bucket || t("remote.detail.unavailable")}</dd>
+        {selectedTask?.home_goal_status && <><dt>{t("remote.detail.homeGoal")}</dt><dd>{selectedTask.home_goal_status === "DRAFT" ? t("remote.detail.homeGoal.draft") : selectedTask.home_goal_status}</dd></>}
         <dt>{t("remote.detail.worker")}</dt><dd>{selectedTask?.assignments[0]?.worker_id || t("remote.detail.worker.none")}</dd>
         <dt>{t("remote.detail.capability")}</dt><dd>{selectedGoal?.goal.required_capabilities.join(", ") || t("remote.detail.capability.none")}</dd>
         <dt>{t("remote.detail.why")}</dt><dd>{t("remote.detail.why.none")}</dd>

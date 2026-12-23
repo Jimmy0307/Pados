@@ -105,8 +105,8 @@ button:not(.rc-map-origin):not(.rc-map-goal):not(.rc-node-button):not(.rc-lineag
 .rc-origin-confirm input { width: 18px; min-height: 18px; margin-top: 1px; }
 .rc-note { font-size: .83rem; }
 .rc-optional + input { margin-top: 0; }
-.rc-tabs { position: fixed; z-index: 10; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(560px, calc(100vw - 24px)); display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; border: 1px solid rgba(255,255,255,.08); border-radius: 16px; padding: 6px; background: #173d34; box-shadow: 0 10px 30px rgba(12, 33, 26, .23); }
-.rc-tabs button { color: #d0ded3 !important; background: transparent !important; border: 0 !important; min-height: 42px !important; padding: 0 8px !important; font-size: .82rem; }
+.rc-tabs { position: fixed; z-index: 10; left: 50%; bottom: max(14px, env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(560px, calc(100vw - 24px)); display: grid; grid-template-columns: repeat(6, auto); gap: 3px; border: 1px solid rgba(255,255,255,.08); border-radius: 16px; padding: 6px; background: #173d34; box-shadow: 0 10px 30px rgba(12, 33, 26, .23); }
+.rc-tabs button { color: #d0ded3 !important; background: transparent !important; border: 0 !important; min-height: 42px !important; padding: 0 4px !important; font-size: clamp(.68rem, 3vw, .82rem); }
 .rc-tabs button[aria-current="page"] { color: #fff !important; background: rgba(255,255,255,.15) !important; }
 
 @media (max-width: 720px) {

@@ -230,3 +230,36 @@ test("the access proof is not sent before the Home Base origin is confirmed", as
   await expect(page.getByText("HOME BASE ONLINE / REMOTE CONNECTED")).toBeVisible();
   await expect(page.getByRole("navigation", { name: "PADOS views" }).getByRole("button", { name: "Attention" })).toBeVisible();
 });
+
+test("mobile jobs and projects: a pause is asked first and nothing can be resumed from here", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  const posted: string[] = [];
+  await page.route("**/remote/v1/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (route.request().method() === "POST") {
+      posted.push(path);
+      return route.fulfill({ json: path === "/remote/v1/sessions" ? { session_handle: "s".repeat(43) } : { intent_id: "x", outcome: "PAUSED", ledger_entry_hash: "h" } });
+    }
+    if (path === "/remote/v1/attention") return route.fulfill({ json: attention });
+    if (path === "/remote/v1/work-map") return route.fulfill({ json: workMap });
+    return route.fulfill({ json: { status: "COMPUTE_NODES_CONFIGURED", model_endpoints_exposed: false, nodes: [] } });
+  });
+  await page.goto("/");
+  await page.getByLabel("Actor（操作者）").fill("owner");
+  await page.getByLabel("Access proof（存取證明）").fill("synthetic-proof");
+  await page.getByLabel("確認 Home Base 來源").check();
+  await page.getByRole("button", { name: "連線" }).click();
+  const views = page.getByRole("navigation", { name: "PADOS 頁面" });
+  await views.getByRole("button", { name: "專案" }).click();
+  await expect(page.getByRole("main")).toContainText("proj-a");
+  await views.getByRole("button", { name: "工作" }).click();
+  await expect(page.getByRole("button", { name: "暫停" })).toHaveCount(1);  // only the running one
+  await expect(page.getByRole("button", { name: /繼續/ })).toHaveCount(0);
+  page.once("dialog", (dialog) => void dialog.dismiss());
+  await page.getByRole("button", { name: "暫停" }).click();
+  expect(posted).toEqual([]);
+  page.once("dialog", (dialog) => void dialog.accept());
+  await page.getByRole("button", { name: "暫停" }).click();
+  await expect.poll(() => posted).toEqual(["/remote/v1/jobs/run-r/pause"]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+});

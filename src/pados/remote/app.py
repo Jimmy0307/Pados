@@ -24,6 +24,7 @@ from pados.product_loop.state import P6_19BStateGateway
 from pados.remote.config import RemoteConfig
 from pados.remote.context import RemoteContextReconstructor
 from pados.remote.deployment import RemoteDeploymentCheck, check_remote_deployment
+from pados.remote.home_work import LoopControlBackend, draft_goal
 from pados.remote.jobs import RemoteJobController
 from pados.remote.ledger import IntentLedger
 from pados.remote.live import LiveRemotePorts
@@ -91,6 +92,7 @@ def build_remote_components(
         gateway=gateway,
         operational_engine=operational_engine,
         presentation_dir=config.ledger_path.parent / "decision-presentations",
+        keep_as_draft=draft_goal,
     )
 
     def semantic(project_id: str) -> dict[str, Any] | None:
@@ -118,7 +120,7 @@ def build_remote_components(
             semantic_source=semantic, workspace_resolver=config.workspace_for
         ),
         staging=StagingArea(config.staging_root, scanner=build_scanner(config.malware_scanner), project_ceiling=ceiling),
-        jobs=RemoteJobController(_NoControlBackend(ports)),
+        jobs=RemoteJobController(LoopControlBackend(operational_engine, _NoControlBackend(ports))),
         ledger=IntentLedger(config.ledger_path),
         ports=ports,
         step_up=StepUpService(PostgresStepUpStore(operational_engine), presence_verifier(config)),

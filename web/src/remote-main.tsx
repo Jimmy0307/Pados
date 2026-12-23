@@ -5,7 +5,7 @@ import { RemoteApiError, RemoteClient, describeRemoteFailure, deriveBanner, home
 import { LocaleContext, hasMessage, useT, type Locale, type MessageKey, type Translate } from "./i18n";
 import { message, say, type Message } from "./i18n/message";
 import { LocaleSwitch, usePageLocale } from "./i18n/page-locale";
-import { ActionsSignInHint, ActionsView, AttentionView, ConnectivityBanner, LocalConsoleHint, REMOTE_VIEWS, TaskAssignmentView, WorkMapView, type RemoteView } from "./remote-console";
+import { ActionsSignInHint, ActionsView, AttentionView, ConnectivityBanner, JobsView, LocalConsoleHint, ProjectsView, REMOTE_VIEWS, TaskAssignmentView, WorkMapView, type RemoteView } from "./remote-console";
 import { remoteInitialView } from "./page-links";
 import "./remote.css";
 import "./theme.css";
@@ -143,6 +143,11 @@ function RemoteApp({ locale, onLocale }: { locale: Locale; onLocale: (locale: Lo
   // Every decision runs a fresh WebAuthn step-up bound to the exact candidate the server presents.
   const onDecide = (run: RemoteRun, decision: "approve" | "reject") => void act(decision === "approve" ? "remote.act.approve" : "remote.act.reject", () => client.decide(
     run, decision, undefined, (binding) => window.confirm(decisionText(binding, t))));
+  const onControl = (run: RemoteRun, action: "pause" | "cancel"): void => {
+    if (window.confirm(t(action === "pause" ? "remote.jobs.pause.ask" : "remote.jobs.cancel.ask", { goal: run.goal || run.run_id }))) {
+      void act(action === "pause" ? "remote.jobs.pause" : "remote.jobs.cancel", () => client.control(run, action));
+    }
+  };
   const onEnroll = () => void (async () => {
     try {
       const descriptor = await client.presenceDescriptor("pados-remote-device");
@@ -162,6 +167,8 @@ function RemoteApp({ locale, onLocale }: { locale: Locale; onLocale: (locale: Lo
     {attention && workMap && <>
       {view === "map" && <WorkMapView projection={workMap} selectedId={selectedNode} onSelect={setSelectedNode} nodes={nodes} />}
       {view === "tasks" && <TaskAssignmentView tasks={workMap.tasks} projects={workMap.projects} onCreate={createTask} />}
+      {view === "jobs" && <JobsView view={attention} onControl={onControl} />}
+      {view === "projects" && <ProjectsView view={attention} />}
       {view === "attention" && <AttentionView view={attention} />}
       {view === "actions" && <ActionsView view={attention} onDecide={onDecide} onEnroll={onEnroll} />}
     </>}

@@ -31,9 +31,9 @@ const workMap: WorkMapProjection = {
 };
 
 describe("remote console", () => {
-  it("has the four mobile control views", () => {
-    expect(REMOTE_VIEWS.map((v) => en(v.label))).toEqual(["Map", "Tasks", "Attention", "Actions"]);
-    expect(REMOTE_VIEWS.map((v) => zh(v.label))).toEqual(["心智圖", "任務", "待注意", "動作"]);
+  it("has the six mobile control views", () => {
+    expect(REMOTE_VIEWS.map((v) => en(v.label))).toEqual(["Map", "Tasks", "Jobs", "Projects", "Attention", "Actions"]);
+    expect(REMOTE_VIEWS.map((v) => zh(v.label))).toEqual(["心智圖", "任務", "工作", "專案", "待注意", "動作"]);
   });
 
   it("renders the attention projection buckets", () => {

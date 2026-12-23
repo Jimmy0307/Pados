@@ -40,6 +40,7 @@ from pados.remote.approval import (
     pending_from_read,
 )
 from pados.remote.context import ReconstructedContext
+from pados.remote.home_work import LOOP_PREFIX, LoopRuns, task_progress
 from pados.remote.intent import RemoteIntentEnvelope
 from pados.work_protocol.intake import capture_task_envelope, project_create_task_intent
 from pados.work_protocol.compatibility import parse_protocol
@@ -69,9 +70,12 @@ class LiveRemotePorts:
         gateway: P6_19BStateGateway,
         operational_engine: Engine,
         presentation_dir: Path,
+        keep_as_draft: Callable[[Session, RemoteIntentEnvelope], None] | None = None,
     ) -> None:
+        self.keep_as_draft = keep_as_draft  # what else a task becomes at home, in the transaction of its request
         self.gateway = gateway
         self.operational_engine = operational_engine
+        self.loops = LoopRuns(operational_engine)
         self.presentation_dir = Path(presentation_dir)
         self.presentation_dir.mkdir(parents=True, exist_ok=True)
 
@@ -103,6 +107,8 @@ class LiveRemotePorts:
                     "idempotency_key": f"remote:{envelope.intent_id}"[:120],
                 },
             )
+            if self.keep_as_draft is not None:
+                self.keep_as_draft(session, envelope)
         return str(row["id"])
 
     def _project_classification(self, project_id: str) -> DataClassification:
@@ -197,7 +203,7 @@ class LiveRemotePorts:
     def run_summaries(self, project_ids: Sequence[str]) -> list[dict[str, Any]]:
         if not project_ids:
             return []
-        candidates = self._candidate_rows(project_ids)
+        candidates = self._candidate_rows(project_ids) + self.loops.of_projects(list(project_ids))
         with self.gateway.proof_service._session() as session:
             rows = session.execute(
                 text(
@@ -214,6 +220,8 @@ class LiveRemotePorts:
             with Session(self.operational_engine) as session:
                 row = result_acceptance.candidate_row(session, candidate_id=run_id)
             return None if row is None else self._candidate_summary(row)
+        if run_id.startswith(LOOP_PREFIX):
+            return self.loops.one(run_id)
         scope = self.gateway.read_run_scope(run_id)
         return None if scope is None else self._summary(run_id, scope)
 
@@ -289,13 +297,14 @@ class LiveRemotePorts:
                         }
                         for goal in task.normalized_goals
                     ],
-                    "assignments": [],
-                    "artifacts": [],
-                    "evidence": [],
-                    "receipts": [],
+                    **self._progress(task.project_ref, str(row["request_id"]), expected_intent.intent_id),
                 }
             )
         return summaries
+
+    def _progress(self, project_id: str, request_id: str, intent_id: str) -> dict[str, Any]:
+        with Session(self.operational_engine) as session:
+            return task_progress(session, project_id=project_id, request_id=request_id, intent_id=intent_id)
 
     def run_graph(self, run_id: str) -> dict[str, Any] | None:
         """Rebuild the full lineage projection for a result candidate from authority."""

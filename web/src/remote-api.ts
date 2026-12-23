@@ -55,6 +55,8 @@ export interface RemoteTaskProjection {
   artifacts: { artifact_id: string; digest?: string }[];
   evidence: { evidence_id: string; summary?: string }[];
   receipts: { receipt_id: string }[];
+  /** The draft goal this task became on the home computer, if it became one. */
+  home_goal_status?: string | null;
 }
 
 export interface WorkMapProjection {

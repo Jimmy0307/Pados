@@ -109,6 +109,8 @@ class RemoteJobController:
                 record.advance(ControlState.CANCEL_ACKNOWLEDGED)
                 if self._backend.is_terminal(run_id):
                     record.advance(ControlState.CANCEL_COMPLETED)
+            else:
+                record.advance(ControlState.CANCEL_UNSUPPORTED)
         return record
 
     def refresh(self, run_id: str) -> ControlRecord | None:
