@@ -152,6 +152,8 @@ keeps one home:
 | Editable tasks and dependencies | `project_task_drafts`, `project_task_draft_dependencies` (migrations `20261223_0024`, `20261224_0026`); drafts, never execution state |
 | Dates, priority, milestones, links between goals | Columns of `project_task_drafts`, `project_milestones`, `project_goal_schedules`, `project_item_links` (migration `20261224_0025_planning`); a link can only make a task wait |
 | Plan | `project_plans`: a frozen copy of the drafts, approved through the existing WORK_ROUTE approval |
+| Schedule and its history | `work_schedules`, `work_schedule_runs` (migration `20261224_0027_schedules`); it creates requests and their approvals, never runs |
+| Research campaign | A goal; its dossier is the inputs of one task draft, its steps are goal events that name work requests |
 | Execution | The TaskLoop tables; a task's state is computed from them and is never stored |
 | Acceptance | `result_acceptance_decisions`, by Remote step-up only |
 
