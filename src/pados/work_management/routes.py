@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 
 from pados.loop import scope_authority
 from pados.project_knowledge.service import KnowledgeService
-from pados.work_kinds.registry import SUMMARY, labelled
+from pados.work_kinds.registry import labelled
 from pados.work_management import (
     achievement,
     decisions,
@@ -33,7 +33,7 @@ from pados.work_management import (
     tasks,
 )
 from pados.work_management.common import load_goal
-from pados.work_management.http import model_ready, run
+from pados.work_management.http import models_ready, run
 from pados.work_management.plan_records import goal_plans
 from pados.work_management.request_routes import input_binder, register_request_routes
 from pados.work_management.workset import read_work
@@ -64,19 +64,19 @@ def goal_map(session: Session, project_id: str) -> dict[str, Any]:
             "truncated": len(open_goals) > MAP_GOALS_MAX}
 
 
-def goal_page(session: Session, project_id: str, goal_id: str, ready: bool | None) -> dict[str, Any]:
+def goal_page(session: Session, project_id: str, goal_id: str, ready: bool | frozenset[str] | None) -> dict[str, Any]:
     """Everything the goal page shows, read in one transaction so tasks, states and plan preview agree."""
     goal = load_goal(session, project_id, goal_id)
     everything = tasks.load_tasks(session, goal, archived=True)
     made, work = goal_plans(session, goal), read_work(session, [goal])
     shown = list(work.tasks[goal.root_id])
-    preview = plans.preview(session, project_id, goal_id, model_ready=bool(ready))
+    preview = plans.preview(session, project_id, goal_id, model_ready=ready or False)
     views = [plans.plan_view(goal, row) for row in made]
     return {"goal": goals.goal_view(goal), "tasks": shown,
             "schedule": work.schedules[goal.root_id], "milestones": planning.list_milestones(session, project_id),
             "links": links.link_views(work.links, {goal.root_id}),
             "archived_tasks": [row for row in everything if row["archived_at"] is not None],
-            "plans": [{**view, "steps": labelled(view["steps"])} for view in views], "model_ready": ready,
+            "plans": [{**view, "steps": labelled(view["steps"])} for view in views], "model_ready": None if ready is None else bool(ready),
             "progress": achievement.progress(shown, made),
             "preview": {**preview, "steps": labelled(preview["steps"])},
             "history": goals.goal_history(session, goal)}
@@ -93,12 +93,12 @@ class _Desk:
     def session(self) -> AbstractContextManager[Session]:
         return self.session_scope(self.settings)
 
-    def ready_for(self, project_id: str, goal_id: str) -> bool | None:
-        """Asked only when a task needs the model; ``None`` when nothing asked."""
+    def ready_for(self, project_id: str, goal_id: str) -> frozenset[str] | None:
+        """Asked only when a task needs a model; ``None`` when nothing asked."""
         with self.session() as session:
             goal = load_goal(session, project_id, goal_id)
-            wanted = any(row["work_kind"] == SUMMARY for row in tasks.load_tasks(session, goal))
-        return model_ready(self.settings, project_id) if wanted else None
+            wanted = {row["work_kind"] for row in tasks.load_tasks(session, goal)}
+        return models_ready(self.settings, project_id, wanted)
 
     def binder(self, project_id: str) -> tasks.InputBinder | None:
         return input_binder(project_id, self.session_scope, self.settings, self.knowledge)
@@ -247,7 +247,7 @@ def _register_plans(app: FastAPI, desk: _Desk, control_auth: Any) -> None:
         ids = str(project_id), str(goal_id)
 
         def _submit() -> dict[str, Any]:
-            ready = bool(desk.ready_for(*ids))
+            ready = desk.ready_for(*ids) or False
             # Read before the transaction, as for a single work request: it is another database.
             version = scope_authority.read_current_scope_version(desk.settings, ids[0])
             with desk.session() as session:

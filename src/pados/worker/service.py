@@ -764,8 +764,10 @@ def _model_prompt(handoff_path: Path, job: Mapping[str, Any], window: ModelWindo
     }
     if request_text := model_material(handoff_path.parent, _captured_request_text(handoff)):
         assert_memory_content(request_text, field_name="worker_model_prompt")
+    pictures = step_inputs.step_pictures(handoff_path)
     prompt = build_model_prompt(objective=objective, context=context, request_text=request_text,
-                                window=window or ModelWindow())
+                                window=step_inputs.room_beside(window or ModelWindow(), pictures),
+                                pictures=bool(pictures))
     assert_no_secret(prompt.text, field_name="worker_model_prompt")
     return prompt
 
@@ -971,7 +973,7 @@ class _ModelCall:
 
 
 def _plan_model_call(
-    job: Mapping[str, Any], *, settings: Any, timeout_seconds: int
+    job: Mapping[str, Any], *, settings: Any, timeout_seconds: int, handoff_path: Path
 ) -> _ModelCall | dict[str, Any]:
     """Resolve the measured provider for a model job: a call to make, or the terminal result to persist."""
     intent = _execution_intent_for_capability(str(job["capability_id"]))
@@ -987,7 +989,9 @@ def _plan_model_call(
         }
     timeout = min(int(job["timeout_seconds"]), int(settings.local_inference_timeout_seconds), timeout_seconds)
     try:
-        provider = build_chat_provider(settings, intent=intent, project_id=str(job["project_id"]))
+        project_id, shown = str(job["project_id"]), step_inputs.step_pictures(handoff_path)
+        provider = build_chat_provider(settings, intent=intent, project_id=project_id, pictures=shown) if shown \
+            else build_chat_provider(settings, intent=intent, project_id=project_id)
     except ExecutionBindingRefused as exc:
         return {
             "status": "BLOCKED",
@@ -1067,7 +1071,7 @@ def _execute_model_once(
     """Run one measured local-model call inside the caller's transaction and persist its bounded result."""
     if job.get("worker_type") != WorkerType.OLLAMA.value:
         return job
-    planned = _plan_model_call(job, settings=settings, timeout_seconds=timeout_seconds)
+    planned = _plan_model_call(job, settings=settings, timeout_seconds=timeout_seconds, handoff_path=handoff_path)
     if isinstance(planned, dict):
         return _finish_model_job(session, job=job, **planned)
     _event(session, str(job["id"]), str(job["project_id"]), "JOB_STARTED", {"intent": planned.intent.value})
@@ -1137,7 +1141,8 @@ def _execute_routed_model_job(settings: Any, job_id: str, *, session_factory: An
         ).scalar_one()
         _event(session, job_id, str(job["project_id"]), "JOB_STARTED", {"deferred": True})
     handoff_path = Path(str(handoff))
-    planned = _plan_model_call(job, settings=settings, timeout_seconds=int(job["timeout_seconds"]))
+    planned = _plan_model_call(job, settings=settings, timeout_seconds=int(job["timeout_seconds"]),
+                               handoff_path=handoff_path)
     try:
         outcome = planned if isinstance(planned, dict) else _call_model(
             planned, job=job, handoff_path=handoff_path, artifact_dir=handoff_path.parent

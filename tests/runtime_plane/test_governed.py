@@ -12,12 +12,15 @@ import pytest
 from pados.compute_node.backends import BackendError, BackendOutput
 from pados.compute_node.circuit import reset_circuits
 from pados.exclusive_inference.control import Served
+from pados.pictures.contract import prepare
 from pados.providers import execution_binding, ollama
 from pados.providers.execution_binding import BoundExecution, ExecutionBindingRefused, ExecutionIntent, refuse
 from pados.providers.ollama import MeasuredChatProvider, MeasuredExecutionFailed, MeasuredExecutionTimeout
 from pados.runtime_plane import governed
 from pados.runtime_plane.plan import ModelPlanner
 from pados.runtime_plane.suitability import Suitability
+from pados.runtime_plane.vision import Sight
+from tests.pictures.picture_samples import png
 from tests.runtime_plane.fake_runtime import FakeRuntime
 from tests.runtime_plane.plane_support import plan_for
 from tests.runtime_plane.test_plan import PROFILE, PROJECT, World, world
@@ -133,3 +136,33 @@ def test_the_order_is_fixed_and_measured() -> None:
              item("good-loaded", False, 0.8, resident=True), item("unmeasured", True, None), item("good-b", True, 0.8, first=0.5)]
     assert [entry.name[1] for entry in sorted(items, key=lambda entry: entry.order)] == [
         "good-loaded", "good-b", "good", "weak", "unmeasured", "too-large"]
+
+
+# --- a step with pictures ---------------------------------------------------------------------------------------------
+def test_pictures_go_only_to_a_model_known_to_see(monkeypatch: pytest.MonkeyPatch, world: World) -> None:
+    blind, sees, also = bound("blind:1b"), bound("sees:1b"), bound("also:1b")
+    monkeypatch.setattr(ModelPlanner, "local_bindings", lambda *_, **__: [blind, sees, also])
+    monkeypatch.setattr(governed.VisionBook, "of", lambda _self, _item, model, _ref: Sight(
+        {"blind:1b": False}.get(model, True), "RUNTIME"))
+    found = governed.choose_seeing(world.settings, PROJECT)
+    assert found.bound is sees and found.chosen_by == "MODEL_SEES_PICTURES" and governed.model_that_sees(world.settings, PROJECT)
+    assert found.alternatives is not None and list(found.alternatives(sees)) == [also]
+    monkeypatch.setattr(ModelPlanner, "local_bindings", lambda *_, **__: [blind])
+    assert governed.model_that_sees(world.settings, PROJECT) is False
+    with pytest.raises(ExecutionBindingRefused, match="NO_LOCAL_MODEL_SEES_PICTURES"):
+        governed.choose_seeing(world.settings, PROJECT)
+
+
+def test_the_call_carries_the_pictures_and_the_evidence_their_digests(monkeypatch: pytest.MonkeyPatch) -> None:
+    first, picture, asked = bound("sees:1b"), prepare(png()), []
+
+    class Seeing(Backend):
+        def run(self, _capability: Any, _model: Any, item: Any, **more: Any) -> BackendOutput:
+            asked.append(item)
+            return super().run(**more)
+
+    monkeypatch.setattr(ollama, "_backend", lambda item: Seeing(item, None))
+    call = MeasuredChatProvider(first, pictures=(picture,))
+    asyncio.run(call.chat("What is it?"))
+    assert asked[0]["pictures"] == (picture,) and call.last_evidence is not None
+    assert call.last_evidence["pictures"] == [picture.sha256]

@@ -27,6 +27,7 @@ from pados.control.schemas import WorkRequestCreate
 from pados.loop import service as loop_service
 from pados.work_kinds import inputs, registry
 from pados.work_kinds.contract import Runs
+from pados.work_kinds.pictures import ProjectPictures
 from pados.work_management import launch
 from pados.work_management.common import WorkRefused, clean_text, rows
 from pados.work_management.tasks import InputBinder, bind_plain
@@ -146,13 +147,13 @@ def _approve_request(session: Session, row: Mapping[str, Any], step: Mapping[str
         "idempotency_key": key, "subject": launch.subject(str(row["project_id"]), str(row["id"]), [step])})
 
 
-def ask(session: Session, project_id: str, payload: WorkAsk, *, scope_version: int | None, model_ready: bool,
+def ask(session: Session, project_id: str, payload: WorkAsk, *, scope_version: int | None, model_ready: bool | frozenset[str],
         bind: InputBinder | None) -> dict[str, Any]:
     kind = registry.work_kind(payload.work_kind)
     if kind is None:
         raise WorkRefused("WORK_KIND_NOT_AVAILABLE", 422)
-    if kind.runs is Runs.LOCAL_MODEL and not model_ready:
-        raise WorkRefused("LOCAL_MODEL_NOT_READY")
+    if (refusal := registry.model_refusal(kind, model_ready)) is not None:
+        raise WorkRefused(refusal)
     title = clean_text(payload.title, limit=TITLE_MAX, code="WORK_TITLE_INVALID", required=True)
     text = clean_text(payload.text, limit=TEXT_MAX, code="WORK_TEXT_INVALID", lines=True) or title
     step = {"sequence": 1, "title": title, "description": text, "work_kind": kind.kind_id,
@@ -207,8 +208,9 @@ def start(session: Session, request_id: str, *, settings: Any) -> dict[str, Any]
     return view(session, row["id"])
 
 
-def binder(project_id: str, *, level: Callable[[], Any], reader: inputs.DocumentReader) -> InputBinder:
+def binder(project_id: str, *, level: Callable[[], Any], reader: inputs.DocumentReader,
+           pictures: Callable[[], ProjectPictures] | None = None) -> InputBinder:
     def _bind(kind: Any, raw: Mapping[str, Any]) -> dict[str, Any]:
-        return inputs.bind(kind, raw, project_id=project_id, level=level, reader=reader)
+        return inputs.bind(kind, raw, project_id=project_id, level=level, reader=reader, pictures=pictures)
 
     return _bind

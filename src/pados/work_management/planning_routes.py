@@ -17,9 +17,8 @@ from fastapi import FastAPI, Query
 from sqlalchemy.orm import Session
 
 from pados.work_management import board, factory_view, links, planning, project_admin, search, today, transfer
-from pados.work_kinds.registry import SUMMARY
 from pados.work_management.common import load_goal
-from pados.work_management.http import model_ready, run
+from pados.work_management.http import models_ready, run
 from pados.work_management.routes import GOAL, goal_page
 from pados.work_management.task_records import load_tasks
 
@@ -46,9 +45,8 @@ class _Desk:
             with self.session_scope(self.settings) as session:
                 change(session)
             with self.session_scope(self.settings) as session:
-                wanted = any(row["work_kind"] == SUMMARY
-                             for row in load_tasks(session, load_goal(session, project_id, goal_id)))
-            ready = model_ready(self.settings, project_id) if wanted else None
+                wanted = {row["work_kind"] for row in load_tasks(session, load_goal(session, project_id, goal_id))}
+            ready = models_ready(self.settings, project_id, wanted)
             with self.session_scope(self.settings) as session:
                 return goal_page(session, project_id, goal_id, ready)
 
