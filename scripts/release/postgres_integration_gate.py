@@ -40,7 +40,7 @@ PROOF = "pados_ci_rc2_proof"
 MIGRATION = "pados_fc_migration_ci"   # migration suites require a pados_fc_migration_* database
 DATABASES = (OPS, D4, RESIDUAL, PROOF, MIGRATION)
 # Minimum passing tests per suite (the RC2 acceptance counts), so a silently shrunken suite fails the gate.
-MIN_TESTS = {"d1-binding": 31, "d4-handoff": 18, "residual": 25, "proof-lane": 26, "p6-11": 7, "migration": 5}
+MIN_TESTS = {"d1-binding": 31, "d4-handoff": 31, "residual": 25, "proof-lane": 26, "p6-11": 7, "migration": 7}
 # The pytest paths of each suite. The runtime lane registry repeats them (``suite_paths``) and the lane reader
 # checks every suite report against them, so one suite's report cannot stand in for another's.
 SUITE_PATHS: dict[str, tuple[str, ...]] = {
@@ -54,7 +54,9 @@ SUITE_PATHS: dict[str, tuple[str, ...]] = {
     # SEC-9 (model call outside the routing transaction) uses the D4 handoff database.
     "d4-handoff": ("tests/integration/test_rc2_loop_model_handoff_postgres.py",
                    "tests/integration/test_sec9_model_call_outside_transaction_postgres.py",
-                   "tests/integration/test_op004_lease_model_takeover_postgres.py"),
+                   "tests/integration/test_op004_lease_model_takeover_postgres.py",
+                   "tests/integration/test_loop_continuity_postgres.py",
+                   "tests/integration/test_corpus_ingest_postgres.py"),
     # The residual database also carries the OP-001 trace continuity suite (API -> TaskLoop -> job -> receipt).
     "residual": ("tests/integration/test_residual_plan_amendment_postgres.py",
                  "tests/integration/test_op001_trace_continuity_postgres.py",
@@ -67,7 +69,8 @@ SUITE_PATHS: dict[str, tuple[str, ...]] = {
     "p6-11": ("tests/integration/test_p6_11_controller_postgres.py", "tests/integration/test_p6_11_gap_postgres.py",
               "tests/integration/test_p6_11_human_gate_postgres.py", "tests/integration/test_p6_11_outcome_postgres.py"),
     "migration": ("tests/integration/test_rc2_migration_0018.py",
-                  "tests/integration/test_final_convergence_migration_0017.py"),
+                  "tests/integration/test_final_convergence_migration_0017.py",
+                  "tests/integration/test_backup_restore_postgres.py"),
 }
 
 

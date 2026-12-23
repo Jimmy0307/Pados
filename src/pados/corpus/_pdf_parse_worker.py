@@ -6,8 +6,8 @@ counterpart of the OCR pack's ``_pdf_worker`` (Core may not import a pack, so th
 shared). Its FIRST action applies the resource limits named by the single ``<limits>`` argv token
 (POSIX ``resource``: address space, CPU, no file growth, descriptors, no core, no process or thread);
 on Linux every limit must apply and read back or it exits ``EXIT_LIMITS_REFUSED`` before it reads stdin
-or imports pypdf. Windows has no ``resource`` module: there the parent enforces the wall clock, the
-output cap and a polled memory watchdog instead (see ``pdf_isolation``).
+or imports pypdf. On Windows the parent applies them (a Job Object and a Low-integrity token,
+``pados.execution.windows_job``) before this process runs; it confirms them from the kernel or exits.
 
 stdin carries one ASCII JSON header line (bounds) followed by the PDF bytes; stdout carries exactly one
 canonical ASCII JSON reply: ``{"ok": true, "result": {...}}`` or ``{"ok": false, "code": <closed>}``.
@@ -35,6 +35,8 @@ import sys
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from typing import Any
+
+from pados.execution import windows_job
 
 if sys.platform != "win32":
     import resource
@@ -91,9 +93,8 @@ def parse_limits(value: str) -> tuple[int, int, int] | None:
 if sys.platform == "win32":
 
     def apply_limits(memory_bytes: int, cpu_seconds: int, max_open_files: int) -> bool:
-        """Windows has no ``resource`` module: the parent enforces the wall clock, the output cap and the
-        polled memory watchdog (a Job Object is the production follow-up)."""
-        return True
+        """The parent applied the Job Object limits before this process ran; confirm that they hold."""
+        return windows_job.self_contained(windows_job.JobLimits(memory_bytes, cpu_seconds))
 
 else:
 

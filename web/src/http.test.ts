@@ -3,8 +3,12 @@
 // safe-read-only retry and duplicate-action protection.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEADLINE_HEADER, describeFailure, HttpError, REQUEST_ID_HEADER, requestJson, singleFlight } from "./http";
-import { getJson } from "./api";
+import { apiFailureText, getJson } from "./api";
+import { translator } from "./i18n";
 import { RemoteApiError, RemoteClient } from "./remote-api";
+
+const en = translator("en");
+const zh = translator("zh-TW");
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -36,7 +40,7 @@ describe("request deadline", () => {
     expect(error).toBeInstanceOf(HttpError);
     expect([error.outcome, error.writeOccurred]).toEqual(["REQUEST_TIMEOUT", "NO"]);
     expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(describeFailure(error)).toContain("did not answer in time");
+    expect(describeFailure(error, en)).toContain("did not answer in time");
   });
 
   it("never retries a write that timed out and reports its outcome as unknown", async () => {
@@ -48,7 +52,7 @@ describe("request deadline", () => {
     const error = await pending;
     expect([error.outcome, error.writeOccurred, error.retryable]).toEqual(["WRITE_OUTCOME_UNKNOWN", "UNKNOWN", false]);
     expect(fetcher).toHaveBeenCalledTimes(1);
-    expect(describeFailure(error)).toContain("may or may not have been applied");
+    expect(describeFailure(error, en)).toContain("may or may not have been applied");
   });
 
   it("gives a write no client deadline and no server budget by default, so long work is never cut short", async () => {
@@ -115,13 +119,27 @@ describe("server error envelope", () => {
     const fetcher = vi.fn(async () => envelope(401, "REMOTE_AUTH_INVALID"));
     const error = await rejection(requestJson("/remote/v1/attention", {}, { fetcher, retrySafeReads: false }));
     expect(error.outcome).toBe("SESSION_STALE");
-    expect(describeFailure(error)).toContain("Sign in again");
+    expect(describeFailure(error, en)).toContain("Sign in again");
   });
 
   it("surfaces the request id on operator API errors", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(envelope(404, "NOT_FOUND"));
     const error = await rejection<{ code: string; request_id: string; outcome: string }>(getJson("/control/approvals/x"));
     expect([error.code, error.request_id, error.outcome]).toEqual(["NOT_FOUND", "srv-req-1", "SERVER_ERROR"]);
+  });
+
+  it("describes a failure in the page's language, and keeps the server's own message as it is", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => { throw new TypeError("Failed to fetch"); });
+    const offline = await rejection(getJson("/api/projects"));
+    expect(apiFailureText(offline, en)).toContain("could not be reached");
+    expect(apiFailureText(offline, zh)).toContain("無法連線到伺服器");
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify(
+      { detail: { code: "MANIFEST_HASH_MISMATCH", message: "manifest changed since review" } }), { status: 409 }));
+    const refused = await rejection(getJson("/api/projects"));
+    expect(apiFailureText(refused, zh)).toBe("manifest changed since review");
+    const local = new Error("CONTROL_TOKEN_LOCAL_ONLY: open the console on this computer (127.0.0.1)");
+    expect(describeFailure(local, zh)).toContain("CONTROL_TOKEN_LOCAL_ONLY");
+    expect(describeFailure(local, zh)).toContain("只能從這台電腦");
   });
 
   it("gives operators the timeout guidance, not the raw browser exception", async () => {

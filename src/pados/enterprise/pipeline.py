@@ -76,7 +76,7 @@ class KnowledgePipeline:
     def __init__(
         self, *, extractors: ExtractorSet, exact: InMemoryExactBackend | None = None,
         vector: InMemoryVectorBackend | None = None, graph: GraphExpander | None = None,
-        reranker: Reranker | None = None, rerank_mode: RerankMode = RerankMode.ACTIVE,
+        reranker: Reranker | None = None, rerank_mode: RerankMode = RerankMode.SHADOW,
         chunk_size: int = 1800, overlap: int = 250,
     ) -> None:
         self.extractors = extractors

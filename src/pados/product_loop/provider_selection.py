@@ -15,9 +15,13 @@ from dataclasses import dataclass
 from pados.worker.router import select_worker
 from pados.worker.schemas import CapabilityId, RiskLevel, WorkerSpec, WorkerType
 
-# Worker types with a product-loop Maker adapter. Adding Claude Code or a local
-# inference adapter later means registering it here; routing is unchanged.
-PRODUCT_LOOP_ADAPTERS: dict[WorkerType, str] = {WorkerType.CODEX_CLI: "PADOS_CODEX_CLI"}
+# Worker types with a product-loop Maker adapter.
+PRODUCT_LOOP_ADAPTERS: dict[WorkerType, str] = {
+    WorkerType.CODEX_CLI: "PADOS_CODEX_CLI",
+    WorkerType.CLAUDE_CODE: "PADOS_CLAUDE_CODE",
+}
+# AUTO never starts sending work to another cloud provider by itself: Claude Code is used only when selected.
+AUTO_CANDIDATES = frozenset({WorkerType.CODEX_CLI})
 PREFERENCES: dict[str, WorkerType | None] = {
     "AUTO": None,
     "CODEX": WorkerType.CODEX_CLI,
@@ -57,7 +61,7 @@ def select_product_loop_provider(preference: str, workers: Mapping[str, WorkerSp
     if pinned is not None and pinned not in PRODUCT_LOOP_ADAPTERS:
         return ProviderSelection(normalized, None, None, "PRODUCT_LOOP_PROVIDER_ADAPTER_UNAVAILABLE",
                                  f"{pinned.value} has no product-loop Maker adapter")
-    allowed = frozenset({pinned}) if pinned is not None else frozenset(PRODUCT_LOOP_ADAPTERS)
+    allowed = frozenset({pinned}) if pinned is not None else AUTO_CANDIDATES
     decision = select_worker(dict(workers), capability_id=CapabilityId.MODIFY_CODE,
                              risk_level=RiskLevel.LOW, allowed_worker_types=allowed)
     if decision.selected_worker_id is None:

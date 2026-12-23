@@ -30,9 +30,18 @@ if ($TargetDatabase -eq "pados" -and -not $AllowOverwriteProduction) {
 
 Push-Location $Root
 try {
+  if (Test-Path -LiteralPath $ResolvedBackup -PathType Container) {
+    # A backup set is restored into new databases and a new directory; nothing existing is replaced.
+    $Suffix = "restore_" + (Get-Date -Format "yyyyMMddHHmmss")
+    & $Python -m pados.install restore --from-environment --from $ResolvedBackup --suffix $Suffix `
+      --files-to (Join-Path $Root "runtime\restored\$Suffix")
+    exit $LASTEXITCODE
+  }
+
   if ($RuntimeMode -eq "docker") {
     cmd /c "docker --context default cp ""$ResolvedBackup"" pados-postgres:/tmp/pados_restore.dump > ""$Log"" 2>&1"
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if (-not $RecreateTarget) { throw "Docker restore replaces $TargetDatabase; pass -RecreateTarget to allow it." }
     cmd /c "docker --context default compose exec -T postgres dropdb -U pados --if-exists $TargetDatabase >> ""$Log"" 2>&1"
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     cmd /c "docker --context default compose exec -T postgres createdb -U pados $TargetDatabase >> ""$Log"" 2>&1"

@@ -19,6 +19,7 @@ from pados.product_loop.authorization import (
     require_declared_scope,
     resolve_approved_workspace_root,
 )
+from pados.product_loop.claude_provider import ClaudeCodeMaker
 from pados.product_loop.codex_provider import CodexCliMaker
 from pados.product_loop.disclosure import ProductReadView, build_read_view
 from pados.product_loop.schemas import GoalRequest
@@ -202,7 +203,9 @@ def build_product_loop_service(settings: Settings) -> ProductLoopService:
 
     gateway = P6_19BStateGateway(proof_service, operational_engine)
     # RC2 SEC-2: the cloud Maker reads each project's recorded classification before anything leaves the host.
-    maker = CodexCliMaker(workspace_root, settings=settings, classification_source=gateway.project_classification)
+    selected = str(settings.product_loop_provider or "").strip().upper()
+    maker_type = ClaudeCodeMaker if selected == "CLAUDE_CODE" else CodexCliMaker
+    maker = maker_type(workspace_root, settings=settings, classification_source=gateway.project_classification)
     return ProductLoopService(
         # Requirement-aware connectivity gate only when PADOS_CONNECTIVITY_CONFIG is set.
         maker=gate_product_loop_maker(maker, settings),

@@ -275,8 +275,8 @@ def test_provider_outage_never_falls_back(tmp_path: Path, monkeypatch: pytest.Mo
         result = asyncio.run(maker.make(None, run_id="run-x", attempt=attempt))  # type: ignore[arg-type]
         assert result.summary == "PROVIDER_UNREACHABLE"
     assert executed == []
-    # Only THE Worker Router was consulted, narrowed to product-loop adapters; no other provider tried.
-    assert routed and all(allowed == frozenset(provider_selection.PRODUCT_LOOP_ADAPTERS) for allowed in routed)
+    # Only THE Worker Router was consulted, narrowed to Codex (AUTO); no other provider tried.
+    assert routed and all(allowed == frozenset({WorkerType.CODEX_CLI}) for allowed in routed)
     assert runtime.monitor.state(Link.WAN) is ConnectivityState.OFFLINE
     for path_ in CONNECTIVITY.glob("*.py"):
         assert "pados.worker.router" not in _imports(path_), path_.name  # no second router

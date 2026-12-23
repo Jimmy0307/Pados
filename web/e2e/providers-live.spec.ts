@@ -44,7 +44,7 @@ test.describe("AI 模型與連線 (Providers), live", () => {
     });
     await page.goto("/operator.html");
     await page.getByRole("button", { name: "Control Center" }).click();
-    const nav = page.getByRole("navigation", { name: "Control center navigation" });
+    const nav = page.getByRole("navigation", { name: "控制中心導覽" });
     await nav.getByRole("button", { name: "AI 模型與連線 (Providers)" }).click();
     const tokenForm = page.getByRole("form", { name: "Control token" });
     await tokenForm.locator("input[name=control-token]").fill(env("PADOS_E2E_CONTROL_VALUE"));

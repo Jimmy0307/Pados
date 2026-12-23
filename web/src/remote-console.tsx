@@ -9,117 +9,132 @@ import {
   type RemoteTaskProjection,
   type WorkMapProjection,
 } from "./remote-api";
+import { useT, type MessageKey, type Translate } from "./i18n";
+import { RichText } from "./i18n/page-locale";
 import { pageHref } from "./page-links";
 
 export type RemoteView = "map" | "tasks" | "attention" | "actions";
 /** On the Remote sign-in: a local operator on this computer uses the local console, which needs no access proof. */
 export function LocalConsoleHint({ base = import.meta.env.BASE_URL }: { base?: string }): ReactElement {
-  return <p className="rc-note">Using PADOS on this computer? <a href={pageHref("operator", base)}>Open the local operator console</a>.
-    This sign-in is for the Remote console, which needs a Home Base with Remote Operations configured.</p>;
+  const t = useT();
+  return <p className="rc-note"><RichText text={t("remote.local.hint")}
+    parts={{ link: <a href={pageHref("operator", base)}>{t("remote.local.link")}</a> }} /></p>;
 }
 
 /** On the sign-in, when the operator inbox sent you here to accept or reject a verified result. */
 export function ActionsSignInHint(): ReactElement {
-  return <div className="rc-note" role="note"><strong>After you connect, the Actions view opens.</strong>
+  const t = useT();
+  return <div className="rc-note" role="note"><strong>{t("remote.actionsHint.title")}</strong>
     <ol>
-      <li>Connect with the actor and access proof configured for this Home Base (PADOS_REMOTE_CONFIG). Without Remote
-        Operations configured there is nothing to sign in to; see the local usage guide.</li>
-      <li>Approving or rejecting a result asks your WebAuthn device to verify it is you. If no device is enrolled for
-        your actor, use Register this device in Actions and give the descriptor to the Home Base operator to enrol.</li>
+      <li>{t("remote.actionsHint.connect")}</li>
+      <li>{t("remote.actionsHint.device")}</li>
     </ol></div>;
 }
 
-export const REMOTE_VIEWS: { id: RemoteView; label: string }[] = [
-  { id: "map", label: "Map" },
-  { id: "tasks", label: "Tasks" },
-  { id: "attention", label: "Attention" },
-  { id: "actions", label: "Actions" },
+export const REMOTE_VIEWS: { id: RemoteView; label: MessageKey }[] = [
+  { id: "map", label: "remote.view.map" },
+  { id: "tasks", label: "remote.view.tasks" },
+  { id: "attention", label: "remote.view.attention" },
+  { id: "actions", label: "remote.view.actions" },
 ];
 
+function runDetail(run: RemoteRun, t: Translate): string {
+  const commit = t("remote.run.commit", { status: run.semantic_commit_status || t("remote.run.commit.none") });
+  return `${run.project_id} · ${run.progress_status || t("remote.run.noStatus")} · ${commit}`;
+}
+
 function RunRow({ run, onSelect }: { run: RemoteRun; onSelect?: () => void }): ReactElement {
+  const t = useT();
   return <li className={`rc-run rc-${run.bucket.toLowerCase()}`}>
     <button className="rc-node-button" type="button" onClick={onSelect}>
       <span className="rc-run-head"><strong>{run.goal || run.run_id}</strong><span className="rc-tag">{run.bucket.replace("_", " ")}</span></span>
-      <small>{run.project_id} · {run.progress_status || "Status unavailable"} · semantic commit {run.semantic_commit_status || "unavailable"}</small>
+      <small>{runDetail(run, t)}</small>
     </button>
   </li>;
 }
 
 function Section({ title, runs }: { title: string; runs: RemoteRun[] }): ReactElement {
+  const t = useT();
   return <section className="rc-section" aria-label={title}>
     <h2>{title} <span className="rc-count">{runs.length}</span></h2>
-    {runs.length === 0 ? <p className="rc-empty">Nothing here.</p> : <ul>{runs.map((r) =>
+    {runs.length === 0 ? <p className="rc-empty">{t("remote.nothing")}</p> : <ul>{runs.map((r) =>
       <li key={r.run_id} className={`rc-run rc-${r.bucket.toLowerCase()}`}>
         <div className="rc-run-head"><strong>{r.goal || r.run_id}</strong><span className="rc-tag">{r.bucket.replace("_", " ")}</span></div>
-        <small>{r.project_id} · {r.progress_status || "Status unavailable"} · semantic commit {r.semantic_commit_status || "unavailable"}</small>
+        <small>{runDetail(r, t)}</small>
       </li>)}</ul>}
   </section>;
 }
 
 export function AttentionView({ view }: { view: AttentionProjection }): ReactElement {
+  const t = useT();
   return <div>
-    <Section title="Needs attention" runs={view.needs_attention} />
-    <Section title="Running" runs={view.running} />
-    <Section title="Waiting approval" runs={view.waiting_approval} />
-    <Section title="Failed" runs={view.failed} />
-    <Section title="Completed" runs={view.completed} />
+    <Section title={t("remote.section.attention")} runs={view.needs_attention} />
+    <Section title={t("remote.section.running")} runs={view.running} />
+    <Section title={t("remote.section.waiting")} runs={view.waiting_approval} />
+    <Section title={t("remote.section.failed")} runs={view.failed} />
+    <Section title={t("remote.section.completed")} runs={view.completed} />
   </div>;
 }
 
 export function ProjectsView({ view }: { view: AttentionProjection }): ReactElement {
+  const t = useT();
   const projects = projectsOf(view);
-  return <section className="rc-section" aria-label="Projects">
-    <h2>Projects</h2>
-    {projects.length === 0 ? <p className="rc-empty">No projects visible to this actor.</p> :
+  return <section className="rc-section" aria-label={t("remote.projects")}>
+    <h2>{t("remote.projects")}</h2>
+    {projects.length === 0 ? <p className="rc-empty">{t("remote.projects.none")}</p> :
       <ul>{projects.map((p) => <li key={p.project_id} className="rc-run"><strong>{p.project_id}</strong>
-        <small>{p.counts.WAITING_APPROVAL} waiting · {p.counts.FAILED} failed · {p.counts.RUNNING} running · {p.counts.COMPLETED} completed</small></li>)}</ul>}
+        <small>{t("remote.projects.counts", { waiting: p.counts.WAITING_APPROVAL, failed: p.counts.FAILED, running: p.counts.RUNNING, completed: p.counts.COMPLETED })}</small></li>)}</ul>}
   </section>;
 }
 
 export function JobsView({ view, onControl }: { view: AttentionProjection; onControl?: (run: RemoteRun, action: "pause" | "cancel") => void }): ReactElement {
+  const t = useT();
   const runs = [...view.running, ...view.waiting_approval, ...view.failed, ...view.completed];
-  return <section className="rc-section" aria-label="Jobs">
-    <h2>Jobs</h2>
-    {runs.length === 0 ? <p className="rc-empty">No current executions.</p> : <ul>{runs.map((run) => <li key={run.run_id} className="rc-run">
+  return <section className="rc-section" aria-label={t("remote.jobs")}>
+    <h2>{t("remote.jobs")}</h2>
+    {runs.length === 0 ? <p className="rc-empty">{t("remote.jobs.none")}</p> : <ul>{runs.map((run) => <li key={run.run_id} className="rc-run">
       <RunRow run={run} />
       {run.bucket === "RUNNING" && onControl && <div className="rc-actions">
-        <button type="button" onClick={() => onControl(run, "pause")}>Pause</button>
-        <button type="button" onClick={() => onControl(run, "cancel")}>Cancel</button>
+        <button type="button" onClick={() => onControl(run, "pause")}>{t("remote.jobs.pause")}</button>
+        <button type="button" onClick={() => onControl(run, "cancel")}>{t("remote.jobs.cancel")}</button>
       </div>}
     </li>)}</ul>}
   </section>;
 }
 
 export function ActionsView({ view, onDecide, onEnroll }: { view: AttentionProjection; onDecide?: (run: RemoteRun, decision: "approve" | "reject") => void; onEnroll?: () => void }): ReactElement {
-  return <section className="rc-section" aria-label="Actions">
-    <h2>Pending decisions</h2>
-    <p className="rc-note">Approval applies only to the exact candidate presented. Each decision asks your authenticator to verify you (passkey, biometric or PIN) and produces a single-use proof. A changed candidate or project scope causes PADOS to refuse the commit.</p>
-    {view.waiting_approval.length === 0 ? <p className="rc-empty">No decisions pending.</p> :
+  const t = useT();
+  return <section className="rc-section" aria-label={t("remote.view.actions")}>
+    <h2>{t("remote.decisions")}</h2>
+    <p className="rc-note">{t("remote.decisions.help")}</p>
+    {view.waiting_approval.length === 0 ? <p className="rc-empty">{t("remote.decisions.none")}</p> :
       <ul>{view.waiting_approval.map((run) => <li key={run.run_id} className="rc-run">
         <RunRow run={run} />
         <div className="rc-actions">
-          <button type="button" className="rc-approve" disabled={!run.approval_ref} onClick={() => onDecide?.(run, "approve")}>Approve</button>
-          <button type="button" className="rc-reject" disabled={!run.approval_ref} onClick={() => onDecide?.(run, "reject")}>Reject</button>
+          <button type="button" className="rc-approve" disabled={!run.approval_ref} onClick={() => onDecide?.(run, "approve")}>{t("remote.decisions.approve")}</button>
+          <button type="button" className="rc-reject" disabled={!run.approval_ref} onClick={() => onDecide?.(run, "reject")}>{t("remote.decisions.reject")}</button>
         </div>
       </li>)}</ul>}
-    {onEnroll && <button type="button" className="rc-enroll" onClick={onEnroll}>Register this device for approvals</button>}
+    {onEnroll && <button type="button" className="rc-enroll" onClick={onEnroll}>{t("remote.decisions.register")}</button>}
   </section>;
 }
 
 export function NodesView({ nodes }: { nodes?: RemoteNodes }): ReactElement {
-  return <section className="rc-section" aria-label="Compute availability">
-    <h2>Compute availability</h2>
-    {!nodes || nodes.nodes.length === 0 ? <p className="rc-empty">{nodes?.status || "No node data."}</p> :
+  const t = useT();
+  return <section className="rc-section" aria-label={t("remote.nodes")}>
+    <h2>{t("remote.nodes")}</h2>
+    {!nodes || nodes.nodes.length === 0 ? <p className="rc-empty">{nodes?.status || t("remote.nodes.none")}</p> :
       <ul>{nodes.nodes.map((n) => <li key={n.node_id} className="rc-run"><strong>{n.node_name || n.node_id}</strong>
-        <small>{n.state}{n.stale ? " · stale" : ""}{n.authorized ? "" : " · not authorized"}</small></li>)}</ul>}
-    <p className="rc-note">Availability only. Provider endpoints and access values are not exposed.</p>
+        <small>{n.state}{n.stale ? ` · ${t("remote.nodes.stale")}` : ""}{n.authorized ? "" : ` · ${t("remote.nodes.unauthorized")}`}</small></li>)}</ul>}
+    <p className="rc-note">{t("remote.nodes.help")}</p>
   </section>;
 }
 
 export function ConnectivityBanner({ banner, lastSync }: { banner: Banner; lastSync?: string }): ReactElement {
-  return <div className={`rc-banner rc-banner-${banner.kind}`} role="region" aria-label="Connectivity">
+  const t = useT();
+  return <div className={`rc-banner rc-banner-${banner.kind}`} role="region" aria-label={t("remote.banner.label")}>
     <strong>{banner.text}</strong>
-    {banner.kind !== "online" && lastSync && <small>Last successful view: {lastSync}. Project data is not cached on this device.</small>}
+    {banner.kind !== "online" && lastSync && <small>{t("remote.banner.lastSync", { time: lastSync })}</small>}
   </div>;
 }
 
@@ -134,6 +149,7 @@ export function WorkMapView({
   onSelect: (id: string | null) => void;
   nodes?: RemoteNodes;
 }): ReactElement {
+  const t = useT();
   const [zoom, setZoom] = useState(100);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
   const selectedTask = projection.tasks.find((task) => task.task_id === selectedId);
@@ -142,62 +158,62 @@ export function WorkMapView({
   const selectedRun = projection.runs.find((run) => run.run_id === selectedId);
 
   return <div className="rc-workspace">
-    <section className="rc-section rc-map-section" aria-label="PADOS Work Map">
-      <div className="rc-section-heading"><div><p className="rc-eyebrow">PADOS WORK MAP</p><h2>Follow work from intent to outcome</h2></div>
-        <div className="rc-map-tools" aria-label="Map controls">
-          <span className="rc-projection">Rebuildable view · Home Base remains authoritative</span>
-          <button type="button" aria-label="Zoom out" disabled={zoom <= 70} onClick={() => setZoom((value) => Math.max(70, value - 10))}>−</button>
+    <section className="rc-section rc-map-section" aria-label={t("remote.map.label")}>
+      <div className="rc-section-heading"><div><p className="rc-eyebrow">{t("remote.map.eyebrow")}</p><h2>{t("remote.map.title")}</h2></div>
+        <div className="rc-map-tools" aria-label={t("remote.map.controls")}>
+          <span className="rc-projection">{t("remote.map.authority")}</span>
+          <button type="button" aria-label={t("remote.map.zoomOut")} disabled={zoom <= 70} onClick={() => setZoom((value) => Math.max(70, value - 10))}>−</button>
           <span className="rc-zoom-level" aria-live="polite">{zoom}%</span>
-          <button type="button" aria-label="Zoom in" disabled={zoom >= 130} onClick={() => setZoom((value) => Math.min(130, value + 10))}>+</button>
-          <button type="button" onClick={() => setZoom(100)}>Reset</button>
+          <button type="button" aria-label={t("remote.map.zoomIn")} disabled={zoom >= 130} onClick={() => setZoom((value) => Math.min(130, value + 10))}>+</button>
+          <button type="button" onClick={() => setZoom(100)}>{t("remote.map.reset")}</button>
         </div></div>
-      <div className="rc-map-canvas" aria-label="Task topology" tabIndex={0}>
-        {projection.tasks.length === 0 && <p className="rc-empty">No captured tasks for the projects available to this account.</p>}
+      <div className="rc-map-canvas" aria-label={t("remote.map.topology")} tabIndex={0}>
+        {projection.tasks.length === 0 && <p className="rc-empty">{t("remote.map.empty")}</p>}
         {projection.tasks.map((task) => <article className="rc-map-task" key={task.task_id} style={{ transform: `scale(${zoom / 100})`, transformOrigin: "top left" }}>
           <button className={`rc-map-origin ${selectedId === task.task_id ? "is-selected" : ""}`} type="button" onClick={() => onSelect(task.task_id)}>
-            <span className="rc-node-kicker">ORIGINAL TASK</span><strong>{task.original_intent}</strong>
+            <span className="rc-node-kicker">{t("remote.map.original")}</span><strong>{task.original_intent}</strong>
             <small>{task.project_id} · {task.priority} · {task.work_request_status.replaceAll("_", " ")}</small>
           </button>
           <div className="rc-map-task-controls">
-            <span>{task.goals.length} goal{task.goals.length === 1 ? "" : "s"}</span>
+            <span>{t(task.goals.length === 1 ? "remote.map.goals.one" : "remote.map.goals.many", { count: task.goals.length })}</span>
             <button type="button" aria-expanded={!collapsed.has(task.task_id)} onClick={() => setCollapsed((current) => {
               const next = new Set(current);
               if (next.has(task.task_id)) next.delete(task.task_id); else next.add(task.task_id);
               return next;
-            })}>{collapsed.has(task.task_id) ? "Expand goals" : "Collapse goals"}</button>
+            })}>{collapsed.has(task.task_id) ? t("remote.map.expand") : t("remote.map.collapse")}</button>
           </div>
-          {!collapsed.has(task.task_id) && <div className="rc-goal-track" aria-label="Goals">
+          {!collapsed.has(task.task_id) && <div className="rc-goal-track" aria-label={t("remote.map.goals")}>
             {task.goals.map((goal) => <div className="rc-goal-branch" key={goal.goal_id}>
               <span className="rc-connector" aria-hidden="true" />
               <button className={`rc-map-goal ${selectedId === goal.goal_id ? "is-selected" : ""}`} type="button" onClick={() => onSelect(goal.goal_id)}>
-                <span className="rc-node-kicker">GOAL · {goal.state}</span><strong>{goal.title}</strong>
-                <small>{goal.required_capabilities.length ? goal.required_capabilities.join(" · ") : "Capability not allocated"}</small>
+                <span className="rc-node-kicker">{t("remote.map.goal", { state: goal.state })}</span><strong>{goal.title}</strong>
+                <small>{goal.required_capabilities.length ? goal.required_capabilities.join(" · ") : t("remote.map.noCapability")}</small>
               </button>
-              <div className="rc-worker-node"><span className="rc-worker-dot" />Not assigned</div>
+              <div className="rc-worker-node"><span className="rc-worker-dot" />{t("remote.map.notAssigned")}</div>
             </div>)}
           </div>}
-          {!collapsed.has(task.task_id) && <button className="rc-lineage-link" type="button" onClick={() => onSelect(task.task_id)}>Open task details →</button>}
+          {!collapsed.has(task.task_id) && <button className="rc-lineage-link" type="button" onClick={() => onSelect(task.task_id)}>{t("remote.map.openDetails")}</button>}
         </article>)}
       </div>
-      {projection.runs.length > 0 && <section className="rc-live-runs" aria-label="Product loop executions">
-        <h3>Product loop executions</h3><p className="rc-note">Shown separately because current receipts do not bind these runs to the captured task envelopes.</p>
+      {projection.runs.length > 0 && <section className="rc-live-runs" aria-label={t("remote.map.loops")}>
+        <h3>{t("remote.map.loops")}</h3><p className="rc-note">{t("remote.map.loops.help")}</p>
         <ul>{projection.runs.map((run) => <li key={run.run_id}><RunRow run={run} onSelect={() => onSelect(run.run_id)} /></li>)}</ul>
       </section>}
       <NodesView nodes={nodes} />
     </section>
-    {(selectedTask || selectedGoal || selectedRun) && <aside className="rc-drawer" aria-label="Work details">
-      <div className="rc-drawer-head"><div><p className="rc-eyebrow">WORK DETAILS</p><h2>{selectedGoal?.goal.title || selectedTask?.original_intent || selectedRun?.goal || selectedRun?.run_id}</h2></div>
-        <button type="button" className="rc-close" aria-label="Close details" onClick={() => onSelect(null)}>×</button></div>
+    {(selectedTask || selectedGoal || selectedRun) && <aside className="rc-drawer" aria-label={t("remote.detail.label")}>
+      <div className="rc-drawer-head"><div><p className="rc-eyebrow">{t("remote.detail.eyebrow")}</p><h2>{selectedGoal?.goal.title || selectedTask?.original_intent || selectedRun?.goal || selectedRun?.run_id}</h2></div>
+        <button type="button" className="rc-close" aria-label={t("remote.detail.close")} onClick={() => onSelect(null)}>×</button></div>
       <dl>
-        <dt>Status</dt><dd>{selectedGoal?.goal.state || selectedTask?.work_request_status || selectedRun?.bucket || "Unavailable"}</dd>
-        <dt>Assigned worker</dt><dd>{selectedTask?.assignments[0]?.worker_id || "Not assigned in the current projection"}</dd>
-        <dt>Capability</dt><dd>{selectedGoal?.goal.required_capabilities.join(", ") || "Not allocated"}</dd>
-        <dt>Why selected</dt><dd>Selection reason is not recorded for this item.</dd>
-        <dt>Dependencies</dt><dd>{selectedGoal?.goal.dependencies.join(", ") || "None recorded"}</dd>
-        <dt>Artifacts</dt><dd>{selectedTask?.artifacts.map((item) => item.artifact_id).join(", ") || selectedRun?.artifacts?.map((item) => item.ref).join(", ") || "None recorded"}</dd>
-        <dt>Evidence and receipts</dt><dd>{selectedTask?.evidence.length || selectedTask?.receipts.length ? "Available in project records" : "None in this projection"}</dd>
-        <dt>Remaining work</dt><dd>{selectedTask?.goals.filter((goal) => goal.state !== "COMPLETE").map((goal) => goal.title).join(", ") || "Not represented"}</dd>
-        <dt>Scope</dt><dd>{selectedTask?.scope_version_ref || "See the authoritative run receipt"}</dd>
+        <dt>{t("remote.detail.status")}</dt><dd>{selectedGoal?.goal.state || selectedTask?.work_request_status || selectedRun?.bucket || t("remote.detail.unavailable")}</dd>
+        <dt>{t("remote.detail.worker")}</dt><dd>{selectedTask?.assignments[0]?.worker_id || t("remote.detail.worker.none")}</dd>
+        <dt>{t("remote.detail.capability")}</dt><dd>{selectedGoal?.goal.required_capabilities.join(", ") || t("remote.detail.capability.none")}</dd>
+        <dt>{t("remote.detail.why")}</dt><dd>{t("remote.detail.why.none")}</dd>
+        <dt>{t("remote.detail.dependencies")}</dt><dd>{selectedGoal?.goal.dependencies.join(", ") || t("remote.detail.noneRecorded")}</dd>
+        <dt>{t("remote.detail.artifacts")}</dt><dd>{selectedTask?.artifacts.map((item) => item.artifact_id).join(", ") || selectedRun?.artifacts?.map((item) => item.ref).join(", ") || t("remote.detail.noneRecorded")}</dd>
+        <dt>{t("remote.detail.evidence")}</dt><dd>{selectedTask?.evidence.length || selectedTask?.receipts.length ? t("remote.detail.evidence.yes") : t("remote.detail.evidence.none")}</dd>
+        <dt>{t("remote.detail.remaining")}</dt><dd>{selectedTask?.goals.filter((goal) => goal.state !== "COMPLETE").map((goal) => goal.title).join(", ") || t("remote.detail.remaining.none")}</dd>
+        <dt>{t("remote.detail.scope")}</dt><dd>{selectedTask?.scope_version_ref || t("remote.detail.scope.none")}</dd>
       </dl>
     </aside>}
   </div>;
@@ -212,6 +228,7 @@ export function TaskAssignmentView({
   projects: string[];
   onCreate: (project: string, intent: string, priority: "LOW" | "NORMAL" | "HIGH", deadline?: string) => Promise<boolean>;
 }): ReactElement {
+  const t = useT();
   const [project, setProject] = useState("");
   const [intent, setIntent] = useState("");
   const [priority, setPriority] = useState<"LOW" | "NORMAL" | "HIGH">("NORMAL");
@@ -234,28 +251,28 @@ export function TaskAssignmentView({
     }
   }
 
-  return <section className="rc-section rc-task-page" aria-label="Tasks">
-    <header className="rc-task-heading"><div><p className="rc-eyebrow">TASKS</p><h2>Create a task</h2>
-      <p className="rc-note">PADOS stores your original intent and creates a pending root goal. Goal decomposition and worker assignment appear when the authorized planner records them.</p></div></header>
-    <form className="rc-task-form" aria-label="Create task" onSubmit={(event) => void submit(event)}>
-      <label>Original intent<textarea aria-label="Original intent" maxLength={2000} value={intent} onChange={(event) => setIntent(event.target.value)} required /></label>
-      <label>Project<select aria-label="Project" value={project} onChange={(event) => setProject(event.target.value)} required>
-        <option value="" disabled>Select a project</option>{projects.map((projectId) => <option key={projectId} value={projectId}>{projectId}</option>)}
+  return <section className="rc-section rc-task-page" aria-label={t("remote.view.tasks")}>
+    <header className="rc-task-heading"><div><p className="rc-eyebrow">{t("remote.tasks.eyebrow")}</p><h2>{t("remote.tasks.title")}</h2>
+      <p className="rc-note">{t("remote.tasks.help")}</p></div></header>
+    <form className="rc-task-form" aria-label={t("remote.tasks.form")} onSubmit={(event) => void submit(event)}>
+      <label>{t("remote.tasks.intent")}<textarea aria-label={t("remote.tasks.intent")} maxLength={2000} value={intent} onChange={(event) => setIntent(event.target.value)} required /></label>
+      <label>{t("remote.tasks.project")}<select aria-label={t("remote.tasks.project")} value={project} onChange={(event) => setProject(event.target.value)} required>
+        <option value="" disabled>{t("remote.tasks.chooseProject")}</option>{projects.map((projectId) => <option key={projectId} value={projectId}>{projectId}</option>)}
       </select></label>
-      {projects.length === 0 && <p className="rc-note">No projects are available to this account.</p>}
+      {projects.length === 0 && <p className="rc-note">{t("remote.tasks.noProjects")}</p>}
       <div className="rc-form-row">
-        <label>Priority<select aria-label="Priority" value={priority} onChange={(event) => setPriority(event.target.value as typeof priority)}>
-          <option value="LOW">Low</option><option value="NORMAL">Normal</option><option value="HIGH">High</option>
+        <label>{t("remote.tasks.priority")}<select aria-label={t("remote.tasks.priority")} value={priority} onChange={(event) => setPriority(event.target.value as typeof priority)}>
+          <option value="LOW">{t("remote.tasks.priority.LOW")}</option><option value="NORMAL">{t("remote.tasks.priority.NORMAL")}</option><option value="HIGH">{t("remote.tasks.priority.HIGH")}</option>
         </select></label>
-        <label>Deadline <span className="rc-optional">Optional</span><input aria-label="Deadline" type="datetime-local" value={deadline} onChange={(event) => setDeadline(event.target.value)} /></label>
+        <label>{t("remote.tasks.deadline")} <span className="rc-optional">{t("remote.tasks.optional")}</span><input aria-label={t("remote.tasks.deadline")} type="datetime-local" value={deadline} onChange={(event) => setDeadline(event.target.value)} /></label>
       </div>
-      <button type="submit" disabled={submitting || projects.length === 0}>{submitting ? "Sending intent…" : "Create task"}</button>
-      <p className="rc-note">The browser sends intent only. Home Base authenticates, authorizes, and records the request.</p>
+      <button type="submit" disabled={submitting || projects.length === 0}>{submitting ? t("remote.tasks.sending") : t("remote.tasks.submit")}</button>
+      <p className="rc-note">{t("remote.tasks.intentOnly")}</p>
     </form>
-    <div className="rc-task-list"><h2>Recent tasks <span className="rc-count">{tasks.length}</span></h2>
-      {tasks.length === 0 ? <p className="rc-empty">No task envelopes are available.</p> : <ul>{tasks.map((task) => <li className="rc-run" key={task.task_id}>
+    <div className="rc-task-list"><h2>{t("remote.tasks.recent")} <span className="rc-count">{tasks.length}</span></h2>
+      {tasks.length === 0 ? <p className="rc-empty">{t("remote.tasks.none")}</p> : <ul>{tasks.map((task) => <li className="rc-run" key={task.task_id}>
         <div className="rc-run-head"><strong>{task.original_intent}</strong><span className="rc-tag">{task.work_request_status.replaceAll("_", " ")}</span></div>
-        <small>{task.project_id} · {task.priority} · {task.goals.length} goal{task.goals.length === 1 ? "" : "s"}</small>
+        <small>{task.project_id} · {task.priority} · {t(task.goals.length === 1 ? "remote.map.goals.one" : "remote.map.goals.many", { count: task.goals.length })}</small>
       </li>)}</ul>}
     </div>
   </section>;

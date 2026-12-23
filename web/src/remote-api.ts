@@ -2,6 +2,7 @@
 /** Remote Operations client. Sends intents, reads projections. Holds no context. */
 
 import { actionKey, createSingleFlight, HttpError, requestJson, type RequestOutcome } from "./http";
+import type { Translate } from "./i18n";
 export type Bucket = "WAITING_APPROVAL" | "FAILED" | "RUNNING" | "COMPLETED";
 
 export interface RemoteRun {
@@ -188,21 +189,20 @@ export function homeBaseUnreachable(error: unknown): boolean {
  * What a remote operator is told about a failed request (OP-007): the outcome, what is safe to do next, the server's
  * code for a refusal, and the request id for support. Raw transport text never reaches the notice.
  */
-export function describeRemoteFailure(error: unknown): string {
-  if (!(error instanceof RemoteApiError)) return "The request failed.";
-  const reference = error.requestId ? ` Request ${error.requestId}.` : "";
+export function describeRemoteFailure(error: unknown, t: Translate): string {
+  if (!(error instanceof RemoteApiError)) return t("remote.failure.generic");
+  const reference = error.requestId ? t("failure.reference", { id: error.requestId }) : "";
   switch (error.outcome) {
     case "REQUEST_TIMEOUT":
-      return `The Home Base did not answer in time. Refresh to try the view again.${reference}`;
+      return `${t("remote.failure.timeout")}${reference}`;
     case "WRITE_OUTCOME_UNKNOWN":
-      return "The action may or may not have been applied. Refresh and check the attention view before trying "
-        + `again.${reference}`;
+      return `${t("remote.failure.writeUnknown")}${reference}`;
     case "SESSION_STALE":
-      return `Your remote session is no longer valid. Sign in again with your access proof.${reference}`;
+      return `${t("remote.failure.sessionStale")}${reference}`;
     case "NETWORK_ERROR":
-      return `The Home Base could not be reached. Check the connection, then refresh.${reference}`;
+      return `${t("remote.failure.network")}${reference}`;
     default:
-      return `Refused: ${error.detail || `HTTP ${error.status}`}.${reference}`;
+      return `${t("remote.failure.refused", { code: error.detail || `HTTP ${error.status}` })}${reference}`;
   }
 }
 
@@ -407,10 +407,11 @@ export interface Banner {
  * - Home Base unreachable from here -> RECONNECTING (Home Base keeps running locally)
  * - reachable, WAN down at the base -> HOME BASE RUNNING / WAN OFFLINE
  */
-export function deriveBanner(input: { browserOnline: boolean; reachable: boolean; connectivity?: ConnectivityProjection | null }): Banner {
-  if (!input.browserOnline) return { kind: "disconnected", text: "DISCONNECTED — this device has no network" };
-  if (!input.reachable) return { kind: "reconnecting", text: "RECONNECTING — Home Base unreachable from this device" };
+export function deriveBanner(input: { browserOnline: boolean; reachable: boolean; connectivity?: ConnectivityProjection | null },
+                             t: Translate): Banner {
+  if (!input.browserOnline) return { kind: "disconnected", text: t("remote.banner.disconnected") };
+  if (!input.reachable) return { kind: "reconnecting", text: t("remote.banner.reconnecting") };
   const wan = input.connectivity?.links?.WAN?.state;
-  if (wan === "OFFLINE" || wan === "INTERMITTENT") return { kind: "wan-offline", text: `HOME BASE RUNNING / WAN ${wan}` };
-  return { kind: "online", text: "HOME BASE ONLINE / REMOTE CONNECTED" };
+  if (wan === "OFFLINE" || wan === "INTERMITTENT") return { kind: "wan-offline", text: t("remote.banner.wan", { state: wan }) };
+  return { kind: "online", text: t("remote.banner.online") };
 }

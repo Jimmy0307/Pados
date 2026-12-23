@@ -4,7 +4,6 @@ Learning advice that cannot change the feasible set."""
 from __future__ import annotations
 
 import dataclasses
-import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -38,16 +37,6 @@ def test_cpu_only_inventory_fits_every_stage_on_the_cpu_node(tmp_path: Path) -> 
     fab = pipeline(tmp_path)
     task = fab.task()
     plan = fab.planner().plan(task)
-    if sys.platform == "win32":  # Preserve planner coverage while live OCR containment remains pending.
-        assert plan.status is PlanStatus.INFEASIBLE
-        assert plan.infeasible_codes == ("preprocess:NO_FEASIBLE_CANDIDATE", "recognize:NO_FEASIBLE_CANDIDATE")
-        stages = [stage for stage in plan.stages if stage.stage_id not in {"preprocess", "recognize"}]
-        assert all(stage.feasible and stage.resource_id == CPU_NODE for stage in stages)
-        for stage in stages:
-            selected = next(c for c in stage.candidates if c.adapter_id == stage.selected_adapter_id)
-            assert any(reason.startswith("CPU_CORES_OK") for reason in selected.resource_reasons)
-            assert any(reason.startswith("GPU_NOT_REQUIRED") for reason in selected.resource_reasons)
-        return
     result = fab.execute(plan, task)
     assert plan.feasible and all(stage.resource_id == CPU_NODE for stage in plan.stages)
     for stage in plan.stages:
@@ -62,9 +51,6 @@ def test_accelerator_stage_is_infeasible_on_cpu_only_node_without_fallback(tmp_p
     fab, plan = _dense(tmp_path)
     calls = spy_adapters(fab.wiring)  # type: ignore[attr-defined]
     expected_infeasible = ("retrieve:NO_FEASIBLE_CANDIDATE",)
-    if sys.platform == "win32":  # OCR containment is intentionally unavailable pending Windows UAT.
-        expected_infeasible = ("preprocess:NO_FEASIBLE_CANDIDATE", "recognize:NO_FEASIBLE_CANDIDATE",
-                               *expected_infeasible)
     assert plan.status is PlanStatus.INFEASIBLE and plan.infeasible_codes == expected_infeasible
     retrieve = next(stage for stage in plan.stages if stage.stage_id == "retrieve")
     assert retrieve.capability_id == PASSAGE_RETRIEVAL_EMBEDDING and retrieve.selected_adapter_id is None
@@ -73,9 +59,7 @@ def test_accelerator_stage_is_infeasible_on_cpu_only_node_without_fallback(tmp_p
     reasons = retrieve.candidates[0].resource_reasons
     assert any(r.startswith("GPU_MISSING") for r in reasons) and any(r.startswith("ACCELERATOR_UNAVAILABLE")
                                                                      for r in reasons)
-    unavailable_ocr_stages = {"preprocess", "recognize"} if sys.platform == "win32" else set()
-    others = [stage for stage in plan.stages if stage.stage_id != "retrieve"
-              and stage.stage_id not in unavailable_ocr_stages]
+    others = [stage for stage in plan.stages if stage.stage_id != "retrieve"]
     assert all(stage.feasible and stage.resource_id == CPU_NODE for stage in others)
     with pytest.raises(ExecutionRefused, match="PLAN_NOT_FEASIBLE"):
         fab.execute(plan, fab.task(task_type=DENSE))  # type: ignore[attr-defined]

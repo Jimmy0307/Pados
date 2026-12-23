@@ -113,6 +113,10 @@ jobs:
           tests/unit/test_rc2_graph_measured_binding.py
       - name: D4 regression gate (TaskLoop model handoff)
         run: python scripts/release/regression_gate.py D4 gates/d4.json --no-skips --min-tests 17 tests/unit/test_rc2_worker_model_executor.py tests/unit/test_p6_10_loop_engine.py
+      # The development factory's sandbox is built from user namespaces, which Ubuntu 24.04 refuses to ordinary users.
+      # Without this its boundary tests would be skipped. The runner is disposable.
+      - name: Allow user namespaces (sandbox boundary tests)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Tests
         run: python -m pytest -q -rs tests --ignore=tests/integration
       - name: Public export hygiene

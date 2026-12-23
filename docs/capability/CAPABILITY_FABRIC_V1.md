@@ -233,13 +233,15 @@ Issuance and verification are separate capabilities.
   (`HUMAN_DECISION_OPERATOR_KEY_SHARED`, `OPERATOR_ACCOUNT_SHARED`); a POSIX binding without a uid is
   refused (`OPERATOR_ACCOUNT_BINDING_INCOMPLETE`). The current process must BE the bound account, read from
   the OS and never from a caller-supplied value: on POSIX the real uid (equal to the effective uid) and its
-  `pwd` login name. Otherwise `OPERATOR_SESSION_MISMATCH`. On Windows issuance FAILS CLOSED
-  (`OPERATOR_PLATFORM_UNSUPPORTED`, CR13d-01): the environment-derived account name is spoofable, and a
-  token/SID-based identity plus file-ACL checks are `WINDOWS_NATIVE_VALIDATION = PENDING`.
-- The session must be interactive: stdin and stdout are TTYs. No caller can supply the session (CR13d):
+  `pwd` login name. Otherwise `OPERATOR_SESSION_MISMATCH`. On Windows the account is the SID of
+  the process token and the login the system resolves for it (CR13d-01: `USERNAME` and `USERDOMAIN` are
+  never consulted); a binding needs `sid` (`whoami /user`), and the bindings file must pass an owner-only
+  ACL check. A token that cannot be read refuses with `OPERATOR_PLATFORM_UNSUPPORTED`.
+- The session must be interactive: stdin and stdout are TTYs (on Windows real
+  consoles: `NUL` also reports a TTY). No caller can supply the session (CR13d):
   `open_operator_issuer` and `operator_cli.main` have no session parameter; the terminal is
   `TerminalSession` through the private `_session_factory` seam that only tests replace, and the typed
-  confirmation is read from the controlling terminal (`/dev/tty`), never from a redirected stdin. Otherwise
+  confirmation is read from the controlling terminal (`/dev/tty`, or `CONIN$` on Windows), never from a redirected stdin. Otherwise
   `OPERATOR_SESSION_NOT_INTERACTIVE`.
 - `approve(task_id=..., plan_hash=..., issued_at=..., lifetime=...)` is the explicit approval action. It
   re-checks automation markers, the OS account and the interactive session, then asks through the

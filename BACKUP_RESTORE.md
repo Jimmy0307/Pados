@@ -1,18 +1,42 @@
 # BACKUP_RESTORE
 
-## Backup
+A backup set is a directory with a dump of every configured PADOS database (operational, corpus and, if set, proof), a
+copy of the stored files, and `backup-manifest.json` with a SHA-256 for each file.
+
+**A set is not encrypted.** It holds the same private data as the installation: keep it on protected storage.
+
+## Installed PADOS
 
 ```powershell
-.\scripts\backup.ps1
+pados backup --to D:\Backups\pados-2026-12-23
+pados backup --verify D:\Backups\pados-2026-12-23
+pados restore --from D:\Backups\pados-2026-12-23 --suffix r1 --files-to D:\Restored\pados-files
 ```
 
-The script writes a PostgreSQL custom-format dump under `runtime\artifacts\backups` and records the latest path in `runtime\logs\last_backup_path.txt`.
+Add `--pg-bin "C:\Program Files\PostgreSQL\18\bin"` when `pg_dump` and `pg_restore` are not on PATH. Their major version
+must not be older than the server's. The database account needs CREATEDB to restore, and the `vector` extension must be
+installable by it.
 
-## Restore Smoke
+Restore never replaces anything. It creates `<database>_<suffix>` and a new directory, and refuses if either exists. To
+switch, point these at the new names and directories, as far as you use them, and run `pados doctor`:
 
-```powershell
-.\scripts\restore.ps1 -BackupPath runtime\artifacts\backups\<dump>.dump
-```
+- databases: `PADOS_DB_NAME`, `PADOS_OPERATIONAL_DATABASE_NAME`, `PADOS_CORPUS_DATABASE_NAME`,
+  `PADOS_PRODUCT_DATABASE_NAME`;
+- files: `PADOS_ARTIFACT_ROOT` (`artifacts`), `PADOS_PRODUCT_OBJECT_ROOT` (`product-objects`),
+  `PADOS_CORPUS_RUNTIME_ARTIFACT_ROOT` (`corpus-objects`, `corpus-operator`), `PADOS_CORPUS_APPROVED_STAGING_ROOT`
+  (`corpus-staging`).
+ A failed restore can leave the new, incomplete databases behind; the originals are
+unchanged.
 
-By default restore targets `pados_restore_smoke`. The script refuses to restore over the main `pados` database unless `-AllowOverwriteProduction` is provided.
+Stop PADOS first (`pados down`; `pados backup` refuses while it runs). Databases and files are read one after the
+other, so a change in between could leave parts that do not match.
 
+Not in the set: the configuration file, secrets, and project workspaces (`PADOS_PRODUCT_WORKSPACE_ROOT`: your source
+folders; use Git or your own backup). Links are not followed. The result and the manifest list everything left out.
+
+## Checkout
+
+`.\scripts\backup.ps1` writes a set under `runtime\backups` using the `PADOS_*` environment and records its
+path. `.\scripts\restore.ps1 -BackupPath <set>` restores it into new databases. A single `.dump` file from an earlier
+version is still restored into `pados_restore_smoke`. In `docker` mode both scripts handle one database, and replacing
+the target needs `-RecreateTarget`.

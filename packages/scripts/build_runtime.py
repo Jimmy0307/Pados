@@ -34,6 +34,8 @@ import tomllib
 import urllib.request
 from pathlib import Path
 
+from runtime_sbom import FILE as SBOM_FILE, runtime_sbom
+
 ROOT = Path(__file__).resolve().parents[2]
 PBS_RELEASE = "20261003"
 PBS_PYTHON = "3.12.15"
@@ -462,6 +464,20 @@ def write_notices(runtime: Path, spec: dict[str, str | None], installed: list[di
     return target
 
 
+def write_sbom(runtime: Path, spec: dict[str, str | None], package: dict[str, str], installed: list[dict[str, str]], *,
+               web: bool, archive_sha256: str) -> None:
+    from pados.release.sbom import render
+    from pados.release.supply_chain import build_timestamp
+
+    found = {normalize(d.name.split("-")[0]): distribution_license(d)
+             for d in (runtime / str(spec["site"])).glob("*.dist-info")}
+    document = runtime_sbom(
+        package, {"version": PBS_PYTHON, "sha256": archive_sha256, "distribution": f"python-build-standalone {PBS_RELEASE}"},
+        installed, {row["name"]: found[normalize(row["name"])] for row in installed if normalize(row["name"]) in found},
+        web=web, timestamp=build_timestamp(ROOT, os.environ))
+    (runtime / "licenses" / SBOM_FILE).write_bytes(render(document))
+
+
 def fetch_lgpl_sources(runtime: Path, installed: list[dict[str, str]], cache: Path) -> list[dict[str, str]]:
     versions = {row["name"].lower(): row["version"] for row in installed}
     sources = runtime / "sources"
@@ -572,6 +588,7 @@ def main() -> int:
         notes = collect_licenses(runtime, spec, full, work)
         lgpl = fetch_lgpl_sources(runtime, installed, args.cache)
         write_notices(runtime, spec, installed, lgpl, args.platform, notes)
+        write_sbom(runtime, spec, package_json, installed, web=web, archive_sha256=str(spec["sha256"]))
     links += remove_symlinks(runtime)
     compile_bytecode(python, runtime, spec)
     version_check = run([str(python), "-I", "-B", "-c", "import pados.install, sys; print(sys.version.split()[0])"]).strip()

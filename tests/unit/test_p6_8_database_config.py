@@ -44,7 +44,7 @@ def test_runtime_scripts_do_not_default_to_stale_native_port() -> None:
     backup = (ROOT / "scripts" / "backup.ps1").read_text(encoding="utf-8")
     restore = (ROOT / "scripts" / "restore.ps1").read_text(encoding="utf-8")
 
-    assert '} else { "5432" }' in backup
+    assert "-m pados.install backup" in backup  # the port comes from Settings, whose default is tested above
     assert '} else { "5432" }' in restore
     assert '} else { "55432" }' not in backup
     assert '} else { "55432" }' not in restore

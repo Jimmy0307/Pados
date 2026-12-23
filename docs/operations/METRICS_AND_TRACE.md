@@ -4,7 +4,7 @@ Code: `src/pados/operability/metrics.py`, `src/pados/operability/context.py`, `s
 Tests: `tests/operability/test_op008_metrics_and_trace.py`.
 
 This is a foundation, not monitoring. It gives stable names and labels to bind dashboards and alerts to later. No
-exporter, collector, dashboard or alert is configured; those need deployment infrastructure (see "Not done").
+collector or dashboard is configured; those need deployment infrastructure (see "Not done").
 
 ## Metrics
 
@@ -52,7 +52,8 @@ Rules:
 
 ## Not done (needs infrastructure or a later decision)
 
-- An exporter (OTLP or a Prometheus scrape config), dashboards and alert rules.
+- A running collector and dashboards. Alert rules exist in `deploy/observability/pados-alerts.yml`; no Prometheus has
+  loaded them yet (NOT_LIVE_VALIDATED).
 - Span export and sampling. Spans exist only as ids in logs and headers; there is no span duration export apart from
   `pados_operation_duration_seconds`.
 - Metrics for the remote overlay, compute-node service and corpus lane processes. The catalog is ready for them;

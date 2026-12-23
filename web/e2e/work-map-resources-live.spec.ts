@@ -28,7 +28,7 @@ async function shot(page: Page, name: string): Promise<void> {
 }
 
 async function openPage(page: Page, name: string): Promise<void> {
-  await page.getByRole("navigation", { name: "Control center navigation" }).getByRole("button", { name }).click();
+  await page.getByRole("navigation", { name: "控制中心導覽" }).getByRole("button", { name }).click();
 }
 
 /** Pair through the UI on the Work Map page (same bounded retry as the product spec for a cold Vite proxy). */
@@ -40,12 +40,12 @@ async function pairBrowser(page: Page, label: string): Promise<void> {
     }
     await openPage(page, "工作心智圖 (Work Map)");
     await page.waitForLoadState("networkidle");
-    if (await page.getByText(`Paired as ${label} (device dev_`).first().isVisible()) return;
+    if (await page.getByText(`已配對為 ${label}（裝置 dev_`).first().isVisible()) return;
     await page.locator("input[name=pairing-code]").fill(mintPairingCode());
     await page.locator("input[name=device-label]").fill(label);
-    await page.getByRole("button", { name: "Pair this browser", exact: true }).click();
+    await page.getByRole("button", { name: "配對這個瀏覽器", exact: true }).click();
     try {
-      await expect(page.getByText(`Paired as ${label} (device dev_`).first()).toBeVisible({ timeout: 20_000 });
+      await expect(page.getByText(`已配對為 ${label}（裝置 dev_`).first()).toBeVisible({ timeout: 20_000 });
       return;
     } catch (error) {
       if (attempt === 3) throw error;

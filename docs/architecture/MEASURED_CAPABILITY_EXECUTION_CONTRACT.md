@@ -157,6 +157,9 @@ It contains no prompt, content or credential.
 
 ### Operator steps
 
+`pados model register`, `pados model authorize` (a person at a terminal) and `pados model revoke` do steps 1 to 3 for a
+local Ollama model. The documents they write are the ones described here.
+
 1. **Import.** Add an accepted measured profile to the catalog file named by `PADOS_MODEL_CATALOG`. Use
    `ModelCatalogStore(path).update(lambda c: c.register(profile_from_capability(p, license=...)).register_capability_profile(p))`.
    That is the existing store and catalog API. Importing only registers the profile and never authorizes it.

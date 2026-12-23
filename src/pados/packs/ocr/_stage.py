@@ -11,7 +11,7 @@ approved ``STAGE_CODES``: any other code (an uppercase document identifier or a 
 code included) becomes ``OCR_STAGE_FAILED``.
 
 An adapter that needs the bounded child-process runner declares ``requires_isolation``; where the
-runner cannot contain a child (Windows) it reports ``available() == False`` with
+runner cannot contain a child it reports ``available() == False`` with
 ``unavailable_reason() == "OCR_ISOLATION_UNAVAILABLE"``.
 """
 from __future__ import annotations

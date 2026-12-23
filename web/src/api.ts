@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { translator, type Locale, type Translate } from "./i18n";
 import { actionKey, describeFailure, HttpError, requestJson, singleFlight, type RequestOutcome } from "./http";
 
 export type Project = {
@@ -311,14 +312,17 @@ export type ApiError = Error & {
   write_occurred?: boolean;
   request_id?: string;
   outcome?: RequestOutcome;
+  /** Set when the server sent no message of its own: the page then describes this failure in its own language. */
+  undescribed?: HttpError;
 };
 
 // OP-007: keep the existing ApiError shape and add the request id and the distinct outcome from requestJson.
 function toApiError(error: unknown): unknown {
   if (!(error instanceof HttpError)) return error;
   const detail = error.detail as { message?: string; code?: string; write_occurred?: boolean } | string | undefined;
-  const message = typeof detail === "string" ? detail : detail?.message || describeFailure(error);
-  const apiError = new Error(message) as ApiError;
+  const serverMessage = typeof detail === "string" ? detail : detail?.message;
+  const apiError = new Error(serverMessage || describeFailure(error, translator("en"))) as ApiError;
+  if (!serverMessage) apiError.undescribed = error;
   apiError.code = (typeof detail === "object" && detail?.code) || error.code;
   apiError.write_occurred = typeof detail === "object" && typeof detail?.write_occurred === "boolean"
     ? detail.write_occurred
@@ -326,6 +330,13 @@ function toApiError(error: unknown): unknown {
   apiError.request_id = error.requestId;
   apiError.outcome = error.outcome;
   return apiError;
+}
+
+/** What the page shows for a failed call: the server's own message as it is, else the outcome in the page's language. */
+export function apiFailureText(error: unknown, t: Translate): string {
+  if (!(error instanceof Error)) return t("ctl.requestFailed");
+  const { undescribed } = error as ApiError;
+  return undescribed ? describeFailure(undescribed, t) : error.message;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -353,10 +364,11 @@ export function queryString(values: Record<string, string | number | undefined |
   return result ? `?${result}` : "";
 }
 
-export function formatDate(value?: string): string {
+/** ``value`` as a local date and time, written in the page's language when ``locale`` is given. */
+export function formatDate(value?: string, locale?: Locale): string {
   if (!value) return "—";
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(locale);
 }
 
 export function shortId(value: string): string {

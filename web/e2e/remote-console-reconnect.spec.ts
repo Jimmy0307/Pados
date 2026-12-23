@@ -26,30 +26,30 @@ test("transport loss shows reconnecting, WAN loss shows home base running, recon
   });
 
   await page.goto("/");
-  await page.getByLabel("Actor").fill("owner");
-  await page.getByLabel("Access proof").fill("synthetic-proof");
-  await page.getByLabel("Confirm Home Base origin").check();
-  await page.getByRole("button", { name: "Connect" }).click();
-  const banner = page.getByRole("region", { name: "Connectivity" });
-  await expect(banner).toContainText("HOME BASE RUNNING / WAN OFFLINE");
+  await page.getByLabel("Actor（操作者）").fill("owner");
+  await page.getByLabel("Access proof（存取證明）").fill("synthetic-proof");
+  await page.getByLabel("確認 Home Base 來源").check();
+  await page.getByRole("button", { name: "連線" }).click();
+  const banner = page.getByRole("region", { name: "連線狀態" });
+  await expect(banner).toContainText("Home Base 運作中／WAN OFFLINE");
 
   transportUp = false;
-  await page.getByRole("button", { name: "Refresh" }).click();
-  await expect(banner).toContainText("RECONNECTING");
-  await expect(banner).not.toContainText(/dead|failed/i);
-  await page.getByRole("navigation", { name: "PADOS views" }).getByRole("button", { name: "Attention" }).click();
-  await expect(page.getByRole("region", { name: "Needs attention" })).toContainText("Offline job");
+  await page.getByRole("button", { name: "重新整理" }).click();
+  await expect(banner).toContainText("重新連線中");
+  await expect(banner).not.toContainText(/dead|failed|失敗|故障/i);
+  await page.getByRole("navigation", { name: "PADOS 頁面" }).getByRole("button", { name: "待注意" }).click();
+  await expect(page.getByRole("region", { name: "需要注意" })).toContainText("Offline job");
 
   transportUp = true;
   wan = "CONNECTED";
   const before = attentionCalls;
-  await expect(banner).toContainText("HOME BASE ONLINE / REMOTE CONNECTED", { timeout: 12_000 });
+  await expect(banner).toContainText("Home Base 在線／Remote 已連線", { timeout: 12_000 });
   expect(attentionCalls).toBeGreaterThan(before);
 
   await page.context().setOffline(true);
-  await expect(banner).toContainText("DISCONNECTED");
+  await expect(banner).toContainText("已斷線");
   await page.context().setOffline(false);
-  await expect(banner).toContainText("HOME BASE ONLINE", { timeout: 12_000 });
+  await expect(banner).toContainText("Home Base 在線", { timeout: 12_000 });
 
   const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
   expect(stored).not.toContain("Offline job");

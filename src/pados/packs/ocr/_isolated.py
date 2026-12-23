@@ -22,9 +22,13 @@ a cap (no ``capture_output``, no ``communicate``) and no thread, timer or schedu
   and the stdout/stderr caps are enforced with ``selectors``. On any overrun, and again before
   returning, the child's ORIGINAL PROCESS GROUP is SIGKILLed (``CONTAINMENT_GUARANTEE``); with no
   descendants possible, that group is the child itself. Reaping after the kill is bounded too.
-* Windows: there is no Job Object containment yet (``WINDOWS_NATIVE_VALIDATION = PENDING``), so the
-  runner FAILS CLOSED: it spawns nothing and raises ``ISOLATION_UNAVAILABLE``
-  (``OCR_ISOLATION_UNAVAILABLE``), and every adapter that needs it reports ``available() == False``.
+* Windows: ``pados.execution.windows_job`` creates the child suspended, puts it into a Job Object
+  (committed memory, user CPU time, ONE process, kill-on-close) and lowers its token to Low integrity
+  before its first instruction. The PADOS interpreter is started as that one process and confirms its
+  own containment before it reads anything; an engine binary is validated by ``executable_refusal``
+  right before the spawn. An elevated process launches nothing. Where any of this cannot be
+  established, the runner fails closed with ``ISOLATION_UNAVAILABLE``. Threads, handles and reads are
+  not limited there (see that module for the exact differences).
 
 PDF parsing runs in ``pados.packs.ocr._pdf_worker`` and operator engine bindings run in
 ``pados.packs.ocr._binding_worker``, both launched as ``sys.executable -I -B -m``; each returns bounded
@@ -46,6 +50,7 @@ from enum import StrEnum
 from typing import Any
 
 from pados.capability.adapter import CapabilityAdapterError
+from pados.execution import windows_job
 from pados.packs.ocr import _rlimit_exec
 from pados.packs.ocr._rlimit_exec import (
     EXIT_EXEC_FAILED,
@@ -163,7 +168,7 @@ class BoundedRun:
 def isolation_refusal() -> str | None:
     """The explicit reason no child can be contained here, or ``None``.
 
-    ``WINDOWS_NO_JOB_OBJECT``; ``PRIVILEGED_UID`` / ``PRIVILEGED_EUID`` (uid 0);
+    ``PRIVILEGED_ELEVATED`` / ``TOKEN_UNREADABLE`` (Windows); ``PRIVILEGED_UID`` / ``PRIVILEGED_EUID`` (uid 0);
     ``CAP_SYS_RESOURCE`` / ``CAP_SYS_ADMIN`` (Linux capability sets, for which ``RLIMIT_NPROC`` is not
     enforced); ``CAPABILITIES_UNREADABLE`` (Linux, ``/proc/self/status`` unreadable). The probe is
     ``_rlimit_exec.privilege_refusal`` (its ``_identity`` and ``_proc_status`` are the test seams).
@@ -193,30 +198,42 @@ def run_bounded(argv: Sequence[str], *, stdin: bytes, env: Mapping[str, str], bu
     ``argv[0]`` must be an absolute path. Unless ``self_limiting`` (the program is the PADOS
     interpreter and applies ``limits_token(budget)`` itself before anything else, as the PDF and
     binding workers do), the command is wrapped in the ``_rlimit_exec`` launcher, and ``argv[0]`` must
-    pass ``executable_refusal``. Refused before anything is spawned: Windows, a privileged process,
-    an invalid exec target.
+    pass ``executable_refusal``. Refused before anything is spawned: a privileged process, an invalid
+    exec target.
     """
-    if sys.platform == "win32":  # no Job Object containment yet: nothing is spawned
+    if not argv or not os.path.isabs(argv[0]) or len(stdin) > budget.max_input_bytes + MAX_HEADER_BYTES:
+        raise BoundedRunError(RunFailure.START_FAILED)
+    if isolation_refusal() is not None:  # the limits would not hold: nothing is spawned
         raise BoundedRunError(RunFailure.ISOLATION_UNAVAILABLE)
+    if self_limiting and argv[0] != sys.executable:
+        raise BoundedRunError(RunFailure.START_FAILED)
+    if (_rlimit_exec.interpreter_refusal(sys.executable) is not None
+            or (not self_limiting and _rlimit_exec.executable_refusal(argv[0]) is not None)):
+        raise BoundedRunError(RunFailure.EXECUTABLE_INVALID)
+    if sys.platform == "win32":
+        run = _run_windows(argv, stdin, env, budget, interpreter=self_limiting)
     else:
-        if not argv or not os.path.isabs(argv[0]) or len(stdin) > budget.max_input_bytes + MAX_HEADER_BYTES:
-            raise BoundedRunError(RunFailure.START_FAILED)
-        if isolation_refusal() is not None:  # RLIMIT_NPROC would not hold: nothing is spawned
-            raise BoundedRunError(RunFailure.ISOLATION_UNAVAILABLE)
-        if self_limiting and argv[0] != sys.executable:
-            raise BoundedRunError(RunFailure.START_FAILED)
-        if (_rlimit_exec.interpreter_refusal(sys.executable) is not None
-                or (not self_limiting and _rlimit_exec.executable_refusal(argv[0]) is not None)):
-            raise BoundedRunError(RunFailure.EXECUTABLE_INVALID)
-        command = list(argv) if self_limiting else launcher_argv(budget.limits, argv)
-        run = _run(command, stdin, dict(env), budget)
-        if run.returncode == EXIT_LIMITS_REFUSED:
-            raise BoundedRunError(RunFailure.ISOLATION_UNAVAILABLE)
-        if not self_limiting and run.returncode == EXIT_EXECUTABLE_REFUSED:
-            raise BoundedRunError(RunFailure.EXECUTABLE_INVALID)
-        if run.returncode == EXIT_EXEC_FAILED and not self_limiting:
-            raise BoundedRunError(RunFailure.START_FAILED)
-        return run
+        run = _run(list(argv) if self_limiting else launcher_argv(budget.limits, argv), stdin, dict(env), budget)
+    if run.returncode == EXIT_LIMITS_REFUSED:
+        raise BoundedRunError(RunFailure.ISOLATION_UNAVAILABLE)
+    if not self_limiting and run.returncode == EXIT_EXECUTABLE_REFUSED:
+        raise BoundedRunError(RunFailure.EXECUTABLE_INVALID)
+    if run.returncode == EXIT_EXEC_FAILED and not self_limiting:
+        raise BoundedRunError(RunFailure.START_FAILED)
+    return run
+
+
+def _run_windows(argv: Sequence[str], stdin: bytes, env: Mapping[str, str], budget: ProcessBudget, *,
+                 interpreter: bool) -> BoundedRun:
+    """The Job Object runner; the parent applies every limit before the child's first instruction."""
+    command, environment = windows_job.interpreter_command(argv, env) if interpreter else (list(argv), dict(env))
+    run = windows_job.run_contained(
+        command, stdin=stdin, env=environment, limits=_rlimit_exec.job_limits(budget.limits),
+        wall_seconds=budget.wall_seconds, max_stdout_bytes=budget.max_stdout_bytes,
+        max_stderr_bytes=budget.max_stderr_bytes, clock=_clock)
+    if run.failure is not None:
+        raise BoundedRunError(RunFailure(run.failure.value))
+    return BoundedRun(run.returncode if run.returncode is not None else 1, run.stdout, run.stderr_bytes)
 
 
 _clock = time.monotonic  # the runner's clock (a test seam; never the global time module)

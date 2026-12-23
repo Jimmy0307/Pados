@@ -31,7 +31,6 @@ from pados.capability.decision_ledger import FileConsumedDecisionLedger
 from pados.capability.executor import ExecutionRefused, ExecutionStatus
 from pados.capability.human_decision import HmacHumanDecisionVerifier, HumanDecisionRefused
 from pados.capability.operator_decisions import (
-    WINDOWS_NATIVE_VALIDATION,
     OperatorAccount,
     OperatorBinding,
     TerminalSession,
@@ -76,12 +75,15 @@ def approve(issuer: Any, task_id: str = "task-1", plan_hash: str = PLAN_HASH) ->
 def test_the_bound_account_is_the_os_account_of_this_process() -> None:
     mine = current_os_account()
     if sys.platform == "win32":
-        assert mine.login and WINDOWS_NATIVE_VALIDATION == "PENDING"
+        import subprocess
+
+        shown = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True, check=True)
+        account, sid = shown.stdout.strip().strip('"').split('","')
+        assert mine.sid == sid and account.casefold().endswith("\\" + mine.login.casefold())
     else:
         import pwd
 
         assert mine.uid == os.getuid() and mine.login == pwd.getpwuid(os.getuid()).pw_name
-    assert WINDOWS_NATIVE_VALIDATION == "PENDING"
 
 
 def test_wrong_os_account_is_refused_at_open_and_nothing_is_signed() -> None:
@@ -111,7 +113,7 @@ def test_operator_mapping_must_bind_every_approver_to_its_own_os_account() -> No
     mine = this_account()
     cases: dict[str, tuple[dict[str, Any], str]] = {
         "no_uid": ({ALICE: OperatorBinding(ALICE_REF, OperatorAccount(login=mine.login))},
-                   "OPERATOR_ACCOUNT_BINDING_INCOMPLETE" if sys.platform != "win32" else "OPERATOR_SESSION_MISMATCH"),
+                   "OPERATOR_ACCOUNT_BINDING_INCOMPLETE"),
         "shared_account": ({ALICE: OperatorBinding(ALICE_REF, mine), BOB: OperatorBinding(BOB_REF, mine)},
                            "OPERATOR_ACCOUNT_SHARED"),
         "shared_key": ({ALICE: OperatorBinding(ALICE_REF, mine), BOB: OperatorBinding(ALICE_REF, other_account())},
@@ -266,7 +268,7 @@ def test_verifier_holds_only_key_references_and_resolves_per_comparison(tmp_path
 def _bindings_file(tmp_path: Path, *, mode: int = 0o600, account: OperatorAccount | None = None) -> Path:
     mine = account or this_account()
     entry: dict[str, Any] = {"key_ref": ALICE_REF, "login": mine.login}
-    entry.update({"uid": mine.uid} if mine.uid is not None else {"domain": mine.domain})
+    entry.update({"uid": mine.uid} if mine.uid is not None else {"sid": mine.sid, "domain": mine.domain})
     path = tmp_path / "operators.json"
     path.write_text(json.dumps({"schema": operator_cli.BINDINGS_SCHEMA, "operators": {ALICE: entry}}),
                     encoding="utf-8")
@@ -359,7 +361,7 @@ def test_cr13d_confirmation_is_read_from_the_controlling_terminal_never_stdin(
     real_open = builtins.open
 
     def no_tty(path: Any, *args: Any, **kwargs: Any) -> Any:
-        if str(path) == "/dev/tty":
+        if str(path) in {"/dev/tty", "CONIN$", "CONOUT$"}:
             raise OSError("no controlling terminal")
         return real_open(path, *args, **kwargs)
 
@@ -369,13 +371,40 @@ def test_cr13d_confirmation_is_read_from_the_controlling_terminal_never_stdin(
         TerminalSession().read_confirmation("type: ")
 
 
-def test_cr13d_windows_issuance_fails_closed() -> None:
-    """CR13d-01: on win32 the environment-derived account is never trusted; issuance refuses."""
+def test_cr13d_the_windows_account_never_comes_from_the_environment() -> None:
+    """CR13d-01: a spoofed USERNAME/USERDOMAIN changes nothing; without a readable token, issuance refuses."""
     import subprocess
 
     code = ("import sys; sys.platform = 'win32'\n"
             "from pados.capability import operator_decisions as m\n"
-            "try:\n    m.current_os_account()\nexcept m.HumanDecisionRefused as exc:\n    print(exc.code)\n")
-    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60,
-                          env={"PATH": "", "USERNAME": "alice", "USERDOMAIN": "CORP"}, check=False)
-    assert done.stdout.strip() == "OPERATOR_PLATFORM_UNSUPPORTED", done.stderr[-2000:]
+            "try:\n    a = m.current_os_account(); print(a.login, a.sid)\n"
+            "except m.HumanDecisionRefused as exc:\n    print(exc.code)\n")
+    env = {"PATH": "", "USERNAME": "alice", "USERDOMAIN": "CORP"}
+    env.update({"SYSTEMROOT": os.environ["SYSTEMROOT"]} if sys.platform == "win32" else {})
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60, env=env,
+                          check=False)
+    mine = this_account()
+    expected = f"{mine.login} {mine.sid}" if sys.platform == "win32" else "OPERATOR_PLATFORM_UNSUPPORTED"
+    assert done.stdout.strip() == expected, done.stderr[-2000:]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows token, console and ACL checks")
+def test_windows_bindings_need_the_sid_a_real_console_and_a_private_file(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    mine = this_account()
+    renamed = dataclasses.replace(mine, sid=mine.sid[:-1] + ("1" if mine.sid[-1] != "1" else "2"))
+    with pytest.raises(HumanDecisionRefused, match="^OPERATOR_SESSION_MISMATCH$"):
+        open_alice(TypingHuman(), account=renamed)  # same login and domain, another SID
+    with open(os.devnull, encoding="utf-8") as nul:
+        assert nul.isatty() is True and operator_module.windows_account.is_console(nul) is False
+    path = _bindings_file(tmp_path)
+    assert operator_cli.load_bindings(path)[ALICE].account.sid == mine.sid
+    subprocess.run(["icacls", str(path), "/grant", "*S-1-1-0:R"], capture_output=True, check=True)  # Everyone
+    with pytest.raises(operator_cli.OperatorCliError, match="^OPERATOR_BINDINGS_UNSAFE$"):
+        operator_cli.load_bindings(path)
+    monkeypatch.setattr(operator_module.windows_account, "token_account",
+                        lambda: operator_module.windows_account.TokenAccount("S-1-5-21-1", "two words", "PC"))
+    with pytest.raises(HumanDecisionRefused, match="^OPERATOR_PLATFORM_UNSUPPORTED$"):
+        current_os_account()  # a login the binding format cannot hold is a closed refusal, not a ValueError

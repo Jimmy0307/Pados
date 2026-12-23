@@ -72,6 +72,7 @@ function stageRuntime(name, stage, version) {
   const digest = treeDigest(path.join(stage, 'runtime'));
   if (digest.digest !== manifest.files.digest) throw new Error(`${name}: staged runtime does not match its manifest digest`);
   fs.copyFileSync(path.join(runtime, 'licenses', 'THIRD_PARTY_NOTICES.md'), path.join(stage, 'THIRD_PARTY_NOTICES.md'));
+  fs.copyFileSync(path.join(runtime, 'licenses', 'sbom.cdx.json'), path.join(stage, 'sbom.cdx.json'));
   fs.writeFileSync(path.join(stage, 'README.md'), [
     `# ${pkg.name}`, '',
     'Platform runtime for PADOS, installed automatically by `@pados-ai/cli` (do not depend on it directly).',

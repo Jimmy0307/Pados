@@ -8,6 +8,7 @@ __pycache__/
 *.tsbuildinfo
 .ruff_cache/
 .mypy_cache/
+.mypy_linux/
 coverage/
 web/coverage/
 build/
@@ -56,3 +57,5 @@ web/test-results/
 runtime/artifacts/p6_15_operator/
 runtime/artifacts/release/p6_10/clean_extract_20260711_1650/
 runtime/artifacts/release/p6_10/clean_extract_final_20260711_1655/
+/runtime/backups/
+/runtime/restored/

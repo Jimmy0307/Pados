@@ -199,7 +199,7 @@ def test_old_probe_is_flagged_stale(tmp_path: Path) -> None:
     (datetime.now(UTC) + timedelta(days=365)).isoformat(),  # future-dated (clock skew / tampered state)
     datetime.now().replace(tzinfo=None).isoformat(),  # naive timestamp
     "not-a-timestamp",
-])
+], ids=["future-year", "naive", "garbage"])
 def test_unverifiable_probe_time_is_never_treated_as_fresh(tmp_path: Path, probed_at: str) -> None:
     """FIXED: a future timestamp produced a negative age (fresh forever); a naive one crashed."""
     view = _visibility_with_probe(tmp_path, probed_at)

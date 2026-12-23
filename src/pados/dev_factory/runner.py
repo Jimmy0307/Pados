@@ -1,0 +1,378 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""The run loop: propose, check, review, repair, checkpoint, and ask when it cannot or must not decide.
+
+The unit of work is a Git tree id. It is computed before anything runs, the checks and the review each get their own
+verified export of it, and the commit is made from the id, so neither can influence what is committed. The saved state
+is what counts; the branch only follows it. An interrupted attempt counts as a failed one.
+"""
+from __future__ import annotations
+
+import shutil
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Protocol
+from uuid import uuid4
+
+from pados.config import Settings
+from pados.connectivity.storage import StoreLockTimeout, store_lock
+from pados.dev_factory import agents, conversation
+from pados.dev_factory.conversation import MAX_ROUNDS, Review, Shelf, Work, applied, parse, review_prompt, work_prompt
+from pados.dev_factory.journal import DONE, PENDING, REJECTED, WAITING, WORKING, Journal, with_task
+from pados.dev_factory.plan import Agent, FactoryError, Plan, Task, high_risk, reviewer_of
+from pados.dev_factory.sandbox import Limits, Sandbox, SandboxResult, Toolchain
+from pados.dev_factory.sandbox.toolchain import prepare
+from pados.dev_factory.tree import MAX_DIFF_CHARS, Export, Repository, outside, secret_shaped
+from pados.enterprise.classification import DataClassification, parse_classification
+from pados.execution.context import redact
+
+AgentCall = Callable[..., agents.AgentResult]
+OPTIONS = {"HIGH_RISK_RESULT": ("ACCEPT", "RETRY", "REJECT"), "ATTEMPTS_EXHAUSTED": ("RETRY", "REJECT"),
+           "RESULT_NO_LONGER_APPLIES": ("RETRY", "REJECT")}
+
+
+class CheckSandbox(Protocol):
+    @property
+    def toolchain(self) -> Toolchain: ...
+    def __enter__(self) -> Any: ...
+    def __exit__(self, *_: object) -> None: ...
+    def prepare_tree(self, tree: Path) -> None: ...
+    def run(self, argv: Sequence[str], tree: Path, *, limits: Limits, timeout: float) -> SandboxResult: ...
+    def verify(self, secrets: Sequence[Path]) -> None: ...
+
+
+class _BudgetSpent(Exception):
+    pass
+
+
+class _Rejected(Exception):
+    """The attempt failed; the text tells the worker what to repair. ``change`` is what it had proposed."""
+
+    def __init__(self, problem: str, change: str | None = None) -> None:
+        super().__init__(problem)
+        self.problem, self.change = problem, change
+
+
+def egress_allowed(plan: Plan, settings: Settings) -> None:
+    """Both agents are cloud services and may ask for any file: the repository's classification decides."""
+    ceiling = parse_classification(settings.product_loop_cloud_max_classification or "PUBLIC")
+    if ceiling is DataClassification.RESTRICTED or not ceiling.permits(plan.classification):
+        raise FactoryError("CLOUD_EGRESS_CLASSIFICATION_REFUSED")
+
+
+class Factory:
+    def __init__(self, directory: Path, settings: Settings, *, agent: AgentCall | None = None,
+                 sandbox: Callable[[Plan, Path], CheckSandbox] | None = None) -> None:
+        self.journal, self.settings = Journal(directory), settings
+        self._agent, self._sandbox_for = agent, sandbox or self._system_sandbox
+        self._work = directory.parent.parent / "factory-work" / directory.name  # apart from the run's records
+
+    def _system_sandbox(self, plan: Plan, work: Path) -> CheckSandbox:
+        toolchain = prepare(plan.python, work.parent.parent / "factory-toolchains")
+        return Sandbox(f"pados.factory.{self.journal.directory.name}", toolchain, work / "scratch")
+
+    # -- lifecycle -----------------------------------------------------------------------------------------------
+    def start(self, plan: Plan, *, approved_digest: str, approved_by: str) -> None:
+        if approved_digest != plan.digest:
+            raise FactoryError("PLAN_NOT_APPROVED")
+        egress_allowed(plan, self.settings)
+        self.journal.create(plan, {"digest": approved_digest, "by": approved_by})
+
+    @contextmanager
+    def _active(self) -> Iterator[Plan]:
+        """One process at a time, with the plan as approved."""
+        try:
+            with store_lock(self.journal.lock, timeout=1.0):
+                yield self.journal.plan()
+        except StoreLockTimeout:
+            raise FactoryError("RUN_ALREADY_ACTIVE") from None
+
+    @contextmanager
+    def _checking(self, plan: Plan, repository: Repository) -> Iterator[CheckSandbox]:
+        """A sandbox whose boundary was just tested against this run's real repository and records."""
+        with self._sandbox_for(plan, self._work) as sandbox:
+            targets = [repository.git_dir / "HEAD", repository.git_dir / "config", self.journal.directory / "state.json",
+                       Path.home() / ".gitconfig"]
+            sandbox.verify([item for item in targets if item.is_file()])
+            self.journal.event("SANDBOX_VERIFIED")
+            yield sandbox
+
+    def advance(self) -> dict[str, Any]:
+        """Work until every task is finished or waits for a person."""
+        with self._active() as plan:
+            egress_allowed(plan, self.settings)
+            repository = self._repository(plan)
+            self._recover(plan)
+            if self._next(plan) is None:
+                return self.summary()
+            self._inspect_agents()
+            with self._checking(plan, repository) as sandbox:
+                try:
+                    while (task := self._next(plan)) is not None:
+                        self._attempt(plan, task, repository, sandbox)
+                except _BudgetSpent:
+                    self.journal.event("AGENT_BUDGET_SPENT")
+            return self.summary()
+
+    def _inspect_agents(self) -> None:
+        if self._agent is None:
+            agents.inspect_codex()
+            self.journal.event("AGENTS_HAVE_NO_TOOLS", detail=f"{agents.installed('CODEX')}; {agents.installed('CLAUDE_CODE')}")
+
+    def _repository(self, plan: Plan) -> Repository:
+        """The repository, with the run's branch where the state says it is."""
+        repository = Repository.open(Path(plan.repository), self.journal.directory.name, self.journal.directory)
+        state = self.journal.state()
+        if state["branch"] is None:
+            repository.tree_of(plan.base)
+            state = self.journal.save({**state, "branch": repository.branch})
+        self._follow(repository, state["checkpoint"])
+        return repository
+
+    def _follow(self, repository: Repository, checkpoint: str) -> None:
+        """Bring the branch up to the checkpoint. A branch somebody else moved is left alone and reported."""
+        now = repository.ref(repository.branch)
+        if now == checkpoint:
+            return
+        earlier = {self.journal.plan().base, *(str(item["commit"]) for item in self.journal.state()["tasks"].values()
+                                               if item.get("commit"))}
+        if now is not None and now not in earlier:
+            raise FactoryError("RUN_BRANCH_MOVED")
+        repository.point(repository.branch, checkpoint, expected=now)
+
+    def _recover(self, plan: Plan) -> None:
+        """An attempt that was interrupted counts, so that a crash can never cause endless attempts."""
+        shutil.rmtree(self._work / "exports", ignore_errors=True)
+        for task in plan.tasks:
+            item = self.journal.state()["tasks"][task.task_id]
+            if item["status"] == WORKING:
+                self._failed(plan, task, item["attempts"], "The previous attempt was interrupted.", None)
+
+    def _next(self, plan: Plan) -> Task | None:
+        tasks = self.journal.state()["tasks"]
+        return next((task for task in plan.tasks if tasks[task.task_id]["status"] == PENDING
+                     and all(tasks[item]["status"] == DONE for item in task.depends_on)), None)
+
+    # -- one attempt --------------------------------------------------------------------------------------------
+    def _attempt(self, plan: Plan, task: Task, repository: Repository, sandbox: CheckSandbox) -> None:
+        state = self.journal.state()
+        number, checkpoint = state["tasks"][task.task_id]["attempts"] + 1, state["checkpoint"]
+        self.journal.save(with_task(state, task.task_id, status=WORKING, attempts=number))
+        self.journal.event("ATTEMPT_STARTED", task_id=task.task_id, detail=f"{number} {task.worker}")
+        try:
+            tree = self._produce(plan, task, repository, sandbox, repository.tree_of(checkpoint), f"{task.task_id}-{number}")
+        except _Rejected as exc:
+            self._failed(plan, task, number, exc.problem, exc.change)
+            return
+        except _BudgetSpent:
+            self.journal.save(with_task(self.journal.state(), task.task_id, status=PENDING, attempts=number - 1))
+            raise
+        commit = repository.commit(tree, checkpoint, self._message(task))
+        if high_risk(task):
+            branch = f"{repository.branch.removesuffix('/main')}/{task.task_id}"
+            repository.point(branch, commit, expected=repository.ref(branch))
+            self._ask(task, "HIGH_RISK_RESULT", "The change passed its checks and review, but its risk needs a person. "
+                      "Accept it?", commit=commit, tree=tree, branch=branch)
+        else:
+            self._accept(task, repository, commit)
+
+    def _message(self, task: Task) -> str:
+        return (f"{task.task_id}: {task.objective.splitlines()[0][:100]}\n\n"
+                f"Worker: {task.worker}. Reviewer: {reviewer_of(task)}. Run: {self.journal.directory.name}.\n")
+
+    def _produce(self, plan: Plan, task: Task, repository: Repository, sandbox: CheckSandbox, base: str, name: str) -> str:
+        """The id of a tree that passed its checks and an independent review; ``_Rejected`` otherwise."""
+        shelf = Shelf(repository, base)
+        edits = self._propose(plan, task, shelf)
+        try:
+            changes = applied(shelf, edits)
+            tree = repository.candidate(base, changes)
+        except conversation.EditRefused as exc:
+            raise _Rejected(str(exc)) from None
+        except FactoryError as exc:
+            if exc.code not in ("CHANGE_PATH_UNSAFE", "TREE_PATH_UNSAFE", "GIT_UPDATE_INDEX_FAILED"):
+                raise
+            raise _Rejected("A path in the change is not allowed (reserved, too long, or differs from another only in case).") from None
+        changed, diff = repository.changed(base, tree), repository.diff(base, tree)
+        if not changed:
+            raise _Rejected("The change has no effect.")
+        if stray := outside(changed, task.paths):
+            raise _Rejected("Files outside the allowed paths were changed: " + ", ".join(stray[:20]))
+        if secret_shaped([content for content in changes.values() if content]):
+            raise _Rejected("The change contains text shaped like a credential.")
+        if len(diff) > MAX_DIFF_CHARS:
+            raise _Rejected("The change is too large to be reviewed completely. Make it smaller.")
+        self.journal.event("CANDIDATE", task_id=task.task_id, detail=tree)
+        self._check(plan, task, repository, sandbox, tree, name, diff)
+        self._review(plan, task, repository, tree, diff, name)
+        return tree
+
+    def _propose(self, plan: Plan, task: Task, shelf: Shelf) -> tuple[conversation.Edit, ...]:
+        tasks = self.journal.state()["tasks"]
+        finished = [{"task_id": other.task_id, "objective": other.objective.splitlines()[0][:200]}
+                    for other in plan.tasks if tasks[other.task_id]["status"] == DONE]
+        shelf.show([path for path in shelf.listing() if not outside([path], task.paths)][:40])
+        for left in reversed(range(MAX_ROUNDS)):
+            prompt = work_prompt(plan, task, shelf, finished=finished, problem=tasks[task.task_id]["problem"],
+                                 previous=tasks[task.task_id].get("previous"), last_round=left == 0)
+            done = self._call(plan, task.worker, prompt)
+            if not done.ok:
+                raise _Rejected(f"The worker did not finish: {done.failure}.")
+            work = parse(Work, done.answer)
+            if work is None:
+                raise _Rejected("The worker's answer was not the requested JSON.")
+            if work.edits:
+                return work.edits
+            if work.cannot or not (work.read or work.search):
+                raise _Rejected("The worker changed nothing. It said: " + redact(work.cannot or "nothing")[:1500])
+            shelf.supply(work.read, work.search)
+        raise _Rejected("The worker kept asking for files and proposed nothing.")
+
+    @contextmanager
+    def _exported(self, repository: Repository, tree: str, prepare_tree: Callable[[Path], None]) -> Iterator[Export]:
+        """A clean directory with exactly ``tree``, removed afterwards."""
+        directory = self._work / "exports" / uuid4().hex[:12] / "tree"
+        try:
+            prepare_tree(directory)
+            try:
+                export = repository.export(tree, directory)
+            except FactoryError as exc:
+                if exc.code != "EXPORT_NOT_WRITTEN":
+                    raise
+                raise _Rejected("The change has a path that cannot be written on this system.") from None
+            yield export
+        finally:
+            shutil.rmtree(directory.parent, ignore_errors=True)  # does not follow links or junctions
+
+    def _check(self, plan: Plan, task: Task, repository: Repository, sandbox: CheckSandbox, tree: str, name: str,
+               diff: str | None) -> None:
+        """Every check starts from its own export, so one check cannot prepare the ground for another."""
+        for position, check in enumerate(task.checks):
+            argv, timeout = plan.argv(check, python=sandbox.toolchain.python)
+            with self._exported(repository, tree, sandbox.prepare_tree) as export:
+                done = sandbox.run(argv, export.directory, limits=Limits(memory_bytes=plan.check_memory_mib * 1024**2),
+                                   timeout=timeout)
+            output = redact(done.output.decode("utf-8", "replace"))
+            self.journal.evidence(f"{name}-check-{position}", {
+                "check": check, "argv": argv, "tree": tree, "export_sha256": export.manifest, "exit_code": done.exit_code,
+                "stopped": done.stopped, "processes_ended": done.processes_ended, "output": output[-20_000:]})
+            passed = done.exit_code == 0
+            self.journal.event("CHECK_PASSED" if passed else "CHECK_FAILED", task_id=task.task_id, detail=f"{check} {tree}")
+            if not passed:
+                raise _Rejected(f"The check '{check}' failed ({done.stopped or f'exit code {done.exit_code}'}):\n{output[-6000:]}", diff)
+
+    def _review(self, plan: Plan, task: Task, repository: Repository, tree: str, diff: str, name: str) -> None:
+        def plain(directory: Path) -> None:
+            directory.mkdir(parents=True)
+
+        reviewer = reviewer_of(task)
+        with self._exported(repository, tree, plain) as export:
+            shelf, review, failure = Shelf(repository, tree, export), None, None
+            for left in reversed(range(MAX_ROUNDS)):
+                answer = self._call(plan, reviewer, review_prompt(task, shelf, diff, last_round=left == 0))
+                review, failure = parse(Review, answer.answer) if answer.ok else None, answer.failure
+                if review is None or review.verdict or not (review.read or review.search):
+                    break
+                shelf.supply(review.read, review.search)
+        usable = review is not None and review.usable
+        self.journal.evidence(f"{name}-review", {"reviewer": reviewer, "tree": tree, "export_sha256": export.manifest,
+                                                 "failure": failure, "review": review.model_dump(mode="json") if review else None})
+        if review is None or not usable:
+            self.journal.event("REVIEW_UNUSABLE", task_id=task.task_id, detail=failure or "")
+            raise _Rejected(f"The independent review by {reviewer} gave no usable verdict ({failure or 'invalid answer'}).", diff)
+        self.journal.event(f"REVIEW_{review.verdict}", task_id=task.task_id, detail=f"{reviewer} {tree}")
+        if review.blocking:
+            raise _Rejected("The independent review requires changes:\n" + "\n".join(
+                f"- {item.file}: {item.problem}" for item in review.blocking), diff)
+
+    def _call(self, plan: Plan, agent: Agent, prompt: str) -> agents.AgentResult:
+        state = self.journal.state()
+        if state["agent_calls"] >= plan.max_agent_calls:
+            raise _BudgetSpent
+        self.journal.save({**state, "agent_calls": state["agent_calls"] + 1})
+        return (self._agent or agents.call)(agent, prompt, timeout=plan.agent_timeout_seconds)
+
+    # -- outcomes ----------------------------------------------------------------------------------------------
+    def _accept(self, task: Task, repository: Repository, commit: str, **state_change: Any) -> None:
+        """One save makes the result, and a decision that led to it, final. The branch follows."""
+        state = {**self.journal.state(), **state_change, "checkpoint": commit}
+        self.journal.save(with_task(state, task.task_id, status=DONE, commit=commit, problem=None, previous=None))
+        self.journal.event("TASK_DONE", task_id=task.task_id, detail=commit)
+        self._follow(repository, commit)
+
+    def _failed(self, plan: Plan, task: Task, number: int, problem: str, change: str | None) -> None:
+        state = with_task(self.journal.state(), task.task_id, status=PENDING, problem=problem, previous=change)
+        used = number - state["tasks"][task.task_id].get("attempts_before_retry", 0)
+        self.journal.event("ATTEMPT_FAILED", task_id=task.task_id, detail=problem.splitlines()[0])
+        if used > plan.max_repairs:
+            self._ask(task, "ATTEMPTS_EXHAUSTED", f"{used} attempts failed. The last problem: {problem[:1500]}", state=state)
+        else:
+            self.journal.save(state)
+
+    def _ask(self, task: Task, kind: str, question: str, *, state: dict[str, Any] | None = None, **detail: str) -> None:
+        request = {"decision_id": uuid4().hex[:12], "task_id": task.task_id, "kind": kind, "question": question,
+                   "options": list(OPTIONS[kind]), "answer": None, **detail}
+        state = with_task(state or self.journal.state(), task.task_id, status=WAITING)
+        self.journal.save({**state, "decisions": [*state["decisions"], request]})
+        self.journal.event("DECISION_REQUESTED", task_id=task.task_id, detail=f"{request['decision_id']} {kind}")
+
+    def decide(self, decision_id: str, answer: str, *, decided_by: str, reason: str) -> dict[str, Any]:
+        """Record a person's answer together with its effect. Only the operator command calls this, after a typed
+        confirmation. If it is interrupted, the request is still open."""
+        with self._active() as plan:
+            state = self.journal.state()
+            request = next((item for item in state["decisions"] if item["decision_id"] == decision_id), None)
+            if request is None or request["answer"] is not None:
+                raise FactoryError("DECISION_NOT_OPEN")
+            if answer not in request["options"]:
+                raise FactoryError("DECISION_OPTION_INVALID")
+            task = next(item for item in plan.tasks if item.task_id == request["task_id"])
+            answered = {**request, "answer": answer, "decided_by": decided_by, "reason": reason[:1000]}
+            state = {**state, "decisions": [answered if item is request else item for item in state["decisions"]]}
+            item = state["tasks"][task.task_id]
+            if answer == "ACCEPT":
+                self._take(plan, task, state, str(request["commit"]), str(request["tree"]))
+            elif answer == "RETRY":
+                note = f"A person asked for another attempt: {reason}" if reason else item["problem"]
+                self.journal.save(with_task(state, task.task_id, status=PENDING, attempts_before_retry=item["attempts"], problem=note))
+            else:
+                self.journal.save(with_task(state, task.task_id, status=REJECTED))
+            self.journal.event("DECISION_RECORDED", task_id=task.task_id, detail=f"{decision_id} {answer} {decided_by}")
+            return self.summary()
+
+    def _take(self, plan: Plan, task: Task, state: dict[str, Any], commit: str, reviewed: str) -> None:
+        """Put an accepted change on the newest checkpoint. If that gives a tree nobody has seen, it must pass its checks
+        and an independent review like any other candidate."""
+        repository = self._repository(plan)
+        if repository.tree_of(commit) != reviewed:
+            raise FactoryError("COMMIT_NOT_THE_CANDIDATE")
+        problem, tree = None, repository.merged(state["checkpoint"], commit)
+        if tree is None:
+            problem = "The accepted change conflicts with later work. Do it again?"
+        elif tree != reviewed:
+            try:
+                with self._checking(plan, repository) as sandbox:
+                    self._check(plan, task, repository, sandbox, tree, f"{task.task_id}-accepted", None)
+                self._inspect_agents()
+                diff = repository.diff(repository.tree_of(state["checkpoint"]), tree)
+                self._review(plan, task, repository, tree, diff, f"{task.task_id}-accepted")
+            except _Rejected as exc:
+                problem = f"The accepted change does not hold on the newer branch: {exc.problem[:1000]}\nDo it again?"
+            except _BudgetSpent:
+                raise FactoryError("AGENT_BUDGET_SPENT") from None
+            state = {**state, "agent_calls": self.journal.state()["agent_calls"]}
+        if problem or tree is None:
+            self._ask(task, "RESULT_NO_LONGER_APPLIES", str(problem), state=state)
+            return
+        self._accept(task, repository, repository.commit(tree, state["checkpoint"], self._message(task)),
+                     decisions=state["decisions"])
+
+    def summary(self) -> dict[str, Any]:
+        """Where the run stands. FINISHED means ready for a person to review the branch, not accepted by one."""
+        state = self.journal.state()
+        statuses = {name: item["status"] for name, item in state["tasks"].items()}
+        pending = [item for item in state["decisions"] if item["answer"] is None]
+        finished = all(status == DONE for status in statuses.values())
+        return {"run_id": self.journal.directory.name, "status": "FINISHED_FOR_HUMAN_REVIEW" if finished
+                else "WAITING_FOR_DECISION" if pending else "STOPPED", "tasks": statuses, "decisions": pending,
+                "agent_calls": state["agent_calls"], "branch": state["branch"], "merged": False}  # there is no merge or push

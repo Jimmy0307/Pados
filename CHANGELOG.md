@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+### Final convergence sprint 2026-12-23 (branch `feat/final-convergence-sprint-20261223`)
+
+- Development factory (`pados factory draft | show | start | run | status | decide`): a local model drafts a plan, a
+  person approves it, Codex and Claude Code work and review each other, checks run in a sandbox, HIGH risk results wait
+  for a person. Never merges or pushes. Two independent security reviews; all findings above "low" are fixed.
+- Local AI in the Control Center: "Summarize a text" runs the authorized local model and shows an unverified draft that
+  cannot be submitted for acceptance. New `pados model list | register | authorize | revoke`; authorizing needs a person
+  at a terminal. The model prompt now carries the text of the approved request (it only had the step title).
+- Files capability pack: governed reading of Office, spreadsheet, code and Git data (`docs/packs/files/`).
+- Local runtime: a circuit breaker per Ollama endpoint (`LOCAL_RUNTIME_CIRCUIT_OPEN`), and answers to a constrained JSON
+  request are validated against their schema.
+- Remote: the `malware_scanner` setting was accepted and ignored. It now runs ClamAV, and an unsupported value or a scan
+  without a verdict is refused.
+- Restoring a backup set works when the PostgreSQL client programs are 17 or newer and the server is older (found by
+  the hosted CI: client 18, server 16).
+- `/health/ready` reports whether each configured optional projection loads (component C17). Prometheus alert rules in
+  `deploy/observability/pados-alerts.yml`, not yet loaded by a real Prometheus.
+- Linux launcher `scripts/linux/start-pados.sh`; a CycloneDX SBOM in every npm runtime package.
+- Dependencies: pypdf 7 and fastembed 0.10 are allowed (the content of PR #40 and #41). The locks move to pypdf
+  7.4.2, vite 7.3.8, vitest 4.1.12 and jsdom 29.1.1, for the alerts listed in the security register.
+- New setting `PADOS_PRODUCT_LOOP_CODEX_UNELEVATED_SANDBOX` (off): lets the product loop's Codex write its workspace on
+  Windows, with the disclosed limits of that sandbox.
+- Earlier commits of this sprint: Job Object isolation for OCR and PDF workers, Windows SID operators, lease renewal,
+  transient corpus retry, exclusive inference mode, reranker in SHADOW, product backup and restore scripts.
+
 ### Windows launcher, zh-TW operating guide and product acceptance report (docs PR on the #35–#38 stack)
 
 - `scripts/windows/Start-PADOS.ps1` (and `Start-PADOS.cmd`), Windows PowerShell 5.1:

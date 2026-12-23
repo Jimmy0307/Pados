@@ -3,7 +3,6 @@ with a WAN-only adapter, forged report evidence - and the fixture OCR adapter is
 from __future__ import annotations
 
 import dataclasses
-import sys
 import hashlib
 from collections.abc import Mapping
 from pathlib import Path
@@ -163,11 +162,7 @@ class _Delegate:
 def test_restricted_document_with_a_wan_only_adapter_is_infeasible(tmp_path: Path) -> None:
     fab = pipeline(tmp_path, classification=DataClassification.RESTRICTED, include_model_explanation=False)
     local_plan = fab.planner().plan(fab.task())
-    if sys.platform == "win32":  # OCR containment is intentionally unavailable pending Windows UAT.
-        assert local_plan.infeasible_codes == (
-            "preprocess:NO_FEASIBLE_CANDIDATE", "recognize:NO_FEASIBLE_CANDIDATE")
-    else:
-        assert local_plan.feasible  # the local pipeline accepts RESTRICTED input
+    assert local_plan.feasible  # the local pipeline accepts RESTRICTED input
     fab.wiring.registry.register_capability(explanation_capability(NetworkRequirement.WAN_REQUIRED),
                                             operator=OPERATOR)
     cloud = ModelExplanationAdapter(_Generator(), max_classification=DataClassification.INTERNAL,
@@ -180,9 +175,6 @@ def test_restricted_document_with_a_wan_only_adapter_is_infeasible(tmp_path: Pat
         task = fab.task(task_type=CLOUD, network_policy=network)
         plan = fab.planner(inference=_Delegate()).plan(task)
         expected_infeasible = ("explain:NO_FEASIBLE_CANDIDATE",)
-        if sys.platform == "win32":
-            expected_infeasible = ("preprocess:NO_FEASIBLE_CANDIDATE", "recognize:NO_FEASIBLE_CANDIDATE",
-                                   *expected_infeasible)
         assert plan.status is PlanStatus.INFEASIBLE and plan.infeasible_codes == expected_infeasible
         explain = next(stage for stage in plan.stages if stage.stage_id == "explain")
         assert [(c.adapter_id, c.code) for c in explain.candidates] == [

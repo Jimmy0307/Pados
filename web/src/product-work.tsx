@@ -6,17 +6,17 @@
 // backend recorded that decision; the control plane's refusal (RESULT_ACCEPTANCE_REQUIRES_STEP_UP) is guidance here.
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactElement } from "react";
 import { formatDate, shortId } from "./api";
-import { hasControlAuth, type ControlAuth } from "./control-auth";
+import { hasControlAuth, isOperatorAuth, type ControlAuth } from "./control-auth";
 import { isSessionLost } from "./identity";
 import { useT } from "./i18n";
 import { pageHref } from "./page-links";
 import {
-  controlLoop, createCapturedRequest, decide, getLoop, listProjects, loadEvidence, loopEvents, projectWork, proposePlan,
+  controlLoop, createCapturedRequest, decide, getLoop, listProjects, loadEvidence, loopEvents, projectWork, projectWorkers, proposePlan,
   startApprovedPlan, stepLoop, submitCandidate, type Approval, type Candidate, type Evidence, type Loop, type WorkRequest,
 } from "./product-api";
 import {
-  CAPABILITY_OPTIONS, CHECK_CAPABILITY, CHECK_COMMAND, buildPlanTemplate, canMakePlan, candidateState, isStopped, loopPhase, newKey,
-  parseProbeReport, rootGoalId, stepUpState, type PlanTemplate,
+  CHECK_CAPABILITY, CHECK_COMMAND, SUMMARY_CAPABILITY, buildPlanTemplate, canMakePlan, candidateState, capabilityOptions, isDraftRun, isModelAnswer, isStopped, loopPhase, newKey,
+  parseDraft, parseProbeReport, rootGoalId, stepUpState, type PlanTemplate,
 } from "./product-flow";
 import { useLoad } from "./product-load";
 import { Blocked, Chip, Completed, Disabled, Failed, Loading, Section } from "./product-ui";
@@ -67,7 +67,16 @@ function Compose({ auth, onSessionLost, draft, onDraft, notice, onPlanned }: Acc
   const [key, setKey] = useState(() => newKey("web-work"));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const option = CAPABILITY_OPTIONS.find((item) => item.id === draft.capability) || CAPABILITY_OPTIONS[0];
+  const workers = useLoad(draft.projectId ? () => projectWorkers(auth, draft.projectId) : null, [auth, draft.projectId], onSessionLost);
+  const options = capabilityOptions(workers.loading ? null : workers.data?.workers);
+  const option = options.find((item) => item.id === draft.capability) || options[0];
+  const summary = option.id === SUMMARY_CAPABILITY;
+  /** The prefilled example belongs to one capability; words the person typed are kept. */
+  function choose(capability: string): void {
+    const example = (id: string) => id === SUMMARY_CAPABILITY ? { title: t("work.summaryTitle"), text: "" } : { title: t("work.defaultTitle"), text: t("work.defaultText") };
+    const before = example(draft.capability), after = example(capability);
+    onDraft({ ...draft, capability, title: draft.title === before.title ? after.title : draft.title, text: draft.text === before.text ? after.text : draft.text });
+  }
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
     setBusy(true);
@@ -76,7 +85,7 @@ function Compose({ auth, onSessionLost, draft, onDraft, notice, onPlanned }: Acc
       const { work_request: request } = await createCapturedRequest(auth, draft.projectId, draft.title, draft.text, option.id, key);
       const goal = rootGoalId(request.body);
       if (!goal) throw new Error("TASK_ENVELOPE_NOT_CAPTURED");
-      const plan = buildPlanTemplate({ projectId: draft.projectId, requestId: request.id, rootGoalId: goal, title: draft.title, text: draft.text });
+      const plan = buildPlanTemplate({ projectId: draft.projectId, requestId: request.id, rootGoalId: goal, title: draft.title, text: draft.text }, option.id);
       const { approval } = await proposePlan(auth, draft.projectId, plan, newKey("web-plan"));
       const folder = projects.data?.projects.find((p) => p.id === draft.projectId)?.root_path?.split(/[\\/]/).pop() || "";
       setKey(newKey("web-work"));
@@ -93,18 +102,19 @@ function Compose({ auth, onSessionLost, draft, onDraft, notice, onPlanned }: Acc
     {notice && <Blocked message={t(notice)} />}
     {projects.loading && <Loading />}
     {Boolean(projects.error) && <Failed error={projects.error} onRetry={projects.reload} />}
+    {Boolean(workers.error) && <Failed error={workers.error} onRetry={workers.reload} />}
     {projects.data && list.length === 0 && <Disabled reason={t("work.noProjects")} />}
     <form className="control-form" aria-label={t("work.title")} onSubmit={(event) => void submit(event)}>
       <label>{t("work.project")}<select className="control-input" name="project" required value={draft.projectId} onChange={(e) => onDraft({ ...draft, projectId: e.target.value })}>
         <option value="">{t("work.chooseProject")}</option>{list.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
       <fieldset className="product-capabilities"><legend>{t("work.capability")}</legend>
-        {CAPABILITY_OPTIONS.map((item) => <label key={item.id} className={item.available ? "" : "product-unavailable"}>
+        {options.map((item) => <label key={item.id} className={item.available ? "" : "product-unavailable"}>
           <input type="radio" name="capability" value={item.id} checked={draft.capability === item.id} disabled={!item.available}
-            onChange={() => onDraft({ ...draft, capability: item.id })} /> {t(item.labelKey)}
-          {!item.available && <small> — {t("work.cap.unavailable")}</small>}</label>)}
-        <small className="control-muted">{t("work.cap.check.help")}</small></fieldset>
+            onChange={() => choose(item.id)} /> {t(item.labelKey)}
+          {!item.available && !(item.id === SUMMARY_CAPABILITY && (workers.loading || workers.error)) && <small> — {t(item.id === SUMMARY_CAPABILITY ? draft.projectId ? "work.cap.summarize.unavailable" : "work.cap.summarize.chooseProject" : "work.cap.unavailable")}</small>}</label>)}
+        <small className="control-muted">{t(summary ? "work.cap.summarize.help" : "work.cap.check.help")}</small></fieldset>
       <label>{t("work.requestTitle")}<input className="control-input" name="title" required maxLength={300} value={draft.title} onChange={(e) => onDraft({ ...draft, title: e.target.value })} /></label>
-      <label>{t("work.requestText")}<textarea className="control-input" name="text" required rows={4} maxLength={1600} value={draft.text} onChange={(e) => onDraft({ ...draft, text: e.target.value })} /></label>
+      <label>{t(summary ? "work.summaryText" : "work.requestText")}<textarea className="control-input" name="text" required rows={4} maxLength={1600} value={draft.text} onChange={(e) => onDraft({ ...draft, text: e.target.value })} /></label>
       <button className="control-button product-primary" type="submit" disabled={!canMakePlan({ projects: projects.data?.projects, projectId: draft.projectId, available: option.available, busy })}>{busy ? t("state.loading") : t("work.makePlan")}</button>
     </form>
     {Boolean(error) && <Failed error={error} />}
@@ -138,15 +148,16 @@ function PlanReview({ auth, onSessionLost, stage, onRevised, onRejected, onStart
     }
   }
   const pending = approval.status === "PENDING";
+  const summary = stage.plan.capability === SUMMARY_CAPABILITY;
   return <Section title={t("work.plan")} testId="work-plan">
-    <p className="product-badge" data-testid="plan-source">{t("work.plan.source")}</p>
-    <p className="control-muted">{t("work.plan.sourceHelp")}</p>
+    <p className="product-badge" data-testid="plan-source">{t(summary ? "work.plan.sourceModel" : "work.plan.source")}</p>
+    <p className="control-muted">{t(summary ? "work.plan.sourceModelHelp" : "work.plan.sourceHelp")}</p>
     <dl className="control-details">
       <div><dt>{t("work.plan.actions")}</dt><dd><ol className="product-steps">{stage.plan.steps.map((step) =>
-        <li key={String(step.sequence)}>{t("work.plan.step", { n: String(step.sequence), command: CHECK_COMMAND })}
+        <li key={String(step.sequence)}>{t(summary ? "work.plan.stepSummary" : "work.plan.step", { n: String(step.sequence), command: CHECK_COMMAND })}
           <small> · {String(step.required_capability)} · {stage.plan.allowedActions.join(", ")}</small></li>)}</ol></dd></div>
       <div><dt>{t("work.plan.risk")}</dt><dd><Chip value={stage.plan.risk} /></dd></div>
-      <div><dt>{t("work.plan.scope")}</dt><dd>{t("work.plan.scopeValue", { folder: stage.folder || "—" })}</dd></div>
+      <div><dt>{t("work.plan.scope")}</dt><dd>{summary ? t("work.plan.scopeSummary") : t("work.plan.scopeValue", { folder: stage.folder || "—" })}</dd></div>
       <div><dt>WORK_ROUTE</dt><dd>{t("work.plan.approval", { status: approval.status })} · <small>{shortId(approval.id)}</small></dd></div>
     </dl>
     <div className="product-actions">
@@ -206,34 +217,39 @@ function RunPanel({ auth, onSessionLost, loopId, onCheckAgain, onOpenProject }: 
       {phase === "paused" && <Blocked message={t("work.run.paused")} />}
       {phase === "cancelled" && <Completed message={t("work.run.cancelled")} />}
       <div className="product-actions">
-        <button className="control-button" type="button" disabled={phase !== "running"} onClick={() => void control("pause")}>{t("work.run.pause")}</button>
-        <button className="control-button" type="button" disabled={phase !== "paused"} onClick={() => void control("resume")}>{t("work.run.resume")}</button>
+        {isOperatorAuth(auth) && <>
+          <button className="control-button" type="button" disabled={phase !== "running"} onClick={() => void control("pause")}>{t("work.run.pause")}</button>
+          <button className="control-button" type="button" disabled={phase !== "paused"} onClick={() => void control("resume")}>{t("work.run.resume")}</button>
+        </>}
         <button className="control-button" type="button" disabled={!["running", "paused", "waiting_human", "blocked"].includes(phase)} onClick={() => void control("cancel")}>{t("work.run.cancel")}</button>
       </div>
       <h3>{t("work.run.log")}</h3>
       <ul className="product-log" data-testid="loop-log">{events.map((event, index) => <li key={index}><code>{event.event_type}</code> <small>{formatDate(event.event_time)}</small></li>)}</ul>
       {Boolean(error) && <Failed error={error} onRetry={() => { setError(null); steps.current = 0; void refresh(); }} />}
     </Section>
-    {isStopped(loop.status) && phase !== "cancelled" && <EvidencePanel auth={auth} loopId={loopId} />}
+    {isStopped(loop.status) && phase !== "cancelled" && <EvidencePanel auth={auth} loopId={loopId} completed={phase === "completed"} />}
     {isStopped(loop.status) && projectId && <ResultPanel auth={auth} onSessionLost={onSessionLost} loop={loop} projectId={projectId}
       onCheckAgain={() => onCheckAgain(projectId)} onOpenProject={() => onOpenProject(projectId)} />}
   </>;
 }
 
-function EvidencePanel({ auth, loopId }: { auth: ControlAuth; loopId: string }): ReactElement {
+function EvidencePanel({ auth, loopId, completed }: { auth: ControlAuth; loopId: string; completed: boolean }): ReactElement {
   const t = useT();
   const evidence = useLoad<Evidence | null>(() => loadEvidence(auth, loopId), [auth, loopId]);
-  const report = parseProbeReport(evidence.data?.stderr?.content);
+  const draft = completed ? parseDraft(evidence.data?.stdout?.content) : null;
+  const report = draft ? null : parseProbeReport(evidence.data?.stderr?.content);
   return <Section title={t("work.evidence")} testId="work-evidence">
     {evidence.loading && <Loading />}
     {Boolean(evidence.error) && <Failed error={evidence.error} onRetry={evidence.reload} />}
+    {draft && <div data-testid="summary-draft"><strong>{t("work.evidence.draft")}</strong><p className="product-draft">{draft}</p>
+      <p className="control-muted">{t("work.evidence.draftHelp")}</p></div>}
     {report && report.broken.length > 0 && <div className="product-broken" data-testid="broken-links"><strong>{t("work.evidence.broken")}</strong>
       <ul>{report.broken.map((item) => <li key={`${item.file}->${item.target}`}><code>{t("work.evidence.brokenItem", item)}</code></li>)}</ul></div>}
     {report && report.broken.length === 0 && !report.error && <Completed message={t("work.evidence.none", { count: report.referencesChecked ?? 0, files: report.filesChecked ?? 0 })} />}
     {evidence.data && <details className="product-receipts" open><summary>{t("work.evidence.receipts")}</summary>
-      <p className="control-muted">job {shortId(evidence.data.jobId)} · {t("work.evidence.integrity", { integrity: evidence.data.stderr?.integrity || "—" })}</p>
+      <p className="control-muted">job {shortId(evidence.data.jobId)} · {t("work.evidence.integrity", { integrity: (evidence.data.stderr || evidence.data.stdout)?.integrity || "—" })}</p>
       <ul>{evidence.data.artifacts.map((artifact) => <li key={`${artifact.artifact_type}-${artifact.sha256}`}><code>{artifact.artifact_type}</code> <small>SHA-256 {artifact.sha256}</small></li>)}</ul>
-      {evidence.data.stdout && <pre className="product-pre">{evidence.data.stdout.content}</pre>}
+      {evidence.data.stdout && !isModelAnswer(evidence.data.stdout.content) && <pre className="product-pre">{evidence.data.stdout.content}</pre>}
     </details>}
   </Section>;
 }
@@ -261,9 +277,16 @@ function ResultPanel({ auth, onSessionLost, loop, projectId, onCheckAgain, onOpe
       setBusy(false);
     }
   }
+  const drafted = isDraftRun(work.data?.plans, loop.active_plan_id);
   const state = candidateState(row || (submitted ? { verification_status: submitted.verification_status, decision: null } : null));
   const stepUp = stepUpState(work.data?.step_up);
   const remote = pageHref("remote", import.meta.env.BASE_URL, { view: "actions" });
+  if (!work.data) return work.error ? <Failed error={work.error} onRetry={work.reload} /> : <Loading />;
+  if (drafted) return <Section title={t("work.draft.next")} testId="work-draft">
+    {phase === "completed" && <p>{t("work.draft.keep")}</p>}
+    {["failed", "blocked", "waiting_human"].includes(phase) && <Blocked message={`TaskLoop ${loop.status}`} next={t("work.failed.next")} />}
+    <div className="product-actions"><button className="control-button" type="button" onClick={onOpenProject}>{t("work.draft.open")}</button>
+      <button className="control-button" type="button" onClick={onCheckAgain}>{t("work.newRequest")}</button></div></Section>;
   return <Section title={t("work.candidate")} testId="work-result">
     {phase === "waiting_human" && <Blocked message={t("work.blocked.human")} next={t("work.blocked.next")}>
       <button className="control-button" type="button" onClick={onOpenProject}>{t("work.fixDocs")}</button>
@@ -271,7 +294,7 @@ function ResultPanel({ auth, onSessionLost, loop, projectId, onCheckAgain, onOpe
     {phase === "cancelled" && <div className="product-actions">
       <button className="control-button" type="button" onClick={onOpenProject}>{t("work.fixDocs")}</button>
       <button className="control-button" type="button" onClick={onCheckAgain}>{t("work.checkAgain")}</button></div>}
-    {(phase === "blocked" || phase === "failed") && <Blocked message={`TaskLoop ${loop.status}`} next={t("work.blocked.next")}>
+    {(phase === "blocked" || phase === "failed") && <Blocked message={`TaskLoop ${loop.status}`} next={t("work.failed.next")}>
       <button className="control-button" type="button" onClick={onCheckAgain}>{t("work.checkAgain")}</button></Blocked>}
     {!state && (phase === "completed"
       ? <button className="control-button product-primary" type="button" disabled={busy} onClick={() => void submit()}>{t("work.submit")}</button>

@@ -21,6 +21,13 @@ from pados.control.approval_subject import (
     load_bound_subject,
 )
 from pados.loop import scope_authority
+from pados.loop.continuity import (
+    execution_seconds,
+    lease_heartbeat,
+    reopen_last_step,
+    reopen_step,
+    without_open_failure,
+)
 from pados.loop.amendments import reconcile_residual_work, record_p6_10_execution_result
 from pados.loop.engine import (
     DecisionInput,
@@ -660,7 +667,7 @@ def _run_one_iteration(
             return _replay_decided_iteration(session, loop, dict(previous))
         # A code-shaped prefix becomes the error envelope's code; the rest tells the operator the state and what to do.
         raise ValueError(f"LOOP_NOT_RUNNING: the loop is {loop['status']}; only a RUNNING loop can step "
-                         "(resume a PAUSED loop; a finished or cancelled loop needs a new one)")
+                         "(resume a loop that is paused, waiting or recoverable; a finished one needs a new loop)")
     active_iteration = session.execute(
         text(
             """
@@ -705,6 +712,8 @@ def _run_one_iteration(
     ).mappings().first()
     if previous is not None:
         return _replay_decided_iteration(session, loop, dict(previous))
+    if execution_seconds(session, loop_id) >= int(loop["max_execution_seconds"]):
+        return _time_out_loop(session, loop)
     step = _select_ready_step(session, str(loop["active_plan_id"]))
     if step is None:
         states: Any = session.execute(
@@ -889,7 +898,8 @@ def _run_step(
         acting = None if deferred is None else _acting_owner(session, loop_id, owner_instance)
     if deferred is None or acting is None:
         return result
-    execute_routed_model_job(settings, deferred, session_factory=scope, fence=_lease_fence(loop_id, acting))
+    with lease_heartbeat(scope, settings, loop_id=loop_id, owner=acting):  # a call may outlast the lease
+        execute_routed_model_job(settings, deferred, session_factory=scope, fence=_lease_fence(loop_id, acting))
     with scope(settings) as session:
         return run_one_iteration(session, loop_id=loop_id, settings=settings, artifact_root=artifact_root,
                                  idempotency_key=f"{idempotency_key}:model-result", defer_model_execution=True,
@@ -986,11 +996,18 @@ def _complete_routed_iteration(
     delta = calculate_progress_delta(before, after)
     delta_id = _insert_delta(session, iteration_id, delta)
     no_progress, negative = _current_streaks(session, loop_id, delta.classification.value)
+    retry_policy = str(step["failure_policy"]) == "retry_transient"
+    judged = delta
+    if retry_policy and validation_status == "FAILED" and step_status in {StepStatus.FAILED, StepStatus.TIMED_OUT} \
+            and int(step["attempt_count"]) + 1 < _stop_policy_from_loop(loop).max_attempts_per_step:
+        # The approved plan allows this step another attempt: its own failure is not yet a regression of the loop.
+        # The recorded snapshot and delta keep the failure; only the decision sees it as still open.
+        judged, negative = calculate_progress_delta(before, without_open_failure(after)), 0
     decision, reason, next_status = decide_next_action(
         DecisionInput(
             validation_status=validation_status,
             step_status=step_status,
-            delta=delta,
+            delta=judged,
             all_success_criteria_met=_all_steps_passed(session, str(loop["active_plan_id"])),
             unresolved_blockers=after.blocker_count,
             attempt_number=int(step["attempt_count"]) + 1,
@@ -1000,8 +1017,8 @@ def _complete_routed_iteration(
             negative_progress_streak=negative,
             stop_policy=_stop_policy_from_loop(loop),
             external_dependency_missing=str(step["failure_policy"]) == "external_dependency_missing",
-            transient_failure=str(step["failure_policy"]) == "retry_transient",
-            retry_allowed=str(step["failure_policy"]) == "retry_transient",
+            transient_failure=retry_policy,
+            retry_allowed=retry_policy,
         )
     )
     if reapproval_required:
@@ -1022,6 +1039,8 @@ def _complete_routed_iteration(
         reason=reason,
         next_status=next_status,
     )
+    if decision == LoopDecision.RETRY_SAME_STEP:
+        reopen_step(session, str(step["id"]))
     return {
         "loop": get_loop(session, loop_id),
         "iteration_id": iteration_id,
@@ -1435,6 +1454,19 @@ def _persist_decision(
         _event(session, str(loop["id"]), str(loop["project_id"]), "LOOP_COMPLETED", {"iteration": iteration_number})
 
 
+def _time_out_loop(session: Session, loop: dict[str, Any]) -> dict[str, Any]:
+    """RUNNING -> TIMED_OUT: the iterations used up ``max_execution_seconds``; no further step is selected."""
+    reason = "execution time budget exhausted"
+    row = session.execute(
+        text("UPDATE task_loops SET status = 'TIMED_OUT', completed_at = now(), final_result = CAST(:result AS jsonb) "
+             "WHERE id = CAST(:id AS uuid) RETURNING *"),
+        {"id": str(loop["id"]), "result": _stable_json({"decision": "FAIL_TERMINAL", "reason": reason})},
+    ).mappings().one()
+    _event(session, str(loop["id"]), str(loop["project_id"]), "LOOP_TIMED_OUT", {"reason": reason})
+    return {"loop": dict(row), "decision": LoopDecision.FAIL_TERMINAL.value, "decision_reason": reason,
+            "status": LoopStatus.TIMED_OUT.value}
+
+
 def _complete_loop(session: Session, loop: dict[str, Any], reason: str) -> dict[str, Any]:
     row = session.execute(
         text(
@@ -1532,9 +1564,16 @@ def pause_loop(session: Session, loop_id: str) -> dict[str, Any]:
 
 
 def resume_loop(session: Session, loop_id: str) -> dict[str, Any]:
+    """An operator continues a loop that is paused, waiting for a person, or stopped by a recoverable failure.
+
+    The step that did not pass is selectable again. Nothing is approved here: the next step revalidates the approval
+    and its bindings first, and the attempt and iteration limits still count.
+    """
     row = _transitioned(session, "UPDATE task_loops SET status = 'RUNNING', paused_at = NULL "
-                        "WHERE id = CAST(:id AS uuid) AND status = 'PAUSED' RETURNING *", loop_id)
-    _event(session, loop_id, str(row["project_id"]), "LOOP_RESUMED", {})
+                        "WHERE id = CAST(:id AS uuid) AND status IN ('PAUSED', 'WAITING_HUMAN', 'FAILED_RECOVERABLE') "
+                        "RETURNING *", loop_id)
+    reopened = reopen_last_step(session, loop_id)
+    _event(session, loop_id, str(row["project_id"]), "LOOP_RESUMED", {"reopened_step_id": reopened} if reopened else {})
     return row
 
 

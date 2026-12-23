@@ -147,7 +147,7 @@
       "name": "Optional enterprise, connectivity and machine projections",
       "contract": {"path": "docs/remote/CONNECTIVITY_CLOSURE_V1.md", "heading": "Configuration"},
       "error_codes": ["PROVIDER_UNREACHABLE"],
-      "health": {"gap": "optional projections report degradation per adapter, not through the v1 health schema"},
+      "health": {"endpoint": "/health/ready", "source": "src/pados/api/app.py"},
       "failure_injection": [{"path": "tests/connectivity"}],
       "runbook": {"path": "docs/operations/RECOVERY_RUNBOOKS.md", "heading": "Optional projections"}
     }

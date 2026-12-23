@@ -6,21 +6,21 @@ import { HttpError } from "./http";
 import { DEFAULT_LOCALE, englishKeys, missingTranslations, translate } from "./i18n";
 import {
   CAPABILITY_OPTIONS, OPERATIONS, buildPlanTemplate, canMakePlan, candidateState, failureView, isStopped, loopPhase, markdownBlocks,
-  parseProbeReport, rootGoalId, stepUpState,
+  capabilityOptions, isDraftRun, isModelAnswer, parseDraft, parseProbeReport, rootGoalId, stepUpState,
 } from "./product-flow";
 
 describe("i18n", () => {
-  it("defaults to Traditional Chinese and falls back to English per key", () => {
+  it("defaults to Traditional Chinese, with every key in both languages", () => {
     expect(DEFAULT_LOCALE).toBe("zh-TW");
     expect(translate("zh-TW", "work.submit")).toBe("提交候選結果");
     expect(translate("en", "work.submit")).toBe("Submit result candidate");
-    expect(translate("zh-TW", "lang.switch")).toBe("中文 / English");  // not translated: English fallback
+    expect(translate("zh-TW", "lang.switch")).toBe("中文 / English");
     expect(translate("zh-TW", "projects.created", { name: "示範" })).toBe("已建立專案 示範。");
     expect(translate("en", "work.run.progress", { current: 1 })).toBe("Iteration 1 of at most {max}");
   });
 
-  it("translates every product message except the language switch", () => {
-    expect(missingTranslations("zh-TW")).toEqual(["lang.switch"]);
+  it("translates every message", () => {
+    expect(missingTranslations("zh-TW")).toEqual([]);
     expect(englishKeys().length).toBeGreaterThan(100);
     // The web boundary lint's forbidden words, built from fragments so this test itself stays lint-clean.
     const forbidden = new RegExp(["sec" + "ret", "pass" + "word", "creden" + "tial"].join("|"), "i");
@@ -53,7 +53,44 @@ describe("plan template", () => {
     expect(plan.goal.objective.length).toBeLessThanOrEqual(1000);
   });
 
-  it("offers only the deterministic check as runnable", () => {
+  it("sends the summary to the local model only, with no command and no other capability", () => {
+    const summary = buildPlanTemplate({ projectId: "p1", requestId: "r1", rootGoalId: "goal-root:abc", title: "摘要", text: "一段文字" }, "SUMMARIZE");
+    expect(summary.subject).toMatchObject({ project_id: "p1", request_id: "r1", actor: { surfaces: ["TASK_LOOP"], worker_types: ["OLLAMA"] },
+      operations: [{ step_sequence: 1, capability_id: "SUMMARIZE", command_id: null, max_risk_level: "LOW" }] });
+    expect(summary.steps).toHaveLength(1);
+    expect(summary.steps[0]).not.toHaveProperty("product_goal_id"); // a model never declares the goal met
+    expect(summary.steps[0]).toMatchObject({ required_capability: "SUMMARIZE", preferred_worker_types: ["OLLAMA"] });
+    expect(summary.steps[0]).not.toHaveProperty("command_id");
+    expect(String(summary.steps[0].title).length).toBeLessThanOrEqual(200);
+  });
+
+  it("offers the summary only when the server reports a usable local model", () => {
+    const runnable = (rows: Parameters<typeof capabilityOptions>[0]) => capabilityOptions(rows).filter((o) => o.available).map((o) => o.id);
+    const model = { worker_type: "OLLAMA", availability: "AVAILABLE", capabilities: ["SUMMARIZE"] };
+    expect(runnable([model])).toEqual(["RUN_STATIC_ANALYSIS", "SUMMARIZE"]);
+    for (const rows of [null, [], [{ ...model, availability: "UNAVAILABLE" }], [{ ...model, availability: "DISABLED" }], [{ ...model, capabilities: [] }],
+      [{ ...model, worker_type: "CODEX_CLI" }]]) expect(runnable(rows)).toEqual(["RUN_STATIC_ANALYSIS"]);
+  });
+
+  it("knows a run that only drafted text", () => {
+    const plans = [{ id: "a", steps: [{ required_capability: "SUMMARIZE" }] }, { id: "b", steps: [{ required_capability: "RUN_STATIC_ANALYSIS" }] },
+      { id: "c", steps: [] }];
+    expect(["a", "b", "c", "d", undefined].map((plan) => isDraftRun(plans, plan))).toEqual([true, false, false, false, false]);
+  });
+
+  it("reads the model's draft and nothing from the link check's output", () => {
+    expect(parseDraft(JSON.stringify({ result_summary: " 草稿 " }))).toBe("草稿");
+    expect(parseDraft(JSON.stringify({ result_summary: JSON.stringify({ result_summary: "內層" }) }))).toBe("內層");
+    for (const text of [JSON.stringify({ outcome: "COMPLETE" }), "", null, "not json", "[]", "null"]) expect(parseDraft(text)).toBeNull();
+  });
+
+  it("recognizes a model's answer also when it is cut off, so a failed run never shows it unlabelled", () => {
+    const answer = JSON.stringify({ result_summary: "not JSON although a schema was asked for" }, null, 2);
+    for (const text of [answer, answer.slice(0, 40)]) expect(isModelAnswer(text)).toBe(true);
+    for (const text of ['{"outcome": "COMPLETE"}', "3 files checked", "", null]) expect(isModelAnswer(text)).toBe(false);
+  });
+
+  it("offers only the deterministic check as runnable without asking the server", () => {
     expect(CAPABILITY_OPTIONS.filter((o) => o.available).map((o) => o.id)).toEqual(["RUN_STATIC_ANALYSIS"]);
   });
 

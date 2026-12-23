@@ -27,6 +27,9 @@ from pados.config import (
 from pados.db import check_database, get_engine, session_scope
 from pados.db.relations import relation_visible
 from pados.identity.cli import device_app
+from pados.cli.model import model_app
+from pados.dev_factory.cli import factory_app
+from pados.exclusive_inference.cli import exclusive_app
 from pados.logging_config import configure_logging, get_logger, resolve_log_level
 from pados.operability.context import bind_context, context_from_headers
 from pados.loop import service as loop_service
@@ -54,6 +57,9 @@ app.add_typer(loop_app, name="loop")
 app.add_typer(storage_app, name="storage")
 app.add_typer(machine_app, name="machine")
 app.add_typer(device_app, name="device")
+app.add_typer(exclusive_app, name="exclusive")
+app.add_typer(factory_app, name="factory")
+app.add_typer(model_app, name="model")
 
 EVENT_TYPE_HELP = "Allowed values: " + ", ".join(sorted(memory_service.VALID_EVENT_PAYLOAD_KEYS))
 
@@ -803,7 +809,7 @@ def init(
         "# Optional extensions (unset = not configured; never affects Core readiness):",
         "# PADOS_ENTERPRISE_CONFIG=examples/config/enterprise-synthetic.json",
         "# PADOS_COMPUTE_NODES_CONFIG=examples/config/compute-nodes-loopback.json",
-        "# PADOS_MODEL_CATALOG=<operator model catalog holding accepted measured profiles>",
+        "# PADOS_MODEL_CATALOG=<written by `pados model register`; it prints the lines to add here>",
         "# PADOS_LOCAL_INFERENCE_TIMEOUT_SECONDS=30",
     ]
     _replace_private_text(env_path, "\n".join(lines) + "\n")

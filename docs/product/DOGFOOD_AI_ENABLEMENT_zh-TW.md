@@ -46,9 +46,13 @@ Markdown、工作需求、核准、確定性的 Markdown 參照檢查、Evidence
   不是一般檔案時回報 `MODEL_CATALOG_STORE_INVALID`（`src/pados/local_intelligence/catalog_store.py`）。
 - 載入時每個設定檔的 `profile_id` 都會重新計算；內容被改過就會被拒絕。目錄本身**不授權**任何東西。
 - 建議位置：`<checkout>\runtime\local\model-catalog.json`（在 `.gitignore` 內，與 token 同一個只屬於您的資料夾）。
-  `pados init` 只會寫一行註解 `# PADOS_MODEL_CATALOG=...`，不會建立檔案；**沒有** `pados` 指令會建立或匯入目錄。
+  `pados init` 只會寫一行註解 `# PADOS_MODEL_CATALOG=...`，不會建立檔案；`pados model register`（第 3 步）會建立它。
 
 ---
+
+> **Ollama 升級後必須重新量測。** 用新的 commit 或新的 Ollama 版本量測時，第 3 個指令要加上
+> `--measured-commit <sha> --measured-tree <tree> --runtime-version <版本>`，否則驗證會與 2026-11 的舊值比對而失敗。
+> 量測腳本讀取 `OLLAMA_MODELS`；若它指到的不是 Ollama 實際使用的資料夾，會回報 `LOCAL_MANIFEST_UNAVAILABLE`。
 
 ## 2. 在這台機器、這個執行環境上量測（M2 → M2.1 → M3） — **僅在 TEST 完成**
 
@@ -88,24 +92,14 @@ Markdown、工作需求、核准、確定性的 Markdown 參照檢查、Evidence
 
 ## 3. 把設定檔登錄到模型目錄 — **使用者環境尚未完成**（TEST 只登錄在臨時 runtime）
 
-沒有 CLI；使用 repo 既有的 store API（契約文件「Operator steps」第 1 步，與 `scripts/acceptance/live_acceptance.py`
-的 `prepare` 相同的呼叫）。在 `<checkout>` 用它的 `.venv` 執行，`<expected id>` 是第 2 步印出的 id：
+在 `<checkout>` 用它的 `.venv` 執行，`<expected id>` 是第 2 步印出的 id：
 
 ```powershell
-.\.venv\Scripts\python.exe -c @"
-import json, sys
-from pathlib import Path
-from pados.local_intelligence.catalog_store import ModelCatalogStore
-from pados.resources.capability_profile import ModelCapabilityProfile
-from pados.resources.models import ModelRuntimeProfile
-report = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
-profile = ModelCapabilityProfile.model_validate(report['profile'])
-if profile.profile_id != sys.argv[3]: sys.exit('PROFILE_ID_UNEXPECTED')
-description = ModelRuntimeProfile.model_validate(report['catalog_description'])
-ModelCatalogStore(Path(sys.argv[2])).update(lambda c: c.register(description).register_capability_profile(profile))
-print(profile.artifact.model_ref)
-"@ <M3_MODEL_CAPABILITY_PROFILE.json> runtime\local\model-catalog.json <expected id>
+.\.venv\Scripts\pados.exe model register <M3_MODEL_CAPABILITY_PROFILE.json> --profile-id <expected id>
 ```
+
+這個指令會重新計算並核對設定檔的 id，寫入模型目錄，然後列出還要加進 `.env` 的設定（它不會自行修改 `.env`）。
+`pados model list` 隨時可以查看已登錄的模型，以及哪些專案能使用它。
 
 印出的 `model_ref`（格式 `ollama/qwen3:8b@sha256:...`）在第 4 步要用。然後在 `.env` 加上：
 
@@ -118,6 +112,16 @@ PADOS_MODEL_CATALOG=<checkout 的絕對路徑>\runtime\local\model-catalog.json
 ---
 
 ## 4. 明確授權：compute-node 註冊 — **使用者環境尚未完成**（TEST 的授權是臨時的，已移除）
+
+**建議做法：** 在這台電腦的終端機執行下列指令，並輸入畫面要求的確認字。管線輸入或程式代打都會被拒絕
+（`A_PERSON_AT_A_TERMINAL_IS_REQUIRED`）；不能使用 `*` 授權所有專案。
+
+```powershell
+.\.venv\Scripts\pados.exe model authorize <model_ref> --project <專案 id>
+.\.venv\Scripts\pados.exe model revoke <model_ref>     # 撤銷：下一次呼叫就會被拒絕
+```
+
+指令會寫入下面說明的註冊檔（分級上限固定為 `INTERNAL`，只限本機）。也可以自行編輯該檔案：
 
 - 設定：`PADOS_COMPUTE_NODES_CONFIG`，指向一個 JSON 檔，schema `pados.compute-nodes.registry.v1`
   （`src/pados/compute_node/registry.py`；範本 `examples/config/compute-nodes-loopback.json`，它的 `authorized` 是
@@ -205,17 +209,12 @@ PADOS_CHAT_MODEL=qwen3:8b
    契約文件第 4 步所說、會回報 `providers: MEASURED_BINDING_UNAVAILABLE` 與拒絕代碼的，是**安裝版**的 doctor
    （`python -m pados.install doctor`，`src/pados/install/doctor.py`），它需要已安裝的 PADOS home，不適用於這個
    git checkout 環境。它以專案範圍 `*` 檢查，所以只授權 Dogfood 專案時會顯示 `MODEL_NOT_AUTHORIZED`，這是預期的。
-3. **真的呼叫一次模型：目前沒有現成、適用於您環境的非敏感探測。**
-   - 本機 Ollama **沒有**「以探測訊息測試」（那個按鈕只出現在企業閘道，而且只送固定的 PUBLIC 句子）。
-   - Control Center 的工作需求目前執行的是**確定性的 Markdown 參照檢查**，不呼叫模型。
-   - repo 中會呼叫受治理模型的路徑是：圖形引擎的認知回應（intent `STRUCTURED_OUTPUT`，範圍是 workspace 的專案；成功時
-     證據 `measured_execution` 寫在候選節點的 metadata）與產品迴圈的本機 compute maker（需要
-     `PADOS_PRODUCT_LOOP_ENABLED=true`，您的 `.env` 目前是 `false`）。
-   - TEST 的真實呼叫是 M4.1 的合成任務（`scripts/stage_b/windows_m4_1_dogfood.py`，在臨時 runtime 上）。**不要**對您的
-     環境執行該腳本：它會建立自己的狀態與目錄。
-
-   **Owner 決策：** 要不要、以及用哪一條路徑做第一次真實呼叫。無論選哪一條，內容都只用固定、合成、不含個人或公司資訊的
-   句子，並確認證據中有 `profile_id`、`model_ref`、`runtime_version`、`binding_hash`（證據不含提示詞或內容）。
+3. **真的呼叫一次模型：** 控制中心 → **工作需求 → 執行** → 選擇已授權的專案 → **摘要一段文字** → 貼上不敏感的文字 →
+   **產生計畫** → **核准**。本機模型會寫出一份標示「未經驗證」的草稿，證據中有 `profile_id`、`model_ref`、
+   `runtime_version` 與 `binding_hash`。選項顯示為停用時，代表該專案沒有可用的模型：用 `pados model list` 檢查。
+   草稿不能提交為候選結果；要保留就由您自己存成專案文件。
+   這條流程於 2026-12-23 在臨時 runtime 上以真實的 `qwen3:8b`（Ollama 0.40.22）驗證過：
+   `scripts/dogfood/local_summary_e2e.py`。
 
 ---
 

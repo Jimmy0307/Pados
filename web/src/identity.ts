@@ -6,6 +6,8 @@
 // browser storage, a URL or a log. A session grants exactly the control token's authority, never result acceptance,
 // which stays with the Remote console's WebAuthn step-up.
 import { HttpError, describeFailure, requestJson } from "./http";
+import { hasMessage, type MessageKey, type Translate } from "./i18n";
+import { message, say, type Message } from "./i18n/message";
 import { isLocalPage } from "./local-page";
 import { SAME_ORIGIN_COOKIES, authorizedInit, type ControlAuth, type SessionAuth } from "./control-auth";
 
@@ -13,7 +15,6 @@ export const IDENTITY_PATH = "/identity/v1";
 export const IDENTITY_LOCAL_ONLY = "IDENTITY_LOCAL_ONLY";
 export const IDENTITY_RESPONSE_INVALID = "IDENTITY_RESPONSE_INVALID";
 export const PAIR_COMMAND = "pados device pair";
-export const ENABLE_INSTRUCTION = "set PADOS_IDENTITY_SESSIONS_ENABLED=true and restart pados serve";
 export const STEP_UP_CODE = "RESULT_ACCEPTANCE_REQUIRES_STEP_UP";
 export const PAIRING_CODE_INCOMPLETE = "PAIRING_CODE_INCOMPLETE";
 export const PAIRING_CODE_PATTERN = /^[0-9A-Z]{5}-[0-9A-Z]{5}$/;
@@ -44,23 +45,18 @@ export type Device = {
   current: boolean;
 };
 
-// Operator-facing text for every closed code of the contract (§3.5), plus the step-up refusal the control API keeps.
-export const IDENTITY_MESSAGES: Readonly<Record<string, string>> = {
-  IDENTITY_DISABLED: `Browser pairing is turned off on this server. To use it, ${ENABLE_INSTRUCTION}; until then, use the control token.`,
-  PAIRING_CODE_INVALID: `That pairing code was not accepted. Check it, or run \`${PAIR_COMMAND}\` again for a new code.`,
-  [PAIRING_CODE_INCOMPLETE]: "Enter the whole 10-character code, as XXXXX-XXXXX. Nothing was sent.",
-  PAIRING_CODE_EXPIRED: `That pairing code has expired (codes last 5 minutes). Run \`${PAIR_COMMAND}\` again for a new code.`,
-  PAIRING_RATE_LIMITED: "Pairing is paused after too many failed attempts. Wait a minute, then try again.",
-  SESSION_SCOPE_DENIED: "This action is not available to a paired browser: it is an operator-level change. Run it from a terminal on this computer with the control token (the pados CLI).",
-  SESSION_REQUIRED: "This browser is not paired. Pair it with a code, or use the control token.",
-  SESSION_EXPIRED: `This browser's session has expired. Pair this browser again: run \`${PAIR_COMMAND}\` for a new code.`,
-  SESSION_REVOKED: `This browser's session was revoked (logged out, or the device was revoked). Pair this browser again: run \`${PAIR_COMMAND}\` for a new code.`,
-  CSRF_INVALID: "The server refused the request because its CSRF check failed. The session was checked again; review the page, then try again.",
-  ORIGIN_NOT_ALLOWED: "The server refused this page's origin. Open the Control Center at http://127.0.0.1:5173 or http://127.0.0.1:8088, or add this origin to PADOS_IDENTITY_ALLOWED_ORIGINS.",
-  DEVICE_NOT_FOUND: "That device is not known (it may already have been removed). The device list was reloaded.",
-  DEVICE_LIMIT: "The device limit was reached. Revoke a device you no longer use, then try again.",
-  [STEP_UP_CODE]: "Accepting a verified result needs a fresh WebAuthn step-up in the Remote console. Neither this browser's session nor the control token can accept it here.",
-};
+/**
+ * The catalogue key (i18n/identity.ts) of the operator-facing text for a closed code of the contract (§3.5), or for the
+ * step-up refusal the control API keeps; null for any other code.
+ */
+export function identityMessageKey(code: string): MessageKey | null {
+  const key = `pair.code.${code}`;
+  return hasMessage(key) ? key : null;
+}
+
+export function hasIdentityMessage(code: string): boolean {
+  return identityMessageKey(code) !== null;
+}
 
 /** Codes after which the page's idea of the session is wrong: the session state is read again, nothing is retried. */
 const SESSION_LOST_CODES = new Set(["SESSION_REQUIRED", "SESSION_EXPIRED", "SESSION_REVOKED", "CSRF_INVALID", "IDENTITY_DISABLED"]);
@@ -70,28 +66,26 @@ export function isSessionLost(error: unknown): boolean {
 }
 
 /** A clear message for a failed identity (or session-authenticated control) call. */
-export function identityFailure(error: unknown): string {
-  if (error instanceof Error && error.message.startsWith(IDENTITY_LOCAL_ONLY)) {
-    return "Pairing works only from the console on this computer (http://127.0.0.1).";
-  }
-  if (!(error instanceof HttpError)) return describeFailure(error);
-  const message = IDENTITY_MESSAGES[error.code];
-  if (!message) return describeFailure(error);
-  const reference = error.requestId ? `, request ${error.requestId}` : "";
-  const unknown = error.writeOccurred === "UNKNOWN" && error.outcome === "WRITE_OUTCOME_UNKNOWN"
-    ? " Refresh and check whether the change was applied before trying again." : "";
-  return `${message}${unknown} (${error.code}${reference})`;
+export function identityFailure(error: unknown, t: Translate): string {
+  if (error instanceof Error && error.message.startsWith(IDENTITY_LOCAL_ONLY)) return t("pair.localOnly");
+  if (!(error instanceof HttpError)) return describeFailure(error, t);
+  const key = identityMessageKey(error.code);
+  if (!key) return describeFailure(error, t);
+  const reference = error.requestId ? t("pair.referenceRequest", { code: error.code, id: error.requestId })
+    : t("pair.reference", { code: error.code });
+  const unknown = error.writeOccurred === "UNKNOWN" && error.outcome === "WRITE_OUTCOME_UNKNOWN" ? t("pair.checkFirst") : "";
+  return `${t(key)}${unknown}${reference}`;
 }
 
-/** Shown when a pairing answer never reached the page (connection dropped, dev server restarted, page interrupted). */
-export const PAIR_ANSWER_LOST = `The pairing answer did not reach this page, so the code may already have been used (each code works once). If this browser is not shown as paired below, run \`${PAIR_COMMAND}\` for a new code and pair again.`;
-
-/** identityFailure for POST /pair: a lost answer means "get a new code", since a single-use code cannot be replayed. */
-export function pairFailure(error: unknown): string {
+/**
+ * identityFailure for POST /pair. A lost answer (connection dropped, dev server restarted, page interrupted) means "get
+ * a new code", since a single-use code cannot be replayed.
+ */
+export function pairFailure(error: unknown, t: Translate): string {
   if (error instanceof HttpError && error.outcome === "WRITE_OUTCOME_UNKNOWN") {
-    return `${PAIR_ANSWER_LOST}${error.requestId ? ` (request ${error.requestId})` : ""}`;
+    return `${t("pair.answerLost")}${error.requestId ? t("pair.request", { id: error.requestId }) : ""}`;
   }
-  return identityFailure(error);
+  return identityFailure(error, t);
 }
 
 // ---- input normalisation -------------------------------------------------------------------------------------
@@ -259,19 +253,17 @@ export async function revokeDevice(auth: ControlAuth, deviceId: string, fetcher?
 }
 
 /** The text a person confirms before a device is revoked. */
-export function revokePrompt(device: Device): string {
+export function revokePrompt(device: Device, t: Translate): string {
   return [
-    `Revoke device ${device.deviceLabel} (${device.deviceId})?`,
-    device.current
-      ? "This is the browser you are using: it is logged out now and must be paired again."
-      : "Every session of that browser ends now; it must be paired again to make changes.",
+    t("devices.prompt", { label: device.deviceLabel, device: device.deviceId }),
+    t(device.current ? "devices.prompt.current" : "devices.prompt.other"),
   ].join("\n");
 }
 
 /** Revoke after the person confirms; nothing is sent when they decline. */
-export async function confirmAndRevoke(auth: ControlAuth, device: Device, confirm: (message: string) => boolean,
-                                       fetcher?: typeof fetch): Promise<"cancelled" | "revoked"> {
-  if (!confirm(revokePrompt(device))) return "cancelled";
+export async function confirmAndRevoke(auth: ControlAuth, device: Device, confirm: (text: string) => boolean,
+                                       t: Translate, fetcher?: typeof fetch): Promise<"cancelled" | "revoked"> {
+  if (!confirm(revokePrompt(device, t))) return "cancelled";
   await revokeDevice(auth, device.deviceId, fetcher);
   return "revoked";
 }
@@ -280,7 +272,7 @@ export async function confirmAndRevoke(auth: ControlAuth, device: Device, confir
 
 export type IdentityView =
   | { phase: "loading" }
-  | { phase: "unavailable"; reason: string }
+  | { phase: "unavailable"; reason: Message }
   | { phase: "disabled" }
   | { phase: "unpaired"; providers: IdentityProvider[] }
   | { phase: "paired"; session: ActiveSession; providers: IdentityProvider[] };
@@ -294,35 +286,36 @@ export function viewFromState(state: SessionState): IdentityView {
 
 /** Read the session (on load and on every reload of the page) and say what the page should offer. */
 export async function loadIdentityView(fetcher?: typeof fetch): Promise<IdentityView> {
-  if (!isLocalPage()) return { phase: "unavailable", reason: "Browser pairing works only from the console on this computer." };
+  if (!isLocalPage()) return { phase: "unavailable", reason: say("pair.unavailable.local") };
   try {
     return viewFromState(await getSession(fetcher));
   } catch (error) {
     // An older server without /identity, or no server: the control token path stays exactly as it was.
     if (error instanceof HttpError && error.status === 404) {
-      return { phase: "unavailable", reason: "This server does not offer browser pairing. Use the control token." };
+      return { phase: "unavailable", reason: say("pair.unavailable.server") };
     }
-    return { phase: "unavailable", reason: `The browser session could not be checked (${identityFailure(error)}). Use the control token, or reload to try again.` };
+    return { phase: "unavailable", reason: message((t) => t("pair.unavailable.check", { reason: identityFailure(error, t) })) };
   }
 }
 
 /** The notice to show when a session the page was using is gone after a fresh read. */
-export function sessionEndedNotice(previous: IdentityView, next: IdentityView): string | null {
+export function sessionEndedNotice(previous: IdentityView, next: IdentityView): Message | null {
   if (previous.phase !== "paired" || next.phase === "paired") return null;
-  if (next.phase === "disabled") return IDENTITY_MESSAGES.IDENTITY_DISABLED;
-  return `This browser's session has ended (it expired or was revoked). Pair this browser again: run \`${PAIR_COMMAND}\` for a new code.`;
+  if (next.phase === "disabled") return say("pair.code.IDENTITY_DISABLED");
+  return say("pair.ended");
 }
 
 /** "Paired as <label> (device <id>), expires <time>" or "Not paired", and the other states in plain words. */
-export function identityStatusText(view: IdentityView, formatTime: (value?: string) => string): string {
+export function identityStatusText(view: IdentityView, formatTime: (value?: string) => string, t: Translate): string {
   switch (view.phase) {
-    case "loading": return "Checking this browser's session…";
-    case "unavailable": return "Not paired (pairing unavailable)";
-    case "disabled": return "Not paired (browser pairing is off)";
-    case "unpaired": return "Not paired";
+    case "loading":
+    case "unavailable":
+    case "disabled":
+    case "unpaired":
+      return t(`pair.status.${view.phase}`);
     case "paired": {
       const { deviceLabel, deviceId, expiresAt } = view.session;
-      return `Paired as ${deviceLabel} (device ${deviceId}), expires ${formatTime(expiresAt)}`;
+      return t("pair.status.paired", { label: deviceLabel, device: deviceId, time: formatTime(expiresAt) });
     }
   }
 }

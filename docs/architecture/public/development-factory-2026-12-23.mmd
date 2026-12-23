@@ -1,0 +1,35 @@
+%% The development factory: who can touch what (2026-12-23)
+flowchart TB
+  Person((Person at a console))
+  subgraph Cloud[Cloud agents, no tools]
+    Codex[Codex CLI]
+    Claude[Claude Code CLI]
+  end
+  subgraph Factory[Factory process, trusted]
+    Plan[Approved plan, pinned by digest]
+    Broker[Conversation: supplies files of one tree by exact path]
+    Tree[Candidate tree id, built with Git plumbing]
+    Journal[Run records, one atomic state file]
+  end
+  subgraph Box[Operating system sandbox, new for each check]
+    Check[Plan checks run the candidate's code]
+  end
+  Repo[(Real Git object store)]
+  Branch[Run branch pados-factory/run/main]
+  Main[main and every other branch]
+
+  Person -- approves plan --> Plan
+  Plan --> Broker
+  Broker -- prompt text --> Cloud
+  Cloud -- JSON: read, edits, verdict --> Broker
+  Broker -- edits as text --> Tree
+  Tree -- blobs and trees --> Repo
+  Tree -- verified export A --> Check
+  Check -- exit code and output only --> Journal
+  Tree -- verified export B --> Broker
+  Broker -- reviewer is the other provider --> Journal
+  Journal -- same tree id is committed --> Branch
+  Journal -- HIGH risk or attempts used up --> Person
+  Check -. no path, network or environment .-x Repo
+  Cloud -. no tool .-x Repo
+  Branch -. never merged or pushed .-x Main

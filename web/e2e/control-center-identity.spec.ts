@@ -42,40 +42,40 @@ async function openControlCenter(page: Page, server: Server): Promise<void> {
 }
 
 function nav(page: Page, name: string) {
-  return page.getByRole("navigation", { name: "Control center navigation" }).getByRole("button", { name });
+  return page.getByRole("navigation", { name: "控制中心導覽" }).getByRole("button", { name });
 }
 
 async function fillWorkRequest(page: Page): Promise<void> {
-  await page.getByLabel("Project").selectOption(projectId);
-  await page.getByLabel("Title").fill("Check the docs links");
-  await page.getByLabel("Capability it needs").selectOption("RUN_STATIC_ANALYSIS");
-  await page.getByLabel("What should be done").fill("Run the markdown reference check on docs/.");
-  await page.getByRole("button", { name: "Create work request" }).click();
+  await page.getByLabel("專案").selectOption(projectId);
+  await page.getByLabel("標題").fill("Check the docs links");
+  await page.getByLabel("所需能力").selectOption("RUN_STATIC_ANALYSIS");
+  await page.getByLabel("要做什麼").fill("Run the markdown reference check on docs/.");
+  await page.getByRole("button", { name: "建立工作需求" }).click();
 }
 
 test("a paired browser writes with its session and CSRF header, never the control token, and survives a reload", async ({ page }) => {
   const server: Server = { session: unpaired, writes: [] };
   await openControlCenter(page, server);
-  await nav(page, "New work request").click();
-  await expect(page.getByRole("button", { name: "Pair this browser or enter the control token first" })).toBeDisabled();
-  await expect(page.getByText("in a terminal on this computer")).toBeVisible();
+  await nav(page, "新增工作需求").click();
+  await expect(page.getByRole("button", { name: "請先配對這個瀏覽器或輸入 control token" })).toBeDisabled();
+  await expect(page.getByText("在這台電腦的終端機執行")).toBeVisible();
   await page.locator("input[name=pairing-code]").fill("abcde fghjk");
   await expect(page.locator("input[name=pairing-code]")).toHaveValue("ABCDE-FGHJK");
-  await page.getByRole("button", { name: "Pair this browser", exact: true }).click();
-  await expect(page.getByText("Paired as Test browser (device dev_0123456789abcdef)").first()).toBeVisible();
+  await page.getByRole("button", { name: "配對這個瀏覽器", exact: true }).click();
+  await expect(page.getByText("已配對為 Test browser（裝置 dev_0123456789abcdef）").first()).toBeVisible();
   await expect(page.locator("input[name=control-token]")).toHaveCount(0);
   expect(server.writes[0].postDataJSON()).toEqual({ pairing_code: "ABCDE-FGHJK", device_label: expect.any(String) });
 
   await fillWorkRequest(page);
-  await expect(page.getByText("Created work request wwwwwwww-0000-4000-8000-000000000003.")).toBeVisible();
+  await expect(page.getByText("已建立工作需求 wwwwwwww-0000-4000-8000-000000000003。")).toBeVisible();
   const write = server.writes[1].headers();
   expect(write["x-pados-csrf"]).toBe(csrf);
   expect(write["x-pados-control-token"]).toBeUndefined();
 
   await page.reload();
   await page.getByRole("button", { name: "Control Center" }).click();
-  await nav(page, "New work request").click();
-  await expect(page.getByRole("button", { name: "Log out" })).toBeVisible();
+  await nav(page, "新增工作需求").click();
+  await expect(page.getByRole("button", { name: "登出", exact: true })).toBeVisible();
   await expect(page.locator("input[name=control-token]")).toHaveCount(0);
   const stored = await page.evaluate(() => [window.localStorage.length, window.sessionStorage.length, window.location.href]);
   expect(stored[0]).toBe(0);
@@ -91,10 +91,14 @@ test("an expired session is reported, not retried, and the person is asked to pa
       message: "session expired", retryable: false, request_id: "srv-1", write_occurred: "NO" } } });
   };
   await openControlCenter(page, server);
-  await nav(page, "New work request").click();
-  await expect(page.getByRole("button", { name: "Log out" })).toBeVisible();
+  await nav(page, "新增工作需求").click();
+  await expect(page.getByRole("button", { name: "登出", exact: true })).toBeVisible();
   await fillWorkRequest(page);
-  await expect(page.getByText(/Not created: This browser's session has expired/)).toBeVisible();
+  await expect(page.getByText(/未建立：這個瀏覽器的工作階段已過期/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "配對這個瀏覽器", exact: true })).toBeVisible();
+  // A notice already on the page follows the language switch; the code stays, and nothing is sent again.
+  await page.getByRole("button", { name: "English", exact: true }).click();
+  await expect(page.getByText(/Not created: This browser's session has expired.*\(SESSION_EXPIRED, request srv-1\)/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Pair this browser", exact: true })).toBeVisible();
   expect(server.writes).toHaveLength(1);
 });
@@ -102,13 +106,13 @@ test("an expired session is reported, not retried, and the person is asked to pa
 test("with pairing off, the control token box is offered as before, with how to turn pairing on", async ({ page }) => {
   const server: Server = { session: { enabled: false, authenticated: false, providers: [] }, writes: [] };
   await openControlCenter(page, server);
-  await nav(page, "New work request").click();
-  await expect(page.getByText("set PADOS_IDENTITY_SESSIONS_ENABLED=true and restart pados serve")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Enter the control token first" })).toBeDisabled();
+  await nav(page, "新增工作需求").click();
+  await expect(page.getByText("請設定 PADOS_IDENTITY_SESSIONS_ENABLED=true 並重新啟動 pados serve")).toBeVisible();
+  await expect(page.getByRole("button", { name: "請先輸入 control token" })).toBeDisabled();
   await page.locator("input[name=control-token]").fill("synthetic-control-value");
-  await page.getByRole("button", { name: "Use token" }).click();
+  await page.getByRole("button", { name: "使用 token" }).click();
   await fillWorkRequest(page);
-  await expect(page.getByText("Created work request wwwwwwww-0000-4000-8000-000000000003.")).toBeVisible();
+  await expect(page.getByText("已建立工作需求 wwwwwwww-0000-4000-8000-000000000003。")).toBeVisible();
   expect(server.writes[0].headers()["x-pados-control-token"]).toBe("synthetic-control-value");
   expect(server.writes[0].headers()["x-pados-csrf"]).toBeUndefined();
 });
@@ -178,7 +182,7 @@ test("with no provider configured the SSO section is not shown", async ({ page }
   const server: SsoServer = { session: { enabled: true, authenticated: false, providers: [] }, writes: [] };
   await openWithSso(page, server);
   await page.getByRole("button", { name: "Control Center" }).click();
-  await nav(page, "This browser & devices").click();
-  await expect(page.getByRole("button", { name: "Pair this browser", exact: true })).toBeVisible();
+  await nav(page, "這個瀏覽器與裝置").click();
+  await expect(page.getByRole("button", { name: "配對這個瀏覽器", exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "單一登入" })).toHaveCount(0);
 });

@@ -122,6 +122,40 @@ def cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _backup_settings(args: argparse.Namespace) -> Any:
+    from pados.config import get_settings
+
+    return get_settings() if args.from_environment else _bootstrapped(args)[1]
+
+
+def cmd_backup(args: argparse.Namespace) -> int:
+    from pados.install import backup
+
+    try:
+        if args.verify:
+            manifest = backup.verify(Path(args.verify))
+            _emit({"ok": True, "status": "VERIFIED", "created_at": manifest["created_at"],
+                   "databases": [item["lane"] for item in manifest["databases"]], "files": len(manifest["files"])})
+            return 0
+        if not args.to:
+            raise InstallCommandError("USAGE", "Give --to (a new directory) or --verify (an existing backup).")
+        _emit({"ok": True, **backup.create(_backup_settings(args), Path(args.to), tools=backup.Tools(args.pg_bin))})
+        return 0
+    except backup.BackupError as exc:
+        raise InstallCommandError(exc.code, "The backup was not completed.") from exc
+
+
+def cmd_restore(args: argparse.Namespace) -> int:
+    from pados.install import backup
+
+    try:
+        _emit({"ok": True, **backup.restore(_backup_settings(args), Path(args.source), suffix=args.suffix,
+                                           files_to=Path(args.files_to), tools=backup.Tools(args.pg_bin))})
+        return 0
+    except backup.BackupError as exc:
+        raise InstallCommandError(exc.code, "The backup was not restored; existing data was not changed.") from exc
+
+
 def cmd_version(args: argparse.Namespace) -> int:
     from pados.install.database import app_root
     from pados.versions import version_report
@@ -155,6 +189,16 @@ def build_parser() -> argparse.ArgumentParser:
     serve = command("serve", cmd_serve)
     serve.add_argument("--instance-id", required=True)
     command("version", cmd_version)
+    saved = command("backup", cmd_backup)
+    saved.add_argument("--to", default=None, help="a new directory for the backup set")
+    saved.add_argument("--verify", default=None, help="check an existing backup set instead")
+    restored = command("restore", cmd_restore)
+    restored.add_argument("--from", dest="source", required=True, help="the backup set")
+    restored.add_argument("--suffix", required=True, help="databases are created as <name>_<suffix>")
+    restored.add_argument("--files-to", required=True, help="a new directory for the stored files")
+    for item in (saved, restored):
+        item.add_argument("--pg-bin", default=None, help="directory of pg_dump, pg_restore and psql (default: PATH)")
+        item.add_argument("--from-environment", action="store_true", help="a checkout: read PADOS_* variables only")
     return parser
 
 

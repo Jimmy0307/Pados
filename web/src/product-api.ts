@@ -4,7 +4,7 @@
 // nothing is decided here: the server decides, and its refusals come back as HttpError with their closed code.
 import { controlRequest } from "./control-actions";
 import type { ControlAuth } from "./control-auth";
-import { MAX_ITERATIONS, newKey, type CandidateRow, type PlanTemplate, type StepUp } from "./product-flow";
+import { MAX_ITERATIONS, newKey, type CandidateRow, type PlanTemplate, type StepUp, type WorkerRow } from "./product-flow";
 import type { ResourcesSummary } from "./resources";
 import type { WorkMapData } from "./work-map";
 
@@ -66,6 +66,10 @@ export const writeDocument = (auth: ControlAuth, projectId: string, input: { pat
   controlRequest<{ document: DocumentReceipt }>(`/control/projects/${id(projectId)}/documents`, auth, json("POST", {
     path: input.path, content: input.content, replace: Boolean(input.replace), expected_sha256: input.expectedSha256 ?? null, idempotency_key: key,
   }), f);
+
+/** Which workers can run for this project now (a local model is authorized per project). */
+export const projectWorkers = (auth: ControlAuth, projectId: string, f?: Fetcher) =>
+  controlRequest<{ workers: WorkerRow[] }>(`/control/workers?project_id=${id(projectId)}`, auth, {}, f);
 
 export const createCapturedRequest = (auth: ControlAuth, projectId: string, title: string, text: string, capability: string, key: string, f?: Fetcher) =>
   controlRequest<{ work_request: WorkRequest }>("/control/work-requests", auth, json("POST", {

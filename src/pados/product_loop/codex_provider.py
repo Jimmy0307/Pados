@@ -43,13 +43,30 @@ _SECRET_REFERENCE = re.compile(r"secretref://[^\s\"']+")
 _DEFAULT_CLOUD_CEILING = "PUBLIC"  # unlabelled projects default to internal
 
 
+def windows_sandbox() -> tuple[str, ...]:
+    """Turn on Codex's own Windows sandbox for this call; without it ``workspace-write`` can write nothing there.
+
+    "unelevated" needs no administrator setup. It blocks writes outside the workspace. It does NOT block network
+    connections or reading other files of this account, so ``CodexCliMaker`` uses it only if the owner turned on
+    PADOS_PRODUCT_LOOP_CODEX_UNELEVATED_SANDBOX.
+    """
+    return ("-c", 'windows.sandbox="unelevated"') if os.name == "nt" else ()
+
+
 class CodexCliMaker:
     """Execute one governed WorkContract in an allowlist-only temporary tree.
 
     Worker availability and selection come from the existing PADOS Worker
     Router. The adapter never receives resolved secrets. Only declared files
     are copied into the provider sandbox and exported back after scope checks.
+    A subclass changes the command line and the names only, never a check.
     """
+
+    worker_type = WorkerType.CODEX_CLI
+    provider_id = "PADOS_CODEX_CLI"
+    label = "Codex CLI"
+    code = "CODEX"
+    runtime_name = "codex-cli"
 
     def __init__(
         self,
@@ -58,19 +75,19 @@ class CodexCliMaker:
         settings: Any,
         runner: Callable[..., Any] = subprocess.run,
         worker_discovery: Callable[[Any], Mapping[str, WorkerSpec]] = discover_workers,
-        executable_resolver: Callable[[], str | None] = lambda: shutil.which("codex"),
+        executable_resolver: Callable[[], str | None] | None = None,
         classification_source: Callable[[str], object] | None = None,
     ) -> None:
         self.approved_root = approved_root.resolve()
         self.settings = settings
         self.runner = runner
         self.worker_discovery = worker_discovery
-        self.executable_resolver = executable_resolver
+        self.executable_resolver = executable_resolver or self._find_executable
         self.classification_source = classification_source
 
     async def make(self, contract: WorkContract, *, run_id: str, attempt: int) -> RuntimeResult:
         started = _now()
-        runtime_id = f"codex-cli-{run_id}-{attempt}"
+        runtime_id = f"{self.runtime_name}-{run_id}-{attempt}"
         try:
             envelope = task_envelope(contract.model_dump(mode="json"))
             root = Path(contract.scope.workspace_root).resolve(strict=True)
@@ -89,11 +106,11 @@ class CodexCliMaker:
             if not selection.selected or selection.worker is None:
                 raise PermissionError(selection.error_code or "PADOS_WORKER_ROUTER_BLOCKED")
             worker = selection.worker
-            if worker.worker_type != WorkerType.CODEX_CLI:
-                raise PermissionError("CODEX_PROVIDER_ADAPTER_UNAVAILABLE")
+            if worker.worker_type != self.worker_type:
+                raise PermissionError(f"{self.code}_PROVIDER_ADAPTER_UNAVAILABLE")
 
             prompt = self._prompt(contract, envelope)
-            with tempfile.TemporaryDirectory(prefix=".pados-codex-", dir=root) as directory:
+            with tempfile.TemporaryDirectory(prefix=f".pados-{self.runtime_name}-", dir=root) as directory:
                 workspace = Path(directory) / "workspace"
                 workspace.mkdir(mode=0o700)
                 self._seed_allowlisted_files(root, workspace, expected)
@@ -118,7 +135,7 @@ class CodexCliMaker:
                     return _result(
                         run_id, attempt, runtime_id, started,
                         status=RuntimeStatus.FAILED,
-                        summary=f"Codex CLI exited with status {int(result.returncode)}.",
+                        summary=f"{self.label} exited with status {int(result.returncode)}.",
                         failure=FailureClass.RUNTIME_FAILURE,
                         retryable=False,
                     )
@@ -128,7 +145,7 @@ class CodexCliMaker:
                 if output_files != expected:
                     # Fail closed, exporting nothing; record only non-secret path metadata
                     # so the mismatch can be diagnosed against the declared contract.
-                    raise PermissionError("CODEX_OUTPUT_PATH_SCOPE_MISMATCH " + json.dumps(
+                    raise PermissionError(f"{self.code}_OUTPUT_PATH_SCOPE_MISMATCH " + json.dumps(
                         _scope_diagnostic(root, workspace, expected, output_files, contract,
                                           str(getattr(result, "stdout", "") or "")),
                         sort_keys=True, separators=(",", ":")))
@@ -137,16 +154,16 @@ class CodexCliMaker:
                 for relative_path in sorted(expected):
                     payload = sandbox_fs.read_file(_checked(relative_path), max_bytes=_MAX_FILE_BYTES)
                     if payload is None:
-                        raise PermissionError("CODEX_OUTPUT_ARTIFACT_INVALID")
+                        raise PermissionError(f"{self.code}_OUTPUT_ARTIFACT_INVALID")
                     total_bytes += len(payload)
                     if total_bytes > _MAX_TOTAL_BYTES:
-                        raise PermissionError("CODEX_OUTPUT_BUDGET_EXCEEDED")
+                        raise PermissionError(f"{self.code}_OUTPUT_BUDGET_EXCEEDED")
                     try:
                         content = payload.decode("utf-8")
                     except UnicodeDecodeError as exc:
-                        raise PermissionError("CODEX_OUTPUT_NOT_UTF8") from exc
+                        raise PermissionError(f"{self.code}_OUTPUT_NOT_UTF8") from exc
                     if redact(content) != content:
-                        raise PermissionError("CODEX_OUTPUT_SECRET_SHAPED")
+                        raise PermissionError(f"{self.code}_OUTPUT_SECRET_SHAPED")
                     outputs[relative_path] = payload
 
                 root_fs = workspace_fs(root)
@@ -164,7 +181,7 @@ class CodexCliMaker:
             return _result(
                 run_id, attempt, runtime_id, started,
                 status=RuntimeStatus.COMPLETED,
-                summary=f"Codex CLI completed with {len(artifacts)} allowlisted artifact(s).",
+                summary=f"{self.label} completed with {len(artifacts)} allowlisted artifact(s).",
                 artifacts=artifacts,
                 changed_paths=sorted(expected),
                 receipt=execution_receipt(
@@ -172,7 +189,7 @@ class CodexCliMaker:
                     attempt=attempt,
                     contract=contract_data,
                     artifacts=artifacts,
-                    provider_id="PADOS_CODEX_CLI",
+                    provider_id=self.provider_id,
                     evidence_kind="LIVE_PROVIDER",
                     ok=True,
                 ),
@@ -187,7 +204,7 @@ class CodexCliMaker:
             return _result(
                 run_id, attempt, runtime_id, started,
                 status=RuntimeStatus.FAILED,
-                summary="Codex CLI execution failed or timed out.",
+                summary=f"{self.label} execution failed or timed out.",
                 failure=FailureClass.RUNTIME_FAILURE,
                 retryable=True,
             )
@@ -213,14 +230,19 @@ class CodexCliMaker:
         if not ceiling.permits(level):
             raise PermissionError(f"CLOUD_EGRESS_CLASSIFICATION_REFUSED {level.value}")
 
+    @staticmethod
+    def _find_executable() -> str | None:
+        return shutil.which("codex")
+
     def _argv(self, workspace: Path) -> list[str]:
         executable = self.executable_resolver()
         if executable is None:
-            raise PermissionError("CODEX_EXECUTABLE_UNAVAILABLE")
+            raise PermissionError(f"{self.code}_EXECUTABLE_UNAVAILABLE")
         return [
             executable,
             "exec",
             "--sandbox", "workspace-write",
+            *(windows_sandbox() if getattr(self.settings, "product_loop_codex_unelevated_sandbox", False) else ()),
             "--ephemeral",
             "--ignore-user-config",
             "--skip-git-repo-check",

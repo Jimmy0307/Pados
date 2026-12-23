@@ -1,7 +1,7 @@
 # Scanned-PDF OCR: assessment, candidate and first live execution (DI-4)
 
 Status: **candidate, not wired into a template.** One live execution has succeeded, on clean synthetic renders
-(details below). Real-scan quality is NOT_VALIDATED, and Windows still fails closed (R19-3).
+(details below). Real-scan quality is NOT_VALIDATED. Windows containment exists (R19-3), but no live Tesseract run was made there.
 
 ## What was missing
 
@@ -35,7 +35,7 @@ passwordless sudo.
   - errors are closed `RASTER_*` codes, registered in `STAGE_CODES`.
 - `pados.packs.ocr.raster.render_page_png` and `ocr_pdf_pages`: rasterize each page, then call the **existing**
   `tesseract_argv` / `run_bounded` / `parse_tesseract_tsv`. The result is one `ocr.engine-result/v1`.
-- It fails closed on win32 (`OCR_ISOLATION_UNAVAILABLE`, nothing started).
+- On Windows it runs in the Job Object runner; an elevated process is refused (`OCR_ISOLATION_UNAVAILABLE`).
 - Tests are in `tests/packs/ocr/test_ocr_raster_candidate.py`. The OCR pack's own boundary tests refused the
   first version (a dynamic import, and unregistered codes); both were fixed.
 
@@ -71,5 +71,5 @@ passwordless sudo.
    pattern, with engine records and the document reference check.
 2. Track R scans (`docs/packs/document_intelligence/EVALUATION_PROTOCOL.md`): report the character error rate on
    real scans.
-3. Decide the deployment (owner): either a worker image on Linux, or Windows Job Object containment (R19-3).
+3. Decide the deployment (owner): a worker image on Linux, or the contained Windows runner.
 4. Optionally verify the Debian `InRelease` signature in the image build.

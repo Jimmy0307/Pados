@@ -31,11 +31,11 @@ async function shot(page: Page, name: string): Promise<void> {
 /** Pair through the UI, once: a single-use code is never retried. The dev server was ready before this page opened
  * (webServer.url is /__pados/dev-ready), so no optimizer reload can interrupt the pairing request. */
 async function pairBrowser(page: Page, label: string): Promise<void> {
-  await page.getByRole("navigation", { name: "Control center navigation" }).getByRole("button", { name: "專案 Projects" }).click();
+  await page.getByRole("navigation", { name: "控制中心導覽" }).getByRole("button", { name: "專案 Projects" }).click();
   await page.locator("input[name=pairing-code]").fill(mintPairingCode());
   await page.locator("input[name=device-label]").fill(label);
-  await page.getByRole("button", { name: "Pair this browser", exact: true }).click();
-  await expect(page.getByText(`Paired as ${label} (device dev_`).first()).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("button", { name: "配對這個瀏覽器", exact: true }).click();
+  await expect(page.getByText(`已配對為 ${label}（裝置 dev_`).first()).toBeVisible({ timeout: 20_000 });
 }
 
 async function runCheck(page: Page): Promise<void> {

@@ -2,13 +2,14 @@
 import { useResource } from "./useResource";
 import { EnterprisePanel } from "./enterprise-panel";
 import { ComputeNodesPanel } from "./compute-nodes-panel";
-import { useEffect, useMemo, useState, type ReactElement } from "react";
+import { useContext, useEffect, useMemo, useState, type ReactElement } from "react";
 import { ApprovalsPage, WorkRequestPage } from "./control-actions";
 import type { ControlAuth } from "./control-auth";
 import { ControlAccessPanel, IdentityPage, IdentityStatus, useIdentity } from "./identity-panel";
 import { openedBySsoReturn } from "./sso-panel";
 import { inboxAction } from "./page-links";
-import { DEFAULT_LOCALE, LocaleContext, translate, type Locale, type MessageKey } from "./i18n";
+import { LocaleContext, useT, type MessageKey } from "./i18n";
+import { useFormatDate } from "./i18n/page-locale";
 import { ProjectsPage as ProductProjectsPage } from "./product-projects";
 import { WorkPage } from "./product-work";
 import { ProvidersPage } from "./providers-page";
@@ -16,7 +17,7 @@ import { ResourcesPage } from "./resources-page";
 import { EMPTY_MEMORY, type MapMemory } from "./work-map";
 import { WorkMapPage } from "./work-map-page";
 import {
-  formatDate,
+  apiFailureText,
   getJson,
   queryString,
   shortId,
@@ -33,29 +34,30 @@ import {
 
 type Page = "product" | "workloop" | "workmap" | "resources" | "providers" | "mission" | "inbox" | "approvals" | "work" | "identity" | "dashboard" | "projects" | "memory" | "database" | "runs" | "system";
 
-// The product work loop (專案 Projects, 工作需求 → 執行) comes first; its labels follow the page's locale.
-const pages: Array<{ id: Page; label: string }> = [
+// The product work loop (專案 Projects, 工作需求 → 執行) comes first. Every label follows the page's locale.
+const pages: Array<{ id: Page; label: MessageKey }> = [
   { id: "product", label: "nav.projects" },
   { id: "workloop", label: "nav.work" },
   { id: "workmap", label: "nav.workmap" },
   { id: "resources", label: "nav.resources" },
   { id: "providers", label: "nav.providers" },
-  { id: "mission", label: "Mission Control" },
-  { id: "inbox", label: "Decision / Action Inbox" },
-  { id: "approvals", label: "Approvals" },
-  { id: "work", label: "New work request" },
-  { id: "identity", label: "This browser & devices" },
-  { id: "dashboard", label: "Dashboard" },
-  { id: "projects", label: "Projects" },
-  { id: "memory", label: "Memory" },
-  { id: "database", label: "Database" },
-  { id: "runs", label: "Runs & Events" },
-  { id: "system", label: "System" },
+  { id: "mission", label: "nav.mission" },
+  { id: "inbox", label: "nav.inbox" },
+  { id: "approvals", label: "nav.approvals" },
+  { id: "work", label: "nav.newWork" },
+  { id: "identity", label: "nav.identity" },
+  { id: "dashboard", label: "nav.dashboard" },
+  { id: "projects", label: "nav.registered" },
+  { id: "memory", label: "nav.memory" },
+  { id: "database", label: "nav.database" },
+  { id: "runs", label: "nav.runs" },
+  { id: "system", label: "nav.system" },
 ];
 
 function useJson<T>(path: string): { data: T | null; loading: boolean; error: string | null } {
   const resource = useResource<T>(path, () => getJson<T>(path));
-  return { ...resource, error: resource.error instanceof Error ? resource.error.message : resource.error ? "Request failed" : null };
+  const t = useT();
+  return { ...resource, error: resource.error ? apiFailureText(resource.error, t) : null };
 }
 
 function StatusTag({ status }: { status?: string | null }): ReactElement {
@@ -63,35 +65,39 @@ function StatusTag({ status }: { status?: string | null }): ReactElement {
   return <span className={`control-status control-status-${normalized.toLowerCase()}`}>{normalized}</span>;
 }
 
-function StatePanel({ loading, error, empty = "No records" }: { loading: boolean; error: string | null; empty?: string }): ReactElement {
-  if (loading) return <div className="control-state">Loading local data…</div>;
-  if (error) return <div className="control-state control-error"><strong>Surface unavailable</strong><span>{error}</span></div>;
-  return <div className="control-state">{empty}</div>;
+function StatePanel({ loading, error, empty }: { loading: boolean; error: string | null; empty?: string }): ReactElement {
+  const t = useT();
+  if (loading) return <div className="control-state">{t("ctl.loading")}</div>;
+  if (error) return <div className="control-state control-error"><strong>{t("ctl.unavailable")}</strong><span>{error}</span></div>;
+  return <div className="control-state">{empty ?? t("ctl.noRecords")}</div>;
 }
 
 function DashboardPage(): ReactElement {
+  const t = useT();
+  const formatDate = useFormatDate();
   const health = useJson<ControlHealth>("/api/health");
   const overview = useJson<ControlDatabaseOverview>("/api/database/overview");
   const events = useJson<{ events: ControlActivity[] }>("/api/events?page_size=5");
   if (health.loading || overview.loading) return <StatePanel loading={true} error={null} />;
-  if (health.error || overview.error || !health.data || !overview.data) return <StatePanel loading={false} error={health.error || overview.error || "Dashboard unavailable"} />;
+  if (health.error || overview.error || !health.data || !overview.data) return <StatePanel loading={false} error={health.error || overview.error || t("dash.unavailable")} />;
   return <>
-    <div className="control-heading"><div><span className="control-eyebrow">Operational view</span><h1>PADOS at a glance</h1><p>Read-only runtime, memory, and database visibility.</p></div><button className="control-button" onClick={() => window.location.reload()}>Refresh</button></div>
-    <div className="control-metrics"><Metric label="Runtime" value={<StatusTag status={health.data.status} />} /><Metric label="Database" value={health.data.database.name} /><Metric label="Projects" value={health.data.metrics.projects} /><Metric label="Memory" value={health.data.metrics.memories} /></div>
-    <div className="control-grid"><section className="control-card"><h2>Readiness</h2>{health.data.checks.map((check) => <div className="control-row" key={check.name}><span>{check.name}</span><StatusTag status={check.status} /></div>)}</section><section className="control-card"><h2>Data map</h2>{overview.data.data_map.map((item) => <div className="control-row" key={item.entity}><strong>{item.entity}</strong><span>{item.tables.join(" · ")}</span></div>)}</section><section className="control-card"><h2>Latest activity</h2>{events.data?.events.map((event) => <div className="control-row" key={`${event.source}-${event.id}`}><StatusTag status={event.status} /><span>{event.name} · {formatDate(event.timestamp)}</span></div>) || <p className="control-muted">No events returned.</p>}</section></div>
+    <div className="control-heading"><div><span className="control-eyebrow">{t("dash.eyebrow")}</span><h1>{t("dash.title")}</h1><p>{t("dash.detail")}</p></div><button className="control-button" onClick={() => window.location.reload()}>{t("ctl.refresh")}</button></div>
+    <div className="control-metrics"><Metric label={t("dash.runtime")} value={<StatusTag status={health.data.status} />} /><Metric label={t("dash.database")} value={health.data.database.name} /><Metric label={t("dash.projects")} value={health.data.metrics.projects} /><Metric label={t("dash.memory")} value={health.data.metrics.memories} /></div>
+    <div className="control-grid"><section className="control-card"><h2>{t("dash.readiness")}</h2>{health.data.checks.map((check) => <div className="control-row" key={check.name}><span>{check.name}</span><StatusTag status={check.status} /></div>)}</section><section className="control-card"><h2>{t("dash.dataMap")}</h2>{overview.data.data_map.map((item) => <div className="control-row" key={item.entity}><strong>{item.entity}</strong><span>{item.tables.join(" · ")}</span></div>)}</section><section className="control-card"><h2>{t("dash.activity")}</h2>{events.data?.events.map((event) => <div className="control-row" key={`${event.source}-${event.id}`}><StatusTag status={event.status} /><span>{event.name} · {formatDate(event.timestamp)}</span></div>) || <p className="control-muted">{t("dash.activity.none")}</p>}</section></div>
   </>;
 }
 
 function MissionControlPage(): ReactElement {
+  const t = useT();
   const result = useJson<MissionControl>("/api/mission-control");
   if (result.loading || result.error || !result.data) return <StatePanel loading={result.loading} error={result.error} />;
   const health = result.data.system_health;
   return <>
-    <Header title="Mission Control" detail={`${result.data.projects.length} registered projects · live PADOS projection`} />
+    <Header title={t("mission.title")} detail={t("mission.detail", { count: result.data.projects.length })} />
     <section className="control-card">
-      <h2>System health · {health.state.toUpperCase()}</h2>
+      <h2>{t("mission.health", { state: health.state.toUpperCase() })}</h2>
       <div className="control-metrics">
-        {(["alive", "configured", "usable", "ready", "degraded", "blocked"] as const).map((key) => <Metric key={key} label={key} value={<StatusTag status={health[key] ? "OK" : "WARNING"} />} />)}
+        {(["alive", "configured", "usable", "ready", "degraded", "blocked"] as const).map((key) => <Metric key={key} label={t(`mission.health.${key}`)} value={<StatusTag status={health[key] ? "OK" : "WARNING"} />} />)}
       </div>
       {health.checks.map((check) => <div className="control-row" key={check.name}><span>{check.name}</span><StatusTag status={check.status} /><small>{check.detail}</small></div>)}
     </section>
@@ -100,35 +106,37 @@ function MissionControlPage(): ReactElement {
     <div className="control-grid">
       {result.data.projects.map((project) => <section className="control-card" key={project.project_id}>
         <div className="control-row"><h2>{project.project.name || shortId(project.project_id)}</h2><StatusTag status={project.project_status} /></div>
-        <p className="control-muted">Current goal</p>
-        {project.current_goal ? <div className="control-row"><strong>{project.current_goal.objective}</strong><StatusTag status={project.current_goal.status} /></div> : <p className="control-muted">No active goal in PADOS authority.</p>}
-        <div className="control-row"><strong>Blockers</strong><span>{project.blockers.length}</span></div>
+        <p className="control-muted">{t("mission.goal")}</p>
+        {project.current_goal ? <div className="control-row"><strong>{project.current_goal.objective}</strong><StatusTag status={project.current_goal.status} /></div> : <p className="control-muted">{t("mission.goal.none")}</p>}
+        <div className="control-row"><strong>{t("mission.blockers")}</strong><span>{project.blockers.length}</span></div>
         {project.blockers.slice(0, 3).map((item) => <div className="control-row" key={item.id}><span>{item.description}</span><StatusTag status={item.severity} /></div>)}
-        <div className="control-row"><strong>Next decisions</strong><span>{project.next_decisions.length}</span></div>
+        <div className="control-row"><strong>{t("mission.decisions")}</strong><span>{project.next_decisions.length}</span></div>
         {project.next_decisions.slice(0, 3).map((item) => <div className="control-row" key={item.id}>{item.question}</div>)}
-        <div className="control-row"><strong>Active runs</strong><span>{project.active_runs.length}</span></div>
+        <div className="control-row"><strong>{t("mission.runs")}</strong><span>{project.active_runs.length}</span></div>
         {project.active_runs.slice(0, 3).map((item) => <div className="control-row" key={item.id}><span>{item.name || shortId(item.id)}</span><StatusTag status={item.status} /></div>)}
-        <div className="control-row"><strong>Recent accepted results</strong><span>{project.recent_accepted_results.length}</span></div>
-        {project.recent_accepted_results.slice(0, 3).map((item) => <div className="control-row" key={item.id}><span>{item.title || shortId(item.id)}</span><small>Scope {item.accepted_scope_version}</small></div>)}
+        <div className="control-row"><strong>{t("mission.results")}</strong><span>{project.recent_accepted_results.length}</span></div>
+        {project.recent_accepted_results.slice(0, 3).map((item) => <div className="control-row" key={item.id}><span>{item.title || shortId(item.id)}</span><small>{t("mission.scope", { version: item.accepted_scope_version })}</small></div>)}
       </section>)}
     </div>
-    {result.data.projects.length === 0 && <StatePanel loading={false} error={null} empty="No registered projects are available from PADOS." />}
+    {result.data.projects.length === 0 && <StatePanel loading={false} error={null} empty={t("mission.empty")} />}
   </>;
 }
 
 function InboxOpenCell({ item, onReview }: { item: DecisionInbox["items"][number]; onReview: (approvalId: string) => void }): ReactElement {
-  const action = inboxAction(item.open, item.target, import.meta.env.BASE_URL);
+  const t = useT();
+  const action = inboxAction(item.open, item.target, import.meta.env.BASE_URL, t);
   if (action.kind === "link") return <><a href={action.href}>{action.label}</a>{action.hint && <small>{action.hint}</small>}</>;
   if (action.kind === "in-console") return <><button className="control-button" type="button" onClick={() => onReview(action.approvalId)}>{action.label}</button>{action.hint && <small>{action.hint}</small>}</>;
   return <><code>{action.path}</code><small>{action.hint}</small></>;
 }
 
 function DecisionInboxPage({ onReview }: { onReview: (approvalId: string) => void }): ReactElement {
+  const t = useT();
   const result = useJson<DecisionInbox>("/api/decision-inbox");
   if (result.loading || result.error || !result.data) return <StatePanel loading={result.loading} error={result.error} />;
   return <>
-    <Header title="Decision / Action Inbox" detail={`${result.data.count} human actions derived from project, run, and decision state`} />
-    {result.data.items.length === 0 ? <StatePanel loading={false} error={null} empty="No pending human actions in PADOS authority." /> : <section className="control-card"><div className="control-table-wrap"><table className="control-table"><thead><tr><th>Project</th><th>Item</th><th>Type</th><th>Priority</th><th>Status</th><th>Reason / source</th><th>Required action</th><th>Target</th></tr></thead><tbody>{result.data.items.map((item) => <tr key={item.id}><td>{item.project}</td><td>{item.item}</td><td>{item.type}</td><td>{item.priority}</td><td><StatusTag status={item.status} /></td><td>{item.reason_source}</td><td>{item.required_human_action}</td><td><InboxOpenCell item={item} onReview={onReview} /></td></tr>)}</tbody></table></div></section>}
+    <Header title={t("inbox.title")} detail={t("inbox.detail", { count: result.data.count })} />
+    {result.data.items.length === 0 ? <StatePanel loading={false} error={null} empty={t("inbox.empty")} /> : <section className="control-card"><div className="control-table-wrap"><table className="control-table"><thead><tr><th>{t("ctl.col.project")}</th><th>{t("inbox.col.item")}</th><th>{t("inbox.col.type")}</th><th>{t("inbox.col.priority")}</th><th>{t("ctl.col.status")}</th><th>{t("inbox.col.reason")}</th><th>{t("inbox.col.action")}</th><th>{t("inbox.col.target")}</th></tr></thead><tbody>{result.data.items.map((item) => <tr key={item.id}><td>{item.project}</td><td>{item.item}</td><td>{item.type}</td><td>{item.priority}</td><td><StatusTag status={item.status} /></td><td>{item.reason_source}</td><td>{item.required_human_action}</td><td><InboxOpenCell item={item} onReview={onReview} /></td></tr>)}</tbody></table></div></section>}
   </>;
 }
 
@@ -137,43 +145,51 @@ function Metric({ label, value }: { label: string; value: ReactElement | string 
 }
 
 function ProjectsPage(): ReactElement {
+  const t = useT();
+  const formatDate = useFormatDate();
   const [query, setQuery] = useState("");
   const result = useJson<{ projects: Project[]; pagination: { total: number } }>(`/api/projects${queryString({ q: query, page_size: 100 })}`);
   if (result.loading || result.error || !result.data) return <StatePanel loading={result.loading} error={result.error} />;
-  return <><Header title="Projects" detail={`${result.data.pagination.total} registered projects`} /><section className="control-card"><input className="control-input" aria-label="Search projects" placeholder="Search projects" value={query} onChange={(event) => setQuery(event.target.value)} /><div className="control-table-wrap"><table className="control-table"><thead><tr><th>Project</th><th>Status</th><th>Memory</th><th>Tasks</th><th>Runs</th><th>Updated</th></tr></thead><tbody>{result.data.projects.map((project) => <tr key={project.id}><td><strong>{project.name || project.slug || shortId(project.id)}</strong><small>{project.root_path || "No registered root"}</small></td><td><StatusTag status={project.status} /></td><td>{project.memory_count ?? 0}</td><td>{project.task_count ?? 0}</td><td>{project.run_count ?? 0}</td><td>{formatDate(project.updated_at)}</td></tr>)}</tbody></table></div></section></>;
+  return <><Header title={t("registered.title")} detail={t("registered.detail", { count: result.data.pagination.total })} /><section className="control-card"><input className="control-input" aria-label={t("registered.search")} placeholder={t("registered.search")} value={query} onChange={(event) => setQuery(event.target.value)} /><div className="control-table-wrap"><table className="control-table"><thead><tr><th>{t("ctl.col.project")}</th><th>{t("ctl.col.status")}</th><th>{t("registered.col.memory")}</th><th>{t("registered.col.tasks")}</th><th>{t("registered.col.runs")}</th><th>{t("registered.col.updated")}</th></tr></thead><tbody>{result.data.projects.map((project) => <tr key={project.id}><td><strong>{project.name || project.slug || shortId(project.id)}</strong><small>{project.root_path || t("registered.noRoot")}</small></td><td><StatusTag status={project.status} /></td><td>{project.memory_count ?? 0}</td><td>{project.task_count ?? 0}</td><td>{project.run_count ?? 0}</td><td>{formatDate(project.updated_at)}</td></tr>)}</tbody></table></div></section></>;
 }
 
 function MemoryPage(): ReactElement {
+  const t = useT();
   const [query, setQuery] = useState("");
   const result = useJson<{ memories: ControlMemory[]; pagination: { total: number } }>(`/api/memories${queryString({ q: query, page_size: 25 })}`);
   if (result.loading || result.error || !result.data) return <StatePanel loading={result.loading} error={result.error} />;
-  return <><Header title="Memory Explorer" detail="Search governed memory and inspect provenance." /><section className="control-card"><input className="control-input" aria-label="Search memory" placeholder="Search title or content" value={query} onChange={(event) => setQuery(event.target.value)} /><div className="control-table-wrap"><table className="control-table"><thead><tr><th>Memory</th><th>Verification</th><th>Freshness</th><th>Importance</th><th>Source</th></tr></thead><tbody>{result.data.memories.map((memory) => <tr key={memory.memory_id}><td><strong>{memory.title}</strong><small>{memory.content_summary}</small></td><td><StatusTag status={memory.verification_status} /></td><td><StatusTag status={memory.freshness_status} /></td><td>{memory.importance}</td><td>{memory.source_type}</td></tr>)}</tbody></table></div></section></>;
+  return <><Header title={t("memory.title")} detail={t("memory.detail")} /><section className="control-card"><input className="control-input" aria-label={t("memory.search")} placeholder={t("memory.search.placeholder")} value={query} onChange={(event) => setQuery(event.target.value)} /><div className="control-table-wrap"><table className="control-table"><thead><tr><th>{t("memory.col.memory")}</th><th>{t("memory.col.verification")}</th><th>{t("memory.col.freshness")}</th><th>{t("memory.col.importance")}</th><th>{t("memory.col.source")}</th></tr></thead><tbody>{result.data.memories.map((memory) => <tr key={memory.memory_id}><td><strong>{memory.title}</strong><small>{memory.content_summary}</small></td><td><StatusTag status={memory.verification_status} /></td><td><StatusTag status={memory.freshness_status} /></td><td>{memory.importance}</td><td>{memory.source_type}</td></tr>)}</tbody></table></div></section></>;
 }
 
 function DatabasePage(): ReactElement {
+  const t = useT();
   const overview = useJson<ControlDatabaseOverview>("/api/database/overview");
   const [table, setTable] = useState("projects");
   const rows = useJson<ControlTableRows>(`/api/database/tables/public/${encodeURIComponent(table)}/rows?page_size=25`);
   if (overview.loading || overview.error || !overview.data) return <StatePanel loading={overview.loading} error={overview.error} />;
-  return <><Header title="Database Explorer" detail="Metadata and bounded row previews only." /><div className="control-database"><section className="control-card"><h2>Tables</h2>{overview.data.tables.map((item) => <button className={`control-table-button ${item.name === table ? "selected" : ""}`} key={item.name} onClick={() => setTable(item.name)}>{item.name}<small>{item.estimated_row_count ?? "view"}</small></button>)}</section><section className="control-card"><h2>{table}</h2>{rows.loading || rows.error || !rows.data ? <StatePanel loading={rows.loading} error={rows.error} /> : <div className="control-table-wrap"><table className="control-table"><thead><tr>{rows.data.table.columns.map((column) => <th key={column.name}>{column.name}</th>)}</tr></thead><tbody>{rows.data.rows.map((row, index) => <tr key={index}>{rows.data?.table.columns.map((column) => <td key={column.name}>{formatCell(row[column.name])}</td>)}</tr>)}</tbody></table></div>}</section></div></>;
+  return <><Header title={t("database.title")} detail={t("database.detail")} /><div className="control-database"><section className="control-card"><h2>{t("database.tables")}</h2>{overview.data.tables.map((item) => <button className={`control-table-button ${item.name === table ? "selected" : ""}`} key={item.name} onClick={() => setTable(item.name)}>{item.name}<small>{item.estimated_row_count ?? t("database.view")}</small></button>)}</section><section className="control-card"><h2>{table}</h2>{rows.loading || rows.error || !rows.data ? <StatePanel loading={rows.loading} error={rows.error} /> : <div className="control-table-wrap"><table className="control-table"><thead><tr>{rows.data.table.columns.map((column) => <th key={column.name}>{column.name}</th>)}</tr></thead><tbody>{rows.data.rows.map((row, index) => <tr key={index}>{rows.data?.table.columns.map((column) => <td key={column.name}>{formatCell(row[column.name])}</td>)}</tr>)}</tbody></table></div>}</section></div></>;
 }
 
 function ActivityPage(): ReactElement {
+  const t = useT();
+  const formatDate = useFormatDate();
   const runs = useJson<{ runs: ControlActivity[] }>("/api/runs?page_size=100");
   const events = useJson<{ events: ControlActivity[] }>("/api/events?page_size=100");
   if (runs.loading || events.loading || runs.error || events.error || !runs.data || !events.data) return <StatePanel loading={runs.loading || events.loading} error={runs.error || events.error} />;
   const rows = [...runs.data.runs, ...events.data.events];
-  return <><Header title="Runs & Events" detail={`${rows.length} append-only activity records`} /><section className="control-card"><div className="control-table-wrap"><table className="control-table"><thead><tr><th>Status</th><th>Name</th><th>Time</th><th>Source</th></tr></thead><tbody>{rows.map((row) => <tr key={`${row.source}-${row.id}`}><td><StatusTag status={row.status} /></td><td>{row.name}</td><td>{formatDate(row.timestamp)}</td><td>{row.source}</td></tr>)}</tbody></table></div></section></>;
+  return <><Header title={t("activity.title")} detail={t("activity.detail", { count: rows.length })} /><section className="control-card"><div className="control-table-wrap"><table className="control-table"><thead><tr><th>{t("ctl.col.status")}</th><th>{t("activity.col.name")}</th><th>{t("activity.col.time")}</th><th>{t("activity.col.source")}</th></tr></thead><tbody>{rows.map((row) => <tr key={`${row.source}-${row.id}`}><td><StatusTag status={row.status} /></td><td>{row.name}</td><td>{formatDate(row.timestamp)}</td><td>{row.source}</td></tr>)}</tbody></table></div></section></>;
 }
 
 function SystemPage(): ReactElement {
+  const t = useT();
   const result = useJson<Record<string, unknown>>("/api/system");
   if (result.loading || result.error || !result.data) return <StatePanel loading={result.loading} error={result.error} />;
-  return <><Header title="System" detail="Runtime capabilities with protected values omitted." /><section className="control-card"><dl className="control-details">{Object.entries(result.data).map(([key, value]) => <div key={key}><dt>{key.replaceAll("_", " ")}</dt><dd>{formatCell(value)}</dd></div>)}</dl></section></>;
+  return <><Header title={t("system.title")} detail={t("system.detail")} /><section className="control-card"><dl className="control-details">{Object.entries(result.data).map(([key, value]) => <div key={key}><dt>{key.replaceAll("_", " ")}</dt><dd>{formatCell(value)}</dd></div>)}</dl></section></>;
 }
 
 function Header({ title, detail }: { title: string; detail: string }): ReactElement {
-  return <div className="control-heading"><div><span className="control-eyebrow">Local runtime</span><h1>{title}</h1><p>{detail}</p></div></div>;
+  const t = useT();
+  return <div className="control-heading"><div><span className="control-eyebrow">{t("ctl.eyebrow")}</span><h1>{title}</h1><p>{detail}</p></div></div>;
 }
 
 function formatCell(value: unknown): string {
@@ -185,18 +201,21 @@ function formatCell(value: unknown): string {
 type WriteAccess = { auth: ControlAuth; pairingOffered: boolean; onSessionLost: (error: unknown) => void };
 
 function ApprovalsSurface({ access, focus }: { access: WriteAccess; focus: string | null }): ReactElement {
+  const t = useT();
   const inbox = useJson<DecisionInbox>("/api/decision-inbox");
   if (inbox.loading || inbox.error || !inbox.data) return <StatePanel loading={inbox.loading} error={inbox.error} />;
-  return <><Header title="Approvals" detail="Review a pending work package approval and record your decision." /><ApprovalsPage {...access} items={inbox.data.items} focus={focus} /></>;
+  return <><Header title={t("approvals.title")} detail={t("approvals.detail")} /><ApprovalsPage {...access} items={inbox.data.items} focus={focus} /></>;
 }
 
 function WorkRequestSurface({ access }: { access: WriteAccess }): ReactElement {
+  const t = useT();
   const projects = useJson<{ projects: Project[] }>("/api/projects?page_size=100");
   if (projects.loading || projects.error || !projects.data) return <StatePanel loading={projects.loading} error={projects.error} />;
-  return <><Header title="New work request" detail="Ask PADOS for work in one of your projects." /><WorkRequestPage {...access} projects={projects.data.projects} /></>;
+  return <><Header title={t("newWork.title")} detail={t("newWork.detail")} /><WorkRequestPage {...access} projects={projects.data.projects} /></>;
 }
 
 export function ControlCenter({ onBack }: { onBack: () => void }): ReactElement {
+  const t = useT();
   const [page, setPage] = useState<Page>(() => (openedBySsoReturn() ? "identity" : "mission"));  // SSO return message
   // The control token is held in this component's memory only (never in browser storage) and only sent to /control.
   const [controlValue, setControlValue] = useState("");
@@ -215,8 +234,8 @@ export function ControlCenter({ onBack }: { onBack: () => void }): ReactElement 
   const review = (approvalId: string) => { setFocus(approvalId); setPage("approvals"); };
   // Pages whose calls need this browser's session or the control token (writes, and the /control read projections).
   const writes = page === "approvals" || page === "work" || page === "product" || page === "workloop" || page === "workmap" || page === "resources" || page === "providers";
-  // Locale lives in page memory only (zh-TW by default); no browser storage.
-  const [locale, setLocale] = useState<Locale>(DEFAULT_LOCALE);
+  // The locale belongs to the whole page (main.tsx): its switch is in the top bar, shared with the corpus workspace.
+  const locale = useContext(LocaleContext);
   const [productProject, setProductProject] = useState<string | null>(null);
   type Draft = { title: string; text: string };
   const [workTarget, setWorkTarget] = useState<{ projectId: string | null; loopId: string | null; draft: Draft | null; nonce: number }>({ projectId: null, loopId: null, draft: null, nonce: 0 });
@@ -224,12 +243,11 @@ export function ControlCenter({ onBack }: { onBack: () => void }): ReactElement 
   // 工作心智圖: expanded nodes, the selection and the view mode live in page memory for this session only.
   const [mapMemory, setMapMemory] = useState<MapMemory>(EMPTY_MEMORY);
   const openProject = (projectId: string) => { setProductProject(projectId); setPage("product"); };
-  const label = (item: { id: Page; label: string }) => item.label.startsWith("nav.") ? translate(locale, item.label as MessageKey) : item.label;
   const content = page === "product" ? <ProductProjectsPage auth={auth} onSessionLost={identity.sessionLost} selected={productProject} onSelect={setProductProject} onOpenWork={openWork} />
     : page === "workloop" ? <WorkPage key={workTarget.nonce} auth={auth} onSessionLost={identity.sessionLost} initialProjectId={workTarget.projectId} resumeLoopId={workTarget.loopId} initialDraft={workTarget.draft} onOpenProject={openProject} />
     : page === "workmap" ? <WorkMapPage auth={auth} onSessionLost={identity.sessionLost} memory={mapMemory} onMemory={setMapMemory} onOpenWork={openWork} />
     : page === "resources" ? <ResourcesPage auth={auth} onSessionLost={identity.sessionLost} />
     : page === "providers" ? <ProvidersPage auth={auth} onSessionLost={identity.sessionLost} />
-    : page === "mission" ? <MissionControlPage /> : page === "inbox" ? <DecisionInboxPage onReview={review} /> : page === "approvals" ? <ApprovalsSurface access={access} focus={focus} /> : page === "work" ? <WorkRequestSurface access={access} /> : page === "identity" ? <><Header title="This browser & devices" detail="Pair this browser once instead of entering the control token on every load." /><IdentityPage identity={identity} auth={auth} controlValue={controlValue} onControlValue={setControlValue} /></> : page === "dashboard" ? <DashboardPage /> : page === "projects" ? <ProjectsPage /> : page === "memory" ? <MemoryPage /> : page === "database" ? <DatabasePage /> : page === "runs" ? <ActivityPage /> : <SystemPage />;
-  return <div className="control-shell"><aside className="control-sidebar"><div className="control-brand"><strong>PADOS</strong><span>Local Control Center</span></div><nav aria-label="Control center navigation">{pages.map((item) => <button className={page === item.id ? "active" : ""} key={item.id} onClick={() => setPage(item.id)}>{label(item)}</button>)}</nav><button className="control-back control-locale" type="button" onClick={() => setLocale(locale === "zh-TW" ? "en" : "zh-TW")}>{locale === "zh-TW" ? "English" : "中文"}</button><div className="control-identity-side"><IdentityStatus view={identity.view} /></div><button className="control-back" onClick={onBack}>← Corpus Operator</button><p className="control-muted">Reads are local-only. A change needs this browser's paired session or the control token, and your confirmation.</p></aside><main className="control-main" lang={locale}><LocaleContext.Provider value={locale}>{writes && <ControlAccessPanel identity={identity} controlValue={controlValue} onControlValue={setControlValue} />}{content}</LocaleContext.Provider></main></div>;
+    : page === "mission" ? <MissionControlPage /> : page === "inbox" ? <DecisionInboxPage onReview={review} /> : page === "approvals" ? <ApprovalsSurface access={access} focus={focus} /> : page === "work" ? <WorkRequestSurface access={access} /> : page === "identity" ? <><Header title={t("device.title")} detail={t("device.detail")} /><IdentityPage identity={identity} auth={auth} controlValue={controlValue} onControlValue={setControlValue} /></> : page === "dashboard" ? <DashboardPage /> : page === "projects" ? <ProjectsPage /> : page === "memory" ? <MemoryPage /> : page === "database" ? <DatabasePage /> : page === "runs" ? <ActivityPage /> : <SystemPage />;
+  return <div className="control-shell"><aside className="control-sidebar"><div className="control-brand"><strong>PADOS</strong><span>{t("nav.brand")}</span></div><nav aria-label={t("nav.label")}>{pages.map((item) => <button className={page === item.id ? "active" : ""} key={item.id} onClick={() => setPage(item.id)}>{t(item.label)}</button>)}</nav><div className="control-identity-side"><IdentityStatus view={identity.view} /></div><button className="control-back" onClick={onBack}>{t("nav.back")}</button><p className="control-muted">{t("nav.note")}</p></aside><main className="control-main" lang={locale}>{writes && <ControlAccessPanel identity={identity} controlValue={controlValue} onControlValue={setControlValue} />}{content}</main></div>;
 }

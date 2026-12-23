@@ -49,6 +49,7 @@ from .operator_config import (
 
 PUBLIC_SCHEMA = "public"
 MAX_RESULT_LIMIT = 100
+MAX_TRANSIENT_ATTEMPTS = 3
 PENDING_STATES = {"STAGED", "SCANNED", "PENDING_HUMAN_AUTHORIZATION"}
 
 
@@ -580,6 +581,22 @@ def _ingest_counts(config: OperatorConfiguration, project_id: str) -> dict[str, 
     return {str(key): int(value) for key, value in counts.items()}
 
 
+def _defer_transient_failures(manifest: dict[str, Any], result: dict[str, Any]) -> None:
+    """CORPUS-RETRY: a document whose parse was refused or cut short was not judged, so the batch is not published
+    without it. Nothing is stored and the batch stays retryable. After ``MAX_TRANSIENT_ATTEMPTS`` the document is
+    recorded as unsupported, so one that always times out cannot hold back the rest of its batch for ever."""
+    failed = {str(item["path"]): str(item["transient_failure"]) for item in result["documents"]
+              if item.get("transient_failure")}
+    manifest["transient_failures"] = failed
+    if not failed:
+        return
+    attempts = int(manifest.get("transient_attempts", 0)) + 1
+    manifest["transient_attempts"] = attempts
+    if attempts < MAX_TRANSIENT_ATTEMPTS:
+        raise OperatorError("INGEST_TRANSIENT_FAILURE",
+                            f"{len(failed)} document(s) could not be parsed this time; retry the batch", status_code=503)
+
+
 def ingest_batch(batch_id: str) -> dict[str, Any]:
     config = configuration()
     manifest = _load_manifest(config, batch_id)
@@ -612,6 +629,7 @@ def ingest_batch(batch_id: str) -> dict[str, Any]:
             selected_paths=selected,
             batch_id=batch_id,
         )
+        _defer_transient_failures(manifest, result)
         engine = get_engine(settings)
         try:
             with Session(engine) as session:

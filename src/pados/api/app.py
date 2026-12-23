@@ -2,6 +2,7 @@
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Annotated, Any
+from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
@@ -39,6 +40,7 @@ from pados.loop.schemas import LoopCreate, TaskGoalCreate, TaskPlanCreate
 from pados.memory import packet as context_packet
 from pados.memory import service as memory_service
 from pados.memory.retrieval import RetrievalRequest, search_memory
+from pados.operations.optional_health import LOAD_TIMEOUT_S, optional_configuration_checks, unanswered_checks
 from pados.operations.routes import register_operations_routes
 from pados.operations.service import system_health
 from pados.product_loop.routes import register_product_loop_routes
@@ -160,17 +162,21 @@ def create_app() -> FastAPI:
         return JSONResponse(health_contract.liveness("pados-api", __version__).model_dump(mode="json"))
 
     ready_probe = health_contract.SharedProbe()
+    projections_probe = health_contract.SharedProbe()
 
     @app.get("/health/ready")
     def health_ready() -> JSONResponse:
         # OP-003 readiness: bounded, non-mutating probes. Product Loop lanes are required only when it is enabled.
         # One probe in flight per app, its result reused for two seconds (a hung database leaves one thread, not many).
         assessment, latency, error = health_contract.bounded(lambda: system_health(settings), shared=ready_probe)
+        projections, _, late = health_contract.bounded(lambda: optional_configuration_checks(settings),
+                                                       timeout_s=LOAD_TIMEOUT_S, shared=projections_probe)
         report = health_contract.readiness(
             "pados-api", __version__,
             health_contract.checks_from_system_health(assessment, product_required=settings.product_loop_enabled,
                                              latency_ms=latency, probe_error=error)
-            + (health_contract.chat_provider_check(chat_provider_mode(settings)),))
+            + (health_contract.chat_provider_check(chat_provider_mode(settings)),) 
+            + (projections or unanswered_checks(late or "PROBE_FAILED")))
         return JSONResponse(report.model_dump(mode="json"), status_code=report.http_status)
 
     @app.get("/metrics")
@@ -518,8 +524,9 @@ def create_app() -> FastAPI:
         return guarded(lambda: {"status": "ok", "job": _cancel()})
 
     @app.get("/control/workers")
-    def control_workers(_: ControlAuth) -> object:
-        workers = worker_registry.discover_workers(settings)
+    def control_workers(_: ControlAuth, project_id: UUID | None = None) -> object:
+        # A local model is authorized per project, so its availability is only known for a named one.
+        workers = worker_registry.discover_workers(settings, project_id=str(project_id) if project_id else None)
         return {"status": "ok", "workers": [worker.model_dump(mode="json") for worker in workers.values()]}
 
     @app.get("/control/workers/{worker_id}/health")

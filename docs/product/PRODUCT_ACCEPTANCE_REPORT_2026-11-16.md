@@ -38,6 +38,9 @@ Operator guide (zh-TW): [OPERATING_GUIDE_zh-TW.md](OPERATING_GUIDE_zh-TW.md).
 Upgrading the existing environment after the merge (zh-TW): [LOCAL_CUTOVER_RUNBOOK_zh-TW.md](LOCAL_CUTOVER_RUNBOOK_zh-TW.md).
 What the owner's environment still needs for AI in `PADOS-First-Dogfood` (zh-TW): [DOGFOOD_AI_ENABLEMENT_zh-TW.md](DOGFOOD_AI_ENABLEMENT_zh-TW.md).
 
+This is the record of November 2026. The December results and the current backlog are in
+`docs/releases/PADOS_CONVERGENCE_2026-12-23.md`.
+
 ## Summary
 
 | Item | Status | Evidence class |

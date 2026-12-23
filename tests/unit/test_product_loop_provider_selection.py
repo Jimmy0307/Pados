@@ -1,7 +1,9 @@
 """Product-loop provider pin over the existing Worker Router."""
 from __future__ import annotations
 
-from pados.product_loop.provider_selection import select_product_loop_provider
+import pytest
+
+from pados.product_loop.provider_selection import PRODUCT_LOOP_ADAPTERS, select_product_loop_provider
 from pados.worker.schemas import CapabilityId, RiskLevel, WorkerAvailability, WorkerSpec, WorkerType
 
 
@@ -41,7 +43,14 @@ def test_explicit_codex_selects_codex_and_fails_closed_when_unavailable() -> Non
     assert missing.error_code == "PRODUCT_LOOP_PROVIDER_UNAVAILABLE"
 
 
-def test_explicit_provider_without_adapter_and_invalid_values_fail_closed() -> None:
+def test_claude_code_is_used_only_when_selected() -> None:
+    assert select_product_loop_provider("CLAUDE_CODE", _both()).provider_id == "PADOS_CLAUDE_CODE"
+    assert select_product_loop_provider("CLAUDE_CODE", _both(claude=False)).error_code == "PRODUCT_LOOP_PROVIDER_UNAVAILABLE"
+    assert not select_product_loop_provider("AUTO", _both(codex=False)).selected  # AUTO never switches to it
+
+
+def test_an_adapterless_provider_and_invalid_values_fail_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delitem(PRODUCT_LOOP_ADAPTERS, WorkerType.CLAUDE_CODE)
     assert select_product_loop_provider("CLAUDE_CODE", _both()).error_code == "PRODUCT_LOOP_PROVIDER_ADAPTER_UNAVAILABLE"
     assert select_product_loop_provider("ANYTHING", _both()).error_code == "PRODUCT_LOOP_PROVIDER_INVALID"
 

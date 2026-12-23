@@ -6,8 +6,8 @@ Push-Location $Root
 try {
   python -m venv .venv
   & ".\.venv\Scripts\python.exe" -m pip install --upgrade pip
-  & ".\.venv\Scripts\python.exe" -m pip install -e .[dev]
-  & ".\.venv\Scripts\python.exe" -m pip freeze | Set-Content -Encoding UTF8 requirements.lock
+  & ".\.venv\Scripts\python.exe" -m pip install -c requirements.lock -e .[dev]
+  & ".\.venv\Scripts\python.exe" -m pip check
 }
 finally {
   Pop-Location

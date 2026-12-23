@@ -28,22 +28,22 @@ test("live: mobile PWA approves a verified result with fresh step-up through the
   page.on("request", (request) => { if (request.method() === "POST") decisions.push(new URL(request.url()).pathname); });
 
   await page.goto(`${localOrigin}/`);
-  await page.getByLabel("Actor").fill(seed.actor);
-  await page.getByLabel("Access proof").fill(seed.access);
-  await page.getByLabel("Confirm Home Base origin").check();
-  await page.getByRole("button", { name: "Connect" }).click();
-  await expect(page.getByText("HOME BASE ONLINE / REMOTE CONNECTED")).toBeVisible();
+  await page.getByLabel("Actor（操作者）").fill(seed.actor);
+  await page.getByLabel("Access proof（存取證明）").fill(seed.access);
+  await page.getByLabel("確認 Home Base 來源").check();
+  await page.getByRole("button", { name: "連線" }).click();
+  await expect(page.getByText("Home Base 在線／Remote 已連線")).toBeVisible();
 
-  await page.getByRole("navigation", { name: "PADOS views" }).getByRole("button", { name: "Actions" }).click();
-  await expect(page.getByRole("region", { name: "Actions" })).toContainText("Result for task:");
-  await page.getByRole("button", { name: "Approve" }).first().click();
-  await expect(page.getByRole("status")).toContainText("approve: COMMITTED", { timeout: 20_000 });
-  expect(dialogs[0]).toContain("APPROVE result candidate:");
+  await page.getByRole("navigation", { name: "PADOS 頁面" }).getByRole("button", { name: "動作" }).click();
+  await expect(page.getByRole("region", { name: "動作" })).toContainText("Result for task:");
+  await page.getByRole("button", { name: "核准", exact: true }).first().click();
+  await expect(page.getByRole("status")).toContainText("核准：COMMITTED", { timeout: 20_000 });
+  expect(dialogs[0]).toContain("核准（APPROVE）結果 candidate:");
   expect(decisions.filter((path) => path.startsWith("/remote/v1/"))).toEqual(expect.arrayContaining([
     "/remote/v1/sessions", expect.stringMatching(/\/step-up$/), expect.stringMatching(/\/verify$/),
     expect.stringMatching(/\/approve$/)]));
-  await page.getByRole("navigation", { name: "PADOS views" }).getByRole("button", { name: "Actions" }).click();
-  await expect(page.getByRole("region", { name: "Actions" })).toContainText("No decisions pending.");
+  await page.getByRole("navigation", { name: "PADOS 頁面" }).getByRole("button", { name: "動作" }).click();
+  await expect(page.getByRole("region", { name: "動作" })).toContainText("沒有待決策的項目。");
   const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
   expect(stored).not.toContain(seed.access);
   expect(stored).not.toContain("step-up-proof:");

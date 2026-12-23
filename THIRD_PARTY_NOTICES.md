@@ -29,7 +29,7 @@ not affect PADOS's outbound license.
 | react | 19.2.8 | MIT | compatible | `THIRD_PARTY_LICENSES/react-19.2.8.LICENSE.txt` |
 | react-dom | 19.2.8 | MIT | compatible | `THIRD_PARTY_LICENSES/react-dom-19.2.8.LICENSE.txt` |
 | scheduler | 0.27.0 | MIT | compatible | `THIRD_PARTY_LICENSES/scheduler-0.27.0.LICENSE.txt` |
-| vite (module-preload helper) | 7.3.6 | MIT | compatible | `THIRD_PARTY_LICENSES/vite-7.3.6.LICENSE.txt` |
+| vite (module-preload helper) | 7.3.8 | MIT | compatible | `THIRD_PARTY_LICENSES/vite-7.3.8.LICENSE.txt` |
 
 The minified bundle carries no license comments. Any distribution of `web/dist` must include these notices, and,
 because the bundle is part of PADOS Core, the AGPL Corresponding Source (this repository's `web/` sources).

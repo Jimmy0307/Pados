@@ -97,6 +97,23 @@ def test_a_malformed_empty_model_answer_fails_the_output_contract(tmp_path: Path
 
 
 @pytest.mark.failure_injection(component="worker_provider")
+@pytest.mark.parametrize(("answer", "status"), [
+    ('{"result_summary": "ok"}', "SUCCEEDED"), ("plain text", "FAILED"), ('{"result_summary": 3}', "FAILED"),
+    ('{"result_summary": " "}', "FAILED"), ('{"result_summary": "a", "approved": true}', "FAILED"), ("[]", "FAILED")])
+def test_constrained_output_is_checked_against_its_schema(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: str,
+                                                          status: str) -> None:
+    from types import SimpleNamespace
+
+    from pados.resources.capability_profile import OutputConstraint
+    from pados.worker import service as worker_service
+
+    provider = SimpleNamespace(bound=SimpleNamespace(execution=SimpleNamespace(output_constraint=OutputConstraint.JSON_SCHEMA)))
+    monkeypatch.setattr(worker_service, "_run_model_chat", lambda *_a, **_k: answer)
+    result = worker_service._call_model(_model_call(provider), job={}, handoff_path=_handoff(tmp_path), artifact_dir=tmp_path)
+    assert (result["status"], result["error_code"]) == (status, None if status == "SUCCEEDED" else "OUTPUT_CONTRACT_FAILED")
+
+
+@pytest.mark.failure_injection(component="worker_provider")
 def test_a_provider_exception_becomes_a_code_and_never_its_text(tmp_path: Path,
                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
     from pados.worker import service as worker_service

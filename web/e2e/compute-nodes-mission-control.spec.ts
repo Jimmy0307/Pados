@@ -29,20 +29,20 @@ async function open(page: Page, withNodes: boolean) {
 
 test("Mission Control shows registered nodes, state, platform, models, load, last check/execution and reasons", async ({ page }) => {
   await open(page, true);
-  const card = page.getByRole("region", { name: "Local compute nodes" });
+  const card = page.getByRole("region", { name: "本機運算節點" });
   await expect(card.getByText("windows-dev-node")).toBeVisible();
   await expect(card.getByText("WINDOWS amd64 · LOCAL · LOCAL_INFERENCE")).toBeVisible();
-  await expect(card.getByText("models: ollama/local-model@abc123def456 (AVAILABLE)")).toBeVisible();
-  await expect(card.getByText("load 1/1 running, 0 queued")).toBeVisible();
-  await expect(card.getByText(/last execution run 9b7c1a52/)).toBeVisible();
+  await expect(card.getByText("模型：ollama/local-model@abc123def456 (AVAILABLE)")).toBeVisible();
+  await expect(card.getByText("負載 執行中 1/1，排隊中 0")).toBeVisible();
+  await expect(card.getByText(/上次執行 9b7c1a52/)).toBeVisible();
   await expect(card.getByText("OFFLINE", { exact: true })).toBeVisible();
   await expect(card.getByText("NODE_OFFLINE")).toBeVisible();
 });
 
 test("without registered nodes Mission Control is unchanged", async ({ page }) => {
   await open(page, false);
-  await expect(page.getByRole("heading", { name: "System health · READY" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Local compute nodes" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "系統健康狀態 · READY" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "本機運算節點" })).toHaveCount(0);
 });
 
 test("live: registered node renders from the running PADOS API without changing Core health", async ({ page }) => {
@@ -51,8 +51,8 @@ test("live: registered node renders from the running PADOS API without changing 
   expect(live.compute_nodes?.nodes?.length, "registered compute nodes").toBeGreaterThan(0);
   await page.goto("/operator.html");
   await page.getByRole("button", { name: "Control Center" }).click();
-  await expect(page.getByRole("heading", { name: `System health · ${live.system_health.state.toUpperCase()}` })).toBeVisible();
-  const card = page.getByRole("region", { name: "Local compute nodes" });
+  await expect(page.getByRole("heading", { name: `系統健康狀態 · ${live.system_health.state.toUpperCase()}` })).toBeVisible();
+  const card = page.getByRole("region", { name: "本機運算節點" });
   for (const node of live.compute_nodes.nodes) {
     await expect(card.getByText(node.node_name || node.node_id, { exact: true })).toBeVisible();
   }

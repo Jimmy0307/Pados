@@ -1,6 +1,7 @@
 """Static boundaries of the OCR pack: additive, no authority imports, no shell, no network, documented.
 
-Process creation is allowed in exactly one module, ``_isolated.py`` (the bounded runner): one
+Process creation is allowed in exactly one module, ``_isolated.py`` (the bounded runner; on Windows it
+delegates to ``pados.execution.windows_job``): one
 ``subprocess.Popen``, ``shell=False``, an explicit environment, piped streams, its own session and NO
 ``preexec_fn``; never ``capture_output``/``communicate``/``run``. Resource limits are set only by
 ``_rlimit_exec.py`` (in the child), which also holds the pack's single ``os.execv`` (the launcher)
@@ -21,7 +22,8 @@ PACK = ROOT / "src" / "pados" / "packs" / "ocr"
 MODULES = sorted(PACK.glob("*.py"))
 ALLOWED_PADOS = ("pados.capability", "pados.packs.ocr", "pados.enterprise.classification",
                  "pados.enterprise.lineage", "pados.connectivity.requirements", "pados.lifecycle.minimization",
-                 "pados.execution.context")
+                 "pados.execution")
+EXECUTION_MODULES = {"pados.execution.context", "pados.execution.windows_job"}
 FORBIDDEN_MODULES = ("socket", "urllib", "http", "requests", "httpx", "sqlalchemy", "psycopg", "ftplib",
                      "smtplib", "threading", "multiprocessing", "asyncio", "sched", "shutil")
 PROCESS_MODULE = "_isolated.py"  # the only module that may create processes
@@ -44,11 +46,26 @@ def _imports(path: Path) -> list[str]:
     return names
 
 
+def _execution_names(path: Path) -> set[str]:
+    """Every ``pados.execution`` module a file imports, in either spelling."""
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.ImportFrom) and node.module == "pados.execution":
+            found |= {f"pados.execution.{alias.name}" for alias in node.names}
+        elif isinstance(node, ast.ImportFrom) and (node.module or "").startswith("pados.execution."):
+            found.add(str(node.module))
+        elif isinstance(node, ast.Import):
+            found |= {alias.name for alias in node.names if alias.name.startswith("pados.execution")}
+    return found
+
+
 @pytest.mark.parametrize("path", MODULES, ids=lambda p: p.name)
 def test_pack_imports_no_authority_or_network_modules(path: Path) -> None:
     for name in _imports(path):
         if name.startswith("pados"):
             assert name.startswith(ALLOWED_PADOS), f"{path.name} imports {name}"
+            if name.startswith("pados.execution"):
+                assert _execution_names(path) <= EXECUTION_MODULES, f"{path.name} imports {name}"
         assert name.split(".")[0] not in FORBIDDEN_MODULES, f"{path.name} imports {name}"
         owner = MODULE_ONLY_IMPORTS.get(name.split(".")[0])
         if owner is not None:
@@ -59,7 +76,7 @@ def test_process_creation_is_confined_to_the_bounded_runner() -> None:
     tree = ast.parse((PACK / PROCESS_MODULE).read_text(encoding="utf-8"))
     calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
              and isinstance(node.func.value, ast.Name) and node.func.value.id == "subprocess"]
-    assert [call.func.attr for call in calls] == ["Popen"]  # POSIX only; Windows spawns nothing
+    assert [call.func.attr for call in calls] == ["Popen"]  # POSIX; Windows children start in windows_job
     keywords = {kw.arg: kw.value for kw in calls[0].keywords}
     assert isinstance(keywords["shell"], ast.Constant) and keywords["shell"].value is False
     assert isinstance(keywords["start_new_session"], ast.Constant) and keywords["start_new_session"].value is True

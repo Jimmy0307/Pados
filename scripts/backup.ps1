@@ -1,5 +1,5 @@
 param(
-  [string]$OutputDir = "runtime\artifacts\backups",
+  [string]$OutputDir = "runtime\backups",
   [ValidateSet("native", "wsl", "docker")]
   [string]$RuntimeMode = $(if ($env:PADOS_RUNTIME_MODE) { $env:PADOS_RUNTIME_MODE } else { "native" })
 )
@@ -15,12 +15,6 @@ New-Item -ItemType Directory -Force -Path (Join-Path $Root $OutputDir) | Out-Nul
 $Timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
 $Backup = Join-Path $Root "$OutputDir\pados_$Timestamp.dump"
 $Log = Join-Path $LogDir "backup.log"
-
-$DbHost = if ($env:PADOS_DB_HOST) { $env:PADOS_DB_HOST } else { "127.0.0.1" }
-$DbPort = if ($env:PADOS_DB_PORT) { $env:PADOS_DB_PORT } else { "5432" }
-$DbName = if ($env:PADOS_DB_NAME) { $env:PADOS_DB_NAME } else { "pados_p6_7_validation" }
-$DbUser = if ($env:PADOS_DB_USER) { $env:PADOS_DB_USER } else { "pados" }
-$DbPassword = if ($env:PADOS_DB_PASSWORD) { $env:PADOS_DB_PASSWORD } else { "pados_local_password" }
 
 Push-Location $Root
 try {
@@ -38,11 +32,12 @@ try {
     exit 2
   }
 
-  $PgDump = Get-Command "pg_dump" -ErrorAction Stop
-  $env:PGPASSWORD = $DbPassword
-  & $PgDump.Source --host $DbHost --port $DbPort --username $DbUser --dbname $DbName --format custom --file $Backup > $Log 2>&1
-  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-  Write-Output $Backup | Tee-Object -FilePath (Join-Path $LogDir "last_backup_path.txt")
+  # A backup set: every configured PADOS database, the stored files and a SHA-256 manifest.
+  Get-Command "pg_dump" -ErrorAction Stop | Out-Null
+  $Set = Join-Path $Root "$OutputDir\pados_$Timestamp"
+  & $Python -m pados.install backup --from-environment --to $Set > $Log
+  if ($LASTEXITCODE -ne 0) { Get-Content $Log; exit $LASTEXITCODE }
+  Write-Output $Set | Tee-Object -FilePath (Join-Path $LogDir "last_backup_path.txt")
   exit 0
 }
 finally {

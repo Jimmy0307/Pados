@@ -260,7 +260,7 @@ How a child is started and limited (POSIX):
 | stdout, drained incrementally | 64 MiB | `OCR_PARSE_BUDGET_EXCEEDED` |
 | stderr, counted and discarded | 64 KiB | `OCR_PARSE_BUDGET_EXCEEDED` |
 | `RLIMIT_FSIZE` = 0, `RLIMIT_NOFILE` = 32, `RLIMIT_CORE` = 0 | fixed | the write or open fails |
-| Limits could not be applied; privileged process; Windows | - | `OCR_ISOLATION_UNAVAILABLE` |
+| Limits could not be applied; privileged process | - | `OCR_ISOLATION_UNAVAILABLE` |
 | Malformed, non-canonical or unknown reply; worker crash | - | `OCR_PARSE_FAILED` |
 
 `ProcessBudget` holds every value above, and an adapter's `budget=` argument overrides it.
@@ -371,28 +371,30 @@ Vision models (`VisionModelOcrAdapter`) are different: the adapter is a MODEL_RU
 model runtime, and of any decoder it runs, is the router-side worker's. This pack does not provide it.
 The bridge's failures are still closed codes with no exception chain.
 
-### Windows: fail closed
+### Windows: Job Object containment
 
-On Windows (`sys.platform == "win32"`) the runner spawns nothing and raises `OCR_ISOLATION_UNAVAILABLE`
-(`isolation_refusal() == "WINDOWS_NO_JOB_OBJECT"`). `PdfTextLayerAdapter`, `DocumentPreprocessAdapter`
-(whole adapter, images included), `XObjectFigureAdapter`, `TesseractCliAdapter`, `PaddleOcrAdapter` and
-`MinerUStyleAdapter` report `available() == False` with `unavailable_reason() ==
-"OCR_ISOLATION_UNAVAILABLE"`, so the shared policy refuses them (`ADAPTER_UNAVAILABLE`). Called directly,
-they refuse before reading any input. The earlier temporary-file polling branch has been removed. Pure
-Python stages (layout, tables, structure) are unaffected.
+On Windows the runner delegates to `pados.execution.windows_job` (standard library plus `psutil`). The child is
+created suspended, without a console and with only its three pipes inherited. Before its first instruction the
+parent puts it into a fresh Job Object and lowers its token to Low integrity; if either step fails the child is
+terminated without having run (`OCR_ISOLATION_UNAVAILABLE`).
 
-Design for real containment (`WINDOWS_NATIVE_VALIDATION = PENDING`; NOT implemented, no Windows code ships):
-create the child suspended (`CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW`, no inherited
-handles except the three pipes), create a Job Object with ctypes (`CreateJobObjectW`), and set
-`JOBOBJECT_EXTENDED_LIMIT_INFORMATION` with `JOB_OBJECT_LIMIT_PROCESS_MEMORY` (= `memory_bytes`),
-`JOB_OBJECT_LIMIT_ACTIVE_PROCESS` = 1 (no descendants; the analogue of `RLIMIT_NPROC = 0`) and
-`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. Add `JOBOBJECT_CPU_RATE_CONTROL_INFORMATION` (hard cap) plus a
-per-job user-time limit (`JOB_OBJECT_LIMIT_JOB_TIME`) for the CPU budget. Assign the process
-(`AssignProcessToJobObject`) BEFORE `ResumeThread`, and fail closed if any call fails. Drain stdout and
-stderr through bounded anonymous pipes with overlapped reads and the same caps (no temporary files),
-take the deadline before `CreateProcess`, and on any overrun or after exit call `TerminateJobObject`
-and close the job handle. That kills the whole job, descendants included, whatever process group they
-claim. It must be executed and tested natively on Windows before `available()` may become True there.
+| POSIX limit | Windows equivalent |
+| --- | --- |
+| `RLIMIT_AS` | `JOB_MEMORY`: committed memory |
+| `RLIMIT_CPU` | `JOB_TIME`: user-mode CPU time (kernel-mode time is bounded by the wall clock only) |
+| `RLIMIT_NPROC = 0` | `ACTIVE_PROCESS = 1`: no child process. Threads are NOT limited |
+| `RLIMIT_FSIZE = 0` | Low integrity: no write to anything not itself labelled Low (`AppData\LocalLow` stays writable) |
+| `RLIMIT_NOFILE` | none |
+| process-group SIGKILL | `TerminateJobObject`, and `KILL_ON_JOB_CLOSE` if the parent dies |
+| no new privileges | an elevated PADOS process launches nothing (`PRIVILEGED_ELEVATED`) |
+
+The PDF, raster and binding workers confirm the limits from the kernel before they read anything. A venv's
+`python.exe` would need two processes, so the base interpreter is started directly for that venv. An engine
+binary must be a regular `.exe` on a local drive path without any symlink or junction. Reads and the network are
+not restricted, as on POSIX.
+
+Tests: `tests/unit/test_windows_job_containment.py` (each limit, natively) and the pack suites, which now run the
+same assertions on both platforms.
 
 ### Image inputs
 
@@ -418,10 +420,8 @@ codes from adapters that are not `OcrStageAdapter`s. It maps any other exception
 
 ## Platform residuals
 
-- **Windows (`WINDOWS_NATIVE_VALIDATION = PENDING`).** Fail closed (see "Windows: fail closed"): no PDF
-  parsing, no preprocess, no Tesseract and no engine bindings on Windows until the Job Object design
-  above is implemented and validated natively. `mypy --platform win32` is clean, and a test
-  monkeypatches `sys.platform` to prove that nothing is spawned. Windows parity is **not** claimed.
+- **Windows containment.** Implemented and tested natively on Windows 11 (above). It is not identical to POSIX:
+  threads, handles and kernel-mode CPU time are not capped. No live Tesseract run was made on Windows.
 - **POSIX containment.** The guarantee is an unprivileged child that cannot create a process or a
   thread, killed by its original process group (above). On Linux it also has no new privileges. It
   depends on the kernel honouring `RLIMIT_NPROC` for an unprivileged uid, and the pack refuses to launch
@@ -481,7 +481,7 @@ codes from adapters that are not `OcrStageAdapter`s. It maps any other exception
 | OCR-01 | pypdf decompression limits are set from the budget; content streams are decoded under the per-page and total caps before `extract_text`; XObjects are counted from the raw dictionary | No stream decoding; `RLIMIT_AS` bounds peak allocation, and CPU and the deadline bound the work |
 | OCR-08 | Exec targets are validated (no symlinks, regular, executable, not setid, no file capabilities); a late `Popen` kills at once; reaping is bounded | An exec that blocks inside the kernel cannot be interrupted without threads |
 | OCR-03 | `EngineBinding` is a `module:function` run only in the bounded binding worker; the in-process call path is removed | Vision-model containment is router-side; real bindings are `OCR_LIVE_ENGINE_UAT = PENDING` |
-| Windows | Unchanged: fail closed | `WINDOWS_NATIVE_VALIDATION = PENDING` |
+| Windows | Later: Job Object containment | see "Windows: Job Object containment" |
 
 ## CR-15d status (after the third and final fixer cycle; Codex final verification)
 

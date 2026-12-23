@@ -3,7 +3,9 @@
 // from a provider, and, once signed in, who the actor is and its roles per project. Hidden when the server offers
 // no provider and no actor session. The actor's CSRF token lives in this hook's state (page memory) only.
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
-import { formatDate } from "./api";
+import { useT } from "./i18n";
+import { message, say, type Message } from "./i18n/message";
+import { RichText, useFormatDate } from "./i18n/page-locale";
 import {
   ROLE_LABELS,
   consumeSsoReturn,
@@ -19,7 +21,7 @@ export type Sso = {
   view: SsoView;
   /** The provider's redirect back, read once on load (the address bar is already clean). */
   returned: SsoReturn | null;
-  notice: string;
+  notice: Message | null;
   logout: () => Promise<void>;
 };
 
@@ -35,7 +37,7 @@ export function pageSsoReturn(): SsoReturn | null {
 export function useSso(): Sso {
   const [returned] = useState<SsoReturn | null>(pageSsoReturn);
   const [view, setView] = useState<SsoView>({ phase: "loading" });
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<Message | null>(null);
   const mounted = useRef(true);
   const sequence = useRef(0);
 
@@ -55,9 +57,9 @@ export function useSso(): Sso {
     if (view.phase !== "signed-in") return;
     try {
       await logoutActor(view.profile);
-      setNotice("已登出單一登入工作階段。瀏覽器配對（若有）不受影響。");
+      setNotice(say("sso.loggedOut"));
     } catch (error) {
-      setNotice(`登出失敗：${ssoFailure(error)}`);
+      setNotice(message((t) => t("sso.logoutFailed", { reason: ssoFailure(error, t) })));
     }
     await refresh();
   }, [view, refresh]);
@@ -71,60 +73,63 @@ export function openedBySsoReturn(): boolean {
 }
 
 function ReturnNotice({ returned }: { returned: SsoReturn }): ReactElement {
-  if (returned.kind === "ok") return <p className="control-status control-status-ok" role="status">{ssoReturnMessage(returned)}</p>;
+  const t = useT();
+  if (returned.kind === "ok") return <p className="control-status control-status-ok" role="status">{ssoReturnMessage(returned, t)}</p>;
   return <div className="control-error" role="alert">
-    <p>{ssoReturnMessage(returned)}</p>
-    <details><summary>技術細節（Details）</summary><p>錯誤代碼：<code>{returned.code}</code></p></details>
+    <p>{ssoReturnMessage(returned, t)}</p>
+    <details><summary>{t("sso.details")}</summary><p><RichText text={t("sso.errorCode")} parts={{ code: <code>{returned.code}</code> }} /></p></details>
   </div>;
 }
 
 function Roles({ projects }: { projects: { projectId: string; roles: string[] }[] }): ReactElement {
-  if (!projects.length) return <p className="control-muted">這個身分目前沒有任何專案角色。</p>;
-  return <div className="control-table-wrap"><table className="control-table" aria-label="專案角色">
-    <thead><tr><th>專案（Project）</th><th>角色（Roles）</th></tr></thead>
+  const t = useT();
+  if (!projects.length) return <p className="control-muted">{t("sso.roles.none")}</p>;
+  return <div className="control-table-wrap"><table className="control-table" aria-label={t("sso.roles.table")}>
+    <thead><tr><th>{t("sso.roles.project")}</th><th>{t("sso.roles.roles")}</th></tr></thead>
     <tbody>{projects.map((project) => <tr key={project.projectId}>
       <td><code>{project.projectId}</code></td>
-      <td>{project.roles.map((role) => ROLE_LABELS[role] ?? role).join("、") || "—"}</td>
+      <td>{project.roles.map((role) => (ROLE_LABELS[role] ? t(ROLE_LABELS[role]) : role)).join(t("sso.roles.separator")) || "—"}</td>
     </tr>)}</tbody>
   </table></div>;
 }
 
-type SectionProps = { view: SsoView; returned: SsoReturn | null; notice?: string; busy?: boolean; onLogout?: () => void };
+type SectionProps = { view: SsoView; returned: SsoReturn | null; notice?: Message | null; busy?: boolean; onLogout?: () => void };
 
 /** The section itself: pure, so it renders the same in tests and in the page. */
-export function SsoSection({ view, returned, notice = "", busy = false, onLogout }: SectionProps): ReactElement | null {
+export function SsoSection({ view, returned, notice = null, busy = false, onLogout }: SectionProps): ReactElement | null {
+  const t = useT();
+  const formatDate = useFormatDate();
   const returnNotice = returned ? <ReturnNotice returned={returned} /> : null;
-  const noticeLine = notice ? <p role="status">{notice}</p> : null;
+  const noticeLine = notice ? <p role="status">{notice.render(t)}</p> : null;
   if (view.phase === "loading" || view.phase === "hidden") {
     // Nothing to offer; a return message (for example a refused sign-in) is still shown.
-    return returnNotice || noticeLine ? <section className="control-card" aria-label="單一登入">{returnNotice}{noticeLine}</section> : null;
+    return returnNotice || noticeLine ? <section className="control-card" aria-label={t("sso.section")}>{returnNotice}{noticeLine}</section> : null;
   }
   if (view.phase === "unavailable") {
-    return <section className="control-card" aria-label="單一登入"><h2>單一登入（SSO）</h2>{returnNotice}
-      <p className="control-muted">{view.reason}</p>{noticeLine}</section>;
+    return <section className="control-card" aria-label={t("sso.section")}><h2>{t("sso.title")}</h2>{returnNotice}
+      <p className="control-muted">{view.reason.render(t)}</p>{noticeLine}</section>;
   }
   const providers = view.providers.length
     ? <ul className="control-providers">{view.providers.map((provider) => <li key={provider.id}>
-      <a className="control-button" href={provider.startUrl}>使用 {provider.label} 登入</a></li>)}</ul>
+      <a className="control-button" href={provider.startUrl}>{t("sso.signIn", { provider: provider.label })}</a></li>)}</ul>
     : null;
   if (view.phase === "signed-out") {
-    return <section className="control-card" aria-label="單一登入"><h2>單一登入（SSO）</h2>{returnNotice}
-      <p className="control-muted">以組織帳號登入，以 PADOS 使用者身分建立工作請求。單一登入不會取代瀏覽器配對或控制權杖，
-        也無法接受驗證結果（仍需在 Remote console 以 WebAuthn 驗證）。</p>
+    return <section className="control-card" aria-label={t("sso.section")}><h2>{t("sso.title")}</h2>{returnNotice}
+      <p className="control-muted">{t("sso.signedOut.help")}</p>
       {providers}{noticeLine}</section>;
   }
   const { profile } = view;
-  return <section className="control-card" aria-label="單一登入"><h2>單一登入（SSO）</h2>{returnNotice}
+  return <section className="control-card" aria-label={t("sso.section")}><h2>{t("sso.title")}</h2>{returnNotice}
     <div className="control-row"><p className="control-identity-status" role="status">
-      已登入：<strong>{profile.displayName}</strong>（{profile.actorId}）</p>
-      <button className="control-button" type="button" disabled={busy} onClick={onLogout}>登出單一登入</button></div>
+      <RichText text={t("sso.signedInAs")} parts={{ name: <strong>{profile.displayName}</strong>, actor: profile.actorId }} /></p>
+      <button className="control-button" type="button" disabled={busy} onClick={onLogout}>{t("sso.logout")}</button></div>
     <dl className="control-facts">
-      <dt>身分提供者</dt><dd>{profile.providerId || "—"}</dd>
-      <dt>簽發者主機（issuer）</dt><dd><code>{profile.issuerHost}</code></dd>
-      <dt>到期時間</dt><dd>{formatDate(profile.expiresAt)}</dd>
+      <dt>{t("sso.provider")}</dt><dd>{profile.providerId || "—"}</dd>
+      <dt>{t("sso.issuer")}</dt><dd><code>{profile.issuerHost}</code></dd>
+      <dt>{t("sso.expires")}</dt><dd>{formatDate(profile.expiresAt)}</dd>
     </dl>
     <Roles projects={profile.projects} />
-    <p className="control-muted">這些角色只適用於單一登入的工作請求；它們不授予控制權杖的權限，也不能接受驗證結果。</p>
+    <p className="control-muted">{t("sso.signedIn.help")}</p>
     {noticeLine}</section>;
 }
 

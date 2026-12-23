@@ -347,6 +347,29 @@ def test_backend_timeout_and_failure_are_typed_with_evidence(world: World) -> No
         asyncio.run(failed.chat("x", response_schema=SCHEMA))
 
 
+def test_a_runtime_that_keeps_failing_is_left_alone_until_a_trial_succeeds(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pados.compute_node.circuit import circuit_for, reset_circuits
+
+    reset_circuits()
+    bound, now = world.resolve(), 0.0
+    circuit = circuit_for(f"local:{bound.endpoint}")
+    monkeypatch.setattr(circuit, "clock", lambda: now)
+    down, answers, up = ScriptedBackend(error="ENDPOINT_FAILURE:ConnectError"), ScriptedBackend(error="OUTPUT_TRUNCATED"), ScriptedBackend()
+
+    def chat(backend: ScriptedBackend) -> str:
+        return asyncio.run(MeasuredChatProvider(bound, backend=backend).chat("x", response_schema=SCHEMA))
+
+    for backend in (answers, answers, answers, down, down, down):  # a runtime that answers badly is still reachable
+        with pytest.raises(MeasuredExecutionFailed, match="OUTPUT_TRUNCATED|ENDPOINT_FAILURE"):
+            chat(backend)
+    with pytest.raises(MeasuredExecutionFailed, match="LOCAL_RUNTIME_CIRCUIT_OPEN"):
+        chat(up)
+    assert up.calls == 0
+    now = circuit.open_seconds + 1
+    assert chat(up) and chat(up)
+    reset_circuits()
+
+
 # --- factory -------------------------------------------------------------------------------------------------
 
 def test_factory_refuses_without_a_binding_and_keeps_mock_explicit(world: World) -> None:

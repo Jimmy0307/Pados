@@ -8,8 +8,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CSRF_HEADER, SAME_ORIGIN_COOKIES } from "./control-auth";
 import {
-  SSO_GENERIC_ERROR,
-  SSO_OK_MESSAGE,
   addressWithoutSsoReturn,
   consumeSsoReturn,
   getActorProfile,
@@ -21,7 +19,10 @@ import {
   ssoMessage,
   type ActorProfile,
 } from "./sso";
+import { LocaleContext, translator } from "./i18n";
 import { SsoSection } from "./sso-panel";
+
+const zh = translator("zh-TW");
 
 type Sent = { url: string; init: RequestInit };
 type Reply = { status: number; body: unknown };
@@ -93,9 +94,9 @@ describe("the provider's redirect back", () => {
   });
 
   it("explains every closed code in zh-TW and falls back for an unknown one", () => {
-    expect(ssoMessage("SSO_IDENTITY_NOT_BOUND")).toContain("尚未綁定");
-    expect(ssoMessage("OIDC_STATE_INVALID")).toContain("重新登入");
-    expect(ssoMessage("SOMETHING_NEW")).toBe(SSO_GENERIC_ERROR);
+    expect(ssoMessage("SSO_IDENTITY_NOT_BOUND", zh)).toContain("尚未綁定");
+    expect(ssoMessage("OIDC_STATE_INVALID", zh)).toContain("重新登入");
+    expect(ssoMessage("SOMETHING_NEW", zh)).toBe(zh("sso.generic"));
   });
 });
 
@@ -202,7 +203,20 @@ describe("what the SSO section shows", () => {
   });
 
   it("a successful return says so", () => {
-    expect(render({ view: { phase: "signed-in", profile, providers }, returned: { kind: "ok" } })).toContain(SSO_OK_MESSAGE);
+    expect(render({ view: { phase: "signed-in", profile, providers }, returned: { kind: "ok" } })).toContain(zh("sso.ok"));
+  });
+
+  it("follows the page's language: English shows the same facts, codes and links", () => {
+    const renderEn = (props: Parameters<typeof SsoSection>[0]) => renderToStaticMarkup(
+      createElement(LocaleContext.Provider, { value: "en" }, createElement(SsoSection, props)));
+    const signedOut = renderEn({ view: { phase: "signed-out", providers }, returned: null });
+    expect(signedOut).toContain("Sign in with Microsoft Entra ID");
+    expect(signedOut).toContain('href="/identity/v1/oidc/entra/start"');
+    expect(signedOut).toContain("does not replace browser pairing or the control token, and it cannot accept a verified result");
+    const signedIn = renderEn({ view: { phase: "signed-in", profile, providers }, returned: { kind: "error", code: "OIDC_STATE_INVALID" } });
+    expect(signedIn).toContain("Contributor (contributor)");
+    expect(signedIn).toContain("<code>OIDC_STATE_INVALID</code>");
+    expect(signedIn).not.toMatch(/[\u4e00-\u9fff]/);
   });
 
   it("a refused return explains in zh-TW and keeps the code in an expandable detail, even with nothing else to show", () => {

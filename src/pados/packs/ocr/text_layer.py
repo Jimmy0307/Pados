@@ -11,7 +11,7 @@ Blocks carry ``confidence = None`` (embedded text is not a recognition estimate)
 pypdf never runs in this process: page counting and text extraction happen in the isolated worker
 (``_isolated.isolated_pdf``) under memory, CPU, wall-clock and output budgets, after the source size
 is bounded. The worker applies the same line limits and a decoded-text budget; the result here is
-rebuilt and re-validated. Where the runner cannot contain a child (Windows) the adapter is unavailable
+rebuilt and re-validated. Where the runner cannot contain a child the adapter is unavailable
 (``OCR_ISOLATION_UNAVAILABLE``). Its engine record lists every selected page as attempted and the
 ``TEXT_LAYER`` pages as perceived.
 """

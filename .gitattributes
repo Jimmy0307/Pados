@@ -2,3 +2,5 @@
 runtime/artifacts/reports/stage-b-local-intelligence-v1/m4_2/evidence/** -text
 # Vendored third-party notice texts are hash-checked by packages/scripts/build_runtime.py: keep their exact bytes.
 packages/scripts/vendor/** -text
+# A shell script with CRLF does not run on Linux.
+*.sh text eol=lf

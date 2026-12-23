@@ -30,6 +30,7 @@ from pados.remote.live import LiveRemotePorts
 from pados.remote.presence import WebAuthnPresenceVerifier
 from pados.remote.routes import register_remote_routes
 from pados.remote.service import RemoteOperationsService
+from pados.remote.scanner import build_scanner
 from pados.remote.staging import StagingArea
 from pados.remote.step_up import PostgresStepUpStore, StepUpService
 from pados.state_proof import ObjectStore, StateProofService
@@ -114,7 +115,7 @@ def build_remote_components(
         reconstructor=RemoteContextReconstructor(
             semantic_source=semantic, workspace_resolver=config.workspace_for
         ),
-        staging=StagingArea(config.staging_root, scanner=None, project_ceiling=ceiling),
+        staging=StagingArea(config.staging_root, scanner=build_scanner(config.malware_scanner), project_ceiling=ceiling),
         jobs=RemoteJobController(_NoControlBackend(ports)),
         ledger=IntentLedger(config.ledger_path),
         ports=ports,
