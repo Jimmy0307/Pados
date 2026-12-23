@@ -32,6 +32,7 @@ from pados.control.schemas import MAX_WORK_REQUEST_BODY_CHARS
 from pados.execution.context import canonical_hash
 from pados.enterprise.classification import DataClassification, parse_classification
 from pados.loop import acceptance as result_acceptance
+from pados.memory_desk import accepted_results
 from pados.product_loop.state import P6_19BStateGateway
 from pados.remote.approval import (
     PendingDecision,
@@ -486,13 +487,16 @@ class LiveRemotePorts:
             binding: RemoteApprovalBinding | None = None,
         ) -> dict[str, Any]:
             if binding is not None and binding.kind == "RESULT_CANDIDATE":
-                return await result_acceptance.accept_result_candidate(
+                outcome = await result_acceptance.accept_result_candidate(
                     operational_engine=self.operational_engine,
                     proof_service=self.gateway.proof_service,
                     candidate_id=candidate_ref,
                     expected_version=expected_version,
                     actor_id=actor,
                 )
+                # "Write memory" (step 9 of the loop): a candidate for a person to confirm; never fails the acceptance.
+                accepted_results.after_acceptance(self.operational_engine, candidate_ref, outcome)
+                return outcome
             return self.gateway.proof_service.commit_result(
                 result_id=candidate_ref,
                 scope_id=scope_id,

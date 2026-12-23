@@ -1,4 +1,5 @@
 import { test, expect, type Page, type Request } from "@playwright/test";
+import { openMenu } from "./navigation";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -29,6 +30,7 @@ async function shot(page: Page, name: string): Promise<void> {
 }
 
 async function go(page: Page, name: string): Promise<void> {
+  await openMenu(page);
   await page.getByRole("navigation", { name: "控制中心導覽" }).getByRole("button", { name, exact: true }).click();
 }
 
@@ -114,7 +116,7 @@ test.describe("live web work loop", () => {
     await page.getByTestId("goal-tasks").getByRole("button", { name: "再試一次" }).or(page.getByTestId("task-panel").getByRole("button", { name: "再試一次" })).first().click();
 
     await page.getByRole("button", { name: "確認目標" }).click();
-    await expect(page.getByTestId("goal-status")).toHaveText("APPROVED");
+    await expect(page.getByTestId("goal-status").locator('[data-code="APPROVED"]').first()).toBeVisible();
     await expect(page.getByTestId("plan-steps").getByRole("listitem")).toHaveCount(2);
     await expect(page.getByTestId("plan-left-out")).toContainText("通知同事");
     await page.getByRole("button", { name: "提出計畫", exact: true }).click();
@@ -183,7 +185,7 @@ test.describe("live web work loop", () => {
     await page.getByTestId("plan-current").getByRole("button", { name: "開啟這次執行" }).click();
     await expect(page.getByTestId("loop-status")).toBeVisible();
     await finishRun(page);
-    await expect(page.getByTestId("loop-status")).toContainText("COMPLETED");
+    await expect(page.getByTestId("loop-status").locator('[data-code="COMPLETED"]').first()).toBeVisible();
     await page.getByRole("button", { name: "提交候選結果" }).click();
     await expect(page.getByTestId("candidate-waiting")).toContainText("等待您以 WebAuthn step-up 做出決策");
 
@@ -222,5 +224,5 @@ async function stopped(page: Page, project: string): Promise<boolean> {
 
 /** The run page takes the steps one after another by itself. */
 async function finishRun(page: Page): Promise<void> {
-  await expect(page.getByTestId("loop-status")).toContainText("COMPLETED", { timeout: 180_000 });
+  await expect(page.getByTestId("loop-status").locator('[data-code="COMPLETED"]').first()).toBeVisible({ timeout: 180_000 });
 }

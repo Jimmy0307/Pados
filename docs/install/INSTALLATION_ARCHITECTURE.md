@@ -54,7 +54,9 @@ Options evaluated:
    `packages/scripts/runtime-extra.lock` for one runtime pin the lock lacks); a stale list fails with
    `HASHED_LOCK_STALE`.
    PADOS Core is shipped as source under `runtime/app/src` and put on `sys.path` by a relative `.pth` file, which
-   keeps the existing `WORKTREE_IMPORT_PATH_MISMATCH` guard in `migrations/env.py` true. Bytecode is precompiled with
+   keeps the existing `WORKTREE_IMPORT_PATH_MISMATCH` guard in `migrations/env.py` true. The build writes
+   `pados-<version>.dist-info` with the entry points of `pyproject.toml` next to it, because Core finds the packs' tools
+   there, and fails if the finished runtime cannot load them. Bytecode is precompiled with
    `--invalidation-mode unchecked-hash` and the runtime runs with `-I -B`, so an installed runtime stays
    byte-identical to its manifest. Bytecode is compiled with a neutral source path (`python -B -m compileall -f
    -s <runtime root> -p pados-runtime`), so no `.pyc` records the build machine's paths; the import system substitutes the real

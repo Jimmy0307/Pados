@@ -31,7 +31,7 @@ export type ProviderCheck = { check: string; status: string; code: string | null
 export type Circuit = { state: "CLOSED" | "OPEN" | "HALF_OPEN"; consecutive_failures: number; retry_in_seconds: number | null; last_failure_code: string | null };
 export type Attempt = { operation: string; attempt: number; outcome: string; write_outcome: string; at: string; http_status: number | null };
 export type Provider = {
-  provider_id: string; kind: ProviderKind; display_name: string; source: "setup" | "settings"; enabled: boolean;
+  provider_id: string; kind: ProviderKind; display_name: string; source: "setup" | "settings" | "exclusive_session"; enabled: boolean;
   settings: ProviderSettings; auth_env: string | null; auth_env_present: boolean | null;
   reachability: { state: ReachState; code: string | null; explanation: string | null; runtime_version?: string | null };
   models: ProviderModel[]; checks: ProviderCheck[]; checked_at: string | null; circuit: Circuit | null;

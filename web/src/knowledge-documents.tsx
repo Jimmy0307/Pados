@@ -8,17 +8,19 @@ import { OperatorOnly, useAction } from "./knowledge-action";
 import { classifyDocument, getDocument, listDocuments, previewRemoval, reindex, removeDocument, saveMetadata, type KnowledgeAccess, type KnowledgeDocument, type KnowledgeStatus, type RemovalPreview, type Version } from "./knowledge-api";
 import { ImportForm, LevelSelect } from "./knowledge-import";
 import { allowedLevels, isLower, labelled, parseTags, warningText } from "./knowledge-view";
+import { LocalOriginal } from "./local-original";
 import { useLoad } from "./product-load";
 import { Chip, Empty, Failed, Loading, Section } from "./product-ui";
 import { formatBytes } from "./resources";
 
-type Props = { access: KnowledgeAccess; status: KnowledgeStatus; changes: number; onChanged: () => void };
+type Props = { access: KnowledgeAccess; status: KnowledgeStatus; changes: number; onChanged: () => void; document?: string | null; onDocument?: (document: string | null) => void };
 
-export function KnowledgeDocuments({ access, status, changes, onChanged }: Props): ReactElement {
+export function KnowledgeDocuments({ access, status, changes, onChanged, document = null, onDocument }: Props): ReactElement {
   const t = useT();
   const [archived, setArchived] = useState(false);
   const [offset, setOffset] = useState(0);
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpened] = useState<string | null>(document);
+  const setOpen = (id: string | null): void => { setOpened(id); onDocument?.(id); };
   const list = useLoad(() => listDocuments(access.auth, access.project, archived, offset), [access.auth, access.project, archived, offset, changes], access.onSessionLost);
   const { documents = [], total = 0, limit = 50 } = list.data ?? {};
   return <Section title={t("knowledge.documents")} testId="knowledge-documents">
@@ -69,6 +71,7 @@ function VersionRow({ version }: { version: Version }): ReactElement {
     <small>{version.text_status === "READY" ? t("knowledge.version.index", { units: version.units, embedded: version.embedded_chunks, chunks: version.chunks }) : t("knowledge.version.noText")}</small>
     <small>{t("knowledge.version.parser", { parser: version.parser_version })} · {labelled("knowledge.scan", version.malware_scan, t)}</small>
     {version.content_hash && <small>{t("knowledge.hash")} <code>{version.content_hash}</code></small>}
+    {version.content_hash && <LocalOriginal contentHash={version.content_hash} />}
     {version.warnings.map((warning) => <small key={warning}>{warningText(warning, t)}</small>)}
   </div></li>;
 }

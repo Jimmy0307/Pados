@@ -5,6 +5,7 @@
 // server decides and nothing here can make a model usable.
 import { useState, type ReactElement } from "react";
 import { formatDate } from "./api";
+import { AddCloudApi } from "./cloud-provider";
 import { hasControlAuth, isOperatorAuth, type ControlAuth } from "./control-auth";
 import { isSessionLost } from "./identity";
 import { useT } from "./i18n";
@@ -13,11 +14,12 @@ import { codeKey, governanceKey, governanceTone, governedSummary, reachKey, reac
 import { useLoad } from "./product-load";
 import { AddProvider, ProviderFields, RemoveProvider } from "./provider-setup";
 import { Completed, Disabled, Empty, Failed, Loading, Section } from "./product-ui";
+import { codeWords, statusText } from "./status-label";
 
 type Access = { auth: ControlAuth; onSessionLost?: (error: unknown) => void };
 
-function Tone({ tone, text, testId }: { tone: string; text: string; testId?: string }): ReactElement {
-  return <span className={`control-status control-status-${tone}`} data-testid={testId}>{text}</span>;
+function Tone({ tone, text, testId, code }: { tone: string; text: string; testId?: string; code?: string }): ReactElement {
+  return <span className={`control-status control-status-${tone}`} data-testid={testId} data-code={code} title={code}>{text}</span>;
 }
 
 function Reason({ code }: { code: string | null | undefined }): ReactElement | null {
@@ -41,6 +43,7 @@ export function ProvidersPage({ auth, onSessionLost }: Access): ReactElement {
     {overview.data && overview.data.providers.map((provider) => <ProviderCard key={provider.provider_id} auth={auth} onSessionLost={onSessionLost}
       provider={provider} revision={overview.data?.setup_revision ?? 0} onChanged={overview.reload} />)}
     {overview.data && <AddProvider auth={auth} taken={overview.data.providers.map((item) => item.provider_id)} revision={overview.data.setup_revision} onChanged={overview.reload} />}
+    {overview.data && <AddCloudApi auth={auth} taken={overview.data.providers.map((item) => item.provider_id)} revision={overview.data.setup_revision} onChanged={overview.reload} />}
     {overview.data && <CatalogAndAuthorizations overview={overview.data} />}
   </>;
 }
@@ -66,11 +69,12 @@ export function ProviderCard({ auth, onSessionLost, provider: initial, revision,
     }
   }
   const gateway = provider.kind === "enterprise_gateway";
+  const session = provider.source === "exclusive_session"; // it comes and goes with the session, so nothing here changes it
   const operator = isOperatorAuth(auth);
   const summary = governedSummary(provider);
   const reach = provider.reachability;
   return <section className="control-card provider-card" data-testid={`provider-${provider.provider_id}`} aria-label={provider.display_name}>
-    <div className="control-row"><h2>{provider.display_name}</h2><span className="control-muted">{provider.kind} · {t(provider.source === "setup" ? "providers.source.setup" : "providers.source.settings")}</span></div>
+    <div className="control-row"><h2>{provider.display_name}</h2><span className="control-muted">{provider.kind} · {t(session ? "providers.source.exclusive" : provider.source === "setup" ? "providers.source.setup" : "providers.source.settings")}</span></div>
     <div className="provider-levels">
       <div><span className="control-eyebrow">{t("providers.level.reach")}</span>
         <Tone tone={reachTone(reach.state)} text={t(reachKey(reach.state))} testId="reach-state" />
@@ -92,10 +96,10 @@ export function ProviderCard({ auth, onSessionLost, provider: initial, revision,
         onClick={() => void act("test", async () => (await diagnoseProvider(auth, provider.provider_id, false)).provider)}>{busy === "test" ? t("providers.testing") : t("providers.test")}</button>
       {gateway && <button className="control-button" type="button" disabled={Boolean(busy) || !provider.enabled} title={t("providers.testProbe.help")}
         onClick={() => void act("probe", async () => (await diagnoseProvider(auth, provider.provider_id, true)).provider)}>{busy === "probe" ? t("providers.testing") : t("providers.testProbe")}</button>}
-      {(provider.enabled || operator) && <button className="control-button" type="button" disabled={Boolean(busy)}
+      {!session && (provider.enabled || operator) && <button className="control-button" type="button" disabled={Boolean(busy)}
         onClick={() => void act("toggle", async () => { const r = await toggleProvider(auth, provider.provider_id, !provider.enabled, revision); onChanged(); return r.provider; })}>
         {provider.enabled ? t("providers.disable") : t("providers.enable")}</button>}
-      {operator && <button className="control-button" type="button" disabled={Boolean(busy)} onClick={() => { setEditing(!editing); setSaved(null); }}>{t("providers.edit")}</button>}
+      {operator && !session && <button className="control-button" type="button" disabled={Boolean(busy)} onClick={() => { setEditing(!editing); setSaved(null); }}>{t("providers.edit")}</button>}
     </div>
     {!operator && <p className="control-muted" data-testid="operator-only">{t("providers.operatorOnly")}</p>}
     {gateway && <p className="control-muted">{t("providers.testProbe.help")}</p>}
@@ -125,7 +129,7 @@ function AuthLine({ provider }: { provider: Provider }): ReactElement {
 function Models({ models }: { models: ProviderModel[] }): ReactElement | null {
   const t = useT();
   if (!models.length) return null;
-  return <div className="control-table-wrap"><table className="control-table" data-testid="provider-models">
+  return <div className="control-table-wrap" tabIndex={0}><table className="control-table" data-testid="provider-models">
     <thead><tr><th>{t("providers.model")}</th><th>{t("providers.digest")}</th><th>{t("providers.loaded")}</th><th>{t("providers.level.governance")}</th></tr></thead>
     <tbody>{models.map((model) => <tr key={model.model} data-testid={`model-${model.model}`}>
       <td><strong>{model.model}</strong>{model.governance !== "AUTHORIZED_AND_MEASURED" && <small>{t("providers.nonAuthoritative")}</small>}</td>
@@ -148,9 +152,9 @@ function Checks({ checks }: { checks: ProviderCheck[] }): ReactElement | null {
   return <details className="provider-checks" open><summary>{t("providers.checks")}</summary>
     {checks.map((check) => <div className="control-row" key={check.check} data-testid={`check-${check.check}`}>
       <span>{label(check.check)}</span>
-      <Tone tone={check.status === "PASS" || check.status === "BOUND" ? "ok" : check.status === "SKIPPED" ? "unknown" : "error"} text={check.status} />
+      <Tone tone={check.status === "PASS" || check.status === "BOUND" ? "ok" : check.status === "SKIPPED" ? "unknown" : "error"} text={statusText(t, check.status)} code={check.status} />
       <Reason code={check.code} />
-      {check.check === "probe_chat" && check.status === "PASS" && <small>{t("providers.nonAuthoritative")} · {check.answer_chars} chars · <code>{(check.answer_sha256 || "").slice(0, 12)}…</code></small>}
+      {check.check === "probe_chat" && check.status === "PASS" && <small>{t("providers.nonAuthoritative")} · {t("providers.answerChars", { count: check.answer_chars ?? 0 })} · <code>{(check.answer_sha256 || "").slice(0, 12)}…</code></small>}
       {check.reasons && check.reasons.length > 0 && <details><summary>{t("providers.reasons")}</summary>{check.reasons.map((reason) => <div key={reason}><Reason code={reason} /></div>)}</details>}
     </div>)}
   </details>;
@@ -168,7 +172,7 @@ function CatalogAndAuthorizations({ overview }: { overview: ProvidersOverview })
       {overview.authorizations.registrations.length === 0 ? <p className="product-empty">{t("providers.authorizations.empty")}</p>
         : overview.authorizations.registrations.map((item) => <div className="control-row" key={item.node_id}>
           <strong>{item.node_name || item.node_id}</strong><span>{t(item.authorized ? "providers.registration.authorized" : "providers.registration.notAuthorized")}</span>
-          <small>{item.max_classification} · {item.allowed_models.length} models · {item.project_ids.join(", ") || "—"}</small></div>)}
+          <small>{codeWords(t, item.max_classification)} · {t("providers.registration.models", { count: item.allowed_models.length })} · {item.project_ids.join(", ") || "—"}</small></div>)}
     </Section>
   </div>;
 }

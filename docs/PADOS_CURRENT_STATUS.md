@@ -1,5 +1,8 @@
 # PADOS Current Status
 
+> **2026-12-24:** what is complete, partial or missing is recorded only in `docs/completion/PADOS_MASTER_COMPLETION_MATRIX.md`. Where this file says
+> COMPLETED, READY or "not built" and the matrix says something else, the matrix is right.
+
 Last verified: 2026-07-10
 
 > Snapshot as of the date above; it is not the current state. Current state (2026-10-31): the P7 Authority Baseline
@@ -30,3 +33,7 @@ Current P6.6 status: `COMPLETED`
 P6.7 status: `COMPLETED`
 
 P6.8 status: `UNBLOCKED_FOR_OBSIDIAN_CONTROL_SURFACE`
+
+P6.8 as built: SQL-to-Markdown export, ZIP, import of edits as proposals, and a desktop plugin (refresh notes, list open
+decisions, submit a work request). Not built: Canvas from the new export, approvals inside Obsidian, a mobile plugin.
+See `docs/product/MEMORY_AND_OBSIDIAN_GUIDE_zh-TW.md`.

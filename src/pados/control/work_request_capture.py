@@ -50,6 +50,7 @@ def captured_request_body(
     classification: DataClassification,
     scope_version: int,
     created_at: datetime,
+    work: dict[str, Any] | None = None,
 ) -> str:
     """The stored body: the operator's text and capability, plus the hashed envelope captured from them."""
     intent = f"{title.strip()}\n\n{request_text.strip()}"
@@ -73,6 +74,7 @@ def captured_request_body(
             "requested_capability": capability,
             "task_envelope": envelope.model_dump(mode="json"),
             "task_envelope_hash": envelope.content_hash,
+            **({} if work is None else {"work": work}),
         },
         sort_keys=True,
         ensure_ascii=False,
@@ -93,7 +95,7 @@ def _stored_body(session: Session, project_id: str, idempotency_key: str) -> tup
     return None if row is None else (str(row["title"]), str(row["body"]))
 
 
-def _same_capture(stored_title: str, stored_body: str, payload: WorkRequestCreate) -> bool:
+def _same_capture(stored_title: str, stored_body: str, payload: WorkRequestCreate, work: dict[str, Any] | None) -> bool:
     try:
         body = json.loads(stored_body)
     except ValueError:
@@ -103,6 +105,7 @@ def _same_capture(stored_title: str, stored_body: str, payload: WorkRequestCreat
         and stored_title == payload.title
         and body.get("request_text") == payload.body
         and body.get("requested_capability") == str(payload.requested_capability)
+        and body.get("work") == work
         and isinstance(body.get("task_envelope"), dict)
     )
 
@@ -113,14 +116,18 @@ def create_captured_work_request(
     *,
     scope_version: int | None,
     now: datetime,
+    work: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Create (or replay) a work request whose body carries a server-captured TaskEnvelope."""
+    """Create (or replay) a work request whose body carries a server-captured TaskEnvelope.
+
+    ``work`` is the kind and the frozen typed inputs of each step (``pados.work_management.launch.frozen_work``).
+    """
     if payload.requested_capability is None:
         raise ValueError("TASK_CAPABILITY_REQUIRED")
     record = {"project_id": payload.project_id, "title": payload.title, "idempotency_key": payload.idempotency_key}
     stored = _stored_body(session, payload.project_id, payload.idempotency_key)
     if stored is not None:
-        if not _same_capture(*stored, payload):
+        if not _same_capture(*stored, payload, work):
             raise ValueError(_CONFLICT)
         return control_service.create_work_request(session, {**record, "body": stored[1]})
     if scope_version is None:
@@ -137,6 +144,7 @@ def create_captured_work_request(
         classification=parse_classification(classification),
         scope_version=scope_version,
         created_at=now,
+        work=work,
     )
     try:
         return control_service.create_work_request(session, {**record, "body": body})
@@ -144,6 +152,6 @@ def create_captured_work_request(
         # A concurrent first submission with this key committed its own capture (another capture time): the same
         # request is a replay of that row; anything else stays a conflict.
         stored = _stored_body(session, payload.project_id, payload.idempotency_key)
-        if str(exc) != _CONFLICT or stored is None or not _same_capture(*stored, payload):
+        if str(exc) != _CONFLICT or stored is None or not _same_capture(*stored, payload, work):
             raise
         return control_service.create_work_request(session, {**record, "body": stored[1]})

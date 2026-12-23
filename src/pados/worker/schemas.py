@@ -110,6 +110,7 @@ class WorkerSpec(BaseModel):
     max_context_tokens: int
     default_timeout_seconds: int
     reason: str = ""
+    runs_work_requests: bool = True  # False: the program was found, but a work request is never given to it
 
 
 class CapabilitySpec(BaseModel):
@@ -192,3 +193,4 @@ class CommandInvocation(BaseModel):
     working_directory: Path
     environment: dict[str, str] = Field(default_factory=dict)
     timeout_seconds: int
+    job_folder: Path | None = None  # where a kind of ``pados.work_kinds`` finds its inputs and leaves its files

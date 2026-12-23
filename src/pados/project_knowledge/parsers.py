@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """File bytes to units, for every format that is neither PDF nor image. Runs only in the contained worker.
 
-Standard library and the ``files`` pack only. Nothing is executed or fetched: HTML scripts, styles and remote
+Standard library and the Office reader of ``tools`` only. Nothing is executed or fetched: HTML scripts, styles and remote
 references are dropped, macros and embedded objects are never opened (they are listed as not read), and a formula is
 shown with the value the spreadsheet program saved last, never evaluated.
 """
@@ -14,8 +14,7 @@ from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from typing import Any
 
-from pados.packs.files.errors import ReadError
-from pados.packs.files.office import read_office
+from pados.project_knowledge.tools import PORT_CODES, ToolError, load_tools
 from pados.project_knowledge.units import Piece, Unit, group
 
 MAX_UNITS = 20_000
@@ -180,9 +179,9 @@ def parse_html(data: bytes) -> Parsed:
 
 def _office(data: bytes, media_type: str) -> dict[str, Any]:
     try:
-        return read_office(data, media_type)
-    except ReadError as exc:
-        code = _READ_CODES.get(exc.code, "KNOWLEDGE_FILE_MALFORMED")
+        return load_tools().office.read(data, media_type)
+    except ToolError as exc:
+        code = exc.code if exc.code in PORT_CODES else _READ_CODES.get(exc.code, "KNOWLEDGE_FILE_MALFORMED")
     raise ParseRefused(code)
 
 

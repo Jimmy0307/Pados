@@ -27,6 +27,9 @@ class BackendConfig(BaseModel):
     # Operator-configured directory of model files whose digest PADOS derives from the bytes (only for runtimes that
     # report a model path but no digest, i.e. ``llama_cpp_native``). Read-only; absolute.
     artifact_root: str | None = Field(default=None, max_length=400)
+    # Ask Ollama for the declared ``context_limit_tokens`` when a job binds no measured configuration; without it the
+    # server's own default holds, and it cuts a longer text silently. ``pados node init`` switches it on.
+    request_context: bool = False
     # ``enterprise_gateway`` only: the PRIVATE gateway contract file (absolute; pados.compute_node.gateway_contract).
     # The gateway's base URL and auth reference live there, never here; ``endpoint`` stays unset for this kind.
     contract_path: str | None = Field(default=None, max_length=400)
@@ -50,6 +53,8 @@ class BackendConfig(BaseModel):
 
     @model_validator(mode="after")
     def artifact_root_scope(self) -> BackendConfig:
+        if self.request_context and self.kind != "ollama":
+            raise ValueError("REQUEST_CONTEXT_ONLY_FOR_OLLAMA")
         if self.artifact_root is not None:
             if self.kind != "llama_cpp_native":
                 raise ValueError("ARTIFACT_ROOT_UNSUPPORTED_FOR_BACKEND_KIND")

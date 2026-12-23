@@ -50,3 +50,6 @@ export function ruleFrom(value: string): TargetRule {
 }
 export const mayWorkFor = (device: Device, projectId: string): boolean => device.authorized && (device.projects.includes("*") || device.projects.includes(projectId));
 export const gib = (megabytes: number | null): string => megabytes === null ? "?" : (megabytes / 1024).toFixed(1);
+
+/** Authorizing is done at the terminal; the page only shows the words to type. */
+export const authorizeCommand = (node: string, project?: string): string => `pados node authorize ${node} --project ${project ?? "<project-id>"}`;

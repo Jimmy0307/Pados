@@ -8,6 +8,7 @@ used like any other runtime and never stopped.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import subprocess
 import time
@@ -65,15 +66,21 @@ def _process(item: Started) -> psutil.Process | None:
 def _end_tree(process: psutil.Process) -> None:
     """End the server and every program it started. Only those: each is known by its process id and creation time.
 
-    The search is repeated after each round: a program that started a new one just before it ended is still its parent
-    by process id, and the new one is younger. Not found: a program whose own parent came and went between two looks.
-    A model server does neither; programs that are not trusted run in the sandbox of ``dev_factory`` instead."""
+    The search is repeated after each round. On Windows a program that ended is still the parent of what it started, by
+    process id. On POSIX its children get another parent at once, so the family is held still first (``_hold``).
+    Not found: a program whose own parent came and went between two looks, or one that a server starts on POSIX while
+    it handles the request to end. A model server does neither; programs that are not trusted run in the sandbox of
+    ``dev_factory`` instead."""
     family = {process.pid: process.create_time()}
     tree = [process, *_descendants(family)]
+    if os.name == "posix":
+        tree = _hold(tree, family)
     for signal_ in ("terminate", "kill", "kill", "kill"):
         for item in tree:
             try:
                 getattr(item, signal_)()
+                if os.name == "posix":
+                    item.resume()  # a held program receives the request only when it goes on
             except psutil.NoSuchProcess:
                 continue
         _, alive = psutil.wait_procs(tree, timeout=STOP_SECONDS)
@@ -81,6 +88,18 @@ def _end_tree(process: psutil.Process) -> None:
         if not tree:
             return
     raise psutil.TimeoutExpired(STOP_SECONDS, process.pid)
+
+
+def _hold(tree: list[psutil.Process], family: dict[int, float]) -> list[psutil.Process]:
+    """Stop (SIGSTOP) every member until no new one appears: a program that is held starts no other."""
+    held, new = list(tree), list(tree)
+    while new:
+        for item in new:
+            with contextlib.suppress(psutil.NoSuchProcess):
+                item.suspend()
+        new = _descendants(family)
+        held.extend(new)
+    return held
 
 
 def _alive(process: psutil.Process) -> bool:  # asked for few: on Windows the status of every program takes seconds

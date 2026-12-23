@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Sequence
 from typing import Any
 
 from sqlalchemy import text
@@ -28,6 +29,13 @@ _DONE_LOOPS = ("COMPLETED", "PARTIALLY_COMPLETED", "FAILED_TERMINAL", "CANCELLED
 
 def goal_plans(session: Session, goal: GoalLineage) -> list[dict[str, Any]]:
     """Every plan made from this goal's tasks, newest first, with its approval, run and result decision as they are."""
+    return plans_of(session, [str(row["id"]) for row in goal.versions])
+
+
+def plans_of(session: Session, version_ids: Sequence[str]) -> list[dict[str, Any]]:
+    """The plans of these goal versions, which may belong to different goals; newest first."""
+    if not version_ids:
+        return []
     found = rows(session, """
         SELECT p.*, g.version AS goal_version, a.id::text AS approval_ref, a.status AS approval_status,
                a.version AS approval_version, a.expires_at AS approval_expires_at,
@@ -41,7 +49,7 @@ def goal_plans(session: Session, goal: GoalLineage) -> list[dict[str, Any]]:
                            ORDER BY created_at DESC LIMIT 1) l ON true
         WHERE p.project_goal_id = ANY(CAST(:goals AS uuid[])) AND p.task_graph->>'schema' = :schema
         ORDER BY p.created_at DESC, g.version DESC, p.version DESC""",
-                 {"goals": [str(row["id"]) for row in goal.versions], "schema": SNAPSHOT_SCHEMA})
+                 {"goals": list(version_ids), "schema": SNAPSHOT_SCHEMA})
     steps = _step_states(session, [str(row["loop_id"]) for row in found if row["loop_id"]])
     results = _results(session, [str(row["loop_id"]) for row in found if row["loop_id"]])
     return [{**row, "steps_state": steps.get(str(row["loop_id"]), {}), "result": results.get(str(row["loop_id"]))}

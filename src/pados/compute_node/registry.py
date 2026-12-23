@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationIn
 
 from pados.compute_node.config import private_http_url
 from pados.compute_node.credentials import NodeSecretResolver
-from pados.compute_node.identity import identity_proof, verify
+from pados.compute_node.identity import identity_proof, sign_in_token, verify
 from pados.compute_node.identity_providers import (
     IdentityProfile,
     SecurityProfile,
@@ -245,7 +245,7 @@ class NodeClient:
             # OP-001: the caller's request context travels with the call; it never replaces the credential.
             response = self._http.request(method, path, json=json_body, params=params,
                                           headers={**downstream_headers(),
-                                                   "authorization": f"Bearer {self._credential}"},
+                                                   "authorization": f"Bearer {sign_in_token(self._credential)}"},
                                           timeout=bounded_timeout)
         except httpx.TimeoutException:
             raise NodeClientError("NODE_TIMEOUT") from None
@@ -271,7 +271,9 @@ class NodeClient:
         it is persisted in probe evidence, logged and shown in Mission Control."""
         if not (detail.replace("_", "").replace(":", "").isalnum() and detail.isupper()):
             return "NODE_ERROR"
-        if len(detail) > MAX_NODE_ERROR_CODE or (self._credential and self._credential.upper() in detail.upper()):
+        sent = sign_in_token(self._credential).partition(".")[2]
+        if len(detail) > MAX_NODE_ERROR_CODE or any(
+                value.upper() in detail.upper() for value in (self._credential, sent) if value):
             return "NODE_ERROR"
         return detail
 

@@ -11,12 +11,12 @@
 Editing a task after a plan was made does not touch the plan: the page shows that they differ, and a new plan revision
 (a new request and a new approval) replaces the old one.
 
-One step, the last link check, is bound to the request's root goal, because a TaskPlan may bind a goal once. A local
+One step, the last deterministic one, is bound to the request's root goal, because a TaskPlan may bind a goal once. A local
 model can not declare a goal met, so a run with only drafts has nothing to submit for acceptance.
 """
 from __future__ import annotations
 
-import json
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -25,29 +25,22 @@ from sqlalchemy.orm import Session
 
 from pados.control import service as control_service
 from pados.control import work_request_capture
-from pados.control.approval_subject import SUBJECT_KIND_WORK_ROUTE, SUBJECT_SCHEMA_VERSION
 from pados.control.product_errors import require_uuid
 from pados.control.schemas import WorkRequestCreate
-from pados.loop import service as loop_service
-from pados.loop.schemas import LoopCreate, PlanStepCreate, StepType, StopPolicy, TaskGoalCreate, TaskPlanCreate
 from pados.project_goal import repository
 from pados.project_goal.schemas import ProjectPlanCreate
 from pados.project_goal.service import ProjectGoalService, ProjectPlanService
+from pados.work_kinds import registry
+from pados.work_kinds.contract import Runs
+from pados.work_management import launch
 from pados.work_management.common import GoalLineage, WorkRefused, load_goal, record, require_open, rows
-from pados.work_management.graph import leaf_dependencies, work_order
+from pados.work_management.graph import leaf_dependencies, waiting_outside, work_order
+from pados.work_management.links import load_links, outside_waits
 from pados.work_management.plan_records import OPEN_PLANS, SNAPSHOT_SCHEMA, close_plan, goal_plans, has_open_run
 from pados.work_management.states import run_marks, task_states, text_hash
-from pados.work_management.tasks import build_graph, load_dependencies, load_tasks
-from pados.work_protocol.models import TaskEnvelope
-from pados.worker.schemas import CapabilityId, WorkerType
+from pados.work_management.task_records import build_graph, load_dependencies, load_tasks
 
 STEPS_MAX = 40
-OUTCOME_CONTRACT = {"pados_capability_outcome": "pados.capability-outcome.v1"}
-CHECK, SUMMARY = "CHECK_LINKS", "SUMMARIZE"
-_KINDS: dict[str, tuple[CapabilityId, str | None, WorkerType]] = {
-    CHECK: (CapabilityId.RUN_STATIC_ANALYSIS, "markdown_reference_check", WorkerType.DETERMINISTIC_TOOL),
-    SUMMARY: (CapabilityId.SUMMARIZE, None, WorkerType.OLLAMA),
-}
 
 
 class PlanSubmit(BaseModel):
@@ -55,17 +48,23 @@ class PlanSubmit(BaseModel):
     idempotency_key: str = Field(min_length=1, max_length=100)
 
 
-def _why_left_out(task: dict[str, Any], missing: list[str], model_ready: bool) -> str | None:
+def _why_left_out(task: dict[str, Any], missing: list[str], model_ready: bool, held: bool) -> str | None:
     if task["work_kind"] is None:
         return "DONE_BY_A_PERSON"
-    if task["work_kind"] == SUMMARY and not model_ready:
+    kind = registry.work_kind(str(task["work_kind"]))
+    if kind is None:
+        return "WORK_KIND_NOT_AVAILABLE"
+    if kind.runs is Runs.LOCAL_MODEL and not model_ready:
         return "LOCAL_MODEL_NOT_READY"
+    if held:
+        return "WAITS_FOR_ANOTHER_GOAL"
     return "WAITS_FOR_A_TASK_LEFT_OUT" if missing else None
 
 
 def build_preview(goal: GoalLineage, tasks: list[dict[str, Any]], edges: list[tuple[str, str]],
-                  plans: list[dict[str, Any]], *, model_ready: bool) -> dict[str, Any]:
-    graph = build_graph(tasks, edges)
+                  plans: list[dict[str, Any]], *, model_ready: bool,
+                  outside: Mapping[str, tuple[str, ...]] | None = None) -> dict[str, Any]:
+    graph = build_graph(tasks, edges, outside)
     states = task_states(tasks, graph, run_marks(tasks, plans))
     by_id = {row["id"]: row for row in tasks}
     needs = leaf_dependencies(graph)
@@ -77,7 +76,7 @@ def build_preview(goal: GoalLineage, tasks: list[dict[str, Any]], edges: list[tu
         if states[item]["state"] == "DONE":
             continue
         missing = [other for other in needs[item] if states[other]["state"] != "DONE" and other not in sequence_of]
-        reason = _why_left_out(task, missing, model_ready)
+        reason = _why_left_out(task, missing, model_ready, bool(waiting_outside(graph, item)))
         if reason is not None:
             left_out.append({"task_id": item, "title": task["title"], "reason": reason, "waiting_for": missing})
             continue
@@ -85,6 +84,7 @@ def build_preview(goal: GoalLineage, tasks: list[dict[str, Any]], edges: list[tu
         steps.append({"sequence": len(steps) + 1, "task_id": item, "title": task["title"],
                       "description": task["description"], "acceptance_criteria": task["acceptance_criteria"],
                       "work_kind": task["work_kind"], "text_hash": text_hash(task),
+                      **({"inputs": task["work_inputs"]} if task["work_inputs"] else {}),
                       "depends_on": [sequence_of[other] for other in needs[item] if other in sequence_of]})
     digest = repository.stable_hash({"goal": goal.current["content_hash"], "steps": steps})
     return {"steps": steps, "left_out": left_out, "digest": digest}
@@ -92,8 +92,9 @@ def build_preview(goal: GoalLineage, tasks: list[dict[str, Any]], edges: list[tu
 
 def _read(session: Session, goal: GoalLineage, *, model_ready: bool) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     plans = goal_plans(session, goal)
-    return build_preview(goal, load_tasks(session, goal), load_dependencies(session, goal), plans,
-                         model_ready=model_ready), plans
+    tasks = load_tasks(session, goal)
+    return build_preview(goal, tasks, load_dependencies(session, goal), plans, model_ready=model_ready,
+                         outside=outside_waits(load_links(session, [goal]), tasks)), plans
 
 
 def _blocker(goal: GoalLineage, found: dict[str, Any], plans: list[dict[str, Any]]) -> WorkRefused | None:
@@ -137,30 +138,18 @@ def _request_text(goal: GoalLineage, steps: list[dict[str, Any]]) -> str:
         # Indented, so that no line of a description can look like another numbered step.
         lines.extend(f"    {line}" for line in str(step["description"]).splitlines() if line.strip())
         lines.extend(f"  - {one}" for one in step["acceptance_criteria"])
+        lines.extend(f"  = {one}" for one in launch.input_lines(step))
     return "\n".join(lines)
 
 
-def _main_capability(steps: list[dict[str, Any]]) -> CapabilityId:
-    return _KINDS[CHECK if any(step["work_kind"] == CHECK for step in steps) else SUMMARY][0]
-
-
-def _subject(project_id: str, request_id: str, steps: list[dict[str, Any]]) -> dict[str, Any]:
-    kinds = [_KINDS[step["work_kind"]] for step in steps]
-    return {"kind": SUBJECT_KIND_WORK_ROUTE, "schema_version": SUBJECT_SCHEMA_VERSION, "project_id": project_id,
-            "request_id": request_id, "scope_version_ref": None, "task_envelope_hash": None,
-            "actor": {"surfaces": ["TASK_LOOP"], "worker_types": sorted({kind[2].value for kind in kinds})},
-            "operations": [{"step_sequence": step["sequence"], "capability_id": capability.value,
-                            "command_id": command, "max_risk_level": "LOW"}
-                           for step, (capability, command, _) in zip(steps, kinds, strict=True)]}
-
-
-def _summary(goal: GoalLineage, found: dict[str, Any]) -> str:
+def _summary(goal: GoalLineage, found: dict[str, Any], devices: str) -> str:
     listed = "\n".join(f"{step['sequence']}. [{step['work_kind']}] {step['title']}" for step in found["steps"])
-    return f"{_title(goal)}\n{listed[:3600]}\nplan sha256 {found['digest']}"
+    return (f"{_title(goal)}\n{listed[:3500 - len(devices)]}\nEvery step only reads; a failed step runs at most once more.\n"
+            f"plan sha256 {found['digest']}{devices}")
 
 
 def submit(session: Session, project_id: str, goal_id: str, payload: PlanSubmit, *, scope_version: int | None,
-           model_ready: bool) -> dict[str, Any]:
+           model_ready: bool, settings: Any = None) -> dict[str, Any]:
     goal = load_goal(session, project_id, goal_id, lock=True)
     found, plans = _read(session, goal, model_ready=model_ready)
     replay = next((plan for plan in plans if plan["idempotency_key"] == payload.idempotency_key), None)
@@ -175,12 +164,15 @@ def submit(session: Session, project_id: str, goal_id: str, payload: PlanSubmit,
     version_id, key = str(goal.current["id"]), f"goal-plan:{goal.current['id']}:{payload.idempotency_key}"
     request = work_request_capture.create_captured_work_request(session, WorkRequestCreate(
         project_id=project_id, title=_title(goal), body=_request_text(goal, found["steps"]), idempotency_key=key,
-        requested_capability=_main_capability(found["steps"])), scope_version=scope_version, now=datetime.now(UTC))
+        requested_capability=launch.main_capability(found["steps"])), scope_version=scope_version,
+        now=datetime.now(UTC), work=launch.frozen_work(found["steps"]))
+    summary = _summary(goal, found, launch.device_notice(session, settings, project_id, str(request["id"]),
+                                                         found["steps"]))
     approval = control_service.create_approval(session, {
-        "project_id": project_id, "proposal_summary": _summary(goal, found), "proposal_hash": None,
-        "idempotency_key": key, "subject": _subject(project_id, str(request["id"]), found["steps"])})
+        "project_id": project_id, "proposal_summary": summary, "proposal_hash": None,
+        "idempotency_key": key, "subject": launch.subject(project_id, str(request["id"]), found["steps"])})
     row = ProjectPlanService().create(session, ProjectPlanCreate(
-        project_goal_id=version_id, planning_horizon="BOUNDED", strategy_summary=_summary(goal, found),
+        project_goal_id=version_id, planning_horizon="BOUNDED", strategy_summary=summary,
         task_graph={"schema": SNAPSHOT_SCHEMA, "digest": found["digest"], "steps": found["steps"],
                     "left_out": found["left_out"], "request_id": str(request["id"]),
                     "approval_id": str(approval["id"])},
@@ -224,50 +216,17 @@ def _plan(session: Session, goal: GoalLineage, plan_id: str) -> dict[str, Any]:
     return plan
 
 
-def _step(step: dict[str, Any], bound_sequence: int | None, root_goal_id: str) -> PlanStepCreate:
-    capability, command, worker = _KINDS[step["work_kind"]]
-    check = step["work_kind"] == CHECK
-    title = step["title"] if check else f"Summarize briefly, in the language of the text: {step['title']}"
-    return PlanStepCreate(
-        sequence=step["sequence"], product_goal_id=root_goal_id if step["sequence"] == bound_sequence else None,
-        title=title[:200], description=step["description"], required_capability=capability, command_id=command,
-        step_type=StepType.RUN_VALIDATION if check else StepType.DRAFT, preferred_worker_types=[worker],
-        dependencies=step["depends_on"], output_contract=OUTCOME_CONTRACT if check else {})
-
-
-def _bound(steps: list[dict[str, Any]]) -> int | None:
-    checks = [int(step["sequence"]) for step in steps if step["work_kind"] == CHECK]
-    return checks[-1] if checks else None
-
-
 def _criteria(goal: dict[str, Any], steps: list[dict[str, Any]]) -> list[str]:
     return [*goal["success_criteria"], *(one for step in steps for one in step["acceptance_criteria"])][:20]
 
 
 def _launch(session: Session, goal: dict[str, Any], plan: dict[str, Any], settings: Any) -> str:
     snapshot = plan["task_graph"]
-    steps, approval_id, key = snapshot["steps"], str(snapshot["approval_id"]), f"goal-plan:{plan['id']}"
-    request = control_service.get_work_request(session, str(snapshot["request_id"]))
-    root_goal = _root_goal(str(request["body"]))
-    limits = StopPolicy(max_iterations=min(100, 2 * len(steps) + 4),
-                        max_execution_seconds=max(1800, 240 * len(steps)))
-    task_goal = loop_service.create_task_goal(session, TaskGoalCreate(
-        project_id=str(goal["project_id"]), request_id=str(snapshot["request_id"]), approval_id=approval_id,
-        objective=str(goal["objective"]), success_criteria=_criteria(goal, steps), idempotency_key=key))
-    task_plan = loop_service.create_task_plan(session, TaskPlanCreate(
-        task_goal_id=str(task_goal["id"]), approval_id=approval_id, stop_policy=limits, idempotency_key=key,
-        steps=[_step(step, _bound(steps), root_goal) for step in steps]), settings=settings)
-    loop = loop_service.create_loop(session, LoopCreate(
-        task_goal_id=str(task_goal["id"]), active_plan_id=str(task_plan["id"]), approval_id=approval_id,
-        max_iterations=limits.max_iterations, max_execution_seconds=limits.max_execution_seconds,
-        idempotency_key=key))
-    loop_service.start_loop(session, str(loop["id"]), owner_instance="control-api")
-    return str(loop["id"])
-
-
-def _root_goal(body: str) -> str:
-    """The root goal id of the envelope the server captured with the request."""
-    return str(TaskEnvelope.model_validate(json.loads(body)["task_envelope"]).normalized_goals[0].goal_id)
+    return launch.launch(session, launch.Launch(
+        project_id=str(goal["project_id"]), request_id=str(snapshot["request_id"]),
+        approval_id=str(snapshot["approval_id"]), objective=str(goal["objective"]),
+        criteria=tuple(_criteria(goal, snapshot["steps"])), steps=tuple(snapshot["steps"]),
+        key=f"goal-plan:{plan['id']}"), settings)
 
 
 def start(session: Session, project_id: str, goal_id: str, plan_id: str, *, settings: Any) -> dict[str, Any]:

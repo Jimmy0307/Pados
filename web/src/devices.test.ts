@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,7 +9,7 @@ import { onAnotherComputer } from "./providers-view";
 
 const auth: ControlAuth = { kind: "session", csrfToken: "csrf", deviceId: "dev" };
 const device: Device = {
-  node_id: "lcn-0123456789abcdef0123", name: "Second", address: "https://192.168.1.20:8765", encrypted: true, authorized: true,
+  node_id: "lcn-0123456789abcdef0123", name: "Second", address: "https://192.0.2.20:8765", encrypted: true, authorized: true,
   projects: ["p1"], allowed_models: ["ollama/m@1"], highest_classification: "INTERNAL", state: "STALE", reasons: [],
   last_checked: "2026-12-24T00:00:00+00:00", last_seen: "2026-12-24T00:00:00+00:00", platform: "WINDOWS", capabilities: ["SUMMARIZATION"],
   models: [{ model_id: "ollama/m@1", availability: "READY" }], load: { running: 0, queued: 0 },
@@ -70,7 +71,7 @@ describe("devices", () => {
   });
 
   it("tells an address on another computer from one here", () => {
-    expect(["http://192.168.1.5:1234", "http://10.0.0.2:8000/"].every(onAnotherComputer)).toBe(true);
+    expect(["http://192.0.2.5:1234", "http://198.51.100.2:8000/"].every(onAnotherComputer)).toBe(true);
     expect(["http://127.0.0.1:1234", "http://localhost:1", "http://[::1]:1", "", "192.168"].some(onAnotherComputer)).toBe(false);
   });
 });

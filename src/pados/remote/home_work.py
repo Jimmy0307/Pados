@@ -11,11 +11,12 @@ from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from pados.loop import service as loop_service
 from pados.remote.intent import RemoteIntentEnvelope, RemoteIntentType
 from pados.remote.jobs import ExecutionBackend
+from pados.step_driver.run_watch import cancel_run
 from pados.work_management.common import WorkRefused
 from pados.work_management.goals import GoalCreate, create_goal
 
@@ -162,6 +163,7 @@ class LoopControlBackend:
     def request_cancel(self, run_id: str) -> bool:
         if not run_id.startswith(LOOP_PREFIX):
             return self._others.supports_cancel and self._others.request_cancel(run_id)
-        with Session(self._engine) as session, session.begin():
-            loop_service.cancel_loop(session, run_id.removeprefix(LOOP_PREFIX))
+        # The same cancel as at home: it also ends the running command, model call or job on another computer.
+        cancel_run(None, run_id.removeprefix(LOOP_PREFIX), engine=self._engine,
+                   session_factory=lambda _settings: sessionmaker(self._engine).begin())
         return True

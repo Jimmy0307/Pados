@@ -175,7 +175,8 @@ def _configuration(plan: NodePlan, directory: Path, models: list[dict[str, Any]]
         "capabilities": sorted({task for entry in models for task in entry["tasks"]}),
         "limits": {"max_timeout_seconds": 1800, "default_timeout_seconds": 300, "max_output_tokens": 8192,
                    "max_input_chars": 200_000},
-        "backends": [{"backend_id": server.backend_id, "kind": server.kind, "endpoint": server.endpoint}
+        "backends": [{"backend_id": server.backend_id, "kind": server.kind, "endpoint": server.endpoint,
+                      **({"request_context": True} if server.kind == "ollama" else {})}
                      for server in plan.servers if server.backend_id in used],
         "models": models}
 

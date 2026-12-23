@@ -1,10 +1,11 @@
 import { test, expect, type Page, type Request } from "@playwright/test";
+import { openPage } from "./navigation";
 
 // Mocked API: the page of the owner's other computers. The real path (second process, TLS, PostgreSQL) is covered by
 // tests/integration/test_device_live_postgres.py.
 const projectId = "325f8168-efec-4818-99ac-b00a03d6accd";
 const at = "2026-12-24T00:00:00+00:00";
-const second = { node_id: "lcn-0123456789abcdef0123", name: "Second computer", address: "https://192.168.1.20:8765", encrypted: true, authorized: true,
+const second = { node_id: "lcn-0123456789abcdef0123", name: "Second computer", address: "https://192.0.2.20:8765", encrypted: true, authorized: true,
   projects: [projectId], allowed_models: ["ollama/m@1"], highest_classification: "INTERNAL", state: "ONLINE", reasons: [], last_checked: at, last_seen: at,
   platform: "LINUX", capabilities: ["SUMMARIZATION"], models: [{ model_id: "ollama/m@1", availability: "READY" }], load: { running: 1, queued: 0 },
   measured_resources: { measured_at: at, logical_cores: 8, ram_total_mb: 32768, ram_available_mb: 16384, gpu_status: "OK", gpus: [{ name: "GPU", vram_total_mb: 8192, vram_free_mb: 4096 }] }, last_receipt: null };
@@ -27,10 +28,7 @@ async function openDevices(page: Page, view: { devices: unknown[]; work: unknown
     return route.fulfill({ json: {} });
   });
   await page.goto("/operator.html");
-  await page.getByRole("button", { name: "Control Center" }).click();
-  const menu = page.locator(".nav-menu");
-  if (await menu.isVisible()) await menu.click();
-  await page.getByRole("navigation", { name: "控制中心導覽" }).getByRole("button", { name: "裝置", exact: true }).click();
+  await openPage(page, "devices");
   await page.locator("input[name=control-token]").fill("synthetic-control-value");
   await page.getByRole("button", { name: "使用 token" }).click();
   return writes;

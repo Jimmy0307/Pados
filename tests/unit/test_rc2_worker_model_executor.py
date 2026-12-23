@@ -7,7 +7,8 @@ import pytest
 from pados.providers import execution_binding
 from pados.providers.execution_binding import ExecutionBindingRefused, ExecutionIntent, ExecutionRefusal
 from pados.worker import registry
-from pados.worker.service import _execution_intent_for_capability, _model_prompt, _model_stdout_contract
+from pados.worker.prompt import ModelPrompt, ModelWindow
+from pados.worker.service import _execution_intent_for_capability, _model_prompt, _model_stdout_contract, _model_window
 from pados.worker.schemas import WorkerAvailability
 
 
@@ -43,7 +44,7 @@ def test_ollama_discovery_refuses_when_project_binding_is_unavailable(monkeypatc
 def _prompt(tmp_path: Path, body: str) -> str:
     handoff = tmp_path / "handoff.json"
     handoff.write_text(json.dumps({"request": {"title": "T", "body": body}}), encoding="utf-8")
-    return _model_prompt(handoff, {"route_payload": {"context_query": "Summarize the request text."}})
+    return _model_prompt(handoff, {"route_payload": {"context_query": "Summarize the request text."}}).text
 
 
 def test_the_model_gets_the_text_of_the_approved_request_as_quoted_material(tmp_path: Path) -> None:
@@ -62,3 +63,37 @@ def test_a_token_in_the_request_never_reaches_the_model(tmp_path: Path) -> None:
     shape = "gh" + "p_" + "a1B2" * 9
     with pytest.raises(ValueError, match="secret-like content rejected"):
         _prompt(tmp_path, json.dumps({"request_text": f"Summarize: {shape}"}))
+
+
+def _budgeted(tmp_path: Path, facts: list[dict[str, str]], window: ModelWindow) -> ModelPrompt:
+    handoff = tmp_path / "handoff.json"
+    handoff.write_text(json.dumps({"request": {"title": "T"}, "success_criteria": "Finish.", "constraints": ["no merge"],
+                                   "relevant_facts": facts, "locked_decisions": [{"title": "Use SI units"}]}), encoding="utf-8")
+    return _model_prompt(handoff, {"route_payload": {}}, window)
+
+
+def test_context_that_does_not_fit_is_left_out_whole_and_named(tmp_path: Path) -> None:
+    facts = [{"title": f"fact {number}", "content": "泵浦 " * 60} for number in range(80)]
+    window = ModelWindow(4096, 512)
+    prompt = _budgeted(tmp_path, facts, window)
+    body, notice = prompt.text.split("\nContext:\n")[1].split("\nLeft out because")
+    sent = json.loads(body)  # whole items, so it is still JSON
+    kept = len(sent["relevant_facts"])
+    assert 0 < kept < 80 and sent["relevant_facts"] == facts[:kept]
+    assert sent["locked_decisions"] == [{"title": "Use SI units"}] and sent["constraints"] == ["no merge"]
+    assert notice.endswith(f"relevant_facts {80 - kept}")
+    assert prompt.estimated_tokens <= window.input_tokens
+    record = prompt.record()
+    assert record is not None and record["left_out"] == {"relevant_facts": 80 - kept} and not record["over_limit"]
+
+
+def test_a_context_that_fits_is_sent_whole_and_nothing_is_reported(tmp_path: Path) -> None:
+    prompt = _budgeted(tmp_path, [{"title": "one"}], ModelWindow())
+    assert "Left out" not in prompt.text and prompt.record() is None
+    assert json.loads(prompt.text.split("\nContext:\n")[1])["success_criteria"] == "Finish."
+
+
+def test_the_window_is_the_one_of_the_bound_model() -> None:
+    execution = SimpleNamespace(context_window=2048, max_output_tokens=256)
+    assert _model_window(SimpleNamespace(bound=SimpleNamespace(execution=execution))) == ModelWindow(2048, 256)
+    assert _model_window(object()) == ModelWindow()

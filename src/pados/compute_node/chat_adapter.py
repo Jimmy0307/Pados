@@ -28,10 +28,13 @@ from pados.compute_node.provider import LocalInferenceProvider, NodeExecution, N
 from pados.compute_node.receipts import ReceiptLedger
 from pados.config import Settings
 from pados.enterprise.classification import DataClassification
+from pados.operability.stop_signal import RUN_CANCELLED, StepStopped, stop_reason
+from pados.worker.prompt import ModelWindow
 
 OUTPUT_PATH = "answer.txt"
 POLL_SECONDS = 0.5
 RETRY_SECONDS = 2.0
+WINDOW = ModelWindow()  # what the text is cut to, and the output asked for
 _MAY_COME_BACK = ("NODE_OFFLINE", "NODE_BUSY")
 
 
@@ -80,7 +83,16 @@ class DeviceChatProvider:
         self._store = DispatchStore(registry.state_dir)
         self._ledger = ReceiptLedger(registry.state_dir)
         self._cancelled = cancelled
+        self.window = WINDOW
         self.last_evidence: dict[str, Any] | None = None
+
+    def _must_end(self) -> bool:
+        """Cancelled here means: end it on the device too. When only this server stops, the device keeps the work and
+        the record on disk stays open, so the next server asks for the same request."""
+        reason = stop_reason()
+        if reason is not None and reason != RUN_CANCELLED:
+            raise StepStopped(reason)
+        return reason is not None or self._cancelled()
 
     async def chat(self, prompt: str, *, response_schema: dict[str, Any] | None = None) -> str:
         del response_schema  # a device's output is checked by the caller; no constrained mode is claimed
@@ -93,12 +105,13 @@ class DeviceChatProvider:
         except RoutingDenied as exc:
             reasons = [str(item.get("reason", "")).split(":", 1)[0] for item in exc.considered]
             raise DeviceCallFailed(f"DEVICE_UNAVAILABLE:{(reasons or ['NOT_REGISTERED'])[0]}"[:120]) from None
-        tracked = TrackedDispatch(self._store, self._dispatch(route, earlier), cancelled=self._cancelled)
+        tracked = TrackedDispatch(self._store, self._dispatch(route, earlier), cancelled=self._must_end)
         try:
             execution = self._provider.execute(
                 route, run_id=self.work.work_id, work_package_id=self.work.work_id,
                 inputs=[{"messages": [{"role": "user", "content": prompt}]}], output_path=OUTPUT_PATH,
                 allowed_paths=(OUTPUT_PATH,), timeout_seconds=tracked.item.timeout_seconds,
+                max_output_tokens=min(WINDOW.output_tokens, route.descriptor.limits.max_output_tokens),
                 request_id=self.work.request_id, watch=tracked)
         except NodeExecutionError as exc:
             if exc.code == CANCELLED:
@@ -128,7 +141,7 @@ class DeviceChatProvider:
         intent = RouteIntent(NodeCapability.LOCAL_INFERENCE, self.work.classification, self.work.project_id,
                              model_id=earlier.model_id if earlier else None)
         deadline = time.monotonic() + self.reattach_seconds
-        watch = None if earlier is None else TrackedDispatch(self._store, earlier, cancelled=self._cancelled)
+        watch = None if earlier is None else TrackedDispatch(self._store, earlier, cancelled=self._must_end)
         while True:
             try:
                 return self._provider.route(intent)

@@ -12,10 +12,11 @@ import { RunActions } from "./run-actions";
 import { factoryRun, factoryRuns, liveRuns } from "./work-api";
 import type { FactoryRun, RunRow } from "./work-types";
 import { codeText, PageTitle, WorkFailed, type Access } from "./work-ui";
+import { ServerText, StatusLabel } from "./status-label";
 
 export const REFRESH_MS = 5000;
 
-type MonitorPageProps = Access & { onOpenRun: (projectId: string, loopId: string) => void; onOpenGoal: (projectId: string, goalId: string) => void };
+type MonitorPageProps = Access & { onOpenRequest: (projectId: string, requestId: string) => void; onOpenRun: (projectId: string, loopId: string) => void; onOpenGoal: (projectId: string, goalId: string) => void };
 
 /** Read again every few seconds, only while the page is visible. */
 export function useRefresh(reload: () => void, active: boolean): void {
@@ -26,7 +27,7 @@ export function useRefresh(reload: () => void, active: boolean): void {
   }, [reload, active]);
 }
 
-export function MonitorPage({ auth, onSessionLost, onOpenRun, onOpenGoal }: MonitorPageProps): ReactElement {
+export function MonitorPage({ auth, onSessionLost, onOpenRequest, onOpenRun, onOpenGoal }: MonitorPageProps): ReactElement {
   const t = useT();
   const allowed = hasControlAuth(auth);
   const [live, setLive] = useState(true);
@@ -36,7 +37,7 @@ export function MonitorPage({ auth, onSessionLost, onOpenRun, onOpenGoal }: Moni
   useRefresh(runs.reload, allowed && live && !runs.error && !runs.loading);
   if (!allowed) return <Disabled reason={t("auth.required")} />;
   const all = [...(runs.data?.loops ?? []), ...(runs.data?.jobs ?? [])];
-  const row = (run: RunRow): ReactElement => <RunCard key={run.id} run={run} auth={auth} onSessionLost={onSessionLost} onDone={runs.reload} onOpenRun={onOpenRun} onOpenGoal={onOpenGoal} />;
+  const row = (run: RunRow): ReactElement => <RunCard key={run.id} run={run} auth={auth} onSessionLost={onSessionLost} onDone={runs.reload} onOpenRequest={onOpenRequest} onOpenRun={onOpenRun} onOpenGoal={onOpenGoal} />;
   const open = all.filter((run) => !run.finished);
   const ended = all.filter((run) => run.finished);
   return <>
@@ -45,6 +46,7 @@ export function MonitorPage({ auth, onSessionLost, onOpenRun, onOpenGoal }: Moni
     <Section title={t("monitor.open", { count: open.length })} testId="monitor-open">
       {runs.loading && !runs.data && <Loading />}
       {Boolean(runs.error) && <WorkFailed error={runs.error} onRetry={runs.reload} />}
+      {runs.data?.driver && <p className={runs.data.driver.state === "WORKING" ? "control-muted" : "work-note"} data-testid="step-driver" data-state={runs.data.driver.state}>{codeText(t, "driver.state", runs.data.driver.state)}{runs.data.driver.error && <> <code>{runs.data.driver.error}</code></>}</p>}
       {runs.data && !open.length && <Empty messageKey="monitor.none" />}
       {open.map(row)}
       {runs.data?.truncated && <p className="control-muted">{t("map.truncated")}</p>}
@@ -58,12 +60,12 @@ export function MonitorPage({ auth, onSessionLost, onOpenRun, onOpenGoal }: Moni
   </>;
 }
 
-type RunCardProps = Access & { run: RunRow; onDone: () => void; onOpenRun: MonitorPageProps["onOpenRun"]; onOpenGoal: MonitorPageProps["onOpenGoal"] };
+type RunCardProps = Access & { run: RunRow; onDone: () => void; onOpenRequest: MonitorPageProps["onOpenRequest"]; onOpenRun: MonitorPageProps["onOpenRun"]; onOpenGoal: MonitorPageProps["onOpenGoal"] };
 
-function RunCard({ run, auth, onSessionLost, onDone, onOpenRun, onOpenGoal }: RunCardProps): ReactElement {
+function RunCard({ run, auth, onSessionLost, onDone, onOpenRequest, onOpenRun, onOpenGoal }: RunCardProps): ReactElement {
   const t = useT();
   const date = useFormatDate();
-  const goalId = run.goal_id;
+  const { goal_id: goalId, request_id: requestId } = run;
   return <article className="work-item" data-testid="run" data-state={run.status}>
     <h3>{run.objective}</h3>
     <p><span className={`work-chip${run.stale ? " work-chip-blocked" : ""}`}>{codeText(t, "run.status", run.status)}</span> <small className="control-muted">{run.project_name} · {t(run.kind === "LOOP" ? "monitor.kind.LOOP" : "monitor.kind.JOB")}</small></p>
@@ -72,11 +74,13 @@ function RunCard({ run, auth, onSessionLost, onDone, onOpenRun, onOpenGoal }: Ru
       <div><dt>{t("monitor.elapsed")}</dt><dd>{durationText(run.elapsed_seconds)}</dd></div>
       <div><dt>{t("monitor.last")}</dt><dd>{date(run.last_activity_at ?? undefined)}</dd></div>
       {run.worker_type && <div><dt>{t("monitor.worker")}</dt><dd>{run.worker_type}{run.job_status ? ` · ${codeText(t, "run.status", run.job_status)}` : ""}</dd></div>}
+      {run.driven && <div><dt>{t("driver.label")}</dt><dd>{codeText(t, "driver.loop", run.driven.state)}{run.driven.code && <> <ServerText value={run.driven.code} /></>}</dd></div>}
       {run.code && <div><dt>{t("monitor.cause")}</dt><dd>{codeText(t, "cause", run.code)} <code>{run.code}</code></dd></div>}
     </dl>
     <RunActions id={run.id} actions={run.actions} auth={auth} onDone={onDone} onSessionLost={onSessionLost} />
     <div className="product-actions">
       {run.kind === "LOOP" && <button className="control-button" type="button" onClick={() => onOpenRun(run.project_id, run.id)}>{t("map.openRun")}</button>}
+      {requestId && !goalId && <button className="control-button" type="button" onClick={() => onOpenRequest(run.project_id, requestId)}>{t("request.open")}</button>}
       {goalId && <button className="control-button" type="button" onClick={() => onOpenGoal(run.project_id, goalId)}>{t("monitor.openGoal")}</button>}</div>
     {run.kind === "LOOP" && run.job_id && <Logs auth={auth} loopId={run.id} />}
   </article>;
@@ -108,7 +112,7 @@ function FactoryCard({ run, auth }: { run: FactoryRun; auth: ControlAuth }): Rea
     <details className="product-receipts" onToggle={(event) => setOpen(event.currentTarget.open)}><summary>{t("monitor.factory.more")}</summary>
       {detail.loading && <Loading />}
       {Boolean(detail.error) && <WorkFailed error={detail.error} onRetry={detail.reload} />}
-      {full && <><ul className="map-plain">{full.tasks.map((task) => <li key={task.task_id}><code>{task.task_id}</code> {task.objective} · {task.status}{task.problem && <> · {task.problem}</>}</li>)}</ul>
+      {full && <><ul className="map-plain">{full.tasks.map((task) => <li key={task.task_id}><code>{task.task_id}</code> {task.objective} · <StatusLabel value={task.status} />{task.problem && <> · <ServerText value={task.problem} /></>}</li>)}</ul>
         <p className="control-muted">{t(full.log === "VERIFIED" ? "monitor.factory.logVerified" : "monitor.factory.logDamaged")}</p>
         <ul className="product-log">{full.events.map((event, index) => <li key={index}><code>{event.event}</code> {event.task_id} {event.detail} <small>{date(event.at)}</small></li>)}</ul>
         {full.evidence.length > 0 && <p className="control-muted">{t("monitor.factory.evidence")} {full.evidence.map((name) => <code key={name}>{name} </code>)}</p>}</>}</details>

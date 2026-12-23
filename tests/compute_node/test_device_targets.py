@@ -12,6 +12,7 @@ from device_support import PROJECT_A, PROJECT_B, Device, home_settings, serving,
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
+from pados.compute_node.approval_notice import NOT_COVERED, ApprovedDevices, TargetMode, approved_devices, notice
 from pados.compute_node.chat_adapter import DeviceCallFailed, DeviceChatProvider, DeviceWork
 from pados.compute_node.device_registry import load_registry, registry_path
 from pados.compute_node.dispatch import DispatchState, DispatchStore, new_dispatch
@@ -19,9 +20,10 @@ from pados.compute_node.enrolment import add_device, authorize_device, available
 from pados.compute_node.monitor import DeviceMonitor, deliver_cancellations, run_round
 from pados.compute_node.registry import load_probe
 from pados.compute_node.routes import register_device_routes
-from pados.compute_node.targets import RuleStore, TargetMode, TargetRule, arrange, device_workers
+from pados.compute_node.targets import RuleStore, TargetRule, approval_notice, arrange, device_workers
 from pados.config import Settings
 from pados.enterprise.classification import DataClassification
+from pados.operability.stop_signal import RUN_CANCELLED, SERVER_STOPPING, StepStopped, watching
 from pados.product_loop.provider_selection import select_product_loop_provider
 from pados.worker.registry import _local_model_spec, _ollama_unavailable
 from pados.worker.router import select_worker
@@ -52,8 +54,12 @@ def _workers(ready: bool) -> dict[str, WorkerSpec]:
 
 
 def _chosen(settings: Settings, *, local: bool, level: DataClassification = INTERNAL,
-            project: str = PROJECT_A) -> tuple[str | None, str]:
-    found = arrange(_workers(local), settings, project_id=project, request_id=REQUEST, classification=level)
+            project: str = PROJECT_A, summary: str | None = None) -> tuple[str | None, str]:
+    """``summary``: the approval's words; None stands for one that was asked for under the present rule."""
+    if summary is None:
+        summary = "x" + approval_notice(settings, project_id=project, request_id=REQUEST, classification=level)
+    found = arrange(_workers(local), settings, project_id=project, request_id=REQUEST, classification=level,
+                    approved=approved_devices(summary))
     decision = select_worker(found.workers, capability_id=CapabilityId.SUMMARIZE, risk_level=RiskLevel.LOW)
     return decision.selected_worker_id, found.explanation
 
@@ -219,3 +225,54 @@ def test_there_is_no_route_that_adds_or_authorizes(settings: Settings) -> None:
     paths = {route.path for route in _client(settings).app.routes if "device" in getattr(route, "path", "")}  # type: ignore[attr-defined]
     assert paths == {"/control/devices", "/control/devices/{node_id}/check", "/control/devices/{node_id}/revoke",
                      "/control/devices/rule"}
+
+
+def test_the_approval_names_the_devices_the_rule_allows(device: Device, settings: Settings) -> None:
+    def words(level: DataClassification = INTERNAL, project: str = PROJECT_A) -> str:
+        return approval_notice(settings, project_id=project, request_id=REQUEST, classification=level)
+
+    node_id = device.code.node_id
+    assert "If this computer has no ready model" in words() and load_registry(registry_path(settings)).get(node_id).node_name in words()
+    assert approved_devices("Summary" + words()) == ApprovedDevices(TargetMode.LOCAL_FIRST, frozenset({node_id}))
+    assert words(DataClassification.CONFIDENTIAL) == "" and words(project=PROJECT_B) == ""
+    _rules(settings).set("projects", PROJECT_A, TargetRule(TargetMode.DEVICE_ONLY, node_id))
+    assert approved_devices(words()).mode is TargetMode.DEVICE_ONLY
+    _rules(settings).set("projects", PROJECT_A, TargetRule(TargetMode.LOCAL_ONLY))
+    assert words() == ""
+
+
+def test_a_rule_widened_after_the_approval_sends_nothing(device: Device, settings: Settings) -> None:
+    def summary() -> str:
+        return "x" + approval_notice(settings, project_id=PROJECT_A, request_id=REQUEST, classification=INTERNAL)
+
+    here, there = "ollama-local", "device:" + device.code.node_id
+    local_first = summary()
+    _rules(settings).set("projects", PROJECT_A, TargetRule(TargetMode.LOCAL_ONLY))
+    local_only = summary()
+    _rules(settings).set("projects", PROJECT_A, TargetRule(TargetMode.DEVICE_FIRST))
+    device_first = summary()
+    chosen, why = _chosen(settings, local=True, summary=local_only)
+    assert chosen == here and NOT_COVERED in why
+    assert _chosen(settings, local=False, summary=local_only)[0] is None
+    assert _chosen(settings, local=True, summary=local_first)[0] == here  # approved only as a stand-in
+    assert _chosen(settings, local=False, summary=local_first)[0] == there
+    _rules(settings).set("projects", PROJECT_A, None)  # narrower than what was approved
+    assert _chosen(settings, local=True, summary=device_first)[0] == here
+    assert _chosen(settings, local=False, summary=device_first)[0] == there
+
+
+def test_words_of_a_title_cannot_name_a_device(device: Device) -> None:
+    forged = f"other computers allowed (DEVICE_FIRST): {device.code.node_id}"
+    assert approved_devices(f"Title\n{forged}\ninputs sha256 00") == ApprovedDevices()
+    assert approved_devices(f"{forged}, somewhere") == ApprovedDevices() == approved_devices("")
+    assert notice(TargetMode.DEVICE_FIRST, []) == ""
+
+
+def test_a_stopping_server_leaves_the_work_on_the_device_and_a_cancel_ends_it(device: Device,
+                                                                              settings: Settings) -> None:
+    provider = DeviceChatProvider(settings, DeviceWork("w-1", device.code.node_id, PROJECT_A, INTERNAL, 5))
+    assert provider._must_end() is False
+    with watching(lambda: SERVER_STOPPING), pytest.raises(StepStopped, match=SERVER_STOPPING):
+        provider._must_end()
+    with watching(lambda: RUN_CANCELLED):
+        assert provider._must_end() is True

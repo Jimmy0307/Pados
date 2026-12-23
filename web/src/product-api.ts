@@ -4,7 +4,7 @@
 // nothing is decided here: the server decides, and its refusals come back as HttpError with their closed code.
 import { controlRequest } from "./control-actions";
 import type { ControlAuth } from "./control-auth";
-import { MAX_ITERATIONS, newKey, type CandidateRow, type PlanTemplate, type StepUp, type WorkerRow } from "./product-flow";
+import { newKey, type CandidateRow, type StepUp } from "./product-flow";
 import type { ResourcesSummary } from "./resources";
 import type { WorkMapData } from "./work-map";
 
@@ -21,6 +21,8 @@ export type DocumentReceipt = { path: string; size: number; sha256: string; repl
 export type WorkRequest = { id: string; title: string; body: string; status?: string };
 export type Approval = { id: string; status: string; version: number | string; subject_kind?: string | null; proposal_summary?: string | null; expires_at?: string | null };
 export type Loop = { id: string; status: string; current_iteration?: number; max_iterations?: number; final_result?: unknown; request_id?: string; approval_id?: string; active_plan_id?: string; task_goal_id?: string; created_at?: string; completed_at?: string | null };
+/** Whether the server steps this run by itself. When it does, a page only looks. */
+export type LoopDriver = { drives: boolean; state: string | null; code: string | null };
 export type LoopEvent = { sequence_number?: number; event_type: string; event_time?: string; payload_json?: unknown };
 export type Iteration = { id: string; iteration_number: number; job_id?: string | null; status: string; decision?: string | null; decision_reason?: string | null };
 export type JobArtifact = { artifact_type: string; path?: string; sha256: string; created_at?: string };
@@ -38,8 +40,14 @@ export type ProjectWork = {
   step_up: StepUp;
 };
 
-export const listProjects = (auth: ControlAuth, f?: Fetcher) =>
+export const listAllProjects = (auth: ControlAuth, f?: Fetcher): Promise<{ projects: ProductProject[] }> =>
   controlRequest<{ projects: ProductProject[] }>("/control/projects", auth, {}, f);
+
+/** The projects a page offers for work: archived ones are only on the project page and in the search. */
+export async function listProjects(auth: ControlAuth, f?: Fetcher): Promise<{ projects: ProductProject[] }> {
+  const { projects } = await listAllProjects(auth, f);
+  return { projects: projects.filter((project) => project.status?.toLowerCase() !== "archived") };
+}
 
 export const createProject = (auth: ControlAuth, name: string, description: string, key: string, f?: Fetcher) =>
   controlRequest<{ project: ProductProject; replayed: boolean; proof_scope: string }>("/control/projects", auth,
@@ -67,20 +75,6 @@ export const writeDocument = (auth: ControlAuth, projectId: string, input: { pat
     path: input.path, content: input.content, replace: Boolean(input.replace), expected_sha256: input.expectedSha256 ?? null, idempotency_key: key,
   }), f);
 
-/** Which workers can run for this project now (a local model is authorized per project). */
-export const projectWorkers = (auth: ControlAuth, projectId: string, f?: Fetcher) =>
-  controlRequest<{ workers: WorkerRow[] }>(`/control/workers?project_id=${id(projectId)}`, auth, {}, f);
-
-export const createCapturedRequest = (auth: ControlAuth, projectId: string, title: string, text: string, capability: string, key: string, f?: Fetcher) =>
-  controlRequest<{ work_request: WorkRequest }>("/control/work-requests", auth, json("POST", {
-    project_id: projectId, title, body: text, idempotency_key: key, requested_capability: capability,
-  }), f);
-
-export const proposePlan = (auth: ControlAuth, projectId: string, plan: PlanTemplate, key: string, f?: Fetcher) =>
-  controlRequest<{ approval: Approval }>("/control/approvals", auth, json("POST", {
-    project_id: projectId, proposal_summary: plan.proposalSummary, subject: plan.subject, idempotency_key: key,
-  }), f);
-
 export const getApproval = (auth: ControlAuth, approvalId: string, f?: Fetcher) =>
   controlRequest<{ approval: Approval }>(`/control/approvals/${id(approvalId)}`, auth, {}, f);
 
@@ -89,25 +83,8 @@ export const decide = (auth: ControlAuth, approval: Approval, verb: "approve" | 
     version: Number(approval.version), reason, idempotency_key: newKey(`web-${verb}`),
   }), f);
 
-/** After 核准: the task goal, the plan and the TaskLoop, created and started through the existing routes. */
-export async function startApprovedPlan(auth: ControlAuth, input: { projectId: string; requestId: string; approvalId: string; plan: PlanTemplate }, f?: Fetcher): Promise<Loop> {
-  const goal = await controlRequest<{ task_goal: { id: string } }>("/control/task-goals", auth, json("POST", {
-    project_id: input.projectId, request_id: input.requestId, approval_id: input.approvalId, idempotency_key: newKey("web-goal"),
-    objective: input.plan.goal.objective, success_criteria: input.plan.goal.success_criteria,
-  }), f);
-  const plan = await controlRequest<{ task_plan: { id: string } }>("/control/task-plans", auth, json("POST", {
-    task_goal_id: goal.task_goal.id, approval_id: input.approvalId, idempotency_key: newKey("web-taskplan"), steps: input.plan.steps,
-  }), f);
-  const loop = await controlRequest<{ loop: Loop }>("/control/loops", auth, json("POST", {
-    task_goal_id: goal.task_goal.id, active_plan_id: plan.task_plan.id, approval_id: input.approvalId,
-    max_iterations: MAX_ITERATIONS, idempotency_key: newKey("web-loop"),
-  }), f);
-  const started = await controlRequest<{ loop: Loop }>(`/control/loops/${id(loop.loop.id)}/start`, auth, json("POST", {}), f);
-  return started.loop;
-}
-
 export const getLoop = (auth: ControlAuth, loopId: string, f?: Fetcher) =>
-  controlRequest<{ loop: Loop }>(`/control/loops/${id(loopId)}`, auth, {}, f);
+  controlRequest<{ loop: Loop; driver?: LoopDriver | null }>(`/control/loops/${id(loopId)}`, auth, {}, f);
 
 export const stepLoop = (auth: ControlAuth, loopId: string, f?: Fetcher) =>
   controlRequest<{ loop?: Loop; decision?: string; decision_reason?: string; status?: string }>(`/control/loops/${id(loopId)}/step`, auth,

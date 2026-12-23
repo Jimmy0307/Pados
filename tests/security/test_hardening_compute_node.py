@@ -12,7 +12,7 @@ import pytest
 from pydantic import ValidationError
 
 from pados.compute_node.config import BackendConfig, NodeConfig, is_private_host
-from pados.compute_node.identity import identity_proof
+from pados.compute_node.identity import identity_proof, sign_in_token
 from pados.compute_node.jobs import ExecuteRequest, NodeRejection
 from pados.compute_node.manifest import NodeCapability
 from pados.compute_node.provider import LocalInferenceProvider, RouteIntent, RoutingDenied
@@ -131,7 +131,9 @@ def test_proof_without_the_credential_is_never_accepted(node: Node, tmp_path: Pa
 
 def test_node_service_rejects_requests_without_the_credential(node: Node) -> None:
     for headers in ({}, {"authorization": "Bea" + "rer wrong"}, {"authorization": CREDENTIAL_VALUE},
-                    {"authorization": f"Basic {CREDENTIAL_VALUE}"}):
+                    {"authorization": f"Basic {CREDENTIAL_VALUE}"}, {"authorization": f"Bearer {CREDENTIAL_VALUE}"},
+                    {"authorization": sign_in_token(CREDENTIAL_VALUE)},
+                    {"authorization": f"Basic {sign_in_token(CREDENTIAL_VALUE)}"}):
         for method, path in (("GET", "/health"), ("GET", "/capabilities"), ("GET", "/models"),
                              ("POST", "/execute"), ("GET", "/jobs/job-x"), ("GET", f"/artifacts/sha256:{'0' * 64}")):
             assert node.client.request(method, path, headers=headers).status_code == 401, (method, path)

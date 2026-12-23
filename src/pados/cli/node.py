@@ -122,7 +122,7 @@ def _give_code(code: str, code_file: Path | None) -> None:
             stream.write(code.encode("ascii"))
         typer.echo("The join code is in the file. Delete the file after 'pados node add'.")
         return
-    typer.echo("Join code for the home computer ('pados node add'). It is a secret, like a password:")
+    typer.echo("Join code for the home computer ('pados node add'). Keep it private, whoever has it can use this device:")
     typer.echo(code)
     typer.echo("Next, on this computer: pados node serve")
 

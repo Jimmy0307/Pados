@@ -62,6 +62,20 @@ table and the catalog disagree. Windows come from `RetentionPolicy` (R0 default 
 | `HUMAN_DECISION_ONLY` | Never in a purge plan. Removal is a human project decision outside Lifecycle V1. |
 | `NEVER` | Authority metadata. Never in a purge plan, never deleted. |
 
+## What a command can delete today
+
+A rule says what the lifecycle code would accept. This is what an operator can start:
+
+| Files | Command | Condition |
+| --- | --- | --- |
+| Runtime logs, rebuildable cache, leftovers of an interrupted restore, uploads received by Remote Operations | `pados storage cleanup` (preview), then the same command with `--confirm HASH --at TIME`; also in the Control Center with the control token | Window elapsed. Uploads: 24 hours, or 14 days in quarantine; a whole record at a time |
+| A knowledge document of one project | Remove it in Knowledge | Content that no project uses is purged and leaves a tombstone row |
+
+No command deletes the other `DELETE_RECORD` kinds: they are listed in the storage report and stay until their owner
+removes the files. No command purges the payload of a rejected artifact either. `plan_purge`, `apply_purge` and
+`recover_pending` implement and test that, but nothing calls them for payloads, so a `PENDING` tombstone cannot exist
+in an installation. `pados uninstall --all-data` prints a plan and deletes nothing.
+
 ## Database tables by category
 
 Size accounting only (`account_database`); no DB rows are purged by Lifecycle V1. (A person may remove a knowledge document from a project; content no project uses is then purged with a tombstone row, see `docs/product/KNOWLEDGE_BASE.md`.) Source: `pados.lifecycle.tables.TABLE_CATALOG`.
@@ -80,6 +94,6 @@ Size accounting only (`account_database`); no DB rows are purged by Lifecycle V1
 | `AUTHORITY_METADATA` | `SCOPE_VERSION_TRANSITION` | `state_proof_scope_heads`, `state_proof_scope_versions` |
 | `CACHE` | `CACHE_ENTRY` | `context_packet_items`, `context_packets`, `p6_21h_product_read_index`, `state_proof_projections` |
 | `OPERATIONAL_LOGS` | `OPERATIONAL_LOG` | `agent_handoffs`, `agent_runs`, `context_runs`, `control_messages`, `control_sync_events`, `control_work_requests`, `corpus_ingestion_batches`, `corpus_ingestion_events`, `corpus_knowledge_jobs`, `development_events`, `development_sessions`, `model_usage`, `project_controller_leases`, `project_goal_cycles`, `project_goal_events`, `project_goal_loops`, `project_progress_deltas`, `project_progress_snapshots`, `remote_step_up_sessions`, `run_events`, `skill_runs`, `task_loop_events`, `task_loop_iterations`, `task_loop_leases`, `task_loops`, `task_progress_deltas`, `task_progress_snapshots`, `worker_job_events`, `worker_jobs` |
-| `PROJECT_SOURCES` | `GOVERNED_PROJECT_CONTENT` | `chat_conversations`, `chat_messages`, `cognitive_work_items`, `context_project_registry`, `goal_runtime_bindings`, `graph_edges`, `graph_groups`, `graph_intents`, `graph_nodes`, `graph_workspaces`, `memory_records`, `memory_relationships`, `model_prices`, `project_gaps`, `project_goals`, `project_plans`, `project_replan_proposals`, `project_task_dependencies`, `project_task_draft_dependencies`, `project_task_drafts`, `project_tasks`, `projects`, `skills`, `task_dependencies`, `task_goals`, `task_plan_steps`, `task_plans`, `tasks` |
+| `PROJECT_SOURCES` | `GOVERNED_PROJECT_CONTENT` | `chat_conversations`, `chat_messages`, `cognitive_work_items`, `context_project_registry`, `goal_runtime_bindings`, `graph_edges`, `graph_groups`, `graph_intents`, `graph_nodes`, `graph_workspaces`, `memory_records`, `memory_relationships`, `model_prices`, `project_gaps`, `project_goal_schedules`, `project_goals`, `project_item_links`, `project_milestones`, `project_plans`, `project_replan_proposals`, `project_task_dependencies`, `project_task_draft_dependencies`, `project_task_drafts`, `project_tasks`, `projects`, `skills`, `task_dependencies`, `task_goals`, `task_plan_steps`, `task_plans`, `tasks` |
 | `PROJECT_SOURCES` | `PROJECT_SOURCE` | `context_sources`, `corpus_chunk_embeddings`, `corpus_chunks`, `corpus_document_relationships`, `corpus_document_versions`, `corpus_documents`, `corpus_evidence_spans`, `corpus_pages`, `corpus_project_document_versions`, `corpus_project_documents`, `corpus_project_relationships`, `corpus_sources`, `file_chunks`, `file_registry`, `wiki_pages`, `wiki_sources` |
 | `RELEASE_TEST_EVIDENCE` | `RELEASE_TEST_EVIDENCE` | `review_findings`, `test_runs` |

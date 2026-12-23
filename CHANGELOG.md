@@ -2,15 +2,105 @@
 
 ## Unreleased
 
+### Memory and Obsidian
+
+- An accepted result proposes one memory with its evidence (result, run, receipts). It is a candidate: a person confirms it. A
+  failure does not affect the acceptance; the result is listed on the memory page and can be proposed again.
+- **Memory** page (zh-TW and English): filter, search, evidence and history, notes, replacements, decisions, decline. Confirming,
+  retiring and answering a decision need the control token.
+- Memory search finds Chinese text, for people and for the context of workers.
+- A memory whose source file, evidence file or accepted result changed is marked STALE when it is read or checked.
+- **Obsidian** page: a project as linked notes, as a ZIP or in the folder `PADOS_OBSIDIAN_VAULT`
+  (`PADOS_OBSIDIAN_MAX_CLASSIFICATION`, default `INTERNAL`). Edits come back as proposals only, with a preview and conflict detection.
+- **Fixed:** the Obsidian plugin could not load: its built file contained TypeScript. It now refreshes the notes, lists open
+  decisions and submits work requests. See `docs/product/MEMORY_AND_OBSIDIAN_GUIDE_zh-TW.md`.
+
+### Knowledge search and AI Chat
+
+- **Fixed:** knowledge search read only the first 24 terms of a question, so a long question lost its end; in Chinese that
+  was after about 25 characters. The rarest words are used now, and a large project ranks before it cuts to 2,000
+  passages. Right section first for 12 long Chinese questions: 0.92 instead of 0.17.
+- A follow-up question in AI Chat is searched together with the question before it. Sources from the knowledge base open
+  their passage, and documents of the knowledge base can be chosen as context.
+- A long or full conversation can go on in a new one with a summary by the selected local model, which you read and change
+  first, or with the last questions and answers without a model. New routes:
+  `POST /control/chat/conversations/{id}/continue` and `.../summary`.
+- **Fixed:** the local-model step of a worker cut its input in the middle of JSON. It leaves out whole items now, by the
+  window of the model, and says how many. Graph context shortens a text that is too long instead of dropping it.
+
+### Planning
+
+- Tasks have a start date, a due date, a priority, a milestone and an owner name; goals have dates. Migration
+  `20261224_0025_planning` (additive). "Overdue" is computed and never stored.
+- New pages: **Today** (all projects, with a suggested order by fixed, stated rules), **Board** (columns are the real task
+  states; only a move the service makes is offered, any other says why), **Timeline** (chart and table, with dates that
+  contradict each other) and **Search** (names of projects, goals, tasks, documents, results and memories).
+- Goals and tasks can wait for, or be related to, those of another goal or project. Circles are refused across projects. A
+  project of a higher classification shows no name on the other side.
+- Projects can be renamed, archived and restored. An archived project refuses changes to its goals, tasks and plans.
+- A project's plan can be exported as JSON and imported after a preview, as drafts and without execution state. Tasks can
+  be exported as CSV that runs no formulas.
+
+### AI runtimes, cost and cloud
+
+- **Exclusive Inference Mode can be used.** While a session runs, its model is the connection `exclusive-session`; it can be
+  measured, registered and authorized like every local model and then used in AI Chat and governed tasks. Every other model
+  call stays refused. The Models page shows the check, what would be paused and the exact command; it cannot start a session.
+- **Monthly spending limit** per gateway, checked before each call and shared by all PADOS processes. A gateway with a limit
+  but no price gets no calls.
+- **Model suggestion** in AI Chat with its reasons. Governed tasks choose the most suitable authorized model instead of the
+  first, and change once to another local one when the first fails before it answers.
+- **Cloud offer** in AI Chat when no local model can answer: address, what leaves, level, cost and limit. Each question needs
+  your approval and leaves an audit record.
+- **Add a cloud API** in the OpenAI format without writing a contract file. PADOS takes the name of the key's variable only.
+- **Changed:** AI Chat never preselects a gateway. Claude Code and Codex are shown as found but without work requests. The
+  unused adapters `providers/claude_adapter.py` and `providers/codex_adapter.py` were removed.
+### Control Center
+
+- It opens on **goals and tasks** instead of the document workspace, which is now a page of the **Advanced** group.
+- **Every page has an address** (`#/goals?project=…&goal=…`): reload, back and forward keep the page, and a link can point to a
+  project, goal, run or document. Text that was not sent is not lost without a question.
+- **Navigation by task**: planning, decisions and runs, knowledge, AI, settings and state. Overviews and single-step pages that
+  repeat a function of another page are folded under Advanced; none was removed.
+- **First steps**: a checklist computed from the server's state (paired, project, document, measured model, goal). It can be hidden.
+- **States in words**, in both languages, with the code in the tooltip, and dates in the language of the page.
+- **File viewer** for run evidence, project Markdown and staged PDFs: text, Markdown, JSON, CSV, images and PDF (drawn by the bundled
+  `pdfjs-dist`; links and scripts do nothing), other types as a download. Two new read routes, which a paired browser may call:
+  `GET /control/jobs/{job_id}/artifacts/{artifact_type}/file` and `GET /api/corpus/batches/{batch_id}/file`. Both check the
+  recorded SHA-256; a worker's handoff and artifacts that look like they hold a secret are refused.
+- **Pair another browser** from the page with the control token, typed for that one request. A paired session still cannot
+  create pairing codes.
+- **Accessibility**: skip link, focus and title follow the page, dialogs keep and return the focus and close with Escape, search
+  boxes keep the focus while results load. Light and dark colours are checked for WCAG AA contrast; the light theme is no
+  longer an inverted dark theme. New development dependency `axe-core` checks every page.
+### Runs without an open page, and more kinds of work (branch `inc3/execution-path`)
+
+- A run that you approved and started goes on in the server when the browser is closed, and after a restart. The page only
+  shows it. The server approves nothing and stops for a decision, a pause, a cancel or a limit. The monitor and
+  `/health/ready` show its state. `PADOS_STEP_DRIVER_ENABLED=false` turns it off.
+- Cancel ends a running command or model call. Temporary failures of a plan's steps are retried within a limit.
+- **Fixed:** an approved work request was lost when its page was closed. It can now be opened, started or asked for again
+  from the project, the decisions and Problems & recovery.
+- New kinds of work for requests and tasks: documents to Markdown, spreadsheet to CSV, 8D report. Each makes files with a
+  SHA-256 that can be read and saved on the run's page. Packs can register more: `docs/product/WORK_KINDS.md`.
+- A summary can use imported project documents, bound to the approved version.
+- A goal shows its progress, and you can mark it achieved or partly achieved. PADOS never does.
+- **Fixed:** "New work request" made a request that nothing could run. It now opens the working path.
+- Work requests: the web no longer builds the plan. `POST /control/projects/{id}/work-requests` does, on the server.
+- Migration `20261224_0026` (one column with a default).
+
 ### Second computer
 
 - **Devices.** `pados node init`, `add`, `authorize`, `revoke`, `remove`, `list` and the page **裝置 (Devices)**: add another
   computer without editing JSON, see its models, measured RAM/VRAM and last contact, and let it work for named projects.
   Authorizing needs a terminal on the home computer. See `docs/local-compute/ADD_A_SECOND_COMPUTER.md`.
-- Approved **summarize** steps can run on a device, by a rule per project that explains itself. `CONFIDENTIAL` and
+- Approved model steps (**summarize**, also with project documents) can run on a device, by a rule per project that explains itself. `CONFIDENTIAL` and
   `RESTRICTED` work stays at home. `PADOS_PRODUCT_LOOP_PROVIDER=COMPUTE_NODE` uses a device for the product loop.
 - **Lost connection:** the page says 連線中斷，等待裝置, PADOS asks again for the same request, and one result is recorded. A
-  device that was restarted reports `INTERRUPTED`; PADOS never repeats such work by itself. Waiting work can be cancelled.
+  device that was restarted reports `INTERRUPTED`; a step of a plan is then tried once more.
+  Waiting work can be cancelled, a cancelled run ends its job on the device, and a restarted server finds the job again.
+- **An approval names the devices** that the project's rule allows at that moment. If the rule is widened afterwards,
+  nothing is sent for that work (`DEVICE_NOT_COVERED_BY_APPROVAL`). Approvals from before name no device.
 - **Changed:** a device is reached with TLS and its own pinned certificate. Plain HTTP is refused beyond this computer, so a
   device of an earlier version at a LAN address must be set up again with `pados node init` and `pados node add`.
 - A model server at a LAN address is now marked as not usable when it is added; it was saved without a word and never called.
@@ -46,6 +136,8 @@
   still depends on the sources of answers that were dropped. Staged uploads belong to this account only.
 - **Security review, fourth round.** A backup that could not be restored is never called created; folder names with unusual
   spaces work. PADOS starts model servers at `127.0.0.1` only. A conversation takes about 200 questions, then a new one starts.
+- **Fixed (Linux):** a program that a model server started just before it was stopped could stay running, and the launcher
+  said "stopped" before the programs had ended.
 - **Fixed:** Mission Control showed WARNING for "degraded" and "blocked" when neither was the case, the dashboard said "no events"
   while it was loading them, and events without a status were called UNKNOWN. Two pages were too wide on a phone.
 - The Control Center has its own title instead of the title of the document workspace.
@@ -55,6 +147,9 @@
 - **Fixed:** backups did not contain the project folders that PADOS makes, and a restored installation looked for evidence
   and projects at the paths of the old computer. Both are restored now, the databases name the new places, and
   `pados restore` prints the settings to use.
+- Core no longer imports capability packs. Project knowledge gets OCR, Office reading and the local model through a typed
+  port that the packs register as an entry point (`pados.knowledge_tools`). **In a source checkout, run `pip install -e .`
+  again**; until then Word, Excel, CSV and scans answer `KNOWLEDGE_TOOLS_NOT_INSTALLED` and search works by keyword.
 - `pados init --browser-pairing`. A `.env` in the current directory no longer affects an installation.
 
 ### Security review fixes

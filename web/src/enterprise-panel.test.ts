@@ -35,11 +35,11 @@ describe("Enterprise panel", () => {
     const html = renderEn(createElement(EnterprisePanel, { enterprise }));
     expect(html).toContain("Enterprise capabilities");
     expect(html).toContain("knowledge.local");
-    expect(html).toContain("PADOS_FILE_DIRECT_MAKER · LOCAL · 2 sources (INTERNAL, PUBLIC)");
-    expect(html).toContain("EVIDENCE_WITHHELD");
-    expect(html).toContain("CORE READY");
+    expect(html).toContain("PADOS_FILE_DIRECT_MAKER · On this computer · 2 sources (Internal, Public)");
+    expect(html).toContain('title="EVIDENCE_WITHHELD">Evidence held back</span>');
+    expect(html).toContain("Core ready");
     const localized = renderToStaticMarkup(createElement(EnterprisePanel, { enterprise }));
-    expect(localized).toContain("PADOS_FILE_DIRECT_MAKER · LOCAL · 2 個來源（INTERNAL, PUBLIC）");
+    expect(localized).toContain("PADOS_FILE_DIRECT_MAKER · 在這台電腦上 · 2 個來源（內部、公開）");
     expect(localized).toContain("Evidence 不等於事實");
   });
 });

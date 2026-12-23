@@ -13,71 +13,53 @@ from dataclasses import dataclass
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import FastAPI, HTTPException
-from sqlalchemy.exc import DataError, NoResultFound
+from fastapi import FastAPI
 from sqlalchemy.orm import Session
 
-from pados.control.product_errors import ProductControlError
 from pados.loop import scope_authority
-from pados.work_management import decisions, factory_view, goals, plans, recovery, runs, settings_page, tasks
-from pados.work_management.common import GoalLineage, WorkRefused, load_goal
+from pados.project_knowledge.service import KnowledgeService
+from pados.work_kinds.registry import SUMMARY, labelled
+from pados.work_management import (
+    achievement,
+    decisions,
+    factory_view,
+    goals,
+    links,
+    planning,
+    plans,
+    recovery,
+    runs,
+    settings_page,
+    tasks,
+)
+from pados.work_management.common import load_goal
+from pados.work_management.http import model_ready, run
 from pados.work_management.plan_records import goal_plans
-from pados.work_management.states import run_marks, task_states
-from pados.worker import registry as worker_registry
+from pados.work_management.request_routes import input_binder, register_request_routes
+from pados.work_management.workset import read_work
 
 SessionFactory = Callable[[Any], AbstractContextManager[Session]]
 GOALS = "/control/projects/{project_id}/goals"
 GOAL = GOALS + "/{goal_id}"
 TASK = GOAL + "/tasks/{task_id}"
 MAP_GOALS_MAX = 50
-_MAP_TASK = ("id", "parent_id", "title", "state", "source", "waiting_for", "depends_on", "work_kind", "revision", "run")
+_MAP_TASK = ("id", "parent_id", "title", "state", "source", "waiting_for", "waiting_outside", "depends_on", "work_kind",
+             "revision", "run")
 
 
-def run(handler: Callable[[], dict[str, Any]]) -> dict[str, Any]:
-    try:
-        return {"status": "ok", **handler()}
-    except WorkRefused as exc:
-        raise HTTPException(status_code=exc.status, detail=exc.message) from exc
-    except ProductControlError as exc:
-        raise HTTPException(status_code=exc.status, detail=exc.code) from exc
-    except NoResultFound as exc:
-        raise HTTPException(status_code=404, detail="NOT_FOUND") from exc
-    except DataError as exc:
-        raise HTTPException(status_code=422, detail="INVALID_IDENTIFIER") from exc
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-
-def model_ready(settings: Any, project_id: str) -> bool:
-    """Whether a measured local model is authorized to summarize for this project (the worker registry's answer)."""
-    found = worker_registry.discover_workers(settings, project_id=project_id)
-    return any(spec.worker_type.value == "OLLAMA" and spec.availability.value == "AVAILABLE"
-               and any(item.value == "SUMMARIZE" for item in spec.capabilities) for spec in found.values())
-
-
-def _task_rows(session: Session, goal: GoalLineage, active: list[dict[str, Any]],
-               made: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The tasks in tree order with the state the server computes and what each one waits for."""
-    graph = tasks.build_graph(active, tasks.load_dependencies(session, goal))
-    states = task_states(active, graph, run_marks(active, made))
-    by_id = {row["id"]: row for row in active}
-    return [{**by_id[item], **states[item], "depends_on": list(graph.depends_on.get(item, ()))}
-            for item in graph.tree_order()]
 
 
 def goal_map(session: Session, project_id: str) -> dict[str, Any]:
     """The open goals of a project with their tasks, for the map. Closed goals are only counted."""
     found = goals.list_goals(session, project_id)
     open_goals = [goal for goal in found if not goal.closed]
+    work = read_work(session, open_goals[:MAP_GOALS_MAX])
     entries = []
-    for goal in open_goals[:MAP_GOALS_MAX]:
-        active = tasks.load_tasks(session, goal)
-        shown = _task_rows(session, goal, active, goal_plans(session, goal)) if active else []
+    for goal in work.goals:
         view = goals.goal_view(goal)
         entries.append({**{key: view[key] for key in ("id", "objective", "status", "version")},
-                        "tasks": [{key: row[key] for key in _MAP_TASK} for row in shown]})
+                        "tasks": [{key: row[key] for key in _MAP_TASK} for row in work.tasks[goal.root_id]],
+                        "links": links.link_views(work.links, {goal.root_id})})
     return {"project_id": project_id, "goals": entries, "closed_goals": len(found) - len(open_goals),
             "truncated": len(open_goals) > MAP_GOALS_MAX}
 
@@ -86,12 +68,17 @@ def goal_page(session: Session, project_id: str, goal_id: str, ready: bool | Non
     """Everything the goal page shows, read in one transaction so tasks, states and plan preview agree."""
     goal = load_goal(session, project_id, goal_id)
     everything = tasks.load_tasks(session, goal, archived=True)
-    made = goal_plans(session, goal)
-    shown = _task_rows(session, goal, [row for row in everything if row["archived_at"] is None], made)
+    made, work = goal_plans(session, goal), read_work(session, [goal])
+    shown = list(work.tasks[goal.root_id])
+    preview = plans.preview(session, project_id, goal_id, model_ready=bool(ready))
+    views = [plans.plan_view(goal, row) for row in made]
     return {"goal": goals.goal_view(goal), "tasks": shown,
+            "schedule": work.schedules[goal.root_id], "milestones": planning.list_milestones(session, project_id),
+            "links": links.link_views(work.links, {goal.root_id}),
             "archived_tasks": [row for row in everything if row["archived_at"] is not None],
-            "plans": [plans.plan_view(goal, row) for row in made], "model_ready": ready,
-            "preview": plans.preview(session, project_id, goal_id, model_ready=bool(ready)),
+            "plans": [{**view, "steps": labelled(view["steps"])} for view in views], "model_ready": ready,
+            "progress": achievement.progress(shown, made),
+            "preview": {**preview, "steps": labelled(preview["steps"])},
             "history": goals.goal_history(session, goal)}
 
 
@@ -101,6 +88,7 @@ class _Desk:
 
     settings: Any
     session_scope: SessionFactory
+    knowledge: KnowledgeService | None
 
     def session(self) -> AbstractContextManager[Session]:
         return self.session_scope(self.settings)
@@ -109,8 +97,11 @@ class _Desk:
         """Asked only when a task needs the model; ``None`` when nothing asked."""
         with self.session() as session:
             goal = load_goal(session, project_id, goal_id)
-            wanted = any(row["work_kind"] == plans.SUMMARY for row in tasks.load_tasks(session, goal))
+            wanted = any(row["work_kind"] == SUMMARY for row in tasks.load_tasks(session, goal))
         return model_ready(self.settings, project_id) if wanted else None
+
+    def binder(self, project_id: str) -> tasks.InputBinder | None:
+        return input_binder(project_id, self.session_scope, self.settings, self.knowledge)
 
     def page(self, project_id: str, goal_id: str) -> dict[str, Any]:
         ready = self.ready_for(project_id, goal_id)
@@ -127,11 +118,13 @@ class _Desk:
         return run(_change)
 
 
-def register_work_routes(app: FastAPI, settings: Any, *, control_auth: Any, session_scope: SessionFactory) -> None:
-    desk = _Desk(settings, session_scope)
+def register_work_routes(app: FastAPI, settings: Any, *, control_auth: Any, session_scope: SessionFactory,
+                         knowledge: KnowledgeService | None = None) -> None:
+    desk = _Desk(settings, session_scope, knowledge)
     for register in (_register_goals, _register_tasks, _register_task_links, _register_plans):
         register(app, desk, control_auth)
     _register_overviews(app, settings, control_auth=control_auth, session_scope=session_scope)
+    register_request_routes(app, settings, control_auth=control_auth, session_scope=session_scope, knowledge=knowledge)
 
 
 def _register_goals(app: FastAPI, desk: _Desk, control_auth: Any) -> None:
@@ -180,6 +173,12 @@ def _register_goals(app: FastAPI, desk: _Desk, control_auth: Any) -> None:
         ids = str(project_id), str(goal_id)
         return desk.changed(*ids, lambda session: goals.archive_goal(session, *ids, payload.expected_hash))
 
+    @app.post(GOAL + "/achieve")
+    def work_goal_achieve(project_id: UUID, goal_id: UUID, payload: achievement.GoalAchieve, _: ControlAuth) -> object:
+        """The person's own statement about their goal; it accepts no result."""
+        ids = str(project_id), str(goal_id)
+        return desk.changed(*ids, lambda session: achievement.achieve_goal(session, *ids, payload))
+
 
 def _register_tasks(app: FastAPI, desk: _Desk, control_auth: Any) -> None:
     ControlAuth = Annotated[None, control_auth]
@@ -187,13 +186,14 @@ def _register_tasks(app: FastAPI, desk: _Desk, control_auth: Any) -> None:
     @app.post(GOAL + "/tasks")
     def work_task_create(project_id: UUID, goal_id: UUID, payload: tasks.TaskCreate, _: ControlAuth) -> object:
         ids = str(project_id), str(goal_id)
-        return desk.changed(*ids, lambda session: tasks.create_task(session, *ids, payload))
+        return desk.changed(*ids, lambda session: tasks.create_task(session, *ids, payload, desk.binder(ids[0])))
 
     @app.post(TASK + "/edit")
     def work_task_edit(project_id: UUID, goal_id: UUID, task_id: UUID, payload: tasks.TaskEdit,
                        _: ControlAuth) -> object:
         ids = str(project_id), str(goal_id)
-        return desk.changed(*ids, lambda session: tasks.edit_task(session, *ids, str(task_id), payload))
+        return desk.changed(*ids, lambda session: tasks.edit_task(session, *ids, str(task_id), payload,
+                                                                    desk.binder(ids[0])))
 
     @app.post(TASK + "/move")
     def work_task_move(project_id: UUID, goal_id: UUID, task_id: UUID, payload: tasks.TaskMove,
@@ -251,7 +251,8 @@ def _register_plans(app: FastAPI, desk: _Desk, control_auth: Any) -> None:
             # Read before the transaction, as for a single work request: it is another database.
             version = scope_authority.read_current_scope_version(desk.settings, ids[0])
             with desk.session() as session:
-                made = plans.submit(session, *ids, payload, scope_version=version, model_ready=ready)
+                made = plans.submit(session, *ids, payload, scope_version=version, model_ready=ready,
+                                    settings=desk.settings)
             return {**made, **desk.page(*ids)}
 
         return run(_submit)
@@ -286,7 +287,9 @@ def _register_overviews(app: FastAPI, settings: Any, *, control_auth: Any, sessi
 
     @app.get("/control/runs")
     def work_runs(_: ControlAuth, project_id: UUID | None = None) -> object:
-        return read(runs.list_runs, project_id)
+        driver = getattr(app.state, "pados_step_driver", None)
+        seen = None if driver is None else driver.view()
+        return read(lambda session, project: runs.list_runs(session, project, driver=seen), project_id)
 
     @app.get("/control/factory-runs")
     def work_factory_runs(_: ControlAuth) -> object:

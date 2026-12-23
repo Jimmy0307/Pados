@@ -1,0 +1,217 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""One work request from words to run, kept on the server: ask, approve, start, and come back to it at any time.
+
+The plan of a single request is one step and follows from the stored request alone, so no page has to remember it:
+
+``ask``      stores the request with its kind and frozen inputs and asks for the WORK_ROUTE approval;
+``view``     says where the request stands and what can be done next, for any page that knows its id;
+``propose``  asks for a new approval when the last one expired, was refused or withdrawn. It never approves;
+``start``    needs an approval in force. It makes the task goal, plan and loop once; asked again, it answers with the
+             loop that exists. Two pages that start at the same moment get the same loop (the request row is locked).
+"""
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
+from typing import Any
+from uuid import uuid4
+
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from pados.control import service as control_service
+from pados.control import work_request_capture
+from pados.control.product_errors import require_uuid
+from pados.control.schemas import WorkRequestCreate
+from pados.loop import service as loop_service
+from pados.work_kinds import inputs, registry
+from pados.work_kinds.contract import Runs
+from pados.work_management import launch
+from pados.work_management.common import WorkRefused, clean_text, rows
+from pados.work_management.tasks import InputBinder, bind_plain
+
+TITLE_MAX, TEXT_MAX = 300, 1600
+_OPEN = {"PENDING": "WAITING_APPROVAL", "APPROVED": "APPROVED"}
+_REQUEST = """
+    SELECT r.id::text AS id, r.project_id::text AS project_id, p.name AS project_name, r.title, r.body, r.status,
+           r.created_at,
+           EXISTS (SELECT 1 FROM project_plans g WHERE g.task_graph->>'request_id' = r.id::text) AS of_goal
+    FROM control_work_requests r JOIN projects p ON p.id = r.project_id WHERE r.id = CAST(:id AS uuid)"""
+_APPROVAL = """
+    SELECT id::text AS id, status, version, expires_at, created_at, proposal_summary,
+           consumed_by_loop_id IS NOT NULL AS used, (expires_at IS NOT NULL AND expires_at <= now()) AS expired
+    FROM control_approvals WHERE project_id = CAST(:project AS uuid) AND subject_kind = 'WORK_ROUTE'
+      AND subject_json->>'request_id' = :id ORDER BY (status IN ('PENDING','APPROVED')) DESC,
+      created_at DESC, id DESC LIMIT 1"""
+_LOOP = """
+    SELECT id::text AS id, status FROM task_loops WHERE request_id = CAST(:id AS uuid)
+    ORDER BY created_at DESC, id DESC LIMIT 1"""
+
+
+class WorkAsk(BaseModel):
+    title: str = Field(max_length=1000)
+    text: str = Field(default="", max_length=10_000)
+    work_kind: str = Field(max_length=40)
+    inputs: dict[str, Any] = Field(default_factory=dict)
+    idempotency_key: str = Field(min_length=1, max_length=100)
+
+
+def _kind_id(body: Mapping[str, Any]) -> str | None:
+    """The stored kind; a request from before kinds existed names only its capability."""
+    steps = body.get("work", {}).get("steps", {}) if isinstance(body.get("work"), dict) else {}
+    if steps:
+        return str(steps["1"]["kind"]) if set(steps) == {"1"} else None
+    return {"RUN_STATIC_ANALYSIS": registry.CHECK, "SUMMARIZE": registry.SUMMARY}.get(
+        str(body.get("requested_capability")))
+
+
+def _parsed(row: Mapping[str, Any]) -> dict[str, Any]:
+    try:
+        body = json.loads(str(row["body"]))
+    except ValueError:
+        body = None
+    return body if isinstance(body, dict) and isinstance(body.get("task_envelope"), dict) else {}
+
+
+def _step(row: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The one step the stored request stands for; None when it does not name one kind of work."""
+    body = _parsed(row)
+    kind_id = _kind_id(body) if body and not row["of_goal"] else None
+    if kind_id is None or registry.work_kind(kind_id) is None:
+        return None
+    frozen = inputs.frozen_step(str(row["body"]), 1)
+    return {"sequence": 1, "title": str(row["title"]), "description": str(body.get("request_text") or "")[:2000],
+            "work_kind": kind_id, "inputs": frozen["values"] if frozen else {}, "depends_on": []}
+
+
+def _read(session: Session, request_id: str, *, lock: bool = False) -> dict[str, Any]:
+    found = rows(session, _REQUEST + (" FOR UPDATE OF r" if lock else ""), {"id": require_uuid(request_id)})
+    if not found:
+        raise WorkRefused("WORK_REQUEST_NOT_FOUND", 404)
+    return found[0]
+
+
+def _runnable(row: Mapping[str, Any]) -> dict[str, Any]:
+    step = _step(row)
+    if step is None:
+        raise WorkRefused("WORK_REQUEST_BELONGS_TO_A_GOAL" if row["of_goal"] else "WORK_REQUEST_HAS_NO_PLAN")
+    return step
+
+
+def _latest(session: Session, sql: str, row: Mapping[str, Any]) -> dict[str, Any] | None:
+    found = rows(session, sql, {"id": row["id"], "project": row["project_id"]})
+    return found[0] if found else None
+
+
+def _state(step: Mapping[str, Any] | None, approval: Mapping[str, Any] | None, loop: Mapping[str, Any] | None) -> str:
+    if loop is not None:
+        return "STARTED"
+    if step is None:
+        return "NOT_RUNNABLE"
+    if approval is None:
+        return "NO_APPROVAL"
+    if approval["status"] in _OPEN and approval["expired"]:
+        return "APPROVAL_EXPIRED"
+    return _OPEN.get(str(approval["status"]), "REFUSED")
+
+
+def view(session: Session, request_id: str) -> dict[str, Any]:
+    row = _read(session, request_id)
+    step, approval, loop = _step(row), _latest(session, _APPROVAL, row), _latest(session, _LOOP, row)
+    kind = registry.work_kind(step["work_kind"]) if step else None
+    return {
+        "id": row["id"], "project_id": row["project_id"], "project_name": row["project_name"], "title": row["title"],
+        "text": _parsed(row).get("request_text"), "created_at": row["created_at"],
+        "state": _state(step, approval, loop),
+        "step": None if step is None or kind is None else {
+            "work_kind": step["work_kind"], "command_id": registry.command_id(kind), "inputs": step["inputs"],
+            "input_lines": launch.input_lines(step), "draft": kind.runs is Runs.LOCAL_MODEL},
+        "approval": None if approval is None else {
+            key: approval[key] for key in ("id", "status", "version", "expires_at", "proposal_summary")},
+        "loop_id": loop["id"] if loop else None, "loop_status": loop["status"] if loop else None}
+
+
+def _summary(step: Mapping[str, Any], devices: str) -> str:
+    kind = launch.kind_of(step)
+    source = "Local AI model drafts text" if kind.runs is Runs.LOCAL_MODEL else "Deterministic, no AI"
+    lines = [f"{kind.label.en} ({source}): {step['title']}", *launch.input_lines(step),
+             "The step only reads; if it fails it runs at most once more."]
+    return ("\n".join(lines)[:3900 - len(devices)]
+            + f"\ninputs sha256 {inputs.digest(kind.kind_id, step['inputs'])}{devices}")
+
+
+def _approve_request(session: Session, row: Mapping[str, Any], step: Mapping[str, Any], key: str,
+                     settings: Any) -> None:
+    devices = launch.device_notice(session, settings, str(row["project_id"]), str(row["id"]), [step])
+    control_service.create_approval(session, {
+        "project_id": row["project_id"], "proposal_summary": _summary(step, devices), "proposal_hash": None,
+        "idempotency_key": key, "subject": launch.subject(str(row["project_id"]), str(row["id"]), [step])})
+
+
+def ask(session: Session, project_id: str, payload: WorkAsk, *, scope_version: int | None, model_ready: bool,
+        bind: InputBinder | None, settings: Any = None) -> dict[str, Any]:
+    kind = registry.work_kind(payload.work_kind)
+    if kind is None:
+        raise WorkRefused("WORK_KIND_NOT_AVAILABLE", 422)
+    if kind.runs is Runs.LOCAL_MODEL and not model_ready:
+        raise WorkRefused("LOCAL_MODEL_NOT_READY")
+    title = clean_text(payload.title, limit=TITLE_MAX, code="WORK_TITLE_INVALID", required=True)
+    text = clean_text(payload.text, limit=TEXT_MAX, code="WORK_TEXT_INVALID", lines=True) or title
+    step = {"sequence": 1, "title": title, "description": text, "work_kind": kind.kind_id,
+            "inputs": (bind or bind_plain)(kind, payload.inputs), "depends_on": []}
+    request = work_request_capture.create_captured_work_request(session, WorkRequestCreate(
+        project_id=require_uuid(project_id), title=title, body=text, idempotency_key=payload.idempotency_key,
+        requested_capability=launch.main_capability([step])), scope_version=scope_version, now=datetime.now(UTC),
+        work=launch.frozen_work([step], text=text))
+    row = _read(session, str(request["id"]), lock=True)
+    if _latest(session, _APPROVAL, row) is None:
+        _approve_request(session, row, _runnable(row), f"work-request:{row['id']}", settings)
+    return view(session, row["id"])
+
+
+def _again(session: Session, row: Mapping[str, Any], state: str, settings: Any) -> None:
+    """A new approval request; one that expired is closed first, so only one is ever open."""
+    approval = _latest(session, _APPROVAL, row)
+    if state == "APPROVAL_EXPIRED" and approval is not None:
+        control_service.revoke_approval(session, approval["id"], version=int(approval["version"]),
+                                        reason="expired; asked again", idempotency_key=f"asked-again:{approval['id']}")
+    _approve_request(session, row, _runnable(row), f"work-request:{row['id']}:{uuid4()}", settings)
+
+
+def propose(session: Session, request_id: str, *, settings: Any = None) -> dict[str, Any]:
+    row = _read(session, request_id, lock=True)
+    state = str(view(session, row["id"])["state"])
+    _runnable(row)
+    if state in {"NO_APPROVAL", "APPROVAL_EXPIRED", "REFUSED"}:
+        _again(session, row, state, settings)
+    return view(session, row["id"])
+
+
+def start(session: Session, request_id: str, *, settings: Any) -> dict[str, Any]:
+    row = _read(session, request_id, lock=True)
+    found = view(session, row["id"])
+    if found["state"] == "STARTED":
+        if found["loop_status"] == "READY":  # made, and its page closed before the start
+            loop_service.start_loop(session, str(found["loop_id"]), owner_instance=launch.OWNER)
+        return view(session, row["id"])
+    step = _runnable(row)
+    if found["state"] != "APPROVED":
+        raise WorkRefused("APPROVAL_EXPIRED" if found["state"] == "APPROVAL_EXPIRED" else "PLAN_NOT_APPROVED")
+    approval_id = str(found["approval"]["id"])
+    kind = launch.kind_of(step)
+    launch.launch(session, launch.Launch(
+        project_id=row["project_id"], request_id=row["id"], approval_id=approval_id,
+        objective=f"{step['title']}: {step['description']}"[:1000],
+        criteria=(f"{kind.label.en}: the step reports that it is complete" if kind.runs is not Runs.LOCAL_MODEL
+                  else "a draft by the authorized local model exists",
+                  "an execution receipt with artifact digests exists"),
+        steps=(step,), key=f"work-request:{approval_id}"), settings)
+    return view(session, row["id"])
+
+
+def binder(project_id: str, *, level: Callable[[], Any], reader: inputs.DocumentReader) -> InputBinder:
+    def _bind(kind: Any, raw: Mapping[str, Any]) -> dict[str, Any]:
+        return inputs.bind(kind, raw, project_id=project_id, level=level, reader=reader)
+
+    return _bind

@@ -3,12 +3,13 @@
 // person at the terminal of this computer; the page shows the commands and never a weaker way.
 import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { hasControlAuth, type ControlAuth } from "./control-auth";
-import { cancelWork, checkDevice, gib, listDevices, revokeDevice, type Device, type DevicesView, type DeviceWork } from "./devices-api";
+import { authorizeCommand, cancelWork, checkDevice, gib, listDevices, revokeDevice, type Device, type DevicesView, type DeviceWork } from "./devices-api";
 import { useT, type MessageKey } from "./i18n";
 import { useFormatDate } from "./i18n/page-locale";
 import { listProjects } from "./product-api";
 import { useLoad } from "./product-load";
 import { Disabled, Empty, Failed, Loading, Section } from "./product-ui";
+import { codeWords } from "./status-label";
 import { codeText, PageTitle, useAction } from "./work-ui";
 
 type Access = { auth: ControlAuth; onSessionLost?: (error: unknown) => void };
@@ -74,8 +75,8 @@ export function DeviceCard({ device, auth, names, onChanged, onSessionLost }: Om
     <dl className="control-details">
       <Fact label="compute.authorization">{t(device.authorized ? "compute.authorized" : "compute.notAuthorized")}{device.authorized && <> · {projects.join("、")} · {t("compute.highest", { level: device.highest_classification })}</>}</Fact>
       <Fact label="compute.lastSeen">{when(device.last_seen)}</Fact>
-      <Fact label="compute.models">{device.models.length ? device.models.map((model) => `${model.model_id} (${model.availability})`).join("、") : t("compute.none")}</Fact>
-      <Fact label="compute.capabilities">{device.capabilities.join("、") || t("compute.none")}</Fact>
+      <Fact label="compute.models">{device.models.length ? device.models.map((model) => `${model.model_id} (${codeWords(t, model.availability)})`).join("、") : t("compute.none")}</Fact>
+      <Fact label="compute.capabilities">{device.capabilities.map((name) => codeWords(t, name)).join("、") || t("compute.none")}</Fact>
       <Fact label="compute.memory">{measured ? <>{t("compute.ram", { free: gib(measured.ram_available_mb), total: gib(measured.ram_total_mb) })}
         {measured.gpus.map((gpu) => <span key={gpu.name}> · {t("compute.vram", { name: gpu.name, free: gib(gpu.vram_free_mb), total: gib(gpu.vram_total_mb) })}</span>)}
         <small className="control-muted"> {t("compute.measuredAt", { at: when(measured.measured_at) })}</small></> : t("compute.notMeasured")}</Fact>
@@ -83,7 +84,7 @@ export function DeviceCard({ device, auth, names, onChanged, onSessionLost }: Om
       {device.last_receipt && <Fact label="compute.receipt"><code>{device.last_receipt.receipt_hash.slice(0, 16)}</code> · {when(device.last_receipt.finished_at)}</Fact>}
     </dl>
     {!device.authorized && <div data-testid="device-authorize"><p>{t("compute.authorize.help")}</p>
-      <Command text={`pados node authorize ${device.node_id} --project ${[...names.keys()][0] ?? "<project-id>"}`} /></div>}
+      <Command text={authorizeCommand(device.node_id, [...names.keys()][0])} /></div>}
     {Boolean(action.error) && <Failed error={action.error} />}
     <div className="product-actions">
       <button className="control-button" type="button" disabled={action.busy} onClick={() => act(() => checkDevice(auth, device.node_id))}>{t("compute.check")}</button>
@@ -125,6 +126,6 @@ export function HowToAdd({ first, projectId }: { first: boolean; projectId?: str
       <li>{t("compute.add.init")}<Command text='pados node init --name "Second computer" --address <its private address>' /></li>
       <li>{t("compute.add.serve")}<Command text="pados node serve" /></li>
       <li>{t("compute.add.add")}<Command text="pados node add" /></li>
-      <li>{t("compute.add.authorize")}<Command text={`pados node authorize <lcn-id> --project ${projectId ?? "<project-id>"}`} /></li>
+      <li>{t("compute.add.authorize")}<Command text={authorizeCommand("<lcn-id>", projectId)} /></li>
     </ol><p className="control-muted">{t("compute.add.note")}</p></details>;
 }

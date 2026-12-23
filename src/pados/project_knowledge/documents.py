@@ -97,6 +97,18 @@ def list_documents(session: Session, project: UUID, *, model: str, status: str =
             "offset": offset}
 
 
+def find_titles(session: Session, projects: list[UUID], patterns: list[str], limit: int) -> list[dict[str, Any]]:
+    """Documents of these projects whose title matches every ``ILIKE`` pattern; titles only, never content."""
+    title = "COALESCE(title_override, title)"
+    clauses = "".join(f" AND {title} ILIKE :t{index}" for index in range(len(patterns)))
+    rows = session.execute(text(
+        f"SELECT id, project_id, {title} AS title, status FROM corpus_project_documents WHERE project_id = ANY(:p){clauses} "
+        "ORDER BY (status = 'ARCHIVED'), updated_at DESC, id LIMIT :limit"),
+        {"p": projects, "limit": limit, **{f"t{index}": value for index, value in enumerate(patterns)}}).mappings()
+    return [{"id": str(row["id"]), "project_id": str(row["project_id"]), "title": row["title"], "status": row["status"]}
+            for row in rows]
+
+
 def association(session: Session, project: UUID, document: UUID, *, lock: bool = False) -> Any:
     row = session.execute(text("SELECT * FROM corpus_project_documents WHERE id = :d AND project_id = :p"
                                + (" FOR UPDATE" if lock else "")), {"d": document, "p": project}).mappings().first()
@@ -157,6 +169,23 @@ def evidence(session: Session, project: UUID, evidence_id: UUID) -> dict[str, An
             "content_hash": _digest(row["content_hash"]), "unit": row["page_number"], "section": row["section"],
             "anchor": anchor, "anchor_label": anchor_label(anchor), "start": row["char_start"], "end": row["char_end"],
             "quote": row["normalized_text"][row["char_start"]:row["char_end"]], "text": row["normalized_text"]}
+
+
+def reading_order(session: Session, project: UUID, identities: list[UUID], *, limit: int) -> list[dict[str, Any]]:
+    """The latest evidence of the named active documents of this project in order, at most ``limit`` of each."""
+    rows = session.execute(text(
+        "WITH latest AS (SELECT DISTINCT ON (m.project_document_id) m.id AS membership, m.project_document_id, "
+        "m.document_version_id, m.file_name, a.classification FROM corpus_project_document_versions m "
+        "JOIN corpus_project_documents a ON a.id = m.project_document_id WHERE m.project_id = :p AND a.project_id = :p "
+        "AND a.status = 'ACTIVE' AND a.id = ANY(:d) ORDER BY m.project_document_id, m.ordinal DESC) "
+        "SELECT * FROM (SELECT l.membership, l.project_document_id, l.file_name, l.classification, e.id, "
+        "row_number() OVER (PARTITION BY l.project_document_id ORDER BY c.chunk_order, e.id) AS place FROM latest l "
+        "JOIN corpus_chunks c USING (document_version_id) JOIN corpus_evidence_spans e ON e.chunk_id = c.id) found "
+        "WHERE place <= :n ORDER BY array_position(CAST(:d AS uuid[]), project_document_id), place"),
+        {"p": project, "d": identities, "n": limit}).mappings()
+    return [{"evidence_id": str(project_view_id(row["membership"], row["id"])),
+             "document_id": str(row["project_document_id"]), "file_name": base_name(row["file_name"]),
+             "classification": row["classification"]} for row in rows]
 
 
 def levels(session: Session, project: UUID, *, identities: list[UUID],

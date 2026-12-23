@@ -56,7 +56,7 @@ def approved_run(session: Session, settings: Settings, project_id: str) -> str:
                                                 idempotency_key=f"t-{uuid4()}"))
     digest = plans.preview(session, *ids, model_ready=True)["digest"]
     plan_id = str(plans.submit(session, *ids, PlanSubmit(expected_digest=digest, idempotency_key="p"),
-                               scope_version=0, model_ready=True)["plan_id"])
+                               scope_version=0, model_ready=True, settings=settings)["plan_id"])
     lineage = load_goal(session, *ids)
     approval = plans.plan_view(lineage, goal_plans(session, lineage)[0])["approval"]
     control_service.decide_approval(session, approval["id"], version=approval["version"], status="APPROVED",

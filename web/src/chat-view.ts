@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Pure logic of AI Chat: how stream events change a message, plain words for codes, and the work-request draft.
-import type { AnswerState, ChatMessage, ChatUsage, StreamEvent } from "./chat-api";
+import type { AnswerState, ChatMessage, ChatUsage, StreamEvent, SummaryMethod } from "./chat-api";
 import { hasMessage, type MessageKey, type Translate } from "./i18n";
 import { codeKey } from "./providers-view";
 
@@ -72,4 +72,29 @@ export function usageText(usage: ChatUsage | null, t: Translate): string {
     input: shown(usage.input_tokens), inputBasis: t(`basis.${usage.input_basis}`),
     output: shown(usage.output_tokens), outputBasis: t(`basis.${usage.output_basis}`),
     seconds: usage.duration_ms === null ? "—" : (usage.duration_ms / 1000).toFixed(1) });
+}
+
+const TITLE_MAX = 200; // as the server
+
+/** The title of a conversation that goes on with another one, marked once however often it is continued. */
+export function continuedTitle(title: string, t: Translate): string {
+  const mark = t("chat.continue.title", { title: "" }).trim();
+  if (title.endsWith(mark)) return title;
+  return t("chat.continue.title", { title: Array.from(title).slice(0, TITLE_MAX - mark.length - 2).join("") });
+}
+
+export const isCarrier = (message: ChatMessage): boolean => message.context.kind === "CARRIED_SUMMARY";
+export const isSummaryDraft = (message: ChatMessage): boolean => message.context.kind === "SUMMARY";
+
+/** Whether earlier questions no longer reach the model. Only the newest answer counts: a larger model may fit them. */
+export function dropsHistory(messages: ChatMessage[]): boolean {
+  const answers = messages.filter((item) => item.role === "assistant" && !isSummaryDraft(item) && item.context.window !== undefined);
+  return (answers[answers.length - 1]?.context.history_dropped ?? 0) > 0;
+}
+
+/** What a person can start from: the newest text a model wrote, or the last questions and answers. */
+export function summaryChoices(carrier: ChatMessage, drafts: ChatMessage[]): { model: string; lastTurns: string; start: SummaryMethod } {
+  const written = drafts.filter((item) => !isActive(item.state) && item.content.trim());
+  const model = written[written.length - 1]?.content.trim() ?? "";
+  return { model, lastTurns: carrier.context.fallback ?? "", start: model ? "MODEL" : "LAST_TURNS" };
 }

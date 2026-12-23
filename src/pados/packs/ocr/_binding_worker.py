@@ -2,7 +2,7 @@
 """Child-process entry point for operator engine bindings (launched only by ``_isolated.isolated_binding``).
 
 Run as ``python -I -B -m pados.packs.ocr._binding_worker <limits> <module:function>``. Its FIRST action
-(``main``) applies the resource limits named by ``<limits>`` (``_rlimit_exec.enter_limits``: address
+(``main``) applies the resource limits named by ``<limits>`` (``rlimit_exec.enter_limits``: address
 space, CPU, no file growth, descriptors, no core, ``RLIMIT_NPROC = 0`` so it can start no process and
 no thread, an unprivileged process and, on Linux, no-new-privileges). Only then does it read stdin
 (one canonical JSON header line: ``media_type``, ``pages``, ``languages``; then the input bytes),
@@ -20,7 +20,7 @@ stdout carries exactly one canonical ASCII JSON reply, ``{"ok": true, "result": 
 A binding reports a closed code by raising ``BindingRefusal(code)`` with a code in ``BINDING_CODES``;
 anything else becomes ``ENGINE_FAILED``. Exit status: 0 = a reply was written, 3 = the memory budget was
 exhausted (``MemoryError``), 4 = protocol violation, 117 = limits refused. Imports only the standard
-library and the stdlib-only ``_rlimit_exec`` before the operator module.
+library and the stdlib-only ``rlimit_exec`` before the operator module.
 """
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from pados.packs.ocr._rlimit_exec import EXIT_LIMITS_REFUSED, enter_limits
+from pados.execution.rlimit_exec import EXIT_LIMITS_REFUSED, enter_limits
 
 EXIT_OK, EXIT_BUDGET, EXIT_PROTOCOL = 0, 3, 4
 MAX_HEADER_BYTES = 64 * 1024

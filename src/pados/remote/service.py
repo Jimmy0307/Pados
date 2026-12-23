@@ -38,6 +38,7 @@ from pados.remote.intent import (
 )
 from pados.remote.jobs import ControlAction, RemoteJobController
 from pados.remote.ledger import IntentLedger
+from pados.remote.notification_feed import notification_feed
 from pados.remote.staging import StagingArea, StagingState
 from pados.remote.step_up import StepUpAction, StepUpBinding, StepUpError, StepUpService
 
@@ -389,6 +390,11 @@ class RemoteOperationsService:
             "completed": buckets["COMPLETED"],
             "projection": "PADOS_READ_MODEL_NOT_AUTHORITY",
         }
+
+    def notifications(self, session: RemoteSession) -> dict[str, Any]:
+        projects = session.actor.projects
+        runs = [compact(row) for row in self.ports.run_summaries(sorted(projects))]
+        return notification_feed(runs, self.staging.uploads_of(session.actor.actor_id, projects))
 
     def work_map(self, session: RemoteSession) -> dict[str, Any]:
         """Return authorized task and run projections for the Work Map UI."""

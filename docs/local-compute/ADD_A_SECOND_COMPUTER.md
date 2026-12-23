@@ -17,7 +17,7 @@ Three different things, and only you can do the last one:
 2. **On the device:** make it a device. Use its own address in your private network.
 
    ```sh
-   pados node init --name "Second computer" --address 192.168.1.20
+   pados node init --name "Second computer" --address <its private address>
    pados node serve
    ```
 
@@ -55,7 +55,7 @@ Each project has one rule. The answer to "why there?" is kept with every job.
 |---|---|
 | This computer first (default) | A device only when no model of this computer can do it |
 | A device first | This computer if no device is ready |
-| Only this device | Never anywhere else: if it is not ready, the job fails and says so |
+| Only this device | Never anywhere else: if it is not ready, the step does not start and says why |
 | Only this computer | Nothing is sent |
 
 A device is a candidate only if it is authorized for the project, answered with its proven identity just now, has a free
@@ -63,7 +63,15 @@ place, offers a model that you allowed, and the data class of the work is not ab
 `RESTRICTED` work never goes to a device that was added this way. Among several devices the least busy one is taken, then
 the order of their ids. Only the prompt of that one step is sent; no database, no memory and no project folder.
 
-In this version the governed step **summarize** can run on a device. The product loop can use a device too:
+**The approval names the devices.** When you are asked to approve a plan or a request with a model step, the text says which
+devices your rule allows at that moment, and whether the text goes there first or only when this computer has no ready model.
+That is the limit for this work. If you widen the rule later (another device, or "a device first"), nothing is sent for work
+that is approved already: the step stops with `DEVICE_NOT_COVERED_BY_APPROVAL`, or runs on this computer when it can. Set
+the rule back, or cancel the run and ask for a new approval. A narrower rule counts at once. Approvals from before this
+version name no device, so their work stays here.
+
+In this version every step that a local model does (**summarize**, also with project documents) can run on a device. The
+level of the project and of each document is read again right before sending; the strictest one decides. The product loop can use a device too:
 `PADOS_PRODUCT_LOOP_PROVIDER=COMPUTE_NODE`. The models of a device are not measured by PADOS, and jobs say so.
 
 ## If the connection is lost
@@ -74,8 +82,9 @@ The home computer stores a request id before it sends anything. While the device
 | What happened | Result |
 |---|---|
 | The device comes back in time | PADOS asks for the same request. It is not run twice, and one result is recorded |
-| The device was restarted during the work | It says `INTERRUPTED`. The job fails with `JOB_INTERRUPTED:NODE_RESTARTED`; PADOS never repeats it by itself |
-| The home computer was restarted | The job is picked up again with the same request id |
+| The device was restarted during the work | It says `INTERRUPTED`. The job fails with `JOB_INTERRUPTED:NODE_RESTARTED`. A step of a plan, which only reads, is tried once more as a new job; nothing else is repeated |
+| The home computer was restarted | The device keeps working. The run goes on by itself after the start and asks for the same request. After a crash this can take up to three minutes |
+| You cancel the run | The job on the device is ended too |
 | You cancel while it is away | The job is cancelled here. The device is told when it comes back |
 | It does not come back within the time of the job plus the waiting time | The job fails with a clear code |
 
@@ -94,7 +103,7 @@ Every minute PADOS asks each device once for its state. A state that is too old 
 only that one member offers an OpenAI-compatible address **on itself**. On that computer:
 
 ```sh
-pados node init --name "Cluster" --address 192.168.1.20 --openai-url http://127.0.0.1:52415
+pados node init --name "Cluster" --address <its private address> --openai-url http://127.0.0.1:52415
 ```
 
 What the address must do is fixed by `tests/compute_node/test_shared_runtime_recipe.py`: `GET /v1/models` lists the models,

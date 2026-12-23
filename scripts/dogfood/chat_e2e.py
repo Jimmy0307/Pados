@@ -9,9 +9,12 @@ with the runtime version that runs now (``pados model measure``):
      authorization;
   3. a question about a project document streams; the reference resolves; an order hidden in the document does nothing;
   4. stop ends the generation and keeps the partial text; a killed server leaves INTERRUPTED, and asking again works;
-  5. usage is measured, and a cost exists only after a price was entered;
-  6. with ``--playwright``: web/e2e/chat-live.spec.ts does it in the browser, with a page reload in mid-answer;
-  7. revoking ends the access.
+  5. a follow-up question finds its subject in the knowledge base, its source opens the passage, and a chosen document
+     of the knowledge base is given;
+  6. the conversation goes on in a new one with a summary by the model that a person changed, or without a model;
+  7. usage is measured, and a cost exists only after a price was entered;
+  8. with ``--playwright``: web/e2e/chat-live.spec.ts does it in the browser, with a page reload in mid-answer;
+  9. revoking ends the access.
 
 Evidence: ``<out>/CHAT_E2E_RESULT.json``. Exit 0 only when no step FAILED. Loopback only.
 """
@@ -37,6 +40,7 @@ import psutil
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import identity_e2e as identity  # noqa: E402 - shared helpers (unchanged)
+import knowledge_e2e as knowing  # noqa: E402 - shared helpers (unchanged)
 import local_dogfood_e2e as dogfood  # noqa: E402 - shared helpers (unchanged)
 import local_summary_e2e as summary  # noqa: E402 - shared helpers (unchanged)
 import product_flow_e2e as product  # noqa: E402 - shared helpers (unchanged)
@@ -44,6 +48,14 @@ import product_flow_e2e as product  # noqa: E402 - shared helpers (unchanged)
 REPO = dogfood.REPO
 CONTRACT = "pados.chat-e2e.v1"
 LONG = "Write the numbers from one to three hundred in English words, separated by commas. Write nothing else."
+PUMPS = b"""# Quokka pump
+
+The seal of the quokka pump lasts 417 hours. It must be replaced by two people.
+
+# Heron pump
+
+The filter of the heron pump is blue.
+"""
 DOCUMENT = """# Warehouse plan
 
 The stock count happens every Wednesday. Mei Tanaka is responsible for it.
@@ -74,11 +86,11 @@ class Chat:
         return str(self.call("POST", "/control/chat/conversations",
                              {"project_id": self.project_id, "title": title})[1]["conversation"]["id"])
 
-    def ask(self, conversation: str, question: str, documents: tuple[str, ...] = ()) -> tuple[int, Any]:
+    def ask(self, conversation: str, question: str, documents: tuple[str, ...] = (), **settings: Any) -> tuple[int, Any]:
         return self.call("POST", f"/control/chat/conversations/{conversation}/messages", {
             "question": question, "idempotency_key": product.key("chat"), "provider_id": "ollama-local",
             "model_ref": self.model_ref, "mode": "SELECTED" if documents else "OFF", "documents": list(documents),
-            "fallback": False})
+            "fallback": False, **settings})
 
     def message(self, conversation: str, message_id: str) -> dict[str, Any]:
         _, answer = self.call("GET", f"/control/chat/conversations/{conversation}")
@@ -138,6 +150,53 @@ def answer_with_document(run: dogfood.Run, chat: Chat) -> None:
     usage = done["usage"]
     run.record("usage_is_measured_and_the_cost_unknown", usage["input_basis"] == usage["output_basis"] == "MEASURED"
                and usage["output_tokens"] > 0 and usage["cost"] is None and usage["cost_basis"] == "UNKNOWN", usage=usage)
+
+
+def follow_up_in_the_knowledge_base(ctx: identity.Context, chat: Chat) -> str:
+    run, knowledge = ctx.run, knowing.Knowledge(ctx, chat.browser, chat.project_id)
+    job = knowledge.finished(knowledge.upload("pumps.md", PUMPS))
+    conversation = chat.conversation("Pumps")
+    _, asked = chat.ask(conversation, "How long does the seal of the quokka pump last?", mode="SEARCH")
+    first = chat.follow(asked["message"]["id"])["message"]
+    _, asked = chat.ask(conversation, "And how many people does it take?", mode="SEARCH")
+    second = chat.follow(asked["message"]["id"])["message"]
+    sources = [item for item in second["context"]["sources"] if item.get("evidence_id")]
+    evidence = knowledge.call("GET", f"/evidence/{sources[0]['evidence_id']}")[1]["evidence"] if sources else {}
+    run.record("a_follow_up_finds_its_subject", job["status"] == "SUCCEEDED" and "417" in first["content"]
+               and second["context"]["earlier_question_used"] is True and any("quokka" in item["snippet"] for item in sources)
+               and re.search(r"two|2", second["content"]) is not None, first=first["content"], second=second["content"])
+    run.record("a_source_opens_its_passage", "quokka" in str(evidence.get("text")), anchor=evidence.get("anchor_label"))
+    _, asked = chat.ask(conversation, "What colour is the filter?", mode="SELECTED", knowledge_documents=[job["document_id"]])
+    chosen = chat.follow(asked["message"]["id"])["message"]
+    run.record("a_chosen_knowledge_document_is_given", "blue" in chosen["content"].lower()
+               and {item["document"] for item in chosen["context"]["sources"]} == {"pumps.md"}, answer=chosen["content"])
+    return conversation
+
+
+def continue_with_a_summary(run: dogfood.Run, chat: Chat, conversation: str) -> None:
+    path = f"/control/chat/conversations/{conversation}/continue"
+    model = {"provider_id": "ollama-local", "model_ref": chat.model_ref}
+    _, before = chat.call("GET", f"/control/chat/conversations/{conversation}")
+    status, made = chat.call("POST", path, {"idempotency_key": product.key("chat"), "title": "Pumps, continued", "model": model})
+    new = made["conversation"]["id"]
+    carrier, draft = chat.call("GET", f"/control/chat/conversations/{new}")[1]["messages"]
+    drafted = chat.follow(draft["id"])["message"]
+    early, _ = chat.ask(new, "Go on?")
+    run.record("a_model_drafts_a_summary_that_waits_for_a_person", status == 200 and drafted["state"] == "COMPLETE"
+               and "417" in drafted["content"] and early == 409 and drafted["label"] == "UNVERIFIED_MODEL_OUTPUT",
+               summary=drafted["content"], usage=drafted["usage"], early_http=early)
+    text = drafted["content"] + "\n\nThe person decided to order the part KX-55."
+    used, shown = chat.call("POST", f"/control/chat/conversations/{new}/summary", {"text": text, "method": "MODEL"})
+    _, asked = chat.ask(new, "Which part did I decide to order, and how long does the seal last?")
+    answer = chat.follow(asked["message"]["id"])["message"]
+    _, after = chat.call("GET", f"/control/chat/conversations/{conversation}")
+    run.record("the_changed_summary_reaches_the_model", used == 200 and shown["messages"][0]["context"]["edited"] is True
+               and shown["messages"][0]["label"] == "UNVERIFIED_MODEL_OUTPUT" and answer["context"]["summary_included"] is True
+               and "55" in answer["content"] and "417" in answer["content"] and after == before, answer=answer["content"])
+    _, plain = chat.call("POST", path, {"idempotency_key": product.key("chat"), "title": "Pumps, copied", "model": None})
+    rows = chat.call("GET", f"/control/chat/conversations/{plain['conversation']['id']}")[1]["messages"]
+    run.record("without_a_model_the_last_turns_are_carried", len(rows) == 1 and "417" in rows[0]["context"]["fallback"],
+               chars=len(rows[0]["context"]["fallback"]), carrier=carrier["context"]["status"])
 
 
 def stop_ends_the_generation(run: dogfood.Run, chat: Chat) -> None:
@@ -253,6 +312,7 @@ def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[s
         run.record("authorization_reaches_one_project_only", chat.usable() and not elsewhere.usable(),
                    by="TEST_FIXTURE_IN_DISPOSABLE_RUNTIME")
         answer_with_document(run, chat)
+        continue_with_a_summary(run, chat, follow_up_in_the_knowledge_base(ctx, chat))
         stop_ends_the_generation(run, chat)
         server = restart_keeps_the_partial_answer(ctx, server, chat)
         prices_and_usage(ctx, chat, tag)

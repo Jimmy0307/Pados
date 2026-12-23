@@ -18,7 +18,7 @@ import sys
 import zlib
 from collections.abc import Sequence
 
-from pados.packs.ocr._rlimit_exec import EXIT_LIMITS_REFUSED, enter_limits
+from pados.execution.rlimit_exec import EXIT_LIMITS_REFUSED, enter_limits
 
 MAX_HEADER = 1024
 CODES = ("RASTER_ENGINE_NOT_INSTALLED", "RASTER_PDF_UNREADABLE", "RASTER_PAGE_OUT_OF_RANGE", "RASTER_TOO_LARGE",

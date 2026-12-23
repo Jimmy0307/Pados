@@ -38,7 +38,8 @@ export const devicesEn = {
   "compute.target": "Where model steps run", "compute.target.label": "For this project",
   "compute.target.LOCAL_FIRST": "This computer; a device if it cannot", "compute.target.LOCAL_ONLY": "Only this computer",
   "compute.target.DEVICE_FIRST": "A device; this computer if none is ready", "compute.target.DEVICE_ONLY": "Only {name}",
-  "compute.target.help": "Only the model steps of an approved plan go to a device, with the text they need. Confidential and restricted projects stay on this computer.",
+  "compute.target.help": "Only the model steps of an approved plan go to a device, with the text they need. Confidential and restricted projects stay on this computer. An approval names the devices this rule allows when it is asked for; a wider rule counts only for the next approval.",
+  "error.DEVICE_NOT_COVERED_BY_APPROVAL": "Nothing was sent: the approval of this work does not cover that device under your present rule. Set the rule back, or cancel this run and ask for a new approval.",
   "providers.notCallable": "This address is on another computer. PADOS can save the connection, but no chat or work step can use it. To use a model on another computer, add that computer on the Devices page.",
 } as const;
 
@@ -80,6 +81,7 @@ export const devicesZhTW: Record<keyof typeof devicesEn, string> = {
   "compute.target": "模型步驟在哪裡執行", "compute.target.label": "這個專案",
   "compute.target.LOCAL_FIRST": "這台電腦；無法執行時用裝置", "compute.target.LOCAL_ONLY": "只用這台電腦",
   "compute.target.DEVICE_FIRST": "裝置；沒有可用裝置時用這台電腦", "compute.target.DEVICE_ONLY": "只用 {name}",
-  "compute.target.help": "只有已核准計畫中的模型步驟會連同所需文字送到裝置。機密 (CONFIDENTIAL) 和限制 (RESTRICTED) 專案會留在這台電腦。",
+  "compute.target.help": "只有已核准計畫中的模型步驟會連同所需文字送到裝置。機密 (CONFIDENTIAL) 和限制 (RESTRICTED) 專案會留在這台電腦。核准內容會列出當時規則允許的裝置；之後放寬的規則只適用於下一次核准。",
+  "error.DEVICE_NOT_COVERED_BY_APPROVAL": "沒有送出任何內容：依您目前的規則，這項工作的核准不包含該裝置。請改回原本的規則，或取消這次執行並重新申請核准。",
   "providers.notCallable": "這個位址在另一台電腦上。PADOS 可以儲存連線，但對話和工作步驟都不能使用它。若要使用另一台電腦上的模型，請在「裝置」頁面新增那台電腦。",
 };

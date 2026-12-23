@@ -25,8 +25,9 @@ import json
 import re
 import time
 from collections.abc import Callable, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 import httpx
 
@@ -35,6 +36,9 @@ from pados.compute_node.manifest import NodeCapability
 from pados.corpus.ingestion import deterministic_embedding
 from pados.enterprise.secrets import SecretValue, redact
 from pados.resources.capability_profile import ExecutionConfig, OutputConstraint, ReasoningMode
+
+if TYPE_CHECKING:
+    from pados.compute_node.line_stream import CancelToken
 
 
 class BackendError(RuntimeError):
@@ -193,10 +197,19 @@ class DeterministicBackend:
 Transport = Callable[[str, str, dict[str, Any] | None, float], tuple[int, Any]]
 
 
+# The token of the call that runs in this context, when its caller may stop it (a TaskLoop step that can be cancelled).
+STOPPABLE_CALL: ContextVar[CancelToken | None] = ContextVar("pados_stoppable_call", default=None)
+
+
 def http_transport(credential: SecretValue | None = None) -> Transport:
     """Default JSON transport; the credential is used only inside the call."""
 
     def call(method: str, url: str, body: dict[str, Any] | None, timeout: float) -> tuple[int, Any]:
+        cancel = STOPPABLE_CALL.get()
+        if cancel is not None and method == "POST":
+            from pados.compute_node.line_stream import post_json  # line_stream builds on this module
+
+            return 200, post_json(url, body or {}, timeout_seconds=timeout, cancel=cancel, credential=credential)
         headers = {"authorization": f"Bearer {credential.reveal()}"} if credential is not None else {}
         try:
             response = httpx.request(method, url, json=body, headers=headers, timeout=timeout)
@@ -291,11 +304,13 @@ class OllamaBackend:
     kind = "ollama"
 
     def __init__(self, backend_id: str, endpoint: str, *, transport: Transport | None = None,
-                 probe_timeout: float = 3.0) -> None:
+                 probe_timeout: float = 3.0, context_tokens: Mapping[str, int] | None = None) -> None:
         self.backend_id = backend_id
         self.endpoint = endpoint.rstrip("/")
         self._call = transport or http_transport()
         self._probe_timeout = probe_timeout
+        # The window the node declares for a model: Ollama cuts a longer text without a word, so it is asked for.
+        self._context_tokens = dict(context_tokens or {})
 
     def health(self) -> bool:
         try:
@@ -336,9 +351,11 @@ class OllamaBackend:
         if capability is not NodeCapability.LOCAL_INFERENCE:
             raise BackendError("CAPABILITY_UNSUPPORTED")
         _check_budget(max_output_tokens, execution)
-        status, body = self._call("POST", f"{self.endpoint}/api/chat", ollama_chat_body(
-            backend_model, _messages(item), max_output_tokens=max_output_tokens, execution=execution,
-            schema=_response_schema(item, execution)), timeout_seconds)
+        request = ollama_chat_body(backend_model, _messages(item), max_output_tokens=max_output_tokens,
+                                   execution=execution, schema=_response_schema(item, execution))
+        if execution is None and backend_model in self._context_tokens:
+            request["options"] = {**request["options"], "num_ctx": self._context_tokens[backend_model]}
+        status, body = self._call("POST", f"{self.endpoint}/api/chat", request, timeout_seconds)
         _raise_for(status, body)
         try:
             message = body["message"]

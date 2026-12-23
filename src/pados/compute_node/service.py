@@ -31,7 +31,12 @@ from pados.compute_node.backends import (
 from pados.compute_node.config import NodeConfig
 from pados.compute_node.credentials import NodeSecretResolver
 from pados.compute_node.host_resources import HostResources
-from pados.compute_node.identity import NodeIdentity, identity_proof, load_or_create_identity
+from pados.compute_node.identity import (
+    NodeIdentity,
+    identity_proof,
+    load_or_create_identity,
+    sign_in_token,
+)
 from pados.compute_node.jobs import ExecuteRequest, JobManager, NodeRejection
 from pados.compute_node.journal import JobJournal
 from pados.compute_node.manifest import (
@@ -107,6 +112,9 @@ class NodeRuntime:
             # only the native kind accepts a root; it re-verifies the served file against these pins per bound call
             kwargs["artifact_root"] = config.artifact_root
             kwargs["pinned_digests"] = pinned_digests(node, config.backend_id)
+        if config.request_context:
+            kwargs["context_tokens"] = {model.backend_model: model.context_limit_tokens for model in node.models
+                                        if model.backend_id == config.backend_id}
         if config.credential_ref:
             backend_credential = resolver.resolve(config.credential_ref)
             if backend_credential is None:
@@ -115,7 +123,7 @@ class NodeRuntime:
         return BACKEND_KINDS[config.kind](config.backend_id, **kwargs)
 
     def authenticate(self, authorization: str | None) -> None:
-        expected = f"Bearer {self._credential}"
+        expected = f"Bearer {sign_in_token(self._credential)}"
         if authorization is None or not hmac.compare_digest(authorization.encode(), expected.encode()):
             raise HTTPException(status_code=401, detail="NODE_UNAUTHENTICATED")
 

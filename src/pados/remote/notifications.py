@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Notification abstraction.
 
+The product uses the in-app part (``pados.remote.notification_feed``). Nothing constructs a push sender or the durable
+outbox today, so no notification leaves this computer; what follows about push is a contract that only tests exercise.
+
 In-app notifications may carry the bounded projection row. Anything sent to an
 external push provider carries metadata only (kind, opaque reference, count):
 no goal text, file names, project names, context or results.

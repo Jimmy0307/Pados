@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useCallback, useEffect, useState, type FormEvent, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactElement } from "react";
 import { createRoot } from "react-dom/client";
-import { RemoteApiError, RemoteClient, describeRemoteFailure, deriveBanner, homeBaseUnreachable, type AttentionProjection, type ConnectivityProjection, type RemoteNodes, type RemoteRun, type StepUpBinding, type WorkMapProjection } from "./remote-api";
+import { RemoteApiError, RemoteClient, describeRemoteFailure, deriveBanner, homeBaseUnreachable, unseen, type AttentionProjection, type ConnectivityProjection, type RemoteNodes, type RemoteNotification, type RemoteRun, type StepUpBinding, type WorkMapProjection } from "./remote-api";
 import { LocaleContext, hasMessage, useT, type Locale, type MessageKey, type Translate } from "./i18n";
 import { message, say, type Message } from "./i18n/message";
 import { LocaleSwitch, usePageLocale } from "./i18n/page-locale";
@@ -23,6 +23,17 @@ function decisionText(binding: StepUpBinding, t: Translate): string {
   ].join("\n");
 }
 
+/** Only the time of the newest notification already looked at is kept in the browser: no id, project or title. */
+const SEEN_KEY = "pados.remote.notifications.seen";
+function readSeen(): string {
+  try { return window.localStorage.getItem(SEEN_KEY) ?? ""; } catch { return ""; }
+}
+function rememberSeen(items: RemoteNotification[], seen: string): string {
+  const newest = items.reduce((latest, item) => (item.created_at > latest ? item.created_at : latest), seen);
+  try { window.localStorage.setItem(SEEN_KEY, newest); } catch { /* storage is off: the mark lasts until the page closes */ }
+  return newest;
+}
+
 function RemoteApp({ locale, onLocale }: { locale: Locale; onLocale: (locale: Locale) => void }): ReactElement {
   const t = useT();
   // Sign-in values live in memory only and are not written to browser storage.
@@ -34,6 +45,8 @@ function RemoteApp({ locale, onLocale }: { locale: Locale; onLocale: (locale: Lo
   const [attention, setAttention] = useState<AttentionProjection | null>(null);
   const [workMap, setWorkMap] = useState<WorkMapProjection | null>(null);
   const [nodes, setNodes] = useState<RemoteNodes | undefined>();
+  const [notifications, setNotifications] = useState<RemoteNotification[]>([]);
+  const [seen, setSeen] = useState(readSeen);
   const [notice, setNotice] = useState<Message | null>(null);
   const [selectedNode, setSelectedNode] = useState<string | null>(null);
   const [reachable, setReachable] = useState(true);
@@ -54,6 +67,7 @@ function RemoteApp({ locale, onLocale }: { locale: Locale; onLocale: (locale: Lo
       setNodes(nextNodes);
       // Optional projection: an older or unconfigured Home Base simply has none.
       setConnectivity(await client.connectivity().catch(() => null));
+      setNotifications(await client.notifications().catch(() => []));
       setReachable(true);
       setNotice(null);
       setLastSync(new Date());
@@ -76,10 +90,19 @@ function RemoteApp({ locale, onLocale }: { locale: Locale; onLocale: (locale: Lo
     return () => { window.removeEventListener("online", online); window.removeEventListener("offline", offline); };
   }, [refresh]);
   useEffect(() => {
-    if (!client || reachable) return;
-    const timer = window.setInterval(() => void refresh(), 5000);
+    if (!client) return;
+    // Connected: look for news once a minute while the page is visible, and leave the messages on the page alone.
+    // Disconnected: try to get back sooner.
+    const news = () => { if (!document.hidden) void client.notifications().then(setNotifications).catch(() => undefined); };
+    const timer = window.setInterval(() => (reachable ? news() : void refresh()), reachable ? 60_000 : 5000);
     return () => window.clearInterval(timer);
   }, [client, reachable, refresh]);
+
+  const fresh = useMemo(() => new Set(unseen(notifications, seen).map((item) => item.notification_id)), [notifications, seen]);
+  function openView(next: RemoteView): void {
+    if (view === "attention" && next !== "attention") setSeen(rememberSeen(notifications, seen));
+    setView(next);
+  }
 
   function signIn(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
@@ -169,11 +192,12 @@ function RemoteApp({ locale, onLocale }: { locale: Locale; onLocale: (locale: Lo
       {view === "tasks" && <TaskAssignmentView tasks={workMap.tasks} projects={workMap.projects} onCreate={createTask} />}
       {view === "jobs" && <JobsView view={attention} onControl={onControl} />}
       {view === "projects" && <ProjectsView view={attention} />}
-      {view === "attention" && <AttentionView view={attention} />}
+      {view === "attention" && <AttentionView view={attention} notifications={notifications} fresh={fresh} />}
       {view === "actions" && <ActionsView view={attention} onDecide={onDecide} onEnroll={onEnroll} />}
     </>}
     <nav className="rc-tabs" aria-label={t("remote.views")}>{REMOTE_VIEWS.map((item) =>
-      <button key={item.id} type="button" aria-current={view === item.id ? "page" : undefined} onClick={() => setView(item.id)}>{t(item.label)}</button>)}</nav>
+      <button key={item.id} type="button" aria-current={view === item.id ? "page" : undefined} onClick={() => openView(item.id)}>{t(item.label)}{item.id === "attention" && fresh.size > 0 &&
+        <span className="rc-count" aria-label={t("remote.notifications.count", { count: fresh.size })}>{fresh.size}</span>}</button>)}</nav>
   </main>;
 }
 

@@ -94,7 +94,7 @@ test.describe("live product work loop", () => {
     await expect(page.getByTestId("work-plan")).toContainText("LOW");
     await shot(page, "03-plan-review");
     await page.getByRole("button", { name: "核准", exact: true }).click();
-    await expect(page.getByTestId("loop-status")).toContainText("WAITING_HUMAN", { timeout: 120_000 });
+    await expect(page.getByTestId("loop-status").locator('[data-code="WAITING_HUMAN"]').first()).toBeVisible({ timeout: 120_000 });
 
     // Evidence: the verified stderr report names the broken link; the unfinished loop cannot be submitted.
     await expect(page.getByTestId("broken-links")).toContainText("guide.md → missing-install.md");
@@ -102,7 +102,7 @@ test.describe("live product work loop", () => {
     await expect(page.getByTestId("work-result")).toContainText("只有已完成的 TaskLoop 才能提交");
     await shot(page, "04-evidence-broken-link");
     await page.getByRole("button", { name: "取消", exact: true }).click();
-    await expect(page.getByTestId("loop-status")).toContainText("CANCELLED");
+    await expect(page.getByTestId("loop-status").locator('[data-code="CANCELLED"]').first()).toBeVisible();
 
     // Fix the link in the document (replace with the SHA-256 that was read), then check again.
     await page.getByRole("button", { name: "開啟專案文件" }).click();
@@ -113,7 +113,7 @@ test.describe("live product work loop", () => {
     await expect(page.getByText(/^已儲存 guide\.md/)).toBeVisible();
     await runCheck(page);
     await page.getByRole("button", { name: "核准", exact: true }).click();
-    await expect(page.getByTestId("loop-status")).toContainText("COMPLETED", { timeout: 120_000 });
+    await expect(page.getByTestId("loop-status").locator('[data-code="COMPLETED"]').first()).toBeVisible({ timeout: 120_000 });
     await expect(page.getByTestId("work-evidence")).toContainText("所有相對連結都有效");
     await shot(page, "05-check-completed");
 

@@ -43,7 +43,7 @@ export type Hit = {
 };
 export type SearchAnswer = {
   query: string; mode: "HYBRID" | "KEYWORD"; semantic_unavailable: string | null; ceiling: Classification;
-  withheld_documents: number; candidates_truncated: boolean; results: Hit[];
+  withheld_documents: number; candidates_truncated: boolean; question_limited?: boolean; results: Hit[];
 };
 export type Evidence = {
   id: string; document_id: string; title: string; classification: Classification; version: number;

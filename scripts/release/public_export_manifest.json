@@ -506,6 +506,140 @@
         "private_ipv4"
       ],
       "reason": "synthetic RFC 1918 / CGNAT endpoints proving the OpenMAIC adapter accepts only loopback"
+    },
+    {
+      "path": "scripts/acceptance/external_evidence.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "A field annotation of a token provider function; no value in the source"
+    },
+    {
+      "path": "tests/external_integrations/test_acceptance_services.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic tokens of local stand-in services"
+    },
+    {
+      "path": "tests/external_integrations/test_checks.py",
+      "rules": [
+        "private_ipv4"
+      ],
+      "reason": "A synthetic private address that the check must refuse"
+    },
+    {
+      "path": "tests/install/test_backup_places.py",
+      "rules": [
+        "local_user_path"
+      ],
+      "reason": "A made-up Windows home folder (C:/Users/a) that the path mapping tests need"
+    },
+    {
+      "path": "tests/operability/test_import_time_loggers.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic secret-shaped value that the test expects to be redacted"
+    },
+    {
+      "path": "integrations/obsidian/pados-control-surface/src/main.ts",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Names of the variable that holds the control token in memory; no value"
+    },
+    {
+      "path": "integrations/obsidian/pados-control-surface/dist/main.js",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Built from src/main.ts: names of the token variable; no value"
+    },
+    {
+      "path": "integrations/obsidian/pados-control-surface/tests/plugin.test.mjs",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic control value for the plugin test"
+    },
+    {
+      "path": "tests/integration/test_memory_desk_postgres.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic secret-shaped text that the memory page must refuse"
+    },
+    {
+      "path": "tests/compute_node/test_stoppable_call.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "A cancel token parameter with its type, not a credential"
+    },
+    {
+      "path": "tests/runtime_plane/test_owner_routes.py",
+      "rules": [
+        "email"
+      ],
+      "reason": "Synthetic address with a user name that the test expects to be refused"
+    },
+    {
+      "path": "tests/security/test_node_key_separation.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Variable that reads the header of a synthetic request; no value in the source"
+    },
+    {
+      "path": "tests/security/test_persisted_content_checks.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic secret-shaped values that the tests expect to be refused or redacted"
+    },
+    {
+      "path": "web/e2e/ai-options.spec.ts",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic secret-shaped values that the tests expect to be refused or redacted"
+    },
+    {
+      "path": "web/src/ai-options.test.ts",
+      "rules": [
+        "email",
+        "secret_like"
+      ],
+      "reason": "Synthetic secret-shaped values that the tests expect to be refused or redacted"
+    },
+    {
+      "path": "tests/compute_node/test_node_enrolment.py",
+      "rules": [
+        "private_ipv4"
+      ],
+      "reason": "Synthetic private-range addresses: the code under test accepts or refuses an address by its range, so a documentation range cannot stand in"
+    },
+    {
+      "path": "tests/compute_node/test_provider_routes.py",
+      "rules": [
+        "private_ipv4"
+      ],
+      "reason": "Synthetic private-range address: the test needs a model server on another computer of a private network"
+    },
+    {
+      "path": "tests/compute_node/test_shared_runtime_recipe.py",
+      "rules": [
+        "private_ipv4"
+      ],
+      "reason": "Synthetic private-range address: the test needs a model server on another computer of a private network"
+    },
+    {
+      "path": "tests/install/test_activation.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic secret-shaped value that the test expects to be refused"
     }
   ],
   "release_blocker_findings": [],

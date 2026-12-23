@@ -23,6 +23,14 @@ Make a backup before you migrate (`python -m pados.install backup`): see "Going 
 | `PADOS_KNOWLEDGE_EMBEDDING_ENABLED` | Default `true`. The local model `bge-small-en-v1.5-onnx-q` is used when its verified files are present. PADOS never downloads it. Without it, search works by keyword and says so. |
 | `PADOS_KNOWLEDGE_TESSERACT_PATH`, `_TESSERACT_VERSION`, `_TESSDATA_DIR`, `_OCR_LANGUAGES` | A Tesseract that you installed. See "Scans and pictures". |
 
+### Where the readers come from
+
+PADOS Core does not import a capability pack. `src/pados/project_knowledge/tools.py` defines a port with three tools: OCR,
+the reader for Word, Excel and CSV, and the local model. The packs implement it in `src/pados/packs/knowledge/provider.py`
+and register it as the entry point `pados.knowledge_tools`; the separate reading process loads it for itself. Only the
+`pados` package may provide it. If another installed package registers one, none is loaded (`KNOWLEDGE_TOOLS_REFUSED`).
+Without it (`KNOWLEDGE_TOOLS_NOT_INSTALLED`), PDF text, Markdown, text, HTML, JSON and keyword search still work.
+
 ## Formats and limits
 
 | Format | Extensions | Largest file | An evidence reference points at |
@@ -86,8 +94,13 @@ NOT_LIVE_VALIDATED.**
 - The same bytes twice in one project: `KNOWLEDGE_ALREADY_IN_PROJECT`. New bytes for a document make a new version; old
   evidence keeps pointing at the old version and says that it is not the latest. Search reads the latest version.
 - **Search** joins a keyword ranking (BM25; two-character pairs for Chinese, Japanese and Korean) with a similarity
-  ranking. The model knows English only, so searches in other languages rely on the keywords. The reranker is in SHADOW
-  and does not change the order.
+  ranking. The model knows English only, so text that is mostly Chinese, Japanese or Korean is searched by its keywords
+  alone, and the page says so. The reranker is in SHADOW and does not change the order.
+- **Long questions** are read to their end. Of many words, the 48 that occur in the fewest passages are used; words such
+  as "please" or 「請問」 are dropped. The last sentence is also compared on its own, because people often tell the
+  circumstances first. If words had to be left out, the page says so.
+- In a large project the best 2,000 passages by keyword go into the ranking, not the first 2,000 found, and the page says
+  when there were more.
 - **Reindex** (one document or the project) adds only the missing embeddings. Running it again changes nothing, and a
   stopped run goes on where it was.
 - An import has at most three automatic attempts for passing problems. After that, the page shows the reason and
@@ -122,6 +135,8 @@ their staged copy under the artifact root.
 | `KNOWLEDGE_NO_TEXT`, `KNOWLEDGE_PDF_ENCRYPTED` | Use a file with text, or remove the encryption |
 | `KNOWLEDGE_MALWARE_FOUND`, `KNOWLEDGE_MALWARE_SCAN_UNAVAILABLE` | Do not use the file; check the scanner |
 | `KNOWLEDGE_PARSE_TIMEOUT`, `KNOWLEDGE_PARSE_RESOURCE_LIMIT`, `KNOWLEDGE_PARSE_BUSY`, `KNOWLEDGE_INTERRUPTED` | Retry |
+| `KNOWLEDGE_TOOLS_NOT_INSTALLED` | Install PADOS again (source checkout: `pip install -e .`) and restart it |
+| `KNOWLEDGE_TOOLS_REFUSED` | Another package registers itself as `pados.knowledge_tools`. Remove it and restart PADOS |
 | `OCR_ENGINE_NOT_INSTALLED`, `OCR_RASTER_ENGINE_NOT_INSTALLED`, `OCR_FAILED` | See "Scans and pictures" |
 
 The complete list is `src/pados/project_knowledge/errors.py`.
@@ -149,25 +164,30 @@ To go back in that case:
 
 ## Measured search quality
 
-`scripts/benchmarks/knowledge_retrieval_benchmark.py` imports 33 Markdown documents of this repository (316 passages)
-and asks 24 questions. Measured on 2026-12-23, Windows 11, processor only, with the pinned English model:
+`scripts/benchmarks/knowledge_retrieval_benchmark.py` imports 37 Markdown documents of this repository (354 passages)
+and asks three sets of questions. Measured on 2026-12-24, Windows 11, processor only, with the pinned English model,
+before and after the change to long questions:
 
-| Ranking | Right document first | In the first 3 | In the first 5 | MRR@10 |
-|---|---|---|---|---|
-| Keyword | 0.750 | 0.833 | 0.875 | 0.807 |
-| Similarity | 0.917 | 0.958 | 1.000 | 0.948 |
-| Joined (used) | 0.833 | 0.958 | 1.000 | 0.906 |
+| Questions | Ranking | First before | First after | In the first 5 before | after | MRR@10 before | after |
+|---|---|---|---|---|---|---|---|
+| 24 short, English | Keyword | 0.708 | 0.750 | 0.875 | 0.875 | 0.786 | 0.818 |
+| | Similarity | 0.917 | 0.917 | 1.000 | 1.000 | 0.948 | 0.948 |
+| | Joined (used) | 0.833 | 0.875 | 0.958 | 0.958 | 0.891 | 0.916 |
+| 8 long, English | Joined (used) | 0.125 | 0.375 | 0.500 | 0.875 | 0.273 | 0.573 |
+| 12 long, Chinese | Used | 0.167 | 0.917 | 0.500 | 1.000 | 0.312 | 0.933 |
 
-A search took 115 ms (median); importing and embedding everything took 111 s.
+A short search took 78 ms (median, before: 126 ms), a long English one about 300 ms. The Chinese questions are judged by
+the section of the found passage in the Chinese guides, the others by the document.
 
-Read these numbers with care. One author wrote the questions and chose the right documents, the text is technical
+Read these numbers with care. The rule for the last sentence and the one for Chinese text were added after the first
+result of the long sets, so those rows are not an independent test. One author wrote the questions and chose the right documents, the text is technical
 English, and the set is small. On this set similarity alone was better than the joined ranking. The joined one is used
 because exact words, numbers and languages that the model does not know need the keyword part. That reason was not
 measured here.
 
 The same run set the similarity limit of 0.6: eight questions that no document answers reached at most 0.586, and the
-weakest right document 0.659. The limit was chosen on this set, so the joined row above is not an independent test of
-it (0.792 first and 0.875 MRR without it). The reranker was not measured and stays in SHADOW.
+weakest right document 0.659. The limit was chosen on this set, so the joined rows above are not an independent test of
+it. The reranker was not measured and stays in SHADOW.
 
 ## Checks
 

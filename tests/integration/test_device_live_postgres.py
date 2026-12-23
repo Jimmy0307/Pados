@@ -20,17 +20,21 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 
+from pados.compute_node.approval_notice import NOT_COVERED, TargetMode
 from pados.compute_node.attachment import JobAttachment
 from pados.compute_node.device_registry import load_registry, registry_path
 from pados.compute_node.dispatch import Dispatch, DispatchStore, TrackedDispatch
 from pados.compute_node.enrolment import add_device, authorize_device, available_models
 from pados.compute_node.monitor import run_round
 from pados.compute_node.receipts import ReceiptLedger
-from pados.compute_node.targets import RuleStore, TargetMode, TargetRule
+from pados.compute_node.registry import NodeProber
+from pados.compute_node.targets import RuleStore, TargetRule
 from pados.config import Settings
 from pados.db import session_scope
 from pados.loop import scope_authority
 from pados.loop import service as loop_service
+from pados.step_driver.driver import StepDriver
+from pados.step_driver.run_watch import cancel_run
 from pados.work_management.routes import model_ready
 from pados.worker.device_jobs import release_orphan
 from tests.integration.device_live_support import (
@@ -106,6 +110,9 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Home]:
             yield made
         finally:
             model.hold.set()
+            if made.loop_id and _loop_status(made) not in {"COMPLETED", "CANCELLED"}:
+                with session_scope(settings) as session:  # a step driver of a later test would go on with it
+                    loop_service.cancel_loop(session, made.loop_id)
             wire.close()
             second.kill()
 
@@ -184,8 +191,7 @@ def test_a_killed_device_reports_interrupted_and_a_new_attempt_succeeds(home: Ho
     assert (first["status"], first["error_code"]) == ("FAILED", "JOB_INTERRUPTED:NODE_RESTARTED")
     item = home.sent()
     assert item is not None and item.state.value == "INTERRUPTED"
-    with session_scope(home.settings) as session:
-        loop_service.resume_loop(session, home.loop_id)
+    assert _loop_status(home) == "RUNNING"  # a step that only reads may be tried once more, as a new job
     home.step()
     assert len(home.jobs()) == 2 and home.model.calls == 2
     _assert_done_with_evidence(home, home.jobs()[1])
@@ -240,3 +246,71 @@ def test_a_device_that_lies_about_its_record_is_not_believed(home: Home, monkeyp
     monkeypatch.setattr(JobAttachment, "follow", lambda self: {**follow(self), "model_id": "other/model@1"})
     home.step()
     assert (home.jobs()[0]["status"], home.jobs()[0]["error_code"]) == ("FAILED", "NODE_RECEIPT_INVALID")
+
+
+def _driver(home: Home) -> StepDriver:
+    made = StepDriver(home.settings, session_scope, scan_seconds=0.1)
+    made.start()
+    return made
+
+
+def _loop_status(home: Home) -> str:
+    return str(home.query("SELECT status FROM task_loops WHERE id = CAST(:l AS uuid)", l=home.loop_id)[0]["status"])
+
+
+def test_a_restarted_server_reattaches_through_the_step_driver(home: Home) -> None:
+    home.model.hold.clear()
+    first = _driver(home)
+    try:
+        wait_for(lambda: home.model.calls == 1, "the model to be asked")
+    finally:
+        first.stop()
+    item = home.sent()
+    assert item is not None and item.open and home.jobs()[0]["status"] == "ROUTED"  # the device keeps working
+    second = _driver(home)
+    try:
+        home.model.hold.set()
+        wait_for(lambda: _loop_status(home) == "COMPLETED", "the run to finish", 60)
+    finally:
+        second.stop()
+    assert len(home.jobs()) == 1 and home.model.calls == 1
+    _assert_done_with_evidence(home, home.jobs()[0])
+
+
+def test_cancelling_a_run_ends_the_job_on_the_device(home: Home) -> None:
+    home.model.hold.clear()
+    driver = _driver(home)
+    try:
+        wait_for(lambda: home.model.calls == 1, "the model to be asked")
+        cancel_run(home.settings, home.loop_id, session_factory=session_scope)
+
+        def ended() -> bool:
+            item = home.sent()
+            return item is not None and item.state.value == "CANCELLED"
+
+        wait_for(ended, "the device to be told")
+    finally:
+        driver.stop()
+    assert (home.jobs()[0]["status"], _loop_status(home)) == ("CANCELLED", "CANCELLED")
+    item, registry = home.sent(), load_registry(registry_path(home.settings))
+    assert item is not None
+    node, prober = registry.get(item.node_id), NodeProber(registry)
+    with prober.boundary.resolved({node.auth_ref}, authorized_refs={node.auth_ref}) as values:
+        client = prober.client(node, values[node.auth_ref].reveal())
+        assert client.job(str(item.device_job_id))["state"] == "CANCELLED"
+        client.close()
+
+
+def test_a_rule_widened_after_the_approval_sends_nothing(home: Home) -> None:
+    rules = RuleStore(load_registry(registry_path(home.settings)).state_dir)
+    said = home.query("SELECT proposal_summary FROM control_approvals WHERE project_id = CAST(:p AS uuid) "
+                      "AND subject_kind = 'WORK_ROUTE'", p=home.project_id)[0]["proposal_summary"]
+    assert "Second computer" in said and said.endswith(home.second.code.node_id)
+    with session_scope(home.settings) as session:
+        loop_service.cancel_loop(session, home.loop_id)
+        rules.set("projects", home.project_id, TargetRule(TargetMode.LOCAL_ONLY))
+        home.loop_id = approved_run(session, home.settings, home.project_id)
+    rules.set("projects", home.project_id, TargetRule(TargetMode.DEVICE_FIRST))
+    with pytest.raises((PermissionError, ValueError), match=NOT_COVERED):
+        home.step()
+    assert home.jobs() == [] and home.model.calls == 0 and home.sent() is None

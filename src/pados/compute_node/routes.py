@@ -12,13 +12,14 @@ from uuid import UUID
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from pados.compute_node.approval_notice import TargetMode
 from pados.compute_node.device_registry import DeviceError, device, devices, load_registry, registry_path
 from pados.compute_node.dispatch import DispatchStore
 from pados.compute_node.enrolment import check_device, revoke_device
 from pados.compute_node.monitor import view_state
 from pados.compute_node.receipts import ReceiptLedger
 from pados.compute_node.registry import NodeRegistration, NodeRegistry, load_probe
-from pados.compute_node.targets import RuleStore, TargetMode, TargetRule
+from pados.compute_node.targets import RuleStore, TargetRule
 from pados.compute_node.visibility import probe_age
 from pados.config import Settings
 

@@ -62,7 +62,7 @@ test.describe("AI 模型與連線 (Providers), live", () => {
     await shot(page, "01-gateway-reachable-not-authorized");
 
     await card.getByRole("button", { name: "以探測訊息測試", exact: true }).click();
-    await expect(card.getByTestId("check-probe_chat")).toContainText("PASS", { timeout: 60_000 });
+    await expect(card.getByTestId("check-probe_chat").locator('[data-code="PASS"]')).toBeVisible({ timeout: 60_000 });
     await expect(card.getByTestId("check-probe_chat")).toContainText("非權威觀察結果");
     await shot(page, "02-gateway-probe-non-authoritative");
 
@@ -98,7 +98,7 @@ test.describe("AI 模型與連線 (Providers), live", () => {
       await testConnection(ollama);
       await expect(ollama.getByTestId("reach-state")).toHaveText("已連線 Reachable");
       await expect(ollama.getByTestId("model-qwen3:8b").getByTestId("model-governance")).toHaveText("已授權並測量 Authorized & measured");
-      await expect(ollama.getByTestId("check-governed_binding")).toContainText("BOUND");
+      await expect(ollama.getByTestId("check-governed_binding").locator('[data-code="BOUND"]')).toBeVisible();
       await expect(ollama.getByTestId("governance-summary")).toHaveText("至少一個模型可以執行受治理的工作");
       await shot(page, "06-real-ollama-measured-and-authorized");
     }

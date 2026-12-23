@@ -13,16 +13,18 @@ from dataclasses import dataclass, replace
 from pados.compute_node.backends import BackendError
 from pados.compute_node.circuit import circuit_for
 from pados.compute_node.line_stream import BACKEND_TIMEOUT, CANCELLED, CancelToken
-from pados.compute_node.manifest import NodeCapability
 from pados.compute_node.streaming import StreamRequest, StreamResult, stream_chat
 from pados.enterprise.secrets import EnvironmentSecretResolver
 from pados.operability.resilience import RetryPolicy, retry_call
 from pados.runtime_plane.capacity import demand_of
 from pados.runtime_plane.plan import CallPlan
 from pados.runtime_plane.reservations import Demand, ReservationBook, ReservationRefused
+from pados.runtime_plane.spending import SpendingRefused
+from pados.runtime_plane.spending_guard import SpendingGuard
 
 CIRCUIT_OPEN = "LOCAL_RUNTIME_CIRCUIT_OPEN"
 CREDENTIAL_MISSING = "PROVIDER_KEY_NOT_SET"
+NO_SPENDING_CHECK = "SPENDING_CHECK_MISSING"
 RETRY = RetryPolicy(max_attempts=2, base_delay_s=0.5, max_delay_s=2.0)
 _DOWN = (BACKEND_TIMEOUT, "ENDPOINT_FAILURE:", "BACKEND_HTTP_5")  # the runtime itself failed
 _RETRYABLE = ("ENDPOINT_FAILURE:", "BACKEND_HTTP_5")
@@ -118,13 +120,14 @@ def _stream(plan: CallPlan, messages: Messages, cancel: CancelToken, on_text: _W
 
 
 def _gateway(plan: CallPlan, messages: Messages, on_text: _Watch, key: str, on_sent: Callable[[], None],
-             before_send: Callable[[], None]) -> StreamResult:
+             before_send: Callable[[], None], spending: SpendingGuard | None) -> StreamResult:
     """The gateway adapter retries by its own contract, answers in one piece and cannot be stopped half way."""
     assert plan.gateway is not None
-    output = plan.gateway.run(NodeCapability.LOCAL_INFERENCE, plan.model, {"messages": messages},
-                              max_output_tokens=plan.max_output_tokens,
-                              timeout_seconds=plan.gateway.contract.timeouts.read_seconds,
-                              classification=plan.classification, idempotency_key=key, on_sent=on_sent, before_send=before_send)
+    if spending is None:  # a caller that forgot the limit must not be able to spend
+        raise CallFailed(NO_SPENDING_CHECK)
+    output = spending.run(plan.gateway, plan.provider.provider_id, plan.model, messages,
+                          max_output=plan.max_output_tokens, classification=plan.classification, idempotency_key=key,
+                          on_sent=on_sent, before_send=before_send)
     on_text(output.content)
     usage = output.runtime.get("usage") or {}
     return StreamResult(output.content, "length" if output.runtime.get("truncated") else "stop",
@@ -144,9 +147,11 @@ def _demand(plan: CallPlan, purpose: str) -> Demand:
 
 def run_call(plan: CallPlan, messages: Messages, *, book: ReservationBook, cancel: CancelToken, purpose: str,
              call_id: str, on_start: Callable[[], None], on_text: Callable[[str], None],
-             on_sent: Callable[[], None] = _nothing, before_send: Callable[[], None] = _nothing) -> CallResult:
+             on_sent: Callable[[], None] = _nothing, before_send: Callable[[], None] = _nothing,
+             spending: SpendingGuard | None = None) -> CallResult:
     """Make the call. ``on_start`` runs once the call has its place, ``on_sent`` whenever a request has left for the
-    model: having a place is not a call yet. ``before_send`` may still refuse by raising ``CallFailed``. Raises ``CallFailed``."""
+    model: having a place is not a call yet. ``before_send`` may still refuse by raising ``CallFailed``.
+    ``spending`` is required for a gateway. Raises ``CallFailed``."""
     queued = time.monotonic()
     watch = _Watch(on_text)
     try:
@@ -154,11 +159,11 @@ def run_call(plan: CallPlan, messages: Messages, *, book: ReservationBook, cance
             on_start()
             started = time.monotonic()
             result = _stream(plan, messages, cancel, watch, on_sent, before_send) if plan.bound is not None \
-                else _gateway(plan, messages, watch, call_id, on_sent, before_send)
+                else _gateway(plan, messages, watch, call_id, on_sent, before_send, spending)
             if cancel.reason == CANCELLED:
                 raise CallFailed(CANCELLED)
             ended = time.monotonic()
-    except (BackendError, ReservationRefused) as exc:
+    except (BackendError, ReservationRefused, SpendingRefused) as exc:
         raise CallFailed(exc.code) from None
     return CallResult(result.finish, result.finish == "length", result.input_tokens, result.output_tokens,
                       round((ended - started) * 1000), round((started - queued) * 1000), result.context_basis)

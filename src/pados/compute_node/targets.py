@@ -16,12 +16,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
 from pydantic import ValidationError
 
+from pados.compute_node.approval_notice import NOT_COVERED, ApprovedDevices, TargetMode, notice
 from pados.compute_node.device_registry import devices, load_registry, registry_path
 from pados.compute_node.manifest import ModelAvailability, NodeCapability, NodeDescriptor, NodeState
 from pados.compute_node.registry import NodeProber, NodeRegistration, NodeRegistry, load_probe
@@ -35,13 +35,6 @@ DEVICE_WORKER = "device:"
 # The model work a device can do: one bounded text answer. Nothing that changes files or runs commands.
 DEVICE_CAPABILITIES = (CapabilityId.SUMMARIZE,)
 MAX_REQUEST_RULES = 500
-
-
-class TargetMode(StrEnum):
-    LOCAL_FIRST = "LOCAL_FIRST"
-    DEVICE_FIRST = "DEVICE_FIRST"
-    DEVICE_ONLY = "DEVICE_ONLY"
-    LOCAL_ONLY = "LOCAL_ONLY"
 
 
 @dataclass(frozen=True)
@@ -134,7 +127,7 @@ def _spec(node: NodeRegistration, reason: str | None) -> WorkerSpec:
         display_name=node.node_name or node.node_id, version="device",
         availability=WorkerAvailability.UNAVAILABLE if reason else WorkerAvailability.AVAILABLE,
         capabilities=list(DEVICE_CAPABILITIES), risk_ceiling=RiskLevel.LOW, supports_structured_output=False,
-        supports_file_changes=False, supports_tool_calls=False, supports_streaming=False, max_context_tokens=4096,
+        supports_file_changes=False, supports_tool_calls=False, supports_streaming=False, max_context_tokens=8192,
         default_timeout_seconds=60, reason=reason or "")
 
 
@@ -167,6 +160,26 @@ def device_workers(settings: Settings, *, project_id: str | None, request_id: st
     return {DEVICE_WORKER + node.node_id: _spec(node, reason) for _, node, reason in found}
 
 
+def approval_notice(settings: Settings, *, project_id: str, request_id: str,
+                    classification: DataClassification) -> str:
+    """The devices the owner's rule allows for this work now, in words for its approval. Whether a device answers at
+    this moment does not matter: it may do so when the work starts."""
+    registry = _registry(settings)
+    if registry is None:
+        return ""
+    rule = RuleStore(registry.state_dir).rule(project_id, request_id)
+    allowed = [node for node in devices(registry) if _why_not(node, project_id) is None
+               and rule.node_id in {None, node.node_id} and node.max_classification.permits(classification)]
+    return notice(rule.mode, sorted(allowed, key=lambda node: node.node_id))
+
+
+def _covered(workers: Mapping[str, WorkerSpec], approved: ApprovedDevices, local_ready: bool) -> dict[str, WorkerSpec]:
+    """The devices with the ones the approval does not cover shown as not available, and why."""
+    return {key: spec if spec.reason or approved.covers(key.removeprefix(DEVICE_WORKER), local_ready=local_ready)
+            else spec.model_copy(update={"availability": WorkerAvailability.UNAVAILABLE, "reason": NOT_COVERED})
+            for key, spec in workers.items()}
+
+
 @dataclass(frozen=True)
 class Arranged:
     workers: dict[str, WorkerSpec]
@@ -179,8 +192,9 @@ _WHY = {TargetMode.LOCAL_FIRST: "this computer first, a device only when it has 
 
 
 def arrange(workers: Mapping[str, WorkerSpec], settings: Settings, *, project_id: str, request_id: str,
-            classification: DataClassification) -> Arranged:
-    """The candidates for one piece of work in the order of the owner's rule. Without devices nothing changes."""
+            classification: DataClassification, approved: ApprovedDevices) -> Arranged:
+    """The candidates for one piece of work in the order of the owner's rule, as far as its approval covers them.
+    Without devices nothing changes."""
     others = {key: spec for key, spec in workers.items() if not key.startswith(DEVICE_WORKER)}
     registry = _registry(settings)
     if registry is None or not devices(registry):
@@ -190,8 +204,8 @@ def arrange(workers: Mapping[str, WorkerSpec], settings: Settings, *, project_id
     local_ready = any(spec.availability is WorkerAvailability.AVAILABLE for spec in local.values())
     if mode is TargetMode.LOCAL_ONLY or (mode is TargetMode.LOCAL_FIRST and local_ready):
         return Arranged(others, f"Rule {mode.value}: {_WHY[mode]}.")
-    found = device_workers(settings, project_id=project_id, request_id=request_id, classification=classification,
-                           refresh=True)
+    found = _covered(device_workers(settings, project_id=project_id, request_id=request_id,
+                                    classification=classification, refresh=True), approved, local_ready)
     rest = {key: spec for key, spec in others.items() if key not in local}
     if mode is TargetMode.DEVICE_ONLY:
         ordered = {**rest, **found}

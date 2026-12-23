@@ -5,8 +5,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { askQuestion, deleteConversation, followAnswer, parseEvent, type ChatMessage, type StreamEvent } from "./chat-api";
 import { Answer } from "./chat-answer";
+import { SummaryDraft } from "./chat-continue";
 import { followToEnd, MAX_RECONNECTS, type Link } from "./chat-stream";
-import { amount, applyEvent, isPartial, mergeSaved, reasonKey, titleFrom, usageText, workDraft } from "./chat-view";
+import { amount, applyEvent, continuedTitle, dropsHistory, isPartial, mergeSaved, reasonKey, summaryChoices, titleFrom, usageText, workDraft } from "./chat-view";
 import { CONTROL_TOKEN_HEADER, CSRF_HEADER, type SessionAuth } from "./control-auth";
 import { LocaleContext, translator } from "./i18n";
 
@@ -120,11 +121,42 @@ describe("a message", () => {
 
 it("asks with the session's CSRF header and deletes with the token", async () => {
   const fetcher = vi.fn(async () => new Response("{}", { status: 200 }));
-  await askQuestion(session, "c1", "Why?", { provider_id: "p", model_ref: "r", mode: "OFF", documents: [], fallback: false }, "key-12345", fetcher as typeof fetch);
+  await askQuestion(session, "c1", "Why?", { provider_id: "p", model_ref: "r", mode: "OFF", documents: [], knowledge_documents: [], fallback: false }, "key-12345", fetcher as typeof fetch);
   await deleteConversation("value", "c1", fetcher as typeof fetch);
   const calls = fetcher.mock.calls as unknown as [string, RequestInit][];
-  expect(JSON.parse(String(calls[0][1].body))).toEqual({ question: "Why?", idempotency_key: "key-12345", provider_id: "p", model_ref: "r", mode: "OFF", documents: [], fallback: false });
+  expect(JSON.parse(String(calls[0][1].body))).toEqual({ question: "Why?", idempotency_key: "key-12345", provider_id: "p", model_ref: "r", mode: "OFF", documents: [], knowledge_documents: [], fallback: false });
   expect(new Headers(calls[0][1].headers).get(CSRF_HEADER)).toBe("csrf-9");
   expect(calls[1][1].method).toBe("DELETE");
   expect(new Headers(calls[1][1].headers).get(CONTROL_TOKEN_HEADER)).toBe("value");
+});
+
+describe("going on in a new conversation", () => {
+  const carrier = message({ id: "s0", role: "user", state: "COMPLETE", content: "", context: { kind: "CARRIED_SUMMARY", status: "DRAFT", fallback: "Person: Why?" } });
+  const draft = (state: ChatMessage["state"], content: string) => message({ state, content, context: { kind: "SUMMARY" } });
+
+  it("is offered by the newest answer only, and never by a draft", () => {
+    const answered = (dropped: number) => message({ state: "COMPLETE", context: { window: 8192, history_dropped: dropped } });
+    expect(dropsHistory([answered(0), answered(2)])).toBe(true);
+    expect(dropsHistory([answered(2), answered(0)])).toBe(false);
+    expect(dropsHistory([message({ context: { kind: "SUMMARY", window: 8192, history_dropped: 3 } })])).toBe(false);
+  });
+
+  it("starts from the model's text, or from the last turns when the model wrote nothing", () => {
+    expect(summaryChoices(carrier, [draft("COMPLETE", " One. "), draft("FAILED", "")])).toEqual({ model: "One.", lastTurns: "Person: Why?", start: "MODEL" });
+    expect(summaryChoices(carrier, [draft("FAILED", "")]).start).toBe("LAST_TURNS");
+    expect(summaryChoices(carrier, [draft("STREAMING", "On")]).model).toBe("");
+  });
+
+  it("shows the draft as unverified and editable", () => {
+    const html = renderToStaticMarkup(createElement(LocaleContext.Provider, { value: "en" },
+      createElement(SummaryDraft, { carrier, drafts: [draft("COMPLETE", "Pumps leak.")], writing: false, busy: false, onUse: () => undefined })));
+    expect(html).toContain("Pumps leak.</textarea>");
+    expect(html).toContain("Unverified model output");
+  });
+
+  it("marks a title once and keeps it within the server's limit", () => {
+    expect(continuedTitle("Pump", t)).toBe("Pump (continued)");
+    expect(continuedTitle("Pump (continued)", t)).toBe("Pump (continued)");
+    expect(Array.from(continuedTitle("x".repeat(200), t)).length).toBeLessThanOrEqual(200);
+  });
 });

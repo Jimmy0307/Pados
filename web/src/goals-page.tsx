@@ -8,6 +8,8 @@ import { GoalPlanPanel } from "./goal-plan";
 import { NewTask, TaskPanel } from "./goal-task-editor";
 import { EMPTY_GOAL_FORM, goalReady, goalText, taskRows } from "./goal-tasks";
 import { useT } from "./i18n";
+import { ItemLinks, type OpenItem } from "./item-links";
+import { DueMark, GoalDates, PriorityMark } from "./planning-fields";
 import { listProjects } from "./product-api";
 import { useLoad } from "./product-load";
 import { Chip, Disabled, Empty, Loading, Section } from "./product-ui";
@@ -35,7 +37,7 @@ export function GoalsPage({ auth, onSessionLost, target, onTarget, onOpenRun }: 
     {projects.data && !list.length && <Disabled reason={t("map.noProjects")} />}
     {projectId && target.goalId && target.projectId === projectId
       ? <GoalView key={target.goalId} auth={auth} onSessionLost={onSessionLost} projectId={projectId} goalId={target.goalId} taskId={target.taskId}
-        onTask={(taskId) => onTarget({ ...target, taskId })} onBack={() => onTarget({ projectId, goalId: null, taskId: null })} onOpenRun={(loopId) => onOpenRun(projectId, loopId)} />
+        onTask={(taskId) => onTarget({ ...target, taskId })} onBack={() => onTarget({ projectId, goalId: null, taskId: null })} onOpen={(project, goal, task) => onTarget({ projectId: project, goalId: goal, taskId: task ?? null })} onOpenRun={(loopId) => onOpenRun(projectId, loopId)} />
       : projectId && <><ProjectSelect projects={list} value={projectId} onChange={(id) => onTarget({ projectId: id, goalId: null, taskId: null })} />
         <GoalList key={projectId} auth={auth} onSessionLost={onSessionLost} projectId={projectId} onOpen={(goalId) => onTarget({ projectId, goalId, taskId: null })} /></>}
   </>;
@@ -74,29 +76,32 @@ function NewGoal({ auth, onSessionLost, projectId, onCreated }: Access & { proje
     <div className="product-actions"><button className="control-button product-primary" type="submit" disabled={action.busy || !goalReady(form)}>{t("goals.create")}</button></div></form></Section>;
 }
 
-type GoalViewProps = Access & { projectId: string; goalId: string; taskId: string | null; onTask: (taskId: string | null) => void; onBack: () => void; onOpenRun: (loopId: string) => void };
+type GoalViewProps = Access & { projectId: string; goalId: string; taskId: string | null; onTask: (taskId: string | null) => void; onBack: () => void; onOpen: OpenItem; onOpenRun: (loopId: string) => void };
 
-function GoalView({ auth, onSessionLost, projectId, goalId, taskId, onTask, onBack, onOpenRun }: GoalViewProps): ReactElement {
+function GoalView({ auth, onSessionLost, projectId, goalId, taskId, onTask, onBack, onOpen, onOpenRun }: GoalViewProps): ReactElement {
   const t = useT();
   const client = useMemo(() => goalClient(auth, projectId, goalId), [auth, projectId, goalId]);
   const loaded = useLoad(() => client.read(), [client], onSessionLost);
   const page = loaded.data;
+  const place = { auth, projectId, goalId, onPage: loaded.put, onSessionLost };
+  const linksOf = (page: GoalPage, task: string | null): ReactElement => <ItemLinks key={task ?? goalId} {...place} taskId={task} links={page.links} locked={page.goal.closed} onOpen={onOpen} />;
   const shared = { client, onPage: loaded.put, onReload: loaded.reload, onSessionLost, onOpenRun };
   return <>
     <button className="control-button product-back" type="button" onClick={onBack}>{t("goals.back")}</button>
     {loaded.loading && !page && <Loading />}
     {Boolean(loaded.error) && <WorkFailed error={loaded.error} onRetry={loaded.reload} />}
-    {page && <><GoalCard goal={page.goal} {...shared} />
-      <TaskSection page={page} selectedId={taskId} onSelect={onTask} {...shared} />
+    {page && <><GoalCard goal={page.goal} progress={page.progress} {...shared} />
+      <Section title={t("planning.goalSection")} testId="goal-planning"><GoalDates {...place} schedule={page.schedule} locked={page.goal.closed} onReload={loaded.reload} />{linksOf(page, null)}</Section>
+      <TaskSection page={page} auth={auth} selectedId={taskId} onSelect={onTask} linkPanel={taskId ? linksOf(page, taskId) : null} {...shared} />
       <GoalPlanPanel page={page} auth={auth} {...shared} />
       <DeviceTarget auth={auth} projectId={projectId} onSessionLost={onSessionLost} />
       <GoalHistory events={page.history} /></>}
   </>;
 }
 
-type TaskSectionProps = { page: GoalPage; client: GoalClient; selectedId: string | null; onSelect: (taskId: string | null) => void; onPage: (page: GoalPage) => void; onReload: () => void; onOpenRun: (loopId: string) => void; onSessionLost?: (error: unknown) => void };
+type TaskSectionProps = { page: GoalPage; auth: ControlAuth; client: GoalClient; selectedId: string | null; onSelect: (taskId: string | null) => void; onPage: (page: GoalPage) => void; onReload: () => void; onOpenRun: (loopId: string) => void; linkPanel: ReactElement | null; onSessionLost?: (error: unknown) => void };
 
-function TaskSection({ page, client, selectedId, onSelect, onPage, onReload, onOpenRun, onSessionLost }: TaskSectionProps): ReactElement {
+function TaskSection({ page, auth, linkPanel, client, selectedId, onSelect, onPage, onReload, onOpenRun, onSessionLost }: TaskSectionProps): ReactElement {
   const t = useT();
   const action = useAction(onSessionLost);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
@@ -115,13 +120,14 @@ function TaskSection({ page, client, selectedId, onSelect, onPage, onReload, onO
         {task.subtasks > 0 ? <button type="button" className="map-toggle" aria-expanded={!collapsed.has(task.id)} aria-label={t(collapsed.has(task.id) ? "map.expand" : "map.collapse", { name: task.title })} onClick={() => toggle(task.id)}>{collapsed.has(task.id) ? "+" : "−"}</button> : <span className="map-toggle-space" />}
         <button type="button" className="map-row-main" aria-pressed={task.id === selectedId} onClick={() => onSelect(task.id === selectedId ? null : task.id)}><span className="map-title">{task.title}</span>
           {task.subtasks > 0 && <small className="control-muted">{t("tasks.progress", { done: task.subtasks_done, total: task.subtasks })}</small>}</button>
+        <PriorityMark priority={task.priority} /><DueMark due={task.due_date} state={task.state} />
         <span className={`work-chip work-chip-${task.state.toLowerCase()}`}>{t(`task.state.${task.state}`)}</span></li>)}</ul>
       {Boolean(action.error) && <WorkFailed error={action.error} onRetry={() => { action.clear(); onReload(); }} />}
-      {!goal.closed && <NewTask key={childOf ?? "top"} heading={parent ? t("tasks.newChild", { title: parent.title }) : t("tasks.new")} busy={action.busy} onCreate={create} onCancel={parent ? () => setChildOf(null) : undefined} />}
+      {!goal.closed && <NewTask key={childOf ?? "top"} auth={auth} projectId={goal.project_id} heading={parent ? t("tasks.newChild", { title: parent.title }) : t("tasks.new")} busy={action.busy} milestones={page.milestones} onCreate={create} onCancel={parent ? () => setChildOf(null) : undefined} />}
       {page.archived_tasks.length > 0 && <details className="product-audit" data-testid="archived-tasks"><summary>{t("tasks.archived", { count: page.archived_tasks.length })}</summary><ul className="product-doc-list">{page.archived_tasks.map((task) => <li key={task.id}><span>{task.title}</span>
         {!goal.closed && <button className="control-button" type="button" disabled={action.busy} aria-label={t("tasks.restoreNamed", { title: task.title })} onClick={() => restore(task.id, task.revision)}>{t("tasks.restore")}</button>}</li>)}</ul></details>}
     </Section>
-    {selected ? <TaskPanel key={selected.id} task={selected} tasks={tasks} client={client} locked={goal.closed} onPage={onPage} onReload={onReload} onSelect={onSelect} onAddChild={() => setChildOf(selected.id)} onOpenRun={onOpenRun} onSessionLost={onSessionLost} />
+    {selected ? <TaskPanel key={selected.id} auth={auth} projectId={goal.project_id} task={selected} tasks={tasks} client={client} milestones={page.milestones} links={page.links} linkPanel={linkPanel} locked={goal.closed} onPage={onPage} onReload={onReload} onSelect={onSelect} onAddChild={() => setChildOf(selected.id)} onOpenRun={onOpenRun} onSessionLost={onSessionLost} />
       : <Section title={t("task.panel")} testId="task-panel"><p className="control-muted">{t("tasks.selectHint")}</p></Section>}
   </div>;
 }

@@ -51,6 +51,7 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     ("POST", "/control/projects/{project_id}/goals/{goal_id}/edit"): _STATE,
     ("POST", "/control/projects/{project_id}/goals/{goal_id}/confirm"): _STATE,
     ("POST", "/control/projects/{project_id}/goals/{goal_id}/archive"): _STATE,
+    ("POST", "/control/projects/{project_id}/goals/{goal_id}/achieve"): _STATE,
     ("POST", "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/edit"): _STATE,
     ("POST", "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/move"): _STATE,
     ("POST", "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/archive"): _STATE,
@@ -62,8 +63,37 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     # A started plan answers with its own run; a withdrawn one is refused as closed.
     ("POST", "/control/projects/{project_id}/goals/{goal_id}/plans/{plan_id}/start"): _STATE,
     ("POST", "/control/projects/{project_id}/goals/{goal_id}/plans/{plan_id}/withdraw"): _STATE,
+    # Planning (pados.work_management.planning_routes): edits name the revision they were made from; a link that is there
+    # and a project that already has the name or the state stay as they are.
+    ("POST", "/control/projects/{project_id}/milestones"): _KEY,
+    ("POST", "/control/projects/{project_id}/milestones/{milestone_id}/edit"): _STATE,
+    ("POST", "/control/projects/{project_id}/milestones/{milestone_id}/archive"): _STATE,
+    ("POST", "/control/projects/{project_id}/goals/{goal_id}/schedule"): _STATE,
+    ("POST", "/control/projects/{project_id}/goals/{goal_id}/links"): _STATE,
+    ("POST", "/control/projects/{project_id}/goals/{goal_id}/links/remove"): _STATE,
+    ("POST", "/control/projects/{project_id}/rename"): _STATE,
+    ("POST", "/control/projects/{project_id}/archive"): _STATE,
+    ("POST", "/control/projects/{project_id}/restore"): _STATE,
+    ("POST", "/control/projects/{project_id}/import/preview"): _NO_WRITE,
+    ("POST", "/control/projects/{project_id}/import"): _KEY,
+    # Memory page and Obsidian. A repeat of a proposal finds the first one: by key (notes), by its text while it is open
+    # (decisions), by the accepted result, or by the hash of the edited note.
+    ("POST", "/control/projects/{project_id}/memory/notes"): _KEY,
+    ("POST", "/control/projects/{project_id}/memory/decisions"): _STATE,
+    ("POST", "/control/projects/{project_id}/memory/results/{candidate_id}/propose"): _STATE,
+    ("POST", "/control/projects/{project_id}/memory/check"): _STATE,  # marks only what is still CURRENT
+    ("POST", "/control/projects/{project_id}/memory/{memory_id}/decline"): _STATE,  # needs the authority version
+    ("POST", "/control/projects/{project_id}/memory/{memory_id}/confirm"): _STATE,
+    ("POST", "/control/projects/{project_id}/memory/{memory_id}/retire"): _STATE,
+    ("POST", "/control/projects/{project_id}/memory/decisions/{decision_id}/answer"): _STATE,  # answered once
+    ("POST", "/control/projects/{project_id}/vault/import"): _STATE,
+    ("POST", "/control/projects/{project_id}/vault/export"): _STATE,  # unchanged notes are not written again
     ("PUT", "/control/settings/{key}"): _STATE,  # guarded by the revision of the owner settings file
     ("POST", "/control/work-requests"): _KEY,
+    # One request with its approval; asked again while that approval is open, or started again, it answers with what is there.
+    ("POST", "/control/projects/{project_id}/work-requests"): _KEY,
+    ("POST", "/control/work-requests/{request_id}/plan"): _STATE,
+    ("POST", "/control/work-requests/{request_id}/start"): _STATE,
     # A different route under a reused key is refused by the approval-binding check (audited), never replayed.
     ("POST", "/control/work-requests/{request_id}/route"): _KEY,
     ("POST", "/control/approvals"): _KEY,
@@ -164,6 +194,14 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     ("POST", "/control/chat/conversations"): _RECONCILE,
     ("DELETE", "/control/chat/conversations/{conversation_id}"): _STATE,
     ("POST", "/control/chat/conversations/{conversation_id}/messages"): _KEY,
+    ("POST", "/control/chat/conversations/{conversation_id}/cloud-offer"): _NO_WRITE,  # looks and sends nothing
+    ("POST", "/control/chat/conversations/{conversation_id}/cloud-approval"): _KEY,  # one approval, one call
+    ("POST", "/control/chat/conversations/{conversation_id}/continue"): _KEY,
+    ("POST", "/control/chat/conversations/{conversation_id}/summary"): _STATE,  # once; the same text again changes nothing
     ("POST", "/control/chat/messages/{message_id}/cancel"): _STATE,
     ("POST", "/control/chat/messages/{message_id}/retry"): _KEY,
+    # A limit is one value per gateway: the same limit again, or removing one that is gone, changes nothing.
+    ("PUT", "/control/spending-limits"): _STATE,
+    ("DELETE", "/control/spending-limits"): _STATE,
+    ("POST", "/control/provider-templates/openai-compatible"): _STATE,  # guarded by the setup revision
 }
