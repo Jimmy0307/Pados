@@ -141,12 +141,16 @@ class KnowledgeService:
 
     # -- reads --------------------------------------------------------------------------------------------------------
     def status(self, project_id: str) -> dict[str, Any]:
-        _, level = self._project(project_id)
+        project, level = self._project(project_id)
         state = availability(self._settings).view() if self._engine is None or self._staging_folder is None else {
             "state": "READY", "reason": "CURRENT", "next_step": None, "command": None}
-        reason = self.embedder.unavailable()
+        reason, index = self.embedder.unavailable(), None
+        if state["state"] == "READY":
+            with self._session() as session:
+                index = indexing.index_state(session, project, self.embedder.model)
         return {**state, "project_classification": level.value,
-                "embedding": {"model": self.embedder.model, "state": "READY" if reason is None else reason},
+                "embedding": {"model": self.embedder.model, "state": "READY" if reason is None else reason,
+                              "index": index, "component": indexing.component_view()},
                 "ocr": {"engine": "tesseract", "state": self.ocr.state, "live_validation": "NOT_LIVE_VALIDATED"},
                 "malware_scanner": staging.scanner_state(self._settings),
                 "reranker": {"mode": "SHADOW", "applied": False},

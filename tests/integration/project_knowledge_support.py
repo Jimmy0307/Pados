@@ -39,6 +39,9 @@ class WordEmbedder:
             vectors.append(tuple(vector))
         return vectors
 
+    def embed_query(self, text: str) -> tuple[float, ...]:
+        return self.embed([text])[0]
+
 
 class DatabaseProjects:
     def __init__(self, engine: Engine) -> None:

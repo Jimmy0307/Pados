@@ -25,7 +25,7 @@ from pados.corpus.project_ids import project_view_id
 from pados.enterprise.classification import DataClassification
 from pados.project_knowledge.documents import base_name
 from pados.project_knowledge.errors import KnowledgeError
-from pados.project_knowledge.indexing import Embedder, vector_literal
+from pados.project_knowledge.indexing import Embedder, query_vector, vector_literal
 from pados.project_knowledge.units import anchor_label
 
 MAX_QUERY_CHARS, MAX_TERMS, MAX_CANDIDATES, DENSE_LIMIT, RRF_K = 500, 24, 2000, 50, 60
@@ -149,8 +149,7 @@ def search(session: Session, project: UUID, query: str, *, ceiling: DataClassifi
         "AND NOT classification = ANY(:levels)"), scope).scalar_one()
     keyword, truncated = _keyword(session, scope, terms)
     session.rollback()  # reads only; no transaction stays open while the model computes
-    reason = embedder.unavailable()
-    vector = embedder.embed([query[:MAX_QUERY_CHARS]])[0] if reason is None else None
+    vector, reason = query_vector(embedder, query[:MAX_QUERY_CHARS])
     dense = _dense(session, scope, embedder, vector) if vector is not None else []
     related = [hit for hit in dense if hit.score >= embedder.minimum_similarity]
     merged = fuse(keyword, related)[:limit]
