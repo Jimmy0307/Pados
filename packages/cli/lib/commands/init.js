@@ -17,7 +17,8 @@ const STORAGE_MODES = ['LIGHTWEIGHT', 'STANDARD', 'FULL_LOCAL'];
 const LARGE_DISK_BYTES = 1024 ** 3;
 
 const SPEC = {
-  booleans: ['reconfigure', 'create-databases', 'skip-database', 'rotate-control-token', 'migrate', 'adopt-runtime'],
+  booleans: ['reconfigure', 'create-databases', 'skip-database', 'rotate-control-token', 'migrate', 'adopt-runtime',
+    'browser-pairing'],
   values: ['storage', 'min-free-bytes', 'db-host', 'db-port', 'db-user', 'db-name', 'db-password-ref',
     'db-passfile', 'db-password', 'api-port'],
 };
@@ -123,7 +124,7 @@ function unconsentedMigration(check, flags) {
 }
 
 // Flags that only take effect when the configuration is written (INST-2: never silently ignore them).
-const CONFIG_FLAGS = ['dbHost', 'dbPort', 'dbUser', 'dbName', 'dbPasswordRef', 'dbPassfile', 'apiPort'];
+const CONFIG_FLAGS = ['dbHost', 'dbPort', 'dbUser', 'dbName', 'dbPasswordRef', 'dbPassfile', 'apiPort', 'browserPairing'];
 
 function ignoredConfigFlags(flags, existing) {
   if (!existing || flags.reconfigure) return [];
@@ -149,7 +150,7 @@ function writeConfiguration(ctx, existing) {
   const entries = buildConfig(ctx.home, {
     dbHost: ctx.flags.dbHost, dbPort: ctx.flags.dbPort, dbUser: ctx.flags.dbUser, dbName: ctx.flags.dbName,
     dbPasswordRef: ctx.flags.dbPasswordRef, dbPassfile: ctx.flags.dbPassfile, apiPort: ctx.flags.apiPort,
-    dbPassword: ctx.flags.dbPassword,
+    dbPassword: ctx.flags.dbPassword, browserPairing: ctx.flags.browserPairing,
   });
   const controlTokenHash = ensureControlToken(ctx.home, { rotate: Boolean(ctx.flags.rotateControlToken) });
   for (const sub of ['workspace', 'objects']) fs.mkdirSync(path.join(paths.data, sub), { recursive: true });

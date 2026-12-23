@@ -38,6 +38,7 @@ const CATALOG = Object.freeze({
   BACKUP_FAILED: ['The backup or restore did not complete.', 'read the code in the message; docs: BACKUP_RESTORE.md'],
   STORAGE_FAILED: ['The storage command did not finish.', 'make a new preview and confirm that one; docs: OPERATIONS_GUIDE.md'],
   RUNTIME_COMMAND_FAILED: ['A PADOS runtime command failed.', 'pados doctor (details: run again with --debug)'],
+  OWNER_FILES_IN_RUNTIME: ['Your files are still in the program directory of an earlier version. Nothing was removed.', 'move them to PADOS_HOME/data first; see docs/install/TROUBLESHOOTING.md'],
   USAGE: ['The command line is not valid.', 'pados help'],
   INTERNAL_ERROR: ['An unexpected internal error occurred.', 'run again with --debug and see docs/install/TROUBLESHOOTING.md'],
 });

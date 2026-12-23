@@ -70,6 +70,8 @@ function buildConfig(home, options = {}) {
     ['PADOS_PRODUCT_OBJECT_ROOT', path.join(paths.data, 'objects')],
     ['PADOS_PRODUCT_LOOP_PROVIDER', 'AUTO'],
   ];
+  // Off unless asked for: the owner decides whether browsers may hold a session.
+  if (merged.browserPairing) entries.push(['PADOS_IDENTITY_SESSIONS_ENABLED', 'true']);
   if (merged.dbPassfile) entries.push(['PADOS_DB_PASSFILE', plainValue(path.resolve(merged.dbPassfile), '--db-passfile')]);
   return entries;
 }

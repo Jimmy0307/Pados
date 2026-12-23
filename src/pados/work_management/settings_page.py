@@ -61,9 +61,9 @@ def _alias(name: str) -> str:
 
 
 def _dotenv_keys() -> set[str]:
-    """Names set in ``.env`` (never the values)."""
+    """Names set in ``.env``, or in the configuration file of an installation (never the values)."""
     try:
-        lines = Path(".env").read_text(encoding="utf-8").splitlines()
+        lines = Path(os.environ.get("PADOS_CONFIG_FILE", "").strip() or ".env").read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeDecodeError):
         return set()
     return {line.split("=", 1)[0].removeprefix("export ").strip() for line in lines

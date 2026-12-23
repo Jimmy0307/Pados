@@ -142,6 +142,14 @@ function childEnv(home, env = process.env) {
   return result;
 }
 
+// Not the program directory: a relative path must never put the owner's files where an update or uninstall removes them.
+function workingDirectory(runtime, home) {
+  if (runtime.dev) return runtime.appDir;
+  const data = layout(home).data;
+  fs.mkdirSync(data, { recursive: true });
+  return data;
+}
+
 function pythonArgs(runtime, args) {
   // -I (isolated) and -B (never write bytecode: the installed runtime stays byte-identical to its manifest).
   return runtime.dev ? ['-X', 'utf8', '-m', 'pados.install', ...args] : ['-I', '-B', '-X', 'utf8', '-m', 'pados.install', ...args];
@@ -153,7 +161,7 @@ function runPython(runtime, home, args, { timeoutMs = 300000, env = process.env,
   const runEnv = childEnv(home, env);
   if (runtime.dev && env.PADOS_CLI_DEV_PYTHONPATH) runEnv.PYTHONPATH = env.PADOS_CLI_DEV_PYTHONPATH;
   const result = spawnSync(runtime.python, pythonArgs(runtime, [...args, '--home', home]), {
-    cwd: runtime.appDir, env: runEnv, encoding: 'utf8', timeout: timeoutMs, windowsHide: !terminal, maxBuffer: 64 * 1024 * 1024,
+    cwd: workingDirectory(runtime, home), env: runEnv, encoding: 'utf8', timeout: timeoutMs, windowsHide: !terminal, maxBuffer: 64 * 1024 * 1024,
     stdio: terminal ? terminalStdio(keyFd) : 'pipe',
   });
   if (result.error) {
@@ -183,5 +191,5 @@ function tail(text, lines = 20) {
 
 module.exports = {
   MANIFEST_RELATIVE, listFiles, treeDigest, readCurrent, writeCurrent, versionDir, readManifest, installRuntime,
-  verifyInstalled, activeRuntime, runtimeAt, childEnv, pythonArgs, runPython, terminalStdio, tail,
+  verifyInstalled, activeRuntime, runtimeAt, childEnv, pythonArgs, workingDirectory, runPython, terminalStdio, tail,
 };

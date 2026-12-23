@@ -61,12 +61,50 @@ test('init refuses a password on the command line', () => {
   assert.match(result.stderr, /Credentials are never written to PADOS configuration/);
 });
 
-test('reserved commands and unknown commands', () => {
-  for (const name of ['runtime', 'model', 'node', 'config']) {
-    const result = runCli([name, 'list'], { PADOS_HOME: path.join(tempDir(), 'home') });
-    assert.equal(result.status, 3, name);
-    assert.match(result.stdout, /not yet available/);
-  }
+test('commands of Core run in the installed runtime, keep their arguments and exit code, and refuse before init', () => {
+  const { CORE_GROUPS } = require('../lib/commands/core');
+  const cli = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'src', 'pados', 'install', 'cli.py'), 'utf8');
+  const python = /CORE_GROUPS = \(([^)]*)\)/.exec(cli)[1].match(/"[a-z]+"/g).map((item) => item.slice(1, -1));
+  assert.deepEqual([...CORE_GROUPS].sort(), python.sort());
+  const home = path.join(tempDir(), 'home');
+  const early = runCli(['device', 'list'], { PADOS_HOME: home });
+  assert.equal(early.status, 1);
+  assert.match(early.stderr, /has not been initialized/);
+  // Node stands in for Python: it does not know -X and fails, so a preloaded script answers instead.
+  const app = tempDir();
+  const record = path.join(app, 'record.js');
+  fs.writeFileSync(record, 'process.stdout.write(JSON.stringify({ args: process.execArgv.concat(process.argv.slice(1)), cwd: process.cwd() })); process.exit(7);');
+  const script = path.join(app, process.platform === 'win32' ? 'python.cmd' : 'python');
+  if (process.platform === 'win32') return; // a .cmd cannot be spawned without a shell; the acceptance test covers Windows
+  fs.writeFileSync(script, `#!/bin/sh\nexec "${process.execPath}" "${record}" "$@"\n`, { mode: 0o755 });
+  const result = runCli(['model', 'authorize', 'm-1', '--project', 'p 1', '--help'],
+    { PADOS_HOME: home, PADOS_CLI_DEV_PYTHON: script, PADOS_CLI_DEV_APP: app });
+  assert.equal(result.status, 7, result.stderr);
+  const seen = JSON.parse(result.stdout);
+  assert.deepEqual(seen.args.slice(-9), ['pados.install', 'core', '--home', home, 'model', 'authorize', 'm-1', '--project', 'p 1', '--help'].slice(-9));
+  assert.equal(seen.cwd, process.cwd());
+});
+
+test('an installed runtime never works in its program directory', () => {
+  const { workingDirectory } = require('../lib/runtime');
+  const home = path.join(tempDir(), 'home');
+  const folder = workingDirectory({ dev: false, appDir: path.join(home, 'runtime', '1', 'app') }, home);
+  assert.equal(folder, path.join(home, 'data'));
+  assert.ok(fs.statSync(folder).isDirectory());
+});
+
+test('uninstall refuses while owner files of an earlier version lie in the program directory', () => {
+  const home = path.join(tempDir(), 'home');
+  const mine = path.join(home, 'runtime', '0.1.0', 'app', 'runtime', 'local', 'providers.json');
+  fs.mkdirSync(path.dirname(mine), { recursive: true });
+  fs.writeFileSync(mine, '{}');
+  const result = runCli(['uninstall', '--apply'], { PADOS_HOME: home });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /OWNER_FILES_IN_RUNTIME/);
+  assert.ok(fs.existsSync(mine));
+});
+
+test('unknown commands', () => {
   const unknown = runCli(['frobnicate']);
   assert.equal(unknown.status, 2);
   assert.match(unknown.stderr, /Unknown command "frobnicate"/);

@@ -68,6 +68,22 @@ def storage_profile_file(home: Path) -> Path:
     return home / "config" / STORAGE_PROFILE_FILE
 
 
+def owner_paths(home: Path) -> dict[str, str]:
+    """Where an installation keeps what the owner makes, for each setting that names no place itself.
+
+    Core's own defaults are relative and meant for a checkout. In an installation they would lie inside the program
+    directory of one version: gone after an update, and deleted by ``pados uninstall``.
+    """
+    local, data = home / "data" / "local", home / "data"
+    paths = {"PADOS_ARTIFACT_ROOT": data / "artifacts", "PADOS_CORPUS_RUNTIME_ARTIFACT_ROOT": data / "corpus",
+             "PADOS_PROVIDERS_SETUP": local / "providers.json", "PADOS_SETTINGS_FILE": local / "settings.json",
+             "PADOS_IDENTITY_STORE_DIR": local / "identity", "PADOS_MODEL_CATALOG": local / "model-catalog.json"}
+    registry = local / "compute-nodes.json"  # a configured file must exist; ``pados model authorize`` writes it
+    if registry.is_file():
+        paths["PADOS_COMPUTE_NODES_CONFIG"] = registry
+    return {key: str(path) for key, path in paths.items()}
+
+
 def ensure_layout(home: Path) -> None:
     for name in LAYOUT:
         (home / name).mkdir(parents=True, exist_ok=True)

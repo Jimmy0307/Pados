@@ -10,6 +10,7 @@ const update = require('./commands/update');
 const misc = require('./commands/misc');
 const backup = require('./commands/backup');
 const storage = require('./commands/storage');
+const { CORE_GROUPS, core } = require('./commands/core');
 
 const HELP = `PADOS command line (npm bootstrap; PADOS Core is the authority)
 
@@ -19,6 +20,7 @@ Usage: pados <command> [options]
              --storage LIGHTWEIGHT|STANDARD|FULL_LOCAL  --min-free-bytes N  --non-interactive  --yes
              --db-host H --db-port P --db-user U --db-name N --db-password-ref secretref://env/NAME
              --db-passfile PATH  --create-databases  --skip-database  --api-port P  --reconfigure
+             --browser-pairing  let a paired browser work without the control token (pados device pair)
   doctor     PASS / WARNING / BLOCKED per area (--json, --no-device)
   up         start PADOS in the background and wait for health (--timeout SECONDS)
   down       stop the PADOS processes this CLI started
@@ -35,7 +37,12 @@ Usage: pados <command> [options]
   uninstall  remove the application only (dry run unless --apply; --all-data prints a plan)
   storage    cleanup  show old logs, cache and restore leftovers that can go; deletes only with --confirm HASH --at TIME
              move-backup NAME  show the move of a backup to PADOS_COLD_STORAGE_ROOT; moves only with --confirm HASH
-  runtime | model | node | config   reserved (not yet available)
+
+Commands of PADOS itself (each explains itself with --help):
+  device     pair this computer's browser, list and revoke paired devices
+  model      measure, register and authorize local AI models        runtime    model servers that PADOS starts and stops
+  exclusive  run one large local model alone                         node       the local compute node
+  project | memory | context | loop | worker | factory | machine     projects, records and unattended work
 
 Global options: --json  --debug  --help   Environment: PADOS_HOME, PADOS_DEBUG=1`;
 
@@ -58,7 +65,7 @@ const COMMANDS = {
   storage: { spec: storage.SPEC, run: storage.run },
   version: { spec: { booleans: [], values: [] }, run: misc.version },
   uninstall: { spec: misc.UNINSTALL_SPEC, run: misc.uninstall },
-  ...Object.fromEntries(misc.RESERVED.map((name) => [name, { spec: { booleans: [], values: [] }, run: misc.reserved(name), loose: true }])),
+  ...Object.fromEntries(CORE_GROUPS.map((name) => [name, { spec: { booleans: [], values: [] }, run: core(name), loose: true }])),
 };
 
 // Development-only overrides (review R-8): honoured, but never silently.

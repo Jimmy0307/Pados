@@ -11,7 +11,7 @@ const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { PadosError } = require('./errors');
 const { layout } = require('./home');
-const { childEnv, pythonArgs } = require('./runtime');
+const { childEnv, pythonArgs, workingDirectory } = require('./runtime');
 
 function readState(home) {
   try {
@@ -127,7 +127,7 @@ function startApi(home, runtime, endpoint, env = process.env) {
   const runEnv = childEnv(home, env);
   if (runtime.dev && env.PADOS_CLI_DEV_PYTHONPATH) runEnv.PYTHONPATH = env.PADOS_CLI_DEV_PYTHONPATH;
   const child = spawn(runtime.python, pythonArgs(runtime, ['serve', '--home', home, '--instance-id', instanceId]), {
-    cwd: runtime.appDir, env: runEnv, detached: true, stdio: ['ignore', out, err], windowsHide: true,
+    cwd: workingDirectory(runtime, home), env: runEnv, detached: true, stdio: ['ignore', out, err], windowsHide: true,
   });
   child.unref();
   fs.closeSync(out);

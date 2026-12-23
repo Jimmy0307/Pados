@@ -6,6 +6,7 @@ Add `--debug` (or set `PADOS_DEBUG=1`) to see details and stack traces. Logs of 
 
 | Code | What it means | What to do |
 |---|---|---|
+| `OWNER_FILES_IN_RUNTIME` | an earlier version wrote artifacts, pairings and model connections into its program directory | stop PADOS; move `runtime/<version>/app/runtime/artifacts` to `data/artifacts` and the files in `runtime/<version>/app/runtime/local` to `data/local`, then remove the empty `app/runtime` directory |
 | `RUNTIME_PACKAGE_MISSING` | npm skipped the platform runtime package (often `--omit=optional` or `--no-optional`) | `npm install -g @pados-ai/cli` without omitting optional dependencies; offline: install the runtime tarball together with the CLI tarball (`npm install -g --offline <runtime>.tgz <cli>.tgz`) |
 | `RUNTIME_VERSION_MISMATCH` | CLI and runtime package versions differ | reinstall both at the same version |
 | `RUNTIME_PACKAGE_INVALID` | the runtime package does not match its manifest (corrupted or incomplete download) | reinstall; compare the tarball with its `.sha256` file |

@@ -10,8 +10,6 @@ const { activeRuntime, readCurrent, runPython } = require('../runtime');
 const services = require('../services');
 const { write } = require('../output');
 
-const RESERVED = ['runtime', 'model', 'node', 'config'];
-
 async function version(ctx) {
   const result = { cli: cliPackage().version, platform: platformKey(), node: process.version };
   try {
@@ -49,6 +47,13 @@ function sizeOf(target) {
 // Application-only removal deletes runtimes, cache and service state; it keeps config/, data/, logs/ and every
 // database. Removing PADOS data is NOT performed by this CLI (deletion authority: pados.lifecycle.purge, and
 // databases belong to the operator); --all-data prints that plan only.
+// Earlier release candidates let Core write artifacts, identity and model connections into the program directory.
+function ownerFilesInRuntime(home) {
+  const root = layout(home).runtime;
+  if (!fs.existsSync(root)) return [];
+  return fs.readdirSync(root).map((version) => path.join(root, version, 'app', 'runtime')).filter((folder) => fs.existsSync(folder));
+}
+
 function uninstallPlan(home, { allData = false } = {}) {
   const paths = layout(home);
   const remove = [paths.runtime, paths.cache, paths.state].filter((p) => fs.existsSync(p))
@@ -78,6 +83,8 @@ async function uninstall(ctx) {
   if (apply) {
     const state = services.readState(ctx.home);
     if (state && services.isOwned(state)) throw new PadosError('SERVICES_RUNNING');
+    const left = ownerFilesInRuntime(ctx.home);
+    if (left.length) throw new PadosError('OWNER_FILES_IN_RUNTIME', { cause: `Your files are still in the program directory: ${left.join(', ')}` });
     for (const item of plan.remove) fs.rmSync(item.path, { recursive: true, force: true });
     plan.applied = true;
   } else {
@@ -99,12 +106,4 @@ async function uninstall(ctx) {
   return 0;
 }
 
-function reserved(name) {
-  return async (ctx) => {
-    const message = `pados ${name}: not yet available in this version.`;
-    write(ctx.json ? JSON.stringify({ status: 'NOT_YET_AVAILABLE', command: name }) : `${message} See: pados doctor`);
-    return 3;
-  };
-}
-
-module.exports = { version, uninstall, uninstallPlan, reserved, RESERVED, UNINSTALL_SPEC: { booleans: ['apply', 'all-data'], values: [] } };
+module.exports = { version, uninstall, uninstallPlan, UNINSTALL_SPEC: { booleans: ['apply', 'all-data'], values: [] } };

@@ -19,7 +19,14 @@ from pados.install.envfile import (
     findings,
     parse_env_text,
 )
-from pados.install.home import HomeError, config_file, default_home, ensure_layout, storage_profile_file
+from pados.install.home import (
+    HomeError,
+    config_file,
+    default_home,
+    ensure_layout,
+    owner_paths,
+    storage_profile_file,
+)
 from pados.install.storage_profile import StorageMode, budget_for_mode, load_profile, write_profile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -238,3 +245,70 @@ def test_missing_libpq_is_reported_as_a_driver_problem(tmp_path: Path, clean_env
     by_area = {item["area"]: item for item in doctor.run(home, include_device=False)["areas"]}
     assert by_area["database"]["code"] == "DATABASE_DRIVER_UNAVAILABLE"
     assert "libpq5" in by_area["database"]["action"]
+
+
+def test_what_the_owner_makes_never_lies_in_the_program_directory(
+        tmp_path: Path, clean_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The program directory of one version goes with an update or an uninstall."""
+    from pados.cli.model import _catalog_path, _registry_path
+    from pados.corpus.operator_config import resolve_operator_configuration
+
+    home, app = tmp_path / "home", tmp_path / "home" / "runtime" / "1" / "app"
+    app.mkdir(parents=True)
+    monkeypatch.chdir(app)
+    _write_config(home, PADOS_API_PORT="18099")
+    bootstrap(home)
+    settings, data = get_settings(), home / "data"
+    places = [settings.artifact_root, settings.providers_setup_path, settings.identity_store_dir, settings.model_catalog_path,
+              settings.product_object_root, os.environ["PADOS_SETTINGS_FILE"], resolve_operator_configuration().artifact_root,
+              resolve_operator_configuration().staging_root, _catalog_path(settings), _registry_path(settings)]
+    assert all(Path(place).resolve().is_relative_to(data.resolve()) for place in places), places
+    assert settings.identity_allowed_origins == "http://127.0.0.1:18099,http://localhost:18099"
+    assert settings.compute_nodes_config == ""
+    registry = data / "local" / "compute-nodes.json"
+    registry.parent.mkdir(parents=True)
+    registry.write_text("{}", encoding="utf-8")
+    assert owner_paths(home)["PADOS_COMPUTE_NODES_CONFIG"] == str(registry)
+
+
+def test_the_owners_own_choice_of_a_place_is_kept(tmp_path: Path, clean_env: None) -> None:
+    home = tmp_path / "home"
+    _write_config(home, PADOS_ARTIFACT_ROOT=str(tmp_path / "mine"))
+    os.environ["PADOS_IDENTITY_STORE_DIR"] = str(tmp_path / "identity")
+    bootstrap(home)
+    assert get_settings().artifact_root == str(tmp_path / "mine")
+    assert get_settings().identity_store_dir == str(tmp_path / "identity")
+
+
+def test_the_settings_page_ranks_above_the_configuration_file_and_no_stray_env_file_counts(
+        tmp_path: Path, clean_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pados.owner_settings import SCHEMA
+
+    home, elsewhere = tmp_path / "home", tmp_path / "somewhere"
+    elsewhere.mkdir()
+    (elsewhere / ".env").write_text("PADOS_CHAT_MODEL=planted\nPADOS_LOG_LEVEL=DEBUG\n", encoding="utf-8")
+    monkeypatch.chdir(elsewhere)
+    _write_config(home, PADOS_LOG_LEVEL="WARNING")
+    bootstrap(home)
+    assert (get_settings().log_level, get_settings().chat_model) == ("WARNING", "")
+    saved = Path(os.environ["PADOS_SETTINGS_FILE"])
+    saved.parent.mkdir(parents=True, exist_ok=True)
+    saved.write_text(json.dumps({"schema": SCHEMA, "revision": 1, "values": {"PADOS_LOG_LEVEL": "ERROR"}, "history": []}),
+                     encoding="utf-8")
+    bootstrap(home)
+    assert get_settings().log_level == "ERROR"
+
+
+def test_a_core_command_runs_with_the_configuration_of_the_installation(
+        tmp_path: Path, clean_env: None, capsys: pytest.CaptureFixture[str]) -> None:
+    home = tmp_path / "home"
+    assert cli.main(["core", "--home", str(home), "model", "list"]) == 2
+    assert json.loads(capsys.readouterr().out)["code"] == "CONFIG_MISSING"
+    _write_config(home)
+    for refused in (["core", "--home", str(home), "doctor"], ["core", "model", "list"], ["core"]):
+        assert cli.main(refused) == 2
+        assert json.loads(capsys.readouterr().out)["code"] == "USAGE"
+    with pytest.raises(SystemExit) as ended:
+        cli.main(["core", "--home", str(home), "model", "list"])
+    assert ended.value.code in (0, None)
+    assert json.loads(capsys.readouterr().out) == {"models": [], "authorized_without_measurement": [], "add_to_env": []}

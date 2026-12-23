@@ -78,6 +78,26 @@ npm install -g --offline pados-ai-runtime-linux-x64-0.1.0-alpha.1.tgz pados-ai-c
 
 4. Stop: `pados down`. Status: `pados status`. Health report: `pados doctor`.
 
+## Work in the browser and use a local AI model
+
+A browser needs either the control token or a pairing. Pairing is off until you ask for it: `pados init --browser-pairing`
+(on an existing installation add `--reconfigure` and your other options, or put `PADOS_IDENTITY_SESSIONS_ENABLED=true` in
+`config/pados.env`), then `pados down`, `pados up` and:
+
+```sh
+pados device pair          # a one-time code to type into the web page
+```
+
+A local model works only after you measured, registered and authorized it (Ollama must already have it):
+
+```sh
+pados model measure ollama-local qwen3:8b --license Apache-2.0    # takes minutes and uses the GPU
+pados model register <report file> --profile-id <id it printed>
+pados model authorize <model_ref> --project <project id>
+```
+
+Restart PADOS afterwards. Every command explains itself: `pados model --help`, `pados device --help`.
+
 ## Where things live
 
 | Platform | PADOS home |
@@ -87,7 +107,7 @@ npm install -g --offline pados-ai-runtime-linux-x64-0.1.0-alpha.1.tgz pados-ai-c
 | macOS | `~/Library/Application Support/PADOS` |
 
 Set `PADOS_HOME` to use another directory. Inside: `config/` (your configuration, owner-only), `runtime/` (installed
-versions), `data/`, `logs/`, `cache/` (safe to delete), `state/`.
+versions), `data/` (everything you make: files, artifacts, pairings, model connections and saved settings), `logs/`, `cache/` (safe to delete), `state/`.
 
 The local control token is in `config/control.token`. Tools that call the control API send it in the
 `X-PADOS-Control-Token` header. Keep it private.

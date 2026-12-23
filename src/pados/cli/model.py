@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any
@@ -34,7 +35,6 @@ model_app = typer.Typer(no_args_is_help=True, help="Local AI models: register a 
 MAX_REPORT_BYTES = 4 * 1024 * 1024
 DECLARED_WARNING = ("This server does not say which weights it serves. The authorization names the address and the model name; "
                     "PADOS cannot notice when somebody serves another model under them.")
-_LOCAL = Path("runtime") / "local"
 ModelArgument = Annotated[str, typer.Argument(help="The model_ref shown by 'pados model list'.")]
 
 
@@ -44,12 +44,17 @@ class ModelCommandError(ValueError):
         self.code = code
 
 
+def _local(settings: Settings) -> Path:
+    """The folder of the provider setup: it is the owner's in a checkout and in an installation."""
+    return Path(settings.providers_setup_path).parent
+
+
 def _catalog_path(settings: Settings) -> Path:
-    return Path(settings.model_catalog_path.strip() or _LOCAL / "model-catalog.json").resolve()
+    return Path(settings.model_catalog_path.strip() or _local(settings) / "model-catalog.json").resolve()
 
 
 def _registry_path(settings: Settings) -> Path:
-    return Path(settings.compute_nodes_config.strip() or _LOCAL / "compute-nodes.json").resolve()
+    return Path(settings.compute_nodes_config.strip() or _local(settings) / "compute-nodes.json").resolve()
 
 
 def _registry(path: Path) -> NodeRegistry:
@@ -57,8 +62,10 @@ def _registry(path: Path) -> NodeRegistry:
 
 
 def _missing_settings(settings: Settings, tag: str = "") -> list[str]:
-    """The lines the owner still has to add to .env. This command does not edit that file."""
-    wanted = [(settings.model_catalog_path, "PADOS_MODEL_CATALOG", str(_catalog_path(settings))),
+    """The lines the owner still has to add to the configuration file. This command does not edit that file.
+
+    An installation finds its catalog and its registry by itself (``pados.install.home.owner_paths``)."""
+    wanted = [] if os.environ.get("PADOS_CONFIG_FILE", "").strip() else [(settings.model_catalog_path, "PADOS_MODEL_CATALOG", str(_catalog_path(settings))),
               (settings.compute_nodes_config, "PADOS_COMPUTE_NODES_CONFIG", str(_registry_path(settings)))]
     if tag:
         wanted += [(settings.chat_provider, "PADOS_CHAT_PROVIDER", "ollama"), (settings.chat_model, "PADOS_CHAT_MODEL", tag)]
@@ -257,7 +264,7 @@ def model_authorize(
         node = authorize_model(settings, model_ref, projects)
         _show({"authorized": model_ref, "projects": node.project_ids,
                "add_to_env": _missing_settings(settings, profile.artifact.artifact_ref),
-               "next": "Restart 'pados serve' if you changed .env."})
+               "next": "Restart PADOS (pados down, pados up; in a checkout: pados serve)."})
     except _ERRORS as exc:
         raise _refuse(exc) from None
 

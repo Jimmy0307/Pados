@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
+import os
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -6,7 +7,7 @@ from typing import Any, Literal
 from urllib.parse import quote
 
 from pydantic import Field, field_validator, model_validator
-from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
+from pydantic_settings import BaseSettings, DotEnvSettingsSource, PydanticBaseSettingsSource, SettingsConfigDict
 
 from pados.owner_settings import DEFAULT_FILE, FILE_VARIABLE, stored_values
 
@@ -68,6 +69,10 @@ class Settings(BaseSettings):
         file_secret_settings: PydanticBaseSettingsSource,
     ) -> tuple[PydanticBaseSettingsSource, ...]:
         owner = OwnerFileSource(settings_cls, init_settings, env_settings, dotenv_settings)
+        if os.environ.get("PADOS_CONFIG_FILE", "").strip():
+            # An installation has its own configuration file. A ``.env`` that happens to lie in the current directory
+            # belongs to something else and must not change settings.
+            dotenv_settings = DotEnvSettingsSource(settings_cls, env_file=os.environ["PADOS_CONFIG_FILE"])
         return init_settings, env_settings, owner, dotenv_settings, file_secret_settings
 
     env: str = Field(default="local", alias="PADOS_ENV")

@@ -19,6 +19,9 @@ from pados.install.home import HomeError, ensure_layout, resolve_home, storage_p
 
 EXIT_BLOCKED = 1
 EXIT_ERROR = 2
+# Mirrored by packages/cli/lib/commands/core.js. The rest of Core's command line needs a checkout or has its own command.
+CORE_GROUPS = ("context", "device", "exclusive", "factory", "loop", "machine", "memory", "model", "node", "project",
+               "runtime", "worker")
 
 
 class InstallCommandError(RuntimeError):
@@ -176,6 +179,24 @@ def cmd_version(args: argparse.Namespace) -> int:
     return 0
 
 
+def run_core(argv: Sequence[str]) -> int:
+    """``core --home HOME <group> ...``: a command of PADOS itself, with this installation's configuration.
+
+    It talks to the person at the terminal directly, so its output is not the one JSON document of the other commands."""
+    from pados.install.envfile import ConfigFileError, bootstrap
+
+    if len(argv) < 3 or argv[0] != "--home" or argv[2] not in CORE_GROUPS:
+        raise InstallCommandError("USAGE", "Usage: core --home HOME <group> ...")
+    try:
+        bootstrap(_home(argv[1]))
+    except ConfigFileError as exc:
+        raise InstallCommandError(exc.code, "PADOS configuration is missing or invalid; run `pados init`.") from exc
+    from pados.cli.main import app
+
+    app(args=list(argv[2:]), prog_name="pados")
+    return 0  # Typer ends the process itself
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m pados.install", description=__doc__.splitlines()[0])
     parser.add_argument("--debug", action="store_true", help="show tracebacks")
@@ -211,9 +232,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
-    debug = bool(args.debug) or os.environ.get("PADOS_DEBUG", "") not in {"", "0", "false"}
+    given = list(sys.argv[1:] if argv is None else argv)
+    debug = os.environ.get("PADOS_DEBUG", "") not in {"", "0", "false"}
     try:
+        if given[:1] == ["core"]:
+            return run_core(given[1:])
+        args = build_parser().parse_args(given)
+        debug = debug or bool(args.debug)
         return int(args.handler(args))
     except InstallCommandError as exc:
         _emit({"ok": False, "code": exc.code, "message": str(exc)})

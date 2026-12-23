@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+### Installed package
+
+- `pados device | model | runtime | memory | project | exclusive | factory | ...` now work in an installation.
+- **Fixed:** an installation wrote artifacts, pairings, model connections and saved settings into the program directory of
+  its version. They were out of reach after an update, and `pados uninstall --apply` removed them. They are in
+  `PADOS_HOME/data` now, and `uninstall` refuses while such files of an earlier version exist (`OWNER_FILES_IN_RUNTIME`).
+- **Fixed:** the settings page could not change the log level of an installation.
+- `pados init --browser-pairing`. A `.env` in the current directory no longer affects an installation.
+
+### Security review fixes
+
+- Document text of the corpus routes needs the control token or a paired browser; pages without a credential answer only to
+  a loopback `Host`. The table explorer no longer shows conversations or sign-in records.
+- AI Chat checks again whether the sources of earlier answers may still be sent.
+- **Fixed:** loggers created while PADOS starts did not redact secrets and ignored the log level.
+- Development factory and model servers: see `docs/security/DEVELOPMENT_FACTORY_SECURITY_REVIEW_2026-12-23.md`.
+
 ### Review fixes (branch `inc2/review-fixes`)
 
 - AI Chat: a call that never reached a model leaves no usage record, and a call without an answer has unknown tokens and

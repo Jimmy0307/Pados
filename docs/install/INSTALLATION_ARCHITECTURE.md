@@ -124,7 +124,7 @@ vectors (`packages/cli/test/fixtures/home-vectors.json`).
 PADOS_HOME/
   config/     pados.env (PADOS_* keys), control.token, storage-profile.json   owner-only (0700/0600; Windows ACL: owner [+SYSTEM, Administrators])
   runtime/    <version>/ (verified copy of the runtime package), current.json (active + previous + history)
-  data/       workspace/, objects/ (PADOS_PRODUCT_WORKSPACE_ROOT / PADOS_PRODUCT_OBJECT_ROOT)
+  data/       workspace/, objects/, artifacts/, corpus/ and local/ (pairings, model connections, catalog, saved settings)
   logs/       pados-api.<number>.log (server, bounded); start-<timestamp>.out.log / .err.log (start output, last 10)
   cache/      EPHEMERAL (rebuildable; removed by application-only uninstall)
   state/      services.json (pid, instance id, endpoint) for up/down/status

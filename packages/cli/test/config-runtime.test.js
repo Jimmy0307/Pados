@@ -27,6 +27,12 @@ test('config uses Core PADOS_* keys, loopback API and a SecretRef instead of a p
   assert.ok(values.PADOS_PRODUCT_OBJECT_ROOT.startsWith(path.join(dir, 'data')));
 });
 
+test('browser pairing is written only when the owner asks for it', () => {
+  const dir = home();
+  assert.equal(Object.fromEntries(buildConfig(dir, {})).PADOS_IDENTITY_SESSIONS_ENABLED, undefined);
+  assert.equal(Object.fromEntries(buildConfig(dir, { browserPairing: true })).PADOS_IDENTITY_SESSIONS_ENABLED, 'true');
+});
+
 test('credentials and secret-shaped values are refused', () => {
   const dir = home();
   assert.throws(() => buildConfig(dir, { dbPassword: 'hunter2' }), (e) => e.code === 'SECRET_REFUSED');
