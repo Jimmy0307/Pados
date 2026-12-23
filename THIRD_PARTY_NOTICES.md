@@ -9,6 +9,11 @@ PADOS vendors no third-party source code and modifies none. The full inventory i
 Inventory basis for this page: `requirements.lock` and `web/package-lock.json` at the AGPL relicensing commit
 (239 locked packages: 36 Python runtime, 4 npm bundled, the rest development/build only).
 
+The Windows setup program and the portable ZIP also carry programs of others: PostgreSQL and pgvector with their libraries
+(`packages/installer/POSTGRES_NOTICES.md`; two of them, libintl and libiconv, are under LGPL-2.1-or-later), Node.js (MIT) and
+the Microsoft Visual C++ runtime. `packages/installer/components.json` names the origin and SHA-256 of each file, and each build
+has an SBOM.
+
 ## AGPL-3.0 compatibility summary
 
 | License family | Where | Compatible with distributing PADOS under AGPL-3.0-only? |

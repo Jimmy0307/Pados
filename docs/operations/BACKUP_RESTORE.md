@@ -65,6 +65,9 @@ Restore a readable backup only from a place that nobody else can write to. An en
    pados restore --from FILE --suffix fromold --files-to /new/empty/folder
    ```
 
+   To use the copy at once, stop PADOS and give `--activate` instead of the two names: `pados restore --from FILE --activate`.
+   PADOS then migrates the copy if it is older, starts to use it, and keeps what it used before; `pados restore --switch-back`
+   exchanges the two again. Step 4 is done for you.
 3. The databases are created as `<name>_fromold` and the files go to the new folder. **Nothing that exists is replaced.**
 4. The command prints a few lines such as `PADOS_DB_NAME=…`. Put them into `config/pados.env` in place of the lines with the
    same names (in a checkout: `.env`). The restored databases already name the restored files, so keep the folder where it

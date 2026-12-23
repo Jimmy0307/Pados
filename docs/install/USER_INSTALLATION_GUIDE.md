@@ -1,5 +1,8 @@
 # Installing PADOS with npm
 
+> On Windows there is an easier way without Node.js and PostgreSQL: the [setup program](WINDOWS_INSTALLER.md)
+> ([Traditional Chinese](WINDOWS_INSTALLER.zh-TW.md)). This page is for npm and for your own PostgreSQL server.
+
 PADOS runs on your own machine. The npm package installs it, starts it and checks it. It does not install
 PostgreSQL, model runtimes or models for you, and it never connects to a cloud service on its own.
 
@@ -122,14 +125,16 @@ pados up
 ```
 
 `update` checks the database schema with the new version before switching. If the new version needs to migrate the
-database forward, `update` stops and asks first (it shows the pending changes and how to back up). In scripts, or to
-skip the question, back up and pass `--migrate` (or `--yes`):
+database forward, `update` stops and asks first; in scripts pass `--migrate` (or `--yes`). It then makes a backup in
+`PADOS_HOME/backups`, checks it, migrates, and starts the new version once. If a step fails, it puts the databases back and
+keeps the version you had (`UPDATE_ROLLED_BACK`). The backup needs `pg_dump` of PostgreSQL on your `PATH`, not older than the
+server. `--without-backup` skips it; then make your own first, because nothing can be put back:
 
 ```sh
 pg_dump -Fc -d pados_app -f pados_app.dump
 pg_dump -Fc -d pados_app_corpus -f pados_app_corpus.dump
 pg_dump -Fc -d pados_app_proof -f pados_app_proof.dump
-pados update --migrate
+pados update --migrate --without-backup
 ```
 
 `pados backup --to PATH` saves the databases together with your files, encrypted if you add `--encrypt`: see
@@ -137,7 +142,8 @@ pados update --migrate
 
 Without that confirmation nothing is migrated and the previous version stays active (`MIGRATION_CONSENT_REQUIRED`).
 The previous version stays installed: `pados update --rollback` goes back as long as the database schema still fits
-it; after a forward migration, going back means restoring the backup.
+it. After a forward migration use `pados update --rollback --with-backup`: the databases go back too, and what you added since
+is kept in databases with another name.
 
 ## Removing
 

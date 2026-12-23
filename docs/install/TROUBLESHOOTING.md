@@ -1,5 +1,8 @@
 # Troubleshooting the npm installation
 
+This page is also for the Windows setup program: run the commands below in the PADOS terminal (Start menu). The program is described in
+[WINDOWS_INSTALLER.md](WINDOWS_INSTALLER.md).
+
 Start with `pados doctor` (add `--json` for scripts). Every failure prints a cause, a suggested action and a code.
 Add `--debug` (or set `PADOS_DEBUG=1`) to see details and stack traces. Logs of the running service are in
 `PADOS_HOME/logs/pados-api.*.log` (the server) and `start-*.err.log` / `start-*.out.log` (what a start printed).
@@ -25,7 +28,14 @@ Add `--debug` (or set `PADOS_DEBUG=1`) to see details and stack traces. Logs of 
 | `MIGRATIONS_PENDING` | the schema is older than this version | `pados update --migrate` applies the migrations (on a fresh install, `pados init` initializes empty databases) |
 | `RUNTIME_RECORD_MISSING` | `pados init` found a configuration but no readable active-runtime record (deleted or corrupt); nothing was installed or activated | restore the record from a backup, or `pados init --adopt-runtime` to activate this CLI's runtime (existing data still migrates only with `--migrate`) |
 | `UPDATE_REQUIRED` | `pados init` was re-run on an existing installation with a CLI that ships a different runtime version; init never activates another runtime, and nothing was changed | `pados update` (checks migration compatibility first and asks before migrating) |
-| `MIGRATION_CONSENT_REQUIRED` | `pados update` or `pados init` needs to migrate existing data forward and was not confirmed (`pados update`: non-interactive run without `--migrate`/`--yes`, or "no" at the prompt; `pados init`: run without `--migrate`, where `--yes` only confirms disk use); nothing was migrated and the previous runtime stays active | back up both databases (`pg_dump -Fc -d <name> -f <name>.dump`, same for `<name>_corpus`), then `pados update --migrate` (or, from init, `pados init --migrate`); afterwards `--rollback` is refused for that database |
+| `MIGRATION_CONSENT_REQUIRED` | `pados update` or `pados init` needs to migrate existing data forward and was not confirmed (`pados update`: non-interactive run without `--migrate`/`--yes`, or "no" at the prompt; `pados init`: run without `--migrate`, where `--yes` only confirms disk use); nothing was migrated and the previous runtime stays active | back up both databases (`pg_dump -Fc -d <name> -f <name>.dump`, same for `<name>_corpus`), then `pados update --migrate` (or, from init, `pados init --migrate`). `pados update` makes and checks such a backup itself |
+| `UPDATE_ROLLED_BACK` | the migration or the first start of the new version failed; PADOS put the databases back and kept the version you had | start PADOS as usual; report the code in the message. Data written by the failed update is in databases named `<name>_later<time>` |
+| `UPDATE_NOT_UNDONE` | the update failed and the databases could not be put back | delete nothing. Free disk space, check that the database runs, then use the backup that the message names: `pados restore --from <backup> --activate` |
+| `UPDATE_BACKUP_FAILED` | the backup before the migration could not be made; nothing was changed | free disk space; check `pados doctor`; try again |
+| `DOWNGRADE_REFUSED` | this package is older than the installed version | install the newer one, or go back on purpose with `pados update --rollback` |
+| `PGVECTOR_MISSING` | your own PostgreSQL server does not have the pgvector extension | install pgvector for the major version of that server ([instructions](https://github.com/pgvector/pgvector#installation)), restart the server, run `pados doctor`. The Windows setup program brings a PostgreSQL that has it |
+| `PGVECTOR_NOT_ENABLED` | pgvector is installed, but your database role may not add it | an administrator of the server runs `CREATE EXTENSION vector;` in each PADOS database |
+| `PRIVATE_DATABASE_FAILED` | the database that PADOS manages could not be used; the code in the message says why | see "The private database" below |
 | `MIGRATIONS_INCOMPATIBLE` | the schema is newer than this version or foreign | use the matching version (`pados update --rollback` or reinstall it) or restore a backup |
 | `PORT_IN_USE` | another program (or PADOS) uses the API port | `pados status`; or `pados init --reconfigure --api-port <port>` |
 | `START_FAILED` | the service exited during startup | `pados doctor`; read the newest `logs/start-*.err.log`; rerun `pados up --debug` |
@@ -45,6 +55,22 @@ Add `--debug` (or set `PADOS_DEBUG=1`) to see details and stack traces. Logs of 
   `config/pados.env` and run `pados init --create-databases`. With a database on another computer this is expected.
 - `disk_pressure: STORAGE_PRESSURED` - less than 15 % of the volume is free after the reserve. PADOS keeps running and
   avoids growth; nothing is deleted.
+
+## The private database
+
+The Windows setup program brings its own PostgreSQL. It runs only while PADOS runs, only for this computer, and its data is in
+`PADOS_HOME/data/postgres/<major version>`. After a power loss it repairs itself at the next start; this can take minutes.
+
+| Code | What to do |
+|---|---|
+| `POSTGRES_COMPONENT_MISSING`, `POSTGRES_COMPONENT_INCOMPLETE`, `POSTGRES_COMPONENT_CHANGED` | run the setup program again; your data stays |
+| `POSTGRES_NOT_STARTED` | read `logs/postgres-setup.log` and the `log` folder in the database folder; often the disk is full or a security program blocks `postgres.exe` |
+| `POSTGRES_DATA_MISSING` | the database folder was moved or deleted. PADOS does not make an empty one in its place. Put it back, or restore a backup |
+| `POSTGRES_NEEDS_NORMAL_RIGHTS` | start PADOS once without "Run as administrator" |
+| `POSTGRES_PATH_NOT_SUPPORTED` | PostgreSQL cannot read the characters of this folder name; choose another `PADOS_HOME` |
+| `POSTGRES_OTHER_VERSION_PRESENT` | the data was made by another major version of PostgreSQL; use the PADOS version that made it, make a backup there, and restore it |
+
+If its password is lost from the credential store, PADOS makes a new one at the next start.
 
 ## Windows notes
 

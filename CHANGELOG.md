@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Windows setup program (0.1.0-alpha.2)
+
+- **New:** a setup program and a portable ZIP for Windows. They need no administrator rights, Node.js, Python or PostgreSQL. PADOS
+  brings a private PostgreSQL 18 with pgvector that only this computer can reach. The first start sets everything up and pairs the
+  browser without a code to copy. Not signed: check the SHA-256. Guide: `docs/install/WINDOWS_INSTALLER.md` (also in Chinese).
+- **Changed:** `pados update` makes and checks a backup before a migration, starts the new version once, and goes back by itself if
+  something fails. It compares the content of the two versions, so another build with the same version number is no longer called up
+  to date. An older package is refused. `--rollback --with-backup` also takes the databases back.
+- `pados restore --from BACKUP --activate` uses the restored copy at once; `--switch-back` returns to what was used before.
+- Passwords and keys can be kept in the Windows Credential Manager (Linux: libsecret, or a file that only you can read):
+  `pados secret set | list | rotate | remove`. Environment variables still come first. Existing installations are unchanged.
+- `pados remote setup` and `pados remote confirm`: registering a device for approvals no longer needs JSON by hand. A browser alone
+  still cannot register one. The page now shows a check code that you type at the terminal.
+- A PostgreSQL server without pgvector is reported as `PGVECTOR_MISSING` with instructions.
+- A version that was given out cannot be built again (`packages/released-versions.json`).
+
 ### Installed package
 
 - **Fixed:** an installation had no proof database, so no plan could be submitted, approved or run. `pados init` now makes

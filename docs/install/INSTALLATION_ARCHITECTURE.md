@@ -202,11 +202,22 @@ returns coded JSON (`{"ok": false, "code": ...}`) with the same rule.
    shows the pending lanes and the `pg_dump` backup advice. Without it (for example in a script) update refuses
    with `MIGRATION_CONSENT_REQUIRED`: nothing is migrated and the previous runtime stays active. `--no-migrate`
    always refuses;
-4. records `{version, previous, history}` in `runtime/current.json`.
+4. before a migration makes a backup of the databases in `PADOS_HOME/backups` and reads it again
+   (`pados.install.update_safety.save`); without a good backup nothing is migrated;
+5. starts the new version once on the configured port and stops it (skipped if another program has the port);
+6. records `{version, directory, previous, backup, refused, history}` in `runtime/current.json`.
+
+If the migration or the start fails, `update_safety.undo` restores the backup into new databases, exchanges the names, and keeps
+the changed ones as `<name>_later<time>`. The old runtime stays active and the digest of the refused one is remembered, so that
+the launcher does not try it at every start (`pados update` by hand does).
+
+**Same version, other content.** `update` compares the digest in the runtime manifest, not only the version. Another build with the
+same version is installed in `runtime/<version>+<digest>`. A lower version is refused (`DOWNGRADE_REFUSED`). The rule for numbers is
+in `docs/product/VERSIONING_POLICY.md`; `pack.js` enforces it with `packages/released-versions.json`.
 
 `pados update --rollback` re-activates the previous runtime only if its own `migrate --check` says the database is
 `CURRENT` for it; if the newer version migrated the schema forward, rollback is refused with
-`ROLLBACK_INCOMPATIBLE` and the instruction to restore a database backup. Database, semantic state, receipts,
+`ROLLBACK_INCOMPATIBLE`. `--with-backup` first takes the databases back to the backup of that update. Semantic state, receipts,
 configuration and artifacts are never modified by update except through the Alembic upgrade.
 
 ## 9. Licensing of the bundles (PC-H07)
@@ -262,3 +273,46 @@ line on stderr while one is set. Do not set them for normal use.
 |---|---|
 | `PADOS_CLI_DEV_PYTHON` + `PADOS_CLI_DEV_APP` | run PADOS with any interpreter and app directory instead of the installed, digest-verified runtime |
 | `PADOS_RUNTIME_PACKAGE_DIR` | use an extracted runtime package directory instead of the npm-installed one (its manifest is self-attested) |
+
+## 14. Windows setup program and portable ZIP
+
+`packages/installer/` builds both from the two npm packages, unchanged, plus three parts:
+
+```
+%LOCALAPPDATA%\Programs\PADOS\          chosen in the setup; the ZIP has the same content
+  package/     @pados-ai/runtime-win32-x64    cli/   @pados-ai/cli    node/   node.exe and its license
+  postgres/    PostgreSQL 18 with pgvector (component.json: pins and digest)
+  pados.cmd, PADOS Terminal.cmd, Start PADOS.cmd, Stop PADOS.cmd, pados.ico, README.txt, licenses
+  install.txt  version, app id and a PADOS_HOME other than the default; written by the setup, absent in the ZIP
+```
+
+**Parts.** `components.json` pins each download by address and SHA-256; none is in git. `build_postgres.py` takes the EnterpriseDB
+Windows archive (its programs must carry a valid signature of EnterpriseDB), removes what PADOS does not use, compiles pgvector from
+its pinned source with MSVC, and adds the Visual C++ runtime next to the programs. EnterpriseDB publishes no digest, so that pin was
+computed from the first download. The compiled `vector.dll` is not bit-identical between two builds; `component.json` records it.
+**A new part** (for example an engine for semantic search) gets an entry in `components.json`, a build script that writes
+`build/<name>/component.json` with its pins and tree digest, its name in `FOLDERS` of `build_installer.py`, and its folder in the
+four lists of `pados.nsi`. No such part exists yet.
+
+**Private database** (`pados.install.local_postgres`). One cluster per PADOS_HOME in `data/postgres/<major>`, listening on 127.0.0.1
+only, on a free port that is written to `pados.env`, `scram-sha-256` for every connection, with a random password for a role that is no
+superuser. `PADOS_DB_MANAGED=true` marks it. Every command that needs it starts it and stops it again; `up` leaves it running and
+`down` stops it. PADOS stops only the server whose data folder is its own; it never looks for a service. A server that a crash left
+behind is recovered by PostgreSQL itself. An update to another major version of PostgreSQL is not automatic yet.
+
+**Launcher** (`pados.install.desktop`). The Start menu entries run the packaged `pythonw.exe -I -B -m pados.install.desktop`. It does
+the first setup, the update after a new setup, the start and the pairing by running the `pados` command beside it, without
+`NODE_*`, `PYTHON*` and the development overrides. The pairing link is `/ui/operator.html#pair=<code>`: the code is valid once, for
+five minutes, needs the control token to be made, and is not sent to a server as part of the address; the page removes it from the
+address. The progress page is a loopback server with a random path that checks `Host` and accepts no input.
+
+**Setup** (`pados.nsi`, NSIS). For one account; it writes only its folder, the Start menu folder, one uninstall key below `HKCU`, and
+the optional shortcut for sign-in. It refuses a folder with foreign files, stops PADOS before an upgrade, moves the old program aside
+and puts it back if the copy fails. The uninstaller deletes only what the setup made, and data only on request. Neither the setup nor
+the programs are signed by PADOS. Signing needs a certificate of the owner and is not part of the build.
+
+**Credentials** (`pados.install.credentials`). Windows Credential Manager, or libsecret, or an owner-only file. Entries belong to one
+PADOS_HOME. The configuration refers to them as `secretref://os/<name>`. Environment variables come first, except for the password
+of the private database.
+
+**Acceptance.** `packages/installer/acceptance/run.py` installs into a new folder under a random app id and writes an evidence file.

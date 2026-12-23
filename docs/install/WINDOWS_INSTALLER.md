@@ -1,0 +1,126 @@
+# PADOS on Windows: the setup program
+
+[繁體中文](WINDOWS_INSTALLER.zh-TW.md)
+
+One file installs PADOS for your own Windows account. You need no administrator rights, and no Node.js, Python or
+PostgreSQL. PADOS brings its own copies and does not touch the ones you may have.
+
+You need Windows 10 or 11 (64-bit) and about 1 GB of free space for the program, plus your data and 2 GB in reserve.
+
+## Install
+
+1. Get `PADOS-Setup-<version>-x64.exe` and the SHA-256 value published with it.
+2. **Check the file. It is not signed.** Windows shows "Windows protected your PC" (SmartScreen) with an unknown publisher,
+   because PADOS has no code-signing certificate yet. That message says nothing about the content; the SHA-256 does. Open
+   the Terminal app in the folder of the file and compare:
+
+   ```
+   certutil -hashfile PADOS-Setup-<version>-x64.exe SHA256
+   ```
+
+   If the value differs, delete the file. If it is the same, start the file and choose **More info**, then **Run anyway**.
+3. Follow the setup. It asks for the folder, and whether PADOS starts when you sign in to Windows (off unless you choose it).
+   Keep the proposed folder if you can. Outside your user profile the setup accepts only a folder that does not exist yet.
+4. Leave **Start PADOS now** checked.
+
+On a computer that an organization manages, SmartScreen or another rule can forbid unsigned programs. Ask the people who
+manage it; do not go around the rule.
+
+## First start
+
+A page opens in your browser and shows what happens. The first start takes one or two minutes: PADOS makes its private
+database, its passwords and its settings. Then the page changes to PADOS, and this browser is already connected (paired).
+There is no code to copy.
+
+The connection link works once and only for five minutes. For another browser on this computer, choose **PADOS** in the Start
+menu while that browser is your default browser, or open the **PADOS terminal** and run `pados device pair`.
+
+## Every day
+
+| Start menu | What it does |
+|---|---|
+| PADOS | starts PADOS if necessary and opens it |
+| PADOS status | says whether it runs, its address, version and data folder |
+| Stop PADOS | stops PADOS and its database |
+| PADOS terminal | a window where the `pados` commands work, for example `pados doctor` |
+| Uninstall PADOS | see below |
+
+PADOS keeps running when you close the browser. It is reachable only from this computer.
+
+## A new version
+
+1. Start the new setup program. It stops PADOS, replaces the program and keeps your data.
+2. Choose **PADOS** in the Start menu. If the new version changes the format of your data, PADOS asks first. It then makes a
+   backup, reads it again to check it, changes the data and starts once as a test.
+3. If any of this fails, PADOS puts your data back and goes on with the version you had. The page shows the code.
+
+To go back later, stop PADOS and run one of these in the PADOS terminal:
+
+```
+pados update --rollback
+pados update --rollback --with-backup
+```
+
+The second one is for an update that changed your data: it also takes the databases back to the backup of that update. What
+you added since is kept in databases with another name, but PADOS no longer shows it. The backups of updates are in
+`%LOCALAPPDATA%\PADOS\backups`. PADOS does not delete them; delete old ones yourself when you need the space.
+
+## Backup and restore
+
+Stop PADOS, then in the PADOS terminal:
+
+```
+pados backup --to D:\Backups\pados-2026-12-24 --encrypt
+pados restore --from D:\Backups\pados-2026-12-24 --activate
+pados restore --switch-back
+```
+
+`restore --activate` puts the backup into new databases and a new folder, then uses those. Nothing you have now is deleted, and
+`--switch-back` returns to it. More: [Backup and restore](../operations/BACKUP_RESTORE.md).
+
+## Keys and passwords
+
+The password of the private database, the control token and the keys that you store are in the Windows Credential Manager
+(Control Panel, Credential Manager, Windows Credentials), under names that begin with `PADOS/`. They are encrypted for your
+account. A program that runs under your account can read them, as with every program that uses this store.
+
+```
+pados secret set OPENAI_API_KEY       asks for the value; it is not shown
+pados secret list                     names only
+pados secret rotate database          a new password for the private database
+pados secret remove OPENAI_API_KEY
+```
+
+An environment variable with the same name still comes first.
+
+## Approve results with this computer's Windows Hello
+
+Accepting a result needs a registered device. In the PADOS terminal run `pados remote setup`. It shows an access code once; keep it.
+Restart PADOS, open the address that the command printed, sign in and choose **Register this device**. The page shows a check
+code. Run `pados remote confirm`, type that code, and restart PADOS once more. A web page alone can never register a device; that
+is on purpose. Run `pados remote setup` again after you added a project.
+
+## Uninstall
+
+Use **Uninstall PADOS**, or the list of installed apps in Windows. Your data stays in `%LOCALAPPDATA%\PADOS`, and a later
+installation uses it again. The uninstaller deletes your data only if you check the box for it and confirm a second question.
+Backups in other folders are never deleted.
+
+## The portable ZIP
+
+`PADOS-<version>-windows-x64.zip` holds the same files. Unpack it into a folder of your user profile (other
+accounts of the computer can often change files elsewhere) and start `Start PADOS.cmd`. Stop with
+`Stop PADOS.cmd`. It makes no entry in the Start menu or the list of programs. Your data is also in `%LOCALAPPDATA%\PADOS`, so
+do not run it next to an installed PADOS.
+
+## Without questions
+
+```
+PADOS-Setup-<version>-x64.exe /S [/AUTOSTART=yes] [/HOME=data folder] [/D=program folder]
+"<program folder>\uninstall.exe" /S [/DELETEDATA=yes]
+```
+
+`/D` must be last and takes no quotation marks. The setup returns 0 when it is done and 2 when it refused; then the version you
+had is still there.
+
+If something does not work: [Troubleshooting](TROUBLESHOOTING.md).

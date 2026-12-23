@@ -25,7 +25,7 @@ RECEIPT + VALIDATION + CAS = ACCEPTANCE
 | Human presence | `POST /remote/v1/approvals/{ref}/step-up/{challenge_id}/verify` | WebAuthn assertion with user verification -> single-use proof |
 | Approve / reject | `POST /remote/v1/approvals/{ref}/{approve,reject}` | consumed step-up proof -> `control_approvals` decision -> ResultReceipt -> `StateProofService.commit_result` (CAS) |
 | Lineage graph | `GET /remote/v1/jobs/{run_id}/graph` | rebuildable Work Graph projection (never authority) |
-| Device enrolment | `POST /remote/v1/presence/enrollment-options`, `/presence/enrollment-descriptor` | returns a public descriptor only; enrolment is an operator edit of the actor row |
+| Device enrolment | `POST /remote/v1/presence/enrollment-options`, `/presence/enrollment-descriptor` | returns a public descriptor only; enrolment is confirmed at the terminal: `pados remote confirm` |
 | Upload | `POST /remote/v1/uploads`, `GET /remote/v1/uploads/{id}` | PADOS staging area (STAGED / QUARANTINED) |
 | Node status | `GET /remote/v1/nodes` | compute-node visibility projection (health only) |
 | Home Base summary | `GET /remote/v1/home-base` | version, network model, guard status |
@@ -37,7 +37,12 @@ enforce this.
 
 ## Enabling
 
-Remote mode is off unless `PADOS_REMOTE_CONFIG` points to a JSON file:
+For approvals on this computer no file has to be written by hand. `pados remote setup` makes the configuration (this computer
+only), the access proof and the setting, and prints the address. In the page choose "Register this device"; it shows a check code.
+`pados remote confirm` asks for that code at the terminal and then adds the device; restart PADOS afterwards. `pados remote show` lists the
+devices and `pados remote remove-devices` removes them. A browser can only ask: it waits at most ten minutes and changes nothing.
+
+Remote mode is off unless `PADOS_REMOTE_CONFIG` points to a JSON file. For another address than this computer you write it:
 
 ```json
 {
@@ -61,7 +66,7 @@ Remote mode is off unless `PADOS_REMOTE_CONFIG` points to a JSON file:
 `presence` names the WebAuthn relying party (RP ID and the exact origins the browser may present).
 Without it, every approval and rejection fails closed (`APPROVAL_PRESENCE_NOT_CONFIGURED`).
 `presence_credentials` hold public keys only; obtain a descriptor from the PWA ("Register this
-device for approvals") and add it to the actor row yourself — the endpoint never changes the
+device for approvals") and add it with `pados remote confirm`, or to the actor row yourself — the endpoint never changes the
 configuration. The enrolment challenge is server-held, single-use, actor-bound and expires in 180 s.
 Attestation statements are not verified (`attestation_verified: false`), so the user-verification flag is
 the authenticator's own claim: confirm out of band that the descriptor came from the intended device
