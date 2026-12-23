@@ -213,7 +213,7 @@ class ExclusiveSession:
             time.sleep(0.5)
         if not inventory.listens(psutil.Process(self._server.pid), runtime.port):
             raise ExclusiveError("RUNTIME_PORT_TAKEN_BY_ANOTHER_PROGRAM")
-        self._verify(backend)
+        self._state = self.store.save(replace(self._state, served=self._verify(backend, endpoint)))
         return RunningModel(endpoint, runtime.model, round(time.monotonic() - started, 2))
 
     def _end_server(self) -> bool:
@@ -227,7 +227,7 @@ class ExclusiveSession:
         except subprocess.TimeoutExpired:
             return False
 
-    def _verify(self, backend: LlamaCppServerBackend) -> None:
+    def _verify(self, backend: LlamaCppServerBackend, endpoint: str) -> control.Served:
         """Ready means: the server we started serves the configured file with the configured context."""
         try:
             state = backend.state()
@@ -237,7 +237,10 @@ class ExclusiveSession:
             raise ExclusiveError("RUNTIME_SERVES_ANOTHER_MODEL")
         if state.context_window is None or state.context_window < self.config.runtime.context_tokens:
             raise ExclusiveError("RUNTIME_CONTEXT_MISMATCH")
+        if len(state.model_ids) != 1:
+            raise ExclusiveError("RUNTIME_SERVES_ANOTHER_MODEL")
         self.receipt["context_tokens"] = state.context_window
+        return control.Served(endpoint, state.model_ids[0], self.config.runtime.model, state.context_window)
 
     def _finish(self, exc: BaseException | None) -> None:
         assert self._state is not None

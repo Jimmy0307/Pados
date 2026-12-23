@@ -54,6 +54,12 @@ Control Center references it from the owner's provider setup.
 | `max_context_tokens` | Upper bound checked before a call. |
 | `policy` | `max_classification` (default `PUBLIC`; `RESTRICTED` is refused) and `execution_enabled` (default `false`: health and discovery only). |
 
+For a public API in the OpenAI format nobody has to write this file: **Add a cloud API** on the page **AI models &
+connections** (`POST /control/provider-templates/openai-compatible`, control token only) makes it from the address, the window
+and the **name** of the environment variable with the key. The file goes to the owner's settings, the connection is off, and
+nothing is contacted. The address must be public `https`; the highest level is `INTERNAL`; the key itself is refused.
+A chat call is sent once, because these services do not promise that a repeated key has no second effect.
+
 JSON paths are a small closed language: `a.b`, `a[0]`, `a[*].id`. Any credential-looking value anywhere in the file
 refuses the whole contract (`GATEWAY_CONTRACT_CONTAINS_SECRET`).
 

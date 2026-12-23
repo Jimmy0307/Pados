@@ -40,7 +40,7 @@ PROOF = "pados_ci_rc2_proof"
 MIGRATION = "pados_fc_migration_ci"   # migration suites require a pados_fc_migration_* database
 DATABASES = (OPS, D4, RESIDUAL, PROOF, MIGRATION)
 # Minimum passing tests per suite (the RC2 acceptance counts), so a silently shrunken suite fails the gate.
-MIN_TESTS = {"d1-binding": 199, "d4-handoff": 98, "residual": 25, "proof-lane": 30, "p6-11": 7, "migration": 38}
+MIN_TESTS = {"d1-binding": 212, "d4-handoff": 98, "residual": 25, "proof-lane": 30, "p6-11": 7, "migration": 38}
 # The pytest paths of each suite. The runtime lane registry repeats them (``suite_paths``) and the lane reader
 # checks every suite report against them, so one suite's report cannot stand in for another's.
 SUITE_PATHS: dict[str, tuple[str, ...]] = {
@@ -58,6 +58,7 @@ SUITE_PATHS: dict[str, tuple[str, ...]] = {
                    "tests/integration/test_memory_desk_postgres.py",
                    "tests/integration/test_vault_postgres.py",
                    "tests/integration/test_chat_continuation_postgres.py",
+                   "tests/integration/test_chat_cloud_postgres.py",
                    "tests/integration/test_workspace_planning_postgres.py",
                    "tests/integration/test_workspace_transfer_postgres.py"),
     # SEC-9 (model call outside the routing transaction) uses the D4 handoff database.

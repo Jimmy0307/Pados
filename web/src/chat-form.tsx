@@ -4,15 +4,18 @@
 import { useEffect, useMemo, useState, type FormEvent, type KeyboardEvent, type ReactElement } from "react";
 import type { ChatModel, ContextMode, ModelChoice } from "./chat-api";
 import { reasonKey } from "./chat-view";
+import type { Task } from "./ai-options-api";
 import type { ControlAuth } from "./control-auth";
 import { HttpError } from "./http";
 import { useT } from "./i18n";
 import { listDocuments as listKnowledge, type KnowledgeDocument } from "./knowledge-api";
+import { ModelAdvice } from "./model-advice";
 import { listDocuments } from "./product-api";
 import { useLoad } from "./product-load";
 import { Blocked, Empty, Failed, Loading } from "./product-ui";
 
 export type Ask = { question: string; choice: ModelChoice };
+export type CloudAsk = { question: string; mode: ContextMode; documents: string[]; knowledge_documents: string[]; task: Task };
 const MODES: ContextMode[] = ["SEARCH", "SELECTED", "OFF"];
 const MAX_DOCUMENTS = 20;
 const QUESTION_MAX = 16_000;
@@ -21,26 +24,29 @@ const keyOf = (model: ChatModel) => `${model.provider_id}|${model.model_ref}`;
 export type ChatFormProps = {
   auth: ControlAuth; projectId: string; classification: string; models: ChatModel[]; busy: boolean; blocked: boolean;
   onSend: (ask: Ask) => Promise<boolean>; onChoice: (choice: ModelChoice | null, changed: boolean) => void; onOpenModels: () => void;
+  onCloud: (ask: CloudAsk) => void;
 };
 
-export function ChatForm({ auth, projectId, classification, models, busy, blocked, onSend, onChoice, onOpenModels }: ChatFormProps): ReactElement {
+export function ChatForm({ auth, projectId, classification, models, busy, blocked, onSend, onChoice, onOpenModels, onCloud }: ChatFormProps): ReactElement {
   const t = useT();
   const usable = models.filter((item) => item.usable);
   const [picked, setPicked] = useState("");
+  const [task, setTask] = useState<Task>("QUESTION");
   const [mode, setMode] = useState<ContextMode>("SEARCH");
   const [documents, setDocuments] = useState<string[]>([]);
   const [knowledge, setKnowledge] = useState<string[]>([]);
   const [fallback, setFallback] = useState(false);
   const [question, setQuestion] = useState("");
   const [changed, setChanged] = useState(false); // whether the person chose these settings or they are the defaults
-  const model = usable.find((item) => keyOf(item) === picked) ?? usable[0];
+  const model = usable.find((item) => keyOf(item) === picked) ?? usable.find((item) => item.measured); // a gateway is never the default: its data leaves this computer
   const choice = useMemo<ModelChoice | null>(() => model ? { provider_id: model.provider_id, model_ref: model.model_ref, mode,
     documents: mode === "SELECTED" ? documents : [], knowledge_documents: mode === "SELECTED" ? knowledge : [], fallback } : null, [model?.provider_id, model?.model_ref, mode, documents, knowledge, fallback]);
   useEffect(() => { onChoice(choice, changed); }, [choice, changed]);
-  if (!choice || !model) {
+  if (!usable.length) {
     return <><Blocked message={t("chat.model.none")} next={t("chat.model.none.next")}><button className="control-button" type="button" onClick={onOpenModels}>{t("chat.model.open")}</button></Blocked><Unusable models={models} /></>;
   }
-  const ready = !busy && !blocked && question.trim().length > 0 && (mode !== "SELECTED" || documents.length + knowledge.length > 0);
+  const typed = !busy && !blocked && question.trim().length > 0 && (mode !== "SELECTED" || documents.length + knowledge.length > 0);
+  const ready = typed && choice !== null;
   async function submit(event?: FormEvent): Promise<void> {
     event?.preventDefault();
     if (ready && choice && await onSend({ question: question.trim(), choice })) setQuestion((now) => now === question ? "" : now); // what was typed meanwhile stays
@@ -51,12 +57,15 @@ export function ChatForm({ auth, projectId, classification, models, busy, blocke
   return <form className="chat-form" onSubmit={(event) => void submit(event)} aria-label={t("chat.question")}>
     <label className="chat-field">{t("chat.question")}<textarea className="control-input" name="question" rows={3} maxLength={QUESTION_MAX} placeholder={t("chat.question.placeholder")}
       value={question} onKeyDown={onKey} onChange={(event) => setQuestion(event.target.value)} /></label>
-    <div className="product-actions"><button className="control-button product-primary" type="submit" disabled={!ready}>{t(busy ? "chat.sending" : "chat.send")}</button></div>
+    <div className="product-actions"><button className="control-button product-primary" type="submit" disabled={!ready}>{t(busy ? "chat.sending" : "chat.send")}</button>
+      <button className="control-button" type="button" disabled={!typed} onClick={() => onCloud({ question: question.trim(), mode, documents: mode === "SELECTED" ? documents : [],
+        knowledge_documents: mode === "SELECTED" ? knowledge : [], task })}>{t("cloud.open")}</button></div>
     <div className="provider-form" onChange={() => setChanged(true)}>
-      <label>{t("chat.model")}<select className="control-input" name="chat-model" value={keyOf(model)} onChange={(event) => setPicked(event.target.value)}>
+      <label>{t("chat.model")}<select className="control-input" name="chat-model" value={model ? keyOf(model) : ""} onChange={(event) => setPicked(event.target.value)}>
+        {!model && <option value="">{t("chat.model.choose")}</option>}
         {usable.map((item) => <option key={keyOf(item)} value={keyOf(item)}>{item.model} · {item.provider_name}</option>)}</select>
-        <small>{t(model.measured ? "chat.model.measured" : "chat.model.gateway")}</small>
-        {model.streaming === false && <small>{t("chat.model.wholeAnswer")}</small>}</label>
+        {model && <small>{t(model.measured ? "chat.model.measured" : "chat.model.gateway")}</small>}
+        {model?.streaming === false && <small>{t("chat.model.wholeAnswer")}</small>}</label>
       <label>{t("chat.context")}<select className="control-input" name="chat-context" value={mode} onChange={(event) => setMode(event.target.value as ContextMode)}>
         {MODES.map((item) => <option key={item} value={item}>{t(`chat.context.${item}`)}</option>)}</select>
         <small>{t("chat.classification", { level: classification })}</small></label>
@@ -64,6 +73,7 @@ export function ChatForm({ auth, projectId, classification, models, busy, blocke
     {mode === "SELECTED" && <DocumentPicker auth={auth} projectId={projectId} chosen={documents} onChange={(chosen) => { setDocuments(chosen); setChanged(true); }} />}
     {mode === "SELECTED" && <KnowledgePicker auth={auth} projectId={projectId} chosen={knowledge} onChange={(chosen) => { setKnowledge(chosen); setChanged(true); }} />}
     {usable.length > 1 && <label className="chat-check"><input type="checkbox" checked={fallback} onChange={(event) => { setFallback(event.target.checked); setChanged(true); }} /> {t("chat.fallback")}</label>}
+    <ModelAdvice auth={auth} projectId={projectId} question={question} task={task} onTask={setTask} onUse={(providerId, modelRef) => { setPicked(`${providerId}|${modelRef}`); setChanged(true); }} />
     <Unusable models={models} />
   </form>;
 }

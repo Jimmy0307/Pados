@@ -38,6 +38,7 @@ GATEWAY_KIND = "enterprise_gateway"
 NATIVE_KIND = "llama_cpp_native"
 ProviderKind = Literal["ollama", "llama_cpp", "llama_cpp_native", "openai_compatible", "mlx_openai_compatible",
                        "enterprise_gateway"]
+SESSION_PROVIDER_ID = "exclusive-session"  # the model of a running exclusive session; never a setup entry
 Requirement = Literal["STRUCTURED_OUTPUT", "TEXT_SUMMARY", "TEXT_CHAT"]
 
 
@@ -207,6 +208,8 @@ def _closed_code(exc: ValidationError) -> str:
 def parse_settings(document: dict[str, Any]) -> ProviderSettings:
     if any(looks_like_secret(text) for text in _strings(document)):
         raise SetupError("PROVIDER_SETTINGS_CONTAIN_KEY_VALUE")
+    if document.get("provider_id") == SESSION_PROVIDER_ID:
+        raise SetupError("PROVIDER_ID_RESERVED")
     try:
         return ProviderSettings.model_validate(document)
     except ValidationError as exc:

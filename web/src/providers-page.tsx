@@ -5,6 +5,7 @@
 // server decides and nothing here can make a model usable.
 import { useState, type ReactElement } from "react";
 import { formatDate } from "./api";
+import { AddCloudApi } from "./cloud-provider";
 import { hasControlAuth, isOperatorAuth, type ControlAuth } from "./control-auth";
 import { isSessionLost } from "./identity";
 import { useT } from "./i18n";
@@ -41,6 +42,7 @@ export function ProvidersPage({ auth, onSessionLost }: Access): ReactElement {
     {overview.data && overview.data.providers.map((provider) => <ProviderCard key={provider.provider_id} auth={auth} onSessionLost={onSessionLost}
       provider={provider} revision={overview.data?.setup_revision ?? 0} onChanged={overview.reload} />)}
     {overview.data && <AddProvider auth={auth} taken={overview.data.providers.map((item) => item.provider_id)} revision={overview.data.setup_revision} onChanged={overview.reload} />}
+    {overview.data && <AddCloudApi auth={auth} taken={overview.data.providers.map((item) => item.provider_id)} revision={overview.data.setup_revision} onChanged={overview.reload} />}
     {overview.data && <CatalogAndAuthorizations overview={overview.data} />}
   </>;
 }
@@ -66,11 +68,12 @@ export function ProviderCard({ auth, onSessionLost, provider: initial, revision,
     }
   }
   const gateway = provider.kind === "enterprise_gateway";
+  const session = provider.source === "exclusive_session"; // it comes and goes with the session, so nothing here changes it
   const operator = isOperatorAuth(auth);
   const summary = governedSummary(provider);
   const reach = provider.reachability;
   return <section className="control-card provider-card" data-testid={`provider-${provider.provider_id}`} aria-label={provider.display_name}>
-    <div className="control-row"><h2>{provider.display_name}</h2><span className="control-muted">{provider.kind} · {t(provider.source === "setup" ? "providers.source.setup" : "providers.source.settings")}</span></div>
+    <div className="control-row"><h2>{provider.display_name}</h2><span className="control-muted">{provider.kind} · {t(session ? "providers.source.exclusive" : provider.source === "setup" ? "providers.source.setup" : "providers.source.settings")}</span></div>
     <div className="provider-levels">
       <div><span className="control-eyebrow">{t("providers.level.reach")}</span>
         <Tone tone={reachTone(reach.state)} text={t(reachKey(reach.state))} testId="reach-state" />
@@ -91,10 +94,10 @@ export function ProviderCard({ auth, onSessionLost, provider: initial, revision,
         onClick={() => void act("test", async () => (await diagnoseProvider(auth, provider.provider_id, false)).provider)}>{busy === "test" ? t("providers.testing") : t("providers.test")}</button>
       {gateway && <button className="control-button" type="button" disabled={Boolean(busy) || !provider.enabled} title={t("providers.testProbe.help")}
         onClick={() => void act("probe", async () => (await diagnoseProvider(auth, provider.provider_id, true)).provider)}>{busy === "probe" ? t("providers.testing") : t("providers.testProbe")}</button>}
-      {(provider.enabled || operator) && <button className="control-button" type="button" disabled={Boolean(busy)}
+      {!session && (provider.enabled || operator) && <button className="control-button" type="button" disabled={Boolean(busy)}
         onClick={() => void act("toggle", async () => { const r = await toggleProvider(auth, provider.provider_id, !provider.enabled, revision); onChanged(); return r.provider; })}>
         {provider.enabled ? t("providers.disable") : t("providers.enable")}</button>}
-      {operator && <button className="control-button" type="button" disabled={Boolean(busy)} onClick={() => { setEditing(!editing); setSaved(null); }}>{t("providers.edit")}</button>}
+      {operator && !session && <button className="control-button" type="button" disabled={Boolean(busy)} onClick={() => { setEditing(!editing); setSaved(null); }}>{t("providers.edit")}</button>}
     </div>
     {!operator && <p className="control-muted" data-testid="operator-only">{t("providers.operatorOnly")}</p>}
     {gateway && <p className="control-muted">{t("providers.testProbe.help")}</p>}

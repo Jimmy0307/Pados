@@ -63,6 +63,7 @@ class Demand:
     memory_mib: int = 0  # 0 when the model is already loaded
     free_mib: int | None = None  # GPU and RAM together, as last observed; None: not checked
     exclusive: bool = False  # a measurement: no other call may use the GPU at the same time
+    endpoint: str | None = None  # of a runtime on this machine; decides whether a running exclusive session admits it
 
 
 @dataclass(frozen=True)
@@ -104,9 +105,15 @@ def _parse(document: Any) -> tuple[Ticket, ...]:
 
 class ReservationBook:
     def __init__(self, path: Path, limits: Limits | None = None, *, exclusive: Callable[[], bool] = lambda: False,
+                 admitted: Callable[[Demand], bool] = lambda _: False,
                  clock: Callable[[], float] = time.time, alive: Callable[[int, float], bool] = process_alive) -> None:
         self.path, self.limits = path, limits or Limits()
-        self._exclusive, self._clock, self._alive = exclusive, clock, alive
+        self._exclusive, self._admitted, self._clock, self._alive = exclusive, admitted, clock, alive
+
+    def _check_session(self, demand: Demand) -> None:
+        """While an exclusive session holds the machine, only the model it runs may be called."""
+        if self._exclusive() and not self._admitted(demand):
+            raise ReservationRefused(EXCLUSIVE_ACTIVE)
 
     def _load(self) -> tuple[Ticket, ...]:
         """Every ticket whose owner still runs and whose lease has not ended."""
@@ -159,14 +166,13 @@ class ReservationBook:
         loading = sum(t.memory_mib for t in neighbours if t.model != ticket.model)
         return free_mib is not None and bool(neighbours) and loading + ticket.memory_mib > free_mib
 
-    def _try_start(self, ticket: Ticket, free_mib: int | None) -> Ticket | None:
-        if self._exclusive():
-            raise ReservationRefused(EXCLUSIVE_ACTIVE)
+    def _try_start(self, ticket: Ticket, demand: Demand) -> Ticket | None:
+        self._check_session(demand)
         with store_lock(self.path):
             tickets = self._load()
             if all(t.ticket_id != ticket.ticket_id for t in tickets):
                 raise ReservationRefused(QUEUE_TIMEOUT)
-            if self._blocked(ticket, tickets, free_mib):
+            if self._blocked(ticket, tickets, demand.free_mib):
                 return None
             now = self._clock()
             started = replace(ticket, state=ACTIVE, started_at=now,
@@ -183,12 +189,11 @@ class ReservationBook:
                 wait_seconds: float | None = None) -> Iterator[Ticket]:
         """Wait for a place, hold it for the block, always give it back. Raises ``ReservationRefused``."""
         stop = cancel or CancelToken()
-        if self._exclusive():
-            raise ReservationRefused(EXCLUSIVE_ACTIVE)
+        self._check_session(demand)
         ticket = self._enqueue(demand)
         try:
             deadline = time.monotonic() + min(self.limits.wait_seconds, wait_seconds or self.limits.wait_seconds)
-            while (started := self._try_start(ticket, demand.free_mib)) is None:
+            while (started := self._try_start(ticket, demand)) is None:
                 if time.monotonic() >= deadline:
                     raise ReservationRefused(QUEUE_TIMEOUT)
                 if stop.wait(POLL_SECONDS):

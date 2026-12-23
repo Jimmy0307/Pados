@@ -10,6 +10,7 @@ import { useT } from "./i18n";
 import { useLoad } from "./product-load";
 import { Completed, Disabled, Empty, Failed, Loading, Section } from "./product-ui";
 import { listPrices, priceFrom, readCapacity, readUsage, removePrice, savePrice, type Price, type UsageTotal } from "./runtime-api";
+import { SpendingPanel } from "./spending-panel";
 
 type Access = { auth: ControlAuth; onSessionLost?: (error: unknown) => void };
 const REFRESH_MS = 5000;
@@ -41,6 +42,7 @@ export function UsagePage({ auth, onSessionLost }: Access): ReactElement {
             <td>{count(call.input_tokens)} <BasisNote basis={call.input_basis} /> / {count(call.output_tokens)} <BasisNote basis={call.output_basis} /></td><td>{seconds(call.duration_ms)}</td>
             <td>{call.cost === null ? t("usage.cost.unknown") : <>{call.currency} {amount(call.cost)} <BasisNote basis={call.cost_basis} /></>}</td></tr>)}</tbody></table></div>}</Section></>}
     <Prices auth={auth} />
+    <Section title={t("spending.title")} testId="spending-section"><SpendingPanel auth={auth} /></Section>
   </>;
 }
 

@@ -3,7 +3,9 @@
 
 SESSION SCOPES (``src/pados/identity/scopes.py``): a paired browser may read, open a conversation, ask, stop and ask
 again. None of these can run a tool, change a project or approve anything, and the model must already be authorized for
-the project by a person at the terminal. Deleting a conversation destroys a record and stays with the control token.
+the project by a person at the terminal. Approving a cloud offer sends one question to a model that was authorized the
+same way, which a paired browser may also choose directly; the offer adds the reason, the cost and an audit record.
+Deleting a conversation destroys a record and stays with the control token.
 
 The stream is a view of a saved answer, not the answer itself. It can be opened late, twice or not at all.
 """
@@ -28,6 +30,9 @@ from pados.control.product_errors import ProductControlError
 
 LIVE_SECONDS, SAVED_SECONDS, BEAT_SECONDS = 0.08, 0.5, 10.0
 MAX_STREAM_SECONDS = 60.0  # then the browser reconnects, which checks its session again
+
+
+Task = Literal["QUESTION", "SUMMARY", "EXTRACTION", "REASONING", "CODE"]
 
 
 class NewConversation(BaseModel):
@@ -74,6 +79,24 @@ class UseSummary(BaseModel):
 
 class Question(ModelRequest):
     question: str = Field(min_length=1, max_length=32_000)
+    idempotency_key: str = Field(min_length=8, max_length=80)
+
+
+class CloudQuestion(BaseModel):
+    """A question that no local model could answer: a new one, or one asked before (``message_id`` of a failed answer)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    question: str = Field(default="", max_length=32_000)
+    message_id: str | None = Field(default=None, max_length=40)
+    mode: Literal["OFF", "SELECTED", "SEARCH"] = "OFF"
+    documents: list[Annotated[str, Field(max_length=400)]] = Field(default_factory=list, max_length=20)
+    knowledge_documents: list[UUID] = Field(default_factory=list, max_length=20)
+    task: Task | None = None
+
+
+class CloudApproval(CloudQuestion):
+    offer_id: str = Field(pattern=r"^[0-9a-f]{64}$")
     idempotency_key: str = Field(min_length=8, max_length=80)
 
 
@@ -144,6 +167,22 @@ def register_chat_routes(app: FastAPI, service: ChatService, *, control_auth: An
     @app.get("/control/chat/models")
     def chat_models(project_id: Annotated[str, Query(max_length=40)], _: ControlAuth) -> object:
         return run(lambda: service.models(project_id))
+
+    @app.get("/control/chat/model-suggestion")
+    def chat_model_suggestion(project_id: Annotated[str, Query(max_length=40)], _: ControlAuth, task: Task = "QUESTION",
+                              context_tokens: Annotated[int, Query(ge=0, le=2_000_000)] = 0,
+                              interactive: bool = True) -> object:
+        return run(lambda: service.suggest(project_id, task=task, context_tokens=context_tokens, interactive=interactive))
+
+    @app.post("/control/chat/conversations/{conversation_id}/cloud-offer")
+    def chat_cloud_offer(conversation_id: str, payload: CloudQuestion, _: ControlAuth) -> object:
+        return run(lambda: service.offers.offer(conversation_id, payload.model_dump(mode="json")))
+
+    @app.post("/control/chat/conversations/{conversation_id}/cloud-approval")
+    def chat_cloud_approval(conversation_id: str, payload: CloudApproval, _: ControlAuth) -> object:
+        request = payload.model_dump(mode="json", exclude={"offer_id", "idempotency_key"})
+        return run(lambda: {"message": service.offers.approve(conversation_id, offer_id=payload.offer_id,
+                                                              client_key=payload.idempotency_key, request=request)})
 
     @app.get("/control/chat/conversations")
     def chat_conversations(project_id: Annotated[str, Query(max_length=40)], _: ControlAuth) -> object:

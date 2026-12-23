@@ -25,6 +25,7 @@ from pados.logging_config import get_logger
 from pados.runtime_plane.calls import CIRCUIT_OPEN, CallFailed, CallResult, run_call
 from pados.runtime_plane.plan import CallPlan
 from pados.runtime_plane.reservations import ReservationBook
+from pados.runtime_plane.spending_guard import SpendingGuard
 from pados.runtime_plane.tokens import estimate_tokens
 from pados.runtime_plane.usage import ESTIMATED, Quantity, UsageRecord, record_usage
 
@@ -56,6 +57,7 @@ class Generation:
     sessions: SessionFactory
     book: ReservationBook
     permitted: Callable[[str, CallPlan, Prompt], bool]
+    spending: SpendingGuard
     cancel: CancelToken = field(default_factory=CancelToken)
     state: str = "QUEUED"
     done: threading.Event = field(default_factory=threading.Event)
@@ -111,14 +113,10 @@ class Generation:
         except CallFailed as exc:
             if self.text or self.cancel.cancelled or not exc.code.startswith(_FALLBACK):
                 raise
-            other = next(iter(self.fallbacks(self.plan)), None)
+            other = self._other()
             if other is None:
                 raise
             failed = self.plan
-            try:
-                self.prompt = self.rebuild(other)
-            except QuestionTooLong:
-                raise exc from None
             self._record_usage(None, exc.code)
             self.plan, self.state, self._started, self._sent = other, "QUEUED", None, False
             shown = {**other.view(), "fallback_from": {"model": failed.model, "code": exc.code}}
@@ -126,11 +124,21 @@ class Generation:
                 store.switch_model(session, self.message_id, model=shown, context=self.prompt.context)
         return self._attempt()
 
+    def _other(self) -> CallPlan | None:
+        """The most suitable other model whose window can hold the question. Its prompt replaces the present one."""
+        for other in self.fallbacks(self.plan):
+            try:
+                self.prompt = self.rebuild(other)
+            except QuestionTooLong:
+                continue
+            return other
+        return None
+
     def _attempt(self) -> CallResult:
         return run_call(self.plan, self.prompt.messages, book=self.book, cancel=self.cancel,
                         purpose=purpose_of(self.prompt.context),
                         call_id=self.message_id, on_start=self._begin, on_text=self._append,
-                        on_sent=self._mark_sent, before_send=self._check)
+                        on_sent=self._mark_sent, before_send=self._check, spending=self.spending)
 
     def _save_loop(self) -> None:
         saved: tuple[str, str] | None = None

@@ -184,8 +184,14 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     ("POST", "/control/chat/conversations"): _RECONCILE,
     ("DELETE", "/control/chat/conversations/{conversation_id}"): _STATE,
     ("POST", "/control/chat/conversations/{conversation_id}/messages"): _KEY,
+    ("POST", "/control/chat/conversations/{conversation_id}/cloud-offer"): _NO_WRITE,  # looks and sends nothing
+    ("POST", "/control/chat/conversations/{conversation_id}/cloud-approval"): _KEY,  # one approval, one call
     ("POST", "/control/chat/conversations/{conversation_id}/continue"): _KEY,
     ("POST", "/control/chat/conversations/{conversation_id}/summary"): _STATE,  # once; the same text again changes nothing
     ("POST", "/control/chat/messages/{message_id}/cancel"): _STATE,
     ("POST", "/control/chat/messages/{message_id}/retry"): _KEY,
+    # A limit is one value per gateway: the same limit again, or removing one that is gone, changes nothing.
+    ("PUT", "/control/spending-limits"): _STATE,
+    ("DELETE", "/control/spending-limits"): _STATE,
+    ("POST", "/control/provider-templates/openai-compatible"): _STATE,  # guarded by the setup revision
 }
