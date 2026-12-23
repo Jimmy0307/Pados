@@ -14,7 +14,7 @@ from pados.enterprise.classification import DataClassification
 from pados.project_knowledge.errors import KnowledgeError
 from pados.work_kinds import inputs, registry
 from pados.work_kinds.inputs import InputRefused
-from pados.work_kinds.pictures import ProjectPictures
+from pados.work_kinds.pictures import ProjectPictures, discard
 from pados.work_management import launch, transfer
 from pados.worker import service as worker
 from pados.worker.prompt import ModelWindow
@@ -102,6 +102,11 @@ def test_a_wrong_choice_is_refused(project: Path, raw: list[Any], code: str) -> 
                                       reader=Reader(), pictures=lambda: source(project)))
 
 
+def test_a_picture_on_its_side_is_refused_before_anybody_approves(project: Path) -> None:
+    (project / "side.jpg").write_bytes(jpeg(orientation=6))
+    refused("PICTURE_LIES_ON_ITS_SIDE", lambda: asked(project, "side.jpg"))
+
+
 def test_the_level_of_a_known_file_counts_and_an_unknown_answer_refuses(project: Path) -> None:
     values = asked(project, "plan.png", levels=Levels("KNOWLEDGE_NOT_CONFIGURED"))
     stricter = Levels({values["pictures"][0]["sha256"]: DataClassification.CONFIDENTIAL})
@@ -120,6 +125,21 @@ def test_the_step_gets_a_clean_copy_of_the_same_file(tmp_path: Path, project: Pa
     refused("WORK_PICTURES_DO_NOT_FIT", lambda: worker._model_prompt(handoff, {"route_payload": {}}, ModelWindow(2500, 700)))
     (handoff.parent / "pictures" / "1.jpg").write_bytes(png())
     refused("WORK_PICTURE_CHANGED", lambda: worker.step_inputs.step_pictures(handoff))
+
+
+def test_the_copies_go_when_the_job_ended(tmp_path: Path, project: Path) -> None:
+    handoff = _job(tmp_path, project, asked(project, "photos/pump.jpg", "plan.png"))
+    record = handoff.parent / "inputs.json"
+    copies = handoff.parent / "pictures"
+    (copies / "mine.txt").write_text("x", encoding="utf-8")
+    assert discard(record) is False and [item.name for item in copies.iterdir()] == ["mine.txt"]
+    (copies / "mine.txt").unlink()
+    assert discard(record) is True and not copies.exists() and record.is_file()
+    assert discard(record) is True and (project / "plan.png").is_file()
+
+
+def test_the_approval_says_that_the_model_is_chosen_later(project: Path) -> None:
+    assert "authorized for this project and known to see pictures" in launch.input_lines(_step(asked(project, "plan.png")))[-1]
 
 
 def test_a_file_that_changed_since_the_approval_ends_the_step(tmp_path: Path, project: Path) -> None:

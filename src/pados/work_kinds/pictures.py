@@ -3,6 +3,7 @@
 
 ``found``     what a request freezes of one file: its path, the digest of the file and of the copy a model would get.
 ``stored``    writes those copies for one job, after both digests were compared again.
+``discard``   removes them when the job ended.
 ``of_job``    the copies of one job for the model call, each with the digest that was written.
 """
 from __future__ import annotations
@@ -14,7 +15,7 @@ from typing import Any, Protocol
 
 from pados.config import Settings
 from pados.enterprise.classification import DataClassification
-from pados.pictures.contract import Picture, PictureRefused, verified
+from pados.pictures.contract import MAX_PICTURES, Picture, PictureRefused, verified
 from pados.pictures.intake import Received, read_file, receive
 from pados.project_knowledge.errors import KnowledgeError
 from pados.work_kinds.refusal import InputRefused
@@ -68,6 +69,21 @@ class ProjectPictures:
             (folder / FOLDER / name).write_bytes(received.picture.data)
             kept.append({**item, "file": name})
         return kept
+
+
+def discard(inputs_file: Path) -> bool:
+    """Remove the copies of one job. Only files with the names that ``stored`` gives are touched, and no link."""
+    folder = inputs_file.parent / FOLDER
+    if folder.is_symlink() or folder.is_junction() or not folder.is_dir():
+        return not folder.exists()
+    try:
+        for number in range(1, MAX_PICTURES + 1):
+            for suffix in _SUFFIX.values():
+                (folder / f"{number}{suffix}").unlink(missing_ok=True)
+        folder.rmdir()
+    except OSError:
+        return False
+    return True
 
 
 def of_job(inputs_file: Path) -> tuple[Picture, ...]:

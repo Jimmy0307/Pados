@@ -31,6 +31,7 @@ from pados.work_management.goals import GoalCreate
 from pados.work_management.request_runs import WorkAsk
 from tests.integration.test_rc2_approval_binding_postgres import session  # noqa: F401
 from tests.integration.test_work_management_postgres import Desk, _set_steps, desk, refused  # noqa: F401
+from pados.worker.service import record_job_event
 from tests.pictures.picture_samples import png
 from tests.work_kinds.test_picture_inputs import Levels as NoLevels
 from tests.work_kinds.test_work_kinds import Reader
@@ -296,6 +297,14 @@ def test_an_approved_kind_makes_checked_files(asker: Asker, tmp_path: Path) -> N
     Path(path).write_text("changed", encoding="utf-8")
     refused("ARTIFACT_INTEGRITY_MISMATCH",
             lambda: outputs.read_output(asker.session, tmp_path / "artifacts", job_id, "8d-report.md"))
+    copies = tmp_path / "artifacts" / "worker_jobs" / job_id / "pictures"  # whichever way a job ends, its copies go
+    for ended in ("JOB_SUCCEEDED", "JOB_FAILED", "JOB_BLOCKED", "JOB_TIMED_OUT", "JOB_CANCELLED"):
+        copies.mkdir()
+        (copies / "1.png").write_bytes(png())
+        record_job_event(asker.session, job_id, asker.desk.project_id, "JOB_QUEUED", {})
+        assert copies.is_dir()  # it will run again and needs them
+        record_job_event(asker.session, job_id, asker.desk.project_id, ended, {})
+        assert not copies.exists() and (copies.parent / "inputs.json").is_file()
 
 
 def test_pictures_are_asked_for_approved_and_drafted_like_a_summary(asker: Asker, tmp_path: Path) -> None:

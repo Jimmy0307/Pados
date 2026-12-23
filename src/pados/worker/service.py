@@ -69,6 +69,7 @@ from pados.worker.schemas import (
 LOGGER = logging.getLogger("pados.worker.service")
 _LOG = get_logger("pados.worker")
 NON_TERMINAL_JOB_STATUSES = frozenset({"ROUTED", "QUEUED", "RUNNING", "VALIDATING"})
+_JOB_ENDED = frozenset({"JOB_SUCCEEDED", "JOB_FAILED", "JOB_BLOCKED", "JOB_TIMED_OUT", "JOB_CANCELLED"})
 # RC2 EXEC-1: a selected worker this process cannot execute for the route is refused, never left ROUTED.
 ROUTE_HAS_NO_EXECUTOR = "ROUTE_HAS_NO_EXECUTOR"
 
@@ -91,6 +92,8 @@ def _event(session: Session, job_id: str, project_id: str, event_type: str, payl
             "payload_json": json.dumps(payload, sort_keys=True),
         },
     )
+    if event_type in _JOB_ENDED:
+        step_inputs.forget_pictures(session, job_id)
 
 
 def record_job_event(

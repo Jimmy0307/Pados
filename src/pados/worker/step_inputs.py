@@ -19,15 +19,17 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from pados.enterprise.classification import parse_classification
+from pados.logging_config import get_logger
 from pados.pictures.contract import Picture
 from pados.pictures.cost import estimate_pictures
 from pados.project_knowledge.service import KnowledgeService
 from pados.work_kinds import inputs
-from pados.work_kinds.pictures import ProjectPictures, of_job
+from pados.work_kinds.pictures import ProjectPictures, discard, of_job
 from pados.work_kinds.registry import kind_of_command
 from pados.work_kinds.runner import OUTPUTS
 from pados.worker.prompt import ModelWindow
 
+_LOG = get_logger("pados.worker.step_inputs")
 OUTPUT_PREFIX = "output:"
 MANIFEST = "output_manifest.json"
 MIN_TEXT_TOKENS = 1_000  # beside pictures, for the objective and the request
@@ -68,6 +70,14 @@ def prepare_inputs(session: Session, settings: Any, *, job: Mapping[str, Any], b
 def step_pictures(handoff_path: Path) -> tuple[Picture, ...]:
     """The pictures of the step whose handoff this is, each checked against its digest."""
     return of_job(handoff_path.parent / inputs.INPUTS_FILE)
+
+
+def forget_pictures(session: Session, job_id: str) -> None:
+    """A job that ended needs its copies no more. Its record of inputs keeps their paths and digests."""
+    path = session.execute(text("SELECT path FROM worker_job_artifacts WHERE job_id = CAST(:id AS uuid) "
+                                "AND artifact_type = 'inputs' ORDER BY created_at LIMIT 1"), {"id": job_id}).scalar()
+    if path is not None and not discard(Path(str(path))):
+        _LOG.warning("worker.pictures_not_removed", job_id=job_id)
 
 
 def room_beside(window: ModelWindow, pictures: tuple[Picture, ...]) -> ModelWindow:

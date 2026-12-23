@@ -79,6 +79,9 @@ def input_lines(step: Step) -> list[str]:
     lines = inputs.summary(kind, values)
     if kind.runs is Runs.LOCAL_MODEL:
         lines += [f"The model reads only the beginning of: {title}" for title in inputs.left_out(values)]
+    if kind.kind_id == registry.DESCRIBE:
+        lines.append("No model is named here: when the step runs, PADOS takes a model on this computer that is authorized "
+                     "for this project and known to see pictures. The result names it.")
     return lines
 
 
