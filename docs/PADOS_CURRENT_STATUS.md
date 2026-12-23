@@ -30,3 +30,7 @@ Current P6.6 status: `COMPLETED`
 P6.7 status: `COMPLETED`
 
 P6.8 status: `UNBLOCKED_FOR_OBSIDIAN_CONTROL_SURFACE`
+
+P6.8 as built: SQL-to-Markdown export, ZIP, import of edits as proposals, and a desktop plugin (refresh notes, list open
+decisions, submit a work request). Not built: Canvas from the new export, approvals inside Obsidian, a mobile plugin.
+See `docs/product/MEMORY_AND_OBSIDIAN_GUIDE_zh-TW.md`.
