@@ -17,6 +17,8 @@ from pados.install import backup, backup_crypto, backup_encrypted, backup_target
 from pados.install.backup import BackupError, Tools
 from pados.install.backup_crypto import KdfCost
 
+# Characters that are ordinary in a Linux file name must not make a finished backup impossible to restore.
+EVIDENCE = "evidence.json" if os.name == "nt" else "evidence 10:30 a\\\\b.json"
 pytestmark = pytest.mark.skipif(not os.environ.get("PADOS_FC_MIGRATION_TEST_DATABASE"),
                                 reason="set PADOS_FC_MIGRATION_TEST_DATABASE (a disposable loopback server)")
 TOOLS = Tools(os.environ.get("PADOS_PG_BIN"))
@@ -38,7 +40,7 @@ def installation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Se
     names = {"operational_database_name": f"bk_op_{mark}", "corpus_database_name": f"bk_co_{mark}"}
     store = tmp_path / "artifacts"
     (store / "ab").mkdir(parents=True)
-    (store / "ab" / "evidence.json").write_text('{"kept": true}', encoding="utf-8")
+    (store / "ab" / EVIDENCE).write_text('{"kept": true}', encoding="utf-8")
     monkeypatch.setenv("PADOS_CORPUS_RUNTIME_ARTIFACT_ROOT", str(tmp_path / "absent"))
     settings = base.model_copy(update={**names, "artifact_root": str(store), "product_database_name": "",
                                        "db_name": names["operational_database_name"],
@@ -68,7 +70,7 @@ def test_a_set_round_trips_into_new_databases_and_a_new_directory(installation: 
     assert _sql(installation, restored["databases"]["corpus"], "select obj_description('notes'::regclass)") == [
         "a\nSET transaction_timeout = 0;\nb"]
     assert _sql(installation, installation.operational_database_name, "select body from notes") == []
-    assert (tmp_path / "back" / "artifacts" / "ab" / "evidence.json").read_text(encoding="utf-8") == '{"kept": true}'
+    assert (tmp_path / "back" / "artifacts" / "ab" / EVIDENCE).read_text(encoding="utf-8") == '{"kept": true}'
     with pytest.raises(BackupError, match="^RESTORE_DATABASE_EXISTS$"):
         backup.restore(installation, tmp_path / "set", suffix="r1", files_to=tmp_path / "again", tools=TOOLS)
     with pytest.raises(BackupError, match="^RESTORE_DIRECTORY_EXISTS$"):
@@ -133,13 +135,13 @@ def test_an_encrypted_backup_round_trips_with_either_key(installation: Settings,
                                       tools=TOOLS, cost=COST)
     assert (created["databases"], created["files"], created["encrypted"]) == (["operational", "corpus"], 1, True)
     assert [path.name for path in target.parent.iterdir()] == ["set.padosbackup"]
-    assert _files_with(target.parent, b"evidence.json", b"operational", b"alembic", b"memory 0", b"kept") == []
+    assert _files_with(target.parent, EVIDENCE.encode(), b"operational", b"alembic", b"memory 0", b"kept") == []
     for mark, secret in (("p1", OWNER), ("k1", backup_crypto.recovery_secret(key))):
         restored = backup_encrypted.restore(installation, target, secret, suffix=mark, files_to=tmp_path / mark, tools=TOOLS)
         assert _sql(installation, restored["databases"]["corpus"], "select body from notes") == ["memory 1"]
         assert _sql(installation, restored["databases"]["corpus"], "select obj_description('notes'::regclass)") == [
             "a\nSET transaction_timeout = 0;\nb"]
-        assert (tmp_path / mark / "artifacts" / "ab" / "evidence.json").read_text(encoding="utf-8") == '{"kept": true}'
+        assert (tmp_path / mark / "artifacts" / "ab" / EVIDENCE).read_text(encoding="utf-8") == '{"kept": true}'
         assert _sql(installation, "postgres", "select description from pg_shdescription where description like 'pados%'") == []
     assert list(private.iterdir()) == []
 

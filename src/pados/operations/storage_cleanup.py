@@ -36,7 +36,7 @@ from pados.lifecycle.purge import (
 )
 from pados.lifecycle.retention import DataKind
 from pados.logging_config import get_logger
-from pados.operability.log_settings import legacy_logs, log_policy
+from pados.operability.log_settings import log_policy, old_logs
 from pados.operability.logfiles import segments
 
 SCHEMA = "pados.operations.storage-cleanup.v1"
@@ -66,13 +66,13 @@ def _scopes(settings: Settings) -> tuple[list[PurgeScope], list[Path]]:
     return [scope for scope in scopes if scope.root.is_dir()], protected
 
 
-def _removable_logs(directory: Path) -> frozenset[str]:
+def _removable_logs(settings: Settings) -> frozenset[str]:
     """Closed segments and the files of earlier versions; the segment a component writes to now is not among them."""
     closed: dict[str, list[str]] = {}
-    for segment in segments(directory):
+    for segment in segments(log_policy(settings).directory):
         closed.setdefault(segment.component, []).append(segment.path.name)
     return frozenset([name for names in closed.values() for name in names[:-1]]
-                     + [path.name for path in legacy_logs(directory)])
+                     + [path.name for path in old_logs(settings)])
 
 
 def _plan(settings: Settings, moment: datetime) -> PurgePlan:
@@ -87,7 +87,7 @@ def _plan(settings: Settings, moment: datetime) -> PurgePlan:
         raise CleanupRefused(getattr(error, "code", "STORAGE_CLEANUP_REFUSED")) from error
     except OSError as error:
         raise CleanupRefused("STORAGE_CLEANUP_UNREADABLE") from error
-    logs = _removable_logs(log_policy(settings).directory)
+    logs = _removable_logs(settings)
     kept = tuple(item for item in plan.items if item.scope_id != _LOGS or item.relpath in logs)
     own = replace(plan, items=kept)
     return replace(own, plan_hash=own.compute_hash())

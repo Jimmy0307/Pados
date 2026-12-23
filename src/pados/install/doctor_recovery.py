@@ -95,7 +95,10 @@ def check_interrupted_restore(settings: Settings, *, reachable: bool) -> dict[st
                         "A restore did not finish, or it still runs. Your own databases were not touched.",
                         "when no restore runs: delete the listed temporary folders (they hold readable data), drop the "
                         "listed databases (dropdb NAME), and restore again", databases=databases, temporary=scripts)
-    unfinished = list_sets(backup_root(settings))["unfinished"]
+    roots = [backup_root(settings)]
+    if settings.cold_storage_root:
+        roots.append(Path(settings.cold_storage_root).expanduser().resolve())
+    unfinished = [str(root / name) for root in roots for name in list_sets(root)["unfinished"]]
     if unfinished:
         return _finding("interrupted_restore", "WARNING", "BACKUP_INTERRUPTED", "A backup did not finish, or it still runs.",
                         "when no backup runs: delete the listed files and make a new backup", files=unfinished)

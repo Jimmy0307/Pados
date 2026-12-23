@@ -130,10 +130,12 @@ class Spool:
             with exclusive_lock(self.directory / _LOCK):
                 if sum(path.stat().st_size for path in self._files()) + len(data) > self.limit * share:
                     raise OSError("the audit spool is full")
-                flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+                flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
                 descriptor = os.open(self.directory / _ACTIVE, flags, 0o600)
                 try:
                     start = os.fstat(descriptor).st_size
+                    if start and os.lseek(descriptor, -1, os.SEEK_END) >= 0 and os.read(descriptor, 1) != b"\n":
+                        data = b"\n" + data  # a crash cut the last line off; it must not swallow this one
                     if os.write(descriptor, data) != len(data):
                         os.ftruncate(descriptor, start)
                         raise OSError("the audit spool was not written")

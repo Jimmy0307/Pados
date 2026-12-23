@@ -32,6 +32,7 @@ MANIFEST = "backup-manifest.json"
 SEAL = "backup-manifest.sha256"  # the manifest's own digest, so an edited manifest is noticed
 SCHEMA = "pados.backup-set.v1"
 _LANE = backup_targets.NAME
+_WINDOWS = os.name == "nt"
 
 
 def lanes_of(settings: Settings, present: frozenset[str]) -> tuple[dict[str, str], list[str]]:
@@ -39,11 +40,15 @@ def lanes_of(settings: Settings, present: frozenset[str]) -> tuple[dict[str, str
     lanes = {"operational": settings.operational_database_name, "corpus": settings.corpus_database_name}
     if settings.product_database_name:
         lanes["proof"] = settings.product_database_name
+    absent = []
     if settings.db_name not in lanes.values():
         if settings.db_name not in present and "db_name" not in settings.model_fields_set:
-            return lanes, [settings.db_name]
-        lanes["default"] = settings.db_name
-    return lanes, []
+            absent = [settings.db_name]
+        else:
+            lanes["default"] = settings.db_name
+    if not all(_LANE.fullmatch(name) for name in lanes.values()):  # restore would refuse the finished backup
+        raise BackupError("BACKUP_DATABASE_NAME_NOT_SUPPORTED")
+    return lanes, absent
 
 
 def databases_of(settings: Settings) -> frozenset[str]:
@@ -164,8 +169,10 @@ def _write_set(settings: Settings, client: Tools, root: Path, stores: dict[str, 
 
 def _safe(root: Path, relative: str) -> Path:
     parts = PurePosixPath(relative)
-    if parts.is_absolute() or ".." in parts.parts or "\\" in relative or ":" in relative:
+    if parts.is_absolute() or ".." in parts.parts:
         raise BackupError("BACKUP_MANIFEST_INVALID")
+    if _WINDOWS and ("\\" in relative or ":" in relative):  # ordinary characters elsewhere, a path or a stream here
+        raise BackupError("BACKUP_NAME_NOT_ALLOWED_ON_WINDOWS")
     return root.joinpath(*parts.parts)
 
 

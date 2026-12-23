@@ -147,3 +147,8 @@ def test_settings_lead_to_a_directory_and_refuse_useless_limits(tmp_path: Path, 
     assert log_status(settings).segments[0].component == "api"
     with pytest.raises(ValueError):
         Settings(_env_file=None, PADOS_LOG_FILES=1)
+
+
+def test_a_directory_the_owner_chose_offers_no_files_of_other_programs(tmp_path: Path) -> None:
+    (tmp_path / "server-1.log").write_text("not ours", encoding="utf-8")
+    assert log_status(Settings(_env_file=None, PADOS_LOG_DIR=str(tmp_path))).other_files == ()

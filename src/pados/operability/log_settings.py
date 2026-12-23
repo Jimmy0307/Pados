@@ -38,9 +38,14 @@ def legacy_logs(directory: Path) -> tuple[Path, ...]:
     return tuple(sorted(found))
 
 
+def old_logs(settings: Settings) -> tuple[Path, ...]:
+    """Logs of earlier versions. Those never wrote to ``PADOS_LOG_DIR``, where such names belong to other programs."""
+    return () if settings.log_dir else legacy_logs(log_policy(settings).directory)
+
+
 def log_status(settings: Settings) -> LogStatus:
     policy = log_policy(settings)
-    return LogStatus(policy, tuple(segments(policy.directory)), legacy_logs(policy.directory))
+    return LogStatus(policy, tuple(segments(policy.directory)), old_logs(settings))
 
 
 def server_log(component: str, settings: Settings) -> AbstractContextManager[SegmentWriter]:

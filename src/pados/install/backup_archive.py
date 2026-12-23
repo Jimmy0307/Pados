@@ -31,7 +31,11 @@ class Entry:
 
 def add(sink: Sink, name: str, blocks: Iterable[bytes]) -> dict[str, Any]:
     """Write one entry; returns its manifest line."""
-    encoded, digest, size = name.encode("utf-8"), hashlib.sha256(), 0
+    try:
+        encoded = name.encode("utf-8", "surrogateescape")  # Linux allows names that are not UTF-8
+    except UnicodeEncodeError:
+        raise BackupError("BACKUP_FILE_NAME_NOT_SUPPORTED") from None
+    digest, size = hashlib.sha256(), 0
     if not 0 < len(encoded) <= _MAX_NAME:
         raise BackupError("BACKUP_FILE_NAME_TOO_LONG")
     sink.write(_LENGTH.pack(len(encoded)) + encoded)
@@ -88,7 +92,7 @@ def entries(chunks: Iterator[bytes]) -> Iterator[Entry]:
     reader = _Reader(chunks)
     while not reader.at_end():
         try:
-            name = reader.take(reader.length(_MAX_NAME)).decode("utf-8")
+            name = reader.take(reader.length(_MAX_NAME)).decode("utf-8", "surrogateescape")
         except UnicodeDecodeError:
             raise BackupError("BACKUP_FORMAT_INVALID") from None
         blocks = reader.blocks()

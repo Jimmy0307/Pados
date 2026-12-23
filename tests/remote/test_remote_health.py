@@ -31,10 +31,10 @@ def test_a_database_that_does_not_answer_makes_the_listener_not_ready(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def down(_settings: object) -> object:
-        raise ConnectionError("host=10.1.2.3 password=hunter2hunter2")
+        raise ConnectionError("host=192.0.2.3 password=hunter2hunter2")
 
     monkeypatch.setattr(remote_health, "system_health", down)
     s = build_slice(tmp_path)
     answer = s.client.get("/remote/v1/health", headers=s.owner_headers)
     assert answer.status_code == 503 and answer.json()["status"] == "NOT_READY"
-    assert "hunter2" not in answer.text and "10.1.2.3" not in answer.text
+    assert "hunter2" not in answer.text and "192.0.2.3" not in answer.text

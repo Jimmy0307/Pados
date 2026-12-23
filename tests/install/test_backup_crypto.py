@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import struct
+from pathlib import Path
 
 import pytest
 
@@ -169,3 +170,42 @@ def test_secrets_never_render() -> None:
     opened = crypto.unlock(io.BytesIO(SEALED), OWNER)
     assert "correct" not in repr(OWNER) and opened.data_key.hex() not in repr(opened)
     assert repr(opened.data_key) not in repr(opened)
+
+
+def _with_first_copy(change: dict[str, object]) -> bytes:
+    first = START - 2 * crypto.KEY_AREA_BYTES
+    area = json.loads(SEALED[first:first + crypto.KEY_AREA_BYTES].rstrip(b"\0"))
+    area["slots"][0] |= change
+    changed = crypto._canonical(area).ljust(crypto.KEY_AREA_BYTES, b"\0")
+    return SEALED[:first] + changed + SEALED[first + crypto.KEY_AREA_BYTES:]
+
+
+@pytest.mark.parametrize("change", [{"iterations": 0}, {"salt": "00" * 16}])
+def test_a_copy_that_reads_well_but_does_not_open_leaves_the_other_one_in_use(change: dict[str, object]) -> None:
+    assert _read(_with_first_copy(change)) == BODY
+
+
+def test_a_passphrase_change_never_overwrites_the_only_copy_that_opens(tmp_path: Path,
+                                                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "b"
+    path.write_bytes(_with_first_copy({"salt": "00" * 16}))
+
+    def stops(_descriptor: int) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(crypto.os, "fsync", stops)
+    with path.open("r+b") as handle, pytest.raises(KeyboardInterrupt):
+        crypto.rekey(handle, crypto.unlock(handle, OWNER), crypto.passphrase("another long passphrase"), cost=COST)
+    first, second = START - 2 * crypto.KEY_AREA_BYTES, START - crypto.KEY_AREA_BYTES
+    data = path.read_bytes()
+    assert data[second:START] == SEALED[second:START] and data[first:second] != SEALED[first:second]
+    # A write that power loss cut off inside the first copy does not matter: the second still opens.
+    assert _read(data[:first + 100] + b"\0" * (crypto.KEY_AREA_BYTES - 100) + data[second:]) == BODY
+
+
+@pytest.mark.parametrize("data", [crypto.MAGIC + struct.pack(">I", 4096) + b"[" * 4096,
+                                  SEALED[:START - 2 * crypto.KEY_AREA_BYTES] + b"[" * 2 * crypto.KEY_AREA_BYTES])
+def test_deeply_nested_json_is_damage_and_not_a_crash(data: bytes) -> None:
+    assert not crypto.looks_complete(io.BytesIO(data))
+    with pytest.raises(BackupError):
+        _read(data)

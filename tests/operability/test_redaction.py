@@ -13,6 +13,7 @@ from pados.operability.redaction import (
 )
 
 S = "Zq7" + "xK9mW2vB4nR8tL1p"  # the part that must never appear
+KEY_BEGIN = "-----BEGIN " + "RSA PRIVATE KEY-----"  # in two parts: the secret scan reads this file too
 JWT = "eyJ" + "hbGciOiJub25l" + "." + S + "." + S
 
 
@@ -23,8 +24,11 @@ JWT = "eyJ" + "hbGciOiJub25l" + "." + S + "." + S
     f"Set-Cookie: session={S}; HttpOnly", "sk-" + S, "ghp_" + S, "github_pat_" + S, "xoxb-" + S, JWT,
     f"postgresql+psycopg://pados:{S}@127.0.0.1:5432/pados", f"https://{S}@example.test/x",
     f"GET /identity/callback?code={S}&state={S} HTTP/1.1", f"https://s3.test/o?X-Amz-Signature={S}&a=1",
-    f"-----BEGIN RSA PRIVATE KEY-----\n{S}\n{S}\n-----END RSA PRIVATE KEY-----", f"passphrase={S}", f"pwd = {S}",
+    f"{KEY_BEGIN}\n{S}\n{S}\n-----END RSA PRIVATE KEY-----", f"passphrase={S}", f"pwd = {S}",
     f"refresh-token={S}&next=1", f"recovery_key: {S}",
+    f"PGPASSWORD={S}", f"MYSQL_PWD={S}", f"pados_session={S}", f"__Host-pados_actor={S}", f"pados_oidc_preauth={S}",
+    f"sessionid={S}", f"pg_dump --password {S}", f"--api-key {S}", f"password=abc,{S}", f"password=abc&{S}", f"password=({S})",
+    f"postgresql://u:ab/{S}@host/d", f"postgresql://u:ab@{S}@host/d",
 ])
 def test_the_secret_goes_and_the_context_detector_agrees(text: str) -> None:
     result = redact_text(f"before {text} \nafter")
@@ -36,6 +40,7 @@ def test_the_secret_goes_and_the_context_detector_agrees(text: str) -> None:
     "input_tokens=512 max_tokens: 4096", "token: null", "password = none", "the passphrase was refused",
     "secret_ref=secretref://env/OPENAI_API_KEY", "http://127.0.0.1:8000/health?limit=5", "BACKUP_KEY_REFUSED",
     "sha256:" + "ab" * 32, "C:\\data\\pados\\logs", "basic setup",
+    "http://127.0.0.1:8000/a?at=me@home", "f(token=None, x=1)", "pados_session_expired", "--passphrase-file key.txt",
 ])
 def test_ordinary_text_stays_as_it_is(text: str) -> None:
     assert redact_text(text) == text
@@ -84,7 +89,7 @@ def test_an_event_keeps_its_own_fields() -> None:
     assert event == {"event": f"call failed: {REDACTED}", "api_key": REDACTED, "status": 500}
 
 
-@pytest.mark.parametrize("piece", ["token=", "a:b@", "://", "eyJ", "password\"", "x-", "a_b_c_", "-----BEGIN PRIVATE KEY-----"])
+@pytest.mark.parametrize("piece", ["token=", "a:b@", "://", "eyJ", "password\"", "x-", "a_b_c_", KEY_BEGIN])
 def test_long_hostile_text_is_handled_quickly(piece: str) -> None:
     started = time.perf_counter()
     result = redact_text(piece * (4 * MAX_TEXT // len(piece)))

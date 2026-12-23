@@ -162,11 +162,74 @@
       "reason": "systemd unit names (user@<uid>.service), not addresses"
     },
     {
-      "path": "src/pados/install/backup.py",
+      "path": "src/pados/install/backup_cli.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Parameter and field names of the backup key handling; no value in the source"
+    },
+    {
+      "path": "src/pados/install/backup_crypto.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Parameter and field names of the backup key handling; no value in the source"
+    },
+    {
+      "path": "src/pados/install/backup_encrypted.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Parameter and field names of the backup key handling; no value in the source"
+    },
+    {
+      "path": "src/pados/install/backup_keys.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Parameter and field names of the backup key handling; no value in the source"
+    },
+    {
+      "path": "src/pados/install/backup_process.py",
       "rules": [
         "secret_like"
       ],
       "reason": "Hands the configured database password to pg_dump by variable; no value in the source"
+    },
+    {
+      "path": "tests/install/test_backup_crypto.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic passphrases of throwaway backups"
+    },
+    {
+      "path": "tests/operability/test_logfiles.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic secret-shaped value that the test expects to be redacted"
+    },
+    {
+      "path": "tests/operability/test_redaction.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic secret-shaped values that the tests expect to be redacted"
+    },
+    {
+      "path": "tests/operations/test_operations_control_routes.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "The synthetic control token of the identity test harness"
+    },
+    {
+      "path": "tests/remote/test_remote_health.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic secret-shaped value that the test expects not to be shown"
     },
     {
       "path": "tests/exclusive_inference/test_exclusive_inference.py",

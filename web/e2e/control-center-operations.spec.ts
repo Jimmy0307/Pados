@@ -35,7 +35,7 @@ async function openOperations(page: Page, server: Server): Promise<void> {
       { name: "operational_database", required: true, status: "OK", reason: null, latency_ms: 3 },
       { name: "learning_outcome_store", required: false, status: "FAILED", reason: "LEARNING_STORE_UNREADABLE", latency_ms: null }] } });
     if (name === "summary") return reply({ status: "ok", logs: { directory: "/synthetic/logs", max_bytes: 10485760, max_files: 5, limit_per_component_bytes: 52428800,
-      components: [{ component: "api", files: 2, bytes: 2048 }], earlier_files: 2, settings: ["PADOS_LOG_DIR"] },
+      components: [{ component: "api", files: 2, bytes: 2048 }], earlier_files: 2, settings: ["PADOS_LOG_DIR", "PADOS_LOG_MAX_BYTES", "PADOS_LOG_FILES"] },
       metrics: { endpoint: "/metrics", format: "Prometheus text 0.0.4", declared: 9, samples: 12, rejected: 0 } });
     if (name === "storage") return reply({ status: "ok", policy_status: "DEFAULTS", projects: [{ project_id: "p1", name: "Synthetic", document_bytes: 2048, evidence_bytes: 1024,
       used_bytes: 3072, budget_bytes: 1024, state: "OVER_BUDGET" }], evidence_without_known_job_bytes: 0, truncated: false,

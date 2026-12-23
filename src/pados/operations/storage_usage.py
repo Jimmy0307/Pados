@@ -72,13 +72,14 @@ def _documents(root_path: str, workspace: Path | None) -> int | None:
 def project_usage(session: Session, settings: Settings, budget: StorageBudget) -> dict[str, Any]:
     projects = session.execute(text("SELECT id::text, name, root_path FROM projects ORDER BY name, id LIMIT :limit"),
                                {"limit": _MAX_PROJECTS + 1}).all()
-    jobs = session.execute(text("SELECT id::text, project_id::text FROM worker_jobs ORDER BY created_at DESC "
-                                "LIMIT :limit"), {"limit": _MAX_JOBS + 1}).all()
-    owner = {str(job): str(project) for job, project in jobs}
     evidence: dict[str, int] = {}
     unassigned = 0
     folder = artifact_root(settings) / "worker_jobs"
-    for path in (sorted(folder.iterdir()) if folder.is_dir() else ()):
+    paths = sorted(folder.iterdir()) if folder.is_dir() else []
+    jobs = session.execute(text("SELECT id::text, project_id::text FROM worker_jobs WHERE id::text = ANY(:names)"),
+                           {"names": [path.name for path in paths[:_MAX_JOBS]]}).all()
+    owner = {str(job): str(project) for job, project in jobs}
+    for path in paths[:_MAX_JOBS]:
         size = _measure(path)["bytes"] or 0
         project = owner.get(path.name)
         if project is None:
@@ -96,7 +97,7 @@ def project_usage(session: Session, settings: Settings, budget: StorageBudget) -
                      "used_bytes": used, "budget_bytes": limit, "state": _budget_state(used, limit)})
     return {"projects": sorted(rows, key=lambda row: -row["used_bytes"]),
             "evidence_without_known_job_bytes": unassigned,
-            "truncated": len(projects) > _MAX_PROJECTS or len(jobs) > _MAX_JOBS}
+            "truncated": len(projects) > _MAX_PROJECTS or len(paths) > _MAX_JOBS}
 
 
 def duplicates(roots: list[Path]) -> dict[str, Any]:

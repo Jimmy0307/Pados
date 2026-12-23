@@ -96,7 +96,7 @@ def test_equal_files_are_reported_and_a_remote_model_server_is_not_asked(tmp_pat
     def never(_url: str) -> bytes:
         raise AssertionError("asked a server on another computer")
 
-    away = storage_usage._ollama(Settings(_env_file=None, OLLAMA_BASE_URL="http://10.0.0.9:11434"), never)
+    away = storage_usage._ollama(Settings(_env_file=None, OLLAMA_BASE_URL="http://192.0.2.9:11434"), never)
     assert away["status"] == "NOT_THIS_COMPUTER"
     local = storage_usage._ollama(Settings(_env_file=None, OLLAMA_BASE_URL="http://127.0.0.1:11434"),
                                   lambda _url: b'{"models": [{"size": 7}, {"size": 5}]}')

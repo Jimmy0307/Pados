@@ -111,6 +111,9 @@ pg_dump -Fc -d pados_app_corpus -f pados_app_corpus.dump
 pados update --migrate
 ```
 
+`pados backup --to PATH` saves the databases together with your files, encrypted if you add `--encrypt`: see
+[Backup and restore](../operations/BACKUP_RESTORE.md).
+
 Without that confirmation nothing is migrated and the previous version stays active (`MIGRATION_CONSENT_REQUIRED`).
 The previous version stays installed: `pados update --rollback` goes back as long as the database schema still fits
 it; after a forward migration, going back means restoring the backup.

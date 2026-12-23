@@ -33,6 +33,10 @@ KEY_MESSAGES: Mapping[str, str] = MappingProxyType({
     "RECOVERY_KEY_FILE_NOT_NEW": "--recovery-key-file must name a new file in an existing directory.",
     "RECOVERY_KEY_NOT_WRITTEN": "The backup is complete and its passphrase opens it, but the recovery key could not be "
                                 "written. Make a new backup if you need one.",
+    "BACKUP_NAME_NOT_ALLOWED_ON_WINDOWS": "A file in this backup has a name with : or \\, which Windows cannot store. "
+                                          "Restore it on Linux or macOS, or rename the file there and back up again.",
+    "BACKUP_DATABASE_NAME_NOT_SUPPORTED": "Backups support database names of small letters, digits and _ only. Nothing "
+                                          "was written. Rename the database, or use pg_dump for it.",
     "DISK_FULL": "There is no space left. Nothing incomplete was kept; free some space and run it again.",
     "RECOVERY_KEY_NEEDS_A_TERMINAL": "There is no terminal to show the recovery key on. Use --recovery-key-file.",
 })

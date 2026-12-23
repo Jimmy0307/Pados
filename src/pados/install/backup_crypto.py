@@ -81,6 +81,7 @@ class Unlocked:
     slots: tuple[dict[str, Any], ...]
     generation: int
     key_area_intact: bool  # both copies are present and equal
+    opened_copy: int = 0  # which of the two copies opened
 
     def __repr__(self) -> str:
         return "Unlocked([REDACTED])"
@@ -200,7 +201,7 @@ def _read_header(source: BinaryIO) -> tuple[bytes, dict[str, Any]]:
     text = _exactly(source, size)
     try:
         described = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise BackupError("BACKUP_FORMAT_INVALID") from None
     if not isinstance(described, dict) or described.get("format") != FORMAT:
         raise BackupError("BACKUP_FORMAT_NOT_SUPPORTED")
@@ -224,7 +225,7 @@ def _parse_area(raw: bytes) -> dict[str, Any] | None:
     try:
         area = json.loads(text)
         slots, generation = area["slots"], area["generation"]
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, RecursionError):
         return None
     if type(generation) is not int or not isinstance(slots, list) or not 1 <= len(slots) <= 2:
         return None
@@ -254,17 +255,23 @@ def unlock(source: BinaryIO, secret: Secret) -> Unlocked:
     """Open the container at the start of ``source`` and leave ``source`` at the first chunk."""
     header, described = _read_header(source)
     copies = [_exactly(source, KEY_AREA_BYTES) for _ in range(2)]
-    areas = [area for area in map(_parse_area, dict.fromkeys(copies)) if area is not None]
+    found = [(number, _parse_area(copies[number])) for number in range(2) if number == 0 or copies[1] != copies[0]]
+    areas = [(number, area) for number, area in found if area is not None]
     if not areas:
         raise BackupError("BACKUP_KEY_AREA_DAMAGED")
-    if secret.recovery and not any(slot.get("kind") == "recovery" for area in areas for slot in area["slots"]):
+    if secret.recovery and not any(slot.get("kind") == "recovery" for _, area in areas for slot in area["slots"]):
         raise BackupError("BACKUP_HAS_NO_RECOVERY_KEY")
-    for area in sorted(areas, key=lambda item: int(item["generation"]), reverse=True):
-        key = _unwrap(area, secret, header)
+    too_costly = 0
+    for number, area in sorted(areas, key=lambda item: int(item[1]["generation"]), reverse=True):
+        try:
+            key = _unwrap(area, secret, header)
+        except BackupError:  # a damaged or changed cost in one copy must not hide the other copy
+            too_costly += 1
+            continue
         if key is not None:
             return Unlocked(key, header, int(described["chunk_bytes"]), tuple(area["slots"]), int(area["generation"]),
-                            copies[0] == copies[1])
-    raise BackupError("BACKUP_KEY_REFUSED")
+                            copies[0] == copies[1], number)
+    raise BackupError("BACKUP_KDF_PARAMETERS_REFUSED" if too_costly == len(areas) else "BACKUP_KEY_REFUSED")
 
 
 def rekey(target: BinaryIO, opened: Unlocked, new_passphrase: Secret, *, cost: KdfCost | None = None) -> None:
@@ -273,11 +280,8 @@ def rekey(target: BinaryIO, opened: Unlocked, new_passphrase: Secret, *, cost: K
     slots = (_slot(new_passphrase, opened.data_key, opened.header, (cost or KdfCost()).checked()), *kept)
     area = _key_area(opened.data_key, opened.header, slots, opened.generation + 1)
     start = len(opened.header)
-    target.seek(start)
-    first = _parse_area(target.read(KEY_AREA_BYTES))
-    # Overwrite first the copy that did NOT open, so that a good copy exists at every moment.
-    first_is_good = first is not None and first["generation"] == opened.generation
-    for position in ((1, 0) if first_is_good else (0, 1)):
+    # The copy that opened goes last, so that a good copy exists at every moment.
+    for position in (1 - opened.opened_copy, opened.opened_copy):
         target.seek(start + position * KEY_AREA_BYTES)
         target.write(area)
         target.flush()

@@ -206,7 +206,7 @@
           "residual": 25,
           "proof-lane": 26,
           "p6-11": 7,
-          "migration": 20
+          "migration": 21
         },
         "suite_paths": {
           "d1-binding": [
@@ -246,7 +246,8 @@
             "tests/integration/test_rc2_migration_0018.py",
             "tests/integration/test_final_convergence_migration_0017.py",
             "tests/integration/test_backup_restore_postgres.py",
-            "tests/integration/test_identity_audit_postgres.py"
+            "tests/integration/test_identity_audit_postgres.py",
+            "tests/integration/test_storage_usage_postgres.py"
           ]
         }
       }

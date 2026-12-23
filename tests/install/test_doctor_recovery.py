@@ -68,7 +68,13 @@ def test_a_killed_backup_and_a_database_that_is_down(home: Path, monkeypatch: py
     (home / "backups").mkdir()
     (home / "backups" / ".monday.ab12.partial").write_bytes(b"half")
     item = doctor_recovery.check_interrupted_restore(settings, reachable=True)
-    assert item["code"] == "BACKUP_INTERRUPTED" and item["details"]["files"] == [".monday.ab12.partial"]
+    assert item["code"] == "BACKUP_INTERRUPTED" and item["details"]["files"] == [str(home / "backups" / ".monday.ab12.partial")]
+    (home / "backups" / ".monday.ab12.partial").unlink()
+    cold = home / "cold"
+    (cold / ".old.partial").mkdir(parents=True)
+    moved = settings.model_copy(update={"cold_storage_root": str(cold)})
+    item = doctor_recovery.check_interrupted_restore(moved, reachable=True)
+    assert item["details"]["files"] == [str(cold / ".old.partial")]
 
 
 def test_a_damaged_optional_file_a_damaged_policy_and_a_damaged_identity_store(home: Path) -> None:

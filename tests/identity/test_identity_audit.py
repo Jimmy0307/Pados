@@ -165,6 +165,16 @@ def test_a_cut_off_line_is_counted_and_the_rest_is_kept(tmp_path: Path) -> None:
     assert read_batch(path)[1]["event_id"] == rows[1]["event_id"]
 
 
+def test_a_cut_off_line_does_not_swallow_the_next_grant(tmp_path: Path) -> None:
+    audit = IdentityAudit(tmp_path / "identity")
+    audit.granted(AuditEvent(EventType.PAIRING_CODE_CREATED))
+    with (audit.spool.directory / "events.jsonl").open("ab") as handle:
+        handle.write(b'{"event_id": "0')
+    audit.granted(AuditEvent(EventType.DEVICE_PAIRED))
+    assert [row["event_type"] for row in read_batch(audit.spool.batches()[0])] == [
+        "PAIRING_CODE_CREATED", "DEVICE_PAIRED", "AUDIT_SPOOL_DAMAGED"]
+
+
 def test_sessions_that_end_by_themselves_are_found_once_each(service: IdentityService, clock: Clock) -> None:
     paired = service.pair(service.mint_pairing_code(None).code, None, None)
     assert expired_sessions(service, service.store.load()) == []

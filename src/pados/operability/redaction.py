@@ -20,7 +20,7 @@ MAX_TEXT = 64 * 1024
 _MAX_DEPTH = 12
 _MAX_ITEMS = 1000
 
-_NAMES = (r"api_?key|secret(?:_?key)?|client_?secret|access_?key|private_?key|pass(?:word|wd|phrase)|pwd|token|authorization"
+_NAMES = (r"pg_?pass(?:word)?|mysql_?pwd|pados_?(?:session|actor|oidc_?preauth)|sessionid|api_?key|secret(?:_?key)?|client_?secret|access_?key|private_?key|pass(?:word|wd|phrase)|pwd|token|authorization"
           r"|cookie|credentials?|recovery_?key|pairing_?code|step_?up_?code|verification_?code|one_?time_?(?:code|password)"
           r"|otp|code_?verifier|assertion|database_?url|dsn")
 _SECRET_NAME = re.compile(rf"(?:^|_)(?:{_NAMES})$")
@@ -31,8 +31,14 @@ _LINE_HEADERS = re.compile(r"\b((?:proxy-)?authorization|set-cookie|cookie)(\\?[
 _ASSIGNMENT = re.compile(
     r"(?<![A-Za-z0-9])((?:[A-Za-z0-9]{1,32}[_-]){0,4}(?:" + _NAMES.replace("_?", "[_-]?") + r"))(?![A-Za-z0-9_])"
     r"(\\?[\"']?\s{0,16}[:=]\s{0,16})(?:\\?\"((?:[^\"\\\r\n]|\\[^\"\r\n]){1,8192})(?=\\?\"|$)|'([^'\r\n]{1,8192})'"
-    r"|(?!(?:true|false|null|none|secretref:)(?![A-Za-z0-9]))[^\s\"',;&{}\[\]()<>\\]{1,8192})", re.IGNORECASE)
+    r"|(?!(?:true|false|null|none|secretref:)(?![A-Za-z0-9])|\[REDACTED\])(?:[^\s\"',;&{}\[\]()<>\\]"
+    # Punctuation inside a value belongs to it, unless the text around it goes on: a space, a quote or another name=.
+    r"|[,;&{}\[\]()<>](?![\s\"'\\]|[A-Za-z0-9_.-]{1,64}=|$)){1,8192})", re.IGNORECASE)
+_OPTION = re.compile(r"(?<![A-Za-z0-9-])(--(?:[a-z0-9]{1,32}-){0,4}(?:" + _NAMES.replace("_?", "-?")
+                     + r")\s{1,16})(?!-|\[REDACTED\])(?:\"[^\"\r\n]{1,8192}\"|'[^'\r\n]{1,8192}'|[^\s\"']{1,8192})", re.IGNORECASE)
 _PEM = re.compile(r"-----BEGIN[A-Z0-9 ]{0,40}PRIVATE KEY-----(?:(?!-----END)[\s\S]){0,20000}(?:-----END[A-Z0-9 ]{0,40}-----)?")
+# A password with / or @ in it, up to the last @. Digits and a slash after the colon are a port, not a password.
+_USER_PASSWORD = re.compile(r"(://)[^\s/@:\"']{0,256}:(?!\d{1,5}(?:[/?#\s]|$))[^\s\"']{1,512}@")
 _USERINFO = re.compile(r"(://)[^\s/@\"']{1,512}@")
 # Parameters that carry a credential or a one-time code in the address of a sign-in or of a signed link.
 _QUERY = re.compile(r"([?&](?:code|state|sig|signature|key|ticket|x-amz-signature|x-amz-credential)=)[^\s&#\"'\\]{1,8192}",
@@ -53,10 +59,11 @@ def redact_text(text: str) -> str:
     if len(text) > MAX_TEXT:
         text = text[:MAX_TEXT] + TRUNCATED
     result = _PEM.sub(REDACTED, text)
-    result = _USERINFO.sub(rf"\1{REDACTED}@", result)
+    result = _USERINFO.sub(rf"\1{REDACTED}@", _USER_PASSWORD.sub(rf"\1{REDACTED}@", result))
     result = _LINE_HEADERS.sub(rf"\1\2{REDACTED}", result)
     result = _QUERY.sub(rf"\1{REDACTED}", result)
     result = _ASSIGNMENT.sub(rf"\1\2{REDACTED}", result)
+    result = _OPTION.sub(rf"\1{REDACTED}", result)
     result = _SHAPES.sub(REDACTED, result)
     return REDACTED if context_redact(result) != result else result
 

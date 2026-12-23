@@ -1,0 +1,86 @@
+# Backup and recovery
+
+For the owner of a PADOS installation. A backup holds the databases, the stored documents and evidence. It does **not**
+hold passwords, tokens, the identity store, model files or your project folders; the command names what it left out.
+
+## Make a backup
+
+```sh
+pados down
+pados backup --to /path/on/another/disk/pados-2026-12-23.padosbak --encrypt --recovery-key
+pados up
+```
+
+PADOS asks for a passphrase twice (12 characters or more; several random words are good) and then shows the recovery key
+**once**. Without `--encrypt` the backup is a folder with readable files.
+
+- The passphrase is read from the terminal without showing it. For a scheduled backup use `--passphrase-file FILE` or
+  `--passphrase-fd N`; the file is yours to protect. There is no option that takes the passphrase itself, because
+  command lines are visible to other programs. PADOS never stores or logs it and never passes it to `pg_dump`.
+- The dump goes straight into the encryption. No readable copy is written, also when the backup is interrupted. An
+  interrupted backup leaves a file that ends in `.partial`; it is useless and can be deleted.
+- In a source checkout the command is `python -m pados.install backup … --from-environment`.
+
+## Keep the keys
+
+**Nobody can open an encrypted backup without the passphrase or the recovery key: not PADOS, not its authors.**
+
+1. Put the passphrase in a password manager.
+2. Write the recovery key on paper, or print it. Keep it somewhere else than the computer **and** the backup.
+3. Do not store either in the folder of the backup, in PADOS, or in a chat.
+4. Test both once: `pados backup --verify FILE` and `pados backup --verify FILE --use-recovery-key`.
+5. Repeat the test when you change computers, and at least once a year.
+
+Change the passphrase with `pados backup --change-passphrase FILE`. It does not encrypt the content again, the recovery
+key stays valid, and older copies keep their old passphrase ([why](BACKUP_FORMAT.md#what-it-does-not-protect-against)).
+If you lost the passphrase but have the recovery key, add `--use-recovery-key`.
+
+## Check a backup
+
+`pados backup --verify PATH` reads everything and compares every checksum. The Operations page checks a readable backup in
+full; for an encrypted one it can only say that the file looks complete, because it has no key.
+
+## Restore, also on another computer
+
+1. Install PADOS and PostgreSQL there, run `pados init` and `pados doctor`. The PostgreSQL programs must not be older
+   than those that made the backup.
+2. Copy the backup and run:
+
+   ```sh
+   pados restore --from FILE --suffix fromold --files-to /new/empty/folder
+   ```
+
+3. The databases are created as `<name>_fromold` and the files go to the new folder. **Nothing that exists is replaced.**
+4. Point PADOS at them (`pados config`, or `.env` in a checkout), run `pados doctor`, start PADOS, and look at a few
+   projects before you delete anything old.
+
+Restoring is possible only in a terminal. It needs PADOS stopped, it decides which data is current, and the key should not
+pass through a browser. Pair browsers and sign in again afterwards: sessions and tokens are not part of a backup.
+
+**Readable data during a restore.** The result is readable, as your databases always are. With a PostgreSQL *server* older
+than 17 and newer client programs, one temporary SQL script is also unavoidable. It lies in a folder
+`pados-restore-…` that only your account can read, and is deleted after each database, also after an error. If the
+computer loses power in that moment it stays: `pados doctor` names it (`RESTORE_INTERRUPTED`), and
+`pados storage cleanup` can remove it after a day. Deleting a file does not overwrite the disk; use disk encryption.
+
+## When something is wrong
+
+| Code | Meaning | What to do |
+|---|---|---|
+| `BACKUP_KEY_REFUSED` | wrong passphrase or recovery key, or the file was changed | try again, check the keyboard layout, use the recovery key |
+| `RECOVERY_KEY_MISTYPED` | the check value does not match | compare it with the paper, group by group |
+| `BACKUP_HAS_NO_RECOVERY_KEY` | made without `--recovery-key` | only the passphrase opens it |
+| `BACKUP_KEY_AREA_DAMAGED`, `BACKUP_DAMAGED_OR_INCOMPLETE`, `BACKUP_CONTENT_MISMATCH` | the file is damaged | use another copy; nothing was restored from this one |
+| `BACKUP_KDF_PARAMETERS_REFUSED` | the file asks for more memory than allowed | the file was changed; use another copy |
+| `BACKUP_KDF_OUT_OF_MEMORY` | less than the needed memory is free (256 MiB by default) | close programs and try again |
+| `DISK_FULL` | no space | free space; `pados doctor` names unfinished files in the backup and cold storage folders; elsewhere, delete `.NAME.*.partial` yourself |
+
+Both the passphrase and the recovery key are lost: the backup cannot be read. If PADOS still runs, make a new backup now.
+
+## Move old backups to cold storage
+
+Set `PADOS_COLD_STORAGE_ROOT` to a folder on another disk. `pados storage move-backup NAME` shows what would move;
+`--confirm HASH` copies it, reads the copy back, compares every checksum and only then deletes the original.
+
+What was rehearsed: a backup made on Windows was restored on Linux (WSL Ubuntu, a new PostgreSQL cluster) with the
+passphrase and with the recovery key, and one made there on Windows. The two were on one physical computer.
