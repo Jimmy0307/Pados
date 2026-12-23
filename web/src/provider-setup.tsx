@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Adding, editing and removing a provider connection. Adding and removing need the control token: a new endpoint is a
+// Adding, editing and removing a provider connection. Adding and removing need the control token, because a new endpoint is a
 // new place where project text may go. A new connection is off and no model behind it is usable until it was measured
 // and a person authorized it.
 import { useState, type FormEvent, type ReactElement } from "react";

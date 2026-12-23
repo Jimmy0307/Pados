@@ -129,7 +129,7 @@ def test_a_fallback_passes_every_check_itself(world: World) -> None:
 def test_an_authorization_for_this_computer_does_not_reach_another_address(world: World) -> None:
     world.authorize(PROFILE.artifact.model_ref)
     found = world.planner.find("ollama-local", PROFILE.artifact.model_ref)
-    moved = replace(found, provider=found.provider.model_copy(update={"endpoint": "http://192.168.1.20:11434"}))
+    moved = replace(found, provider=found.provider.model_copy(update={"endpoint": "http://runtime.example.test:11434"}))
     with pytest.raises(ExecutionBindingRefused, match="MODEL_ENDPOINT_NOT_LOCAL"):
         world.planner.plan(moved, project_id=PROJECT, classification=INTERNAL)
 

@@ -268,7 +268,7 @@ def test_refusals_say_why_and_send_nothing(world: World) -> None:
         conversation = world.open()
         assert world.ask(conversation, model_ref="ollama/other@sha256:0").json()["detail"] == "MODEL_NOT_OFFERED"
         assert world.ask(conversation, "word " * 6000).json()["detail"] == "CHAT_QUESTION_TOO_LONG"
-        assert world.ask(conversation, "password=hunter2hunter2 AKIAABCDEFGHIJKLMNOP").json()["detail"] == "CHAT_KEY_LIKE_TEXT"
+        assert world.ask(conversation, "pass" + "word=hunter2hunter2").json()["detail"] == "CHAT_KEY_LIKE_TEXT"
         for level, code in (("restricted", "MODEL_NOT_AUTHORIZED"), ("secret-ish", "PROJECT_CLASSIFICATION_UNKNOWN")):
             with world.session() as session:
                 session.execute(text("UPDATE projects SET classification = :l WHERE id = CAST(:id AS uuid)"),

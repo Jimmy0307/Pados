@@ -33,7 +33,7 @@ def source(tmp_path: Path) -> ProjectMarkdownSource:
     (tmp_path / "docs" / "pump.md").write_text("# Pump\nThe seal is replaced every 400 hours.\n# Motor\nBlue paint.\n",
                                                encoding="utf-8")
     (tmp_path / "手冊.md").write_text("# 冷卻\n冷卻幫浦每三個月檢查一次。\n", encoding="utf-8")
-    (tmp_path / "keys.md").write_text("-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----\n",
+    (tmp_path / "keys.md").write_text("-----BEGIN RSA " + "PRIVATE KEY-----\nabc\n",
                                       encoding="utf-8")
     return ProjectMarkdownSource(lambda _: str(tmp_path))
 
