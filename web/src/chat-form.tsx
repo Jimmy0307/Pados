@@ -5,7 +5,9 @@ import { useEffect, useMemo, useState, type FormEvent, type KeyboardEvent, type 
 import type { ChatModel, ContextMode, ModelChoice } from "./chat-api";
 import { reasonKey } from "./chat-view";
 import type { ControlAuth } from "./control-auth";
+import { HttpError } from "./http";
 import { useT } from "./i18n";
+import { listDocuments as listKnowledge, type KnowledgeDocument } from "./knowledge-api";
 import { listDocuments } from "./product-api";
 import { useLoad } from "./product-load";
 import { Blocked, Empty, Failed, Loading } from "./product-ui";
@@ -27,17 +29,18 @@ export function ChatForm({ auth, projectId, classification, models, busy, blocke
   const [picked, setPicked] = useState("");
   const [mode, setMode] = useState<ContextMode>("SEARCH");
   const [documents, setDocuments] = useState<string[]>([]);
+  const [knowledge, setKnowledge] = useState<string[]>([]);
   const [fallback, setFallback] = useState(false);
   const [question, setQuestion] = useState("");
   const [changed, setChanged] = useState(false); // whether the person chose these settings or they are the defaults
   const model = usable.find((item) => keyOf(item) === picked) ?? usable[0];
   const choice = useMemo<ModelChoice | null>(() => model ? { provider_id: model.provider_id, model_ref: model.model_ref, mode,
-    documents: mode === "SELECTED" ? documents : [], fallback } : null, [model?.provider_id, model?.model_ref, mode, documents, fallback]);
+    documents: mode === "SELECTED" ? documents : [], knowledge_documents: mode === "SELECTED" ? knowledge : [], fallback } : null, [model?.provider_id, model?.model_ref, mode, documents, knowledge, fallback]);
   useEffect(() => { onChoice(choice, changed); }, [choice, changed]);
   if (!choice || !model) {
     return <><Blocked message={t("chat.model.none")} next={t("chat.model.none.next")}><button className="control-button" type="button" onClick={onOpenModels}>{t("chat.model.open")}</button></Blocked><Unusable models={models} /></>;
   }
-  const ready = !busy && !blocked && question.trim().length > 0 && (mode !== "SELECTED" || documents.length > 0);
+  const ready = !busy && !blocked && question.trim().length > 0 && (mode !== "SELECTED" || documents.length + knowledge.length > 0);
   async function submit(event?: FormEvent): Promise<void> {
     event?.preventDefault();
     if (ready && choice && await onSend({ question: question.trim(), choice })) setQuestion((now) => now === question ? "" : now); // what was typed meanwhile stays
@@ -59,6 +62,7 @@ export function ChatForm({ auth, projectId, classification, models, busy, blocke
         <small>{t("chat.classification", { level: classification })}</small></label>
     </div>
     {mode === "SELECTED" && <DocumentPicker auth={auth} projectId={projectId} chosen={documents} onChange={(chosen) => { setDocuments(chosen); setChanged(true); }} />}
+    {mode === "SELECTED" && <KnowledgePicker auth={auth} projectId={projectId} chosen={knowledge} onChange={(chosen) => { setKnowledge(chosen); setChanged(true); }} />}
     {usable.length > 1 && <label className="chat-check"><input type="checkbox" checked={fallback} onChange={(event) => { setFallback(event.target.checked); setChanged(true); }} /> {t("chat.fallback")}</label>}
     <Unusable models={models} />
   </form>;
@@ -74,6 +78,29 @@ function DocumentPicker({ auth, projectId, chosen, onChange }: { auth: ControlAu
     {found.data.documents.map((item) => { const on = chosen.includes(item.path);
       return <label className="chat-check" key={item.path}><input type="checkbox" checked={on} disabled={!on && chosen.length >= MAX_DOCUMENTS}
         onChange={() => onChange(on ? chosen.filter((path) => path !== item.path) : [...chosen, item.path])} /> {item.path}</label>; })}</fieldset>;
+}
+
+const PAGE = 100;
+
+/** Documents of the knowledge base. Without one, the project's files can still be chosen. */
+function KnowledgePicker({ auth, projectId, chosen, onChange }: { auth: ControlAuth; projectId: string; chosen: string[]; onChange: (documents: string[]) => void }): ReactElement {
+  const t = useT();
+  const [pages, setPages] = useState(1);
+  const found = useLoad(async () => {
+    const read = await Promise.all(Array.from({ length: pages }, (_, page) => listKnowledge(auth, projectId, false, page * PAGE, PAGE)));
+    return { documents: read.flatMap((item) => item.documents), total: read[0].total };
+  }, [auth, projectId, pages]);
+  if (found.error instanceof HttpError && found.error.code === "KNOWLEDGE_NOT_CONFIGURED") return <p className="control-muted" data-testid="chat-no-knowledge">{t("chat.context.noKnowledge")}</p>;
+  if (found.error) return <Failed error={found.error} onRetry={found.reload} />;
+  if (!found.data) return <Loading />;
+  const { documents, total } = found.data;
+  if (!documents.length) return <Empty messageKey="chat.context.knowledgeEmpty" />;
+  const file = (item: KnowledgeDocument) => item.latest_version && item.latest_version.file_name !== item.title ? ` (${item.latest_version.file_name})` : "";
+  return <fieldset className="chat-documents" data-testid="chat-knowledge-documents"><legend>{t("chat.context.chooseKnowledge")}</legend>
+    {documents.map((item) => { const on = chosen.includes(item.id);
+      return <label className="chat-check" key={item.id}><input type="checkbox" checked={on} disabled={!on && chosen.length >= MAX_DOCUMENTS}
+        onChange={() => onChange(on ? chosen.filter((id) => id !== item.id) : [...chosen, item.id])} /> {item.title}{file(item)} · {item.classification}</label>; })}
+    {documents.length < total && <button className="control-button" type="button" onClick={() => setPages((now) => now + 1)}>{t("chat.context.more", { shown: documents.length, total })}</button>}</fieldset>;
 }
 
 function Unusable({ models }: { models: ChatModel[] }): ReactElement | null {

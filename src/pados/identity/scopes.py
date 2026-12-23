@@ -110,7 +110,9 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/approvals/{approval_id}/revoke",
     # AI Chat has no side effect beyond its own record: no tool, no work, only models already authorized for the project.
     "/control/chat/conversations",
+    "/control/chat/conversations/{conversation_id}/continue",  # a new conversation; the first one is not changed
     "/control/chat/conversations/{conversation_id}/messages",
+    "/control/chat/conversations/{conversation_id}/summary",  # what the person read becomes its start, once
     "/control/chat/messages/{message_id}/cancel",
     "/control/chat/messages/{message_id}/retry",
     "/control/jobs/{job_id}/cancel",

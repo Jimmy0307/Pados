@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from typing import Any
@@ -18,6 +18,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from pados.chat import citations, store
+from pados.chat.continuation import SUMMARY
 from pados.chat.prompt import Prompt, QuestionTooLong
 from pados.compute_node.line_stream import BACKEND_TIMEOUT, CANCELLED, CancelToken
 from pados.logging_config import get_logger
@@ -30,11 +31,16 @@ from pados.runtime_plane.usage import ESTIMATED, Quantity, UsageRecord, record_u
 _LOG = get_logger("pados.chat")
 SAVE_SECONDS = 0.25
 MAX_ANSWER_CHARS = 200_000
-PURPOSE = "CHAT"
+PURPOSE, SUMMARY_PURPOSE = "CHAT", "CHAT_SUMMARY"
 SOURCES_CHANGED = "CHAT_SOURCES_CHANGED"
 # Only when the chosen model could not answer at all. A refusal of policy or a stop never leads to another model.
 _FALLBACK = (CIRCUIT_OPEN, BACKEND_TIMEOUT, "ENDPOINT_FAILURE:", "BACKEND_HTTP_5", "MODEL_NOT_FOUND")
 SessionFactory = Callable[[], AbstractContextManager[Session]]
+
+
+def purpose_of(context: Mapping[str, Any]) -> str:
+    """What usage records call this answer."""
+    return SUMMARY_PURPOSE if context.get("kind") == SUMMARY else PURPOSE
 
 
 @dataclass
@@ -121,7 +127,8 @@ class Generation:
         return self._attempt()
 
     def _attempt(self) -> CallResult:
-        return run_call(self.plan, self.prompt.messages, book=self.book, cancel=self.cancel, purpose=PURPOSE,
+        return run_call(self.plan, self.prompt.messages, book=self.book, cancel=self.cancel,
+                        purpose=purpose_of(self.prompt.context),
                         call_id=self.message_id, on_start=self._begin, on_text=self._append,
                         on_sent=self._mark_sent, before_send=self._check)
 
@@ -172,7 +179,7 @@ class Generation:
             "TIMED_OUT" if code == BACKEND_TIMEOUT else "FAILED"
         record = UsageRecord(
             self.plan.provider.provider_id, self.plan.provider.kind, self.plan.model, self.plan.model_ref,
-            self.project_id, PURPOSE, outcome, None if outcome == "SUCCEEDED" else code,
+            self.project_id, purpose_of(self.prompt.context), outcome, None if outcome == "SUCCEEDED" else code,
             Quantity.of(result.input_tokens if result else None, self.prompt.estimated_tokens if answered else None),
             Quantity.of(result.output_tokens if result else None, estimate_tokens(text) if answered else None),
             Quantity.of(elapsed), chat_message_id=self.message_id)
@@ -187,5 +194,6 @@ def record_lost_call(session: Session, message_id: str, *, project_id: str, mode
                      context: dict[str, Any]) -> None:
     """A call whose process ended had begun to answer. How much it used in the end is unknown, and says so."""
     record_usage(session, UsageRecord(
-        model["provider_id"], model["provider_kind"], model["model"], model["model_ref"], project_id, PURPOSE, "FAILED",
-        "PROCESS_ENDED", Quantity(context.get("estimated_input_tokens"), ESTIMATED), chat_message_id=message_id))
+        model["provider_id"], model["provider_kind"], model["model"], model["model_ref"], project_id,
+        purpose_of(context), "FAILED", "PROCESS_ENDED", Quantity(context.get("estimated_input_tokens"), ESTIMATED),
+        chat_message_id=message_id))
