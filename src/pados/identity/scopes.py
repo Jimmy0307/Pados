@@ -96,6 +96,7 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/operations/storage/duplicates",
     "/control/operations/summary",
     "/control/model-capacity",
+    "/control/model-downloads",  # names, sizes and progress; starting one is denied below
     "/control/model-prices",
     "/control/model-usage",
     "/control/models",  # carries the commands for the terminal; measures and authorizes nothing
@@ -275,6 +276,9 @@ SESSION_DENIED: Final[Mapping[RouteKey, str]] = MappingProxyType({
     ("POST", "/control/providers/{provider_id}/start"): "runs a program on this computer",
     ("POST", "/control/providers/{provider_id}/stop"): "a session could not start the server again; kept with start",
     ("POST", "/control/provider-templates/openai-compatible"): "names a new address on the internet and the key sent to it",
+    ("POST", "/control/model-downloads"): "fills this computer's disk from an address that the caller names",
+    ("POST", "/control/model-downloads/offer"): "makes this computer contact an address that the caller names",
+    ("POST", "/control/model-downloads/{download_id}/cancel"): "a session could not start the download again; kept with start",
     ("PUT", "/control/spending-limits"): "decides how much money may be spent",
     ("DELETE", "/control/spending-limits"): "lifts a limit on spending",
     ("PUT", "/control/model-prices"): "sets what every later cost is computed from",

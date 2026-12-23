@@ -22,6 +22,7 @@ from pados.config import Settings
 from pados.control.product_errors import ProductControlError, require_uuid
 from pados.exclusive_inference import inventory
 from pados.logging_config import get_logger
+from pados.model_downloads.routes import register_download_routes
 from pados.providers.diagnostics import ProviderDiagnostics
 from pados.providers.setup import NATIVE_KIND, SetupError
 from pados.runtime_plane import usage
@@ -65,6 +66,7 @@ def register_runtime_plane_routes(app: FastAPI, settings: Settings, *, control_a
     guard = SpendingGuard(settings, lambda: session_scope(settings))
     diagnostics.spending = guard  # a chat probe of a gateway is a paid call as well
     register_owner_routes(app, settings, control_auth=control_auth, guard=guard, diagnostics=diagnostics)
+    register_download_routes(app, settings, control_auth=control_auth)
 
     def run(handler: Callable[[], dict[str, Any]]) -> dict[str, Any]:
         try:
