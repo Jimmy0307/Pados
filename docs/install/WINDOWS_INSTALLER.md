@@ -20,7 +20,8 @@ You need Windows 10 or 11 (64-bit) and about 1 GB of free space for the program,
 
    If the value differs, delete the file. If it is the same, start the file and choose **More info**, then **Run anyway**.
 3. Follow the setup. It asks for the folder, and whether PADOS starts when you sign in to Windows (off unless you choose it).
-   Keep the proposed folder if you can. Outside your user profile the setup accepts only a folder that does not exist yet.
+   Keep the proposed folder if you can. Outside your user profile the setup accepts only a new folder directly on a disk of
+   this computer, for example `D:\PADOS`, and only if no other account can exchange the folders above it.
 4. Leave **Start PADOS now** checked.
 
 On a computer that an organization manages, SmartScreen or another rule can forbid unsigned programs. Ask the people who
@@ -32,6 +33,9 @@ A page opens in your browser and shows what happens. The first start takes one o
 database, its passwords and its settings. Then the page changes to PADOS, and this browser is already connected (paired).
 There is no code to copy.
 
+PADOS makes its data folder itself. If the folder exists already and has files of something else, PADOS changes nothing and says
+`HOME_NOT_EMPTY`.
+
 The connection link works once and only for five minutes. For another browser on this computer, choose **PADOS** in the Start
 menu while that browser is your default browser, or open the **PADOS terminal** and run `pados device pair`.
 
@@ -41,7 +45,7 @@ menu while that browser is your default browser, or open the **PADOS terminal** 
 |---|---|
 | PADOS | starts PADOS if necessary and opens it |
 | PADOS status | says whether it runs, its address, version and data folder |
-| Stop PADOS | stops PADOS and its database |
+| Stop PADOS | stops PADOS and its database. During an update, a backup or a command in a terminal it waits a moment and then refuses |
 | PADOS terminal | a window where the `pados` commands work, for example `pados doctor` |
 | Uninstall PADOS | see below |
 
@@ -52,7 +56,10 @@ PADOS keeps running when you close the browser. It is reachable only from this c
 1. Start the new setup program. It stops PADOS, replaces the program and keeps your data.
 2. Choose **PADOS** in the Start menu. If the new version changes the format of your data, PADOS asks first. It then makes a
    backup, reads it again to check it, changes the data and starts once as a test.
-3. If any of this fails, PADOS puts your data back and goes on with the version you had. The page shows the code.
+3. If the migration or the test start fails, PADOS puts your data back from that backup and goes on with the version you had.
+   The page shows the code. This also holds when the update is killed or the power fails: the next start of PADOS first puts the
+   data back. Should that fail (`UPDATE_NOT_UNDONE`, for example with a full disk), PADOS does not start, keeps the backup and
+   tries again at the next start.
 
 To go back later, stop PADOS and run one of these in the PADOS terminal:
 
@@ -76,7 +83,8 @@ pados restore --switch-back
 ```
 
 `restore --activate` puts the backup into new databases and a new folder, then uses those. Nothing you have now is deleted, and
-`--switch-back` returns to it. More: [Backup and restore](../operations/BACKUP_RESTORE.md).
+`--switch-back` returns to it. After several restores, `--switch-back --original` returns to what you used before the first one. If
+that data has the format of an older version, PADOS asks at the next start before it converts it, and makes a backup first. More: [Backup and restore](../operations/BACKUP_RESTORE.md).
 
 ## Keys and passwords
 
@@ -104,7 +112,14 @@ is on purpose. Run `pados remote setup` again after you added a project.
 
 Use **Uninstall PADOS**, or the list of installed apps in Windows. Your data stays in `%LOCALAPPDATA%\PADOS`, and a later
 installation uses it again. The uninstaller deletes your data only if you check the box for it and confirm a second question.
-Backups in other folders are never deleted.
+It then deletes what PADOS itself makes in the data folder, including the backups of updates. Your own files in that folder stay,
+and so do backups in other folders.
+
+The uninstaller keeps the data and says so, even if you checked the box, when another PADOS installation of your account uses the
+same data, when PADOS did not make the data folder itself (for example an earlier npm installation), or when the program is damaged.
+
+**A damaged or half-finished installation:** run the setup program again. It repairs the program and leaves the data alone. You can
+also uninstall it directly.
 
 ## The portable ZIP
 
@@ -121,6 +136,6 @@ PADOS-Setup-<version>-x64.exe /S [/AUTOSTART=yes] [/HOME=data folder] [/D=progra
 ```
 
 `/D` must be last and takes no quotation marks. The setup returns 0 when it is done and 2 when it refused; then the version you
-had is still there.
+had is still there. The uninstaller returns 3 when it removed the program but kept data that it was told to delete.
 
 If something does not work: [Troubleshooting](TROUBLESHOOTING.md).

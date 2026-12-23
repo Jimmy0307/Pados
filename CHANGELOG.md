@@ -17,6 +17,12 @@
   still cannot register one. The page now shows a check code that you type at the terminal.
 - A PostgreSQL server without pgvector is reported as `PGVECTOR_MISSING` with instructions.
 - A version that was given out cannot be built again (`packages/released-versions.json`).
+- **Interrupted updates.** An update that is killed or loses power is taken back at the next start, from the backup it made. Commands that
+  start, stop, update or restore wait for each other or refuse with `PADOS_BUSY`. A missing database is reported and never replaced by an
+  empty one. The setup program repairs and removes damaged installations. Deleting the data removes only what PADOS made, in a folder that
+  PADOS made, and not data that another installation uses. `pados restore --switch-back --original` returns to the data before the first
+  restore.
+- The private database password is never given to another program that took the port of the database.
 
 ### Installed package
 

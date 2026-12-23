@@ -300,6 +300,24 @@ superuser. `PADOS_DB_MANAGED=true` marks it. Every command that needs it starts 
 `down` stops it. PADOS stops only the server whose data folder is its own; it never looks for a service. A server that a crash left
 behind is recovered by PostgreSQL itself. An update to another major version of PostgreSQL is not automatic yet.
 
+**One change at a time.** Commands that start, stop, update, restore or delete take one lock per PADOS_HOME: a named pipe on Windows,
+an abstract socket on Linux, which the system releases when its owner dies (`packages/cli/lib/lifecycle-lock.js`,
+`pados.install.lifecycle_lock`). `migrate`, `update-data`, `restore` and the stop of the private server also take `state/data-work`,
+and Alembic holds `state/migration` in its own process, so an orphaned migration is ended before anything else touches the data. The
+programs that use the private server are listed in `state/postgres-users`; it stops only when none is left.
+
+**Interrupted update.** After the backup and before the migration, `runtime/current.json` gets `pending` (backup, version that can
+undo it), written to disk first. Activation removes it. While it exists no command uses the databases; `up`, `update`, `backup --to`
+and `restore --activate` first take the update back, or complete a rollback (`packages/cli/lib/recovery.js`). The exchange of the
+databases is written to `state/database-exchange.json` before the first rename and completed after a crash.
+
+**Data folder.** `pados-home.json` marks a folder that PADOS made itself in an empty place and names the program folders that use it.
+Only a marked folder is ever deleted, by known names. `state/setup-unfinished` exists until PADOS ran once: only then may the launcher
+create databases. Later a missing database is an error.
+
+**The server on the port.** For the private database libpq gets `require_auth=scram-sha-256`, so a program that took the port cannot
+ask for the password. The API proves its instance id with an HMAC at `/health/instance` before the launcher sends a token.
+
 **Launcher** (`pados.install.desktop`). The Start menu entries run the packaged `pythonw.exe -I -B -m pados.install.desktop`. It does
 the first setup, the update after a new setup, the start and the pairing by running the `pados` command beside it, without
 `NODE_*`, `PYTHON*` and the development overrides. The pairing link is `/ui/operator.html#pair=<code>`: the code is valid once, for
@@ -308,7 +326,9 @@ address. The progress page is a loopback server with a random path that checks `
 
 **Setup** (`pados.nsi`, NSIS). For one account; it writes only its folder, the Start menu folder, one uninstall key below `HKCU`, and
 the optional shortcut for sign-in. It refuses a folder with foreign files, stops PADOS before an upgrade, moves the old program aside
-and puts it back if the copy fails. The uninstaller deletes only what the setup made, and data only on request. Neither the setup nor
+and puts it back if the copy fails. `setup.pending` marks that time; the next setup first restores the complete old folders. If the
+program is too damaged to stop itself, `guard.ps1` looks whether anything runs from the program folder or with the data, and the setup
+goes on only if nothing does. Outside the user profile it also checks the owners and rights of all folders above. The uninstaller deletes only what the setup made, and data only on request. Neither the setup nor
 the programs are signed by PADOS. Signing needs a certificate of the owner and is not part of the build.
 
 **Credentials** (`pados.install.credentials`). Windows Credential Manager, or libsecret, or an owner-only file. Entries belong to one
