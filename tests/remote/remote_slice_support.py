@@ -194,7 +194,7 @@ def build_slice(
         active,
         service=service,
         deployment=check_remote_deployment(active, remote_bind_host=bind_host),
-        nodes=lambda: {"status": "COMPUTE_NODES_NOT_CONFIGURED", "nodes": [], "model_endpoints_exposed": False},
+        nodes=lambda _projects: {"status": "COMPUTE_NODES_NOT_CONFIGURED", "nodes": [], "model_endpoints_exposed": False},
         allowed_origins=allowed_origins,
         budget=budget,
     )

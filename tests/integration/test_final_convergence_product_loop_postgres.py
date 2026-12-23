@@ -130,7 +130,7 @@ def live(tmp_path: Path) -> Iterator[Live]:
     hardened = hardened_settings()
     register_remote_routes(app, hardened, service=service,
                            deployment=check_remote_deployment(hardened, remote_bind_host="100.64.0.10"),
-                           nodes=lambda: {"nodes": []})
+                           nodes=lambda _projects: {"nodes": []})
     yield Live(settings, op_engine, proof, ports, service, TestClient(app), authenticator,
                {ACTOR_HEADER: "owner", PROOF_HEADER: access_value}, project_id, tmp_path)
     proof_engine.dispose()

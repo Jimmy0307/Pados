@@ -65,7 +65,7 @@ def register_remote_routes(
     *,
     service: RemoteOperationsService | None,
     deployment: RemoteDeploymentCheck,
-    nodes: Callable[[], dict[str, Any]],
+    nodes: Callable[[frozenset[str]], dict[str, Any]],
     connectivity: Callable[[], dict[str, Any]] | None = None,
     allowed_origins: tuple[str, ...] = (),
     audit: IdentityAudit | None = None,
@@ -272,7 +272,7 @@ def register_remote_routes(
     @app.get(f"{PREFIX}/mission-control")
     def mission_control(actor: Actor = None, credential: Credential = None) -> dict[str, Any]:
         svc, session = session_for(actor, credential)
-        return {**svc.attention(session), "nodes": nodes()}
+        return {**svc.attention(session), "nodes": nodes(session.actor.projects)}
 
     @app.get(f"{PREFIX}/jobs")
     def jobs(actor: Actor = None, credential: Credential = None) -> dict[str, Any]:
@@ -341,8 +341,8 @@ def register_remote_routes(
 
     @app.get(f"{PREFIX}/nodes")
     def node_status(actor: Actor = None, credential: Credential = None) -> dict[str, Any]:
-        session_for(actor, credential)
-        return nodes()
+        _svc, session = session_for(actor, credential)
+        return nodes(session.actor.projects)
 
     @app.get(f"{PREFIX}/home-base")
     def home_base(actor: Actor = None, credential: Credential = None) -> dict[str, Any]:

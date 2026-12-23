@@ -65,11 +65,11 @@ class _NoControlBackend:
         return False
 
 
-def _nodes(settings: Settings) -> dict[str, Any]:
+def _nodes(settings: Settings, projects: frozenset[str]) -> dict[str, Any]:
     from pados.compute_node.visibility import compute_node_visibility
 
-    view = compute_node_visibility(settings.compute_nodes_config)
-    # Remote users see node health only, never endpoints or model servers.
+    view = compute_node_visibility(settings.compute_nodes_config, projects=projects)
+    # Remote users see the health of the nodes their own projects may use (F-14), never endpoints or model servers.
     for node in view.get("nodes", []):
         node.pop("last_execution", None)
     return {**view, "model_endpoints_exposed": False}
@@ -150,7 +150,7 @@ def mount_remote(app: FastAPI, settings: Settings) -> bool:
     if identity is None:
         app.state.pados_identity = identity = IdentityService(settings)
     register_remote_routes(
-        app, settings, service=service, deployment=deployment, nodes=lambda: _nodes(settings),
+        app, settings, service=service, deployment=deployment, nodes=lambda projects: _nodes(settings, projects),
         connectivity=connectivity, allowed_origins=config.allowed_origins, audit=identity.audit,
     )
     return True
