@@ -15,7 +15,7 @@ from pados.operations.optional_health import optional_configuration_checks
 REPO = Path(__file__).resolve().parents[2]
 RULES = REPO / "deploy" / "observability" / "pados-alerts.yml"
 FIELDS = {"PADOS_ENTERPRISE_CONFIG": "enterprise_configuration", "PADOS_COMPUTE_NODES_CONFIG": "compute_nodes_configuration",
-          "PADOS_CONNECTIVITY_CONFIG": "connectivity_configuration", "PADOS_HERDR_CONFIG": "herdr_configuration",
+          "PADOS_CONNECTIVITY_CONFIG": "connectivity_configuration",
           "PADOS_MACHINES_CONFIG": "machines_configuration", "PADOS_REMOTE_CONFIG": "remote_configuration"}
 
 

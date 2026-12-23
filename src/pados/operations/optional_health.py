@@ -4,6 +4,8 @@
 Configuration only. Nothing is contacted, so ``OK`` never means that a node, a machine or an enterprise service
 answers; ``pados doctor`` probes those. A projection that is not configured degrades nothing, and a broken file never
 blocks the core. The report names the projection, never a path, a value or an exception text.
+
+Herdr is not here: only its own integrator wiring may import it, and Mission Control shows its state.
 """
 from __future__ import annotations
 
@@ -13,7 +15,6 @@ from pados.compute_node.registry import NodeRegistry
 from pados.config import Settings
 from pados.connectivity.config import ConnectivityConfig
 from pados.enterprise.status import load_registry
-from pados.herdr.config import HerdrConfig
 from pados.machines.inventory import InventoryStore
 from pados.operability.health import CheckStatus, DependencyCheck
 from pados.remote.config import RemoteConfig
@@ -22,7 +23,6 @@ _LOADERS: Mapping[str, tuple[str, Callable[[str], object]]] = {
     "enterprise_configuration": ("enterprise_config", load_registry),
     "compute_nodes_configuration": ("compute_nodes_config", NodeRegistry.load),
     "connectivity_configuration": ("connectivity_config", ConnectivityConfig.load),
-    "herdr_configuration": ("herdr_config", HerdrConfig.load),
     "machines_configuration": ("machines_config", lambda path: InventoryStore(path).load()),
     "remote_configuration": ("remote_config", RemoteConfig.load),
 }

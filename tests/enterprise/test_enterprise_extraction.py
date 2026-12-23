@@ -1,4 +1,5 @@
 import hashlib
+import sys
 
 import pytest
 
@@ -9,6 +10,16 @@ from pados.enterprise.extraction import (
     PlainTextExtractor,
     UnconfiguredOcrExtractor,
 )
+from pados.execution import windows_job
+
+
+def _refused_because_elevated(content: bytes) -> bool:
+    """An administrator process on Windows (a hosted CI runner) must refuse every PDF; then only that is checked."""
+    if sys.platform != "win32" or not windows_job.elevated():
+        return False
+    with pytest.raises(ExtractionUnavailable, match="^PDF_ISOLATION_UNAVAILABLE$"):
+        PdfTextExtractor().extract(content, media_type="application/pdf")
+    return True
 
 
 def _pdf(text: str) -> bytes:
@@ -42,6 +53,8 @@ def test_pdf_text_layer_extraction_through_existing_pados_parser():
     content = _pdf("Synthetic pump inspection manual page")
     extractor = PdfTextExtractor()
     assert extractor.health().value == "READY"
+    if _refused_because_elevated(content):
+        return
     result = extractor.extract(content, media_type="application/pdf")
     assert "Synthetic pump inspection manual page" in result.text
     assert result.pages[0].page_number == 1 and result.extractor_version.startswith("pypdf-1:")
@@ -62,5 +75,7 @@ def test_image_without_configured_ocr_fails_closed():
 
 
 def test_empty_pdf_text_layer_requires_ocr_instead_of_pretending(tmp_path):
+    if _refused_because_elevated(_pdf("")):
+        return
     with pytest.raises(ExtractionUnavailable, match="OCR_REQUIRED"):
         PdfTextExtractor().extract(_pdf(""), media_type="application/pdf")
