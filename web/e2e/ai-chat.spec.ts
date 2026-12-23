@@ -229,3 +229,67 @@ test("the chat works at 390 px and by keyboard", async ({ page }) => {
   await page.keyboard.press("Control+Enter");
   await expect.poll(() => backend.writes.length).toBe(1);
 });
+
+test("saved conversations can be read while the models cannot be listed; only asking is off", async ({ page }) => {
+  const backend: Backend = { writes: [], asked: true, final: done, stream: (route) => sse(route, "") };
+  let broken = true;
+  await openCenter(page, backend, async (target) => {
+    await target.route("**/control/chat/models?*", (route) => broken ? route.fulfill({ status: 503, json: { detail: "PROVIDERS_UNAVAILABLE" } }) : route.fallback());
+  });
+  await nav(page, "AI 對話").click();
+  await useToken(page);
+  await page.getByRole("button", { name: "Who owns the plan?" }).click();
+  await expect(page.getByTestId("answer-a1")).toContainText("Lin owns it [S1]");
+  await expect(page.locator("textarea[name=question]")).toHaveCount(0);
+  await expect(page.getByTestId("chat-asking-off")).toBeVisible();
+  await expect(page.getByTestId("answer-a1").getByRole("button", { name: "再問一次" })).toBeDisabled();
+  broken = false;
+  await page.getByRole("button", { name: "再試一次" }).click();
+  await expect(page.locator("textarea[name=question]")).toBeVisible();
+  await expect(page.getByTestId("answer-a1")).toBeVisible();
+});
+
+test("an answer that starts late does not take the person back from another conversation", async ({ page }) => {
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  const other = { ...question, id: "q2", conversation_id: "c2", content: "What is the budget?" };
+  await openCenter(page, quiet(), async (target) => {
+    await target.route("**/control/chat/conversations?*", (route) => route.fulfill({ json: { conversations: [{ id: "c2", project_id: projectId, title: "Budget" }] } }));
+    await target.route("**/control/chat/conversations/c2", (route) => route.fulfill({ json: { conversation: { id: "c2" }, messages: [other] } }));
+    await target.route("**/control/chat/conversations/c1/messages", async (route) => { await held; await route.fulfill({ json: { message: answer } }); });
+  });
+  await ask(page);
+  await page.getByRole("button", { name: "Budget" }).click();
+  await expect(page.getByTestId("chat-thread")).toContainText("What is the budget?");
+  const listed = page.waitForResponse((response) => response.url().includes("/control/chat/conversations?"));
+  release();
+  await listed;  // the list is read again, so the new conversation can be opened from there
+  await page.waitForTimeout(200);
+  await expect(page.getByRole("button", { name: "Budget" })).toHaveAttribute("aria-current", "true");
+  await expect(page.getByTestId("chat-thread")).toContainText("What is the budget?");
+});
+
+test("the conversation of a refused first question is used for the next one", async ({ page }) => {
+  const backend = quiet();
+  let refuse = true;
+  await openCenter(page, backend, async (target) => {
+    await target.route("**/control/chat/conversations/c1/messages", (route) => {
+      if (!refuse) return route.fallback();
+      return route.fulfill({ status: 422, json: { detail: "CHAT_KEY_LIKE_TEXT", error: { code: "CHAT_KEY_LIKE_TEXT", retryable: false } } });
+    });
+    await target.route("**/control/chat/conversations/c1", (route) => backend.asked ? route.fallback() : route.fulfill({ json: { conversation: { id: "c1" }, messages: [] } }));
+  });
+  await ask(page);
+  await expect(page.getByTestId("chat-thread").getByRole("alert")).toBeVisible();
+  refuse = false;
+  await page.getByRole("button", { name: "新對話" }).click();
+  await page.locator("textarea[name=question]").fill("Who owns the plan?");
+  await page.getByRole("button", { name: "送出" }).click();
+  await expect(page.getByTestId("answer-a1")).toBeVisible();
+  const made = () => backend.writes.filter((item) => item.url().endsWith("/control/chat/conversations")).length;
+  expect(made()).toBe(1);
+  await page.getByRole("button", { name: "新對話" }).click();  // it is in use now: the next conversation is a new one
+  await page.locator("textarea[name=question]").fill("Another?");
+  await page.getByRole("button", { name: "送出" }).click();
+  await expect.poll(made).toBe(2);
+});

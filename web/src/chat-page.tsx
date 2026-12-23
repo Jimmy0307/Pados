@@ -2,13 +2,14 @@
 // AI 對話 (AI Chat): questions to a model that is authorized for the project, with the project's own documents as
 // context. The page reads and asks; it has no control that changes a project. "Create a work request" only opens the
 // existing work page with a draft.
-import { useEffect, useState, type ReactElement } from "react";
-import { askAgain, askQuestion, cancelAnswer, chatModels, createConversation, deleteConversation, listConversations, readConversation, type ChatMessage, type ModelChoice, type StreamEvent } from "./chat-api";
+import { useEffect, useRef, useState, type ReactElement } from "react";
+import { askAgain, askQuestion, cancelAnswer, chatModels, createConversation, deleteConversation, listConversations, readConversation, type ChatMessage, type ChatModel, type ModelChoice, type StreamEvent } from "./chat-api";
 import { Answer } from "./chat-answer";
 import { ChatForm, type Ask } from "./chat-form";
 import { useAnswerStream } from "./chat-stream";
 import { applyEvent, isActive, mergeSaved, titleFrom, workDraft } from "./chat-view";
 import { hasControlAuth, isOperatorAuth, type ControlAuth } from "./control-auth";
+import { HttpError } from "./http";
 import { useT } from "./i18n";
 import { isSessionLost } from "./identity";
 import { listProjects } from "./product-api";
@@ -42,6 +43,10 @@ function ProjectChat({ auth, onSessionLost, projectId, onWork, onOpenModels }: A
   const t = useT();
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [opened, setOpened] = useState(0); // a new thread per opened conversation; a first question keeps its thread
+  // The conversation of a first question that was refused. It is empty, so the next first question uses it.
+  const [unused, setUnused] = useState<string | null>(null);
+  const shown = useRef(opened);
+  shown.current = opened;
   const [error, setError] = useState<unknown>(null);
   const models = useLoad(() => chatModels(auth, projectId), [auth, projectId], onSessionLost);
   const conversations = useLoad(() => listConversations(auth, projectId), [auth, projectId], onSessionLost);
@@ -49,7 +54,7 @@ function ProjectChat({ auth, onSessionLost, projectId, onWork, onOpenModels }: A
   const rows = conversations.data?.conversations ?? [];
   function open(id: string | null): void { setConversationId(id); setOpened((now) => now + 1); setConfirming(false); setError(null); }
   async function removeConversation(id: string): Promise<void> {
-    try { await deleteConversation(auth, id); open(null); conversations.reload(); } catch (failure) { setError(failure); }
+    try { await deleteConversation(auth, id); setUnused((now) => now === id ? null : now); open(null); conversations.reload(); } catch (failure) { setError(failure); }
   }
   return <div className="chat-layout">
     <Section title={t("chat.conversations")} testId="chat-conversations">
@@ -66,19 +71,21 @@ function ProjectChat({ auth, onSessionLost, projectId, onWork, onOpenModels }: A
     </Section>
     <div>
       {models.loading && !models.data && <Loading />}
-      {Boolean(models.error) && <Failed error={models.error} onRetry={models.reload} />}
-      {models.data && <Thread key={opened} auth={auth} onSessionLost={onSessionLost} projectId={projectId} conversationId={conversationId}
-        classification={models.data.classification} models={models.data.models} onWork={onWork} onOpenModels={onOpenModels}
-        onStarted={(id) => { setConversationId(id); conversations.reload(); }} />}
+      {Boolean(models.error) && <><Failed error={models.error} onRetry={models.reload} /><p className="control-muted" data-testid="chat-asking-off">{t("chat.askingOff")}</p></>}
+      <Thread key={opened} auth={auth} onSessionLost={onSessionLost} projectId={projectId} conversationId={conversationId}
+        classification={models.data?.classification ?? ""} models={models.data?.models ?? null} onWork={onWork} onOpenModels={onOpenModels} unused={unused} onUnused={setUnused}
+        onStarted={(id) => { if (shown.current === opened) setConversationId(id); conversations.reload(); }} />
     </div>
   </div>;
 }
 
-type ThreadProps = Access & { projectId: string; conversationId: string | null; classification: string; models: Parameters<typeof ChatForm>[0]["models"];
+type ThreadProps = Access & { projectId: string; conversationId: string | null; classification: string; models: ChatModel[] | null;  // null: not known, so nobody can ask
+  unused: string | null; onUnused: (conversationId: string | null) => void;
   onWork: (draft: Draft) => void; onOpenModels: () => void; onStarted: (conversationId: string) => void };
 
-function Thread({ auth, onSessionLost, projectId, conversationId, classification, models, onWork, onOpenModels, onStarted }: ThreadProps): ReactElement {
+function Thread({ auth, onSessionLost, projectId, conversationId, classification, models, unused, onUnused, onWork, onOpenModels, onStarted }: ThreadProps): ReactElement {
   const t = useT();
+  const usable = models?.filter((item) => item.usable) ?? [];
   const saved = useLoad(conversationId ? () => readConversation(auth, conversationId) : null, [auth, conversationId], onSessionLost);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [form, setForm] = useState<{ choice: ModelChoice | null; changed: boolean }>({ choice: null, changed: false });
@@ -106,13 +113,16 @@ function Thread({ auth, onSessionLost, projectId, conversationId, classification
   async function send(ask: Ask): Promise<boolean> {
     setBusy(true);
     setError(null);
-    let target = conversationId;
+    let target = conversationId ?? unused;
     try {
       target ??= (await createConversation(auth, projectId, titleFrom(ask.question))).conversation.id;
       await askQuestion(auth, target, ask.question, ask.choice, keyFor(JSON.stringify(ask)));
       setAttempt(null);
+      if (target === unused) onUnused(null);
       return true;
     } catch (failure) {
+      // Only a refusal proves that a new conversation stayed empty; after a lost reply the question may be in it.
+      if (target && !conversationId && failure instanceof HttpError && failure.status >= 400 && failure.status < 500) onUnused(failure.status === 404 ? null : target);
       failed(failure);
       return false;
     } finally {
@@ -125,7 +135,7 @@ function Thread({ auth, onSessionLost, projectId, conversationId, classification
     setBusy(true);
     setError(null);
     // The settings of the first attempt, unless the person changed the form or that model may not be used any more.
-    const same = models.some((item) => item.usable && item.provider_id === message.model.provider_id && item.model_ref === message.model.model_ref);
+    const same = usable.some((item) => item.provider_id === message.model.provider_id && item.model_ref === message.model.model_ref);
     const other = form.changed || !same ? form.choice : null;
     try {
       await askAgain(auth, message.id, other, keyFor(JSON.stringify([message.id, other])));
@@ -143,11 +153,11 @@ function Thread({ auth, onSessionLost, projectId, conversationId, classification
     {Boolean(saved.error) && <Failed error={saved.error} onRetry={saved.reload} />}
     <div className="chat-messages">{messages.map((message) => message.role === "user"
       ? <div className="chat-question" key={message.id}><strong>{t("chat.you")}</strong><p>{message.content}</p></div>
-      : <Answer key={message.id} message={message} link={stream.link} busy={busy || Boolean(active)} stopping={stopping === message.id} canAskAgain={models.some((item) => item.usable)}
+      : <Answer key={message.id} message={message} link={stream.link} busy={busy || Boolean(active)} stopping={stopping === message.id} canAskAgain={usable.length > 0}
         onStop={() => void stop(message)} onAgain={() => void again(message)} onReload={() => { saved.reload(); stream.again(); }}
         onWorkRequest={() => onWork(workDraft(questionOf(message), message.content, t))} />)}</div>
     {Boolean(error) && <Failed error={error} />}
-    <ChatForm auth={auth} projectId={projectId} classification={classification} models={models} busy={busy} blocked={Boolean(active)} onSend={send}
-      onChoice={(choice, changed) => setForm({ choice, changed })} onOpenModels={onOpenModels} />
+    {models && <ChatForm auth={auth} projectId={projectId} classification={classification} models={models} busy={busy} blocked={Boolean(active)} onSend={send}
+      onChoice={(choice, changed) => setForm({ choice, changed })} onOpenModels={onOpenModels} />}
   </Section>;
 }
