@@ -458,6 +458,6 @@ export const productEn = {
   "res.cleanup.protected": "Never cleaned up",
   "res.cleanup.never": "Evidence, decisions, audit records and unique copies are never candidates.",
   "res.cleanup.owner": "Needs Owner authorization",
-  "res.cleanup.ownerHelp": "PADOS has no governed, reversible cleanup action. Removing anything is an Owner decision made outside this page.",
+  "res.cleanup.ownerHelp": "This page deletes nothing. Expired logs, cache and restore leftovers can be removed on the Operations page, after a preview and your confirmation; everything else stays.",
   "res.cleanup.total": "Estimated total: {size}",
 } as const;

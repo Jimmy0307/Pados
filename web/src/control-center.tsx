@@ -12,6 +12,7 @@ import { LocaleContext, useT, type MessageKey } from "./i18n";
 import { useFormatDate } from "./i18n/page-locale";
 import { ProjectsPage as ProductProjectsPage } from "./product-projects";
 import { WorkPage } from "./product-work";
+import { OperationsPage } from "./operations-page";
 import { ProvidersPage } from "./providers-page";
 import { ResourcesPage } from "./resources-page";
 import { EMPTY_MEMORY, type MapMemory } from "./work-map";
@@ -32,7 +33,7 @@ import {
   type Project,
 } from "./api";
 
-type Page = "product" | "workloop" | "workmap" | "resources" | "providers" | "mission" | "inbox" | "approvals" | "work" | "identity" | "dashboard" | "projects" | "memory" | "database" | "runs" | "system";
+type Page = "product" | "workloop" | "workmap" | "resources" | "operations" | "providers" | "mission" | "inbox" | "approvals" | "work" | "identity" | "dashboard" | "projects" | "memory" | "database" | "runs" | "system";
 
 // The product work loop (專案 Projects, 工作需求 → 執行) comes first. Every label follows the page's locale.
 const pages: Array<{ id: Page; label: MessageKey }> = [
@@ -40,6 +41,7 @@ const pages: Array<{ id: Page; label: MessageKey }> = [
   { id: "workloop", label: "nav.work" },
   { id: "workmap", label: "nav.workmap" },
   { id: "resources", label: "nav.resources" },
+  { id: "operations", label: "nav.operations" },
   { id: "providers", label: "nav.providers" },
   { id: "mission", label: "nav.mission" },
   { id: "inbox", label: "nav.inbox" },
@@ -233,7 +235,7 @@ export function ControlCenter({ onBack }: { onBack: () => void }): ReactElement 
   const [focus, setFocus] = useState<string | null>(null);
   const review = (approvalId: string) => { setFocus(approvalId); setPage("approvals"); };
   // Pages whose calls need this browser's session or the control token (writes, and the /control read projections).
-  const writes = page === "approvals" || page === "work" || page === "product" || page === "workloop" || page === "workmap" || page === "resources" || page === "providers";
+  const writes = page === "approvals" || page === "work" || page === "product" || page === "workloop" || page === "workmap" || page === "resources" || page === "operations" || page === "providers";
   // The locale belongs to the whole page (main.tsx): its switch is in the top bar, shared with the corpus workspace.
   const locale = useContext(LocaleContext);
   const [productProject, setProductProject] = useState<string | null>(null);
@@ -247,6 +249,7 @@ export function ControlCenter({ onBack }: { onBack: () => void }): ReactElement 
     : page === "workloop" ? <WorkPage key={workTarget.nonce} auth={auth} onSessionLost={identity.sessionLost} initialProjectId={workTarget.projectId} resumeLoopId={workTarget.loopId} initialDraft={workTarget.draft} onOpenProject={openProject} />
     : page === "workmap" ? <WorkMapPage auth={auth} onSessionLost={identity.sessionLost} memory={mapMemory} onMemory={setMapMemory} onOpenWork={openWork} />
     : page === "resources" ? <ResourcesPage auth={auth} onSessionLost={identity.sessionLost} />
+    : page === "operations" ? <OperationsPage auth={auth} onSessionLost={identity.sessionLost} />
     : page === "providers" ? <ProvidersPage auth={auth} onSessionLost={identity.sessionLost} />
     : page === "mission" ? <MissionControlPage /> : page === "inbox" ? <DecisionInboxPage onReview={review} /> : page === "approvals" ? <ApprovalsSurface access={access} focus={focus} /> : page === "work" ? <WorkRequestSurface access={access} /> : page === "identity" ? <><Header title={t("device.title")} detail={t("device.detail")} /><IdentityPage identity={identity} auth={auth} controlValue={controlValue} onControlValue={setControlValue} /></> : page === "dashboard" ? <DashboardPage /> : page === "projects" ? <ProjectsPage /> : page === "memory" ? <MemoryPage /> : page === "database" ? <DatabasePage /> : page === "runs" ? <ActivityPage /> : <SystemPage />;
   return <div className="control-shell"><aside className="control-sidebar"><div className="control-brand"><strong>PADOS</strong><span>{t("nav.brand")}</span></div><nav aria-label={t("nav.label")}>{pages.map((item) => <button className={page === item.id ? "active" : ""} key={item.id} onClick={() => setPage(item.id)}>{t(item.label)}</button>)}</nav><div className="control-identity-side"><IdentityStatus view={identity.view} /></div><button className="control-back" onClick={onBack}>{t("nav.back")}</button><p className="control-muted">{t("nav.note")}</p></aside><main className="control-main" lang={locale}>{writes && <ControlAccessPanel identity={identity} controlValue={controlValue} onControlValue={setControlValue} />}{content}</main></div>;
