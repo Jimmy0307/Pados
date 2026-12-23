@@ -205,6 +205,11 @@ INVENTORY: tuple[PersistencePoint, ...] = (
         may_hold_prohibited=False, risks=(),
     ),
     PersistencePoint(
+        "corpus_purge_tombstones", "pados.project_knowledge.removal._purge_version",
+        (DataKind.PAYLOAD_TOMBSTONE,), "append-only table corpus_purge_tombstones (corpus database)",
+        Guard.ASSERT_MINIMIZED, may_hold_prohibited=False, risks=(),
+    ),
+    PersistencePoint(
         "storage_placement_index", "pados.lifecycle.storage_index.PlacementIndexStore.save",
         (DataKind.STORAGE_PLACEMENT_INDEX,),
         "operator-chosen owner-only JSON, digest-sealed, atomic replace under a store lock", Guard.ASSERT_MINIMIZED,

@@ -10,7 +10,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 OPERATIONAL_DATABASE_DEFAULT = "pados_local_runtime"
 CORPUS_DATABASE_DEFAULT = "pados_corpus_runtime"
 OPERATIONAL_REVISION_DEFAULT = "20261101_0020"
-CORPUS_REVISION_DEFAULT = "20260730_0011"
+CORPUS_REVISION_DEFAULT = "20261223_0021"
 EXCLUDED_REVISION_DEFAULT = "20260730_0012"
 IDENTITY_ALLOWED_ORIGINS_DEFAULT = (
     "http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:8088,http://localhost:8088"
@@ -135,6 +135,15 @@ class Settings(BaseSettings):
     herdr_config: str = Field(default="", alias="PADOS_HERDR_CONFIG")
     # Optional machine inventory (references only, never passwords); unset never affects Core readiness.
     machines_config: str = Field(default="", alias="PADOS_MACHINES_CONFIG")
+    # Project knowledge (docs/product/KNOWLEDGE_BASE.md). Scanner "clamav:/absolute/path"; unset falls back to the
+    # remote configuration's scanner. OCR runs only the Tesseract program named here; nothing is searched for or fetched.
+    knowledge_malware_scanner: str = Field(default="", alias="PADOS_KNOWLEDGE_MALWARE_SCANNER")
+    knowledge_tesseract_path: str = Field(default="", alias="PADOS_KNOWLEDGE_TESSERACT_PATH")
+    knowledge_tesseract_version: str = Field(default="n/a", alias="PADOS_KNOWLEDGE_TESSERACT_VERSION")
+    knowledge_tessdata_dir: str = Field(default="", alias="PADOS_KNOWLEDGE_TESSDATA_DIR")
+    knowledge_ocr_languages: str = Field(default="eng", pattern=r"^[a-z]{3}(_[a-z]{3,4})?(\+[a-z]{3}(_[a-z]{3,4})?){0,7}$",
+                                         alias="PADOS_KNOWLEDGE_OCR_LANGUAGES")
+    knowledge_embedding_enabled: bool = Field(default=True, alias="PADOS_KNOWLEDGE_EMBEDDING_ENABLED")
     # Unified Identity & Session phase 1 (docs/identity/UNIFIED_IDENTITY_SESSION_DESIGN.md). Off by default: off, the
     # /identity/v1 routes answer IDENTITY_DISABLED (GET /session reports enabled:false) and session cookies are ignored.
     identity_sessions_enabled: bool = Field(default=False, alias="PADOS_IDENTITY_SESSIONS_ENABLED")

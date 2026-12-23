@@ -25,7 +25,7 @@ from uuid import UUID
 
 import psycopg
 
-from pados.config import Settings
+from pados.config import CORPUS_REVISION_DEFAULT, Settings
 from pados.corpus.configuration import (
     CorpusConfiguration,
     CorpusConfigurationError,
@@ -54,7 +54,7 @@ DEFAULT_BATCH_AUTHORIZATION = RUNTIME_ARTIFACT_ROOT / "authorizations" / "batch.
 PROJECT_ID: str | None = None
 ISOLATED_DATABASE = ""
 OPERATIONAL_DATABASE = ""
-ISOLATED_REVISION = "20260730_0011"
+ISOLATED_REVISION = CORPUS_REVISION_DEFAULT
 OPERATIONAL_REVISION = "20260711_0009"
 EXCLUDED_REVISION = "20260730_0012"
 MAX_DOCUMENTS = 100
@@ -373,11 +373,13 @@ def _doctor_or_raise() -> dict[str, Any]:
 def _known_records(connection: psycopg.Connection[Any], project_id: str) -> list[dict[str, Any]]:
     rows = connection.execute(
         """
-        SELECT d.id::text, d.status, v.content_hash, v.source_path
-        FROM corpus_documents d
-        JOIN corpus_document_versions v ON v.document_id = d.id
-        WHERE d.project_id = %s
-        ORDER BY v.created_at DESC
+        SELECT a.document_id::text, d.status, v.content_hash, m.file_name
+        FROM corpus_project_document_versions m
+        JOIN corpus_project_documents a ON a.id = m.project_document_id
+        JOIN corpus_documents d ON d.id = a.document_id
+        JOIN corpus_document_versions v ON v.id = m.document_version_id
+        WHERE m.project_id = %s
+        ORDER BY m.imported_at DESC, m.ordinal DESC
         """,
         (project_id,),
     ).fetchall()
@@ -621,15 +623,20 @@ def _verify_authorization(manifest_path: Path, authorization_path: Path) -> tupl
 
 def _row_counts(connection: psycopg.Connection[Any], project_id: str) -> dict[str, int]:
     queries = {
-        "documents": "SELECT count(*) FROM corpus_documents WHERE project_id = %s",
-        "versions": "SELECT count(*) FROM corpus_document_versions v JOIN corpus_documents d ON d.id = v.document_id WHERE d.project_id = %s",
-        "pages": "SELECT count(*) FROM corpus_pages p JOIN corpus_documents d ON d.id = p.document_id WHERE d.project_id = %s",
-        "chunks": "SELECT count(*) FROM corpus_chunks c JOIN corpus_documents d ON d.id = c.document_id WHERE d.project_id = %s",
-        "evidence_spans": "SELECT count(*) FROM corpus_evidence_spans e JOIN corpus_documents d ON d.id = e.document_id WHERE d.project_id = %s",
+        "documents": "SELECT count(*) FROM corpus_project_documents WHERE project_id = %s",
+        "versions": "SELECT count(*) FROM corpus_project_document_versions WHERE project_id = %s",
+        "pages": "SELECT count(*) FROM corpus_pages x "
+        "JOIN corpus_project_document_versions m ON m.document_version_id = x.document_version_id WHERE m.project_id = %s",
+        "chunks": "SELECT count(*) FROM corpus_chunks x "
+        "JOIN corpus_project_document_versions m ON m.document_version_id = x.document_version_id WHERE m.project_id = %s",
+        "evidence_spans": "SELECT count(*) FROM corpus_evidence_spans x "
+        "JOIN corpus_project_document_versions m ON m.document_version_id = x.document_version_id WHERE m.project_id = %s",
         "ingestion_events": "SELECT count(*) FROM corpus_ingestion_events e JOIN corpus_ingestion_batches b ON b.id = e.batch_id WHERE b.project_id = %s",
         "batches": "SELECT count(*) FROM corpus_ingestion_batches WHERE project_id = %s",
-        "quarantined_documents": "SELECT count(*) FROM corpus_documents WHERE project_id = %s AND status LIKE 'QUARANTINED%%'",
-        "duplicate_documents": "SELECT count(*) FROM corpus_documents WHERE project_id = %s AND status = 'DUPLICATE'",
+        "quarantined_documents": "SELECT count(*) FROM corpus_project_documents a JOIN corpus_documents d ON d.id = a.document_id "
+        "WHERE a.project_id = %s AND d.status LIKE 'QUARANTINED%%'",
+        "duplicate_documents": "SELECT count(*) FROM corpus_project_documents a JOIN corpus_documents d ON d.id = a.document_id "
+        "WHERE a.project_id = %s AND d.status = 'DUPLICATE'",
     }
     return {name: _count(connection, query, project_id) for name, query in queries.items()}
 
@@ -704,18 +711,18 @@ def search(*, query: str, project_id: str | None = None, limit: int = 25) -> dic
     with _connect(ISOLATED_DATABASE) as connection:
         rows = connection.execute(
             """
-            SELECT d.id::text, v.id::text, v.source_path, p.page_number,
+            SELECT a.document_id::text, m.document_version_id::text, m.file_name, p.page_number,
                    c.id::text, e.id::text, e.quoted_text, c.normalized_text,
                    e.char_start, e.char_end
             FROM corpus_evidence_spans e
             JOIN corpus_chunks c ON c.id = e.chunk_id
             JOIN corpus_pages p ON p.id = e.page_id
-            JOIN corpus_documents d ON d.id = e.document_id
-            JOIN corpus_document_versions v ON v.id = e.document_version_id
-            WHERE d.project_id = %s
+            JOIN corpus_project_document_versions m ON m.document_version_id = e.document_version_id
+            JOIN corpus_project_documents a ON a.id = m.project_document_id
+            WHERE m.project_id = %s
               AND c.embedding_status = 'PUBLISHED'
               AND (c.normalized_text ILIKE %s OR e.quoted_text ILIKE %s)
-            ORDER BY d.id::text, v.id::text, p.page_number, c.chunk_order, e.char_start
+            ORDER BY a.document_id::text, m.document_version_id::text, p.page_number, c.chunk_order, e.char_start
             LIMIT %s
             """,
             (active_project_id, like, like, limit),

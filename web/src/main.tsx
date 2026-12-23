@@ -76,8 +76,8 @@ function App({ locale, onLocale }: LocaleProps) {
     setStatus(statusResponse.corpus);
     setBatches(batchResponse.batches);
     setDocuments(documentResponse.documents);
-    if (selectedBatch) {
-      const refreshed = await getBatch(selectedBatch.batch_id);
+    if (selectedBatch && selectedBatch.project_id === projectId) {
+      const refreshed = await getBatch(projectId, selectedBatch.batch_id);
       setSelectedBatch(refreshed.batch);
     }
   }
@@ -95,7 +95,7 @@ function App({ locale, onLocale }: LocaleProps) {
     try {
       await action();
       await refresh();
-      if (selectedBatch) setSelectedBatch((await getBatch(selectedBatch.batch_id)).batch);
+      if (selectedBatch) setSelectedBatch((await getBatch(projectId, selectedBatch.batch_id)).batch);
     } catch (caught) {
       setError(caught as ApiError);
     } finally {
@@ -119,7 +119,7 @@ function App({ locale, onLocale }: LocaleProps) {
   async function selectBatch(batch: Batch) {
     setError(null);
     try {
-      setSelectedBatch((await getBatch(batch.batch_id)).batch);
+      setSelectedBatch((await getBatch(projectId, batch.batch_id)).batch);
     } catch (caught) {
       setSelectedBatch(batch);
       setError(caught as ApiError);
@@ -129,7 +129,7 @@ function App({ locale, onLocale }: LocaleProps) {
   async function review() {
     if (!selectedBatch) return;
     await runAction("corpus.busy.review", async () => {
-      const response = await reviewBatch(selectedBatch.batch_id, (selectedBatch.files || []).map((item) => item.relative_path));
+      const response = await reviewBatch(projectId, selectedBatch.batch_id, (selectedBatch.files || []).map((item) => item.relative_path));
       setSelectedBatch(response.batch);
     });
   }
@@ -137,8 +137,8 @@ function App({ locale, onLocale }: LocaleProps) {
   async function authorize(ingestAfter: boolean) {
     if (!selectedBatch) return;
     await runAction(ingestAfter ? "corpus.busy.authorizeIngest" : "corpus.busy.authorize", async () => {
-      await authorizeBatch(selectedBatch);
-      if (ingestAfter) await ingestBatch(selectedBatch.batch_id);
+      await authorizeBatch(projectId, selectedBatch);
+      if (ingestAfter) await ingestBatch(projectId, selectedBatch.batch_id);
     });
   }
 
@@ -228,13 +228,13 @@ function App({ locale, onLocale }: LocaleProps) {
               {batches.map((batch) => <tr key={batch.batch_id} className={selectedBatch?.batch_id === batch.batch_id ? "selected-row" : ""} onClick={() => selectBatch(batch)}><td><code>{batch.batch_id.slice(0, 8)}</code></td><td><StateBadge state={batch.status} /></td><td>{batch.files?.length ?? (batch.database_record ? t("corpus.batch.existing") : 0)}</td><td>{batch.idempotency || "—"}</td><td><button className="link-button" onClick={(event) => { event.stopPropagation(); selectBatch(batch); }}>{t("corpus.batch.inspect")}</button></td></tr>)}
               {!batches.length && <tr><td colSpan={5} className="empty">{t("corpus.batch.empty")}</td></tr>}
             </tbody></table></div>
-            {selectedBatch && <BatchInspector batch={selectedBatch} busy={!!busy} onScan={() => runAction("corpus.busy.scan", () => scanBatch(selectedBatch.batch_id))} onReview={review} onCancel={() => setSelectedBatch(null)} onAuthorize={() => authorize(false)} onAuthorizeIngest={() => authorize(true)} onIngest={() => runAction("corpus.busy.ingest", () => ingestBatch(selectedBatch.batch_id))} onRetry={() => runAction("corpus.busy.retry", () => retryBatch(selectedBatch.batch_id))} />}
+            {selectedBatch && <BatchInspector batch={selectedBatch} busy={!!busy} onScan={() => runAction("corpus.busy.scan", () => scanBatch(projectId, selectedBatch.batch_id))} onReview={review} onCancel={() => setSelectedBatch(null)} onAuthorize={() => authorize(false)} onAuthorizeIngest={() => authorize(true)} onIngest={() => runAction("corpus.busy.ingest", () => ingestBatch(projectId, selectedBatch.batch_id))} onRetry={() => runAction("corpus.busy.retry", () => retryBatch(projectId, selectedBatch.batch_id))} />}
           </section>
 
           <section className="panel search-panel">
             <div className="section-heading"><div><p className="eyebrow">{t("corpus.search.eyebrow")}</p><h3>{t("corpus.search.title")}</h3></div><span className="ceiling">{t("corpus.search.deterministic")}</span></div>
             <form className="search-bar" onSubmit={(event) => { event.preventDefault(); search().catch(setError); }}><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("corpus.search.placeholder")} aria-label={t("corpus.search.label")} /><button className="button primary" disabled={!query.trim() || !!busy}>{t("corpus.search.submit")}</button></form>
-            <div className="results">{results.map((result) => <article className="result-card" key={result.evidence_span_id}><div className="result-meta"><span>{result.source_filename}</span><span>{t("corpus.search.page", { page: result.page_number })}</span><button className="link-button" onClick={() => getEvidence(result.evidence_span_id).then((response) => setEvidence(response.evidence)).catch(setError)}>{t("corpus.search.open")}</button></div><p>{result.matched_excerpt}</p><small>{t("corpus.search.explain", { method: String(result.match_explanation.method), id: result.evidence_span_id.slice(0, 8) })}</small></article>)}{query && !results.length && <p className="empty">{t("corpus.search.none")}</p>}</div>
+            <div className="results">{results.map((result) => <article className="result-card" key={result.evidence_span_id}><div className="result-meta"><span>{result.source_filename}</span><span>{t("corpus.search.page", { page: result.page_number })}</span><button className="link-button" onClick={() => getEvidence(projectId, result.evidence_span_id).then((response) => setEvidence(response.evidence)).catch(setError)}>{t("corpus.search.open")}</button></div><p>{result.matched_excerpt}</p><small>{t("corpus.search.explain", { method: String(result.match_explanation.method), id: result.evidence_span_id.slice(0, 8) })}</small></article>)}{query && !results.length && <p className="empty">{t("corpus.search.none")}</p>}</div>
           </section>
 
           <section className="panel documents-panel">

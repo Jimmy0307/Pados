@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Pure rules of the Knowledge page: what a file input accepts, what is refused before an upload, and how a job reads.
+import { hasMessage, type MessageKey, type Translate } from "./i18n";
+import type { Evidence, Job, KnowledgeFormat } from "./knowledge-api";
+import type { Classification } from "./providers-api";
+import { CLASSIFICATIONS } from "./providers-view";
+
+export const POLL_MS = 1500;
+
+export function acceptList(formats: KnowledgeFormat[]): string {
+  return formats.flatMap((format) => format.extensions).join(",");
+}
+
+/** The same rule as the server's, so a file that cannot be accepted is not sent at all. ``null`` means: send it. */
+export function refusedFile(file: { name: string; size: number }, formats: KnowledgeFormat[]): MessageKey | null {
+  const name = file.name.toLowerCase();
+  const format = formats.find((item) => item.extensions.some((extension) => name.endsWith(extension)));
+  if (!format) return "error.KNOWLEDGE_FORMAT_UNSUPPORTED";
+  if (file.size === 0) return "error.KNOWLEDGE_FILE_EMPTY";
+  return file.size > format.max_bytes ? "error.KNOWLEDGE_FILE_TOO_LARGE" : null;
+}
+
+/** The levels a document may have in this project: the project's own level, or a stricter one. */
+export function allowedLevels(project: Classification): Classification[] {
+  return CLASSIFICATIONS.slice(CLASSIFICATIONS.indexOf(project));
+}
+
+export function isLower(next: Classification, current: Classification): boolean {
+  return CLASSIFICATIONS.indexOf(next) < CLASSIFICATIONS.indexOf(current);
+}
+
+export function isOpen(job: Job): boolean {
+  return job.status === "QUEUED" || job.status === "RUNNING";
+}
+
+export function jobText(job: Job, t: Translate): string {
+  if (job.status === "FAILED") return codeText(job.error_code, t);
+  if (job.status === "SUCCEEDED") return job.outcome ? labelled("knowledge.outcome", job.outcome, t) : t("knowledge.outcome.DONE");
+  if (job.status === "CANCELLED") return t("knowledge.job.cancelled");
+  const stage = labelled("knowledge.stage", job.stage, t);
+  return job.progress.total > 0 ? `${stage} ${job.progress.done}/${job.progress.total}` : stage;
+}
+
+export function codeText(code: string | null, t: Translate): string {
+  const key = `error.${code ?? ""}`;
+  return hasMessage(key) ? t(key) : t("error.generic");
+}
+
+/** ``prefix.VALUE`` when it is a message, otherwise the value as the server sent it. */
+export function labelled(prefix: string, value: string, t: Translate): string {
+  const key = `${prefix}.${value}`;
+  return hasMessage(key) ? t(key) : value;
+}
+
+/** A warning is ``CODE`` or ``CODE:detail``. */
+export function warningText(warning: string, t: Translate): string {
+  const [code, detail] = [warning.split(":")[0], warning.split(":").slice(1).join(":")];
+  const text = labelled("knowledge.warning", code, t);
+  return detail ? `${text} (${detail})` : text;
+}
+
+export function parseTags(value: string): string[] {
+  return [...new Set(value.split(/[,，、]/).map((tag) => tag.trim()).filter(Boolean))];
+}
+
+/** The unit's text around the quotation. Offsets are Unicode code points, as the server counts them. */
+export function quoteParts(evidence: Evidence): { before: string; quote: string; after: string } {
+  const points = Array.from(evidence.text);
+  return { before: points.slice(0, evidence.start).join(""), quote: points.slice(evidence.start, evidence.end).join(""), after: points.slice(evidence.end).join("") };
+}

@@ -47,6 +47,15 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/projects/{project_id}/context-summary",
     "/control/projects/{project_id}/documents",
     "/control/projects/{project_id}/documents/content",
+    "/control/projects/{project_id}/knowledge",
+    "/control/projects/{project_id}/knowledge/documents",
+    "/control/projects/{project_id}/knowledge/documents/{document_id}",
+    "/control/projects/{project_id}/knowledge/documents/{document_id}/removal-preview",
+    "/control/projects/{project_id}/knowledge/documents/{document_id}/units/{number}",
+    "/control/projects/{project_id}/knowledge/evidence/{evidence_id}",
+    "/control/projects/{project_id}/knowledge/jobs",
+    "/control/projects/{project_id}/knowledge/jobs/{job_id}",
+    "/control/projects/{project_id}/knowledge/relationships",
     "/control/projects/{project_id}/messages",
     "/control/projects/{project_id}/work",  # projection only
     "/control/projects/{project_id}/work-map",  # projection only (Work Map)
@@ -75,6 +84,16 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/loops/{loop_id}/step",
     "/control/projects",  # bounded: a folder under the approved workspace root, no path or id typed
     "/control/projects/{project_id}/documents",  # .md only, inside the project root, no silent overwrite
+    "/control/projects/{project_id}/knowledge/documents/{document_id}/metadata",  # title, tags, notes, archive; never the level
+    "/control/projects/{project_id}/knowledge/imports",  # adds the person's own file, bounded and contained
+    "/control/projects/{project_id}/knowledge/jobs/{job_id}/cancel",
+    "/control/projects/{project_id}/knowledge/jobs/{job_id}/retry",
+    "/control/projects/{project_id}/knowledge/reindex",  # fills missing vectors only
+    "/control/projects/{project_id}/knowledge/relationships",  # a person's own statement, recorded as theirs
+    "/control/projects/{project_id}/knowledge/relationships/proposals",  # writes PROPOSED rows only
+    "/control/projects/{project_id}/knowledge/relationships/{relationship_id}/confirm",
+    "/control/projects/{project_id}/knowledge/relationships/{relationship_id}/reject",
+    "/control/projects/{project_id}/knowledge/search",  # a ranked read
     "/control/projects/{project_id}/messages",
     "/control/providers/{provider_id}/diagnostics",  # observes; writes only content-free attempt receipts
     "/control/providers/{provider_id}/disable",  # narrows within the configured setup
@@ -97,6 +116,12 @@ SESSION_DENIED: Final[Mapping[RouteKey, str]] = MappingProxyType({
         "provider); kept to the control token (CLI). A session may still disable, which only narrows",
     ("PUT", "/control/providers/{provider_id}"): "operator configuration: can repoint a runtime endpoint or a gateway "
         "contract; kept to the control token (CLI)",
+    ("POST", "/control/projects/{project_id}/knowledge/documents/{document_id}/classification"):
+        "can lower a document's level, which widens who and what may read it",
+    ("POST", "/control/projects/{project_id}/knowledge/documents/{document_id}/remove"):
+        "deletion: ends the project's hold on a document and purges content no project uses",
+    ("POST", "/control/projects/{project_id}/knowledge/relationships/{relationship_id}/delete"):
+        "deletion: removes a recorded relationship together with its author and evidence",
     ("POST", "/control/projections/render"): "writes projection files into the vault on disk",
     ("POST", "/control/loops/{loop_id}/pause"): "with resume, a pause from a budget or human-wait stop returns the "
         "loop to RUNNING past its iteration budget (security review 2026-11-16); the Control Center does not pause, "

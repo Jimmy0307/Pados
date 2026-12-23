@@ -51,17 +51,18 @@ def test_batch_requires_human_authorization_and_binds_manifest_hash(tmp_path: Pa
         [operator.StagedUpload("paper.pdf", "application/pdf", b"%PDF-1.7 fixture")],
     )
     batch_id = str(staged["batch"]["batch_id"])
-    scanned = operator.scan_batch(batch_id)
-    reviewed = operator.review_batch(batch_id, ["paper.pdf"])
+    scanned = operator.scan_batch(PROJECT_ID, batch_id)
+    reviewed = operator.review_batch(PROJECT_ID, batch_id, ["paper.pdf"])
     assert scanned["batch"]["status"] == "SCANNED"
     assert reviewed["batch"]["status"] == "PENDING_HUMAN_AUTHORIZATION"
 
     with pytest.raises(operator.OperatorError) as unauthorized:
-        operator.ingest_batch(batch_id)
+        operator.ingest_batch(PROJECT_ID, batch_id)
     assert unauthorized.value.code == "UNAUTHORIZED_INGEST"
     assert unauthorized.value.write_occurred is False
 
     authorized = operator.authorize_batch(
+        PROJECT_ID,
         batch_id,
         manifest_sha256=str(reviewed["manifest_sha256"]),
         selected_file_hashes=dict(reviewed["batch"]["selected_file_hashes"]),
@@ -72,6 +73,7 @@ def test_batch_requires_human_authorization_and_binds_manifest_hash(tmp_path: Pa
 
     with pytest.raises(operator.OperatorError) as changed:
         operator.authorize_batch(
+            PROJECT_ID,
             batch_id,
             manifest_sha256="0" * 64,
             selected_file_hashes=dict(reviewed["batch"]["selected_file_hashes"]),
@@ -108,10 +110,11 @@ def test_expired_receipt_is_rejected_without_ingest(tmp_path: Path, monkeypatch:
     )
     batch_id = str(staged["batch"]["batch_id"])
     monkeypatch.setattr(operator, "_known_hashes", lambda _config, _project_id: set())
-    operator.scan_batch(batch_id)
-    operator.review_batch(batch_id)
-    reviewed = operator._load_manifest(config, batch_id)
+    operator.scan_batch(PROJECT_ID, batch_id)
+    operator.review_batch(PROJECT_ID, batch_id)
+    reviewed = operator._load_manifest(config, PROJECT_ID, batch_id)
     operator.authorize_batch(
+        PROJECT_ID,
         batch_id,
         manifest_sha256=operator._manifest_hash(config, batch_id),
         selected_file_hashes=dict(reviewed["selected_file_hashes"]),
@@ -120,7 +123,7 @@ def test_expired_receipt_is_rejected_without_ingest(tmp_path: Path, monkeypatch:
     receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
     receipt["expires_at"] = (dt.datetime.now(dt.UTC) - dt.timedelta(minutes=1)).isoformat()
     receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
-    manifest = operator._load_manifest(config, batch_id)
+    manifest = operator._load_manifest(config, PROJECT_ID, batch_id)
     with pytest.raises(operator.OperatorError) as expired:
         operator._verified_receipt(config, manifest)
     assert expired.value.code == "AUTHORIZATION_EXPIRED"
@@ -134,5 +137,5 @@ def test_published_batch_is_idempotent_on_safe_resume(tmp_path: Path, monkeypatc
         operator._batch_path(config, batch_id),
         {"batch_id": batch_id, "project_id": PROJECT_ID, "database_target": config.corpus_database, "status": "PUBLISHED"},
     )
-    result = operator.ingest_batch(batch_id)
+    result = operator.ingest_batch(PROJECT_ID, batch_id)
     assert result == {"status": "ok", "batch_id": batch_id, "state": "PUBLISHED", "idempotency": "SAFE_RESUME_ALREADY_PUBLISHED"}

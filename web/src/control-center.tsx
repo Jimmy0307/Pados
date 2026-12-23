@@ -10,6 +10,7 @@ import { openedBySsoReturn } from "./sso-panel";
 import { inboxAction } from "./page-links";
 import { LocaleContext, useT, type MessageKey } from "./i18n";
 import { useFormatDate } from "./i18n/page-locale";
+import { KnowledgePage } from "./knowledge-page";
 import { ProjectsPage as ProductProjectsPage } from "./product-projects";
 import { WorkPage } from "./product-work";
 import { ProvidersPage } from "./providers-page";
@@ -32,11 +33,12 @@ import {
   type Project,
 } from "./api";
 
-type Page = "product" | "workloop" | "workmap" | "resources" | "providers" | "mission" | "inbox" | "approvals" | "work" | "identity" | "dashboard" | "projects" | "memory" | "database" | "runs" | "system";
+type Page = "product" | "knowledge" | "workloop" | "workmap" | "resources" | "providers" | "mission" | "inbox" | "approvals" | "work" | "identity" | "dashboard" | "projects" | "memory" | "database" | "runs" | "system";
 
 // The product work loop (專案 Projects, 工作需求 → 執行) comes first. Every label follows the page's locale.
 const pages: Array<{ id: Page; label: MessageKey }> = [
   { id: "product", label: "nav.projects" },
+  { id: "knowledge", label: "nav.knowledge" },
   { id: "workloop", label: "nav.work" },
   { id: "workmap", label: "nav.workmap" },
   { id: "resources", label: "nav.resources" },
@@ -233,7 +235,7 @@ export function ControlCenter({ onBack }: { onBack: () => void }): ReactElement 
   const [focus, setFocus] = useState<string | null>(null);
   const review = (approvalId: string) => { setFocus(approvalId); setPage("approvals"); };
   // Pages whose calls need this browser's session or the control token (writes, and the /control read projections).
-  const writes = page === "approvals" || page === "work" || page === "product" || page === "workloop" || page === "workmap" || page === "resources" || page === "providers";
+  const writes = page === "approvals" || page === "work" || page === "product" || page === "knowledge" || page === "workloop" || page === "workmap" || page === "resources" || page === "providers";
   // The locale belongs to the whole page (main.tsx): its switch is in the top bar, shared with the corpus workspace.
   const locale = useContext(LocaleContext);
   const [productProject, setProductProject] = useState<string | null>(null);
@@ -244,6 +246,7 @@ export function ControlCenter({ onBack }: { onBack: () => void }): ReactElement 
   const [mapMemory, setMapMemory] = useState<MapMemory>(EMPTY_MEMORY);
   const openProject = (projectId: string) => { setProductProject(projectId); setPage("product"); };
   const content = page === "product" ? <ProductProjectsPage auth={auth} onSessionLost={identity.sessionLost} selected={productProject} onSelect={setProductProject} onOpenWork={openWork} />
+    : page === "knowledge" ? <KnowledgePage auth={auth} onSessionLost={identity.sessionLost} selected={productProject} onSelect={setProductProject} />
     : page === "workloop" ? <WorkPage key={workTarget.nonce} auth={auth} onSessionLost={identity.sessionLost} initialProjectId={workTarget.projectId} resumeLoopId={workTarget.loopId} initialDraft={workTarget.draft} onOpenProject={openProject} />
     : page === "workmap" ? <WorkMapPage auth={auth} onSessionLost={identity.sessionLost} memory={mapMemory} onMemory={setMapMemory} onOpenWork={openWork} />
     : page === "resources" ? <ResourcesPage auth={auth} onSessionLost={identity.sessionLost} />

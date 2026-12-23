@@ -402,8 +402,13 @@ function normalizeBatchResponse(response: BatchResponse): BatchResponse {
   };
 }
 
-export function getBatch(batchId: string): Promise<BatchResponse> {
-  return request<BatchResponse>(`/api/corpus/batches/${encodeURIComponent(batchId)}`).then(normalizeBatchResponse);
+// A batch or evidence id is only valid inside the project that owns it; the server answers 404 for any other project.
+function corpusPath(projectId: string, path: string): string {
+  return `/api/corpus/${path}?project_id=${encodeURIComponent(projectId)}`;
+}
+
+export function getBatch(projectId: string, batchId: string): Promise<BatchResponse> {
+  return request<BatchResponse>(corpusPath(projectId, `batches/${encodeURIComponent(batchId)}`)).then(normalizeBatchResponse);
 }
 
 export function createBatch(projectId: string, files: File[]): Promise<BatchResponse> {
@@ -412,20 +417,20 @@ export function createBatch(projectId: string, files: File[]): Promise<BatchResp
   return request<BatchResponse>(`/api/projects/${encodeURIComponent(projectId)}/corpus/batches`, { method: "POST", body }).then(normalizeBatchResponse);
 }
 
-export function scanBatch(batchId: string): Promise<BatchResponse> {
-  return request<BatchResponse>(`/api/corpus/batches/${encodeURIComponent(batchId)}/scan`, { method: "POST" }).then(normalizeBatchResponse);
+export function scanBatch(projectId: string, batchId: string): Promise<BatchResponse> {
+  return request<BatchResponse>(corpusPath(projectId, `batches/${encodeURIComponent(batchId)}/scan`), { method: "POST" }).then(normalizeBatchResponse);
 }
 
-export function reviewBatch(batchId: string, selectedFiles: string[]): Promise<BatchResponse> {
-  return request<BatchResponse>(`/api/corpus/batches/${encodeURIComponent(batchId)}/review`, {
+export function reviewBatch(projectId: string, batchId: string, selectedFiles: string[]): Promise<BatchResponse> {
+  return request<BatchResponse>(corpusPath(projectId, `batches/${encodeURIComponent(batchId)}/review`), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ selected_files: selectedFiles }),
   }).then(normalizeBatchResponse);
 }
 
-export function authorizeBatch(batch: Batch): Promise<Record<string, unknown>> {
-  return request(`/api/corpus/batches/${encodeURIComponent(batch.batch_id)}/authorize`, {
+export function authorizeBatch(projectId: string, batch: Batch): Promise<Record<string, unknown>> {
+  return request(corpusPath(projectId, `batches/${encodeURIComponent(batch.batch_id)}/authorize`), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -435,12 +440,12 @@ export function authorizeBatch(batch: Batch): Promise<Record<string, unknown>> {
   });
 }
 
-export function ingestBatch(batchId: string): Promise<Record<string, unknown>> {
-  return request(`/api/corpus/batches/${encodeURIComponent(batchId)}/ingest`, { method: "POST" });
+export function ingestBatch(projectId: string, batchId: string): Promise<Record<string, unknown>> {
+  return request(corpusPath(projectId, `batches/${encodeURIComponent(batchId)}/ingest`), { method: "POST" });
 }
 
-export function retryBatch(batchId: string): Promise<Record<string, unknown>> {
-  return request(`/api/corpus/batches/${encodeURIComponent(batchId)}/retry`, { method: "POST" });
+export function retryBatch(projectId: string, batchId: string): Promise<Record<string, unknown>> {
+  return request(corpusPath(projectId, `batches/${encodeURIComponent(batchId)}/retry`), { method: "POST" });
 }
 
 export function searchCorpus(projectId: string, query: string): Promise<{ results: SearchResult[]; result_count: number }> {
@@ -451,6 +456,6 @@ export function searchCorpus(projectId: string, query: string): Promise<{ result
   });
 }
 
-export function getEvidence(evidenceId: string): Promise<{ evidence: Record<string, unknown> }> {
-  return request(`/api/corpus/evidence/${encodeURIComponent(evidenceId)}`);
+export function getEvidence(projectId: string, evidenceId: string): Promise<{ evidence: Record<string, unknown> }> {
+  return request(corpusPath(projectId, `evidence/${encodeURIComponent(evidenceId)}`));
 }

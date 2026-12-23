@@ -21,7 +21,7 @@ describe("operator API client", () => {
 
   it("sends the server manifest and selected hashes for human authorization", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ status: "ok" }), { status: 200 }));
-    await authorizeBatch({ batch_id: "batch", manifest_sha256: "a".repeat(64), selected_file_hashes: { "paper.pdf": "b".repeat(64) }, project_id: "project", status: "PENDING_HUMAN_AUTHORIZATION" });
+    await authorizeBatch("project", { batch_id: "batch", manifest_sha256: "a".repeat(64), selected_file_hashes: { "paper.pdf": "b".repeat(64) }, project_id: "project", status: "PENDING_HUMAN_AUTHORIZATION" });
     const init = fetchMock.mock.calls[0][1];
     expect(JSON.parse(String(init?.body))).toEqual({ manifest_sha256: "a".repeat(64), selected_file_hashes: { "paper.pdf": "b".repeat(64) } });
   });
@@ -34,7 +34,7 @@ describe("operator API client", () => {
     };
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify(response), { status: 200 }));
 
-    const result = await getBatch("batch");
+    const result = await getBatch("project", "batch");
 
     expect(result.batch.manifest_sha256).toBe("a".repeat(64));
   });

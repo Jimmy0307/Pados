@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Each format gives units a person can find again; hostile and damaged files give one closed code."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from pados.project_knowledge.parsers import ParseRefused, parse
+from pados.project_knowledge.units import UNIT_CHARS, anchor_label
+from tests.project_knowledge.files import cell, docx, package, paragraph, xlsx
+
+
+def _labels(kind: str, data: bytes) -> list[tuple[str, str]]:
+    return [(anchor_label(unit.anchor), unit.text) for unit in parse(kind, data).units]
+
+
+def test_markdown_keeps_heading_path_and_lines_and_ignores_headings_inside_code() -> None:
+    parsed = parse("markdown", b"# Title\nintro\n\n## Part\nbody\n```\n# not a heading\n```\n")
+    assert parsed.title == "Title"
+    assert [(unit.section, unit.anchor["line_start"]) for unit in parsed.units] == [("Title", 1), ("Title > Part", 4)]
+    assert "# not a heading" in parsed.units[1].text
+
+
+def test_text_units_cover_every_line_once() -> None:
+    lines = [f"line {number} " + "x" * 90 for number in range(1, 101)]
+    units = parse("text", "\r\n".join(lines).encode()).units
+    assert [unit.anchor["line_start"] for unit in units[1:]] == [unit.anchor["line_end"] + 1 for unit in units[:-1]]
+    assert "\n".join(unit.text for unit in units) == "\n".join(lines)
+    assert all(len(unit.text) <= UNIT_CHARS + 100 for unit in units)
+
+
+def test_html_drops_scripts_and_never_shows_an_address() -> None:
+    page = (b"<html><head><title>My page</title><style>.a{}</style></head>\n<body>\n<h1>Top</h1>\n<p>Hello &amp; bye"
+            b"<img src='http://evil.example/x.png'></p><script>steal()</script>\n<p>Second</p></body></html>")
+    parsed = parse("html", page)
+    text = "\n".join(unit.text for unit in parsed.units)
+    assert parsed.title == "My page" and text == "Top\nHello & bye\nSecond"
+    assert parsed.units[0].anchor == {"kind": "lines", "line_start": 3, "line_end": 5, "heading": "Top"}
+
+
+def test_docx_blocks_headings_tables_and_unread_macros() -> None:
+    table = "<w:tbl><w:tr><w:tc><w:p><w:r><w:t>a</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>b</w:t></w:r></w:p>" \
+            "</w:tc></w:tr></w:tbl>"
+    data = docx(paragraph("Intro", "Heading1") + paragraph("Body") + table, word__vbaProject_dot_bin=b"macro")
+    parsed = parse("docx", data)
+    assert parsed.title == "Intro" and parsed.warnings == ["NOT_READ:macros"]
+    assert [(anchor_label(unit.anchor), unit.text) for unit in parsed.units] == [("block 1-3", "Intro\nBody\na | b")]
+
+
+def test_xlsx_gives_sheet_and_range_and_never_evaluates_a_formula() -> None:
+    rows = f'<row r="1">{cell("A1", "Name")}{cell("C1", "Sum")}</row><row r="2">{cell("A2", "x")}' \
+           f'{cell("C2", "7", "WEBSERVICE(1)")}</row>'
+    parsed = parse("xlsx", xlsx(rows, state="hidden"))
+    assert [(anchor_label(unit.anchor), unit.text) for unit in parsed.units] == [
+        ("Data!A1:C2", "A1: Name | C1: Sum\nA2: x | C2: 7")]
+    assert parsed.warnings == ["FORMULAS_NOT_EVALUATED", "HIDDEN_SHEET_INCLUDED"]
+
+
+def test_csv_names_the_columns_and_json_gives_paths() -> None:
+    assert _labels("csv", b"city,size\nTaipei,2\n") == [("A1:B2", "city | size\ncity: Taipei | size: 2")]
+    labels = _labels("json", json.dumps({"a": {"b": [1, "two"]}, "odd key": None}).encode())
+    assert labels == [("$", '$.a.b[0]: 1\n$.a.b[1]: two\n$["odd key"]: null')]
+    assert _labels("json", b'{"a": {"b": "only"}}') == [("$.a.b", "$.a.b: only")]
+
+
+BOMB = "<!DOCTYPE x [<!ENTITY a 'aaaa'>]>"
+
+
+@pytest.mark.parametrize(("kind", "data", "code"), [
+    ("text", "中文".encode("big5"), "KNOWLEDGE_ENCODING_UNSUPPORTED"),
+    ("text", b"a\0b", "KNOWLEDGE_ENCODING_UNSUPPORTED"),
+    ("text", b" \n \n", "KNOWLEDGE_NO_TEXT"),
+    ("html", b"<script>only()</script>", "KNOWLEDGE_NO_TEXT"),
+    ("json", b"{", "KNOWLEDGE_FILE_MALFORMED"),
+    ("json", b"[NaN]", "KNOWLEDGE_FILE_MALFORMED"),
+    ("json", b"[" * 100_000, "KNOWLEDGE_FILE_MALFORMED"),
+    ("json", b"[" * 200 + b"1" + b"]" * 200, "KNOWLEDGE_EXPANSION_LIMIT"),
+    ("csv", b'"open\n', "KNOWLEDGE_FILE_MALFORMED"),
+    ("csv", "欄".encode("big5"), "KNOWLEDGE_ENCODING_UNSUPPORTED"),
+    ("docx", b"PK\x03\x04 broken", "KNOWLEDGE_FILE_MALFORMED"),
+    ("docx", package({"word/document.xml": BOMB + "<a/>"}), "KNOWLEDGE_XML_REFUSED"),
+    ("docx", package({"word/document.xml": "<a>"}), "KNOWLEDGE_FILE_MALFORMED"),
+    ("docx", xlsx(cell("A1", "x")), "KNOWLEDGE_CONTENT_MISMATCH"),
+    ("xlsx", xlsx(cell("bad", "x")), "KNOWLEDGE_FILE_MALFORMED"),
+    ("docx", package({"word/document.xml": b" " * (65 * 1024 * 1024)}), "KNOWLEDGE_EXPANSION_LIMIT"),
+], ids=[f"case{number}" for number in range(16)])
+def test_a_hostile_or_damaged_file_gives_one_closed_code(kind: str, data: bytes, code: str) -> None:
+    with pytest.raises(ParseRefused) as refused:
+        parse(kind, data)
+    assert refused.value.code == code

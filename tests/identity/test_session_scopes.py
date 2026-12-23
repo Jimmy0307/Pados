@@ -74,6 +74,9 @@ def test_every_control_auth_route_is_classified_and_no_entry_is_stale(harness: H
 def test_the_deliberate_denials() -> None:
     assert set(SESSION_DENIED) == {("POST", "/context/assemble"), ("POST", "/memory/facts"),
                                    ("POST", "/memory/facts/{memory_id}/promote"),
+                                   ("POST", "/control/projects/{project_id}/knowledge/documents/{document_id}/classification"),
+                                   ("POST", "/control/projects/{project_id}/knowledge/documents/{document_id}/remove"),
+                                   ("POST", "/control/projects/{project_id}/knowledge/relationships/{relationship_id}/delete"),
                                    ("POST", "/control/projections/render"),
                                    ("PUT", "/control/providers/{provider_id}"),
                                    ("POST", "/control/providers/{provider_id}/enable"),

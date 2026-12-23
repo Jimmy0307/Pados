@@ -25,7 +25,7 @@ PADOS_DB_NAME=pados_demo_operational alembic upgrade 20261101_0020 >/dev/null
 PADOS_DB_NAME=pados_demo_proof alembic upgrade 20260730_0011 >/dev/null
 PADOS_DB_NAME=pados_demo_proof alembic upgrade 20260808_0013 >/dev/null
 PADOS_DB_NAME=pados_demo_proof alembic -c alembic_p6_19b.ini upgrade head >/dev/null
-PADOS_DB_NAME=pados_demo_corpus alembic upgrade 20260730_0011 >/dev/null
+PADOS_DB_NAME=pados_demo_corpus alembic upgrade 20261223_0021 >/dev/null
 pados doctor >/dev/null 2>&1 && echo "doctor: ok" || echo "doctor: see 'pados doctor --json'"
 OUT=${PADOS_DEMO_OUT:-$ROOT/DEMO_UAT.json}
 python examples/demo/public_demo.py $LOCAL_AI --root "$ROOT" --out "$OUT"

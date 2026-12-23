@@ -1,0 +1,144 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Import and reindex jobs: one durable row each, with stage, progress, error code and attempts.
+
+The row is the truth and the thread is not: a job whose process went away is reported as interrupted and can be tried
+again. Every write of a running job names the RUNNING state, so a job that was declared interrupted cannot finish later.
+"""
+from __future__ import annotations
+
+import json
+from collections.abc import Collection
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID, uuid4
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from pados.corpus.associations import lock_project
+from pados.enterprise.classification import DataClassification
+from pados.project_knowledge.documents import iso
+from pados.project_knowledge.errors import CODES, KnowledgeError
+
+MAX_OPEN_JOBS = 20
+STALE_SECONDS = 180
+
+
+@dataclass(frozen=True)
+class NewJob:
+    kind: str
+    actor: str
+    file_name: str | None = None
+    file_size: int | None = None
+    content_hash: str | None = None
+    title: str | None = None
+    classification: DataClassification | None = None
+    target: UUID | None = None
+
+
+def view(row: Any) -> dict[str, Any]:
+    code = row["error_code"]
+    document = row["result_document_id"] or row["target_document_id"]
+    return {"id": str(row["id"]), "kind": row["kind"], "status": row["status"], "stage": row["stage"],
+            "progress": {"done": row["progress_done"], "total": row["progress_total"]}, "file_name": row["file_name"],
+            "size_bytes": row["file_size"], "document_id": str(document) if document else None,
+            "outcome": row["outcome"], "warnings": list(row["warnings"]), "error_code": code,
+            "retryable": bool(row["retryable"]) and row["status"] == "FAILED", "attempts": row["attempts"],
+            "created_by": row["created_by"], "created_at": iso(row["created_at"]),
+            "finished_at": iso(row["finished_at"])}
+
+
+def assert_capacity(session: Session, project: UUID) -> None:
+    waiting = session.execute(text("SELECT count(*) FROM corpus_knowledge_jobs WHERE project_id = :p "
+                                   "AND status IN ('QUEUED', 'RUNNING')"), {"p": project}).scalar_one()
+    if waiting >= MAX_OPEN_JOBS:
+        raise KnowledgeError("KNOWLEDGE_QUEUE_FULL")
+
+
+def insert(session: Session, project: UUID, job: NewJob, *, identity: UUID | None = None) -> UUID:
+    lock_project(session, project, "jobs")  # so that uploads ending together cannot pass the limit together
+    assert_capacity(session, project)
+    identity = identity or uuid4()
+    session.execute(text(
+        "INSERT INTO corpus_knowledge_jobs(id, project_id, kind, status, stage, file_name, file_size, content_hash, "
+        "title, classification, target_document_id, created_by, heartbeat_at) VALUES (:i, :p, :k, 'QUEUED', 'QUEUED', "
+        ":f, :z, :h, :t, :c, :d, :a, now())"),
+        {"i": identity, "p": project, "k": job.kind, "f": job.file_name, "z": job.file_size, "h": job.content_hash,
+         "t": job.title, "c": job.classification.value if job.classification else None, "d": job.target,
+         "a": job.actor})
+    return identity
+
+
+def get(session: Session, project: UUID, identity: UUID) -> Any:
+    row = session.execute(text("SELECT * FROM corpus_knowledge_jobs WHERE id = :i AND project_id = :p"),
+                          {"i": identity, "p": project}).mappings().first()
+    if row is None:
+        raise KnowledgeError("KNOWLEDGE_NOT_FOUND")
+    return row
+
+
+def recent(session: Session, project: UUID, *, limit: int = 50) -> list[dict[str, Any]]:
+    rows = session.execute(text("SELECT * FROM corpus_knowledge_jobs WHERE project_id = :p "
+                                "ORDER BY created_at DESC, id LIMIT :l"), {"p": project, "l": limit}).mappings()
+    return [view(row) for row in rows]
+
+
+def mark_interrupted(session: Session, project: UUID, active: Collection[UUID]) -> None:
+    """Open jobs that no thread of this process runs and that stopped reporting: their process ended."""
+    session.execute(text(
+        "UPDATE corpus_knowledge_jobs SET status = 'FAILED', error_code = 'KNOWLEDGE_INTERRUPTED', retryable = true, "
+        "finished_at = now() WHERE project_id = :p AND status IN ('QUEUED', 'RUNNING') AND NOT id = ANY(:a) "
+        "AND heartbeat_at < now() - make_interval(secs => :s)"),
+        {"p": project, "a": list(active), "s": STALE_SECONDS})
+
+
+def _advance(session: Session, identity: UUID, assignment: str, state: str, **values: Any) -> bool:
+    return session.execute(text(
+        f"UPDATE corpus_knowledge_jobs SET {assignment}, heartbeat_at = now() WHERE id = :i AND status = :was "
+        "RETURNING id"), {"i": identity, "was": state, **values}).scalar() is not None
+
+
+def start(session: Session, identity: UUID) -> bool:
+    return _advance(session, identity, "status = 'RUNNING', attempts = attempts + 1, error_code = NULL, "
+                                       "retryable = false", "QUEUED")
+
+
+def report(session: Session, identity: UUID, stage: str, done: int = 0, total: int = 0) -> None:
+    if not _advance(session, identity, "stage = :g, progress_done = :n, progress_total = :m", "RUNNING",
+                    g=stage, n=done, m=total):
+        raise KnowledgeError("KNOWLEDGE_INTERRUPTED")
+
+
+def published(session: Session, identity: UUID, document: UUID) -> None:
+    """Runs in the transaction that stores the document: both are visible, or neither is."""
+    if not _advance(session, identity, "result_document_id = :d, stage = 'STORED'", "RUNNING", d=document):
+        raise KnowledgeError("KNOWLEDGE_INTERRUPTED")
+
+
+def succeed(session: Session, identity: UUID, outcome: str, warnings: list[str]) -> None:
+    _advance(session, identity, "status = 'SUCCEEDED', stage = 'DONE', outcome = :o, warnings = CAST(:w AS jsonb), "
+                                "finished_at = now()", "RUNNING", o=outcome, w=json.dumps(warnings))
+
+
+def fail(session: Session, identity: UUID, error: KnowledgeError) -> None:
+    document = UUID(error.document_id) if error.document_id else None
+    _advance(session, identity, "status = 'FAILED', error_code = :c, retryable = :r, finished_at = now(), "
+                                "result_document_id = coalesce(CAST(:d AS uuid), result_document_id)", "RUNNING",
+             c=error.code, r=CODES[error.code][1], d=document)
+
+
+def requeue(session: Session, project: UUID, identity: UUID) -> None:
+    assert_capacity(session, project)
+    row = get(session, project, identity)
+    if not row["retryable"] or not _advance(
+            session, identity, "status = 'QUEUED', stage = 'QUEUED', finished_at = NULL, progress_done = 0, "
+                               "progress_total = 0", "FAILED"):
+        raise KnowledgeError("KNOWLEDGE_JOB_NOT_RETRYABLE")
+
+
+def cancel(session: Session, project: UUID, identity: UUID) -> None:
+    """A waiting or failed job. A running one finishes: stopping it half way would save nothing."""
+    get(session, project, identity)
+    if not any(_advance(session, identity, "status = 'CANCELLED', retryable = false, finished_at = now()", state)
+               for state in ("QUEUED", "FAILED")):
+        raise KnowledgeError("KNOWLEDGE_JOB_NOT_CANCELLABLE")

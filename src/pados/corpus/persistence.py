@@ -2,37 +2,59 @@
 from __future__ import annotations
 
 import hashlib
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import MetaData, Table, inspect, null, select
+from sqlalchemy import MetaData, Table, inspect, null, select, text
 from sqlalchemy.orm import Session
 
+from pados.corpus.associations import (
+    Provenance,
+    add_version,
+    associate,
+    canonical_for,
+    lock_content,
+    project_classification,
+)
 from pados.corpus.ingestion import IngestionState, transition
+from pados.enterprise.classification import DataClassification
 
 
 def _table(session: Session, name: str) -> Table:
     return Table(name, MetaData(), schema="public", autoload_with=session.bind)
 
 
-def _known_versions(session: Session, documents: list[dict[str, Any]]) -> dict[str, tuple[str | None, str | None]]:
-    """content hash -> (project id, batch id) of the version that already holds it."""
-    hashes = [str(item["content_hash"]) for item in documents
-              if item.get("content_hash") and item.get("status") == "PUBLISHED"]
+@dataclass(frozen=True)
+class _Held:
+    """A stored version with the same bytes. ``own`` says whether THIS project already imported it."""
+
+    version_id: UUID
+    own: bool
+    own_batch: str
+
+
+def _known_versions(session: Session, documents: list[dict[str, Any]], project_id: str | None) -> dict[str, _Held]:
+    hashes = sorted({str(item["content_hash"]) for item in documents
+                     if item.get("content_hash") and item.get("status") == "PUBLISHED"})
+    for content_hash in hashes:  # sorted: two batches with the same files take the locks in the same order
+        lock_content(session, content_hash)
     if not hashes:
         return {}
-    version, document = _table(session, "corpus_document_versions"), _table(session, "corpus_documents")
-    rows = session.execute(
-        select(version.c.content_hash, document.c.project_id, version.c.ingestion_batch_id)
-        .select_from(version.join(document, version.c.document_id == document.c.id))
-        .where(version.c.content_hash.in_(hashes))).all()
-    return {str(row[0]): (str(row[1]) if row[1] else None, str(row[2]) if row[2] else None) for row in rows}
+    rows = session.execute(text(
+        "SELECT v.content_hash, v.id, m.id IS NOT NULL, b.id::text FROM corpus_document_versions v "
+        "LEFT JOIN corpus_project_document_versions m ON m.document_version_id = v.id "
+        "AND m.project_id = CAST(:p AS uuid) "
+        "LEFT JOIN corpus_ingestion_batches b ON b.id = v.ingestion_batch_id AND b.project_id = CAST(:p AS uuid) "
+        "WHERE v.content_hash = ANY(:h)"), {"p": project_id, "h": hashes}).all()
+    return {str(row[0]): _Held(UUID(str(row[1])), bool(row[2]) or project_id is None, str(row[3] or ""))
+            for row in rows}
 
 
-def _as_duplicate(item: dict[str, Any], *, same_project: bool) -> dict[str, Any]:
+def _as_duplicate(item: dict[str, Any]) -> dict[str, Any]:
     """``item`` recorded as a duplicate: its events up to HASHED, no pages, no chunks and no second content hash."""
-    reason = "EXACT_DUPLICATE_EXISTING_VERSION" if same_project else "CONTENT_ALREADY_REGISTERED"
+    reason = "EXACT_DUPLICATE_EXISTING_VERSION"
     kept = [event for event in item["events"] if event["to_state"] in {"DISCOVERED", "REGISTERED", "HASHED"}]
     steps = (transition(IngestionState.HASHED, IngestionState.DUPLICATE_CHECKED, detail=reason),
              transition(IngestionState.DUPLICATE_CHECKED, IngestionState.DUPLICATE, detail=reason))
@@ -43,11 +65,23 @@ def _as_duplicate(item: dict[str, Any], *, same_project: bool) -> dict[str, Any]
             "extraction_status": "DUPLICATE", "events": [*kept, *checked]}
 
 
-def _without_known_content(result: dict[str, Any], known: dict[str, tuple[str | None, str | None]],
-                           project_id: str | None) -> list[dict[str, Any]]:
-    return [_as_duplicate(item, same_project=known[str(item["content_hash"])][0] == project_id)
-            if item.get("status") == "PUBLISHED" and str(item.get("content_hash")) in known else item
+def _without_known_content(result: dict[str, Any], own: dict[str, _Held]) -> list[dict[str, Any]]:
+    return [_as_duplicate(item) if item.get("status") == "PUBLISHED" and str(item.get("content_hash")) in own else item
             for item in result["documents"]]
+
+
+def _associate_item(session: Session, item: dict[str, Any], *, project_id: str, document_id: UUID, version_id: UUID,
+                    classification: DataClassification) -> None:
+    provenance = Provenance(file_name=str(item["path"]), title=str(item.get("title") or Path(item["path"]).stem),
+                            actor="corpus-operator", classification=classification,
+                            warnings=tuple(str(warning) for warning in item.get("warnings", [])))
+    association = associate(session, UUID(project_id), document_id, provenance)
+    add_version(session, UUID(project_id), association, version_id, provenance)
+
+
+def _insert_events(session: Session, event: Table, item: dict[str, Any], batch_id: UUID, document_id: UUID) -> None:
+    for event_item in item.get("events", []):
+        session.execute(event.insert().values(id=UUID(bytes=hashlib.sha256(f"event:{batch_id}:{document_id}:{event_item['to_state']}:{event_item.get('detail', '')}".encode()).digest()[:16]), batch_id=batch_id, document_id=document_id, from_state=event_item.get("from_state"), to_state=event_item["to_state"], event_type=event_item["event_type"], detail=event_item.get("detail")))
 
 
 def persist_pilot_result(
@@ -66,6 +100,7 @@ def persist_pilot_result(
     chunk = _table(session, "corpus_chunks")
     evidence = _table(session, "corpus_evidence_spans")
     event = _table(session, "corpus_ingestion_events")
+    association = _table(session, "corpus_project_documents")
     receipt = result["receipt"]
     embedding_policy = str(receipt.get("embedding_policy", "FIXTURE_VALIDATION_ONLY"))
     embedding_model = str(
@@ -76,9 +111,10 @@ def persist_pilot_result(
             else "KEYWORD_ONLY",
         )
     )
-    known = _known_versions(session, result["documents"])
-    documents = _without_known_content(result, known, project_id)
-    if known:  # only the documents already held are duplicates; the new ones in the same batch are stored
+    held = _known_versions(session, result["documents"], project_id)
+    known = {content_hash: item for content_hash, item in held.items() if item.own}
+    documents = _without_known_content(result, known)
+    if known:  # only the documents this project holds are duplicates; the new ones in the same batch are stored
         accepted = [item for item in documents if item["status"] == "PUBLISHED"]
         receipt.update(
             accepted=len(accepted), duplicate=receipt["duplicate"] + receipt["accepted"] - len(accepted),
@@ -86,7 +122,8 @@ def persist_pilot_result(
             searchable_chunks=sum(len(item["chunks"]) for item in accepted),
             idempotency="PARTIAL_DUPLICATE_NEW_CONTENT_PUBLISHED" if accepted else "EXACT_DUPLICATE_EXISTING_VERSION")
         if not accepted:
-            own = [batch_ref for owner, batch_ref in known.values() if owner == project_id and batch_ref]
+            own = [item.own_batch for item in known.values() if item.own_batch]
+            session.rollback()  # nothing was written; the content locks are released
             return own[0] if own else ""  # another project's batch id is never returned
     batch_id = UUID(result["batch_id"])
     session.execute(
@@ -112,6 +149,7 @@ def persist_pilot_result(
         )
     )
     root = Path(corpus_root).resolve()
+    level = project_classification(session, UUID(project_id)) if project_id else DataClassification.RESTRICTED
     for item in documents:
         document_id = UUID(item["document_id"])
         version_id = UUID(item["version_id"])
@@ -121,9 +159,10 @@ def persist_pilot_result(
         if project_id:
             existing_source = session.execute(
                 select(document.c.id, document.c.source_id)
-                .select_from(document.join(source, document.c.source_id == source.c.id))
+                .select_from(document.join(source, document.c.source_id == source.c.id)
+                             .join(association, association.c.document_id == document.c.id))
                 .where(
-                    document.c.project_id == UUID(project_id),
+                    association.c.project_id == UUID(project_id),
                     source.c.registered_root == str(root),
                     source.c.relative_path == relative_path,
                 )
@@ -132,12 +171,24 @@ def persist_pilot_result(
             ).first()
         if existing_source:
             document_id = UUID(str(existing_source[0]))
-            source_id = UUID(str(existing_source[1]))
-        else:
+        stored = held.get(str(item.get("content_hash"))) if status == "PUBLISHED" and project_id else None
+        if stored is not None and project_id:
+            # The same bytes are already stored. This project gets its own association with them, and its receipt
+            # says exactly what it says for new content: that another project holds them is never reported.
+            if not existing_source:
+                document_id = canonical_for(session, UUID(project_id), stored.version_id, str(item.get("title") or ""))
+            _associate_item(session, item, project_id=project_id, document_id=document_id,
+                            version_id=stored.version_id, classification=level)
+            _insert_events(session, event, item, batch_id, document_id)
+            continue
+        if not existing_source:
             source_id = UUID(bytes=hashlib.sha256(f"{batch_id}:{relative_path}".encode()).digest()[:16])
             session.execute(source.insert().values(id=source_id, source_type="LOCAL_APPROVED_ROOT", registered_root=str(root), relative_path=relative_path, status="REGISTERED"))
-            session.execute(document.insert().values(id=document_id, canonical_title=item.get("title") or Path(relative_path).stem, authors=item.get("authors", []), publication_year=item.get("publication_year"), journal_or_venue=item.get("venue"), doi=item.get("doi"), project_id=UUID(project_id) if project_id else None, source_id=source_id, status=status))
+            session.execute(document.insert().values(id=document_id, canonical_title=item.get("title") or Path(relative_path).stem, authors=item.get("authors", []), publication_year=item.get("publication_year"), journal_or_venue=item.get("venue"), doi=item.get("doi"), source_id=source_id, status=status))
         session.execute(version.insert().values(id=version_id, document_id=document_id, ingestion_batch_id=batch_id, content_hash=item.get("content_hash") or "fixture:" + str(version_id), file_size=item.get("file_size", 0), source_path=relative_path, extraction_status=item.get("extraction_status") or status, page_count=item.get("pages", 0), warnings=item.get("warnings", []), parser_version="pypdf"))
+        if project_id:
+            _associate_item(session, item, project_id=project_id, document_id=document_id, version_id=version_id,
+                            classification=level)
         page_ids: dict[int, UUID] = {}
         for page_item in item.get("page_records", []):
             page_id = UUID(page_item["page_id"])
@@ -149,8 +200,7 @@ def persist_pilot_result(
             embedding = null() if embedding_policy == "KEYWORD_ONLY" else chunk_item.get("embedding")
             session.execute(chunk.insert().values(id=chunk_id, document_id=document_id, document_version_id=version_id, page_id=page_id, chunk_order=chunk_item.get("chunk_order", 0), section=chunk_item.get("section"), char_start=chunk_item.get("char_start", 0), char_end=chunk_item.get("char_end", 0), normalized_text=chunk_item.get("text", ""), token_estimate=chunk_item.get("token_estimate", 0), embedding=embedding, embedding_status="PUBLISHED" if embedding_policy == "KEYWORD_ONLY" else "READY"))
             session.execute(evidence.insert().values(id=UUID(bytes=hashlib.sha256(f"evidence:{chunk_id}".encode()).digest()[:16]), document_id=document_id, document_version_id=version_id, page_id=page_id, chunk_id=chunk_id, section=chunk_item.get("section"), char_start=chunk_item.get("char_start", 0), char_end=chunk_item.get("char_end", 0), quoted_text=chunk_item.get("text", "")[:600], anchor_label=f"page-{chunk_item['page_number']}-span-{chunk_item.get('char_start', 0)}-{chunk_item.get('char_end', 0)}"))
-        for event_item in item.get("events", []):
-            session.execute(event.insert().values(id=UUID(bytes=hashlib.sha256(f"event:{batch_id}:{document_id}:{event_item['to_state']}:{event_item.get('detail', '')}".encode()).digest()[:16]), batch_id=batch_id, document_id=document_id, from_state=event_item.get("from_state"), to_state=event_item["to_state"], event_type=event_item["event_type"], detail=event_item.get("detail")))
+        _insert_events(session, event, item, batch_id, document_id)
     bind = session.get_bind()
     if "audit_events" in inspect(bind).get_table_names(schema="public"):
         audit = _table(session, "audit_events")

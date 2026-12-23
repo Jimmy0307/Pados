@@ -1,0 +1,151 @@
+import { test, expect, type Page, type Request } from "@playwright/test";
+
+// Mocked API: the Knowledge page's own behaviour. Upload as the raw body, a failed job with its reason and a retry,
+// search → evidence with the anchor, a proposal decided by a person, and a removal that needs the preview and the
+// control token. The real API and database are covered by scripts/dogfood/knowledge_e2e.py.
+const project = "325f8168-efec-4818-99ac-b00a03d6accd";
+const base = `/control/projects/${project}/knowledge`;
+const doc = "aaaaaaaa-0000-4000-8000-000000000001";
+const other = "aaaaaaaa-0000-4000-8000-000000000002";
+const evidenceId = "eeeeeeee-0000-4000-8000-000000000001";
+const relation = "bbbbbbbb-0000-4000-8000-000000000001";
+const at = "2026-12-23T08:00:00+00:00";
+const status = {
+  state: "READY", reason: "CURRENT", next_step: null, command: null, project_classification: "INTERNAL",
+  embedding: { model: "bge-small-en-v1.5-onnx-q", state: "ENGINE_NOT_INSTALLED" },
+  ocr: { engine: "tesseract", state: "OCR_ENGINE_NOT_INSTALLED", live_validation: "NOT_LIVE_VALIDATED" },
+  malware_scanner: "NOT_CONFIGURED", reranker: { mode: "SHADOW", applied: false },
+  formats: [{ label: "Markdown", extensions: [".md", ".markdown"], max_bytes: 10485760, needs_ocr: false },
+    { label: "PNG", extensions: [".png"], max_bytes: 26214400, needs_ocr: true }],
+};
+const version = { id: "v1", ordinal: 1, file_name: "plan.md", format: "Markdown", size_bytes: 120, content_hash: "a".repeat(64), parser_version: "pados-knowledge-1",
+  text_status: "READY", units: 2, chunks: 2, embedded_chunks: 0, warnings: [], malware_scan: "NOT_CONFIGURED", imported_by: "operator:control-token", imported_at: at };
+const item = (id: string, title: string) => ({ id, title, original_title: title, title_override: null, tags: ["研究"], notes: "", classification: "INTERNAL", status: "ACTIVE",
+  created_by: "p", created_at: at, updated_by: "p", updated_at: at, version_count: 1, latest_version: version, versions: [version] });
+const job = (value: object) => ({ id: "j1", kind: "IMPORT", status: "FAILED", stage: "READING", progress: { done: 0, total: 0 }, file_name: "scan.png", size_bytes: 9, document_id: null,
+  outcome: null, warnings: [], error_code: "OCR_ENGINE_NOT_INSTALLED", retryable: true, attempts: 1, created_by: "p", created_at: at, finished_at: at, ...value });
+
+type World = { status: object; jobs: object[]; relation: string; removed: boolean; writes: Request[] };
+
+async function open(page: Page, world: World): Promise<void> {
+  await page.route("**/api/**", (route) => route.fulfill({ json: {} }));
+  await page.route("**/api/projects", (route) => route.fulfill({ json: { projects: [] } }));
+  await page.route(/\/api\/projects\?/, (route) => route.fulfill({ json: { projects: [{ id: project, name: "示範專案" }], pagination: { total: 1 } } }));
+  await page.route("**/api/mission-control", (route) => route.fulfill({ json: { projects: [], projection_only: true, authority: "PADOS",
+    system_health: { alive: true, configured: true, usable: true, ready: true, degraded: false, blocked: false, state: "ready", checks: [] } } }));
+  await page.route((url) => url.pathname.startsWith(base), (route) => {
+    const request = route.request();
+    if (request.method() === "POST") world.writes.push(request);
+    return route.fulfill(answer(world, new URL(request.url()).pathname.slice(base.length), request.method()));
+  });
+  await page.goto("/operator.html");
+  await page.getByRole("button", { name: "Control Center" }).click();
+  await page.getByRole("navigation", { name: "控制中心導覽" }).getByRole("button", { name: "知識庫 (Knowledge)" }).click();
+  await page.locator("input[name=control-token]").fill("synthetic-control-value");
+  await page.getByRole("button", { name: "使用 token" }).click();
+  await page.locator("select[name=knowledge-project]").selectOption(project);
+}
+
+function answer(world: World, path: string, method: string): { status?: number; json: object } {
+  const documents = world.removed ? [item(other, "引用文件")] : [item(doc, "研究計畫"), item(other, "引用文件")];
+  if (path === "") return { json: { knowledge: world.status } };
+  if (path === "/documents") return { json: { documents, total: documents.length, limit: 50, offset: 0 } };
+  if (path === `/documents/${doc}`) return { json: { document: item(doc, "研究計畫") } };
+  if (path === `/documents/${doc}/removal-preview`) return { json: { preview: { document_id: doc, title: "研究計畫", confirmation: "c".repeat(64),
+    removes: { versions: 1, units: 2, evidence: 2, relationships: 1 } } } };
+  if (path === `/documents/${doc}/remove`) { world.removed = true; return { json: { removal: {} } }; }
+  if (path === "/jobs") return { json: { jobs: world.jobs } };
+  if (path === "/jobs/j1/retry" || path === "/imports") {
+    world.jobs = [job({ status: "SUCCEEDED", outcome: "NEW_DOCUMENT", error_code: null, retryable: false, file_name: "plan.md" })];
+    return { status: 202, json: { job: job({ status: "QUEUED", error_code: null }) } };
+  }
+  if (path === "/search") return { json: { query: "x", mode: "KEYWORD", semantic_unavailable: "ENGINE_NOT_INSTALLED", ceiling: "RESTRICTED", withheld_documents: 1, candidates_truncated: false,
+    results: [{ evidence_id: evidenceId, document_id: doc, title: "研究計畫", classification: "INTERNAL", version: 1, file_name: "plan.md", unit: 1, section: "方法", anchor_label: "L3-5", quote: "比較三種方法", score: 0.1, keyword_score: 1, similarity: null }] } };
+  if (path === `/evidence/${evidenceId}`) return { json: { evidence: { id: evidenceId, document_id: doc, title: "研究計畫", classification: "INTERNAL", version: 1, is_latest_version: true, file_name: "plan.md",
+    content_hash: "a".repeat(64), unit: 1, section: "方法", anchor_label: "L3-5", start: 4, end: 10, quote: "比較三種方法", text: "本研究會比較三種方法。" } } };
+  if (path === "/relationships" && method === "GET") return { json: { relationships: [{ id: relation, type: "CITES", status: world.relation, origin: "DETERMINISTIC", signal: "CITATION", note: "",
+    evidence: [{ evidence_id: evidenceId, document_id: doc }], left: { id: doc, title: "研究計畫" }, right: { id: other, title: "引用文件" }, created_by: "p", created_at: at, decided_by: null, decided_at: null }] } };
+  if (path === `/relationships/${relation}/confirm`) { world.relation = "CONFIRMED"; return { json: { relationship: {} } }; }
+  return { status: 404, json: { error: { code: "KNOWLEDGE_NOT_FOUND", retryable: false, write_occurred: "NO" } } };
+}
+
+const world = (value: Partial<World> = {}): World => ({ status, jobs: [], relation: "PROPOSED", removed: false, writes: [], ...value });
+
+test("a database that is not ready is explained with the command to run", async ({ page }) => {
+  await open(page, world({ status: { ...status, state: "NOT_CONFIGURED", reason: "UPGRADE_AVAILABLE", next_step: "MIGRATE_DATABASE", command: "python -m pados.install migrate" } }));
+  await expect(page.getByText("知識庫的資料庫版本比目前的 PADOS 舊。")).toBeVisible();
+  await expect(page.getByTestId("knowledge-command")).toHaveText("python -m pados.install migrate");
+  await expect(page.getByTestId("knowledge-import")).toHaveCount(0);
+});
+
+test("a file is sent as the raw body and its job is shown; a refused file is not sent", async ({ page }) => {
+  const state = world();
+  await open(page, state);
+  const section = page.getByTestId("knowledge-import");
+  await section.locator("input[type=file]").setInputFiles({ name: "tool.exe", mimeType: "application/octet-stream", buffer: Buffer.from("MZ") });
+  await expect(section.getByText("tool.exe: 不接受這種檔案類型。")).toBeVisible();
+  await expect(section.getByRole("button", { name: "匯入", exact: true })).toBeDisabled();
+  await section.locator("input[type=file]").setInputFiles({ name: "plan.md", mimeType: "text/markdown", buffer: Buffer.from("# 計畫") });
+  await section.getByRole("button", { name: "匯入", exact: true }).click();
+  await section.getByText("已結束（1）").click();
+  await expect(section.getByText("已加入為新文件。")).toBeVisible();
+  expect(state.writes).toHaveLength(1);
+  const sent = state.writes[0];
+  expect(new URL(sent.url()).searchParams.get("file_name")).toBe("plan.md");
+  expect(sent.headers()["content-type"]).toBe("application/octet-stream");
+  expect(sent.headers()["x-pados-control-token"]).toBe("synthetic-control-value");
+});
+
+test("a failed import says why and can be tried again", async ({ page }) => {
+  const state = world({ jobs: [job({})] });
+  await open(page, state);
+  const jobs = page.getByTestId("knowledge-jobs");
+  await expect(jobs.getByText("這個檔案需要文字辨識（OCR）")).toBeVisible();
+  await jobs.getByRole("button", { name: "再試一次" }).click();
+  await expect(jobs.getByText("已結束（1）")).toBeVisible();
+  expect(new URL(state.writes[0].url()).pathname).toBe(`${base}/jobs/j1/retry`);
+});
+
+test("a result opens its evidence at the anchor, and a proposal stays a proposal until a person decides", async ({ page }) => {
+  await open(page, world());
+  await page.getByLabel("想找什麼？").fill("方法");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText(/僅依關鍵字搜尋（ENGINE_NOT_INSTALLED）/)).toBeVisible();
+  await expect(page.getByText("1 份高於 RESTRICTED 的文件未納入。")).toBeVisible();
+  await page.getByTestId("knowledge-hit").getByRole("button", { name: "開啟證據" }).click();
+  const evidence = page.getByTestId("knowledge-hit").getByTestId("knowledge-evidence");
+  await expect(evidence.locator("mark")).toHaveText("比較三種方法");
+  await expect(evidence).toContainText("L3-5");
+  const relationship = page.getByTestId("knowledge-relationship");
+  await expect(relationship).toContainText("建議，尚未確認");
+  await relationship.getByRole("button", { name: "確認", exact: true }).click();
+  await expect(relationship).toContainText("已由人員確認");
+});
+
+test("removal shows what goes and is sent only after the confirmation; the page fits 390 px", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const state = world();
+  await open(page, state);
+  const documents = page.getByTestId("knowledge-documents");
+  await documents.getByRole("button", { name: /研究計畫/ }).click();
+  await expect(documents.getByTestId("knowledge-version")).toContainText("plan.md");
+  await documents.getByRole("button", { name: "從這個專案移除…" }).click();
+  await expect(documents.getByTestId("removal-preview")).toContainText("1 個版本、2 個文字單位、2 筆證據引用與 1 筆關係");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(state.writes).toHaveLength(0);
+  await documents.getByRole("button", { name: "移除文件" }).click();
+  await expect(documents.getByRole("button", { name: /研究計畫/ })).toHaveCount(0);
+  expect(state.writes[0].postDataJSON()).toEqual({ confirm: true, confirmation: "c".repeat(64) });
+});
+
+test("a new version started inside a document appears among the import jobs", async ({ page }) => {
+  const state = world();
+  await open(page, state);
+  const documents = page.getByTestId("knowledge-documents");
+  await documents.getByRole("button", { name: /研究計畫/ }).click();
+  await documents.getByText("加入新版本").click();
+  await documents.locator("input[type=file]").setInputFiles({ name: "plan.md", mimeType: "text/markdown", buffer: Buffer.from("# 新計畫") });
+  await documents.getByRole("button", { name: "匯入為新版本" }).click();
+  await expect(page.getByTestId("knowledge-jobs").getByText("已結束（1）")).toBeVisible();
+  expect(new URL(state.writes[0].url()).searchParams.get("document_id")).toBe(doc);
+});
