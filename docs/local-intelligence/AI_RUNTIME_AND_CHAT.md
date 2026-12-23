@@ -168,23 +168,41 @@ conversation.
 
 - The content decides the type, not the name. Limits: 8 MB, 24 million pixels, 12,000 pixels on one side. The page redraws a
   larger picture, or one in another format, as JPEG of at most 2048 pixels, and says so.
+- **Photographs on their side.** Telephones often store a photograph lying and add a note that a viewer has to turn it. Browsers
+  follow the note, model programs do not. PADOS never sends such a file: the page draws it upright, also one from the project
+  folder, and attaches that. The model gets the pixels you see.
 - PADOS builds a new file from the picture data alone. Place, camera, author and other metadata, and anything after the end of
   the picture, are gone before it is stored. Metadata that a program painted into the picture stays, of course.
+- Bytes that belong to no pixel are refused or dropped: behind the coded rows of a PNG, in its end mark or palette, in the
+  segments of a JPEG. Not found: data hidden in the pixels themselves, or in the values of a JPEG table or its coded data. That
+  needs a decoder, and the server has none.
 - A picture counts in the window, as an estimate of at least 768 tokens. What does not fit is refused.
 - It goes with one question only. A later question does not send it again; **Use for the next question** does.
 - Text inside a picture is data, like a document. The chat has no tools, so it can cause no action. It can still mislead the
   model: read the answer with that in mind.
-- A cloud model gets a picture only through the same offer and approval as text. The offer names the pictures, and their most
-  expensive case (60,000 tokens each) counts against the spending limit. The gateway's contract needs a place for them.
+- A cloud model gets a picture in the two ways it gets text. **See cloud options** makes an offer that names the pictures, and you
+  approve it. If you choose an authorized gateway model in the model list yourself, sending the question is your consent: there
+  is no second question, and the picture leaves this computer. PADOS never selects a gateway model by itself. In both cases the
+  model must have passed the check, the project's level must be allowed, the gateway's contract needs a place for pictures, and
+  their most expensive case (60,000 tokens each) counts against the spending limit.
+- The check itself is a call. It appears in **AI usage** as `PICTURE_CHECK`, also when it failed after it was sent. A wrong key, a
+  rate limit or a server that is down says nothing about the model, so nothing is kept then.
+- Pictures are kept in the database with their conversation. A backup has them; deleting the conversation deletes them. PADOS has
+  no command that deletes a project and none that exports a conversation. When a project's row goes, its pictures go too.
 - The file's level counts: a picture that the knowledge base knows with a higher level than the project is refused.
 
 **As a work request.** The kind **Describe or read pictures with a local model** makes a draft from up to 4 pictures of the
 project folder. The approval shows each path with the start of its SHA-256, and is bound to all of it; a file that changed since then ends the step with
-`WORK_PICTURE_CHANGED`. Only an authorized model on this computer that sees pictures is used. The draft is never a result to
-accept.
+`WORK_PICTURE_CHANGED`. The approval names no model: when the step runs, PADOS takes an authorized model on this computer that sees
+pictures, and during an exclusive session the model of that session if it is one. The result names it. A photograph stored on
+its side is refused before anybody approves (`PICTURE_LIES_ON_ITS_SIDE`): turn and save it, or ask about it in AI Chat. The copies
+that a job got are removed when it ends; its record keeps their paths and digests. The draft is never a result to accept.
 
 **llama.cpp.** Give the projector file of the model: `pados runtime configure <id> … --projector <mmproj.gguf>`. Its size counts
-when PADOS checks the memory.
+when PADOS checks the memory. For a server that you start yourself, name the file in the connection (`projector`, on the page
+**Projector file for pictures**). The file is part of the model's digest: with another projector, or with one named for the first
+time, the model must be measured and authorized again. The server does not report which file it loaded, so PADOS relies on the
+name you gave. Without a name such a model gets no pictures (`PROJECTOR_NOT_NAMED`).
 
 **Making pictures.** PADOS brings no model for it. A server on this computer that has the OpenAI images endpoint
 (`/v1/images/generations`), for example LocalAI or the server of stable-diffusion.cpp, can be used in AI Chat: add it as an
