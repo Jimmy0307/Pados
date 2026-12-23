@@ -16,10 +16,12 @@ import hashlib
 import json
 import os
 import shutil
+import tempfile
 from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import IO, Any
 
 from pados.config import Settings, artifact_root
 from pados.install import backup_targets
@@ -91,7 +93,7 @@ def files_of(root: Path, links: list[str] | None = None) -> Iterator[Path]:
     """Every regular file. Links are not followed; they are added to ``links``."""
     for directory, names, files in os.walk(root, followlinks=False, onerror=_unreadable):
         here = Path(directory)
-        linked = {name for name in (*names, *files) if _is_link(here / name)}
+        linked = {name for name in (*names, *files) if is_link(here / name)}
         if links is not None:
             links.extend((here / name).relative_to(root).as_posix() for name in sorted(linked))
         names[:] = sorted(set(names) - linked)
@@ -108,14 +110,14 @@ def saved_files(settings: Settings, stores: dict[str, Path], links: dict[str, li
         for source in files_of(store, links[name]):
             yield f"files/{name}/{source.relative_to(store).as_posix()}", source
     owner = Path(settings.settings_file).expanduser()
-    if _is_link(owner):
+    if is_link(owner):
         links[OWNER_SETTINGS[0]] = [OWNER_SETTINGS[1]]  # named as left out, like every other link
     elif owner.is_file():  # without the file nothing was saved: every setting has its default
         links[OWNER_SETTINGS[0]] = []
         yield "files/" + "/".join(OWNER_SETTINGS), owner
 
 
-def _is_link(path: Path) -> bool:
+def is_link(path: Path) -> bool:
     return path.is_symlink() or path.is_junction()
 
 
@@ -227,7 +229,7 @@ def verify(source: Path) -> dict[str, Any]:
     expected = expected_digests(manifest)
     for relative, digest in expected.items():
         path = _safe(root, relative)
-        if not path.is_file() or _is_link(path) or _digest(path) != digest:
+        if not path.is_file() or is_link(path) or _digest(path) != digest:
             raise BackupError("BACKUP_CONTENT_MISMATCH")
     if {path.relative_to(root).as_posix() for path in files_of(root)} != {*expected, MANIFEST, SEAL}:
         raise BackupError("BACKUP_CONTENT_MISMATCH")
@@ -235,14 +237,55 @@ def verify(source: Path) -> dict[str, Any]:
 
 
 def restore(settings: Settings, source: Path, *, suffix: str, files_to: Path, tools: Tools | None = None) -> dict[str, Any]:
-    """Restore a verified set into ``<database>_<suffix>`` and a new directory. Existing data is never touched."""
+    """Restore a verified set into ``<database>_<suffix>`` and a new directory. Existing data is never touched.
+
+    A dump is SQL that runs with the rights of the database account, so a dump that changed after ``verify`` must not
+    run at all. Its bytes are therefore copied into the new directory and checked there; a changed file is found after
+    it was written, and goes away with that directory."""
     backup_targets.check_suffix(suffix)
     client, manifest, root = tools or Tools(), verify(source), source.resolve()
     with backup_targets.new_targets(settings, client, manifest, suffix=suffix, files_to=files_to) as targets:
         for item in (*manifest["databases"], *manifest["files"]):
             with _safe(root, str(item["path"])).open("rb") as handle:
-                restore_entry(settings, client, targets, item, iter(lambda: handle.read(1024 * 1024), b""))
+                if "lane" in item:
+                    with _checked_copy(handle, str(item["sha256"]), targets.directory) as copy:
+                        restore_entry(settings, client, targets, item, _blocks(copy))
+                else:
+                    restore_entry(settings, client, targets, item, _blocks(handle))
     return restored(manifest, targets)
+
+
+def _blocks(handle: IO[bytes]) -> Iterator[bytes]:
+    return iter(lambda: handle.read(1024 * 1024), b"")
+
+
+@contextmanager
+def _checked_copy(source: IO[bytes], expected: str, directory: Path) -> Iterator[IO[bytes]]:
+    """A nameless copy in the owner's new directory, given out only when it has the expected digest."""
+    checked = _Checked(_blocks(source))
+    try:
+        copy = tempfile.TemporaryFile(dir=directory)
+    except OSError as error:
+        raise BackupError(disk_code(error, "RESTORE_NOT_WRITTEN")) from None
+    with copy:
+        try:
+            copy.writelines(checked)
+            copy.seek(0)
+        except OSError as error:
+            raise BackupError(disk_code(error, "RESTORE_NOT_WRITTEN")) from None
+        if checked.digest() != expected:
+            raise BackupError("BACKUP_CONTENT_MISMATCH")
+        yield copy
+
+
+def _make_directories(root: Path, directory: Path) -> None:
+    """The directories from ``root`` down to ``directory``, one by one, so that a link among them is not followed."""
+    here = root
+    for part in directory.relative_to(root).parts:
+        here /= part
+        here.mkdir(exist_ok=True)
+        if is_link(here):
+            raise BackupError("RESTORE_NOT_WRITTEN")
 
 
 def restore_entry(settings: Settings, client: Tools, targets: backup_targets.Targets, item: dict[str, Any],
@@ -257,7 +300,7 @@ def restore_entry(settings: Settings, client: Tools, targets: backup_targets.Tar
     else:
         copy = _safe(targets.directory, str(item["path"]).removeprefix("files/"))
         try:
-            copy.parent.mkdir(parents=True, exist_ok=True)
+            _make_directories(targets.directory, copy.parent)
             with copy.open("xb") as handle:
                 handle.writelines(checked)
         except OSError as error:

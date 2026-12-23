@@ -106,6 +106,6 @@ def test_saved_settings_behind_a_link_are_named_and_not_followed(tmp_path: Path,
     links: dict[str, list[str]] = {}
     assert list(backup.saved_files(settings, {}, links)) == [("files/owner-settings/settings.json", owner)]
     assert links == {"owner-settings": []}
-    monkeypatch.setattr(backup, "_is_link", lambda path: path == owner)
+    monkeypatch.setattr(backup, "is_link", lambda path: path == owner)
     assert list(backup.saved_files(settings, {}, links)) == []
     assert links == {"owner-settings": ["settings.json"]}

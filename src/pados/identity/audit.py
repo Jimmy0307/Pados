@@ -33,7 +33,8 @@ from uuid import UUID, uuid4, uuid5
 
 from pados.identity import fs_security
 from pados.identity.errors import IDENTITY_AUDIT_UNAVAILABLE, IdentityError
-from pados.lifecycle.fswalk import FsPolicyError
+from pados.lifecycle import durable
+from pados.lifecycle.fswalk import FsPolicyError, is_link
 from pados.lifecycle.locking import exclusive_lock
 from pados.logging_config import get_logger
 from pados.operability.metrics import METRICS
@@ -44,6 +45,7 @@ WINDOW = timedelta(minutes=10)
 _ACTIVE, _LOCK, _BATCH = "events.jsonl", ".lock", re.compile(r"^batch-[0-9]{20}-[0-9a-f]{8}\.jsonl$")
 _DAMAGED = UUID("0c0f9a52-7f0b-4c3c-8f43-6ad1c1a3f8a1")
 _REASON = re.compile(r"^[A-Z][A-Z0-9_]{1,95}$")
+_SESSION_REF = re.compile(r"[0-9a-f]{12}")  # as the table checks it
 
 
 class EventType(StrEnum):
@@ -92,10 +94,12 @@ def session_ref(session_key: str) -> str:
 def _row(event: AuditEvent, now: datetime) -> dict[str, Any]:
     subject = ("DEVICE", event.device_id) if event.device_id else ("ACTOR", event.actor_id) if event.actor_id else (None, None)
     reason = event.reason if event.reason is None or _REASON.fullmatch(event.reason) else "UNSPECIFIED"
+    # Anything else could be a session id itself. It must not reach the disk, and the event matters more than the name.
+    session = event.session_ref if event.session_ref and _SESSION_REF.fullmatch(event.session_ref) else None
     return {"event_id": str(event.event_id or uuid4()), "occurred_at": (event.occurred_at or now).isoformat(),
             "event_type": event.event_type.value, "outcome": event.outcome.value, "reason": reason,
             "subject_kind": subject[0], "subject_id": subject[1][:128] if subject[1] else None,
-            "provider_id": event.provider_id[:128] if event.provider_id else None, "session_ref": event.session_ref,
+            "provider_id": event.provider_id[:128] if event.provider_id else None, "session_ref": session,
             "surface": event.surface, "occurrences": event.occurrences}
 
 
@@ -116,11 +120,28 @@ class Spool:
         for directory in (self._parent, self.directory):
             if not directory.exists():
                 fs_security.make_private_directory(directory)
-        if self.directory.is_symlink() or fs_security.problem(self.directory) is not None:
+                durable.flush_directory(directory.parent)
+        if is_link(os.lstat(self.directory)) or fs_security.problem(self.directory) is not None:
             raise OSError("the audit spool is not private")
 
     def _files(self) -> list[Path]:
         return sorted(path for path in self.directory.iterdir() if path.name == _ACTIVE or _BATCH.fullmatch(path.name))
+
+    def _open(self) -> int:
+        """The growing file itself. Windows has no ``O_NOFOLLOW``, so what was opened is compared with the name."""
+        path = self.directory / _ACTIVE
+        if os.path.lexists(path) and is_link(os.lstat(path)):
+            raise OSError("the audit spool file is a link")
+        flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(path, flags, 0o600)
+        try:
+            opened, named = os.fstat(descriptor), os.lstat(path)
+            if is_link(named) or not os.path.samestat(opened, named) or opened.st_nlink != 1:
+                raise OSError("the audit spool file is a link")
+        except OSError:
+            os.close(descriptor)
+            raise
+        return descriptor
 
     def append(self, rows: Iterable[dict[str, Any]], *, share: float = 1.0) -> None:
         """Write the rows durably or raise ``OSError``. ``share`` is the part of the limit these rows may fill."""
@@ -130,8 +151,7 @@ class Spool:
             with exclusive_lock(self.directory / _LOCK):
                 if sum(path.stat().st_size for path in self._files()) + len(data) > self.limit * share:
                     raise OSError("the audit spool is full")
-                flags = os.O_RDWR | os.O_CREAT | os.O_APPEND | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
-                descriptor = os.open(self.directory / _ACTIVE, flags, 0o600)
+                descriptor = self._open()
                 try:
                     start = os.fstat(descriptor).st_size
                     if start and os.lseek(descriptor, -1, os.SEEK_END) >= 0 and os.read(descriptor, 1) != b"\n":
@@ -142,6 +162,8 @@ class Spool:
                     os.fsync(descriptor)
                 finally:
                     os.close(descriptor)
+                if not start:  # the first event of a new file: its name has to last as well
+                    durable.flush_directory(self.directory)
         except (fs_security.StoreInsecure, FsPolicyError) as exc:
             raise OSError("the audit spool is not usable") from exc
 
@@ -155,6 +177,7 @@ class Spool:
                 if active.exists() and active.stat().st_size:
                     now = int(datetime.now(UTC).timestamp() * 1_000_000)
                     active.rename(self.directory / f"batch-{now:020d}-{uuid4().hex[:8]}.jsonl")
+                    durable.flush_directory(self.directory)
                 return [path for path in self._files() if path.name != _ACTIVE]
         except FsPolicyError as exc:
             raise OSError("the audit spool is not usable") from exc

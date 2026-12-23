@@ -17,10 +17,12 @@ import os
 import re
 import sys
 import threading
+import traceback
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from types import TracebackType
 from typing import IO, BinaryIO, TextIO, cast
 
 from pados.operability.redaction import MAX_TEXT, redact_exception, redact_text
@@ -187,6 +189,12 @@ class LogStream(io.TextIOBase):
                 self._partial = ""
 
 
+def _redacted_traceback(kind: type[BaseException], error: BaseException, trace: TracebackType | None) -> None:
+    """``sys.excepthook`` of a server that failed. Each frame and each message is redacted as a whole."""
+    if sys.stderr is not None:
+        sys.stderr.write("".join(redact_text(part) for part in traceback.format_exception(kind, error, trace)))
+
+
 @contextmanager
 def captured_output(component: str, policy: LogPolicy) -> Iterator[SegmentWriter]:
     """Send this process's output through the bounded log while a server runs. Files appear with the first line."""
@@ -196,8 +204,10 @@ def captured_output(component: str, policy: LogPolicy) -> Iterator[SegmentWriter
     try:
         yield writer
     except BaseException as error:
-        # The interpreter prints a traceback only after the streams are restored; the log keeps the reason too.
+        # The interpreter prints a traceback only after the streams are restored, into a file of the launcher: it has to
+        # be redacted there too. The hook is set now because Typer sets its own when a command starts.
         if not isinstance(error, (KeyboardInterrupt, SystemExit)):
+            sys.excepthook = _redacted_traceback
             streams[1].write(f"server ended: {redact_exception(error)}\n")
         raise
     finally:

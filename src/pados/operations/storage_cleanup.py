@@ -13,6 +13,7 @@ same hash. A file that appeared, changed or went away in between changes the has
 """
 from __future__ import annotations
 
+import os
 import tempfile
 from collections.abc import Iterable
 from dataclasses import replace
@@ -22,6 +23,7 @@ from typing import Any
 
 from pados.config import Settings
 from pados.control.resource_summary import load_policy, runtime_root, storage_locations
+from pados.install import backup
 from pados.install.backup_targets import SCRIPT_PREFIX
 from pados.lifecycle.fswalk import FsPolicyError
 from pados.lifecycle.purge import (
@@ -54,7 +56,7 @@ class CleanupRefused(RuntimeError):
 
 def _restore_leftovers() -> Iterable[Path]:
     root = Path(tempfile.gettempdir())
-    return sorted(path for path in root.glob(f"{SCRIPT_PREFIX}*") if path.is_dir() and not path.is_symlink())
+    return sorted(path for path in root.glob(f"{SCRIPT_PREFIX}*") if path.is_dir() and not backup.is_link(path))
 
 
 def _scopes(settings: Settings) -> tuple[list[PurgeScope], list[Path]]:
@@ -128,19 +130,42 @@ def _moment(generated_at: str, now: datetime) -> datetime:
     return moment
 
 
+def _planned_folders(plan: PurgePlan, now: datetime) -> dict[Path, os.stat_result]:
+    """The restore folders of the confirmed plan that will be empty: those with files in it, and old empty ones.
+
+    A younger empty folder belongs to a restore that runs now. The stat result tells the folder from a later one."""
+    with_files, folders = {item.scope_id for item in plan.items}, {}
+    for scope in plan.scopes:
+        if not scope.scope_id.startswith(_RESTORE):
+            continue
+        try:
+            info = os.lstat(scope.root)
+        except OSError:
+            continue
+        if scope.scope_id in with_files or now.timestamp() - info.st_mtime > plan.r0_seconds:
+            folders[scope.root] = info
+    return folders
+
+
+def _remove_folders(folders: dict[Path, os.stat_result]) -> None:
+    for path, info in folders.items():
+        try:
+            if os.path.samestat(os.lstat(path), info):
+                path.rmdir()  # only an empty directory goes
+        except OSError:
+            continue
+
+
 def apply(settings: Settings, *, plan_hash: str, generated_at: str, now: datetime | None = None) -> dict[str, Any]:
     """Delete exactly what the confirmed preview listed; every file is checked again before it goes."""
     current = now or datetime.now(UTC)
     plan = _plan(settings, _moment(generated_at, current))
+    folders = _planned_folders(plan, current)
     try:
         result = apply_purge(plan, approved_plan_hash=plan_hash, now=current)
     except PurgeError as error:
         raise CleanupRefused("STORAGE_PLAN_CHANGED" if error.code == "PLAN_HASH_NOT_APPROVED" else error.code) from error
-    for path in _restore_leftovers():
-        try:
-            path.rmdir()  # only an empty directory goes
-        except OSError:
-            continue
+    _remove_folders(folders)
     statuses: dict[str, int] = {}
     for outcome in result.outcomes:
         statuses[outcome.status.value] = statuses.get(outcome.status.value, 0) + 1

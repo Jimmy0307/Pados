@@ -152,3 +152,26 @@ def test_settings_lead_to_a_directory_and_refuse_useless_limits(tmp_path: Path, 
 def test_a_directory_the_owner_chose_offers_no_files_of_other_programs(tmp_path: Path) -> None:
     (tmp_path / "server-1.log").write_text("not ours", encoding="utf-8")
     assert log_status(Settings(_env_file=None, PADOS_LOG_DIR=str(tmp_path))).other_files == ()
+
+
+_PLAIN = "serve()"
+_TYPER = "import typer\napp = typer.Typer()\napp.command()(serve)\napp([])"  # it installs a traceback printer of its own
+
+
+@pytest.mark.parametrize("call", [_PLAIN, _TYPER], ids=["plain", "typer"])
+def test_the_traceback_of_a_failed_server_is_redacted_too(tmp_path: Path, call: str) -> None:
+    secret = "Zq7" + "xK9mW2vB4nR8tL1p"
+    program = (
+        "import sys\nfrom pathlib import Path\nfrom pados.operability.logfiles import LogPolicy, captured_output\n"
+        "def serve() -> None:\n"
+        f"    with captured_output('api', LogPolicy(Path(sys.argv[1]), {SMALL}, 2)):\n"
+        "        try:\n            raise ValueError('password=' + sys.argv[2])\n"
+        "        except ValueError as cause:\n            raise RuntimeError('token=' + sys.argv[2]) from cause\n" + call)
+    script = tmp_path / "program.py"
+    script.write_text(program, encoding="utf-8")
+    # Typer would take the arguments for its own.
+    wrapped = f"import sys; sys.argv = ['x', {str(tmp_path / 'logs')!r}, {secret!r}]; exec(open({str(script)!r}).read())"
+    done = subprocess.run([sys.executable, "-c", wrapped], capture_output=True, text=True, check=False)
+    assert done.returncode == 1 and secret not in done.stderr + done.stdout
+    assert "Traceback" in done.stderr and "in serve" in done.stderr
+    assert "ValueError: password=[REDACTED]" in done.stderr and "RuntimeError: token=[REDACTED]" in done.stderr

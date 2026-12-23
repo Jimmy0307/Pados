@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import json
 from collections.abc import Callable
+from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +17,8 @@ from pados.install.backup_keys import KeySource
 __all__ = ["BACKUP_FAILED", "RESTORE_FAILED", "BackupError", "add_arguments", "message", "run_backup", "run_restore"]
 BACKUP_FAILED = "The backup was not completed."
 RESTORE_FAILED = "The backup was not restored; existing data was not changed."
+_ANSWER_SECONDS = 5.0
+_ANSWER_BYTES = 64 * 1024
 SettingsOf = Callable[[argparse.Namespace], Settings]
 
 
@@ -54,6 +58,25 @@ def _existing_key(args: argparse.Namespace) -> backup_crypto.Secret:
     return backup_keys.existing_key(source, recovery=args.use_recovery_key)
 
 
+def refuse_while_running(settings: Settings) -> None:
+    """Refuse a backup while the PADOS API answers at its configured address.
+
+    ``pados backup`` already looks for its own server; this also covers a checkout and a server started another way. It
+    cannot see a program that writes without the API, such as a compute node: stopping those stays with the operator."""
+    connection = HTTPConnection(settings.api_host, settings.api_port, timeout=_ANSWER_SECONDS)
+    try:
+        connection.request("GET", "/health/live")
+        answer = json.loads(connection.getresponse().read(_ANSWER_BYTES))
+    except TimeoutError:  # something holds the port and is too busy to answer: it may well be PADOS
+        raise BackupError("SERVICES_RUNNING") from None
+    except (OSError, HTTPException, ValueError):  # nothing listens, or it is another program
+        return
+    finally:
+        connection.close()
+    if isinstance(answer, dict) and answer.get("service") == "pados-api":
+        raise BackupError("SERVICES_RUNNING")
+
+
 def _summary(manifest: dict[str, Any]) -> dict[str, Any]:
     result = {"status": "VERIFIED", "created_at": manifest["created_at"], "encrypted": manifest["encrypted"],
               "databases": [item["lane"] for item in manifest["databases"]], "files": len(manifest["files"])}
@@ -81,10 +104,14 @@ def run_backup(args: argparse.Namespace, settings_of: SettingsOf) -> dict[str, A
         return _summary(backup_encrypted.verify(source, _existing_key(args)) if backup_encrypted.is_encrypted(source)
                         else backup.verify(source))
     if args.encrypt:
-        return _create_encrypted(args, settings_of(args))
+        settings = settings_of(args)
+        refuse_while_running(settings)
+        return _create_encrypted(args, settings)
     if args.recovery_key or args.passphrase_file or args.passphrase_fd is not None:
         raise BackupError("ENCRYPT_NOT_REQUESTED")  # never write plaintext for someone who gave a key
-    return backup.create(settings_of(args), Path(args.to), tools=backup.Tools(args.pg_bin))
+    settings = settings_of(args)
+    refuse_while_running(settings)
+    return backup.create(settings, Path(args.to), tools=backup.Tools(args.pg_bin))
 
 
 def run_restore(args: argparse.Namespace, settings_of: SettingsOf) -> dict[str, Any]:
