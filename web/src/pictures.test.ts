@@ -31,7 +31,7 @@ describe("a picture", () => {
     vi.stubGlobal("location", { hostname: "127.0.0.1" });
     const fetcher = vi.fn(async () => new Response("{}", { status: 200 }));
     const session: SessionAuth = { kind: "session", csrfToken: "csrf-1" };
-    await attachPicture(session, "c1", new Blob(["x"]), "幫浦 1.png", fetcher as typeof fetch);
+    await attachPicture(session, "c1", new Blob(["x"]), "幫浦 1.png", "", fetcher as typeof fetch);
     const [url, init] = (fetcher.mock.calls as unknown as [string, RequestInit][])[0];
     expect(url).toBe(`/control/chat/conversations/c1/pictures?file_name=${encodeURIComponent("幫浦 1.png")}`);
     expect(init.body).toBeInstanceOf(Blob);

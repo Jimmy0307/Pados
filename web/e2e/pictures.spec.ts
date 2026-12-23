@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
+import { createHash } from "node:crypto";
 import { mockShell, projectId } from "./shell-fixture";
 
 // Mocked API: pictures in the chat, model downloads and the state of both. The answers are fixtures; the server's own
@@ -54,6 +55,65 @@ test("a picture from disk is shown, and goes only to a model that passed a check
   await expect(shown).toBeVisible();  // the question was refused, so the picture is still chosen
   expect(await noSideScroll(page)).toBe(true);
 });
+
+// A photograph as a telephone stores it: 60 x 40 pixels, red at the top left, and a tag that says "turn me to the right".
+// Upright it is 40 x 60 with the red at the top right. Everything else is blue.
+const TAG_BYTES = 36;
+const sidewaysPhoto = (page: Page, turn: number) => page.evaluate(async (orientation) => {
+  const canvas = Object.assign(document.createElement("canvas"), { width: 60, height: 40 });
+  const paper = canvas.getContext("2d")!;
+  paper.fillStyle = "blue"; paper.fillRect(0, 0, 60, 40);
+  paper.fillStyle = "red"; paper.fillRect(0, 0, 24, 16);
+  const plain = new Uint8Array(await (await new Promise<Blob>((done) => { canvas.toBlob((blob) => done(blob!), "image/jpeg", 1); })).arrayBuffer());
+  const tag = [0xff, 0xe1, 0, 34, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x4d, 0x4d, 0, 0x2a, 0, 0, 0, 8, 0, 1, 1, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation, 0, 0, 0, 0, 0, 0];
+  return [...plain.slice(0, 2), ...tag, ...plain.slice(2)];
+}, turn);
+/** The stored pixels. A browser follows the tag, so this is only for a file that has none. */
+const rawPixels = (page: Page, data: Buffer) => page.evaluate(async (bytes) => {
+  const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: "image/jpeg" }));
+  const canvas = Object.assign(document.createElement("canvas"), { width: bitmap.width, height: bitmap.height });
+  const paper = canvas.getContext("2d")!;
+  paper.drawImage(bitmap, 0, 0);
+  const colour = (x: number, y: number) => { const [red, , blue] = paper.getImageData(x, y, 1, 1).data; return red > 180 && blue < 80 ? "red" : blue > 180 && red < 80 ? "blue" : "other"; };
+  const right = bitmap.width - 4, low = bitmap.height - 4;
+  return { width: bitmap.width, height: bitmap.height, corners: [colour(3, 3), colour(right, 3), colour(3, low), colour(right, low)] };
+}, [...data]);
+const UPRIGHT = { width: 40, height: 60, corners: ["blue", "red", "blue", "blue"] };
+
+for (const [from, turn, seen] of [["disk", 6, UPRIGHT], ["the project", 6, UPRIGHT],
+  ["disk, upside down", 3, { width: 60, height: 40, corners: ["blue", "blue", "blue", "red"] }]] as const) {
+  test(`a photograph on its side from ${from} is handed over with upright pixels`, async ({ page }) => {
+    const writes: Request[] = [];
+    await chat(page, writes);
+    const photo = Buffer.from(await sidewaysPhoto(page, turn));
+    const stored = await rawPixels(page, Buffer.concat([photo.subarray(0, 2), photo.subarray(2 + TAG_BYTES)]));
+    expect(stored).toEqual({ width: 60, height: 40, corners: ["red", "blue", "blue", "blue"] });  // what a model would see
+    const onItsSide = { status: 422, json: { detail: "PICTURE_LIES_ON_ITS_SIDE", error: { code: "PICTURE_LIES_ON_ITS_SIDE" } } };
+    await page.route("**/control/chat/conversations/c1/picture*", (route) => {
+      const request = route.request();
+      if (request.method() === "GET") return route.fallback();
+      const lying = path(request).endsWith("/picture-files") || request.postDataBuffer()?.includes("Exif");
+      if (!lying) return route.fallback();
+      writes.push(request);
+      return route.fulfill(onItsSide);
+    });
+    await page.route("**/control/chat/picture-files/content**", (route) => route.fulfill({ body: photo, contentType: "image/jpeg",
+      headers: { "Content-Disposition": 'attachment; filename="side.jpg"', "X-PADOS-SHA256": "c".repeat(64), "X-PADOS-SOURCE-SHA256": "d".repeat(64) } }));
+    if (from === "the project") {
+      await page.getByRole("button", { name: "從專案資料夾選擇" }).click();
+      await page.getByRole("button", { name: "photos/a.png" }).click();
+    } else await page.locator("input[name=pictures]").setInputFiles({ name: "side.jpg", mimeType: "image/jpeg", buffer: photo });
+    await expect(page.getByTestId("picture-i1")).toBeVisible();
+    await expect(page.getByTestId("chat-pictures")).toContainText("側放");
+    const sent = writes.at(-1)!;
+    const handed = sent.postDataBuffer()!;
+    expect(handed.includes("Exif")).toBe(false);
+    expect(await rawPixels(page, handed)).toEqual(seen);
+    const query = new URL(sent.url()).searchParams;
+    expect(query.get("file_name")).toBe("side.jpg");
+    expect(query.get("original_sha256")).toBe(from === "the project" ? "d".repeat(64) : createHash("sha256").update(photo).digest("hex"));
+  });
+}
 
 test("a picture of the project is chosen and taken back, and making one says what is missing", async ({ page }) => {
   const writes: Request[] = [];

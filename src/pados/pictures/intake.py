@@ -13,7 +13,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from pados.config import Settings
-from pados.pictures.contract import MAX_BYTES, Picture, PictureRefused, prepare
+from pados.pictures.contract import MAX_BYTES, Picture, PictureRefused, prepare, to_turn
 from pados.project_knowledge.errors import KnowledgeError
 from pados.project_knowledge.staging import scan
 
@@ -40,13 +40,23 @@ def shown_name(raw: str) -> str:
 
 def receive(settings: Settings, data: bytes) -> Received:
     """Checked by the configured malware scanner, if there is one, and rebuilt without its metadata."""
+    _scanned(settings, data)
+    return Received(prepare(data), hashlib.sha256(data).hexdigest())
+
+
+def receive_to_turn(settings: Settings, data: bytes) -> Received:
+    """The same for the page, which draws the picture upright and attaches what it drew."""
+    _scanned(settings, data)
+    return Received(to_turn(data), hashlib.sha256(data).hexdigest())
+
+
+def _scanned(settings: Settings, data: bytes) -> None:
     try:
         if data:
             scan(settings, data)
     except KnowledgeError as exc:
         raise PictureRefused("PICTURE_MALWARE_FOUND" if exc.code == "KNOWLEDGE_MALWARE_FOUND"
                              else "PICTURE_SCAN_UNAVAILABLE", exc.status) from None
-    return Received(prepare(data), hashlib.sha256(data).hexdigest())
 
 
 async def read_stream(stream: AsyncIterator[bytes]) -> bytes:

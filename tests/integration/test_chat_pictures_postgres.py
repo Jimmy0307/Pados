@@ -46,8 +46,34 @@ def picture_id(response: Any) -> str:
     return str(response.json()["picture"]["id"])
 
 
+def test_a_picture_that_lies_on_its_side_is_drawn_upright_by_the_page(world: World) -> None:
+    held: set[str] = set()
+    world.service.source = Levels(world.service.source, held)
+    raw, upright = jpeg(orientation=6), jpeg(6, 8)
+    (world.folder / "side.jpg").write_bytes(raw)
+    conversation, original = world.open(), hashlib.sha256(raw).hexdigest()
+    route = f"/control/chat/conversations/{conversation}/pictures"
+    refused = attach(world, conversation, raw)
+    assert (refused.status_code, refused.json()["detail"]) == (422, "PICTURE_LIES_ON_ITS_SIDE")
+    assert world.client.post(f"/control/chat/conversations/{conversation}/picture-files", json={"path": "side.jpg"}).json()[
+        "detail"] == "PICTURE_LIES_ON_ITS_SIDE"
+    content = {"project_id": world.project_id, "path": "side.jpg"}
+    shown = world.client.get("/control/chat/picture-files/content", params=content)
+    assert shown.headers["x-pados-source-sha256"] == original and PLACE not in shown.content and b"Exif" in shown.content
+    sent = {"file_name": "side.jpg", "original_sha256": original}
+    made = world.client.post(route, params=sent, content=upright).json()["picture"]
+    assert (made["width"], made["height"], made["source_sha256"]) == (6, 8, original)
+    assert world.client.post(route, params={**sent, "original_sha256": "x"}, content=upright).status_code == 422
+    for digest in (original, hashlib.sha256(upright).hexdigest()):  # the level of the original counts, and of the copy
+        held.clear()
+        held.add(digest)
+        assert world.client.post(route, params=sent, content=upright).json()["detail"] == "PICTURE_ABOVE_PROJECT_LEVEL"
+    held.add(original)
+    assert world.client.get("/control/chat/picture-files/content", params=content).status_code == 409
+
+
 def test_a_picture_is_kept_without_its_place_and_goes_with_its_question_only(world: World) -> None:
-    raw = jpeg(orientation=6)
+    raw = jpeg()
     with FakeRuntime(abilities=SEES) as runtime:
         world.offer(plan_for(runtime))
         conversation = world.open()
@@ -220,6 +246,10 @@ def test_the_check_is_kept_and_shown_with_the_models(world: World) -> None:
         row = {"provider_id": plan.provider.provider_id, "model": plan.model, "model_ref": plan.model_ref, "usable": True}
         world.service.planner = Providers(world.planner, [plan.provider])  # type: ignore[assignment]
         shown = world.service._with_sight([row, {**row, "usable": False}])
+    with world.session() as session:
+        row = session.execute(text("SELECT purpose, outcome, project_id::text AS project FROM model_usage WHERE project_id = "
+                                   "CAST(:p AS uuid)"), {"p": world.project_id}).mappings().one()
+    assert dict(row) == {"purpose": "PICTURE_CHECK", "outcome": "SUCCEEDED", "project": world.project_id}
     assert shown[0]["pictures"]["code"] == "MODEL_CANNOT_SEE_PICTURES" and shown[1]["pictures"] is None
 
 
@@ -261,3 +291,8 @@ def test_a_picture_made_by_a_model_is_kept_and_says_so(world: World) -> None:
     assert hashlib.sha256(shown.content).hexdigest() == made["sha256"] == shown.headers["x-pados-sha256"]
     (listed,) = world.client.get(f"/control/chat/conversations/{conversation}/pictures").json()["pictures"]
     assert listed["id"] == made["id"] and "data" not in listed
+    with FakeRuntime(abilities=SEES) as runtime:  # the label stays with the question, after a reload as well
+        world.offer(plan_for(runtime))
+        world.finished(world.ask(conversation, "What is on it?", pictures=[made["id"]]))
+    asked = world.client.get(f"/control/chat/conversations/{conversation}").json()["messages"][0]
+    assert asked["context"]["pictures"][0]["made_by"] == made["made_by"]

@@ -5,7 +5,7 @@ import { controlRequest, LOCAL_ONLY } from "./control-actions";
 import { authorizedInit, type ControlAuth } from "./control-auth";
 import { HttpError, newRequestId, REQUEST_ID_HEADER } from "./http";
 import { isLocalPage } from "./local-page";
-import type { Sight } from "./pictures-api";
+import type { MadeBy, Sight } from "./pictures-api";
 import type { Classification } from "./providers-api";
 
 type Fetcher = typeof fetch | undefined;
@@ -30,7 +30,7 @@ export type ChatContext = {
   // The first row of a conversation that continues another one, and the answers that draft its summary.
   kind?: "CARRIED_SUMMARY" | "SUMMARY"; status?: "DRAFT" | "USED"; method?: SummaryMethod; edited?: boolean;
   model?: string | null; from?: string; from_title?: string; fallback?: string;
-  pictures?: { id: string; name: string; width: number; height: number; tokens: number }[];
+  pictures?: { id: string; name: string; width: number; height: number; tokens: number; made_by?: MadeBy | null }[];
 };
 export type SummaryMethod = "MODEL" | "LAST_TURNS";
 export type Citation = { reference: string; status: "GIVEN" | "UNVERIFIED"; source: string | null };

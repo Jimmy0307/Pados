@@ -20,7 +20,7 @@ from pados.chat import store
 from pados.chat.key_like import is_key_like
 from pados.control.product_errors import require_uuid
 from pados.pictures.contract import MAX_PICTURES, Picture, PictureRefused, verified
-from pados.pictures.intake import Received, list_files, read_file, receive, shown_name
+from pados.pictures.intake import Received, list_files, read_file, receive, receive_to_turn, shown_name
 from pados.runtime_plane import image_generation
 from pados.runtime_plane.calls import CallFailed
 from pados.runtime_plane.image_generation import Wish
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
 
 UPLOAD, PROJECT_FILE, MODEL = "UPLOAD", "PROJECT_FILE", "MODEL"
 KEPT_AT_MOST, KEPT_BYTES = 40, 64 * 1024 * 1024  # of one conversation
-_SHOWN = ("id", "name", "origin", "media_type", "width", "height", "size_bytes", "sha256", "source_sha256")
+_SHOWN = ("id", "name", "origin", "made_by", "media_type", "width", "height", "size_bytes", "sha256", "source_sha256")
 
 
 @dataclass(frozen=True)
@@ -63,19 +63,38 @@ class ChatPictures:
         data = self._refusing(lambda: read_file(Path(self.service.root_path(project_id)), path))
         return self.attach(conversation_id, data, name=path, origin=PROJECT_FILE)
 
+    def file_to_turn(self, project_id: str, path: str) -> Received:
+        """A project file for the page, which draws it upright and attaches that. The same level check as attaching."""
+        with self.service.sessions() as session:
+            level = self.service.level(session, project_id)
+        data = self._refusing(lambda: read_file(Path(self.service.root_path(project_id)), path))
+        found: Received = self._refusing(lambda: receive_to_turn(self.service.settings, data))
+        self._check_level(project_id, level, path, found.source_sha256)
+        return found
+
+    def _check_level(self, project_id: str, level: Any, name: str, *digests: str) -> None:
+        sources = [{"document": name, "sha256": digest} for digest in dict.fromkeys(digests)]
+        if not all(self.service.source.still_allowed(project_id, sources, level)):
+            self.service.refuse("PICTURE_ABOVE_PROJECT_LEVEL")
+
     def _refusing(self, act: Any) -> Any:
         try:
             return act()
         except PictureRefused as exc:
             self.service.refuse(exc.code, exc.status)
 
-    def attach(self, conversation_id: str, data: bytes, *, name: str, origin: str = UPLOAD) -> dict[str, Any]:
-        """Keep the picture with the conversation. The same picture again gives the one that is there."""
+    def attach(self, conversation_id: str, data: bytes, *, name: str, origin: str = UPLOAD,
+               original_sha256: str | None = None) -> dict[str, Any]:
+        """Keep the picture with the conversation. The same picture again gives the one that is there.
+
+        ``original_sha256`` is the file from which the page drew this picture. The knowledge base may know that file
+        under a stricter level, so both are looked up and the original stays the source."""
         name = shown_name(name)
         if is_key_like(name):
             self.service.refuse("CHAT_KEY_LIKE_TEXT", 422)
         found: Received = self._refusing(lambda: receive(self.service.settings, data))
-        return self._keep(conversation_id, found, name=name, origin=origin)
+        return self._keep(conversation_id, replace(found, source_sha256=original_sha256 or found.source_sha256),
+                          name=name, origin=origin, drawn_sha256=found.source_sha256)
 
     def _room(self, session: Session, conversation_id: str, more: int) -> None:
         count, size = store.pictures_kept(session, conversation_id)
@@ -83,13 +102,11 @@ class ChatPictures:
             self.service.refuse("CHAT_TOO_MANY_PICTURES")
 
     def _keep(self, conversation_id: str, found: Received, *, name: str, origin: str,
-              made_by: dict[str, Any] | None = None) -> dict[str, Any]:
+              drawn_sha256: str | None = None, made_by: dict[str, Any] | None = None) -> dict[str, Any]:
         with self.service.sessions() as session:
             conversation = self.service.conversation(session, conversation_id, lock=True)
             level = self.service.level(session, conversation["project_id"])
-            source = {"document": name, "sha256": found.source_sha256}
-            if not all(self.service.source.still_allowed(conversation["project_id"], [source], level)):
-                self.service.refuse("PICTURE_ABOVE_PROJECT_LEVEL")
+            self._check_level(conversation["project_id"], level, name, found.source_sha256, drawn_sha256 or found.source_sha256)
             known = store.same_picture(session, conversation["id"], found.picture.sha256, found.source_sha256)
             if known is not None:
                 return known

@@ -7,16 +7,17 @@ import type { ChatModel } from "./chat-api";
 import type { ControlAuth } from "./control-auth";
 import { useT } from "./i18n";
 import { PictureThumb } from "./picture-thumb";
-import { attachPicture, attachProjectPicture, checkSight, discardPicture, listPictures, makePicture, MAX_PICTURES, pictureFiles, pictureMakers, readyPicture, type ChatPicture } from "./pictures-api";
+import { addFile, addProjectFile, checkSight, discardPicture, listPictures, makePicture, MAX_PICTURES, pictureFiles, pictureMakers, type ChatPicture } from "./pictures-api";
 import { useLoad } from "./product-load";
 import { Empty, Failed, Loading } from "./product-ui";
 
 const SIZES = ["256x256", "512x512", "768x768", "1024x1024"];
 const WISH_MAX = 2000;
 
+type Made = { picture: ChatPicture; redrawn?: boolean };
 export type PictureDesk = {
   chosen: string[]; shown: ChatPicture[]; busy: boolean; error: unknown; redrawn: string;
-  add: (make: (conversationId: string) => Promise<{ picture: ChatPicture }>) => Promise<void>;
+  add: (make: (conversationId: string) => Promise<Made>) => Promise<void>;
   addFiles: (files: File[]) => Promise<void>; toggle: (pictureId: string) => void; remove: (pictureId: string) => Promise<void>; clear: () => void;
 };
 
@@ -35,23 +36,20 @@ export function usePictures(auth: ControlAuth, conversationId: string | null, us
     setError(null);
     try { await work(); } catch (failure) { setError(failure); } finally { setBusy(false); }
   }
-  async function keep(target: string, make: (conversationId: string) => Promise<{ picture: ChatPicture }>): Promise<void> {
-    const { picture } = await make(target);
+  async function keep(target: string, make: (conversationId: string) => Promise<Made>): Promise<void> {
+    const { picture, redrawn: drawnHere } = await make(target);
+    if (drawnHere) setRedrawn(picture.name);
     setGone((now) => now.filter((item) => item !== picture.id));
     setAdded((now) => [...now, picture]);
     setChosen((now) => now.includes(picture.id) || now.length >= MAX_PICTURES ? now : [...now, picture.id]);
   }
   return {
     chosen, busy, redrawn, error: error ?? kept.error, shown: all.filter((item) => chosen.includes(item.id) || !used.includes(item.id)),
-    add: (make) => act(async () => keep(await ensure(), make)),
+    add: (make) => act(async () => { setRedrawn(""); await keep(await ensure(), make); }),
     addFiles: (files) => act(async () => {
       setRedrawn("");
       const target = await ensure();
-      for (const file of files) {
-        const ready = await readyPicture(file);
-        if (ready.redrawn) setRedrawn(ready.name);
-        await keep(target, (conversation) => attachPicture(auth, conversation, ready.data, ready.name));
-      }
+      for (const file of files) await keep(target, (conversation) => addFile(auth, conversation, file));
     }),
     toggle: (pictureId) => setChosen((now) => now.includes(pictureId) ? now.filter((item) => item !== pictureId) : [...now, pictureId].slice(-MAX_PICTURES)),
     remove: (pictureId) => act(async () => {
@@ -79,7 +77,7 @@ export function PictureTray({ auth, projectId, desk, used, model, blocked, onChe
       <button className="control-button" type="button" disabled={blocked} aria-expanded={open === "files"} onClick={() => setOpen(open === "files" ? "" : "files")}>{t("picture.fromProject")}</button>
       <button className="control-button" type="button" disabled={blocked} aria-expanded={open === "make"} onClick={() => setOpen(open === "make" ? "" : "make")}>{t("picture.make")}</button>
     </div>
-    {open === "files" && <ProjectPictures auth={auth} projectId={projectId} disabled={off || full} onPick={(path) => void desk.add((conversation) => attachProjectPicture(auth, conversation, path))} />}
+    {open === "files" && <ProjectPictures auth={auth} projectId={projectId} disabled={off || full} onPick={(path) => void desk.add((conversation) => addProjectFile(auth, projectId, conversation, path))} />}
     {open === "make" && <MakePicture auth={auth} projectId={projectId} busy={off} onMake={(wish) => void desk.add((conversation) => makePicture(auth, conversation, wish))} />}
     {desk.redrawn && <p className="control-muted" role="status">{t("picture.redrawn", { name: desk.redrawn })}</p>}
     {Boolean(desk.error) && <Failed error={desk.error} />}

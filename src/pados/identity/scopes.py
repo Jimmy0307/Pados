@@ -74,6 +74,7 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/chat/conversations/{conversation_id}/pictures",
     "/control/chat/picture-makers",
     "/control/chat/picture-files",  # names and sizes of the picture files in the project folder
+    "/control/chat/picture-files/content",  # one of them, which the browser may attach as well
     "/control/chat/pictures/{picture_id}",  # a picture of a conversation the browser may read
     "/control/exclusive-inference",  # the running session and what to type; starting it has no route at all
     "/control/exclusive-inference/preflight",  # the check only; other programs of the computer appear as one number

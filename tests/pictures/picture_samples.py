@@ -21,6 +21,14 @@ def segment(marker: int, body: bytes) -> bytes:
     return bytes((0xFF, marker)) + struct.pack(">H", len(body) + 2) + body
 
 
+def coded_png(width: int, height: int, depth: int, colour: int, body: bytes, *chunks: tuple[bytes, bytes],
+              interlace: int = 0) -> bytes:
+    """A PNG whose IDAT is ``body``, to say exactly what is wrong or right with it."""
+    head = struct.pack(">IIBBBBB", width, height, depth, colour, 0, 0, interlace)
+    return b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", head) + b"".join(png_chunk(k, b) for k, b in chunks) \
+        + png_chunk(b"IDAT", body) + png_chunk(b"IEND", b"")
+
+
 def camera_data(orientation: int, order: str = "<") -> bytes:
     """Orientation and a place, as a telephone writes them."""
     entries = [(0x010E, 2, len(PLACE), 100), (0x0112, 3, 1, orientation)]
@@ -30,11 +38,11 @@ def camera_data(orientation: int, order: str = "<") -> bytes:
     return b"Exif\x00\x00" + tiff.ljust(100, b"\0") + PLACE
 
 
-def jpeg(width: int = 8, height: int = 6, *, orientation: int | None = 6, order: str = "<", frame: int = 0xC0,
+def jpeg(width: int = 8, height: int = 6, *, orientation: int | None = 1, order: str = "<", frame: int = 0xC0,
          tail: bytes = b"") -> bytes:
     """The structure of a JPEG file. Its coded data is not a real picture; the contract does not decode."""
     camera = segment(0xE1, camera_data(orientation, order)) if orientation is not None else b""
     sof = struct.pack(">BHHB", 8, height, width, 1) + b"\x01\x11\x00"
     return b"\xff\xd8" + segment(0xE0, b"JFIF\x00" + b"\0" * 9) + camera + segment(0xFE, b"comment " + PLACE) \
-        + segment(0xDB, b"\0" * 65) + segment(frame, sof) + segment(0xC4, b"\0" * 20) \
+        + segment(0xDB, b"\0" * 65) + segment(frame, sof) + segment(0xC4, b"\0\1" + b"\0" * 16) \
         + segment(0xDA, b"\x01\x01\x00\x00\x3f\x00") + b"\x12\xff\x00\x34\xff\xd0\x56" + b"\xff\xd9" + tail

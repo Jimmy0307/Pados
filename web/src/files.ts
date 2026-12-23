@@ -5,7 +5,7 @@ import { authorizedInit, type ControlAuth } from "./control-auth";
 import { HttpError, newRequestId, REQUEST_ID_HEADER } from "./http";
 import { isLocalPage } from "./local-page";
 
-export type ViewerFile = { name: string; mediaType: string; sha256: string; data: Uint8Array<ArrayBuffer> };
+export type ViewerFile = { name: string; mediaType: string; sha256: string; data: Uint8Array<ArrayBuffer>; sourceSha256?: string };
 export type FileKind = "text" | "markdown" | "json" | "csv" | "image" | "pdf" | "other";
 export type CsvTable = { rows: string[][]; cut: boolean };
 
@@ -106,7 +106,7 @@ export async function fetchFile(auth: ControlAuth, url: string, fetcher: typeof 
     throw new HttpError(outcome, 0, outcome, requestId, true, "NO");
   }
   return { name: attachmentName(response.headers.get("Content-Disposition")), mediaType: response.headers.get("Content-Type") ?? "",
-    sha256: response.headers.get("X-PADOS-SHA256") ?? "", data };
+    sha256: response.headers.get("X-PADOS-SHA256") ?? "", sourceSha256: response.headers.get("X-PADOS-SOURCE-SHA256") ?? undefined, data };
 }
 
 export const artifactFile = (auth: ControlAuth, jobId: string, type: string, sha256: string): Promise<ViewerFile> =>

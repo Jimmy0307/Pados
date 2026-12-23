@@ -79,7 +79,7 @@ def offer_view(plan: CallPlan, prompt: Prompt, reasons: tuple[str, ...], spendin
         "leaves": {"earlier_turns": context["history_turns"], "summary": bool(context.get("summary_included")),
                    "estimated_tokens": prompt.estimated_tokens,
                    "documents": sorted({str(item["document"]) for item in context["sources"]}),
-                   "pictures": [{key: item[key] for key in ("id", "name", "width", "height")}
+                   "pictures": [{key: item[key] for key in ("id", "name", "width", "height", "made_by")}
                                 for item in context.get("pictures") or ()],
                    "left_out": len(context["omitted"]) + context["history_dropped"]},
         "classification": {"project": plan.classification.value, "highest_that_may_leave": LEAVES_AT_MOST.value,

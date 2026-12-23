@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The calls behind spending limits, exclusive mode, the model suggestion, the cloud offer and the cloud provider form.
 // The server decides each of them again; an amount is always text, so that no digit of it is rounded here.
+import type { MadeBy } from "./pictures-api";
 import type { ChatMessage, ContextMode } from "./chat-api";
 import { controlRequest } from "./control-actions";
 import type { ControlAuth } from "./control-auth";
@@ -70,7 +71,7 @@ export type CloudRequest = { question: string; message_id: string | null; mode: 
 export type CloudOffer = {
   offer_id: string; provider_id: string; provider_name: string; model: string; destination: string;
   leaves: { earlier_turns: number; summary: boolean; estimated_tokens: number; documents: string[]; left_out: number;
-    pictures?: { id: string; name: string; width: number; height: number }[] };
+    pictures?: { id: string; name: string; width: number; height: number; made_by?: MadeBy | null }[] };
   classification: { project: string; highest_that_may_leave: string; permitted: boolean };
   cost: { basis: "ESTIMATED" | "UNKNOWN"; currency: string | null; likely: string | null; most: string | null; used: string | null;
     limit: string | null; limit_currency: string | null; month: string; refusal: string | null };

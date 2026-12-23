@@ -17,7 +17,7 @@ from starlette.concurrency import run_in_threadpool
 from pados.chat.service import ChatService
 from pados.file_response import file_response
 from pados.pictures.contract import PictureRefused
-from pados.pictures.intake import read_stream
+from pados.pictures.intake import read_stream, shown_name
 from pados.runtime_plane.image_generation import MAX_PROMPT_CHARS, Size, Wish
 
 Run = Callable[[Callable[[], dict[str, Any]]], dict[str, Any]]
@@ -52,6 +52,15 @@ def register_picture_routes(app: FastAPI, service: ChatService, *, control_auth:
     def chat_picture_files(project_id: Annotated[str, Query(max_length=40)], _: ControlAuth) -> object:
         return run(lambda: service.pictures.files(project_id))
 
+    @app.get("/control/chat/picture-files/content", response_class=Response)
+    def chat_picture_file_to_turn(project_id: Annotated[str, Query(max_length=40)],
+                                  path: Annotated[str, Query(min_length=1, max_length=400)], _: ControlAuth) -> Response:
+        """One picture file of the project for the page to draw upright: without metadata except its orientation."""
+        found = run(lambda: {"found": service.pictures.file_to_turn(project_id, path)})["found"]
+        shown = file_response(shown_name(path), found.picture.media_type, found.picture.sha256, found.picture.data)
+        shown.headers["X-PADOS-SOURCE-SHA256"] = found.source_sha256
+        return shown
+
     @app.get("/control/chat/conversations/{conversation_id}/pictures")
     def chat_pictures(conversation_id: str, _: ControlAuth) -> object:
         """Every picture of the conversation, also one that no question used yet."""
@@ -69,14 +78,18 @@ def register_picture_routes(app: FastAPI, service: ChatService, *, control_auth:
 
     @app.post("/control/chat/conversations/{conversation_id}/pictures")
     async def chat_picture_attach(conversation_id: str, request: Request, _: ControlAuth,
-                                  file_name: Annotated[str, Query(min_length=1, max_length=400)]) -> object:
-        """The body is the file itself. It is read no further than the largest picture that is accepted."""
+                                  file_name: Annotated[str, Query(min_length=1, max_length=400)],
+                                  original_sha256: Annotated[str | None, Query(pattern="^[0-9a-f]{64}$")] = None) -> object:
+        """The body is the file itself. It is read no further than the largest picture that is accepted.
+
+        ``original_sha256`` names the file from which the page drew this one."""
         try:
             data = await read_stream(request.stream())
         except PictureRefused as exc:
             raise HTTPException(status_code=exc.status, detail=exc.code) from None
         return await run_in_threadpool(
-            run, lambda: {"picture": service.pictures.attach(conversation_id, data, name=file_name)})
+            run, lambda: {"picture": service.pictures.attach(conversation_id, data, name=file_name,
+                                                                   original_sha256=original_sha256)})
 
     @app.post("/control/chat/conversations/{conversation_id}/picture-files")
     def chat_picture_attach_file(conversation_id: str, payload: PictureFile, _: ControlAuth) -> object:
