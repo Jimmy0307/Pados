@@ -32,6 +32,7 @@ from pados.corpus import operator as corpus_operator
 from pados.corpus.api import register_corpus_routes
 from pados.corpus.operator_config import operational_settings
 from pados.db import check_database, get_engine, session_scope
+from pados.extensions.overview import register_extension_routes
 from pados.external_integrations.routes import register_external_integration_routes
 from pados.graph import register_graph_routes
 from pados.identity import http as identity_http
@@ -776,6 +777,7 @@ def create_app() -> FastAPI:
     register_operations_routes(app, settings, control_auth=Depends(control_auth))
     register_operations_control_routes(app, settings, Depends(control_auth), session_scope, readiness_report)
     register_external_integration_routes(app, settings, control_auth=Depends(control_auth))
+    register_extension_routes(app, settings, control_auth=Depends(control_auth))
     register_graph_routes(app, settings)
     register_product_loop_routes(app, settings)
     mount_remote(app, settings)

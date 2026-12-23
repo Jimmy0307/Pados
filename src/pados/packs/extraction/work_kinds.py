@@ -23,7 +23,7 @@ from pados.work_kinds.contract import (
     WorkKind,
 )
 from pados.work_kinds.tables import rows_of
-from pados.work_kinds.writing import csv_file, guarded
+from pados.work_kinds.writing import csv_file, text_cell
 
 def _markdown(document: Document) -> str:
     lines = [f"# {document.title}", "",
@@ -56,7 +56,7 @@ def to_csv(given: ToolInput) -> ToolResult:
     sheets = list(dict.fromkeys(row.sheet for row in rows))
     width = max(len(row.cells) for row in rows)
     lines = [[*([row.sheet] if len(sheets) > 1 else []), *row.cells, *[""] * (width - len(row.cells))] for row in rows]
-    changed = sum(guarded(cell) != cell for row in rows for cell in row.cells)
+    changed = sum(text_cell(cell) != cell for row in rows for cell in row.cells)
     uncertain = sum(not row.certain for row in rows)
     return ToolResult(Outcome.PARTIAL if uncertain else Outcome.COMPLETE,
                       {"table.csv": csv_file(lines)},

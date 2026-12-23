@@ -20,8 +20,49 @@ Make a backup before you migrate (`python -m pados.install backup`): see "Going 
 | Setting | Meaning |
 |---|---|
 | `PADOS_KNOWLEDGE_MALWARE_SCANNER` | `clamav:/absolute/path/to/clamscan`. Empty: the scanner of the remote configuration is used, if there is one. Without any scanner, files are recorded as not scanned. A wrong value or a scan without a verdict stops the import. A ClamAV with its usual size limits may skip a very large file or archive part and still answer "clean"; set its limits to at least 128 MiB. |
-| `PADOS_KNOWLEDGE_EMBEDDING_ENABLED` | Default `true`. The local model `bge-small-en-v1.5-onnx-q` is used when its verified files are present. PADOS never downloads it. Without it, search works by keyword and says so. |
+| `PADOS_KNOWLEDGE_EMBEDDING_ENABLED` | Default `true`. `false` turns search by meaning off, also when its model is installed. See "Search by meaning". |
 | `PADOS_KNOWLEDGE_TESSERACT_PATH`, `_TESSERACT_VERSION`, `_TESSDATA_DIR`, `_OCR_LANGUAGES` | A Tesseract that you installed. See "Scans and pictures". |
+
+### Search by meaning
+
+Keyword search always works. Search by meaning finds passages that say the same in other words, in Traditional Chinese and
+English, also across the two. It needs a model that is **not part of the package**. Install it on the computer that runs PADOS:
+
+```
+pados model embedding status      what is installed, every file, its size, source and licence
+pados model embedding install     shows the same, asks, then downloads and checks
+pados model embedding remove      deletes engine and model; documents, vectors and keyword search stay
+```
+
+Stop PADOS before you remove them. Otherwise a running PADOS searches by keyword at once, but on Windows the files it has
+loaded (about 54 MiB) stay in the folder until the next `remove` or `install`.
+
+| | Windows x64 | Linux x64 (glibc 2.28 or later) |
+|---|---|---|
+| Engine: ONNX Runtime 1.32.0, Tokenizers 0.23.3, NumPy 2.5.5 | 31 MiB | 45 MiB |
+| Model: `Snowflake/snowflake-arctic-embed-m-v2.0`, int8, Apache-2.0 | 313 MiB | 313 MiB |
+| On disk | 409 MiB | 446 MiB |
+
+- **Memory:** about 1 GiB from the first search or import until PADOS stops, 1.3 GiB at the peak. With less than 1.5 GiB
+  free it is not loaded, and search goes on by keyword.
+- **Network:** only `install` uses it, and only for the listed files: HTTPS to `files.pythonhosted.org`, `huggingface.co` and
+  its download hosts (`*.hf.co`). A proxy in the environment is not used. Address, size and SHA-256 of every file are fixed
+  in the source; anything else is refused. An interrupted download goes on when you run the command again.
+- **Without a network:** `pados model embedding status --json` lists the addresses. Download the files on another
+  computer, put them in one folder and run `pados model embedding install --from <folder>`. They pass the same check.
+- **In a script:** `--accept-licenses` answers the question. It means that you accept the licences shown.
+- **Place:** `PADOS_MODEL_ROOT`, otherwise `%LOCALAPPDATA%\pados\models` or `~/.local/share/pados/models`, with an inventory in
+  `embedding.sbom.cdx.json`. Files are checked again before use; a changed file is not used.
+- After the installation restart PADOS. Documents that were imported before then need **Reindex** once.
+- The Knowledge page shows the state and the command. It cannot start the download: that needs a person at the computer.
+
+**Changing the model.** Every vector is stored with the name of its model, and a search compares only vectors of the current
+one, so models with different vector lengths can lie side by side and are never mixed. After a change, passages are found
+by keyword until they are indexed again; the page counts them and offers it. The old vectors stay until the document is
+removed. Versions before 2026-12-24 used `bge-small-en-v1.5-onnx-q` (English only); its folder can be deleted by hand.
+
+The model runs inside the PADOS process, with fixed limits but without the separate worker. See the owner decision in
+`docs/packs/document_intelligence/MODEL_WORKER_ISOLATION.md`.
 
 ### Where the readers come from
 
@@ -97,15 +138,14 @@ NOT_LIVE_VALIDATED.**
 - The same bytes twice in one project: `KNOWLEDGE_ALREADY_IN_PROJECT`. New bytes for a document make a new version; old
   evidence keeps pointing at the old version and says that it is not the latest. Search reads the latest version.
 - **Search** joins a keyword ranking (BM25; two-character pairs for Chinese, Japanese and Korean) with a similarity
-  ranking. The model knows English only, so text that is mostly Chinese, Japanese or Korean is searched by its keywords
-  alone, and the page says so. The reranker is in SHADOW and does not change the order.
+  ranking, if its model is installed ("Search by meaning"). The reranker is in SHADOW and does not change the order.
 - **Long questions** are read to their end. Of many words, the 48 that occur in the fewest passages are used; words such
   as "please" or 「請問」 are dropped. The last sentence is also compared on its own, because people often tell the
   circumstances first. If words had to be left out, the page says so.
 - In a large project the best 2,000 passages by keyword go into the ranking, not the first 2,000 found, and the page says
   when there were more.
 - **Reindex** (one document or the project) adds only the missing embeddings. Running it again changes nothing, and a
-  stopped run goes on where it was.
+  stopped run goes on where it was. A search during a long run waits for a few passages, not for the run.
 - An import has at most three automatic attempts for passing problems. After that, the page shows the reason and
   **Retry** if a new attempt can help. A job that stopped with the server becomes `KNOWLEDGE_INTERRUPTED` after three
   minutes. A project has at most 20 open jobs.
@@ -140,6 +180,10 @@ their staged copy under the artifact root.
 | `KNOWLEDGE_PARSE_TIMEOUT`, `KNOWLEDGE_PARSE_RESOURCE_LIMIT`, `KNOWLEDGE_PARSE_BUSY`, `KNOWLEDGE_INTERRUPTED` | Retry |
 | `KNOWLEDGE_TOOLS_NOT_INSTALLED` | Install PADOS again (source checkout: `pip install -e .`) and restart it |
 | `KNOWLEDGE_TOOLS_REFUSED` | Another package registers itself as `pados.knowledge_tools`. Remove it and restart PADOS |
+| `ENGINE_NOT_INSTALLED`, `MODEL_DIR_MISSING` | Search is by keyword. See "Search by meaning" |
+| `ENGINE_FILES_CHANGED`, `MODEL_FILE_DIGEST_MISMATCH` | Run `pados model embedding install` again: it replaces the changed files |
+| `ENGINE_NEEDS_VC_RUNTIME` | Install the Microsoft Visual C++ Redistributable (x64) and restart PADOS |
+| `LOCAL_MODEL_MEMORY_LOW` | Close other programs, then retry |
 | `OCR_ENGINE_NOT_INSTALLED`, `OCR_RASTER_ENGINE_NOT_INSTALLED`, `OCR_FAILED` | See "Scans and pictures" |
 
 The complete list is `src/pados/project_knowledge/errors.py`.
@@ -167,30 +211,58 @@ To go back in that case:
 
 ## Measured search quality
 
-`scripts/benchmarks/knowledge_retrieval_benchmark.py` imports 37 Markdown documents of this repository (354 passages)
-and asks three sets of questions. Measured on 2026-12-24, Windows 11, processor only, with the pinned English model,
-before and after the change to long questions:
+Measured on 2026-12-24 on Windows 11, processor only, while other programs were running, with the installed multilingual
+model. The set has 37 English Markdown documents of this repository (355 passages) and 16 synthetic Traditional Chinese ones
+(16 passages, `scripts/benchmarks/knowledge_multilingual_set.py`), together in one project.
 
-| Questions | Ranking | First before | First after | In the first 5 before | after | MRR@10 before | after |
-|---|---|---|---|---|---|---|---|
-| 24 short, English | Keyword | 0.708 | 0.750 | 0.875 | 0.875 | 0.786 | 0.818 |
-| | Similarity | 0.917 | 0.917 | 1.000 | 1.000 | 0.948 | 0.948 |
-| | Joined (used) | 0.833 | 0.875 | 0.958 | 0.958 | 0.891 | 0.916 |
-| 8 long, English | Joined (used) | 0.125 | 0.375 | 0.500 | 0.875 | 0.273 | 0.573 |
-| 12 long, Chinese | Used | 0.167 | 0.917 | 0.500 | 1.000 | 0.312 | 0.933 |
+**What a search returns** (real import, index and search; MRR@10, in brackets the share of questions with the right document in
+the first five):
 
-A short search took 78 ms (median, before: 126 ms), a long English one about 300 ms. The Chinese questions are judged by
-the section of the found passage in the Chinese guides, the others by the document.
+| Questions | Keyword only | Similarity only | Joined (used) |
+|---|---|---|---|
+| 24 English | 0.818 (0.875) | 0.924 (1.000) | 0.931 (1.000) |
+| 16 Chinese about Chinese documents | 0.266 (0.312) | 0.797 (0.875) | 0.794 (0.875) |
+| 6 mixed | 1.000 (1.000) | 0.833 (0.833) | 0.875 (1.000) |
+| 10 Chinese about English documents | 0.033 (0.100) | 0.525 (0.700) | 0.396 (0.600) |
+| 8 long, English | 0.408 (0.375) | 1.000 (1.000) | 0.812 (1.000) |
+| 12 long, Chinese, about the Chinese guides | 1.000 (1.000) | 0.692 (0.750) | 0.917 (1.000) |
 
-Read these numbers with care. The rule for the last sentence and the one for Chinese text were added after the first
-result of the long sets, so those rows are not an independent test. One author wrote the questions and chose the right documents, the text is technical
-English, and the set is small. On this set similarity alone was better than the joined ranking. The joined one is used
-because exact words, numbers and languages that the model does not know need the keyword part. That reason was not
-measured here.
+The first four rows come from `knowledge_multilingual_benchmark.py`, the long ones from `knowledge_retrieval_benchmark.py`,
+which imports only the documents that each set needs. The long Chinese questions are judged by the section of the found
+passage, the others by the document. A search took 45 to 92 ms (median of each group, two runs), a long one 121 to 276 ms.
+Importing and embedding all documents took 243 s and 233 s.
 
-The same run set the similarity limit of 0.6: eight questions that no document answers reached at most 0.586, and the
-weakest right document 0.659. The limit was chosen on this set, so the joined rows above are not an independent test of
-it. The reranker was not measured and stays in SHADOW.
+- **Joining is not better everywhere.** For long questions the better of the two rankings alone would win: similarity in
+  English, keywords in Chinese. The joined ranking is used because neither is good on every row.
+- **Equal scores have a fixed order that means nothing.** Two passages that are first in one ranking each get the same
+  score. A hash of their text then decides, so it favours neither ranking and no language. Two separate imports gave the same
+  ten passages in the same order for all 72 questions of the short set. The figures still contain this luck: twelve random
+  orders gave 0.794 to 0.825 for the Chinese row and 0.346 to 0.548 for Chinese about English documents; the other two short
+  rows did not change.
+
+**Which model** (`embedding_model_benchmark.py`: similarity only, MRR@10; every model on the same 370 passages):
+
+| Model | Licence | Download | English | Chinese | Mixed | Chinese about English | Passages/s, 2 threads | Peak memory |
+|---|---|---|---|---|---|---|---|---|
+| bge-small-en-v1.5 (before) | MIT | 64 MiB | 0.948 | 0.469 | 0.857 | 0.056 | 1.7 | 494 MiB |
+| multilingual-e5-small, int8 | MIT | 129 MiB | 0.727 | 0.833 | 0.806 | 0.283 | 1.9 | 953 MiB |
+| multilingual-e5-small, uint8 | MIT | 129 MiB | 0.790 | 0.825 | 0.778 | 0.300 | 2.3 | 928 MiB |
+| paraphrase-multilingual-MiniLM-L12-v2, uint8 | Apache-2.0 | 122 MiB | 0.658 | 0.771 | 0.694 | 0.883 | 2.1 | 628 MiB |
+| **snowflake-arctic-embed-m-v2.0, int8** | Apache-2.0 | 313 MiB | 0.938 | 0.841 | 0.857 | 0.683 | 0.7 | 2146 MiB |
+
+Arctic was chosen: it is the best over all questions, does not lose English, and separates unrelated questions best. It is
+also the largest and slowest. PADOS therefore runs it with 4 passages at a time instead of the 16 of this table, which
+needs 1280 MiB at the peak, and with up to 4 threads (1.6 passages per second).
+
+**The similarity limit of 0.28** keeps the right document for 51 of the 56 short questions and refuses 14 of 16 short questions
+that nothing answers. **It does not protect a long question that tells the circumstances first:** the same 16 questions after
+such an introduction found passages above the limit in 11 cases (English) and in all 16 (Chinese). Those passages are near to the
+circumstances, not to the question. A result is a passage to read, not a sign that the documents answer the question.
+
+Read these numbers with care. One author wrote the questions and chose the right documents, the Chinese documents are short
+and synthetic, and the groups are small: with 16 questions, one question is 0.06. Model and limit were chosen on the short
+sets, and the rule for the last sentence after the first result of the long ones, so the table is not an independent test
+of them. The reranker was not measured and stays in SHADOW.
 
 ## Checks
 

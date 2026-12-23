@@ -74,7 +74,7 @@ function hardCodedText(name: string, source: string): string[] {
 describe("the pages' own text", () => {
   const sources = import.meta.glob([
     "./*.tsx", "!./*.test.tsx", "./identity.ts", "./sso.ts", "./page-links.ts", "./remote-api.ts", "./authorization.ts", "./control-auth.ts",
-    "./project-placeholder.ts", "./http.ts", "./knowledge-view.ts", "./integrations.ts", "./navigation.ts", "./router.ts", "./unsaved.ts", "./ai-options-api.ts",
+    "./project-placeholder.ts", "./http.ts", "./knowledge-view.ts", "./integrations.ts", "./extensions.ts", "./navigation.ts", "./router.ts", "./unsaved.ts", "./ai-options-api.ts",
   ], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 
   it("finds hard-coded text when there is some", () => {

@@ -30,7 +30,7 @@ def starts_formula(cell: str) -> bool:
     return cell[:1] in {"=", "+", "-", "@", "\t", "\r"} and not _NUMBER.fullmatch(cell)
 
 
-def guarded(cell: str) -> str:
+def text_cell(cell: str) -> str:
     """An apostrophe keeps a cell that starts like a formula text."""
     return f"'{cell}" if starts_formula(cell) else cell
 
@@ -38,7 +38,7 @@ def guarded(cell: str) -> str:
 def csv_file(rows: Iterable[Sequence[object]]) -> bytes:
     """UTF-8 with a byte order mark, so that Excel shows Chinese text."""
     out = io.StringIO(newline="")
-    csv.writer(out, lineterminator="\r\n").writerows([guarded(str(cell)) for cell in row] for row in rows)
+    csv.writer(out, lineterminator="\r\n").writerows([text_cell(str(cell)) for cell in row] for row in rows)
     return b"\xef\xbb\xbf" + out.getvalue().encode("utf-8")
 
 

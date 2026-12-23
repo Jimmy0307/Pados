@@ -23,7 +23,7 @@ from pados.connectivity.storage import atomic_write_json
 from pados.dev_factory.draft import draft_plan, ollama_chat
 from pados.dev_factory.plan import Check, FactoryError, Plan, load_plan
 from pados.dev_factory.process import programs
-from pados.dev_factory.runner import Factory
+from pados.dev_factory.runner import Factory, chosen_skills
 from pados.dev_factory.tree import Repository
 from pados.identity.person import NotConfirmed, confirmed
 from pados.install.home import resolve_home
@@ -100,7 +100,8 @@ def factory_draft(
 def factory_show(plan: PlanArgument) -> None:
     """Everything the plan would allow. Changes nothing."""
     try:
-        _show(describe(load_plan(plan)))
+        loaded = load_plan(plan)
+        _show({**describe(loaded), "skills": chosen_skills(loaded, get_settings())})
     except (FactoryError, NotConfirmed) as exc:
         raise _refuse(exc) from None
 
@@ -110,7 +111,7 @@ def factory_start(plan: PlanArgument) -> None:
     """Approve the plan at this terminal and create the run. Continue with 'factory run'."""
     try:
         loaded = load_plan(plan)
-        _show(describe(loaded))
+        _show({**describe(loaded), "skills": chosen_skills(loaded, get_settings())})
         word = loaded.digest[:8]
         person = confirmed(f"Type {word} to approve this plan: ", word)
         run_id = f"{datetime.now(UTC):%Y%m%d}-{uuid4().hex[:8]}"

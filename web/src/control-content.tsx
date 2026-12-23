@@ -5,6 +5,7 @@ import { BoardPage } from "./board-page";
 import { ChatPage } from "./chat-page";
 import { CorpusOperator } from "./corpus-operator";
 import { DecisionsPage } from "./decisions-page";
+import { ExtensionsPage } from "./extensions-page";
 import { GoalsPage } from "./goals-page";
 import { IdentityPage, type Identity } from "./identity-panel";
 import { useT } from "./i18n";
@@ -99,6 +100,7 @@ export function PageContent(props: ContentProps): ReactElement {
     settings: () => <SettingsPage {...shared} onPage={(next) => { go({ page: next }); }} />,
     identity: () => <><Header title={t("device.title")} detail={t("device.detail")} /><IdentityPage identity={identity} auth={access.auth} controlValue={controlValue} onControlValue={onControlValue} /></>,
     integrations: () => <IntegrationsPage {...shared} onOpenModels={page("providers")} />,
+    extensions: () => <ExtensionsPage {...shared} onOpenApproval={review} />,
     operations: () => <OperationsPage {...shared} />,
     resources: () => <ResourcesPage {...shared} />,
     mission: () => <MissionControlPage />,

@@ -179,6 +179,8 @@ class Settings(BaseSettings):
     # Owner-only provider setup (pados.providers.setup): connection settings and narrowing policy per AI provider. Never
     # holds a key value; a missing file means no narrowing. Not a catalog and not an authority.
     providers_setup_path: str = Field(default="runtime/local/providers.json", alias="PADOS_PROVIDERS_SETUP")
+    # Owner-only folder of MCP clients and servers, skills and external runtimes (pados.extensions.store).
+    extensions_dir: str = Field(default="runtime/local/extensions", alias="PADOS_EXTENSIONS_DIR")
     # Optional Remote Operations config; unset means remote mode is off.
     remote_config: str = Field(default="", alias="PADOS_REMOTE_CONFIG")
     learning_config: str = Field(default="", alias="PADOS_LEARNING_CONFIG")  # pados.operations.learning_health

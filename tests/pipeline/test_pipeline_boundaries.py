@@ -20,6 +20,12 @@ ALLOWED_HELPERS = frozenset({
     "pados.execution.context", "pados.lifecycle.fswalk", "pados.lifecycle.locking", "pados.lifecycle.minimization",
     "pados.lifecycle.retention", "pados.state_proof.object_store", "pados.worker.schemas",
 })
+# A pack offers its tools to people through this contract (docs/product/WORK_KINDS.md), in these files only.
+WORK_KIND_CONTRACT = frozenset({
+    ("work_kinds.py", "pados.work_kinds.contract"), ("work_kinds.py", "pados.work_kinds.tables"),
+    ("work_kinds.py", "pados.work_kinds.writing"), ("places.py", "pados.work_kinds.contract"),
+    ("quotes.py", "pados.work_kinds.contract"), ("quotes.py", "pados.work_kinds.writing"),
+})
 FORBIDDEN_PACK_MODULES = ("pados.packs.ocr.pipeline", "pados.packs.ocr.fixture", "pados.packs.ocr.engines",
                           "pados.capability.inference", "pados.learning", "pados.training")
 SIDE_EFFECT_MODULES = frozenset({"subprocess", "socket", "threading", "multiprocessing", "asyncio", "concurrent",
@@ -48,6 +54,8 @@ def test_the_new_modules_exist() -> None:
 def test_imports_are_limited_to_the_fabric_packs_resources_and_allowlisted_helpers() -> None:
     for path in MODULES:
         for name in _imports(path):
+            if (path.name, name) in WORK_KIND_CONTRACT:
+                continue
             if name.startswith("pados"):
                 assert name.startswith(ALLOWED_PADOS) or name in ALLOWED_HELPERS, (path.name, name)
                 assert not name.startswith(FORBIDDEN_PACK_MODULES), (path.name, name)
