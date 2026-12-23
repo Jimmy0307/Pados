@@ -110,4 +110,18 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     # Probes only (health, discovery, an optional fixed PUBLIC probe prompt); it changes no state and appends only
     # content-free attempt receipts, so a repeat is safe.
     ("POST", "/control/providers/{provider_id}/diagnostics"): _NO_WRITE,
+    ("DELETE", "/control/providers/{provider_id}"): _STATE,  # needs the setup revision; a repeat finds nothing to remove
+    # A started server is recorded with its process identity: a second start or stop is refused.
+    ("POST", "/control/providers/{provider_id}/start"): _STATE,
+    ("POST", "/control/providers/{provider_id}/stop"): _STATE,
+    # One current price per model: a repeat ends with the same price, and recorded costs keep the price they used.
+    ("PUT", "/control/model-prices"): _STATE,
+    ("DELETE", "/control/model-prices"): _STATE,
+    # AI Chat (pados.chat.routes). A question or a new answer is made once per key. A repeated creation adds an empty
+    # conversation, which the list shows. Stopping an ended answer and deleting a deleted conversation change nothing.
+    ("POST", "/control/chat/conversations"): _RECONCILE,
+    ("DELETE", "/control/chat/conversations/{conversation_id}"): _STATE,
+    ("POST", "/control/chat/conversations/{conversation_id}/messages"): _KEY,
+    ("POST", "/control/chat/messages/{message_id}/cancel"): _STATE,
+    ("POST", "/control/chat/messages/{message_id}/retry"): _KEY,
 }

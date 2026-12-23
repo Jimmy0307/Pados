@@ -11,6 +11,7 @@ from pados.providers.execution_binding import (
 )
 from pados.providers.mock import MockProvider
 from pados.providers.ollama import MeasuredChatProvider
+from pados.providers.setup import LOCAL_KINDS
 
 
 class ProviderNotConfiguredError(RuntimeError):
@@ -34,9 +35,9 @@ def check_chat_provider_configured(settings: Settings, *, allow_mock: bool = Fal
         if not allow_mock:
             raise ProviderNotConfiguredError("PROVIDER_NOT_CONFIGURED:mock requires explicit allow_mock")
         return
-    if provider_name == "ollama":
+    if provider_name in LOCAL_KINDS:
         if not settings.chat_model:
-            raise ProviderNotConfiguredError("PROVIDER_NOT_CONFIGURED:missing OLLAMA model")
+            raise ProviderNotConfiguredError(f"PROVIDER_NOT_CONFIGURED:missing {provider_name.upper()} model")
         return
     if provider_name in {"codex", "claude"}:
         raise ProviderNotConfiguredError(f"PROVIDER_NOT_CONFIGURED:{provider_name}")
@@ -52,7 +53,10 @@ def build_chat_provider(settings: Settings, *, allow_mock: bool = False, intent:
         return MockProvider()
     if intent is None or not project_id:
         raise refuse(MEASURED_EXECUTION_INTENT_REQUIRED)
-    return MeasuredChatProvider(resolve_bound_execution(settings, intent, project_id=project_id))
+    from pados.runtime_plane.capacity import reservation_book  # local import: the runtime plane builds on this package
+
+    return MeasuredChatProvider(resolve_bound_execution(settings, intent, project_id=project_id),
+                                reservations=reservation_book(settings))
 
 
 def disabled_provider_health() -> list[dict[str, str]]:

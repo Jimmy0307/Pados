@@ -16,22 +16,26 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
+from pados.local_intelligence.declared_identity import declare_identity
 from pados.local_intelligence.device import DeviceProfiler, to_hardware_profile
 from pados.local_intelligence.probes import ProbeSession
 from pados.local_intelligence.runtimes import RuntimeEndpoint, default_runtime_endpoints, describe_runtime
 
 
 def capture(out: Path, *, ollama_url: str, extra: Sequence[RuntimeEndpoint] = (),
-            resource_id: str = "local-device", disk_path: str = ".") -> dict[str, object]:
+            resource_id: str = "local-device", disk_path: str = ".", targets: Sequence[RuntimeEndpoint] | None = None,
+            context_window: int | None = None) -> dict[str, object]:
+    """Write the device and runtime descriptions. ``targets`` replaces the default runtimes; ``context_window`` is the
+    owner's statement about a runtime that reports no identity."""
     out.mkdir(parents=True, exist_ok=True)
     raw_dir = out / "raw"
     raw_dir.mkdir(exist_ok=True)
     now = datetime.now(UTC)
     runtimes = []
     raw: dict[str, bytes] = {}
-    for target in (*default_runtime_endpoints(ollama_url), *extra):
+    for target in (*default_runtime_endpoints(ollama_url), *extra) if targets is None else targets:
         session = ProbeSession()
-        runtimes.append(describe_runtime(target, now=now, session=session))
+        runtimes.append(declare_identity(describe_runtime(target, now=now, session=session), context_window))
         raw.update({f"{target.runtime_id}.{key}": value for key, value in session.raw.items()})
     profiler = DeviceProfiler.local(disk_path=disk_path)
     profile = profiler.profile(tuple(runtimes))

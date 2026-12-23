@@ -62,6 +62,7 @@ class Demand:
     gpu: str | None = "local-gpu"
     memory_mib: int = 0  # 0 when the model is already loaded
     free_mib: int | None = None  # GPU and RAM together, as last observed; None: not checked
+    exclusive: bool = False  # a measurement: no other call may use the GPU at the same time
 
 
 @dataclass(frozen=True)
@@ -80,9 +81,10 @@ class Ticket:
     state: str = WAITING
     started_at: float | None = None
     expires_at: float = 0.0
+    exclusive: bool = False
 
 
-def _alive(pid: int, created: float) -> bool:
+def process_alive(pid: int, created: float) -> bool:
     try:
         return bool(abs(psutil.Process(pid).create_time() - created) <= 0.01)
     except psutil.NoSuchProcess:
@@ -102,7 +104,7 @@ def _parse(document: Any) -> tuple[Ticket, ...]:
 
 class ReservationBook:
     def __init__(self, path: Path, limits: Limits | None = None, *, exclusive: Callable[[], bool] = lambda: False,
-                 clock: Callable[[], float] = time.time, alive: Callable[[int, float], bool] = _alive) -> None:
+                 clock: Callable[[], float] = time.time, alive: Callable[[int, float], bool] = process_alive) -> None:
         self.path, self.limits = path, limits or Limits()
         self._exclusive, self._clock, self._alive = exclusive, clock, alive
 
@@ -129,7 +131,7 @@ class ReservationBook:
         now = self._clock()
         ticket = Ticket(uuid4().hex, demand.provider_id, demand.model, demand.purpose, demand.gpu, demand.per_provider,
                         demand.memory_mib, demand.hold_seconds, os.getpid(), me.create_time(), now,
-                        expires_at=now + self.limits.wait_seconds + LEASE_MARGIN_SECONDS)
+                        expires_at=now + self.limits.wait_seconds + LEASE_MARGIN_SECONDS, exclusive=demand.exclusive)
         with store_lock(self.path):
             tickets = self._load()
             if sum(t.state == WAITING for t in tickets) >= self.limits.queue_length:
@@ -150,6 +152,8 @@ class ReservationBook:
         if ticket.gpu is None:
             return False
         neighbours = [t for t in active if t.gpu == ticket.gpu]
+        if neighbours and (ticket.exclusive or any(t.exclusive for t in neighbours)):
+            return True
         if len(neighbours) >= self.limits.per_gpu:
             return True
         loading = sum(t.memory_mib for t in neighbours if t.model != ticket.model)
@@ -175,19 +179,20 @@ class ReservationBook:
             self._save(tuple(t for t in self._load() if t.ticket_id != ticket_id))
 
     @contextmanager
-    def reserve(self, demand: Demand, cancel: CancelToken | None = None) -> Iterator[Ticket]:
+    def reserve(self, demand: Demand, cancel: CancelToken | None = None, *,
+                wait_seconds: float | None = None) -> Iterator[Ticket]:
         """Wait for a place, hold it for the block, always give it back. Raises ``ReservationRefused``."""
-        token = cancel or CancelToken()
+        stop = cancel or CancelToken()
         if self._exclusive():
             raise ReservationRefused(EXCLUSIVE_ACTIVE)
         ticket = self._enqueue(demand)
         try:
-            deadline = time.monotonic() + self.limits.wait_seconds
+            deadline = time.monotonic() + min(self.limits.wait_seconds, wait_seconds or self.limits.wait_seconds)
             while (started := self._try_start(ticket, demand.free_mib)) is None:
                 if time.monotonic() >= deadline:
                     raise ReservationRefused(QUEUE_TIMEOUT)
-                if token.wait(POLL_SECONDS):
-                    raise ReservationRefused(token.reason or CANCELLED)
+                if stop.wait(POLL_SECONDS):
+                    raise ReservationRefused(stop.reason or CANCELLED)
             yield started
         finally:
             self.release(ticket.ticket_id)

@@ -2,13 +2,15 @@
 """Local chat provider that executes ONLY under a measured execution binding.
 
 There is no unbound request shape here: the provider is constructed from a ``BoundExecution`` and runs through
-the existing compute-node backend adapter (``pados.compute_node.backends.OllamaBackend``), which is the one place
-that translates the generic ``ExecutionConfig`` into runtime request fields. The backend's echo of the requested
+the existing compute-node adapters (Ollama, llama.cpp, or a server whose window the owner declares), which are
+the one place that translates the generic ``ExecutionConfig`` into runtime request fields. The backend's echo of the requested
 configuration must equal the bound one, otherwise the call is refused (``MEASURED_EXECUTION_CONFIG_NOT_APPLIED``).
 
 A runtime that keeps failing is left alone for a while: after three dependency failures with no success between them, calls to that
 endpoint are refused (``LOCAL_RUNTIME_CIRCUIT_OPEN``) until one trial call succeeds. No other model is tried instead,
 because a substitute would run without its own measured binding.
+
+With ``reservations`` the call first takes a place in this machine's waiting line, which every PADOS process shares.
 """
 from __future__ import annotations
 
@@ -18,9 +20,18 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from pados.compute_node.backends import BackendError, InferenceBackend, OllamaBackend
+from pados.compute_node.backends import (
+    LLAMA_CPP_NATIVE,
+    BackendError,
+    BackendOutput,
+    InferenceBackend,
+    LlamaCppServerBackend,
+    OllamaBackend,
+)
 from pados.compute_node.circuit import circuit_for
+from pados.compute_node.line_stream import CancelToken
 from pados.compute_node.manifest import NodeCapability
+from pados.providers.declared_backend import DeclaredBackend
 from pados.providers.execution_binding import (
     MEASURED_EXECUTION_CONFIG_MISMATCH,
     MEASURED_EXECUTION_CONFIG_NOT_APPLIED,
@@ -28,8 +39,9 @@ from pados.providers.execution_binding import (
     refuse,
 )
 from pados.resources.capability_profile import ExecutionConfig, OutputConstraint
+from pados.runtime_plane.reservations import ReservationBook, ReservationRefused
 
-_RUNTIME_METRICS = ("done_reason", "eval_count", "prompt_eval_count", "total_duration", "response_schema_sha256")
+_RUNTIME_METRICS = ("done_reason", "eval_count", "prompt_eval_count", "total_duration", "response_schema_sha256", "context_basis")
 BACKEND_TIMEOUT = "BACKEND_TIMEOUT"
 CIRCUIT_OPEN = "LOCAL_RUNTIME_CIRCUIT_OPEN"
 _RUNTIME_DOWN = (BACKEND_TIMEOUT, "ENDPOINT_FAILURE:", "BACKEND_HTTP_5")  # every other code shows that it answered
@@ -47,10 +59,22 @@ class MeasuredExecutionTimeout(TimeoutError):
     """The bound call exceeded ``timeout_seconds`` (mapped to the cognitive TIMEOUT failure)."""
 
 
+def _backend(bound: BoundExecution) -> InferenceBackend:
+    chosen = bound.selection
+    if chosen is None or chosen.family == "ollama":
+        return OllamaBackend("pados-chat", bound.endpoint)
+    if chosen.family == LLAMA_CPP_NATIVE:
+        return LlamaCppServerBackend("pados-chat", bound.endpoint, artifact_root=chosen.artifact_root,
+                                     pinned_digests={bound.runtime_ref: bound.manifest_digest})
+    return DeclaredBackend(bound)
+
+
 class MeasuredChatProvider:
-    def __init__(self, bound: BoundExecution, *, backend: InferenceBackend | None = None) -> None:
+    def __init__(self, bound: BoundExecution, *, backend: InferenceBackend | None = None,
+                 reservations: ReservationBook | None = None) -> None:
         self.bound = bound
-        self.backend: InferenceBackend = backend or OllamaBackend("pados-chat", bound.endpoint)
+        self.backend: InferenceBackend = backend or _backend(bound)
+        self.reservations = reservations
         self.last_evidence: dict[str, Any] | None = None
 
     def _item(self, prompt: str, response_schema: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -68,6 +92,25 @@ class MeasuredChatProvider:
         if requested != self.bound.execution:
             raise refuse(MEASURED_EXECUTION_CONFIG_NOT_APPLIED)
 
+    def _run(self, item: dict[str, Any], cancel: CancelToken) -> BackendOutput:
+        def run() -> BackendOutput:
+            if cancel.cancelled:  # the caller gave up while this waited
+                raise BackendError(cancel.reason or BACKEND_TIMEOUT)
+            return self.backend.run(NodeCapability.LOCAL_INFERENCE, self.bound.runtime_ref, item,
+                                    max_output_tokens=self.bound.execution.max_output_tokens,
+                                    timeout_seconds=float(self.bound.timeout_seconds), execution=self.bound.execution)
+
+        if self.reservations is None:
+            return run()
+        from pados.runtime_plane.capacity import demand_of  # local import: the runtime plane builds on this package
+
+        try:
+            with self.reservations.reserve(demand_of(self.bound, self.bound.intent.value), cancel,
+                                           wait_seconds=float(self.bound.timeout_seconds)):
+                return run()
+        except ReservationRefused as exc:
+            raise BackendError(exc.code) from None
+
     async def chat(self, prompt: str, *, response_schema: Mapping[str, Any] | None = None) -> str:
         item = self._item(prompt, response_schema)
         self.last_evidence = None
@@ -75,11 +118,9 @@ class MeasuredChatProvider:
         if not circuit.acquire():
             self.last_evidence = {**self.bound.evidence(), "error_code": CIRCUIT_OPEN}
             raise MeasuredExecutionFailed(CIRCUIT_OPEN)
+        cancel = CancelToken()
         try:
-            output = await asyncio.to_thread(
-                self.backend.run, NodeCapability.LOCAL_INFERENCE, self.bound.runtime_ref, item,
-                max_output_tokens=self.bound.execution.max_output_tokens,
-                timeout_seconds=float(self.bound.timeout_seconds), execution=self.bound.execution)
+            output = await asyncio.to_thread(self._run, item, cancel)
         except BackendError as exc:
             (circuit.record_failure if exc.code.startswith(_RUNTIME_DOWN) else circuit.record_neutral)(exc.code)
             self.last_evidence = {**self.bound.evidence(), "error_code": exc.code, "runtime": dict(exc.detail)}
@@ -87,6 +128,7 @@ class MeasuredChatProvider:
                 raise MeasuredExecutionTimeout(exc.code) from None
             raise MeasuredExecutionFailed(exc.code) from None
         except BaseException:
+            cancel.cancel()
             circuit.record_failure("CALL_ABORTED")  # also ends a trial call, which would otherwise block all later ones
             raise
         circuit.record_success()

@@ -1,0 +1,155 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""PADOS starts what the owner configured and stops only that. The server is a small script, never a real model."""
+from __future__ import annotations
+
+import json
+import socket
+import subprocess
+import sys
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import psutil
+import pytest
+
+from pados.cli.runtime import configure_launch
+from pados.config import Settings
+from pados.exclusive_inference.inventory import Resources
+from pados.providers.setup import ProvidersSetupStore, SetupError, set_enabled
+from pados.runtime_plane.lifecycle import RUNNING, STOPPED, LifecycleError, RuntimeLifecycle
+
+SCRIPT = Path(__file__).with_name("server_script.py")
+FREE = Resources(ram_total_mib=32000, ram_available_mib=16000, vram_total_mib=None, vram_used_mib=None,
+                 gpu_utilization_percent=None)
+
+
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+
+
+class World:
+    def __init__(self, folder: Path) -> None:
+        self.model = folder / "tiny.gguf"
+        self.model.write_bytes(b"GGUF" + b"\0" * 64)
+        self.port = free_port()
+        self.settings = Settings(_env_file=None, PADOS_PROVIDERS_SETUP=str(folder / "local" / "providers.json"))
+        self.store = ProvidersSetupStore(self.settings.providers_setup_path)
+        self.commands: list[list[str]] = []
+        self.environments: list[dict[str, str]] = []
+        self.serve: tuple[str, int] = (str(self.model), 8192)
+        self.configure()
+        self.lifecycle = self.make()
+
+    def configure(self, enabled: bool = True) -> None:
+        launch = {"executable": sys.executable, "model": str(self.model), "context_tokens": 8192,
+                  "ready_timeout_seconds": 20}
+        self.store.update(self.store.load().revision, lambda setup: set_enabled(
+            configure_launch(setup, "tiny", self.port, launch), "tiny", enabled))
+
+    def make(self, **change: Any) -> RuntimeLifecycle:
+        def spawn(command: list[str], **options: Any) -> subprocess.Popen[bytes]:
+            self.commands.append(command)
+            self.environments.append(options["env"])
+            return subprocess.Popen([sys.executable, str(SCRIPT), str(self.port), self.serve[0], str(self.serve[1])],
+                                    **options)
+
+        values: dict[str, Any] = {"spawn": spawn, "resources": lambda: FREE, "exclusive": lambda: False, **change}
+        return RuntimeLifecycle(self.settings, **values)
+
+    def pid(self) -> int:
+        return int(json.loads(self.lifecycle.path.read_text(encoding="utf-8"))["runtimes"]["tiny"]["pid"])
+
+
+@pytest.fixture
+def world(tmp_path: Path) -> Iterator[World]:
+    made = World(tmp_path)
+    yield made
+    if made.lifecycle.path.exists() and "tiny" in made.lifecycle._load():
+        made.lifecycle.stop("tiny")
+
+
+def code(action: Callable[[], object]) -> str:
+    with pytest.raises(LifecycleError) as refused:
+        action()
+    return refused.value.code
+
+
+def test_start_verify_and_stop_from_another_process_object(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PADOS_CONTROL_TOKEN_FOR_TEST", "not-for-the-server")
+    world.lifecycle.start("tiny")
+    assert world.lifecycle.wait_ready("tiny")["state"] == RUNNING
+    command = world.commands[0]
+    assert command[command.index("--host") + 1] == "127.0.0.1" and command[command.index("--alias") + 1] == "tiny.gguf"
+    assert "PADOS_CONTROL_TOKEN_FOR_TEST" not in world.environments[0]
+    assert code(lambda: world.lifecycle.start("tiny")) == "RUNTIME_ALREADY_STARTED"
+    pid = world.pid()
+    assert world.make().stop("tiny") == {"state": STOPPED, "was_running": True}  # a new process has only the record
+    assert not psutil.pid_exists(pid)
+    assert code(lambda: world.lifecycle.stop("tiny")) == "RUNTIME_NOT_STARTED_BY_PADOS"
+
+
+def test_a_server_somebody_else_started_is_neither_replaced_nor_stopped(world: World) -> None:
+    other = subprocess.Popen([sys.executable, str(SCRIPT), str(world.port), str(world.model), "8192"])
+    try:
+        while not world.lifecycle._answers(world.lifecycle.provider("tiny")):
+            assert other.poll() is None
+        assert code(lambda: world.lifecycle.start("tiny")) == "PORT_IN_USE"
+        assert code(lambda: world.lifecycle.stop("tiny")) == "RUNTIME_NOT_STARTED_BY_PADOS"
+        assert other.poll() is None
+    finally:
+        other.kill()
+        other.wait(10)
+
+
+def test_a_second_start_waits_until_the_first_has_taken_its_memory(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    world.lifecycle.start("tiny")
+    records = world.lifecycle._load()
+    monkeypatch.setattr(world.lifecycle, "_answers", lambda item: False)
+    with pytest.raises(LifecycleError, match="ANOTHER_RUNTIME_IS_STARTING"):
+        world.lifecycle._refuse_while_loading(records)
+
+
+def test_a_reused_process_id_is_never_ended(world: World) -> None:
+    bystander = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        world.lifecycle.path.write_text(json.dumps({"schema": "pados.started-runtimes.v1", "runtimes": {"tiny": {
+            "pid": bystander.pid, "created": 1.0, "started_at": "x", "model": "tiny.gguf"}}}), encoding="utf-8")
+        assert world.lifecycle.stop("tiny") == {"state": STOPPED, "was_running": False}
+        assert bystander.poll() is None
+    finally:
+        bystander.kill()
+        bystander.wait(10)
+
+
+def test_a_server_with_another_model_is_stopped_again(world: World) -> None:
+    world.serve = (str(world.model.with_name("other.gguf")), 8192)
+    world.lifecycle.start("tiny")
+    pid = world.pid()
+    assert code(lambda: world.lifecycle.wait_ready("tiny")) == "RUNTIME_SERVES_ANOTHER_MODEL"
+    assert not psutil.pid_exists(pid)
+
+
+def test_refusals_before_anything_starts(world: World) -> None:
+    small = Resources(ram_total_mib=32000, ram_available_mib=100, vram_total_mib=None, vram_used_mib=None,
+                      gpu_utilization_percent=None)
+    assert code(lambda: world.make(resources=lambda: small).start("tiny")) == "MODEL_DOES_NOT_FIT"
+    assert code(lambda: world.make(exclusive=lambda: True).start("tiny")) == "EXCLUSIVE_SESSION_ACTIVE"
+    assert code(lambda: world.lifecycle.start("nobody")) == "PROVIDER_NOT_CONFIGURED"
+    world.configure(enabled=False)
+    assert code(lambda: world.lifecycle.start("tiny")) == "PROVIDER_DISABLED"
+    world.model.unlink()
+    world.configure()
+    assert code(lambda: world.lifecycle.start("tiny")) == "MODEL_NOT_FOUND"
+    assert world.commands == []
+
+
+def test_only_the_native_kind_can_have_a_launch_entry(world: World) -> None:
+    from pados.providers.setup import parse_settings, upsert
+
+    setup = upsert(world.store.load(), parse_settings({
+        "provider_id": "lan", "kind": "openai_compatible", "endpoint": "http://127.0.0.1:9"}))
+    with pytest.raises(SetupError, match="PROVIDER_LAUNCH_ONLY_FOR_LLAMA_CPP_NATIVE"):
+        configure_launch(setup, "lan", 1234, {"model": str(world.model), "executable": sys.executable})

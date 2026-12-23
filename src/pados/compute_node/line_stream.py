@@ -29,9 +29,10 @@ CANCELLED, BACKEND_TIMEOUT = "CANCELLED", "BACKEND_TIMEOUT"
 
 
 class CancelToken:
-    """Stops a call from any thread. The first reason wins."""
+    """Stops a call from any thread. The first reason wins. A child also stops with its parent, never the reverse."""
 
-    def __init__(self) -> None:
+    def __init__(self, parent: CancelToken | None = None) -> None:
+        self._parent = parent
         self._lock = threading.Lock()
         self._event = threading.Event()
         self._reason: str | None = None
@@ -39,11 +40,12 @@ class CancelToken:
     @property
     def reason(self) -> str | None:
         with self._lock:
-            return self._reason
+            own = self._reason
+        return own or (self._parent.reason if self._parent is not None else None)
 
     @property
     def cancelled(self) -> bool:
-        return self._event.is_set()
+        return self._event.is_set() or (self._parent is not None and self._parent.cancelled)
 
     def wait(self, seconds: float) -> bool:
         return self._event.wait(seconds)
@@ -112,32 +114,33 @@ def post_lines(endpoint: str, path: str, body: Mapping[str, Any], *, timeout_sec
 
     Raises ``BackendError``: the token's reason when the call was stopped, otherwise a closed transport code."""
     connection, prefix = _connection(endpoint)
+    stop = CancelToken(cancel)  # the deadline ends this call only; the caller may still ask another model
     headers = {"content-type": "application/json", "accept": "text/event-stream, application/x-ndjson"}
     if credential is not None:
         headers["authorization"] = f"Bearer {credential.reveal()}"
-    deadline = threading.Timer(timeout_seconds, cancel.cancel, (BACKEND_TIMEOUT,))
+    deadline = threading.Timer(timeout_seconds, stop.cancel, (BACKEND_TIMEOUT,))
     deadline.daemon = True
     deadline.start()
     opened: socket.socket | None = None
     try:
         connection.connect()
         opened = connection.sock
-        connection.sock = _StoppableSocket(opened, cancel)  # the deadline above ends a silent runtime
+        connection.sock = _StoppableSocket(opened, stop)  # the deadline above ends a silent runtime
         connection.request("POST", prefix + path, json.dumps(body).encode("utf-8"), headers)
         response = connection.getresponse()
         if response.status != 200:
             raise BackendError(_error_code(response))
         while line := response.readline(MAX_LINE_BYTES):
-            if cancel.cancelled:
+            if stop.cancelled:
                 break
             yield line
     except (OSError, http.client.HTTPException) as exc:
-        if cancel.reason is None:
+        if stop.reason is None:
             raise BackendError(f"ENDPOINT_FAILURE:{type(exc).__name__}") from None
     finally:
         deadline.cancel()
         connection.close()
         if opened is not None:
             opened.close()  # the runtime stops generating when this connection goes away
-    if cancel.reason is not None:
-        raise BackendError(cancel.reason)
+    if stop.reason is not None:
+        raise BackendError(stop.reason)

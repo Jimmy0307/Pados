@@ -104,6 +104,11 @@ class CircuitBreaker:
                 self._opened_at = None
                 self._move(CircuitState.CLOSED)
 
+    def release(self) -> None:
+        """The caller gave up, which says nothing about the runtime: a trial may be tried again."""
+        with self._lock:
+            self._trial_in_flight = False
+
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
             state = self._current()

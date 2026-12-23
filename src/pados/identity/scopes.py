@@ -32,6 +32,10 @@ RouteKey = tuple[str, str]
 _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/approvals",
     "/control/approvals/{approval_id}",
+    "/control/chat/conversations",
+    "/control/chat/conversations/{conversation_id}",
+    "/control/chat/messages/{message_id}/stream",  # a view of a saved answer
+    "/control/chat/models",
     "/control/health",  # no control_auth at all (public); listed so the UI contract is complete
     "/control/jobs",
     "/control/jobs/{job_id}",
@@ -41,6 +45,10 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/loops/{loop_id}",
     "/control/loops/{loop_id}/events",
     "/control/loops/{loop_id}/iterations",
+    "/control/model-capacity",
+    "/control/model-prices",
+    "/control/model-usage",
+    "/control/models",  # carries the commands for the terminal; measures and authorizes nothing
     "/control/projects",
     "/control/projects/{project_id}",
     "/control/projects/{project_id}/activity",
@@ -67,6 +75,11 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/approvals/{approval_id}/reject",
     "/control/approvals/{approval_id}/revise",
     "/control/approvals/{approval_id}/revoke",
+    # AI Chat has no side effect beyond its own record: no tool, no work, only models already authorized for the project.
+    "/control/chat/conversations",
+    "/control/chat/conversations/{conversation_id}/messages",
+    "/control/chat/messages/{message_id}/cancel",
+    "/control/chat/messages/{message_id}/retry",
     "/control/jobs/{job_id}/cancel",
     "/control/loops",
     "/control/loops/{loop_id}/cancel",
@@ -97,6 +110,12 @@ SESSION_DENIED: Final[Mapping[RouteKey, str]] = MappingProxyType({
         "provider); kept to the control token (CLI). A session may still disable, which only narrows",
     ("PUT", "/control/providers/{provider_id}"): "operator configuration: can repoint a runtime endpoint or a gateway "
         "contract; kept to the control token (CLI)",
+    ("DELETE", "/control/providers/{provider_id}"): "destroys operator configuration",
+    ("POST", "/control/providers/{provider_id}/start"): "runs a program on this computer",
+    ("POST", "/control/providers/{provider_id}/stop"): "a session could not start the server again; kept with start",
+    ("PUT", "/control/model-prices"): "sets what every later cost is computed from",
+    ("DELETE", "/control/model-prices"): "changes what every later cost is computed from",
+    ("DELETE", "/control/chat/conversations/{conversation_id}"): "destroys a conversation and its evidence references",
     ("POST", "/control/projections/render"): "writes projection files into the vault on disk",
     ("POST", "/control/loops/{loop_id}/pause"): "with resume, a pause from a budget or human-wait stop returns the "
         "loop to RUNNING past its iteration budget (security review 2026-11-16); the Control Center does not pause, "

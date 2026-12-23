@@ -1,0 +1,145 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""``pados model measure`` end to end against stand-ins: a report that registers, and refusals that leave no report."""
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fake_ollama import FakeOllama
+from typer.testing import CliRunner
+
+from pados.cli import model, model_measure
+from pados.config import Settings
+from pados.local_intelligence import measurement
+from pados.local_intelligence.benchmark import BenchmarkRefused, ResourceSampler
+from pados.local_intelligence.measurement import (
+    REPORT_FILE,
+    MeasurementTarget,
+    identify,
+    ollama_manifest_path,
+)
+from pados.local_intelligence.runtimes import RuntimeEndpoint
+from pados.runtime_plane.models import measurements_dir, reports
+from tests.runtime_plane.fake_runtime import FakeRuntime
+
+CLI = CliRunner()
+
+
+class QuietSampler(ResourceSampler):
+    """No GPU query: the numbers are not under test and one query costs a process start."""
+
+    used = 7000
+
+    def __init__(self, **_: Any) -> None:
+        super().__init__(interval=0.05)
+
+    def sample(self) -> dict[str, Any]:
+        gpu = {"gpu_mem_used_mib": self.used, "gpu_util_pct": 90} if self.used else {"gpu_unavailable": True}
+        return {"t": 0.0, **gpu, "cpu_pct": 1.0, "runtime_rss_mib": 0, "sys_available_mib": 4000}
+
+
+
+def store_with(folder: Path, name: str) -> str:
+    """An Ollama model store with one model of one small layer; returns the manifest digest."""
+    layer = b"weights"
+    digest = hashlib.sha256(layer).hexdigest()
+    manifest = json.dumps({"layers": [{"digest": f"sha256:{digest}", "size": len(layer)}]}).encode()
+    path = ollama_manifest_path(folder, name)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(manifest)
+    (folder / "blobs").mkdir()
+    (folder / "blobs" / f"sha256-{digest}").write_bytes(layer)
+    return hashlib.sha256(manifest).hexdigest()
+
+
+@pytest.fixture
+def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Settings, FakeOllama, Path]]:
+    models = tmp_path / "models"
+    digest = store_with(models, "qwen3:8b")
+    monkeypatch.setenv("PADOS_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(measurement, "ResourceSampler", QuietSampler)
+    with FakeOllama(present=True, digest_hex=digest) as runtime:
+        settings = Settings(_env_file=None, PADOS_MODEL_CATALOG=str(tmp_path / "local" / "catalog.json"),
+                            PADOS_COMPUTE_NODES_CONFIG=str(tmp_path / "local" / "nodes.json"),
+                            PADOS_PROVIDERS_SETUP=str(tmp_path / "local" / "providers.json"), OLLAMA_BASE_URL=runtime.url)
+        monkeypatch.setattr(model, "get_settings", lambda: settings)
+        monkeypatch.setattr(model_measure, "get_settings", lambda: settings)
+        yield settings, runtime, models
+
+
+def measure(models: Path, *arguments: str) -> Any:
+    return CLI.invoke(model.model_app, ["measure", "ollama-local", "qwen3:8b", "--models-dir", str(models), *arguments])
+
+
+def test_a_measured_model_registers_and_still_authorizes_nothing(world: Any) -> None:
+    settings, _, models = world
+    done = measure(models, "--license", "Apache-2.0")
+    assert done.exit_code == 0, done.output
+    (report,) = reports(settings)
+    assert report["kind"] == "ollama" and report["profile_id"] in done.stdout and "NOT_AUTHORIZED" in done.stdout
+    registered = CLI.invoke(model.model_app, ["register", report["path"], "--profile-id", report["profile_id"]])
+    assert registered.exit_code == 0, registered.output
+    listed = CLI.invoke(model.model_app, ["list"])
+    assert "qwen3:8b" in listed.stdout and not Path(settings.compute_nodes_config).exists()
+
+
+def test_without_a_gpu_reading_nothing_claims_that_the_model_fits(world: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings, _, models = world
+    monkeypatch.setattr(QuietSampler, "used", 0)
+    assert "REFUSED GPU_MEMORY_NOT_MEASURED" in measure(models).output
+    assert reports(settings) == []
+
+
+@pytest.mark.parametrize(("change", "code"), [
+    ({"provider": "nobody"}, "PROVIDER_NOT_CONFIGURED"), ({"model": "absent:1b"}, "MODEL_NOT_FOUND"),
+    ({"models": "elsewhere"}, "MODEL_STORE_NOT_FOUND")])
+def test_refusals_name_their_reason_and_leave_no_report(world: Any, tmp_path: Path, change: dict[str, str],
+                                                        code: str) -> None:
+    settings, _, models = world
+    done = CLI.invoke(model.model_app, ["measure", change.get("provider", "ollama-local"), change.get("model", "qwen3:8b"),
+                                        "--models-dir", str(tmp_path / change["models"] if "models" in change else models)])
+    assert done.exit_code == 1 and f"REFUSED {code}" in done.output
+    assert not list(measurements_dir(settings).glob(f"*/{REPORT_FILE}"))
+
+
+def test_a_manifest_that_is_not_the_served_one_is_refused(world: Any) -> None:
+    _, _, models = world
+    path = ollama_manifest_path(models, "qwen3:8b")
+    path.write_bytes(path.read_bytes() + b" ")
+    assert "REFUSED" in measure(models).output
+
+
+def test_a_server_that_names_no_weights_needs_the_owners_window() -> None:
+    with FakeRuntime() as runtime:
+        endpoint = RuntimeEndpoint(runtime_id="test-runtime", runtime_type="openai_compatible", endpoint=runtime.url)
+        with pytest.raises(BenchmarkRefused, match="MODEL_CONTEXT_WINDOW_NOT_DECLARED"):
+            identify(MeasurementTarget(endpoint, "tiny:1b"))
+        with pytest.raises(BenchmarkRefused, match="RUNTIME_WINDOW_MUST_BE_8192"):
+            identify(MeasurementTarget(endpoint, "tiny:1b", 4096))
+        assert identify(MeasurementTarget(endpoint, "tiny:1b", 8192)).digest.startswith("sha256:")
+
+
+@pytest.mark.parametrize("name", ["../x:1", "a/../b:1", ""])
+def test_a_model_name_cannot_leave_the_store(tmp_path: Path, name: str) -> None:
+    with pytest.raises(BenchmarkRefused, match="MODEL_NAME_INVALID"):
+        ollama_manifest_path(tmp_path, name)
+
+
+def test_authorizing_a_gateway_needs_a_person_at_the_terminal(world: Any, tmp_path: Path) -> None:
+    from pados.providers.setup import ProvidersSetupStore, parse_settings, upsert
+    from tests.compute_node.gateway_support import sim_contract
+
+    settings, _, _ = world
+    contract = tmp_path / "gateway.json"
+    contract.write_text(json.dumps(sim_contract("http://127.0.0.1:9")), encoding="utf-8")
+    ProvidersSetupStore(settings.providers_setup_path).update(0, lambda setup: upsert(setup, parse_settings({
+        "provider_id": "gw", "kind": "enterprise_gateway", "enabled": True, "contract_path": str(contract),
+        "max_classification": "INTERNAL"})))
+    done = CLI.invoke(model.model_app, ["authorize-gateway", "gw", "sim-large", "--project",
+                                        "00000000-0000-4000-8000-000000000001"], input="yes\n")
+    assert done.exit_code == 1 and "A_PERSON_AT_A_TERMINAL_IS_REQUIRED" in done.output
+    assert not Path(settings.compute_nodes_config).exists()

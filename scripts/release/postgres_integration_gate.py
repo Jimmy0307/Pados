@@ -40,7 +40,7 @@ PROOF = "pados_ci_rc2_proof"
 MIGRATION = "pados_fc_migration_ci"   # migration suites require a pados_fc_migration_* database
 DATABASES = (OPS, D4, RESIDUAL, PROOF, MIGRATION)
 # Minimum passing tests per suite (the RC2 acceptance counts), so a silently shrunken suite fails the gate.
-MIN_TESTS = {"d1-binding": 31, "d4-handoff": 31, "residual": 25, "proof-lane": 26, "p6-11": 7, "migration": 7}
+MIN_TESTS = {"d1-binding": 46, "d4-handoff": 31, "residual": 25, "proof-lane": 26, "p6-11": 7, "migration": 8}
 # The pytest paths of each suite. The runtime lane registry repeats them (``suite_paths``) and the lane reader
 # checks every suite report against them, so one suite's report cannot stand in for another's.
 SUITE_PATHS: dict[str, tuple[str, ...]] = {
@@ -50,7 +50,8 @@ SUITE_PATHS: dict[str, tuple[str, ...]] = {
                    "tests/integration/test_rc2_exec1_no_executor_route_postgres.py",
                    "tests/integration/test_op004_idempotency_postgres.py",
                    "tests/integration/test_control_work_request_capture_postgres.py",
-                   "tests/integration/test_n1_schema_guard_postgres.py"),
+                   "tests/integration/test_n1_schema_guard_postgres.py",
+                   "tests/integration/test_chat_postgres.py"),
     # SEC-9 (model call outside the routing transaction) uses the D4 handoff database.
     "d4-handoff": ("tests/integration/test_rc2_loop_model_handoff_postgres.py",
                    "tests/integration/test_sec9_model_call_outside_transaction_postgres.py",
@@ -70,7 +71,8 @@ SUITE_PATHS: dict[str, tuple[str, ...]] = {
               "tests/integration/test_p6_11_human_gate_postgres.py", "tests/integration/test_p6_11_outcome_postgres.py"),
     "migration": ("tests/integration/test_rc2_migration_0018.py",
                   "tests/integration/test_final_convergence_migration_0017.py",
-                  "tests/integration/test_backup_restore_postgres.py"),
+                  "tests/integration/test_backup_restore_postgres.py",
+                  "tests/integration/test_runtime_plane_migration_0022.py"),
 }
 
 

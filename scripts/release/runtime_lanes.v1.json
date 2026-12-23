@@ -201,12 +201,12 @@
           "migration"
         ],
         "min_passed": {
-          "d1-binding": 31,
+          "d1-binding": 46,
           "d4-handoff": 31,
           "residual": 25,
           "proof-lane": 26,
           "p6-11": 7,
-          "migration": 7
+          "migration": 8
         },
         "suite_paths": {
           "d1-binding": [
@@ -215,7 +215,8 @@
             "tests/integration/test_rc2_exec1_no_executor_route_postgres.py",
             "tests/integration/test_op004_idempotency_postgres.py",
             "tests/integration/test_control_work_request_capture_postgres.py",
-            "tests/integration/test_n1_schema_guard_postgres.py"
+            "tests/integration/test_n1_schema_guard_postgres.py",
+            "tests/integration/test_chat_postgres.py"
           ],
           "d4-handoff": [
             "tests/integration/test_rc2_loop_model_handoff_postgres.py",
@@ -245,7 +246,8 @@
           "migration": [
             "tests/integration/test_rc2_migration_0018.py",
             "tests/integration/test_final_convergence_migration_0017.py",
-            "tests/integration/test_backup_restore_postgres.py"
+            "tests/integration/test_backup_restore_postgres.py",
+            "tests/integration/test_runtime_plane_migration_0022.py"
           ]
         }
       }

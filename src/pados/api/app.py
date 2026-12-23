@@ -12,6 +12,8 @@ from sqlalchemy.orm import Session
 from pados import __version__
 from pados.config import artifact_root, get_settings
 from pados.control import projections
+from pados.chat.routes import register_chat_routes
+from pados.chat.service import ChatService
 from pados.control.product_routes import register_product_control_routes
 from pados.control import security as control_security
 from pados.control import service as control_service
@@ -49,6 +51,8 @@ from pados.operability.metrics import METRICS
 from pados.operability.http import install_operability
 from pados.providers.factory import chat_provider_mode
 from pados.providers.routes import register_provider_routes
+from pados.runtime_plane.plan import ModelPlanner
+from pados.runtime_plane.routes import register_runtime_plane_routes
 from pados.remote.app import mount_remote
 from pados.web import service as web_service
 from pados.web.routes import register_web_routes
@@ -685,7 +689,13 @@ def create_app() -> FastAPI:
     register_product_control_routes(app, settings, control_auth=Depends(control_auth),
                                     session_scope=lambda chosen: session_scope(chosen))
     # AI providers (pados.providers.routes): list, owner setup (can only narrow) and diagnostics, same control_auth.
-    register_provider_routes(app, settings, control_auth=Depends(control_auth))
+    provider_diagnostics = register_provider_routes(app, settings, control_auth=Depends(control_auth))
+    # Models, capacity, usage and prices (pados.runtime_plane.routes) and AI Chat (pados.chat.routes), same control_auth.
+    register_runtime_plane_routes(app, settings, control_auth=Depends(control_auth), diagnostics=provider_diagnostics,
+                                  session_scope=lambda chosen: session_scope(chosen))
+    register_chat_routes(app, ChatService(settings, lambda chosen: session_scope(chosen),
+                                          planner=ModelPlanner(settings, provider_diagnostics)),
+                         control_auth=Depends(control_auth))
 
     def integrated_local_guard(request: Request) -> None:
         client_host = request.client.host if request.client else ""

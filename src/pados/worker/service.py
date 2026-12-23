@@ -48,6 +48,7 @@ from pados.providers.execution_binding import ExecutionBindingRefused, Execution
 from pados.providers.factory import build_chat_provider
 from pados.providers.ollama import MeasuredChatProvider
 from pados.resources.capability_profile import OutputConstraint
+from pados.runtime_plane.usage import record_measured_call
 from pados.worker.command import run_registered_command
 from pados.worker.handoff import build_handoff, stable_json, write_handoff_artifacts
 from pados.worker.registry import capability_registry, discover_workers
@@ -808,6 +809,9 @@ def _run_model_chat(provider: Any, prompt: str, timeout: int) -> str:
         executor.shutdown(wait=False, cancel_futures=True)
 
 
+_USAGE_OUTCOMES = {"SUCCEEDED": "SUCCEEDED", "TIMED_OUT": "TIMED_OUT", "CANCELLED": "CANCELLED"}
+
+
 def _finish_model_job(
     session: Session,
     *,
@@ -846,6 +850,9 @@ def _finish_model_job(
     ).mappings().first()
     if row is None:
         return get_job(session, job_id)
+    record_measured_call(session, usage_metadata.get("measured_execution"), project_id=project_id,
+                         purpose=str(job["capability_id"])[:40], outcome=_USAGE_OUTCOMES.get(status, "FAILED"),
+                         error_code=error_code, worker_job_id=job_id)
     if stdout_path is not None:
         session.execute(
             text(

@@ -84,6 +84,12 @@ class Settings(BaseSettings):
     local_inference_timeout_seconds: int = Field(
         default=30, ge=1, le=600, alias="PADOS_LOCAL_INFERENCE_TIMEOUT_SECONDS"
     )
+    # AI Chat: the wall-clock bound of one whole streamed answer, model loading included.
+    chat_timeout_seconds: int = Field(default=180, ge=5, le=1800, alias="PADOS_CHAT_TIMEOUT_SECONDS")
+    # The waiting line for model capacity on this machine (pados.runtime_plane.reservations). How many calls may use
+    # the GPU at once is PADOS_LOCAL_LLM_CONCURRENCY.
+    model_queue_length: int = Field(default=8, ge=1, le=64, alias="PADOS_MODEL_QUEUE_LENGTH")
+    model_queue_wait_seconds: int = Field(default=120, ge=1, le=1800, alias="PADOS_MODEL_QUEUE_WAIT_SECONDS")
     fast_provider: str = Field(default="", alias="PADOS_FAST_PROVIDER")
     fast_model: str = Field(default="", alias="PADOS_FAST_MODEL")
     embed_provider: str = Field(default="mock", alias="PADOS_EMBED_PROVIDER")

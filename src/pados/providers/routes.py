@@ -15,28 +15,34 @@ SESSION SCOPES (as enforced by ``src/pados/identity/scopes.py``; least privilege
   POST /control/providers/{provider_id}/disable                  -> allowed for sessions (only narrows)
   PUT  /control/providers/{provider_id}, POST .../enable         -> control token only (an endpoint or contract edit,
                                                                      or lifting a restriction the operator set)
+  DELETE /control/providers/{provider_id}                        -> control token only (destroys configuration); refused
+                                                                     with PROVIDER_IN_USE while an authorization, a
+                                                                     running call or a server PADOS started needs it
 """
 # No ``from __future__ import annotations``: FastAPI must see the route annotations built from the local
 # ``control_auth`` dependency at definition time.
 from collections.abc import Callable
 from typing import Annotated, Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from pados.config import Settings
 from pados.enterprise.classification import DataClassification
 from pados.logging_config import get_logger
-from pados.providers.diagnostics import ProviderDiagnostics
+from pados.providers.diagnostics import DETECTED_ID, ProviderDiagnostics
 from pados.providers.setup import (
     ProviderKind,
     Requirement,
     ResourceLimits,
     SetupError,
     parse_settings,
+    remove,
     set_enabled,
     upsert,
 )
+
+from pados.runtime_plane.provider_uses import provider_uses
 
 _LOG = get_logger("pados.providers.routes")
 
@@ -58,6 +64,7 @@ class ProviderUpdate(BaseModel):
     max_classification: DataClassification = DataClassification.PUBLIC
     limits: ResourceLimits = Field(default_factory=ResourceLimits)
     auth_env: str | None = Field(default=None, max_length=64)
+    artifact_root: str | None = Field(default=None, max_length=400)
 
 
 class RevisionGuard(BaseModel):
@@ -113,8 +120,14 @@ def register_provider_routes(app: FastAPI, settings: Settings, *, control_auth: 
         def _update() -> dict[str, Any]:
             document = payload.model_dump(mode="json", exclude={"expected_revision"})
             current = service.store.load().get(provider_id)
-            settings_item = parse_settings({**document, "provider_id": provider_id,
-                                            "enabled": current.enabled if current is not None else False})
+            kept = current.model_dump(mode="json") if current is not None else {}
+            if kept.get("launch") is not None and (payload.kind != kept["kind"] or payload.endpoint != kept["endpoint"]):
+                # The launch entry names a program PADOS may run; it belongs to 'pados runtime configure'.
+                raise SetupError("PROVIDER_LAUNCH_IS_SET_AT_THE_TERMINAL", 409)
+            if "artifact_root" not in payload.model_fields_set:  # an older page that does not know the field
+                document = {**document, "artifact_root": kept.get("artifact_root")}
+            settings_item = parse_settings({**document, "provider_id": provider_id, "launch": kept.get("launch"),
+                                            "enabled": kept.get("enabled", False)})
             updated = service.store.update(payload.expected_revision, lambda setup: upsert(setup, settings_item))
             _LOG.info("providers.updated", provider_id=provider_id, revision=updated.revision)
             return {"status": "ok", "setup_revision": updated.revision, "provider": one(provider_id)}
@@ -135,6 +148,29 @@ def register_provider_routes(app: FastAPI, settings: Settings, *, control_auth: 
         updated = service.store.update(payload.expected_revision, change)
         _LOG.info("providers.toggled", provider_id=provider_id, enabled=enabled, revision=updated.revision)
         return {"status": "ok", "setup_revision": updated.revision, "provider": one(provider_id)}
+
+    @app.delete("/control/providers/{provider_id}")
+    def control_provider_remove(provider_id: str, expected_revision: Annotated[int, Query(ge=0)],
+                                _: ControlAuth) -> object:
+        def _remove() -> dict[str, Any]:
+            setup = service.store.load()
+            item = setup.get(provider_id)
+            if item is None:
+                detected = any(found.provider_id == provider_id for found, _source in service.providers(setup))
+                raise SetupError("PROVIDER_COMES_FROM_SETTINGS" if detected else "PROVIDER_NOT_CONFIGURED",
+                                 409 if detected else 404)
+            if provider_id == DETECTED_ID:  # it would come back, enabled, from OLLAMA_BASE_URL
+                raise SetupError("PROVIDER_COMES_FROM_SETTINGS", 409)
+            uses = provider_uses(settings, service, item)
+            if uses:
+                raise HTTPException(status_code=409, detail={"code": "PROVIDER_IN_USE", "uses": uses,
+                                                             "message": "This provider is in use."})
+            updated = service.store.update(expected_revision, lambda current: remove(current, provider_id))
+            service.forget(provider_id)
+            _LOG.info("providers.removed", provider_id=provider_id, revision=updated.revision)
+            return {"status": "ok", "setup_revision": updated.revision, "removed": provider_id}
+
+        return run(_remove)
 
     @app.post("/control/providers/{provider_id}/enable")
     def control_provider_enable(provider_id: str, payload: RevisionGuard, _: ControlAuth) -> object:

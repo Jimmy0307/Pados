@@ -6,7 +6,7 @@ import json
 import ntpath
 import os
 import re
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -71,7 +71,8 @@ class RuntimeConfig(_Model):
         return value
 
     def command(self) -> list[str]:
-        argv = [self.executable, "--model", self.model, "--host", "127.0.0.1", "--port", str(self.port),
+        # Without an alias the server names the model by its full path, which would then appear in every record.
+        argv = [self.executable, "--model", self.model, "--alias", PureWindowsPath(self.model).name, "--host", "127.0.0.1", "--port", str(self.port),
                 "--ctx-size", str(self.context_tokens), "--parallel", "1", "--gpu-layers", str(self.gpu_layers)]
         if self.cpu_moe_layers is not None:
             argv += ["--n-cpu-moe", str(self.cpu_moe_layers)]

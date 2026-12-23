@@ -25,11 +25,15 @@ from pados.connectivity.storage import atomic_write_json, store_lock
 from pados.enterprise.classification import DataClassification
 from pados.identity.person import NotConfirmed, confirmed
 from pados.local_intelligence.catalog_store import CatalogStoreError, ModelCatalogStore
+from pados.local_intelligence.declared_identity import OWNER_DECLARED, identity_basis
+from pados.providers.setup import ProvidersSetupStore, SetupError
 from pados.resources.capability_profile import ModelCapabilityProfile
 from pados.resources.models import ModelCatalog, ModelRuntimeProfile
 
 model_app = typer.Typer(no_args_is_help=True, help="Local AI models: register a measurement, authorize, revoke.")
 MAX_REPORT_BYTES = 4 * 1024 * 1024
+DECLARED_WARNING = ("This server does not say which weights it serves. The authorization names the address and the model name; "
+                    "PADOS cannot notice when somebody serves another model under them.")
 _LOCAL = Path("runtime") / "local"
 ModelArgument = Annotated[str, typer.Argument(help="The model_ref shown by 'pados model list'.")]
 
@@ -122,8 +126,25 @@ def _authorized_projects(registry: NodeRegistry, model_ref: str) -> tuple[str, .
     return next((item.project_ids for item in registry.nodes if item.node_id == wanted and item.authorized), ())
 
 
+def model_endpoint(settings: Settings, profile: ModelCapabilityProfile) -> str:
+    """The address the registration records: Ollama's from the settings, any other runtime's from its provider entry."""
+    family = profile.artifact.runtime_family
+    if family == "ollama":
+        return settings.ollama_base_url
+    entries = [item for item in ProvidersSetupStore(settings.providers_setup_path).load().providers if item.kind == family]
+    if not entries or entries[0].endpoint is None:
+        raise ModelCommandError("PROVIDER_NOT_CONFIGURED")
+    return entries[0].endpoint
+
+
 def authorize_model(settings: Settings, model_ref: str, projects: tuple[str, ...]) -> NodeRegistration:
-    _measured(settings, model_ref)
+    endpoint = model_endpoint(settings, _measured(settings, model_ref))
+    return grant(settings, model_ref, projects, endpoint=endpoint, node_name="local-model",
+                 ceiling=DataClassification.INTERNAL)
+
+
+def grant(settings: Settings, model_ref: str, projects: tuple[str, ...], *, endpoint: str, node_name: str,
+          ceiling: DataClassification) -> NodeRegistration:
     path = _registry_path(settings)
     node_id = _node_id(model_ref)
 
@@ -131,9 +152,9 @@ def authorize_model(settings: Settings, model_ref: str, projects: tuple[str, ...
         # One registration per model, so that a project allowed to use one model is not given another.
         before = _authorized_projects(registry, model_ref)
         return _with_node(registry, NodeRegistration(
-            node_id=node_id, node_name="local-model", endpoint=settings.ollama_base_url, auth_ref=LOCAL_MODEL_AUTH_REF,
+            node_id=node_id, node_name=node_name, endpoint=endpoint, auth_ref=LOCAL_MODEL_AUTH_REF,
             authorized=True, allowed_capabilities=(NodeCapability.LOCAL_INFERENCE,),
-            max_classification=DataClassification.INTERNAL, project_ids=tuple(dict.fromkeys((*before, *projects))),
+            max_classification=ceiling, project_ids=tuple(dict.fromkeys((*before, *projects))),
             allowed_models=(model_ref,), security_profile=SecurityProfile.LOCAL_SINGLE_USER))
 
     return next(item for item in _change(path, add).nodes if item.node_id == node_id)
@@ -182,7 +203,7 @@ def _refuse(exc: Exception) -> typer.Exit:
     return typer.Exit(1)
 
 
-_ERRORS = (ModelCommandError, CatalogStoreError, NotConfirmed, OSError, ValueError)
+_ERRORS = (ModelCommandError, CatalogStoreError, NotConfirmed, SetupError, OSError, ValueError)
 
 
 @model_app.command("list")
@@ -209,7 +230,7 @@ def model_register(
     """Record a measurement. This authorizes nothing; an authorization of exactly this model from before still holds."""
     settings = get_settings()
     try:
-        profile = register_report(settings, report, profile_id)
+        profile = register_report(settings, report.expanduser(), profile_id)
         _show({"registered": profile.artifact.model_ref, "authorized_projects": _grants(settings).get(profile.artifact.model_ref, []),
                "add_to_env": _missing_settings(settings),
                "next": f"pados model authorize {profile.artifact.model_ref} --project <project id>"})
@@ -229,7 +250,8 @@ def model_authorize(
         projects = _project_ids(project)
         already = _authorized_projects(_registry(_registry_path(settings)), model_ref)
         _show({"authorize": model_ref, "projects": projects, "already_authorized": already, "highest_classification": "INTERNAL",
-               "endpoint": settings.ollama_base_url})
+               "endpoint": model_endpoint(settings, profile), "identity": identity_basis(profile.artifact.runtime_family),
+               **({"warning": DECLARED_WARNING} if identity_basis(profile.artifact.runtime_family) == OWNER_DECLARED else {})})
         word = profile.profile_id[4:12]
         confirmed(f"Type {word} to authorize this model: ", word)
         node = authorize_model(settings, model_ref, projects)
