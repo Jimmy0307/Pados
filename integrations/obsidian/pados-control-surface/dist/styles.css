@@ -1,1 +1,1 @@
-.pados-control-surface{display:block;}
+.pados-form{display:grid;gap:12px}.pados-form label{display:grid;gap:4px}.pados-hidden-text{-webkit-text-security:disc}.pados-choice{display:block;margin:6px 0;width:100%}.pados-decision{border-top:1px solid var(--background-modifier-border);padding:8px 0}.pados-decision code{display:block;overflow-wrap:anywhere;user-select:all}
