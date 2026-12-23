@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 from collections.abc import Iterator
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -114,7 +115,12 @@ def test_ollama_says_whether_a_model_sees(tmp_path: Path, abilities: list[str] |
 @pytest.mark.parametrize("projector", [True, False])
 def test_llama_cpp_says_whether_a_projector_is_loaded(tmp_path: Path, projector: bool) -> None:
     with FakeRuntime(modalities={"vision": projector}) as runtime:
-        assert vision(tmp_path).of_plan(plan_for(runtime, kind="llama_cpp_native")).supported is projector
+        plan = plan_for(runtime, kind="llama_cpp_native")
+        named = replace(plan, provider=plan.provider.model_copy(update={"projector": str(tmp_path / "mmproj.gguf")}))
+        assert vision(tmp_path).of_plan(named).supported is projector
+        unnamed = vision(tmp_path).of_plan(plan)  # it can not be told which file the server loaded
+        assert (unnamed.supported, unnamed.refusal) == ((None, "PROJECTOR_NOT_NAMED") if projector
+                                                        else (False, "MODEL_CANNOT_SEE_PICTURES"))
 
 
 def test_a_name_proves_nothing(tmp_path: Path) -> None:
@@ -148,6 +154,33 @@ def test_a_server_that_refuses_pictures_failed_and_one_that_is_down_is_unknown(t
     with pytest.raises(CallFailed):
         book.check(plan, book=book_in(tmp_path), spending=None)
     assert not book.path.exists() and book.of_plan(plan).supported is None
+
+
+@pytest.mark.parametrize("status", [401, 403, 408, 409, 429, 500, 503])
+def test_only_an_answer_about_the_picture_is_kept(tmp_path: Path, status: int) -> None:
+    book = vision(tmp_path)
+    with FakeRuntime(status=status) as runtime:
+        plan = plan_for(runtime, kind="openai_compatible")
+        with pytest.raises(CallFailed, match=f"BACKEND_HTTP_{status}"):
+            book.check(plan, book=book_in(tmp_path), spending=None)
+        runtime.status = 404
+        with pytest.raises(CallFailed, match="MODEL_NOT_FOUND"):
+            book.check(plan, book=book_in(tmp_path), spending=None)
+    assert not book.path.exists() and book.of_plan(plan).refusal == "MODEL_SIGHT_UNKNOWN"
+
+
+def test_every_check_that_was_sent_is_reported_as_used(tmp_path: Path) -> None:
+    book, used = vision(tmp_path), []  # type: ignore[var-annotated]
+    with FakeRuntime() as runtime:
+        plan = plan_for(runtime, kind="openai_compatible")
+        book.check(plan, book=book_in(tmp_path), spending=None, project_id="p", used=used.append)
+        runtime.status = 429
+        with pytest.raises(CallFailed):
+            book.check(plan, book=book_in(tmp_path), spending=None, project_id="p", used=used.append)
+    first, second = used
+    assert (first.purpose, first.outcome, first.project_id) == ("PICTURE_CHECK", "SUCCEEDED", "p")
+    assert (first.tokens_in.value, first.tokens_in.basis) == (7, "MEASURED")
+    assert (second.outcome, second.error_code, second.tokens_in.value) == ("FAILED", "BACKEND_HTTP_429", None)
 
 
 def test_the_check_picture_is_a_real_picture() -> None:

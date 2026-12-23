@@ -42,13 +42,19 @@ def _others(settings: Settings, intent: ExecutionIntent, project_id: str) -> lis
 
 # --- a step with pictures ---------------------------------------------------------------------------------------------
 def _seeing(settings: Settings, project_id: str) -> list[BoundExecution]:
-    """The authorized models that are known to see pictures, the one the settings name first."""
+    """The authorized models that are known to see pictures: the one of a running exclusive session first, because it
+    holds the machine, then the one the settings name."""
     planner, book = ModelPlanner(settings), VisionBook(settings)
     entries = {item.provider_id: item for item in planner.providers()}
     found = [item for item in _others(settings, ExecutionIntent.TEXT_SUMMARY, project_id)
              if item.selection is not None and item.selection.provider_id in entries
              and book.of(entries[item.selection.provider_id], item.runtime_ref, item.model_ref).supported]
-    return sorted(found, key=lambda item: item.runtime_ref != settings.chat_model)
+    session = running_model() is not None
+    return sorted(found, key=lambda item: (not (session and _of_session(item)), item.runtime_ref != settings.chat_model))
+
+
+def _of_session(item: BoundExecution) -> bool:
+    return item.selection is not None and item.selection.provider_id == SESSION_PROVIDER_ID
 
 
 def model_that_sees(settings: Settings, project_id: str) -> bool:
@@ -68,6 +74,8 @@ def choose_seeing(settings: Settings, project_id: str) -> GovernedChoice:
         return [item for item in _seeing(settings, project_id) if item.model_ref != failed.model_ref
                 and item.execution.output_constraint is failed.execution.output_constraint]
 
+    if running_model() is not None and _of_session(found[0]):
+        return GovernedChoice(found[0], chosen_by=SESSION_CHOICE)
     return GovernedChoice(found[0], alternatives=others,
                           chosen_by=SIGHT_CHOICE if found[0].runtime_ref != settings.chat_model else None)
 
@@ -81,7 +89,7 @@ def choose(settings: Settings, intent: ExecutionIntent, project_id: str) -> Gove
 
     if running_model() is not None:
         served = next((item for item in _others(settings, intent, project_id)
-                       if item.selection is not None and item.selection.provider_id == SESSION_PROVIDER_ID), None)
+                       if _of_session(item)), None)
         if served is not None:
             return GovernedChoice(served, chosen_by=SESSION_CHOICE)
     try:

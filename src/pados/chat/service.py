@@ -18,7 +18,7 @@ from typing import Any, NoReturn
 from uuid import uuid4
 
 import psutil  # type: ignore[import-untyped]
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from pados.chat import continuation, store
@@ -34,6 +34,7 @@ from pados.chat.prompt import Prompt, QuestionTooLong, build_prompt
 from pados.config import Settings
 from pados.control.product_errors import require_uuid
 from pados.enterprise.classification import DataClassification, parse_classification
+from pados.logging_config import get_logger
 from pados.providers.execution_binding import ExecutionBindingRefused
 from pados.providers.setup import SetupError
 from pados.runtime_plane.capacity import reservation_book
@@ -42,9 +43,11 @@ from pados.runtime_plane.plan import CallPlan, ModelPlanner
 from pados.runtime_plane.reservations import ReservationBook, process_alive
 from pados.runtime_plane.spending_guard import SpendingGuard
 from pados.runtime_plane.suggestion import ModelSuggester
+from pados.runtime_plane.usage import UsageRecord, record_usage
 from pados.runtime_plane.vision import VisionBook
 
 SessionScope = Callable[[Settings], AbstractContextManager[Session]]
+_LOG = get_logger("pados.chat.service")
 DISCLAIMER = "UNVERIFIED_MODEL_OUTPUT"
 
 
@@ -162,9 +165,17 @@ class ChatService:
             project = self._project(session, project_id)
         plan = self._plan({"provider_id": provider_id, "model_ref": model_ref}, project["id"], self._classification(project))
         try:
-            return {"pictures": self.vision.check(plan, book=self.book, spending=self.spending).view()}
+            return {"pictures": self.vision.check(plan, book=self.book, spending=self.spending, project_id=project["id"],
+                                                  used=self._record_check).view()}
         except CallFailed as exc:
             raise ChatRefused(exc.code, 502) from None
+
+    def _record_check(self, record: UsageRecord) -> None:
+        try:
+            with self.sessions() as session:
+                record_usage(session, record)
+        except SQLAlchemyError as exc:
+            _LOG.warning("usage.not_recorded", purpose=record.purpose, error=type(exc).__name__)
 
     def suggest(self, project_id: str, *, task: str, context_tokens: int, interactive: bool) -> dict[str, Any]:
         """Which model on this computer suits this kind of question, with the reasons. The person chooses."""

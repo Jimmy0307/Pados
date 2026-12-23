@@ -153,6 +153,23 @@ def test_pictures_go_only_to_a_model_known_to_see(monkeypatch: pytest.MonkeyPatc
         governed.choose_seeing(world.settings, PROJECT)
 
 
+def test_a_running_session_sees_first(monkeypatch: pytest.MonkeyPatch, world: World) -> None:
+    usual, own, sight = bound(world.settings.chat_model), bound("large.gguf"), {"large.gguf": True}
+    assert own.selection is not None
+    own = replace(own, selection=replace(own.selection, provider_id="exclusive-session"))
+    real = ModelPlanner.providers
+    session = world.planner.providers()[0].model_copy(update={"provider_id": "exclusive-session"})
+    monkeypatch.setattr(ModelPlanner, "providers", lambda self: [*real(self), session])
+    monkeypatch.setattr(ModelPlanner, "local_bindings", lambda *_, **__: [usual, own])
+    monkeypatch.setattr(governed.VisionBook, "of", lambda _self, _item, model, _ref: Sight(sight.get(model, True), "RUNTIME"))
+    assert governed.choose_seeing(world.settings, PROJECT).bound is usual  # no session runs
+    monkeypatch.setattr(governed, "running_model", lambda: Served("http://127.0.0.1:1", "large.gguf", "x", 8192))
+    chosen = governed.choose_seeing(world.settings, PROJECT)
+    assert (chosen.bound, chosen.chosen_by, chosen.alternatives) == (own, "EXCLUSIVE_SESSION_RUNNING", None)
+    sight["large.gguf"] = False
+    assert governed.choose_seeing(world.settings, PROJECT).bound is usual  # refused later by the book
+
+
 def test_the_call_carries_the_pictures_and_the_evidence_their_digests(monkeypatch: pytest.MonkeyPatch) -> None:
     first, picture, asked = bound("sees:1b"), prepare(png()), []
 
