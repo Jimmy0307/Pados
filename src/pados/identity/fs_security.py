@@ -77,6 +77,7 @@ def grants_access(mask: int) -> bool:
 
 if sys.platform == "win32":
     import ctypes
+    import msvcrt
     from ctypes import wintypes
 
     _advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
@@ -170,6 +171,28 @@ if sys.platform == "win32":
         finally:
             _kernel32.LocalFree(descriptor)
 
+    _GENERIC_WRITE: Final = 0x40000000
+    _CREATE_NEW: Final = 1
+    _INVALID_HANDLE: Final = ctypes.c_void_p(-1).value
+    _kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                      ctypes.POINTER(_SecurityAttributes), wintypes.DWORD, wintypes.DWORD,
+                                      wintypes.HANDLE]
+    _kernel32.CreateFileW.restype = wintypes.HANDLE
+
+    def _create_windows_file(path: Path) -> int:
+        descriptor = wintypes.LPVOID()
+        if not _advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                protected_sddl(current_user_sid()), _SDDL_REVISION_1, ctypes.byref(descriptor), None):
+            raise StoreInsecure("descriptor_build")
+        try:
+            attributes = _SecurityAttributes(ctypes.sizeof(_SecurityAttributes), descriptor, False)
+            handle = _kernel32.CreateFileW(str(path), _GENERIC_WRITE, 0, ctypes.byref(attributes), _CREATE_NEW, 0, None)
+            if handle == _INVALID_HANDLE:
+                raise ctypes.WinError(ctypes.get_last_error())  # FileExistsError when the name is taken
+        finally:
+            _kernel32.LocalFree(descriptor)
+        return msvcrt.open_osfhandle(handle, os.O_WRONLY)
+
     def _ace_problem(ace: int, allowed: frozenset[str]) -> str | None:
         ace_type, size = ctypes.c_ubyte.from_address(ace).value, ctypes.c_ushort.from_address(ace + 2).value
         if ace_type in _DENY_ACE_TYPES:
@@ -256,3 +279,13 @@ def make_private_directory(path: Path) -> None:
     except FileExistsError:
         return
     os.chmod(path, 0o700)  # the umask may have narrowed further, never widened; make it exact
+
+
+def create_private_file(path: Path) -> int:
+    """A descriptor to write a new file that only this user (and SYSTEM on Windows) can open, wherever it lies.
+
+    The mode of ``os.open`` does not do this on Windows: there a file takes the access rights of its folder. A file
+    system without access rights, such as exFAT on a USB drive, protects no file on any platform."""
+    if sys.platform == "win32":
+        return _create_windows_file(path)
+    return os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)

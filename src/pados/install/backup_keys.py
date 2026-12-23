@@ -13,6 +13,7 @@ import warnings
 from dataclasses import dataclass
 from pathlib import Path
 
+from pados.identity import fs_security
 from pados.install import backup_crypto
 from pados.install.backup_crypto import Secret
 from pados.install.backup_errors import BackupError
@@ -112,10 +113,13 @@ class RecoveryKeyOutput:
             sys.stderr.flush()
             return
         try:
-            descriptor = os.open(self._file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-            with os.fdopen(descriptor, "w", encoding="ascii") as handle:
+            with os.fdopen(fs_security.create_private_file(self._file), "w", encoding="ascii") as handle:
                 handle.write(key + "\n")
+                handle.flush()
+                os.fsync(handle.fileno())  # nothing can show this key a second time
         except FileExistsError:
             raise BackupError("RECOVERY_KEY_FILE_NOT_NEW") from None
+        except fs_security.StoreInsecure:
+            raise BackupError("RECOVERY_KEY_NOT_WRITTEN") from None
         except OSError as error:
             raise BackupError(disk_code(error, "RECOVERY_KEY_NOT_WRITTEN")) from None

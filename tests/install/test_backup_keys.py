@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
 
-from pados.install import backup_cli, backup_crypto, backup_encrypted, backup_keys, cli
+from pados.config import Settings
+from pados.identity import fs_security
+from pados.install import backup, backup_cli, backup_crypto, backup_encrypted, backup_keys, cli
 from pados.install.backup_errors import BackupError
 from pados.install.backup_keys import KeySource
 
@@ -84,8 +90,7 @@ def test_a_recovery_key_file_is_new_and_private(tmp_path: Path) -> None:
     output, key = backup_keys.RecoveryKeyOutput(tmp_path / "key"), backup_crypto.new_recovery_key()
     output.show(key)
     assert backup_keys.existing_key(KeySource(tmp_path / "key"), recovery=True) == backup_crypto.recovery_secret(key)
-    if os.name != "nt":
-        assert (tmp_path / "key").stat().st_mode & 0o077 == 0
+    assert fs_security.problem(tmp_path / "key") is None
     with pytest.raises(BackupError, match="^RECOVERY_KEY_FILE_NOT_NEW$"):
         backup_keys.RecoveryKeyOutput(tmp_path / "key")
 
@@ -129,3 +134,81 @@ def test_the_passphrase_is_changed_from_files(tmp_path: Path, capsys: pytest.Cap
 def test_messages_exist_only_for_known_codes() -> None:
     assert backup_cli.message("PG_DUMP_FAILED", backup_cli.BACKUP_FAILED) == backup_cli.BACKUP_FAILED
     assert backup_encrypted.is_encrypted(Path("does-not-exist")) is False
+
+
+@pytest.mark.skipif(os.name != "nt", reason="0600 is enough on POSIX")
+def test_a_recovery_key_file_is_private_in_a_folder_that_others_can_read(tmp_path: Path) -> None:
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    subprocess.run(["icacls", str(shared), "/grant", "*S-1-5-32-545:(OI)(CI)R"], check=True, capture_output=True)
+    (shared / "ordinary").write_text("x", encoding="ascii")
+    assert fs_security.problem(shared / "ordinary") == "foreign_ace"
+    backup_keys.RecoveryKeyOutput(shared / "key").show(backup_crypto.new_recovery_key())
+    assert fs_security.problem(shared / "key") is None
+
+
+def test_two_changes_of_the_passphrase_run_one_after_the_other(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source, original = _container(tmp_path / "b"), backup_crypto.rekey
+    inside, most, outcomes = list[int](), list[int](), list[str]()
+
+    def rekey(*arguments: object, **options: object) -> None:
+        inside.append(1)
+        most.append(len(inside))
+        time.sleep(0.3)
+        original(*arguments, **options)  # type: ignore[arg-type]
+        inside.pop()
+
+    def change(new: str) -> None:
+        try:
+            backup_encrypted.change_passphrase(source, backup_crypto.passphrase(PHRASE), backup_crypto.passphrase(new),
+                                               cost=backup_crypto.KdfCost(19 * 1024, 1, 1))
+            outcomes.append(new)
+        except BackupError as error:
+            outcomes.append(error.code)
+
+    monkeypatch.setattr(backup_crypto, "rekey", rekey)
+    threads = [threading.Thread(target=change, args=(f"another phrase {number}",)) for number in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert max(most) == 1 and "BACKUP_KEY_REFUSED" in outcomes  # the second one starts with a passphrase that is gone
+    winner = next(item for item in outcomes if item != "BACKUP_KEY_REFUSED")
+    assert backup_encrypted.is_encrypted(source)
+    with source.open("rb") as handle:
+        assert backup_crypto.unlock(handle, backup_crypto.passphrase(winner)).key_area_intact
+
+
+class _Pados(BaseHTTPRequestHandler):
+    service = "pados-api"
+
+    def do_GET(self) -> None:  # noqa: N802 - the name is given by the base class
+        body = json.dumps({"service": self.service}).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_: object) -> None:
+        return
+
+
+@pytest.mark.parametrize(("service", "refused"), [("pados-api", True), ("something else", False)])
+def test_a_backup_is_refused_while_pados_answers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, service: str,
+                                                 refused: bool, capsys: pytest.CaptureFixture[str]) -> None:
+    server = HTTPServer(("127.0.0.1", 0), type("Handler", (_Pados,), {"service": service}))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    settings = Settings(_env_file=None, PADOS_API_PORT=server.server_port)
+    monkeypatch.setattr(cli, "_backup_settings", lambda _: settings)
+    monkeypatch.setattr(backup, "create", lambda *_, **__: {"status": "CREATED"})
+    try:
+        code = cli.main(["backup", "--to", str(tmp_path / "set")])
+    finally:
+        server.shutdown()
+        server.server_close()
+    answer = json.loads(capsys.readouterr().out)
+    assert (code, answer.get("code")) == ((2, "SERVICES_RUNNING") if refused else (0, None))
+    if refused:
+        assert "pados down" in answer["message"]
+        monkeypatch.setattr(cli, "_backup_settings", lambda _: settings)
+        assert cli.main(["backup", "--to", str(tmp_path / "set")]) == 0  # the port is closed now
