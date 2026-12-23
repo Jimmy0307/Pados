@@ -1,4 +1,5 @@
 import { test, expect, request as apiRequest, type Page, type Request } from "@playwright/test";
+import { openMenu } from "./navigation";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -28,6 +29,7 @@ async function shot(page: Page, name: string): Promise<void> {
 }
 
 async function openPage(page: Page, name: string): Promise<void> {
+  await openMenu(page);
   await page.getByRole("navigation", { name: "控制中心導覽" }).getByRole("button", { name }).click();
 }
 
@@ -97,12 +99,12 @@ test.describe("live work map and resources", () => {
     await expect(decision).toHaveCount(1);
     await decision.locator(".map-node-main").click();
     await expect(detail.getByTestId("map-detail-status").locator('[data-code="WAITING_STEP_UP"]').first()).toBeVisible();
-    await expect(detail).toContainText("等待中");
+    await expect(detail).toContainText("等待您確認");
     await expect(canvas.locator('[data-code="ACCEPTED"]')).toHaveCount(0);
     await shot(page, "03-work-map-decision-waiting");
 
     // The first check: its run was cancelled after the check waited for a human (WAIT_FOR_HUMAN).
-    const cancelled = canvas.locator("[data-kind=execution][data-node-id^='execution:loop:']", { hasText: "TaskLoop" }).filter({ hasText: "CANCELLED" });
+    const cancelled = canvas.locator("[data-kind=execution][data-node-id^='execution:loop:']", { hasText: "TaskLoop" }).filter({ has: page.locator('[data-code="CANCELLED"]') });
     await expect(cancelled).toHaveCount(1);
     await expect(canvas.locator("[data-kind=execution]", { has: page.locator('[data-code="WAIT_FOR_HUMAN"]') }).first()).toBeVisible();
 

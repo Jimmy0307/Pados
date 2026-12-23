@@ -134,3 +134,24 @@ test("the keyboard: skip link first, focus moves to the new page, and the phone 
   await expect(page.locator(".nav-menu")).toBeFocused();
   await expect(page.locator("#control-nav")).toBeHidden();
 });
+
+test("a page that cannot read its answer says so, and the other pages go on working", async ({ page }) => {
+  await open(page);
+  await page.route("**/api/health", (route) => route.fulfill({ json: { unexpected: true } }));
+  await openPage(page, "dashboard");
+  await expect(page.getByTestId("page-failed")).toBeVisible();
+  await openPage(page, "settings");
+  await expect(heading(page, "設定")).toBeVisible();
+});
+
+test("the work map keeps its view when another page was open in between", async ({ page }) => {
+  await open(page);
+  await openPage(page, "workmap");
+  const views = page.getByRole("main").locator(".map-modes button");
+  const other = views.nth(await views.first().getAttribute("aria-pressed") === "true" ? 1 : 0);  // not the one it opens with
+  await expect(other).toHaveAttribute("aria-pressed", "false");
+  await other.click();
+  await openPage(page, "settings");
+  await openPage(page, "workmap");
+  await expect(other).toHaveAttribute("aria-pressed", "true");
+});

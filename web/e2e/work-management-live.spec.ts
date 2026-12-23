@@ -1,4 +1,5 @@
 import { test, expect, type Page, type Request } from "@playwright/test";
+import { openMenu } from "./navigation";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -29,6 +30,7 @@ async function shot(page: Page, name: string): Promise<void> {
 }
 
 async function go(page: Page, name: string): Promise<void> {
+  await openMenu(page);
   await page.getByRole("navigation", { name: "控制中心導覽" }).getByRole("button", { name, exact: true }).click();
 }
 
