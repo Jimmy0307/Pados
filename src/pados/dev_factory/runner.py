@@ -26,7 +26,9 @@ from pados.dev_factory.sandbox.toolchain import prepare
 from pados.dev_factory.tree import MAX_DIFF_CHARS, Export, Repository, outside, secret_shaped
 from pados.enterprise.classification import DataClassification, parse_classification
 from pados.execution.context import redact
+from pados.extensions.store import ExtensionError
 from pados.operability.stop_signal import StepStopped, StopCheck, raise_if_stopped, watching
+from pados.skills.store import SkillStore
 
 AgentCall = Callable[..., agents.AgentResult]
 OPTIONS = {"HIGH_RISK_RESULT": ("ACCEPT", "RETRY", "REJECT"), "ATTEMPTS_EXHAUSTED": ("RETRY", "REJECT"),
@@ -67,6 +69,18 @@ def egress_allowed(plan: Plan, settings: Settings) -> None:
         raise FactoryError("CLOUD_EGRESS_CLASSIFICATION_REFUSED")
 
 
+def chosen_skills(plan: Plan, settings: Settings) -> list[dict[str, str]]:
+    """The texts the plan names, each still enabled for its project with exactly this digest."""
+    if not plan.skills:
+        return []
+    store = SkillStore(Path(settings.extensions_dir).resolve())
+    try:
+        return [{"name": item.name, "text": store.text_for(item.name, item.sha256, item.project_id)}
+                for item in plan.skills]
+    except ExtensionError as exc:
+        raise FactoryError(exc.code) from None
+
+
 class Factory:
     def __init__(self, directory: Path, settings: Settings, *, agent: AgentCall | None = None,
                  sandbox: Callable[[Plan, Path], CheckSandbox] | None = None) -> None:
@@ -83,6 +97,7 @@ class Factory:
         if approved_digest != plan.digest:
             raise FactoryError("PLAN_NOT_APPROVED")
         egress_allowed(plan, self.settings)
+        chosen_skills(plan, self.settings)
         self.journal.create(plan, {"digest": approved_digest, "by": approved_by, "programs": programs()})
 
     @contextmanager
@@ -122,6 +137,7 @@ class Factory:
 
     def _work_on(self, plan: Plan) -> dict[str, Any]:
         egress_allowed(plan, self.settings)
+        chosen_skills(plan, self.settings)
         repository = self._repository(plan)
         self._recover(plan)
         if self._next(plan) is None:
@@ -237,7 +253,8 @@ class Factory:
         shelf.show([path for path in shelf.listing() if not outside([path], task.paths)][:40])
         for left in reversed(range(MAX_ROUNDS)):
             prompt = work_prompt(plan, task, shelf, finished=finished, problem=tasks[task.task_id]["problem"],
-                                 previous=tasks[task.task_id].get("previous"), last_round=left == 0)
+                                 previous=tasks[task.task_id].get("previous"), last_round=left == 0,
+                                 skills=chosen_skills(plan, self.settings))
             done = self._call(plan, task.worker, prompt)
             if not done.ok:
                 raise _Rejected(f"The worker did not finish: {done.failure}.")

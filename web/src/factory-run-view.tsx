@@ -70,7 +70,8 @@ function Tasks({ run }: { run: FactoryRunPage }): ReactElement {
   const t = useT();
   return <Section title={t("factory.run.tasks")} testId="factory-tasks"><dl className="work-facts">
     <div><dt>{t("monitor.factory.tasks")}</dt><dd>{run.tasks_done ?? 0} / {run.tasks.length}</dd></div>
-    <div><dt>{t("monitor.factory.calls")}</dt><dd>{t("factory.run.limit", { used: run.agent_calls ?? 0, max: run.limits.max_agent_calls })}</dd></div></dl>
+    <div><dt>{t("monitor.factory.calls")}</dt><dd>{t("factory.run.limit", { used: run.agent_calls ?? 0, max: run.limits.max_agent_calls })}</dd></div>
+    {(run.skills ?? []).length > 0 && <div><dt>{t("factory.run.skills")}</dt><dd>{run.skills?.map((skill) => <code key={skill.name} title={skill.sha256}>{skill.name} </code>)}</dd></div>}</dl>
     {run.tasks.map((task) => <TaskCard key={task.task_id} task={task} attempts={run.limits.max_attempts_per_task} />)}</Section>;
 }
 

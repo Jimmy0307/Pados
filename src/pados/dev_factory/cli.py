@@ -26,7 +26,7 @@ from pados.dev_factory.draft_store import ASKED, STARTED, DraftStore, drafts_bes
 from pados.dev_factory.plan import Check, FactoryError, Plan, load_plan
 from pados.dev_factory.process import programs
 from pados.dev_factory.pull_request import Offer, publish
-from pados.dev_factory.runner import Factory
+from pados.dev_factory.runner import Factory, chosen_skills
 from pados.dev_factory.shown import escaped
 from pados.dev_factory.tree import Repository
 from pados.identity.person import NotConfirmed, confirmed
@@ -104,14 +104,15 @@ def factory_draft(
 def factory_show(plan: PlanArgument) -> None:
     """Everything the plan would allow. Changes nothing."""
     try:
-        _show(describe(load_plan(plan)))
+        loaded = load_plan(plan)
+        _show({**describe(loaded), "skills": chosen_skills(loaded, get_settings())})
     except (FactoryError, NotConfirmed) as exc:
         raise _refuse(exc) from None
 
 
 def _approved(loaded: Plan) -> tuple[str, Callable[[], None]]:
     """Show the whole plan and take a person's approval of its digest. Returns the new run's id and what creates it."""
-    _show(describe(loaded))
+    _show({**describe(loaded), "skills": chosen_skills(loaded, get_settings())})
     word = loaded.digest[:8]
     person = confirmed(f"Type {word} to approve this plan: ", word)
     run_id = f"{datetime.now(UTC):%Y%m%d}-{uuid4().hex[:8]}"

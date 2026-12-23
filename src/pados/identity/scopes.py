@@ -66,6 +66,7 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/decisions",  # projection only (every waiting decision and where it is decided)
     "/control/factory-drafts",
     "/control/factory-drafts/{draft_id}",
+    "/control/extensions",  # names, states and digests of MCP clients, servers and skills; every change is a command
     "/control/factory-runs",
     "/control/factory-runs/{run_id}",
     "/control/factory-runs/{run_id}/diff",  # the run's own change as text; withheld when it holds a key

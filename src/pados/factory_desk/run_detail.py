@@ -127,7 +127,7 @@ def run_detail(root: Path | None, run_id: str, *, drive: str | None = None) -> d
         state, plan, wish = journal.state(), journal.plan(), control.read(directory)
         blocked = blocked_code(plan, state)
         return {**view, "goal": _shown(plan.goal, TEXT_MAX), "tasks": _tasks(plan, state), "receipts": _receipts(directory),
-                "plan_digest": plan.digest, "base": plan.base, "checkpoint": _shown(state["checkpoint"], 64),
+                "skills": [{"name": _shown(item.name, 64), "sha256": item.sha256} for item in plan.skills], "plan_digest": plan.digest, "base": plan.base, "checkpoint": _shown(state["checkpoint"], 64),
                 "commands": {check.name: [_shown(part, 400) for part in check.argv] for check in plan.checks},
                 "limits": {"max_agent_calls": plan.max_agent_calls, "max_attempts_per_task": plan.max_repairs + 1},
                 "wanted": wish.wanted, "refusal": wish.code, "drive": drive,

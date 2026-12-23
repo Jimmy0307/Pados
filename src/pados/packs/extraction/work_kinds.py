@@ -156,16 +156,16 @@ def to_csv(given: ToolInput) -> ToolResult:
     width = max(len(row.cells) for row in rows)
     out = io.StringIO(newline="")
     writer = csv.writer(out, lineterminator="\r\n")
-    guarded = 0
+    kept_as_text = 0
     for row in rows:
         cells = [_guarded(cell) for cell in row.cells]
-        guarded += sum(new != old for new, old in zip(cells, row.cells, strict=True))
+        kept_as_text += sum(new != old for new, old in zip(cells, row.cells, strict=True))
         writer.writerow([*([row.sheet] if len(sheets) > 1 else []), *cells, *[""] * (width - len(cells))])
     uncertain = sum(not row.certain for row in rows)
     return ToolResult(Outcome.PARTIAL if uncertain else Outcome.COMPLETE,
                       {"table.csv": b"\xef\xbb\xbf" + out.getvalue().encode("utf-8")},
                       {"rows": len(rows), "columns": width, "sheets": len(sheets), "uncertain_rows": uncertain,
-                       "guarded_cells": guarded})
+                       "guarded_cells": kept_as_text})
 
 
 WORK_KINDS = (
