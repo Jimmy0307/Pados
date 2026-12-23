@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The pages of the Control Center and their groups: the one place where a page is added to the navigation.
+// To add a page: add its id to ``Page``, a row to its group here, and its element to ``content`` in control-center.tsx.
+// Rooms kept free on purpose: Chat in ``work``, Knowledge in ``knowledge``, Models in ``ai``, Operations in ``operations``.
+import type { MessageKey } from "./i18n";
+
+export type Page =
+  | "goals" | "workmap" | "decisions" | "monitor" | "recovery"
+  | "product" | "workloop" | "work" | "approvals" | "inbox"
+  | "memory" | "providers"
+  | "mission" | "resources" | "dashboard" | "runs" | "projects" | "database" | "system"
+  | "settings" | "identity";
+export type NavItem = { id: Page; label: MessageKey };
+export type NavGroup = { id: string; label: MessageKey; pages: readonly NavItem[] };
+
+export const NAV_GROUPS: readonly NavGroup[] = [
+  { id: "work", label: "nav.group.work", pages: [
+    { id: "goals", label: "nav.goals" }, { id: "workmap", label: "nav.workmap" }, { id: "decisions", label: "nav.decisions" },
+    { id: "monitor", label: "nav.monitor" }, { id: "recovery", label: "nav.recovery" }] },
+  { id: "projects", label: "nav.group.projects", pages: [
+    { id: "product", label: "nav.projects" }, { id: "workloop", label: "nav.work" }, { id: "work", label: "nav.newWork" },
+    { id: "approvals", label: "nav.approvals" }, { id: "inbox", label: "nav.inbox" }] },
+  { id: "knowledge", label: "nav.group.knowledge", pages: [{ id: "memory", label: "nav.memory" }] },
+  { id: "ai", label: "nav.group.ai", pages: [{ id: "providers", label: "nav.providers" }] },
+  { id: "operations", label: "nav.group.operations", pages: [
+    { id: "mission", label: "nav.mission" }, { id: "resources", label: "nav.resources" }, { id: "dashboard", label: "nav.dashboard" },
+    { id: "runs", label: "nav.runs" }, { id: "projects", label: "nav.registered" }, { id: "database", label: "nav.database" }, { id: "system", label: "nav.system" }] },
+  { id: "settings", label: "nav.group.settings", pages: [{ id: "settings", label: "nav.settings" }, { id: "identity", label: "nav.identity" }] },
+];
+
+/** Pages whose calls need this browser's session or the control token (writes, and the /control read projections). */
+export const CONTROL_PAGES: ReadonlySet<Page> = new Set<Page>(["goals", "workmap", "decisions", "monitor", "recovery", "product", "workloop", "work",
+  "approvals", "providers", "resources", "settings"]);
+
+export function pageLabel(page: Page): MessageKey {
+  return NAV_GROUPS.flatMap((group) => group.pages).find((item) => item.id === page)?.label ?? "nav.label";
+}

@@ -16,8 +16,10 @@ export type HistoryEntry = { title: Text; status: string; at?: string | null };
 export type Fact = { term: MessageKey; value: string };
 export type MapNode = {
   id: string; kind: NodeKind; title: Text; status: string; state: NodeState;
+  /** The status in words, for a node whose status is not a PADOS record's own. */
+  statusText?: Text;
   blocking: Text | null; next: Text | null; dependencies: Text[]; history: HistoryEntry[]; facts: Fact[];
-  search: string; refs: { projectId: string; loopId?: string; draftTitle?: string; draftText?: string };
+  search: string; refs: { projectId: string; loopId?: string; goalId?: string; taskId?: string; draftTitle?: string; draftText?: string };
   children: MapNode[];
 };
 
@@ -361,8 +363,9 @@ export function layoutTree(root: MapNode, expanded: ReadonlySet<string>): Layout
     return here;
   };
   place(root, 0);
-  const width = Math.max(...placed.map((p) => p.x)) + LAYOUT.nodeWidth + LAYOUT.pad;
-  const height = Math.max(...placed.map((p) => p.y)) + LAYOUT.nodeHeight + LAYOUT.pad;
+  const largest = (value: (item: Placed) => number): number => placed.reduce((most, item) => Math.max(most, value(item)), 0);
+  const width = largest((p) => p.x) + LAYOUT.nodeWidth + LAYOUT.pad;
+  const height = largest((p) => p.y) + LAYOUT.nodeHeight + LAYOUT.pad;
   return { placed: [...placed].sort((a, b) => a.depth - b.depth || a.y - b.y), edges, width, height };
 }
 
@@ -378,8 +381,10 @@ export function edgePath(from: Placed, to: Placed): string {
 
 // --- per-session view memory (page memory only: no browser storage; data is always re-read) --------------------------
 export type MapMode = "map" | "list";
-export type MapMemory = { projectId: string | null; mode: MapMode; expanded: Record<string, string[]>; selected: Record<string, string | null> };
-export const EMPTY_MEMORY: MapMemory = { projectId: null, mode: "map", expanded: {}, selected: {} };
+export type TreeMemory = { expanded: Record<string, string[]>; selected: Record<string, string | null> };
+/** ``view`` null: not chosen yet. The goals tree keeps its own open nodes and selection in ``goals``. */
+export type MapMemory = TreeMemory & { projectId: string | null; mode: MapMode; view: "goals" | "records" | null; goals: TreeMemory };
+export const EMPTY_MEMORY: MapMemory = { projectId: null, mode: "map", view: null, expanded: {}, selected: {}, goals: { expanded: {}, selected: {} } };
 
 export function expandedSet(memory: MapMemory, root: MapNode): Set<string> {
   return new Set(memory.expanded[root.refs.projectId] ?? defaultExpanded(root));

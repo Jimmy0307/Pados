@@ -1,0 +1,8 @@
+/* The light theme inverts the dark design's lightness and keeps its hues, so every page has it without a second colour
+   list. Pictures are inverted back. The dark theme is the design as it is written. */
+html[data-theme="light"] { filter: invert(1) hue-rotate(180deg); background: #07111f; }
+html[data-theme="light"] :is(img, video, picture) { filter: invert(1) hue-rotate(180deg); }
+@media (prefers-color-scheme: light) {
+  html[data-theme="system"] { filter: invert(1) hue-rotate(180deg); background: #07111f; }
+  html[data-theme="system"] :is(img, video, picture) { filter: invert(1) hue-rotate(180deg); }
+}

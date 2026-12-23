@@ -8,7 +8,7 @@ import type { ControlAuth } from "./control-auth";
 import { ControlAccessPanel, IdentityPage, IdentityStatus, useIdentity } from "./identity-panel";
 import { openedBySsoReturn } from "./sso-panel";
 import { inboxAction } from "./page-links";
-import { LocaleContext, useT, type MessageKey } from "./i18n";
+import { LocaleContext, useT } from "./i18n";
 import { useFormatDate } from "./i18n/page-locale";
 import { ProjectsPage as ProductProjectsPage } from "./product-projects";
 import { WorkPage } from "./product-work";
@@ -16,6 +16,13 @@ import { ProvidersPage } from "./providers-page";
 import { ResourcesPage } from "./resources-page";
 import { EMPTY_MEMORY, type MapMemory } from "./work-map";
 import { WorkMapPage } from "./work-map-page";
+import { ControlNav } from "./control-nav";
+import { DecisionsPage } from "./decisions-page";
+import { GoalsPage, NO_GOAL, type GoalTarget } from "./goals-page";
+import { MonitorPage } from "./monitor-page";
+import { CONTROL_PAGES, type Page } from "./navigation";
+import { RecoveryPage } from "./recovery-page";
+import { SettingsPage } from "./settings-page";
 import {
   apiFailureText,
   getJson,
@@ -31,28 +38,6 @@ import {
   type MissionControl,
   type Project,
 } from "./api";
-
-type Page = "product" | "workloop" | "workmap" | "resources" | "providers" | "mission" | "inbox" | "approvals" | "work" | "identity" | "dashboard" | "projects" | "memory" | "database" | "runs" | "system";
-
-// The product work loop (專案 Projects, 工作需求 → 執行) comes first. Every label follows the page's locale.
-const pages: Array<{ id: Page; label: MessageKey }> = [
-  { id: "product", label: "nav.projects" },
-  { id: "workloop", label: "nav.work" },
-  { id: "workmap", label: "nav.workmap" },
-  { id: "resources", label: "nav.resources" },
-  { id: "providers", label: "nav.providers" },
-  { id: "mission", label: "nav.mission" },
-  { id: "inbox", label: "nav.inbox" },
-  { id: "approvals", label: "nav.approvals" },
-  { id: "work", label: "nav.newWork" },
-  { id: "identity", label: "nav.identity" },
-  { id: "dashboard", label: "nav.dashboard" },
-  { id: "projects", label: "nav.registered" },
-  { id: "memory", label: "nav.memory" },
-  { id: "database", label: "nav.database" },
-  { id: "runs", label: "nav.runs" },
-  { id: "system", label: "nav.system" },
-];
 
 function useJson<T>(path: string): { data: T | null; loading: boolean; error: string | null } {
   const resource = useResource<T>(path, () => getJson<T>(path));
@@ -232,8 +217,7 @@ export function ControlCenter({ onBack }: { onBack: () => void }): ReactElement 
   const access: WriteAccess = { auth, pairingOffered: identity.view.phase === "unpaired", onSessionLost: identity.sessionLost };
   const [focus, setFocus] = useState<string | null>(null);
   const review = (approvalId: string) => { setFocus(approvalId); setPage("approvals"); };
-  // Pages whose calls need this browser's session or the control token (writes, and the /control read projections).
-  const writes = page === "approvals" || page === "work" || page === "product" || page === "workloop" || page === "workmap" || page === "resources" || page === "providers";
+  const writes = CONTROL_PAGES.has(page);
   // The locale belongs to the whole page (main.tsx): its switch is in the top bar, shared with the corpus workspace.
   const locale = useContext(LocaleContext);
   const [productProject, setProductProject] = useState<string | null>(null);
@@ -243,11 +227,18 @@ export function ControlCenter({ onBack }: { onBack: () => void }): ReactElement 
   // 工作心智圖: expanded nodes, the selection and the view mode live in page memory for this session only.
   const [mapMemory, setMapMemory] = useState<MapMemory>(EMPTY_MEMORY);
   const openProject = (projectId: string) => { setProductProject(projectId); setPage("product"); };
-  const content = page === "product" ? <ProductProjectsPage auth={auth} onSessionLost={identity.sessionLost} selected={productProject} onSelect={setProductProject} onOpenWork={openWork} />
+  const [goal, setGoal] = useState<GoalTarget>(NO_GOAL);
+  const openGoal = (projectId: string, goalId: string, taskId?: string): void => { setGoal({ projectId, goalId, taskId: taskId ?? null }); setPage("goals"); };
+  const content = page === "goals" ? <GoalsPage auth={auth} onSessionLost={identity.sessionLost} target={goal} onTarget={setGoal} onOpenRun={openWork} />
+    : page === "decisions" ? <DecisionsPage auth={auth} onSessionLost={identity.sessionLost} onOpenGoal={openGoal} onReview={review} onRecovery={() => setPage("recovery")} />
+    : page === "monitor" ? <MonitorPage auth={auth} onSessionLost={identity.sessionLost} onOpenRun={openWork} onOpenGoal={openGoal} />
+    : page === "recovery" ? <RecoveryPage auth={auth} onSessionLost={identity.sessionLost} onOpenRun={openWork} onOpenGoal={openGoal} onNewRequest={(projectId) => openWork(projectId)} />
+    : page === "settings" ? <SettingsPage auth={auth} onSessionLost={identity.sessionLost} onPage={setPage} />
+    : page === "product" ? <ProductProjectsPage auth={auth} onSessionLost={identity.sessionLost} selected={productProject} onSelect={setProductProject} onOpenWork={openWork} />
     : page === "workloop" ? <WorkPage key={workTarget.nonce} auth={auth} onSessionLost={identity.sessionLost} initialProjectId={workTarget.projectId} resumeLoopId={workTarget.loopId} initialDraft={workTarget.draft} onOpenProject={openProject} />
-    : page === "workmap" ? <WorkMapPage auth={auth} onSessionLost={identity.sessionLost} memory={mapMemory} onMemory={setMapMemory} onOpenWork={openWork} />
+    : page === "workmap" ? <WorkMapPage auth={auth} onSessionLost={identity.sessionLost} memory={mapMemory} onMemory={setMapMemory} onOpenWork={openWork} onOpenGoal={openGoal} />
     : page === "resources" ? <ResourcesPage auth={auth} onSessionLost={identity.sessionLost} />
     : page === "providers" ? <ProvidersPage auth={auth} onSessionLost={identity.sessionLost} />
     : page === "mission" ? <MissionControlPage /> : page === "inbox" ? <DecisionInboxPage onReview={review} /> : page === "approvals" ? <ApprovalsSurface access={access} focus={focus} /> : page === "work" ? <WorkRequestSurface access={access} /> : page === "identity" ? <><Header title={t("device.title")} detail={t("device.detail")} /><IdentityPage identity={identity} auth={auth} controlValue={controlValue} onControlValue={setControlValue} /></> : page === "dashboard" ? <DashboardPage /> : page === "projects" ? <ProjectsPage /> : page === "memory" ? <MemoryPage /> : page === "database" ? <DatabasePage /> : page === "runs" ? <ActivityPage /> : <SystemPage />;
-  return <div className="control-shell"><aside className="control-sidebar"><div className="control-brand"><strong>PADOS</strong><span>{t("nav.brand")}</span></div><nav aria-label={t("nav.label")}>{pages.map((item) => <button className={page === item.id ? "active" : ""} key={item.id} onClick={() => setPage(item.id)}>{t(item.label)}</button>)}</nav><div className="control-identity-side"><IdentityStatus view={identity.view} /></div><button className="control-back" onClick={onBack}>{t("nav.back")}</button><p className="control-muted">{t("nav.note")}</p></aside><main className="control-main" lang={locale}>{writes && <ControlAccessPanel identity={identity} controlValue={controlValue} onControlValue={setControlValue} />}{content}</main></div>;
+  return <div className="control-shell"><aside className="control-sidebar"><div className="control-brand"><strong>PADOS</strong><span>{t("nav.brand")}</span></div><ControlNav page={page} onPage={setPage} /><div className="control-identity-side"><IdentityStatus view={identity.view} /></div><button className="control-back" onClick={onBack}>{t("nav.back")}</button><p className="control-muted">{t("nav.note")}</p></aside><main className="control-main" lang={locale}>{writes && <ControlAccessPanel identity={identity} controlValue={controlValue} onControlValue={setControlValue} />}{content}</main></div>;
 }

@@ -184,7 +184,7 @@ test("backend forbidden authorization is surfaced to the operator", async ({ pag
   await expect(page.getByRole("alert")).toContainText("LOCAL_ONLY");
 });
 
-test("one language switch covers both surfaces, in page memory only", async ({ page }) => {
+test("one language switch covers both surfaces and is kept, and nothing else is stored", async ({ page }) => {
   await page.route("**/api/mission-control", (route) => route.fulfill({ json: { projects: [], projection_only: true, authority: "PADOS",
     system_health: { alive: true, configured: true, usable: true, ready: true, degraded: false, blocked: false, state: "ready", checks: [] } } }));
   await page.route("**/identity/**", (route) => route.fulfill({ status: 404, json: {} }));
@@ -207,8 +207,10 @@ test("one language switch covers both surfaces, in page memory only", async ({ p
   await expect(page.getByRole("heading", { name: "Corpus 文件工作區" })).toBeVisible();
 
   expect(writes).toEqual([]);
-  expect(await page.evaluate(() => [window.localStorage.length, window.sessionStorage.length, document.cookie])).toEqual([0, 0, ""]);
+  const stored = () => page.evaluate(() => [{ ...window.localStorage }, window.sessionStorage.length, document.cookie]);
+  expect(await stored()).toEqual([{ "pados.preferences.v1": JSON.stringify({ locale: "zh-TW", theme: "dark" }) }, 0, ""]);
   await page.getByRole("button", { name: "English", exact: true }).click();
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Corpus 文件工作區" })).toBeVisible();  // nothing was stored
+  await expect(page.getByRole("heading", { name: "Corpus workspace" })).toBeVisible();  // the chosen language is kept
+  expect(await stored()).toEqual([{ "pados.preferences.v1": JSON.stringify({ locale: "en", theme: "dark" }) }, 0, ""]);
 });

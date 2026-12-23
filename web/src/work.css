@@ -1,0 +1,20 @@
+/* Goals, plan, monitor, decisions, recovery, settings and the grouped navigation. */
+.control-sidebar nav .nav-group { display: grid; gap: 3px; margin-bottom: 8px; }.nav-heading { color: #8a98b1; font-size: 11px; font-weight: 700; letter-spacing: .06em; margin: 4px 10px; }.nav-menu { display: none; }
+.work-columns { align-items: start; display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) minmax(300px, 420px); margin-bottom: 16px; }.work-columns .product-section { margin-bottom: 0; min-width: 0; }
+.work-field { color: #a5b2c9; display: grid; gap: 6px; margin-bottom: 10px; }.work-field .control-input { margin: 0; width: 100%; }.work-project { max-width: 420px; }.work-form { max-width: none; }.work-form h3 { font-size: 14px; margin: 14px 0 6px; }
+.work-fields { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }.work-check { align-items: center; display: flex; gap: 8px; margin-bottom: 12px; }.work-check input { width: auto; }
+.work-tree { list-style: none; margin: 0; padding: 0; }.work-tree li { align-items: center; border-bottom: 1px solid #2a3851; display: flex; gap: 8px; padding: 6px 0; }.work-tree [aria-pressed="true"] .map-title { color: #76d6ca; font-weight: 700; }
+.work-chip { border: 1px solid #6b7a93; border-radius: 999px; font-size: 11px; padding: 2px 9px; white-space: nowrap; }.work-chip-done { border-color: #66d7a0; color: #66d7a0; }.work-chip-running { border-color: #76d6ca; color: #76d6ca; }.work-chip-blocked { border-color: #f5bd68; color: #f5bd68; }.work-chip-failed { border-color: #f08181; color: #f08181; }
+.work-state, .work-plan { background: #0f1729; border: 1px solid #2a3851; border-radius: 10px; display: grid; gap: 4px; margin-bottom: 12px; padding: 12px; }.work-state span { color: #a5b2c9; font-size: 12px; }
+.work-refusal { color: #f5bd68; margin: 0 0 10px; overflow-wrap: anywhere; }.work-note { border-left: 3px solid #f5bd68; color: #e6edf7; margin: 8px 0; padding: 4px 10px; }.work-version { border-top: 1px solid #2a3851; margin-top: 10px; padding-top: 10px; }
+.work-item { border: 1px solid #2a3851; border-radius: 10px; margin: 0 0 12px; padding: 14px; }.work-item h3 { font-size: 15px; margin: 0 0 6px; overflow-wrap: anywhere; }
+.work-facts { display: grid; gap: 6px 18px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); margin: 8px 0; }.work-facts dt { color: #8a98b1; font-size: 11px; }.work-facts dd { margin: 0; overflow-wrap: anywhere; }
+.work-command { display: inline-block; overflow-wrap: anywhere; user-select: all; }.work-open { font-size: 14px; overflow-wrap: anywhere; text-align: left; }.control-main .link-button { font-size: inherit; }
+.work-jump { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }.work-jump a.control-button { text-decoration: none; }
+.work-setting { align-items: start; border-bottom: 1px solid #2a3851; display: grid; gap: 6px 16px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; padding: 10px 0; }.work-setting > div { display: grid; gap: 3px; overflow-wrap: anywhere; }.work-setting-form { grid-column: 1 / -1; }
+.map-modes { margin-bottom: 12px; }.map-zoom ~ .map-canvas { min-height: 320px; }
+.map-zoom { align-items: center; display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }.map-canvas { cursor: grab; }.map-dragging { cursor: grabbing; user-select: none; }.map-stage { transform-origin: 0 0; }.map-edges { overflow: visible; }.map-edges .map-link { stroke: #f5bd68; stroke-dasharray: 5 4; }
+.control-main :focus-visible, .control-sidebar :focus-visible { outline: 2px solid #76d6ca; outline-offset: 2px; }
+@media (max-width: 1000px) { .work-columns { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 600px) { .nav-menu { align-items: center; display: flex; justify-content: space-between; width: 100%; }.control-sidebar nav { display: none; }.control-sidebar nav.nav-open { display: block; }.control-sidebar nav .nav-group { grid-template-columns: repeat(2, minmax(0, 1fr)); }.nav-heading { grid-column: 1 / -1; }
+  .work-setting { grid-template-columns: minmax(0, 1fr); }.work-item { padding: 12px; }.control-sidebar { padding: 14px; } }

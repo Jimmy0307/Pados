@@ -3,13 +3,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isSessionLost } from "./identity";
 
-export type Loaded<T> = { data: T | null; error: unknown; loading: boolean; reload: () => void };
+export type Loaded<T> = { data: T | null; error: unknown; loading: boolean; reload: () => void; put: (data: T) => void };
 
 export function useLoad<T>(load: (() => Promise<T>) | null, deps: unknown[], onSessionLost?: (error: unknown) => void): Loaded<T> {
   const [state, setState] = useState<{ data: T | null; error: unknown; loading: boolean }>({ data: null, error: null, loading: Boolean(load) });
   const ticket = useRef(0);
   const [tick, setTick] = useState(0);
   const reload = useCallback(() => setTick((value) => value + 1), []);
+  // The answer of a change: newer than any read still under way, so that read is dropped when it arrives.
+  const put = useCallback((data: T) => { ticket.current += 1; setState({ data, error: null, loading: false }); }, []);
   useEffect(() => {
     if (!load) { setState({ data: null, error: null, loading: false }); return; }
     const mine = ++ticket.current;
@@ -22,5 +24,5 @@ export function useLoad<T>(load: (() => Promise<T>) | null, deps: unknown[], onS
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, tick]);
-  return { ...state, reload };
+  return { ...state, reload, put };
 }

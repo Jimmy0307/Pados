@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The page's locale: held in page memory only (never in browser storage), mirrored to <html lang>, and changed by one
-// switch per page. RichText fills a message's {placeholders} with elements (a command, a link) in either word order.
-import { Fragment, useContext, useEffect, useState, type ReactElement, type ReactNode } from "react";
+// The page's locale: a kept preference of this browser (../preferences.ts), mirrored to <html lang>, and changed by one
+// switch per page or on the settings page. RichText fills a message's {placeholders} with elements (a command, a link) in either word order.
+import { createContext, Fragment, useCallback, useContext, useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { formatDate } from "../api";
-import { DEFAULT_LOCALE, LocaleContext, type Locale } from "../i18n";
+import { LocaleContext, type Locale } from "../i18n";
+import { applyTheme, loadPreferences, savePreferences } from "../preferences";
+
+/** Changes the page's locale from inside a page (the settings page). */
+export const SetLocaleContext = createContext<(locale: Locale) => void>(() => undefined);
 
 export function usePageLocale(): [Locale, (locale: Locale) => void] {
-  const [locale, setLocale] = useState<Locale>(DEFAULT_LOCALE);
+  const [locale, setLocale] = useState<Locale>(() => loadPreferences().locale);
+  useEffect(() => { applyTheme(loadPreferences().theme); }, []);
   useEffect(() => { document.documentElement.lang = locale; }, [locale]);
-  return [locale, setLocale];
+  const change = useCallback((next: Locale): void => { setLocale(next); savePreferences({ locale: next }); }, []);
+  return [locale, change];
 }
 
 /** ``formatDate`` in the page's language. */
