@@ -14,6 +14,7 @@ from pados.control.product_errors import ProductControlError
 from pados.loop import acceptance
 from pados.memory.freshness import SourceState, check_source
 from pados.memory_desk import accepted_results
+from pados.work_management import run_memories
 from tests.integration.test_final_convergence_product_loop_postgres import (
     Live,
     _decide,
@@ -66,6 +67,11 @@ def test_an_accepted_result_proposes_one_unverified_memory(live: Live, monkeypat
     with Session(live.op_engine) as session:
         assert check_source(session, project_id=live.project_id, source_uri=memory["source_uri"],
                             source_hash=memory["source_hash"]) is SourceState.UNCHANGED
+        shown = run_memories.of_run(session, loop)
+        assert run_memories.of_run(session, loop)["used"] == []  # a run without a model step was given none
+    assert shown["project_id"] == live.project_id and shown["offered"] is not None
+    assert (shown["offered"]["memory_id"], shown["offered"]["authority_state"]) == (str(memory["id"]), "CANDIDATE")
+    assert shown["offered"]["evidence_ref"] == f"task-loop:{loop}"
     # The same acceptance again, and a second proposal, add nothing.
     again = asyncio.run(live.ports.commit()(
         scope_id=live.project_id, expected_version=0, candidate_ref=candidate, manifest_hash="", approval_ref="",

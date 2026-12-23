@@ -64,9 +64,12 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/approvals",
     "/control/approvals/{approval_id}",
     "/control/decisions",  # projection only (every waiting decision and where it is decided)
+    "/control/factory-drafts",
+    "/control/factory-drafts/{draft_id}",
     "/control/extensions",  # names, states and digests of MCP clients, servers and skills; every change is a command
-    "/control/factory-runs",  # read only; a factory run is started and decided at a terminal
+    "/control/factory-runs",
     "/control/factory-runs/{run_id}",
+    "/control/factory-runs/{run_id}/diff",  # the run's own change as text; withheld when it holds a key
     "/control/chat/conversations",
     "/control/chat/conversations/{conversation_id}",
     "/control/chat/messages/{message_id}/stream",  # a view of a saved answer
@@ -82,6 +85,7 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/jobs/{job_id}/artifacts/{artifact_type}/content",  # digest-verified evidence text, read only
     "/control/jobs/{job_id}/artifacts/{artifact_type}/file",  # the same evidence as a file; a worker's handoff is refused
     "/control/jobs/{job_id}/outputs",
+    "/control/loops/{loop_id}/memories",  # titles of the memories a run was given, and the candidate it proposed
     "/control/jobs/{job_id}/outputs/{name}",  # a file the job made, digest-verified, as a download
     "/control/loops",
     "/control/loops/{loop_id}",
@@ -175,6 +179,14 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/chat/conversations/{conversation_id}/summary",  # what the person read becomes its start, once
     "/control/chat/messages/{message_id}/cancel",
     "/control/chat/messages/{message_id}/retry",
+    # The factory: a draft allows nothing, and a run exists only after a person approved its plan at a terminal. Approving,
+    # deciding and pull requests have no route at all.
+    "/control/factory-drafts/{draft_id}/delete",
+    "/control/factory-drafts/{draft_id}/edit",
+    "/control/factory-drafts/{draft_id}/submit",  # asks for the approval at the terminal
+    "/control/factory-runs/{run_id}/discard",  # only takes away: the run can never go on; branch and records stay
+    "/control/factory-runs/{run_id}/start",  # an approved run only
+    "/control/factory-runs/{run_id}/stop",
     "/control/jobs/{job_id}/cancel",
     "/control/loops",
     "/control/loops/{loop_id}/cancel",
@@ -203,7 +215,10 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/projects/{project_id}/goals/{goal_id}/plans",
     "/control/projects/{project_id}/goals/{goal_id}/plans/{plan_id}/start",
     "/control/projects/{project_id}/goals/{goal_id}/plans/{plan_id}/withdraw",
+    "/control/projects/{project_id}/factory-drafts",
     "/control/projects/{project_id}/goals/{goal_id}/tasks",
+    "/control/projects/{project_id}/goals/{goal_id}/tasks/suggest",  # asks the admitted local model; stores no task
+    "/control/projects/{project_id}/goals/{goal_id}/tasks/save-suggestions",  # the rows the person chose, as drafts
     "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/archive",
     "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/dependencies",
     "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/dependencies/remove",

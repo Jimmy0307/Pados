@@ -3,6 +3,7 @@
 // now, so a page never shows a state it computed itself.
 import { controlRequest } from "./control-actions";
 import type { ControlAuth } from "./control-auth";
+import type { SuggestedTask, Suggestions } from "./task-suggestions";
 import type { DecisionItem, FactoryRun, FactoryRunDetail, Goal, GoalMapData, GoalOutcome, GoalPage, GoalText, RecoveryItem, RunAction, RunsView, SettingsView, TaskText } from "./work-types";
 
 type Fetcher = typeof fetch | undefined;
@@ -33,6 +34,8 @@ export type GoalClient = {
   submitPlan: (digest: string, key: string) => Promise<GoalPage>;
   startPlan: (planId: string) => Promise<GoalPage>;
   withdrawPlan: (planId: string) => Promise<GoalPage>;
+  suggest: () => Promise<Suggestions>;
+  saveSuggestions: (tasks: SuggestedTask[], key: string) => Promise<GoalPage>;
 };
 
 export function goalClient(auth: ControlAuth, projectId: string, goalId: string, f?: Fetcher): GoalClient {
@@ -56,11 +59,13 @@ export function goalClient(auth: ControlAuth, projectId: string, goalId: string,
     submitPlan: (digest, key) => post(`${root}/plans`, { expected_digest: digest, idempotency_key: key }),
     startPlan: (planId) => post(`${root}/plans/${id(planId)}/start`),
     withdrawPlan: (planId) => post(`${root}/plans/${id(planId)}/withdraw`),
+    suggest: () => send<Suggestions>(auth, `${root}/tasks/suggest`, {}, f),
+    saveSuggestions: (tasks, key) => post(`${root}/tasks/save-suggestions`, { tasks, idempotency_key: key }),
   };
 }
 
 export const liveRuns = (auth: ControlAuth, f?: Fetcher): Promise<RunsView> => controlRequest("/control/runs", auth, {}, f);
-export const factoryRuns = (auth: ControlAuth, f?: Fetcher): Promise<{ runs: FactoryRun[]; truncated: boolean }> => controlRequest("/control/factory-runs", auth, {}, f);
+export const factoryRuns = (auth: ControlAuth, f?: Fetcher): Promise<{ runs: FactoryRun[]; truncated: boolean; supervisor?: string }> => controlRequest("/control/factory-runs", auth, {}, f);
 export const factoryRun = (auth: ControlAuth, runId: string, f?: Fetcher): Promise<{ run: FactoryRunDetail }> => controlRequest(`/control/factory-runs/${id(runId)}`, auth, {}, f);
 export const decisionQueue = (auth: ControlAuth, f?: Fetcher): Promise<{ items: DecisionItem[]; truncated: boolean }> => controlRequest("/control/decisions", auth, {}, f);
 export const recoveryItems = (auth: ControlAuth, f?: Fetcher): Promise<{ items: RecoveryItem[]; truncated: boolean; recent_days: number }> => controlRequest("/control/recovery", auth, {}, f);

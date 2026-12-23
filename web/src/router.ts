@@ -4,7 +4,7 @@
 import { ALL_PAGES, HOME_PAGE, type Page } from "./navigation";
 
 /** What a link can point to inside a page. A name that is not here is ignored. */
-export const ROUTE_PARAMS = ["project", "goal", "task", "run", "request", "document", "approval"] as const;
+export const ROUTE_PARAMS = ["project", "goal", "task", "run", "request", "document", "approval", "draft"] as const;
 export type RouteParam = (typeof ROUTE_PARAMS)[number];
 export type Route = { readonly page: Page } & { readonly [name in RouteParam]?: string };
 export const HOME: Route = { page: HOME_PAGE };
