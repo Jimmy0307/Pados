@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { openPage } from "./navigation";
 
 // Unmocked acceptance against a running PADOS API (Vite proxies /api to it).
 // PADOS_E2E_LIVE=ready expects live authority; =unavailable expects the API down.
@@ -15,9 +16,9 @@ test.describe("live control center", () => {
     expect(project, "a registered PADOS project must exist in authority").toBeTruthy();
 
     await page.goto("/operator.html");
-    await page.getByRole("button", { name: "Control Center" }).click();
+    await openPage(page, "mission");
     await expect(page.getByRole("heading", { name: "Mission Control" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: `系統健康狀態 · ${mission.system_health.state.toUpperCase()}` })).toBeVisible();
+    await expect(page.locator(`h2[title="${mission.system_health.state.toUpperCase()}"]`)).toBeVisible();
     const card = page.locator("section.control-card", { has: page.getByRole("heading", { name: "PADOS", exact: true }) });
     await expect(card.getByText(project.current_goal.objective)).toBeVisible();
     await expect(card.getByText(project.blockers[0].description)).toBeVisible();
@@ -40,7 +41,7 @@ test.describe("live control center", () => {
   test("unavailable authority is shown as unavailable, never as empty success", async ({ page }) => {
     test.skip(mode !== "unavailable", "requires the PADOS API to be stopped");
     await page.goto("/operator.html");
-    await page.getByRole("button", { name: "Control Center" }).click();
+    await openPage(page, "mission");
     await expect(page.getByText("目前無法顯示此頁面")).toBeVisible();
     await expect(page.getByText("PADOS 沒有任何已註冊的專案。")).toHaveCount(0);
   });

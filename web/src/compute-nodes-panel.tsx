@@ -3,10 +3,7 @@ import type { ReactElement } from "react";
 import { shortId, type ComputeNodesVisibility } from "./api";
 import { useT } from "./i18n";
 import { useFormatDate } from "./i18n/page-locale";
-
-function Tag({ status }: { status: string }): ReactElement {
-  return <span className={`control-status control-status-${status.toLowerCase()}`}>{status}</span>;
-}
+import { codeWords, ServerText, StatusLabel, statusText } from "./status-label";
 
 /** Minimal registered-node view inside Mission Control (no fleet management). */
 export function ComputeNodesPanel({ computeNodes }: { computeNodes?: ComputeNodesVisibility }): ReactElement | null {
@@ -19,16 +16,16 @@ export function ComputeNodesPanel({ computeNodes }: { computeNodes?: ComputeNode
     {computeNodes.nodes.map((node) => <div key={node.node_id}>
       <div className="control-row">
         <strong>{node.node_name || node.node_id}</strong>
-        <Tag status={node.stale ? `${node.state} (STALE)` : node.state} />
-        {!node.authorized && <Tag status="UNAUTHORIZED" />}
+        <StatusLabel value={node.state} />{node.stale && <> <StatusLabel value="STALE" /></>}
+        {!node.authorized && <StatusLabel value="UNAUTHORIZED" />}
       </div>
-      <div className="control-row"><span>{node.platform || "—"} {node.architecture || ""} · {node.execution_class} · {node.capabilities.join(", ") || t("nodes.noCapabilities")}</span>
+      <div className="control-row"><span>{node.platform || "—"} {node.architecture || ""} · {codeWords(t, node.execution_class)} · {node.capabilities.join(", ") || t("nodes.noCapabilities")}</span>
         <small>{t("nodes.load", { load: node.current_load
           ? t("nodes.load.value", { running: node.current_load.running, max: node.current_load.max_concurrent_jobs, queued: node.current_load.queued }) : "—" })}</small></div>
-      <div className="control-row"><span>{t("nodes.models", { models: node.models.map((m) => `${m.model_id} (${m.availability})`).join(", ") || t("nodes.models.none") })}</span></div>
+      <div className="control-row"><span>{t("nodes.models", { models: node.models.map((m) => `${m.model_id} (${statusText(t, m.availability)})`).join(", ") || t("nodes.models.none") })}</span></div>
       <div className="control-row"><small>{t("nodes.lastCheck", { time: formatDate(node.last_successful_check || undefined) })}</small>
-        <small>{node.last_execution ? t("nodes.lastRun", { run: shortId(node.last_execution.run_id), status: node.last_execution.status }) : t("nodes.noRuns")}</small></div>
-      {node.reason && <div className="control-row"><small>{node.reason}</small></div>}
+        <small>{node.last_execution ? t("nodes.lastRun", { run: shortId(node.last_execution.run_id), status: statusText(t, node.last_execution.status) }) : t("nodes.noRuns")}</small></div>
+      {node.reason && <div className="control-row"><small><ServerText value={node.reason} /></small></div>}
     </div>)}
   </section>;
 }

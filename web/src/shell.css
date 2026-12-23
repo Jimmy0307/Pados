@@ -1,0 +1,33 @@
+/* The frame of the Control Center: top bar, skip link, navigation, and what every page shares (focus, status labels). */
+.app-shell { display: flex; flex-direction: column; min-height: 100vh; }
+.skip-link { background: var(--accent-solid); border-radius: 0 0 8px 8px; color: var(--on-accent); font-weight: 700; left: 16px; padding: 10px 14px; position: absolute; top: -80px; z-index: 20; }
+.skip-link:focus { top: 0; }
+.shell-topbar { align-items: center; background: var(--panel); border-bottom: 1px solid var(--line); display: flex; gap: 12px; justify-content: space-between; padding: 10px 20px; }
+.shell-brand { align-items: baseline; background: none; border: 0; border-radius: 8px; color: var(--text); display: flex; gap: 10px; padding: 6px; }
+.shell-brand strong { font-size: 17px; letter-spacing: .14em; }
+.shell-brand span { color: var(--muted); font-size: 13px; }
+.shell-brand:hover span { color: var(--text); }
+.control-shell { flex: 1; min-height: 0; }
+.control-sidebar { flex-basis: 232px; padding: 18px 14px; }
+.control-sidebar nav button { font-size: 13px; padding: 8px 10px; }
+.control-sidebar nav button.active { box-shadow: inset 3px 0 0 var(--accent-line); font-weight: 700; }
+.control-sidebar nav button.nav-fold { color: var(--muted); font-size: 11px; font-weight: 700; margin: 4px 0; text-align: left; }
+.control-side-note { margin-top: 0; }
+.control-main:focus, .control-main:focus-visible { outline: none; }
+/* One focus ring for everything that takes the keyboard. */
+.app-shell :is(a, button, input, select, textarea, summary, [tabindex]):focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.app-shell .control-main:focus-visible { outline: none; }
+.control-status, .state { font-size: 11px; font-weight: 700; letter-spacing: 0; text-transform: none; }
+.control-status[title], [data-code][title] { cursor: help; }
+[aria-busy="true"] { opacity: .7; }
+.corpus-operator .workspace { margin: 0; max-width: none; padding: 0; }
+.dropzone input { clip-path: inset(50%); display: block; height: 1px; overflow: hidden; padding: 0; position: absolute; width: 1px; }
+.dropzone:focus-within { border-color: var(--accent-line); outline: 2px solid var(--accent-line); outline-offset: 2px; }
+@media (max-width: 600px) {
+  .shell-topbar { padding: 8px 12px; }
+  .shell-brand span, .shell-topbar .runtime-pill { display: none; }
+  .control-sidebar { flex-basis: auto; }
+  .control-sidebar .control-side-note { display: none; }
+  .control-sidebar nav button { min-height: 40px; }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; scroll-behavior: auto !important; transition: none !important; } }

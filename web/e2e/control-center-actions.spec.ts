@@ -1,4 +1,5 @@
 import { test, expect, type Page, type Request } from "@playwright/test";
+import { openAdvanced } from "./navigation";
 
 // Mocked API: the Control Center's local actions. The inbox sends a result acceptance to the Remote console's
 // Actions view (never to an API route), reviews a work package approval in the console with the control token and an
@@ -49,7 +50,7 @@ async function openControlCenter(page: Page, writes: Request[]): Promise<void> {
     return route.fulfill({ json: { status: "ok", work_request: { id: "wwwwwwww-0000-4000-8000-000000000003" } } });
   });
   await page.goto("/operator.html");
-  await page.getByRole("button", { name: "Control Center" }).click();
+  await openAdvanced(page);
 }
 
 function nav(page: Page, name: string) {
@@ -88,9 +89,9 @@ test("a work package approval is reviewed and decided only after the person conf
 
   page.once("dialog", (dialog) => void dialog.accept());
   await page.getByRole("button", { name: "核准", exact: true }).click();
-  await expect(page.getByText("已記錄：APPROVED。")).toBeVisible();
+  await expect(page.getByText("已記錄：已核准。")).toBeVisible();
   await page.getByRole("button", { name: "English", exact: true }).click();
-  await expect(page.getByText("Recorded: APPROVED.")).toBeVisible();
+  await expect(page.getByText("Recorded: Approved.")).toBeVisible();
   expect(writes).toHaveLength(1);
   expect(writes[0].headers()["x-pados-control-token"]).toBe("synthetic-control-value");
   expect(writes[0].postDataJSON()).toMatchObject({ version: 2 });

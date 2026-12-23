@@ -54,7 +54,7 @@ test.describe("live operations", () => {
     await expect(backups).toContainText("內容必須用通行密語才能檢查");
 
     const audit = page.getByTestId("ops-audit");
-    await expect(audit).toContainText("DEVICE_PAIRED");
+    await expect(audit.locator('[data-code="DEVICE_PAIRED"]').first()).toBeVisible();
     await audit.locator("select[name=audit-type]").selectOption("DEVICE_REVOKED");
     await expect(audit.locator("tbody tr")).toHaveCount(1);
     await shot(page, "01-operations-zh-tw");

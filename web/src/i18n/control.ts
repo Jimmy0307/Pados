@@ -4,7 +4,6 @@
 export const controlEn = {
   "nav.label": "Control center navigation",
   "nav.brand": "Local Control Center",
-  "nav.back": "← Corpus Operator",
   "nav.note": "Reads are local-only. A change needs this browser's paired session or the control token, and your confirmation.",
   "nav.mission": "Mission Control",
   "nav.inbox": "Decision / Action Inbox",
@@ -12,7 +11,7 @@ export const controlEn = {
   "nav.newWork": "New work request",
   "nav.identity": "This browser & devices",
   "nav.dashboard": "Dashboard",
-  "nav.registered": "Projects",
+  "nav.registered": "Registered projects",
   "nav.memory": "Memory",
   "nav.database": "Database",
   "nav.runs": "Runs & Events",
@@ -120,7 +119,6 @@ export const controlEn = {
 export const controlZhTW: Record<keyof typeof controlEn, string> = {
   "nav.label": "控制中心導覽",
   "nav.brand": "本機控制中心",
-  "nav.back": "← 文件庫 Corpus Operator",
   "nav.note": "讀取僅限本機。要進行變更，需要這個瀏覽器已配對的工作階段或 control token，並由您確認。",
   "nav.mission": "任務總覽 Mission Control",
   "nav.inbox": "決策與待辦收件匣",

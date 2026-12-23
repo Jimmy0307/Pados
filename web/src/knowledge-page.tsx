@@ -14,9 +14,11 @@ import { labelled } from "./knowledge-view";
 import { useLoad } from "./product-load";
 import { Blocked, Chip, Disabled, Failed, Loading, Section } from "./product-ui";
 
-type PageProps = { auth: ControlAuth; onSessionLost?: (error: unknown) => void; selected: string | null; onSelect: (project: string | null) => void };
+type PageProps = { auth: ControlAuth; onSessionLost?: (error: unknown) => void; selected: string | null; onSelect: (project: string | null) => void;
+  /** The document whose details are open: part of the page's address. */
+  document?: string | null; onDocument?: (document: string | null) => void };
 
-export function KnowledgePage({ auth, onSessionLost, selected, onSelect }: PageProps): ReactElement {
+export function KnowledgePage({ auth, onSessionLost, selected, onSelect, document = null, onDocument }: PageProps): ReactElement {
   const t = useT();
   const allowed = hasControlAuth(auth);
   const projects = useLoad(allowed ? () => getJson<{ projects: Project[] }>("/api/projects?page_size=100") : null, [allowed]);
@@ -30,11 +32,11 @@ export function KnowledgePage({ auth, onSessionLost, selected, onSelect }: PageP
         <option value="">{t("knowledge.project.choose")}</option>
         {projects.data.projects.map((project) => <option key={project.id} value={project.id}>{project.name || project.id}</option>)}
       </select></label>}
-    {selected && <ProjectKnowledge key={selected} auth={auth} project={selected} onSessionLost={onSessionLost} />}
+    {selected && <ProjectKnowledge key={selected} auth={auth} project={selected} onSessionLost={onSessionLost} document={document} onDocument={onDocument} />}
   </div>;
 }
 
-function ProjectKnowledge(access: KnowledgeAccess): ReactElement {
+function ProjectKnowledge({ document, onDocument, ...access }: KnowledgeAccess & Pick<PageProps, "document" | "onDocument">): ReactElement {
   const t = useT();
   const status = useLoad(() => getKnowledge(access.auth, access.project), [access.auth, access.project], access.onSessionLost);
   const [changes, setChanges] = useState(0);
@@ -50,7 +52,7 @@ function ProjectKnowledge(access: KnowledgeAccess): ReactElement {
     <Engines status={knowledge} />
     <ImportSection access={access} status={knowledge} changes={changes} onDocuments={changed} />
     <KnowledgeSearch access={access} status={knowledge} picked={picked} onPick={pick} />
-    <KnowledgeDocuments access={access} status={knowledge} changes={changes} onChanged={changed} />
+    <KnowledgeDocuments access={access} status={knowledge} changes={changes} onChanged={changed} document={document} onDocument={onDocument} />
     <KnowledgeRelationships access={access} picked={picked} changes={changes} onChanged={changed} />
   </>;
 }

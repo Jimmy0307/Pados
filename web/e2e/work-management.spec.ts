@@ -106,7 +106,7 @@ test("a goal with tasks becomes a plan, and a refused cycle names the tasks", as
   }
   page.once("dialog", (dialog) => void dialog.accept());
   await page.getByRole("button", { name: "確認目標" }).click();
-  await expect(page.getByTestId("goal-status")).toHaveText("ACTIVE");
+  await expect(page.getByTestId("goal-status").locator('[data-code="ACTIVE"]').first()).toBeVisible();
 
   await page.locator('[data-task="檢查附錄"] .map-row-main').click();
   backend.refuse = { "/dependencies": { status: 409, detail: "TASK_DEPENDENCY_CYCLE: 檢查首頁 → 檢查附錄 → 檢查首頁" } };
@@ -154,7 +154,7 @@ test("a slow read never brings an older page back over a change", async ({ page 
   await go(page, "目標與任務");
   await useToken(page);
   await page.getByRole("button", { name: "整理使用手冊" }).click();
-  await expect(page.getByTestId("goal-status")).toHaveText("DRAFT");
+  await expect(page.getByTestId("goal-status").locator('[data-code="DRAFT"]').first()).toBeVisible();
   backend.refuse = { "/tasks": { status: 409, detail: "TASK_LIMIT_REACHED: 500" } };
   await page.getByTestId("new-task").locator("input[name=task-title]").fill("檢查首頁");
   await page.getByTestId("new-task").getByRole("button", { name: "新增任務" }).click();
@@ -165,12 +165,12 @@ test("a slow read never brings an older page back over a change", async ({ page 
   await page.getByRole("button", { name: "再試一次" }).click();
   page.once("dialog", (dialog) => void dialog.accept());
   await page.getByRole("button", { name: "確認目標" }).click();
-  await expect(page.getByTestId("goal-status")).toHaveText("ACTIVE");
+  await expect(page.getByTestId("goal-status").locator('[data-code="ACTIVE"]').first()).toBeVisible();
   const answered = page.waitForResponse(new RegExp(`/goals/${goalId}$`));
   release();
   await answered;
   await page.waitForTimeout(200);
-  await expect(page.getByTestId("goal-status")).toHaveText("ACTIVE");
+  await expect(page.getByTestId("goal-status").locator('[data-code="ACTIVE"]').first()).toBeVisible();
 });
 
 test("each decision leads to the place that may make it", async ({ page }) => {

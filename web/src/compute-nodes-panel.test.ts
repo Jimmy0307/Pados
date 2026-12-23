@@ -35,13 +35,15 @@ describe("Compute nodes panel", () => {
   it("shows state, platform, capabilities, models, load, last check, last execution and reasons", () => {
     const html = renderEn(createElement(ComputeNodesPanel, { computeNodes }));
     expect(html).toContain("windows-dev-node");
-    expect(html).toContain("WINDOWS amd64 · LOCAL · LOCAL_INFERENCE");
-    expect(html).toContain("ollama/local-model@abc123def456 (AVAILABLE)");
+    expect(html).toContain("WINDOWS amd64 · On this computer · LOCAL_INFERENCE");
+    expect(html).toContain("ollama/local-model@abc123def456 (Available)");
     expect(html).toContain("load 0/1 running, 0 queued");
-    expect(html).toContain("last execution run 12345678…789abc · SUCCEEDED");
-    expect(html).toContain("OFFLINE (STALE)");
-    expect(html).toContain("NODE_OFFLINE");
+    expect(html).toContain("last execution run 12345678…789abc · Succeeded");
+    expect(html).toContain('data-code="OFFLINE" title="OFFLINE">Offline</span>');
+    expect(html).toContain('data-code="STALE" title="STALE">Out of date</span>');
+    expect(html).toContain('title="NODE_OFFLINE">This computer does not answer</span>');
     const localized = renderToStaticMarkup(createElement(ComputeNodesPanel, { computeNodes }));
+    expect(localized).toContain(">離線</span>");
     expect(localized).toContain("負載 執行中 0/1，排隊中 0");
     expect(localized).toContain("必須通過驗證與 CAS 才會被接受");
   });

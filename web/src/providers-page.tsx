@@ -13,11 +13,12 @@ import { codeKey, governanceKey, governanceTone, governedSummary, reachKey, reac
 import { useLoad } from "./product-load";
 import { AddProvider, ProviderFields, RemoveProvider } from "./provider-setup";
 import { Completed, Disabled, Empty, Failed, Loading, Section } from "./product-ui";
+import { codeWords, statusText } from "./status-label";
 
 type Access = { auth: ControlAuth; onSessionLost?: (error: unknown) => void };
 
-function Tone({ tone, text, testId }: { tone: string; text: string; testId?: string }): ReactElement {
-  return <span className={`control-status control-status-${tone}`} data-testid={testId}>{text}</span>;
+function Tone({ tone, text, testId, code }: { tone: string; text: string; testId?: string; code?: string }): ReactElement {
+  return <span className={`control-status control-status-${tone}`} data-testid={testId} data-code={code} title={code}>{text}</span>;
 }
 
 function Reason({ code }: { code: string | null | undefined }): ReactElement | null {
@@ -147,9 +148,9 @@ function Checks({ checks }: { checks: ProviderCheck[] }): ReactElement | null {
   return <details className="provider-checks" open><summary>{t("providers.checks")}</summary>
     {checks.map((check) => <div className="control-row" key={check.check} data-testid={`check-${check.check}`}>
       <span>{label(check.check)}</span>
-      <Tone tone={check.status === "PASS" || check.status === "BOUND" ? "ok" : check.status === "SKIPPED" ? "unknown" : "error"} text={check.status} />
+      <Tone tone={check.status === "PASS" || check.status === "BOUND" ? "ok" : check.status === "SKIPPED" ? "unknown" : "error"} text={statusText(t, check.status)} code={check.status} />
       <Reason code={check.code} />
-      {check.check === "probe_chat" && check.status === "PASS" && <small>{t("providers.nonAuthoritative")} · {check.answer_chars} chars · <code>{(check.answer_sha256 || "").slice(0, 12)}…</code></small>}
+      {check.check === "probe_chat" && check.status === "PASS" && <small>{t("providers.nonAuthoritative")} · {t("providers.answerChars", { count: check.answer_chars ?? 0 })} · <code>{(check.answer_sha256 || "").slice(0, 12)}…</code></small>}
       {check.reasons && check.reasons.length > 0 && <details><summary>{t("providers.reasons")}</summary>{check.reasons.map((reason) => <div key={reason}><Reason code={reason} /></div>)}</details>}
     </div>)}
   </details>;
@@ -167,7 +168,7 @@ function CatalogAndAuthorizations({ overview }: { overview: ProvidersOverview })
       {overview.authorizations.registrations.length === 0 ? <p className="product-empty">{t("providers.authorizations.empty")}</p>
         : overview.authorizations.registrations.map((item) => <div className="control-row" key={item.node_id}>
           <strong>{item.node_name || item.node_id}</strong><span>{t(item.authorized ? "providers.registration.authorized" : "providers.registration.notAuthorized")}</span>
-          <small>{item.max_classification} · {item.allowed_models.length} models · {item.project_ids.join(", ") || "—"}</small></div>)}
+          <small>{codeWords(t, item.max_classification)} · {t("providers.registration.models", { count: item.allowed_models.length })} · {item.project_ids.join(", ") || "—"}</small></div>)}
     </Section>
   </div>;
 }

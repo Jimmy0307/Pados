@@ -20,6 +20,7 @@ import {
 } from "./product-flow";
 import { useLoad } from "./product-load";
 import { Blocked, Chip, Completed, Disabled, Failed, Loading, Section } from "./product-ui";
+import { EventName, statusText } from "./status-label";
 
 type Access = { auth: ControlAuth; onSessionLost?: (error: unknown) => void };
 type Draft = { projectId: string; capability: string; title: string; text: string };
@@ -32,10 +33,12 @@ type Stage =
 const STEP_DELAY_MS = 400;
 const MAX_STEPS_PER_VIEW = 12;
 
-export function WorkPage({ auth, onSessionLost, initialProjectId, resumeLoopId, initialDraft, onOpenProject }: Access & {
+export function WorkPage({ auth, onSessionLost, initialProjectId, resumeLoopId, initialDraft, onOpenProject, onRun }: Access & {
   initialProjectId: string | null; resumeLoopId: string | null; onOpenProject: (projectId: string) => void;
   /** A title and text to start from (the Work Map's "new work request from here"); still a normal, governed request. */
   initialDraft?: { title: string; text: string } | null;
+  /** The run that is shown now, or null when there is none: the page's address follows it. */
+  onRun?: (loopId: string | null, projectId: string | null) => void;
 }): ReactElement {
   const t = useT();
   const [stage, setStage] = useState<Stage>(resumeLoopId ? { kind: "run", loopId: resumeLoopId } : { kind: "compose" });
@@ -43,6 +46,9 @@ export function WorkPage({ auth, onSessionLost, initialProjectId, resumeLoopId, 
     title: (initialDraft?.title || t("work.defaultTitle")).slice(0, 300), text: (initialDraft?.text || t("work.defaultText")).slice(0, 1600) });
   useEffect(() => { if (resumeLoopId) setStage({ kind: "run", loopId: resumeLoopId }); }, [resumeLoopId]);
   useEffect(() => { if (initialProjectId) setDraft((d) => ({ ...d, projectId: initialProjectId })); }, [initialProjectId]);
+  const run = stage.kind === "run" ? stage.loopId : null;
+  const reported = useRef(run);
+  useEffect(() => { if (reported.current !== run) { reported.current = run; onRun?.(run, draft.projectId || null); } });
   if (!hasControlAuth(auth)) return <Disabled reason={t("auth.required")} />;
   const again = () => setStage({ kind: "compose" });
   return <>
@@ -159,7 +165,7 @@ function PlanReview({ auth, onSessionLost, stage, onRevised, onRejected, onStart
           <small> · {String(step.required_capability)} · {stage.plan.allowedActions.join(", ")}</small></li>)}</ol></dd></div>
       <div><dt>{t("work.plan.risk")}</dt><dd><Chip value={stage.plan.risk} /></dd></div>
       <div><dt>{t("work.plan.scope")}</dt><dd>{summary ? t("work.plan.scopeSummary") : t("work.plan.scopeValue", { folder: stage.folder || "—" })}</dd></div>
-      <div><dt>WORK_ROUTE</dt><dd>{t("work.plan.approval", { status: approval.status })} · <small>{shortId(approval.id)}</small></dd></div>
+      <div><dt>{t("work.plan.approvalTitle")}</dt><dd>{t("work.plan.approval", { status: statusText(t, approval.status) })} · <small>{shortId(approval.id)}</small></dd></div>
     </dl>
     <div className="product-actions">
       <button className="control-button product-primary" type="button" disabled={busy || !["PENDING", "APPROVED"].includes(approval.status)} onClick={() => void act("approve")}>{t("work.approve")}</button>
@@ -225,7 +231,7 @@ function RunPanel({ auth, onSessionLost, loopId, onCheckAgain, onOpenProject }: 
         <button className="control-button" type="button" disabled={!["running", "paused", "waiting_human", "blocked"].includes(phase)} onClick={() => void control("cancel")}>{t("work.run.cancel")}</button>
       </div>
       <h3>{t("work.run.log")}</h3>
-      <ul className="product-log" data-testid="loop-log">{events.map((event, index) => <li key={index}><code>{event.event_type}</code> <small>{formatDate(event.event_time)}</small></li>)}</ul>
+      <ul className="product-log" data-testid="loop-log">{events.map((event, index) => <li key={index}><EventName value={event.event_type} /> <small>{formatDate(event.event_time)}</small></li>)}</ul>
       {Boolean(error) && <Failed error={error} onRetry={() => { setError(null); steps.current = 0; void refresh(); }} />}
     </Section>
     {isStopped(loop.status) && phase !== "cancelled" && <EvidencePanel auth={auth} loopId={loopId} completed={phase === "completed"} />}
@@ -248,7 +254,7 @@ function EvidencePanel({ auth, loopId, completed }: { auth: ControlAuth; loopId:
       <ul>{report.broken.map((item) => <li key={`${item.file}->${item.target}`}><code>{t("work.evidence.brokenItem", item)}</code></li>)}</ul></div>}
     {report && report.broken.length === 0 && !report.error && <Completed message={t("work.evidence.none", { count: report.referencesChecked ?? 0, files: report.filesChecked ?? 0 })} />}
     {evidence.data && <details className="product-receipts" open><summary>{t("work.evidence.receipts")}</summary>
-      <p className="control-muted">job {shortId(evidence.data.jobId)} · {t("work.evidence.integrity", { integrity: (evidence.data.stderr || evidence.data.stdout)?.integrity || "—" })}</p>
+      <p className="control-muted">{t("work.evidence.job", { id: shortId(evidence.data.jobId) })} · {t("work.evidence.integrity", { integrity: (evidence.data.stderr || evidence.data.stdout)?.integrity || "—" })}</p>
       <ul>{evidence.data.artifacts.map((artifact) => <li key={`${artifact.artifact_type}-${artifact.sha256}`}><code>{artifact.artifact_type}</code> <small>SHA-256 {artifact.sha256}</small></li>)}</ul>
       {evidence.data.stdout && !isModelAnswer(evidence.data.stdout.content) && <pre className="product-pre">{evidence.data.stdout.content}</pre>}
     </details>}
@@ -285,7 +291,7 @@ function ResultPanel({ auth, onSessionLost, loop, projectId, onCheckAgain, onOpe
   if (!work.data) return work.error ? <Failed error={work.error} onRetry={work.reload} /> : <Loading />;
   if (drafted) return <Section title={t("work.draft.next")} testId="work-draft">
     {phase === "completed" && <p>{t("work.draft.keep")}</p>}
-    {["failed", "blocked", "waiting_human"].includes(phase) && <Blocked message={`TaskLoop ${loop.status}`} next={t("work.failed.next")} />}
+    {["failed", "blocked", "waiting_human"].includes(phase) && <Blocked message={t("work.run.stopped", { status: statusText(t, loop.status) })} next={t("work.failed.next")} />}
     <div className="product-actions"><button className="control-button" type="button" onClick={onOpenProject}>{t("work.draft.open")}</button>
       <button className="control-button" type="button" onClick={onCheckAgain}>{t("work.newRequest")}</button></div></Section>;
   return <Section title={t("work.candidate")} testId="work-result">
@@ -295,7 +301,7 @@ function ResultPanel({ auth, onSessionLost, loop, projectId, onCheckAgain, onOpe
     {phase === "cancelled" && <div className="product-actions">
       <button className="control-button" type="button" onClick={onOpenProject}>{t("work.fixDocs")}</button>
       <button className="control-button" type="button" onClick={onCheckAgain}>{t("work.checkAgain")}</button></div>}
-    {(phase === "blocked" || phase === "failed") && <Blocked message={`TaskLoop ${loop.status}`} next={t("work.failed.next")}>
+    {(phase === "blocked" || phase === "failed") && <Blocked message={t("work.run.stopped", { status: statusText(t, loop.status) })} next={t("work.failed.next")}>
       <button className="control-button" type="button" onClick={onCheckAgain}>{t("work.checkAgain")}</button></Blocked>}
     {!state && (phase === "completed"
       ? <button className="control-button product-primary" type="button" disabled={busy} onClick={() => void submit()}>{t("work.submit")}</button>
@@ -307,7 +313,7 @@ function ResultPanel({ auth, onSessionLost, loop, projectId, onCheckAgain, onOpe
     {state === "REJECTED" && <Blocked message={t("work.candidate.rejected")} />}
     {state === "WAITING_STEP_UP" && <div className="product-waiting" data-testid="candidate-waiting">
       <p><Chip value="WAITING_APPROVAL" /> <strong>{t("work.candidate.waiting")}</strong></p>
-      <p>{t("work.candidate.verified", { status: row?.verification_status || submitted?.verification_status || "—" })} · approval <Chip value={row?.approval_status || "PENDING"} /></p>
+      <p>{t("work.candidate.verified", { status: statusText(t, row?.verification_status || submitted?.verification_status) })} · {t("work.candidate.approval")} <Chip value={row?.approval_status || "PENDING"} /></p>
       <p className="control-muted">{t("work.candidate.waitingHelp")}</p>
       {stepUp === "remote_not_configured" && <Blocked message={t("work.stepup.notConfigured")} next={t("work.stepup.notConfiguredNext")} />}
       {stepUp === "no_presence_device" && <Blocked message={t("work.stepup.noDevice")} next={t("work.stepup.noDeviceNext")} />}
@@ -316,8 +322,8 @@ function ResultPanel({ auth, onSessionLost, loop, projectId, onCheckAgain, onOpe
         <button className="control-button" type="button" onClick={work.reload}>{t("work.candidate.refresh")}</button></div>
     </div>}
     {work.data && <details className="product-audit"><summary>{t("work.audit")}</summary>
-      <ul className="product-log">{work.data.events.slice(0, 30).map((event) => <li key={event.sequence_number}><code>{event.event_type}</code> <small>{formatDate(event.event_time)}</small></li>)}</ul>
-      <p className="control-muted">WORK_ROUTE {shortId(String(loop.approval_id || ""))} · request {shortId(String(loop.request_id || ""))}{row?.approval_id ? ` · result approval ${shortId(row.approval_id)}` : ""}</p>
+      <ul className="product-log">{work.data.events.slice(0, 30).map((event) => <li key={event.sequence_number}><EventName value={event.event_type} /> <small>{formatDate(event.event_time)}</small></li>)}</ul>
+      <p className="control-muted">{t("work.audit.ids", { approval: shortId(String(loop.approval_id || "")), request: shortId(String(loop.request_id || "")) })}{row?.approval_id ? ` · ${t("work.audit.resultApproval", { approval: shortId(row.approval_id) })}` : ""}</p>
     </details>}
   </Section>;
 }

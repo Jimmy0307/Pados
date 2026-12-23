@@ -12,13 +12,14 @@ import { useLoad } from "./product-load";
 import { Chip, Empty, Failed, Loading, Section } from "./product-ui";
 import { formatBytes } from "./resources";
 
-type Props = { access: KnowledgeAccess; status: KnowledgeStatus; changes: number; onChanged: () => void };
+type Props = { access: KnowledgeAccess; status: KnowledgeStatus; changes: number; onChanged: () => void; document?: string | null; onDocument?: (document: string | null) => void };
 
-export function KnowledgeDocuments({ access, status, changes, onChanged }: Props): ReactElement {
+export function KnowledgeDocuments({ access, status, changes, onChanged, document = null, onDocument }: Props): ReactElement {
   const t = useT();
   const [archived, setArchived] = useState(false);
   const [offset, setOffset] = useState(0);
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpened] = useState<string | null>(document);
+  const setOpen = (id: string | null): void => { setOpened(id); onDocument?.(id); };
   const list = useLoad(() => listDocuments(access.auth, access.project, archived, offset), [access.auth, access.project, archived, offset, changes], access.onSessionLost);
   const { documents = [], total = 0, limit = 50 } = list.data ?? {};
   return <Section title={t("knowledge.documents")} testId="knowledge-documents">

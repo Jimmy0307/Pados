@@ -15,6 +15,7 @@ import {
 import { RequestKeys, candidateState } from "./product-flow";
 import { useLoad } from "./product-load";
 import { Blocked, Chip, Completed, Disabled, Empty, Failed, Loading, MarkdownPreview, Section } from "./product-ui";
+import { EventName, ServerText, statusText } from "./status-label";
 
 type Access = { auth: ControlAuth; onSessionLost?: (error: unknown) => void };
 type Navigation = { selected: string | null; onSelect: (projectId: string | null) => void; onOpenWork: (projectId: string, loopId?: string) => void };
@@ -106,7 +107,7 @@ function WorkSummary({ work, onOpenRun }: { work: ProjectWork; onOpenRun: (loopI
       {work.goals.length === 0 ? <Empty messageKey="project.goals.empty" /> : work.goals.map((goal) => {
         const plan = stepsByGoal.get(goal.id);
         return <div className="control-row product-row" key={goal.id}><div><strong>{goal.objective}</strong>
-          {plan?.steps.map((step) => <small key={step.sequence}>{step.sequence}. {step.title} · {step.required_capability} · {step.command_id || "—"} · risk {step.risk_level} · <Chip value={step.status} /></small>)}</div>
+          {plan?.steps.map((step) => <small key={step.sequence}>{step.sequence}. {step.title} · {step.required_capability} · {step.command_id || "—"} · {t("work.plan.risk")} {statusText(t, step.risk_level)} · <Chip value={step.status} /></small>)}</div>
           <Chip value={goal.status} /></div>;
       })}
     </Section>
@@ -119,7 +120,7 @@ function WorkSummary({ work, onOpenRun }: { work: ProjectWork; onOpenRun: (loopI
       {work.candidates.length === 0 ? <Empty messageKey="project.candidates.empty" /> : work.candidates.map((candidate) => {
         const state = candidateState(candidate);
         return <div className="control-row product-row" key={candidate.candidate_id}>
-          <div><strong>{shortId(candidate.candidate_id || "")}</strong><small>verification {candidate.verification_status} · approval {candidate.approval_status || "—"} · decision {candidate.decision || "—"}</small></div>
+          <div><strong>{shortId(candidate.candidate_id || "")}</strong><small>{t("project.candidate.facts", { verification: statusText(t, candidate.verification_status), approval: candidate.approval_status ? statusText(t, candidate.approval_status) : "—", decision: candidate.decision ? statusText(t, candidate.decision) : "—" })}</small></div>
           <Chip value={state === "WAITING_STEP_UP" ? "WAITING_STEP_UP" : state} /></div>;
       })}
     </Section>
@@ -134,12 +135,12 @@ function Knowledge({ auth, projectId, work }: { auth: ControlAuth; projectId: st
   return <div className="product-grid">
     <Section title={t("project.knowledge")} testId="project-knowledge">
       {counts.length === 0 ? <Empty messageKey="project.knowledge.empty" /> : counts.map((row) => <div className="control-row" key={`${row.verification_status}-${row.freshness_status}`}>
-        <span>{row.verification_status} · {row.freshness_status}</span><strong>{row.count}</strong></div>)}
+        <span>{statusText(t, row.verification_status)} · {statusText(t, row.freshness_status)}</span><strong>{row.count}</strong></div>)}
       <p className="control-muted">{t("project.messages", { count: messages.data?.messages.length ?? 0 })}</p>
     </Section>
     <Section title={t("project.audit")} testId="project-audit">
       {work.events.length === 0 ? <Empty messageKey="project.audit.empty" /> : <ul className="product-log">{work.events.slice(0, 20).map((event) =>
-        <li key={event.sequence_number}><code>{event.event_type}</code> <small>{formatDate(event.event_time)}</small></li>)}</ul>}
+        <li key={event.sequence_number}><EventName value={event.event_type} /> <small>{formatDate(event.event_time)}</small></li>)}</ul>}
     </Section>
   </div>;
 }
@@ -150,11 +151,9 @@ function Reconciliation({ status }: { status: DocumentReconciliation }): ReactEl
   const problems = [...status.failed, ...status.unaudited];
   return <Blocked message={t(status.state === "PENDING" ? "docs.reconcile.pending" : "docs.reconcile.attention", { count: String(status.pending) })}>
     {problems.length > 0 && <ul className="product-doc-list" data-testid="document-reconciliation">{problems.map((item) =>
-      <li key={`${item.code}:${item.path}`}><code>{item.path}</code> <small>{item.code}</small></li>)}</ul>}
+      <li key={`${item.code}:${item.path}`}><code>{item.path}</code> <small><ServerText value={item.code} /></small></li>)}</ul>}
   </Blocked>;
 }
-
-const STARTER = "# 使用指南\n\n請先閱讀[專案說明](README.md)。\n";
 
 function Documents({ auth, onSessionLost, projectId, onSaved }: Access & { projectId: string; onSaved: () => void }): ReactElement {
   const t = useT();
@@ -193,7 +192,7 @@ function Documents({ auth, onSessionLost, projectId, onSaved }: Access & { proje
 function DocumentEditor({ auth, onSessionLost, projectId, initial, onSaved }: Access & { projectId: string; initial: { path: string; content: string; sha: string | null } | null; onSaved: (receipt: DocumentReceipt) => void }): ReactElement {
   const t = useT();
   const [path, setPath] = useState(initial?.path || "guide.md");
-  const [content, setContent] = useState(initial?.content || STARTER);
+  const [content, setContent] = useState(initial?.content || t("docs.starter"));
   const [keys] = useState(() => new RequestKeys("web-doc"));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);

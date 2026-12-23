@@ -1,4 +1,5 @@
 import { test, expect, type Page, type Request, type Route } from "@playwright/test";
+import { openAdvanced } from "./navigation";
 
 // Mocked API: pairing this browser in the Control Center (docs/identity/UNIFIED_IDENTITY_SESSION_DESIGN.md §3).
 // After pairing, the token box is gone and a write carries the session's CSRF header and no control token; a
@@ -38,7 +39,7 @@ async function openControlCenter(page: Page, server: Server): Promise<void> {
       : route.fulfill({ json: { status: "ok", work_request: { id: "wwwwwwww-0000-4000-8000-000000000003" } } });
   });
   await page.goto("/operator.html");
-  await page.getByRole("button", { name: "Control Center" }).click();
+  await openAdvanced(page);
 }
 
 function nav(page: Page, name: string) {
@@ -73,7 +74,7 @@ test("a paired browser writes with its session and CSRF header, never the contro
   expect(write["x-pados-control-token"]).toBeUndefined();
 
   await page.reload();
-  await page.getByRole("button", { name: "Control Center" }).click();
+  await openAdvanced(page);
   await nav(page, "新增工作需求").click();
   await expect(page.getByRole("button", { name: "登出", exact: true })).toBeVisible();
   await expect(page.locator("input[name=control-token]")).toHaveCount(0);
@@ -181,7 +182,7 @@ test("a signed-in actor sees who, the issuer host and the roles, and can end onl
 test("with no provider configured the SSO section is not shown", async ({ page }) => {
   const server: SsoServer = { session: { enabled: true, authenticated: false, providers: [] }, writes: [] };
   await openWithSso(page, server);
-  await page.getByRole("button", { name: "Control Center" }).click();
+  await openAdvanced(page);
   await nav(page, "這個瀏覽器與裝置").click();
   await expect(page.getByRole("button", { name: "配對這個瀏覽器", exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "單一登入" })).toHaveCount(0);

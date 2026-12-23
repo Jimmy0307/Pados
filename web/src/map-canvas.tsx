@@ -7,6 +7,7 @@ import { useT, type MessageKey, type Translate } from "./i18n";
 import { clampZoom, drawn, fitZoom, keyMove, linkPath, LIST_PAGE, ZOOM, type Link, type Viewport } from "./map-view";
 import { Chip } from "./product-ui";
 import { LAYOUT, edgePath, layoutTree, visibleRows, type MapNode, type Text } from "./work-map";
+import { statusText, Tagged } from "./status-label";
 
 export type TreeProps = {
   root: MapNode; expanded: ReadonlySet<string>; selectedId: string | null; hits: ReadonlySet<string>; links?: readonly Link[];
@@ -14,7 +15,9 @@ export type TreeProps = {
 };
 
 export function textOf(t: Translate, text: Text): string {
-  return "text" in text ? text.text : t(text.key, text.params);
+  if ("text" in text) return text.text;
+  const status = text.params?.status;  // a status inside a sentence is put into words like any other
+  return t(text.key, typeof status === "string" ? { ...text.params, status: statusText(t, status) } : text.params);
 }
 
 function NodeLabel({ node }: { node: MapNode }): ReactElement {
@@ -79,7 +82,7 @@ export function MindMap({ root, expanded, selectedId, hits, links = NO_LINKS, on
           style={{ left: x, top: y, width: LAYOUT.nodeWidth, height: LAYOUT.nodeHeight }}>
           <button type="button" className="map-node-main" aria-pressed={node.id === selectedId} title={textOf(t, node.title)} onClick={() => onSelect(node.id)} onDoubleClick={() => onOpen?.(node)}
             onKeyDown={(event) => { if (event.key === "Enter" && node.id === selectedId && onOpen) { event.preventDefault(); onOpen(node); } }}>
-            <NodeLabel node={node} /><span className="map-node-status">{node.statusText ? textOf(t, node.statusText) : node.status}{node.blocking ? " · !" : ""}</span>
+            <NodeLabel node={node} /><span className="map-node-status">{node.statusText ? textOf(t, node.statusText) : <Tagged value={node.status} />}{node.blocking ? " · !" : ""}</span>
           </button>
           {node.children.length > 0 && node !== root && <button type="button" className="map-toggle" aria-expanded={open}
             aria-label={t(open ? "map.collapse" : "map.expand", { name: textOf(t, node.title) })} onClick={() => onToggle(node.id)}>{open ? "−" : "+"}</button>}

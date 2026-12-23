@@ -1,0 +1,33 @@
+/* The colours of the Control Center, each as light-dark(<light theme>, <dark theme>). theme.css chooses the side.
+   src/theme.test.ts measures the pairs that carry text (WCAG AA, 4.5:1) and the edges of controls (3:1) in both themes. */
+:root {
+  --page: light-dark(#f2f5f9, #0b1020);
+  --surface: light-dark(#ffffff, #0f1729);
+  --inset: light-dark(#e9eef5, #06131f);
+  --panel: light-dark(#fbfcfe, #151e32);
+  --raised: light-dark(#e8eef6, #1b2942);
+  --selected: light-dark(#cfe6e4, #20465a);
+  --info-bg: light-dark(#dff0f4, #173849);
+  --bad-bg: light-dark(#fdeaea, #341d26);
+  --violet-bg: light-dark(#efe9fb, #2b2440);
+  --mark: light-dark(#ffd58a, #f5bd68);
+  --mark-text: light-dark(#101827, #101827);
+  --text: light-dark(#16202f, #e6edf7);
+  --muted: light-dark(#4a5870, #9ba8be);
+  --accent: light-dark(#0a625a, #7edccc);
+  --ok: light-dark(#14603a, #66d7a0);
+  --warn: light-dark(#7d4a00, #f5bd68);
+  --bad: light-dark(#a82323, #f59a9a);
+  --violet: light-dark(#55389b, #d9cdf5);
+  --accent-solid: light-dark(#0a625a, #71d3c7);
+  --accent-hover: light-dark(#074a44, #a1eee1);
+  --on-accent: light-dark(#ffffff, #071b25);
+  --line: light-dark(#d3dce8, #2a3851);
+  --line-strong: light-dark(#75849b, #6b7a93);
+  --accent-line: light-dark(#0a625a, #76d6ca);
+  --glow: light-dark(#dcebf0, #173b4d);
+  --hover: light-dark(rgba(10, 98, 90, .07), rgba(86, 170, 164, .08));
+  --ring: light-dark(rgba(10, 98, 90, .16), rgba(112, 214, 207, .12));
+  --shadow: light-dark(rgba(22, 32, 47, .08), rgba(0, 0, 0, .12));
+  --overlay: light-dark(rgba(22, 32, 47, .45), rgba(0, 7, 13, .7));
+}

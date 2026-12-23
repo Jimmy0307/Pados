@@ -13,6 +13,7 @@ import { allIds, expandedSet, searchNodes, selectNode, selectedNode, toggleNode,
 import { goalClient, type GoalClient } from "./work-api";
 import type { GoalMapData, TaskText } from "./work-types";
 import { useAction, WorkFailed } from "./work-ui";
+import { StatusLabel } from "./status-label";
 
 type GoalMapViewProps = {
   auth: ControlAuth; onSessionLost?: (error: unknown) => void; project: { id: string; name: string }; data: GoalMapData; memory: MapMemory; onMemory: (memory: MapMemory) => void;
@@ -81,7 +82,7 @@ function GoalNodePanel({ node, busy, onOpen, onLink, onCreate }: GoalNodePanelPr
   const create = async (text: TaskText): Promise<boolean> => { const done = await onCreate(node, text, key.of([node.id, text])); if (done) { key.settle(); setAdding(null); } return done; };
   return <Section title={t("map.details")} testId="goal-map-detail">
     <h3 className="map-detail-title">{textOf(t, node.title)}</h3>
-    <dl className="work-facts"><div><dt>{t("map.status")}</dt><dd>{node.statusText ? textOf(t, node.statusText) : node.status}</dd></div>
+    <dl className="work-facts"><div><dt>{t("map.status")}</dt><dd>{node.statusText ? textOf(t, node.statusText) : <StatusLabel value={node.status} />}</dd></div>
       {node.blocking && <div><dt>{t("map.blocking")}</dt><dd>{textOf(t, node.blocking)}</dd></div>}
       {node.dependencies.length > 0 && <div><dt>{t("map.dependencies")}</dt><dd>{t("list.names", { names: node.dependencies.map((item) => textOf(t, item)) })}</dd></div>}</dl>
     <div className="product-actions"><button className="control-button product-primary" type="button" onClick={() => onOpen(node)}>{t("map.openItem")}</button>
