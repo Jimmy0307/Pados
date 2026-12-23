@@ -14,7 +14,7 @@ import { formatBytes } from "./resources";
 export function ImportSection({ access, status, changes, onDocuments }: { access: KnowledgeAccess; status: KnowledgeStatus; changes: number; onDocuments: () => void }): ReactElement {
   const t = useT();
   const { auth, project, onSessionLost } = access;
-  const jobs = useLoad(() => listJobs(auth, project), [auth, project, changes], onSessionLost);
+  const jobs = useLoad(() => listJobs(auth, project), [auth, project, changes], onSessionLost, { keep: true });
   const running = Boolean(jobs.data?.jobs.some(isOpen));
   const { reload } = jobs;
   useEffect(() => {
