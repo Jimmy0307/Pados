@@ -3,7 +3,9 @@
 A backup set is a directory with a dump of every configured PADOS database (operational, corpus and, if set, proof), a
 copy of the stored files and of the settings saved on the settings page, and `backup-manifest.json` with a SHA-256 for each file.
 
-**A set is not encrypted.** It holds the same private data as the installation: keep it on protected storage.
+**A set is not encrypted.** It holds the same private data as the installation: keep it on protected storage. Its checksums find
+damage, not forgery, and a restore runs the SQL in the dumps: restore only a set that nobody else could write to. Encrypted
+backups, keys and cold storage: `docs/operations/BACKUP_RESTORE.md`.
 
 ## Installed PADOS
 
@@ -27,10 +29,13 @@ switch, point these at the new names and directories, as far as you use them, an
   (`corpus-staging`);
 - saved settings: `PADOS_SETTINGS_FILE` (`owner-settings/settings.json`), or copy that file to its old place. An older set
   may not have it.
- A failed restore can leave the new, incomplete databases behind; the originals are
-unchanged.
 
-Stop PADOS first (`pados down`; `pados backup` refuses while it runs). Databases and files are read one after the
+A restore that fails removes what it created; one that is killed can leave the new, incomplete databases behind, and
+`pados doctor` names them. The originals are unchanged. A dump is copied into the new directory and checked there before
+PostgreSQL gets it, so the restore needs that much more space for a moment.
+
+Stop PADOS first (`pados down`). The backup refuses while the PADOS API answers at its configured address, also in a
+checkout; it does not see other programs that write, such as a compute node. Databases and files are read one after the
 other, so a change in between could leave parts that do not match.
 
 Not in the set: the configuration file, secrets, and project workspaces (`PADOS_PRODUCT_WORKSPACE_ROOT`: your source

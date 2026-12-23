@@ -10,6 +10,17 @@
   jobs leave the list after 14 days; a shortened list says so.
 - Stopping PADOS no longer waits for document imports; unfinished ones are reported as interrupted and can be retried.
 - Backups include the settings saved on the settings page (`owner-settings/settings.json`). Older backups still restore.
+- Restore gives PostgreSQL only bytes that were checked, also when the backup is exchanged while it runs. A readable backup
+  needs space for a second copy of its largest dump during the restore.
+- Moving a backup to cold storage makes the copy durable, checks the original again and deletes only the files of the
+  preview. `COPIED_ORIGINAL_KEPT` now has a `reason`. Junctions are no longer taken for backups.
+- `python -m pados.install backup` refuses while the PADOS API answers (`SERVICES_RUNNING`), also in a checkout. Passphrase
+  changes and moves of one backup exclude each other (`BACKUP_BUSY`).
+- On Windows the recovery key file is readable by your account only, whatever the folder allows.
+- Sign-in records: a new spool file and batch survive a power loss, a link in their place is refused, and only the short hash
+  of a session is ever written.
+- The traceback of a server that fails is redacted in the launcher's file as well. Storage cleanup no longer removes the empty
+  folder of a restore that is just starting.
 
 ### Project knowledge
 
