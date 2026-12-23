@@ -8,3 +8,5 @@ cli/NOTICE
 *.tgz
 node_modules/
 package-lock.json
+installer/build/
+installer/cache/
