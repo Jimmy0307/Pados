@@ -6,7 +6,8 @@ from pathlib import Path
 from typing import Any
 
 from pados.connectivity.storage import store_lock
-from pados.install import credentials, local_postgres
+from pados.install import credentials, data_work, local_postgres, postgres_users
+from pados.install.backup_errors import BackupError
 from pados.install.config_edit import update_config
 from pados.install.credentials import CredentialError
 from pados.install.envfile import is_managed, read_config
@@ -71,7 +72,18 @@ def _start(home: Path, values: dict[str, str]) -> dict[str, Any]:
     return {"status": "RUNNING", "started": not was_running, "port": port}
 
 
-def run(action: str, home: Path) -> dict[str, Any]:
+def _stop(home: Path) -> dict[str, Any]:
+    if postgres_users.living(home):
+        return {"managed": True, "status": "IN_USE"}
+    try:
+        with data_work.changing(home):
+            return {"managed": True, "status": "STOPPED" if local_postgres.cluster(home).stop() else "NOT_RUNNING"}
+    except BackupError:
+        return {"managed": True, "status": "IN_USE"}
+
+
+def run(action: str, home: Path, user: int | None = None) -> dict[str, Any]:
+    """``user``: the process that needs the server from ``start`` until ``stop``. While another one does, it is not stopped."""
     with store_lock(home / "state" / "postgres", timeout=_WAIT_SECONDS):
         if action == "create":
             return {"managed": True, **_create(home)}
@@ -79,10 +91,14 @@ def run(action: str, home: Path) -> dict[str, Any]:
         if not is_managed(values):
             return {"managed": False, "status": "NOT_MANAGED"}
         if action == "start":
+            if user:
+                postgres_users.add(home, user)
             return {"managed": True, **_start(home, values)}
-        cluster = local_postgres.cluster(home)
         if action == "stop":
-            return {"managed": True, "status": "STOPPED" if cluster.stop() else "NOT_RUNNING"}
+            if user:
+                postgres_users.remove(home, user)
+            return _stop(home)
+        cluster = local_postgres.cluster(home)
         process = cluster.process()
         return {"managed": True, "status": "RUNNING" if process else "NOT_RUNNING", "port": process[1] if process else None,
                 "version": cluster.programs.manifest()["postgresql"]["version"]}

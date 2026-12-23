@@ -8,10 +8,8 @@ fixed main revisions its own graph asks for, and then that graph (docs/product/Q
 """
 from __future__ import annotations
 
-import os
 import re
 import subprocess
-import sys
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from enum import StrEnum
@@ -22,6 +20,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
 from pados.config import PROOF_REVISION_HEAD, Settings, lane_settings
+from pados.install import data_work
 
 _DATABASE_NAME = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 MAIN_GRAPH, PROOF_GRAPH = "alembic.ini", "alembic_p6_19b.ini"
@@ -262,9 +261,7 @@ def create_missing_databases(settings: Settings) -> list[str]:
 def _upgrade_lane(lane: Lane, base: Path) -> subprocess.CompletedProcess[str]:
     """Every graph of the lane, in order; the first failure ends it."""
     for graph, revision in lane.steps:
-        completed = subprocess.run(
-            [sys.executable, "-B", "-m", "alembic", "-c", str(base / graph), "upgrade", revision],
-            cwd=base, env={**os.environ, "PADOS_DB_NAME": lane.database}, capture_output=True, text=True, check=False, timeout=600)
+        completed = data_work.migrate(base, graph, revision, lane.database)
         if completed.returncode != 0:
             break
     return completed

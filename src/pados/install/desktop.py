@@ -20,11 +20,12 @@ from pathlib import Path
 from typing import Any
 
 from pados.connectivity.storage import StoreLockTimeout, store_lock
-from pados.install import control_token, credentials, desktop_data, desktop_texts, local_postgres
+from pados.install import control_token, credentials, desktop_data, desktop_texts, home_marker, local_postgres
 from pados.install.config_edit import update_config
 from pados.install.desktop_page import ProgressPage
 from pados.install.envfile import ConfigFileError, read_config
 from pados.install.home import config_file, resolve_home
+from pados.install.lifecycle_lock import LifecycleBusy, lifecycle
 
 RECORD = "install.txt"
 PAGE = "/ui/operator.html"
@@ -32,7 +33,10 @@ DEFAULT_PORT = 8088
 ORIGINS_KEY = "PADOS_IDENTITY_ALLOWED_ORIGINS"
 _COMMAND_SECONDS = 5 * 3600  # a backup before an update can take long
 _OTHER_START_SECONDS = 900.0
+_STOP_SECONDS = 30.0
 _NEVER_FINISHED = frozenset({"DATABASE_MISSING", "MIGRATIONS_PENDING"})
+# 1 stays for a program that could not run at all: the uninstaller must tell the two apart (packages/installer/pados.nsi).
+EXIT_CODES = {"KEPT": 3, "FAILED": 4}
 Step = Callable[[str], None]
 
 
@@ -48,6 +52,9 @@ class Program:
     """The program folder that the installer or the portable ZIP made."""
 
     root: Path
+
+    def starter(self) -> Path:
+        return self.root / "cli" / "bin" / "pados.js"
 
     def record(self) -> dict[str, str]:
         """``key=value`` lines in UTF-16, as the installer writes them. The portable ZIP has none."""
@@ -70,7 +77,7 @@ class Program:
     def pados(self, home: Path, *arguments: str) -> dict[str, Any]:
         """Run one ``pados`` command; its JSON answer, or ``DesktopError`` with the code that it gave."""
         node = self.root / "node" / ("node.exe" if os.name == "nt" else "node")
-        command = [str(node), str(self.root / "cli" / "bin" / "pados.js"), *arguments, "--json", "--non-interactive"]
+        command = [str(node), str(self.starter()), *arguments, "--json", "--non-interactive"]
         try:
             done = subprocess.run(command, cwd=self.root, env=self.environment(home), stdin=subprocess.DEVNULL, capture_output=True,
                                   timeout=_COMMAND_SECONDS, check=False, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -85,9 +92,10 @@ class Program:
 def this_program() -> Program:
     """``<root>/package/runtime/python/pythonw.exe`` runs this module; nothing from the environment names the folder."""
     root = Path(sys.executable).resolve().parents[3]
-    if not (root / "cli" / "bin" / "pados.js").is_file():
+    program = Program(root)
+    if not program.starter().is_file():
         raise DesktopError("NOT_AN_INSTALLATION")
-    return Program(root)
+    return program
 
 
 def _digest(manifest: Path) -> str | None:
@@ -137,17 +145,21 @@ def update(program: Program, home: Path, ask: Callable[[str], bool]) -> str | No
     return None
 
 
-def start(program: Program, home: Path) -> str:
-    """Start PADOS and return its address. A first setup that was interrupted is finished here."""
+def start(program: Program, home: Path, ask: Callable[[str], bool]) -> tuple[str, str | None]:
+    """Start PADOS: its address, and what it had to repair first. A first setup that was interrupted is finished here; later
+    a missing database is an error and never replaced by an empty one, and older data is migrated only after a yes."""
     values = read_config(config_file(home))
     if not values.get(control_token.HASH_KEY):
         control_token.rotate(home)
     for _ in range(3):
         try:
-            return str(program.pados(home, "up", "--timeout", "240")["endpoint"])
+            answer = program.pados(home, "up", "--timeout", "240")
+            return str(answer["endpoint"]), "UPDATE_INTERRUPTED" if answer.get("recovered") else None
         except DesktopError as error:
-            if error.code in _NEVER_FINISHED:
+            if error.code in _NEVER_FINISHED and home_marker.setup_unfinished(home):
                 program.pados(home, "init", "--create-databases", "--yes")  # never migrates data that exists
+            elif error.code == "MIGRATIONS_PENDING" and ask("migrate.question"):
+                program.pados(home, "update", "--migrate")  # with a checked backup first
             elif error.code == "PORT_IN_USE" and not values.get("PADOS_REMOTE_CONFIG"):
                 _change_port(home, values)
             else:
@@ -183,6 +195,7 @@ def page_address(endpoint: str, home: Path) -> str:
 def bring_up(program: Program, home: Path, step: Step, ask: Callable[[str], bool]) -> tuple[str, str | None]:
     """Everything between the click and the running program: (address, code of an update that did not work)."""
     try:
+        home_marker.claim(home)
         with store_lock(home / "state" / "desktop", timeout=_OTHER_START_SECONDS):
             problem = None
             if not config_file(home).is_file():
@@ -192,8 +205,10 @@ def bring_up(program: Program, home: Path, step: Step, ask: Callable[[str], bool
                 step("update")
                 program.pados(home, "down")
                 problem = update(program, home, ask)
+            home_marker.register(home, program.root)
             step("start")
-            return start(program, home), problem
+            address, repaired = start(program, home, ask)
+            return address, problem or repaired
     except StoreLockTimeout:
         raise DesktopError("ANOTHER_START_RUNS") from None
 
@@ -209,7 +224,7 @@ def cmd_open(program: Program, options: argparse.Namespace) -> dict[str, Any]:
         try:
             endpoint, problem = bring_up(program, home, page.step, ask)
             page.finish(page_address(endpoint, home), problem)
-        except (DesktopError, ConfigFileError, credentials.CredentialError, OSError) as error:
+        except (DesktopError, ConfigFileError, credentials.CredentialError, ValueError, OSError) as error:
             code = getattr(error, "code", type(error).__name__)
             page.fail(str(code), getattr(error, "detail", ""), str(home / "logs"))
             return {"status": "FAILED", "code": str(code)}
@@ -237,20 +252,43 @@ def cmd_status(program: Program, options: argparse.Namespace) -> dict[str, Any]:
 
 
 def cmd_stop(program: Program, options: argparse.Namespace) -> dict[str, Any]:
+    """Not under a start or an update of the launcher: it is waited for, and after a while this refuses."""
     home = program.home()
-    if not home.is_dir():
+    if home_marker.read(home) is None and not config_file(home).is_file():
         return {"status": "NOT_SET_UP"}
     desktop_data.ask_pages_to_end(home)
-    program.pados(home, "down")
+    try:
+        with store_lock(home / "state" / "desktop", timeout=_STOP_SECONDS):
+            answer = program.pados(home, "down")
+    except StoreLockTimeout:
+        raise DesktopError("PADOS_BUSY") from None
+    if answer.get("database") == "IN_USE":
+        raise DesktopError("DATABASE_IN_USE")
     return {"status": "STOPPED"}
+
+
+def _still_used(program: Program, home: Path) -> list[str]:
+    """Other installations of this account that work with the same data."""
+    return [str(root) for root in home_marker.others(home, program.root)
+            if Program(root).starter().is_file() and Program(root).home() == home]
 
 
 def cmd_delete_data(program: Program, options: argparse.Namespace) -> dict[str, Any]:
     if not options.yes:
         raise DesktopError("CONSENT_REQUIRED")
-    if program.home().is_dir():
-        cmd_stop(program, options)
-    return {"status": "DELETED", "left": desktop_data.delete(program.home())}
+    home = program.home()
+    if not home.exists():
+        return {"status": "DELETED", "left": []}
+    if home_marker.read(home) is None:
+        return {"status": "KEPT", "code": desktop_data.NotAPadosHome.code, "home": str(home)}
+    others = _still_used(program, home)
+    if others:
+        return {"status": "KEPT", "code": "DATA_USED_BY_ANOTHER_INSTALLATION", "others": others, "home": str(home)}
+    cmd_stop(program, options)
+    with lifecycle(home, wait=_STOP_SECONDS):
+        if (home / "state" / "services.json").exists():
+            raise DesktopError("PADOS_BUSY")  # started again in this moment
+        return {"status": "DELETED", "left": desktop_data.delete(home)}
 
 
 COMMANDS: Mapping[str, Callable[[Program, argparse.Namespace], dict[str, Any]]] = {
@@ -273,13 +311,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     options = parser.parse_args(argv)
     try:
         result = COMMANDS[options.command](this_program(), options)
-    except (DesktopError, ConfigFileError, credentials.CredentialError, ValueError, OSError) as error:
+    except (DesktopError, ConfigFileError, credentials.CredentialError, LifecycleBusy, ValueError, OSError) as error:
         result = {"status": "FAILED", "code": str(getattr(error, "code", type(error).__name__)), "detail": getattr(error, "detail", "")}
     if options.json:
         sys.stdout.write(json.dumps(result, sort_keys=True) + "\n")
     elif not options.quiet and options.command in {"status", "stop"}:
         desktop_texts.show(result)
-    return 1 if result["status"] == "FAILED" else 0
+    return EXIT_CODES.get(result["status"], 0)
 
 
 if __name__ == "__main__":

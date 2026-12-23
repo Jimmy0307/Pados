@@ -104,15 +104,14 @@ def remove_command(name: Annotated[str, typer.Argument(help="A name from: pados 
 
 def rotate_database(home: Path) -> None:
     """The server must run for it, so it is started if necessary and stopped again."""
-    began = postgres_cli.run("start", home)
+    began = postgres_cli.run("start", home, os.getpid())
     if not began["managed"]:
         raise CredentialError("DATABASE_NOT_MANAGED")
     try:
         store = credentials.store_for(home)
         local_postgres.cluster(home).rotate_password(store, began["port"], store.get(credentials.DATABASE) or "")
     finally:
-        if began["started"]:
-            postgres_cli.run("stop", home)
+        postgres_cli.run("stop", home, os.getpid())
 
 
 @secret_app.command("rotate")

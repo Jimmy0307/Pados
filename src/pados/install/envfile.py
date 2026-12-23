@@ -100,6 +100,8 @@ def apply_config(values: Mapping[str, str], environ: MutableMapping[str, str]) -
         if key not in environ or key in fixed:
             environ[key] = value
             applied.append(key)
+    if fixed:  # libpq, also in pg_dump and pg_restore: never answer a server that asks for the password itself
+        environ["PGREQUIREAUTH"] = "scram-sha-256"
     _resolve_password(environ)
     return tuple(applied)
 

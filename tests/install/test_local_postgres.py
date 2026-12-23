@@ -6,6 +6,10 @@ from __future__ import annotations
 import os
 import shutil
 import socket
+import struct
+import subprocess
+import sys
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -13,8 +17,9 @@ import psutil
 import psycopg
 import pytest
 
-from pados.install import credentials, local_postgres
+from pados.install import credentials, envfile, local_postgres, postgres_cli, postgres_users
 from pados.install.credentials import FileStore
+from pados.install.home import config_file, ensure_layout
 from pados.install.local_postgres import Cluster, Component, PostgresError
 
 BUILT = Path(__file__).resolve().parents[2] / "packages" / "installer" / "build" / "postgres"
@@ -70,6 +75,77 @@ def test_a_lock_file_of_another_program_is_not_our_server(tmp_path: Path) -> Non
     assert cluster.process() is None and cluster.stop() is False
 
 
+class CleartextServer:
+    """Another program on the port that asks for the password itself, as in the review of the first delivery."""
+
+    def __init__(self) -> None:
+        self.received: list[str] = []
+        self._server = socket.socket()
+        self._server.bind(("127.0.0.1", 0))
+        self._server.listen()
+        self.port = int(self._server.getsockname()[1])
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self) -> None:
+        while True:
+            client, _ = self._server.accept()
+            try:
+                self._ask(client)
+            except (OSError, struct.error):
+                pass
+            client.close()
+
+    def _ask(self, client: socket.socket) -> None:
+        def body() -> bytes:
+            return client.recv(int(struct.unpack("!I", client.recv(4))[0]) - 4)
+
+        while body()[:4] in (struct.pack("!I", 80877103), struct.pack("!I", 80877104)):  # TLS, GSS
+            client.sendall(b"N")
+        client.sendall(b"R" + struct.pack("!II", 8, 3))
+        if client.recv(1) == b"p":
+            self.received.append(body().rstrip(b"\0").decode())
+
+
+def test_a_program_on_the_port_never_gets_the_password(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    server, store = CleartextServer(), credentials.file_store(tmp_path)
+    store.set(credentials.DATABASE, "SYNTHETIC-DB-PASSWORD")
+    with pytest.raises(PostgresError, match="POSTGRES_NOT_ANSWERING"):  # not "wrong password", which would renew it
+        Cluster(tmp_path, Component(tmp_path)).accepts(server.port, "SYNTHETIC-DB-PASSWORD")
+    with pytest.raises((PostgresError, psycopg.Error)):
+        Cluster(tmp_path, Component(tmp_path)).rotate_password(store, server.port, "SYNTHETIC-DB-PASSWORD")
+    environment = {**os.environ}
+    environment.pop("PGREQUIREAUTH", None)
+    envfile.apply_config({"PADOS_DB_MANAGED": "true"}, environment)
+    assert environment["PGREQUIREAUTH"] == "scram-sha-256"
+    monkeypatch.setenv("PGREQUIREAUTH", environment["PGREQUIREAUTH"])  # the engine, Alembic, pg_dump and pg_restore
+    with pytest.raises(psycopg.OperationalError):
+        psycopg.connect(host="127.0.0.1", port=server.port, user="pados", password="SYNTHETIC-DB-PASSWORD", dbname="x", connect_timeout=5)
+    assert server.received == []
+
+
+@needs_component
+def test_pg_dump_does_not_give_the_password_away(monkeypatch: pytest.MonkeyPatch) -> None:
+    server = CleartextServer()
+    command = [str(BUILT / "bin" / "pg_dump.exe"), "-h", "127.0.0.1", "-p", str(server.port), "-U", "pados", "x"]
+    for expected, extra in ((["SYNTHETIC"], {}), ([], {"PGREQUIREAUTH": "scram-sha-256"})):
+        server.received.clear()
+        subprocess.run(command, env={**os.environ, "PGPASSWORD": "SYNTHETIC", **extra}, capture_output=True, timeout=60, check=False)
+        assert server.received == expected
+
+
+def test_a_server_in_use_is_not_stopped(tmp_path: Path) -> None:
+    ensure_layout(tmp_path)
+    config_file(tmp_path).write_text("PADOS_DB_MANAGED=true\n", encoding="utf-8")
+    other = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+    postgres_users.add(tmp_path, other.pid)
+    try:
+        assert postgres_cli.run("stop", tmp_path)["status"] == "IN_USE"
+    finally:
+        other.kill()
+        other.wait()
+    assert postgres_users.living(tmp_path) == []  # it ended without saying so
+
+
 @pytest.fixture(scope="module", params=["plain", "with space 使用者"])
 def made(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[Cluster, FileStore]]:
     folder = tmp_path_factory.mktemp("pg") / str(request.param)
@@ -116,6 +192,18 @@ def test_only_the_role_of_pados_gets_in_and_it_is_no_superuser(made: tuple[Clust
             _connect(cluster, store, port, **wrong)
     assert {item.laddr.ip for item in psutil.Process(cluster.process()[0]).net_connections() if item.status == "LISTEN"} \
         == {"127.0.0.1"}  # type: ignore[index]
+
+
+@needs_component
+def test_what_a_killed_setup_left_is_cleaned_up(tmp_path: Path) -> None:
+    cluster, store = Cluster(tmp_path, Component(BUILT)), credentials.file_store(tmp_path)
+    left = tmp_path / "data" / "postgres"
+    (left / "new-0123abcd" / "base").mkdir(parents=True)
+    (left / "new-0123abcd.key").write_text("first password", encoding="ascii")
+    (left / "new-things of the owner").mkdir()
+    cluster.create(store, local_postgres.free_port())
+    assert sorted(path.name for path in left.iterdir()) == sorted([cluster.data.name, "new-things of the owner"])
+    cluster.stop()
 
 
 @needs_component

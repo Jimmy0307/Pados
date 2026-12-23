@@ -135,10 +135,29 @@ function startApi(home, runtime, endpoint, env = process.env) {
   const state = {
     schema: 'pados.cli.services.v1', service: 'api', pid: child.pid, instance_id: instanceId,
     started_at: new Date().toISOString(), runtime_version: runtime.version, endpoint: endpoint.base,
-    logs: { stdout: stdoutLog, stderr: stderrLog },
+    logs: { stdout: stdoutLog, stderr: stderrLog }, proves: canProve(runtime),
   };
   writeState(home, state);
   return state;
+}
+
+// Whether this version answers GET /health/instance (src/pados/install/serve.py).
+function canProve(runtime) {
+  try {
+    return fs.readFileSync(path.join(runtime.appDir, 'src', 'pados', 'install', 'serve.py'), 'utf8').includes('/health/instance');
+  } catch {
+    return false;
+  }
+}
+
+// Another program could have taken the port. Only our server knows the instance id, so nothing secret is sent before this.
+async function isInstance(state) {
+  if (!state.proves) return true;
+  const challenge = crypto.randomBytes(24).toString('hex');
+  const answer = await getJson(`${state.endpoint}/health/instance?challenge=${challenge}`);
+  const expected = crypto.createHmac('sha256', state.instance_id).update(challenge).digest();
+  const given = Buffer.from(String((answer.json && answer.json.proof) || ''), 'hex');
+  return given.length === expected.length && crypto.timingSafeEqual(given, expected);
 }
 
 async function waitHealthy(state, { timeoutMs = 90000, intervalMs = 500 } = {}) {
@@ -147,7 +166,7 @@ async function waitHealthy(state, { timeoutMs = 90000, intervalMs = 500 } = {}) 
   while (Date.now() < deadline) {
     if (!isAlive(state.pid)) return { healthy: false, exited: true, last };
     last = await getJson(`${state.endpoint}/health`);
-    if (last.ok && last.status === 200 && last.json && last.json.status === 'ok') return { healthy: true, last };
+    if (last.ok && last.status === 200 && last.json && last.json.status === 'ok' && await isInstance(state)) return { healthy: true, last };
     await sleep(intervalMs);
   }
   return { healthy: false, exited: false, last };
@@ -205,7 +224,7 @@ async function stopApi(home, { lookup = commandLineOf } = {}) {
 }
 
 module.exports = {
-  dropOldStartLogs,
+  dropOldStartLogs, isInstance,
   stopProcess,
   readState, writeState, clearState, commandLineOf, isOwned, portIsFree, getJson, startApi, waitHealthy,
   stopApi, isAlive, sleep,

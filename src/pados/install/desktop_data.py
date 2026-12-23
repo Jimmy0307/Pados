@@ -3,14 +3,23 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 from pathlib import Path
 
-from pados.install import credentials
-from pados.install.home import LAYOUT, config_file
-from pados.install.update_safety import FOLDER as BACKUPS
+from pados.install import credentials, home_marker
+from pados.install.home import config_file
 
-_OURS = (*LAYOUT, BACKUPS)
+# Folders that hold nothing but what the program can make again.
+_WHOLE = ("runtime", "cache", "state")
+# What PADOS makes in the folders where the owner may keep something, too. Everything else stays.
+_MADE = {
+    "config": r"pados\.env|pados\.env\.before-.+|\.pados\.env\..+\.tmp|storage-profile\.json|control\.token|remote\.json|activation\.json|"
+              r"credentials|credential-names",
+    "data": r"postgres|artifacts|corpus|local|workspace|objects|remote|restored-\d{14}",
+    "logs": r"postgres-setup\.log|(start|api|pados)-.+\.log",
+    "backups": r"before-update-\d{14}-from-.+",
+}
 
 
 class NotAPadosHome(ValueError):
@@ -31,23 +40,47 @@ def _is_link(path: Path) -> bool:
     return path.is_symlink() or path.is_junction()
 
 
+def _remove(path: Path) -> None:
+    """A link is removed, never what it points to."""
+    if _is_link(path):
+        os.rmdir(path) if path.is_junction() else path.unlink()
+    elif path.is_dir():
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def _clear(folder: Path, made: str) -> None:
+    if _is_link(folder):
+        _remove(folder)
+        return
+    if not folder.is_dir():
+        return
+    for path in list(folder.iterdir()):
+        if re.fullmatch(made, path.name):
+            _remove(path)
+    if not any(folder.iterdir()):
+        folder.rmdir()
+
+
 def delete(home: Path) -> list[str]:
-    """Delete the data of this installation and its entries in the credential store. Only folders that PADOS makes, and
-    only where a PADOS configuration is; a link is removed, never what it points to. Returns what stayed."""
+    """Delete the data of this installation and its entries in the credential store: only in a folder that PADOS made
+    itself, and only what PADOS makes there. Returns what stayed; the mark then stays, too."""
     if not home.exists():
         return []
-    if _is_link(home) or not (config_file(home).is_file() or (home / "data" / "postgres").is_dir()):
+    if _is_link(home) or home_marker.read(home) is None:
         raise NotAPadosHome(NotAPadosHome.code)
+    config_file(home).unlink(missing_ok=True)  # first: half-deleted data is never started again
     store = credentials.store_for(home)
     for name in store.names():
         store.remove(name)
-    for name in _OURS:
-        folder = home / name
-        if _is_link(folder):
-            os.rmdir(folder) if folder.is_junction() else folder.unlink()
-        elif folder.is_dir():
-            shutil.rmtree(folder)
-    left = sorted(path.name for path in home.iterdir())
+    for name, made in _MADE.items():
+        _clear(home / name, made)
+    for name in _WHOLE:
+        _remove(home / name)
+    left = sorted(path.relative_to(home).as_posix() for folder in home.iterdir() if folder.name != home_marker.MARKER
+                  for path in (folder.iterdir() if folder.name in _MADE and not _is_link(folder) else (folder,)))
     if not left:
+        (home / home_marker.MARKER).unlink()
         home.rmdir()
     return left

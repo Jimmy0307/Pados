@@ -42,6 +42,7 @@ MANAGED_KEY = "PADOS_DB_MANAGED"
 MANIFEST = "component.json"
 ROLE = "pados"
 HOST = "127.0.0.1"
+AUTHENTICATION = "scram-sha-256"  # the only one our server asks for; another program on the port may ask for the password itself
 PASSWORD_REF = credentials.REF_PREFIX + credentials.DATABASE
 _SECONDS = 120
 _SCRAM_ROUNDS = 4096
@@ -228,6 +229,7 @@ class Cluster:
         if older:
             raise PostgresError("POSTGRES_OTHER_VERSION_PRESENT", ",".join(older))
         self.data.parent.mkdir(parents=True, exist_ok=True)
+        self._remove_unfinished()
         staging = self.data.parent / f"new-{secrets.token_hex(4)}"
         superuser = credentials.new_secret()  # used for the next seconds only and never stored
         secret_file = staging.with_name(staging.name + ".key")
@@ -253,6 +255,17 @@ class Cluster:
             shutil.rmtree(staging, ignore_errors=True)
             raise
 
+    def _remove_unfinished(self) -> None:
+        """What a killed ``create`` left beside the place of the cluster: a server that may run, its files, its first key."""
+        for path in sorted(self.data.parent.glob("new-*")):
+            if not re.fullmatch(r"new-[0-9a-f]{8}(\.key)?", path.name):
+                continue
+            if path.is_dir():
+                self._stop(path, "immediate")
+                shutil.rmtree(path, ignore_errors=True)
+            else:
+                path.unlink(missing_ok=True)
+
     def _make_role(self, directory: Path, store: CredentialStore, superuser: str, port: int) -> None:
         import psycopg
         from psycopg import sql
@@ -262,11 +275,11 @@ class Cluster:
         try:
             for database, statements in (("postgres", _UTF8_TEMPLATES), ("template1", _UTF8_MAINTENANCE)):
                 with psycopg.connect(host=HOST, port=port, user="postgres", password=superuser, dbname=database,
-                                     autocommit=True, connect_timeout=10) as connection:
+                                     autocommit=True, connect_timeout=10, require_auth=AUTHENTICATION) as connection:
                     for statement in statements:
                         connection.execute(sql.SQL(statement))
             with psycopg.connect(host=HOST, port=port, user="postgres", password=superuser, dbname="postgres",
-                                 autocommit=True, connect_timeout=10) as connection:
+                                 autocommit=True, connect_timeout=10, require_auth=AUTHENTICATION) as connection:
                 connection.execute(sql.SQL("CREATE ROLE {} LOGIN CREATEDB NOSUPERUSER PASSWORD {}").format(
                     sql.Identifier(ROLE), sql.Literal(scram_verifier(password))))
         except psycopg.Error:
@@ -357,7 +370,8 @@ class Cluster:
         import psycopg
 
         try:
-            with psycopg.connect(host=HOST, port=port, user=ROLE, password=password, dbname="postgres", connect_timeout=10):
+            with psycopg.connect(host=HOST, port=port, user=ROLE, password=password, dbname="postgres", connect_timeout=10,
+                                 require_auth=AUTHENTICATION):
                 return True
         except psycopg.OperationalError as error:
             if "authentication failed" in str(error).casefold() or getattr(error, "sqlstate", None) in {"28P01", "28000"}:
@@ -372,7 +386,7 @@ class Cluster:
         password = credentials.new_secret()
         try:
             with psycopg.connect(host=HOST, port=port, user=ROLE, password=current, dbname="postgres", autocommit=True,
-                                 connect_timeout=10) as connection:
+                                 connect_timeout=10, require_auth=AUTHENTICATION) as connection:
                 connection.execute(sql.SQL("ALTER ROLE {} PASSWORD {}").format(sql.Identifier(ROLE),
                                                                               sql.Literal(scram_verifier(password))))
         except psycopg.Error:

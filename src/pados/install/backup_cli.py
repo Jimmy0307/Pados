@@ -37,6 +37,7 @@ def add_arguments(saved: argparse.ArgumentParser, restored: argparse.ArgumentPar
     what = restored.add_mutually_exclusive_group(required=True)
     what.add_argument("--from", dest="source", default=None, help="the backup")
     what.add_argument("--switch-back", action="store_true", help="use again what was used before --activate")
+    restored.add_argument("--original", action="store_true", help="with --switch-back: what was used before the first --activate")
     restored.add_argument("--activate", action="store_true", help="use the restored copy; what was used before is kept")
     restored.add_argument("--suffix", default=None, help="databases are created as <name>_<suffix>")
     restored.add_argument("--files-to", default=None, help="a new directory for the stored files")
@@ -142,7 +143,7 @@ def run_restore(args: argparse.Namespace, settings_of: SettingsOf) -> dict[str, 
     refuse_while_running(settings)
     home = resolve_home()
     if args.switch_back:
-        return {**activation.switch_back(home), "next": "Start PADOS: pados up"}
+        return {**activation.switch_back(home, original=args.original), "next": "Start PADOS: pados up"}
     suffix, folder = activation.default_targets(home)
     result = _restore(args, settings, args.suffix or suffix, Path(args.files_to) if args.files_to else folder)
     schema = activation.prepare(settings, result["databases"])

@@ -2,6 +2,7 @@
 // pados doctor / up / down / status: thin launchers over the PADOS runtime's own checks and Core's API.
 
 const fs = require('node:fs');
+const path = require('node:path');
 const { PadosError } = require('../errors');
 const { layout } = require('../home');
 const { stopDatabase, startDatabase, withDatabase } = require('../database');
@@ -9,6 +10,8 @@ const { activeRuntime, runPython, tail } = require('../runtime');
 const { databaseCode } = require('../database-codes');
 const { effectiveEndpoint } = require('../config');
 const { renderDoctor, write } = require('../output');
+const { withLifecycle } = require('../lifecycle-lock');
+const recovery = require('../recovery');
 const services = require('../services');
 
 const LANE_BLOCKERS = [
@@ -32,7 +35,7 @@ async function doctorReport(ctx, runtime, args) {
   try {
     return await withDatabase(ctx, runtime, () => runPython(runtime, ctx.home, args, { env: ctx.env }).json);
   } catch (error) {
-    if (!(error instanceof PadosError) || error.code !== 'PRIVATE_DATABASE_FAILED') throw error;
+    if (!(error instanceof PadosError) || !['PRIVATE_DATABASE_FAILED', 'UPDATE_NOT_FINISHED'].includes(error.code)) throw error;
     const report = doctorBlockedWithoutRuntime(ctx.home, error);
     return { ...report, areas: report.areas.map((area) => ({ ...area, area: 'database' })) };
   }
@@ -67,34 +70,44 @@ function laneBlocker(check) {
 
 async function up(ctx) {
   requireInitialized(ctx.home);
+  return withLifecycle(ctx, 'up', () => start(ctx));
+}
+
+function report(ctx, result, lines) {
+  write(ctx.json ? JSON.stringify(result, null, 2) : lines.join('\n'));
+  return 0;
+}
+
+async function start(ctx) {
+  const recovered = await recovery.recover(ctx);
+  if (recovered === 'NO_BACKUP') {
+    throw new PadosError('UPDATE_NOT_UNDONE', { cause: 'An update without a backup was interrupted.', action: 'pados update --migrate (it continues), or restore your own backup' });
+  }
   const runtime = activeRuntime(ctx.home, ctx.env);
   const endpoint = effectiveEndpoint(ctx.home, ctx.env);
   const existing = services.readState(ctx.home);
-  const database = startDatabase(ctx, runtime);
+  startDatabase(ctx, runtime);
   if (existing && services.isOwned(existing)) {
+    if (!(await services.isInstance(existing))) throw new PadosError('API_NOT_ANSWERING');
     const health = await services.getJson(`${existing.endpoint}/health`);
-    const result = { status: 'ALREADY_RUNNING', pid: existing.pid, endpoint: existing.endpoint, health: health.json };
-    write(ctx.json ? JSON.stringify(result, null, 2) : `PADOS is already running (pid ${existing.pid}). UI: ${existing.endpoint}/ui/operator.html`);
-    return 0;
+    return report(ctx, { status: 'ALREADY_RUNNING', pid: existing.pid, endpoint: existing.endpoint, health: health.json },
+      [`PADOS is already running (pid ${existing.pid}). UI: ${existing.endpoint}/ui/operator.html`]);
   }
   if (existing) services.clearState(ctx.home);
   let state;
   try {
     state = await startChecked(ctx, runtime, endpoint);
   } catch (error) {
-    if (database.started) stopDatabase(ctx, runtime);
+    stopDatabase(ctx, runtime);
     throw error;
   }
+  fs.rmSync(path.join(layout(ctx.home).state, 'setup-unfinished'), { force: true }); // from now on a missing database is an error
   const result = { status: 'RUNNING', pid: state.pid, endpoint: state.endpoint, ui: `${state.endpoint}/ui/operator.html`,
-    api_docs: `${state.endpoint}/docs`, runtime_version: state.runtime_version, logs: state.logs };
-  if (ctx.json) write(JSON.stringify(result, null, 2));
-  else {
-    write(`PADOS is running (pid ${state.pid}, runtime ${state.runtime_version}).`);
-    write(`UI:  ${result.ui}`);
-    write(`API: ${result.api_docs}`);
-    write('Stop with: pados down');
-  }
-  return 0;
+    api_docs: `${state.endpoint}/docs`, runtime_version: state.runtime_version, logs: state.logs, recovered };
+  return report(ctx, result, [
+    ...(recovered ? ['An update had been interrupted. PADOS put your data back as it was before that update.'] : []),
+    `PADOS is running (pid ${state.pid}, runtime ${state.runtime_version}).`, `UI:  ${result.ui}`, `API: ${result.api_docs}`,
+    'Stop with: pados down']);
 }
 
 // Checks the databases and the port, starts the API and waits until it is healthy. A failed start leaves nothing running.
@@ -124,28 +137,33 @@ function stopOwnDatabase(ctx) {
   try {
     runtime = activeRuntime(ctx.home, ctx.env);
   } catch {
-    return; // no runtime: nothing of ours can be running
+    return null; // no runtime: nothing of ours can be running
   }
-  stopDatabase(ctx, runtime);
+  return stopDatabase(ctx, runtime).status || null;
 }
 
+const DATABASE_IN_USE = 'The database still serves another PADOS command and stops when that has finished.';
+
 async function down(ctx) {
+  return withLifecycle(ctx, 'down', () => stop(ctx));
+}
+
+async function stop(ctx) {
   let result;
   try {
     result = await services.stopApi(ctx.home);
   } catch (error) {
     if (error instanceof PadosError && error.code === 'NOT_RUNNING') {
-      stopOwnDatabase(ctx);
-      write(ctx.json ? JSON.stringify({ status: 'NOT_RUNNING' }) : 'PADOS is not running (nothing to stop).');
-      return 0;
+      const database = stopOwnDatabase(ctx);
+      return report(ctx, { status: 'NOT_RUNNING', database },
+        ['PADOS is not running (nothing to stop).', ...(database === 'IN_USE' ? [DATABASE_IN_USE] : [])]);
     }
     throw error;
   }
-  stopOwnDatabase(ctx);
-  const status = result.stale ? 'STALE_RECORD_CLEARED' : 'STOPPED';
-  write(ctx.json ? JSON.stringify({ status, ...result }, null, 2)
-    : (result.stale ? `No PADOS process was running (stale record for pid ${result.pid} cleared).` : `PADOS stopped (pid ${result.pid}).`));
-  return 0;
+  const database = stopOwnDatabase(ctx);
+  return report(ctx, { status: result.stale ? 'STALE_RECORD_CLEARED' : 'STOPPED', ...result, database }, [
+    result.stale ? `No PADOS process was running (stale record for pid ${result.pid} cleared).` : `PADOS stopped (pid ${result.pid}).`,
+    ...(database === 'IN_USE' ? [DATABASE_IN_USE] : [])]);
 }
 
 async function status(ctx) {

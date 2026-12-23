@@ -6,6 +6,8 @@ the same Core API on the same loopback origin. Binding is checked by Core's ``as
 """
 from __future__ import annotations
 
+import hmac
+import os
 import threading
 import time
 from pathlib import Path
@@ -14,6 +16,7 @@ from typing import Any
 from pados.install.database import app_root
 
 UI_MOUNT = "/ui"
+MAX_CHALLENGE = 128
 # Written by the launcher (`pados down`) with the instance id; the matching server shuts down gracefully (RC2 UX-2).
 STOP_FILE = Path("state") / "api.stop"
 
@@ -23,12 +26,25 @@ def ui_directory(root: Path | None = None) -> Path | None:
     return candidate if (candidate / "index.html").is_file() else None
 
 
-def create_app() -> Any:
+def instance_proof(instance_id: str, challenge: str) -> str:
+    """Shows the launcher that this is the server it started, and not another program that took the port."""
+    return hmac.new(instance_id.encode(), challenge.encode(), "sha256").hexdigest()
+
+
+def create_app(instance_id: str = "") -> Any:
+    from fastapi import HTTPException
     from fastapi.staticfiles import StaticFiles
 
     from pados.api.app import create_app as create_core_app
 
     application = create_core_app()
+    if instance_id:
+        def prove(challenge: str) -> dict[str, str]:
+            if len(challenge) > MAX_CHALLENGE:
+                raise HTTPException(status_code=422)
+            return {"proof": instance_proof(instance_id, challenge)}
+
+        application.add_api_route("/health/instance", prove, methods=["GET"], include_in_schema=False)
     ui = ui_directory()
     if ui is not None:
         application.mount(UI_MOUNT, StaticFiles(directory=ui, html=True), name="pados-ui")
@@ -84,9 +100,13 @@ def run(instance_id: str, home: Path | None = None) -> None:
     """Run in the foreground; ``instance_id`` is on the command line so the launcher can verify identity."""
     from pados.config import get_settings
     from pados.control.security import assert_localhost_binding
+    from pados.install import postgres_users
+    from pados.install.envfile import is_managed
     from pados.operability.log_settings import server_log
 
     settings = get_settings()
+    if home is not None and is_managed(os.environ):
+        postgres_users.add(home, os.getpid())
     assert_localhost_binding(settings)
     with server_log("api", settings):  # around everything that logs: the launcher's own files stay small
         _serve(settings, instance_id, home)
@@ -96,7 +116,7 @@ def _serve(settings: Any, instance_id: str, home: Path | None) -> None:
     import psutil  # type: ignore[import-untyped]  # declared runtime dependency; no stubs are pinned
     import uvicorn
 
-    server = uvicorn.Server(uvicorn.Config(create_app(), host=settings.api_host, port=settings.api_port,
+    server = uvicorn.Server(uvicorn.Config(create_app(instance_id), host=settings.api_host, port=settings.api_port,
                                            log_level="info"))
     if home is not None:
         start_stop_watcher(server, home, instance_id, process_started_at=psutil.Process().create_time())

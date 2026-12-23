@@ -45,20 +45,32 @@ def _refuse(code: str) -> str:
     raise BackupError(code)
 
 
+def _record(home: Path) -> dict[str, Any] | None:
+    try:
+        record = json.loads((home / "config" / RECORD).read_text(encoding="utf-8"))
+        kept = [record["before"], record.get("original", record["before"])]
+        if record["schema"] != SCHEMA or not all(value is None or isinstance(value, str) for item in kept for value in item.values()):
+            return None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return dict(record)
+
+
 def activate(home: Path, settings: dict[str, str | None]) -> dict[str, Any]:
+    """``original`` is what was used before the first ``--activate``; a later one does not replace it."""
+    earlier = _record(home) or {}
     before = update_config(home, settings, keep_copy=True)
-    record = {"schema": SCHEMA, "activated_at": datetime.now(UTC).isoformat(), "before": before, "now": settings}
+    original = {**before, **earlier.get("original", earlier.get("before", {}))}
+    record = {"schema": SCHEMA, "activated_at": datetime.now(UTC).isoformat(), "before": before, "now": settings, "original": original}
     write_text(home / "config" / RECORD, json.dumps(record, indent=1, sort_keys=True) + "\n")
     return {"status": "ACTIVATED", "before": before}
 
 
-def switch_back(home: Path) -> dict[str, Any]:
-    """Exchange once more. The record is turned round, so a second call returns to the restored copy."""
-    try:
-        record = json.loads((home / "config" / RECORD).read_text(encoding="utf-8"))
-        before = dict(record["before"])
-        if record["schema"] != SCHEMA or not all(value is None or isinstance(value, str) for value in before.values()):
-            raise ValueError
-    except (OSError, ValueError, KeyError, TypeError):
-        raise BackupError("NOTHING_TO_SWITCH_BACK") from None
-    return {**activate(home, before), "status": "SWITCHED_BACK"}
+def switch_back(home: Path, *, original: bool = False) -> dict[str, Any]:
+    """Exchange once more. The record is turned round, so a second call returns to the restored copy. ``original`` goes back
+    to what was used before the first of several restored copies."""
+    record = _record(home)
+    if record is None:
+        raise BackupError("NOTHING_TO_SWITCH_BACK")
+    wanted = record.get("original", record["before"]) if original else record["before"]
+    return {**activate(home, wanted), "status": "SWITCHED_BACK"}

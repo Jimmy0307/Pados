@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from pados.install import control_token, credentials, desktop, desktop_data
+from pados.install import control_token, credentials, desktop, desktop_data, home_marker
 from pados.install.credentials import FileStore
 from pados.install.desktop import DesktopError, Program
 from pados.install.desktop_page import ProgressPage
@@ -85,7 +85,8 @@ def test_the_first_click_sets_up_and_the_next_only_starts(program: FakeProgram) 
 
 
 def test_a_setup_that_was_interrupted_is_finished(program: FakeProgram) -> None:
-    _installed(program, "a", "a")
+    home = _installed(program, "a", "a")
+    (home / home_marker.UNFINISHED).touch()  # PADOS has not run here yet
     ANSWERS["up"] = [DesktopError("MIGRATIONS_PENDING"), UP]
     assert _go(program)[0] == UP["endpoint"]
     assert [call[0] for call in CALLS] == ["up", "init", "up"] and "--migrate" not in str(CALLS)
@@ -189,6 +190,7 @@ def test_stop_ends_a_page_that_nobody_looks_at(tmp_path: Path) -> None:
 
 
 def test_deleting_the_data_leaves_what_is_not_ours(program: FakeProgram) -> None:
+    home_marker.claim(program.home())
     home = _installed(program, "a", "a")
     control_token.rotate(home)
     (home / "my notes.txt").write_text("keep", encoding="utf-8")

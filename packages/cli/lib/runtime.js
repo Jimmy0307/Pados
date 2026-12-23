@@ -52,7 +52,13 @@ function readCurrent(home) {
 function writeCurrent(home, record) {
   const target = layout(home).current;
   const temporary = `${target}.tmp`;
-  fs.writeFileSync(temporary, `${JSON.stringify(record, null, 2)}\n`);
+  const file = fs.openSync(temporary, 'w');
+  try {
+    fs.writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`);
+    fs.fsyncSync(file); // an update relies on it after a power failure
+  } finally {
+    fs.closeSync(file);
+  }
   fs.renameSync(temporary, target);
   return record;
 }

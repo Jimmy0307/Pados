@@ -3,14 +3,30 @@
 use. Real databases on the private PostgreSQL, so this runs where the component was built."""
 from __future__ import annotations
 
+import json
 import os
+import subprocess
+import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from sqlalchemy import create_engine
 
 from pados.config import Settings, get_settings
-from pados.install import activation, backup, backup_targets, config_edit, credentials, database, local_postgres, update_safety
+from pados.connectivity.storage import StoreLockTimeout, store_lock
+from pados.install import (
+    activation,
+    backup,
+    backup_targets,
+    config_edit,
+    credentials,
+    data_work,
+    database,
+    local_postgres,
+    update_safety,
+)
 from pados.install.backup_errors import BackupError
 from pados.install.credentials import FileStore
 from pados.install.home import config_file, ensure_layout
@@ -111,6 +127,93 @@ def test_a_way_back_that_fails_halfway_changes_nothing(old: Settings, monkeypatc
     assert _states(old) == ["CURRENT"] * 3 and _names(old) == [KNOWN]
 
 
+KILLED = """
+import os, sys
+from pathlib import Path
+from pados.config import get_settings
+from pados.install import backup, update_safety
+point, source = sys.argv[1], Path(sys.argv[2])
+real, done = update_safety._rename, []
+def rename(settings, old, new):
+    if len(done) == int(point):
+        os._exit(9)
+    real(settings, old, new)
+    done.append(new)
+if point == "copy":
+    backup.restore_entry = lambda *a: os._exit(9)
+else:
+    update_safety._rename = rename
+update_safety.undo(get_settings(), Path(os.environ["PADOS_HOME"]), source)
+"""
+
+
+def _killed(point: str, saved: Path) -> None:
+    assert subprocess.run([sys.executable, "-c", KILLED, point, str(saved)], check=False).returncode == 9
+
+
+def test_a_way_back_that_is_killed_anywhere_is_completed(old: Settings) -> None:
+    home = Path(os.environ["PADOS_HOME"])
+    before, saved = _states(old), Path(update_safety.save(old, home, "1")["path"])
+    for point in ("copy", "0", "1", "2", "3", "4", "5"):
+        assert database.upgrade(old)["status"] == "CURRENT"
+        backup_targets.query(old, old.operational_database_name, "UPDATE projects SET name = 'Partly changed'")
+        _killed(point, saved)
+        assert update_safety.recover(old, home, saved)["status"] == "UNDONE"
+        assert _states(old) == before and _names(old) == [KNOWN], point
+        assert not (home / update_safety.EXCHANGE).exists() and not list((home / "cache").glob("undo-*"))
+        assert not [name for name in update_safety._names(old) if name.startswith(old.db_name) and "_undo" in name]
+    assert update_safety.recover(old, home, None)["status"] == "NOTHING_TO_RECOVER"
+
+
+def test_a_missing_database_in_an_exchange_is_an_error_and_never_made_up(old: Settings) -> None:
+    home = Path(os.environ["PADOS_HOME"])
+    record = {"schema": update_safety.EXCHANGE_SCHEMA, "backup": "x", "steps": [["pados_gone", "pados_gone_later1"]]}
+    (home / update_safety.EXCHANGE).write_text(json.dumps(record), encoding="utf-8")
+    try:
+        with pytest.raises(BackupError, match="EXCHANGE_NOT_COMPLETED"):
+            update_safety.recover(old, home, None)
+    finally:
+        (home / update_safety.EXCHANGE).unlink()
+
+
+def test_a_migration_whose_command_was_killed_is_ended_before_anything_else(old: Settings) -> None:
+    home = Path(os.environ["PADOS_HOME"])
+    saved = Path(update_safety.save(old, home, "1")["path"])
+    engine = create_engine(old.database_url)
+    blocker = engine.connect()  # the migration waits for this table until its command was killed
+    blocker.exec_driver_sql("LOCK TABLE projects IN ACCESS EXCLUSIVE MODE")
+    command = subprocess.Popen([sys.executable, "-m", "pados.install", "migrate"], stdout=subprocess.DEVNULL)
+    lock = home / "state" / "migration"
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline and not _taken(lock):
+        time.sleep(0.05)
+    time.sleep(3)
+    command.kill()
+    command.wait()
+    assert _taken(lock)  # Alembic goes on without it
+    with data_work.changing(home):
+        data_work.settle(old, [old.operational_database_name, old.corpus_database_name, old.product_database_name])
+    assert not _taken(lock)
+    blocker.invalidate()  # settle ended it, too
+    engine.dispose()
+    update_safety.recover(old, home, saved)
+    assert _names(old) == [KNOWN] and _states(old) == ["UPGRADE_AVAILABLE", "UPGRADE_AVAILABLE", "UNINITIALIZED"]
+
+
+def _taken(lock: Path) -> bool:
+    try:
+        with store_lock(lock, timeout=0.0):
+            return False
+    except StoreLockTimeout:
+        return True
+
+
+def test_two_commands_do_not_change_the_databases_together(tmp_path: Path) -> None:
+    ensure_layout(tmp_path)
+    with data_work.changing(tmp_path), pytest.raises(BackupError, match="DATABASE_WORK_RUNS"), data_work.changing(tmp_path, wait=0.1):
+        pass
+
+
 def test_a_changed_or_foreign_backup_is_refused(old: Settings) -> None:
     home = Path(os.environ["PADOS_HOME"])
     saved = Path(update_safety.save(old, home, "1")["path"])
@@ -140,6 +243,17 @@ def test_a_restored_copy_is_put_to_use_and_exchanged_back(old: Settings) -> None
     assert config_edit.read_config(config_file(home)) == before
     activation.switch_back(home)  # and forward again
     assert config_edit.read_config(config_file(home)) == now
+
+
+def test_the_way_to_the_original_data_outlives_a_second_restore(tmp_path: Path) -> None:
+    ensure_layout(tmp_path)
+    config_file(tmp_path).write_text("PADOS_DB_NAME=first\n", encoding="utf-8")
+    activation.activate(tmp_path, {"PADOS_DB_NAME": "second"})
+    activation.activate(tmp_path, {"PADOS_DB_NAME": "third"})
+    activation.switch_back(tmp_path)
+    assert config_edit.read_config(config_file(tmp_path))["PADOS_DB_NAME"] == "second"
+    activation.switch_back(tmp_path, original=True)
+    assert config_edit.read_config(config_file(tmp_path))["PADOS_DB_NAME"] == "first"
 
 
 def test_nothing_to_switch_back(tmp_path: Path) -> None:

@@ -7,6 +7,7 @@ and exit 2; tracebacks appear only with ``--debug`` or ``PADOS_DEBUG=1``.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import sys
@@ -69,9 +70,23 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def cmd_migrate(args: argparse.Namespace) -> int:
+    from pados.install import data_work, database
+    from pados.install.backup_errors import BackupError
+
+    home, settings = _bootstrapped(args)
+    if args.check:
+        return _migrate(args, settings)
+    try:
+        with data_work.changing(home):
+            data_work.settle(settings, [lane.database for lane in database.managed_lanes(settings)])
+            return _migrate(args, settings)
+    except BackupError as exc:
+        raise InstallCommandError(exc.code, "Another PADOS command works on the databases.") from None
+
+
+def _migrate(args: argparse.Namespace, settings: Any) -> int:
     from pados.install import database
 
-    _, settings = _bootstrapped(args)
     created: list[str] = []
     if args.create_databases:
         before = database.check(settings)
@@ -142,26 +157,34 @@ def cmd_backup(args: argparse.Namespace) -> int:
 
 
 def cmd_restore(args: argparse.Namespace) -> int:
-    from pados.install import backup_cli
+    from pados.install import backup_cli, data_work
 
     try:
-        _emit({"ok": True, **backup_cli.run_restore(args, _backup_settings)})
+        with contextlib.nullcontext() if args.from_environment else data_work.changing(_home(args.home)):
+            _emit({"ok": True, **backup_cli.run_restore(args, _backup_settings)})
         return 0
     except backup_cli.BackupError as exc:
         raise InstallCommandError(exc.code, backup_cli.message(exc.code, backup_cli.RESTORE_FAILED)) from None
 
 
 def cmd_update_data(args: argparse.Namespace) -> int:
-    from pados.install import update_safety
+    from pados.install import data_work, database, update_safety
     from pados.install.backup_errors import BackupError
 
     home, settings = _bootstrapped(args)
     try:
-        _emit({"ok": True, **(update_safety.save(settings, home, args.version) if args.action == "save"
-                              else update_safety.undo(settings, home, Path(args.backup)))})
+        with data_work.changing(home):
+            data_work.settle(settings, [lane.database for lane in database.managed_lanes(settings)])
+            if args.action == "save":
+                result = update_safety.save(settings, home, args.version)
+            elif args.action == "undo":
+                result = update_safety.undo(settings, home, Path(args.backup))
+            else:
+                result = update_safety.recover(settings, home, Path(args.backup) if args.backup else None)
+        _emit({"ok": True, **result})
         return 0
     except BackupError as exc:
-        raise InstallCommandError(exc.code, "The databases were not changed by this step.") from None
+        raise InstallCommandError(exc.code, "This step was not finished. It can be repeated.") from None
 
 
 def cmd_control_token(args: argparse.Namespace) -> int:
@@ -197,7 +220,7 @@ def cmd_postgres(args: argparse.Namespace) -> int:
     from pados.install import postgres_cli
 
     try:
-        _emit({"ok": True, **postgres_cli.run(args.action, _home(args.home))})
+        _emit({"ok": True, **postgres_cli.run(args.action, _home(args.home), args.user)})
         return 0
     except (postgres_cli.PostgresError, postgres_cli.CredentialError) as exc:
         raise InstallCommandError(exc.code, postgres_cli.message(exc.code)) from None
@@ -254,12 +277,14 @@ def build_parser() -> argparse.ArgumentParser:
     serve = command("serve", cmd_serve)
     serve.add_argument("--instance-id", required=True)
     command("version", cmd_version)
-    command("postgres", cmd_postgres).add_argument("action", choices=("create", "start", "stop", "status"))
+    server = command("postgres", cmd_postgres)
+    server.add_argument("action", choices=("create", "start", "stop", "status"))
+    server.add_argument("--user", type=int, default=None, help="start, stop: the process id that needs the server meanwhile")
     command("control-token", cmd_control_token)
     data = command("update-data", cmd_update_data)
-    data.add_argument("action", choices=("save", "undo"))
+    data.add_argument("action", choices=("save", "undo", "recover"))
     data.add_argument("--version", default="unknown", help="save: the version in use until now")
-    data.add_argument("--backup", default="", help="undo: the backup that save made")
+    data.add_argument("--backup", default="", help="undo, recover: the backup that save made")
     space = command("storage", cmd_storage)
     space.add_argument("action", choices=("cleanup", "move-backup"))
     space.add_argument("--name", default="")

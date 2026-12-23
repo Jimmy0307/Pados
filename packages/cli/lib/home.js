@@ -131,4 +131,15 @@ function ensureLayout(home, { platform = process.platform } = {}) {
   restrictToOwner(path.join(home, 'config'), { directory: true, platform });
 }
 
-module.exports = { LAYOUT, resolveHome, layout, ensureLayout, restrictToOwner, classifyWindowsAcl, systemProgram };
+// The first setup with a private database takes an empty or a new folder and marks it. Only a marked folder is ever deleted
+// by the uninstaller. src/pados/install/home_marker.py does the same for the launcher.
+function claimHome(home) {
+  const marker = path.join(home, 'pados-home.json');
+  if (fs.existsSync(marker) || fs.existsSync(layout(home).configFile)) return;
+  if (fs.existsSync(home) && fs.readdirSync(home).length > 0) throw new PadosError('HOME_NOT_EMPTY');
+  fs.mkdirSync(layout(home).state, { recursive: true });
+  fs.writeFileSync(path.join(layout(home).state, 'setup-unfinished'), '');
+  fs.writeFileSync(marker, `${JSON.stringify({ schema: 'pados.home.v1', programs: [] })}\n`);
+}
+
+module.exports = { claimHome, LAYOUT, resolveHome, layout, ensureLayout, restrictToOwner, classifyWindowsAcl, systemProgram };

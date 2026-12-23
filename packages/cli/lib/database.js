@@ -1,35 +1,15 @@
 'use strict';
 // The private PostgreSQL of an installation (src/pados/install/local_postgres.py does the work). A command that needs the
-// database starts it when it does not run, and stops it again unless PADOS itself is running by then.
+// database starts it when it does not run, and stops it again unless PADOS itself or another command uses it by then.
 
 const { PadosError } = require('./errors');
-const { readConfigValues } = require('./config');
-const { runPython } = require('./runtime');
+const { call, isManaged } = require('./database-calls');
+const { holds } = require('./lifecycle-lock');
+const recovery = require('./recovery');
 const services = require('./services');
 
-function isManaged(home) {
-  try {
-    return String(readConfigValues(home).PADOS_DB_MANAGED || '').toLowerCase() === 'true';
-  } catch {
-    return false; // no configuration yet
-  }
-}
-
-function call(ctx, runtime, action) {
-  const { json } = runPython(runtime, ctx.home, ['postgres', action], { env: ctx.env, timeoutMs: 900000 });
-  if (json.ok !== true) {
-    throw new PadosError('PRIVATE_DATABASE_FAILED', { cause: `${json.message} (${json.code})`, details: json });
-  }
-  return json;
-}
-
-function startDatabase(ctx, runtime) {
-  return isManaged(ctx.home) ? call(ctx, runtime, 'start') : { managed: false, started: false };
-}
-
-function stopDatabase(ctx, runtime) {
-  return isManaged(ctx.home) ? call(ctx, runtime, 'stop') : { managed: false };
-}
+const startDatabase = (ctx, runtime) => call(ctx, runtime, 'start');
+const stopDatabase = (ctx, runtime) => call(ctx, runtime, 'stop');
 
 function apiRuns(home) {
   const state = services.readState(home);
@@ -37,11 +17,13 @@ function apiRuns(home) {
 }
 
 async function withDatabase(ctx, runtime, work) {
+  // The commands that may repair it hold the lifecycle lock and did so before they came here.
+  if (!holds(ctx.home) && recovery.interrupted(ctx.home)) throw new PadosError('UPDATE_NOT_FINISHED');
   const database = startDatabase(ctx, runtime);
   try {
     return await work();
   } finally {
-    if (database.started && !apiRuns(ctx.home)) stopDatabase(ctx, runtime);
+    if (database.managed && !apiRuns(ctx.home)) stopDatabase(ctx, runtime);
   }
 }
 

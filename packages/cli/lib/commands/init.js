@@ -7,7 +7,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline/promises');
 const { PadosError } = require('../errors');
-const { ensureLayout, layout } = require('../home');
+const { claimHome, ensureLayout, layout } = require('../home');
+const { withLifecycle } = require('../lifecycle-lock');
+const recovery = require('../recovery');
 const { resolveRuntimePackage } = require('../platform');
 const { activeRuntime, directoryOf, installRuntime, readCurrent, readManifest, runPython, runtimeAt, versionDir, writeCurrent } = require('../runtime');
 const { call: privateDatabase, withDatabase } = require('../database');
@@ -228,6 +230,14 @@ async function run(ctx) {
     plan.runtimeBytes = pkg.manifest.files.bytes;
   }
   await confirmDisk(ctx, plan);
+  if (ctx.flags.managedDatabase && !existing) claimHome(ctx.home);
+  fs.mkdirSync(ctx.home, { recursive: true });
+  return withLifecycle(ctx, 'init', () => install(ctx, { existing, storage, minFree, report }));
+}
+
+async function install(ctx, { existing, storage, minFree, report }) {
+  const paths = layout(ctx.home);
+  if (existing && await recovery.recover(ctx) === 'NO_BACKUP') throw new PadosError('UPDATE_NOT_FINISHED');
   const runtimeResult = installPlatformRuntime(ctx, minFree);
   ensureLayout(ctx.home);
   report.runtime = { version: runtimeResult.runtime.version, newly_installed: runtimeResult.installed, bytes: runtimeResult.bytes };
@@ -250,6 +260,11 @@ async function run(ctx) {
     return python(ctx, runtimeResult.runtime, ['doctor']).json;
   });
   report.doctor = doctor;
+  return show(ctx, report, storage);
+}
+
+function show(ctx, report, storage) {
+  const { doctor } = report;
   if (ctx.json) {
     write(JSON.stringify(report, null, 2));
   } else {
