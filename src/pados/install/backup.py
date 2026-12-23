@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Backup sets: every PADOS database plus the file stores its rows point to, with a SHA-256 manifest.
+"""Backup sets: every PADOS database, the file stores its rows point to and the owner's saved settings, with a SHA-256
+manifest.
 
 Stop PADOS first: the databases and files are read one after the other, so a change in between could leave a set whose
 parts do not match. Whatever is left out (links, stores that do not exist, project workspaces) is named in the manifest
@@ -32,6 +33,7 @@ MANIFEST = "backup-manifest.json"
 SEAL = "backup-manifest.sha256"  # the manifest's own digest, so an edited manifest is noticed
 SCHEMA = "pados.backup-set.v1"
 _LANE = backup_targets.NAME
+OWNER_SETTINGS = ("owner-settings", "settings.json")  # store and file name in the set
 _WINDOWS = os.name == "nt"
 
 
@@ -96,6 +98,23 @@ def files_of(root: Path, links: list[str] | None = None) -> Iterator[Path]:
         yield from (here / name for name in sorted(set(files) - linked))
 
 
+def saved_files(settings: Settings, stores: dict[str, Path], links: dict[str, list[str]]) -> Iterator[tuple[str, Path]]:
+    """Every file to save, with its name in the set. ``links`` gets one entry for each store that is in the set.
+
+    The owner's settings file is one file beside private ones, so it is saved alone and not as a directory. It holds
+    no secret: ``pados.owner_settings`` accepts only a closed list of keys."""
+    for name, store in stores.items():
+        links[name] = []
+        for source in files_of(store, links[name]):
+            yield f"files/{name}/{source.relative_to(store).as_posix()}", source
+    owner = Path(settings.settings_file).expanduser()
+    if _is_link(owner):
+        links[OWNER_SETTINGS[0]] = [OWNER_SETTINGS[1]]  # named as left out, like every other link
+    elif owner.is_file():  # without the file nothing was saved: every setting has its default
+        links[OWNER_SETTINGS[0]] = []
+        yield "files/" + "/".join(OWNER_SETTINGS), owner
+
+
 def _is_link(path: Path) -> bool:
     return path.is_symlink() or path.is_junction()
 
@@ -154,13 +173,12 @@ def _write_set(settings: Settings, client: Tools, root: Path, stores: dict[str, 
         revision = revision_of(settings, database)
         client.run(settings, "pg_dump", ["--dbname", database, "--format", "custom", "--file", str(dump)])
         databases.append({"lane": lane, "database": database, "revision": revision, **_entry(root, dump)})
-    files, links = [], {name: list[str]() for name in stores}
-    for name, store in stores.items():
-        for source in files_of(store, links[name]):
-            target = root / "files" / name / source.relative_to(store)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, target)
-            files.append(_entry(root, target))
+    files, links = [], dict[str, list[str]]()
+    for name, source in saved_files(settings, stores, links):
+        target = root / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+        files.append(_entry(root, target))
     manifest = manifest_of(settings, databases, files, links=links, missing=missing, absent=absent, encrypted=False)
     (root / MANIFEST).write_text(json.dumps(manifest, indent=1, sort_keys=True), encoding="utf-8")
     (root / SEAL).write_text(_digest(root / MANIFEST), encoding="ascii")
@@ -251,7 +269,8 @@ def restore_entry(settings: Settings, client: Tools, targets: backup_targets.Tar
 def restored(manifest: dict[str, Any], targets: backup_targets.Targets) -> dict[str, Any]:
     return {"status": "RESTORED", "databases": targets.databases, "files_to": str(targets.directory),
             "files": len(manifest["files"]),
-            "next": "Point the PADOS_*_DATABASE_NAME and store settings at these, then run: pados doctor"}
+            "next": "Point the PADOS_*_DATABASE_NAME, store and PADOS_SETTINGS_FILE settings at these, then run: pados "
+                    "doctor"}
 
 
 class _Checked:

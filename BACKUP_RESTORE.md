@@ -1,7 +1,7 @@
 # BACKUP_RESTORE
 
 A backup set is a directory with a dump of every configured PADOS database (operational, corpus and, if set, proof), a
-copy of the stored files, and `backup-manifest.json` with a SHA-256 for each file.
+copy of the stored files and of the settings saved on the settings page, and `backup-manifest.json` with a SHA-256 for each file.
 
 **A set is not encrypted.** It holds the same private data as the installation: keep it on protected storage.
 
@@ -24,7 +24,9 @@ switch, point these at the new names and directories, as far as you use them, an
   `PADOS_PRODUCT_DATABASE_NAME`;
 - files: `PADOS_ARTIFACT_ROOT` (`artifacts`), `PADOS_PRODUCT_OBJECT_ROOT` (`product-objects`),
   `PADOS_CORPUS_RUNTIME_ARTIFACT_ROOT` (`corpus-objects`, `corpus-operator`), `PADOS_CORPUS_APPROVED_STAGING_ROOT`
-  (`corpus-staging`).
+  (`corpus-staging`);
+- saved settings: `PADOS_SETTINGS_FILE` (`owner-settings/settings.json`), or copy that file to its old place. An older set
+  may not have it.
  A failed restore can leave the new, incomplete databases behind; the originals are
 unchanged.
 
