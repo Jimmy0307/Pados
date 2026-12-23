@@ -16,11 +16,12 @@ const forbidden = [
 // are stripped before matching so the rules above stay strict everywhere else.
 // WebAuthn standard API names and public key-handle ids are likewise not secrets: the private
 // key never leaves the authenticator and the browser only relays signed, single-use assertions.
+// The server's reason code for a computer without its key is a name that the page translates (src/i18n/codes.ts).
 // The fetch cookie mode for the paired browser session (src/control-auth.ts) is a standard option, not a value.
 const allowedTokens = [
   'type="password"', 'autoComplete="current-password"',
   "navigator.credentials", "PublicKeyCredential", "allowCredentials", "pubKeyCredParams", "credential_id",
-  'credentials: "same-origin"',
+  'credentials: "same-origin"', "NODE_CREDENTIAL_UNAVAILABLE",
 ];
 const findings = [];
 

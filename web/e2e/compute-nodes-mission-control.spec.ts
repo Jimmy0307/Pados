@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { enterControlToken, readLive } from "./live-access";
 import { mockPairedSession } from "./paired-session";
+import { openPage } from "./navigation";
 
 // Mocked projection: verifies only the minimal compute-node view in Mission Control.
 const base = {
@@ -26,7 +27,7 @@ async function open(page: Page, withNodes: boolean) {
   await page.route("**/api/projects", (route) => route.fulfill({ json: { projects: [] } }));
   await page.route("**/api/mission-control", (route) => route.fulfill({ json: withNodes ? { ...base, compute_nodes: computeNodes } : base }));
   await page.goto("/operator.html");
-  await page.getByRole("button", { name: "Control Center" }).click();
+  await openPage(page, "mission");
   await expect(page.getByRole("heading", { name: "Mission Control" })).toBeVisible();
 }
 
@@ -34,17 +35,17 @@ test("Mission Control shows registered nodes, state, platform, models, load, las
   await open(page, true);
   const card = page.getByRole("region", { name: "本機運算節點" });
   await expect(card.getByText("windows-dev-node")).toBeVisible();
-  await expect(card.getByText("WINDOWS amd64 · LOCAL · LOCAL_INFERENCE")).toBeVisible();
-  await expect(card.getByText("模型：ollama/local-model@abc123def456 (AVAILABLE)")).toBeVisible();
+  await expect(card.getByText("WINDOWS amd64 · 在這台電腦上 · LOCAL_INFERENCE")).toBeVisible();
+  await expect(card.getByText("模型：ollama/local-model@abc123def456 (可使用)")).toBeVisible();
   await expect(card.getByText("負載 執行中 1/1，排隊中 0")).toBeVisible();
   await expect(card.getByText(/上次執行 9b7c1a52/)).toBeVisible();
-  await expect(card.getByText("OFFLINE", { exact: true })).toBeVisible();
-  await expect(card.getByText("NODE_OFFLINE")).toBeVisible();
+  await expect(card.locator('[data-code="OFFLINE"]')).toHaveText("離線");
+  await expect(card.locator('[data-code="NODE_OFFLINE"]')).toHaveText("這台電腦沒有回應");
 });
 
 test("without registered nodes Mission Control is unchanged", async ({ page }) => {
   await open(page, false);
-  await expect(page.getByRole("heading", { name: "系統健康狀態 · READY" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "系統健康狀態 · 就緒" })).toBeVisible();
   await expect(page.getByRole("region", { name: "本機運算節點" })).toHaveCount(0);
 });
 
@@ -53,9 +54,9 @@ test("live: registered node renders from the running PADOS API without changing 
   const live = await readLive<any>(page, "/api/mission-control");
   expect(live.compute_nodes?.nodes?.length, "registered compute nodes").toBeGreaterThan(0);
   await page.goto("/operator.html");
-  await page.getByRole("button", { name: "Control Center" }).click();
+  await openPage(page, "mission");
   await enterControlToken(page);
-  await expect(page.getByRole("heading", { name: `系統健康狀態 · ${live.system_health.state.toUpperCase()}` })).toBeVisible();
+  await expect(page.locator(`h2[title="${live.system_health.state.toUpperCase()}"]`).filter({ hasText: "系統健康狀態 · " })).toBeVisible();
   const card = page.getByRole("region", { name: "本機運算節點" });
   for (const node of live.compute_nodes.nodes) {
     await expect(card.getByText(node.node_name || node.node_id, { exact: true })).toBeVisible();

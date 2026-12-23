@@ -3,6 +3,7 @@
 // edits. An edit is shown next to the present text first; importing it only creates a proposal.
 import { useState, type ReactElement } from "react";
 import { hasControlAuth } from "./control-auth";
+import { ServerText } from "./status-label";
 import { useT } from "./i18n";
 import { useFormatDate } from "./i18n/page-locale";
 import { OperatorOnly } from "./knowledge-action";
@@ -62,7 +63,7 @@ function ExportSection({ auth, onSessionLost, projectId, vault, onExported }: Ex
   const words = { vault: vault.vault ?? "", setting: vault.setting };
   const state = `vault.state.${vault.state}` as const;
   return <Section title={t("vault.export")} testId="vault-export">
-    <p>{state === "vault.state.READY" || state === "vault.state.VAULT_NOT_CONFIGURED" || state === "vault.state.VAULT_NOT_FOUND" || state === "vault.state.VAULT_PATH_NOT_ABSOLUTE" ? t(state, words) : vault.state}</p>
+    <p>{state === "vault.state.READY" || state === "vault.state.VAULT_NOT_CONFIGURED" || state === "vault.state.VAULT_NOT_FOUND" || state === "vault.state.VAULT_PATH_NOT_ABSOLUTE" ? t(state, words) : <ServerText value={vault.state} />}</p>
     {ready && <p>{vault.exported_at ? t("vault.last", { date: date(vault.exported_at), notes: vault.notes, folder: vault.folder ?? "" }) : t("vault.never")}</p>}
     <p className="control-muted">{t("vault.ceiling", { level: vault.max_classification })}</p>
     {Boolean(action.error) && <WorkFailed error={action.error} onRetry={action.clear} />}

@@ -169,3 +169,16 @@ test("one failed poll does not end the tracking of an import", async ({ page }) 
   await expect(jobs.locator("[data-status=SUCCEEDED]")).toHaveCount(1);
   await expect(jobs.getByRole("alert")).toHaveCount(0);
 });
+
+test("the original file is compared with the recorded SHA-256 in the browser and is not sent", async ({ page }) => {
+  const state = world();
+  await open(page, state);
+  const documents = page.getByTestId("knowledge-documents");
+  await documents.getByRole("button", { name: /研究計畫/ }).click();
+  await documents.getByRole("button", { name: "查看原始檔案" }).click();
+  await documents.locator(".local-original input[type=file]").setInputFiles({ name: "other.md", mimeType: "text/markdown", buffer: Buffer.from("# 另一份") });
+  const viewer = page.getByTestId("file-viewer");
+  await expect(viewer.getByRole("heading", { name: "另一份" })).toBeVisible();
+  await expect(viewer.getByText("這是另一個檔案")).toBeVisible();  // the recorded digest is another one
+  expect(state.writes).toHaveLength(0);
+});

@@ -106,7 +106,7 @@ def test_the_allowlist_is_only_get_and_post_of_the_control_center_contract() -> 
     corpus = {path for _, path in SESSION_ALLOWED if path.startswith("/api/")}
     # Since 2026-12-24 the console's read-only pages and the corpus batches need one too.
     batches = {f"/api/corpus/batches/{{batch_id}}{step}"
-               for step in ("", "/scan", "/review", "/authorize", "/ingest", "/retry")}
+               for step in ("", "/file", "/scan", "/review", "/authorize", "/ingest", "/retry")}
     console = {"/api/health", "/api/system", "/api/runtime", "/api/projects", "/api/projects/{project_id}",
                "/api/projects/{project_id}/corpus/status", "/api/projects/{project_id}/corpus/batches", "/api/memories",
                "/api/memories/search", "/api/memories/{memory_id}", "/api/runs", "/api/events", "/api/mission-control",
@@ -127,6 +127,7 @@ def test_the_allowlist_is_only_get_and_post_of_the_control_center_contract() -> 
                 ("GET", "/control/projects/{project_id}/documents/content"),
                 ("GET", "/control/projects/{project_id}/work"),
                 ("GET", "/control/jobs/{job_id}/artifacts/{artifact_type}/content"),
+                ("GET", "/control/jobs/{job_id}/artifacts/{artifact_type}/file"),
                 ("GET", "/control/projects/{project_id}/work-map"), ("GET", "/control/resources"),
                 ("GET", "/control/providers"), ("GET", "/control/providers/{provider_id}"),
                 ("POST", "/control/providers/{provider_id}/diagnostics"),

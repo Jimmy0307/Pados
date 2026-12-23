@@ -57,7 +57,7 @@ test.describe("live local summary", () => {
     await expect(page.getByTestId("work-plan")).toContainText("SUMMARIZE");
     await shot(page, "02-plan-review");
     await page.getByRole("button", { name: "核准", exact: true }).click();
-    await expect(page.getByTestId("loop-status")).toContainText("COMPLETED", { timeout: 240_000 });
+    await expect(page.getByTestId("loop-status").locator('[data-code="COMPLETED"]').first()).toBeVisible({ timeout: 240_000 });
 
     // The draft carries a fact of the text, so the text did reach the model; it is labelled as a draft.
     await expect(page.getByTestId("summary-draft")).toContainText("37");

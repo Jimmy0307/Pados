@@ -16,7 +16,7 @@ export function RowName({ row, onOpen }: { row: TimelineRow; onOpen: (row: Timel
 
 type TimelineChartProps = { page: PlanningPage; rows: readonly TimelineRow[]; today: string; onOpen: (row: TimelineRow) => void };
 
-const barClass = (row: TimelineRow): string => `tl-bar tl-${row.kind === "GOAL" ? "goal" : row.state.toLowerCase()}${row.overdue || row.conflicts.length ? " tl-warn" : ""}`;
+const barClass = (row: TimelineRow): string => ["tl-bar", `tl-${row.kind === "GOAL" ? "goal" : row.state.toLowerCase()}`, ...(row.overdue || row.conflicts.length ? ["tl-warn"] : [])].join(" ");
 
 function Shape({ row, index, scale, width }: { row: TimelineRow; index: number; scale: Scale; width: number }): ReactElement {
   const { from, to } = barOf(row, scale);

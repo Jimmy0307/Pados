@@ -12,6 +12,7 @@ import { RunActions } from "./run-actions";
 import { factoryRun, factoryRuns, liveRuns } from "./work-api";
 import type { FactoryRun, RunRow } from "./work-types";
 import { codeText, PageTitle, WorkFailed, type Access } from "./work-ui";
+import { ServerText, StatusLabel } from "./status-label";
 
 export const REFRESH_MS = 5000;
 
@@ -108,7 +109,7 @@ function FactoryCard({ run, auth }: { run: FactoryRun; auth: ControlAuth }): Rea
     <details className="product-receipts" onToggle={(event) => setOpen(event.currentTarget.open)}><summary>{t("monitor.factory.more")}</summary>
       {detail.loading && <Loading />}
       {Boolean(detail.error) && <WorkFailed error={detail.error} onRetry={detail.reload} />}
-      {full && <><ul className="map-plain">{full.tasks.map((task) => <li key={task.task_id}><code>{task.task_id}</code> {task.objective} · {task.status}{task.problem && <> · {task.problem}</>}</li>)}</ul>
+      {full && <><ul className="map-plain">{full.tasks.map((task) => <li key={task.task_id}><code>{task.task_id}</code> {task.objective} · <StatusLabel value={task.status} />{task.problem && <> · <ServerText value={task.problem} /></>}</li>)}</ul>
         <p className="control-muted">{t(full.log === "VERIFIED" ? "monitor.factory.logVerified" : "monitor.factory.logDamaged")}</p>
         <ul className="product-log">{full.events.map((event, index) => <li key={index}><code>{event.event}</code> {event.task_id} {event.detail} <small>{date(event.at)}</small></li>)}</ul>
         {full.evidence.length > 0 && <p className="control-muted">{t("monitor.factory.evidence")} {full.evidence.map((name) => <code key={name}>{name} </code>)}</p>}</>}</details>

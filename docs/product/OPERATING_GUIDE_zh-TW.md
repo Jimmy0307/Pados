@@ -111,12 +111,14 @@ PostgreSQL、自己的連接埠：啟動、就緒、`operator.html` 回應 200�
 
    輸出 `Pairing code: XXXXX-XXXXX` 與到期時間。這個指令用 `runtime\local\control.token` 向本機 API 申請配對碼；
    token 本身不會被印出。
-2. 在瀏覽器的 `operator.html` 按右上角 **Control Center**，左側選 **This browser & devices**，在
-   **Pair this browser** 輸入配對碼（可填裝置名稱），按 **Pair this browser**。
-3. 成功後，頁面上方會顯示 **Paired as …（device dev_…）, expires …**，並說明
-   「Changes on this page use this browser's paired session; no control token is needed.」
+2. 在瀏覽器開啟 `operator.html`。頁面上方的 **配對這個瀏覽器** 輸入配對碼（可填裝置名稱），按 **配對這個瀏覽器**。
+3. 成功後，頁面上方會顯示 **已配對為 …（裝置 dev_…），到期時間 …**，並說明這個頁面的變更不需要 control token。
 
 之後重新整理頁面會自動恢復工作階段；**不需要再複製 control token**。
+
+**配對另一個瀏覽器**：在 **設定與狀態 → 這個瀏覽器與裝置** 的 **配對另一個瀏覽器** 輸入 control token，即可取得一次性配對碼，
+與上面的指令相同。已配對的瀏覽器不能只靠自己的工作階段建立配對碼，這是刻意的限制：開著的瀏覽器不能讓其他人進入。
+token 只用於那一次要求，不會保留。配對碼只適用於這台電腦上的瀏覽器；手機請使用 Remote 主控台。
 
 | 規則 | 數值 |
 | --- | --- |

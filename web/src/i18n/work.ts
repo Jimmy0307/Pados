@@ -2,8 +2,8 @@
 // The work pages: goals and tasks, plan, monitor, decisions, recovery, settings, navigation groups, map additions.
 // ``error.*``, ``cause.*`` and the other dotted code groups take the server's closed codes as their last part.
 export const workEn = {
-  "nav.menu": "Menu", "nav.group.work": "Work", "nav.group.projects": "Requests & approvals", "nav.group.knowledge": "Knowledge", "nav.group.ai": "AI",
-  "nav.group.operations": "Operations", "nav.group.settings": "Settings", "nav.goals": "Goals & tasks", "nav.decisions": "Waiting for me", "nav.monitor": "Live runs",
+  "nav.menu": "Menu", "nav.group.plan": "Plan", "nav.group.work": "Decide & run", "nav.group.knowledge": "Knowledge", "nav.group.ai": "AI",
+  "nav.group.system": "Settings & status", "nav.group.advanced": "Advanced", "nav.goals": "Goals & tasks", "nav.decisions": "Waiting for me", "nav.monitor": "Live runs",
   "list.names": "{names}",
   "nav.recovery": "Problems & recovery", "nav.settings": "Settings",
   "work.save": "Save", "work.cancel": "Cancel", "work.stale.title": "Changed meanwhile", "work.stale.detail": "Someone saved another text while you were editing. Nothing is overwritten until you choose. The saved text is:",
@@ -77,8 +77,8 @@ export const workEn = {
 } as const;
 
 export const workZhTW: Record<keyof typeof workEn, string> = {
-  "nav.menu": "選單", "nav.group.work": "工作", "nav.group.projects": "需求與核准", "nav.group.knowledge": "知識", "nav.group.ai": "AI",
-  "nav.group.operations": "維運", "nav.group.settings": "設定", "nav.goals": "目標與任務", "nav.decisions": "待我決定", "nav.monitor": "執行監看",
+  "nav.menu": "選單", "nav.group.plan": "規劃", "nav.group.work": "決定與執行", "nav.group.knowledge": "知識", "nav.group.ai": "AI",
+  "nav.group.system": "設定與狀態", "nav.group.advanced": "進階", "nav.goals": "目標與任務", "nav.decisions": "待我決定", "nav.monitor": "執行監看",
   "list.names": "{names}",
   "nav.recovery": "問題與復原", "nav.settings": "設定",
   "work.save": "儲存", "work.cancel": "取消", "work.stale.title": "內容已被更新", "work.stale.detail": "您編輯期間，內容已被另外儲存。在您選擇之前不會覆蓋任何內容。目前儲存的內容：",

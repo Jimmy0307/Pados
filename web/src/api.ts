@@ -348,11 +348,16 @@ export function queryString(values: Record<string, string | number | undefined |
   return result ? `?${result}` : "";
 }
 
-/** ``value`` as a local date and time, written in the page's language when ``locale`` is given. */
+/** The language the page is written in (<html lang>), which the language switch sets; not the browser's own. */
+function pageLanguage(): string | undefined {
+  return typeof document === "undefined" ? undefined : document.documentElement.lang || undefined;
+}
+
+/** ``value`` as a local date and time in the page's language. */
 export function formatDate(value?: string, locale?: Locale): string {
   if (!value) return "—";
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(locale);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString(locale ?? pageLanguage());
 }
 
 export function shortId(value: string): string {

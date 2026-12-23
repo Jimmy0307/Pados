@@ -3,6 +3,7 @@
 // new place where project text may go. A new connection is off and no model behind it is usable until it was measured
 // and a person authorized it.
 import { useState, type FormEvent, type ReactElement } from "react";
+import { AskFirst } from "./ask-first";
 import { isOperatorAuth, type ControlAuth } from "./control-auth";
 import { HttpError } from "./http";
 import { useT, type MessageKey } from "./i18n";
@@ -64,7 +65,7 @@ export function usesFrom(error: unknown): ProviderUse[] {
 
 export function RemoveProvider({ auth, provider, revision, onChanged }: { auth: ControlAuth; provider: Provider; revision: number; onChanged: () => void }): ReactElement | null {
   const t = useT();
-  const [asking, setAsking] = useState(false);
+  const [attempt, setAttempt] = useState(0);  // a refused removal closes the question
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   if (!isOperatorAuth(auth) || provider.source !== "setup") return null;
@@ -72,14 +73,11 @@ export function RemoveProvider({ auth, provider, revision, onChanged }: { auth: 
     setBusy(true);
     setError(null);
     try { await removeProvider(auth, provider.provider_id, revision); onChanged(); }
-    catch (failure) { setError(failure); setAsking(false); } finally { setBusy(false); }
+    catch (failure) { setError(failure); setAttempt((now) => now + 1); } finally { setBusy(false); }
   }
   const uses = usesFrom(error);
   return <div data-testid="provider-remove">
-    {!asking && <button className="control-button" type="button" onClick={() => setAsking(true)}>{t("providers.remove")}</button>}
-    {asking && <div className="product-waiting" role="alertdialog" aria-label={t("providers.remove")}><p>{t("providers.remove.confirm", { name: provider.display_name })}</p><div className="product-actions">
-      <button className="control-button" type="button" disabled={busy} onClick={() => void removeIt()}>{t("providers.remove.yes")}</button>
-      <button className="control-button" type="button" autoFocus onClick={() => setAsking(false)}>{t("providers.remove.no")}</button></div></div>}
+    <AskFirst key={attempt} label={t("providers.remove")} question={t("providers.remove.confirm", { name: provider.display_name })} yes={t("providers.remove.yes")} no={t("providers.remove.no")} busy={busy} onConfirm={() => void removeIt()} />
     {Boolean(error) && !uses.length && <Failed error={error} />}
     {uses.length > 0 && <div className="product-state product-state-blocked" role="alert" data-code="PROVIDER_IN_USE"><span>{t("providers.remove.inUse")}</span><ul className="chat-list">{uses.map((use) => <li key={`${use.kind}${use.name}`}>
       {t(`providers.use.${use.kind}`)}: {use.name} {use.command && <code>{use.command}</code>}</li>)}</ul></div>}

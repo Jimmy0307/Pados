@@ -1,4 +1,5 @@
 import { test, expect, type Request } from "@playwright/test";
+import { openAdvanced } from "./navigation";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
@@ -45,7 +46,7 @@ test.describe("live identity: pairing and the paired session", () => {
 
     const code = mintPairingCode(env("PADOS_E2E_PYTHON"), apiUrl, tokenFile);
     await page.goto("/operator.html");
-    await page.getByRole("button", { name: "Control Center" }).click();
+    await openAdvanced(page);
     const nav = page.getByRole("navigation", { name: "控制中心導覽" });
     await nav.getByRole("button", { name: "新增工作需求" }).click();
     await expect(page.getByText("尚未配對", { exact: true }).first()).toBeVisible();
@@ -57,7 +58,7 @@ test.describe("live identity: pairing and the paired session", () => {
     await expect(page.locator("input[name=control-token]")).toHaveCount(0);
 
     await page.reload();
-    await page.getByRole("button", { name: "Control Center" }).click();
+    await openAdvanced(page);
     await nav.getByRole("button", { name: "新增工作需求" }).click();
     await expect(page.getByText(`已配對為 ${label}（裝置 dev_`).first()).toBeVisible();
     await expect(page.getByRole("button", { name: "登出", exact: true })).toBeVisible();

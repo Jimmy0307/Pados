@@ -55,7 +55,7 @@ test("says what is refused, set up or missing, and shows nothing as passed", asy
   await expect(page.getByTestId("integration-entra").getByRole("alert")).toContainText("OIDC_CONFIG_INVALID");
   await expect(page.getByTestId("integration-clamav")).toContainText("PADOS_KNOWLEDGE_MALWARE_SCANNER");
   await expect(page.getByTestId("integration-gateway")).toContainText("不代表已證實可用");
-  await expect(page.getByText("NOT_LIVE_VALIDATED")).toHaveCount(3);
+  await expect(page.locator('[data-code="NOT_LIVE_VALIDATED"]')).toHaveText(["未經真實測試", "未經真實測試", "未經真實測試"]);
   await expect(page.getByTestId("integrations").locator(".control-status-ok")).toHaveCount(0);
   expect(await overflow(page)).toBeLessThanOrEqual(0);
   expect(requests.filter((request) => request.method() !== "GET")).toHaveLength(0);

@@ -55,6 +55,24 @@
 - **Add a cloud API** in the OpenAI format without writing a contract file. PADOS takes the name of the key's variable only.
 - **Changed:** AI Chat never preselects a gateway. Claude Code and Codex are shown as found but without work requests. The
   unused adapters `providers/claude_adapter.py` and `providers/codex_adapter.py` were removed.
+### Control Center
+
+- It opens on **goals and tasks** instead of the document workspace, which is now a page of the **Advanced** group.
+- **Every page has an address** (`#/goals?project=…&goal=…`): reload, back and forward keep the page, and a link can point to a
+  project, goal, run or document. Text that was not sent is not lost without a question.
+- **Navigation by task**: planning, decisions and runs, knowledge, AI, settings and state. Overviews and single-step pages that
+  repeat a function of another page are folded under Advanced; none was removed.
+- **First steps**: a checklist computed from the server's state (paired, project, document, measured model, goal). It can be hidden.
+- **States in words**, in both languages, with the code in the tooltip, and dates in the language of the page.
+- **File viewer** for run evidence, project Markdown and staged PDFs: text, Markdown, JSON, CSV, images and PDF (drawn by the bundled
+  `pdfjs-dist`; links and scripts do nothing), other types as a download. Two new read routes, which a paired browser may call:
+  `GET /control/jobs/{job_id}/artifacts/{artifact_type}/file` and `GET /api/corpus/batches/{batch_id}/file`. Both check the
+  recorded SHA-256; a worker's handoff and artifacts that look like they hold a secret are refused.
+- **Pair another browser** from the page with the control token, typed for that one request. A paired session still cannot
+  create pairing codes.
+- **Accessibility**: skip link, focus and title follow the page, dialogs keep and return the focus and close with Escape, search
+  boxes keep the focus while results load. Light and dark colours are checked for WCAG AA contrast; the light theme is no
+  longer an inverted dark theme. New development dependency `axe-core` checks every page.
 
 ### Installed package
 

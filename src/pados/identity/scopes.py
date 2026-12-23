@@ -34,6 +34,7 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     # The corpus workspace's other reads and the console's read-only pages. Until 2026-12-24 these answered any program
     # on this computer without a credential, so listing them here narrows who may read them.
     "/api/corpus/batches/{batch_id}",
+    "/api/corpus/batches/{batch_id}/file",  # one staged PDF of the project, to look at it before it is authorized
     "/api/corpus/documents/{document_id}",
     "/api/corpus/documents/{document_id}/pages/{page_number}",
     "/api/corpus/documents/{document_id}/versions",
@@ -78,6 +79,7 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/jobs/{job_id}",
     "/control/jobs/{job_id}/artifacts",
     "/control/jobs/{job_id}/artifacts/{artifact_type}/content",  # digest-verified evidence text, read only
+    "/control/jobs/{job_id}/artifacts/{artifact_type}/file",  # the same evidence as a file; a worker's handoff is refused
     "/control/loops",
     "/control/loops/{loop_id}",
     "/control/loops/{loop_id}/events",

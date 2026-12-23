@@ -3,6 +3,7 @@
 // context. The page reads and asks; it has no control that changes a project. "Create a work request" only opens the
 // existing work page with a draft.
 import { useEffect, useRef, useState, type ReactElement } from "react";
+import { AskFirst } from "./ask-first";
 import { applySummary, askAgain, askQuestion, cancelAnswer, chatModels, continueConversation, createConversation, deleteConversation, listConversations, readConversation, type ChatMessage, type ChatModel, type ModelChoice, type StreamEvent, type SummaryMethod } from "./chat-api";
 import { approveCloud, cloudOffers, type CloudOffer, type CloudOffers, type CloudRequest } from "./ai-options-api";
 import { Answer } from "./chat-answer";
@@ -53,9 +54,8 @@ function ProjectChat({ auth, onSessionLost, projectId, onWork, onOpenModels }: A
   const [error, setError] = useState<unknown>(null);
   const models = useLoad(() => chatModels(auth, projectId), [auth, projectId], onSessionLost);
   const conversations = useLoad(() => listConversations(auth, projectId), [auth, projectId], onSessionLost);
-  const [confirming, setConfirming] = useState(false);
   const rows = conversations.data?.conversations ?? [];
-  function open(id: string | null): void { setConversationId(id); setOpened((now) => now + 1); setConfirming(false); setError(null); }
+  function open(id: string | null): void { setConversationId(id); setOpened((now) => now + 1); setError(null); }
   async function removeConversation(id: string): Promise<void> {
     try { await deleteConversation(auth, id); setUnused((now) => now === id ? null : now); open(null); conversations.reload(); } catch (failure) { setError(failure); }
   }
@@ -66,10 +66,7 @@ function ProjectChat({ auth, onSessionLost, projectId, onWork, onOpenModels }: A
       {conversations.data && !rows.length && <Empty messageKey="chat.conversations.empty" />}
       <ul className="chat-conversations">{rows.map((item) => <li key={item.id}>
         <button type="button" className="control-table-button" aria-current={item.id === conversationId} onClick={() => open(item.id)}>{item.title}</button></li>)}</ul>
-      {conversationId && isOperatorAuth(auth) && !confirming && <button className="control-button" type="button" onClick={() => setConfirming(true)}>{t("chat.delete")}</button>}
-      {conversationId && confirming && <div className="product-waiting" role="alertdialog" aria-label={t("chat.delete")}><p>{t("chat.delete.confirm")}</p><div className="product-actions">
-        <button className="control-button" type="button" onClick={() => void removeConversation(conversationId)}>{t("chat.delete.yes")}</button>
-        <button className="control-button" type="button" autoFocus onClick={() => setConfirming(false)}>{t("chat.delete.no")}</button></div></div>}
+      {conversationId && isOperatorAuth(auth) && <AskFirst key={conversationId} label={t("chat.delete")} question={t("chat.delete.confirm")} yes={t("chat.delete.yes")} no={t("chat.delete.no")} onConfirm={() => void removeConversation(conversationId)} />}
       {Boolean(error) && <Failed error={error} />}
     </Section>
     <div>

@@ -11,6 +11,7 @@ import { useLoad } from "./product-load";
 import { Completed, Disabled, Empty, Failed, Loading, Section } from "./product-ui";
 import { listPrices, priceFrom, readCapacity, readUsage, removePrice, savePrice, type Price, type UsageTotal } from "./runtime-api";
 import { SpendingPanel } from "./spending-panel";
+import { ServerText, StatusLabel } from "./status-label";
 
 type Access = { auth: ControlAuth; onSessionLost?: (error: unknown) => void };
 const REFRESH_MS = 5000;
@@ -35,10 +36,10 @@ export function UsagePage({ auth, onSessionLost }: Access): ReactElement {
       <Totals title={t("usage.byModel")} column={t("usage.col.model")} rows={usage.data.by_model} testId="usage-by-model" name={(row) => `${row.model_name} · ${row.provider_id}`} />
       <Totals title={t("usage.byProject")} column={t("usage.col.project")} rows={usage.data.by_project} testId="usage-by-project" name={(row) => row.name ?? t("usage.noProject")} />
       <Section title={t("usage.recent")} testId="usage-recent">{!usage.data.recent.length ? <Empty messageKey="usage.empty" />
-        : <div className="control-table-wrap"><table className="control-table"><thead><tr><th>{t("usage.col.when")}</th><th>{t("usage.col.model")}</th><th>{t("usage.col.purpose")}</th><th>{t("usage.col.outcome")}</th>
+        : <div className="control-table-wrap" tabIndex={0}><table className="control-table"><thead><tr><th>{t("usage.col.when")}</th><th>{t("usage.col.model")}</th><th>{t("usage.col.purpose")}</th><th>{t("usage.col.outcome")}</th>
           <th>{t("usage.col.tokens")}</th><th>{t("usage.col.time")}</th><th>{t("usage.col.cost")}</th></tr></thead>
           <tbody>{usage.data.recent.map((call) => <tr key={call.id}><td>{formatDate(call.recorded_at)}</td><td>{call.model_name}</td><td>{call.purpose}</td>
-            <td>{call.outcome}{call.error_code && <small>{call.error_code}</small>}</td>
+            <td><StatusLabel value={call.outcome} />{call.error_code && <small><ServerText value={call.error_code} /></small>}</td>
             <td>{count(call.input_tokens)} <BasisNote basis={call.input_basis} /> / {count(call.output_tokens)} <BasisNote basis={call.output_basis} /></td><td>{seconds(call.duration_ms)}</td>
             <td>{call.cost === null ? t("usage.cost.unknown") : <>{call.currency} {amount(call.cost)} <BasisNote basis={call.cost_basis} /></>}</td></tr>)}</tbody></table></div>}</Section></>}
     <Prices auth={auth} />
@@ -77,7 +78,7 @@ function CapacityPanel({ auth }: { auth: ControlAuth }): ReactElement {
 
 function Totals({ title, column, rows, name, testId }: { title: string; column: string; rows: UsageTotal[]; name: (row: UsageTotal) => string; testId: string }): ReactElement {
   const t = useT();
-  return <Section title={title} testId={testId}>{!rows.length ? <Empty messageKey="usage.empty" /> : <div className="control-table-wrap"><table className="control-table">
+  return <Section title={title} testId={testId}>{!rows.length ? <Empty messageKey="usage.empty" /> : <div className="control-table-wrap" tabIndex={0}><table className="control-table">
     <thead><tr><th>{column}</th><th>{t("usage.col.calls")}</th><th>{t("usage.col.tokens")}</th><th>{t("usage.col.time")}</th><th>{t("usage.col.cost")}</th></tr></thead>
     <tbody>{rows.map((row) => <tr key={name(row)}><td><strong>{name(row)}</strong></td><td>{row.calls}<small>{t("usage.succeeded", { count: row.succeeded })}</small></td>
       <td>{count(row.input_tokens)} / {count(row.output_tokens)} <BasisNote basis={row.tokens_basis} />{row.unknown_calls > 0 && <small>{t("usage.tokens.incomplete", { count: row.unknown_calls })}</small>}</td>

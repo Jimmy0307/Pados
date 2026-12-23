@@ -297,6 +297,32 @@ def test_artifact_content_route(world: dict[str, Any], monkeypatch: pytest.Monke
     assert seen == [(JOB, "stderr"), (JOB, "handoff_json")]
 
 
+def test_artifact_file_route(world: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    from pados.control import artifact_files
+
+    seen: list[tuple[str, str, str | None]] = []
+
+    def read(_s: object, root: Path, job_id: str, kind: str, sha256: str | None) -> artifact_files.ArtifactFile:
+        seen.append((job_id, kind, sha256))
+        assert root == world["tmp"] / "artifacts"
+        if kind == "handoff_json":
+            raise ProductControlError("ARTIFACT_TYPE_NOT_READABLE", 422)
+        return artifact_files.ArtifactFile("table.csv", "text/csv; charset=utf-8", "a" * 64, b"a,b")
+
+    monkeypatch.setattr(artifact_files, "read_artifact_file", read)
+    path = f"/control/jobs/{JOB}/artifacts"
+    client = world["harness"].client()
+    assert client.get(f"{path}/report/file").status_code == 403
+    session, headers = _session_client(world["harness"])
+    ok = session.get(f"{path}/report/file?sha256={'a' * 64}", headers=headers)
+    assert ok.status_code == 200 and ok.content == b"a,b" and ok.headers["x-pados-sha256"] == "a" * 64
+    assert ok.headers["content-disposition"].startswith("attachment;")
+    refused = client.get(f"{path}/handoff_json/file", headers=TOKEN_HEADERS)
+    assert refused.status_code == 422 and _code(refused) == "ARTIFACT_TYPE_NOT_READABLE"
+    assert client.get("/control/jobs/x/artifacts/report/file", headers=TOKEN_HEADERS).status_code == 422
+    assert seen == [(JOB, "report", "a" * 64), (JOB, "handoff_json", None)]
+
+
 def test_work_map_projection_joins_work_and_execution_read_only(world: dict[str, Any],
                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
     from pados.control import product_projects, work_projection
