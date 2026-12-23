@@ -39,6 +39,7 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/approvals",
     "/control/approvals/{approval_id}",
     "/control/decisions",  # projection only (every waiting decision and where it is decided)
+    "/control/extensions",  # names, states and digests of MCP clients, servers and skills; every change is a command
     "/control/factory-runs",  # read only; a factory run is started and decided at a terminal
     "/control/factory-runs/{run_id}",
     "/control/chat/conversations",

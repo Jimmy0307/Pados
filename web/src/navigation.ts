@@ -8,7 +8,7 @@ export type Page =
   | "product" | "workloop" | "work" | "approvals" | "inbox"
   | "knowledge" | "memory" | "providers" | "models" | "usage"
   | "mission" | "operations" | "resources" | "dashboard" | "runs" | "projects" | "database" | "system"
-  | "settings" | "integrations" | "identity";
+  | "settings" | "integrations" | "extensions" | "identity";
 export type NavItem = { id: Page; label: MessageKey };
 export type NavGroup = { id: string; label: MessageKey; pages: readonly NavItem[] };
 
@@ -24,12 +24,12 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   { id: "operations", label: "nav.group.operations", pages: [
     { id: "mission", label: "nav.mission" }, { id: "resources", label: "nav.resources" }, { id: "operations", label: "nav.operations" }, { id: "dashboard", label: "nav.dashboard" },
     { id: "runs", label: "nav.runs" }, { id: "projects", label: "nav.registered" }, { id: "database", label: "nav.database" }, { id: "system", label: "nav.system" }] },
-  { id: "settings", label: "nav.group.settings", pages: [{ id: "settings", label: "nav.settings" }, { id: "integrations", label: "nav.integrations" }, { id: "identity", label: "nav.identity" }] },
+  { id: "settings", label: "nav.group.settings", pages: [{ id: "settings", label: "nav.settings" }, { id: "integrations", label: "nav.integrations" }, { id: "extensions", label: "nav.extensions" }, { id: "identity", label: "nav.identity" }] },
 ];
 
 /** Pages whose calls need this browser's session or the control token (writes, and the /control read projections). */
 export const CONTROL_PAGES: ReadonlySet<Page> = new Set<Page>(["goals", "chat", "models", "usage", "workmap", "decisions", "monitor", "recovery", "product", "workloop", "work",
-  "approvals", "knowledge", "providers", "resources", "operations", "settings", "integrations"]);
+  "approvals", "knowledge", "providers", "resources", "operations", "settings", "integrations", "extensions"]);
 
 export function pageLabel(page: Page): MessageKey {
   return NAV_GROUPS.flatMap((group) => group.pages).find((item) => item.id === page)?.label ?? "nav.label";

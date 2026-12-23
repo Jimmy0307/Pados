@@ -13,6 +13,7 @@ import { useFormatDate } from "./i18n/page-locale";
 import { KnowledgePage } from "./knowledge-page";
 import { ProjectsPage as ProductProjectsPage } from "./product-projects";
 import { WorkPage } from "./product-work";
+import { ExtensionsPage } from "./extensions-page";
 import { IntegrationsPage } from "./integrations-page";
 import { OperationsPage } from "./operations-page";
 import { ChatPage } from "./chat-page";
@@ -255,6 +256,7 @@ export function ControlCenter({ onBack }: { onBack: () => void }): ReactElement 
     : page === "resources" ? <ResourcesPage auth={auth} onSessionLost={identity.sessionLost} />
     : page === "operations" ? <OperationsPage auth={auth} onSessionLost={identity.sessionLost} />
     : page === "integrations" ? <IntegrationsPage auth={auth} onSessionLost={identity.sessionLost} onOpenModels={() => setPage("providers")} />
+    : page === "extensions" ? <ExtensionsPage auth={auth} onSessionLost={identity.sessionLost} onOpenApproval={review} />
     : page === "providers" ? <ProvidersPage auth={auth} onSessionLost={identity.sessionLost} />
     : page === "chat" ? <ChatPage auth={auth} onSessionLost={identity.sessionLost} onOpenWork={openWork} onOpenModels={() => setPage("models")} />
     : page === "models" ? <ModelsPage auth={auth} onSessionLost={identity.sessionLost} />
