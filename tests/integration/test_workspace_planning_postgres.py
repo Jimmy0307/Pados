@@ -282,27 +282,27 @@ def test_a_circle_over_three_goals_is_refused(desk: Desk, tmp_path: Path) -> Non
 
 
 def test_a_higher_classification_is_not_named_on_the_other_side(desk: Desk, tmp_path: Path) -> None:
-    secret = another(desk, tmp_path, "Hidden", level="restricted")
-    task, needed = desk.add("Publish", kind=None), secret.add("Secret step", kind=None)
+    hidden = another(desk, tmp_path, "Hidden", level="restricted")
+    task, needed = desk.add("Publish", kind=None), hidden.add("Secret step", kind=None)
     plan_task(desk, task, due_date=DAY)
-    plan_task(secret, needed, due_date=DAY + timedelta(days=4))
-    link(desk, secret, task, needed)
-    (out,), (into,) = views(desk), views(secret)
+    plan_task(hidden, needed, due_date=DAY + timedelta(days=4))
+    link(desk, hidden, task, needed)
+    (out,), (into,) = views(desk), views(hidden)
     assert out["withheld"] and all(out[key] is None for key in ("title", "project_name", "project_id", "goal_id", "task_id",
                                                                 "due_date"))
     assert (into["withheld"], into["title"]) == (False, "Publish")
     page = str(planning_page(desk.session, desk.project_id))
-    assert "Secret step" not in page and "Hidden" not in page and str(secret.project_id) not in page
+    assert "Secret step" not in page and "Hidden" not in page and str(hidden.project_id) not in page
     assert "Secret step" not in str(goals.goal_history(desk.session, load_goal(desk.session, desk.project_id, desk.goal_id)))
-    cycle = refused("TASK_DEPENDENCY_CYCLE", lambda: link(secret, desk, needed, task))
+    cycle = refused("TASK_DEPENDENCY_CYCLE", lambda: link(hidden, desk, needed, task))
     assert "Publish" in cycle.detail
 
 
 def test_a_refusal_does_not_name_an_item_of_a_higher_classification(desk: Desk, tmp_path: Path) -> None:
-    secret = another(desk, tmp_path, "Hidden", level="restricted")
-    task, needed = desk.add("Publish", kind=None), secret.add("Secret step", kind=None)
-    link(secret, desk, needed, task)
-    cycle = refused("TASK_DEPENDENCY_CYCLE", lambda: link(desk, secret, task, needed))
+    hidden = another(desk, tmp_path, "Hidden", level="restricted")
+    task, needed = desk.add("Publish", kind=None), hidden.add("Secret step", kind=None)
+    link(hidden, desk, needed, task)
+    cycle = refused("TASK_DEPENDENCY_CYCLE", lambda: link(desk, hidden, task, needed))
     held = refused("TASK_HAS_DEPENDENTS", lambda: tasks.archive_task(
         desk.session, desk.project_id, desk.goal_id, task, 1))
     assert "Secret step" not in cycle.detail + held.detail and "•••" in cycle.detail and "•••" in held.detail

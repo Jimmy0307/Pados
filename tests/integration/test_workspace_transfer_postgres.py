@@ -122,9 +122,9 @@ def test_a_file_that_breaks_a_rule_is_refused_whole(desk: Desk, change: str, cod
 
 
 def test_an_import_does_not_lower_the_classification_or_change_an_archived_project(desk: Desk, tmp_path: Path) -> None:
-    secret = another(desk, tmp_path, "Hidden", level="restricted")
-    refused("IMPORT_LOWERS_CLASSIFICATION", lambda: preview(desk, exported(secret)))
-    preview(secret, exported(desk))
+    hidden = another(desk, tmp_path, "Hidden", level="restricted")
+    refused("IMPORT_LOWERS_CLASSIFICATION", lambda: preview(desk, exported(hidden)))
+    preview(hidden, exported(desk))
     document = exported(desk)
     archive(desk)
     refused("PROJECT_IS_ARCHIVED", lambda: preview(desk, document))
