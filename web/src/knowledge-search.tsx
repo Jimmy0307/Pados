@@ -2,7 +2,7 @@
 // Search over the project's passages. Every result opens its evidence: the exact quotation inside the unit it came
 // from, with the anchor (page, lines, cells, JSON path) and the version.
 import { useState, type ReactElement } from "react";
-import { hasMessage, useT } from "./i18n";
+import { useT } from "./i18n";
 import { useAction } from "./knowledge-action";
 import { getEvidence, searchKnowledge, type Evidence, type Hit, type KnowledgeAccess, type KnowledgeStatus, type SearchAnswer } from "./knowledge-api";
 import { LevelSelect } from "./knowledge-import";
@@ -29,7 +29,7 @@ export function KnowledgeSearch({ access, status, picked, onPick }: Props): Reac
     {action.busy && <Loading />}
     {Boolean(action.error) && <Failed error={action.error} onRetry={submit} />}
     {answer && !action.busy && <div aria-live="polite">
-      <p className="control-muted">{answer.mode === "HYBRID" ? t("knowledge.search.hybrid") : t("knowledge.search.keyword", { reason: whyKeyword(answer.semantic_unavailable ?? "NOT_INDEXED", t) })}
+      <p className="control-muted">{answer.mode === "HYBRID" ? t("knowledge.search.hybrid") : t("knowledge.search.keyword", { reason: answer.semantic_unavailable ?? "NOT_INDEXED" })}
         {answer.withheld_documents > 0 && <> {t("knowledge.search.withheld", { count: answer.withheld_documents, level: answer.ceiling })}</>}
         {answer.candidates_truncated && <> {t("knowledge.search.truncated")}</>}
         {answer.question_limited && <> {t("knowledge.search.limited")}</>}</p>
@@ -38,11 +38,6 @@ export function KnowledgeSearch({ access, status, picked, onPick }: Props): Reac
         onToggle={() => setOpen(open === hit.evidence_id ? null : hit.evidence_id)} />)}</ol></div>}
   </Section>;
 }
-
-const whyKeyword = (reason: string, t: ReturnType<typeof useT>): string => {
-  const key = `knowledge.search.reason.${reason}`;
-  return hasMessage(key) ? t(key) : reason;
-};
 
 type HitProps = { access: KnowledgeAccess; hit: Hit; open: boolean; picked: boolean; onPick: () => void; onToggle: () => void };
 

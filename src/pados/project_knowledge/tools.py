@@ -11,7 +11,7 @@ use this port and keep working. The contained document worker loads the same pro
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import cache
 from importlib.metadata import EntryPoint, entry_points
@@ -86,11 +86,57 @@ class LocalModel(Protocol):
 
     def embed(self, texts: Sequence[str]) -> list[tuple[float, ...]]: ...
 
+    def embed_query(self, text: str) -> tuple[float, ...]: ...
+
+
+@dataclass(frozen=True)
+class ComponentPart:
+    """One pinned download: the engine's packages and the model's files."""
+
+    kind: str  # ENGINE or MODEL
+    name: str
+    version: str
+    license: str
+    url: str
+    bytes: int
+    sha256: str
+
+
+@dataclass(frozen=True)
+class ComponentStatus:
+    """What semantic search needs on this computer. ``reason`` is ``None`` when it is ready to use."""
+
+    model: str
+    reason: str | None
+    engine: str  # INSTALLED, NOT_INSTALLED, PROVIDED_BY_ENVIRONMENT or a refusal code
+    files: str  # the model files: INSTALLED or a refusal code
+    folder: str
+    download_bytes: int  # still to download
+    unfinished_bytes: int  # already here from an attempt that was interrupted
+    installed_bytes: int  # on disk after the installation
+    parts: tuple[ComponentPart, ...]
+
+
+# name of the file, bytes so far, all bytes
+Progress = Callable[[str, int, int], None]
+
+
+class SemanticComponent(Protocol):
+    """The optional download behind semantic search. Only an explicit action of a person may call ``install``."""
+
+    def status(self) -> ComponentStatus: ...
+
+    def install(self, *, source: Path | None, progress: Progress) -> None: ...
+
+    def remove(self) -> None: ...
+
 
 class LocalModels(Protocol):
     def root(self) -> Path: ...
 
     def embedder(self, pin_id: str) -> LocalModel: ...
+
+    def component(self) -> SemanticComponent: ...
 
 
 @dataclass(frozen=True)

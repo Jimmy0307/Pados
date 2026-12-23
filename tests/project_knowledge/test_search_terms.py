@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from uuid import UUID
 
+import pytest
+
 from pados.project_knowledge.search import bm25
-from pados.project_knowledge.terms import MAX_COUNTED, MAX_TERMS, Choice, candidates, informative, mostly_wide, parts, tokens
+from pados.project_knowledge.terms import MAX_COUNTED, MAX_TERMS, Choice, candidates, informative, parts, tokens
 
 LONG = "我們公司去年換了三個供應商，倉庫的同事一直在抱怨流程太複雜而且表單很多，想請教一下離心泵的潤滑油更換週期"
 
@@ -54,11 +56,12 @@ def test_the_last_sentence_is_also_read_alone() -> None:
     told = "We moved to a new office last month. Can a sandbox mount my home directory?"
     assert parts(told, 500, 4).terms == (told, "Can a sandbox mount my home directory?")
     assert parts("Can a sandbox mount it? Thanks.", 500, 4).terms[-1] == "Can a sandbox mount it?"
+    assert parts("我們上週換了辦公室。配對碼多久會失效？", 500, 4).terms[-1] == "配對碼多久會失效"
 
 
-def test_a_question_in_chinese_is_recognised_also_with_some_english_words() -> None:
-    assert mostly_wide("PADOS 的離心泵多久要換潤滑油") and not mostly_wide("What does 離心泵 mean in this manual?")
-    assert not mostly_wide("123 ???")
+@pytest.mark.parametrize("question", ["配對碼多久會失效？", "配對碼多久會失效", "How long is a code valid?", "請問：配對碼多久會失效？！\n"])
+def test_a_question_of_one_sentence_is_read_once(question: str) -> None:
+    assert len(parts(question, 500, 4).terms) == 1
 
 
 def test_a_cut_candidate_list_does_not_make_a_common_term_look_rare() -> None:

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Pure rules of the Knowledge page: what a file input accepts, what is refused before an upload, and how a job reads.
 import { hasMessage, type MessageKey, type Translate } from "./i18n";
-import type { Evidence, Job, KnowledgeFormat } from "./knowledge-api";
+import type { Embedding, Evidence, Job, KnowledgeFormat } from "./knowledge-api";
 import type { Classification } from "./providers-api";
 import { CLASSIFICATIONS } from "./providers-view";
 
@@ -27,6 +27,13 @@ export function allowedLevels(project: Classification): Classification[] {
 
 export function isLower(next: Classification, current: Classification): boolean {
   return CLASSIFICATIONS.indexOf(next) < CLASSIFICATIONS.indexOf(current);
+}
+
+/** Why the project should be indexed again, or ``null`` when the usable model has read every passage. */
+export function indexOffer(embedding: Embedding): MessageKey | null {
+  const { index, state } = embedding;
+  if (state !== "READY" || !index || index.indexed >= index.passages) return null;
+  return index.other_model > 0 ? "knowledge.meaning.otherModel" : "knowledge.meaning.incomplete";
 }
 
 export function isOpen(job: Job): boolean {

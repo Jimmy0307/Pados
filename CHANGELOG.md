@@ -16,6 +16,17 @@
 - **Changed:** plan and agent text is shown with every invisible or reordering character as an escape, in the terminal and on
   the page.
 
+### Search by meaning
+
+- An installed PADOS can now search project knowledge by meaning, in Traditional Chinese and English:
+  `pados model embedding status | install | remove`. The engine and the model are an optional download of 344 MiB on Windows
+  (358 MiB on Linux), not part of the package. The command shows files, sizes, sources and licences and asks first. It
+  downloads only pinned files, checks their SHA-256, goes on after an interruption, and also installs from a folder.
+- The model is now `snowflake-arctic-embed-m-v2.0` (Apache-2.0) instead of an English-only one. **Existing vectors are not
+  used any more:** install the new model and choose Reindex. The Knowledge page offers it. No database migration.
+- A model that fails during a search no longer ends it with an error; the search goes on by keyword and says why. A search
+  no longer waits for a whole import that is being indexed.
+
 ### Memory and Obsidian
 
 - An accepted result proposes one memory with its evidence (result, run, receipts). It is a candidate: a person confirms it. A
@@ -33,7 +44,8 @@
 
 - **Fixed:** knowledge search read only the first 24 terms of a question, so a long question lost its end; in Chinese that
   was after about 25 characters. The rarest words are used now, and a large project ranks before it cuts to 2,000
-  passages. Right section first for 12 long Chinese questions: 0.92 instead of 0.17.
+  passages. For 12 long Chinese questions the right section is now always in the first three results, and first for 0.83 of
+  them with the new model (before: 0.17). Passages with equal scores keep the same order after a new import.
 - A follow-up question in AI Chat is searched together with the question before it. Sources from the knowledge base open
   their passage, and documents of the knowledge base can be chosen as context.
 - A long or full conversation can go on in a new one with a summary by the selected local model, which you read and change
