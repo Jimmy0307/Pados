@@ -21,8 +21,10 @@ from pados.compute_node.backends import BackendError, LlamaCppServerBackend
 from pados.execution.windows_job import ContainmentError, EndsWithParent
 from pados.exclusive_inference import control, inventory
 from pados.exclusive_inference.config import ExclusiveConfig, ExclusiveError, program_key
+from pados.operability.logfiles import LogPolicy, SegmentWriter, pump
 
 _CREATE_SUSPENDED = 0x4
+_LOG_BYTES, _LOG_FILES = 10 * 1024 * 1024, 5  # of the model runtime, over all sessions
 RECEIPT_SCHEMA = "pados.exclusive-inference.receipt.v1"
 _SERVER_ENV = ("SYSTEMROOT", "WINDIR", "TEMP", "TMP", "PATH", "HOME", "USERPROFILE", "LD_LIBRARY_PATH",
                "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE")  # no API key or token of this session is passed on
@@ -177,15 +179,16 @@ class ExclusiveSession:
             flags |= _CREATE_SUSPENDED
             self._job = EndsWithParent()
         started = time.monotonic()
-        with (self.store.directory / f"server-{self._state.session_id}.log").open("wb") as log:
-            try:
-                self._server = self._spawn(runtime.command(), stdin=subprocess.DEVNULL, stdout=log,
-                                           stderr=subprocess.STDOUT, env=env, creationflags=flags,
-                                           cwd=str(Path(runtime.executable).parent))
-                if self._job is not None:
-                    self._job.adopt(self._server.pid)
-            except (OSError, ContainmentError):
-                raise ExclusiveError("RUNTIME_START_FAILED") from None
+        try:
+            self._server = self._spawn(runtime.command(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                       stderr=subprocess.STDOUT, env=env, creationflags=flags,
+                                       cwd=str(Path(runtime.executable).parent))
+            if self._job is not None:
+                self._job.adopt(self._server.pid)
+        except (OSError, ContainmentError):
+            raise ExclusiveError("RUNTIME_START_FAILED") from None
+        if self._server.stdout is not None:  # bounded, redacted: the runtime decides how much it prints
+            pump(self._server.stdout, SegmentWriter("model", LogPolicy(self.store.directory, _LOG_BYTES, _LOG_FILES)))
         self._state = self.store.save(replace(
             self._state, server_pid=self._server.pid, server_created=psutil.Process(self._server.pid).create_time()))
         while not backend.health():

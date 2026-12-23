@@ -82,14 +82,20 @@ def start_stop_watcher(server: Any, home: Path, instance_id: str, *, interval: f
 
 def run(instance_id: str, home: Path | None = None) -> None:
     """Run in the foreground; ``instance_id`` is on the command line so the launcher can verify identity."""
-    import psutil  # type: ignore[import-untyped]  # declared runtime dependency; no stubs are pinned
-    import uvicorn
-
     from pados.config import get_settings
     from pados.control.security import assert_localhost_binding
+    from pados.operability.log_settings import server_log
 
     settings = get_settings()
     assert_localhost_binding(settings)
+    with server_log("api", settings):  # around everything that logs: the launcher's own files stay small
+        _serve(settings, instance_id, home)
+
+
+def _serve(settings: Any, instance_id: str, home: Path | None) -> None:
+    import psutil  # type: ignore[import-untyped]  # declared runtime dependency; no stubs are pinned
+    import uvicorn
+
     server = uvicorn.Server(uvicorn.Config(create_app(), host=settings.api_host, port=settings.api_port,
                                            log_level="info"))
     if home is not None:

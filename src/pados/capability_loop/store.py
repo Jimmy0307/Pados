@@ -135,6 +135,10 @@ class LoopStore:
         _validate_progress(data["progress"])
         return data
 
+    def check(self) -> None:
+        """Validate the file as it is, for health checks: no lock (it is replaced atomically) and nothing created."""
+        self._load()
+
     def receipts(self) -> tuple[OperationReceipt, ...]:
         with store_lock(self.path):
             data = self._load()

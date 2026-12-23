@@ -54,6 +54,9 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     ("POST", "/control/approvals/{approval_id}/reject"): _STATE,
     ("POST", "/control/approvals/{approval_id}/revise"): _STATE,
     ("POST", "/control/approvals/{approval_id}/revoke"): _STATE,
+    # Bound to one preview by its hash and time: a repeat finds other files, gets another hash and deletes nothing.
+    ("POST", "/control/operations/storage/cleanup"): _STATE,
+    ("POST", "/control/operations/backups/{name}/verify"): _NO_WRITE,
     ("POST", "/control/projections/render"): _RECONCILE,
     ("POST", "/control/jobs/{job_id}/cancel"): _STATE,
     ("POST", "/control/task-goals"): _KEY,

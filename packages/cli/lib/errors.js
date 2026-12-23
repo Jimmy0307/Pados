@@ -36,6 +36,7 @@ const CATALOG = Object.freeze({
   NO_PREVIOUS_RUNTIME: ['There is no previous runtime version to roll back to.', 'pados version'],
   ROLLBACK_INCOMPATIBLE: ['The database was migrated by the newer version; the previous version cannot use it.', 'restore a database backup taken before the update (see docs/install/TROUBLESHOOTING.md)'],
   BACKUP_FAILED: ['The backup or restore did not complete.', 'read the code in the message; docs: BACKUP_RESTORE.md'],
+  STORAGE_FAILED: ['The storage command did not finish.', 'make a new preview and confirm that one; docs: OPERATIONS_GUIDE.md'],
   RUNTIME_COMMAND_FAILED: ['A PADOS runtime command failed.', 'pados doctor (details: run again with --debug)'],
   USAGE: ['The command line is not valid.', 'pados help'],
   INTERNAL_ERROR: ['An unexpected internal error occurred.', 'run again with --debug and see docs/install/TROUBLESHOOTING.md'],

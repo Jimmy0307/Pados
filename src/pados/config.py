@@ -9,7 +9,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 OPERATIONAL_DATABASE_DEFAULT = "pados_local_runtime"
 CORPUS_DATABASE_DEFAULT = "pados_corpus_runtime"
-OPERATIONAL_REVISION_DEFAULT = "20261101_0020"
+OPERATIONAL_REVISION_DEFAULT = "20261223_0023"
 CORPUS_REVISION_DEFAULT = "20260730_0011"
 EXCLUDED_REVISION_DEFAULT = "20260730_0012"
 IDENTITY_ALLOWED_ORIGINS_DEFAULT = (
@@ -45,6 +45,12 @@ class Settings(BaseSettings):
     env: str = Field(default="local", alias="PADOS_ENV")
     runtime_mode: str = Field(default="native", alias="PADOS_RUNTIME_MODE")
     log_level: str = Field(default="INFO", alias="PADOS_LOG_LEVEL")
+    # Bounded server logs (operability/logfiles.py). Empty directory: <PADOS_HOME>/logs, else runtime/logs.
+    log_dir: str = Field(default="", alias="PADOS_LOG_DIR")
+    log_max_bytes: int = Field(default=10 * 1024 * 1024, ge=64 * 1024, le=1024**3, alias="PADOS_LOG_MAX_BYTES")
+    log_files: int = Field(default=5, ge=2, le=100, alias="PADOS_LOG_FILES")
+    backup_root: str = Field(default="", alias="PADOS_BACKUP_ROOT")  # empty: <PADOS_HOME>/backups, else runtime/backups
+    cold_storage_root: str = Field(default="", alias="PADOS_COLD_STORAGE_ROOT")
     db_host: str = Field(default="127.0.0.1", alias="PADOS_DB_HOST")
     db_port: int = Field(default=5432, alias="PADOS_DB_PORT")
     db_name: str = Field(default="pados_p6_7_validation", alias="PADOS_DB_NAME")
@@ -129,6 +135,7 @@ class Settings(BaseSettings):
     providers_setup_path: str = Field(default="runtime/local/providers.json", alias="PADOS_PROVIDERS_SETUP")
     # Optional Remote Operations config; unset means remote mode is off.
     remote_config: str = Field(default="", alias="PADOS_REMOTE_CONFIG")
+    learning_config: str = Field(default="", alias="PADOS_LEARNING_CONFIG")  # pados.operations.learning_health
     # Optional connectivity probes/projection; unset never affects Core readiness.
     connectivity_config: str = Field(default="", alias="PADOS_CONNECTIVITY_CONFIG")
     # Optional Herdr telemetry adapter; unset never affects Core readiness (telemetry only, no authority).

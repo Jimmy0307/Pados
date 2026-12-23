@@ -9,6 +9,7 @@ const lifecycle = require('./commands/lifecycle');
 const update = require('./commands/update');
 const misc = require('./commands/misc');
 const backup = require('./commands/backup');
+const storage = require('./commands/storage');
 
 const HELP = `PADOS command line (npm bootstrap; PADOS Core is the authority)
 
@@ -24,12 +25,17 @@ Usage: pados <command> [options]
   status     show service state and health
   update     activate the runtime shipped with this CLI (--rollback, --no-migrate; a forward database
              migration needs --migrate / --yes or an interactive yes: back up first)
-  backup     --to DIR  save both databases and the stored files (--verify DIR checks a set)
-  restore    --from DIR --suffix NAME --files-to DIR  into new databases and a new directory
-             both: --pg-bin DIR when pg_dump / pg_restore are not on PATH
+  backup     --to DIR  save both databases and the stored files (--verify PATH checks a backup)
+             --to FILE --encrypt  one file that only your passphrase opens; --recovery-key adds a second key, shown once
+             --change-passphrase FILE  give an encrypted backup another passphrase
+  restore    --from PATH --suffix NAME --files-to DIR  into new databases and a new directory
+             both: --pg-bin DIR when pg_dump / pg_restore are not on PATH; the passphrase is asked for at the terminal
+             or read from --passphrase-file FILE / --passphrase-fd N; --use-recovery-key [--recovery-key-file FILE]
   version    show CLI, runtime and PADOS versions
   uninstall  remove the application only (dry run unless --apply; --all-data prints a plan)
-  runtime | model | storage | node | config   reserved (not yet available)
+  storage    cleanup  show old logs, cache and restore leftovers that can go; deletes only with --confirm HASH --at TIME
+             move-backup NAME  show the move of a backup to PADOS_COLD_STORAGE_ROOT; moves only with --confirm HASH
+  runtime | model | node | config   reserved (not yet available)
 
 Global options: --json  --debug  --help   Environment: PADOS_HOME, PADOS_DEBUG=1`;
 
@@ -37,6 +43,7 @@ const HEADLINES = {
   up: 'PADOS could not start.', init: 'PADOS could not be initialized.', update: 'PADOS could not be updated.',
   down: 'PADOS could not be stopped.', doctor: 'PADOS doctor could not run.',
   backup: 'PADOS could not be backed up.', restore: 'The backup could not be restored.',
+  storage: 'The storage command did not finish.',
 };
 
 const COMMANDS = {
@@ -48,6 +55,7 @@ const COMMANDS = {
   update: { spec: update.SPEC, run: update.run },
   backup: { spec: backup.BACKUP_SPEC, run: backup.backup },
   restore: { spec: backup.RESTORE_SPEC, run: backup.restore },
+  storage: { spec: storage.SPEC, run: storage.run },
   version: { spec: { booleans: [], values: [] }, run: misc.version },
   uninstall: { spec: misc.UNINSTALL_SPEC, run: misc.uninstall },
   ...Object.fromEntries(misc.RESERVED.map((name) => [name, { spec: { booleans: [], values: [] }, run: misc.reserved(name), loose: true }])),
@@ -80,7 +88,7 @@ async function main(argv = process.argv.slice(2), env = process.env) {
       return 0;
     }
     const ctx = {
-      home: resolveHome(process.platform, env), flags, env, json: Boolean(flags.json),
+      home: resolveHome(process.platform, env), flags, positionals: parsed.positionals, env, json: Boolean(flags.json),
       interactive: !flags.nonInteractive && Boolean(process.stdin.isTTY && process.stdout.isTTY),
     };
     return await command.run(ctx);

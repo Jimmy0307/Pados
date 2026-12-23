@@ -55,13 +55,13 @@ def test_the_default_database_is_never_left_out_silently(monkeypatch: pytest.Mon
     monkeypatch.delenv("PADOS_DB_NAME", raising=False)
     settings = Settings(_env_file=None).model_copy(update={"operational_database_name": "op", "corpus_database_name": "co",
                                                            "product_database_name": ""})
-    lanes, absent = backup._lanes(settings, frozenset({"op", "co", settings.db_name}))
+    lanes, absent = backup.lanes_of(settings, frozenset({"op", "co", settings.db_name}))
     assert lanes == {"operational": "op", "corpus": "co", "default": settings.db_name} and absent == []
-    assert backup._lanes(settings, frozenset({"op", "co"})) == ({"operational": "op", "corpus": "co"}, [settings.db_name])
+    assert backup.lanes_of(settings, frozenset({"op", "co"})) == ({"operational": "op", "corpus": "co"}, [settings.db_name])
     same = settings.model_copy(update={"db_name": "op"})
-    assert backup._lanes(same, frozenset({"op", "co"}))[0] == {"operational": "op", "corpus": "co"}
+    assert backup.lanes_of(same, frozenset({"op", "co"}))[0] == {"operational": "op", "corpus": "co"}
 
 
 def test_an_unreadable_directory_fails_the_backup(tmp_path: Path) -> None:
     with pytest.raises(BackupError, match="^BACKUP_DIRECTORY_UNREADABLE$"):
-        list(backup._files(tmp_path / "gone"))
+        list(backup.files_of(tmp_path / "gone"))

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 from uuid import uuid4
@@ -12,8 +13,9 @@ import pytest
 from sqlalchemy import create_engine, text
 
 from pados.config import Settings, lane_settings
-from pados.install import backup
+from pados.install import backup, backup_crypto, backup_encrypted, backup_targets
 from pados.install.backup import BackupError, Tools
+from pados.install.backup_crypto import KdfCost
 
 pytestmark = pytest.mark.skipif(not os.environ.get("PADOS_FC_MIGRATION_TEST_DATABASE"),
                                 reason="set PADOS_FC_MIGRATION_TEST_DATABASE (a disposable loopback server)")
@@ -97,10 +99,103 @@ def test_a_changed_incomplete_or_extended_set_is_refused(installation: Settings,
 def test_a_missing_psql_is_reported_before_anything_is_created(installation: Settings, tmp_path: Path,
                                                                monkeypatch: pytest.MonkeyPatch) -> None:
     backup.create(installation, tmp_path / "set", tools=TOOLS)
-    monkeypatch.setattr(backup, "_server_version", lambda *_: 160000)
+    monkeypatch.setattr(backup_targets, "server_version", lambda *_: 160000)
     (tmp_path / "empty").mkdir()
     with pytest.raises(BackupError, match="^POSTGRES_CLIENT_TOOLS_NOT_FOUND$"):
         backup.restore(installation, tmp_path / "set", suffix="r1", files_to=tmp_path / "back",
                        tools=Tools(str(tmp_path / "empty")))
     name = f"{installation.operational_database_name}_r1"
     assert _sql(installation, "postgres", f"select datname from pg_database where datname = '{name}'") == []
+
+
+COST = KdfCost(19 * 1024, 1, 1)  # the smallest accepted cost: these tests are about the content
+OWNER = backup_crypto.passphrase("correct horse battery")
+
+
+def _made(settings: Settings, mark: str) -> list[object]:
+    return _sql(settings, "postgres", f"select datname from pg_database where datname like '%\\_{mark}'")
+
+
+def _files_with(root: Path, *needles: bytes) -> list[str]:
+    return [path.name for path in root.rglob("*") if path.is_file() and any(item in path.read_bytes() for item in needles)]
+
+
+@pytest.mark.parametrize("server", [None, 160000])
+def test_an_encrypted_backup_round_trips_with_either_key(installation: Settings, tmp_path: Path, server: int | None,
+                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    if server is not None:  # the path of servers before 17, which goes through a temporary script
+        monkeypatch.setattr(backup_targets, "server_version", lambda *_: server)
+    private = tmp_path / "temp"
+    private.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(private))
+    key, target = backup_crypto.new_recovery_key(), tmp_path / "out" / "set.padosbackup"
+    created = backup_encrypted.create(installation, target, OWNER, recovery=backup_crypto.recovery_secret(key),
+                                      tools=TOOLS, cost=COST)
+    assert (created["databases"], created["files"], created["encrypted"]) == (["operational", "corpus"], 1, True)
+    assert [path.name for path in target.parent.iterdir()] == ["set.padosbackup"]
+    assert _files_with(target.parent, b"evidence.json", b"operational", b"alembic", b"memory 0", b"kept") == []
+    for mark, secret in (("p1", OWNER), ("k1", backup_crypto.recovery_secret(key))):
+        restored = backup_encrypted.restore(installation, target, secret, suffix=mark, files_to=tmp_path / mark, tools=TOOLS)
+        assert _sql(installation, restored["databases"]["corpus"], "select body from notes") == ["memory 1"]
+        assert _sql(installation, restored["databases"]["corpus"], "select obj_description('notes'::regclass)") == [
+            "a\nSET transaction_timeout = 0;\nb"]
+        assert (tmp_path / mark / "artifacts" / "ab" / "evidence.json").read_text(encoding="utf-8") == '{"kept": true}'
+        assert _sql(installation, "postgres", "select description from pg_shdescription where description like 'pados%'") == []
+    assert list(private.iterdir()) == []
+
+
+def test_a_refused_key_or_damage_creates_nothing(installation: Settings, tmp_path: Path) -> None:
+    target = tmp_path / "set.padosbackup"
+    backup_encrypted.create(installation, target, OWNER, tools=TOOLS, cost=COST)
+    data = target.read_bytes()
+    cases = {"BACKUP_KEY_REFUSED": (data, backup_crypto.passphrase("not the passphrase")),
+             "BACKUP_DAMAGED_OR_INCOMPLETE": (data[:-1], OWNER)}
+    for code, (content, secret) in cases.items():
+        target.write_bytes(content)
+        with pytest.raises(BackupError, match=f"^{code}$"):
+            backup_encrypted.restore(installation, target, secret, suffix="no1", files_to=tmp_path / "back", tools=TOOLS)
+    assert _made(installation, "no1") == [] and not (tmp_path / "back").exists()
+
+
+def test_an_interrupted_backup_leaves_nothing_and_can_run_again(installation: Settings, tmp_path: Path,
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    def interrupted(*_: object) -> None:
+        raise KeyboardInterrupt
+
+    for module, target in ((backup_encrypted, tmp_path / "out" / "one"), (backup, tmp_path / "out" / "two")):
+        with monkeypatch.context() as patch:
+            patch.setattr(backup, "files_of", interrupted)
+            with pytest.raises(KeyboardInterrupt):
+                if module is backup:
+                    backup.create(installation, target, tools=TOOLS)
+                else:
+                    backup_encrypted.create(installation, target, OWNER, tools=TOOLS, cost=COST)
+        assert list((tmp_path / "out").iterdir()) == []
+    backup_encrypted.create(installation, tmp_path / "out" / "one", OWNER, tools=TOOLS, cost=COST)
+    assert len(backup_encrypted.verify(tmp_path / "out" / "one", OWNER)["databases"]) == 2
+
+
+def test_an_interrupted_restore_takes_its_databases_and_files_away(installation: Settings, tmp_path: Path,
+                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    target, original = tmp_path / "set.padosbackup", backup.restore_entry
+    backup_encrypted.create(installation, target, OWNER, tools=TOOLS, cost=COST)
+
+    def stops_at_the_files(*arguments: object) -> None:
+        original(*arguments)  # type: ignore[arg-type]
+        if "lane" not in arguments[3]:  # type: ignore[operator]
+            assert len(_made(installation, "ir1")) == 2
+            raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(backup, "restore_entry", stops_at_the_files)
+        with pytest.raises(KeyboardInterrupt):
+            backup_encrypted.restore(installation, target, OWNER, suffix="ir1", files_to=tmp_path / "back", tools=TOOLS)
+    assert _made(installation, "ir1") == [] and not (tmp_path / "back").exists()
+    backup_encrypted.restore(installation, target, OWNER, suffix="ir1", files_to=tmp_path / "back", tools=TOOLS)
+
+
+def test_a_dump_program_that_fails_leaves_no_file(installation: Settings, tmp_path: Path) -> None:
+    broken = installation.model_copy(update={"corpus_database_name": "bk_does_not_exist"})
+    with pytest.raises(BackupError, match="^(PG_DUMP_FAILED|DATABASE_NOT_READABLE)$"):
+        backup_encrypted.create(broken, tmp_path / "out" / "set", OWNER, tools=TOOLS, cost=COST)
+    assert list((tmp_path / "out").iterdir()) == []

@@ -1,19 +1,33 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 import logging
 import sys
-from typing import Any, TextIO, cast
+from typing import Any, Literal, TextIO, cast
 
 import structlog
 
+from pados.operability.redaction import redact_event, redact_text
 
-class _CurrentStderr:
-    """A file-like proxy for whatever ``sys.stderr`` is at each write (never a stream captured at configure time)."""
+
+class _CurrentStream:
+    """A file-like proxy for whatever ``sys.stderr`` or ``sys.stdout`` is at each write, never one captured earlier.
+
+    A server replaces both with its bounded log after the CLI has already configured logging."""
+
+    def __init__(self, name: Literal["stdout", "stderr"]) -> None:
+        self._name = name
 
     def write(self, text: str) -> int:
-        return sys.stderr.write(text)
+        return int(getattr(sys, self._name).write(text))
 
     def flush(self) -> None:
-        sys.stderr.flush()
+        getattr(sys, self._name).flush()
+
+
+class RedactingFormatter(logging.Formatter):
+    """For every record of the standard library, also those of other packages, tracebacks included."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        return redact_text(super().format(record))
 
 
 LOG_LEVELS = {"DEBUG": logging.DEBUG, "INFO": logging.INFO, "WARNING": logging.WARNING, "WARN": logging.WARNING,
@@ -46,16 +60,19 @@ def configure_logging(level: str = "INFO", *, to_stderr: bool = False) -> str | 
     numeric, problem = resolve_log_level(level)
     if problem is not None:
         print(problem, file=sys.stderr)
-    logging.basicConfig(format="%(message)s", stream=sys.stderr if to_stderr else sys.stdout, level=numeric)
-    # Always set the factory: structlog.configure keeps any key it is not given, so the default must be explicit.
-    factory = (structlog.PrintLoggerFactory(file=cast(TextIO, _CurrentStderr())) if to_stderr
-               else structlog.PrintLoggerFactory())
+    stream = cast(TextIO, _CurrentStream("stderr" if to_stderr else "stdout"))
+    logging.basicConfig(format="%(message)s", stream=stream, level=numeric)
+    for handler in logging.getLogger().handlers:
+        if type(handler) is logging.StreamHandler and type(handler.formatter) is logging.Formatter:
+            handler.setFormatter(RedactingFormatter("%(message)s"))
     structlog.configure(
-        logger_factory=factory,
+        logger_factory=structlog.PrintLoggerFactory(file=stream),
         processors=[
             structlog.contextvars.merge_contextvars,
             structlog.processors.add_log_level,
             structlog.processors.TimeStamper(fmt="iso"),
+            structlog.processors.format_exc_info,
+            redact_event,
             structlog.processors.JSONRenderer(),
         ],
         wrapper_class=structlog.make_filtering_bound_logger(numeric),

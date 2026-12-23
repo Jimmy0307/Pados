@@ -1,0 +1,109 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Cleanup: preview, confirmation bound to it, and the classes that can never be in a plan."""
+from __future__ import annotations
+
+import os
+import tempfile
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from pados.config import Settings
+from pados.operations import storage_cleanup
+from pados.operations.storage_cleanup import CleanupRefused
+
+NOW = datetime(2026, 12, 23, 12, tzinfo=UTC)
+OLD = (NOW - timedelta(days=40)).timestamp()
+
+
+def _file(path: Path, *, old: bool = True, data: bytes = b"x" * 100) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    stamp = OLD if old else NOW.timestamp()
+    os.utime(path, (stamp, stamp))
+    return path
+
+
+@pytest.fixture
+def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Settings, Path]]:
+    monkeypatch.delenv("PADOS_HOME", raising=False)
+    temporary = tmp_path / "tmp"
+    temporary.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temporary))
+    runtime = tmp_path / "runtime"
+    settings = Settings(_env_file=None, PADOS_ARTIFACT_ROOT=str(runtime / "artifacts"),
+                        PADOS_PRODUCT_WORKSPACE_ROOT=str(tmp_path / "projects"))
+    yield settings, runtime
+
+
+def test_the_plan_holds_only_expired_files_that_pados_owns(world: tuple[Settings, Path], tmp_path: Path) -> None:
+    settings, runtime = world
+    logs = runtime / "logs"
+    _file(logs / "pados-api.000001.log")
+    _file(logs / "pados-api.000002.log")  # the current segment, however old
+    _file(logs / "server-1.log")  # written by an earlier version
+    _file(logs / "my-notes.txt")
+    _file(logs / "api-new.out.log", old=False)
+    _file(runtime / "cache" / "a.bin")
+    _file(runtime / "artifacts" / "worker_jobs" / "j1" / "receipt.json")
+    _file(tmp_path / "projects" / "p" / "README.md")
+    _file(runtime / "backups" / "b" / "backup-manifest.json")
+    leftover = _file(tmp_path / "tmp" / "pados-restore-abc" / "script.sql")
+
+    plan = storage_cleanup.preview(settings, now=NOW)
+
+    assert {(row["class"], row["name"]) for row in plan["files"]} == {
+        ("runtime_logs", "pados-api.000001.log"), ("runtime_logs", "server-1.log"),
+        ("runtime_cache", "a.bin"), ("restore_leftovers", "script.sql")}
+    before = sorted(path for path in tmp_path.rglob("*") if path.is_file())
+    result = storage_cleanup.apply(settings, plan_hash=plan["plan_hash"], generated_at=plan["generated_at"],
+                                   now=NOW + timedelta(minutes=1))
+    after = sorted(path for path in tmp_path.rglob("*") if path.is_file())
+    assert result["deleted"] == 4 and result["bytes_freed"] == 400 and len(before) - len(after) == 4
+    assert (logs / "my-notes.txt").exists() and not leftover.parent.exists()
+
+
+@pytest.mark.parametrize("change", ["new", "edited", "gone"])
+def test_a_confirmation_is_for_exactly_the_files_that_were_shown(world: tuple[Settings, Path], change: str) -> None:
+    settings, runtime = world
+    shown = _file(runtime / "cache" / "a.bin")
+    other = _file(runtime / "cache" / "b.bin")
+    plan = storage_cleanup.preview(settings, now=NOW)
+    if change == "new":
+        _file(runtime / "cache" / "c.bin")
+    elif change == "edited":
+        _file(shown, data=b"changed")
+    else:
+        shown.unlink()
+    with pytest.raises(CleanupRefused, match="STORAGE_PLAN_CHANGED"):
+        storage_cleanup.apply(settings, plan_hash=plan["plan_hash"], generated_at=plan["generated_at"], now=NOW)
+    assert other.exists()
+
+
+def test_an_old_future_or_unreadable_plan_time_deletes_nothing(world: tuple[Settings, Path]) -> None:
+    settings, runtime = world
+    kept = _file(runtime / "cache" / "a.bin")
+    plan = storage_cleanup.preview(settings, now=NOW)
+    for at, now in ((plan["generated_at"], NOW + timedelta(minutes=16)), (plan["generated_at"], NOW - timedelta(minutes=1)),
+                    ("yesterday", NOW), ("2026-12-23T12:00:00", NOW)):
+        with pytest.raises(CleanupRefused):
+            storage_cleanup.apply(settings, plan_hash=plan["plan_hash"], generated_at=at, now=now)
+    assert kept.exists()
+
+
+def test_a_cache_inside_a_project_folder_is_refused(world: tuple[Settings, Path]) -> None:
+    settings, runtime = world
+    _file(runtime / "cache" / "a.bin")
+    overlapping = settings.model_copy(update={"product_workspace_root": str(runtime)})
+    with pytest.raises(CleanupRefused, match="PURGE_SCOPE_OVERLAPS_PROTECTED"):
+        storage_cleanup.preview(overlapping, now=NOW)
+
+
+def test_an_invalid_storage_policy_stops_the_cleanup(world: tuple[Settings, Path], tmp_path: Path) -> None:
+    settings, _ = world
+    broken = tmp_path / "policy.json"
+    broken.write_text("{", encoding="utf-8")
+    with pytest.raises(CleanupRefused, match="STORAGE_POLICY_INVALID"):
+        storage_cleanup.preview(settings.model_copy(update={"storage_policy_path": str(broken)}), now=NOW)

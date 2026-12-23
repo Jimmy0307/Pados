@@ -62,7 +62,7 @@ test('init refuses a password on the command line', () => {
 });
 
 test('reserved commands and unknown commands', () => {
-  for (const name of ['runtime', 'model', 'storage', 'node', 'config']) {
+  for (const name of ['runtime', 'model', 'node', 'config']) {
     const result = runCli([name, 'list'], { PADOS_HOME: path.join(tempDir(), 'home') });
     assert.equal(result.status, 3, name);
     assert.match(result.stdout, /not yet available/);

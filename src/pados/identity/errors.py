@@ -32,6 +32,8 @@ OIDC_START_RATE_LIMITED: Final = "OIDC_START_RATE_LIMITED"
 # Security closure (design §3.8, §3.9): least privilege for device sessions; the store's file-system protection.
 SESSION_SCOPE_DENIED: Final = "SESSION_SCOPE_DENIED"
 IDENTITY_STORE_INSECURE: Final = "IDENTITY_STORE_INSECURE"
+# Access is not given when it cannot be recorded (pados.identity.audit).
+IDENTITY_AUDIT_UNAVAILABLE: Final = "IDENTITY_AUDIT_UNAVAILABLE"
 
 STATUS_BY_CODE: Final[dict[str, int]] = {
     IDENTITY_DISABLED: 404,
@@ -60,6 +62,7 @@ STATUS_BY_CODE: Final[dict[str, int]] = {
     OIDC_START_RATE_LIMITED: 429,
     SESSION_SCOPE_DENIED: 403,
     IDENTITY_STORE_INSECURE: 503,
+    IDENTITY_AUDIT_UNAVAILABLE: 503,
 }
 
 

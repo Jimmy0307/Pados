@@ -41,6 +41,13 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/loops/{loop_id}",
     "/control/loops/{loop_id}/events",
     "/control/loops/{loop_id}/iterations",
+    "/control/operations/backups",  # names, sizes and dates; restore and create have no route
+    "/control/operations/health",
+    "/control/operations/identity-audit",  # who signed in and what was revoked; no token, code or address in it
+    "/control/operations/storage",
+    "/control/operations/storage/cleanup",  # GET is the preview; the POST that deletes is denied below
+    "/control/operations/storage/duplicates",
+    "/control/operations/summary",
     "/control/projects",
     "/control/projects/{project_id}",
     "/control/projects/{project_id}/activity",
@@ -73,6 +80,7 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/loops/{loop_id}/result-candidate",  # submission only; acceptance stays with step-up
     "/control/loops/{loop_id}/start",
     "/control/loops/{loop_id}/step",
+    "/control/operations/backups/{name}/verify",  # reads one backup in the backup folder and writes nothing
     "/control/projects",  # bounded: a folder under the approved workspace root, no path or id typed
     "/control/projects/{project_id}/documents",  # .md only, inside the project root, no silent overwrite
     "/control/projects/{project_id}/messages",
@@ -97,6 +105,8 @@ SESSION_DENIED: Final[Mapping[RouteKey, str]] = MappingProxyType({
         "provider); kept to the control token (CLI). A session may still disable, which only narrows",
     ("PUT", "/control/providers/{provider_id}"): "operator configuration: can repoint a runtime endpoint or a gateway "
         "contract; kept to the control token (CLI)",
+    ("POST", "/control/operations/storage/cleanup"): "deletes files from disk; the page shows the preview and the exact "
+        "command, and the confirmation needs the control token",
     ("POST", "/control/projections/render"): "writes projection files into the vault on disk",
     ("POST", "/control/loops/{loop_id}/pause"): "with resume, a pause from a budget or human-wait stop returns the "
         "loop to RUNNING past its iteration budget (security review 2026-11-16); the Control Center does not pause, "

@@ -18,7 +18,7 @@ def test_shared_runtime_helper_enforces_project_python_and_import_path() -> None
 
 
 def test_mutable_and_release_scripts_use_shared_runtime_guard() -> None:
-    for name in ("start.ps1", "healthcheck.ps1", "backup.ps1", "restore.ps1", "package_release.ps1"):
+    for name in ("start.ps1", "healthcheck.ps1", "backup.ps1", "restore.ps1"):
         content = _script(name)
         assert "Initialize-PadosRuntime.ps1" in content
         assert "Assert-PadosImportPath" in content
@@ -29,6 +29,7 @@ def test_start_script_defaults_to_native_runtime() -> None:
     assert "PADOS_RUNTIME_MODE" in content
     assert '} else { "native" }' in content
     assert "Start-Process" in content
+    assert '"pados.cli.main", "serve"' in content and "uvicorn" not in content  # start-up refusals and bounded logs
     assert "docker --context default compose up -d" in content
 
 

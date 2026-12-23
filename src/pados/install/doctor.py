@@ -26,6 +26,7 @@ from pados.install import database
 from pados.install.envfile import ConfigFileError, findings, read_config
 from pados.install.home import CONTROL_TOKEN_FILE, config_file, storage_profile_file
 from pados.install.storage_profile import load_profile
+from pados.operability.redaction import redact_value
 
 DOCTOR_SCHEMA = "pados.install.doctor.v1"
 
@@ -155,7 +156,7 @@ def check_storage(home: Path) -> tuple[dict[str, Any], dict[str, Any]]:
              StoragePressure.CRITICAL: Level.BLOCKED}[pressure]
     disk = finding("disk_pressure", level, f"STORAGE_{pressure.value}",
                    f"Free space {usage.free // 2**20} MiB with reserve {budget.min_free_bytes // 2**20} MiB.",
-                   None if level is Level.PASS else "free disk space or lower the reserve (pados init --min-free-bytes)",
+                   None if level is Level.PASS else "free disk space (pados storage cleanup), or lower the reserve (pados init --min-free-bytes)",
                    free_bytes=usage.free, total_bytes=usage.total, reserve_bytes=budget.min_free_bytes)
     return storage, disk
 
@@ -284,6 +285,7 @@ def check_security(home: Path, settings: Any) -> dict[str, Any]:
 
 def run(home: Path, *, include_device: bool = True,
         port_probe: Callable[[str, int], bool] = port_is_free) -> dict[str, Any]:
+    from pados.install.doctor_recovery import check_recovery
     from pados.versions import version_report
 
     report = version_report()
@@ -297,7 +299,7 @@ def run(home: Path, *, include_device: bool = True,
         areas += [finding(area, Level.WARNING, "NOT_ASSESSED", "Configuration is required first.")
                   for area in ("database", "migrations", "providers", "readiness", "security")]
     else:
-        db_item, migrations, _ = check_database(settings)
+        db_item, migrations, db_report = check_database(settings)
         db_ok = db_item["status"] == Level.PASS.value
         areas += [db_item, migrations]
     areas += list(check_storage(home))
@@ -310,8 +312,9 @@ def run(home: Path, *, include_device: bool = True,
             providers = check_measured_binding(settings, providers)
         areas += [providers, readiness_item]
         areas.append(check_security(home, settings))
+        areas += check_recovery(home, settings, db_report)
     statuses = {item["status"] for item in areas}
     overall = Level.BLOCKED if Level.BLOCKED.value in statuses else (
         Level.WARNING if Level.WARNING.value in statuses else Level.PASS)
-    return {"schema": DOCTOR_SCHEMA, "status": overall.value, "home": str(home), "areas": areas,
+    return {"schema": DOCTOR_SCHEMA, "status": overall.value, "home": str(home), "areas": redact_value(areas),
             "version": report["product"]}

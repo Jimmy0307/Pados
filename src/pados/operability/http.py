@@ -36,6 +36,7 @@ from pados.operability.context import (
     new_id,
 )
 from pados.operability.metrics import METRICS, record_http_request
+from pados.operability.redaction import redact_value
 from pados.operability.resilience import DEADLINE_HEADER, deadline_from_header, deadline_scope
 from pados.operability.errors import (
     GENERIC_CODE_BY_STATUS,
@@ -82,7 +83,8 @@ def _envelope_response(request: Request, status: int, detail: Any, envelope: Err
                        headers: dict[str, str] | None = None) -> JSONResponse:
     request.state.error_code = envelope.code
     return JSONResponse(status_code=status, headers=headers,
-                        content={"detail": jsonable_encoder(detail), "error": envelope.model_dump(mode="json")})
+                        content={"detail": redact_value(jsonable_encoder(detail)),
+                                 "error": redact_value(envelope.model_dump(mode="json"))})
 
 
 def install_operability(app: FastAPI, *, component: str) -> None:

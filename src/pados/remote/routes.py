@@ -17,10 +17,13 @@ from starlette.middleware.cors import CORSMiddleware
 
 from pados import __version__
 from pados.config import Settings
+from pados.identity.audit import AuditEvent, EventType, IdentityAudit
+from pados.identity.errors import IdentityError
 from pados.operability.context import REQUEST_ID_HEADER
 from pados.operability.resilience import DEADLINE_HEADER
 from pados.remote.auth import RemoteSession, authorize_project
 from pados.remote.deployment import RemoteDeploymentCheck, listener_attestation, listener_violation
+from pados.remote.health import remote_readiness
 from pados.remote.intent import RemoteIntentError
 from pados.remote.service import RemoteOperationsService
 from pados.remote.presence import PresenceError, b64url_decode, user_handle_for
@@ -60,7 +63,20 @@ def register_remote_routes(
     nodes: Callable[[], dict[str, Any]],
     connectivity: Callable[[], dict[str, Any]] | None = None,
     allowed_origins: tuple[str, ...] = (),
+    audit: IdentityAudit | None = None,
 ) -> None:
+    def note_refusal(event_type: EventType, reason: str, actor: str | None = None) -> None:
+        if audit is not None:
+            audit.refused(AuditEvent(event_type, reason=reason, actor_id=actor, surface="REMOTE"))
+
+    def note_grant(event_type: EventType, actor: str) -> None:
+        """Before the answer that gives the access: without the answer, what was prepared cannot be used."""
+        if audit is not None:
+            try:
+                audit.granted(AuditEvent(event_type, actor_id=actor, surface="REMOTE"))
+            except IdentityError as exc:
+                raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc
+
     @app.middleware("http")
     async def listener_guard(request: Request, call_next: Callable[[Request], Any]) -> Any:
         # F-05: the deployment check validates configuration; this validates the real socket.
@@ -92,7 +108,14 @@ def register_remote_routes(
                 session = RemoteSession(actor=session.actor, session_id=bound, server_bound=True)
             return service, session
         except PermissionError as exc:
+            note_refusal(EventType.REMOTE_SIGN_IN, str(getattr(exc, "code", exc)))
             raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+    @app.get(f"{PREFIX}/health")  # GET /remote/v1/health
+    def remote_health(actor: Actor = None, credential: Credential = None) -> JSONResponse:
+        svc, _session = session_for(actor, credential)
+        report = remote_readiness(settings, svc, connectivity=connectivity is not None)
+        return JSONResponse(report.model_dump(mode="json"), status_code=report.http_status)
 
     async def dispatch(svc: RemoteOperationsService, session: RemoteSession, body: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -111,20 +134,23 @@ def register_remote_routes(
         svc, session = session_for(actor, credential, handle)
         return await dispatch(svc, session, body)
 
-    def step_up_call(call: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    def step_up_call(kind: EventType, session: RemoteSession, call: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+        actor = session.actor.actor_id
         try:
-            return call()
-        except RemoteIntentError as exc:
+            result = call()
+        except (RemoteIntentError, PresenceError) as exc:
+            note_refusal(kind, exc.code, actor)
             raise HTTPException(status_code=422, detail=exc.code) from exc
         except PermissionError as exc:
+            note_refusal(kind, str(getattr(exc, "code", exc)), actor)
             raise HTTPException(status_code=403, detail=getattr(exc, "code", str(exc))) from exc
-        except PresenceError as exc:
-            raise HTTPException(status_code=422, detail=exc.code) from exc
+        note_grant(kind, actor)
+        return result
 
     @app.post(f"{PREFIX}/sessions")
     def open_session(actor: Actor = None, credential: Credential = None) -> dict[str, Any]:
         svc, session = session_for(actor, credential)
-        return step_up_call(lambda: svc.open_session(session))
+        return step_up_call(EventType.REMOTE_SESSION_CREATED, session, lambda: svc.open_session(session))
 
     @app.post(f"{PREFIX}/approvals/{{approval_ref}}/step-up")
     def issue_step_up(
@@ -134,7 +160,8 @@ def register_remote_routes(
         svc, session = session_for(actor, credential, handle)
         if set(body) - {"action"}:
             raise HTTPException(status_code=422, detail="CLIENT_BINDING_FIELDS_FORBIDDEN")
-        return step_up_call(lambda: svc.issue_step_up(session, approval_ref, str(body.get("action", ""))))
+        return step_up_call(EventType.STEP_UP_REQUESTED, session,
+                            lambda: svc.issue_step_up(session, approval_ref, str(body.get("action", ""))))
 
     @app.post(f"{PREFIX}/approvals/{{approval_ref}}/step-up/{{challenge_id}}/verify")
     def verify_step_up(
@@ -145,7 +172,8 @@ def register_remote_routes(
         assertion = body.get("assertion")
         if set(body) - {"assertion"} or not isinstance(assertion, dict):
             raise HTTPException(status_code=422, detail="STEP_UP_ASSERTION_REQUIRED")
-        return step_up_call(lambda: svc.verify_step_up(session, approval_ref, challenge_id, assertion))
+        return step_up_call(EventType.STEP_UP_VERIFIED, session,
+                            lambda: svc.verify_step_up(session, approval_ref, challenge_id, assertion))
 
     @app.post(f"{PREFIX}/presence/enrollment-options")
     def enrollment_options(actor: Actor = None, credential: Credential = None) -> dict[str, Any]:
@@ -153,6 +181,7 @@ def register_remote_routes(
         step_up = svc.step_up
         if step_up is None or step_up.verifier is None:
             raise HTTPException(status_code=503, detail="APPROVAL_PRESENCE_NOT_CONFIGURED")
+        note_grant(EventType.ENROLLMENT_STARTED, session.actor.actor_id)
         challenge = step_up.enrollment_challenge(session.actor.actor_id)  # server-held, single-use
         return {"public_key": step_up.verifier.registration_options(
             challenge, actor_id=session.actor.actor_id, user_handle=user_handle_for(session.actor.actor_id)),
@@ -172,10 +201,10 @@ def register_remote_routes(
             challenge = step_up.take_enrollment_challenge(session.actor.actor_id, presented)
             descriptor = step_up.verifier.enrollment_descriptor(
                 registration, challenge=challenge, label=str(body.get("label") or session.actor.actor_id))
-        except StepUpError as exc:
-            raise HTTPException(status_code=403, detail=exc.code) from exc
-        except PresenceError as exc:
-            raise HTTPException(status_code=422, detail=exc.code) from exc
+        except (StepUpError, PresenceError) as exc:
+            note_refusal(EventType.ENROLLMENT_DESCRIBED, exc.code, session.actor.actor_id)
+            raise HTTPException(status_code=403 if isinstance(exc, StepUpError) else 422, detail=exc.code) from exc
+        note_grant(EventType.ENROLLMENT_DESCRIBED, session.actor.actor_id)
         return {"actor_id": session.actor.actor_id, "descriptor": descriptor}
 
     def control_route(action: str) -> Callable[..., Any]:

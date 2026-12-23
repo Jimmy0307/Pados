@@ -40,7 +40,8 @@ def test_a_save_replaces_the_file_and_never_writes_through_it(harness: Harness) 
     harness.paired(harness.client())
     assert linked.read_bytes() == before  # the old inode is untouched: the new document is a new file
     assert store.read_bytes() != before
-    assert sorted(p.name for p in harness.store_dir.iterdir()) == ["server.key", "sessions.json"]  # no staged left
+    assert sorted(p.name for p in harness.store_dir.iterdir()) == [
+        "audit", "server.key", "sessions.json"]  # no staged left; audit is the spool (pados.identity.audit)
     document = json.loads(store.read_text(encoding="utf-8"))
     assert document["schema_version"] == "pados.identity.store.v1"
 

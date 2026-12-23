@@ -14,7 +14,7 @@ _K = DataKind
 
 _BY_KIND: dict[DataKind, tuple[str, ...]] = {
     # R3 authority metadata
-    _K.AUDIT_CHAIN: ("audit_events", "state_proof_semantic_audit", "state_proof_semantic_audit_heads",
+    _K.AUDIT_CHAIN: ("identity_audit_events", "audit_events", "state_proof_semantic_audit", "state_proof_semantic_audit_heads",
                      "memory_authority_events"),
     _K.CAS_TRANSITION: ("state_proof_commits",),
     _K.SCOPE_VERSION_TRANSITION: ("state_proof_scope_heads", "state_proof_scope_versions"),

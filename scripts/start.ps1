@@ -42,7 +42,10 @@ try {
   $PortValue = if ($env:PADOS_API_PORT) { $env:PADOS_API_PORT } else { "8088" }
   $Python = Initialize-PadosRuntime -ProjectRoot $Root
   Assert-PadosImportPath -Python $Python -ProjectRoot $Root
-  $Arguments = @("-m", "uvicorn", "pados.api.app:app", "--host", $HostValue, "--port", $PortValue)
+  # `pados serve` refuses the default control token and a host that is not loopback, and writes the bounded server log.
+  $env:PADOS_API_HOST = $HostValue
+  $env:PADOS_API_PORT = $PortValue
+  $Arguments = @("-m", "pados.cli.main", "serve")
   Repair-ProcessPathEnvironment
   $ArgumentText = ($Arguments | ForEach-Object { '"' + ($_ -replace '"', '\"') + '"' }) -join " "
   $ChildCommand = "Set-Location -LiteralPath '$Root'; & '$Python' $ArgumentText 1>'$Log' 2>'$ErrorLog'"

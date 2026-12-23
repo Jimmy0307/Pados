@@ -12,13 +12,14 @@ from __future__ import annotations
 
 import secrets
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from pados.config import Settings
 from pados.identity import pairing
+from pados.identity.audit import AuditEvent, EventType, IdentityAudit, session_ref
 from pados.identity.errors import (
     DEVICE_NOT_FOUND,
     SESSION_EXPIRED,
@@ -115,11 +116,26 @@ def _enforce_limits(state: StoreState, new_device_id: str, now: datetime) -> Sto
     return current
 
 
+def _revocations(before: StoreState, after: StoreState, session_reason: str, device_reason: str) -> list[AuditEvent]:
+    """An event for each device and session that is revoked in ``after`` and was not in ``before``."""
+    devices = [AuditEvent(EventType.DEVICE_REVOKED, reason=device_reason, device_id=key)
+               for key, device in after.devices.items()
+               if device.revoked_at and key in before.devices and not before.devices[key].revoked_at]
+    gone = {event.device_id for event in devices}
+    sessions = [AuditEvent(EventType.SESSION_REVOKED, reason="DEVICE_REVOKED" if item.device_id in gone else session_reason,
+                           device_id=item.device_id, session_ref=session_ref(key))
+                for key, item in after.sessions.items()
+                if item.revoked_at and key in before.sessions and not before.sessions[key].revoked_at]
+    return [*devices, *sessions]
+
+
 class IdentityService:
-    def __init__(self, settings: Settings, *, store: IdentityStore | None = None, clock: Clock = utc_now) -> None:
+    def __init__(self, settings: Settings, *, store: IdentityStore | None = None, clock: Clock = utc_now,
+                 audit: IdentityAudit | None = None) -> None:
         self.settings = settings
         self.store = store or IdentityStore(Path(settings.identity_store_dir).expanduser().resolve())
         self.clock = clock
+        self.audit = audit or IdentityAudit(self.store.directory, clock=clock)
         self.idle_timeout = timedelta(seconds=settings.identity_idle_timeout_seconds)
         self.lifetime = timedelta(seconds=settings.identity_session_ttl_seconds)
 
@@ -134,7 +150,8 @@ class IdentityService:
     def mint_pairing_code(self, label_hint: str | None) -> pairing.MintedCode:
         with self.store.locked():
             minted = pairing.mint(self.store.load(), self.clock(), sanitize_label(label_hint))
-            self.store.save(minted.state)
+            with self.audit.granting(AuditEvent(EventType.PAIRING_CODE_CREATED)):
+                self.store.save(minted.state)
         _log().info("identity.pairing_code.minted", expires_at=minted.expires_at.isoformat())
         return minted
 
@@ -142,12 +159,15 @@ class IdentityService:
         with self.store.locked():
             now = self.clock()
             key = self.store.server_key()
-            result = pairing.attempt(self.store.load(), now, presented_code)
+            loaded = self.store.load()
+            result = pairing.attempt(loaded, now, presented_code)
             if result.error is not None or result.consumed is None:
                 self.store.save(result.state)
                 _log().warning("identity.pair.refused", error_code=result.error)
+                self.audit.refused(AuditEvent(EventType.DEVICE_PAIRED, reason=result.error))
                 raise IdentityError(result.error or "PAIRING_CODE_INVALID")
             state = self._revoke_presented(result.state, presented_session_id, now)
+            replaced = _revocations(loaded, state, "REPAIRED", "REPAIRED")
             device = DeviceRecord(
                 device_id=_DEVICE_ID_PREFIX + secrets.token_hex(8),
                 label=sanitize_label(label) or result.consumed.label_hint or DEFAULT_DEVICE_LABEL,
@@ -157,7 +177,12 @@ class IdentityService:
                                     last_seen_at=now, binding=self._binding(key))
             state = state.model_copy(update={"devices": {**state.devices, device.device_id: device},
                                              "sessions": {**state.sessions, digest(session_id): session}})
-            self.store.save(_prune_records(_enforce_limits(state, device.device_id, now), now))
+            limited = _enforce_limits(state, device.device_id, now)
+            paired = AuditEvent(EventType.DEVICE_PAIRED, device_id=device.device_id,
+                                session_ref=session_ref(digest(session_id)))
+            with self.audit.granting(paired, replace(paired, event_type=EventType.SESSION_CREATED)):
+                self.store.save(_prune_records(limited, now))
+            self.audit.ended(*replaced, *_revocations(state, limited, "SESSION_LIMIT", "DEVICE_LIMIT"))
         _log().info("identity.pair.succeeded", device_id=device.device_id)
         return PairResult(session_id=session_id, device=device, session=session,
                           csrf_token=csrf_token(key, session_id))
@@ -226,6 +251,8 @@ class IdentityService:
                 self.store.save(state.model_copy(update={
                     "sessions": {**state.sessions, active.key: _revoke_session(record, self.clock())}}))
         _log().info("identity.session.revoked", device_id=active.device.device_id, reason="LOGOUT")
+        self.audit.ended(AuditEvent(EventType.SESSION_REVOKED, reason="LOGOUT", device_id=active.device.device_id,
+                                    session_ref=session_ref(active.key)))
 
     # --- devices ----------------------------------------------------------------------------------------------
     def list_devices(self, current_device_id: str | None) -> list[dict[str, object]]:
@@ -245,4 +272,5 @@ class IdentityService:
             updated = _revoke_device(state, device_id, self.clock())
             self.store.save(updated)
         _log().info("identity.device.revoked", device_id=device_id, reason="OPERATOR")
+        self.audit.ended(*_revocations(state, updated, "DEVICE_REVOKED", "OPERATOR"))
         return updated.devices[device_id]

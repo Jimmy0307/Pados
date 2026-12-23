@@ -60,7 +60,7 @@
       "name": "Remote operations overlay",
       "contract": {"path": "docs/remote/PRIVATE_OVERLAY_DEPLOYMENT.md", "heading": "Rules"},
       "error_codes": ["REMOTE_AUTH_REQUIRED", "REMOTE_AUTH_INVALID", "STEP_UP_PROOF_INVALID", "APPROVAL_STEP_UP_PROOF_REQUIRED"],
-      "health": {"gap": "the remote listener has no health endpoint of its own; its state shows only through REMOTE_LISTENER_* refusals"},
+      "health": {"endpoint": "/remote/v1/health", "source": "src/pados/remote/routes.py"},
       "failure_injection": [{"path": "tests/remote"}],
       "runbook": {"path": "docs/operations/RECOVERY_RUNBOOKS.md", "heading": "Remote operations"}
     },
@@ -103,7 +103,7 @@
       "name": "Learning, P7 loop and anchors",
       "contract": {"path": "docs/learning/OUTCOME_LEARNING_V1.md", "heading": "Invariants"},
       "error_codes": ["ADAPTER_UNAVAILABLE", "ADAPTER_FAILURE"],
-      "health": {"gap": "learning and capability-loop runtimes have no health contract"},
+      "health": {"endpoint": "/health/ready", "source": "src/pados/api/app.py"},
       "failure_injection": [{"path": "tests/capability_loop"}],
       "runbook": {"path": "docs/operations/RECOVERY_RUNBOOKS.md", "heading": "Learning loop and anchors"},
       "runtime_lanes": ["rea-runtime", "openmaic-runtime"]

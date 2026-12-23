@@ -31,6 +31,11 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: "{{ $labels.component }} stops work because its time runs out."
+      - alert: PadosIdentityAuditDropped
+        expr: sum by (event_type) (increase(pados_identity_audit_dropped_total[1h])) > 0 or sum by (event_type) (pados_identity_audit_dropped_total unless pados_identity_audit_dropped_total offset 1h) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "Identity events of the type {{ $labels.event_type }} were not recorded. Check the disk and the database; see docs/operations/RECOVERY_RUNBOOKS.md."
       - alert: PadosMetricsRejected
         expr: increase(pados_metrics_rejected_total[1h]) > 0 or (pados_metrics_rejected_total unless pados_metrics_rejected_total offset 1h) > 0
         labels: {severity: info}

@@ -1,3 +1,6 @@
+. (Join-Path $PSScriptRoot 'PadosEnvironment.ps1')
+$SavedPadosEnvironment = Clear-PadosEnvironment
+try {
 $ErrorActionPreference = 'Stop'
 
 $launcherPath = Join-Path $PSScriptRoot '..\..\Start-PADOS.ps1'
@@ -205,3 +208,5 @@ Describe 'Start-PADOS launcher regressions' {
         $result.Output | Should Not Match 'task create --help'
     }
 }
+
+} finally { Restore-PadosEnvironment $SavedPadosEnvironment }
