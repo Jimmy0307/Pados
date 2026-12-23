@@ -10,7 +10,7 @@ from sqlalchemy.exc import DataError, NoResultFound, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from pados import __version__
-from pados.local_request import is_local_request
+from pados.local_request import LoopbackHostGuard, is_local_request
 from pados.config import artifact_root, get_settings
 from pados.control import projections
 from pados.chat.routes import register_chat_routes
@@ -131,7 +131,9 @@ def create_app() -> FastAPI:
     def health() -> dict[str, object]:
         db_status: dict[str, str]
         try:
-            db_status = check_database(settings)
+            found = check_database(settings)
+            # No credential is needed here, so the address, name, user and build of the database stay out.
+            db_status = {key: found[key] for key in ("status", "pgvector") if key in found}
             status = "ok"
         except Exception as exc:  # noqa: BLE001 - /health must report degraded, never raise
             # OP-003: a stable code only. Driver text can carry hosts, database names or credentials.
@@ -719,7 +721,7 @@ def create_app() -> FastAPI:
         if settings.api_host not in {"127.0.0.1", "localhost"}:
             raise HTTPException(status_code=503, detail="operator surfaces require localhost binding")
 
-    @app.get("/api/projects")
+    @app.get("/api/projects", dependencies=[Depends(control_auth)])
     def integrated_projects(
         request: Request,
         q: Annotated[str, Query(max_length=200)] = "",
@@ -754,7 +756,7 @@ def create_app() -> FastAPI:
         projects = [{**item, **({"corpus_status": corpus_by_id[str(item["id"])].get("corpus_status")} if "corpus_status" in corpus_by_id.get(str(item["id"]), {}) else {})} for item in web_payload["projects"]]
         return {**corpus_payload, "projects": projects, "pagination": web_payload["pagination"]}
 
-    @app.get("/api/projects/{project_id}")
+    @app.get("/api/projects/{project_id}", dependencies=[Depends(control_auth)])
     def integrated_project(project_id: str, request: Request) -> dict[str, Any]:
         integrated_local_guard(request)
         corpus_payload = corpus_operator.get_project(project_id)
@@ -773,8 +775,8 @@ def create_app() -> FastAPI:
         return {**corpus_payload, "project": project}
 
     register_corpus_routes(app, settings, content_auth=Depends(control_auth), include_project_routes=False)
-    register_web_routes(app, settings, include_project_routes=False)
-    register_operations_routes(app, settings)
+    register_web_routes(app, settings, control_auth=Depends(control_auth), include_project_routes=False)
+    register_operations_routes(app, settings, control_auth=Depends(control_auth))
     register_operations_control_routes(app, settings, Depends(control_auth), session_scope, readiness_report)
     register_external_integration_routes(app, settings, control_auth=Depends(control_auth))
     register_graph_routes(app, settings)
@@ -783,6 +785,7 @@ def create_app() -> FastAPI:
     # Unified Identity & Session: /identity/v1 (IDENTITY_DISABLED unless PADOS_IDENTITY_SESSIONS_ENABLED). Phase 2
     # adds OIDC sign-in and the actor surface, whose one write delegates to the work-request entry above.
     mount_identity(app, settings, create_work_request=create_work_request_entry)
+    app.add_middleware(LoopbackHostGuard, origins=settings.identity_origins)  # DNS rebinding: before every route
     # OP-001: outermost layer, so the request context and error envelope also cover every route above.
     install_operability(app, component="api")
     return app

@@ -193,7 +193,7 @@ export function WorkRequestPage({ auth, projects, pairingOffered = false, onSess
   }
   return <section className="control-card"><h2>{t("newWork.title")}</h2>
     <p className="control-muted">{t("request.help")}</p>
-    {!projects.length && <p className="control-muted">{t("request.noProjects")}</p>}
+    {!projects.length && hasControlAuth(auth) && <p className="control-muted">{t("request.noProjects")}</p>}
     <form className="control-form" aria-label={t("newWork.title")} onSubmit={(event) => void submit(event)}>
       <label>{t("request.project")}<select className="control-input" required value={projectId} onChange={(event) => setProjectId(event.target.value)}>
         <option value="">{t("request.chooseProject")}</option>

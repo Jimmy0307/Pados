@@ -52,6 +52,13 @@ async function openControlCenter(page: Page, writes: Request[]): Promise<void> {
   await page.getByRole("button", { name: "Control Center" }).click();
 }
 
+// Reads need the same credential as writes: nothing of the inbox is shown before the token is entered.
+async function enterToken(page: Page): Promise<void> {
+  await expect(page.getByText("Result acceptance for task t1")).toHaveCount(0);
+  await page.locator("input[name=control-token]").fill("synthetic-control-value");
+  await page.getByRole("button", { name: "使用 token" }).click();
+}
+
 function nav(page: Page, name: string) {
   return page.getByRole("navigation", { name: "控制中心導覽" }).getByRole("button", { name });
 }
@@ -59,6 +66,7 @@ function nav(page: Page, name: string) {
 test("a result acceptance opens the Remote console's Actions view and says what is needed", async ({ page }) => {
   await openControlCenter(page, []);
   await nav(page, "決策與待辦收件匣").click();
+  await enterToken(page);
   const link = page.getByRole("link", { name: "在 Remote 主控台開啟" });
   await expect(link).toHaveAttribute("href", "/?view=actions");
   await expect(page.getByText(/註冊的 WebAuthn 裝置/).first()).toBeVisible();
@@ -73,11 +81,10 @@ test("a work package approval is reviewed and decided only after the person conf
   const writes: Request[] = [];
   await openControlCenter(page, writes);
   await nav(page, "決策與待辦收件匣").click();
+  await expect(page.getByRole("button", { name: "檢視" })).toHaveCount(0);
+  await enterToken(page);
   await page.getByRole("button", { name: "檢視" }).click();
   await expect(page.getByRole("heading", { name: "待核准項目", exact: true })).toBeVisible();
-  await expect(page.getByText(`請先在上方輸入 control token，才能檢視核准項目 ${routeApproval}。`)).toBeVisible();
-  await page.locator("input[name=control-token]").fill("synthetic-control-value");
-  await page.getByRole("button", { name: "使用 token" }).click();
   await expect(page.getByText("RUN_VALIDATION markdown_reference_check · 風險上限 LOW")).toBeVisible();
 
   let prompt = "";
@@ -101,6 +108,7 @@ test("a work package approval is reviewed and decided only after the person conf
 test("a result acceptance has no decide buttons in the Control Center", async ({ page }) => {
   await openControlCenter(page, []);
   await nav(page, "待核准項目").click();
+  await enterToken(page);
   const row = page.getByRole("row").filter({ hasText: "Result acceptance for task t1" });
   await expect(row.getByRole("link", { name: "在 Remote 主控台開啟" })).toBeVisible();
   await expect(row.getByRole("button")).toHaveCount(0);

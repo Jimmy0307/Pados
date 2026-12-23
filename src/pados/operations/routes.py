@@ -16,7 +16,10 @@ from pados.db import get_engine
 from pados.operations import service
 
 
-def register_operations_routes(app: FastAPI, settings: Settings) -> None:
+def register_operations_routes(app: FastAPI, settings: Settings, *, control_auth: Any) -> None:
+    """``control_auth``: goals, blockers and decisions are the owner's data, so these reads need a credential."""
+    auth = [control_auth]
+
     def guard(request: Request) -> None:
         if not is_local_request(request):
             raise HTTPException(status_code=403, detail="local operator surfaces only")
@@ -36,12 +39,12 @@ def register_operations_routes(app: FastAPI, settings: Settings) -> None:
         finally:
             engine.dispose()
 
-    @app.get("/api/mission-control")
+    @app.get("/api/mission-control", dependencies=auth)
     def mission_control(request: Request) -> dict[str, Any]:
         guard(request)
         return read(service.mission_control)
 
-    @app.get("/api/decision-inbox")
+    @app.get("/api/decision-inbox", dependencies=auth)
     def decision_inbox(request: Request) -> dict[str, Any]:
         guard(request)
         return read(lambda session, _settings: service.decision_inbox(session))

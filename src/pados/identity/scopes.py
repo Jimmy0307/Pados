@@ -31,11 +31,35 @@ RouteKey = tuple[str, str]
 # What a paired browser may call (the Control Center's own needs). Grouped by surface; keep each list sorted.
 _SESSION_READS: Final[tuple[str, ...]] = (
     # The corpus workspace's document reads: the same text the knowledge routes below give a paired browser.
+    # The corpus workspace's other reads and the console's read-only pages. Until 2026-12-24 these answered any program
+    # on this computer without a credential, so listing them here narrows who may read them.
+    "/api/corpus/batches/{batch_id}",
     "/api/corpus/documents/{document_id}",
     "/api/corpus/documents/{document_id}/pages/{page_number}",
     "/api/corpus/documents/{document_id}/versions",
     "/api/corpus/evidence/{evidence_span_id}",
+    "/api/database/overview",  # the explorer hides conversations and sign-in events and redacts secrets
+    "/api/database/relationships",
+    "/api/database/schemas",
+    "/api/database/tables",
+    "/api/database/tables/{schema}/{table_name}",
+    "/api/database/tables/{schema}/{table_name}/columns",
+    "/api/database/tables/{schema}/{table_name}/rows",
+    "/api/decision-inbox",  # projection only
+    "/api/events",
+    "/api/health",  # names the database and counts rows; the probe without a credential is /health
+    "/api/memories",
+    "/api/memories/search",
+    "/api/memories/{memory_id}",
+    "/api/mission-control",  # projection only
+    "/api/projects",
+    "/api/projects/{project_id}",
+    "/api/projects/{project_id}/corpus/batches",
     "/api/projects/{project_id}/corpus/documents",
+    "/api/projects/{project_id}/corpus/status",
+    "/api/runs",
+    "/api/runtime",
+    "/api/system",
     "/control/approvals",
     "/control/approvals/{approval_id}",
     "/control/decisions",  # projection only (every waiting decision and where it is decided)
@@ -102,6 +126,13 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/memory/search",
 )
 _SESSION_WRITES: Final[tuple[str, ...]] = (
+    # The corpus workspace stages, checks and ingests the person's own PDFs. These also took no credential before.
+    "/api/corpus/batches/{batch_id}/authorize",
+    "/api/corpus/batches/{batch_id}/ingest",
+    "/api/corpus/batches/{batch_id}/retry",
+    "/api/corpus/batches/{batch_id}/review",
+    "/api/corpus/batches/{batch_id}/scan",
+    "/api/projects/{project_id}/corpus/batches",
     "/api/projects/{project_id}/corpus/search",  # a ranked read
     "/control/approvals",
     "/control/approvals/{approval_id}/approve",  # a ResultCandidate approval still needs WebAuthn step-up

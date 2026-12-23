@@ -1,4 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
+import { enterControlToken, readLive } from "./live-access";
+import { mockPairedSession } from "./paired-session";
 
 // Mocked projection: verifies only the minimal compute-node view in Mission Control.
 const base = {
@@ -20,6 +22,7 @@ const computeNodes = {
 
 async function open(page: Page, withNodes: boolean) {
   await page.route("**/api/**", (route) => route.fulfill({ json: {} }));
+  await mockPairedSession(page);
   await page.route("**/api/projects", (route) => route.fulfill({ json: { projects: [] } }));
   await page.route("**/api/mission-control", (route) => route.fulfill({ json: withNodes ? { ...base, compute_nodes: computeNodes } : base }));
   await page.goto("/operator.html");
@@ -47,10 +50,11 @@ test("without registered nodes Mission Control is unchanged", async ({ page }) =
 
 test("live: registered node renders from the running PADOS API without changing Core health", async ({ page }) => {
   test.skip(process.env.PADOS_E2E_LIVE !== "ready", "requires a live PADOS API with PADOS_COMPUTE_NODES_CONFIG");
-  const live = await (await page.request.get("/api/mission-control")).json();
+  const live = await readLive<any>(page, "/api/mission-control");
   expect(live.compute_nodes?.nodes?.length, "registered compute nodes").toBeGreaterThan(0);
   await page.goto("/operator.html");
   await page.getByRole("button", { name: "Control Center" }).click();
+  await enterControlToken(page);
   await expect(page.getByRole("heading", { name: `系統健康狀態 · ${live.system_health.state.toUpperCase()}` })).toBeVisible();
   const card = page.getByRole("region", { name: "本機運算節點" });
   for (const node of live.compute_nodes.nodes) {

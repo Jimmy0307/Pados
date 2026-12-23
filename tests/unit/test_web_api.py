@@ -1,5 +1,8 @@
+import hashlib
 from collections import Counter
+from collections.abc import Iterator
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -9,8 +12,19 @@ from pados.corpus import operator as corpus_operator
 from pados.web.service import safe_row
 
 
+CONTROL_VALUE = "web-api-suite-control-value"
+
+
+@pytest.fixture(autouse=True)
+def _control_token(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setenv("PADOS_CONTROL_API_TOKEN_HASH", hashlib.sha256(CONTROL_VALUE.encode()).hexdigest().upper())
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
+
+
 def client() -> TestClient:
-    return TestClient(create_app())
+    return TestClient(create_app(), headers={"X-PADOS-Control-Token": CONTROL_VALUE})
 
 
 def test_integrated_app_has_one_route_for_each_method_path_pair() -> None:

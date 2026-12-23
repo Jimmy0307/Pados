@@ -66,12 +66,15 @@ function freePort() {
 }
 
 // No connection reuse: the server is restarted between requests (a pooled keep-alive socket would be stale).
-function http(method, url, body) {
+function http(method, url, body, token) {
   const payload = body ? JSON.stringify(body) : null;
   return new Promise((resolve, reject) => {
     const request = httpModule.request(url, {
       method, agent: false,
-      headers: payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {},
+      headers: {
+        ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {}),
+        ...(token ? { 'X-PADOS-Control-Token': token } : {}),
+      },
     }, (response) => {
       let text = '';
       response.setEncoding('utf8');
@@ -177,18 +180,20 @@ test('database lifecycle: init, up, restart persistence, update, rollback', { sk
   assert.equal(runtimeSql(home, V1, ALEMBIC_STATE, [name, `${name}_corpus`, `${name}_proof`]),
     [name, `${name}_corpus`, `${name}_proof`].map((n) => `${n}=migrated`).join(','));
   const base = `http://127.0.0.1:${apiPort}`;
+  const token = fs.readFileSync(path.join(home, 'config', 'control.token'), 'utf8').trim();
   assert.equal(pados(prefix, home, ['up', '--json']).status, 0);
   try {
     assert.equal((await http('GET', `${base}/health`)).json.status, 'ok');
     assert.equal((await http('GET', `${base}/ui/`)).status, 200);
-    const created = await http('POST', `${base}/api/graph/workspaces`, { name: 'acceptance-persisted', description: 'survives restart' });
+    assert.equal((await http('GET', `${base}/api/graph/workspaces`)).status, 403, 'local routes need a credential');
+    const created = await http('POST', `${base}/api/graph/workspaces`, { name: 'acceptance-persisted', description: 'survives restart' }, token);
     assert.equal(created.status, 201);
   } finally {
     assert.equal(pados(prefix, home, ['down', '--json']).status, 0);
   }
   assert.equal(pados(prefix, home, ['status', '--json']).status, 3);
   assert.equal(pados(prefix, home, ['up', '--json']).status, 0);
-  const listed = await http('GET', `${base}/api/graph/workspaces`);
+  const listed = await http('GET', `${base}/api/graph/workspaces`, null, token);
   assert.ok(listed.json.workspaces.some((w) => w.name === 'acceptance-persisted'));
   assert.equal(json(pados(prefix, home, ['update', '--json'])).code, 'SERVICES_RUNNING');
   assert.equal(pados(prefix, home, ['down', '--json']).status, 0);
@@ -225,7 +230,7 @@ test('database lifecycle: init, up, restart persistence, update, rollback', { sk
   assert.ok(fs.existsSync(path.join(home, 'runtime', V1)), 'previous runtime kept');
   assert.equal(pados(prefix, home, ['up', '--json']).status, 0);
   try {
-    const after = await http('GET', `${base}/api/graph/workspaces`);
+    const after = await http('GET', `${base}/api/graph/workspaces`, null, token);
     assert.ok(after.json.workspaces.some((w) => w.name === 'acceptance-persisted'), 'data survives update');
   } finally {
     pados(prefix, home, ['down', '--json']);

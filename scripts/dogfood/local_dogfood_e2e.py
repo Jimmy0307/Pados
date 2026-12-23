@@ -67,8 +67,8 @@ MIGRATIONS = [("operational", "alembic.ini", "20261223_0024"), ("proof", "alembi
               ("corpus", "alembic.ini", "20261223_0021")]
 SUBJECT_SCHEMA = "pados.approval-subject.v1"
 PROBE = "markdown_reference_check"  # emits pados.capability-outcome.v1 derived from what it checked
-# /api/health opens fresh engines for two databases and reads metrics: one answer takes about 2-3.5 s on the
-# validation hosts, so a probe must be allowed to wait for it; the whole wait stays bounded.
+# /health opens a database connection. An answer of the former /api/health probe took about 2-3.5 s on the validation
+# hosts, so a probe must be allowed to wait; the whole wait stays bounded. (/api/health now needs a credential.)
 HEALTH_DEADLINE_SECONDS = 300.0
 HEALTH_PROBE_TIMEOUT_SECONDS = 30.0
 OPS = [{"step_sequence": 1, "capability_id": "RUN_STATIC_ANALYSIS", "command_id": PROBE, "max_risk_level": "LOW"}]
@@ -234,7 +234,7 @@ def start_server(run: Run, env: dict[str, str], port: int, name: str, cwd: Path 
     server = subprocess.Popen([sys.executable, "-m", "pados.cli.main", "serve"], cwd=cwd, env=env, stdout=log,
                               stderr=subprocess.STDOUT, text=True, creationflags=flags)
     try:
-        wait_until_healthy(f"http://127.0.0.1:{port}/api/health", server, name)
+        wait_until_healthy(f"http://127.0.0.1:{port}/health", server, name)
     except BaseException:
         # Never leave a server behind: it would keep the port and answer the next run. A cleanup error (a process
         # that exited unpolled) must not replace the error that explains the failure.

@@ -12,7 +12,7 @@ export const productEn = {
   "state.next": "Next step",
   "state.technical": "Technical details",
   "state.retry": "Try again",
-  "auth.required": "Pair this browser (or enter the control token) above before making a change.",
+  "auth.required": "Pair this browser (or enter the control token) above first. PADOS shows its data and accepts changes only after that.",
   "projects.title": "Projects",
   "projects.detail": "Your projects, their work and results.",
   "projects.empty": "No projects yet. Create your first project below: you only need a name.",
