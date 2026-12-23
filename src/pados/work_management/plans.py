@@ -17,6 +17,7 @@ model can not declare a goal met, so a run with only drafts has nothing to submi
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -34,10 +35,11 @@ from pados.project_goal import repository
 from pados.project_goal.schemas import ProjectPlanCreate
 from pados.project_goal.service import ProjectGoalService, ProjectPlanService
 from pados.work_management.common import GoalLineage, WorkRefused, load_goal, record, require_open, rows
-from pados.work_management.graph import leaf_dependencies, work_order
+from pados.work_management.graph import leaf_dependencies, waiting_outside, work_order
+from pados.work_management.links import load_links, outside_waits
 from pados.work_management.plan_records import OPEN_PLANS, SNAPSHOT_SCHEMA, close_plan, goal_plans, has_open_run
 from pados.work_management.states import run_marks, task_states, text_hash
-from pados.work_management.tasks import build_graph, load_dependencies, load_tasks
+from pados.work_management.task_records import build_graph, load_dependencies, load_tasks
 from pados.work_protocol.models import TaskEnvelope
 from pados.worker.schemas import CapabilityId, WorkerType
 
@@ -55,17 +57,20 @@ class PlanSubmit(BaseModel):
     idempotency_key: str = Field(min_length=1, max_length=100)
 
 
-def _why_left_out(task: dict[str, Any], missing: list[str], model_ready: bool) -> str | None:
+def _why_left_out(task: dict[str, Any], missing: list[str], model_ready: bool, held: bool) -> str | None:
     if task["work_kind"] is None:
         return "DONE_BY_A_PERSON"
     if task["work_kind"] == SUMMARY and not model_ready:
         return "LOCAL_MODEL_NOT_READY"
+    if held:
+        return "WAITS_FOR_ANOTHER_GOAL"
     return "WAITS_FOR_A_TASK_LEFT_OUT" if missing else None
 
 
 def build_preview(goal: GoalLineage, tasks: list[dict[str, Any]], edges: list[tuple[str, str]],
-                  plans: list[dict[str, Any]], *, model_ready: bool) -> dict[str, Any]:
-    graph = build_graph(tasks, edges)
+                  plans: list[dict[str, Any]], *, model_ready: bool,
+                  outside: Mapping[str, tuple[str, ...]] | None = None) -> dict[str, Any]:
+    graph = build_graph(tasks, edges, outside)
     states = task_states(tasks, graph, run_marks(tasks, plans))
     by_id = {row["id"]: row for row in tasks}
     needs = leaf_dependencies(graph)
@@ -77,7 +82,7 @@ def build_preview(goal: GoalLineage, tasks: list[dict[str, Any]], edges: list[tu
         if states[item]["state"] == "DONE":
             continue
         missing = [other for other in needs[item] if states[other]["state"] != "DONE" and other not in sequence_of]
-        reason = _why_left_out(task, missing, model_ready)
+        reason = _why_left_out(task, missing, model_ready, bool(waiting_outside(graph, item)))
         if reason is not None:
             left_out.append({"task_id": item, "title": task["title"], "reason": reason, "waiting_for": missing})
             continue
@@ -92,8 +97,9 @@ def build_preview(goal: GoalLineage, tasks: list[dict[str, Any]], edges: list[tu
 
 def _read(session: Session, goal: GoalLineage, *, model_ready: bool) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     plans = goal_plans(session, goal)
-    return build_preview(goal, load_tasks(session, goal), load_dependencies(session, goal), plans,
-                         model_ready=model_ready), plans
+    tasks = load_tasks(session, goal)
+    return build_preview(goal, tasks, load_dependencies(session, goal), plans, model_ready=model_ready,
+                         outside=outside_waits(load_links(session, [goal]), tasks)), plans
 
 
 def _blocker(goal: GoalLineage, found: dict[str, Any], plans: list[dict[str, Any]]) -> WorkRefused | None:

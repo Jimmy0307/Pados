@@ -139,6 +139,11 @@ class KnowledgeService:
             raise KnowledgeError("KNOWLEDGE_UNAVAILABLE") from None
 
     # -- reads --------------------------------------------------------------------------------------------------------
+    def find_titles(self, project_ids: list[str], patterns: list[str], limit: int) -> list[dict[str, Any]]:
+        """For the search over everything; the caller names the projects, and only those are looked at."""
+        with self._session() as session:
+            return documents.find_titles(session, [UUID(item) for item in project_ids], patterns, limit)
+
     def status(self, project_id: str) -> dict[str, Any]:
         _, level = self._project(project_id)
         state = availability(self._settings).view() if self._engine is None or self._staging_folder is None else {

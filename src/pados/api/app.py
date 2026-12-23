@@ -61,6 +61,7 @@ from pados.runtime_plane.routes import register_runtime_plane_routes
 from pados.remote.app import mount_remote
 from pados.web import service as web_service
 from pados.web.routes import register_web_routes
+from pados.work_management.planning_routes import register_planning_routes
 from pados.work_management.routes import register_work_routes
 from pados.worker import registry as worker_registry
 from pados.worker import service as worker_service
@@ -706,6 +707,9 @@ def create_app() -> FastAPI:
     # Goals, tasks, plans, monitor, decisions, recovery and settings (pados.work_management.routes), same control_auth.
     register_work_routes(app, settings, control_auth=Depends(control_auth),
                          session_scope=lambda chosen: session_scope(chosen))
+    # Today, board, timeline, links, search, project changes and files (pados.work_management.planning_routes).
+    register_planning_routes(app, settings, control_auth=Depends(control_auth),
+                             session_scope=lambda chosen: session_scope(chosen), knowledge=knowledge)
     # Models, capacity, usage and prices (pados.runtime_plane.routes) and AI Chat (pados.chat.routes), same control_auth.
     register_runtime_plane_routes(app, settings, control_auth=Depends(control_auth), diagnostics=provider_diagnostics,
                                   session_scope=lambda chosen: session_scope(chosen))

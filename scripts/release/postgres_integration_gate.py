@@ -40,7 +40,7 @@ PROOF = "pados_ci_rc2_proof"
 MIGRATION = "pados_fc_migration_ci"   # migration suites require a pados_fc_migration_* database
 DATABASES = (OPS, D4, RESIDUAL, PROOF, MIGRATION)
 # Minimum passing tests per suite (the RC2 acceptance counts), so a silently shrunken suite fails the gate.
-MIN_TESTS = {"d1-binding": 108, "d4-handoff": 93, "residual": 25, "proof-lane": 27, "p6-11": 7, "migration": 36}
+MIN_TESTS = {"d1-binding": 108, "d4-handoff": 93, "residual": 25, "proof-lane": 27, "p6-11": 7, "migration": 38}
 # The pytest paths of each suite. The runtime lane registry repeats them (``suite_paths``) and the lane reader
 # checks every suite report against them, so one suite's report cannot stand in for another's.
 SUITE_PATHS: dict[str, tuple[str, ...]] = {
@@ -53,6 +53,8 @@ SUITE_PATHS: dict[str, tuple[str, ...]] = {
                    "tests/integration/test_n1_schema_guard_postgres.py",
                    "tests/integration/test_work_management_postgres.py",
                    "tests/integration/test_work_overviews_postgres.py",
+                   "tests/integration/test_workspace_planning_postgres.py",
+                   "tests/integration/test_workspace_transfer_postgres.py",
                    "tests/integration/test_chat_postgres.py"),
     # SEC-9 (model call outside the routing transaction) uses the D4 handoff database.
     "d4-handoff": ("tests/integration/test_rc2_loop_model_handoff_postgres.py",
@@ -76,6 +78,7 @@ SUITE_PATHS: dict[str, tuple[str, ...]] = {
               "tests/integration/test_p6_11_human_gate_postgres.py", "tests/integration/test_p6_11_outcome_postgres.py"),
     "migration": ("tests/integration/test_rc2_migration_0018.py",
                   "tests/integration/test_work_drafts_migration_0024.py",
+                  "tests/integration/test_workspace_planning_migration_0025.py",
                   "tests/integration/test_final_convergence_migration_0017.py",
                   "tests/integration/test_backup_restore_postgres.py",
                   "tests/integration/test_knowledge_migration_0021.py",

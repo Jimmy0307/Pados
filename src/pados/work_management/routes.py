@@ -19,10 +19,10 @@ from sqlalchemy.orm import Session
 
 from pados.control.product_errors import ProductControlError
 from pados.loop import scope_authority
-from pados.work_management import decisions, factory_view, goals, plans, recovery, runs, settings_page, tasks
-from pados.work_management.common import GoalLineage, WorkRefused, load_goal
+from pados.work_management import decisions, factory_view, goals, links, planning, plans, recovery, runs, settings_page, tasks
+from pados.work_management.common import WorkRefused, load_goal
 from pados.work_management.plan_records import goal_plans
-from pados.work_management.states import run_marks, task_states
+from pados.work_management.workset import read_work
 from pados.worker import registry as worker_registry
 
 SessionFactory = Callable[[Any], AbstractContextManager[Session]]
@@ -30,7 +30,8 @@ GOALS = "/control/projects/{project_id}/goals"
 GOAL = GOALS + "/{goal_id}"
 TASK = GOAL + "/tasks/{task_id}"
 MAP_GOALS_MAX = 50
-_MAP_TASK = ("id", "parent_id", "title", "state", "source", "waiting_for", "depends_on", "work_kind", "revision", "run")
+_MAP_TASK = ("id", "parent_id", "title", "state", "source", "waiting_for", "waiting_outside", "depends_on", "work_kind",
+             "revision", "run")
 
 
 def run(handler: Callable[[], dict[str, Any]]) -> dict[str, Any]:
@@ -57,27 +58,17 @@ def model_ready(settings: Any, project_id: str) -> bool:
                and any(item.value == "SUMMARIZE" for item in spec.capabilities) for spec in found.values())
 
 
-def _task_rows(session: Session, goal: GoalLineage, active: list[dict[str, Any]],
-               made: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The tasks in tree order with the state the server computes and what each one waits for."""
-    graph = tasks.build_graph(active, tasks.load_dependencies(session, goal))
-    states = task_states(active, graph, run_marks(active, made))
-    by_id = {row["id"]: row for row in active}
-    return [{**by_id[item], **states[item], "depends_on": list(graph.depends_on.get(item, ()))}
-            for item in graph.tree_order()]
-
-
 def goal_map(session: Session, project_id: str) -> dict[str, Any]:
     """The open goals of a project with their tasks, for the map. Closed goals are only counted."""
     found = goals.list_goals(session, project_id)
     open_goals = [goal for goal in found if not goal.closed]
+    work = read_work(session, open_goals[:MAP_GOALS_MAX])
     entries = []
-    for goal in open_goals[:MAP_GOALS_MAX]:
-        active = tasks.load_tasks(session, goal)
-        shown = _task_rows(session, goal, active, goal_plans(session, goal)) if active else []
+    for goal in work.goals:
         view = goals.goal_view(goal)
         entries.append({**{key: view[key] for key in ("id", "objective", "status", "version")},
-                        "tasks": [{key: row[key] for key in _MAP_TASK} for row in shown]})
+                        "tasks": [{key: row[key] for key in _MAP_TASK} for row in work.tasks[goal.root_id]],
+                        "links": links.link_views(work.links, {goal.root_id})})
     return {"project_id": project_id, "goals": entries, "closed_goals": len(found) - len(open_goals),
             "truncated": len(open_goals) > MAP_GOALS_MAX}
 
@@ -86,9 +77,10 @@ def goal_page(session: Session, project_id: str, goal_id: str, ready: bool | Non
     """Everything the goal page shows, read in one transaction so tasks, states and plan preview agree."""
     goal = load_goal(session, project_id, goal_id)
     everything = tasks.load_tasks(session, goal, archived=True)
-    made = goal_plans(session, goal)
-    shown = _task_rows(session, goal, [row for row in everything if row["archived_at"] is None], made)
-    return {"goal": goals.goal_view(goal), "tasks": shown,
+    made, work = goal_plans(session, goal), read_work(session, [goal])
+    return {"goal": goals.goal_view(goal), "tasks": list(work.tasks[goal.root_id]),
+            "schedule": work.schedules[goal.root_id], "milestones": planning.list_milestones(session, project_id),
+            "links": links.link_views(work.links, {goal.root_id}),
             "archived_tasks": [row for row in everything if row["archived_at"] is not None],
             "plans": [plans.plan_view(goal, row) for row in made], "model_ready": ready,
             "preview": plans.preview(session, project_id, goal_id, model_ready=bool(ready)),

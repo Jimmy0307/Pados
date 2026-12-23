@@ -2,6 +2,7 @@
 """Shared refusals, text checks and the goal lineage lock of the work management services."""
 from __future__ import annotations
 
+import hashlib
 import json
 import unicodedata
 from collections.abc import Sequence
@@ -17,6 +18,7 @@ from pados.project_goal import repository
 
 GOVERNED = ("APPROVED", "ACTIVE", "AT_RISK", "WAITING_HUMAN", "BLOCKED")
 CLOSED = ("CANCELLED", "ACHIEVED", "PARTIALLY_ACHIEVED", "FAILED", "SUPERSEDED")
+ARCHIVED_PROJECT = "archived"
 
 
 class WorkRefused(ProductControlError):
@@ -107,6 +109,25 @@ _LINEAGE = """
     SELECT g.* FROM project_goals g JOIN down ON down.id = g.id ORDER BY g.version"""
 
 
+def _change_key(project_id: str) -> int:
+    return int.from_bytes(hashlib.sha256(f"pados.project-work:{project_id}".encode()).digest()[:8], "big", signed=True)
+
+
+def hold_project(session: Session, project_id: str, *, alone: bool = False) -> None:
+    """Changes of goals and tasks share this lock; archiving a project takes it ``alone``, so neither crosses the other."""
+    taken = "pg_advisory_xact_lock" if alone else "pg_advisory_xact_lock_shared"
+    session.execute(text(f"SELECT {taken}(:key)"), {"key": _change_key(project_id)})
+
+
+def require_live_project(session: Session, project_id: str) -> None:
+    """Hold the project for a change; an archived project is read only until it is restored."""
+    hold_project(session, project_id)
+    status = session.execute(text("SELECT status FROM projects WHERE id = CAST(:id AS uuid)"),
+                             {"id": project_id}).scalar_one_or_none()
+    if status == ARCHIVED_PROJECT:
+        raise WorkRefused("PROJECT_IS_ARCHIVED")
+
+
 def load_goal(session: Session, project_id: str, goal_id: str, *, lock: bool = False) -> GoalLineage:
     """The goal that ``goal_id`` (any of its versions) belongs to, in this project only.
 
@@ -117,6 +138,7 @@ def load_goal(session: Session, project_id: str, goal_id: str, *, lock: bool = F
     if not versions:
         raise WorkRefused("GOAL_NOT_FOUND", 404)
     if lock:
+        require_live_project(session, values["project_id"])
         session.execute(text("SELECT id FROM project_goals WHERE id = CAST(:id AS uuid) FOR UPDATE"),
                         {"id": str(versions[0]["id"])})
         versions = rows(session, _LINEAGE, values)

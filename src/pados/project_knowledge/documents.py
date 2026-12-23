@@ -97,6 +97,18 @@ def list_documents(session: Session, project: UUID, *, model: str, status: str =
             "offset": offset}
 
 
+def find_titles(session: Session, projects: list[UUID], patterns: list[str], limit: int) -> list[dict[str, Any]]:
+    """Documents of these projects whose title matches every ``ILIKE`` pattern; titles only, never content."""
+    title = "COALESCE(title_override, title)"
+    clauses = "".join(f" AND {title} ILIKE :t{index}" for index in range(len(patterns)))
+    rows = session.execute(text(
+        f"SELECT id, project_id, {title} AS title, status FROM corpus_project_documents WHERE project_id = ANY(:p){clauses} "
+        "ORDER BY (status = 'ARCHIVED'), updated_at DESC, id LIMIT :limit"),
+        {"p": projects, "limit": limit, **{f"t{index}": value for index, value in enumerate(patterns)}}).mappings()
+    return [{"id": str(row["id"]), "project_id": str(row["project_id"]), "title": row["title"], "status": row["status"]}
+            for row in rows]
+
+
 def association(session: Session, project: UUID, document: UUID, *, lock: bool = False) -> Any:
     row = session.execute(text("SELECT * FROM corpus_project_documents WHERE id = :d AND project_id = :p"
                                + (" FOR UPDATE" if lock else "")), {"d": document, "p": project}).mappings().first()

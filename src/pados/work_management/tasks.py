@@ -29,7 +29,12 @@ from pados.work_management.common import (
     require_open,
     rows,
 )
-from pados.work_management.graph import Node, TaskGraph, find_cycle
+from pados.work_management.graph import find_cycle
+from pados.work_management.links import refuse_cross_cycle, waiting_from_outside
+from pados.work_management.planning import TaskPlanning, clean_planning, planning_of
+from pados.work_management.task_records import build_graph, load_dependencies, load_tasks
+
+__all__ = ["build_graph", "load_dependencies", "load_tasks"]
 
 TASKS_MAX = 500
 DRAFTS_MAX = 2000  # with the archived ones, which the goal page also lists
@@ -43,6 +48,7 @@ class TaskText(BaseModel):
     description: str = Field(default="", max_length=10_000)
     acceptance_criteria: list[str] = Field(default_factory=list, max_length=100)
     work_kind: WorkKind | None = None
+    planning: TaskPlanning | None = None  # None: dates, priority, milestone and owner stay as they are
 
 
 class TaskCreate(TaskText):
@@ -79,25 +85,6 @@ def _clean(payload: TaskText) -> dict[str, Any]:
             "work_kind": payload.work_kind}
 
 
-def load_tasks(session: Session, goal: GoalLineage, *, archived: bool = False) -> list[dict[str, Any]]:
-    clause = "" if archived else " AND archived_at IS NULL"
-    return rows(session, "SELECT id::text AS id, parent_id::text AS parent_id, title, description, "
-                "acceptance_criteria, work_kind, position, revision, reported_done_at, archived_at, content_hash, "
-                f"created_at, updated_at FROM project_task_drafts WHERE project_goal_id = CAST(:goal AS uuid){clause} "
-                "ORDER BY position, created_at, id", {"goal": goal.root_id})
-
-
-def load_dependencies(session: Session, goal: GoalLineage) -> list[tuple[str, str]]:
-    found = rows(session, "SELECT task_id::text AS task, depends_on_id::text AS needed "
-                 "FROM project_task_draft_dependencies WHERE project_goal_id = CAST(:goal AS uuid) "
-                 "ORDER BY created_at, depends_on_id", {"goal": goal.root_id})
-    return [(str(row["task"]), str(row["needed"])) for row in found]
-
-
-def build_graph(tasks: list[dict[str, Any]], edges: list[tuple[str, str]]) -> TaskGraph:
-    return TaskGraph.build((Node(row["id"], row["parent_id"], int(row["position"])) for row in tasks), edges)
-
-
 def _open_goal(session: Session, project_id: str, goal_id: str) -> GoalLineage:
     goal = load_goal(session, project_id, goal_id, lock=True)
     require_open(goal)
@@ -118,19 +105,20 @@ def _text_of(row: dict[str, Any]) -> dict[str, Any]:
     return {key: row[key] for key in ("title", "description", "acceptance_criteria", "work_kind")}
 
 
-def _refuse_cycle(tasks: list[dict[str, Any]], edges: list[tuple[str, str]]) -> None:
+def _refuse_cycle(session: Session, goal: GoalLineage, tasks: list[dict[str, Any]], edges: list[tuple[str, str]]) -> None:
     cycle = find_cycle(build_graph(tasks, edges))
     if cycle:
         names = {row["id"]: str(row["title"]) for row in tasks}
         shown = [names[item] for item in cycle[:8]]
         raise WorkRefused("TASK_DEPENDENCY_CYCLE", detail=" → ".join([*shown, shown[0]]))
+    refuse_cross_cycle(session, goal, tasks, edges)
 
 
-def _check_place(tasks: list[dict[str, Any]], edges: list[tuple[str, str]]) -> None:
+def _check_place(session: Session, goal: GoalLineage, tasks: list[dict[str, Any]], edges: list[tuple[str, str]]) -> None:
     graph = build_graph(tasks, edges)
     if any(len(graph.ancestors(task)) >= DEPTH_MAX for task in graph.nodes):
         raise WorkRefused("TASK_TREE_TOO_DEEP", detail=str(DEPTH_MAX))
-    _refuse_cycle(tasks, edges)
+    _refuse_cycle(session, goal, tasks, edges)
 
 
 def create_task(session: Session, project_id: str, goal_id: str, payload: TaskCreate) -> dict[str, Any]:
@@ -138,7 +126,8 @@ def create_task(session: Session, project_id: str, goal_id: str, payload: TaskCr
     content = _clean(payload)
     tasks = load_tasks(session, goal)
     parent = _task(tasks, payload.parent_id)["id"] if payload.parent_id else None
-    digest = stable_hash({**content, "parent_id": parent})
+    planned = clean_planning(session, goal.project_id, payload.planning or TaskPlanning(), {})
+    digest = stable_hash({**content, "parent_id": parent, **({"planning": as_json(planned)} if payload.planning else {})})
     replay = rows(session, "SELECT id::text AS id, content_hash FROM project_task_drafts "
                   "WHERE project_goal_id = CAST(:goal AS uuid) AND idempotency_key = :key",
                   {"goal": goal.root_id, "key": payload.idempotency_key})
@@ -150,17 +139,20 @@ def create_task(session: Session, project_id: str, goal_id: str, payload: TaskCr
         raise WorkRefused("TASK_LIMIT_REACHED", detail=str(TASKS_MAX))
     position = sum(row["parent_id"] == parent for row in tasks)
     probe = {"id": "new", "parent_id": parent, "title": content["title"], "position": position}
-    _check_place([*tasks, probe], load_dependencies(session, goal))
+    _check_place(session, goal, [*tasks, probe], load_dependencies(session, goal))
     row = rows(session, """
         INSERT INTO project_task_drafts(project_id, project_goal_id, parent_id, title, description,
-          acceptance_criteria, work_kind, position, content_hash, idempotency_key)
+          acceptance_criteria, work_kind, position, content_hash, idempotency_key, start_date, due_date, priority,
+          milestone_id, owner_label)
         VALUES (CAST(:project AS uuid), CAST(:goal AS uuid), CAST(:parent AS uuid), :title, :description,
-          CAST(:criteria AS jsonb), :work_kind, :position, :digest, :key) RETURNING id::text AS id""",
-               {"project": goal.project_id, "goal": goal.root_id, "parent": parent, "position": position,
+          CAST(:criteria AS jsonb), :work_kind, :position, :digest, :key, :start_date, :due_date, :priority,
+          CAST(:milestone_id AS uuid), :owner_label) RETURNING id::text AS id""",
+               {**planned, "project": goal.project_id, "goal": goal.root_id, "parent": parent, "position": position,
                 "title": content["title"], "description": content["description"], "work_kind": content["work_kind"],
                 "criteria": as_json(content["acceptance_criteria"]), "digest": digest,
                 "key": payload.idempotency_key})[0]
-    record(session, goal, "TASK_CREATED", {"task_id": row["id"], "parent_id": parent, "after": content},
+    record(session, goal, "TASK_CREATED", {"task_id": row["id"], "parent_id": parent, "after": content,
+                                             **({"planning": planned} if payload.planning else {})},
            f"task-created:{row['id']}")
     return row
 
@@ -169,18 +161,25 @@ def edit_task(session: Session, project_id: str, goal_id: str, task_id: str, pay
     goal = _open_goal(session, project_id, goal_id)
     tasks = load_tasks(session, goal)
     row, content = _task(tasks, task_id, payload.expected_revision), _clean(payload)
-    before = _text_of(row)
-    if content == before:
+    before, had = _text_of(row), planning_of(row)
+    planned = clean_planning(session, goal.project_id, payload.planning, row) if payload.planning else had
+    if content == before and planned == had:
         return
-    # A report of "finished" was about the old text, so it does not survive a change of the text.
+    # A report of "finished" was about the old text, so it does not survive a change of the text. Dates, priority,
+    # milestone and owner are not what was reported finished: changing them keeps the report.
     session.execute(text(
         """
         UPDATE project_task_drafts SET title = :title, description = :description, work_kind = :work_kind,
-          acceptance_criteria = CAST(:criteria AS jsonb), revision = revision + 1, reported_done_at = NULL,
-          updated_at = now() WHERE id = CAST(:id AS uuid)
-        """), {"id": row["id"], "title": content["title"], "description": content["description"],
+          acceptance_criteria = CAST(:criteria AS jsonb), revision = revision + 1, updated_at = now(),
+          reported_done_at = CASE WHEN :text_changed THEN NULL ELSE reported_done_at END, start_date = :start_date,
+          due_date = :due_date, priority = :priority, milestone_id = CAST(:milestone_id AS uuid),
+          owner_label = :owner_label WHERE id = CAST(:id AS uuid)
+        """), {**planned, "id": row["id"], "text_changed": content != before, "title": content["title"], "description": content["description"],
                "work_kind": content["work_kind"], "criteria": as_json(content["acceptance_criteria"])})
-    _changed(session, goal, row, "TASK_EDITED", {"before": before, "after": content})
+    if content != before:
+        _changed(session, goal, row, "TASK_EDITED", {"before": before, "after": content})
+    if planned != had:
+        _changed(session, goal, row, "TASK_PLANNED", {"before": had, "after": planned})
 
 
 def _changed(session: Session, goal: GoalLineage, row: dict[str, Any], event: str, payload: dict[str, Any]) -> None:
@@ -200,7 +199,7 @@ def move_task(session: Session, project_id: str, goal_id: str, task_id: str, pay
     place = min(payload.position, len(siblings))
     order = [*siblings[:place], row["id"], *siblings[place:]]
     moved = [{**item, "parent_id": parent} if item["id"] == row["id"] else item for item in tasks]
-    _check_place(moved, load_dependencies(session, goal))
+    _check_place(session, goal, moved, load_dependencies(session, goal))
     session.execute(text("UPDATE project_task_drafts SET parent_id = CAST(:parent AS uuid), revision = revision + 1, "
                          "updated_at = now() WHERE id = CAST(:id AS uuid)"), {"id": row["id"], "parent": parent})
     _renumber(session, order)
@@ -230,6 +229,7 @@ def archive_task(session: Session, project_id: str, goal_id: str, task_id: str, 
     names = {item["id"]: str(item["title"]) for item in tasks}
     holding = list(dict.fromkeys(names[task] for task, needed in edges
                                  if needed in gone and task in names and task not in gone))
+    holding += waiting_from_outside(session, goal, gone)
     if holding:
         raise WorkRefused("TASK_HAS_DEPENDENTS", detail=", ".join(holding[:5]))
     session.execute(text("UPDATE project_task_drafts SET archived_at = now(), revision = revision + 1, "
@@ -251,7 +251,8 @@ def restore_task(session: Session, project_id: str, goal_id: str, task_id: str, 
         raise WorkRefused("TASK_LIMIT_REACHED", detail=str(TASKS_MAX))
     parent = row["parent_id"] if any(item["id"] == row["parent_id"] for item in tasks) else None
     position = sum(item["parent_id"] == parent for item in tasks)
-    _check_place([*tasks, {**row, "parent_id": parent, "position": position}], load_dependencies(session, goal))
+    _check_place(session, goal, [*tasks, {**row, "parent_id": parent, "position": position}],
+                 load_dependencies(session, goal))
     session.execute(text("UPDATE project_task_drafts SET archived_at = NULL, parent_id = CAST(:parent AS uuid), "
                          "position = :position, revision = revision + 1, updated_at = now() "
                          "WHERE id = CAST(:id AS uuid)"), {"id": row["id"], "parent": parent, "position": position})
@@ -293,7 +294,7 @@ def add_dependency(session: Session, project_id: str, goal_id: str, task_id: str
         return
     if task["id"] == needed:
         raise WorkRefused("TASK_DEPENDENCY_CYCLE", detail=f"{task['title']} → {task['title']}")
-    _refuse_cycle(tasks, [*edges, (task["id"], needed)])
+    _refuse_cycle(session, goal, tasks, [*edges, (task["id"], needed)])
     _write_dependency(session, goal, task, needed, add=True)
 
 
