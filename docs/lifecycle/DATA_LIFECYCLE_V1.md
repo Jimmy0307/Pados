@@ -456,9 +456,10 @@ changed here:
   claim state before dispatch (cross-process duplicate guard); they pass `assert_minimized`.
 - **STAGING_DUPLICATE_UPLOAD** (`pados.remote.staging.StagingArea.stage`): identical bytes staged
   twice are stored twice. There is no content-hash dedupe.
-- **OBJECT_STORE_RUN_CONTEXT** (`pados.product_loop.service.ProductLoopService._run_context_payload`):
-  the caller's `request.context` is persisted as `bounded_context` in a content-addressed object. The
-  request schema bounds it, but it does not pass through `assert_minimized`.
+- **RESOLVED OBJECT_STORE_RUN_CONTEXT** (`pados.product_loop.service.ProductLoopService._run_context_payload`):
+  the caller's `request.context` is persisted as `bounded_context` in a content-addressed object. A context
+  that is not minimized is refused before a run exists, and the stored copy is redacted
+  (`product_loop/context_guard.py`, F-20).
 - **EVIDENCE_COMMAND_LOGS** (release / acceptance gate runners): acceptance logs capture command
   output. They are R2 evidence, must be reviewed before release, and are never purged automatically.
 - **CAPABILITY_ARTIFACT_CONTENT** (`pados.capability.artifacts.ObjectStoreArtifacts.put`, reached only
