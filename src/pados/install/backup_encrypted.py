@@ -3,8 +3,10 @@
 
 Dumps and stored files are streamed into the encryption, so creating a backup writes no plaintext. Until it is complete
 the file has a ``.partial`` name; an interrupted run leaves at most such a file, which is encrypted and has no end.
-Restore reads the whole file once to check it before it creates anything, and streams the dumps into PostgreSQL. The
-restored databases and files are plaintext by purpose; ``backup_targets.load`` names the one other place.
+Restore reads the whole file once to check it before it creates anything, and then streams the dumps into PostgreSQL
+from the same open file with the same data key. That key belongs to this one backup and every chunk is bound to its
+place, so a chunk that opens in the second pass is the one that was checked in the first. The restored databases and
+files are plaintext by purpose; ``backup_targets.load`` names the one other place.
 """
 from __future__ import annotations
 
@@ -14,10 +16,12 @@ import os
 import secrets
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO
 
 from pados.config import Settings
+from pados.connectivity.storage import StoreLockTimeout, store_lock
 from pados.install import backup, backup_archive, backup_crypto, backup_targets
 from pados.install.backup_crypto import KdfCost, Secret, Unlocked
 from pados.install.backup_errors import BackupError
@@ -25,6 +29,7 @@ from pados.install.backup_process import Tools, disk_code
 
 MANIFEST_ENTRY = "manifest"
 PARTIAL = ".partial"
+LOCK_SECONDS = 30.0
 _MAX_MANIFEST = 512 * 1024 * 1024
 
 
@@ -38,7 +43,8 @@ def is_encrypted(path: Path) -> bool:
 
 @contextmanager
 def _new_file(target: Path) -> Iterator[BinaryIO]:
-    """A new owner-only file that gets its real name only when everything was written."""
+    """A new file that gets its real name only when everything was written. Only on POSIX is it also owner-only; what
+    protects it everywhere is the encryption."""
     if os.path.lexists(target):
         raise BackupError("BACKUP_DESTINATION_EXISTS")
     partial = target.with_name(f".{target.name}.{secrets.token_hex(4)}{PARTIAL}")
@@ -108,11 +114,33 @@ def _add_file(writer: backup_crypto.ChunkWriter, name: str, source: Path) -> dic
 
 
 @contextmanager
-def _open(source: Path, secret: Secret) -> Iterator[tuple[Unlocked, Iterator[backup_archive.Entry]]]:
+def exclusive(path: Path) -> Iterator[None]:
+    """One program at a time changes or moves this backup. The empty ``.NAME.lock`` beside it stays."""
+    try:
+        with store_lock(path.with_name(f".{path.name}"), timeout=LOCK_SECONDS):
+            yield
+    except StoreLockTimeout:
+        raise BackupError("BACKUP_BUSY") from None
+
+
+@dataclass(frozen=True)
+class _Opened:
+    handle: BinaryIO
+    unlocked: Unlocked
+    content: int  # where the first chunk starts
+
+    def entries(self) -> Iterator[backup_archive.Entry]:
+        """All entries from the start, each time with the key that the first unlocking gave."""
+        self.handle.seek(self.content)
+        return backup_archive.entries(backup_crypto.chunks(self.handle, self.unlocked))
+
+
+@contextmanager
+def _open(source: Path, secret: Secret) -> Iterator[_Opened]:
     try:
         with source.open("rb") as handle:
-            opened = backup_crypto.unlock(handle, secret)
-            yield opened, backup_archive.entries(backup_crypto.chunks(handle, opened))
+            unlocked = backup_crypto.unlock(handle, secret)
+            yield _Opened(handle, unlocked, handle.tell())
     except OSError as error:
         raise BackupError(disk_code(error, "BACKUP_NOT_READABLE")) from None
 
@@ -138,51 +166,60 @@ def _digest(entry: backup_archive.Entry) -> str:
 
 def verify(source: Path, secret: Secret) -> dict[str, Any]:
     """Every chunk is authentic, the file is complete, and the content is exactly what the manifest lists."""
+    with _open(source, secret) as opened:
+        return _verified(opened)
+
+
+def _verified(opened: _Opened) -> dict[str, Any]:
     found: dict[str, str] = {}
     manifest: dict[str, Any] | None = None
-    with _open(source, secret) as (opened, entries):
-        for entry in entries:
-            if manifest is not None or entry.name in found:
-                raise BackupError("BACKUP_CONTENT_MISMATCH")
-            if entry.name == MANIFEST_ENTRY:
-                manifest = _manifest(entry)
-            else:
-                found[entry.name] = _digest(entry)
+    for entry in opened.entries():
+        if manifest is not None or entry.name in found:
+            raise BackupError("BACKUP_CONTENT_MISMATCH")
+        if entry.name == MANIFEST_ENTRY:
+            manifest = _manifest(entry)
+        else:
+            found[entry.name] = _digest(entry)
     if manifest is None or found != backup.expected_digests(manifest):
         raise BackupError("BACKUP_CONTENT_MISMATCH")
-    return {**manifest, "key_area": "OK" if opened.key_area_intact else "ONE_COPY_DAMAGED"}
+    return {**manifest, "key_area": "OK" if opened.unlocked.key_area_intact else "ONE_COPY_DAMAGED"}
 
 
 def restore(settings: Settings, source: Path, secret: Secret, *, suffix: str, files_to: Path,
             tools: Tools | None = None) -> dict[str, Any]:
     """Restore into ``<database>_<suffix>`` and a new directory, like ``backup.restore``."""
     backup_targets.check_suffix(suffix)
-    client, manifest = tools or Tools(), verify(source, secret)
-    pending = {str(item["path"]): item for item in (*manifest["databases"], *manifest["files"])}
-    with backup_targets.new_targets(settings, client, manifest, suffix=suffix, files_to=files_to) as targets:
-        with _open(source, secret) as (_, entries):
-            for entry in entries:
+    client = tools or Tools()
+    with _open(source, secret) as opened:
+        manifest = _verified(opened)
+        pending = {str(item["path"]): item for item in (*manifest["databases"], *manifest["files"])}
+        with backup_targets.new_targets(settings, client, manifest, suffix=suffix, files_to=files_to) as targets:
+            for entry in opened.entries():
                 if entry.name == MANIFEST_ENTRY:
                     continue
                 item = pending.pop(entry.name, None)
-                if item is None:  # the file was exchanged after it was verified
+                if item is None:
                     raise BackupError("BACKUP_CONTENT_MISMATCH")
                 backup.restore_entry(settings, client, targets, item, entry.blocks)
-        if pending:
-            raise BackupError("BACKUP_CONTENT_MISMATCH")
+            if pending:
+                raise BackupError("BACKUP_CONTENT_MISMATCH")
     return backup.restored(manifest, targets)
 
 
 def change_passphrase(source: Path, secret: Secret, new: Secret, *, cost: KdfCost | None = None) -> dict[str, Any]:
     """Wrap the same data key with a new passphrase. The content is not touched and a recovery key stays valid."""
+    target = source.resolve()
+    if not target.is_file():
+        raise BackupError("BACKUP_NOT_WRITTEN")
     try:
-        with source.open("r+b") as handle:
+        # Two changes at once could leave one key area of each: the lock covers everything from unlocking to the check.
+        with exclusive(target), target.open("r+b") as handle:
             opened = backup_crypto.unlock(handle, secret)
             backup_crypto.rekey(handle, opened, new, cost=cost)
             handle.seek(0)
             backup_crypto.unlock(handle, new)
     except OSError as error:
         raise BackupError(disk_code(error, "BACKUP_NOT_WRITTEN")) from None
-    return {"status": "PASSPHRASE_CHANGED", "path": str(source.resolve()),
+    return {"status": "PASSPHRASE_CHANGED", "path": str(target),
             "recovery_key": any(slot["kind"] == "recovery" for slot in opened.slots),
             "note": "Copies of this file made earlier still open with the old passphrase."}
