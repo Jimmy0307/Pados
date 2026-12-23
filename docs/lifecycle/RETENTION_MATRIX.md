@@ -62,6 +62,20 @@ table and the catalog disagree. Windows come from `RetentionPolicy` (R0 default 
 | `HUMAN_DECISION_ONLY` | Never in a purge plan. Removal is a human project decision outside Lifecycle V1. |
 | `NEVER` | Authority metadata. Never in a purge plan, never deleted. |
 
+## What a command can delete today
+
+A rule says what the lifecycle code would accept. This is what an operator can start:
+
+| Files | Command | Condition |
+| --- | --- | --- |
+| Runtime logs, rebuildable cache, leftovers of an interrupted restore, uploads received by Remote Operations | `pados storage cleanup` (preview), then the same command with `--confirm HASH --at TIME`; also in the Control Center with the control token | Window elapsed. Uploads: 24 hours, or 14 days in quarantine; a whole record at a time |
+| A knowledge document of one project | Remove it in Knowledge | Content that no project uses is purged and leaves a tombstone row |
+
+No command deletes the other `DELETE_RECORD` kinds: they are listed in the storage report and stay until their owner
+removes the files. No command purges the payload of a rejected artifact either. `plan_purge`, `apply_purge` and
+`recover_pending` implement and test that, but nothing calls them for payloads, so a `PENDING` tombstone cannot exist
+in an installation. `pados uninstall --all-data` prints a plan and deletes nothing.
+
 ## Database tables by category
 
 Size accounting only (`account_database`); no DB rows are purged by Lifecycle V1. (A person may remove a knowledge document from a project; content no project uses is then purged with a tombstone row, see `docs/product/KNOWLEDGE_BASE.md`.) Source: `pados.lifecycle.tables.TABLE_CATALOG`.

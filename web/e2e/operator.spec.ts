@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { mockPairedSession } from "./paired-session";
 
 const projectId = "325f8168-efec-4818-99ac-b00a03d6accd";
 
@@ -28,6 +29,7 @@ async function routeReviewedBatch(page: Page, batchId: string, status: { value: 
 }
 
 test.beforeEach(async ({ page }) => {
+  await mockPairedSession(page);
   await page.route("**/api/projects", (route) => route.fulfill({ json: { projects: [{ id: projectId, name: "PADOS Demo Project" }] } }));
   await page.route(`**/api/projects/${projectId}/corpus/status`, (route) => route.fulfill({ json: { corpus: { status: "READY", database: "pados_corpus_runtime", revision: "20261223_0021", embedding_policy: "KEYWORD_ONLY", counts: { documents: 5, pages: 63, chunks: 203, evidence_spans: 203 }, pending_review_batches: 0 } } }));
   await page.route(`**/api/projects/${projectId}/corpus/batches`, (route) => route.fulfill({ json: { batches: [] } }));
@@ -208,6 +210,7 @@ test("one language switch covers both surfaces and is kept, and nothing else is 
   await page.route("**/api/mission-control", (route) => route.fulfill({ json: { projects: [], projection_only: true, authority: "PADOS",
     system_health: { alive: true, configured: true, usable: true, ready: true, degraded: false, blocked: false, state: "ready", checks: [] } } }));
   await page.route("**/identity/**", (route) => route.fulfill({ status: 404, json: {} }));
+  await mockPairedSession(page);
   const writes: string[] = [];
   page.on("request", (request) => { if (request.method() !== "GET") writes.push(request.url()); });
   await page.goto("/operator.html");

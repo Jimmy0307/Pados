@@ -25,7 +25,7 @@ import {
 } from "./api";
 import { getAuthorizationEligibility } from "./authorization";
 import { ControlCenter } from "./control-center";
-import type { SessionAuth } from "./control-auth";
+import type { ControlAuth, SessionAuth } from "./control-auth";
 import { useIdentity } from "./identity-panel";
 import { LocaleContext, useT, type Locale, type MessageKey } from "./i18n";
 import { LocaleSwitch, SetLocaleContext, usePageLocale } from "./i18n/page-locale";
@@ -54,14 +54,25 @@ function App({ locale, onLocale }: LocaleProps) {
   const [error, setError] = useState<ApiError | null>(null);
   const [surface, setSurface] = useState<"operator" | "control">(() => (openedBySsoReturn() ? "control" : "operator"));  // back from SSO sign-in
 
-  // Document text needs this browser's paired session, like the Control Center; the batch workflow does not.
+  // Projects, batches and documents need this browser's paired session, like the Control Center.
   const identity = useIdentity();
   const csrfToken = identity.view.phase === "paired" ? identity.view.session.csrfToken : "";
   const session = useMemo<SessionAuth | null>(() => (csrfToken ? { kind: "session", csrfToken } : null), [csrfToken]);
+  const auth: ControlAuth = session ?? "";  // every action below is offered to a paired browser only
+  const unpaired = !session && identity.view.phase !== "loading";
 
   const activeProject = useMemo(() => projects.find((item) => item.id === projectId), [projects, projectId]);
 
   useEffect(() => {
+    if (!session) {
+      setProjects([]);
+      setProjectsState({ loaded: false, failed: false });
+      setProjectId("");
+      setStatus(null);
+      setBatches([]);
+      setDocuments([]);
+      return;
+    }
     listProjects()
       .then((response) => {
         setProjects(response.projects);
@@ -72,15 +83,15 @@ function App({ locale, onLocale }: LocaleProps) {
         setProjectsState({ loaded: true, failed: true });
         setError(failure);
       });
-  }, []);
+  }, [session]);
 
   async function refresh() {
-    if (!projectId) return;
+    if (!projectId || !session) return;
     setError(null);
     const [statusResponse, batchResponse, documentResponse] = await Promise.all([
       getCorpusStatus(projectId),
       listBatches(projectId),
-      session ? listDocuments(projectId) : Promise.resolve({ documents: [] }),
+      listDocuments(projectId),
     ]);
     setStatus(statusResponse.corpus);
     setBatches(batchResponse.batches);
@@ -119,7 +130,7 @@ function App({ locale, onLocale }: LocaleProps) {
   async function upload() {
     if (!projectId || !files.length) return;
     await runAction("corpus.busy.staging", async () => {
-      const created = await createBatch(projectId, files);
+      const created = await createBatch(auth, projectId, files);
       setSelectedBatch(created.batch);
       setFiles([]);
     });
@@ -138,7 +149,7 @@ function App({ locale, onLocale }: LocaleProps) {
   async function review() {
     if (!selectedBatch) return;
     await runAction("corpus.busy.review", async () => {
-      const response = await reviewBatch(projectId, selectedBatch.batch_id, (selectedBatch.files || []).map((item) => item.relative_path));
+      const response = await reviewBatch(auth, projectId, selectedBatch.batch_id, (selectedBatch.files || []).map((item) => item.relative_path));
       setSelectedBatch(response.batch);
     });
   }
@@ -146,8 +157,8 @@ function App({ locale, onLocale }: LocaleProps) {
   async function authorize(ingestAfter: boolean) {
     if (!selectedBatch) return;
     await runAction(ingestAfter ? "corpus.busy.authorizeIngest" : "corpus.busy.authorize", async () => {
-      await authorizeBatch(projectId, selectedBatch);
-      if (ingestAfter) await ingestBatch(projectId, selectedBatch.batch_id);
+      await authorizeBatch(auth, projectId, selectedBatch);
+      if (ingestAfter) await ingestBatch(auth, projectId, selectedBatch.batch_id);
     });
   }
 
@@ -174,7 +185,7 @@ function App({ locale, onLocale }: LocaleProps) {
         <aside className="sidebar panel">
           <label className="field-label" htmlFor="project">{t("corpus.project")}</label>
           <select id="project" value={projectId} onChange={(event) => setProjectId(event.target.value)}>
-            {!projects.length && <option value="">{projectPlaceholder({ ...projectsState, count: 0 }, t)}</option>}
+            {!projects.length && <option value="">{unpaired ? t("corpus.pairOpen") : projectPlaceholder({ ...projectsState, count: 0 }, t)}</option>}
             {projects.map((project) => <option key={project.id} value={project.id}>{project.name || project.slug || project.id}</option>)}
           </select>
           <div className="side-note">
@@ -188,6 +199,7 @@ function App({ locale, onLocale }: LocaleProps) {
 
         <section className="content">
           {error && <div className="alert error" role="alert"><strong>{error.code || t("corpus.requestFailed")}</strong> {apiFailureText(error, t)}{error.request_id && <small> {t("corpus.requestRef", { id: error.request_id })}</small>}</div>}
+          {unpaired && <section className="panel pair-panel"><PairFirst onOpen={() => setSurface("control")} /></section>}
           {busy && <div className="alert progress" role="status">{t(busy)}</div>}
           <section className="hero panel">
             <div>
@@ -216,7 +228,7 @@ function App({ locale, onLocale }: LocaleProps) {
                 <input id="files" type="file" accept="application/pdf,.pdf" multiple onChange={onFiles} />
               </label>
               {files.length > 0 && <div className="file-list">{files.map((file) => <span key={`${file.name}-${file.size}`}>{file.name}<small>{formatBytes(file.size)}</small></span>)}</div>}
-              <button className="button primary" disabled={!files.length || !!busy} onClick={upload}>{t("corpus.stage.submit")}</button>
+              <button className="button primary" disabled={!files.length || !session || !!busy} onClick={upload}>{t("corpus.stage.submit")}</button>
               <p className="microcopy">{t("corpus.stage.help")}</p>
             </section>
 
@@ -237,19 +249,19 @@ function App({ locale, onLocale }: LocaleProps) {
               {batches.map((batch) => <tr key={batch.batch_id} className={selectedBatch?.batch_id === batch.batch_id ? "selected-row" : ""} onClick={() => selectBatch(batch)}><td><code>{batch.batch_id.slice(0, 8)}</code></td><td><StateBadge state={batch.status} /></td><td>{batch.files?.length ?? (batch.database_record ? t("corpus.batch.existing") : 0)}</td><td>{batch.idempotency || "—"}</td><td><button className="link-button" onClick={(event) => { event.stopPropagation(); selectBatch(batch); }}>{t("corpus.batch.inspect")}</button></td></tr>)}
               {!batches.length && <tr><td colSpan={5} className="empty">{t("corpus.batch.empty")}</td></tr>}
             </tbody></table></div>
-            {selectedBatch && <BatchInspector batch={selectedBatch} busy={!!busy} onScan={() => runAction("corpus.busy.scan", () => scanBatch(projectId, selectedBatch.batch_id))} onReview={review} onCancel={() => setSelectedBatch(null)} onAuthorize={() => authorize(false)} onAuthorizeIngest={() => authorize(true)} onIngest={() => runAction("corpus.busy.ingest", () => ingestBatch(projectId, selectedBatch.batch_id))} onRetry={() => runAction("corpus.busy.retry", () => retryBatch(projectId, selectedBatch.batch_id))} />}
+            {selectedBatch && <BatchInspector batch={selectedBatch} busy={!!busy} onScan={() => runAction("corpus.busy.scan", () => scanBatch(auth, projectId, selectedBatch.batch_id))} onReview={review} onCancel={() => setSelectedBatch(null)} onAuthorize={() => authorize(false)} onAuthorizeIngest={() => authorize(true)} onIngest={() => runAction("corpus.busy.ingest", () => ingestBatch(auth, projectId, selectedBatch.batch_id))} onRetry={() => runAction("corpus.busy.retry", () => retryBatch(auth, projectId, selectedBatch.batch_id))} />}
           </section>
 
           <section className="panel search-panel">
             <div className="section-heading"><div><p className="eyebrow">{t("corpus.search.eyebrow")}</p><h3>{t("corpus.search.title")}</h3></div><span className="ceiling">{t("corpus.search.deterministic")}</span></div>
             <form className="search-bar" onSubmit={(event) => { event.preventDefault(); search().catch(setError); }}><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("corpus.search.placeholder")} aria-label={t("corpus.search.label")} /><button className="button primary" disabled={!query.trim() || !session || !!busy}>{t("corpus.search.submit")}</button></form>
-            {!session && identity.view.phase !== "loading" && <PairFirst onOpen={() => setSurface("control")} />}
+            {unpaired && <PairFirst onOpen={() => setSurface("control")} />}
             <div className="results">{results.map((result) => <article className="result-card" key={result.evidence_span_id}><div className="result-meta"><span>{result.source_filename}</span><span>{t("corpus.search.page", { page: result.page_number })}</span><button className="link-button" onClick={() => getEvidence(projectId, result.evidence_span_id).then((response) => setEvidence(response.evidence)).catch(setError)}>{t("corpus.search.open")}</button></div><p>{result.matched_excerpt}</p><small>{t("corpus.search.explain", { method: String(result.match_explanation.method), id: result.evidence_span_id.slice(0, 8) })}</small></article>)}{query && !results.length && <p className="empty">{t("corpus.search.none")}</p>}</div>
           </section>
 
           <section className="panel documents-panel">
             <div className="section-heading"><div><p className="eyebrow">{t("corpus.docs.eyebrow")}</p><h3>{t("corpus.docs.title")}</h3></div><span className="ceiling">{t("corpus.docs.scoped")}</span></div>
-            <div className="document-grid">{documents.map((document) => <div className="document-card" key={document.id}><span className="doc-type">PDF</span><strong>{document.canonical_title || t("corpus.docs.untitled")}</strong><small>{t("corpus.docs.size", { pages: document.pages || 0, chunks: document.chunks || 0 })}</small><StateBadge state={document.status || "PUBLISHED"} /></div>)}{!session && identity.view.phase !== "loading" && <PairFirst onOpen={() => setSurface("control")} />}{session && !documents.length && <p className="empty">{t("corpus.docs.empty")}</p>}</div>
+            <div className="document-grid">{documents.map((document) => <div className="document-card" key={document.id}><span className="doc-type">PDF</span><strong>{document.canonical_title || t("corpus.docs.untitled")}</strong><small>{t("corpus.docs.size", { pages: document.pages || 0, chunks: document.chunks || 0 })}</small><StateBadge state={document.status || "PUBLISHED"} /></div>)}{unpaired && <PairFirst onOpen={() => setSurface("control")} />}{session && !documents.length && <p className="empty">{t("corpus.docs.empty")}</p>}</div>
           </section>
         </section>
       </main>

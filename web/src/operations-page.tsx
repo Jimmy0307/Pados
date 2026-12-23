@@ -90,7 +90,9 @@ function DuplicatesPart({ auth, onSessionLost }: SectionProps): ReactElement {
 }
 
 export function className(name: string): MessageKey {
-  return name === "runtime_logs" ? "ops.class.runtime_logs" : name === "runtime_cache" ? "ops.class.runtime_cache" : "ops.class.restore_leftovers";
+  if (name === "runtime_logs") return "ops.class.runtime_logs";
+  if (name === "runtime_cache") return "ops.class.runtime_cache";
+  return name === "remote_staging" ? "ops.class.remote_staging" : "ops.class.restore_leftovers";
 }
 
 // ``runs`` starts the confirmation again after every attempt: one tick is good for one deletion.

@@ -14,7 +14,7 @@ export const productZhTW: Record<keyof typeof productEn, string> = {
   "state.next": "下一步",
   "state.technical": "技術細節",
   "state.retry": "再試一次",
-  "auth.required": "請先在上方配對這個瀏覽器（或輸入 control token），才能進行變更。",
+  "auth.required": "請先在上方配對這個瀏覽器（或輸入 control token），之後才能查看資料與進行變更。",
   "projects.title": "專案",
   "projects.detail": "您的專案、工作與結果。",
   "projects.empty": "還沒有專案。請在下方建立第一個專案：只需要一個名稱。",

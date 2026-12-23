@@ -1,4 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
+import { enterControlToken, readLive } from "./live-access";
+import { mockPairedSession } from "./paired-session";
 
 // Mocked projection: verifies only the minimal Enterprise visibility in Mission Control.
 const projectId = "325f8168-efec-4818-99ac-b00a03d6accd";
@@ -29,6 +31,7 @@ function mission(enterprise: boolean) {
 
 async function open(page: Page, enterprise: boolean) {
   await page.route("**/api/**", (route) => route.fulfill({ json: {} }));
+  await mockPairedSession(page);
   await page.route("**/api/projects", (route) => route.fulfill({ json: { projects: [] } }));
   await page.route("**/api/mission-control", (route) => route.fulfill({ json: mission(enterprise) }));
   await page.goto("/operator.html");
@@ -56,10 +59,11 @@ test("without the optional extension block Mission Control is unchanged", async 
 
 test("live: enterprise block renders from the running PADOS API without changing Core health", async ({ page }) => {
   test.skip(process.env.PADOS_E2E_LIVE !== "ready", "requires a live PADOS API with PADOS_ENTERPRISE_CONFIG");
-  const live = await (await page.request.get("/api/mission-control")).json();
+  const live = await readLive<any>(page, "/api/mission-control");
   expect(live.enterprise, "optional enterprise block").toBeTruthy();
   await page.goto("/operator.html");
   await page.getByRole("button", { name: "Control Center" }).click();
+  await enterControlToken(page);
   await expect(page.getByRole("heading", { name: `系統健康狀態 · ${live.system_health.state.toUpperCase()}` })).toBeVisible();
   const card = page.getByRole("region", { name: "企業擴充能力" });
   for (const capability of live.enterprise.capabilities) {

@@ -1,7 +1,8 @@
 import { test, expect } from "@playwright/test";
+import { enterControlToken, readLive } from "./live-access";
 
 // Unmocked acceptance against a running PADOS API (Vite proxies /api to it).
-// PADOS_E2E_LIVE=ready expects live authority; =unavailable expects the API down.
+// PADOS_E2E_LIVE=ready expects live authority and PADOS_E2E_TOKEN_FILE; =unavailable expects the API down.
 const mode = process.env.PADOS_E2E_LIVE;
 
 test.describe("live control center", () => {
@@ -9,13 +10,14 @@ test.describe("live control center", () => {
 
   test("Mission Control, projects and inbox render real authority state", async ({ page }) => {
     test.skip(mode !== "ready", "requires a live PADOS API");
-    const mission = await (await page.request.get("/api/mission-control")).json();
-    const inbox = await (await page.request.get("/api/decision-inbox")).json();
+    const mission = await readLive<any>(page, "/api/mission-control");
+    const inbox = await readLive<any>(page, "/api/decision-inbox");
     const project = mission.projects.find((item: { project: { name: string } }) => item.project.name === "PADOS");
     expect(project, "a registered PADOS project must exist in authority").toBeTruthy();
 
     await page.goto("/operator.html");
     await page.getByRole("button", { name: "Control Center" }).click();
+    await enterControlToken(page);
     await expect(page.getByRole("heading", { name: "Mission Control" })).toBeVisible();
     await expect(page.getByRole("heading", { name: `系統健康狀態 · ${mission.system_health.state.toUpperCase()}` })).toBeVisible();
     const card = page.locator("section.control-card", { has: page.getByRole("heading", { name: "PADOS", exact: true }) });

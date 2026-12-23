@@ -27,7 +27,7 @@ from pados.compute_node.backends import (
     http_transport,
 )
 from pados.compute_node.config import NodeConfig
-from pados.compute_node.identity import NodeIdentity, identity_proof, load_or_create_identity
+from pados.compute_node.identity import NodeIdentity, identity_proof, load_or_create_identity, sign_in_token
 from pados.compute_node.jobs import ExecuteRequest, JobManager, NodeRejection
 from pados.compute_node.manifest import (
     IMPLEMENTED_CAPABILITIES,
@@ -106,7 +106,7 @@ class NodeRuntime:
         return BACKEND_KINDS[config.kind](config.backend_id, **kwargs)
 
     def authenticate(self, authorization: str | None) -> None:
-        expected = f"Bearer {self._credential}"
+        expected = f"Bearer {sign_in_token(self._credential)}"
         if authorization is None or not hmac.compare_digest(authorization.encode(), expected.encode()):
             raise HTTPException(status_code=401, detail="NODE_UNAUTHENTICATED")
 

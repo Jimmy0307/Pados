@@ -19,7 +19,7 @@ type PageProps = { auth: ControlAuth; onSessionLost?: (error: unknown) => void; 
 export function KnowledgePage({ auth, onSessionLost, selected, onSelect }: PageProps): ReactElement {
   const t = useT();
   const allowed = hasControlAuth(auth);
-  const projects = useLoad(allowed ? () => getJson<{ projects: Project[] }>("/api/projects?page_size=100") : null, [allowed]);
+  const projects = useLoad(allowed ? () => getJson<{ projects: Project[] }>("/api/projects?page_size=100", auth) : null, [auth, allowed]);
   if (!allowed) return <Disabled reason={t("auth.required")} />;
   return <div className="knowledge">
     <div className="control-heading"><div><span className="control-eyebrow">PADOS</span><h1>{t("knowledge.title")}</h1><p>{t("knowledge.detail")}</p></div></div>

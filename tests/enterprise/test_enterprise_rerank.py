@@ -17,6 +17,8 @@ CANDIDATES = [RerankCandidate("c1", "pump fittings overview", 0.9),
               RerankCandidate("c2", "coolant pump inspection interval every 90 days", 0.5),
               RerankCandidate("c3", "unrelated ledger", 0.1)]
 
+PRIVATE = "http://127.0.0.1:9/rerank"
+
 
 def test_noop_reranker_keeps_order_and_reports_metadata():
     ranked, report = rerank(NoOpReranker(), RerankMode.ACTIVE, "pump", CANDIDATES)
@@ -68,21 +70,29 @@ def test_http_reranker_validates_schema_and_redacts_credential():
         return 200, b'{"results": [{"index": 0, "relevance_score": 5}]}'
 
     with pytest.raises(RerankError, match="RERANK_SCHEMA_INVALID"):
-        rerank(HttpReranker(endpoint="x", model="m", version="1", transport=bad), RerankMode.ACTIVE, "q", CANDIDATES)
+        rerank(HttpReranker(endpoint=PRIVATE, model="m", version="1", transport=bad), RerankMode.ACTIVE, "q", CANDIDATES)
 
     def failing(url, body, headers):
         raise ConnectionError(f"refused with {headers['authorization']}")
 
     with pytest.raises(RerankError) as info:
-        rerank(HttpReranker(endpoint="x", model="m", version="1", transport=failing, credential=credential),
+        rerank(HttpReranker(endpoint=PRIVATE, model="m", version="1", transport=failing, credential=credential),
                RerankMode.ACTIVE, "q", CANDIDATES)
     assert "synthetic-credential-value-123" not in str(info.value)
 
 
 def test_active_failure_fails_closed_shadow_failure_is_reported():
-    unconfigured = HttpReranker(endpoint="x", model="m", version="1", transport=None)
+    unconfigured = HttpReranker(endpoint=PRIVATE, model="m", version="1", transport=None)
     assert unconfigured.health().value == "NOT_CONFIGURED"
     with pytest.raises(RerankError, match="NOT_CONFIGURED"):
         rerank(unconfigured, RerankMode.ACTIVE, "q", CANDIDATES)
     ranked, report = rerank(unconfigured, RerankMode.SHADOW, "q", CANDIDATES)
     assert report["error"] == "RERANK_TRANSPORT_NOT_CONFIGURED" and [c for c, _ in ranked] == ["c1", "c2", "c3"]
+
+
+@pytest.mark.parametrize("endpoint", ["https://rerank.example.com/v1", "http://user:pw@127.0.0.1/rerank", "x",
+                                      "file:///tmp/x", "http://8.8.8.8/rerank", "http://127.0.0.1/?next=x"])
+def test_evidence_text_is_never_sent_to_a_public_or_credentialed_endpoint(endpoint):
+    """F-29: the check is in the constructor, so no later caller can forget it."""
+    with pytest.raises(ValueError, match="RERANK_ENDPOINT_MUST_BE_PRIVATE"):
+        HttpReranker(endpoint=endpoint, model="m", version="1", transport=lambda *_: (200, b""))

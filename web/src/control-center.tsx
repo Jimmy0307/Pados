@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useResource } from "./useResource";
+import { ReadAuthContext, useJson } from "./authorized-json";
 import { EnterprisePanel } from "./enterprise-panel";
 import { ComputeNodesPanel } from "./compute-nodes-panel";
 import { useContext, useEffect, useMemo, useState, type ReactElement } from "react";
 import { ApprovalsPage, WorkRequestPage } from "./control-actions";
-import type { ControlAuth } from "./control-auth";
+import { hasControlAuth, type ControlAuth } from "./control-auth";
 import { ControlAccessPanel, IdentityPage, IdentityStatus, useIdentity } from "./identity-panel";
 import { openedBySsoReturn } from "./sso-panel";
 import { inboxAction } from "./page-links";
@@ -36,8 +36,6 @@ import { VaultPage } from "./vault-page";
 import { TimelinePage } from "./timeline-page";
 import { TodayPage } from "./today-page";
 import {
-  apiFailureText,
-  getJson,
   queryString,
   shortId,
   type ApiStatus,
@@ -49,12 +47,6 @@ import {
   type MissionControl,
   type Project,
 } from "./api";
-
-function useJson<T>(path: string): { data: T | null; loading: boolean; error: string | null } {
-  const resource = useResource<T>(path, () => getJson<T>(path));
-  const t = useT();
-  return { ...resource, error: resource.error ? apiFailureText(resource.error, t) : null };
-}
 
 function StatusTag({ status }: { status?: string | null }): ReactElement {
   const normalized = (status || "UNKNOWN").toUpperCase() as ApiStatus;
@@ -199,15 +191,17 @@ type WriteAccess = { auth: ControlAuth; pairingOffered: boolean; onSessionLost: 
 function ApprovalsSurface({ access, focus }: { access: WriteAccess; focus: string | null }): ReactElement {
   const t = useT();
   const inbox = useJson<DecisionInbox>("/api/decision-inbox");
-  if (inbox.loading || inbox.error || !inbox.data) return <StatePanel loading={inbox.loading} error={inbox.error} />;
-  return <><Header title={t("approvals.title")} detail={t("approvals.detail")} /><ApprovalsPage {...access} items={inbox.data.items} focus={focus} /></>;
+  // Without a session or token the page stays, empty: what it said about the last decision must outlive an ended session.
+  if (hasControlAuth(access.auth) && (inbox.loading || inbox.error || !inbox.data)) return <StatePanel loading={inbox.loading} error={inbox.error} />;
+  return <><Header title={t("approvals.title")} detail={t("approvals.detail")} /><ApprovalsPage {...access} items={inbox.data?.items ?? []} focus={focus} /></>;
 }
 
 function WorkRequestSurface({ access }: { access: WriteAccess }): ReactElement {
   const t = useT();
   const projects = useJson<{ projects: Project[] }>("/api/projects?page_size=100");
-  if (projects.loading || projects.error || !projects.data) return <StatePanel loading={projects.loading} error={projects.error} />;
-  return <><Header title={t("newWork.title")} detail={t("newWork.detail")} /><WorkRequestPage {...access} projects={projects.data.projects} /></>;
+  // The form stays when a session ends: the text written in it and the reason of a refusal must not disappear.
+  if (hasControlAuth(access.auth) && (projects.loading || projects.error || !projects.data)) return <StatePanel loading={projects.loading} error={projects.error} />;
+  return <><Header title={t("newWork.title")} detail={t("newWork.detail")} /><WorkRequestPage {...access} projects={projects.data?.projects ?? []} /></>;
 }
 
 export function ControlCenter({ onBack }: { onBack: () => void }): ReactElement {
@@ -228,7 +222,9 @@ export function ControlCenter({ onBack }: { onBack: () => void }): ReactElement 
   const access: WriteAccess = { auth, pairingOffered: identity.view.phase === "unpaired", onSessionLost: identity.sessionLost };
   const [focus, setFocus] = useState<string | null>(null);
   const review = (approvalId: string) => { setFocus(approvalId); setPage("approvals"); };
-  const writes = CONTROL_PAGES.has(page);
+  // Every other page only reads, but its reads need the same session or token: offer pairing there until one exists.
+  const offerAccess = CONTROL_PAGES.has(page) || (page !== "identity" && !hasControlAuth(auth));
+  const reads = useMemo(() => ({ auth, onSessionLost: identity.sessionLost }), [auth, identity.sessionLost]);
   // The locale belongs to the whole page (main.tsx): its switch is in the top bar, shared with the corpus workspace.
   const locale = useContext(LocaleContext);
   const [productProject, setProductProject] = useState<string | null>(null);
@@ -263,5 +259,5 @@ export function ControlCenter({ onBack }: { onBack: () => void }): ReactElement 
     : page === "models" ? <ModelsPage auth={auth} onSessionLost={identity.sessionLost} />
     : page === "usage" ? <UsagePage auth={auth} onSessionLost={identity.sessionLost} />
     : page === "mission" ? <MissionControlPage /> : page === "inbox" ? <DecisionInboxPage onReview={review} /> : page === "approvals" ? <ApprovalsSurface access={access} focus={focus} /> : page === "work" ? <WorkRequestSurface access={access} /> : page === "identity" ? <><Header title={t("device.title")} detail={t("device.detail")} /><IdentityPage identity={identity} auth={auth} controlValue={controlValue} onControlValue={setControlValue} /></> : page === "dashboard" ? <DashboardPage /> : page === "projects" ? <ProjectsPage /> : page === "database" ? <DatabasePage /> : page === "runs" ? <ActivityPage /> : <SystemPage />;
-  return <div className="control-shell"><aside className="control-sidebar"><div className="control-brand"><strong>PADOS</strong><span>{t("nav.brand")}</span></div><ControlNav page={page} onPage={setPage} /><div className="control-identity-side"><IdentityStatus view={identity.view} /></div><button className="control-back" onClick={onBack}>{t("nav.back")}</button><p className="control-muted">{t("nav.note")}</p></aside><main className="control-main" lang={locale}>{writes && <ControlAccessPanel identity={identity} controlValue={controlValue} onControlValue={setControlValue} />}{content}</main></div>;
+  return <div className="control-shell"><aside className="control-sidebar"><div className="control-brand"><strong>PADOS</strong><span>{t("nav.brand")}</span></div><ControlNav page={page} onPage={setPage} /><div className="control-identity-side"><IdentityStatus view={identity.view} /></div><button className="control-back" onClick={onBack}>{t("nav.back")}</button><p className="control-muted">{t("nav.note")}</p></aside><main className="control-main" lang={locale}>{offerAccess && <ControlAccessPanel identity={identity} controlValue={controlValue} onControlValue={setControlValue} />}<ReadAuthContext.Provider value={reads}>{content}</ReadAuthContext.Provider></main></div>;
 }

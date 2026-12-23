@@ -62,7 +62,7 @@ Test file abbreviations (all under `tests/security/`): **R** `test_hardening_rem
 | SH-N07 | Credential echo into evidence; probe DoS | Bounded, credential-free error codes; bounded log reason | `compute_node/registry.py:172-179`, `compute_node/registry.py:284-287` | N::test_node_error_detail_cannot_plant_credentials_or_break_probes, N::test_long_node_health_reason_does_not_crash_probe_or_routing | FIXED (F-24) |
 | SH-N08 | Credential in probe files or receipts | Receipts carry `credential_ref` only; probe evidence has no secret | `compute_node/receipts.py:36`, `compute_node/registry.py:224-233` | N::test_probe_evidence_and_receipts_carry_refs_not_credentials | VERIFIED |
 | SH-N09 | Plaintext node credential in config | SecretRef required; `extra="forbid"` | `compute_node/config.py:38-42`, `compute_node/config.py:86-91` | N::test_node_config_refuses_plaintext_credentials | VERIFIED |
-| SH-N10 | Sniffed Bearer defeats HMAC identity; descriptor not MAC-bound | Separate auth and proof keys (HKDF), MAC over the response body, https for non-loopback | `compute_node/registry.py:150`, `compute_node/identity.py:50` (gap) | Acceptance: a recorded request/response cannot produce a valid proof for a new nonce; a modified descriptor fails `NODE_DESCRIPTOR_MAC_INVALID` | REQUIRED_FOR_COMPUTE_NODE (F-04) |
+| SH-N10 | Sniffed Bearer defeats HMAC identity; descriptor not MAC-bound | Separate HKDF keys for sign-in and proof, versioned, no fallback. Missing: a MAC over the response body, https for non-loopback | `compute_node/identity.py:67` | tests/security/test_node_key_separation.py | PARTIAL (F-04 fixed; descriptor MAC open) |
 | SH-N11 | Stale node shown with its last `state` | Projection and clients render `stale: true` as UNKNOWN, never ONLINE | `compute_node/visibility.py:34` | Acceptance: Mission Control renders a stale ONLINE probe as UNKNOWN | REQUIRED_FOR_CONNECTIVITY |
 | SH-N12 | Link-local metadata endpoint registered | Operator-authored registry; fixed path `/capabilities` | `compute_node/config.py:104` | — | ACCEPTED_RISK (F-17) |
 
@@ -89,7 +89,7 @@ Test file abbreviations (all under `tests/security/`): **R** `test_hardening_rem
 | SH-E05 | SecretValue rendering / redaction | Non-rendering value; redact resolved and credential-shaped material | `enterprise/secrets.py:35-49`, `enterprise/secrets.py:93-99` | E::test_secret_value_never_renders_and_redaction_removes_resolved_material | VERIFIED |
 | SH-E06 | Unauthorized SecretRef resolution | Authorized-ref subset; strict ref syntax; cleared after scope | `enterprise/secrets.py:75-90`, `execution/authorization.py:84-89` | E::test_secret_boundary_resolves_only_authorized_references | VERIFIED |
 | SH-E07 | Content or credentials in logs | Attribute allowlist, length and scalar checks | `enterprise/observability.py:41-58` | E::test_observability_cannot_carry_content_or_credentials | VERIFIED |
-| SH-E08 | HTTP reranker sends evidence anywhere | Private/userinfo validation where an `HttpReranker` is bound from config | `enterprise/rerank.py:105-120` (gap) | Acceptance: binding a public or credentialed rerank endpoint raises | REQUIRED_FOR_ENTERPRISE owner (F-29) |
+| SH-E08 | HTTP reranker sends evidence anywhere | The constructor refuses an endpoint that is not private or carries credentials | `enterprise/rerank.py:124` | tests/enterprise/test_enterprise_rerank.py | FIXED (F-29) |
 
 ## Authority, capability, memory, persistence
 
@@ -113,10 +113,10 @@ Test file abbreviations (all under `tests/security/`): **R** `test_hardening_rem
 | SH-C03 | CI writing semantic authority | No `pados` authority subcommands or authority calls in workflow steps | `.github/workflows/ci.yml:20-29` | C::test_ci_cannot_invoke_pados_semantic_authority | VERIFIED (REQUIRED_FOR_CICD to keep it green) |
 | SH-C04 | Release tooling importing authority modules | `scripts/release`, `src/pados/release` import no state_proof/control/memory/remote-live modules | `scripts/release/*.py`, `src/pados/release/package.py` | C::test_release_and_ci_scripts_do_not_import_authority_modules | VERIFIED (REQUIRED_FOR_CICD to keep it green) |
 | SH-C05 | Mutable action tags | Actions pinned by 40-hex SHA | `.github/workflows/ci.yml:17-27` (gap) | Acceptance: every `uses:` matches `@[0-9a-f]{40}` | REQUIRED_FOR_CICD (F-08) |
-| SH-C06 | Dependency tampering | Hash-locked install (`--require-hashes`) | `.github/workflows/ci.yml:20` (gap) | Acceptance: every lock line has `--hash=sha256:`; CI uses `--require-hashes` | REQUIRED_FOR_CICD (F-09) |
+| SH-C06 | Dependency tampering | Every workflow installs with `--require-hashes`; the policy check refuses other forms; `python-audit` scans the locks | `requirements-ci.lock`, `release/workflow_policy.py`, `scripts/release/hashed_lock.py` | tests/release_supply_chain/test_workflow_policy.py, tests/release_supply_chain/test_hashed_lock.py | FIXED (F-09) |
 | SH-C07 | Credential-shaped content in release artifacts | Release secret scan passes without widening its allowlist | `release/package.py:75-86` | `tests/security/test_p6_6_adversarial.py -k release_zip` (fails at base on lifecycle files) | REQUIRED_FOR_LIFECYCLE (F-06) |
 | SH-B01 | Backup confidentiality and integrity | Encrypted dump plus SHA-256; both DB lanes and the object store; no default credential fallback | `scripts/backup.ps1:20-46` (gap) | Acceptance: restore smoke verifies hashes and CAS object refs from the backup set | REQUIRED_FOR_LIFECYCLE (F-21) |
-| SH-K01 | Notification outbox persistence | Persisted outbox calls `assert_minimized` and keeps push payload keys within `PUSH_ALLOWED_KEYS` | `remote/notifications.py:25`, `remote/notifications.py:78-115` | Acceptance: persisted outbox file contains no goal, project name or detail text | REQUIRED_FOR_CONNECTIVITY |
+| SH-K01 | Notification outbox persistence | No outbox is persisted and nothing is sent. The console reads a list computed for the actor's own projects | `remote/notification_feed.py`, `remote/routes.py:262` | tests/remote/test_remote_notifications.py | VERIFIED; push and e-mail NOT_IMPLEMENTED |
 | SH-K02 | Connectivity snapshot freshness | Future/naive/unparseable `observed_at` means stale; no crash | `connectivity/config.py:91` (gap) | Acceptance: the cases of N::test_unverifiable_probe_time_is_never_treated_as_fresh replayed against `connectivity_visibility` | REQUIRED_FOR_CONNECTIVITY (F-22) |
 | SH-K03 | Connectivity probe targets | `overlay_probe.host` must be a literal PRIVATE_OVERLAY address; `wan_probe` is fixed per mode (no arbitrary host) | `connectivity/config.py:33-41`, `connectivity/config.py:56-60` | Acceptance: loading a config with a hostname or public overlay probe raises | REQUIRED_FOR_CONNECTIVITY |
 | SH-H01 | Herdr telemetry promoted to memory or state | Herdr writers call `assert_minimized`; there is no path to `add_memory_record` or receipts | `src/pados/herdr/boundary.py`, `adapter.py`, `store.py` | `tests/herdr/test_boundary.py` (static import closure + subprocess import check), `tests/herdr/test_cr06_findings.py` | VERIFIED (Herdr V1; Codex CR-06/CR-06b) |
@@ -152,3 +152,15 @@ latest-snapshot membership, collection outcome, revision digests); mobile/remote
 grants (RemoteSession refused; HMAC operator proofs; ledger-sourced authorization); identity cannot be spoofed by
 hostname/IP (host-key identity, HostKeyAlias, DNS re-check); no second scheduler (collection only on explicit call);
 Herdr/session state is never semantic acceptance; public export/provenance checks remain green.
+
+## Local application (2026-12-24)
+
+| ID | Threat | Control | Evidence | Test | Status |
+|---|---|---|---|---|---|
+| SH-L01 | A local program or page reads projects, memory, database or graph without a credential | Control token or paired session with the route in its scope; graph API: control token only | `api/app.py`, `src/pados/web/routes.py`, `graph/routes.py`, `corpus/api.py`, `identity/scopes.py` | tests/security/test_local_route_credentials.py, tests/identity/test_session_scopes.py | FIXED |
+| SH-L02 | DNS rebinding to the loopback server | `Host` must be a loopback name, else 403 `HOST_NOT_ALLOWED` | `local_request.py:43` | tests/security/test_local_route_credentials.py | FIXED |
+| SH-L03 | Provider tokens stored in project documents, names or work items | The full credential check of memory | `memory/security.py` (`holds_credential`) | tests/security/test_persisted_content_checks.py | FIXED |
+| SH-L04 | Guessing remote access proofs | Failure budget for address and actor, 429 | `remote/sign_in_budget.py` | tests/security/test_remote_sign_in_budget.py | FIXED (F-12) |
+| SH-L05 | Remote uploads fill the disk | Quota for each actor and in total; expiry through the previewed cleanup | `remote/staging.py:54`, `operations/storage_cleanup.py:50` | tests/security/test_hardening_staging.py, tests/operations/test_storage_cleanup.py | FIXED (F-11) |
+| SH-L06 | A simulated sandbox is taken for a real one | Records carry `enforced: false`; no product code may import it | `sandbox/adapter.py` | tests/security/test_simulated_sandbox_is_labelled.py | VERIFIED |
+| SH-L07 | A document or model worker on Windows opens a connection | None by the operating system; reasons in the threat model | `execution/windows_job.py:432` | none | OPEN (medium) |

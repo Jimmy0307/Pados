@@ -13,7 +13,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from pados.control.product_errors import ProductControlError, require_uuid
-from pados.memory.security import contains_secret
+from pados.memory.security import holds_credential
 from pados.project_goal import repository
 
 GOVERNED = ("APPROVED", "ACTIVE", "AT_RISK", "WAITING_HUMAN", "BLOCKED")
@@ -50,7 +50,7 @@ def clean_text(value: str, *, limit: int, code: str, required: bool = False, lin
     cleaned = value.strip()
     if (not lines and any(ch in cleaned for ch in "\n\r\t")) or (required and not cleaned) or len(cleaned) > limit or _controls(cleaned):
         raise WorkRefused(code, 422)
-    if contains_secret(cleaned):
+    if holds_credential(cleaned):
         raise WorkRefused("WORK_TEXT_LOOKS_LIKE_A_KEY", 422)
     return cleaned
 
