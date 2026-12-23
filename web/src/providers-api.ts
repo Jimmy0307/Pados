@@ -11,7 +11,7 @@ const id = (value: string) => encodeURIComponent(value);
 
 export type ProviderKind = "ollama" | "llama_cpp" | "llama_cpp_native" | "openai_compatible" | "mlx_openai_compatible" | "enterprise_gateway";
 export type Classification = "PUBLIC" | "INTERNAL" | "CONFIDENTIAL" | "RESTRICTED";
-export type Requirement = "STRUCTURED_OUTPUT" | "TEXT_SUMMARY";
+export type Requirement = "STRUCTURED_OUTPUT" | "TEXT_SUMMARY" | "TEXT_CHAT";
 export type ReachState = "REACHABLE" | "UNREACHABLE" | "DEGRADED" | "DISABLED" | "NOT_CHECKED";
 export type Governance = "AUTHORIZED_AND_MEASURED" | "MEASURED_NOT_AUTHORIZED" | "MEASURED_NOT_APPLICABLE" | "NOT_MEASURED";
 
@@ -19,7 +19,8 @@ export type ProviderSettings = {
   provider_id: string; kind: ProviderKind; display_name: string; enabled: boolean; endpoint: string | null;
   contract_path: string | null; timeout_seconds: number; context_window: number | null;
   capability_requirement: Requirement | null; project_ids: string[]; max_classification: Classification;
-  limits: { max_concurrent_calls: number; max_output_tokens: number }; auth_env: string | null;
+  limits: { max_concurrent_calls: number; max_output_tokens: number }; auth_env: string | null; artifact_root?: string | null;
+  launch?: { model?: string } | null;
 };
 export type ProviderModel = {
   model: string; digest: string | null; loaded: boolean | null; governance: Governance; profile_id: string | null;
@@ -43,7 +44,7 @@ export type ProvidersOverview = {
   setup_revision: number; providers: Provider[]; governed_use: string;
   catalog: { status: string; profiles: ProfileRow[] }; authorizations: { status: string; registrations: RegistrationRow[] };
 };
-export type ProviderUpdate = Omit<ProviderSettings, "provider_id" | "enabled">;
+export type ProviderUpdate = Omit<ProviderSettings, "provider_id" | "enabled" | "launch">;
 
 export const listProviders = (auth: ControlAuth, f?: Fetcher) =>
   controlRequest<ProvidersOverview>("/control/providers", auth, {}, f);
@@ -59,3 +60,10 @@ export const toggleProvider = (auth: ControlAuth, providerId: string, enable: bo
 export const updateProvider = (auth: ControlAuth, providerId: string, update: ProviderUpdate, revision: number, f?: Fetcher) =>
   controlRequest<{ provider: Provider; setup_revision: number }>(`/control/providers/${id(providerId)}`, auth,
     json("PUT", { ...update, expected_revision: revision }), f);
+
+export type ProviderUse = { kind: "AUTHORIZED_MODEL" | "STARTED_RUNTIME" | "CALL"; name: string; command: string | null };
+
+/** Control token only. Refused while an authorization, a started server or a call still uses the provider. */
+export const removeProvider = (auth: ControlAuth, providerId: string, revision: number, f?: Fetcher) =>
+  controlRequest<{ setup_revision: number; removed: string }>(`/control/providers/${id(providerId)}?expected_revision=${revision}`,
+    auth, { method: "DELETE" }, f);
