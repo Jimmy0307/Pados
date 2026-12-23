@@ -20,8 +20,8 @@ from pados.install.home import HomeError, ensure_layout, resolve_home, storage_p
 EXIT_BLOCKED = 1
 EXIT_ERROR = 2
 # Mirrored by packages/cli/lib/commands/core.js. The rest of Core's command line needs a checkout or has its own command.
-CORE_GROUPS = ("context", "device", "exclusive", "factory", "loop", "machine", "memory", "model", "node", "project",
-               "runtime", "worker")
+CORE_GROUPS = ("context", "device", "exclusive", "external", "factory", "loop", "machine", "mcp", "memory", "model",
+               "node", "project", "runtime", "skill", "worker")
 
 
 class InstallCommandError(RuntimeError):
