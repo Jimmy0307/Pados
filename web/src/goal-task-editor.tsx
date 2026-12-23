@@ -74,7 +74,7 @@ function TaskStateView({ task, tasks, onOpenRun }: Pick<TaskPanelProps, "task" |
   const names = task.waiting_for.map((id) => tasks.find((item) => item.id === id)?.title ?? id);
   return <div className="work-state" data-testid="task-state" data-state={task.state}><strong>{t(`task.state.${task.state}`)}</strong>
     <span>{t(`task.source.${task.source}`)}</span>
-    {names.length > 0 && <span>{t("task.waitingFor", { names: names.join("、") })}</span>}
+    {names.length > 0 && <span>{t("task.waitingFor", { names })}</span>}
     {task.run && <span>{codeText(t, "run.status", task.run.loop_status)} · <button className="link-button" type="button" onClick={() => onOpenRun(task.run?.loop_id ?? "")}>{t("map.openRun")}</button></span>}
     {task.run?.result && <span>{t("task.result", { result: task.run.result })}</span>}
     {task.run?.changed_after_run && <span>{t("task.changedAfterRun")}</span>}</div>;

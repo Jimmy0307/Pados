@@ -22,7 +22,7 @@ export function PlanSteps({ steps, leftOut, tasks = [] }: StepListProps): ReactE
     <ol className="product-steps" data-testid="plan-steps">{steps.map((step) => <li key={step.sequence} value={step.sequence}>{step.title} <small className="control-muted">{t(`task.kind.${step.work_kind}`)}</small>
       {step.status && <> <Chip value={step.status} /></>}</li>)}</ol>
     {leftOut.length > 0 && <div data-testid="plan-left-out"><p className="control-muted">{t("plan.leftOut")}</p><ul className="map-plain">{leftOut.map((item) => <li key={item.task_id}>{item.title} · {codeText(t, "plan.reason", item.reason)}
-      {item.waiting_for.length > 0 && <> ({item.waiting_for.map(titleOf).join("、")})</>}</li>)}</ul></div>}
+      {item.waiting_for.length > 0 && <> ({t("list.names", { names: item.waiting_for.map(titleOf) })})</>}</li>)}</ul></div>}
   </>;
 }
 

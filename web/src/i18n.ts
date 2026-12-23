@@ -19,7 +19,9 @@ import { runtimeEn, runtimeZhTW } from "./i18n/runtime";
 
 export type Locale = "zh-TW" | "en";
 export const DEFAULT_LOCALE: Locale = "zh-TW";
-export type Params = Record<string, string | number>;
+/** A list of names is joined the way the language does it. */
+export type Params = Record<string, string | number | readonly string[]>;
+const LIST_SEPARATOR: Record<Locale, string> = { "zh-TW": "、", en: ", " };
 
 const en = { ...productEn, ...actionsEn, ...controlEn, ...corpusEn, ...identityEn, ...knowledgeEn, ...remoteEn, ...workEn, ...operationsEn, ...runtimeEn } as const;
 
@@ -39,7 +41,11 @@ export function hasMessage(key: string): key is MessageKey {
 /** The message in ``locale``, or the key itself when it is not a message; ``{name}`` placeholders take ``params``. */
 export function translate(locale: Locale, key: MessageKey, params: Params = {}): string {
   const template: string = catalogues[locale][key] ?? key;
-  return template.replace(/\{(\w+)\}/g, (whole, name: string) => (name in params ? String(params[name]) : whole));
+  return template.replace(/\{(\w+)\}/g, (whole, name: string) => {
+    const value = params[name];
+    if (value === undefined) return whole;
+    return typeof value === "object" ? value.join(LIST_SEPARATOR[locale]) : String(value);
+  });
 }
 
 export type Translate = (key: MessageKey, params?: Params) => string;

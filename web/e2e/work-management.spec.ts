@@ -324,3 +324,65 @@ test("at 390 px the menu opens and closes, and no page is wider than the screen"
     expect(wide, name).toBeLessThanOrEqual(0);
   }
 });
+
+test("a changed goal or task is a new request, and an unchanged one sent again is the same", async ({ page }) => {
+  const backend = new Backend();
+  await open(page, backend);
+  await go(page, "目標與任務");
+  await useToken(page);
+  const keys = () => backend.sent.map((item) => item.body.idempotency_key);
+  const goalForm = page.getByTestId("new-goal");
+  await goalForm.locator("input[name=objective]").fill("整理使用手冊");
+  await goalForm.locator("textarea[name=outcomes]").fill("沒有壞連結");
+  await goalForm.locator("textarea[name=criteria]").fill("每個連結都能開啟");
+  await expect(goalForm.getByRole("button", { name: "建立目標" })).toBeEnabled();
+  backend.refuse = { "/goals": { status: 503, detail: "DATABASE_UNAVAILABLE" } };  // the server may have saved it all the same
+  const create = goalForm.getByRole("button", { name: "建立目標" });
+  for (const count of [1, 2]) { await create.click(); await expect.poll(() => backend.sent.length).toBe(count); await expect(create).toBeEnabled(); }
+  expect(keys()[1]).toBe(keys()[0]);
+  await goalForm.locator("input[name=objective]").fill("整理安裝手冊");
+  backend.refuse = {};
+  await create.click();
+  await expect(page.getByTestId("goal-status")).toBeVisible();
+  expect(keys()[2]).not.toBe(keys()[1]);
+
+  backend.sent = [];
+  const add = async (title: string): Promise<void> => {
+    const before = backend.sent.length;
+    const taskForm = page.getByTestId("new-task");
+    await taskForm.locator("input[name=task-title]").fill(title);
+    await taskForm.getByRole("button", { name: "新增任務" }).click();
+    await expect.poll(() => backend.sent.length).toBe(before + 1);
+    await expect(taskForm.locator("input[name=task-title]")).toBeEnabled();
+  };
+  backend.refuse = { "/tasks": { status: 409, detail: "IDEMPOTENCY_CONFLICT" } };
+  await add("檢查首頁");
+  await add("檢查首頁");
+  await add("檢查附錄");
+  backend.refuse = {};
+  await add("檢查附錄");
+  await expect(page.locator('[data-task="檢查附錄"]')).toHaveCount(1);
+  await add("檢查附錄");  // a second task with the same words is a new one
+  const [first, again, edited, resent, second] = keys();
+  expect(again).toBe(first);
+  expect(edited).not.toBe(first);
+  expect(resent).toBe(edited);
+  expect(second).not.toBe(resent);
+});
+
+test("recovery keeps an undecidable factory run apart from the problems and says when the list is shortened", async ({ page }) => {
+  const backend = new Backend();
+  await open(page, backend);
+  const unfinished = { kind: "FACTORY", id: "20261223-0a1b2c3d", project_id: null, objective: "Tidy the parser", status: "STOPPED_OR_WORKING", severity: "UNKNOWN", code: "STOPPED_OR_WORKING",
+    advice: "FACTORY_TERMINAL", command: "pados factory run 20261223-0a1b2c3d", actions: [] };
+  await page.route("**/control/recovery", (route) => route.fulfill({ json: { truncated: true, recent_days: 14, items: [unfinished] } }));
+  await go(page, "問題與復原");
+  await useToken(page);
+  await expect(page.getByTestId("recovery-list")).toContainText("未解決的問題（0）");
+  await expect(page.getByTestId("recovery-list")).toContainText("沒有未解決的問題。");
+  await expect(page.getByTestId("recovery-truncated")).toBeVisible();
+  const card = page.getByTestId("recovery-unknown").getByTestId("recovery-item");
+  await expect(card).toContainText("未結束，狀態不明");
+  await expect(card).not.toContainText("被擋住");
+  await expect(card).toContainText("pados factory run 20261223-0a1b2c3d");
+});

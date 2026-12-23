@@ -15,7 +15,7 @@ function taskNode(task: MapTask, projectId: string, goalId: string, titles: Read
   const names = (ids: readonly string[]): string[] => ids.map((id) => titles.get(id) ?? id);
   return {
     ...EMPTY, id: taskNodeId(task.id), kind: task.parent_id ? "subtask" : "task", title: { text: task.title }, status: task.state, statusText: { key: `task.state.${task.state}` },
-    state: STATES[task.state], blocking: task.waiting_for.length ? { key: "task.waitingFor", params: { names: names(task.waiting_for).join("、") } } : null,
+    state: STATES[task.state], blocking: task.waiting_for.length ? { key: "task.waitingFor", params: { names: names(task.waiting_for) } } : null,
     next: { key: `task.source.${task.source}` }, dependencies: names(task.depends_on).map((text) => ({ text })), search: `${task.title} ${task.state}`.toLowerCase(),
     refs: { projectId, goalId, taskId: task.id, loopId: task.run?.loop_id }, children: (children.get(task.id) ?? []).map((child) => taskNode(child, projectId, goalId, titles, children)),
   };

@@ -61,7 +61,7 @@ export type DecisionItem = {
 };
 
 export type RecoveryItem = {
-  kind: "LOOP" | "JOB" | "PLAN" | "FACTORY"; id: string; project_id: string | null; project_name?: string | null; objective: string; status: string; severity: "FAILED" | "BLOCKED" | "STALE";
+  kind: "LOOP" | "JOB" | "PLAN" | "FACTORY"; id: string; project_id: string | null; project_name?: string | null; objective: string; status: string; severity: "FAILED" | "BLOCKED" | "STALE" | "UNKNOWN";
   code: string; reason?: string | null; advice: string; goal_id?: string | null; last_activity_at?: string | null; step?: RunRow["step"]; job_id?: string | null; command?: string | null; actions: RunAction[];
 };
 

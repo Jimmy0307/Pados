@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { PlanSteps } from "./goal-plan";
 import { HttpError } from "./http";
-import { hasMessage, translator } from "./i18n";
+import { hasMessage, LocaleContext, translator, type Locale } from "./i18n";
 import { NAV_GROUPS, pageLabel } from "./navigation";
+import { requestKey } from "./request-key";
 import { SETTINGS_SECTIONS } from "./settings-sections";
 import { goalClient, runAction } from "./work-api";
+import type { LeftOut } from "./work-types";
 import { codeText, refusalDetail, refusalText } from "./work-ui";
 
 const t = translator("en");
@@ -51,5 +56,32 @@ describe("work calls", () => {
     expect(String(f.mock.calls[0][0])).toContain("/control/projects/p/goals/g/tasks/t/move");
     expect(JSON.parse(String(f.mock.calls[0][1]?.body))).toEqual({ parent_id: null, position: 2, expected_revision: 7 });
     vi.unstubAllGlobals();
+  });
+});
+
+describe("words of the work pages", () => {
+  it("joins names in the way of the language", () => {
+    expect([translator("en")("list.names", { names: ["A", "B"] }), translator("zh-TW")("list.names", { names: ["A", "B"] })]).toEqual(["A, B", "A、B"]);
+    const waiting: LeftOut = { task_id: "c", title: "C", reason: "WAITS_FOR_A_TASK_LEFT_OUT", waiting_for: ["A", "B"] };
+    const shown = (locale: Locale): string => renderToStaticMarkup(createElement(LocaleContext.Provider, { value: locale }, createElement(PlanSteps, { steps: [], leftOut: [waiting] })));
+    expect(shown("en")).toContain("(A, B)");
+    expect(shown("zh-TW")).toContain("(A、B)");
+  });
+
+  it("does not say that a task runs when only its run is open", () => {
+    expect(translator("en")("task.state.RUNNING")).toBe("In a run");
+    expect(translator("zh-TW")("task.state.RUNNING")).toBe("已納入執行");
+  });
+});
+
+describe("request keys", () => {
+  it("stay with the content until it was accepted", () => {
+    const key = requestKey("web-task");
+    const first = key.of({ title: "a" });
+    expect(key.of({ title: "a" })).toBe(first);
+    const edited = key.of({ title: "b" });
+    expect(edited).not.toBe(first);
+    key.settle();
+    expect(key.of({ title: "b" })).not.toBe(edited);
   });
 });
