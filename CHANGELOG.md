@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Project knowledge
+
+- New page "Knowledge" for a project: import PDF, Markdown, text, HTML, Word, Excel, CSV and JSON, search with evidence that
+  opens the page, lines, cells or JSON path, versions, relationships, reindex, and removal with a preview. Pictures and
+  scans need a Tesseract that you install; OCR with a real engine is NOT_LIVE_VALIDATED.
+- One document may belong to several projects. Content is stored once; each project has its own title, tags, notes,
+  level and versions, and cannot learn that another project has the same content.
+- **Migration `20261223_0021` on the corpus database.** Run `python -m pados.install migrate` and make a backup first.
+  The downgrade refuses when it would lose data.
+- **Changed API:** `/api/corpus/documents/{id}`, its `/versions` and `/pages/{n}`, and `/api/corpus/evidence/{id}` need
+  `project_id`.
+- New settings `PADOS_KNOWLEDGE_*`. Formats, limits, error codes and measured search quality:
+  `docs/product/KNOWLEDGE_BASE.md`.
+
 ### Final convergence sprint 2026-12-23 (branch `feat/final-convergence-sprint-20261223`)
 
 - Development factory (`pados factory draft | show | start | run | status | decide`): a local model drafts a plan, a

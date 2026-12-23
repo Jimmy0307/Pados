@@ -23,13 +23,13 @@ function reviewedBatch(batchId: string, status = "PENDING_HUMAN_AUTHORIZATION") 
 async function routeReviewedBatch(page: Page, batchId: string, status: { value: string }) {
   const batch = reviewedBatch(batchId);
   await page.route(`**/api/projects/${projectId}/corpus/batches`, (route) => route.fulfill({ json: { batches: [{ ...batch, status: status.value }] } }));
-  await page.route(`**/api/corpus/batches/${batchId}`, (route) => route.fulfill({ json: { status: "ok", batch: { ...batch, status: status.value }, manifest_sha256: "a".repeat(64), authorization_present: status.value === "AUTHORIZED" || status.value === "PUBLISHED" } }));
+  await page.route(`**/api/corpus/batches/${batchId}?*`, (route) => route.fulfill({ json: { status: "ok", batch: { ...batch, status: status.value }, manifest_sha256: "a".repeat(64), authorization_present: status.value === "AUTHORIZED" || status.value === "PUBLISHED" } }));
   return batch;
 }
 
 test.beforeEach(async ({ page }) => {
   await page.route("**/api/projects", (route) => route.fulfill({ json: { projects: [{ id: projectId, name: "PADOS Demo Project" }] } }));
-  await page.route(`**/api/projects/${projectId}/corpus/status`, (route) => route.fulfill({ json: { corpus: { status: "READY", database: "pados_corpus_runtime", revision: "20260730_0011", embedding_policy: "KEYWORD_ONLY", counts: { documents: 5, pages: 63, chunks: 203, evidence_spans: 203 }, pending_review_batches: 0 } } }));
+  await page.route(`**/api/projects/${projectId}/corpus/status`, (route) => route.fulfill({ json: { corpus: { status: "READY", database: "pados_corpus_runtime", revision: "20261223_0021", embedding_policy: "KEYWORD_ONLY", counts: { documents: 5, pages: 63, chunks: 203, evidence_spans: 203 }, pending_review_batches: 0 } } }));
   await page.route(`**/api/projects/${projectId}/corpus/batches`, (route) => route.fulfill({ json: { batches: [] } }));
   await page.route(`**/api/projects/${projectId}/corpus/documents`, (route) => route.fulfill({ json: { documents: [] } }));
 });
@@ -77,12 +77,12 @@ test("successful Authorize updates the batch without ingest", async ({ page }) =
   await routeReviewedBatch(page, batchId, status);
   let authorizeCount = 0;
   let ingestCount = 0;
-  await page.route(`**/api/corpus/batches/${batchId}/authorize`, async (route) => {
+  await page.route(`**/api/corpus/batches/${batchId}/authorize?*`, async (route) => {
     authorizeCount += 1;
     status.value = "AUTHORIZED";
     await route.fulfill({ json: { status: "ok", batch: reviewedBatch(batchId, "AUTHORIZED"), authorization: { status: "AUTHORIZED" } } });
   });
-  await page.route(`**/api/corpus/batches/${batchId}/ingest`, async (route) => {
+  await page.route(`**/api/corpus/batches/${batchId}/ingest?*`, async (route) => {
     ingestCount += 1;
     await route.fulfill({ json: { status: "ok" } });
   });
@@ -103,13 +103,13 @@ test("Authorize and Ingest performs one authorization and one ingest", async ({ 
   let authorizeCount = 0;
   let ingestEndpointCount = 0;
   let authorizationExpiry: unknown = "present";
-  await page.route(`**/api/corpus/batches/${batchId}/authorize`, async (route) => {
+  await page.route(`**/api/corpus/batches/${batchId}/authorize?*`, async (route) => {
     authorizeCount += 1;
     authorizationExpiry = route.request().postDataJSON()?.expires_hours;
     status.value = "AUTHORIZED";
     await route.fulfill({ json: { status: "ok", batch: reviewedBatch(batchId, "AUTHORIZED"), authorization: { status: "AUTHORIZED" } } });
   });
-  await page.route(`**/api/corpus/batches/${batchId}/ingest`, async (route) => {
+  await page.route(`**/api/corpus/batches/${batchId}/ingest?*`, async (route) => {
     ingestEndpointCount += 1;
     status.value = "PUBLISHED";
     await route.fulfill({ json: { status: "ok", batch_id: batchId, state: "PUBLISHED", ingest: { status: "ok" } } });
@@ -131,11 +131,11 @@ test("authorization failure prevents ingest", async ({ page }) => {
   await routeReviewedBatch(page, batchId, status);
   let authorizeCount = 0;
   let ingestCount = 0;
-  await page.route(`**/api/corpus/batches/${batchId}/authorize`, async (route) => {
+  await page.route(`**/api/corpus/batches/${batchId}/authorize?*`, async (route) => {
     authorizeCount += 1;
     await route.fulfill({ status: 409, json: { detail: { code: "MANIFEST_HASH_MISMATCH", message: "manifest changed since review", write_occurred: false } } });
   });
-  await page.route(`**/api/corpus/batches/${batchId}/ingest`, async (route) => {
+  await page.route(`**/api/corpus/batches/${batchId}/ingest?*`, async (route) => {
     ingestCount += 1;
     await route.fulfill({ json: { status: "ok" } });
   });
@@ -154,9 +154,9 @@ test("review refreshes stale batch state before authorization", async ({ page })
   const status = { value: "SCANNED" };
   const batch = reviewedBatch(batchId, "SCANNED");
   await page.route(`**/api/projects/${projectId}/corpus/batches`, (route) => route.fulfill({ json: { batches: [{ ...batch, status: status.value }] } }));
-  await page.route(`**/api/corpus/batches/${batchId}`, (route) => route.fulfill({ json: { status: "ok", batch: { ...batch, status: status.value }, manifest_sha256: "a".repeat(64), authorization_present: false } }));
+  await page.route(`**/api/corpus/batches/${batchId}?*`, (route) => route.fulfill({ json: { status: "ok", batch: { ...batch, status: status.value }, manifest_sha256: "a".repeat(64), authorization_present: false } }));
   let reviewCount = 0;
-  await page.route(`**/api/corpus/batches/${batchId}/review`, async (route) => {
+  await page.route(`**/api/corpus/batches/${batchId}/review?*`, async (route) => {
     reviewCount += 1;
     status.value = "PENDING_HUMAN_AUTHORIZATION";
     await route.fulfill({ json: { status: "ok", batch: reviewedBatch(batchId), manifest_sha256: "a".repeat(64) } });
@@ -175,7 +175,7 @@ test("backend forbidden authorization is surfaced to the operator", async ({ pag
   const batchId = "77777777-7777-4777-8777-777777777777";
   const status = { value: "PENDING_HUMAN_AUTHORIZATION" };
   await routeReviewedBatch(page, batchId, status);
-  await page.route(`**/api/corpus/batches/${batchId}/authorize`, (route) => route.fulfill({ status: 403, json: { detail: { code: "LOCAL_ONLY", message: "Corpus operator API is local-only", write_occurred: false } } }));
+  await page.route(`**/api/corpus/batches/${batchId}/authorize?*`, (route) => route.fulfill({ status: 403, json: { detail: { code: "LOCAL_ONLY", message: "Corpus operator API is local-only", write_occurred: false } } }));
 
   await page.goto("/operator.html");
   await page.getByRole("button", { name: "檢視", exact: true }).click();

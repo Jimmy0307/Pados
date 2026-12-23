@@ -64,7 +64,7 @@ table and the catalog disagree. Windows come from `RetentionPolicy` (R0 default 
 
 ## Database tables by category
 
-Size accounting only (`account_database`); no DB rows are purged in V1. Source: `pados.lifecycle.tables.TABLE_CATALOG`.
+Size accounting only (`account_database`); no DB rows are purged by Lifecycle V1. (A person may remove a knowledge document from a project; content no project uses is then purged with a tombstone row, see `docs/product/KNOWLEDGE_BASE.md`.) Source: `pados.lifecycle.tables.TABLE_CATALOG`.
 
 | Storage category | DataKind | Tables |
 | --- | --- | --- |
@@ -75,10 +75,11 @@ Size accounting only (`account_database`); no DB rows are purged in V1. Source: 
 | `AUTHORITY_METADATA` | `AUDIT_CHAIN` | `audit_events`, `memory_authority_events`, `state_proof_semantic_audit`, `state_proof_semantic_audit_heads` |
 | `AUTHORITY_METADATA` | `CAS_TRANSITION` | `state_proof_commits` |
 | `AUTHORITY_METADATA` | `DECISION_IDENTITY` | `approval_step_up_challenges`, `architecture_decisions`, `capability_changes`, `control_approvals`, `development_decisions`, `memory_decisions`, `project_human_gates`, `residual_plan_amendments`, `result_acceptance_decisions` |
+| `AUTHORITY_METADATA` | `PAYLOAD_TOMBSTONE` | `corpus_purge_tombstones` |
 | `AUTHORITY_METADATA` | `RESULT_RECEIPT_SUMMARY` | `state_proof_results` |
 | `AUTHORITY_METADATA` | `SCOPE_VERSION_TRANSITION` | `state_proof_scope_heads`, `state_proof_scope_versions` |
 | `CACHE` | `CACHE_ENTRY` | `context_packet_items`, `context_packets`, `p6_21h_product_read_index`, `state_proof_projections` |
-| `OPERATIONAL_LOGS` | `OPERATIONAL_LOG` | `agent_handoffs`, `agent_runs`, `context_runs`, `control_messages`, `control_sync_events`, `control_work_requests`, `corpus_ingestion_batches`, `corpus_ingestion_events`, `development_events`, `development_sessions`, `project_controller_leases`, `project_goal_cycles`, `project_goal_events`, `project_goal_loops`, `project_progress_deltas`, `project_progress_snapshots`, `remote_step_up_sessions`, `run_events`, `skill_runs`, `task_loop_events`, `task_loop_iterations`, `task_loop_leases`, `task_loops`, `task_progress_deltas`, `task_progress_snapshots`, `worker_job_events`, `worker_jobs` |
+| `OPERATIONAL_LOGS` | `OPERATIONAL_LOG` | `agent_handoffs`, `agent_runs`, `context_runs`, `control_messages`, `control_sync_events`, `control_work_requests`, `corpus_ingestion_batches`, `corpus_ingestion_events`, `corpus_knowledge_jobs`, `development_events`, `development_sessions`, `project_controller_leases`, `project_goal_cycles`, `project_goal_events`, `project_goal_loops`, `project_progress_deltas`, `project_progress_snapshots`, `remote_step_up_sessions`, `run_events`, `skill_runs`, `task_loop_events`, `task_loop_iterations`, `task_loop_leases`, `task_loops`, `task_progress_deltas`, `task_progress_snapshots`, `worker_job_events`, `worker_jobs` |
 | `PROJECT_SOURCES` | `GOVERNED_PROJECT_CONTENT` | `cognitive_work_items`, `context_project_registry`, `goal_runtime_bindings`, `graph_edges`, `graph_groups`, `graph_intents`, `graph_nodes`, `graph_workspaces`, `memory_records`, `memory_relationships`, `project_gaps`, `project_goals`, `project_plans`, `project_replan_proposals`, `project_task_dependencies`, `project_tasks`, `projects`, `skills`, `task_dependencies`, `task_goals`, `task_plan_steps`, `task_plans`, `tasks` |
-| `PROJECT_SOURCES` | `PROJECT_SOURCE` | `context_sources`, `corpus_chunks`, `corpus_document_relationships`, `corpus_document_versions`, `corpus_documents`, `corpus_evidence_spans`, `corpus_pages`, `corpus_sources`, `file_chunks`, `file_registry`, `wiki_pages`, `wiki_sources` |
+| `PROJECT_SOURCES` | `PROJECT_SOURCE` | `context_sources`, `corpus_chunk_embeddings`, `corpus_chunks`, `corpus_document_relationships`, `corpus_document_versions`, `corpus_documents`, `corpus_evidence_spans`, `corpus_pages`, `corpus_project_document_versions`, `corpus_project_documents`, `corpus_project_relationships`, `corpus_sources`, `file_chunks`, `file_registry`, `wiki_pages`, `wiki_sources` |
 | `RELEASE_TEST_EVIDENCE` | `RELEASE_TEST_EVIDENCE` | `review_findings`, `test_runs` |

@@ -1,0 +1,336 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# ruff: noqa: F811 - the engine fixture is imported by name
+"""Project knowledge on a real database: import, versions, search, reindex, relationships, removal and recovery.
+
+Needs PADOS_RC2_D4_TEST_DATABASE_URL (a loopback ``pados_rc2_d4_*`` database migrated to every head).
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy import Engine, text
+
+from pados.enterprise.classification import DataClassification
+from pados.project_knowledge import service as service_module
+from pados.project_knowledge.errors import KnowledgeError
+from pados.project_knowledge.extraction import OcrSettings
+from pados.project_knowledge.extraction import extract as real_extract
+from pados.project_knowledge.relationships import NewRelationship, RelationshipType
+from pados.project_knowledge.service import KnowledgeService
+from tests.integration.project_knowledge_support import WordEmbedder, add, new_project, service, start
+from tests.integration.test_sec9_model_call_outside_transaction_postgres import engine  # noqa: F401 - fixture
+from tests.project_knowledge.files import cell, docx, paragraph, xlsx
+from tests.unit.test_p2_11_pdf_isolation import text_pdf
+
+LEVEL = DataClassification
+
+
+def _find(knowledge: KnowledgeService, project: str, query: str, ceiling: LEVEL = LEVEL.RESTRICTED) -> dict[str, Any]:
+    return knowledge.search(project, query, ceiling=ceiling, limit=10)
+
+
+def _one(engine: Engine, sql: str, **values: Any) -> Any:
+    with engine.connect() as connection:
+        return connection.execute(text(sql), values).scalar()
+
+
+def _code(call: Any) -> str:
+    with pytest.raises(KnowledgeError) as caught:
+        call()
+    return caught.value.code
+
+
+@pytest.mark.parametrize(("name", "build", "kind", "label"), [
+    ("a.md", lambda w: f"# Top\n\nThe {w} is here.", "lines", "L1-3"),
+    ("a.txt", lambda w: f"first\nThe {w} is here.", "lines", "L1-2"),
+    ("a.html", lambda w: f"<html><body><p>The {w} is here.</p></body></html>", "lines", "L1"),
+    ("a.docx", lambda w: docx(paragraph(f"The {w} is here.")), "blocks", "block 1"),
+    ("a.xlsx", lambda w: xlsx(f'<row r="1">{cell("A1", w)}</row>'), "cells", "Data!A1"),
+    ("a.csv", lambda w: f"name,value\n{w},1\n", "cells", None),
+    ("a.json", lambda w: '{"outer": {"inner": "' + w + '"}}', "json", None),
+    ("a.pdf", lambda w: text_pdf([f"The {w} is here."]), "page", "p. 1"),
+])
+def test_every_text_format_is_found_and_its_evidence_opens_the_anchor(
+        engine: Engine, tmp_path: Path, name: str, build: Any, kind: str, label: str | None) -> None:
+    knowledge, project, word = service(engine, tmp_path), new_project(engine), f"w{uuid4().hex}"
+    job = add(knowledge, project, name, build(word))
+    assert (job["status"], job["outcome"], job["error_code"]) == ("SUCCEEDED", "NEW_DOCUMENT", None)
+    [hit] = _find(knowledge, project, word)["results"]
+    assert hit["anchor"]["kind"] == kind and word in hit["quote"]
+    assert label is None or hit["anchor_label"] == label
+    shown = knowledge.evidence(project, hit["evidence_id"])
+    assert word in shown["quote"] and shown["text"][shown["start"]:shown["end"]] == shown["quote"]
+    page = knowledge.unit(project, hit["document_id"], hit["version"], hit["unit"])
+    assert page["text"] == shown["text"] and hit["evidence_id"] in {span["id"] for span in page["evidence"]}
+    assert list(tmp_path.iterdir()) == []  # the staged copy is gone
+
+
+def test_new_bytes_are_a_new_version_and_old_evidence_stays_valid(engine: Engine, tmp_path: Path) -> None:
+    knowledge, project = service(engine, tmp_path), new_project(engine)
+    old, new = f"old{uuid4().hex}", f"new{uuid4().hex}"
+    document = add(knowledge, project, "plan.md", f"The {old} plan.")["document_id"]
+    evidence = _find(knowledge, project, old)["results"][0]["evidence_id"]
+    job = add(knowledge, project, "plan-2.md", f"The {new} plan.", target=document)
+    assert (job["outcome"], job["document_id"]) == ("NEW_VERSION", document)
+    detail = knowledge.document(project, document)
+    assert [(v["ordinal"], v["file_name"]) for v in detail["versions"]] == [(2, "plan-2.md"), (1, "plan.md")]
+    assert old not in str(_find(knowledge, project, old)["results"])  # search answers from the newest version
+    kept = knowledge.evidence(project, evidence)
+    assert old in kept["quote"] and (kept["version"], kept["is_latest_version"]) == (1, False)
+
+
+def test_the_same_bytes_twice_in_one_project_point_at_the_own_document(engine: Engine, tmp_path: Path) -> None:
+    knowledge, project, body = service(engine, tmp_path), new_project(engine), f"body {uuid4()}"
+    first = add(knowledge, project, "a.md", body)
+    again = add(knowledge, project, "b.md", body)
+    assert (again["status"], again["error_code"], again["retryable"]) == (
+        "FAILED", "KNOWLEDGE_ALREADY_IN_PROJECT", False)
+    assert again["document_id"] == first["document_id"] and list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize(("name", "data", "code"), [
+    ("broken.docx", b"PK\x03\x04 not a zip", "KNOWLEDGE_FILE_MALFORMED"),
+    ("broken.json", b"{", "KNOWLEDGE_FILE_MALFORMED"),
+    ("empty.md", b"  \n", "KNOWLEDGE_NO_TEXT"),
+    ("scan.png", b"\x89PNG\r\n\x1a\n0000", "OCR_ENGINE_NOT_INSTALLED"),
+])
+def test_a_bad_file_fails_with_a_stable_code_and_stores_nothing(
+        engine: Engine, tmp_path: Path, name: str, data: bytes, code: str) -> None:
+    knowledge, project = service(engine, tmp_path), new_project(engine)
+    job = add(knowledge, project, name, data)
+    assert (job["status"], job["error_code"]) == ("FAILED", code)
+    assert knowledge.list_documents(project, archived=False, limit=10, offset=0)["total"] == 0
+    assert bool(list(tmp_path.iterdir())) == job["retryable"]  # kept only while the same import can be tried again
+
+
+def test_an_upload_is_refused_before_anything_is_stored(engine: Engine, tmp_path: Path) -> None:
+    knowledge, project = service(engine, tmp_path), new_project(engine)
+    for name, data, code in (("../x.md", b"a", "KNOWLEDGE_FILE_NAME_INVALID"), ("x.exe", b"a", "KNOWLEDGE_FORMAT_UNSUPPORTED"),
+                             ("x.md", b"", "KNOWLEDGE_FILE_EMPTY"), ("x.md", b"PK\x03\x04", "KNOWLEDGE_CONTENT_MISMATCH"),
+                             ("x.md", b"a" * (10 * 1024 * 1024 + 1), "KNOWLEDGE_FILE_TOO_LARGE")):
+        assert _code(lambda n=name, d=data: start(knowledge, project, n, d)) == code
+    assert knowledge.jobs(project) == [] and list(tmp_path.iterdir()) == []
+
+
+def test_a_transient_failure_is_tried_again_and_then_succeeds(
+        engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[int] = []
+
+    def flaky(*args: Any) -> Any:
+        calls.append(1)
+        if len(calls) < 3:
+            raise KnowledgeError("KNOWLEDGE_PARSE_TIMEOUT")
+        return real_extract(*args)
+
+    monkeypatch.setattr(service_module, "extract", flaky)
+    job = add(service(engine, tmp_path), new_project(engine), "a.md", f"x {uuid4()}")
+    assert (job["status"], job["attempts"]) == ("SUCCEEDED", 3)
+
+
+def test_a_failed_import_can_be_retried_or_cancelled_by_a_person(
+        engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*_: Any) -> Any:
+        raise KnowledgeError("KNOWLEDGE_PARSE_TIMEOUT")
+
+    knowledge, project = service(engine, tmp_path), new_project(engine)
+    monkeypatch.setattr(service_module, "extract", fail)
+    failed, other = (add(knowledge, project, f"{n}.md", f"{n} {uuid4()}") for n in "ab")
+    assert (failed["status"], failed["attempts"], failed["retryable"]) == ("FAILED", 3, True)
+    monkeypatch.setattr(service_module, "extract", real_extract)
+    knowledge.retry(project, failed["id"])
+    knowledge.close()
+    assert knowledge.job(project, failed["id"])["status"] == "SUCCEEDED"
+    assert knowledge.cancel(project, other["id"])["status"] == "CANCELLED"
+    assert _code(lambda: knowledge.retry(project, other["id"])) == "KNOWLEDGE_JOB_NOT_RETRYABLE"
+    assert _code(lambda: knowledge.cancel(project, failed["id"])) == "KNOWLEDGE_JOB_NOT_CANCELLABLE"
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_job_whose_process_ended_is_interrupted_and_can_be_retried(engine: Engine, tmp_path: Path) -> None:
+    knowledge, project = service(engine, tmp_path), new_project(engine)
+    job = add(knowledge, project, "a.md", f"x {uuid4()}")
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE corpus_knowledge_jobs SET status = 'RUNNING', stage = 'EMBEDDING', "
+                                "heartbeat_at = now() - interval '1 hour' WHERE id = :i"), {"i": UUID(job["id"])})
+    seen = knowledge.job(project, job["id"])
+    assert (seen["status"], seen["error_code"], seen["retryable"]) == ("FAILED", "KNOWLEDGE_INTERRUPTED", True)
+    knowledge.retry(project, job["id"])  # the document is stored, so only the embedding is left to finish
+    knowledge.close()
+    assert knowledge.job(project, job["id"])["status"] == "SUCCEEDED"
+
+
+def test_reindex_is_idempotent_and_continues_where_it_stopped(engine: Engine, tmp_path: Path) -> None:
+    embedder = WordEmbedder("ENGINE_NOT_INSTALLED")
+    knowledge, project = service(engine, tmp_path, embedder), new_project(engine)
+    body = "\n\n".join(f"# Part {n}\n\n{uuid4()}" for n in range(70))
+    job = add(knowledge, project, "a.md", body)
+    assert job["status"] == "SUCCEEDED" and job["warnings"] == ["EMBEDDING_UNAVAILABLE:ENGINE_NOT_INSTALLED"]
+    found = _find(knowledge, project, "part")
+    assert (found["mode"], found["semantic_unavailable"]) == ("KEYWORD", "ENGINE_NOT_INSTALLED")
+    evidence = {hit["evidence_id"] for hit in found["results"]}
+    embedder.reason = None
+    with engine.begin() as connection:  # as if a run had stopped after its first batch
+        connection.execute(text("UPDATE corpus_project_document_versions SET embedded_model = :m, embedded_chunks = 32 "
+                                "WHERE project_id = :p"), {"m": embedder.model, "p": UUID(project)})
+    for expected in (38, 0):
+        before = embedder.texts
+        done = knowledge.reindex(project, None, actor="tester")
+        knowledge.close()
+        assert knowledge.job(project, done["id"])["outcome"] == "REINDEXED"
+        assert embedder.texts - before == expected
+    found = _find(knowledge, project, "part")
+    assert {hit["evidence_id"] for hit in found["results"]} & evidence
+    assert found["reranker"] == {"mode": "SHADOW", "applied": False}
+
+
+def test_metadata_belongs_to_the_project_and_archived_documents_leave_search(engine: Engine, tmp_path: Path) -> None:
+    knowledge, project, word = service(engine, tmp_path), new_project(engine), f"w{uuid4().hex}"
+    document = add(knowledge, project, "a.md", word)["document_id"]
+    changed = knowledge.update_metadata(project, document, title="Mine", tags=["x", " x ", "y"], notes="n",
+                                        archived=False, actor="tester")
+    assert (changed["title"], changed["tags"], changed["notes"]) == ("Mine", ["x", "y"], "n")
+    assert _find(knowledge, project, word)["results"][0]["title"] == "Mine"
+    knowledge.update_metadata(project, document, title=None, tags=[], notes="", archived=True, actor="tester")
+    assert _find(knowledge, project, word)["results"] == []
+    assert knowledge.list_documents(project, archived=True, limit=10, offset=0)["total"] == 1
+    assert _code(lambda: knowledge.update_metadata(project, document, title="x" * 501, tags=[], notes="",
+                                                   archived=False, actor="t")) == "KNOWLEDGE_REQUEST_INVALID"
+
+
+def test_search_finds_chinese_by_character_pairs_and_treats_wildcards_as_text(engine: Engine, tmp_path: Path) -> None:
+    knowledge, project = service(engine, tmp_path), new_project(engine)
+    add(knowledge, project, "zh.md", f"本研究比較專案知識管理的方法 {uuid4()}")
+    assert _find(knowledge, project, "知識管理")["results"][0]["keyword_score"] > 0
+    assert _code(lambda: _find(knowledge, project, " % _ ")) == "KNOWLEDGE_QUERY_EMPTY"
+
+
+def test_a_persons_relationship_is_confirmed_and_needs_visible_evidence(engine: Engine, tmp_path: Path) -> None:
+    knowledge, project = service(engine, tmp_path), new_project(engine)
+    word = f"w{uuid4().hex}"
+    left, right, third = (UUID(add(knowledge, project, f"{n}.md", f"{n} {word}{n}")["document_id"]) for n in "abc")
+    evidence = {hit["document_id"]: UUID(hit["evidence_id"]) for n in "abc"
+                for hit in _find(knowledge, project, f"{word}{n}")["results"]}
+    item = NewRelationship(left, right, RelationshipType.SUPPORTS, (evidence[str(left)],), "because")
+    made = knowledge.relate(project, item, actor="tester")
+    assert (made["status"], made["origin"], made["decided_by"]) == ("CONFIRMED", "PERSON", "tester")
+    assert made["evidence"] == [{"evidence_id": str(evidence[str(left)]), "document_id": str(left)}]
+    assert _code(lambda: knowledge.relate(project, item, actor="t")) == "KNOWLEDGE_RELATIONSHIP_EXISTS"
+    foreign = NewRelationship(left, right, RelationshipType.RELATED, (evidence[str(third)],))
+    assert _code(lambda: knowledge.relate(project, foreign, actor="t")) == "KNOWLEDGE_NOT_FOUND"
+    knowledge.relate(project, NewRelationship(right, left, RelationshipType.RELATED), actor="t")
+    mirrored = NewRelationship(left, right, RelationshipType.RELATED)
+    assert _code(lambda: knowledge.relate(project, mirrored, actor="t")) == "KNOWLEDGE_RELATIONSHIP_EXISTS"
+    knowledge.delete_relationship(project, made["id"])
+    assert _code(lambda: knowledge.delete_relationship(project, made["id"])) == "KNOWLEDGE_NOT_FOUND"
+    assert len(knowledge.relationships(project, str(left))) == 1 and knowledge.relationships(project, str(third)) == []
+
+
+def test_signals_only_propose_and_a_decision_is_final(engine: Engine, tmp_path: Path) -> None:
+    knowledge, project, doi = service(engine, tmp_path), new_project(engine), f"10.1234/{uuid4().hex}"
+    shared = f"identical {uuid4()}"
+    names = {"paper.md": f"# Paper\n\nDOI: {doi}", "copy.txt": f"Preprint\n\nhttps://doi.org/{doi} draft",
+             "citing.md": f"# Survey\n\nWe extend https://doi.org/{doi} here.",
+             "same.txt": shared, "same.md": shared + "\n"}
+    ids = {name: add(knowledge, project, name, body)["document_id"] for name, body in names.items()}
+    assert knowledge.propose_relationships(project, actor="tester") >= 4
+    rows = knowledge.relationships(project, None)
+    assert all((row["status"], row["origin"], row["decided_by"]) == ("PROPOSED", "DETERMINISTIC", None) for row in rows)
+    assert all(row["evidence"] for row in rows)
+    pairs = {(row["type"], frozenset((row["left"]["id"], row["right"]["id"]))): row for row in rows}
+    same = pairs["SAME_WORK", frozenset((ids["paper.md"], ids["copy.txt"]))]
+    twin = pairs["DUPLICATE_OF", frozenset((ids["same.txt"], ids["same.md"]))]
+    cites = pairs["CITES", frozenset((ids["citing.md"], ids["paper.md"]))]
+    assert cites["left"]["id"] == ids["citing.md"] and cites["signal"] == "CITATION"
+    assert doi in knowledge.evidence(project, cites["evidence"][0]["evidence_id"])["quote"]
+    assert knowledge.decide_relationship(project, same["id"], confirm=True, actor="p")["status"] == "CONFIRMED"
+    assert knowledge.decide_relationship(project, same["id"], confirm=True, actor="q")["decided_by"] == "p"
+    assert knowledge.decide_relationship(project, twin["id"], confirm=False, actor="p")["status"] == "REJECTED"
+    assert _code(lambda: knowledge.decide_relationship(project, twin["id"], confirm=True, actor="p")
+                 ) == "KNOWLEDGE_RELATIONSHIP_DECIDED"
+    assert knowledge.propose_relationships(project, actor="tester") == 0  # a rejected signal does not ask again
+
+
+def test_removal_needs_the_current_preview_and_purges_unused_content(engine: Engine, tmp_path: Path) -> None:
+    knowledge, project, word = service(engine, tmp_path), new_project(engine), f"w{uuid4().hex}"
+    original = tmp_path.parent / f"{word}.md"
+    original.write_text(word, encoding="utf-8")
+    document = add(knowledge, project, original.name, original.read_bytes())["document_id"]
+    evidence = _find(knowledge, project, word)["results"][0]["evidence_id"]
+    digest = knowledge.document(project, document)["versions"][0]["content_hash"]
+    stale = knowledge.removal_preview(project, document)
+    assert (stale["removes"]["versions"], stale["original_file"]) == (1, "NOT_TOUCHED")
+    knowledge.update_metadata(project, document, title="t", tags=[], notes="", archived=False, actor="t")
+    assert _code(lambda: knowledge.remove(project, document, confirmation=stale["confirmation"], actor="t")
+                 ) == "KNOWLEDGE_PREVIEW_STALE"
+    fresh = knowledge.removal_preview(project, document)["confirmation"]
+    assert knowledge.remove(project, document, confirmation=fresh, actor="t")["status"] == "REMOVED"
+    assert _code(lambda: knowledge.evidence(project, evidence)) == "KNOWLEDGE_NOT_FOUND"
+    assert _one(engine, "SELECT count(*) FROM corpus_document_versions WHERE content_hash = :h", h=digest) == 0
+    assert _one(engine, "SELECT reason FROM corpus_purge_tombstones WHERE content_hash = :h",
+                h=digest) == "NO_PROJECT_ASSOCIATION_LEFT"
+    assert original.read_text(encoding="utf-8") == word  # the person's own file is untouched
+    assert add(knowledge, project, "again.md", word)["status"] == "SUCCEEDED"
+
+
+def test_a_document_with_a_running_job_is_not_removed(engine: Engine, tmp_path: Path) -> None:
+    knowledge, project = service(engine, tmp_path), new_project(engine)
+    job = add(knowledge, project, "a.md", f"x {uuid4()}")
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE corpus_knowledge_jobs SET status = 'RUNNING' WHERE id = :i"),
+                           {"i": UUID(job["id"])})
+    preview = knowledge.removal_preview(project, job["document_id"])
+    assert _code(lambda: knowledge.remove(project, job["document_id"], confirmation=preview["confirmation"], actor="t")
+                 ) == "KNOWLEDGE_DOCUMENT_BUSY"
+
+
+def test_a_configured_scanner_that_cannot_run_blocks_the_import(engine: Engine, tmp_path: Path) -> None:
+    missing = f"clamav:{(tmp_path / 'no-such-scanner.exe').as_posix()}"
+    knowledge = service(engine, tmp_path / "staging", knowledge_malware_scanner=missing)
+    job = add(knowledge, new_project(engine), "a.md", f"x {uuid4()}")
+    assert (job["status"], job["error_code"]) == ("FAILED", "KNOWLEDGE_MALWARE_SCAN_UNAVAILABLE")
+
+
+def test_ocr_is_only_configured_when_the_named_program_exists() -> None:
+    assert OcrSettings().state == "OCR_ENGINE_NOT_INSTALLED"
+    assert OcrSettings("C:/no/tesseract.exe" if sys.platform == "win32" else "/no/tesseract").state == (
+        "OCR_ENGINE_NOT_INSTALLED")
+
+
+def test_a_question_nothing_relates_to_finds_nothing(engine: Engine, tmp_path: Path) -> None:
+    embedder = WordEmbedder()
+    knowledge, project = service(engine, tmp_path, embedder), new_project(engine)
+    add(knowledge, project, "a.md", "alpha beta gamma")
+    embedder.minimum_similarity = 0.9
+    answer = _find(knowledge, project, "unrelated")
+    assert (answer["results"], answer["mode"]) == ([], "HYBRID")
+    assert _find(knowledge, project, "alpha beta gamma")["results"][0]["similarity"] > 0.9
+
+
+def test_removal_also_deletes_the_staged_copy_of_an_import_that_stopped_after_storing(
+        engine: Engine, tmp_path: Path) -> None:
+    knowledge, project = service(engine, tmp_path), new_project(engine)
+    job = add(knowledge, project, "a.md", f"x {uuid4()}")
+    copy = tmp_path / job["id"]  # what an interruption during the embedding leaves behind
+    copy.mkdir()
+    (copy / "source").write_bytes(b"x")
+    preview = knowledge.removal_preview(project, job["document_id"])
+    knowledge.remove(project, job["document_id"], confirmation=preview["confirmation"], actor="t")
+    assert not copy.exists()
+
+
+def test_the_purge_takes_the_file_name_an_operator_import_recorded(engine: Engine, tmp_path: Path) -> None:
+    knowledge, project, name = service(engine, tmp_path), new_project(engine), f"{uuid4()}.pdf"
+    document = add(knowledge, project, "a.md", f"x {uuid4()}")["document_id"]
+    with engine.begin() as connection:
+        connection.execute(text("WITH s AS (INSERT INTO corpus_sources(id, source_type, registered_root, relative_path, "
+                                "status) VALUES (gen_random_uuid(), 'LOCAL_APPROVED_ROOT', '/r', :n, 'REGISTERED') "
+                                "RETURNING id) UPDATE corpus_documents SET source_id = (SELECT id FROM s) WHERE id = "
+                                "(SELECT document_id FROM corpus_project_documents WHERE id = :d)"),
+                           {"n": name, "d": UUID(document)})
+    preview = knowledge.removal_preview(project, document)
+    knowledge.remove(project, document, confirmation=preview["confirmation"], actor="t")
+    assert _one(engine, "SELECT count(*) FROM corpus_sources WHERE relative_path = :n", n=name) == 0

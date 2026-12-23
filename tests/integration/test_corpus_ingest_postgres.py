@@ -62,11 +62,21 @@ def test_a_batch_of_known_documents_stays_idempotent(engine: Engine, tmp_path: P
     assert again == first and receipt["idempotency"] == "EXACT_DUPLICATE_EXISTING_VERSION"
 
 
-def test_another_projects_batch_is_never_named(engine: Engine, tmp_path: Path) -> None:
-    known = f"known {uuid4()}"
-    _ingest(engine, tmp_path / "a", _project(engine), {"known.pdf": known})
-    receipt, batch = _ingest(engine, tmp_path / "b", _project(engine), {"known.pdf": known})
-    assert (batch, receipt["accepted"], receipt["duplicate"]) == ("", 0, 1)
+def test_another_project_that_holds_the_same_bytes_is_never_revealed(engine: Engine, tmp_path: Path) -> None:
+    """The second project gets its own association with the stored version, and the receipt of a new document."""
+    known, owner, other = f"known {uuid4()}", _project(engine), _project(engine)
+    first_receipt, first = _ingest(engine, tmp_path / "a", owner, {"secret-name.pdf": known})
+    receipt, batch = _ingest(engine, tmp_path / "b", other, {"mine.pdf": known})
+    volatile = {"batch_id", "project_id", "root"}
+    assert {k: v for k, v in receipt.items() if k not in volatile} == {
+        k: v for k, v in first_receipt.items() if k not in volatile}
+    assert batch not in ("", first) and (receipt["accepted"], receipt["duplicate"]) == (1, 0)
+    with engine.connect() as connection:
+        rows = connection.execute(text(
+            "SELECT m.project_id::text, m.file_name, m.document_version_id FROM corpus_project_document_versions m "
+            "WHERE m.project_id::text = ANY(:p)"), {"p": [owner, other]}).all()
+    assert {(row[0], row[1]) for row in rows} == {(owner, "secret-name.pdf"), (other, "mine.pdf")}
+    assert len({row[2] for row in rows}) == 1  # one canonical version, stored once
 
 
 def test_a_transient_failure_keeps_the_batch_retryable_for_a_bounded_number_of_attempts(

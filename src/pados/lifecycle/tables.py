@@ -26,6 +26,7 @@ _BY_KIND: dict[DataKind, tuple[str, ...]] = {
                            "result_acceptance_decisions"),
     _K.ACCEPTANCE_STATUS: ("development_validation_receipts", "capability_versions", "capability_registry",
                            "result_acceptance_candidates"),
+    _K.PAYLOAD_TOMBSTONE: ("corpus_purge_tombstones",),
     # R2 project content and evidence
     _K.GOVERNED_PROJECT_CONTENT: (
         "projects", "context_project_registry", "memory_records", "memory_relationships",
@@ -37,7 +38,8 @@ _BY_KIND: dict[DataKind, tuple[str, ...]] = {
     _K.PROJECT_SOURCE: (
         "file_registry", "file_chunks", "context_sources", "corpus_sources", "corpus_documents",
         "corpus_document_versions", "corpus_pages", "corpus_chunks", "corpus_evidence_spans",
-        "corpus_document_relationships", "wiki_pages", "wiki_sources",
+        "corpus_document_relationships", "corpus_project_documents", "corpus_project_document_versions",
+        "corpus_project_relationships", "corpus_chunk_embeddings", "wiki_pages", "wiki_sources",
     ),
     _K.ACTIVE_ARTIFACT: ("artifacts", "worker_job_artifacts"),
     _K.PROJECT_EVIDENCE: ("memory_artifacts", "development_artifacts", "development_change_sets",
@@ -52,7 +54,7 @@ _BY_KIND: dict[DataKind, tuple[str, ...]] = {
         "development_events", "development_sessions", "corpus_ingestion_batches",
         "corpus_ingestion_events", "project_goal_loops", "project_goal_cycles", "project_goal_events",
         "project_progress_snapshots", "project_progress_deltas", "task_progress_snapshots",
-        "task_progress_deltas", "context_runs", "skill_runs", "remote_step_up_sessions",
+        "task_progress_deltas", "corpus_knowledge_jobs", "context_runs", "skill_runs", "remote_step_up_sessions",
     ),
     # R0 rebuildable projections / caches
     _K.CACHE_ENTRY: ("context_packets", "context_packet_items", "p6_21h_product_read_index",

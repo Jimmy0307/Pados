@@ -21,12 +21,13 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import psycopg
-from sqlalchemy import MetaData, Table, func, select, text
+from sqlalchemy import MetaData, Table, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from pados.config import Settings
 from pados.control import service as control_service
+from pados.corpus import project_reads
 from pados.corpus.configuration import OPERATIONAL_REVISION
 from pados.corpus.persistence import persist_pilot_result
 from pados.corpus.pipeline import run_fixture_pilot
@@ -160,11 +161,12 @@ def _receipt_path(config: OperatorConfiguration, batch_id: str) -> Path:
     return config.artifact_root / "authorizations" / f"{batch_id}.json"
 
 
-def _load_manifest(config: OperatorConfiguration, batch_id: str) -> dict[str, Any]:
+def _load_manifest(config: OperatorConfiguration, project_id: str, batch_id: str) -> dict[str, Any]:
+    """The batch of ``project_id``. A batch of another project is not found, like one that does not exist."""
     path = _batch_path(config, batch_id)
-    if not path.is_file():
+    manifest = _read_json(path) if path.is_file() else {}
+    if manifest.get("project_id") != str(_uuid(project_id, "project_id")):
         raise OperatorError("BATCH_NOT_FOUND", "batch not found", status_code=404)
-    manifest = _read_json(path)
     if manifest.get("batch_id") != batch_id:
         raise OperatorError("BATCH_ID_MISMATCH", "batch identity does not match artifact", status_code=409)
     if manifest.get("database_target") != config.corpus_database:
@@ -267,58 +269,35 @@ def _project_ids(config: OperatorConfiguration) -> list[dict[str, Any]]:
         raise OperatorError("OPERATIONAL_UNAVAILABLE", "operational project authority is unavailable", status_code=503) from exc
 
 
-def _count(session: Session, table: Table, *conditions: Any) -> int:
-    statement = select(func.count()).select_from(table)
-    if conditions:
-        statement = statement.where(*conditions)
-    return int(session.execute(statement).scalar_one())
-
-
-def _project_corpus_status(config: OperatorConfiguration, project_id: str) -> dict[str, Any]:
-    project_uuid = _uuid(project_id, "project_id")
-    settings = corpus_settings(config)
-    engine = get_engine(settings)
+@contextmanager
+def _corpus_session(config: OperatorConfiguration) -> Iterator[Session]:
+    """A read-only corpus session; any database failure is the one stable CORPUS_UNAVAILABLE."""
     try:
-        document = _table(engine, "corpus_documents")
-        version = _table(engine, "corpus_document_versions")
-        page = _table(engine, "corpus_pages")
-        chunk = _table(engine, "corpus_chunks")
-        evidence = _table(engine, "corpus_evidence_spans")
-        batch = _table(engine, "corpus_ingestion_batches")
-        corpus_project = _table(engine, "projects")
-        with Session(engine) as session:
-            document_ids = select(document.c.id).where(document.c.project_id == project_uuid)
-            counts = {
-                "documents": _count(session, document, document.c.project_id == project_uuid),
-                "versions": int(session.execute(select(func.count()).select_from(version).where(version.c.document_id.in_(document_ids))).scalar_one()),
-                "pages": int(session.execute(select(func.count()).select_from(page).where(page.c.document_id.in_(document_ids))).scalar_one()),
-                "chunks": int(session.execute(select(func.count()).select_from(chunk).where(chunk.c.document_id.in_(document_ids))).scalar_one()),
-                "evidence_spans": int(session.execute(select(func.count()).select_from(evidence).where(evidence.c.document_id.in_(document_ids))).scalar_one()),
-                "batches": _count(session, batch, batch.c.project_id == project_uuid),
-                "duplicate": _count(session, document, document.c.project_id == project_uuid, document.c.status == "DUPLICATE"),
-                "quarantined": _count(session, document, document.c.project_id == project_uuid, document.c.status.like("QUARANTINED%")),
-                "failed": _count(session, document, document.c.project_id == project_uuid, document.c.status.in_(["PARSE_FAILED", "VALIDATION_FAILED", "UNSUPPORTED"])),
-                "ocr_required": int(session.execute(select(func.count()).select_from(version).where(version.c.document_id.in_(document_ids), version.c.extraction_status == "OCR_REQUIRED")).scalar_one()),
-            }
-            projection_exists = session.execute(select(func.count()).select_from(corpus_project).where(corpus_project.c.id == project_uuid)).scalar_one()
-        return {
-            "status": "READY",
-            "database": config.corpus_database,
-            "revision": config.corpus_revision,
-            "operational_database": config.operational_database,
-            "operational_read_only": True,
-            "embedding_policy": KEYWORD_POLICY,
-            "counts": counts,
-            "project_projection": bool(projection_exists),
-            "pending_review_batches": _pending_manifest_count(config, project_id),
-            "provenance": masked_provenance(config),
-        }
+        with _read_only_session(corpus_settings(config)) as session:
+            yield session
     except OperatorError:
         raise
     except Exception as exc:
         raise OperatorError("CORPUS_UNAVAILABLE", "Corpus database is unavailable", status_code=503) from exc
-    finally:
-        engine.dispose()
+
+
+def _project_corpus_status(config: OperatorConfiguration, project_id: str) -> dict[str, Any]:
+    project_uuid = _uuid(project_id, "project_id")
+    with _corpus_session(config) as session:
+        counts = project_reads.counts(session, project_uuid)
+        projection = session.execute(text("SELECT count(*) FROM projects WHERE id = :p"), {"p": project_uuid}).scalar()
+    return {
+        "status": "READY",
+        "database": config.corpus_database,
+        "revision": config.corpus_revision,
+        "operational_database": config.operational_database,
+        "operational_read_only": True,
+        "embedding_policy": KEYWORD_POLICY,
+        "counts": counts,
+        "project_projection": bool(projection),
+        "pending_review_batches": _pending_manifest_count(config, project_id),
+        "provenance": masked_provenance(config),
+    }
 
 
 def list_projects(*, include_corpus_status: bool = True) -> dict[str, Any]:
@@ -366,18 +345,8 @@ def _pending_manifest_count(config: OperatorConfiguration, project_id: str) -> i
 
 
 def _known_hashes(config: OperatorConfiguration, project_id: str) -> set[str]:
-    settings = corpus_settings(config)
-    engine = get_engine(settings)
-    try:
-        document = _table(engine, "corpus_documents")
-        version = _table(engine, "corpus_document_versions")
-        with Session(engine) as session:
-            rows = session.execute(select(version.c.content_hash).join(document, document.c.id == version.c.document_id).where(document.c.project_id == _uuid(project_id, "project_id"))).all()
-            return {str(row[0]) for row in rows}
-    except Exception as exc:
-        raise OperatorError("CORPUS_UNAVAILABLE", "Corpus database is unavailable", status_code=503) from exc
-    finally:
-        engine.dispose()
+    with _corpus_session(config) as session:
+        return project_reads.known_hashes(session, _uuid(project_id, "project_id"))
 
 
 def stage_batch(project_id: str, uploads: Iterable[StagedUpload]) -> dict[str, Any]:
@@ -391,6 +360,7 @@ def stage_batch(project_id: str, uploads: Iterable[StagedUpload]) -> dict[str, A
     if not _within(root, config.staging_root):
         raise OperatorError("STAGING_BOUNDARY_INVALID", "batch staging root is outside the approved staging root", status_code=503)
     root.mkdir(parents=True, exist_ok=False)
+    project_id = str(_uuid(project_id, "project_id"))
     entries: list[dict[str, Any]] = []
     seen_names: dict[str, str] = {}
     try:
@@ -450,9 +420,9 @@ def stage_batch(project_id: str, uploads: Iterable[StagedUpload]) -> dict[str, A
         raise
 
 
-def scan_batch(batch_id: str) -> dict[str, Any]:
+def scan_batch(project_id: str, batch_id: str) -> dict[str, Any]:
     config = configuration()
-    manifest = _load_manifest(config, batch_id)
+    manifest = _load_manifest(config, project_id, batch_id)
     if manifest.get("status") not in {"STAGED", "SCANNED", "PENDING_HUMAN_AUTHORIZATION"}:
         raise OperatorError("FORBIDDEN_TRANSITION", "batch cannot be scanned in its current state", status_code=409)
     _assert_batch_tree(config, manifest)
@@ -467,9 +437,9 @@ def scan_batch(batch_id: str) -> dict[str, Any]:
     return {"status": "ok", "batch": manifest, "manifest_sha256": _manifest_hash(config, batch_id)}
 
 
-def review_batch(batch_id: str, selected_files: Iterable[str] = ()) -> dict[str, Any]:
+def review_batch(project_id: str, batch_id: str, selected_files: Iterable[str] = ()) -> dict[str, Any]:
     config = configuration()
-    manifest = _load_manifest(config, batch_id)
+    manifest = _load_manifest(config, project_id, batch_id)
     if manifest.get("status") not in {"SCANNED", "PENDING_HUMAN_AUTHORIZATION"}:
         raise OperatorError("FORBIDDEN_TRANSITION", "batch is not ready for human review", status_code=409)
     available = {str(item["relative_path"]): item for item in manifest.get("files", [])}
@@ -501,9 +471,9 @@ def _verify_selected_files(config: OperatorConfiguration, manifest: dict[str, An
     return files
 
 
-def authorize_batch(batch_id: str, *, manifest_sha256: str, selected_file_hashes: dict[str, str], expires_hours: int = 24, ingest_after: bool = False) -> dict[str, Any]:
+def authorize_batch(project_id: str, batch_id: str, *, manifest_sha256: str, selected_file_hashes: dict[str, str], expires_hours: int = 24, ingest_after: bool = False) -> dict[str, Any]:
     config = configuration()
-    manifest = _load_manifest(config, batch_id)
+    manifest = _load_manifest(config, project_id, batch_id)
     if manifest.get("status") != "PENDING_HUMAN_AUTHORIZATION":
         raise OperatorError("HUMAN_AUTHORIZATION_REQUIRED", "batch is not pending human authorization", status_code=409)
     reviewed_manifest_hash = _manifest_hash(config, batch_id)
@@ -545,7 +515,7 @@ def authorize_batch(batch_id: str, *, manifest_sha256: str, selected_file_hashes
     _write_json(_receipt_path(config, batch_id), receipt)
     result = {"status": "ok", "batch": manifest, "authorization": {key: value for key, value in receipt.items() if key != "provenance"}, "manifest_sha256": authorized_manifest_hash}
     if ingest_after:
-        result["ingest"] = ingest_batch(batch_id)
+        result["ingest"] = ingest_batch(project_id, batch_id)
     return result
 
 
@@ -597,16 +567,15 @@ def _defer_transient_failures(manifest: dict[str, Any], result: dict[str, Any]) 
                             f"{len(failed)} document(s) could not be parsed this time; retry the batch", status_code=503)
 
 
-def ingest_batch(batch_id: str) -> dict[str, Any]:
+def ingest_batch(project_id: str, batch_id: str) -> dict[str, Any]:
     config = configuration()
-    manifest = _load_manifest(config, batch_id)
+    manifest = _load_manifest(config, project_id, batch_id)
     if manifest.get("status") == "PUBLISHED":
         return {"status": "ok", "batch_id": batch_id, "state": "PUBLISHED", "idempotency": "SAFE_RESUME_ALREADY_PUBLISHED"}
     if manifest.get("status") not in {"AUTHORIZED", "FAILED", "INGESTING"}:
         raise OperatorError("UNAUTHORIZED_INGEST", "batch must be authorized before ingest", status_code=403)
     receipt = _verified_receipt(config, manifest)
     selected = _verify_selected_files(config, manifest)
-    project_id = str(manifest["project_id"])
     before = _ingest_counts(config, project_id)
     manifest["status"] = "INGESTING"
     manifest["ingesting_at"] = _now()
@@ -691,21 +660,20 @@ def ingest_batch(batch_id: str) -> dict[str, Any]:
         raise OperatorError("INGEST_FAILED", "Corpus ingest failed closed", status_code=503) from exc
 
 
-def retry_batch(batch_id: str) -> dict[str, Any]:
+def retry_batch(project_id: str, batch_id: str) -> dict[str, Any]:
     config = configuration()
-    manifest = _load_manifest(config, batch_id)
+    manifest = _load_manifest(config, project_id, batch_id)
     if manifest.get("status") == "PUBLISHED":
-        return ingest_batch(batch_id)
+        return ingest_batch(project_id, batch_id)
     if manifest.get("status") not in {"FAILED", "AUTHORIZED"}:
         raise OperatorError("FORBIDDEN_TRANSITION", "only an authorized or failed batch can be retried", status_code=409)
-    return ingest_batch(batch_id)
+    return ingest_batch(project_id, batch_id)
 
 
-def get_batch(batch_id: str) -> dict[str, Any]:
+def get_batch(project_id: str, batch_id: str) -> dict[str, Any]:
     config = configuration()
-    manifest_path = _batch_path(config, batch_id)
-    if manifest_path.is_file():
-        manifest = _load_manifest(config, batch_id)
+    if _batch_path(config, batch_id).is_file():
+        manifest = _load_manifest(config, project_id, batch_id)
         receipt_path = _receipt_path(config, batch_id)
         return {"status": "ok", "batch": manifest, "authorization_present": receipt_path.is_file(), "manifest_sha256": _manifest_hash(config, batch_id)}
     settings = corpus_settings(config)
@@ -714,7 +682,7 @@ def get_batch(batch_id: str) -> dict[str, Any]:
         from pados.corpus.service import get_batch as get_corpus_batch
 
         try:
-            return get_corpus_batch(engine, batch_id)
+            return get_corpus_batch(engine, batch_id, project_id=str(_uuid(project_id, "project_id")))
         except LookupError as exc:
             raise OperatorError("BATCH_NOT_FOUND", "batch not found", status_code=404) from exc
     finally:
@@ -755,72 +723,67 @@ def list_batches(project_id: str, *, page: int = 1, page_size: int = 25) -> dict
 def list_documents(project_id: str, *, page: int = 1, page_size: int = 25) -> dict[str, Any]:
     config = configuration()
     _operational_project(config, project_id)
-    settings = corpus_settings(config)
-    engine = get_engine(settings)
-    try:
-        document = _table(engine, "corpus_documents")
-        version = _table(engine, "corpus_document_versions")
-        page_table = _table(engine, "corpus_pages")
-        chunk = _table(engine, "corpus_chunks")
-        bounded = min(page_size, MAX_RESULT_LIMIT)
-        with Session(engine) as session:
-            rows = session.execute(select(document).where(document.c.project_id == _uuid(project_id, "project_id")).order_by(document.c.updated_at.desc()).limit(bounded).offset((page - 1) * bounded)).mappings().all()
-            total = _count(session, document, document.c.project_id == _uuid(project_id, "project_id"))
-            items = []
-            for item in rows:
-                doc_id = item["id"]
-                latest = session.execute(select(version).where(version.c.document_id == doc_id).order_by(version.c.created_at.desc()).limit(1)).mappings().first()
-                items.append({
-                    **_row(item),
-                    "latest_version": _row(latest) if latest else None,
-                    "pages": _count(session, page_table, page_table.c.document_id == doc_id),
-                    "chunks": _count(session, chunk, chunk.c.document_id == doc_id),
-                })
-        return {"status": "ok", "documents": items, "pagination": {"page": page, "page_size": bounded, "total": total, "has_next": page * bounded < total}}
-    except OperatorError:
-        raise
-    except Exception as exc:
-        raise OperatorError("CORPUS_UNAVAILABLE", "Corpus database is unavailable", status_code=503) from exc
-    finally:
-        engine.dispose()
+    project, bounded = _uuid(project_id, "project_id"), min(page_size, MAX_RESULT_LIMIT)
+    with _corpus_session(config) as session:
+        rows = project_reads.documents(session, project, limit=bounded, offset=(page - 1) * bounded)
+        total = project_reads.counts(session, project)["documents"]
+    return {"status": "ok", "documents": [_row(row) for row in rows],
+            "pagination": {"page": page, "page_size": bounded, "total": total, "has_next": page * bounded < total}}
 
 
-def get_document(document_id: str) -> dict[str, Any]:
+def get_document(project_id: str, document_id: str) -> dict[str, Any]:
     config = configuration()
-    doc_uuid = _uuid(document_id, "document_id")
-    settings = corpus_settings(config)
-    engine = get_engine(settings)
-    try:
-        document = _table(engine, "corpus_documents")
-        version = _table(engine, "corpus_document_versions")
-        with Session(engine) as session:
-            item = session.execute(select(document).where(document.c.id == doc_uuid)).mappings().first()
-            if not item:
-                raise OperatorError("DOCUMENT_NOT_FOUND", "document not found", status_code=404)
-            versions = session.execute(select(version).where(version.c.document_id == doc_uuid).order_by(version.c.created_at.desc())).mappings().all()
-        return {"status": "ok", "document": _row(item), "versions": [_row(row) for row in versions]}
-    finally:
-        engine.dispose()
+    project, document = _uuid(project_id, "project_id"), _uuid(document_id, "document_id")
+    with _corpus_session(config) as session:
+        item = project_reads.document(session, project, document)
+        if item is None:
+            raise OperatorError("DOCUMENT_NOT_FOUND", "document not found", status_code=404)
+        versions = project_reads.versions(session, project, document)
+    return {"status": "ok", "document": _row(item), "versions": [_row(row) for row in versions]}
 
 
-def get_document_page(document_id: str, page_number: int) -> dict[str, Any]:
+def get_document_page(project_id: str, document_id: str, page_number: int) -> dict[str, Any]:
     config = configuration()
-    document_uuid = _uuid(document_id, "document_id")
+    project, document = _uuid(project_id, "project_id"), _uuid(document_id, "document_id")
     if page_number < 1:
         raise OperatorError("INVALID_PAGE", "page number must be positive", status_code=422)
-    settings = corpus_settings(config)
-    engine = get_engine(settings)
-    try:
-        page = _table(engine, "corpus_pages")
-        evidence = _table(engine, "corpus_evidence_spans")
-        with Session(engine) as session:
-            page_row = session.execute(select(page).where(page.c.document_id == document_uuid, page.c.page_number == page_number)).mappings().first()
-            if not page_row:
-                raise OperatorError("PAGE_NOT_FOUND", "page not found", status_code=404)
-            spans = session.execute(select(evidence).where(evidence.c.page_id == page_row["id"]).order_by(evidence.c.char_start)).mappings().all()
-        return {"status": "ok", "page": _row(page_row), "evidence": [_row(row) for row in spans]}
-    finally:
-        engine.dispose()
+    with _corpus_session(config) as session:
+        found = project_reads.page(session, project, document, page_number)
+    if found is None:
+        raise OperatorError("PAGE_NOT_FOUND", "page not found", status_code=404)
+    item, spans = found
+    return {"status": "ok", "page": _row(item), "evidence": [_row(row) for row in spans]}
+
+
+def _search_hit(row: dict[str, Any], normalized: str) -> dict[str, Any]:
+    text_value = str(row["normalized_text"] or "")
+    excerpt = str(row["quoted_text"] or text_value)[:600]
+    match_count = text_value.casefold().count(normalized.casefold())
+    return {
+        "source_id": str(row["document_id"]),
+        "source_type": "PDF",
+        "origin": str(row["source_path"]),
+        "retrieval_status": "PUBLISHED",
+        "normalization_status": "NORMALIZED",
+        "content_version": str(row["document_version_id"]),
+        "selection_status": "SELECTED",
+        "source_filename": Path(str(row["source_path"])).name,
+        "source_path_relative": str(row["source_path"]),
+        "page_number": int(row["page_number"]),
+        "matched_excerpt": excerpt,
+        "deterministic_score": float(match_count > 0),
+        "match_count": match_count,
+        "match_explanation": {"method": "casefold_substring", "query": normalized, "match_count": match_count},
+        "document_id": str(row["document_id"]),
+        "document_version_id": str(row["document_version_id"]),
+        "chunk_id": str(row["chunk_id"]),
+        "evidence_span_id": str(row["id"]),
+        "evidence_id": str(row["id"]),
+        "evidence_span": {"text": excerpt, "char_start": int(row["char_start"]), "char_end": int(row["char_end"]),
+                          "page_number": int(row["page_number"])},
+        "document_title": str(row["canonical_title"]),
+        "search_mode": "keyword",
+    }
 
 
 def search(project_id: str, query: str, *, limit: int = 25) -> dict[str, Any]:
@@ -830,112 +793,34 @@ def search(project_id: str, query: str, *, limit: int = 25) -> dict[str, Any]:
     if not normalized:
         raise OperatorError("QUERY_REQUIRED", "keyword query is required", status_code=422)
     bounded = min(max(limit, 1), MAX_RESULT_LIMIT)
-    settings = corpus_settings(config)
-    engine = get_engine(settings)
-    try:
-        chunk = _table(engine, "corpus_chunks")
-        page = _table(engine, "corpus_pages")
-        document = _table(engine, "corpus_documents")
-        version = _table(engine, "corpus_document_versions")
-        evidence = _table(engine, "corpus_evidence_spans")
-        like = f"%{normalized[:200]}%"
-        statement = select(
-            document.c.id.label("document_id"),
-            document.c.canonical_title,
-            version.c.id.label("document_version_id"),
-            version.c.source_path,
-            page.c.page_number,
-            chunk.c.id.label("chunk_id"),
-            chunk.c.normalized_text,
-            evidence.c.id.label("evidence_span_id"),
-            evidence.c.quoted_text,
-            evidence.c.char_start,
-            evidence.c.char_end,
-        ).select_from(
-            evidence.join(chunk, evidence.c.chunk_id == chunk.c.id)
-            .join(page, evidence.c.page_id == page.c.id)
-            .join(document, evidence.c.document_id == document.c.id)
-            .join(version, evidence.c.document_version_id == version.c.id)
-        ).where(
-            document.c.project_id == _uuid(project_id, "project_id"),
-            chunk.c.embedding_status == "PUBLISHED",
-            (chunk.c.normalized_text.ilike(like) | evidence.c.quoted_text.ilike(like)),
-        ).order_by(document.c.id, version.c.id, page.c.page_number, chunk.c.chunk_order, evidence.c.char_start).limit(bounded)
-        with Session(engine) as session:
-            rows = session.execute(statement).mappings().all()
-        results = []
-        needle = normalized.casefold()
-        for row in rows:
-            text_value = str(row["normalized_text"] or "")
-            excerpt = str(row["quoted_text"] or text_value)[:600]
-            match_count = text_value.casefold().count(needle)
-            results.append({
-                "source_id": str(row["document_id"]),
-                "source_type": "PDF",
-                "origin": str(row["source_path"]),
-                "retrieval_status": "PUBLISHED",
-                "normalization_status": "NORMALIZED",
-                "content_version": str(row["document_version_id"]),
-                "selection_status": "SELECTED",
-                "source_filename": Path(str(row["source_path"])).name,
-                "source_path_relative": str(row["source_path"]),
-                "page_number": int(row["page_number"]),
-                "matched_excerpt": excerpt,
-                "deterministic_score": float(match_count > 0),
-                "match_count": match_count,
-                "match_explanation": {"method": "casefold_substring", "query": normalized, "match_count": match_count},
-                "document_id": str(row["document_id"]),
-                "document_version_id": str(row["document_version_id"]),
-                "chunk_id": str(row["chunk_id"]),
-                "evidence_span_id": str(row["evidence_span_id"]),
-                "evidence_id": str(row["evidence_span_id"]),
-                "evidence_span": {
-                    "text": excerpt,
-                    "char_start": int(row["char_start"]),
-                    "char_end": int(row["char_end"]),
-                    "page_number": int(row["page_number"]),
-                },
-                "document_title": str(row["canonical_title"]),
-                "search_mode": "keyword",
-            })
-        return {"status": "ok", "project_id": project_id, "query": normalized, "mode": "keyword", "retrieval_policy": KEYWORD_POLICY, "result_count": len(results), "results": results}
-    finally:
-        engine.dispose()
+    with _corpus_session(config) as session:
+        rows = project_reads.keyword_search(session, _uuid(project_id, "project_id"), normalized[:200], limit=bounded)
+    results = [_search_hit(row, normalized) for row in rows]
+    return {"status": "ok", "project_id": project_id, "query": normalized, "mode": "keyword", "retrieval_policy": KEYWORD_POLICY, "result_count": len(results), "results": results}
 
 
-def get_evidence(evidence_span_id: str) -> dict[str, Any]:
+def get_evidence(project_id: str, evidence_span_id: str) -> dict[str, Any]:
     config = configuration()
-    evidence_id = _uuid(evidence_span_id, "evidence_span_id")
-    settings = corpus_settings(config)
-    engine = get_engine(settings)
-    try:
-        evidence = _table(engine, "corpus_evidence_spans")
-        page = _table(engine, "corpus_pages")
-        document = _table(engine, "corpus_documents")
-        version = _table(engine, "corpus_document_versions")
-        statement = select(evidence, page.c.page_number, document.c.project_id, document.c.canonical_title, version.c.source_path).select_from(
-            evidence.join(page, evidence.c.page_id == page.c.id).join(document, evidence.c.document_id == document.c.id).join(version, evidence.c.document_version_id == version.c.id)
-        ).where(evidence.c.id == evidence_id)
-        with Session(engine) as session:
-            row = session.execute(statement).mappings().first()
-        if not row:
-            raise OperatorError("EVIDENCE_NOT_FOUND", "evidence span not found", status_code=404)
-        return {
-            "status": "ok",
-            "evidence": {
-                **_row(row),
-                "source_id": str(row["document_id"]),
-                "source_type": "PDF",
-                "origin": str(row["source_path"]),
-                "content_version": str(row["document_version_id"]),
-                "selection_status": "SELECTED",
-                "evidence_id": str(evidence_span_id),
-                "source_path_relative": str(row["source_path"]),
-                "anchor_identity": str(evidence_span_id),
-            },
-        }
-    finally:
-        engine.dispose()
+    project, evidence_id = _uuid(project_id, "project_id"), _uuid(evidence_span_id, "evidence_span_id")
+    with _corpus_session(config) as session:
+        row = project_reads.evidence(session, project, evidence_id)
+    if row is None:
+        raise OperatorError("EVIDENCE_NOT_FOUND", "evidence span not found", status_code=404)
+    return {
+        "status": "ok",
+        "evidence": {
+            **_row(row),
+            "project_id": str(project),
+            "source_id": str(row["document_id"]),
+            "source_type": "PDF",
+            "origin": str(row["source_path"]),
+            "content_version": str(row["document_version_id"]),
+            "selection_status": "SELECTED",
+            "evidence_id": str(evidence_id),
+            "source_path_relative": str(row["source_path"]),
+            "anchor_identity": str(evidence_id),
+        },
+    }
 
 
 def runtime_info() -> dict[str, Any]:

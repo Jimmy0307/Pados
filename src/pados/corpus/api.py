@@ -12,6 +12,10 @@ from pados.config import Settings
 
 from . import operator
 
+# The id routes name no project in their path, so the asking project is a required query parameter: a batch, document,
+# page or evidence id of another project answers exactly like one that does not exist.
+ProjectScope = Annotated[str, Query(min_length=36, max_length=36)]
+
 
 class BatchReviewRequest(BaseModel):
     selected_files: list[str] = Field(default_factory=list, max_length=100)
@@ -101,25 +105,26 @@ def register_corpus_routes(
         return _call(operator.list_batches, project_id, page=page, page_size=page_size)
 
     @app.get("/api/corpus/batches/{batch_id}")
-    def batch(batch_id: str, request: Request) -> dict[str, Any]:
+    def batch(batch_id: str, project_id: ProjectScope, request: Request) -> dict[str, Any]:
         guard(request)
-        return _call(operator.get_batch, batch_id)
+        return _call(operator.get_batch, project_id, batch_id)
 
     @app.post("/api/corpus/batches/{batch_id}/scan")
-    def scan_batch(batch_id: str, request: Request) -> dict[str, Any]:
+    def scan_batch(batch_id: str, project_id: ProjectScope, request: Request) -> dict[str, Any]:
         guard(request)
-        return _call(operator.scan_batch, batch_id)
+        return _call(operator.scan_batch, project_id, batch_id)
 
     @app.post("/api/corpus/batches/{batch_id}/review")
-    def review_batch(batch_id: str, payload: BatchReviewRequest, request: Request) -> dict[str, Any]:
+    def review_batch(batch_id: str, project_id: ProjectScope, payload: BatchReviewRequest, request: Request) -> dict[str, Any]:
         guard(request)
-        return _call(operator.review_batch, batch_id, payload.selected_files)
+        return _call(operator.review_batch, project_id, batch_id, payload.selected_files)
 
     @app.post("/api/corpus/batches/{batch_id}/authorize")
-    def authorize_batch(batch_id: str, payload: BatchAuthorizationRequest, request: Request) -> dict[str, Any]:
+    def authorize_batch(batch_id: str, project_id: ProjectScope, payload: BatchAuthorizationRequest, request: Request) -> dict[str, Any]:
         guard(request)
         return _call(
             operator.authorize_batch,
+            project_id,
             batch_id,
             manifest_sha256=payload.manifest_sha256,
             selected_file_hashes=payload.selected_file_hashes,
@@ -128,14 +133,14 @@ def register_corpus_routes(
         )
 
     @app.post("/api/corpus/batches/{batch_id}/ingest")
-    def ingest_batch(batch_id: str, request: Request) -> dict[str, Any]:
+    def ingest_batch(batch_id: str, project_id: ProjectScope, request: Request) -> dict[str, Any]:
         guard(request)
-        return _call(operator.ingest_batch, batch_id)
+        return _call(operator.ingest_batch, project_id, batch_id)
 
     @app.post("/api/corpus/batches/{batch_id}/retry")
-    def retry_batch(batch_id: str, request: Request) -> dict[str, Any]:
+    def retry_batch(batch_id: str, project_id: ProjectScope, request: Request) -> dict[str, Any]:
         guard(request)
-        return _call(operator.retry_batch, batch_id)
+        return _call(operator.retry_batch, project_id, batch_id)
 
     @app.get("/api/projects/{project_id}/corpus/documents")
     def documents(
@@ -148,19 +153,19 @@ def register_corpus_routes(
         return _call(operator.list_documents, project_id, page=page, page_size=page_size)
 
     @app.get("/api/corpus/documents/{document_id}")
-    def document(document_id: str, request: Request) -> dict[str, Any]:
+    def document(document_id: str, project_id: ProjectScope, request: Request) -> dict[str, Any]:
         guard(request)
-        return _call(operator.get_document, document_id)
+        return _call(operator.get_document, project_id, document_id)
 
     @app.get("/api/corpus/documents/{document_id}/versions")
-    def document_versions(document_id: str, request: Request) -> dict[str, Any]:
+    def document_versions(document_id: str, project_id: ProjectScope, request: Request) -> dict[str, Any]:
         guard(request)
-        return _call(operator.get_document, document_id)
+        return _call(operator.get_document, project_id, document_id)
 
     @app.get("/api/corpus/documents/{document_id}/pages/{page_number}")
-    def document_page(document_id: str, page_number: int, request: Request) -> dict[str, Any]:
+    def document_page(document_id: str, page_number: int, project_id: ProjectScope, request: Request) -> dict[str, Any]:
         guard(request)
-        return _call(operator.get_document_page, document_id, page_number)
+        return _call(operator.get_document_page, project_id, document_id, page_number)
 
     @app.post("/api/projects/{project_id}/corpus/search")
     def corpus_search(project_id: str, payload: SearchRequest, request: Request) -> dict[str, Any]:
@@ -168,6 +173,6 @@ def register_corpus_routes(
         return _call(operator.search, project_id, payload.query, limit=payload.limit)
 
     @app.get("/api/corpus/evidence/{evidence_span_id}")
-    def evidence(evidence_span_id: str, request: Request) -> dict[str, Any]:
+    def evidence(evidence_span_id: str, project_id: ProjectScope, request: Request) -> dict[str, Any]:
         guard(request)
-        return _call(operator.get_evidence, evidence_span_id)
+        return _call(operator.get_evidence, project_id, evidence_span_id)

@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from pados.config import Settings
 from pados.corpus import operator
 from pados.corpus.api import register_corpus_routes
+
+PROJECT_ID = "325f8168-efec-4818-99ac-b00a03d6accd"
+SCOPE = f"?project_id={PROJECT_ID}"
 
 
 def client() -> TestClient:
@@ -17,14 +21,14 @@ def client() -> TestClient:
 def test_authorization_route_preserves_human_decision_payload(monkeypatch) -> None:
     seen: dict[str, object] = {}
 
-    def fake_authorize(batch_id: str, **kwargs):
-        seen["batch_id"] = batch_id
+    def fake_authorize(project_id: str, batch_id: str, **kwargs):
+        seen["project_id"], seen["batch_id"] = project_id, batch_id
         seen.update(kwargs)
         return {"status": "ok", "batch": {"status": "AUTHORIZED"}, "authorization": {"authorizer": "human"}}
 
     monkeypatch.setattr(operator, "authorize_batch", fake_authorize)
     response = client().post(
-        "/api/corpus/batches/11111111-1111-1111-1111-111111111111/authorize",
+        "/api/corpus/batches/11111111-1111-1111-1111-111111111111/authorize" + SCOPE,
         json={
             "manifest_sha256": "a" * 64,
             "selected_file_hashes": {"paper.pdf": "b" * 64},
@@ -34,6 +38,7 @@ def test_authorization_route_preserves_human_decision_payload(monkeypatch) -> No
     )
     assert response.status_code == 200
     assert seen == {
+        "project_id": PROJECT_ID,
         "batch_id": "11111111-1111-1111-1111-111111111111",
         "manifest_sha256": "a" * 64,
         "selected_file_hashes": {"paper.pdf": "b" * 64},
@@ -43,11 +48,11 @@ def test_authorization_route_preserves_human_decision_payload(monkeypatch) -> No
 
 
 def test_unauthorized_ingest_is_structured_and_fail_closed(monkeypatch) -> None:
-    def fail_closed(_batch_id: str):
+    def fail_closed(_project_id: str, _batch_id: str):
         raise operator.OperatorError("UNAUTHORIZED_INGEST", "human authorization is required", status_code=403)
 
     monkeypatch.setattr(operator, "ingest_batch", fail_closed)
-    response = client().post("/api/corpus/batches/11111111-1111-1111-1111-111111111111/ingest")
+    response = client().post("/api/corpus/batches/11111111-1111-1111-1111-111111111111/ingest" + SCOPE)
     assert response.status_code == 403
     assert response.json()["detail"] == {
         "code": "UNAUTHORIZED_INGEST",
@@ -89,3 +94,14 @@ def test_search_contract_contains_grounded_evidence_fields(monkeypatch) -> None:
     assert result["evidence_span_id"] == "evidence"
     assert result["source_filename"] == "paper.pdf"
     assert result["page_number"] == 2
+
+
+@pytest.mark.parametrize(("method", "path"), [
+    ("GET", "/api/corpus/documents/{i}"), ("GET", "/api/corpus/documents/{i}/versions"),
+    ("GET", "/api/corpus/documents/{i}/pages/1"), ("GET", "/api/corpus/evidence/{i}"), ("GET", "/api/corpus/batches/{i}"),
+    ("POST", "/api/corpus/batches/{i}/scan"), ("POST", "/api/corpus/batches/{i}/ingest"),
+    ("POST", "/api/corpus/batches/{i}/retry")])
+def test_an_id_route_without_the_asking_project_is_refused(method: str, path: str) -> None:
+    response = client().request(method, path.format(i="11111111-1111-1111-1111-111111111111"))
+    assert response.status_code == 422
+    assert [item["loc"] for item in response.json()["detail"]] == [["query", "project_id"]]

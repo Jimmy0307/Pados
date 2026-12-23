@@ -110,4 +110,18 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     # Probes only (health, discovery, an optional fixed PUBLIC probe prompt); it changes no state and appends only
     # content-free attempt receipts, so a repeat is safe.
     ("POST", "/control/providers/{provider_id}/diagnostics"): _NO_WRITE,
+    # Project knowledge (pados.project_knowledge.routes).
+    ("POST", "/control/projects/{project_id}/knowledge/documents/{document_id}/classification"): _STATE,
+    ("POST", "/control/projects/{project_id}/knowledge/documents/{document_id}/metadata"): _STATE,  # replaces the whole set
+    ("POST", "/control/projects/{project_id}/knowledge/documents/{document_id}/remove"): _STATE,  # needs the fingerprint of the current preview
+    ("POST", "/control/projects/{project_id}/knowledge/imports"): _RECONCILE,  # the same bytes again end as KNOWLEDGE_ALREADY_IN_PROJECT
+    ("POST", "/control/projects/{project_id}/knowledge/jobs/{job_id}/cancel"): _STATE,
+    ("POST", "/control/projects/{project_id}/knowledge/jobs/{job_id}/retry"): _STATE,  # only a FAILED job is queued again
+    ("POST", "/control/projects/{project_id}/knowledge/reindex"): _RECONCILE,  # a repeat finds nothing left to do
+    ("POST", "/control/projects/{project_id}/knowledge/relationships"): _RECONCILE,  # unique per pair and type
+    ("POST", "/control/projects/{project_id}/knowledge/relationships/proposals"): _RECONCILE,  # a known pair is never proposed again
+    ("POST", "/control/projects/{project_id}/knowledge/relationships/{relationship_id}/confirm"): _STATE,
+    ("POST", "/control/projects/{project_id}/knowledge/relationships/{relationship_id}/reject"): _STATE,
+    ("POST", "/control/projects/{project_id}/knowledge/relationships/{relationship_id}/delete"): _STATE,
+    ("POST", "/control/projects/{project_id}/knowledge/search"): _NO_WRITE,
 }

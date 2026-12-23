@@ -1,0 +1,358 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""File bytes to units, for every format that is neither PDF nor image. Runs only in the contained worker.
+
+Standard library and the ``files`` pack only. Nothing is executed or fetched: HTML scripts, styles and remote
+references are dropped, macros and embedded objects are never opened (they are listed as not read), and a formula is
+shown with the value the spreadsheet program saved last, never evaluated.
+"""
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
+from html.parser import HTMLParser
+from typing import Any
+
+from pados.packs.files.errors import ReadError
+from pados.packs.files.office import read_office
+from pados.project_knowledge.units import Piece, Unit, group
+
+MAX_UNITS = 20_000
+MAX_TEXT_CHARS = 24_000_000
+MAX_JSON_DEPTH = 100
+DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+_HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$")
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_WORD_HEADING = re.compile(r"^(?:heading|標題)\s*([1-9])$", re.IGNORECASE)
+_READ_CODES = {"FILES_INPUT_TOO_LARGE": "KNOWLEDGE_EXPANSION_LIMIT", "OFFICE_XML_REFUSED": "KNOWLEDGE_XML_REFUSED",
+               "TABLE_ENCODING_UNSUPPORTED": "KNOWLEDGE_ENCODING_UNSUPPORTED",
+               "OFFICE_FORMAT_UNSUPPORTED": "KNOWLEDGE_FILE_MALFORMED",
+               "OFFICE_FILE_DAMAGED": "KNOWLEDGE_FILE_MALFORMED"}
+
+
+class ParseRefused(Exception):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+@dataclass
+class Parsed:
+    units: list[Unit]
+    title: str | None = None
+    warnings: list[str] = field(default_factory=list)
+
+
+def decode(data: bytes) -> str:
+    """UTF-8, or UTF-16 when a byte order mark says so. A guess (for example Big5) could silently corrupt text."""
+    encoding = "utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
+    try:
+        text = data.decode(encoding)
+    except UnicodeDecodeError:
+        raise ParseRefused("KNOWLEDGE_ENCODING_UNSUPPORTED") from None
+    if "\0" in text:
+        raise ParseRefused("KNOWLEDGE_ENCODING_UNSUPPORTED")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _line_units(pieces: Iterator[Piece]) -> list[Unit]:
+    units = []
+    for block in group(pieces):
+        text = "\n".join(piece.text for piece in block).strip("\n")
+        if text.strip():
+            anchor: dict[str, Any] = {"kind": "lines", "line_start": block[0].position, "line_end": block[-1].position}
+            if block[0].section:
+                anchor["heading"] = block[0].section
+            units.append(Unit(anchor, text, block[0].section))
+    return units
+
+
+def parse_text(data: bytes) -> Parsed:
+    lines = enumerate(decode(data).split("\n"), start=1)
+    return Parsed(_line_units(Piece(number, line) for number, line in lines))
+
+
+class _Outline:
+    """The current heading path, for example ``Method > Data``."""
+
+    def __init__(self) -> None:
+        self._path: list[tuple[int, str]] = []
+
+    def enter(self, level: int, title: str) -> str:
+        self._path = [*(item for item in self._path if item[0] < level), (level, " ".join(title.split())[:200])]
+        return self.path
+
+    @property
+    def path(self) -> str:
+        return " > ".join(title for _, title in self._path)
+
+
+def parse_markdown(data: bytes) -> Parsed:
+    outline, titles = _Outline(), []
+
+    def pieces() -> Iterator[Piece]:
+        fence = ""
+        for number, line in enumerate(decode(data).split("\n"), start=1):
+            mark = _FENCE.match(line)
+            if mark and (not fence or (mark[1][0] == fence[0] and len(mark[1]) >= len(fence))):
+                fence = "" if fence else mark[1]
+            heading = None if fence or mark else _HEADING.match(line)
+            if heading:
+                outline.enter(len(heading[1]), heading[2])
+                titles.append(heading[2])
+            yield Piece(number, line, outline.path or None, starts_unit=heading is not None)
+
+    return Parsed(_line_units(pieces()), titles[0] if titles else None)
+
+
+class _Html(HTMLParser):
+    """Visible text with its line in the source file. Attributes are never read, so no address can be fetched."""
+
+    HIDDEN = frozenset({"script", "style", "template", "noscript", "iframe", "object", "svg", "math", "head"})
+    BREAKS = frozenset({"p", "div", "br", "li", "tr", "table", "section", "article", "ul", "ol", "pre", "blockquote",
+                        "h1", "h2", "h3", "h4", "h5", "h6", "header", "footer", "main", "dt", "dd", "hr", "caption"})
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.pieces: list[Piece] = []
+        self.title = ""
+        self._hidden: list[str] = []
+        self._outline, self._heading, self._in_title = _Outline(), 0, False
+        self._line, self._buffer = 1, ""
+
+    def _flush(self, *, heading: int = 0) -> None:
+        text = " ".join(self._buffer.split())
+        self._buffer = ""
+        if not text:
+            return
+        if heading:
+            self._outline.enter(heading, text)
+        self.pieces.append(Piece(self._line, text, self._outline.path or None, starts_unit=heading > 0))
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "title":
+            self._in_title = True
+        elif tag == "body":
+            self._hidden = []  # an unclosed <head> must not hide the document
+        elif tag in self.HIDDEN:
+            self._flush()
+            self._hidden.append(tag)
+        elif tag in self.BREAKS:
+            self._flush(heading=self._heading)
+            self._heading = int(tag[1]) if re.fullmatch(r"h[1-6]", tag) else 0
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in self.BREAKS:
+            self._flush(heading=self._heading)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "title":
+            self._in_title = False
+        elif tag in self._hidden:
+            del self._hidden[self._hidden.index(tag):]
+        elif tag in self.BREAKS:
+            self._flush(heading=self._heading)
+            self._heading = 0
+        elif tag in ("td", "th"):
+            self._buffer += " | "
+
+    def handle_data(self, data: str) -> None:
+        if self._in_title:
+            self.title = (self.title + data)[:500]
+        elif not self._hidden:
+            if not self._buffer.strip():
+                self._line = self.getpos()[0] + len(data[:len(data) - len(data.lstrip())].split("\n")) - 1
+            self._buffer += data
+
+    def close(self) -> None:
+        super().close()
+        self._flush(heading=self._heading)
+
+
+def parse_html(data: bytes) -> Parsed:
+    parser = _Html()
+    parser.feed(decode(data))
+    parser.close()
+    return Parsed(_line_units(iter(parser.pieces)), " ".join(parser.title.split()) or None)
+
+
+def _office(data: bytes, media_type: str) -> dict[str, Any]:
+    try:
+        return read_office(data, media_type)
+    except ReadError as exc:
+        code = _READ_CODES.get(exc.code, "KNOWLEDGE_FILE_MALFORMED")
+    raise ParseRefused(code)
+
+
+def _not_read(result: dict[str, Any]) -> list[str]:
+    return [f"NOT_READ:{name}" for name in result.get("not_read", [])]
+
+
+def parse_docx(data: bytes) -> Parsed:
+    result = _office(data, DOCX)
+    if result["format"] != "docx":
+        raise ParseRefused("KNOWLEDGE_CONTENT_MISMATCH")
+    outline, titles = _Outline(), []
+
+    def pieces() -> Iterator[Piece]:
+        for block in result["blocks"]:
+            number, style = int(str(block["at"]).split()[1]), str(block.get("style", ""))
+            heading = _WORD_HEADING.match(style)
+            text = block["text"] if "text" in block else "\n".join(" | ".join(row) for row in block["rows"])
+            if heading or style.lower() == "title":
+                titles.append(text)
+            if heading:
+                outline.enter(int(heading[1]), text)
+            yield Piece(number, text, outline.path or None, starts_unit=heading is not None)
+
+    units = []
+    for block in group(pieces()):
+        text = "\n".join(piece.text for piece in block)
+        if text.strip():
+            anchor = {"kind": "blocks", "block_start": block[0].position, "block_end": block[-1].position,
+                      **({"heading": block[0].section} if block[0].section else {})}
+            units.append(Unit(anchor, text, block[0].section))
+    return Parsed(units, titles[0] if titles else None, _not_read(result))
+
+
+def column_name(index: int) -> str:
+    """0 -> A, 25 -> Z, 26 -> AA."""
+    name, index = "", index + 1
+    while index:
+        index, rest = divmod(index - 1, 26)
+        name = chr(65 + rest) + name
+    return name
+
+
+def _column_index(name: str) -> int:
+    value = 0
+    for letter in name:
+        value = value * 26 + ord(letter) - 64
+    return value - 1
+
+
+@dataclass(frozen=True)
+class _Row:
+    number: int
+    first: int
+    last: int
+    text: str
+
+
+def _cell_units(rows: Iterator[_Row], sheet: str | None, section: str | None) -> Iterator[Unit]:
+    by_number: dict[int, _Row] = {}
+
+    def pieces() -> Iterator[Piece]:
+        for row in rows:
+            by_number[row.number] = row
+            yield Piece(row.number, row.text)
+
+    for block in group(pieces()):
+        members = [by_number[piece.position] for piece in block]
+        first, last = min(row.first for row in members), max(row.last for row in members)
+        area = f"{column_name(first)}{members[0].number}:{column_name(last)}{members[-1].number}"
+        text = "\n".join(piece.text for piece in block)
+        if text.strip():
+            yield Unit({"kind": "cells", "range": area, **({"sheet": sheet} if sheet else {})}, text, section)
+
+
+def _sheet_rows(cells: list[dict[str, Any]]) -> Iterator[_Row]:
+    rows: dict[int, list[tuple[int, str]]] = {}
+    for cell in cells:
+        at = re.fullmatch(r"([A-Z]{1,3})([1-9][0-9]{0,6})", str(cell["at"]))
+        if at is None:
+            raise ParseRefused("KNOWLEDGE_FILE_MALFORMED")
+        value = cell["value"] if cell["value"] is not None else "(formula without a saved value)"
+        if str(value).strip():
+            rows.setdefault(int(at[2]), []).append((_column_index(at[1]), str(value)))
+    for number in sorted(rows):
+        row = sorted(rows[number])
+        yield _Row(number, row[0][0], row[-1][0],
+                   " | ".join(f"{column_name(column)}{number}: {value}" for column, value in row))
+
+
+def parse_xlsx(data: bytes) -> Parsed:
+    result = _office(data, XLSX)
+    if result["format"] != "xlsx":
+        raise ParseRefused("KNOWLEDGE_CONTENT_MISMATCH")
+    units: list[Unit] = []
+    warnings = _not_read(result)
+    for sheet in result["sheets"]:
+        units.extend(_cell_units(_sheet_rows(sheet["cells"]), sheet["sheet"], sheet["sheet"]))
+        if sheet["hidden"]:
+            warnings.append("HIDDEN_SHEET_INCLUDED")
+    if any("formula" in cell for sheet in result["sheets"] for cell in sheet["cells"]):
+        warnings.append("FORMULAS_NOT_EVALUATED")
+    return Parsed(units, None, sorted(set(warnings)))
+
+
+def parse_csv(data: bytes) -> Parsed:
+    rows: list[list[str]] = _office(data, "text/csv")["rows"]
+    header = [name.strip() for name in rows[0]] if len(rows) > 1 else []
+
+    def lines() -> Iterator[_Row]:
+        for number, row in enumerate(rows, start=1):
+            named = number > 1 and len(row) == len(header) and all(header)
+            cells = [f"{header[i]}: {value}" if named else value for i, value in enumerate(row)]
+            if any(value.strip() for value in row):
+                yield _Row(number, 0, max(len(row) - 1, 0), " | ".join(cells))
+
+    return Parsed(list(_cell_units(lines(), None, None)))
+
+
+def _json_path(path: tuple[str | int, ...]) -> str:
+    parts = (f"[{key}]" if isinstance(key, int) else f".{key}" if re.fullmatch(r"[A-Za-z_]\w*", key)
+             else f"[{json.dumps(key, ensure_ascii=False)}]" for key in path)
+    return ("$" + "".join(parts))[:500]
+
+
+def _json_leaves(value: Any, path: tuple[str | int, ...] = ()) -> Iterator[tuple[tuple[str | int, ...], str]]:
+    if len(path) > MAX_JSON_DEPTH:
+        raise ParseRefused("KNOWLEDGE_EXPANSION_LIMIT")
+    if isinstance(value, dict | list) and value:
+        for key, item in value.items() if isinstance(value, dict) else enumerate(value):
+            yield from _json_leaves(item, (*path, key))
+    else:
+        yield path, value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+
+
+def _no_constant(_name: str) -> None:
+    raise ValueError("NaN and Infinity are not JSON")
+
+
+def parse_json(data: bytes) -> Parsed:
+    try:
+        document = json.loads(decode(data), parse_constant=_no_constant)
+    except (ValueError, RecursionError):
+        raise ParseRefused("KNOWLEDGE_FILE_MALFORMED") from None
+    paths: list[tuple[str | int, ...]] = []
+
+    def pieces() -> Iterator[Piece]:
+        for path, text in _json_leaves(document):
+            paths.append(path)
+            yield Piece(len(paths) - 1, f"{_json_path(path)}: {text}")
+
+    units = []
+    for block in group(pieces()):
+        first, last = paths[block[0].position], paths[block[-1].position]
+        shared = next((i for i, (a, b) in enumerate(zip(first, last, strict=False)) if a != b), min(len(first), len(last)))
+        anchor = {"kind": "json", "path": _json_path(first[:shared] if len(block) > 1 else first),
+                  "first": _json_path(first), "last": _json_path(last)}
+        units.append(Unit(anchor, "\n".join(piece.text for piece in block)))
+    return Parsed(units)
+
+
+PARSERS: dict[str, Callable[[bytes], Parsed]] = {
+    "text": parse_text, "markdown": parse_markdown, "html": parse_html, "docx": parse_docx, "xlsx": parse_xlsx,
+    "csv": parse_csv, "json": parse_json}
+
+
+def parse(kind: str, data: bytes) -> Parsed:
+    parsed = PARSERS[kind](data)
+    if len(parsed.units) > MAX_UNITS or sum(len(unit.text) for unit in parsed.units) > MAX_TEXT_CHARS:
+        raise ParseRefused("KNOWLEDGE_EXPANSION_LIMIT")
+    if not parsed.units:
+        raise ParseRefused("KNOWLEDGE_NO_TEXT")
+    return parsed

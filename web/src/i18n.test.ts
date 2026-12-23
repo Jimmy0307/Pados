@@ -74,6 +74,8 @@ describe("the pages' own text", () => {
     "./main.tsx", "./control-center.tsx", "./control-actions.tsx", "./identity-panel.tsx", "./enterprise-panel.tsx",
     "./compute-nodes-panel.tsx", "./sso-panel.tsx", "./remote-main.tsx", "./remote-console.tsx", "./identity.ts", "./sso.ts",
     "./page-links.ts", "./remote-api.ts", "./authorization.ts", "./control-auth.ts", "./project-placeholder.ts", "./http.ts",
+    "./knowledge-page.tsx", "./knowledge-import.tsx", "./knowledge-documents.tsx", "./knowledge-search.tsx",
+    "./knowledge-relationships.tsx", "./knowledge-action.tsx", "./knowledge-view.ts",
   ], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 
   it("finds hard-coded text when there is some", () => {
@@ -83,7 +85,7 @@ describe("the pages' own text", () => {
   });
 
   it("comes from the catalogue", () => {
-    expect(Object.keys(sources)).toHaveLength(17);
+    expect(Object.keys(sources)).toHaveLength(24);
     expect(Object.entries(sources).flatMap(([name, source]) => hardCodedText(name, source))).toEqual([]);
   });
 });

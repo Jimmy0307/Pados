@@ -64,7 +64,7 @@ ACCEPT_LANES = {"operational": "pados_dogfood_accept_operational", "proof": "pad
 # docs/product/QUICKSTART.md, verbatim explicit revisions (never the plural heads target on the proof lane)
 MIGRATIONS = [("operational", "alembic.ini", "20261101_0020"), ("proof", "alembic.ini", "20260730_0011"),
               ("proof", "alembic.ini", "20260808_0013"), ("proof", "alembic_p6_19b.ini", "head"),
-              ("corpus", "alembic.ini", "20260730_0011")]
+              ("corpus", "alembic.ini", "20261223_0021")]
 SUBJECT_SCHEMA = "pados.approval-subject.v1"
 PROBE = "markdown_reference_check"  # emits pados.capability-outcome.v1 derived from what it checked
 # /api/health opens fresh engines for two databases and reads metrics: one answer takes about 2-3.5 s on the

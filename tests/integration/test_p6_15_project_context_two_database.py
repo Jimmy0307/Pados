@@ -48,11 +48,11 @@ def _project_row(connection: psycopg.Connection[Any]) -> tuple[Any, ...] | None:
 
 def _counts(connection: psycopg.Connection[Any]) -> dict[str, int]:
     queries = {
-        "documents": "SELECT count(*) FROM corpus_documents WHERE project_id = %s",
-        "versions": "SELECT count(*) FROM corpus_document_versions v JOIN corpus_documents d ON d.id = v.document_id WHERE d.project_id = %s",
-        "pages": "SELECT count(*) FROM corpus_pages p JOIN corpus_documents d ON d.id = p.document_id WHERE d.project_id = %s",
-        "chunks": "SELECT count(*) FROM corpus_chunks c JOIN corpus_documents d ON d.id = c.document_id WHERE d.project_id = %s",
-        "evidence": "SELECT count(*) FROM corpus_evidence_spans e JOIN corpus_documents d ON d.id = e.document_id WHERE d.project_id = %s",
+        "documents": "SELECT count(*) FROM corpus_project_documents a WHERE a.project_id = %s",
+        "versions": "SELECT count(*) FROM corpus_document_versions v JOIN corpus_project_documents a ON a.document_id = v.document_id WHERE a.project_id = %s",
+        "pages": "SELECT count(*) FROM corpus_pages p JOIN corpus_project_documents a ON a.document_id = p.document_id WHERE a.project_id = %s",
+        "chunks": "SELECT count(*) FROM corpus_chunks c JOIN corpus_project_documents a ON a.document_id = c.document_id WHERE a.project_id = %s",
+        "evidence": "SELECT count(*) FROM corpus_evidence_spans e JOIN corpus_project_documents a ON a.document_id = e.document_id WHERE a.project_id = %s",
     }
     return {name: int(connection.execute(query, (PROJECT_ID,)).fetchone()[0]) for name, query in queries.items()}
 

@@ -1,0 +1,425 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""The project knowledge service: what the control routes call.
+
+Each call states the asking project. The service checks that the operational project exists, opens the corpus
+database, and hands the project id to the query modules; none of them has an unscoped entry point.
+"""
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import AsyncIterator, Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid4
+
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError, InterfaceError, OperationalError, ProgrammingError
+from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
+
+from pados.config import Settings
+from pados.corpus.associations import Provenance
+from pados.corpus.operator_config import corpus_settings
+from pados.db.engine import bind_parent_deadline
+from pados.enterprise.classification import DataClassification
+from pados.logging_config import get_logger
+from pados.project_knowledge import documents, indexing, jobs, relationships, removal, staging
+from pados.project_knowledge.availability import (
+    OperationalProjects,
+    ProjectAuthority,
+    availability,
+    configuration,
+    staging_root,
+)
+from pados.project_knowledge.errors import AUTOMATIC_RETRY, KnowledgeError
+from pados.project_knowledge.extraction import OcrSettings, extract
+from pados.project_knowledge.formats import FORMATS, format_of, safe_file_name
+from pados.project_knowledge.publishing import NewContent, publish
+from pados.project_knowledge.jobs import NewJob
+from pados.project_knowledge.relationships import NewRelationship
+from pados.project_knowledge.search import search
+
+_LOG = get_logger("pados.project_knowledge")
+MAX_ATTEMPTS = 3
+RETRY_SECONDS = (1.0, 3.0)
+WORKERS = 2
+
+
+@dataclass(frozen=True)
+class ImportRequest:
+    file_name: str
+    actor: str
+    title: str | None = None
+    classification: DataClassification | None = None
+    target: str | None = None
+
+
+def _effective(item: dict[str, Any], project: DataClassification) -> dict[str, Any]:
+    """A document is never less strict than its project, also when the project's level was raised afterwards."""
+    own = DataClassification(item["classification"])
+    return {**item, "classification": (project if project.rank > own.rank else own).value}
+
+
+class KnowledgeService:
+    def __init__(self, settings: Settings, *, projects: ProjectAuthority | None = None, engine: Engine | None = None,
+                 embedder: indexing.Embedder | None = None, staging_folder: Path | None = None,
+                 sleep: Callable[[float], None] = time.sleep) -> None:
+        self._settings, self._sleep = settings, sleep
+        self._projects = projects or OperationalProjects(settings)
+        self._engine, self._embedder = engine, embedder
+        self._staging_folder = staging_folder
+        self._lock = threading.Lock()
+        self._active: set[UUID] = set()
+        self._pool: ThreadPoolExecutor | None = None
+
+    # -- plumbing ---------------------------------------------------------------------------------------------------
+    @property
+    def embedder(self) -> indexing.Embedder:
+        with self._lock:
+            if self._embedder is None:
+                self._embedder = indexing.LocalEmbedder(enabled=self._settings.knowledge_embedding_enabled)
+            return self._embedder
+
+    @property
+    def staging(self) -> staging.Staging:
+        return staging.Staging(self._staging_folder or staging_root(self._settings))
+
+    @property
+    def ocr(self) -> OcrSettings:
+        value = self._settings
+        return OcrSettings(value.knowledge_tesseract_path, value.knowledge_tesseract_version,
+                           value.knowledge_tessdata_dir, tuple(value.knowledge_ocr_languages.split("+")))
+
+    def _connected(self) -> Engine:
+        with self._lock:
+            if self._engine is None:
+                target = corpus_settings(configuration(self._settings), self._settings)
+                self._engine = create_engine(target.database_url, pool_pre_ping=True, pool_size=4, max_overflow=4,
+                                             connect_args={"connect_timeout": 3})
+            return self._engine
+
+    @contextmanager
+    def _session(self) -> Iterator[Session]:
+        """One transaction on the corpus database. Driver text never leaves: only a stable code does."""
+        try:
+            with Session(self._connected(), expire_on_commit=False) as session:
+                bind_parent_deadline(session)
+                yield session
+                session.commit()
+        except IntegrityError as exc:
+            _LOG.warning("knowledge.conflict", error_type=type(exc.orig).__name__)
+            raise KnowledgeError("KNOWLEDGE_CONTENT_CHANGED") from None
+        except ProgrammingError as exc:
+            if getattr(exc.orig, "sqlstate", None) in {"42P01", "42703"}:  # a table or column of a newer schema
+                raise KnowledgeError("KNOWLEDGE_NOT_CONFIGURED") from None
+            raise
+        except (OperationalError, InterfaceError) as exc:
+            _LOG.warning("knowledge.database_unavailable", error_type=type(exc.orig).__name__)
+            raise KnowledgeError("KNOWLEDGE_UNAVAILABLE") from None
+
+    @contextmanager
+    def _scope(self, project_id: str) -> Iterator[tuple[Session, UUID]]:
+        project, _ = self._project(project_id)
+        with self._session() as session:
+            yield session, project
+
+    def _project(self, project_id: str) -> tuple[UUID, DataClassification]:
+        try:
+            project = UUID(project_id)
+        except ValueError:
+            raise KnowledgeError("KNOWLEDGE_PROJECT_NOT_FOUND") from None
+        try:
+            return project, self._projects.level(project)
+        except (OperationalError, InterfaceError):
+            raise KnowledgeError("KNOWLEDGE_UNAVAILABLE") from None
+
+    # -- reads --------------------------------------------------------------------------------------------------------
+    def status(self, project_id: str) -> dict[str, Any]:
+        _, level = self._project(project_id)
+        state = availability(self._settings).view() if self._engine is None or self._staging_folder is None else {
+            "state": "READY", "reason": "CURRENT", "next_step": None, "command": None}
+        reason = self.embedder.unavailable()
+        return {**state, "project_classification": level.value,
+                "embedding": {"model": self.embedder.model, "state": "READY" if reason is None else reason},
+                "ocr": {"engine": "tesseract", "state": self.ocr.state, "live_validation": "NOT_LIVE_VALIDATED"},
+                "malware_scanner": staging.scanner_state(self._settings),
+                "reranker": {"mode": "SHADOW", "applied": False},
+                "formats": [{"label": item.label, "extensions": list(item.extensions), "max_bytes": item.max_bytes,
+                             "needs_ocr": item.needs_ocr} for item in FORMATS]}
+
+    def list_documents(self, project_id: str, *, archived: bool, limit: int, offset: int) -> dict[str, Any]:
+        project, level = self._project(project_id)
+        with self._session() as session:
+            found = documents.list_documents(session, project, model=self.embedder.model, limit=limit, offset=offset,
+                                             status="ARCHIVED" if archived else "ACTIVE")
+        return {**found, "documents": [_effective(item, level) for item in found["documents"]]}
+
+    def document(self, project_id: str, document_id: str) -> dict[str, Any]:
+        project, level = self._project(project_id)
+        with self._session() as session:
+            return _effective(documents.document(session, project, documents.uuid_or_missing(document_id),
+                                                 model=self.embedder.model), level)
+
+    def unit(self, project_id: str, document_id: str, version: int, number: int) -> dict[str, Any]:
+        with self._scope(project_id) as (session, project):
+            return documents.unit(session, project, documents.uuid_or_missing(document_id), version, number)
+
+    def evidence(self, project_id: str, evidence_id: str) -> dict[str, Any]:
+        project, level = self._project(project_id)
+        with self._session() as session:
+            return _effective(documents.evidence(session, project, documents.uuid_or_missing(evidence_id)), level)
+
+    def search(self, project_id: str, query: str, *, ceiling: DataClassification, limit: int) -> dict[str, Any]:
+        project, level = self._project(project_id)
+        with self._session() as session:
+            found = search(session, project, query, ceiling=ceiling, project_level=level, embedder=self.embedder,
+                           limit=limit)
+        return {**found, "results": [_effective(item, level) for item in found["results"]]}
+
+    # -- metadata, classification, removal -----------------------------------------------------------------------------
+    def update_metadata(self, project_id: str, document_id: str, *, title: str | None, tags: list[str], notes: str,
+                        archived: bool, actor: str) -> dict[str, Any]:
+        project, level = self._project(project_id)
+        with self._session() as session:
+            identity = documents.uuid_or_missing(document_id)
+            documents.update_metadata(session, project, identity, title=title, tags=tags, notes=notes,
+                                      archived=archived, actor=actor)
+            return _effective(documents.document(session, project, identity, model=self.embedder.model), level)
+
+    def classify(self, project_id: str, document_id: str, level: DataClassification, *, actor: str,
+                 may_lower: bool) -> dict[str, Any]:
+        project, floor = self._project(project_id)
+        with self._session() as session:
+            identity = documents.uuid_or_missing(document_id)
+            documents.set_classification(session, project, identity, level, floor=floor, actor=actor,
+                                           may_lower=may_lower)
+            return _effective(documents.document(session, project, identity, model=self.embedder.model), floor)
+
+    def removal_preview(self, project_id: str, document_id: str) -> dict[str, Any]:
+        with self._scope(project_id) as (session, project):
+            return removal.preview(session, project, documents.uuid_or_missing(document_id))
+
+    def remove(self, project_id: str, document_id: str, *, confirmation: str, actor: str) -> dict[str, Any]:
+        identity = documents.uuid_or_missing(document_id)
+        with self._scope(project_id) as (session, project):
+            copies = session.execute(text(
+                "SELECT id FROM corpus_knowledge_jobs WHERE project_id = :p "
+                "AND :d IN (target_document_id, result_document_id)"),
+                {"p": project, "d": identity}).scalars().all()
+            result = removal.remove(session, project, identity, confirmation=confirmation, actor=actor)
+        for job in copies:  # a failed or interrupted import of this document may still have its upload staged
+            self.staging.discard(job)
+        return result
+
+    # -- relationships -------------------------------------------------------------------------------------------------
+    def relationships(self, project_id: str, document_id: str | None) -> list[dict[str, Any]]:
+        with self._scope(project_id) as (session, project):
+            document = documents.uuid_or_missing(document_id) if document_id else None
+            return relationships.list_relationships(session, project, document=document)
+
+    def relate(self, project_id: str, item: NewRelationship, *, actor: str) -> dict[str, Any]:
+        with self._scope(project_id) as (session, project):
+            return relationships.create(session, project, item, actor=actor)
+
+    def propose_relationships(self, project_id: str, *, actor: str) -> int:
+        with self._scope(project_id) as (session, project):
+            return relationships.propose(session, project, actor=actor)
+
+    def decide_relationship(self, project_id: str, identity: str, *, confirm: bool, actor: str) -> dict[str, Any]:
+        with self._scope(project_id) as (session, project):
+            return relationships.decide(session, project, documents.uuid_or_missing(identity), confirm=confirm,
+                                        actor=actor)
+
+    def delete_relationship(self, project_id: str, identity: str) -> None:
+        with self._scope(project_id) as (session, project):
+            relationships.delete(session, project, documents.uuid_or_missing(identity))
+
+    # -- jobs ------------------------------------------------------------------------------------------------------------
+    def jobs(self, project_id: str) -> list[dict[str, Any]]:
+        with self._scope(project_id) as (session, project):
+            jobs.mark_interrupted(session, project, self._running())
+            return jobs.recent(session, project)
+
+    def job(self, project_id: str, job_id: str) -> dict[str, Any]:
+        with self._scope(project_id) as (session, project):
+            jobs.mark_interrupted(session, project, self._running())
+            return jobs.view(jobs.get(session, project, documents.uuid_or_missing(job_id)))
+
+    def _accept(self, project_id: str, request: ImportRequest) -> tuple[UUID, NewJob]:
+        """Everything that can be refused before a byte is read."""
+        project, floor = self._project(project_id)
+        name = safe_file_name(request.file_name)
+        format_of(name)
+        if request.classification and request.classification.rank < floor.rank:
+            raise KnowledgeError("KNOWLEDGE_CLASSIFICATION_BELOW_PROJECT")
+        target = documents.uuid_or_missing(request.target) if request.target else None
+        if len(request.title or "") > documents.MAX_TITLE or "\0" in (request.title or ""):
+            raise KnowledgeError("KNOWLEDGE_REQUEST_INVALID")
+        with self._session() as session:
+            jobs.assert_capacity(session, project)
+            level = request.classification or floor
+            if target:  # a new version keeps the level of its document; only the classification route changes it
+                current = DataClassification(documents.association(session, project, target)["classification"])
+                if request.classification and request.classification is not current:
+                    raise KnowledgeError("KNOWLEDGE_CLASSIFICATION_CONFLICT")
+                level = current
+        self._projects.project_into_corpus(project)
+        return project, NewJob("IMPORT", request.actor, file_name=name, title=(request.title or "").strip() or None,
+                                    classification=level, target=target)
+
+    async def start_import(self, project_id: str, request: ImportRequest, stream: AsyncIterator[bytes]) -> dict[str, Any]:
+        project, job = await run_in_threadpool(self._accept, project_id, request)
+        identity, store = uuid4(), self.staging
+        staged = await store.receive(identity, format_of(str(job.file_name)), stream)
+        try:
+            return await run_in_threadpool(self._enqueue, project, identity, NewJob(
+                job.kind, job.actor, job.file_name, staged.size, staged.content_hash, job.title, job.classification,
+                job.target))
+        except BaseException:
+            store.discard(identity)
+            raise
+
+    def _enqueue(self, project: UUID, identity: UUID, job: NewJob) -> dict[str, Any]:
+        with self._session() as session:
+            jobs.insert(session, project, job, identity=identity)
+            row = jobs.view(jobs.get(session, project, identity))
+        self._submit(project, identity)
+        return row
+
+    def reindex(self, project_id: str, document_id: str | None, *, actor: str) -> dict[str, Any]:
+        project, _ = self._project(project_id)
+        target = documents.uuid_or_missing(document_id) if document_id else None
+        with self._session() as session:
+            if target:
+                documents.association(session, project, target)
+        self._projects.project_into_corpus(project)
+        return self._enqueue(project, uuid4(), NewJob("REINDEX", actor, target=target))
+
+    def retry(self, project_id: str, job_id: str) -> dict[str, Any]:
+        identity = documents.uuid_or_missing(job_id)
+        with self._scope(project_id) as (session, project):
+            jobs.requeue(session, project, identity)
+            row = jobs.view(jobs.get(session, project, identity))
+        self._submit(project, identity)
+        return row
+
+    def cancel(self, project_id: str, job_id: str) -> dict[str, Any]:
+        identity = documents.uuid_or_missing(job_id)
+        with self._scope(project_id) as (session, project):
+            jobs.cancel(session, project, identity)
+            row = jobs.view(jobs.get(session, project, identity))
+        self.staging.discard(identity)
+        return row
+
+    # -- the background thread ---------------------------------------------------------------------------------------------
+    def _running(self) -> set[UUID]:
+        with self._lock:
+            return set(self._active)
+
+    def _submit(self, project: UUID, identity: UUID) -> None:
+        with self._lock:
+            if self._pool is None:
+                self._pool = ThreadPoolExecutor(WORKERS, thread_name_prefix="pados-knowledge")
+            self._active.add(identity)
+            self._pool.submit(self._run, project, identity)
+
+    def close(self) -> None:
+        """Wait for running jobs (tests and shutdown)."""
+        with self._lock:
+            pool, self._pool = self._pool, None
+        if pool is not None:
+            pool.shutdown(wait=True)
+
+    def _run(self, project: UUID, identity: UUID) -> None:
+        try:
+            for attempt in range(MAX_ATTEMPTS):
+                error = self._attempt(project, identity)
+                if error is None:
+                    return
+                with self._session() as session:
+                    if error.code in AUTOMATIC_RETRY and attempt + 1 < MAX_ATTEMPTS:
+                        jobs.fail(session, identity, error)
+                        session.commit()
+                        jobs.requeue(session, project, identity)
+                    else:
+                        jobs.fail(session, identity, error)
+                        if not error.retryable:
+                            self.staging.discard(identity)
+                        return
+                self._sleep(RETRY_SECONDS[attempt])
+        except KnowledgeError as exc:  # the database went away: the row turns into "interrupted" once it is stale
+            _LOG.warning("knowledge.job_abandoned", job_id=str(identity), error_code=exc.code)
+        finally:
+            with self._lock:
+                self._active.discard(identity)
+
+    def _attempt(self, project: UUID, identity: UUID) -> KnowledgeError | None:
+        try:
+            with self._session() as session:
+                if not jobs.start(session, identity):
+                    return None  # cancelled while it waited
+                row = dict(jobs.get(session, project, identity))
+            if row["kind"] == "IMPORT":
+                self._import(project, identity, row)
+            else:
+                reason = self._embed(project, identity, row["target_document_id"])
+                if reason:
+                    raise KnowledgeError("KNOWLEDGE_PROCESSING_FAILED") if reason not in indexing.NO_MODEL else _NoModel(reason)
+                self._finish(identity, "REINDEXED", [])
+        except _NoModel as exc:
+            self._finish(identity, "KEYWORD_ONLY", [f"EMBEDDING_UNAVAILABLE:{exc.reason}"])
+        except KnowledgeError as exc:
+            _LOG.info("knowledge.job_failed", job_id=str(identity), error_code=exc.code)
+            return exc
+        except Exception as exc:  # noqa: BLE001 - the job row must end in a state a person can act on
+            _LOG.error("knowledge.job_error", job_id=str(identity), error_type=type(exc).__name__)
+            return KnowledgeError("KNOWLEDGE_PROCESSING_FAILED")
+        return None
+
+    def _report(self, identity: UUID, stage: str, done: int = 0, total: int = 0) -> None:
+        with self._session() as session:
+            jobs.report(session, identity, stage, done, total)
+
+    def _finish(self, identity: UUID, outcome: str, warnings: list[str]) -> None:
+        with self._session() as session:
+            jobs.succeed(session, identity, outcome, warnings)
+
+    def _embed(self, project: UUID, identity: UUID, document: UUID | None) -> str | None:
+        with self._session() as session:
+            return indexing.embed_missing(session, project, document, self.embedder,
+                                          lambda done, total: self._report(identity, "EMBEDDING", done, total))
+
+    def _import(self, project: UUID, identity: UUID, row: dict[str, Any]) -> None:
+        document, warnings = row["result_document_id"], []
+        if document is None:  # otherwise an earlier attempt stored it and only the embedding is left
+            self._report(identity, "SCANNING")
+            data = self.staging.read(identity, row["content_hash"])
+            scanned = staging.scan(self._settings, data)
+            self._report(identity, "READING")
+            item = format_of(row["file_name"])
+            extraction = extract(item, data, self.ocr)
+            self._report(identity, "STORING")
+            title = row["title"] or extraction.title or Path(row["file_name"]).stem
+            provenance = Provenance(row["file_name"], title, row["created_by"],
+                                    DataClassification(row["classification"]), scanned,
+                                    extraction.parser_version, tuple(extraction.warnings))
+            with self._session() as session:
+                document = publish(session, project, NewContent(item, row["content_hash"], len(data), extraction),
+                                   provenance, row["target_document_id"])
+                jobs.published(session, identity, document)
+            warnings = list(extraction.warnings)
+        reason = self._embed(project, identity, document)
+        self._finish(identity, "NEW_VERSION" if row["target_document_id"] else "NEW_DOCUMENT",
+                     [*warnings, *([f"EMBEDDING_UNAVAILABLE:{reason}"] if reason else [])])
+        self.staging.discard(identity)
+
+
+class _NoModel(Exception):
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
