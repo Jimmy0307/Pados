@@ -1,10 +1,15 @@
 ; SPDX-License-Identifier: AGPL-3.0-only
 ; The Windows setup program of PADOS: for one account, without administrator rights. build_installer.py runs makensis with
-;   STAGE (folder with everything to install), OUT, VERSION, VERSION4 (a.b.c.d), ICON
+;   STAGE (folder with everything to install), OUT, VERSION, VERSION4 (a.b.c.d), ICON,
+;   TEXTS, FILES (what the uninstaller takes away besides the folders), GUARD (guard.ps1)
 ;
 ; Silent use:  setup.exe /S [/APPID=name] [/HOME=folder] [/AUTOSTART=yes|no] [/D=folder]      (/D last, without quotes)
 ;              uninstall.exe /S [/DELETEDATA=yes]
-; Exit codes:  0 done, 1 cancelled, 2 refused or failed (the earlier version is still there)
+; Exit codes:  0 done, 1 cancelled, 2 refused or failed (the earlier version is still there),
+;              3 (uninstall) the program is gone, and the data was kept although its deletion was asked for
+;
+; setup.pending exists from the first change of an installation until its last: what a killed setup left is then undone by
+; the next one (FinishInterrupted), before anything else is moved.
 
 Unicode true
 ManifestDPIAware true
@@ -43,6 +48,8 @@ Var Autostart
 Var Checkbox
 Var DeleteData
 Var Moved
+Var Answer
+Var Kept
 
 !define MUI_ICON "${ICON}"
 !define MUI_UNICON "${ICON}"
@@ -141,8 +148,57 @@ FunctionEnd
   Quit
 !macroend
 
-Function .onInit
+!macro Common UN
+; The question ("running" or "exposed", see guard.ps1) on the stack -> $R0 = "0" nothing found, "10" found, else no answer
+Function ${UN}Guard
+  Pop $R0
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\guard.ps1" "${GUARD}"
+  System::Call 'kernel32::SetEnvironmentVariableW(w "PADOS_SETUP_DO", w R0)'
+  System::Call 'kernel32::SetEnvironmentVariableW(w "PADOS_SETUP_PROGRAM", w "$INSTDIR")'
+  System::Call 'kernel32::SetEnvironmentVariableW(w "PADOS_SETUP_DATA", w "$DataHome")'
+  System::Call 'kernel32::SetEnvironmentVariableW(w "PADOS_SETUP_GUARD", w "$PLUGINSDIR\guard.ps1")'
+  nsExec::ExecToLog '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "& ([scriptblock]::Create([IO.File]::ReadAllText($$env:PADOS_SETUP_GUARD)))"'
+  Pop $R0
+FunctionEnd
+
+; $Answer = "yes" a program runs from the folder or with the data, "no", or "unknown"
+Function ${UN}LookForPrograms
+  Push "running"
+  Call ${UN}Guard
+  StrCpy $Answer "unknown"
+  ${If} $R0 == "0"
+    StrCpy $Answer "no"
+  ${ElseIf} $R0 == "10"
+    StrCpy $Answer "yes"
+  ${EndIf}
+FunctionEnd
+
+; Where the data is: from install.txt, or from its copy in the registry when install.txt is damaged.
+Function ${UN}FindDataHome
+  StrCpy $R0 "home"
+  Call ${UN}ReadRecord
+  StrCpy $DataHome $R1
+  ${If} $DataHome == ""
+    ReadRegStr $R0 HKCU "${UNINSTALL_KEY}\$AppId" "InstallLocation"
+    ${If} $R0 == $INSTDIR
+      ReadRegStr $DataHome HKCU "${UNINSTALL_KEY}\$AppId" "PadosHome"
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
+FunctionEnd
+
+Function ${UN}Prepare
   SetShellVarContext current
+  ; A damaged program of ours must end with an error, not with a system message that nobody sees in a silent setup.
+  System::Call 'kernel32::SetErrorMode(i 0x8003)'
+FunctionEnd
+!macroend
+!insertmacro Common ""
+!insertmacro Common "un."
+
+Function .onInit
+  Call Prepare
   ${IfNot} ${RunningX64}
   ${OrIfNot} ${AtLeastWin10}
     !insertmacro Refuse "$(TextWindows)"
@@ -160,12 +216,10 @@ Function .onInit
   ; An installation that exists is upgraded where it is, with the PADOS_HOME that it has.
   ReadRegStr $R0 HKCU "${UNINSTALL_KEY}\$AppId" "InstallLocation"
   ${If} $R0 != ""
-  ${AndIf} ${FileExists} "$R0\install.txt"
+  ${AndIf} ${FileExists} "$R0\*.*"
     StrCpy $INSTDIR $R0
   ${EndIf}
-  StrCpy $R0 "home"
-  Call ReadRecord
-  StrCpy $DataHome $R1
+  Call FindDataHome
   ClearErrors
   ${GetOptions} $R9 "/HOME=" $R0
   ${IfNot} ${Errors}
@@ -215,8 +269,14 @@ FunctionEnd
 
 ; Refuses a folder with files of somebody else: the uninstaller deletes only what the setup made, and so must an upgrade.
 ; Outside the user's profile another account may have made the folder: it would stay its owner, and programs that it put
-; there would run as this user. So there only the registered installation, or a folder that the setup makes itself, will do.
+; there would run as this user. So there only the registered installation, or a folder that the setup makes itself, will do,
+; and only where no other account can exchange a folder above it.
 Function CheckFolder
+  System::Call 'kernel32::GetFullPathNameW(w "$INSTDIR", i ${NSIS_MAX_STRLEN}, w .R0, p 0) i .R1'
+  ${If} $R1 = 0
+    !insertmacro Refuse "$(TextNotProtected)"
+  ${EndIf}
+  StrCpy $INSTDIR $R0
   StrLen $R1 "$PROFILE\"
   StrCpy $R2 "$INSTDIR" $R1
   ${If} $R2 != "$PROFILE\"
@@ -225,8 +285,15 @@ Function CheckFolder
     ${AndIf} ${FileExists} "$INSTDIR"
       !insertmacro Refuse "$(TextNewFolder)"
     ${EndIf}
+    Push "exposed"
+    Call Guard
+    ${If} $R0 != "0"
+      !insertmacro Refuse "$(TextNotProtected)"
+    ${EndIf}
   ${EndIf}
-  ${If} ${FileExists} "$INSTDIR\install.txt"
+  ReadRegStr $R0 HKCU "${UNINSTALL_KEY}\$AppId" "InstallLocation"
+  ${If} $R0 == $INSTDIR  ; also when its install.txt is lost
+  ${OrIf} ${FileExists} "$INSTDIR\install.txt"
     Return
   ${EndIf}
   ${DirState} "$INSTDIR" $R0
@@ -235,19 +302,27 @@ Function CheckFolder
   ${EndIf}
 FunctionEnd
 
+; The program stops itself. When it cannot even run (a damaged or half-copied installation), it is enough that nothing runs.
 Function StopRunning
-  ${IfNot} ${FileExists} "$INSTDIR\package\runtime\python\pythonw.exe"
-    Return
-  ${EndIf}
   ${Do}
     DetailPrint "$(TextStopping)"
-    ClearErrors
-    ExecWait '${PROGRAM} stop --quiet' $R0
-    ${If} ${Errors}
-      StrCpy $R0 1
+    StrCpy $R9 "missing"
+    ${If} ${FileExists} "$INSTDIR\package\runtime\python\pythonw.exe"
+      ClearErrors
+      ExecWait '${PROGRAM} stop --quiet' $R9
+      ${If} ${Errors}
+        StrCpy $R9 "missing"
+      ${EndIf}
     ${EndIf}
-    ${If} $R0 = 0
-      Return
+    ${If} $R9 != "4"  ; 4 = PADOS answered that it could not
+      Call LookForPrograms
+      ${If} $Answer == "no"
+        Return
+      ${EndIf}
+      ${If} $Answer == "unknown"
+      ${AndIf} $R9 == "0"
+        Return
+      ${EndIf}
     ${EndIf}
     MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(TextNotStopped)" /SD IDCANCEL IDRETRY again
     SetErrorLevel 2
@@ -268,17 +343,35 @@ Function ProtectFolder
   ReadEnvStr $R4 USERNAME
   nsExec::ExecToLog '"$SYSDIR\icacls.exe" "$INSTDIR" /inheritance:r /grant:r "$R3\$R4:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"'
   Pop $R0
+  ${If} $R0 == "0"
+    Push "exposed"  ; once more, now with the folder itself: somebody could have been faster
+    Call Guard
+  ${EndIf}
   ${If} $R0 != "0"
     !insertmacro Refuse "$(TextNotProtected)"
   ${EndIf}
 FunctionEnd
 
+; A virus scanner can hold a file of the folder for a moment.
+!macro RenameSoon FROM TO
+  ${For} $R0 1 20
+    ClearErrors
+    Rename "${FROM}" "${TO}"
+    ${IfNot} ${Errors}
+      ${ExitFor}
+    ${EndIf}
+    Sleep 500
+  ${Next}
+  ${If} $R0 > 20  ; asking for the error took it away
+    SetErrors
+  ${EndIf}
+!macroend
+
 !macro MoveAside NAME
   ${If} $Moved != "failed"
     RMDir /r "$INSTDIR\${NAME}.old"
     ${If} ${FileExists} "$INSTDIR\${NAME}\*.*"
-      ClearErrors
-      Rename "$INSTDIR\${NAME}" "$INSTDIR\${NAME}.old"
+      !insertmacro RenameSoon "$INSTDIR\${NAME}" "$INSTDIR\${NAME}.old"
       ${If} ${Errors}
         StrCpy $Moved "failed"
       ${EndIf}
@@ -289,15 +382,54 @@ FunctionEnd
 !macro MoveBack NAME
   ${If} ${FileExists} "$INSTDIR\${NAME}.old\*.*"
     RMDir /r "$INSTDIR\${NAME}"
-    Rename "$INSTDIR\${NAME}.old" "$INSTDIR\${NAME}"
+    !insertmacro RenameSoon "$INSTDIR\${NAME}.old" "$INSTDIR\${NAME}"
+    ${If} ${Errors}
+      StrCpy $Moved "stuck"
+    ${EndIf}
   ${EndIf}
 !macroend
 
-Function MoveAllBack
+; The complete old folders go back to their places. Only when all did, the mark goes; else the next setup tries again.
+!macro MoveAllBack UN
+Function ${UN}MoveAllBack
+  StrCpy $Moved ""
   !insertmacro MoveBack "node"
   !insertmacro MoveBack "cli"
   !insertmacro MoveBack "package"
   !insertmacro MoveBack "postgres"
+  ${If} $Moved == ""
+    Delete "$INSTDIR\setup.pending"
+  ${EndIf}
+FunctionEnd
+!macroend
+!insertmacro MoveAllBack ""
+!insertmacro MoveAllBack "un."
+
+; A setup that was killed left complete old folders beside incomplete new ones. After this the version before works again.
+Function FinishInterrupted
+  ${IfNot} ${FileExists} "$INSTDIR\setup.pending"
+    Return
+  ${EndIf}
+  Call LookForPrograms
+  ${If} $Answer != "no"
+    !insertmacro Refuse "$(TextNotStopped)"
+  ${EndIf}
+  Call MoveAllBack
+  ${If} $Moved == "stuck"
+    !insertmacro Refuse "$(TextInUse)"
+  ${EndIf}
+FunctionEnd
+
+; On the disk before the first folder is moved.
+Function WritePending
+  ClearErrors
+  FileOpen $R2 "$INSTDIR\setup.pending" w
+  FileWrite $R2 "${VERSION}$\r$\n"
+  System::Call 'kernel32::FlushFileBuffers(p $R2)'
+  FileClose $R2
+  ${If} ${Errors}
+    !insertmacro Refuse "$(TextNotCopied)"
+  ${EndIf}
 FunctionEnd
 
 Function WriteRecord
@@ -310,11 +442,21 @@ Function WriteRecord
   FileClose $R2
 FunctionEnd
 
+; Only the entries that WriteShortcuts makes, in both languages; the folder may have some that the user made.
+!macro DeleteShortcut NAME
+  Delete "$SMPROGRAMS\$AppId\${NAME}.lnk"
+!macroend
+!macro DeleteShortcuts
+  !insertmacro DeleteShortcut "PADOS"
+  !insertmacro BothLanguages DeleteShortcut
+!macroend
+
 Function WriteShortcuts
   StrCpy $R6 "$INSTDIR\package\runtime\python\pythonw.exe"
   StrCpy $R7 "-I -B -m pados.install.desktop"
   CreateDirectory "$SMPROGRAMS\$AppId"
   SetOutPath "$INSTDIR"  ; the working directory of the shortcuts
+  !insertmacro DeleteShortcuts  ; of an earlier setup in the other language
   CreateShortcut "$SMPROGRAMS\$AppId\PADOS.lnk" "$R6" "$R7 open" "$INSTDIR\pados.ico"
   CreateShortcut "$SMPROGRAMS\$AppId\$(TextStatus).lnk" "$R6" "$R7 status" "$INSTDIR\pados.ico"
   CreateShortcut "$SMPROGRAMS\$AppId\$(TextStop).lnk" "$R6" "$R7 stop" "$INSTDIR\pados.ico"
@@ -333,6 +475,7 @@ Function WriteUninstallEntry
   WriteRegStr HKCU $R6 "DisplayIcon" "$INSTDIR\pados.ico"
   WriteRegStr HKCU $R6 "Publisher" "PADOS"
   WriteRegStr HKCU $R6 "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU $R6 "PadosHome" "$DataHome"
   WriteRegStr HKCU $R6 "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegStr HKCU $R6 "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
   WriteRegDWORD HKCU $R6 "NoModify" 1
@@ -342,11 +485,25 @@ Function WriteUninstallEntry
   WriteRegDWORD HKCU $R6 "EstimatedSize" "$R0"
 FunctionEnd
 
+; A first installation can be repaired and uninstalled from its first file on.
+Function WriteFirst
+  ${If} ${FileExists} "$INSTDIR\install.txt"
+  ${AndIf} ${FileExists} "$INSTDIR\uninstall.exe"
+    Return
+  ${EndIf}
+  WriteUninstaller "$INSTDIR\uninstall.exe"
+  Call WriteRecord
+  Call WriteUninstallEntry
+FunctionEnd
+
 Section "PADOS"
   Call CheckFolder
+  Call FinishInterrupted
   Call StopRunning
   CreateDirectory "$INSTDIR"
   Call ProtectFolder
+  Call WriteFirst
+  Call WritePending
   StrCpy $Moved ""
   !insertmacro MoveAside "node"
   !insertmacro MoveAside "cli"
@@ -370,6 +527,7 @@ Section "PADOS"
     Call MoveAllBack
     !insertmacro Refuse "$(TextNotCopied)"
   ${EndIf}
+  Delete "$INSTDIR\setup.pending"  ; from here on the new version counts, and what is left of the old one is waste
   RMDir /r "$INSTDIR\node.old"
   RMDir /r "$INSTDIR\cli.old"
   RMDir /r "$INSTDIR\package.old"
@@ -382,7 +540,7 @@ SectionEnd
 ; ---- uninstall ----------------------------------------------------------------------------------------------------------
 
 Function un.onInit
-  SetShellVarContext current
+  Call un.Prepare
   StrCpy $R0 "appid"
   Call un.ReadRecord
   StrCpy $AppId $R1
@@ -390,6 +548,7 @@ Function un.onInit
   ${If} $AppId == ""
     !insertmacro Refuse "$(TextNoRecord)"
   ${EndIf}
+  Call un.FindDataHome
   StrCpy $DeleteData 0
   ${GetParameters} $R9
   ClearErrors
@@ -422,20 +581,55 @@ Function un.DataLeave
   ${EndIf}
 FunctionEnd
 
+; What to do with the answer $R9 of the program: go on, go on and say that the data is kept ($Kept), or end here.
+Function un.CheckStopped
+  ${If} $R9 == "4"
+    !insertmacro Refuse "$(TextNotRemoved)"
+  ${EndIf}
+  Call un.LookForPrograms
+  ${If} $Answer == "unknown"
+  ${AndIf} $R9 != "0"
+  ${AndIf} $R9 != "3"
+    StrCpy $Answer "yes"
+  ${EndIf}
+  ${If} $Answer == "yes"
+    !insertmacro Refuse "$(TextNotRemoved)"
+  ${EndIf}
+  ${If} $DeleteData = 0
+    Return
+  ${EndIf}
+  ${If} $R9 == "3"
+    StrCpy $Kept "yes"
+    MessageBox MB_OK|MB_ICONINFORMATION "$(TextDataShared)" /SD IDOK
+    Return
+  ${EndIf}
+  StrCpy $R1 $DataHome
+  ${If} $R1 == ""
+    ReadEnvStr $R1 PADOS_HOME
+  ${EndIf}
+  ${If} $R1 == ""
+    StrCpy $R1 "$LOCALAPPDATA\PADOS"
+  ${EndIf}
+  ${If} $R9 != "0"
+  ${OrIf} ${FileExists} "$R1\config\pados.env"
+    StrCpy $Kept "yes"  ; a damaged program deletes nothing
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(TextDataKept)" /SD IDOK
+  ${EndIf}
+FunctionEnd
+
 Section "Uninstall"
   DetailPrint "$(TextStopping)"
   ClearErrors
   ${If} $DeleteData = 1
-    ExecWait '${PROGRAM} delete-data --yes --quiet' $R0
+    ExecWait '${PROGRAM} delete-data --yes --quiet' $R9
   ${Else}
-    ExecWait '${PROGRAM} stop --quiet' $R0
+    ExecWait '${PROGRAM} stop --quiet' $R9
   ${EndIf}
   ${If} ${Errors}
-    StrCpy $R0 1
+    StrCpy $R9 "missing"
   ${EndIf}
-  ${If} $R0 <> 0
-    !insertmacro Refuse "$(TextNotRemoved)"
-  ${EndIf}
+  Call un.CheckStopped
+  Call un.MoveAllBack  ; what a killed setup left lies under the usual names again
   ; Only the folders and files that the setup makes; anything else in the folder stays.
   RMDir /r "$INSTDIR\node"
   RMDir /r "$INSTDIR\cli"
@@ -443,10 +637,14 @@ Section "Uninstall"
   RMDir /r "$INSTDIR\postgres"
   !include "${FILES}"
   Delete "$INSTDIR\install.txt"
+  !insertmacro DeleteShortcuts
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
-  RMDir /r "$SMPROGRAMS\$AppId"
+  RMDir "$SMPROGRAMS\$AppId"
   Delete "$SMSTARTUP\$AppId.lnk"
   DeleteRegKey HKCU "${UNINSTALL_KEY}\$AppId"
   SetErrorLevel 0
+  ${If} $Kept == "yes"
+    SetErrorLevel 3
+  ${EndIf}
 SectionEnd

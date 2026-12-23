@@ -85,13 +85,16 @@ because the bundle is part of PADOS Core, the AGPL Corresponding Source (this re
 
 Notes:
 
-- **psycopg, psycopg-binary (LGPL-3.0-only).** Unmodified library, imported at runtime, installed from PyPI. The
-  `psycopg-binary` wheel itself embeds native libraries: libpq (PostgreSQL License), OpenSSL libcrypto/libssl
-  (Apache-2.0), MIT Kerberos, OpenLDAP, Cyrus SASL, PCRE, libselinux, and e2fsprogs libcom_err. Those obligations
-  fall on whoever redistributes that wheel; PADOS does not. ⚖️ Legal review is required before shipping any image
-  or bundle that contains it.
-- **certifi (MPL-2.0).** Unmodified CA bundle, installed from PyPI. ⚖️ If redistributed, MPL source availability
-  applies to the certifi files only.
+- **psycopg, psycopg-binary (LGPL-3.0-only).** Unmodified library, imported at runtime. An installation from source
+  gets it from PyPI. The runtime packages (`@pados-ai/runtime-*`) and the Windows installer **do redistribute** psycopg,
+  and on Windows also the `psycopg-binary` wheel with the native libraries inside it (libpq under the PostgreSQL License,
+  OpenSSL libcrypto/libssl under Apache-2.0). They carry the source of both (`runtime/sources/`), the texts of LGPL-3.0
+  and GPL-3.0 (`runtime/licenses/`), and a list of the native libraries (`runtime/licenses/native/`). The Linux wheel of
+  `psycopg-binary` has more native libraries (MIT Kerberos, OpenLDAP, Cyrus SASL, PCRE, libselinux, e2fsprogs libcom_err);
+  the Linux runtime package does not contain it. ⚖️ Legal review is required before a public release.
+- **certifi (MPL-2.0).** Unmodified CA bundle; the runtime packages contain it. MPL source availability applies to the
+  certifi files only, and they are shipped in source form.
+- **The private PostgreSQL of the Windows installer** has its own list, `packages/installer/POSTGRES_NOTICES.md`.
 
 ## Optional engines and models (never installed or bundled by PADOS)
 

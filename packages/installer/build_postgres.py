@@ -24,6 +24,7 @@ from pathlib import Path
 from components import HERE, fetch, pinned, sha256_file, tree_digest, unpack_conda
 
 OUTPUT = HERE / "build" / "postgres"
+LGPL_TEXT = HERE.parent / "scripts" / "vendor" / "licenses" / "LGPL-2.1.txt"
 MANIFEST = "component.json"
 PROGRAMS = ("postgres", "initdb", "pg_ctl", "pg_dump", "pg_restore", "psql", "pg_isready", "pg_controldata")
 LIBRARIES = ("icudt77", "icuin77", "icuuc77", "libcrypto-3-x64", "libiconv-2", "libintl-9", "liblz4", "libpq",
@@ -102,6 +103,7 @@ def add_licenses(postgres: Path, pgvector: Path, crt: Path, target: Path) -> Non
     shutil.copy2(postgres / "commandlinetools_3rd_party_licenses.txt", licenses / "PostgreSQL-third-party-licenses.txt")
     shutil.copy2(pgvector / "LICENSE", licenses / "pgvector-LICENSE.txt")
     shutil.copy2(crt / "info" / "licenses" / "LICENSE.TXT", licenses / "Microsoft-VC-Runtime-LICENSE.txt")
+    shutil.copy2(LGPL_TEXT, licenses / LGPL_TEXT.name)
     shutil.copy2(HERE / "POSTGRES_NOTICES.md", licenses / "NOTICES.md")
 
 

@@ -96,7 +96,8 @@ def check_postgres(folder: Path) -> str:
     pins = pinned()
     same = all(record[name]["sha256"] == pins[name]["sha256"] for name in ("postgresql", "pgvector", "vcruntime"))
     actual = tree_digest(folder, frozenset({"component.json"}))
-    if not same or actual["digest"] != record["files"]["digest"]:
+    notices = (folder / "licenses" / "NOTICES.md").read_bytes() == (HERE / "POSTGRES_NOTICES.md").read_bytes()
+    if not same or not notices or actual["digest"] != record["files"]["digest"]:
         raise SystemExit("POSTGRES_COMPONENT_NOT_CURRENT: run packages/installer/build_postgres.py")
     return str(actual["digest"])
 
@@ -126,9 +127,11 @@ def stage_all(packages: Path, stage: Path) -> tuple[str, dict[str, str]]:
     runtime = unpack_package(packages, "pados-ai-runtime-win32-x64", stage / "package")
     if cli["version"] != runtime["version"] or runtime["name"] != RUNTIME:
         raise SystemExit("PACKAGES_DO_NOT_MATCH")
+    version = str(cli["version"])
+    if version in json.loads((ROOT / "packages" / "released-versions.json").read_text(encoding="utf-8"))["versions"]:
+        raise SystemExit(f"VERSION_ALREADY_RELEASED {version}: raise it first (packages/scripts/pack.js has the same rule)")
     shutil.copytree(POSTGRES, stage / "postgres")
     stage_node(stage / "node")
-    version = str(cli["version"])
     for name in ("LICENSE", "NOTICE"):
         shutil.copyfile(stage / "cli" / name, stage / name)
     for name, text in SMALL_FILES.items():
@@ -184,7 +187,7 @@ def write_setup(stage: Path, target: Path, version: str, work: Path, *, fast: bo
     names = sorted(path.name for path in stage.iterdir() if path.is_file())
     files.write_text("".join(f'Delete "$INSTDIR\\{name}"\n' for name in names), encoding="utf-8", newline="\n")
     values = {"STAGE": stage, "OUT": target, "VERSION": version, "VERSION4": windows_version(version), "ICON": stage / "pados.ico",
-              "TEXTS": HERE / "texts.nsh", "FILES": files}
+              "TEXTS": HERE / "texts.nsh", "FILES": files, "GUARD": HERE / "guard.ps1"}
     command = [str(program), "/NOCONFIG", "/V2", "/WX", "/INPUTCHARSET", "UTF8", *(["/DFAST"] if fast else []),
                *(f"/D{key}={value}" for key, value in values.items()),
                str(HERE / "pados.nsi")]

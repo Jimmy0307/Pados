@@ -29,6 +29,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 
 import build_installer  # noqa: E402
+import hard_cases  # noqa: E402
 import variants  # noqa: E402
 
 UNINSTALL = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
@@ -255,6 +256,7 @@ class Run:
         return {"session_kept": True}
 
     def upgrade(self) -> dict[str, Any]:
+        earlier = len(list((self.home / "backups").iterdir()))
         check(self.install("current") == 0, "the setup upgrades a running PADOS where it is")
         check(self.desktop("start")["status"] == "WAITS_FOR_THE_OWNER", "sign-in does not migrate data")
         answer = self.open()
@@ -262,8 +264,7 @@ class Run:
         self.browser.follow(answer["address"])
         check(self.browser.projects() == ["Before the upgrade"], "the data is there after the migration")
         self.browser.create_project("After the upgrade")
-        saved = [path.name for path in (self.home / "backups").iterdir()]
-        check(len(saved) == 1, "the update made one backup")
+        check(len(list((self.home / "backups").iterdir())) == earlier + 1, "the update made one backup")
         return {"from": variants.OLDER_VERSION, "to": self.desktop("status")["version"], "backup_made": True}
 
     def failed_upgrade(self) -> dict[str, Any]:
@@ -366,8 +367,11 @@ def main() -> int:
     before, result = machine_state(), "FAILED"
     steps = (("build the three versions", run.build), ("refuse a folder of somebody else", run.refuse_foreign_folder),
              ("clean install", run.clean_install), ("first start, pairing, first project", run.first_start), ("restart", run.restart),
+             ("an update that is killed at any point", lambda: hard_cases.killed_updates(run)),
              ("upgrade with a data migration", run.upgrade), ("upgrade that fails goes back", run.failed_upgrade),
              ("backup, restore --activate, switch back", run.backup_and_restore),
+             ("a damaged program is repaired, never while it runs", lambda: hard_cases.damaged(run)),
+             ("two installations with the same data", lambda: hard_cases.shared_data(run)),
              ("uninstall keeps the data, install again", run.uninstall_and_return), ("uninstall with the data", run.delete_everything),
              ("portable ZIP", run.portable_zip))
     try:

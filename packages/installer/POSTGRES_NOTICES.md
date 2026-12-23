@@ -18,6 +18,14 @@ adds the line `trusted = true` to `vector.control`, so that a database owner who
 | Microsoft Visual C++ runtime | 14.44.35211 | Microsoft redistributable terms | conda-forge `vc14_runtime` |
 
 `libintl-9.dll` and `libiconv-2.dll` are separate, unmodified library files: you may replace them with your own build.
-Their source is published by the GNU project: <https://ftp.gnu.org/gnu/gettext/> and <https://ftp.gnu.org/gnu/libiconv/>.
+Their license is `LGPL-2.1.txt`. The GNU project publishes the source of exactly these versions:
+
+- <https://ftp.gnu.org/gnu/gettext/gettext-0.19.8.tar.xz>
+  (SHA-256 `9c1781328238caa1685d7bc7a2e1dcf1c6c134e86b42ed554066734b621bd12f`)
+- <https://ftp.gnu.org/gnu/libiconv/libiconv-1.19.tar.gz>
+  (SHA-256 `88dd96a8c0464eca144fc791ae60cd31cd8ee78321e67397e25fc095c4a19aa6`)
+
+The versions are those that the two files report. EnterpriseDB compiled them; PADOS did not check whether EnterpriseDB changed
+anything before it did.
 
 The license texts are next to this file. `PostgreSQL-third-party-licenses.txt` is the collection that EnterpriseDB ships.

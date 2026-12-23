@@ -395,6 +395,20 @@ def postgres_copyright() -> bytes:
     return data
 
 
+# LGPL-3.0 adds to GPL-3.0 and refers to its text, so both are there. From the GNU project (www.gnu.org/licenses, and
+# COPYING of libiconv 1.19); LGPL-2.1.txt beside them is for packages/installer/build_postgres.py.
+LICENSE_TEXTS = {"LGPL-3.0.txt": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118",
+                 "GPL-3.0.txt": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"}
+
+
+def add_license_texts(licenses: Path) -> None:
+    for name, digest in LICENSE_TEXTS.items():
+        data = (SCRIPTS / "vendor" / "licenses" / name).read_bytes().replace(b"\r\n", b"\n")
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise SystemExit(f"SHA256_MISMATCH {name}")
+        (licenses / name).write_bytes(data)
+
+
 def native_library_notices(site: Path, licenses: Path) -> list[str]:
     """Native libraries vendored inside binary wheels (delvewheel/auditwheel) do not ship their license texts."""
     native = licenses / "native"
@@ -462,7 +476,8 @@ def write_notices(runtime: Path, spec: dict[str, str | None], installed: list[di
         "",
         "- The LGPL-3.0-only distributions below are shipped as separate, unmodified, replaceable modules inside",
         "  `runtime/python` and are used only through their public Python API. Their complete corresponding",
-        "  source is included in `runtime/sources/`:",
+        "  source is included in `runtime/sources/`; the license texts are `runtime/licenses/LGPL-3.0.txt` and",
+        "  `runtime/licenses/GPL-3.0.txt`:",
     ]
     lines += [f"  - `{row['sdist']}` (sha256 `{row['sha256']}`) for {row['for']}" for row in lgpl]
     if any(row["for"] == "psycopg-binary" for row in lgpl):
@@ -616,6 +631,7 @@ def main() -> int:
             web = (app / "web-dist" / "index.html").is_file()
         notes = collect_licenses(runtime, spec, full, work)
         lgpl = fetch_lgpl_sources(runtime, installed, args.cache)
+        add_license_texts(runtime / "licenses")
         write_notices(runtime, spec, installed, lgpl, args.platform, notes)
         write_sbom(runtime, spec, package_json, installed, web=web, archive_sha256=str(spec["sha256"]))
     links += remove_symlinks(runtime)

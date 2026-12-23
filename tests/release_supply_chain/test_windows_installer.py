@@ -103,3 +103,21 @@ def test_windows_version_numbers(builder: ModuleType) -> None:
     assert builder.windows_version("0.1.0-alpha.2") == "0.1.0.2" and builder.windows_version("1.2.3") == "1.2.3.0"
     with pytest.raises(SystemExit):
         builder.windows_version("1.2")
+
+
+def test_a_released_version_is_not_built_again(builder: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    released = json.loads((ROOT / "packages" / "released-versions.json").read_text(encoding="utf-8"))["versions"][0]
+    monkeypatch.setattr(builder, "unpack_package", lambda *_: {"version": released, "name": builder.RUNTIME})
+    monkeypatch.setattr(builder.shutil, "copytree", lambda *_: pytest.fail("built"))
+    with pytest.raises(SystemExit, match="VERSION_ALREADY_RELEASED"):
+        builder.stage_all(tmp_path, tmp_path / "stage")
+
+
+def test_the_lgpl_texts_are_the_published_ones() -> None:
+    import hashlib
+
+    expected = {"LGPL-2.1.txt": "20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95",
+                "LGPL-3.0.txt": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118",
+                "GPL-3.0.txt": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"}
+    folder = ROOT / "packages" / "scripts" / "vendor" / "licenses"
+    assert {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in folder.iterdir()} == expected
