@@ -18,6 +18,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from pados.execution.context import redact
+from pados.work_kinds.registry import labelled
 from pados.work_management.common import rows
 from pados.work_management.factory_view import list_factory_runs
 from pados.work_management.recovery import recovery_items
@@ -25,7 +26,7 @@ from pados.work_management.recovery import recovery_items
 _LIMIT = 200
 _APPROVALS = """
     SELECT a.id::text AS id, a.version, a.project_id::text AS project_id, p.name AS project_name, a.subject_kind,
-           a.subject_json, a.proposal_summary, a.created_at, r.title AS request_title, r.body AS request_body,
+           a.subject_json, a.proposal_summary, a.created_at, r.id::text AS request_id, r.title AS request_title, r.body AS request_body,
            pl.id::text AS plan_id, pl.project_goal_id::text AS goal_id, pl.task_graph
     FROM control_approvals a JOIN projects p ON p.id = a.project_id
     LEFT JOIN control_work_requests r ON r.id::text = a.subject_json->>'request_id'
@@ -67,7 +68,8 @@ def _request_text(body: object) -> str | None:
 
 def _approval(row: dict[str, Any], candidates: dict[str, dict[str, Any]]) -> dict[str, Any]:
     base = {"id": f"approval:{row['id']}", "project_id": row["project_id"], "project_name": row["project_name"],
-            "created_at": row["created_at"], "approval_id": row["id"], "goal_id": row["goal_id"]}
+            "created_at": row["created_at"], "approval_id": row["id"], "goal_id": row["goal_id"],
+            "request_id": row["request_id"]}
     result = candidates.get(row["id"])
     if result is not None:
         return {**base, "kind": "RESULT", "where": "REMOTE_CONSOLE", "title": str(row["proposal_summary"])[:300],
@@ -80,7 +82,7 @@ def _approval(row: dict[str, Any], candidates: dict[str, dict[str, Any]]) -> dic
             "evidence": {"summary": redact(str(row["proposal_summary"])), "request_text": _request_text(row["request_body"]),
                          "routes_work": row["subject_kind"] == "WORK_ROUTE",
                          "worker_types": subject.get("actor", {}).get("worker_types", []),
-                         "operations": subject.get("operations", []), "steps": plan.get("steps", []),
+                         "operations": subject.get("operations", []), "steps": labelled(plan.get("steps", [])),
                          "left_out": plan.get("left_out", []), "plan_id": row["plan_id"]}}
 
 
@@ -98,7 +100,7 @@ def _factory(root: Path | None) -> list[dict[str, Any]]:
 def _recovery(item: dict[str, Any]) -> dict[str, Any]:
     return {"id": f"run:{item['id']}", "kind": "RECOVERY", "where": "RECOVERY", "project_id": item["project_id"],
             "project_name": item["project_name"], "goal_id": item["goal_id"], "approval_id": None,
-            "created_at": item["last_activity_at"], "title": item["objective"],
+            "request_id": item["request_id"], "created_at": item["last_activity_at"], "title": item["objective"],
             "evidence": {"loop_id": item["id"], "status": item["status"], "code": item["code"],
                          "reason": item["reason"], "step": item["step"]}}
 

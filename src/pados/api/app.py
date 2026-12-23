@@ -701,7 +701,7 @@ def create_app() -> FastAPI:
     # Project knowledge (pados.project_knowledge.routes): always scoped by the project in the path, same control_auth.
     knowledge = register_knowledge_routes(app, settings, control_auth=Depends(control_auth))
     # Goals, tasks, plans, monitor, decisions, recovery and settings (pados.work_management.routes), same control_auth.
-    register_work_routes(app, settings, control_auth=Depends(control_auth),
+    register_work_routes(app, settings, control_auth=Depends(control_auth), knowledge=knowledge,
                          session_scope=lambda chosen: session_scope(chosen))
     # Models, capacity, usage and prices (pados.runtime_plane.routes) and AI Chat (pados.chat.routes), same control_auth.
     register_runtime_plane_routes(app, settings, control_auth=Depends(control_auth), diagnostics=provider_diagnostics,

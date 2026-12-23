@@ -25,7 +25,7 @@ _LOOPS = """
            a.last_activity_at, EXTRACT(EPOCH FROM (now() - a.last_activity_at))::bigint AS silent_seconds,
            i.decision_reason, i.iteration_status, i.job_id, i.job_status, i.job_error, i.worker_type,
            s.steps_total, s.steps_passed, c.sequence AS step_sequence, c.title AS step_title, c.status AS step_status,
-           pg.goal_id, (SELECT payload_json->>'owner' FROM task_loop_events WHERE loop_id = l.id
+           l.request_id::text AS request_id, pg.goal_id, (SELECT payload_json->>'owner' FROM task_loop_events WHERE loop_id = l.id
              AND event_type = 'LOOP_STARTED' ORDER BY sequence_number DESC LIMIT 1) AS started_by
     FROM task_loops l
     JOIN projects p ON p.id = l.project_id
@@ -54,7 +54,7 @@ _LOOPS = """
              a.last_activity_at DESC LIMIT :limit"""
 
 _JOBS = """
-    SELECT j.id::text AS id, j.project_id::text AS project_id, p.name AS project_name, r.title AS objective, j.status,
+    SELECT j.id::text AS id, j.request_id::text AS request_id, j.project_id::text AS project_id, p.name AS project_name, r.title AS objective, j.status,
            j.capability_id, j.worker_type, j.error_code, j.validation_status, j.queued_at AS created_at, j.started_at,
            j.completed_at, j.timeout_seconds,
            EXTRACT(EPOCH FROM (COALESCE(j.completed_at, now()) - COALESCE(j.started_at, j.queued_at)))::bigint
@@ -94,7 +94,7 @@ def loop_view(row: dict[str, Any], driver: dict[str, Any] | None = None) -> dict
         actions = [action for action in actions if action["id"] != "step"]
     step = None if row["step_sequence"] is None else {
         "sequence": row["step_sequence"], "title": row["step_title"], "status": row["step_status"]}
-    keep = ("id", "project_id", "project_name", "objective", "status", "goal_id", "current_iteration",
+    keep = ("id", "project_id", "project_name", "objective", "status", "goal_id", "request_id", "current_iteration",
             "max_iterations", "steps_total", "steps_passed", "created_at", "started_at", "completed_at",
             "elapsed_seconds", "last_activity_at", "silent_seconds", "job_id", "job_status", "worker_type")
     return {"kind": "LOOP", **{key: row[key] for key in keep}, "step": step, "stale": stale,

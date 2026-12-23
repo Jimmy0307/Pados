@@ -109,7 +109,7 @@ class StepDriver:
         self._pool = WorkerPool(self.workers, "pados-step-driver")
         self._scanner = threading.Thread(target=self._scan, name="pados-step-driver-scan", daemon=True)
         self._scanner.start()
-        _LOG.info("step_driver.started", workers=self.workers)
+        _LOG.debug("step_driver.started", workers=self.workers)
 
     def stop(self, wait_seconds: float = STOP_WAIT_SECONDS) -> None:
         """Start nothing more, end what runs now, and wait for it a bounded time."""
@@ -125,7 +125,8 @@ class StepDriver:
         self._scanner.join(max(0.1, self._scan_seconds))
         if finished:
             self._engine.dispose()
-        _LOG.info("step_driver.stopped", finished=finished)
+        # /health/ready and the monitor show its state; only a stop that did not end in time is worth a line.
+        (_LOG.debug if finished else _LOG.warning)("step_driver.stopped", finished=finished)
 
     def _busy(self) -> list[str]:
         return [loop_id for loop_id, item in self._loops.items() if item.state == "STEPPING"]

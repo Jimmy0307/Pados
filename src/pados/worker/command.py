@@ -6,14 +6,18 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass
+from importlib.util import find_spec
 from pathlib import Path
 
 from pados.memory.security import assert_no_secret
 from pados.operability.resilience import DeadlineExceeded, capped_timeout
 from pados.operability.stop_signal import POLL_SECONDS, StepStopped, is_watched, stop_reason
+from pados.work_kinds import runner
+from pados.work_kinds.registry import kind_of_command
 from pados.worker.schemas import CommandInvocation, ErrorCode
 
 PARENT_DEADLINE_EXCEEDED = "PARENT_DEADLINE_EXCEEDED"
+TOOL_NOT_INSTALLED = "TOOL_NOT_INSTALLED"
 
 SAFE_ENV = {"PYTHONPATH", "PADOS_RUNTIME_MODE", "PADOS_LOG_LEVEL"}
 _PROBES = Path(__file__).resolve().parent / "probes"
@@ -57,6 +61,8 @@ COMMANDS = {
         timeout=60,
         risk_level="LOW",
     ),
+    # ``ruff_check`` and ``pytest_targeted`` need tools that the installed runtime does not contain; ``unavailable``
+    # says so before anything starts, and no kind of work offers them.
     "pytest_targeted": CommandSpec(
         command_id="pytest_targeted",
         executable="python",
@@ -84,11 +90,29 @@ def _redact(value: str) -> str:
     return value
 
 
+def unavailable(command_id: str) -> str | None:
+    """Why this installation can not run the command, or None. Tools for developers are not part of the runtime."""
+    spec = COMMANDS.get(command_id)
+    if spec is None or spec.arguments[:1] != ["-m"]:
+        return None
+    return None if find_spec(spec.arguments[1]) is not None else TOOL_NOT_INSTALLED
+
+
+def _kind_argv(invocation: CommandInvocation) -> list[str] | None:
+    """A deterministic kind of ``pados.work_kinds``: the runner, the kind's command id and its job folder."""
+    if kind_of_command(invocation.command_id) is None or invocation.job_folder is None or invocation.arguments:
+        return None
+    return [sys.executable, "-I", str(Path(runner.__file__).resolve()), invocation.command_id,
+            str(invocation.job_folder.resolve())]
+
+
 def build_argv(invocation: CommandInvocation, *, project_root: Path) -> list[str]:
     if any(ch in invocation.command_id for ch in [";", "&", "|", "`", "$("]):
         raise PermissionError("arbitrary shell command rejected")
     spec = COMMANDS.get(invocation.command_id)
     if spec is None:
+        if (argv := _kind_argv(invocation)) is not None:
+            return argv
         raise PermissionError("unknown command rejected")
     unknown = set(invocation.arguments) - spec.allowed_args
     if unknown:
@@ -144,6 +168,8 @@ def _run(argv: list[str], *, cwd: Path, env: dict[str, str], timeout: float) -> 
 def run_registered_command(invocation: CommandInvocation, *, project_root: Path) -> dict[str, object]:
     working_directory = _resolve_under(project_root, invocation.working_directory)
     argv = build_argv(invocation, project_root=project_root)
+    if (missing := unavailable(invocation.command_id)) is not None:
+        return {"status": "FAILED", "exit_code": None, "stdout": "", "stderr": "", "error_code": missing}
     env = allowed_environment(invocation.environment)
     process_env = {**os.environ, **env}
     for key in list(process_env):

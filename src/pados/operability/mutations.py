@@ -51,6 +51,7 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     ("POST", "/control/projects/{project_id}/goals/{goal_id}/edit"): _STATE,
     ("POST", "/control/projects/{project_id}/goals/{goal_id}/confirm"): _STATE,
     ("POST", "/control/projects/{project_id}/goals/{goal_id}/archive"): _STATE,
+    ("POST", "/control/projects/{project_id}/goals/{goal_id}/achieve"): _STATE,
     ("POST", "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/edit"): _STATE,
     ("POST", "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/move"): _STATE,
     ("POST", "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/archive"): _STATE,
@@ -64,6 +65,10 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     ("POST", "/control/projects/{project_id}/goals/{goal_id}/plans/{plan_id}/withdraw"): _STATE,
     ("PUT", "/control/settings/{key}"): _STATE,  # guarded by the revision of the owner settings file
     ("POST", "/control/work-requests"): _KEY,
+    # One request with its approval; asked again while that approval is open, or started again, it answers with what is there.
+    ("POST", "/control/projects/{project_id}/work-requests"): _KEY,
+    ("POST", "/control/work-requests/{request_id}/plan"): _STATE,
+    ("POST", "/control/work-requests/{request_id}/start"): _STATE,
     # A different route under a reused key is refused by the approval-binding check (audited), never replayed.
     ("POST", "/control/work-requests/{request_id}/route"): _KEY,
     ("POST", "/control/approvals"): _KEY,

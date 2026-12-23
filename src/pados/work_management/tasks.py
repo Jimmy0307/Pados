@@ -10,14 +10,18 @@ dependency can not become circular between the check and the write.
 """
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any
 
+from collections.abc import Callable, Mapping
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from pados.control.product_errors import require_uuid
 from pados.project_goal.repository import stable_hash
+from pados.work_kinds import registry
+from pados.work_kinds.contract import FieldKind, WorkKind
+from pados.work_kinds.inputs import clean
 from pados.work_management.common import (
     GoalLineage,
     WorkRefused,
@@ -34,15 +38,16 @@ from pados.work_management.graph import Node, TaskGraph, find_cycle
 TASKS_MAX = 500
 DRAFTS_MAX = 2000  # with the archived ones, which the goal page also lists
 DEPTH_MAX = 6
+InputBinder = Callable[[WorkKind, Mapping[str, Any]], dict[str, Any]]
 TITLE_MAX = 140
-WorkKind = Literal["CHECK_LINKS", "SUMMARIZE"]
 
 
 class TaskText(BaseModel):
     title: str = Field(max_length=1000)
     description: str = Field(default="", max_length=10_000)
     acceptance_criteria: list[str] = Field(default_factory=list, max_length=100)
-    work_kind: WorkKind | None = None
+    work_kind: str | None = Field(default=None, max_length=40)  # an id of ``pados.work_kinds``
+    work_inputs: dict[str, Any] = Field(default_factory=dict)  # checked and bound by ``pados.work_kinds.inputs``
 
 
 class TaskCreate(TaskText):
@@ -72,17 +77,32 @@ class DependencyAdd(BaseModel):
     depends_on_id: str
 
 
-def _clean(payload: TaskText) -> dict[str, Any]:
-    return {"title": clean_text(payload.title, limit=TITLE_MAX, code="TASK_TITLE_INVALID", required=True),
+def _clean(payload: TaskText, bind: InputBinder | None) -> dict[str, Any]:
+    if payload.work_kind is None and payload.work_inputs:
+        raise WorkRefused("WORK_INPUT_INVALID", 422)
+    kind = registry.work_kind(payload.work_kind) if payload.work_kind is not None else None
+    if payload.work_kind is not None and kind is None:
+        raise WorkRefused("WORK_KIND_NOT_AVAILABLE", 422)
+    inputs = {} if kind is None else (bind or bind_plain)(kind, payload.work_inputs)
+    return {"work_inputs": inputs,
+            "title": clean_text(payload.title, limit=TITLE_MAX, code="TASK_TITLE_INVALID", required=True),
             "description": clean_text(payload.description, limit=2000, code="TASK_DESCRIPTION_INVALID", lines=True),
             "acceptance_criteria": clean_list(payload.acceptance_criteria, limit=300, code="TASK_CRITERIA_INVALID"),
             "work_kind": payload.work_kind}
 
 
+def bind_plain(kind: WorkKind, raw: Mapping[str, Any]) -> dict[str, Any]:
+    """For a caller without project knowledge: every input except documents."""
+    cleaned = clean(kind, raw)
+    if any(field.kind is FieldKind.DOCUMENTS and cleaned.get(field.name) for field in kind.inputs):
+        raise WorkRefused("KNOWLEDGE_NOT_CONFIGURED", 503)
+    return cleaned
+
+
 def load_tasks(session: Session, goal: GoalLineage, *, archived: bool = False) -> list[dict[str, Any]]:
     clause = "" if archived else " AND archived_at IS NULL"
     return rows(session, "SELECT id::text AS id, parent_id::text AS parent_id, title, description, "
-                "acceptance_criteria, work_kind, position, revision, reported_done_at, archived_at, content_hash, "
+                "acceptance_criteria, work_kind, work_inputs, position, revision, reported_done_at, archived_at, content_hash, "
                 f"created_at, updated_at FROM project_task_drafts WHERE project_goal_id = CAST(:goal AS uuid){clause} "
                 "ORDER BY position, created_at, id", {"goal": goal.root_id})
 
@@ -115,7 +135,7 @@ def _task(tasks: list[dict[str, Any]], task_id: str, revision: int | None = None
 
 
 def _text_of(row: dict[str, Any]) -> dict[str, Any]:
-    return {key: row[key] for key in ("title", "description", "acceptance_criteria", "work_kind")}
+    return {key: row[key] for key in ("title", "description", "acceptance_criteria", "work_kind", "work_inputs")}
 
 
 def _refuse_cycle(tasks: list[dict[str, Any]], edges: list[tuple[str, str]]) -> None:
@@ -133,12 +153,14 @@ def _check_place(tasks: list[dict[str, Any]], edges: list[tuple[str, str]]) -> N
     _refuse_cycle(tasks, edges)
 
 
-def create_task(session: Session, project_id: str, goal_id: str, payload: TaskCreate) -> dict[str, Any]:
+def create_task(session: Session, project_id: str, goal_id: str, payload: TaskCreate,
+                bind: InputBinder | None = None) -> dict[str, Any]:
     goal = _open_goal(session, project_id, goal_id)
-    content = _clean(payload)
+    content = _clean(payload, bind)
     tasks = load_tasks(session, goal)
     parent = _task(tasks, payload.parent_id)["id"] if payload.parent_id else None
-    digest = stable_hash({**content, "parent_id": parent})
+    stored = {key: value for key, value in content.items() if value or key != "work_inputs"}  # as before inputs existed
+    digest = stable_hash({**stored, "parent_id": parent})
     replay = rows(session, "SELECT id::text AS id, content_hash FROM project_task_drafts "
                   "WHERE project_goal_id = CAST(:goal AS uuid) AND idempotency_key = :key",
                   {"goal": goal.root_id, "key": payload.idempotency_key})
@@ -153,22 +175,23 @@ def create_task(session: Session, project_id: str, goal_id: str, payload: TaskCr
     _check_place([*tasks, probe], load_dependencies(session, goal))
     row = rows(session, """
         INSERT INTO project_task_drafts(project_id, project_goal_id, parent_id, title, description,
-          acceptance_criteria, work_kind, position, content_hash, idempotency_key)
+          acceptance_criteria, work_kind, work_inputs, position, content_hash, idempotency_key)
         VALUES (CAST(:project AS uuid), CAST(:goal AS uuid), CAST(:parent AS uuid), :title, :description,
-          CAST(:criteria AS jsonb), :work_kind, :position, :digest, :key) RETURNING id::text AS id""",
+          CAST(:criteria AS jsonb), :work_kind, CAST(:inputs AS jsonb), :position, :digest, :key) RETURNING id::text AS id""",
                {"project": goal.project_id, "goal": goal.root_id, "parent": parent, "position": position,
                 "title": content["title"], "description": content["description"], "work_kind": content["work_kind"],
                 "criteria": as_json(content["acceptance_criteria"]), "digest": digest,
-                "key": payload.idempotency_key})[0]
+                "inputs": as_json(content["work_inputs"]), "key": payload.idempotency_key})[0]
     record(session, goal, "TASK_CREATED", {"task_id": row["id"], "parent_id": parent, "after": content},
            f"task-created:{row['id']}")
     return row
 
 
-def edit_task(session: Session, project_id: str, goal_id: str, task_id: str, payload: TaskEdit) -> None:
+def edit_task(session: Session, project_id: str, goal_id: str, task_id: str, payload: TaskEdit,
+              bind: InputBinder | None = None) -> None:
     goal = _open_goal(session, project_id, goal_id)
     tasks = load_tasks(session, goal)
-    row, content = _task(tasks, task_id, payload.expected_revision), _clean(payload)
+    row, content = _task(tasks, task_id, payload.expected_revision), _clean(payload, bind)
     before = _text_of(row)
     if content == before:
         return
@@ -176,10 +199,10 @@ def edit_task(session: Session, project_id: str, goal_id: str, task_id: str, pay
     session.execute(text(
         """
         UPDATE project_task_drafts SET title = :title, description = :description, work_kind = :work_kind,
-          acceptance_criteria = CAST(:criteria AS jsonb), revision = revision + 1, reported_done_at = NULL,
+          work_inputs = CAST(:inputs AS jsonb), acceptance_criteria = CAST(:criteria AS jsonb), revision = revision + 1, reported_done_at = NULL,
           updated_at = now() WHERE id = CAST(:id AS uuid)
         """), {"id": row["id"], "title": content["title"], "description": content["description"],
-               "work_kind": content["work_kind"], "criteria": as_json(content["acceptance_criteria"])})
+               "work_kind": content["work_kind"], "inputs": as_json(content["work_inputs"]), "criteria": as_json(content["acceptance_criteria"])})
     _changed(session, goal, row, "TASK_EDITED", {"before": before, "after": content})
 
 

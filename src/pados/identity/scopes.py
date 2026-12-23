@@ -51,6 +51,8 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/jobs/{job_id}",
     "/control/jobs/{job_id}/artifacts",
     "/control/jobs/{job_id}/artifacts/{artifact_type}/content",  # digest-verified evidence text, read only
+    "/control/jobs/{job_id}/outputs",
+    "/control/jobs/{job_id}/outputs/{name}",  # a file the job made, digest-verified, as a download
     "/control/loops",
     "/control/loops/{loop_id}",
     "/control/loops/{loop_id}/events",
@@ -96,7 +98,9 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/sync/events",
     "/control/task-goals/{goal_id}",
     "/control/task-plans/{plan_id}",
+    "/control/work-kinds",  # what can be asked for, and the form each kind needs
     "/control/work-requests/{request_id}",
+    "/control/work-requests/{request_id}/run",
     "/control/workers",
     "/control/workers/{worker_id}/health",
     "/memory/search",
@@ -134,6 +138,7 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/projects/{project_id}/knowledge/search",  # a ranked read
     # Goals and tasks are the person's own text and authorize nothing; a plan still needs its WORK_ROUTE approval.
     "/control/projects/{project_id}/goals",
+    "/control/projects/{project_id}/goals/{goal_id}/achieve",  # the person's statement; accepts no result
     "/control/projects/{project_id}/goals/{goal_id}/archive",
     "/control/projects/{project_id}/goals/{goal_id}/confirm",
     "/control/projects/{project_id}/goals/{goal_id}/edit",
@@ -151,10 +156,13 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/projects/{project_id}/messages",
     "/control/providers/{provider_id}/diagnostics",  # observes; writes only content-free attempt receipts
     "/control/providers/{provider_id}/disable",  # narrows within the configured setup
+    "/control/projects/{project_id}/work-requests",  # stores the request and asks for its approval
     "/control/task-goals",
     "/control/task-plans",
     "/control/work-requests",
+    "/control/work-requests/{request_id}/plan",  # asks for an approval; approves nothing
     "/control/work-requests/{request_id}/route",
+    "/control/work-requests/{request_id}/start",  # needs an approval in force
 )
 
 SESSION_ALLOWED: Final[frozenset[RouteKey]] = frozenset(
