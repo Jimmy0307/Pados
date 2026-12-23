@@ -131,7 +131,7 @@ grant authorizes one method's semantics and a fallback can never replace DEMATEL
 - Kosko (1986); modified Kosko (Stylios and Groumpos, 2004); rescaled rule (Papageorgiou, 2011).
 - Transfer functions: sigmoid, tanh (steepness λ), bivalent and trivalent.
 - The weight matrix is a square dataset: row i, column j holds w_ij in [-1, 1]. Self-loops are refused.
-- Inference stops with one of three statuses: `FIXED_POINT` (max |ΔA| ≤ ε), `LIMIT_CYCLE` (within ε of one of the
+- Inference stops with one of three statuses: `FIXED_POINT` (max |ΔA| ≤ ε), `LIMIT_CYCLE` (exactly equal to one of the
   last `max_period` states), or `MAX_ITERATIONS`. `MAX_ITERATIONS` is reported, not hidden.
 - Clamped concepts (v3) keep their EXACT initial value, the decimal the user wrote, for the whole computation,
   so their influence on other concepts uses that value. Only their reported representation (final state,
