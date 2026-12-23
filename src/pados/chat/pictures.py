@@ -1,0 +1,133 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Pictures in a conversation: attached by a person, kept with it, and removed with it.
+
+A picture is stored after ``pados.pictures`` rebuilt it, so the copy that is shown is the copy that is sent. It goes
+to a model only with the question it was attached to; a later question that is about it needs it attached again. It is
+held to the same rules as text: the model must be authorized for the level of the project, and a file the knowledge
+base knows under a stricter level is refused, also in the moment before it is sent.
+"""
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from pados.chat import store
+from pados.chat.key_like import is_key_like
+from pados.control.product_errors import require_uuid
+from pados.pictures.contract import MAX_PICTURES, Picture, PictureRefused, verified
+from pados.pictures.intake import Received, list_files, read_file, receive, shown_name
+
+if TYPE_CHECKING:
+    from pados.chat.service import ChatService
+    from pados.runtime_plane.plan import CallPlan
+
+UPLOAD, PROJECT_FILE = "UPLOAD", "PROJECT_FILE"
+KEPT_AT_MOST, KEPT_BYTES = 40, 64 * 1024 * 1024  # of one conversation
+_SHOWN = ("id", "name", "origin", "media_type", "width", "height", "size_bytes", "sha256", "source_sha256")
+
+
+@dataclass(frozen=True)
+class Attached:
+    """A picture of the conversation, ready to be sent."""
+
+    row: Mapping[str, Any]
+    picture: Picture
+
+    @property
+    def origin(self) -> dict[str, Any]:
+        """How ``still_allowed`` knows it: by the content of the file it came from."""
+        return {"document": self.row["name"], "sha256": self.row["source_sha256"]}
+
+    def view(self) -> dict[str, Any]:
+        return {key: self.row[key] for key in _SHOWN}
+
+
+class ChatPictures:
+    def __init__(self, service: ChatService) -> None:
+        self.service = service
+
+    def files(self, project_id: str) -> dict[str, Any]:
+        return list_files(Path(self.service.root_path(project_id)))
+
+    def attach_file(self, conversation_id: str, path: str) -> dict[str, Any]:
+        with self.service.sessions() as session:
+            project_id = self.service.conversation(session, conversation_id)["project_id"]
+        data = self._refusing(lambda: read_file(Path(self.service.root_path(project_id)), path))
+        return self.attach(conversation_id, data, name=path, origin=PROJECT_FILE)
+
+    def _refusing(self, act: Any) -> Any:
+        try:
+            return act()
+        except PictureRefused as exc:
+            self.service.refuse(exc.code, exc.status)
+
+    def attach(self, conversation_id: str, data: bytes, *, name: str, origin: str = UPLOAD) -> dict[str, Any]:
+        """Keep the picture with the conversation. The same picture again gives the one that is there."""
+        name = shown_name(name)
+        if is_key_like(name):
+            self.service.refuse("CHAT_KEY_LIKE_TEXT", 422)
+        found: Received = self._refusing(lambda: receive(self.service.settings, data))
+        with self.service.sessions() as session:
+            conversation = self.service.conversation(session, conversation_id, lock=True)
+            level = self.service.level(session, conversation["project_id"])
+            source = {"document": name, "sha256": found.source_sha256}
+            if not all(self.service.source.still_allowed(conversation["project_id"], [source], level)):
+                self.service.refuse("PICTURE_ABOVE_PROJECT_LEVEL")
+            known = store.same_picture(session, conversation["id"], found.picture.sha256, found.source_sha256)
+            if known is not None:
+                return known
+            count, size = store.pictures_kept(session, conversation["id"])
+            if count >= KEPT_AT_MOST or size + len(found.picture.data) > KEPT_BYTES:
+                self.service.refuse("CHAT_TOO_MANY_PICTURES")
+            return store.add_picture(session, conversation["id"], name=name, origin=origin, picture=found.picture,
+                                     source_sha256=found.source_sha256)
+
+    def read(self, picture_id: str) -> Attached:
+        with self.service.sessions() as session:
+            row = store.picture(session, require_uuid(picture_id))
+        if row is None:
+            self.service.refuse("PICTURE_NOT_FOUND", 404)
+        return self._ready(row)
+
+    def _ready(self, row: Mapping[str, Any]) -> Attached:
+        return Attached(row, self._refusing(lambda: verified(bytes(row["data"]), row["sha256"])))
+
+    def discard(self, picture_id: str) -> None:
+        """Take back a picture that no question used. One that was asked about stays, as the question does."""
+        with self.service.sessions() as session:
+            row = store.picture(session, require_uuid(picture_id))
+            if row is None:
+                self.service.refuse("PICTURE_NOT_FOUND", 404)
+            self.service.conversation(session, row["conversation_id"], lock=True)
+            if store.picture_used(session, row["conversation_id"], row["id"]):
+                self.service.refuse("PICTURE_IS_PART_OF_A_QUESTION")
+            store.delete_picture(session, row["id"])
+
+    def load(self, conversation_id: str, picture_ids: Sequence[str]) -> tuple[Attached, ...]:
+        wanted = [require_uuid(item) for item in dict.fromkeys(picture_ids)]
+        if len(wanted) > MAX_PICTURES:
+            self.service.refuse("PICTURE_TOO_MANY", 422)
+        found = []
+        with self.service.sessions() as session:
+            for picture_id in wanted:
+                row = store.picture(session, picture_id)
+                if row is None or row["conversation_id"] != conversation_id:
+                    self.service.refuse("PICTURE_NOT_FOUND", 404)
+                found.append(row)
+        return tuple(self._ready(row) for row in found)
+
+    # -- which models --------------------------------------------------------------------------------------------------
+    def check_model(self, plan: CallPlan, pictures: Sequence[Attached]) -> None:
+        code = self.service.vision.of_plan(plan).refusal if pictures else None
+        if code is not None:
+            self.service.refuse(code)
+
+    def seeing(self, plans: Iterable[CallPlan], pictures: Sequence[Attached]) -> Iterable[CallPlan]:
+        return (plan for plan in plans if not pictures or self.service.vision.of_plan(plan).supported)
+
+
+def ids_of(question: Mapping[str, Any]) -> list[str]:
+    """The pictures a saved question was asked with."""
+    return [str(item["id"]) for item in (question.get("context") or {}).get("pictures") or ()]

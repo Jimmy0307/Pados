@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import os
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from contextlib import AbstractContextManager
 from typing import Any, NoReturn
 from uuid import uuid4
@@ -29,6 +29,7 @@ from pados.chat.generation import Generation, record_lost_call
 from pados.chat.history import Turn, sendable, turns_of
 from pados.chat.key_like import is_key_like
 from pados.chat.knowledge_source import Knowledge, KnowledgeSource, ProjectSources
+from pados.chat.pictures import Attached, ChatPictures, ids_of
 from pados.chat.prompt import Prompt, QuestionTooLong, build_prompt
 from pados.config import Settings
 from pados.control.product_errors import require_uuid
@@ -36,10 +37,12 @@ from pados.enterprise.classification import DataClassification, parse_classifica
 from pados.providers.execution_binding import ExecutionBindingRefused
 from pados.providers.setup import SetupError
 from pados.runtime_plane.capacity import reservation_book
+from pados.runtime_plane.calls import CallFailed
 from pados.runtime_plane.plan import CallPlan, ModelPlanner
 from pados.runtime_plane.reservations import ReservationBook, process_alive
 from pados.runtime_plane.spending_guard import SpendingGuard
 from pados.runtime_plane.suggestion import ModelSuggester
+from pados.runtime_plane.vision import VisionBook
 
 SessionScope = Callable[[Settings], AbstractContextManager[Session]]
 DISCLAIMER = "UNVERIFIED_MODEL_OUTPUT"
@@ -64,15 +67,17 @@ def _identity() -> tuple[int, float]:
 class ChatService:
     def __init__(self, settings: Settings, session_scope: SessionScope, *, planner: ModelPlanner | None = None,
                  source: ContextSource | None = None, knowledge: Knowledge | None = None,
-                 book: ReservationBook | None = None) -> None:
+                 book: ReservationBook | None = None, vision: VisionBook | None = None) -> None:
         self.settings = settings
         self._scope = session_scope
         self.planner = planner or ModelPlanner(settings)
-        files = ProjectMarkdownSource(self._root_path)
+        files = ProjectMarkdownSource(self.root_path)
         self.source: ContextSource = source or (
             files if knowledge is None else ProjectSources(files, KnowledgeSource(knowledge)))
         self.book = book or reservation_book(settings)
         self.spending = SpendingGuard(settings, self.sessions)
+        self.vision = vision or VisionBook(settings)
+        self.pictures = ChatPictures(self)
         self.offers = CloudOffers(self)
         self._live: dict[str, Generation] = {}
         self._starting: set[str] = set()  # saved, but its thread is not running yet
@@ -89,7 +94,7 @@ class ChatService:
             raise ChatRefused("PROJECT_NOT_FOUND", 404)
         return found
 
-    def _root_path(self, project_id: str) -> str:
+    def root_path(self, project_id: str) -> str:
         with self.sessions() as session:
             return str(self._project(session, project_id)["root_path"])
 
@@ -137,12 +142,29 @@ class ChatService:
             project = self._project(session, project_id)
         level = self._classification(project)
         try:
-            options = self.planner.options(project_id=project["id"], classification=level)
+            options = self._with_sight(self.planner.options(project_id=project["id"], classification=level))
         except ExecutionBindingRefused as exc:
             raise ChatRefused(exc.refusal.code, 503) from None
         except SetupError as exc:
             raise ChatRefused(exc.code, exc.status) from None
         return {"classification": level.value, "models": options}
+
+    def _with_sight(self, options: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Each usable model with what is known about it and pictures; the others are not asked."""
+        entries = {item.provider_id: item for item in self.planner.providers()} if any(o["usable"] for o in options) else {}
+        return [{**option, "pictures": self.vision.of(entries[option["provider_id"]], option["model"],
+                                                      option["model_ref"]).view()
+                 if option["usable"] and option["provider_id"] in entries else None} for option in options]
+
+    def check_pictures(self, project_id: str, provider_id: str, model_ref: str) -> dict[str, Any]:
+        """Send a made picture to one model that may answer in this project and keep whether it saw it."""
+        with self.sessions() as session:
+            project = self._project(session, project_id)
+        plan = self._plan({"provider_id": provider_id, "model_ref": model_ref}, project["id"], self._classification(project))
+        try:
+            return {"pictures": self.vision.check(plan, book=self.book, spending=self.spending).view()}
+        except CallFailed as exc:
+            raise ChatRefused(exc.code, 502) from None
 
     def suggest(self, project_id: str, *, task: str, context_tokens: int, interactive: bool) -> dict[str, Any]:
         """Which model on this computer suits this kind of question, with the reasons. The person chooses."""
@@ -218,15 +240,18 @@ class ChatService:
         return None if known is None else self.message(known)
 
     def start_approved(self, conversation_id: str, *, client_key: str, request: dict[str, Any], question: str,
-                       question_id: str | None, approval: Approval) -> dict[str, Any]:
+                       question_id: str | None, approval: Approval, pictures: Sequence[str] = ()) -> dict[str, Any]:
         """One question to the cloud model of an approved offer; only ``CloudOffers.approve`` calls this."""
         return self._start(conversation_id, client_key=client_key, request=request, question=question,
-                           question_id=question_id, approval=approval)
+                           question_id=question_id, approval=approval, pictures=pictures)
 
-    def ask(self, conversation_id: str, *, question: str, client_key: str, request: dict[str, Any]) -> dict[str, Any]:
-        """Save the question and start its answer. ``request`` holds provider_id, model_ref, mode, documents, fallback."""
+    def ask(self, conversation_id: str, *, question: str, client_key: str, request: dict[str, Any],
+            pictures: Sequence[str] = ()) -> dict[str, Any]:
+        """Save the question and start its answer. ``request`` holds provider_id, model_ref, mode, documents, fallback;
+        ``pictures`` are ids of pictures attached to this conversation."""
         self.check_question(question)
-        return self._start(conversation_id, client_key=client_key, request=request, question=question, question_id=None)
+        return self._start(conversation_id, client_key=client_key, request=request, question=question, question_id=None,
+                           pictures=pictures)
 
     def retry(self, message_id: str, *, client_key: str, request: dict[str, Any] | None = None) -> dict[str, Any]:
         """A new answer to the same question. The earlier answer stays as it is."""
@@ -241,10 +266,10 @@ class ChatService:
         if continuation.kind_of(asked):
             return self._summarize_again(asked, client_key, request or found["request"])
         return self._start(found["conversation_id"], client_key=client_key, request=request or found["request"],
-                           question=asked["content"], question_id=asked["id"])
+                           question=asked["content"], question_id=asked["id"], pictures=ids_of(asked))
 
     def builder(self, project_id: str, messages: list[dict[str, Any]], question_id: str | None, question: str,
-                request: dict[str, Any]) -> Build:
+                request: dict[str, Any], pictures: tuple[Attached, ...] = ()) -> Build:
         """Makes the prompt for a plan: each plan has its own window and its own permission for earlier turns. An offer
         for a cloud model and the call itself both come from here, so what is shown is what is sent."""
         summary, turns = continuation.carried(messages), turns_of(messages, before=question_id)
@@ -257,12 +282,12 @@ class ChatService:
                                 max_output=chosen.max_output_tokens, project_id=project_id,
                                 mode=request.get("mode") or OFF, documents=tuple(request.get("documents") or ()),
                                 knowledge_documents=tuple(request.get("knowledge_documents") or ()),
-                                classification=chosen.classification, retrieve=self.source.retrieve)
+                                classification=chosen.classification, retrieve=self.source.retrieve, pictures=pictures)
 
         return build
 
     def _start(self, conversation_id: str, *, client_key: str, request: dict[str, Any], question: str,
-               question_id: str | None, approval: Approval | None = None) -> dict[str, Any]:
+               question_id: str | None, approval: Approval | None = None, pictures: Sequence[str] = ()) -> dict[str, Any]:
         with self.sessions() as session:
             found = self.conversation(session, conversation_id)
             if (known := store.answer_for_key(session, found["id"], client_key)) is not None:
@@ -275,21 +300,24 @@ class ChatService:
                 raise ChatRefused("CHAT_CONVERSATION_FULL")
             if continuation.is_draft(continuation.carrier_of(messages)):
                 raise ChatRefused("CHAT_SUMMARY_NOT_USED")
+        shown = self.pictures.load(found["id"], pictures)
         plan = self._plan(request, found["project_id"], level)
-        build = self.builder(found["project_id"], messages, question_id, question, request)
+        self.pictures.check_model(plan, shown)
+        build = self.builder(found["project_id"], messages, question_id, question, request, shown)
         try:
             prompt = build(plan)
-        except QuestionTooLong:
-            raise ChatRefused("CHAT_QUESTION_TOO_LONG", 422) from None
+        except QuestionTooLong as exc:
+            raise ChatRefused(exc.code, 422) from None
         if approval is not None and content_digest(prompt) != approval.content:
             raise ChatRefused("CLOUD_OFFER_CHANGED")
         message_id = str(uuid4())
         generation = Generation(message_id, found["project_id"], plan, prompt, build,
-                                lambda failed: self._fallbacks(failed, found["project_id"], request),
+                                lambda failed: self.pictures.seeing(
+                                    self._fallbacks(failed, found["project_id"], request), shown),
                                 self.sessions, self.book, self._still_permitted, self.spending)
         try:
             self._begin(generation, lambda: self._save(message_id, found["id"], client_key, request, question, question_id,
-                                                       plan, prompt, approval))
+                                                       plan, prompt, approval, shown))
         except ChatRefused:
             if (known := self._same_request(found["id"], client_key)) is None:
                 raise
@@ -441,11 +469,15 @@ class ChatService:
                 yield plan
 
     def _save(self, message_id: str, conversation_id: str, client_key: str, request: dict[str, Any], question: str,
-              question_id: str | None, plan: CallPlan, prompt: Prompt, approval: Approval | None) -> None:
+              question_id: str | None, plan: CallPlan, prompt: Prompt, approval: Approval | None,
+              pictures: Sequence[Attached] = ()) -> None:
         try:
             with self.sessions() as session:
                 self.conversation(session, conversation_id, lock=True)
-                asked = question_id or store.add_question(session, conversation_id, question, client_key)
+                context = {"pictures": [item.view() for item in pictures]} if pictures else None
+                if not store.pictures_there(session, conversation_id, [item.row["id"] for item in pictures]):
+                    raise ChatRefused("PICTURE_NOT_FOUND", 404)  # taken back in another tab since it was read
+                asked = question_id or store.add_question(session, conversation_id, question, client_key, context)
                 store.add_answer(session, conversation_id, message_id=message_id, question_id=asked, request=request,
                                  model={**plan.view(), **({"escalation": approval.view()} if approval else {})},
                                  context=prompt.context, owner=self._owner,

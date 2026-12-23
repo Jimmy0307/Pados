@@ -27,7 +27,7 @@ from pados.web import WEB_VERSION
 MAX_PAGE_SIZE = 100
 PUBLIC_SCHEMA = "public"
 # The explorer asks for no credential, so it never shows conversations, which can quote classified documents, or who signed in.
-PROTECTED_TABLES = frozenset({"chat_conversations", "chat_messages", "identity_audit_events"})
+PROTECTED_TABLES = frozenset({"chat_conversations", "chat_messages", "chat_pictures", "identity_audit_events"})
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _SECRET_NAME = re.compile(
     r"(?:password|passwd|secret|api[_-]?key|credential|connection[_-]?string|private[_-]?key|(?:^|[_-])token(?:$|[_-]))",

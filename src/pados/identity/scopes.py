@@ -71,6 +71,8 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/chat/messages/{message_id}/stream",  # a view of a saved answer
     "/control/chat/model-suggestion",  # a suggestion with its reasons; changes nothing
     "/control/chat/models",
+    "/control/chat/picture-files",  # names and sizes of the picture files in the project folder
+    "/control/chat/pictures/{picture_id}",  # a picture of a conversation the browser may read
     "/control/exclusive-inference",  # the running session and what to type; starting it has no route at all
     "/control/exclusive-inference/preflight",  # the check only; other programs of the computer appear as one number
     "/control/health",  # no control_auth at all (public); listed so the UI contract is complete
@@ -166,9 +168,13 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/chat/conversations/{conversation_id}/cloud-approval",  # one question, only to an already authorized model
     "/control/chat/conversations/{conversation_id}/cloud-offer",  # shows what an approval would send; sends nothing
     "/control/chat/conversations/{conversation_id}/messages",
+    "/control/chat/conversations/{conversation_id}/picture-files",  # copies one picture file of the project
+    "/control/chat/conversations/{conversation_id}/pictures",
     "/control/chat/conversations/{conversation_id}/summary",  # what the person read becomes its start, once
     "/control/chat/messages/{message_id}/cancel",
     "/control/chat/messages/{message_id}/retry",
+    "/control/chat/picture-check",  # one made picture, only to an already authorized model, within the spending limit
+    "/control/chat/pictures/{picture_id}/discard",  # only a picture that no question used
     "/control/jobs/{job_id}/cancel",
     "/control/loops",
     "/control/loops/{loop_id}/cancel",

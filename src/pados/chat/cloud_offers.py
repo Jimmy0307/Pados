@@ -13,6 +13,7 @@ from pados.chat.escalation import (
     FAILURES_NEEDED,
     LEAVES_AT_MOST,
     NO_LOCAL_MODEL,
+    NO_LOCAL_SIGHT,
     NOT_GOOD_ENOUGH,
     REPEATED_FAILURE,
     WINDOW_TOO_SMALL,
@@ -22,6 +23,7 @@ from pados.chat.escalation import (
     may_leave,
     offer_view,
 )
+from pados.chat.pictures import Attached, ids_of
 from pados.chat.prompt import Prompt, QuestionTooLong
 from pados.control.product_errors import require_uuid
 from pados.enterprise.classification import DataClassification
@@ -54,15 +56,24 @@ class Reading:
     digests: Mapping[str, str] = field(default_factory=dict)  # by offer id, of the text it would send
 
 
+@dataclass(frozen=True)
+class _Plans:
+    local: list[CallPlan]
+    gateways: list[CallPlan]
+    refused: list[dict[str, str]]  # why each other local model can not be used
+    blind_local: bool = False  # a local model may answer here, but can not take the pictures
+    blind_gateway: bool = False
+
+
 class CloudOffers:
     def __init__(self, service: ChatService) -> None:
         self.service = service
 
-    def _plans(self, project_id: str, level: DataClassification) -> tuple[list[CallPlan], list[CallPlan], list[dict[str, str]]]:
-        """Usable local plans, usable gateway plans, and why each other local model can not be used."""
+    def _plans(self, project_id: str, level: DataClassification, pictures: tuple[Attached, ...]) -> _Plans:
         local: list[CallPlan] = []
         gateways: list[CallPlan] = []
-        refused = []
+        refused: list[dict[str, str]] = []
+        blind = {True: False, False: False}  # by "is a gateway"
         for candidate in self.service.planner.candidates():
             try:
                 plan = self.service.planner.plan(candidate, project_id=project_id, classification=level)
@@ -70,12 +81,18 @@ class CloudOffers:
                 if candidate.provider.kind != "enterprise_gateway":
                     refused.append({"model": candidate.model, "code": exc.refusal.code})
                 continue
+            code = self.service.vision.of_plan(plan).refusal if pictures else None
+            if code is not None:
+                blind[plan.bound is None] = True
+                refused += [{"model": plan.model, "code": code}] if plan.bound is not None else []
+                continue
             (gateways if plan.bound is None else local).append(plan)
-        return local, gateways, refused
+        return _Plans(local, gateways, refused, blind[False], blind[True])
 
     @staticmethod
-    def _reasons(local: list[CallPlan], build: Build, failures: int, task: str | None) -> tuple[str, ...]:
-        found = [] if local else [NO_LOCAL_MODEL]
+    def _reasons(plans: _Plans, build: Build, failures: int, task: str | None) -> tuple[str, ...]:
+        local = plans.local
+        found = [] if local else [NO_LOCAL_SIGHT if plans.blind_local else NO_LOCAL_MODEL]
         if local:
             whole = False
             for plan in local:
@@ -112,7 +129,7 @@ class CloudOffers:
         with self.service.sessions() as session:
             first = (store.message(session, wanted) or {}).get("request") or {}
         kept = {"mode": first.get("mode"), "documents": first.get("documents"),
-                "knowledge_documents": first.get("knowledge_documents")}
+                "knowledge_documents": first.get("knowledge_documents"), "pictures": ids_of(asked)}
         return found, level, messages, asked["content"], asked["id"], kept
 
     def _read(self, conversation_id: str, request: dict[str, Any]) -> Reading:
@@ -123,15 +140,16 @@ class CloudOffers:
                                 "highest_that_may_leave": LEAVES_AT_MOST.value}
         if not may_leave(level):  # before anything about a gateway is looked at
             return Reading({**view, "refusal": "CLASSIFICATION_STAYS_LOCAL"}, question, question_id, request)
-        local, gateways, refused = self._plans(found["project_id"], level)
-        build = self.service.builder(found["project_id"], messages, question_id, question, request)
-        reasons = self._reasons(local, build, failed_locally(messages, question_id), request.get("task"))
-        view = {**view, "reasons": list(reasons), "local": refused}
+        pictures = self.service.pictures.load(found["id"], request.get("pictures") or ())
+        plans = self._plans(found["project_id"], level, pictures)
+        build = self.service.builder(found["project_id"], messages, question_id, question, request, pictures)
+        reasons = self._reasons(plans, build, failed_locally(messages, question_id), request.get("task"))
+        view = {**view, "reasons": list(reasons), "local": plans.refused}
         if not reasons:
             return Reading({**view, "refusal": "LOCAL_MODEL_CAN_ANSWER"}, question, question_id, request)
         digests: dict[str, str] = {}
         offers = []
-        for plan in gateways:
+        for plan in plans.gateways:
             try:
                 prompt = build(plan)
             except QuestionTooLong:
@@ -139,7 +157,8 @@ class CloudOffers:
             offer = offer_view(plan, prompt, reasons, self.service.spending)
             digests[offer["offer_id"]] = content_digest(prompt)
             offers.append(offer)
-        refusal = None if offers else "NO_CLOUD_MODEL_FITS" if gateways else "NO_AUTHORIZED_CLOUD_MODEL"
+        refusal = None if offers else "NO_CLOUD_MODEL_FITS" if plans.gateways else \
+            "NO_CLOUD_MODEL_KNOWN_TO_SEE" if plans.blind_gateway else "NO_AUTHORIZED_CLOUD_MODEL"
         return Reading({**view, "offers": offers, "refusal": refusal}, question, question_id, request, digests)
 
     def _checked(self, conversation_id: str, request: dict[str, Any]) -> Reading:
@@ -171,7 +190,7 @@ class CloudOffers:
                   "documents": list(found.request.get("documents") or ()),
                   "knowledge_documents": list(found.request.get("knowledge_documents") or ()), "fallback": False}
         return self.service.start_approved(conversation_id, client_key=client_key, request=chosen, question=found.question,
-                                           question_id=found.question_id,
+                                           question_id=found.question_id, pictures=found.request.get("pictures") or (),
                                            approval=Approval(offer_id, tuple(found.view["reasons"]), found.digests[offer_id]))
 
     def _audit(self, conversation_id: str, offer: dict[str, Any], view: dict[str, Any], digest: str) -> None:
@@ -180,6 +199,7 @@ class CloudOffers:
                  "model_ref": offer["model_ref"], "destination": offer["destination"], "reasons": view["reasons"],
                  "classification": view["classification"], "content_sha256": digest,
                  "estimated_tokens": offer["leaves"]["estimated_tokens"], "documents": len(offer["leaves"]["documents"]),
+                 "pictures": len(offer["leaves"]["pictures"]),
                  "most_cost": offer["cost"]["most"], "currency": offer["cost"]["currency"]}
         try:
             with self.service.sessions() as session:

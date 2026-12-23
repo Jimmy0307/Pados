@@ -193,6 +193,10 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     ("POST", "/control/chat/conversations/{conversation_id}/cloud-approval"): _KEY,  # one approval, one call
     ("POST", "/control/chat/conversations/{conversation_id}/continue"): _KEY,
     ("POST", "/control/chat/conversations/{conversation_id}/summary"): _STATE,  # once; the same text again changes nothing
+    ("POST", "/control/chat/conversations/{conversation_id}/pictures"): _STATE,  # the same picture again is the same row
+    ("POST", "/control/chat/conversations/{conversation_id}/picture-files"): _STATE,
+    ("POST", "/control/chat/pictures/{picture_id}/discard"): _STATE,
+    ("POST", "/control/chat/picture-check"): _RECONCILE,  # each check asks the model again
     ("POST", "/control/chat/messages/{message_id}/cancel"): _STATE,
     ("POST", "/control/chat/messages/{message_id}/retry"): _KEY,
     # A limit is one value per gateway: the same limit again, or removing one that is gone, changes nothing.
