@@ -8,6 +8,7 @@ import { useFormatDate } from "./i18n/page-locale";
 import { loadEvidence } from "./product-api";
 import { useLoad } from "./product-load";
 import { Disabled, Empty, Loading, Section } from "./product-ui";
+import { routeHash } from "./router";
 import { RunActions } from "./run-actions";
 import { factoryRun, factoryRuns, liveRuns } from "./work-api";
 import type { FactoryRun, RunRow } from "./work-types";
@@ -108,6 +109,7 @@ function FactoryCard({ run, auth }: { run: FactoryRun; auth: ControlAuth }): Rea
     {run.status !== "UNREADABLE" && <dl className="work-facts"><div><dt>{t("monitor.factory.tasks")}</dt><dd>{run.tasks_done ?? 0} / {run.tasks.length}</dd></div>
       <div><dt>{t("monitor.factory.calls")}</dt><dd>{run.agent_calls ?? 0}</dd></div><div><dt>{t("monitor.last")}</dt><dd>{date(run.last_activity_at)}</dd></div></dl>}
     {run.command && <p className="control-muted">{t("monitor.factory.continue")} <code className="work-command">{run.command}</code></p>}
+    {run.status !== "UNREADABLE" && <p><a href={routeHash({ page: "factory", run: run.id })}>{t("factory.openPage")}</a></p>}
     {run.decisions.length > 0 && <p className="work-note">{t("monitor.factory.waits", { count: run.decisions.length })}</p>}
     <details className="product-receipts" onToggle={(event) => setOpen(event.currentTarget.open)}><summary>{t("monitor.factory.more")}</summary>
       {detail.loading && <Loading />}
