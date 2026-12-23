@@ -30,7 +30,7 @@ from pados.control import service as control_service
 from pados.control.product_errors import ProductControlError
 from pados.control.project_documents import atomic_write, encode_content
 from pados.memory import service as memory_service
-from pados.memory.security import contains_secret
+from pados.memory.security import holds_credential
 
 PROJECT_NAME_MAX = 120
 PROJECT_DESCRIPTION_MAX = 2000
@@ -65,7 +65,7 @@ def validate_request(payload: ProjectCreate) -> tuple[str, str, str]:
     classification = payload.classification.strip().lower()
     if classification not in CLASSIFICATIONS:
         raise ProductControlError("PROJECT_CLASSIFICATION_INVALID", 422)
-    if contains_secret(name) or contains_secret(description):
+    if holds_credential(name) or holds_credential(description):
         raise ProductControlError("PROJECT_CONTENT_REJECTED", 422)
     return name, description, classification
 

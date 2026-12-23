@@ -179,8 +179,9 @@ INVENTORY: tuple[PersistencePoint, ...] = (
         may_hold_prohibited=True, risks=(_P.DUPLICATED_PROVIDER_CONTEXT,),
         findings=(
             "OBJECT_STORE_RUN_CONTEXT: ProductLoopService._run_context_payload persists the caller's "
-            "request.context as 'bounded_context' in a content-addressed run-context object; it is bounded "
-            "by the request schema but not passed through assert_minimized.",
+            "request.context as 'bounded_context' in a content-addressed run-context object. A context that is "
+            "not minimized is refused before the run exists, and credential shapes are redacted in the stored copy "
+            "(pados.product_loop.context_guard).",
         ),
     ),
     PersistencePoint(

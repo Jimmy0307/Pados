@@ -56,7 +56,7 @@ from typing import Any
 
 from pados.control.product_errors import ProductControlError
 from pados.identity.fs_security import StoreInsecure, make_private_directory
-from pados.memory.security import contains_secret
+from pados.memory.security import holds_credential
 
 DOCUMENT_MAX_BYTES = 256 * 1024
 LIST_MAX_ENTRIES = 200
@@ -142,7 +142,7 @@ def encode_content(content: str) -> bytes:
         raise ProductControlError("DOCUMENT_ENCODING_INVALID", 422) from exc
     if len(data) > DOCUMENT_MAX_BYTES:
         raise ProductControlError("DOCUMENT_TOO_LARGE", 413)
-    if contains_secret(content):
+    if holds_credential(content):
         raise ProductControlError("DOCUMENT_CONTENT_REJECTED", 422)
     return data
 
