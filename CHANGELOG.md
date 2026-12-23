@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### AI runtimes, model management and AI Chat (branch `inc2/runtime`)
+
+- **AI Chat** in the Control Center: conversations about a project with a model authorized for it, streamed, with stop,
+  reload, ask again, project documents as context, checked references and a usage record per answer. Answers are
+  unverified model output; the chat cannot start work. "Create a work request" opens a draft for the person.
+- **Models** page and `pados model measure`: any discovered local model can be measured; the page shows the exact next
+  step. Authorizing still needs a person at the terminal. New `pados model authorize-gateway`.
+- llama.cpp and OpenAI-compatible servers are governed runtimes. `pados runtime configure | start | stop | status` runs
+  a llama.cpp server; PADOS stops only what it started.
+- Connections can be added and removed in the Control Center (control token only; removal is refused while in use).
+- Model calls reserve the GPU across processes, with a bounded queue. New settings `PADOS_MODEL_QUEUE_LENGTH`,
+  `PADOS_MODEL_QUEUE_WAIT_SECONDS`, `PADOS_CHAT_TIMEOUT_SECONDS`.
+- **AI capacity & usage** page. A cost appears only for a price that you entered.
+- Exclusive Inference Mode accepts split GGUF files, verifies every part, and refuses a model that does not fit into the
+  available memory (`MODEL_DOES_NOT_FIT`).
+- Operational database migration `20261223_0022` (additive). Back up that database, then run
+  `alembic upgrade 20261223_0022` on it before the first start.
+
 ### Final convergence sprint 2026-12-23 (branch `feat/final-convergence-sprint-20261223`)
 
 - Development factory (`pados factory draft | show | start | run | status | decide`): a local model drafts a plan, a

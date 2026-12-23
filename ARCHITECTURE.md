@@ -80,6 +80,10 @@ GitHub Actions use ephemeral hosted runners, have no persistent Home Base access
 
 A measured capability is `MODEL x RUNTIME x DEVICE x EXECUTION CONFIG x EVIDENCE`, never an unconditioned model property. The measured execution gate binds the execution configuration a capability was measured under and fails closed on any missing, inconsistent, incompatible or unverifiable setting (`docs/architecture/MEASURED_CAPABILITY_EXECUTION_CONTRACT.md`). Physical hardware acceptance is a separate, independently verified evidence artifact; CI never mocks it (`docs/supply_chain/HARDWARE_ACCEPTANCE_EVIDENCE.md`).
 
+## AI Runtime Plane and AI Chat
+
+`pados.runtime_plane` sits on the existing provider setup, measured catalog and compute-node registrations; it adds no provider registry and no router. A call is planned from an authorized model, reserves GPU and memory in one file shared by all PADOS processes, runs with a timeout, a cancel signal, a circuit breaker and one bounded retry, and leaves a usage record (`MEASURED`, `ESTIMATED` or `UNKNOWN`). A fallback model needs its own authorization for the same project and classification. `pados.chat` stores conversations and streams answers; it offers the model no tool and calls no writer of work, approvals, memory or documents. Measuring and authorizing a model have no HTTP route. Operator document: `docs/local-intelligence/AI_RUNTIME_AND_CHAT.md`.
+
 ## Enterprise Interop
 
 PADOS has been informed by and validated against real-world enterprise local-AI and structured problem-solving deployments. Interop follows two generic patterns. Neither one grants authority to an external system:

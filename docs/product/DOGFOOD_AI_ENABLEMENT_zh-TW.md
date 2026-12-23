@@ -173,6 +173,9 @@ PADOS_CHAT_MODEL=qwen3:8b
 
 ## 6. 專案範圍與資料分級 — **使用者環境尚未完成**
 
+> 2026-12-23 補充：**AI 對話** 會讀取專案自己的分級，並只接受註冊允許該分級的模型；分級無法辨識時不會送出任何內容。
+> 下面「一律以 `INTERNAL` 提出」只適用於 worker 呼叫。
+
 - **範圍：** 由第 4 步註冊的 `project_ids` 決定。只列 Dogfood 專案的 id，其他專案就不能使用這個模型。
 - **分級：** 分級順序是 `PUBLIC` < `INTERNAL` < `CONFIDENTIAL` < `RESTRICTED`。本機模型的呼叫一律以 `INTERNAL`、
   `LOCAL_ONLY`（只在本機）提出授權請求，不讀取專案自己的分級（`src/pados/providers/execution_binding.py`）。所以註冊的
