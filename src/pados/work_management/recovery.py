@@ -4,6 +4,9 @@
 ``actions`` are the routes that exist and that this state accepts. ``advice`` is a closed code the page explains; it
 is there also when there is nothing to press, so an item never ends in a dead end. Whatever a person does here goes
 through the ordinary governed route; nothing is repaired by reading this list.
+
+``severity`` UNKNOWN is not a problem: a factory run that is not finished may have stopped, or somebody may be working
+on it at a terminal, and the server cannot tell which.
 """
 from __future__ import annotations
 
@@ -20,12 +23,17 @@ from pados.work_management.runs import list_runs
 RECENT_DAYS = 14
 _WAITING = {"PAUSED", "WAITING_HUMAN", "FAILED_RECOVERABLE", "BLOCKED"}
 _ENDED_BADLY = {"FAILED_TERMINAL", "TIMED_OUT", "PARTIALLY_COMPLETED"}
+_JOB_ENDED_BADLY = {"FAILED", "TIMED_OUT"}
 
 _REPLACED = """
     SELECT l.id::text AS id FROM task_loops l WHERE l.status = ANY(:ended) AND (
       l.completed_at < now() - make_interval(days => :days)
       OR EXISTS (SELECT 1 FROM project_plans old JOIN project_plans new ON new.supersedes_plan_id = old.id
                  WHERE old.task_graph->>'request_id' = l.request_id::text))"""
+
+_OLD_JOBS = """
+    SELECT id::text AS id FROM worker_jobs WHERE status = ANY(:ended)
+      AND COALESCE(completed_at, queued_at) < now() - make_interval(days => :days)"""
 
 _STALE_APPROVALS = """
     SELECT p.id::text AS id, g.project_id::text AS project_id, pr.name AS project_name, g.objective,
@@ -59,7 +67,7 @@ def _from_job(run: dict[str, Any]) -> dict[str, Any]:
 def _from_factory(run: dict[str, Any]) -> dict[str, Any]:
     unreadable = run["status"] == "UNREADABLE"
     return {**run, "project_id": None, "objective": run.get("goal") or run["id"], "actions": [],
-            "severity": "FAILED" if unreadable else "BLOCKED",
+            "severity": "FAILED" if unreadable else "UNKNOWN",
             "code": "RUN_STATE_UNREADABLE" if unreadable else run["status"],
             "advice": "FACTORY_FILES_DAMAGED" if unreadable else "FACTORY_TERMINAL"}
 
@@ -69,13 +77,17 @@ def recovery_items(session: Session, factory: Path | None, project_id: str | Non
     old = {row["id"] for row in rows(session, _REPLACED, {"ended": sorted(_ENDED_BADLY), "days": RECENT_DAYS})}
     items = [_from_loop(run) for run in found["loops"]
              if run["stale"] or run["status"] in _WAITING or (run["status"] in _ENDED_BADLY and run["id"] not in old)]
-    items += [_from_job(run) for run in found["jobs"] if run["stale"] or run["status"] in {"FAILED", "TIMED_OUT",
-                                                                                          "BLOCKED"}]
+    old_jobs = {row["id"] for row in rows(session, _OLD_JOBS, {"ended": sorted(_JOB_ENDED_BADLY), "days": RECENT_DAYS})}
+    items += [_from_job(run) for run in found["jobs"] if run["stale"] or run["status"] == "BLOCKED"
+              or (run["status"] in _JOB_ENDED_BADLY and run["id"] not in old_jobs)]
     items += [{**row, "kind": "PLAN", "status": "APPROVAL_EXPIRED", "code": "APPROVAL_EXPIRED", "reason": None,
                "severity": "BLOCKED", "actions": [], "advice": "NEW_PLAN"}
               for row in rows(session, _STALE_APPROVALS, {"project": project_id})]
+    truncated = found["truncated"]
     if project_id is None:
-        items += [_from_factory(run) for run in list_factory_runs(factory)["runs"]
+        factory_runs = list_factory_runs(factory)
+        truncated = truncated or factory_runs["truncated"]
+        items += [_from_factory(run) for run in factory_runs["runs"]
                   if run["status"] in {"UNREADABLE", "STOPPED_OR_WORKING"}]
     return {"projection": "pados.work.recovery.v1", "authority": "PROJECTION_ONLY", "items": items,
-            "truncated": found["truncated"], "recent_days": RECENT_DAYS}
+            "truncated": truncated, "recent_days": RECENT_DAYS}
