@@ -1,13 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 from pados.config import Settings
 from pados.providers.base import LLMProvider
-from pados.providers.claude_adapter import ClaudeAdapter
-from pados.providers.codex_adapter import CodexAdapter
 from pados.providers.execution_binding import (
     MEASURED_EXECUTION_INTENT_REQUIRED,
     ExecutionIntent,
     refuse,
-    resolve_bound_execution,
 )
 from pados.providers.mock import MockProvider
 from pados.providers.ollama import MeasuredChatProvider
@@ -47,20 +44,16 @@ def check_chat_provider_configured(settings: Settings, *, allow_mock: bool = Fal
 def build_chat_provider(settings: Settings, *, allow_mock: bool = False, intent: ExecutionIntent | None = None,
                         project_id: str | None = None) -> LLMProvider:
     """The chat provider for ``settings``. A local model is returned only under a measured execution binding
-    for ``intent`` in ``project_id`` (``ExecutionBindingRefused`` otherwise); there is no unbound fallback."""
+    for ``intent`` in ``project_id`` (``ExecutionBindingRefused`` otherwise). When it can not answer, another
+    model may, under its own binding (``pados.runtime_plane.governed``); there is no unbound fallback."""
     check_chat_provider_configured(settings, allow_mock=allow_mock)
     if settings.chat_provider.lower() == "mock":
         return MockProvider()
     if intent is None or not project_id:
         raise refuse(MEASURED_EXECUTION_INTENT_REQUIRED)
     from pados.runtime_plane.capacity import reservation_book  # local import: the runtime plane builds on this package
+    from pados.runtime_plane.governed import choose
 
-    return MeasuredChatProvider(resolve_bound_execution(settings, intent, project_id=project_id),
-                                reservations=reservation_book(settings))
-
-
-def disabled_provider_health() -> list[dict[str, str]]:
-    return [
-        {"provider": "codex", **CodexAdapter().healthcheck_sync()},
-        {"provider": "claude", **ClaudeAdapter().healthcheck_sync()},
-    ]
+    chosen = choose(settings, intent, project_id)
+    return MeasuredChatProvider(chosen.bound, reservations=reservation_book(settings), alternatives=chosen.alternatives,
+                                fallback_from=chosen.fallback_from, chosen_by=chosen.chosen_by)

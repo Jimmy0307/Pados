@@ -15,6 +15,8 @@ SESSION SCOPES (as enforced by ``src/pados/identity/scopes.py``; least privilege
   POST /control/providers/{provider_id}/disable                  -> allowed for sessions (only narrows)
   PUT  /control/providers/{provider_id}, POST .../enable         -> control token only (an endpoint or contract edit,
                                                                      or lifting a restriction the operator set)
+  POST /control/provider-templates/openai-compatible             -> control token only (names a new address on the
+                                                                     internet and the key that is sent to it)
   DELETE /control/providers/{provider_id}                        -> control token only (destroys configuration); refused
                                                                      with PROVIDER_IN_USE while an authorization, a
                                                                      running call or a server PADOS started needs it
@@ -31,6 +33,7 @@ from pados.config import Settings
 from pados.enterprise.classification import DataClassification
 from pados.logging_config import get_logger
 from pados.providers.diagnostics import DETECTED_ID, ProviderDiagnostics
+from pados.providers.gateway_template import OutputField, PublicApi, create
 from pados.providers.setup import (
     ProviderKind,
     Requirement,
@@ -73,6 +76,26 @@ class RevisionGuard(BaseModel):
     expected_revision: int = Field(ge=0)
 
 
+class CloudApi(BaseModel):
+    """An OpenAI-compatible public API. ``auth_env`` is the NAME of the environment variable with the key; its form is
+    checked by the handler, so that a key typed there by mistake is not repeated in a validation message."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: int = Field(ge=0)
+    provider_id: str = Field(max_length=40)
+    display_name: str = Field(default="", max_length=80)
+    base_url: str = Field(max_length=2000)
+    auth_env: str = Field(max_length=2000)
+    context_tokens: int = Field(ge=1024, le=2_000_000)
+    max_output_tokens: int = Field(default=1024, ge=1, le=32_768)
+    output_field: OutputField = "max_tokens"
+    send_temperature: bool = True
+    max_classification: DataClassification = DataClassification.PUBLIC
+    project_ids: list[str] = Field(default_factory=list, max_length=64)
+    timeout_seconds: int = Field(default=60, ge=5, le=600)
+
+
 class DiagnosticsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -105,6 +128,17 @@ def register_provider_routes(app: FastAPI, settings: Settings, *, control_auth: 
     @app.get("/control/providers/{provider_id}")
     def control_provider(provider_id: str, _: ControlAuth) -> object:
         return run(lambda: {"status": "ok", "provider": one(provider_id)})
+
+    @app.post("/control/provider-templates/openai-compatible")
+    def control_provider_template(payload: CloudApi, _: ControlAuth) -> object:
+        def _create() -> dict[str, Any]:
+            fields = payload.model_dump(exclude={"expected_revision", "project_ids"})
+            updated = create(service.store, PublicApi(**fields, project_ids=tuple(payload.project_ids)),
+                             expected_revision=payload.expected_revision)
+            _LOG.info("providers.cloud_template_created", provider_id=payload.provider_id, revision=updated.revision)
+            return {"status": "ok", "setup_revision": updated.revision, "provider": one(payload.provider_id)}
+
+        return run(_create)
 
     @app.post("/control/providers/{provider_id}/diagnostics")
     def control_provider_diagnostics(provider_id: str, payload: DiagnosticsRequest, _: ControlAuth) -> object:

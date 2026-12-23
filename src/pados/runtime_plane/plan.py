@@ -24,6 +24,7 @@ from pados.compute_node.registry import NodeRegistration, NodeRegistry
 from pados.compute_node.streaming import STREAMING_FAMILIES
 from pados.config import Settings
 from pados.enterprise.classification import DataClassification
+from pados.exclusive_inference.live import running_model
 from pados.local_intelligence.catalog_store import CatalogStoreError, ModelCatalogStore
 from pados.local_intelligence.declared_identity import identity_basis
 from pados.local_intelligence.runtimes import loopback_endpoint
@@ -35,6 +36,8 @@ from pados.providers.execution_binding import (
     PROVIDER_CLASSIFICATION_NOT_ADMITTED,
     PROVIDER_DISABLED,
     PROVIDER_PROJECT_NOT_IN_SCOPE,
+    INTENT_REQUIREMENTS,
+    REQUEST_CLASSIFICATION,
     BoundExecution,
     ExecutionBindingRefused,
     ExecutionIntent,
@@ -42,8 +45,9 @@ from pados.providers.execution_binding import (
     resolve_bound_execution,
     selection_of,
 )
-from pados.providers.setup import GATEWAY_KIND, ProviderSettings, ProvidersSetupStore
-from pados.resources.capability_profile import ModelCapabilityProfile
+from pados.providers.setup import GATEWAY_KIND, SESSION_PROVIDER_ID, ProviderSettings, ProvidersSetupStore
+from pados.resources.capability_profile import MeasuredCapability, ModelCapabilityProfile
+from pados.runtime_plane.suitability import Suitability, suitability
 
 GATEWAY_CONTRACT_INVALID = "GATEWAY_CONTRACT_INVALID"
 MODEL_NOT_OFFERED = "MODEL_NOT_OFFERED"
@@ -131,33 +135,77 @@ class ModelPlanner:
                 found += [Candidate(item, ref[len(prefix):].rsplit("@", 1)[0], ref) for ref in sorted(refs)]
             else:
                 found += [Candidate(item, p.artifact.artifact_ref, p.artifact.model_ref) for p in profiles
-                          if p.artifact.runtime_family == item.kind]
+                          if p.artifact.runtime_family == item.kind and self._may_serve(item, p.artifact.artifact_ref)]
         return found
+
+    @staticmethod
+    def _may_serve(item: ProviderSettings, model: str) -> bool:
+        """An exclusive session serves one model; the others of its kind are not behind it."""
+        if item.provider_id != SESSION_PROVIDER_ID:
+            return True
+        served = running_model()
+        return served is not None and served.model == model
 
     def plan(self, candidate: Candidate, *, project_id: str, classification: DataClassification) -> CallPlan:
         """The call this candidate may make, or ``ExecutionBindingRefused`` with a closed code."""
         item = candidate.provider
+        self._check_owner(item, project_id, classification)
+        if item.kind == GATEWAY_KIND:
+            return self._gateway_plan(candidate, project_id, classification)
+        bound = self._bind(candidate, ExecutionIntent.TEXT_CHAT, project_id=project_id, classification=classification,
+                           timeout_seconds=self.settings.chat_timeout_seconds)
+        return CallPlan(item, bound.runtime_ref, bound.model_ref, bound.execution.context_window,
+                        min(bound.execution.max_output_tokens, item.limits.max_output_tokens), classification,
+                        bound=bound)
+
+    @staticmethod
+    def _check_owner(item: ProviderSettings, project_id: str, classification: DataClassification) -> None:
         if not item.enabled:
             raise refuse(PROVIDER_DISABLED, (item.provider_id,))
         if not item.admits_project(project_id):
             raise refuse(PROVIDER_PROJECT_NOT_IN_SCOPE, (item.provider_id,))
         if not item.max_classification.permits(classification):
             raise refuse(PROVIDER_CLASSIFICATION_NOT_ADMITTED, (item.provider_id,))
-        if item.kind == GATEWAY_KIND:
-            return self._gateway_plan(candidate, project_id, classification)
+
+    def _bind(self, candidate: Candidate, intent: ExecutionIntent, *, project_id: str,
+              classification: DataClassification, timeout_seconds: int) -> BoundExecution:
+        item = candidate.provider
         if item.kind not in STREAMING_FAMILIES:
             raise refuse(MODEL_NOT_OFFERED, (item.kind,))
         if loopback_endpoint(item.endpoint or "") is None:  # the authorization says "on this computer only"
             raise refuse(MODEL_ENDPOINT_NOT_LOCAL, (item.provider_id,))
         if not _registrations(self.settings):
             raise refuse(MODEL_NOT_AUTHORIZED, (item.provider_id,))
-        selection = selection_of(item, candidate.model, timeout_seconds=self.settings.chat_timeout_seconds,
-                                 model_ref=candidate.model_ref)
-        bound = resolve_bound_execution(self.settings, ExecutionIntent.TEXT_CHAT, project_id=project_id,
-                                        selection=selection, classification=classification)
-        return CallPlan(item, bound.runtime_ref, bound.model_ref, bound.execution.context_window,
-                        min(bound.execution.max_output_tokens, item.limits.max_output_tokens), classification,
-                        bound=bound)
+        selection = selection_of(item, candidate.model, timeout_seconds=timeout_seconds, model_ref=candidate.model_ref)
+        return resolve_bound_execution(self.settings, intent, project_id=project_id, selection=selection,
+                                       classification=classification)
+
+    def suitability_of(self, bound: BoundExecution, needed: Iterable[MeasuredCapability]) -> Suitability | None:
+        """Where a bound model stands in the fixed order; None when its measurement is not registered any more."""
+        profile = next((p for p in _profiles(self.settings) if p.profile_id == bound.profile_id), None)
+        if profile is None:
+            return None
+        return suitability(profile, needed, provider_id=bound.selection.provider_id if bound.selection else "",
+                           resident=bound.model_resident, free_gpu_mib=bound.free_gpu_mib)
+
+    def _order(self, bound: BoundExecution) -> tuple[object, ...]:
+        found = self.suitability_of(bound, (floor.capability for floor in INTENT_REQUIREMENTS[bound.intent].floors))
+        return (True, bound.model_ref) if found is None else (False, *found.order)
+
+    def local_bindings(self, intent: ExecutionIntent, *, project_id: str,
+                       classification: DataClassification = REQUEST_CLASSIFICATION) -> list[BoundExecution]:
+        """Every model on this computer that may do ``intent`` for the project now, the most suitable first."""
+        found = []
+        for candidate in self.candidates():
+            if candidate.provider.kind == GATEWAY_KIND:
+                continue
+            try:
+                self._check_owner(candidate.provider, project_id, classification)
+                found.append(self._bind(candidate, intent, project_id=project_id, classification=classification,
+                                        timeout_seconds=self.settings.local_inference_timeout_seconds))
+            except ExecutionBindingRefused:
+                continue
+        return sorted(found, key=self._order)
 
     def _gateway_plan(self, candidate: Candidate, project_id: str, classification: DataClassification) -> CallPlan:
         item = candidate.provider
@@ -201,11 +249,16 @@ class ModelPlanner:
         return {**base, **plan.view(), "usable": True, "code": None, "reasons": []}
 
     def fallbacks(self, failed: CallPlan, *, project_id: str) -> Iterable[CallPlan]:
-        """Other models that are themselves authorized for the same project and classification. Nothing is relaxed."""
+        """Other models that are themselves authorized for the same project and classification, the most suitable
+        first and gateways last. Nothing is relaxed."""
+        local: list[CallPlan] = []
+        gateways: list[CallPlan] = []
         for item in self.candidates():
             if (item.provider.provider_id, item.model_ref) == (failed.provider.provider_id, failed.model_ref):
                 continue
             try:
-                yield self.plan(item, project_id=project_id, classification=failed.classification)
+                found = self.plan(item, project_id=project_id, classification=failed.classification)
             except ExecutionBindingRefused:
                 continue
+            (gateways if found.bound is None else local).append(found)
+        return [*sorted(local, key=lambda plan: self._order(plan.bound) if plan.bound else ()), *gateways]

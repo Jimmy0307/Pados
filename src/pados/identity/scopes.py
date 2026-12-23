@@ -44,7 +44,10 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/chat/conversations",
     "/control/chat/conversations/{conversation_id}",
     "/control/chat/messages/{message_id}/stream",  # a view of a saved answer
+    "/control/chat/model-suggestion",  # a suggestion with its reasons; changes nothing
     "/control/chat/models",
+    "/control/exclusive-inference",  # the running session and what to type; starting it has no route at all
+    "/control/exclusive-inference/preflight",  # the check only; other programs of the computer appear as one number
     "/control/health",  # no control_auth at all (public); listed so the UI contract is complete
     "/control/integrations",  # what is configured and what is missing; names and codes only, and nothing is contacted
     "/control/jobs",
@@ -92,6 +95,7 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/recovery",  # projection only
     "/control/resources",  # read-only measured/UNKNOWN metrics and a cleanup preview (no deletion)
     "/control/runs",  # projection only (live loops and jobs)
+    "/control/spending-limits",
     "/control/settings",  # effective settings and their source; a secret is only "set" or "not set"
     "/control/sync/events",
     "/control/task-goals/{goal_id}",
@@ -110,6 +114,8 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/approvals/{approval_id}/revoke",
     # AI Chat has no side effect beyond its own record: no tool, no work, only models already authorized for the project.
     "/control/chat/conversations",
+    "/control/chat/conversations/{conversation_id}/cloud-approval",  # one question, only to an already authorized model
+    "/control/chat/conversations/{conversation_id}/cloud-offer",  # shows what an approval would send; sends nothing
     "/control/chat/conversations/{conversation_id}/messages",
     "/control/chat/messages/{message_id}/cancel",
     "/control/chat/messages/{message_id}/retry",
@@ -183,6 +189,9 @@ SESSION_DENIED: Final[Mapping[RouteKey, str]] = MappingProxyType({
     ("DELETE", "/control/providers/{provider_id}"): "destroys operator configuration",
     ("POST", "/control/providers/{provider_id}/start"): "runs a program on this computer",
     ("POST", "/control/providers/{provider_id}/stop"): "a session could not start the server again; kept with start",
+    ("POST", "/control/provider-templates/openai-compatible"): "names a new address on the internet and the key sent to it",
+    ("PUT", "/control/spending-limits"): "decides how much money may be spent",
+    ("DELETE", "/control/spending-limits"): "lifts a limit on spending",
     ("PUT", "/control/model-prices"): "sets what every later cost is computed from",
     ("DELETE", "/control/model-prices"): "changes what every later cost is computed from",
     ("DELETE", "/control/chat/conversations/{conversation_id}"): "destroys a conversation and its evidence references",

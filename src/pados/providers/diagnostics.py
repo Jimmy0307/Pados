@@ -24,7 +24,7 @@ import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pados.capability.inference import registration_authorizes
 from pados.capability.seams import InferenceRequest
@@ -45,6 +45,7 @@ from pados.compute_node.manifest import NodeCapability
 from pados.compute_node.registry import NodeRegistration, NodeRegistry
 from pados.config import Settings
 from pados.enterprise.classification import DataClassification
+from pados.exclusive_inference.live import running_model
 from pados.local_intelligence.benchmark import normalize_digest
 from pados.local_intelligence.catalog_store import CatalogStoreError, ModelCatalogStore
 from pados.local_intelligence.declared_identity import declare_identity
@@ -65,6 +66,7 @@ from pados.providers.execution_binding import (
 )
 from pados.providers.setup import (
     GATEWAY_KIND,
+    SESSION_PROVIDER_ID,
     ProviderSettings,
     ProvidersSetup,
     ProvidersSetupStore,
@@ -77,9 +79,13 @@ from pados.resources.capability_profile import (
     bind_live,
 )
 
+if TYPE_CHECKING:  # the runtime plane builds on this module
+    from pados.runtime_plane.spending_guard import SpendingGuard
+
 VIEW_SCHEMA = "pados.providers.view.v1"
 DETECTED_ID = "ollama-local"
 PROBE_PROMPT = "PADOS connection probe. Reply with the single word OK."
+PROBE_OUTPUT_TOKENS = 16
 LOCAL_EXPLANATIONS = {
     "RUNTIME_UNREACHABLE": "The local runtime did not answer. Is it running on this computer?",
     "RUNTIME_PROBE_FAILED": "The runtime answered, but not in the form PADOS expects for this kind.",
@@ -148,6 +154,18 @@ def detected_default(settings: Settings) -> ProviderSettings:
                             project_ids=("*",), max_classification=DataClassification.INTERNAL)
 
 
+def session_provider(settings: Settings) -> ProviderSettings | None:
+    """The model of the running exclusive session as a provider, for as long as it runs. It is reachable, nothing more:
+    it still has to be measured, registered and authorized like every other model."""
+    served = running_model()
+    if served is None:
+        return None
+    return ProviderSettings(provider_id=SESSION_PROVIDER_ID, kind="llama_cpp_native", enabled=True, endpoint=served.endpoint,
+                            display_name=f"Exclusive session: {served.model}"[:80], context_window=served.context_tokens,
+                            timeout_seconds=settings.local_inference_timeout_seconds, project_ids=("*",),
+                            max_classification=DataClassification.INTERNAL, artifact_root=str(Path(served.model_path).parent))
+
+
 def env_present(name: str | None) -> bool | None:
     return None if name is None else bool(os.environ.get(name))
 
@@ -167,6 +185,7 @@ class ProviderDiagnostics:
         self._lock = threading.Lock()
         self._checks: dict[str, TokenBucket] = {}
         self._probes: dict[str, TokenBucket] = {}
+        self.spending: SpendingGuard | None = None  # set by the application; a chat probe costs money like any call
         self._global = TokenBucket(capacity=GLOBAL_BURST, refill_seconds=GLOBAL_REFILL_SECONDS)
 
     def forget(self, provider_id: str) -> None:
@@ -182,6 +201,8 @@ class ProviderDiagnostics:
                 entries.insert(0, (detected_default(self.settings), "settings"))
             except ValueError:  # OLLAMA_BASE_URL is not a private endpoint: nothing is detected
                 pass
+        if setup.get(SESSION_PROVIDER_ID) is None and (session := session_provider(self.settings)) is not None:
+            entries.append((session, "exclusive_session"))
         return entries
 
     def catalog(self) -> tuple[str, list[ModelCapabilityProfile]]:
@@ -242,6 +263,8 @@ class ProviderDiagnostics:
     def view(self, item: ProviderSettings, source: str) -> dict[str, Any]:
         last = self._last.get(item.provider_id)
         settings = item.model_dump(mode="json")
+        if item.provider_id == SESSION_PROVIDER_ID:  # nobody typed this path, and it can name the account
+            settings = {**settings, "artifact_root": None}
         view: dict[str, Any] = {
             "provider_id": item.provider_id, "kind": item.kind, "display_name": item.display_name or item.provider_id,
             "source": source, "enabled": item.enabled, "settings": settings,
@@ -431,16 +454,19 @@ class ProviderDiagnostics:
         return {"reachability": {"state": "REACHABLE", "code": None, "explanation": None}, "models": models,
                 "checks": checks}
 
-    @staticmethod
-    def _probe_chat(backend: GatewayBackend, model: str | None) -> dict[str, Any]:
+    def _probe_chat(self, backend: GatewayBackend, model: str | None) -> dict[str, Any]:
         """One fixed, non-sensitive PUBLIC prompt; only a hash and counters come back (never the text)."""
         if model is None:
             return _check("probe_chat", "SKIPPED", "GATEWAY_MODEL_NOT_LOADED", explain("GATEWAY_MODEL_NOT_LOADED"))
         try:
-            output = backend.run(NodeCapability.LOCAL_INFERENCE, model,
-                                 {"messages": [{"role": "user", "content": PROBE_PROMPT}]}, max_output_tokens=16,
-                                 timeout_seconds=backend.contract.timeouts.read_seconds,
-                                 classification=DataClassification.PUBLIC)
+            messages = [{"role": "user", "content": PROBE_PROMPT}]
+            if self.spending is not None:
+                output = self.spending.run(backend, backend.provider_id, model, messages, max_output=PROBE_OUTPUT_TOKENS,
+                                           classification=DataClassification.PUBLIC)
+            else:
+                output = backend.run(NodeCapability.LOCAL_INFERENCE, model, {"messages": messages},
+                                     max_output_tokens=PROBE_OUTPUT_TOKENS, classification=DataClassification.PUBLIC,
+                                     timeout_seconds=backend.contract.timeouts.read_seconds)
         except GatewayError as exc:
             return _check("probe_chat", "FAIL", exc.code, explain(exc.code), model=model)
         except Exception as exc:  # noqa: BLE001 - a backend refusal code only (never provider text)

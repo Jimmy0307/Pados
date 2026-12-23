@@ -110,6 +110,7 @@ class WorkerSpec(BaseModel):
     max_context_tokens: int
     default_timeout_seconds: int
     reason: str = ""
+    runs_work_requests: bool = True  # False: the program was found, but a work request is never given to it
 
 
 class CapabilitySpec(BaseModel):

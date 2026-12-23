@@ -142,11 +142,11 @@ def _ollama_spec(settings: Settings, *, project_id: str | None) -> WorkerSpec:
     from pados.providers.execution_binding import (
         ExecutionBindingRefused,
         ExecutionIntent,
-        resolve_bound_execution,
     )
+    from pados.runtime_plane.governed import choose
 
     try:
-        resolve_bound_execution(
+        chosen = choose(
             settings,
             ExecutionIntent.TEXT_SUMMARY,
             project_id=project_id or "",
@@ -155,7 +155,8 @@ def _ollama_spec(settings: Settings, *, project_id: str | None) -> WorkerSpec:
         return _ollama_unavailable(exc.refusal.code)
     except Exception:  # noqa: BLE001 - discovery failures never make a model appear eligible
         return _ollama_unavailable("MEASURED_EXECUTION_DISCOVERY_FAILED")
-    if settings.chat_provider.strip().casefold() != "ollama":  # the binding already saw the model on its own runtime
+    other = chosen.chosen_by is not None or chosen.fallback_from is not None
+    if other or settings.chat_provider.strip().casefold() != "ollama":  # the binding already saw the model on its own runtime
         return _local_model_spec("Local Model Worker", WorkerAvailability.AVAILABLE, "")
     try:
         response = httpx.get(f"{settings.ollama_base_url.rstrip('/')}/api/tags", timeout=2.0)
@@ -238,6 +239,7 @@ def discover_workers(settings: Settings, *, project_id: str | None = None) -> di
             max_context_tokens=8000,
             default_timeout_seconds=300,
             reason=claude_reason,
+            runs_work_requests=False,
         ),
         "codex-cli": WorkerSpec(
             worker_id="codex-cli",
@@ -260,6 +262,7 @@ def discover_workers(settings: Settings, *, project_id: str | None = None) -> di
             max_context_tokens=8000,
             default_timeout_seconds=300,
             reason=codex_reason,
+            runs_work_requests=False,
         ),
     }
 
@@ -277,4 +280,5 @@ def worker_health_payload(worker: WorkerSpec) -> dict[str, Any]:
         "capabilities": [cap.value for cap in worker.capabilities],
         "last_checked_at": datetime.now(UTC).isoformat(),
         "reason": worker.reason,
+        "runs_work_requests": worker.runs_work_requests,
     }

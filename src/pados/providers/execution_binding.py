@@ -131,6 +131,7 @@ class BoundExecution:
     memory_mib: int = 0
     free_mib: int | None = None  # GPU and RAM together when the binding was made
     model_resident: bool = False
+    free_gpu_mib: int | None = None
 
     def evidence(self) -> dict[str, Any]:
         """JSON-safe, secret-free record of the binding (endpoint as scheme://host:port only)."""
@@ -293,4 +294,5 @@ def resolve_bound_execution(settings: Settings, intent: ExecutionIntent, *, proj
         timeout_seconds=chosen.timeout_seconds, selection=chosen,
         memory_mib=max(profile.footprint.gpu_memory_mib, profile.footprint.resident_size_mib),
         free_mib=None if (room := binding.headroom) is None else room.free_gpu_memory_mib + room.available_ram_mib,
-        model_resident=room is not None and room.model_resident)
+        model_resident=room is not None and room.model_resident,
+        free_gpu_mib=None if room is None else room.free_gpu_memory_mib)
