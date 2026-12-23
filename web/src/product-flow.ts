@@ -13,20 +13,33 @@ export const OUTCOME_CONTRACT = "pados.capability-outcome.v1";
 export const SUBJECT_SCHEMA = "pados.approval-subject.v1";
 export const PLAN_SOURCE = "DETERMINISTIC_TEMPLATE";
 export const MAX_ITERATIONS = 4;
+export const SUMMARY_TIMEOUT_SECONDS = 120;
+
+export const SUMMARY_CAPABILITY = "SUMMARIZE";
 
 export type CapabilityOption = { id: string; command: string | null; labelKey: MessageKey; available: boolean };
 
-/** The runnable check, and what cannot run here (shown disabled, with the reason) because no AI is configured. */
+/** The check always runs. The summary needs a local model the server reports as measured and authorized for the project. */
 export const CAPABILITY_OPTIONS: CapabilityOption[] = [
   { id: CHECK_CAPABILITY, command: CHECK_COMMAND, labelKey: "work.cap.check", available: true },
-  { id: "SUMMARIZE", command: null, labelKey: "work.cap.summarize", available: false },
+  { id: SUMMARY_CAPABILITY, command: null, labelKey: "work.cap.summarize", available: false },
   { id: "MODIFY_MARKDOWN", command: null, labelKey: "work.cap.modify", available: false },
 ];
+
+export type WorkerRow = { worker_type?: string; availability?: string; capabilities?: string[]; reason?: string };
+
+/** The server's own answer for this project; anything else than AVAILABLE keeps the summary switched off. */
+export function capabilityOptions(workers: readonly WorkerRow[] | null | undefined): CapabilityOption[] {
+  const model = (workers || []).some((row) => row.worker_type === "OLLAMA" && row.availability === "AVAILABLE"
+    && Boolean(row.capabilities?.includes(SUMMARY_CAPABILITY)));
+  return CAPABILITY_OPTIONS.map((option) => option.id === SUMMARY_CAPABILITY ? { ...option, available: model } : option);
+}
 
 export const OPERATIONS = [{ step_sequence: 1, capability_id: CHECK_CAPABILITY, command_id: CHECK_COMMAND, max_risk_level: "LOW" }];
 
 export type PlanTemplate = {
   source: typeof PLAN_SOURCE;
+  capability: string;
   risk: "LOW";
   subject: Record<string, unknown>;
   proposalSummary: string;
@@ -36,10 +49,42 @@ export type PlanTemplate = {
   prohibitedActions: string[];
 };
 
-/** The one-step plan for the Markdown link check, bound to the captured envelope's root goal. */
-export function buildPlanTemplate(input: { projectId: string; requestId: string; rootGoalId: string; title: string; text: string }): PlanTemplate {
+type PlanInput = { projectId: string; requestId: string; rootGoalId: string; title: string; text: string };
+
+/** One step for the local model: it drafts a summary of the request's own text. The step is not bound to the request's
+ * goal: a model cannot declare a goal met, so its draft is something to read and never a result to accept. */
+function summaryTemplate(input: PlanInput): PlanTemplate {
   return {
     source: PLAN_SOURCE,
+    capability: SUMMARY_CAPABILITY,
+    risk: "LOW",
+    subject: {
+      kind: "WORK_ROUTE", schema_version: SUBJECT_SCHEMA, project_id: input.projectId, request_id: input.requestId,
+      actor: { surfaces: ["TASK_LOOP"], worker_types: ["OLLAMA"] },
+      operations: [{ step_sequence: 1, capability_id: SUMMARY_CAPABILITY, command_id: null, max_risk_level: "LOW" }],
+      scope_version_ref: null, task_envelope_hash: null,
+    },
+    proposalSummary: `Local AI model drafts a summary of the request text. ${input.title}`.slice(0, 4000),
+    goal: {
+      objective: `${input.title}: ${input.text}`.slice(0, 1000),
+      success_criteria: ["a draft summary by the authorized local model exists", "an execution receipt with artifact digests exists"],
+    },
+    steps: [{
+      sequence: 1, step_type: "DRAFT", required_capability: SUMMARY_CAPABILITY,
+      preferred_worker_types: ["OLLAMA"], timeout_seconds: SUMMARY_TIMEOUT_SECONDS,
+      title: "Summarize the request text briefly, in the language of the text. Use only what the text says.",
+    }],
+    allowedActions: ["READ_REPOSITORY"],
+    prohibitedActions: ["merge", "push", "deploy"],
+  };
+}
+
+/** The one-step plan for the chosen capability, bound to the captured envelope's root goal. */
+export function buildPlanTemplate(input: PlanInput, capability: string = CHECK_CAPABILITY): PlanTemplate {
+  if (capability === SUMMARY_CAPABILITY) return summaryTemplate(input);
+  return {
+    source: PLAN_SOURCE,
+    capability: CHECK_CAPABILITY,
     risk: "LOW",
     subject: {
       kind: "WORK_ROUTE", schema_version: SUBJECT_SCHEMA, project_id: input.projectId, request_id: input.requestId,
@@ -93,6 +138,21 @@ export function parseProbeReport(text: string | null | undefined): ProbeReport |
   }
 }
 
+/** The model's draft from a job's stdout artifact; null for anything else (the link check has no such field). */
+export function parseDraft(text: string | null | undefined): string | null {
+  try {
+    const value = JSON.parse(text || "null") as { result_summary?: unknown } | null;
+    if (typeof value?.result_summary !== "string") return null;
+    const draft = value.result_summary.trim();
+    if (!draft.startsWith("{")) return draft || null;
+    // A model bound to a JSON answer returns the same field once more inside the text.
+    const inner = JSON.parse(draft) as { result_summary?: unknown };
+    return typeof inner.result_summary === "string" ? inner.result_summary.trim() || null : draft;
+  } catch {
+    return null;
+  }
+}
+
 export type LoopPhase = "not_started" | "running" | "paused" | "completed" | "waiting_human" | "blocked" | "failed" | "cancelled";
 
 export function loopPhase(status: string | null | undefined): LoopPhase {
@@ -111,6 +171,14 @@ export function loopPhase(status: string | null | undefined): LoopPhase {
 /** Whether stepping should stop: anything but a running loop waits for the person. */
 export function isStopped(status: string | null | undefined): boolean {
   return loopPhase(status) !== "running" && loopPhase(status) !== "not_started";
+}
+
+type PlanRow = { id: string; steps: Array<{ required_capability: string }> };
+
+/** Whether the loop's plan only drafts text with a model; such a run has nothing to submit for acceptance. */
+export function isDraftRun(plans: readonly PlanRow[] | null | undefined, planId: string | null | undefined): boolean {
+  const steps = (plans || []).find((plan) => plan.id === planId)?.steps || [];
+  return steps.length > 0 && steps.every((step) => step.required_capability === SUMMARY_CAPABILITY);
 }
 
 export type CandidateRow = { candidate_id?: string; loop_id?: string; verification_status?: string; approval_status?: string | null; decision?: string | null };

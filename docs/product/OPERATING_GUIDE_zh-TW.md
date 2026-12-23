@@ -178,7 +178,9 @@ PADOS 會在核准的工作區（`.env` 的 `PADOS_PRODUCT_WORKSPACE_ROOT`，`pa
 2. **PADOS 要使用的能力**：目前可用的是
    **檢查 Markdown 連結（RUN_STATIC_ANALYSIS · markdown_reference_check）**，它只讀取專案資料夾中的 Markdown，
    確認每個相對連結都指向存在的檔案，絕不修改檔案。
-   「摘要文件」「修改 Markdown」顯示為 **需要 AI 模型或變更計畫，這裡尚未設定。**
+   **摘要一段文字（SUMMARIZE · 本機 AI 模型）**：由這台電腦上您已授權的模型寫一份草稿。專案沒有已授權的模型時，
+   這個選項會停用（設定方式見 [DOGFOOD_AI_ENABLEMENT_zh-TW.md](DOGFOOD_AI_ENABLEMENT_zh-TW.md)）。草稿標示為「未經驗證」，不能提交為候選結果。
+   「修改 Markdown」顯示為 **需要 AI 模型或變更計畫，這裡尚未設定。**
 3. **標題**、**要做什麼**；
 4. 按 **產生計畫**。
 
@@ -186,7 +188,7 @@ PADOS 會在核准的工作區（`.env` 的 `PADOS_PRODUCT_WORKSPACE_ROOT`，`pa
 
 ## 6. 檢視計畫與核准
 
-**Task Plan 任務計畫** 會標示 **確定性範本，未使用 AI**：這是您所選能力的固定範本，不是模型產生的。
+**Task Plan 任務計畫** 會標示 **確定性範本，未使用 AI**（摘要則標示 **固定範本；執行時會使用本機 AI 模型**）：這是您所選能力的固定範本，不是模型產生的。
 您會看到 **動作**、**風險等級**、**資料範圍**（例如「專案資料夾中的 Markdown 檔案，唯讀。不會合併、推送或部署任何東西。」）
 與 **WORK_ROUTE** 的 **核准狀態 PENDING**。
 

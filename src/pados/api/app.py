@@ -2,6 +2,7 @@
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Annotated, Any
+from uuid import UUID
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
@@ -518,8 +519,9 @@ def create_app() -> FastAPI:
         return guarded(lambda: {"status": "ok", "job": _cancel()})
 
     @app.get("/control/workers")
-    def control_workers(_: ControlAuth) -> object:
-        workers = worker_registry.discover_workers(settings)
+    def control_workers(_: ControlAuth, project_id: UUID | None = None) -> object:
+        # A local model is authorized per project, so its availability is only known for a named one.
+        workers = worker_registry.discover_workers(settings, project_id=str(project_id) if project_id else None)
         return {"status": "ok", "workers": [worker.model_dump(mode="json") for worker in workers.values()]}
 
     @app.get("/control/workers/{worker_id}/health")

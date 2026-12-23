@@ -72,6 +72,18 @@ here is merged. Sources: `docs/identity/THREAT_MODEL.md`, `docs/identity/SECURIT
 | DOC-1 | Project documents route (#36) | `.md` only, at most 256 KiB, inside the project root; atomic, audited, SHA-256 precondition | `tests/control`; product flow E2E | If the database commit fails after the file is written, the file exists without its audit event | OPEN (low) | The audit event and the file write become one recoverable unit, or a reconciliation reports orphans |
 | LAUNCH-1 | Windows launcher (docs PR) | Reads only five allowlisted, non-secret `.env` keys and never prints a value from `.env` beyond them; never writes `.env` or a database; never runs `pados init`. `-Stop` kills only PIDs recorded in its own PID file whose start time still matches. Children bind loopback only (`pados serve` enforces it; Vite gets `--host 127.0.0.1 --strictPort`). Ready requires each port to be held by the launcher's own child and a PADOS readiness report; a failure or Ctrl+C mid-start stops what was started; only closed codes from logs and health answers are printed; npm is called by its full path; a root path with `%` or `!` is refused. | Pester 34/34 (secret value not printed, no PID file in dry run, PID reuse not stopped, fake-child start path with cleanup); live run at `1af18ba` | The PID file under `runtime\local\` is writable by the same user, who could already stop those processes. `Start-PADOS.cmd` uses `-ExecutionPolicy Bypass` for its own process only. The children inherit the caller's environment, exactly as a manual start does. | ACCEPTED_RESIDUAL | n/a |
 
+## Update 2026-12-23 (final convergence sprint, branch, not merged)
+
+Read from GitHub on 2026-12-23: 21 open Dependabot alerts and 10 open CodeQL alerts, all on `main`.
+
+| id | What | Classification | Action on the branch | Closes when |
+|---|---|---|---|---|
+| DB-30 | vite 7.3.6, GHSA-p4f5-76q4-ffq7: a network-exposed dev server permits remote code execution (critical) | EXPLOITABLE only when the dev server listens beyond loopback. The Windows and Linux launchers start vite, on loopback. | vite 7.3.8 | the branch is merged |
+| DB-2, DB-3, DB-4, DB-5, DB-12 | vitest, @vitest/mocker, tinypool | dev and test only | vitest 4.1.12, a major upgrade that also removes tinypool. All 262 web tests pass unchanged. This answers owner decision 1 below; the owner can still refuse it at review. | the branch is merged |
+| NPM-1 | ws and semver (npm audit), parse5 through jsdom 26 | dev and test only | ws removed with jsdom 26, jsdom 29.1.1. `npm audit`: 0 vulnerabilities | the branch is merged |
+| DB-10, DB-15 to DB-20, DB-22 to DB-28, DB-32 | pypdf below 7.2.0 (high) | PDFs come from the user; parsing runs in the isolated worker | pypdf 7.4.2 in `requirements.lock`, both runtime wheel locks and `requirements-validation.txt` | the branch is merged |
+| CQ-10 to CQ-15 | py/stack-trace-exposure, `src/pados/providers/routes.py` | FALSE_POSITIVE: `run` returns only `SetupError.code`. Every raise uses a constant or `_closed_code`, which extracts a `PROVIDER_…` code and drops the rest. No trace or exception text is returned. | none | the owner dismisses them |
+
 ## Owner decisions needed
 
 1. Whether to upgrade vitest from 3.2.x to 4.1.12 or later, a major upgrade, to close DB-2, DB-3, DB-4, DB-5 and

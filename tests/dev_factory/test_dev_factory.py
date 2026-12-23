@@ -15,10 +15,10 @@ from pados.config import Settings
 from pados.connectivity.storage import store_lock
 from pados.dev_factory.conversation import Review, parse
 from pados.dev_factory.draft import draft_plan
-from pados.dev_factory.person import confirmed
 from pados.dev_factory.plan import Check, FactoryError
 from pados.dev_factory.runner import Factory
 from pados.dev_factory.tree import outside, safe_path
+from pados.identity.person import NotConfirmed, confirmed
 
 
 @pytest.fixture
@@ -158,14 +158,14 @@ def test_nothing_starts_without_the_right_approval_or_classification(tmp_path: P
     made = Factory(tmp_path / "home" / "factory" / "r1", Settings(_env_file=None), agent=Agents([]))
     with pytest.raises(FactoryError, match="^PLAN_NOT_APPROVED$"):
         made.start(approved, approved_digest="0" * 64, approved_by="p")
-    secret = plan(repository, task("one", "a.py"), classification="CONFIDENTIAL")
+    restricted = plan(repository, task("one", "a.py"), classification="CONFIDENTIAL")
     with pytest.raises(FactoryError, match="^CLOUD_EGRESS_CLASSIFICATION_REFUSED$"):
-        made.start(secret, approved_digest=secret.digest, approved_by="p")
+        made.start(restricted, approved_digest=restricted.digest, approved_by="p")
     assert not made.journal.directory.exists()
 
 
 def test_approval_needs_a_person_at_a_terminal() -> None:
-    with pytest.raises(FactoryError, match="^A_PERSON_AT_A_TERMINAL_IS_REQUIRED$"):
+    with pytest.raises(NotConfirmed, match="^A_PERSON_AT_A_TERMINAL_IS_REQUIRED$"):
         confirmed("Type x: ", "x")
 
 

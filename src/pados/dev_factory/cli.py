@@ -21,10 +21,10 @@ import typer
 from pados.config import get_settings
 from pados.connectivity.storage import atomic_write_json
 from pados.dev_factory.draft import draft_plan, ollama_chat
-from pados.dev_factory.person import confirmed
 from pados.dev_factory.plan import Check, FactoryError, Plan, load_plan
 from pados.dev_factory.runner import Factory
 from pados.dev_factory.tree import Repository
+from pados.identity.person import NotConfirmed, confirmed
 from pados.install.home import resolve_home
 
 factory_app = typer.Typer(no_args_is_help=True, help="Unattended development runs over one approved plan.")
@@ -99,7 +99,7 @@ def factory_show(plan: PlanArgument) -> None:
     """Everything the plan would allow. Changes nothing."""
     try:
         _show(describe(load_plan(plan)))
-    except FactoryError as exc:
+    except (FactoryError, NotConfirmed) as exc:
         raise _refuse(exc) from None
 
 
@@ -114,7 +114,7 @@ def factory_start(plan: PlanArgument) -> None:
         run_id = f"{datetime.now(UTC):%Y%m%d}-{uuid4().hex[:8]}"
         Factory(_runs() / run_id, get_settings()).start(loaded, approved_digest=loaded.digest, approved_by=person)
         _show({"run_id": run_id, "next": f"pados factory run {run_id}"})
-    except FactoryError as exc:
+    except (FactoryError, NotConfirmed) as exc:
         raise _refuse(exc) from None
 
 
@@ -123,7 +123,7 @@ def factory_run(run_id: RunArgument) -> None:
     """Work until everything is finished or waits for you. Safe to stop and start again."""
     try:
         _show(_factory(run_id).advance())
-    except FactoryError as exc:
+    except (FactoryError, NotConfirmed) as exc:
         raise _refuse(exc) from None
 
 
@@ -133,7 +133,7 @@ def factory_status(run_id: Annotated[str | None, typer.Argument(help="One run; w
     try:
         found = [run_id] if run_id else sorted(item.name for item in _runs().glob("*") if _RUN_ID.fullmatch(item.name))
         _show([_factory(item).summary() for item in found])
-    except FactoryError as exc:
+    except (FactoryError, NotConfirmed) as exc:
         raise _refuse(exc) from None
 
 
@@ -153,5 +153,5 @@ def factory_decide(
         word = f"{answer} {decision_id[:4]}"
         person = confirmed(f"Type '{word}' to record this decision: ", word)
         _show(factory.decide(decision_id, answer, decided_by=person, reason=reason))
-    except FactoryError as exc:
+    except (FactoryError, NotConfirmed) as exc:
         raise _refuse(exc) from None

@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 from pados.compute_node.manifest import ModelAvailability, NodeDescriptor, NodeState
 from pados.compute_node.provider import ROUTER_CAPABILITY
-from pados.compute_node.registry import HttpFactory, NodeProber, NodeRegistry
+from pados.compute_node.registry import LOCAL_MODEL_AUTH_REF, HttpFactory, NodeProber, NodeRegistry
 from pados.enterprise.secrets import SecretResolver
 
 
@@ -30,6 +30,8 @@ def compute_nodes_status(config_path: str, *, core_ready: bool, resolver: Secret
     prober = NodeProber(registry, resolver=resolver, http=http)
     nodes = []
     for registration in registry.nodes:
+        if registration.auth_ref == LOCAL_MODEL_AUTH_REF:
+            continue
         evidence = prober.probe(registration)
         descriptor = NodeDescriptor.model_validate(evidence["descriptor"]) if evidence["descriptor"] else None
         available = [m for m in descriptor.models if m.availability is ModelAvailability.AVAILABLE] if descriptor else []

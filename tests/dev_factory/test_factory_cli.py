@@ -11,8 +11,8 @@ import pytest
 from factory_support import Agents, NoBoundary, edit, git, make_repository, plan, task
 from typer.testing import CliRunner
 
-from pados.dev_factory import cli, person, runner
-from pados.dev_factory.plan import FactoryError
+from pados.dev_factory import cli, runner
+from pados.identity import person
 
 CLI = CliRunner()
 
@@ -46,7 +46,7 @@ def test_piped_input_can_neither_approve_nor_decide(written: Path, tmp_path: Pat
 @pytest.mark.parametrize("answer", ["", "yes\n", "00000000\n"])
 def test_the_exact_word_is_needed(monkeypatch: pytest.MonkeyPatch, answer: str) -> None:
     _typed(monkeypatch, answer)
-    with pytest.raises(FactoryError, match="^CONFIRMATION_MISMATCH$"):
+    with pytest.raises(person.NotConfirmed, match="^CONFIRMATION_MISMATCH$"):
         person.confirmed("Type abc: ", "abc")
 
 
@@ -55,7 +55,7 @@ def test_a_terminal_that_fails_is_no_terminal(monkeypatch: pytest.MonkeyPatch) -
         raise OSError
 
     _typed(monkeypatch, broken)
-    with pytest.raises(FactoryError, match="^A_PERSON_AT_A_TERMINAL_IS_REQUIRED$"):
+    with pytest.raises(person.NotConfirmed, match="^A_PERSON_AT_A_TERMINAL_IS_REQUIRED$"):
         person.confirmed("Type abc: ", "abc")
 
 

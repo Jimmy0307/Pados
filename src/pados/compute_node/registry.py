@@ -42,6 +42,9 @@ from pados.enterprise.secrets import (
 )
 
 REGISTRY_SCHEMA = "pados.compute-nodes.registry.v1"
+# The credential reference of a registration that only authorizes a model of the local runtime (``pados model``). That
+# runtime takes no credential and is no compute node: it speaks no node protocol, so a node probe cannot check it.
+LOCAL_MODEL_AUTH_REF = "secretref://env/PADOS_LOCAL_MODEL_HAS_NO_CREDENTIAL"
 MAX_NODE_ERROR_CODE = 64
 HttpFactory = Callable[[str], httpx.Client]
 

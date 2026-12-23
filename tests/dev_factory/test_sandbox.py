@@ -195,9 +195,9 @@ def test_removing_an_export_does_not_follow_a_link_out_of_it(sandbox: Sandbox, t
 
 
 def test_the_boundary_test_itself_notices_an_open_boundary(sandbox: Sandbox, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    secret = tmp_path / "secret"
-    secret.write_text("x", encoding="utf-8")
-    sandbox.verify([secret])
+    private = tmp_path / "private"
+    private.write_text("x", encoding="utf-8")
+    sandbox.verify([private])
 
     def without(_name: object, argv: list[str], tree: Path, *_args: object, **_more: object) -> SandboxResult:
         done = subprocess.run([sys.executable, *argv[1:]], cwd=tree, capture_output=True, check=False)
@@ -205,7 +205,7 @@ def test_the_boundary_test_itself_notices_an_open_boundary(sandbox: Sandbox, tmp
 
     monkeypatch.setattr(f"pados.dev_factory.sandbox.{'windows' if WINDOWS else 'linux'}.run", without)
     with pytest.raises(FactoryError, match="^SANDBOX_BOUNDARY_NOT_HELD$"):
-        sandbox.verify([secret])
+        sandbox.verify([private])
 
 
 def test_a_whole_run_in_the_real_sandbox(sandbox: Sandbox, tmp_path: Path) -> None:

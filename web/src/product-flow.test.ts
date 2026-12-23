@@ -6,7 +6,7 @@ import { HttpError } from "./http";
 import { DEFAULT_LOCALE, englishKeys, missingTranslations, translate } from "./i18n";
 import {
   CAPABILITY_OPTIONS, OPERATIONS, buildPlanTemplate, canMakePlan, candidateState, failureView, isStopped, loopPhase, markdownBlocks,
-  parseProbeReport, rootGoalId, stepUpState,
+  capabilityOptions, isDraftRun, parseDraft, parseProbeReport, rootGoalId, stepUpState,
 } from "./product-flow";
 
 describe("i18n", () => {
@@ -53,7 +53,38 @@ describe("plan template", () => {
     expect(plan.goal.objective.length).toBeLessThanOrEqual(1000);
   });
 
-  it("offers only the deterministic check as runnable", () => {
+  it("sends the summary to the local model only, with no command and no other capability", () => {
+    const summary = buildPlanTemplate({ projectId: "p1", requestId: "r1", rootGoalId: "goal-root:abc", title: "摘要", text: "一段文字" }, "SUMMARIZE");
+    expect(summary.subject).toMatchObject({ project_id: "p1", request_id: "r1", actor: { surfaces: ["TASK_LOOP"], worker_types: ["OLLAMA"] },
+      operations: [{ step_sequence: 1, capability_id: "SUMMARIZE", command_id: null, max_risk_level: "LOW" }] });
+    expect(summary.steps).toHaveLength(1);
+    expect(summary.steps[0]).not.toHaveProperty("product_goal_id"); // a model never declares the goal met
+    expect(summary.steps[0]).toMatchObject({ required_capability: "SUMMARIZE", preferred_worker_types: ["OLLAMA"] });
+    expect(summary.steps[0]).not.toHaveProperty("command_id");
+    expect(String(summary.steps[0].title).length).toBeLessThanOrEqual(200);
+  });
+
+  it("offers the summary only when the server reports a usable local model", () => {
+    const runnable = (rows: Parameters<typeof capabilityOptions>[0]) => capabilityOptions(rows).filter((o) => o.available).map((o) => o.id);
+    const model = { worker_type: "OLLAMA", availability: "AVAILABLE", capabilities: ["SUMMARIZE"] };
+    expect(runnable([model])).toEqual(["RUN_STATIC_ANALYSIS", "SUMMARIZE"]);
+    for (const rows of [null, [], [{ ...model, availability: "UNAVAILABLE" }], [{ ...model, availability: "DISABLED" }], [{ ...model, capabilities: [] }],
+      [{ ...model, worker_type: "CODEX_CLI" }]]) expect(runnable(rows)).toEqual(["RUN_STATIC_ANALYSIS"]);
+  });
+
+  it("knows a run that only drafted text", () => {
+    const plans = [{ id: "a", steps: [{ required_capability: "SUMMARIZE" }] }, { id: "b", steps: [{ required_capability: "RUN_STATIC_ANALYSIS" }] },
+      { id: "c", steps: [] }];
+    expect(["a", "b", "c", "d", undefined].map((plan) => isDraftRun(plans, plan))).toEqual([true, false, false, false, false]);
+  });
+
+  it("reads the model's draft and nothing from the link check's output", () => {
+    expect(parseDraft(JSON.stringify({ result_summary: " 草稿 " }))).toBe("草稿");
+    expect(parseDraft(JSON.stringify({ result_summary: JSON.stringify({ result_summary: "內層" }) }))).toBe("內層");
+    for (const text of [JSON.stringify({ outcome: "COMPLETE" }), "", null, "not json", "[]", "null"]) expect(parseDraft(text)).toBeNull();
+  });
+
+  it("offers only the deterministic check as runnable without asking the server", () => {
     expect(CAPABILITY_OPTIONS.filter((o) => o.available).map((o) => o.id)).toEqual(["RUN_STATIC_ANALYSIS"]);
   });
 

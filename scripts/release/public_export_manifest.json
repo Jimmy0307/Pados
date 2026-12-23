@@ -148,6 +148,20 @@
   ],
   "allowed_findings": [
     {
+      "path": "tests/dev_factory/test_adversarial.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic secret-shaped values that the tests expect to be refused or redacted"
+    },
+    {
+      "path": "tests/dev_factory/test_sandbox.py",
+      "rules": [
+        "email"
+      ],
+      "reason": "systemd unit names (user@<uid>.service), not addresses"
+    },
+    {
       "path": "src/pados/install/backup.py",
       "rules": [
         "secret_like"

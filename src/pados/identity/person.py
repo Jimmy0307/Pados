@@ -1,17 +1,22 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Whether a person is at this process's own terminal, and what they typed there.
 
-A factory approval is a local go-ahead for one run. It is not a PADOS operator decision and cannot be used as one, so
-this module does not touch the operator issuing code.
+For local commands that only a person may give (a factory plan, the authorization of a local model). It is not a PADOS
+operator decision and cannot be used as one, so this module does not touch the operator issuing code.
 """
 from __future__ import annotations
 
 import sys
 
-from pados.dev_factory.plan import FactoryError
 from pados.identity import windows_account
 
 MAX_TYPED = 200
+
+
+class NotConfirmed(RuntimeError):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
 
 
 def _at_terminal() -> bool:
@@ -45,10 +50,10 @@ def _account() -> str:
 def confirmed(prompt: str, expected: str) -> str:
     """The OS account of the person who typed ``expected`` at this terminal."""
     if not _at_terminal():
-        raise FactoryError("A_PERSON_AT_A_TERMINAL_IS_REQUIRED")
+        raise NotConfirmed("A_PERSON_AT_A_TERMINAL_IS_REQUIRED")
     try:
         if _typed(prompt).strip() != expected:
-            raise FactoryError("CONFIRMATION_MISMATCH")
+            raise NotConfirmed("CONFIRMATION_MISMATCH")
         return _account()
     except OSError:
-        raise FactoryError("A_PERSON_AT_A_TERMINAL_IS_REQUIRED") from None
+        raise NotConfirmed("A_PERSON_AT_A_TERMINAL_IS_REQUIRED") from None
