@@ -43,6 +43,26 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     # Replay by key from the PROJECT_DOCUMENT_WRITTEN sync event; a replace also needs the current SHA-256. The file is
     # replaced only after that event commits; a journal intent is reconciled (rolled back/forward) before any retry.
     ("POST", "/control/projects/{project_id}/documents"): _KEY,
+    # Goals and tasks (pados.work_management): created or submitted under a key; every edit names the content hash or
+    # revision it was made from, so a repeat finds a newer one and is refused, or finds its own result unchanged.
+    ("POST", "/control/projects/{project_id}/goals"): _KEY,
+    ("POST", "/control/projects/{project_id}/goals/{goal_id}/tasks"): _KEY,
+    ("POST", "/control/projects/{project_id}/goals/{goal_id}/plans"): _KEY,
+    ("POST", "/control/projects/{project_id}/goals/{goal_id}/edit"): _STATE,
+    ("POST", "/control/projects/{project_id}/goals/{goal_id}/confirm"): _STATE,
+    ("POST", "/control/projects/{project_id}/goals/{goal_id}/archive"): _STATE,
+    ("POST", "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/edit"): _STATE,
+    ("POST", "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/move"): _STATE,
+    ("POST", "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/archive"): _STATE,
+    ("POST", "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/restore"): _STATE,
+    ("POST", "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/report"): _STATE,
+    # A dependency that is already there, or already gone, stays as it is.
+    ("POST", "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/dependencies"): _STATE,
+    ("POST", "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/dependencies/remove"): _STATE,
+    # A started plan answers with its own run; a withdrawn one is refused as closed.
+    ("POST", "/control/projects/{project_id}/goals/{goal_id}/plans/{plan_id}/start"): _STATE,
+    ("POST", "/control/projects/{project_id}/goals/{goal_id}/plans/{plan_id}/withdraw"): _STATE,
+    ("PUT", "/control/settings/{key}"): _STATE,  # guarded by the revision of the owner settings file
     ("POST", "/control/work-requests"): _KEY,
     # A different route under a reused key is refused by the approval-binding check (audited), never replayed.
     ("POST", "/control/work-requests/{request_id}/route"): _KEY,

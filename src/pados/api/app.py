@@ -52,6 +52,7 @@ from pados.providers.routes import register_provider_routes
 from pados.remote.app import mount_remote
 from pados.web import service as web_service
 from pados.web.routes import register_web_routes
+from pados.work_management.routes import register_work_routes
 from pados.worker import registry as worker_registry
 from pados.worker import service as worker_service
 
@@ -686,6 +687,9 @@ def create_app() -> FastAPI:
                                     session_scope=lambda chosen: session_scope(chosen))
     # AI providers (pados.providers.routes): list, owner setup (can only narrow) and diagnostics, same control_auth.
     register_provider_routes(app, settings, control_auth=Depends(control_auth))
+    # Goals, tasks, plans, monitor, decisions, recovery and settings (pados.work_management.routes), same control_auth.
+    register_work_routes(app, settings, control_auth=Depends(control_auth),
+                         session_scope=lambda chosen: session_scope(chosen))
 
     def integrated_local_guard(request: Request) -> None:
         client_host = request.client.host if request.client else ""

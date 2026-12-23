@@ -1,0 +1,117 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Every decision that waits for a person, in one list, each with its evidence and the place where it is decided.
+
+``where`` never offers a weaker way than the one the decision has today:
+
+* CONTROL_CENTER  a work approval; the existing approve, revise and reject routes
+* REMOTE_CONSOLE  a verified result; only a fresh WebAuthn step-up decides it, the control API refuses
+* TERMINAL        a factory Decision Request; a person types the confirmation at a terminal (``commands``)
+* RECOVERY        a run that stopped and needs a direction (recovery page)
+* NO_PAGE         a project gate or a proposed decision that no product page can decide yet; shown, not hidden
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from pados.execution.context import redact
+from pados.work_management.common import rows
+from pados.work_management.factory_view import list_factory_runs
+from pados.work_management.recovery import recovery_items
+
+_LIMIT = 200
+_APPROVALS = """
+    SELECT a.id::text AS id, a.version, a.project_id::text AS project_id, p.name AS project_name, a.subject_kind,
+           a.subject_json, a.proposal_summary, a.created_at, r.title AS request_title, r.body AS request_body,
+           pl.id::text AS plan_id, pl.project_goal_id::text AS goal_id, pl.task_graph
+    FROM control_approvals a JOIN projects p ON p.id = a.project_id
+    LEFT JOIN control_work_requests r ON r.id::text = a.subject_json->>'request_id'
+    LEFT JOIN LATERAL (SELECT * FROM project_plans WHERE task_graph->>'approval_id' = a.id::text LIMIT 1) pl ON true
+    WHERE a.status = 'PENDING' AND (CAST(:project AS uuid) IS NULL OR a.project_id = CAST(:project AS uuid))
+    ORDER BY a.created_at LIMIT :limit"""
+_CANDIDATES = """
+    SELECT approval_id::text AS approval_id, candidate_id, loop_id::text AS loop_id, verification_status,
+           candidate_digest FROM result_acceptance_candidates
+    WHERE approval_id IN (SELECT id FROM control_approvals WHERE status = 'PENDING')"""
+_GATES = """
+    SELECT g.id::text AS id, g.project_id::text AS project_id, p.name AS project_name, g.required_action AS question,
+           g.gate_type AS detail, g.requested_at AS created_at, g.project_goal_id::text AS goal_id
+    FROM project_human_gates g JOIN projects p ON p.id = g.project_id
+    WHERE g.status IN ('OPEN', 'PENDING_APPROVAL')
+      AND (CAST(:project AS uuid) IS NULL OR g.project_id = CAST(:project AS uuid))
+    UNION ALL
+    SELECT d.id::text, d.project_id::text, p.name, d.question, d.decision_type, d.created_at, NULL
+    FROM memory_decisions d JOIN projects p ON p.id = d.project_id
+    WHERE d.status = 'PROPOSED' AND (CAST(:project AS uuid) IS NULL OR d.project_id = CAST(:project AS uuid))
+    ORDER BY created_at LIMIT :limit"""
+
+
+def _request_text(body: object) -> str | None:
+    """The person's own text; a body that is not a captured request is shown as it is."""
+    if body is None:
+        return None
+    try:
+        parsed = json.loads(str(body))
+    except ValueError:
+        parsed = None
+    text = parsed.get("request_text") if isinstance(parsed, dict) else str(body)
+    return redact(str(text or ""))[:2000]
+
+
+def _approval(row: dict[str, Any], candidates: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    base = {"id": f"approval:{row['id']}", "project_id": row["project_id"], "project_name": row["project_name"],
+            "created_at": row["created_at"], "approval_id": row["id"], "goal_id": row["goal_id"]}
+    result = candidates.get(row["id"])
+    if result is not None:
+        return {**base, "kind": "RESULT", "where": "REMOTE_CONSOLE", "title": str(row["proposal_summary"])[:300],
+                "evidence": {key: result[key] for key in ("candidate_id", "loop_id", "verification_status",
+                                                          "candidate_digest")}}
+    subject = row["subject_json"] if isinstance(row["subject_json"], dict) else {}
+    plan = row["task_graph"] if isinstance(row["task_graph"], dict) else {}
+    return {**base, "kind": "PLAN" if row["plan_id"] else "APPROVAL", "where": "CONTROL_CENTER",
+            "version": int(row["version"]), "title": str(row["request_title"] or row["proposal_summary"])[:300],
+            "evidence": {"summary": redact(str(row["proposal_summary"])), "request_text": _request_text(row["request_body"]),
+                         "routes_work": row["subject_kind"] == "WORK_ROUTE",
+                         "worker_types": subject.get("actor", {}).get("worker_types", []),
+                         "operations": subject.get("operations", []), "steps": plan.get("steps", []),
+                         "left_out": plan.get("left_out", []), "plan_id": row["plan_id"]}}
+
+
+def _factory(root: Path | None) -> list[dict[str, Any]]:
+    return [{"id": f"factory:{run['id']}:{item['decision_id']}", "kind": "FACTORY", "where": "TERMINAL",
+             "project_id": None, "project_name": run.get("repository"), "goal_id": None, "approval_id": None,
+             "created_at": run["last_activity_at"], "title": item["question"], "commands": item["commands"],
+             "evidence": {"run_id": run["id"], "goal": run["goal"], "task_id": item["task_id"], "kind": item["kind"],
+                          "branch": item["branch"],
+                          "problem": next((task["problem"] for task in run["tasks"]
+                                           if task["task_id"] == item["task_id"]), None)}}
+            for run in list_factory_runs(root)["runs"] for item in run["decisions"]]
+
+
+def _recovery(item: dict[str, Any]) -> dict[str, Any]:
+    return {"id": f"run:{item['id']}", "kind": "RECOVERY", "where": "RECOVERY", "project_id": item["project_id"],
+            "project_name": item["project_name"], "goal_id": item["goal_id"], "approval_id": None,
+            "created_at": item["last_activity_at"], "title": item["objective"],
+            "evidence": {"loop_id": item["id"], "status": item["status"], "code": item["code"],
+                         "reason": item["reason"], "step": item["step"]}}
+
+
+def decision_queue(session: Session, factory: Path | None, project_id: str | None = None) -> dict[str, Any]:
+    values = {"project": project_id, "limit": _LIMIT}
+    candidates = {row["approval_id"]: row for row in rows(session, _CANDIDATES, {})}
+    approvals = rows(session, _APPROVALS, values)
+    items = [_approval(row, candidates) for row in approvals]
+    if project_id is None:
+        items += _factory(factory)
+    items += [_recovery(item) for item in recovery_items(session, None, project_id)["items"]
+              if item["kind"] == "LOOP" and item["status"] in {"WAITING_HUMAN", "PAUSED", "FAILED_RECOVERABLE"}]
+    gates = rows(session, _GATES, values)
+    items += [{"id": f"gate:{row['id']}", "kind": "PROJECT", "where": "NO_PAGE", "project_id": row["project_id"],
+               "project_name": row["project_name"], "goal_id": row["goal_id"], "approval_id": None,
+               "created_at": row["created_at"], "title": redact(str(row["question"]))[:500],
+               "evidence": {"detail": row["detail"]}} for row in gates]
+    return {"projection": "pados.work.decisions.v1", "authority": "PROJECTION_ONLY", "items": items,
+            "truncated": len(approvals) >= _LIMIT or len(gates) >= _LIMIT}

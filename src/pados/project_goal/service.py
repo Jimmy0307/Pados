@@ -61,7 +61,8 @@ class ProjectGoalService:
         versions = repository.list_goals(session, payload.project_id)
         content = payload.model_dump(mode="json", exclude={"idempotency_key"})
         values = payload.model_dump(mode="json") | {
-            "version": (int(previous["version"]) + 1) if previous else len(versions) + 1,
+            # Versions are unique per project, not per goal: a project may hold several goals.
+            "version": max((int(row["version"]) for row in versions), default=0) + 1,
             "content_hash": stable_hash(content),
             "supersedes_goal_id": supersedes_goal_id,
         }

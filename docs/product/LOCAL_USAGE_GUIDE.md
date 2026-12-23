@@ -23,7 +23,7 @@ pgvector). `pados init` leaves `PADOS_DB_PASSWORD=CHANGE_ME` and port 5432. Crea
 PowerShell, an environment variable is set with `$env:`:
 
 ```powershell
-$env:PADOS_DB_NAME="pados_dogfood_operational"; .\.venv\Scripts\alembic upgrade 20261101_0020
+$env:PADOS_DB_NAME="pados_dogfood_operational"; .\.venv\Scripts\alembic upgrade 20261223_0024
 $env:PADOS_DB_NAME="pados_dogfood_proof";       .\.venv\Scripts\alembic upgrade 20260730_0011
 $env:PADOS_DB_NAME="pados_dogfood_proof";       .\.venv\Scripts\alembic upgrade 20260808_0013
 $env:PADOS_DB_NAME="pados_dogfood_proof";       .\.venv\Scripts\alembic -c alembic_p6_19b.ini upgrade head
