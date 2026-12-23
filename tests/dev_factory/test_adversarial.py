@@ -204,10 +204,11 @@ def test_medium_8_a_crash_while_creating_the_branch_is_recovered(tmp_path: Path,
 
 # The candidate is fixed before anything runs.
 def test_a_check_cannot_change_what_is_committed(tmp_path: Path, repository: Path) -> None:
-    tamper = "import pathlib; pathlib.Path('a.py').write_text('A = 666'); pathlib.Path('new.py').write_text('')"
-    checks = [{"name": "compiles", "argv": ["{python}", "-c", tamper]}]
+    adds = "import pathlib; pathlib.Path('new.py').write_text('')"
+    checks = [{"name": "compiles", "argv": ["{python}", "-c", adds]}]
     made = factory(tmp_path, plan(repository, task("one", "a.py"), checks=checks), Agents([edit("a.py", "A = 1\n")]))
     result = made.advance()
+    assert git(repository, "ls-tree", "--name-only", result["branch"]) == "a.py"
     assert git(repository, "show", f"{result['branch']}:a.py") == "A = 1"
     evidence = [json.loads(item.read_text("utf-8")) for item in sorted((made.journal.directory / "evidence").iterdir())]
     tree = git(repository, "rev-parse", f"{result['branch']}^{{tree}}")

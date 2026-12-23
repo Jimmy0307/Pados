@@ -20,6 +20,7 @@ from pados.dev_factory import agents, conversation
 from pados.dev_factory.conversation import MAX_ROUNDS, Review, Shelf, Work, applied, parse, review_prompt, work_prompt
 from pados.dev_factory.journal import DONE, PENDING, REJECTED, WAITING, WORKING, Journal, with_task
 from pados.dev_factory.plan import Agent, FactoryError, Plan, Task, high_risk, reviewer_of
+from pados.dev_factory.process import programs, trusted_program
 from pados.dev_factory.sandbox import Limits, Sandbox, SandboxResult, Toolchain
 from pados.dev_factory.sandbox.toolchain import prepare
 from pados.dev_factory.tree import MAX_DIFF_CHARS, Export, Repository, outside, secret_shaped
@@ -76,14 +77,18 @@ class Factory:
         if approved_digest != plan.digest:
             raise FactoryError("PLAN_NOT_APPROVED")
         egress_allowed(plan, self.settings)
-        self.journal.create(plan, {"digest": approved_digest, "by": approved_by})
+        self.journal.create(plan, {"digest": approved_digest, "by": approved_by, "programs": programs()})
 
     @contextmanager
     def _active(self) -> Iterator[Plan]:
         """One process at a time, with the plan as approved."""
         try:
             with store_lock(self.journal.lock, timeout=1.0):
-                yield self.journal.plan()
+                plan = self.journal.plan()
+                approved = self.journal.state()["approval"].get("programs", {})
+                if any(trusted_program(name) != path for name, path in approved.items()):
+                    raise FactoryError("PROGRAM_NOT_THE_APPROVED_ONE")
+                yield plan
         except StoreLockTimeout:
             raise FactoryError("RUN_ALREADY_ACTIVE") from None
 
@@ -252,12 +257,15 @@ class Factory:
             with self._exported(repository, tree, sandbox.prepare_tree) as export:
                 done = sandbox.run(argv, export.directory, limits=Limits(memory_bytes=plan.check_memory_mib * 1024**2),
                                    timeout=timeout)
+                unchanged = repository.unchanged(tree, export.directory)
             output = redact(done.output.decode("utf-8", "replace"))
             self.journal.evidence(f"{name}-check-{position}", {
                 "check": check, "argv": argv, "tree": tree, "export_sha256": export.manifest, "exit_code": done.exit_code,
-                "stopped": done.stopped, "processes_ended": done.processes_ended, "output": output[-20_000:]})
-            passed = done.exit_code == 0
+                "sources_unchanged": unchanged, "stopped": done.stopped, "processes_ended": done.processes_ended, "output": output[-20_000:]})
+            passed = done.exit_code == 0 and unchanged
             self.journal.event("CHECK_PASSED" if passed else "CHECK_FAILED", task_id=task.task_id, detail=f"{check} {tree}")
+            if done.exit_code == 0 and not unchanged:
+                raise _Rejected(f"The check '{check}' changed the files it was meant to test, so its result says nothing.", diff)
             if not passed:
                 raise _Rejected(f"The check '{check}' failed ({done.stopped or f'exit code {done.exit_code}'}):\n{output[-6000:]}", diff)
 

@@ -53,3 +53,29 @@ Tree ids of the live run: `f5bf69d71ebe6e16d00eddfb77b5749d9e6bc52d` (candidate,
 `e73f13072070414c5c689226c77caf730208ec7e` (task 2).
 
 The changes made after the second review were tested as listed, but not reviewed a third time.
+
+## Final review, by another provider: BLOCKED, then changed
+
+Codex CLI 0.172.0 reviewed the source as text, without tools, and could therefore not confirm anything by running it. Each
+finding was checked against the code and by a test. Regression tests: `tests/dev_factory/test_final_review.py`.
+
+| Finding, with its severity there | Judgement here | Change |
+|---|---|---|
+| A check may write to its own copy of the sources (CRITICAL) | LOW: a check starts from its own export and the commit is a tree id, so neither the commit nor another check is touched. But a check could rewrite the sources and then pass | A check that changes a file of the candidate does not pass |
+| Programs come from `PATH` (CRITICAL) | LOW: whoever sets the owner's `PATH` already runs as the owner | The approval shows the paths of git, codex and claude; a run that would use another path is refused |
+| Linux mounts the interpreter's whole directory (HIGH) | MEDIUM | Refused when that directory contains the home directory. Files inside the chosen environment itself remain readable |
+| A pseudo-terminal can type the confirmation (HIGH) | True, accepted: a program that already runs as the owner can do this, and can edit the database too. Agents have no tools, so they cannot | Written into the threat model |
+| On Linux an agent's child could leave its process group and survive (HIGH) | HIGH, confirmed on Linux: the test fails without the change | All descendants are adopted and ended |
+| A directory inside another repository opened that repository (HIGH) | MEDIUM, confirmed | Refused |
+| Authorization of a model could cover a replaced model (HIGH, unconfirmed) | Not a defect: `model_ref` contains the SHA-256 of the model | None |
+| Run records can be edited by the same account (MEDIUM) | True, accepted. Events are hash-chained; that shows damage, not a forger with the same account | Written into the threat model |
+| Missing cgroup is ignored (MEDIUM, unconfirmed) | Not a defect: the setup script reads the limits back and refuses to start the check | None |
+
+Interfaces the second review had not tested are now probed from inside the real AppContainer
+(`tests/dev_factory/test_windows_boundary.py`): a named pipe of the same user, memory and handles of another process, the
+task scheduler, raw volume and disk reads, the user's registry hive, the home directory and the credential store are all
+refused. A volume can be opened with no access rights, which reveals its size and serial number only.
+
+**What must not be claimed:** the factory is not a place for arbitrary untrusted agents. Agents run as trusted programs of
+the owner, without tools, outside the sandbox; only the code they write runs inside it. The same boundary against a kernel
+or hypervisor defect is not claimed.

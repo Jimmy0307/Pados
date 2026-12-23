@@ -6,6 +6,7 @@ after the time limit. This is not a sandbox; code written by an agent runs only 
 """
 from __future__ import annotations
 
+import ctypes
 import os
 import signal
 import subprocess
@@ -14,12 +15,16 @@ import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+import psutil  # type: ignore[import-untyped]  # no stubs are pinned
+
 from pados.dev_factory.plan import FactoryError
 from pados.dev_factory.sandbox.base import SandboxResult
 from pados.execution.windows_job import ContainmentError, EndsWithParent
 
 MAX_READ = 16 * 1024 * 1024
 _SUSPENDED = 0x4
+_SET_CHILD_SUBREAPER = 36  # prctl
+_PROGRAMS = ("git", "codex", "claude")
 
 
 def trusted_program(name: str) -> str:
@@ -37,10 +42,22 @@ def trusted_program(name: str) -> str:
     raise FactoryError(f"{name.upper()}_NOT_INSTALLED")
 
 
+def programs() -> dict[str, str]:
+    """The programs of this computer that a run would use outside the sandbox. They are part of what a person approves."""
+    found = {}
+    for name in _PROGRAMS:
+        try:
+            found[name] = trusted_program(name)
+        except FactoryError:
+            continue
+    return found
+
+
 def bounded(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str], data: bytes, timeout: float, logs: Path) -> SandboxResult:
     source, log = logs / "input", logs / "output"
     source.write_bytes(data)
     job = EndsWithParent() if sys.platform == "win32" else None
+    others = _adopt_orphans()
     flags = _SUSPENDED | getattr(subprocess, "CREATE_NO_WINDOW", 0) if job else 0
     try:
         with source.open("rb") as stdin, log.open("wb") as stdout:
@@ -53,7 +70,7 @@ def bounded(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str], data: byt
         except subprocess.TimeoutExpired:
             code = None
         finally:
-            _end(process, job)
+            _end(process, job, others)
     except (OSError, ContainmentError):
         raise FactoryError("AGENT_START_FAILED") from None
     finally:
@@ -63,7 +80,41 @@ def bounded(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str], data: byt
         return SandboxResult(code, stream.read(MAX_READ), None if code is not None else "TIMEOUT")
 
 
-def _end(process: subprocess.Popen[bytes], job: EndsWithParent | None) -> None:
+def _adopt_orphans() -> set[int]:
+    """On Linux, let every process whose parent ends below this one become its child, so that leaving the process group
+    or the session is no way out. Returns the children that exist already and are not this call's."""
+    if not sys.platform.startswith("linux"):
+        return set()
+    if ctypes.CDLL(None, use_errno=True).prctl(_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
+        raise FactoryError("AGENT_START_FAILED")
+    return {child.pid for child in psutil.Process().children()}
+
+
+def _end_descendants(others: set[int]) -> None:
+    deadline = time.monotonic() + 10
+    while True:
+        mine = [child for child in psutil.Process().children() if child.pid not in others]
+        left = [item for child in mine for item in (child, *_below(child))]
+        for item in left:
+            try:
+                item.kill()
+            except psutil.NoSuchProcess:
+                continue
+        psutil.wait_procs(mine, timeout=0.05)  # also reaps them
+        if not left:
+            return
+        if time.monotonic() > deadline:
+            raise FactoryError("AGENT_PROCESSES_SURVIVED")
+
+
+def _below(child: psutil.Process) -> list[psutil.Process]:
+    try:
+        return list(child.children(recursive=True))
+    except psutil.NoSuchProcess:
+        return []
+
+
+def _end(process: subprocess.Popen[bytes], job: EndsWithParent | None, others: set[int]) -> None:
     if job:
         job.close()  # ends everything in it
     elif sys.platform != "win32":
@@ -77,3 +128,5 @@ def _end(process: subprocess.Popen[bytes], job: EndsWithParent | None) -> None:
     if process.poll() is None:
         process.kill()
     process.wait(10)
+    if sys.platform.startswith("linux"):
+        _end_descendants(others)

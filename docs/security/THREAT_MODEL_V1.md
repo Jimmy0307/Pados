@@ -206,11 +206,17 @@ credentials, the run's records, and the claim that what was checked and reviewed
 | A check reads files, links out of its directory, connects or reads the environment | AppContainer without capabilities; Linux namespaces, new root and system-call filter; tested before each run | `test_sandbox.py` |
 | A check leaves something for the next | New export, new temporary directory, new container profile | `test_second_2_*`, `test_high_3_*` |
 | Processes outlive a check or exhaust the computer | Job Object; cgroup and PID namespace | `test_no_process_outlives_its_check`, `test_memory_and_processes_are_bounded_for_the_whole_tree` |
+| A check rewrites the sources it tests | Every file of the candidate is compared after the check | `test_a_check_that_changes_the_sources_it_tests_does_not_pass` |
+| A check uses pipes, COM, devices, the registry or other processes | AppContainer | `test_windows_boundary.py` |
+| An agent program's child leaves its process group | Job Object; on Linux all descendants are adopted and ended | `test_a_program_that_leaves_its_process_group_still_ends_with_the_call` |
+| Another repository or program than the approved one | Only the top directory of a repository; program paths are part of the approval | `test_a_directory_inside_another_repository_is_refused`, `test_the_approval_names_the_programs_and_a_run_uses_no_other` |
 | An agent approves its own work | The other provider reviews; HIGH risk and every plan need a person at a console | `test_dev_factory.py` |
 
 A Job Object bounds and ends processes. It is not a file or network boundary; the AppContainer is, and it is tested
 separately. Remaining risk: the two agent programs run with the user's account and are trusted to honour their switches;
-prompts and requested files go to their cloud services; kernel and hypervisor vulnerabilities. Reviews and evidence:
+prompts and requested files go to their cloud services; kernel and hypervisor vulnerabilities. A program that already runs as the owner is outside this model: it can type into a
+pseudo-terminal, and it can edit the run's records and the database. The factory is therefore not a place for arbitrary
+untrusted agents. Reviews and evidence:
 `DEVELOPMENT_FACTORY_SECURITY_REVIEW_2026-12-23.md`.
 
 ## Findings

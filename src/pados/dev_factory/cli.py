@@ -22,6 +22,7 @@ from pados.config import get_settings
 from pados.connectivity.storage import atomic_write_json
 from pados.dev_factory.draft import draft_plan, ollama_chat
 from pados.dev_factory.plan import Check, FactoryError, Plan, load_plan
+from pados.dev_factory.process import programs
 from pados.dev_factory.runner import Factory
 from pados.dev_factory.tree import Repository
 from pados.identity.person import NotConfirmed, confirmed
@@ -60,6 +61,7 @@ def describe(plan: Plan) -> dict[str, Any]:
             "sent_to": "OpenAI (Codex) and Anthropic (Claude Code) may ask for any file of the repository at this commit",
             "runs_on_this_computer": "the checks run code the agents wrote, in a sandbox without network or your files",
             "python": f"{plan.python} (asked for its paths outside the sandbox, then copied or mounted read-only)",
+            "programs": programs(),
             "checks": {check.name: plan.argv(check.name)[0] for check in plan.checks},
             "tasks": [{"task_id": task.task_id, "objective": task.objective, "depends_on": list(task.depends_on),
                        "may_change": list(task.paths), "risk": task.risk.value, "worker": task.worker,

@@ -75,6 +75,8 @@ def _copy(base: Path, prefix: Path, packages: tuple[Path, ...], target: Path) ->
 
 def prepare(python: str, cache: Path) -> Toolchain:
     base, prefix, packages = _inspect(python)
+    if any(Path.home().resolve().is_relative_to(root.resolve()) for root in (prefix, base)):
+        raise FactoryError("PLAN_PYTHON_EXPOSES_USER_FILES")  # its whole directory is mounted into the sandbox
     if sys.platform != "win32":
         return Toolchain(python, tuple(dict.fromkeys((prefix, base))))
     if (base / "Lib" / "site-packages") in packages:  # not a virtual environment: only its own packages exist

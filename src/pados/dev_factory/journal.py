@@ -43,7 +43,7 @@ class Journal:
     def lock(self) -> Path:
         return self.directory / "run"
 
-    def create(self, plan: Plan, approval: dict[str, str]) -> None:
+    def create(self, plan: Plan, approval: dict[str, Any]) -> None:
         self.directory.mkdir(parents=True)
         atomic_write_json(self.directory / "plan.json", plan.model_dump(mode="json", by_alias=True))
         self.save({"schema": STATE_SCHEMA, "plan_digest": plan.digest, "approval": approval, "agent_calls": 0,

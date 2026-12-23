@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import stat
 import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -72,6 +73,9 @@ class Repository:
             "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0", "GIT_NO_REPLACE_OBJECTS": "1",
             "GIT_ATTR_NOSYSTEM": "1", "GIT_OPTIONAL_LOCKS": "0", "GIT_INDEX_FILE": str(records / "index"), "LC_ALL": "C"}
         found = cls(root, "", records / "index", env)._git("rev-parse", "--path-format=absolute", "--git-common-dir", at=root)
+        # Git would otherwise search the parent directories and open a repository nobody named.
+        if cls(root, "", records / "index", env)._git("rev-parse", "--show-cdup", at=root).strip():
+            raise FactoryError("REPOSITORY_IS_NOT_THE_TOP_DIRECTORY")
         git_dir = Path(found.decode("utf-8").strip())
         return cls(git_dir, f"{BRANCH_PREFIX}/{run_id}/main", records / "index", env)
 
@@ -221,6 +225,20 @@ class Repository:
                 raise FactoryError("EXPORT_NOT_THE_CANDIDATE")
             digest.update(f"{item.mode} {hashlib.sha256(content).hexdigest()} {relative}\n".encode())
         return digest.hexdigest()
+
+    def unchanged(self, tree: str, directory: Path) -> bool:
+        """Whether every file of ``tree`` still has its content after a check ran there. New files are allowed."""
+        for item in self.entries(tree):
+            if item.mode == _MODULE:
+                continue
+            path = directory / PurePosixPath(item.path)
+            try:
+                facts = path.lstat()
+                if not stat.S_ISREG(facts.st_mode) or facts.st_size > MAX_EXPORT_BYTES or blob_id(path.read_bytes(), like=item.blob) != item.blob:
+                    return False
+            except OSError:
+                return False
+        return True
 
 
 def _collides(paths: Sequence[str]) -> bool:
