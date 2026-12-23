@@ -202,6 +202,23 @@ def test_metadata_belongs_to_the_project_and_archived_documents_leave_search(eng
                                                    archived=False, actor="t")) == "KNOWLEDGE_REQUEST_INVALID"
 
 
+def test_titles_are_found_in_the_named_projects_only_and_as_the_person_named_them(engine: Engine, tmp_path: Path) -> None:
+    knowledge, project, other = service(engine, tmp_path), new_project(engine), new_project(engine)
+    mark = uuid4().hex
+    mine = add(knowledge, project, "a.md", f"one {mark}")["document_id"]
+    foreign = add(knowledge, other, "b.md", f"two {mark}")["document_id"]
+    for owner, document in ((project, mine), (other, foreign)):
+        knowledge.update_metadata(owner, document, title=f"手冊（第二版）100% {mark}", tags=[], notes="", archived=False,
+                                  actor="tester")
+    words = ["%手冊（第二版）%", f"%{mark}%"]
+    found = knowledge.find_titles([project], words, 10)
+    assert [(row["id"], row["project_id"]) for row in found] == [(mine, project)]
+    assert found[0]["title"].startswith("手冊（第二版）")
+    assert {row["id"] for row in knowledge.find_titles([project, other], words, 10)} == {mine, foreign}
+    assert knowledge.find_titles([project], [r"%100\%%", "%one%"], 10) == []  # the content is not searched
+    assert knowledge.find_titles([], words, 10) == []
+
+
 def test_search_finds_chinese_by_character_pairs_and_treats_wildcards_as_text(engine: Engine, tmp_path: Path) -> None:
     knowledge, project = service(engine, tmp_path), new_project(engine)
     add(knowledge, project, "zh.md", f"本研究比較專案知識管理的方法 {uuid4()}")

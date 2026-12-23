@@ -28,6 +28,19 @@
 - **Fixed:** the local-model step of a worker cut its input in the middle of JSON. It leaves out whole items now, by the
   window of the model, and says how many. Graph context shortens a text that is too long instead of dropping it.
 
+### Planning
+
+- Tasks have a start date, a due date, a priority, a milestone and an owner name; goals have dates. Migration
+  `20261224_0025_planning` (additive). "Overdue" is computed and never stored.
+- New pages: **Today** (all projects, with a suggested order by fixed, stated rules), **Board** (columns are the real task
+  states; only a move the service makes is offered, any other says why), **Timeline** (chart and table, with dates that
+  contradict each other) and **Search** (names of projects, goals, tasks, documents, results and memories).
+- Goals and tasks can wait for, or be related to, those of another goal or project. Circles are refused across projects. A
+  project of a higher classification shows no name on the other side.
+- Projects can be renamed, archived and restored. An archived project refuses changes to its goals, tasks and plans.
+- A project's plan can be exported as JSON and imported after a preview, as drafts and without execution state. Tasks can
+  be exported as CSV that runs no formulas.
+
 ### Installed package
 
 - **Fixed:** an installation had no proof database, so no plan could be submitted, approved or run. `pados init` now makes

@@ -126,12 +126,17 @@ def _readme(name: str, description: str) -> bytes:
     return encode_content(body)
 
 
+def lock_project_names(session: Session) -> None:
+    """Creating and renaming take turns, so that two projects can not get the same name."""
+    session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _LOCK_KEY})
+
+
 def create_project(session: Session, settings: Any, payload: ProjectCreate) -> dict[str, Any]:
     """Create (or replay) the project rows and folder in the caller's transaction; returns ``project_id`` and
     ``replayed``. The caller initializes the proof scope after commit (``project_setup.ensure_local_proof_scope``)."""
     name, description, classification = validate_request(payload)
     request_hash = fingerprint(name, description, classification)
-    session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _LOCK_KEY})
+    lock_project_names(session)
     prior = _prior_creation(session, payload.idempotency_key)
     if prior is not None:
         if (prior["payload_json"] or {}).get("request_fingerprint") != request_hash:

@@ -23,14 +23,18 @@ import { ResourcesPage } from "./resources-page";
 import { EMPTY_MEMORY, type MapMemory } from "./work-map";
 import { WorkMapPage } from "./work-map-page";
 import { ControlNav } from "./control-nav";
+import { BoardPage } from "./board-page";
 import { DecisionsPage } from "./decisions-page";
 import { GoalsPage, NO_GOAL, type GoalTarget } from "./goals-page";
 import { MemoryPage } from "./memory-page";
 import { MonitorPage } from "./monitor-page";
 import { CONTROL_PAGES, type Page } from "./navigation";
 import { RecoveryPage } from "./recovery-page";
+import { SearchPage } from "./search-page";
 import { SettingsPage } from "./settings-page";
 import { VaultPage } from "./vault-page";
+import { TimelinePage } from "./timeline-page";
+import { TodayPage } from "./today-page";
 import {
   apiFailureText,
   getJson,
@@ -237,6 +241,10 @@ export function ControlCenter({ onBack }: { onBack: () => void }): ReactElement 
   const [goal, setGoal] = useState<GoalTarget>(NO_GOAL);
   const openGoal = (projectId: string, goalId: string, taskId?: string): void => { setGoal({ projectId, goalId, taskId: taskId ?? null }); setPage("goals"); };
   const content = page === "goals" ? <GoalsPage auth={auth} onSessionLost={identity.sessionLost} target={goal} onTarget={setGoal} onOpenRun={openWork} />
+    : page === "today" ? <TodayPage auth={auth} onSessionLost={identity.sessionLost} onOpenGoal={openGoal} onOpenRun={openWork} onDecisions={() => setPage("decisions")} />
+    : page === "board" ? <BoardPage auth={auth} onSessionLost={identity.sessionLost} selected={productProject} onSelect={setProductProject} onOpenGoal={openGoal} />
+    : page === "timeline" ? <TimelinePage auth={auth} onSessionLost={identity.sessionLost} selected={productProject} onSelect={setProductProject} onOpenGoal={openGoal} />
+    : page === "search" ? <SearchPage auth={auth} onSessionLost={identity.sessionLost} onOpenGoal={openGoal} onOpenRun={openWork} onOpenProject={openProject} onOpenKnowledge={(projectId) => { setProductProject(projectId); setPage("knowledge"); }} onOpenMemory={() => setPage("memory")} />
     : page === "decisions" ? <DecisionsPage auth={auth} onSessionLost={identity.sessionLost} onOpenGoal={openGoal} onReview={review} onRecovery={() => setPage("recovery")} />
     : page === "monitor" ? <MonitorPage auth={auth} onSessionLost={identity.sessionLost} onOpenRun={openWork} onOpenGoal={openGoal} />
     : page === "recovery" ? <RecoveryPage auth={auth} onSessionLost={identity.sessionLost} onOpenRun={openWork} onOpenGoal={openGoal} onNewRequest={(projectId) => openWork(projectId)} />

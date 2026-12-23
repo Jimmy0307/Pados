@@ -38,8 +38,14 @@ export type ProjectWork = {
   step_up: StepUp;
 };
 
-export const listProjects = (auth: ControlAuth, f?: Fetcher) =>
+export const listAllProjects = (auth: ControlAuth, f?: Fetcher): Promise<{ projects: ProductProject[] }> =>
   controlRequest<{ projects: ProductProject[] }>("/control/projects", auth, {}, f);
+
+/** The projects a page offers for work: archived ones are only on the project page and in the search. */
+export async function listProjects(auth: ControlAuth, f?: Fetcher): Promise<{ projects: ProductProject[] }> {
+  const { projects } = await listAllProjects(auth, f);
+  return { projects: projects.filter((project) => project.status?.toLowerCase() !== "archived") };
+}
 
 export const createProject = (auth: ControlAuth, name: string, description: string, key: string, f?: Fetcher) =>
   controlRequest<{ project: ProductProject; replayed: boolean; proof_scope: string }>("/control/projects", auth,

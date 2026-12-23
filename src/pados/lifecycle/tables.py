@@ -33,6 +33,7 @@ _BY_KIND: dict[DataKind, tuple[str, ...]] = {
         "graph_workspaces", "graph_nodes", "graph_edges", "graph_groups", "graph_intents",
         "cognitive_work_items", "project_goals", "project_plans", "project_tasks",
         "project_task_dependencies", "project_task_drafts", "project_task_draft_dependencies",
+        "project_milestones", "project_goal_schedules", "project_item_links",
         "project_gaps", "project_replan_proposals", "tasks", "task_goals", "chat_conversations", "chat_messages", "model_prices",
         "task_plans", "task_plan_steps", "task_dependencies", "skills", "goal_runtime_bindings",
     ),

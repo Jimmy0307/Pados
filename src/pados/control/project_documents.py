@@ -239,10 +239,10 @@ def read_document(root: ProjectRoot, relative: PurePosixPath) -> dict[str, Any]:
     return {"path": relative.as_posix(), "size": len(data), "sha256": sha256_hex(data), "content": content}
 
 
-def list_documents(root: ProjectRoot) -> dict[str, Any]:
-    """The project's ``.md`` files (bounded, sorted, links never followed) with size, SHA-256 and change time."""
-    found: list[dict[str, Any]] = []
-    truncated = False
+def markdown_paths(root: ProjectRoot) -> tuple[list[str], bool]:
+    """The relative paths of the project's ``.md`` files (bounded, sorted, links never followed), and whether some
+    were left out."""
+    found: list[str] = []
     for directory, subdirs, files in os.walk(root.path):
         base = Path(directory)
         depth = len(base.relative_to(root.path).parts)
@@ -252,19 +252,25 @@ def list_documents(root: ProjectRoot) -> dict[str, Any]:
             if not name.lower().endswith(".md") or name.startswith("."):
                 continue
             if len(found) >= LIST_MAX_ENTRIES:
-                truncated = True
-                break
-            path = base / name
-            data = _read_regular(path, HASH_MAX_BYTES)
-            try:
-                status = path.stat()
-            except OSError:
-                continue
-            found.append({"path": path.relative_to(root.path).as_posix(), "size": status.st_size,
-                          "sha256": sha256_hex(data) if data is not None else None,
-                          "modified_at": datetime.fromtimestamp(status.st_mtime, UTC).isoformat()})
-        if truncated:
-            break
+                return found, True
+            found.append((base / name).relative_to(root.path).as_posix())
+    return found, False
+
+
+def list_documents(root: ProjectRoot) -> dict[str, Any]:
+    """The project's ``.md`` files with size, SHA-256 and change time."""
+    found: list[dict[str, Any]] = []
+    paths, truncated = markdown_paths(root)
+    for relative in paths:
+        path = root.path / relative
+        data = _read_regular(path, HASH_MAX_BYTES)
+        try:
+            status = path.stat()
+        except OSError:
+            continue
+        found.append({"path": relative, "size": status.st_size,
+                      "sha256": sha256_hex(data) if data is not None else None,
+                      "modified_at": datetime.fromtimestamp(status.st_mtime, UTC).isoformat()})
     return {"documents": found, "truncated": truncated, "writable": root.writable}
 
 

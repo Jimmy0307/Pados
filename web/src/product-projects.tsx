@@ -9,9 +9,10 @@ import { hasControlAuth, type ControlAuth } from "./control-auth";
 import { isSessionLost } from "./identity";
 import { useT } from "./i18n";
 import {
-  contextSummary, createProject, listDocuments, listProjects, projectMessages, projectWork, readDocument, writeDocument,
+  contextSummary, createProject, listAllProjects, listDocuments, projectMessages, projectWork, readDocument, writeDocument,
   type DocumentReceipt, type DocumentReconciliation, type ProjectWork,
 } from "./product-api";
+import { isArchived, ProjectTools } from "./project-tools";
 import { RequestKeys, candidateState } from "./product-flow";
 import { useLoad } from "./product-load";
 import { Blocked, Chip, Completed, Disabled, Empty, Failed, Loading, MarkdownPreview, Section } from "./product-ui";
@@ -28,19 +29,24 @@ export function ProjectsPage({ auth, onSessionLost, selected, onSelect, onOpenWo
 
 function ProjectList({ auth, onSessionLost, onSelect }: Access & { onSelect: (projectId: string) => void }): ReactElement {
   const t = useT();
-  const projects = useLoad(() => listProjects(auth), [auth], onSessionLost);
+  const projects = useLoad(() => listAllProjects(auth), [auth], onSessionLost);
+  const [showArchived, setShowArchived] = useState(false);
+  const every = projects.data?.projects ?? [];
+  const archived = every.filter(isArchived).length;
+  const shown = showArchived ? every : every.filter((project) => !isArchived(project));
   return <>
     <div className="control-heading"><div><span className="control-eyebrow">PADOS</span><h1>{t("projects.title")}</h1><p>{t("projects.detail")}</p></div></div>
     <Section title={t("projects.title")} testId="project-list">
       {projects.loading && <Loading />}
       {Boolean(projects.error) && <Failed error={projects.error} onRetry={projects.reload} />}
-      {projects.data && projects.data.projects.length === 0 && <Empty messageKey="projects.empty" />}
-      {projects.data && projects.data.projects.length > 0 && <div className="control-table-wrap"><table className="control-table product-table">
+      {projects.data && shown.length === 0 && <Empty messageKey="projects.empty" />}
+      {shown.length > 0 && <div className="control-table-wrap"><table className="control-table product-table">
         <thead><tr><th>{t("projects.name")}</th><th>{t("projects.status")}</th><th>{t("projects.updated")}</th><th /></tr></thead>
-        <tbody>{projects.data.projects.map((project) => <tr key={project.id}>
+        <tbody>{shown.map((project) => <tr key={project.id}>
           <td><strong>{project.name}</strong></td><td><Chip value={project.status} /></td><td>{formatDate(project.updated_at)}</td>
           <td><button className="control-button" type="button" onClick={() => onSelect(project.id)} aria-label={`${t("projects.open")} ${project.name}`}>{t("projects.open")}</button></td>
         </tr>)}</tbody></table></div>}
+      {archived > 0 && <label className="work-check"><input type="checkbox" name="show-archived" checked={showArchived} onChange={(event) => setShowArchived(event.target.checked)} />{t("tools.showArchived", { count: archived })}</label>}
     </Section>
     <CreateProject auth={auth} onSessionLost={onSessionLost} onCreated={(id) => { projects.reload(); onSelect(id); }} />
   </>;
@@ -94,6 +100,7 @@ function ProjectDetail({ auth, onSessionLost, projectId, onBack, onOpenWork }: A
     {Boolean(work.error) && <Failed error={work.error} onRetry={work.reload} />}
     {work.data && <WorkSummary work={work.data} onOpenRun={(loopId) => onOpenWork(projectId, loopId)} />}
     <Documents auth={auth} onSessionLost={onSessionLost} projectId={projectId} onSaved={work.reload} />
+    {project && <ProjectTools auth={auth} onSessionLost={onSessionLost} project={project} onChanged={work.reload} />}
     {work.data && <Knowledge auth={auth} projectId={projectId} work={work.data} />}
   </>;
 }

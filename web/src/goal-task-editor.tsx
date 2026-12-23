@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The task form, and the panel of one selected task: text, state with its source, dependencies, order, archive.
-import { useEffect, useState, type FormEvent, type ReactElement } from "react";
-import { useT } from "./i18n";
-import { dependencyChoices, descendants, moveTarget, taskForm, taskText, type MoveKind, type TaskForm } from "./goal-tasks";
+import { useEffect, useState, type FormEvent, type ReactElement, type ReactNode } from "react";
+import { useT, type Translate } from "./i18n";
+import { dependencyChoices, descendants, EMPTY_TASK_FORM, moveTarget, taskForm, taskText, type MoveKind, type TaskForm } from "./goal-tasks";
+import { linkName } from "./planning";
+import { DueMark, PlanningFields, PriorityMark } from "./planning-fields";
+import type { ItemLink, Milestone } from "./planning-types";
 import { Section } from "./product-ui";
 import type { GoalClient } from "./work-api";
 import type { GoalPage, Task, TaskText } from "./work-types";
@@ -22,15 +25,15 @@ export function TaskFields({ form, onForm }: TaskFieldsProps): ReactElement {
   </>;
 }
 
-type NewTaskProps = { heading: string; busy: boolean; onCreate: (text: TaskText) => Promise<boolean>; onCancel?: () => void };
+type NewTaskProps = { heading: string; busy: boolean; milestones?: readonly Milestone[]; onCreate: (text: TaskText) => Promise<boolean>; onCancel?: () => void };
 
-export function NewTask({ heading, busy, onCreate, onCancel }: NewTaskProps): ReactElement {
+export function NewTask({ heading, busy, milestones = [], onCreate, onCancel }: NewTaskProps): ReactElement {
   const t = useT();
-  const empty: TaskForm = { title: "", description: "", criteria: "", kind: "CHECK_LINKS" };
-  const [form, setForm] = useState(empty);
-  const submit = async (event: FormEvent): Promise<void> => { event.preventDefault(); if (await onCreate(taskText(form))) setForm(empty); };
+  const [form, setForm] = useState(EMPTY_TASK_FORM);
+  const submit = async (event: FormEvent): Promise<void> => { event.preventDefault(); if (await onCreate(taskText(form))) setForm(EMPTY_TASK_FORM); };
   return <form className="control-form work-form" onSubmit={(event) => void submit(event)} data-testid="new-task"><h3>{heading}</h3>
     <TaskFields form={form} onForm={setForm} />
+    <details className="work-details"><summary>{t("planning.more")}</summary><PlanningFields form={form} milestones={milestones} onForm={setForm} /></details>
     <div className="product-actions"><button className="control-button product-primary" type="submit" disabled={busy || !form.title.trim()}>{t("task.create")}</button>
       {onCancel && <button className="control-button" type="button" onClick={onCancel}>{t("work.cancel")}</button>}</div></form>;
 }
@@ -38,9 +41,10 @@ export function NewTask({ heading, busy, onCreate, onCancel }: NewTaskProps): Re
 type TaskPanelProps = {
   task: Task; tasks: readonly Task[]; client: GoalClient; locked: boolean; onPage: (page: GoalPage) => void; onReload: () => void;
   onSelect: (taskId: string | null) => void; onAddChild: () => void; onOpenRun: (loopId: string) => void; onSessionLost?: (error: unknown) => void;
+  milestones: readonly Milestone[]; links: readonly ItemLink[]; linkPanel?: ReactNode;
 };
 
-export function TaskPanel({ task, tasks, client, locked, onPage, onReload, onSelect, onAddChild, onOpenRun, onSessionLost }: TaskPanelProps): ReactElement {
+export function TaskPanel({ task, tasks, client, locked, onPage, onReload, onSelect, onAddChild, onOpenRun, onSessionLost, milestones, links, linkPanel }: TaskPanelProps): ReactElement {
   const t = useT();
   const action = useAction(onSessionLost);
   const [saves, setSaves] = useState(0); // a saved form starts again from the text the server stored
@@ -52,10 +56,10 @@ export function TaskPanel({ task, tasks, client, locked, onPage, onReload, onSel
   };
   const move = (kind: MoveKind): void => { const target = moveTarget(tasks, task, kind); if (target) void send(() => client.moveTask(task.id, target.parentId, target.position, task.revision)); };
   return <Section title={t("task.panel")} testId="task-panel">
-    <TaskStateView task={task} tasks={tasks} onOpenRun={onOpenRun} />
+    <TaskStateView task={task} tasks={tasks} links={links} onOpenRun={onOpenRun} />
     {Boolean(action.error) && <WorkFailed error={action.error} onRetry={() => { action.clear(); onReload(); }} />}
     {!locked && <>
-      <TaskEditor key={`${task.id}:${saves}`} task={task} busy={action.busy} onSave={save} />
+      <TaskEditor key={`${task.id}:${saves}`} task={task} milestones={milestones} busy={action.busy} onSave={save} />
       {task.work_kind === null && task.subtasks === 0 && <div className="product-actions"><button className="control-button" type="button" disabled={action.busy}
         onClick={() => void send(() => client.reportTask(task.id, !task.reported_done_at, task.revision))}>{t(task.reported_done_at ? "task.report.undo" : "task.report.done")}</button></div>}
       <div className="product-actions" role="group" aria-label={t("task.move")}>
@@ -66,25 +70,35 @@ export function TaskPanel({ task, tasks, client, locked, onPage, onReload, onSel
     </>}
     <Dependencies task={task} tasks={tasks} busy={action.busy} locked={locked} onAdd={(needed) => send(() => client.addDependency(task.id, needed))}
       onRemove={(needed) => send(() => client.removeDependency(task.id, needed))} />
+    {linkPanel}
   </Section>;
 }
 
-function TaskStateView({ task, tasks, onOpenRun }: Pick<TaskPanelProps, "task" | "tasks" | "onOpenRun">): ReactElement {
+function TaskStateView({ task, tasks, links, onOpenRun }: Pick<TaskPanelProps, "task" | "tasks" | "links" | "onOpenRun">): ReactElement {
   const t = useT();
-  const names = task.waiting_for.map((id) => tasks.find((item) => item.id === id)?.title ?? id);
+  const outside = links.filter((link) => task.waiting_outside.includes(link.id)).map(linkName);
+  const names = [...task.waiting_for.map((id) => tasks.find((item) => item.id === id)?.title ?? id), ...outside];
   return <div className="work-state" data-testid="task-state" data-state={task.state}><strong>{t(`task.state.${task.state}`)}</strong>
     <span>{t(`task.source.${task.source}`)}</span>
     {names.length > 0 && <span>{t("task.waitingFor", { names })}</span>}
+    <div className="board-marks"><PriorityMark priority={task.priority} /><DueMark due={task.due_date} state={task.state} /></div>
     {task.run && <span>{codeText(t, "run.status", task.run.loop_status)} · <button className="link-button" type="button" onClick={() => onOpenRun(task.run?.loop_id ?? "")}>{t("map.openRun")}</button></span>}
     {task.run?.result && <span>{t("task.result", { result: task.run.result })}</span>}
     {task.run?.changed_after_run && <span>{t("task.changedAfterRun")}</span>}</div>;
 }
 
+/** The stored planning in one line, for the note about a change made meanwhile. */
+function planningText(t: Translate, task: Task, milestones: readonly Milestone[]): string {
+  const milestone = milestones.find((row) => row.id === task.milestone_id)?.title;
+  return [task.start_date && `${t("planning.start")}: ${task.start_date}`, task.due_date && `${t("planning.due")}: ${task.due_date}`, task.priority !== "NORMAL" && t(`planning.priority.${task.priority}`),
+    milestone && `◆ ${milestone}`, task.owner_label].filter(Boolean).join(" · ");
+}
+
 const same = (a: TaskForm, b: TaskForm): boolean => JSON.stringify(a) === JSON.stringify(b);
 
-type TaskEditorProps = { task: Task; busy: boolean; onSave: (text: TaskText, revision: number) => Promise<void> };
+type TaskEditorProps = { task: Task; milestones: readonly Milestone[]; busy: boolean; onSave: (text: TaskText, revision: number) => Promise<void> };
 
-function TaskEditor({ task, busy, onSave }: TaskEditorProps): ReactElement {
+function TaskEditor({ task, milestones, busy, onSave }: TaskEditorProps): ReactElement {
   const t = useT();
   const latest = taskForm(task);
   const [form, setForm] = useState<TaskForm>(latest);
@@ -96,8 +110,9 @@ function TaskEditor({ task, busy, onSave }: TaskEditorProps): ReactElement {
   useEffect(() => { if (untouched && !same(base, latest)) rebase(latest); });
   const submit = (event: FormEvent): void => { event.preventDefault(); void onSave(taskText(form), task.revision); };
   return <form className="control-form work-form" onSubmit={submit} data-testid="task-editor">
-    {stale && <StaleNote current={[task.title, task.description, ...task.acceptance_criteria].filter(Boolean).join("\n")} onTake={() => rebase(latest)} onKeep={() => rebase(form)} />}
+    {stale && <StaleNote current={[task.title, task.description, ...task.acceptance_criteria, planningText(t, task, milestones)].filter(Boolean).join("\n")} onTake={() => rebase(latest)} onKeep={() => rebase(form)} />}
     <TaskFields form={form} onForm={setForm} />
+    <PlanningFields form={form} milestones={milestones} onForm={setForm} />
     <div className="product-actions"><button className="control-button product-primary" type="submit" disabled={busy || stale || !form.title.trim() || same(form, latest)}>{t("work.save")}</button></div>
   </form>;
 }

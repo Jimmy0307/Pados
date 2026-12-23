@@ -81,6 +81,8 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/projects/{project_id}/knowledge/jobs",
     "/control/projects/{project_id}/knowledge/jobs/{job_id}",
     "/control/projects/{project_id}/knowledge/relationships",
+    "/control/projects/{project_id}/export",  # the person's own text and dates; no id, state or result
+    "/control/projects/{project_id}/export/tasks-csv",
     "/control/projects/{project_id}/goal-map",
     "/control/projects/{project_id}/goals",
     "/control/projects/{project_id}/goals/{goal_id}",
@@ -91,6 +93,7 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/projects/{project_id}/vault",
     "/control/projects/{project_id}/vault/archive",  # the project's notes as a ZIP: texts this session reads anyway
     "/control/projects/{project_id}/vault/preview",
+    "/control/projects/{project_id}/planning",  # projection only (board and timeline)
     "/control/projects/{project_id}/work",  # projection only
     "/control/projects/{project_id}/work-map",  # projection only (Work Map)
     "/control/providers",
@@ -98,9 +101,11 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/recovery",  # projection only
     "/control/resources",  # read-only measured/UNKNOWN metrics and a cleanup preview (no deletion)
     "/control/runs",  # projection only (live loops and jobs)
+    "/control/search",  # names only, of what the pages above already show
     "/control/settings",  # effective settings and their source; a secret is only "set" or "not set"
     "/control/sync/events",
     "/control/task-goals/{goal_id}",
+    "/control/today",  # projection only
     "/control/task-plans/{plan_id}",
     "/control/work-requests/{request_id}",
     "/control/workers",
@@ -162,6 +167,18 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/projects/{project_id}/memory/notes",  # a CANDIDATE
     "/control/projects/{project_id}/memory/results/{candidate_id}/propose",  # a CANDIDATE of a committed acceptance
     "/control/projects/{project_id}/memory/{memory_id}/decline",  # closes a CANDIDATE that no worker was given
+    # Planning: dates, links and names. None of them changes a state, approves or starts anything; archive has a restore.
+    "/control/projects/{project_id}/archive",
+    "/control/projects/{project_id}/goals/{goal_id}/links",
+    "/control/projects/{project_id}/goals/{goal_id}/links/remove",
+    "/control/projects/{project_id}/goals/{goal_id}/schedule",
+    "/control/projects/{project_id}/import",  # draft goals only
+    "/control/projects/{project_id}/import/preview",
+    "/control/projects/{project_id}/milestones",
+    "/control/projects/{project_id}/milestones/{milestone_id}/archive",
+    "/control/projects/{project_id}/milestones/{milestone_id}/edit",
+    "/control/projects/{project_id}/rename",
+    "/control/projects/{project_id}/restore",
     "/control/projects/{project_id}/messages",
     "/control/projects/{project_id}/vault/import",  # candidates, proposed decisions and work requests only
     "/control/providers/{provider_id}/diagnostics",  # observes; writes only content-free attempt receipts

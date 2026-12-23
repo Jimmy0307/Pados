@@ -10,6 +10,7 @@ from sqlalchemy.exc import DataError, NoResultFound, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from pados import __version__
+from pados.api.project_surfaces import register_project_surfaces
 from pados.local_request import is_local_request
 from pados.config import artifact_root, get_settings
 from pados.control import projections
@@ -61,9 +62,6 @@ from pados.runtime_plane.routes import register_runtime_plane_routes
 from pados.remote.app import mount_remote
 from pados.web import service as web_service
 from pados.web.routes import register_web_routes
-from pados.work_management.routes import register_work_routes
-from pados.memory_desk.routes import register_memory_routes
-from pados.vault.routes import register_vault_routes
 from pados.worker import registry as worker_registry
 from pados.worker import service as worker_service
 
@@ -705,13 +703,9 @@ def create_app() -> FastAPI:
     provider_diagnostics = register_provider_routes(app, settings, control_auth=Depends(control_auth))
     # Project knowledge (pados.project_knowledge.routes): always scoped by the project in the path, same control_auth.
     knowledge = register_knowledge_routes(app, settings, control_auth=Depends(control_auth))
-    # Goals, tasks, plans, monitor, decisions, recovery and settings (pados.work_management.routes), same control_auth.
-    register_work_routes(app, settings, control_auth=Depends(control_auth),
-                         session_scope=lambda chosen: session_scope(chosen))
-    register_memory_routes(app, settings, control_auth=Depends(control_auth),
-                           session_scope=lambda chosen: session_scope(chosen))
-    register_vault_routes(app, settings, control_auth=Depends(control_auth),
-                          session_scope=lambda chosen: session_scope(chosen), knowledge=knowledge)
+    # Goals, planning, memory and Obsidian (pados.api.project_surfaces), same control_auth.
+    register_project_surfaces(app, settings, control_auth=Depends(control_auth), knowledge=knowledge,
+                              session_scope=lambda chosen: session_scope(chosen))
     # Models, capacity, usage and prices (pados.runtime_plane.routes) and AI Chat (pados.chat.routes), same control_auth.
     register_runtime_plane_routes(app, settings, control_auth=Depends(control_auth), diagnostics=provider_diagnostics,
                                   session_scope=lambda chosen: session_scope(chosen))
