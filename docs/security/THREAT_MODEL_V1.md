@@ -128,7 +128,7 @@ its record says `enforced: false`, and no product code uses the package. The bou
   on Windows), ADS `a:b`, device names and empty or `.` names. `_plain_name` (`adapter.py:38`) now
   validates both directions.
 - **Shell.** The worker runs only registered commands with `shell=False`. A `target` value beginning
-  with `-` is passed as an option (`worker/command.py:84`), for example `ruff check --fix` (F-10).
+  with `-` was passed as an option, for example `ruff check --fix`; it is now passed as `./<path>` (F-10, fixed).
 
 ## 5. File staging and bulk transfer (`remote/staging.py`)
 
@@ -294,7 +294,7 @@ by default, refuses connections inside Python, and on Linux a system-call filter
 | F-03 | MEDIUM | Bulk inbox | TOCTOU: a symlink swapped in after `lstat`/`resolve` was followed by `read_bytes` | pre-fix `staging.py:213-219` | FIXED: `_read_checked_file` (`staging.py:229`); `test_bulk_inbox_symlink_swapped_in_after_the_check_is_not_followed` |
 | F-04 | MEDIUM | Compute node | The node credential is sent as a cleartext Bearer value and is also the HMAC identity key, so one sniffed request defeats identity proof. The descriptor is not covered by the proof | `registry.py:150`, `identity.py:50` | FIXED (2026-12-24): HKDF-SHA256 derives one key per purpose; the node sees only `v2.<derived>` for sign-in, never the shared secret or the proof key (`compute_node/identity.py:67`); no fallback to v1. `tests/security/test_node_key_separation.py`. Still open: the response body is not covered by the proof (SH-N10) |
 | F-05 | HIGH | Home Base | Deployment guard checks the configured bind host, not the actual listening socket | `app.py:140`, `deployment.py:70` | FIXED (cc13fa0 + CR-05): guarded launcher `remote/serve.py:31-100` binds and attests the socket (`deployment.py:114`). Non-loopback requests require the attestation and the attested address and port (`deployment.py:145`, `routes.py:57`) |
-| F-06 | MEDIUM | Release | Release secret scan fails at base on lifecycle files (enum value literals) | `release/package.py:75`; `tests/security/test_p6_6_adversarial.py -k release_zip` | REQUIRED_FOR_LIFECYCLE: restructure those literals; never widen `ALLOWED_LOCAL_DEFAULTS` |
+| F-06 | MEDIUM | Release | Release secret scan fails at base on lifecycle files (enum value literals) | `release/package.py:75`; `tests/security/test_p6_6_adversarial.py -k release_zip` | FIXED for the packages built from this repository: secret scan and public export check pass; `ALLOWED_LOCAL_DEFAULTS` was not widened |
 | F-07 | MEDIUM | Memory | Raw terminal output (ANSI/OSC/C0/C1) and GitHub/Slack/AWS token shapes accepted by memory candidate/event writes | pre-fix `memory/security.py:13-32` | FIXED: `assert_memory_content` (`memory/security.py:36`); `test_raw_terminal_output_cannot_enter_memory`, `test_secret_material_cannot_enter_memory` |
 | F-08 | MEDIUM | CI | Actions pinned by mutable tag (`@v4`, `@v5`) | `.github/workflows/ci.yml:17-27` | CLOSED: every external action is pinned by commit SHA; `release/workflow_policy.py` refuses anything else |
 | F-09 | MEDIUM | Dependencies | `pip install -c requirements.lock` is not hash-checked | `ci.yml:20` | FIXED (2026-12-24): every workflow installs from `requirements-ci.lock` with `--require-hashes`; `scripts/release/hashed_lock.py --check` keeps it equal to the plain lock; `python-audit` in `security.yml` scans the locks |
