@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { PadosError } = require('./errors');
 const { layout, restrictToOwner } = require('./home');
+const { replaceFile } = require('./replace');
 
 const DATABASE_NAME = /^[a-z_][a-z0-9_]{0,55}$/;
 const SECRET_REF = /^secretref:\/\/[a-zA-Z0-9_-]{1,80}\/[a-zA-Z0-9._/-]{1,160}$/;
@@ -109,7 +110,7 @@ function writeOwnerOnly(file, text) {
   const temporary = `${file}.tmp-${process.pid}`;
   fs.writeFileSync(temporary, text, { mode: 0o600 });
   restrictToOwner(temporary);
-  fs.renameSync(temporary, file);
+  replaceFile(temporary, file);
   restrictToOwner(file);
 }
 

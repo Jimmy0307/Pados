@@ -11,6 +11,7 @@ const { spawnSync } = require('node:child_process');
 const { PadosError } = require('./errors');
 const { layout } = require('./home');
 const { CLI_ROOT } = require('./platform');
+const { replaceFile } = require('./replace');
 
 const MANIFEST_RELATIVE = 'app/runtime-manifest.json';
 
@@ -59,7 +60,7 @@ function writeCurrent(home, record) {
   } finally {
     fs.closeSync(file);
   }
-  fs.renameSync(temporary, target);
+  replaceFile(temporary, target);
   return record;
 }
 
@@ -113,9 +114,9 @@ function installRuntime(home, runtimePackage, directory = runtimePackage.version
   fs.writeFileSync(path.join(staging, '.installed'), `${new Date().toISOString()}\n`);
   if (fs.existsSync(finalDir)) {
     // An incomplete or different copy of the same version: never delete it; move it aside for inspection.
-    fs.renameSync(finalDir, `${finalDir}.replaced-${Date.now()}`);
+    replaceFile(finalDir, `${finalDir}.replaced-${Date.now()}`);
   }
-  fs.renameSync(staging, finalDir);
+  replaceFile(staging, finalDir);
   return { dir: finalDir, installed: true };
 }
 

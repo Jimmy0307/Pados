@@ -30,8 +30,15 @@ def _command(run: Any, *arguments: str) -> subprocess.Popen[bytes]:
     from run import _clean_environment
 
     line = [str(run.program / "node" / "node.exe"), str(run.program / "cli" / "bin" / "pados.js"), *arguments, "--json"]
-    return subprocess.Popen(line, cwd=run.root, env={**_clean_environment(), "PADOS_HOME": str(run.home)}, stdin=subprocess.DEVNULL,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    with _answer(run).open("wb") as answer:
+        return subprocess.Popen(line, cwd=run.root, env={**_clean_environment(), "PADOS_HOME": str(run.home)},
+                                stdin=subprocess.DEVNULL, stdout=answer, stderr=subprocess.STDOUT)
+
+
+def _answer(run: Any) -> Path:
+    """What the command said, for the message of a failed check."""
+    path: Path = run.work / "last-command.txt"
+    return path
 
 
 def _wait_and_kill(process: subprocess.Popen[bytes], reached: Callable[[], bool], *, children: bool) -> bool:
@@ -49,6 +56,7 @@ def _wait_and_kill(process: subprocess.Popen[bytes], reached: Callable[[], bool]
             psutil.wait_procs(family, timeout=30)
             process.wait()
             return True
+        time.sleep(0.002)
     process.wait()
     return False
 
@@ -98,7 +106,7 @@ def killed_updates(run: Any) -> dict[str, Any]:
     for stage, children, reached in stages:
         process = _command(run, "update", "--migrate")
         check(_wait_and_kill(process, lambda process=process, reached=reached: reached(process), children=children),
-              f"{stage}: the moment was reached")
+              f"{stage}: the moment was not reached: {_answer(run).read_bytes()[-800:]!r}")
         results.append(_old_data_is_complete(run, version, stage))
     results.append(_killed_exchange(run, version))
     return {"stages": results}

@@ -23,6 +23,8 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Protocol
 
+from pados.lifecycle.atomic_replace import replace_with_retry
+
 DATABASE = "database"
 CONTROL_TOKEN = "control-token"
 ENV_PREFIX = "env/"
@@ -96,7 +98,7 @@ class FileStore:
                 handle.write(raw)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.replace(temporary, target)
+            replace_with_retry(temporary, target)
         except OSError:
             temporary.unlink(missing_ok=True)
             raise CredentialError("CREDENTIAL_NOT_WRITTEN") from None

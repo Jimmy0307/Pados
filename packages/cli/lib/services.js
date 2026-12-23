@@ -11,6 +11,7 @@ const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { PadosError } = require('./errors');
 const { layout, systemProgram } = require('./home');
+const { replaceFile } = require('./replace');
 const { childEnv, pythonArgs, workingDirectory } = require('./runtime');
 
 function readState(home) {
@@ -25,7 +26,7 @@ function writeState(home, state) {
   const file = layout(home).services;
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(`${file}.tmp`, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-  fs.renameSync(`${file}.tmp`, file);
+  replaceFile(`${file}.tmp`, file);
 }
 
 function clearState(home) {
