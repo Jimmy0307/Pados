@@ -40,6 +40,11 @@ document-intelligence = [
 [project.scripts]
 pados = "pados.cli.main:app"
 
+# How Core finds the packs' tools without importing a pack (src/pados/project_knowledge/tools.py). Reinstall after a
+# change here: ``pip install -e .``. packages/scripts/build_runtime.py writes the same metadata into the runtime.
+[project.entry-points."pados.knowledge_tools"]
+pados = "pados.packs.knowledge.provider:TOOLS"
+
 [tool.setuptools.packages.find]
 where = ["src"]
 

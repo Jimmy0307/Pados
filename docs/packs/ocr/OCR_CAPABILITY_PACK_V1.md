@@ -73,11 +73,11 @@ Engine adapter notes:
 - **Tesseract.** The adapter accepts images only. A PDF needs rasterization first, and V1 has no engine for
   that. The argv is fixed: `<exe> stdin stdout -l <codes> --psm 3 [--tessdata-dir <dir>] tsv`. It never
   uses a shell. The image goes in on stdin. The environment is minimal (`OMP_THREAD_LIMIT=1`, `LC_ALL=C`),
-  so no credentials are inherited and replay is single-threaded. It runs through the pack's bounded runner
+  so no credentials are inherited and replay is single-threaded. It runs through Core's bounded runner
   (see "Process isolation and budgets"). The configured binary must pass `executable_refusal`: absolute,
   no symlinked path component, regular, executable, not setuid/setgid, no file capabilities. Otherwise
   the adapter is unavailable, and a direct run fails with `ENGINE_EXECUTABLE_INVALID`. It is started by
-  the `_rlimit_exec` launcher, which re-validates it, applies the limits and then execs it: wall clock and
+  the `rlimit_exec` launcher, which re-validates it, applies the limits and then execs it: wall clock and
   CPU = `timeout_seconds` (1-600 s), memory = `memory_mb` (default 2048), stdout capped at
   `max_output_bytes` (default 8 MiB) and stderr at `max_stderr_bytes` (default 64 KiB), both drained
   incrementally. Any overrun kills the original process group (`ENGINE_TIMEOUT`,
@@ -202,20 +202,20 @@ run in `pados.packs.ocr._pdf_worker`; PaddleOCR / MinerU-style bindings run in
 `pados.packs.ocr._binding_worker`. `pados.packs.ocr._isolated` launches both as
 `sys.executable -I -B -m <worker> <limits> [<module:function>]` with `shell=False`, a minimal
 environment, a request header and the input bytes on stdin, and one bounded canonical JSON reply on
-stdout. The same runner (`run_bounded`) runs Tesseract through the `_rlimit_exec` launcher
-(`sys.executable -I -B -m pados.packs.ocr._rlimit_exec <limits> -- <binary> ...`).
+stdout. The same runner (`run_bounded` in `pados.execution.bounded_process`) runs Tesseract through the `rlimit_exec` launcher
+(`sys.executable -I -B -m pados.execution.rlimit_exec <limits> -- <binary> ...`).
 
 How a child is started and limited (POSIX):
 
 1. **Nothing is spawned by a privileged process.** `isolation_refusal()` (the probe is
-   `_rlimit_exec.privilege_refusal`; its `_identity` and `_proc_status` are the test seams) refuses when
+   `rlimit_exec.privilege_refusal`; its `_identity` and `_proc_status` are the test seams) refuses when
    the real or effective uid is 0 (`PRIVILEGED_UID`, `PRIVILEGED_EUID`) or, on Linux, when
    `/proc/self/status` shows `CAP_SYS_RESOURCE` (bit 24) or `CAP_SYS_ADMIN` (bit 21) in `CapEff`,
    `CapPrm` or `CapAmb` (`CAP_SYS_RESOURCE`, `CAP_SYS_ADMIN`), or cannot be read
    (`CAPABILITIES_UNREADABLE`). The kernel does not enforce `RLIMIT_NPROC` for such a process. The
    runner then raises `OCR_ISOLATION_UNAVAILABLE` without spawning, and every adapter that needs it
    reports `available() == False` with `unavailable_reason() == "OCR_ISOLATION_UNAVAILABLE"`.
-2. **Nothing is exec'd that fails validation** (`_rlimit_exec.executable_refusal`). The operator's binary
+2. **Nothing is exec'd that fails validation** (`rlimit_exec.executable_refusal`). The operator's binary
    must be an absolute, normalized path in which no component is a symlink. It must be a regular,
    executable file that is not setuid/setgid and has no `security.capability` file capabilities.
    It is opened with `O_NOFOLLOW` (`O_PATH` on Linux) and must be the same inode that was checked.
@@ -332,8 +332,8 @@ Nothing is buffered without a cap (no `capture_output`, no `communicate`), and t
 or timer. The worker's closed refusal codes (`PDF_ENCRYPTED`, `PDF_UNREADABLE`, `PAGE_RANGE_OUT_OF_BOUNDS`,
 `PAGE_COUNT_UNSUPPORTED`, `FIGURES_TOO_MANY`, `MANIFEST_PAGE_COUNT_MISMATCH`, `OCR_PARSE_BUDGET_EXCEEDED`,
 `OCR_DECODE_BUDGET_EXCEEDED`) pass through. Anything else becomes `OCR_PARSE_FAILED`. Results are the same
-pypdf calls as before. Only `_isolated.py` creates processes. Only `_rlimit_exec.py` sets limits, execs
-or uses `ctypes` (for `prctl`, in the child). Only `_binding_worker.py` imports an operator module.
+pypdf calls as before. Only `pados.execution.bounded_process` creates
+processes. Only `pados.execution.rlimit_exec` sets limits, execs or uses `ctypes` (for `prctl`, in the child). Only `_binding_worker.py` imports an operator module.
 Static tests enforce all three.
 
 ### Engine bindings (PaddleOCR, MinerU-style)

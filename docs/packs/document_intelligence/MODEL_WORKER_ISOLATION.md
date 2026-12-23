@@ -63,7 +63,7 @@ What remains:
 ### Linux: the worker limits itself before it reads anything
 
 The parent uses no `preexec_fn`, so no Python runs between fork and exec in a possibly multithreaded parent;
-this is the same rule as `ocr/_rlimit_exec`. The address-space limit travels as one strictly parsed argv value.
+this is the same rule as `pados.execution.rlimit_exec`. The address-space limit travels as one strictly parsed argv value.
 The worker's first action, before it reads the pin, imports the engine or reads stdin:
 
 1. `RLIMIT_CORE = 0`, `RLIMIT_NOFILE = 256` and `RLIMIT_AS`, each read back.

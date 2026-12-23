@@ -1,23 +1,22 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """One staged file to units with anchors. Every parser runs in a contained process, never in the server.
 
-PDF goes through the existing corpus parser and its worker; images and scanned PDF pages go through the OCR pack's
-Tesseract adapter functions, and say plainly when no engine is installed; every other format goes through
-``_document_worker``. The bytes are data: nothing in them is executed, fetched or evaluated.
+PDF goes through the existing corpus parser and its worker; images and scanned PDF pages go through the OCR tool of
+``tools``, and say plainly when no engine is installed; every other format goes through ``_document_worker``. The
+bytes are data: nothing in them is executed, fetched or evaluated.
 """
 from __future__ import annotations
 
 import json
 import sys
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, replace
-from pathlib import Path
 from typing import Any
 
-from pados.capability.adapter import CapabilityAdapterError
 from pados.corpus.ingestion import normalize_text
 from pados.corpus.pdf import failure_code, parse_pdf_bytes
-from pados.packs.ocr._isolated import (
+from pados.execution.bounded_process import (
     BoundedRunError,
     ProcessBudget,
     RunFailure,
@@ -25,19 +24,10 @@ from pados.packs.ocr._isolated import (
     minimal_environment,
     run_bounded,
 )
-from pados.packs.ocr._rlimit_exec import executable_refusal
-from pados.packs.ocr.contracts import OcrContractError
-from pados.packs.ocr.engines import (
-    TesseractConfig,
-    parse_tesseract_tsv,
-    tesseract_argv,
-    tesseract_environment,
-)
-from pados.packs.ocr.normalize import EngineResult
-from pados.packs.ocr.raster import ocr_pdf_pages
 from pados.project_knowledge.errors import KnowledgeError
 from pados.project_knowledge.formats import Format
 from pados.project_knowledge.parsers import MAX_UNITS
+from pados.project_knowledge.tools import OcrReader, OcrSettings, PageText, ToolError, load_tools
 from pados.project_knowledge.units import Unit
 
 PARSER_VERSION = "pados-knowledge-1"
@@ -67,30 +57,6 @@ class Extraction:
     title: str | None = None
     authors: tuple[str, ...] = ()
     warnings: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class OcrSettings:
-    """The operator's OCR choice. ``executable`` is empty when no engine is configured."""
-
-    executable: str = ""
-    engine_version: str = "n/a"
-    tessdata_dir: str = ""
-    languages: tuple[str, ...] = ("eng",)
-
-    def config(self) -> TesseractConfig | None:
-        if not self.executable:
-            return None
-        try:
-            config = TesseractConfig(Path(self.executable), self.engine_version,
-                                     Path(self.tessdata_dir) if self.tessdata_dir else None)
-        except ValueError:
-            return None
-        return config if executable_refusal(str(config.executable)) is None else None
-
-    @property
-    def state(self) -> str:
-        return "CONFIGURED" if self.config() is not None else "OCR_ENGINE_NOT_INSTALLED"
 
 
 def _worker_reply(item: Format, data: bytes) -> dict[str, Any]:
@@ -138,46 +104,35 @@ def _document(item: Format, data: bytes) -> Extraction:
                       warnings=tuple(str(code)[:100] for code in reply.get("warnings", [])[:50]))
 
 
-def _ocr_units(result: EngineResult) -> tuple[Unit, ...]:
+def _ocr_units(pages: tuple[PageText, ...]) -> tuple[Unit, ...]:
     units = []
-    for page in result.pages:
-        text = "\n".join(line.text for line in page.lines).strip()
+    for page in pages:
+        text = page.text.strip()
         if text:
-            units.append(Unit({"kind": "page", "page": page.page_number, "source": "ocr"}, text))
+            units.append(Unit({"kind": "page", "page": page.page, "source": "ocr"}, text))
     if not units:
         raise KnowledgeError("KNOWLEDGE_NO_TEXT")
     return tuple(units)
 
 
-def _image(data: bytes, ocr: OcrSettings) -> Extraction:
-    config = ocr.config()
-    if config is None:
-        raise KnowledgeError("OCR_ENGINE_NOT_INSTALLED")
+def _recognized(ocr: OcrSettings, read: Callable[[OcrReader], tuple[PageText, ...]]) -> Extraction:
     try:
-        run = run_bounded(tesseract_argv(config, ocr.languages), stdin=data, env=tesseract_environment(),
-                          budget=config.budget)
-        if run.returncode != 0:
-            raise KnowledgeError("OCR_FAILED")
-        result = parse_tesseract_tsv(run.stdout.decode("utf-8", errors="replace"))
-    except (BoundedRunError, CapabilityAdapterError, OcrContractError):
-        raise KnowledgeError("OCR_FAILED") from None
-    return Extraction(_ocr_units(result), f"tesseract-{config.engine_version}", warnings=("TEXT_FROM_OCR",))
+        pages = read(load_tools().ocr)
+    except ToolError as exc:
+        raise KnowledgeError(exc.code) from None
+    return Extraction(_ocr_units(pages), f"tesseract-{ocr.engine_version}", warnings=("TEXT_FROM_OCR",))
+
+
+def _image(data: bytes, ocr: OcrSettings) -> Extraction:
+    return _recognized(ocr, lambda reader: reader.image(data, ocr))
 
 
 def _scanned_pdf(data: bytes, pages: int, ocr: OcrSettings) -> Extraction:
-    config = ocr.config()
-    if config is None:
-        raise KnowledgeError("OCR_ENGINE_NOT_INSTALLED")
+    if reason := ocr.refusal():
+        raise KnowledgeError(reason)
     if not 1 <= pages <= MAX_OCR_PAGES:
         raise KnowledgeError("KNOWLEDGE_EXPANSION_LIMIT")
-    try:
-        result = ocr_pdf_pages(data, range(1, pages + 1), config, languages=ocr.languages)
-    except CapabilityAdapterError as exc:
-        missing = exc.code == "RASTER_ENGINE_NOT_INSTALLED"
-        raise KnowledgeError("OCR_RASTER_ENGINE_NOT_INSTALLED" if missing else "OCR_FAILED") from None
-    except OcrContractError:
-        raise KnowledgeError("OCR_FAILED") from None
-    return Extraction(_ocr_units(result), f"tesseract-{config.engine_version}", warnings=("TEXT_FROM_OCR",))
+    return _recognized(ocr, lambda reader: reader.pdf_pages(data, range(1, pages + 1), ocr))
 
 
 def _pdf(data: bytes, ocr: OcrSettings) -> Extraction:

@@ -26,7 +26,8 @@ from pados.capability.adapter import CapabilityAdapterError, StageContext, Stage
 from pados.capability.artifacts import ArtifactAccessDenied, ArtifactIntegrityError, ArtifactRef
 from pados.capability.model import AdapterDescriptor
 from pados.lifecycle.minimization import DataMinimizationViolation
-from pados.packs.ocr._isolated import OCR_SOURCE_TOO_LARGE, ProcessBudget, isolation_unavailable_reason
+from pados.execution.bounded_process import ProcessBudget
+from pados.packs.ocr._isolated import OCR_SOURCE_TOO_LARGE, isolation_unavailable_reason
 from pados.packs.ocr.contracts import (
     JSON_MEDIA_TYPE,
     KIND_DOCUMENT,
