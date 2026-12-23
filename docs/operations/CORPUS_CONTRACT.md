@@ -10,7 +10,9 @@ how it fails, as the code does today. Recovery steps are in `docs/operations/REC
 ### Purpose and boundary
 
 The corpus is a bounded store of research PDFs that the operator controls: stage, scan, review, authorize, ingest,
-then keyword search with evidence spans.
+then keyword search with evidence spans. Project knowledge (`project_knowledge/`, the Knowledge page) uses the same
+database with more formats, versions, embeddings and relationships: see `docs/product/KNOWLEDGE_BASE.md`. This record
+describes the operator import.
 
 Out of scope by design:
 - no watcher
@@ -38,8 +40,8 @@ The routes are served by the core API on loopback only (`corpus/api.py`, `_local
 | `GET /api/projects/{id}/corpus/batches` | List batches (paginated) |
 | `GET /api/corpus/batches/{batch_id}` | The batch manifest |
 | `POST /api/corpus/batches/{batch_id}/scan`, `/review`, `/authorize`, `/ingest`, `/retry` | Lifecycle actions |
-| `GET /api/projects/{id}/corpus/documents`, `GET /api/corpus/documents/{id}` (and `/versions`, `/pages/{n}`) | Read documents |
-| `POST /api/projects/{id}/corpus/search`, `GET /api/corpus/evidence/{id}` | Keyword search and evidence spans |
+| `GET /api/projects/{id}/corpus/documents`, `GET /api/corpus/documents/{id}` (and `/versions`, `/pages/{n}`) | Read documents; the last three need `?project_id=` |
+| `POST /api/projects/{id}/corpus/search`, `GET /api/corpus/evidence/{id}?project_id=` | Keyword search and evidence spans |
 
 The stable `pados` CLI has no corpus command; `pados doctor` checks the corpus migration lane. `corpus/runtime.py`
 holds a separate milestone launcher (P6.15) that is not an installed entry point.
@@ -62,12 +64,14 @@ terminal failure states.
 **Records** live in the dedicated corpus database:
 - the source tables: `corpus_sources`, `corpus_ingestion_batches`, `corpus_documents`, `corpus_document_versions`,
   `corpus_pages`, `corpus_chunks`, `corpus_evidence_spans` and `corpus_ingestion_events` (`corpus/persistence.py`)
+- the project side: `corpus_project_documents` (one entry per project and document) and
+  `corpus_project_document_versions` (the versions that project imported)
 - a projection of the operational project
 
 Authorization receipts are JSON files under the artifact root (`authorizations/`).
 
 **The corpus lane** is `PADOS_CORPUS_DATABASE_NAME` (default `pados_corpus_runtime`).
-- It accepts exactly the corpus revision `PADOS_CORPUS_REVISION` (default `20260730_0011`).
+- It accepts exactly the corpus revision `PADOS_CORPUS_REVISION` (default `20261223_0021`).
 - The excluded revision `20260730_0012` is refused on every lane (`config.py`).
 - The operational and corpus databases must be different.
 
@@ -99,8 +103,8 @@ Authorization receipts are JSON files under the artifact root (`authorizations/`
   - A 3 s database timeout, configurable from 1 to 60 s.
   - Chunks of 1800 characters with a 250-character overlap.
   - Evidence quotes are cut to 600 characters.
-- **Classification.** Only the project's classification is projected. Documents carry no classification of their
-  own (R19-2).
+- **Classification.** A document has a classification per project. An operator import gives it the project's level.
+  The stricter one of the document and its project counts (R19-2).
 - **Redaction.** Runtime provenance and errors mask passwords, tokens and connection strings.
 
 ### Idempotency, retry and failure
@@ -143,9 +147,8 @@ A corpus failure never blocks readiness. The core loop keeps working; only inges
 
 ### Known limits
 
-- The document, page and evidence reads take a global id and do not re-check the operational project. Only the
-  project-scoped reads do (status, batches, documents list, search). The API is loopback-only for the single local
-  operator.
+- The document, page and evidence reads need the asking project and answer only through its association. An unknown id
+  and another project's id give the same answer. All ids in the answers are the project's own (`corpus/project_ids.py`). The API is loopback-only for the single local operator.
 - `GET /api/corpus/documents/{id}/versions` returns the same record as the document read.
 - The milestone launcher in `corpus/runtime.py` writes the fixed operational revision `20260711_0009` into its
   projection metadata, not the configured one. The web operator path uses the configured revision.

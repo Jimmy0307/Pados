@@ -19,7 +19,7 @@ PADOS_DB_NAME=pados_dogfood_operational alembic upgrade 20261101_0020
 PADOS_DB_NAME=pados_dogfood_proof alembic upgrade 20260730_0011
 PADOS_DB_NAME=pados_dogfood_proof alembic upgrade 20260808_0013
 PADOS_DB_NAME=pados_dogfood_proof alembic -c alembic_p6_19b.ini upgrade head
-PADOS_DB_NAME=pados_dogfood_corpus alembic upgrade 20260730_0011
+PADOS_DB_NAME=pados_dogfood_corpus alembic upgrade 20261223_0021
 pados doctor                             # Core readiness plus optional extension and security-posture sections
 pados serve                              # API on 127.0.0.1:8088
 cd web && npm ci && npm run dev          # local console: http://127.0.0.1:5173/operator.html (the root page is the Remote sign-in)

@@ -110,6 +110,15 @@ are in `docs/packs/document_intelligence/README.md`. The 2026-11-14 snapshot of 
 
 An optional provider being unavailable does not block the platform. REA (capability discovery) and OpenMAIC (adaptive learning) are optional external runtimes behind `pados.capability_loop`. When one is absent, unhealthy, incompatible, or returns malformed data, the dependent capability reports unavailable or degraded, fails closed, and leaves PADOS state unchanged.
 
+## Project Knowledge
+
+`src/pados/project_knowledge` keeps the documents of a project in the corpus database (`20261223_0021`, a lineage beside
+the operational head). Content is stored once; a project owns only its association, with its own title, tags, level,
+versions and relationships. Every read starts from the association of the asking project, so a shared document is not
+visible as shared, and the content is purged only with its last association. Files are parsed in a contained process.
+Extracted text, similarity and suggested relationships are evidence for a person, never authority. Search is keyword plus
+local embeddings; the reranker stays in SHADOW. See `docs/product/KNOWLEDGE_BASE.md`.
+
 ## Development Factory
 
 `pados factory` (`src/pados/dev_factory`) drives Codex and Claude Code through an approved development plan and leaves a
