@@ -207,7 +207,7 @@ For a cross-origin static deployment, Home Base must explicitly allow the exact 
 - Local intelligence stack and measured model benchmarking
 - Live OCR and Vision engines
 - Embedding and reranker capabilities
-- Skills and governed MCP integrations
+- Skills and governed MCP integrations: single approved calls work ([guide](docs/capability/MCP_SKILLS_AND_RUNTIMES.md)); steps of longer plans are next
 - Work Map refinement driven by real use
 - Mac and additional Home Base expansion
 

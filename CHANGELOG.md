@@ -41,6 +41,19 @@
   again**; until then Word, Excel, CSV and scans answer `KNOWLEDGE_TOOLS_NOT_INSTALLED` and search works by keyword.
 - `pados init --browser-pairing`. A `.env` in the current directory no longer affects an installation.
 
+### MCP, skills and external runtimes
+
+- `pados mcp serve` lets Claude Code, Codex or an IDE read projects, goals, tasks, open decisions and knowledge with evidence ids,
+  and submit task drafts that a person reviews. Each program gets its own token (`pados mcp client add, list, revoke`) for named
+  projects, up to a data level (default `PUBLIC`, never `RESTRICTED`), with an end date. Every call is in the event log.
+- `pados mcp server | tool | step`: PADOS can call one tool of an MCP server that you registered. The tool is approved with its
+  exact description and schemas, each call needs its own approval in the Control Center, and the server runs in a container.
+  PADOS cannot keep a server from reading your files or using the network.
+- `pados skill`: reviewed Markdown instructions that a development factory plan may choose by digest.
+- `pados external`: turns on the REA and OpenMAIC adapters. They were tested with stand-ins only (`NOT_LIVE_VALIDATED`).
+- New page **Extensions** (擴充功能) and `GET /control/extensions`, read only. Guide: `docs/capability/MCP_SKILLS_AND_RUNTIMES.md`.
+- No new dependency and no database change. Backups do not contain the new settings (`PADOS_EXTENSIONS_DIR`) yet.
+
 ### Security review fixes
 
 - Document text of the corpus routes needs the control token or a paired browser; pages without a credential answer only to
