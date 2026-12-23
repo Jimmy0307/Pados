@@ -212,7 +212,12 @@ def _measure(url: str, documents: dict[str, bytes], questions: Questions) -> dic
             "search_ms_median": found["search_ms_median"], "import_seconds": round(seconds, 1)}
 
 
+MIN_SUCCESS = 0.8  # a run may ask for more, never for less
+
+
 def corpus(context: Context, *, folder: Path, questions_file: Path, database_url: str, min_success: float) -> Finding:
+    if not MIN_SUCCESS <= min_success <= 1:
+        raise NotConfigured("MIN_SUCCESS_BELOW_0.8")
     require_benchmark_database(database_url)
     if reason := LocalEmbedder(enabled=context.settings.knowledge_embedding_enabled).unavailable():
         raise NotConfigured(f"LOCAL_MODEL_NOT_USABLE:{reason}")

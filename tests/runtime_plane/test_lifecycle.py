@@ -16,7 +16,7 @@ import pytest
 from pados.cli.runtime import configure_launch
 from pados.config import Settings
 from pados.exclusive_inference.inventory import Resources
-from pados.providers.setup import ProvidersSetupStore, SetupError, set_enabled
+from pados.providers.setup import ProvidersSetupStore, SetupError, loopback_port, set_enabled
 from pados.runtime_plane import lifecycle as lifecycle_module
 from pados.runtime_plane.lifecycle import RUNNING, STOPPED, LifecycleError, RuntimeLifecycle, Started
 
@@ -233,3 +233,9 @@ def test_a_child_that_appears_while_the_server_ends_is_ended_too(monkeypatch: py
     finally:
         parent.kill()
         parent.communicate()
+
+
+def test_a_server_is_only_started_at_an_exact_address() -> None:
+    """``localhost`` can lead to ``[::1]``, where a program of somebody else may listen on the same port."""
+    assert loopback_port("http://127.0.0.1:8080") == 8080
+    assert [loopback_port(text) for text in ("http://localhost:8080", "http://[::1]:8080", "http://127.0.0.2:8080", None)] == [None] * 4

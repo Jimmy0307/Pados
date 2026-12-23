@@ -7,6 +7,7 @@ import json
 from collections.abc import Callable, Iterator
 from datetime import timedelta
 from pathlib import Path
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -65,7 +66,7 @@ def test_a_fake_issuer_is_only_simulated(world: OidcHarness, provider: str, subj
     context = _context(world, lambda: world.signed_in(subject, provider))
     finding = people.oidc(context, provider_id=provider, wait_seconds=30)
     assert _status(finding) == dict.fromkeys(
-        ("running_pados_is_this_version", "discovery", "signing_keys", "forged_sign_in_is_refused",
+        ("running_pados_is_this_version", "discovery", "signing_keys", "pados_uses_this_provider", "forged_sign_in_is_refused",
          "refusal_is_recorded", "a_person_signed_in"), ("PASS", None))
     assert finding.stand_ins == ("STAND_IN_TEST_TRANSPORT",) and base.result_of(finding) == "SIMULATED_PASS"
 
@@ -77,6 +78,20 @@ def test_a_sign_in_before_the_start_or_with_another_provider_does_not_count(worl
                           wait_seconds=10)
     assert _status(finding)["a_person_signed_in"] == ("FAIL", "NO_SIGN_IN_RECORDED")
     assert base.result_of(finding) == "FAIL"
+
+
+def test_a_server_that_still_uses_another_provider_is_found(world: OidcHarness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The file was changed from a stand-in to the real provider, and PADOS was not restarted."""
+    checked = people._provider_checks
+
+    def moved(*arguments: Any) -> Any:
+        checks, found = checked(*arguments)
+        return checks, replace(found, authorization_endpoint="https://real.corp/authorize")
+
+    monkeypatch.setattr(people, "_provider_checks", moved)
+    finding = people.oidc(_context(world, lambda: world.signed_in("entra-sub-alice", "entra")), provider_id="entra", wait_seconds=10)
+    assert _status(finding)["pados_uses_this_provider"] == ("FAIL", "PADOS_USES_ANOTHER_PROVIDER_RESTART_IT")
+    assert "a_person_signed_in" not in _status(finding) and base.result_of(finding) == "FAIL"
 
 
 def test_a_failing_provider_asks_nobody_to_sign_in(world: OidcHarness) -> None:

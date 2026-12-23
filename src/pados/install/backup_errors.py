@@ -41,6 +41,7 @@ KEY_MESSAGES: Mapping[str, str] = MappingProxyType({
                         "a change during the backup would leave parts that do not match.",
     "RESTORE_PATHS_NOT_UPDATED": "The restored databases could not be pointed at the restored files. Nothing was kept.",
     "BACKUP_TOO_MANY_FILES": "There are too many files for one encrypted backup. Nothing was saved. Try --without-projects.",
+    "BACKUP_FOLDER_NAME": "The name of a data folder has a character that a backup cannot restore. Nothing was saved. Rename the folder.",
     "BACKUP_BUSY": "Another program changes or moves this backup now. Try again when it is done.",
     "DISK_FULL": "There is no space left. Nothing incomplete was kept; free some space and run it again.",
     "RECOVERY_KEY_NEEDS_A_TERMINAL": "There is no terminal to show the recovery key on. Use --recovery-key-file.",

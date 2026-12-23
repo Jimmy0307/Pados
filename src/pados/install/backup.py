@@ -85,6 +85,7 @@ def stores_of(settings: Settings) -> tuple[dict[str, Path], list[str]]:
     for name, path in sorted(present.items(), key=lambda item: len(item[1].parts)):
         if not any(path.is_relative_to(other) for other in kept.values()):
             kept[name] = path
+    backup_places.places_of(present, kept)  # a folder that cannot be restored is reported before anything is written
     return kept, sorted(set(candidates) - set(present))
 
 
@@ -143,8 +144,10 @@ def manifest_of(settings: Settings, databases: list[dict[str, Any]], files: list
     left_out = {"links": {name: found for name, found in links.items() if found}, "missing_stores": missing,
                 "missing_databases": absent,
                 "project_folders": backup_places.folders_elsewhere(settings, settings.operational_database_name, stores)}
-    return {"schema": SCHEMA, "created_at": datetime.now(UTC).isoformat(), "encrypted": encrypted, "left_out": left_out,
-            "places": backup_places.places_of(candidates_of(settings), stores), "databases": databases, "stores": sorted(links), "files": files}
+    return checked_manifest({  # a backup its own reader refuses must never be called created
+        "schema": SCHEMA, "created_at": datetime.now(UTC).isoformat(), "encrypted": encrypted, "left_out": left_out,
+        "places": backup_places.places_of(candidates_of(settings), stores), "databases": databases, "stores": sorted(links),
+        "files": files})
 
 
 def created(manifest: dict[str, Any], path: Path) -> dict[str, Any]:

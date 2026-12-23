@@ -321,6 +321,7 @@ class Journey:
         self.adopt(report["settings"], first)
         self.remembered("19_the_restored_installation_knows_everything", model=False)
         self.works_on()
+        self.looks_right()
         self.app.pados("down_restored", "down", "--json")
 
     def adopt(self, settings: dict[str, str], first: Installed) -> None:
@@ -347,6 +348,20 @@ class Journey:
         check = api.check(self.project_id, "還原後再檢查", "還原後檢查所有 Markdown 連結。")
         self.must("19b_work_goes_on_in_the_restored_project", listed == ["README.md", "guide.md", "plan.md"] and written == 200
                   and check["final_status"] == "COMPLETED", documents=listed, http=written, status=check["final_status"])
+
+    def looks_right(self) -> None:
+        """A real browser pairs with the installed pages and opens every one of them, wide and phone sized."""
+        _, minted = self.app.pados("device_pair_walk", "device", "pair", "--json", "--label", "Walk")
+        (self.run.out / "device_pair_walk.log").unlink()  # it holds the one-time code
+        code = str(minted["pairing_code"])
+        self.ctx.remember("code", code)
+        done = subprocess.run(["node", str(Path(__file__).with_name("installed_ui_walk.mjs"))], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=900, env={
+                                  **self.app.env, "PADOS_WALK_URL": f"http://127.0.0.1:{self.args.api_port}",
+                                  "PADOS_WALK_CODE": code, "PADOS_WALK_TEXT": PROJECT,
+                                  "PADOS_WALK_OUT": str(self.run.out / "installed-pages")})
+        seen = json.loads(done.stdout) if done.stdout.startswith("{") else {"problems": [done.stderr[-400:]]}
+        self.must("19c_every_installed_page_opens_in_a_real_browser", done.returncode == 0, **seen)
 
     def leave(self) -> None:
         before, homes = self.facts["program"], (self.facts["program_after"], self.app.program_files())

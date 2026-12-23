@@ -125,6 +125,13 @@ def remove_symlinks(root: Path) -> list[str]:
     return handled
 
 
+def check_web(built: Path) -> None:
+    """The installed PADOS serves the pages below ``/ui/``; built for another address they are blank."""
+    pages = sorted(built.glob("*.html"))
+    if not pages or not all('src="/ui/assets/' in page.read_text(encoding="utf-8") for page in pages):
+        raise SystemExit("WEB_DIST_BASE_WRONG: build web/ with PADOS_PAGES_BASE=/ui/")
+
+
 def strip_python(runtime: Path, spec: dict[str, str | None]) -> list[str]:
     removed: list[str] = []
     stdlib = runtime / str(spec["stdlib"])
@@ -583,6 +590,7 @@ def main() -> int:
         (site / "pados-app.pth").write_text(relative_src + "\n", encoding="utf-8")
         web = False
         if args.web_dist is not None:
+            check_web(args.web_dist)
             shutil.copytree(args.web_dist, app / "web-dist")
             web = (app / "web-dist" / "index.html").is_file()
         notes = collect_licenses(runtime, spec, full, work)

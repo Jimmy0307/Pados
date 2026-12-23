@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from pados.install import backup_encrypted, backup_places, backup_targets
+from pados.install.backup_errors import BackupError
 
 WINDOWS = {"was": "C:\\Users\\a\\PADOS\\data\\workspace", "store": "projects", "folder": "."}
 LINUX = {"was": "/home/a/pados/data/artifacts", "store": "artifacts", "folder": "."}
@@ -57,6 +58,19 @@ def test_a_store_inside_another_keeps_its_own_setting(tmp_path: Path) -> None:
     assert chosen["PADOS_DB_NAME"] == chosen["PADOS_OPERATIONAL_DATABASE_NAME"] == "a_r"
 
 
+@pytest.mark.parametrize("name", ["Wang\u3000Ming", "ACME\u00a0Ltd", "研究 \U0001f469\u200d\U0001f52c", "a\u202fb"])
+def test_a_folder_name_with_an_unusual_space_can_be_restored(tmp_path: Path, name: str) -> None:
+    root = tmp_path / name
+    places = backup_places.places_of({"projects": root, "artifacts": root / name}, {"projects": root})
+    assert backup_places.checked_places({"places": places}) == places and places["artifacts"]["folder"] == name
+
+
+def test_a_folder_that_no_restore_would_take_is_refused_before_the_backup(tmp_path: Path) -> None:
+    root = tmp_path / "a\u2028PADOS_X=1"
+    with pytest.raises(BackupError, match="BACKUP_FOLDER_NAME"):
+        backup_places.places_of({"projects": root}, {"projects": root})
+
+
 def test_the_longest_accepted_database_name_can_be_restored() -> None:
     corpus = "p" * 56 + "_corpus"  # what `pados init --db-name` makes of its longest name
     names = {backup_targets.restored_name(name, "r1") for name in (corpus, "q" * 63, "p" * 56 + "_corpuz")}
@@ -74,7 +88,13 @@ def test_a_file_system_without_hard_links_also_never_replaces_a_backup(tmp_path:
     partial.write_bytes(b"new")
     backup_encrypted._publish(partial, target)
     assert target.read_bytes() == b"new" and not partial.exists()
+    target.unlink()
     partial.write_bytes(b"other")
+    with monkeypatch.context() as patch, pytest.raises(PermissionError):
+        patch.setattr(Path, "replace", unsupported)
+        backup_encrypted._publish(partial, target)
+    assert not target.exists()  # no empty file under the name of a backup
+    target.write_bytes(b"new")
     with pytest.raises(FileExistsError):
         backup_encrypted._publish(partial, target)
     assert target.read_bytes() == b"new"

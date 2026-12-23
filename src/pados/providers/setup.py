@@ -42,8 +42,10 @@ Requirement = Literal["STRUCTURED_OUTPUT", "TEXT_SUMMARY", "TEXT_CHAT"]
 
 
 def loopback_port(endpoint: str | None) -> int | None:
-    """The port of an ``http://127.0.0.1:<port>`` endpoint, the only address PADOS starts a server on."""
-    match = re.fullmatch(r"http://(?:127\.0\.0\.1|localhost):(\d{2,5})/?", endpoint or "")
+    """The port of an ``http://127.0.0.1:<port>`` endpoint, the only address PADOS starts a server on.
+
+    ``localhost`` is refused: it can lead to ``[::1]``, where another program may answer."""
+    match = re.fullmatch(r"http://127\.0\.0\.1:(\d{2,5})/?", endpoint or "")
     port = int(match.group(1)) if match else 0
     return port if 1024 <= port <= 65_535 else None
 

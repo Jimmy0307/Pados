@@ -106,6 +106,17 @@ def _refused_attempt(context: Context, provider_id: str) -> list[Check]:
                   joined_with_equal_refusals_of_minutes=int(WINDOW.total_seconds() // 60))]
 
 
+def _same_provider(context: Context, provider: ProviderConfig, found: Discovery) -> Check:
+    """The running PADOS read its configuration when it started: does it send people to the provider that was checked?"""
+    try:
+        answer = context.api.get(f"/identity/v1/oidc/{provider.id}/start", follow_redirects=False)
+    except httpx.HTTPError:
+        return Check("pados_uses_this_provider", "FAIL", "PADOS_NOT_REACHABLE")
+    sent, wanted = urlsplit(answer.headers.get("location", "")), urlsplit(found.authorization_endpoint)
+    same = answer.status_code in {302, 303, 307} and (sent.scheme, sent.netloc, sent.path) == (wanted.scheme, wanted.netloc, wanted.path)
+    return check("pados_uses_this_provider", same, "PADOS_USES_ANOTHER_PROVIDER_RESTART_IT")
+
+
 def _sign_in(context: Context, provider: ProviderConfig, wait_seconds: float) -> Check:
     start = context.clock() - _CLOCK_SLACK
     address = urlsplit(provider.redirect_uri)
@@ -129,6 +140,9 @@ def oidc(context: Context, *, provider_id: str, wait_seconds: float) -> Finding:
     doubles = context.stand_ins(urls) + ((STAND_IN_TRANSPORT,) if context.provider_transport is not None else ())
     checks = [version, *found]
     if all(item.status == "PASS" for item in checks):  # nobody is asked to sign in when that cannot work
+        assert discovery is not None
+        checks.append(_same_provider(context, provider, discovery))
+    if all(item.status == "PASS" for item in checks):
         checks += [*_refused_attempt(context, provider_id), _sign_in(context, provider, wait_seconds)]
     issuer_host = urlsplit(provider.discovery_issuer).hostname
     return Finding(tuple(checks), doubles, {"provider": provider.id, "kind": provider.kind, "issuer_host": issuer_host},

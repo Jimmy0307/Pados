@@ -192,6 +192,7 @@ export const runtimeEn = {
 
   "error.CHAT_ANSWER_IN_PROGRESS": "An answer is still being written in this conversation. Wait for it or stop it first.",
   "error.CHAT_QUESTION_TOO_LONG": "The question is too long for this model. Shorten it; nothing was sent.",
+  "error.CHAT_CONVERSATION_FULL": "This conversation is full. Start a new one; this one stays readable.",
   "error.CHAT_QUESTION_EMPTY": "Write a question first.",
   "error.CHAT_KEY_LIKE_TEXT": "The text contains something that looks like a key or token. Remove it; nothing was sent.",
   "error.CHAT_INTERNAL_ERROR": "PADOS failed while answering. Ask again; the log has the details.",
@@ -416,6 +417,7 @@ export const runtimeZhTW: Record<keyof typeof runtimeEn, string> = {
 
   "error.CHAT_ANSWER_IN_PROGRESS": "這個對話還有回答正在產生。請等待完成，或先停止它。",
   "error.CHAT_QUESTION_TOO_LONG": "問題太長，超過這個模型的上限。請縮短；沒有送出任何內容。",
+  "error.CHAT_CONVERSATION_FULL": "這個對話已滿。請開始新的對話，原本的內容仍可閱讀。",
   "error.CHAT_QUESTION_EMPTY": "請先輸入問題。",
   "error.CHAT_KEY_LIKE_TEXT": "內容含有看似金鑰或 token 的文字。請移除；沒有送出任何內容。",
   "error.CHAT_INTERNAL_ERROR": "PADOS 在回答時發生錯誤。請再問一次；詳情在記錄檔中。",

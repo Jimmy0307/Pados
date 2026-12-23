@@ -136,4 +136,19 @@ Round three, commit `99899c1`: BLOCKED. Six HIGH, eight MEDIUM.
 | A proof schema without its base was migrated (MEDIUM) | Fixed: `INCOMPATIBLE` |
 | Staged uploads had the rights of their parent folder (MEDIUM) | Fixed: this account only |
 
-These changes are covered by regression tests; no reviewer has seen them yet.
+Round four, commit `bc5e860`: BLOCKED, one HIGH. **This round was not made by another provider:** the Codex account had
+reached its limit (until 2026-12-27), so a separate Claude agent that had not seen the work read the source and wrote its
+own proof scripts. It confirmed nine of the eleven checked answers of round three, and found no way out of the document
+extraction, the external integrations page or the clean-up of stored files.
+
+| Finding | Answer |
+|---|---|
+| The control character check of round three also refused spaces such as U+3000, so a backup was `CREATED` and could never be restored (HIGH, reproduced) | Fixed: only control characters and line breaks; and a backup that its own reader refuses is no longer created |
+| A server at `http://localhost` could be answered by another program at `[::1]` (MEDIUM, reproduced) | Fixed: PADOS starts servers at `127.0.0.1` only |
+| Sources of answers beyond the newest 400 messages were not checked (LOW) | Fixed: a full conversation takes no more questions (`CHAT_CONVERSATION_FULL`) |
+| The sign-in acceptance could pass while PADOS still used another provider (LOW) | Fixed: it compares where PADOS sends people |
+| The corpus acceptance could be passed with a threshold of zero (LOW) | Fixed: 0.8 or more |
+| A failed last step left an empty file under the name of a backup (LOW) | Fixed |
+
+Not reached: recovery of an interrupted purge, propagation of removals, the journal of project documents. These last changes
+are covered by regression tests; a review of them by another provider is still open.

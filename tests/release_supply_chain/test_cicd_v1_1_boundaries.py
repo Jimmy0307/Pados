@@ -219,3 +219,13 @@ def test_rc_manifest_refuses_non_rc_events(tmp_path: Path, monkeypatch: pytest.M
     monkeypatch.setenv("RC_REF", "refs/heads/feature/x")
     with pytest.raises(manifest_tool.ProvenanceError, match="NOT_AN_RC_EVENT"):
         manifest_tool.write(rc, commit)
+
+
+def test_the_installed_pages_must_be_built_for_their_own_address(tmp_path: Path) -> None:
+    builder = _module(ROOT / "packages" / "scripts" / "build_runtime.py")
+    page = tmp_path / "index.html"
+    page.write_text('<script src="/ui/assets/a.js"></script>', encoding="utf-8")
+    builder.check_web(tmp_path)
+    page.write_text('<script src="/Pados/assets/a.js"></script>', encoding="utf-8")
+    with pytest.raises(SystemExit, match="WEB_DIST_BASE_WRONG"):
+        builder.check_web(tmp_path)

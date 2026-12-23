@@ -226,7 +226,7 @@ def test_a_corpus_run_that_cannot_start(folder: Path, tmp_path: Path, monkeypatc
     for questions, changes, code in (
             (few, {}, "NEEDS_10"), (other, {}, "EXPECTED_FILE_NOT_IN_FOLDER"),
             (tmp_path / "gone.json", {}, "QUESTIONS_FILE_INVALID"), (good, {"model": "MODEL_GONE"}, "LOCAL_MODEL_NOT_USABLE"),
-            (good, {"url": URL.replace("127.0.0.1", "db.corp")}, "LOCAL_DATABASE"),
+            (good, {"minimum": 0.0}, "MIN_SUCCESS"), (good, {"url": URL.replace("127.0.0.1", "db.corp")}, "LOCAL_DATABASE"),
             (good, {"url": URL.replace("pados_bench_x", "pados")}, "LOCAL_DATABASE"), (good, {"url": "x"}, "URL_INVALID")):
         with pytest.raises(base.NotConfigured, match=code):
             _corpus(folder, questions, monkeypatch, **changes)

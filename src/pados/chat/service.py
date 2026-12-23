@@ -199,7 +199,10 @@ class ChatService:
             if self._settle(session, found["id"]):
                 raise ChatRefused("CHAT_ANSWER_IN_PROGRESS")
             level = self._classification(self._project(session, found["project_id"]))
-            turns = turns_of(store.messages(session, found["id"]), before=question_id)
+            messages = store.messages(session, found["id"])
+            if len(messages) + 2 > store.MAX_MESSAGES:  # beyond it, the sources of the oldest answers could not be checked
+                raise ChatRefused("CHAT_CONVERSATION_FULL")
+            turns = turns_of(messages, before=question_id)
         plan = self._plan(request, found["project_id"], level)
 
         def build(chosen: CallPlan) -> Prompt:

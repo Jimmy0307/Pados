@@ -85,5 +85,5 @@ ten different questions. File names are relative to the folder:
 ```
 
 The test passes when the expected document is in the first five for 80 percent of the questions
-(`--min-success-at-5` changes this, and the file records it). **Delete the database afterwards: it holds the text of your
+(`--min-success-at-5` can raise this, not lower it, and the file records it). **Delete the database afterwards: it holds the text of your
 documents.** The evidence file holds only numbers.

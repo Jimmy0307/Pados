@@ -10,6 +10,7 @@ Objects of the proof database are immutable records; ``pados.object_location`` f
 """
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Iterable
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import Any
@@ -45,12 +46,20 @@ def places_of(candidates: dict[str, Path], saved: dict[str, Path]) -> dict[str, 
             continue
         if holder := next((other for other, root in saved.items() if path.is_relative_to(root)), None):
             places[name] = {"was": str(path), "store": holder, "folder": path.relative_to(saved[holder]).as_posix()}
-    return places
+    try:
+        return checked_places({"places": places})  # what a restore would refuse is refused before anything is saved
+    except ValueError:
+        raise BackupError("BACKUP_FOLDER_NAME") from None
+
+
+def _one_line(text: str) -> bool:
+    """No control character, line break or half character; every space and letter that a person can put in a name is fine."""
+    return not any(unicodedata.category(character) in {"Cc", "Cs", "Zl", "Zp"} for character in text)
 
 
 def _inside(folder: str) -> bool:
     """A folder below its store on every kind of computer: no drive, root, stream, parent or control character."""
-    return folder.isprintable() and not set(folder) & set('\\:') and not folder.startswith("/") \
+    return _one_line(folder) and not set(folder) & set('\\:') and not folder.startswith("/") \
         and ".." not in PurePosixPath(folder).parts
 
 
@@ -60,7 +69,7 @@ def checked_places(manifest: dict[str, Any]) -> dict[str, dict[str, str]]:
     for place in places.values():
         if place["store"] not in SETTINGS_OF_STORES or not parsed(place["was"]).is_absolute():
             raise ValueError
-        if not place["was"].isprintable() or not _inside(place["folder"]):
+        if not _one_line(place["was"]) or not _inside(place["folder"]):
             raise ValueError
     if not places.keys() <= SETTINGS_OF_STORES.keys():
         raise ValueError

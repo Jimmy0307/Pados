@@ -75,7 +75,11 @@ def _publish(partial: Path, target: Path) -> None:
             raise
         except OSError:  # a file system without hard links, such as exFAT on a USB drive: take the name first
             os.close(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-            partial.replace(target)
+            try:
+                partial.replace(target)
+            except OSError:
+                target.unlink(missing_ok=True)  # the empty file above, not a backup
+                raise
             return
     partial.rename(target)
 

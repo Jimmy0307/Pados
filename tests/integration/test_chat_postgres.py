@@ -25,6 +25,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
+from pados.chat import store
 from pados.chat.routes import register_chat_routes
 from pados.chat.service import ChatService
 from pados.compute_node.circuit import circuit_for, reset_circuits
@@ -243,6 +244,17 @@ def test_the_same_key_asks_once(world: World) -> None:
         first = world.finished(world.ask(conversation, idempotency_key="same-key-1"))
         assert world.ask(conversation, idempotency_key="same-key-1").json()["message"]["id"] == first["id"]
         assert len(runtime.requests) == 1
+
+
+def test_a_full_conversation_takes_no_more_questions(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Older answers than the loaded ones could be repeated without their sources being checked."""
+    monkeypatch.setattr(store, "MAX_MESSAGES", 3)
+    with FakeRuntime() as runtime:
+        world.offer(plan_for(runtime))
+        conversation = world.open()
+        world.finished(world.ask(conversation))
+        refused = world.ask(conversation)
+        assert refused.status_code == 409 and "CHAT_CONVERSATION_FULL" in refused.text and len(runtime.requests) == 1
 
 
 def test_two_tabs_get_one_answer_in_progress(world: World) -> None:

@@ -67,7 +67,7 @@ def _parser() -> argparse.ArgumentParser:
     corpus.add_argument("--folder", type=Path, required=True)
     corpus.add_argument("--questions", type=Path, required=True)
     corpus.add_argument("--database-url", required=True)
-    corpus.add_argument("--min-success-at-5", type=float, default=0.8)
+    corpus.add_argument("--min-success-at-5", type=float, default=services.MIN_SUCCESS)
     return parser
 
 
