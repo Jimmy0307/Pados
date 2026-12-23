@@ -11,6 +11,7 @@ import { useT } from "./i18n";
 import { message, say, type Message } from "./i18n/message";
 import { RichText, useFormatDate } from "./i18n/page-locale";
 import { pageHref } from "./page-links";
+import { takePairingCode } from "./pairing-link";
 import { SsoPanel } from "./sso-panel";
 import {
   PAIR_COMMAND,
@@ -66,12 +67,6 @@ export function useIdentity(): Identity {
     else if (ended) setNotice(ended);
   }, [apply]);
 
-  useEffect(() => {
-    mounted.current = true;
-    void refresh();  // restores a paired session on every load of the page
-    return () => { mounted.current = false; };
-  }, [refresh]);
-
   const pair = useCallback(async (code: string, label: string): Promise<Message | null> => {
     try {
       const session = await pairRequest(code, label);
@@ -89,6 +84,17 @@ export function useIdentity(): Identity {
       return failure;
     }
   }, [apply, refresh]);
+
+  useEffect(() => {
+    mounted.current = true;
+    const code = takePairingCode();  // only when the Start menu entry opened this page
+    void refresh().then(async () => {  // restores a paired session on every load of the page
+      if (!code || !mounted.current || current.current.phase !== "unpaired") return;
+      const failure = await pair(code, "");
+      if (failure && mounted.current) setNotice(failure);
+    });
+    return () => { mounted.current = false; };
+  }, [refresh, pair]);
 
   const logout = useCallback(async (): Promise<Message | null> => {
     const active = current.current;
