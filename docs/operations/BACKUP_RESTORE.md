@@ -65,14 +65,17 @@ Restore a readable backup only from a place that nobody else can write to. An en
    pados restore --from FILE --suffix fromold --files-to /new/empty/folder
    ```
 
+   To use the copy at once, stop PADOS and give `--activate` instead of the two names: `pados restore --from FILE --activate`.
+   PADOS then migrates the copy if it is older, starts to use it, and keeps what it used before; `pados restore --switch-back`
+   exchanges the two again, and `--switch-back --original` returns to what was used before the first of several restores.
+   Step 4 is done for you, and the command prints a checklist of step 5.
 3. The databases are created as `<name>_fromold` and the files go to the new folder. **Nothing that exists is replaced.**
 4. The command prints a few lines such as `PADOS_DB_NAME=…`. Put them into `config/pados.env` in place of the lines with the
    same names (in a checkout: `.env`). The restored databases already name the restored files, so keep the folder where it
    is. A project folder that was empty is empty again; project folders that you keep elsewhere are still named at their
    old place, so on the same computer both installations would work in them. Run `pados doctor`, start PADOS, and look at a few projects before you delete anything old. Models have to be
    registered and authorized again on this computer.
-   Or let PADOS do this step: add `--activate` to the command. It changes exactly these lines, keeps the old file as
-   `pados.env.before-<suffix>`, and prints a checklist of what is left for you. Rename that file back to undo it.
+
 5. What does **not** move, on purpose, because it is a permission or a secret of one computer. Do it again on the new one:
 
    | What | How |
@@ -80,7 +83,7 @@ Restore a readable backup only from a place that nobody else can write to. An en
    | Keys and passwords | Put them into the environment again; the checklist names the variables, never a value |
    | Paired browsers, sign-ins, phone access | Pair again |
    | Models | `pados model register`, `pados model authorize` |
-   | Devices | `pados node add`, `pados node authorize` |
+   | Devices | On the device `pados node rotate` (the old computer still has the old join code), then here `pados node add`, `pados node authorize` and new approvals |
 6. A backup made before this release has no record of where its files lay. It still restores, but evidence and project
    folders open only when they lie at their old place.
 
