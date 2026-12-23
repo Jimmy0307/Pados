@@ -198,6 +198,9 @@ def _local_model_spec(display_name: str, availability: WorkerAvailability, reaso
 def discover_workers(settings: Settings, *, project_id: str | None = None) -> dict[str, WorkerSpec]:
     codex_availability, codex_version, codex_reason = _version("codex")
     claude_availability, claude_version, claude_reason = _version("claude")
+    # Local import: compute_node.targets -> worker.schemas. Devices come after this computer's own model.
+    from pados.compute_node.targets import device_workers
+
     return {
         "deterministic-tool": WorkerSpec(
             worker_id="deterministic-tool",
@@ -261,6 +264,7 @@ def discover_workers(settings: Settings, *, project_id: str | None = None) -> di
             default_timeout_seconds=300,
             reason=codex_reason,
         ),
+        **device_workers(settings, project_id=project_id),
     }
 
 

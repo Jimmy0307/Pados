@@ -16,6 +16,7 @@ import { productEn } from "./i18n/product-en";
 import { productZhTW } from "./i18n/product-zh-tw";
 import { remoteEn, remoteZhTW } from "./i18n/remote";
 import { workEn, workZhTW } from "./i18n/work";
+import { devicesEn, devicesZhTW } from "./i18n/devices";
 import { runtimeEn, runtimeZhTW } from "./i18n/runtime";
 
 export type Locale = "zh-TW" | "en";
@@ -24,16 +25,16 @@ export const DEFAULT_LOCALE: Locale = "zh-TW";
 export type Params = Record<string, string | number | readonly string[]>;
 const LIST_SEPARATOR: Record<Locale, string> = { "zh-TW": "、", en: ", " };
 
-const en = { ...productEn, ...actionsEn, ...controlEn, ...corpusEn, ...identityEn, ...integrationsEn, ...knowledgeEn, ...remoteEn, ...workEn, ...operationsEn, ...runtimeEn } as const;
+const en = { ...productEn, ...actionsEn, ...controlEn, ...corpusEn, ...identityEn, ...integrationsEn, ...knowledgeEn, ...remoteEn, ...workEn, ...operationsEn, ...runtimeEn, ...devicesEn } as const;
 
 export type MessageKey = keyof typeof en;
 
-const zhTW: Record<MessageKey, string> = { ...productZhTW, ...actionsZhTW, ...controlZhTW, ...corpusZhTW, ...identityZhTW, ...integrationsZhTW, ...knowledgeZhTW, ...remoteZhTW, ...workZhTW, ...operationsZhTW, ...runtimeZhTW };
+const zhTW: Record<MessageKey, string> = { ...productZhTW, ...actionsZhTW, ...controlZhTW, ...corpusZhTW, ...identityZhTW, ...integrationsZhTW, ...knowledgeZhTW, ...remoteZhTW, ...workZhTW, ...operationsZhTW, ...runtimeZhTW, ...devicesZhTW };
 
 const catalogues: Record<Locale, Record<MessageKey, string>> = { "zh-TW": zhTW, en };
 
 /** The catalogue modules by surface (the tests check that no key is defined twice). */
-export const CATALOGUE_MODULES = { productEn, actionsEn, controlEn, corpusEn, identityEn, integrationsEn, knowledgeEn, remoteEn, workEn, operationsEn, runtimeEn } as const;
+export const CATALOGUE_MODULES = { productEn, actionsEn, controlEn, corpusEn, identityEn, integrationsEn, knowledgeEn, remoteEn, workEn, operationsEn, runtimeEn, devicesEn } as const;
 
 export function hasMessage(key: string): key is MessageKey {
   return Object.prototype.hasOwnProperty.call(en, key);

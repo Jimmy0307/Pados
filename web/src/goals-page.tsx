@@ -2,6 +2,7 @@
 // 目標與任務 (Goals and tasks): the goals of a project; one goal with its tasks, plan and history.
 import { useMemo, useState, type FormEvent, type ReactElement } from "react";
 import { hasControlAuth, type ControlAuth } from "./control-auth";
+import { DeviceTarget } from "./device-target";
 import { GoalCard, GoalFields, GoalHistory } from "./goal-card";
 import { GoalPlanPanel } from "./goal-plan";
 import { NewTask, TaskPanel } from "./goal-task-editor";
@@ -88,6 +89,7 @@ function GoalView({ auth, onSessionLost, projectId, goalId, taskId, onTask, onBa
     {page && <><GoalCard goal={page.goal} {...shared} />
       <TaskSection page={page} selectedId={taskId} onSelect={onTask} {...shared} />
       <GoalPlanPanel page={page} auth={auth} {...shared} />
+      <DeviceTarget auth={auth} projectId={projectId} onSessionLost={onSessionLost} />
       <GoalHistory events={page.history} /></>}
   </>;
 }

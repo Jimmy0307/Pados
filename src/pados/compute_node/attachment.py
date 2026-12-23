@@ -2,8 +2,8 @@
 """Following one node job until it ends, also across a lost connection.
 
 The request id is fixed before the first send, and the node answers a repeated id with the job it already has. So after
-a lost connection the same request is simply asked again: sending it twice cannot run it twice. How long to wait for a
-node that stopped answering is bounded (``reattach_seconds``) and starts again after every answer.
+a lost connection the same request is simply asked again: sending it twice cannot run it twice. The time spent waiting
+for a node that stopped answering is bounded for the whole job (``reattach_seconds``).
 """
 from __future__ import annotations
 
@@ -54,6 +54,7 @@ class JobAttachment:
         self._poll = poll_interval
         self._reattach = reattach_seconds
         self._watch = watch or _Unwatched()
+        self._waited = 0.0
         self._deadline = time.monotonic() + timeout_seconds + 5
 
     def follow(self) -> dict[str, Any]:
@@ -97,7 +98,7 @@ class JobAttachment:
             except NodeClientError as exc:
                 now = time.monotonic()
                 lost_at = now if lost_at is None else lost_at
-                if exc.code not in CONNECTION_LOST or now - lost_at >= self._reattach:
+                if exc.code not in CONNECTION_LOST or self._waited + now - lost_at >= self._reattach:
                     raise self._refused(exc, record) from None
                 self._watch.waiting_for_device(exc.code)
                 if self._watch.cancel_requested():
@@ -107,7 +108,9 @@ class JobAttachment:
                 pause = min(pause * 2, MAX_RETRY_PAUSE_SECONDS)
                 continue
             if lost_at is not None:
-                self._deadline += time.monotonic() - lost_at  # time without a connection is not running time
+                gap = time.monotonic() - lost_at
+                self._waited += gap
+                self._deadline += gap  # time without a connection is not running time
                 if isinstance(answer, dict):
                     self._watch.running(answer)
             return answer

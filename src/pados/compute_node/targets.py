@@ -1,0 +1,202 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Where model work may run: this computer or a device, and why.
+
+A device is a candidate only if the owner authorized it for the project, it answered recently, proved who it is, and
+offers an authorized model. Which candidate comes first is the owner's rule, per project or for one piece of work:
+
+* ``LOCAL_FIRST`` (default): this computer; a device only when this computer has no ready model for the project.
+* ``DEVICE_FIRST``: a device; this computer when no device is ready.
+* ``DEVICE_ONLY``: the named device or nothing.
+* ``LOCAL_ONLY``: never a device.
+
+Among devices the least busy one comes first, then the lower id, so the same situation always gives the same choice.
+The Worker Router still selects; this module only says which candidates it sees and in which order.
+"""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+from typing import Any
+
+from pydantic import ValidationError
+
+from pados.compute_node.device_registry import devices, load_registry, registry_path
+from pados.compute_node.manifest import ModelAvailability, NodeCapability, NodeDescriptor, NodeState
+from pados.compute_node.registry import NodeProber, NodeRegistration, NodeRegistry, load_probe
+from pados.compute_node.visibility import probe_age
+from pados.config import Settings
+from pados.connectivity.storage import atomic_write_json, read_json, store_lock
+from pados.enterprise.classification import DataClassification, lowest
+from pados.worker.schemas import CapabilityId, RiskLevel, WorkerAvailability, WorkerSpec, WorkerType
+
+DEVICE_WORKER = "device:"
+# The model work a device can do: one bounded text answer. Nothing that changes files or runs commands.
+DEVICE_CAPABILITIES = (CapabilityId.SUMMARIZE,)
+MAX_REQUEST_RULES = 500
+
+
+class TargetMode(StrEnum):
+    LOCAL_FIRST = "LOCAL_FIRST"
+    DEVICE_FIRST = "DEVICE_FIRST"
+    DEVICE_ONLY = "DEVICE_ONLY"
+    LOCAL_ONLY = "LOCAL_ONLY"
+
+
+@dataclass(frozen=True)
+class TargetRule:
+    mode: TargetMode = TargetMode.LOCAL_FIRST
+    node_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if (self.mode is TargetMode.DEVICE_ONLY) != (self.node_id is not None):
+            raise ValueError("DEVICE_RULE_INVALID")
+
+
+def _rule(value: object) -> TargetRule | None:
+    if not isinstance(value, dict):
+        return None
+    try:
+        return TargetRule(TargetMode(str(value.get("mode"))), value.get("node_id"))
+    except ValueError:
+        return None
+
+
+class RuleStore:
+    """The owner's rules. An unreadable rule never opens a device: it reads as ``LOCAL_ONLY``."""
+
+    def __init__(self, state_dir: Path) -> None:
+        self.path = state_dir / "routing.json"
+
+    def _document(self) -> dict[str, dict[str, Any]]:
+        if not self.path.exists():
+            return {"projects": {}, "requests": {}}
+        value = read_json(self.path)
+        if not isinstance(value, dict) or not all(isinstance(value.get(key), dict) for key in ("projects", "requests")):
+            raise ValueError("DEVICE_RULES_UNREADABLE")
+        return value
+
+    def rule(self, project_id: str, request_id: str | None = None) -> TargetRule:
+        try:
+            document = self._document()
+        except ValueError:
+            return TargetRule(TargetMode.LOCAL_ONLY)
+        for group, key in (("requests", request_id), ("projects", project_id)):
+            if key is not None and key in document[group]:
+                return _rule(document[group][key]) or TargetRule(TargetMode.LOCAL_ONLY)
+        return TargetRule()
+
+    def set(self, group: str, key: str, rule: TargetRule | None) -> None:
+        with store_lock(self.path):
+            document = self._document()
+            entries = {name: value for name, value in document[group].items() if name != key}
+            if rule is not None:
+                entries[key] = {"mode": rule.mode.value, "node_id": rule.node_id}
+            if group == "requests":
+                entries = dict(list(entries.items())[-MAX_REQUEST_RULES:])
+            atomic_write_json(self.path, {**document, group: entries})
+
+
+def _why_not(node: NodeRegistration, project_id: str | None) -> str | None:
+    if not node.authorized:
+        return "DEVICE_NOT_AUTHORIZED"
+    if project_id is not None and not node.admits_project(project_id):
+        return "DEVICE_NOT_AUTHORIZED_FOR_PROJECT"
+    if NodeCapability.LOCAL_INFERENCE not in node.allowed_capabilities:
+        return "DEVICE_CAPABILITY_NOT_AUTHORIZED"
+    return None
+
+
+def _why_not_now(node: NodeRegistration, evidence: Mapping[str, Any], max_age: float,
+                 classification: DataClassification | None) -> str | None:
+    if probe_age(evidence.get("probed_at")) > max_age:
+        return "DEVICE_NOT_CHECKED_RECENTLY"
+    if evidence.get("state") != NodeState.ONLINE.value or not evidence.get("descriptor"):
+        return f"DEVICE_{evidence.get('state', 'UNKNOWN')}"
+    descriptor = NodeDescriptor.model_validate(evidence["descriptor"])
+    level = lowest(node.max_classification, descriptor.privacy_class)
+    if classification is not None and not level.permits(classification):
+        return "DEVICE_NOT_ALLOWED_FOR_THIS_CLASSIFICATION"
+    ready = any(item.model_id in node.allowed_models and item.availability is ModelAvailability.AVAILABLE
+                and NodeCapability.LOCAL_INFERENCE in item.tasks for item in descriptor.models)
+    return None if ready else "DEVICE_HAS_NO_AUTHORIZED_MODEL_READY"
+
+
+def _load(evidence: Mapping[str, Any]) -> int:
+    load = (evidence.get("descriptor") or {}).get("current_load") or {}
+    return int(load.get("running", 0)) + int(load.get("queued", 0))
+
+
+def _spec(node: NodeRegistration, reason: str | None) -> WorkerSpec:
+    return WorkerSpec(
+        worker_id=DEVICE_WORKER + node.node_id, worker_type=WorkerType.OLLAMA,
+        display_name=node.node_name or node.node_id, version="device",
+        availability=WorkerAvailability.UNAVAILABLE if reason else WorkerAvailability.AVAILABLE,
+        capabilities=list(DEVICE_CAPABILITIES), risk_ceiling=RiskLevel.LOW, supports_structured_output=False,
+        supports_file_changes=False, supports_tool_calls=False, supports_streaming=False, max_context_tokens=4096,
+        default_timeout_seconds=60, reason=reason or "")
+
+
+def _registry(settings: Settings) -> NodeRegistry | None:
+    path = registry_path(settings)
+    try:
+        return load_registry(path) if path.is_file() else None
+    except (OSError, ValueError, ValidationError):
+        return None  # an unreadable list authorizes nothing; the devices page and the doctor report it
+
+
+def device_workers(settings: Settings, *, project_id: str | None, request_id: str | None = None,
+                   classification: DataClassification | None = None, refresh: bool = False) -> dict[str, WorkerSpec]:
+    """The devices as candidates of the Worker Router, in order. ``refresh`` asks devices whose last answer is old."""
+    registry = _registry(settings)
+    if registry is None:
+        return {}
+    rule = RuleStore(registry.state_dir).rule(project_id, request_id) if project_id else TargetRule()
+    found: list[tuple[int, NodeRegistration, str | None]] = []
+    for node in devices(registry):
+        reason = _why_not(node, project_id)
+        if rule.mode is TargetMode.LOCAL_ONLY or (rule.node_id is not None and rule.node_id != node.node_id):
+            reason = reason or "EXCLUDED_BY_YOUR_RULE"
+        evidence: Mapping[str, Any] = load_probe(registry.state_dir, node.node_id) or {}
+        if reason is None and refresh and probe_age(evidence.get("probed_at")) > registry.probe_max_age_seconds:
+            evidence = NodeProber(registry).probe(node)
+        reason = reason or _why_not_now(node, evidence, registry.probe_max_age_seconds, classification)
+        found.append((_load(evidence), node, reason))
+    found.sort(key=lambda item: (item[0], item[1].node_id))
+    return {DEVICE_WORKER + node.node_id: _spec(node, reason) for _, node, reason in found}
+
+
+@dataclass(frozen=True)
+class Arranged:
+    workers: dict[str, WorkerSpec]
+    explanation: str
+
+
+_WHY = {TargetMode.LOCAL_FIRST: "this computer first, a device only when it has no ready model",
+        TargetMode.DEVICE_FIRST: "a device first, this computer when no device is ready",
+        TargetMode.DEVICE_ONLY: "only the chosen device", TargetMode.LOCAL_ONLY: "only this computer"}
+
+
+def arrange(workers: Mapping[str, WorkerSpec], settings: Settings, *, project_id: str, request_id: str,
+            classification: DataClassification) -> Arranged:
+    """The candidates for one piece of work in the order of the owner's rule. Without devices nothing changes."""
+    others = {key: spec for key, spec in workers.items() if not key.startswith(DEVICE_WORKER)}
+    registry = _registry(settings)
+    if registry is None or not devices(registry):
+        return Arranged(others, "")
+    mode = RuleStore(registry.state_dir).rule(project_id, request_id).mode
+    local = {key: spec for key, spec in others.items() if spec.worker_type is WorkerType.OLLAMA}
+    local_ready = any(spec.availability is WorkerAvailability.AVAILABLE for spec in local.values())
+    if mode is TargetMode.LOCAL_ONLY or (mode is TargetMode.LOCAL_FIRST and local_ready):
+        return Arranged(others, f"Rule {mode.value}: {_WHY[mode]}.")
+    found = device_workers(settings, project_id=project_id, request_id=request_id, classification=classification,
+                           refresh=True)
+    rest = {key: spec for key, spec in others.items() if key not in local}
+    if mode is TargetMode.DEVICE_ONLY:
+        ordered = {**rest, **found}
+    else:
+        ordered = {**rest, **found, **local} if mode is TargetMode.DEVICE_FIRST else {**rest, **local, **found}
+    skipped = [f"{spec.display_name}: {spec.reason}" for spec in found.values() if spec.reason][:5]
+    return Arranged(ordered, f"Rule {mode.value}: {_WHY[mode]}. Classification {classification.value}."
+                    + (f" Not used: {'; '.join(skipped)}." if skipped else ""))

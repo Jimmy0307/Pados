@@ -1,0 +1,156 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""One approved piece of model work on one device, in the shape the worker expects of a chat provider.
+
+The request id comes from the work itself and is on disk before anything is sent. If this process or the connection
+ends in between, the next attempt for the same work finds the file, asks the same device for the same request and gets
+the one result.
+"""
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from pados.compute_node.attachment import CANCELLED
+from pados.compute_node.device_registry import devices_only, load_registry, registry_path
+from pados.compute_node.dispatch import (
+    Dispatch,
+    DispatchStore,
+    TrackedDispatch,
+    new_dispatch,
+    stable_request_id,
+)
+from pados.compute_node.failures import NodeExecutionError
+from pados.compute_node.manifest import NodeCapability
+from pados.compute_node.provider import LocalInferenceProvider, NodeExecution, NodeRoute, RouteIntent, RoutingDenied
+from pados.compute_node.receipts import ReceiptLedger
+from pados.config import Settings
+from pados.enterprise.classification import DataClassification
+
+OUTPUT_PATH = "answer.txt"
+POLL_SECONDS = 0.5
+RETRY_SECONDS = 2.0
+_MAY_COME_BACK = ("NODE_OFFLINE", "NODE_BUSY")
+
+
+class DeviceCallFailed(RuntimeError):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class DeviceWork:
+    work_id: str
+    node_id: str
+    project_id: str
+    classification: DataClassification
+    timeout_seconds: float
+    kind: str = "WORKER_JOB"
+
+    @property
+    def request_id(self) -> str:
+        return stable_request_id(self.kind, self.work_id)
+
+
+def _usage(runtime: Mapping[str, Any]) -> dict[str, Any]:
+    """Token counts as the device's runtime reported them, under the names the usage record reads."""
+    usage = runtime.get("usage") if isinstance(runtime.get("usage"), Mapping) else {}
+    assert isinstance(usage, Mapping)
+    counts = {"prompt_eval_count": runtime.get("prompt_eval_count", usage.get("prompt_tokens")),
+              "eval_count": runtime.get("eval_count", usage.get("completion_tokens")),
+              "total_duration": runtime.get("total_duration")}
+    return {key: value for key, value in counts.items() if isinstance(value, int) and not isinstance(value, bool)}
+
+
+class DeviceChatProvider:
+    """``chat`` and ``last_evidence`` of the worker's provider contract. The answer is returned only after the
+    device's record, its artifact hash and the current authorization were checked."""
+
+    def __init__(self, settings: Settings, work: DeviceWork, *, cancelled: Callable[[], bool] = lambda: False,
+                 wait: bool = True) -> None:
+        self._settings = settings
+        self.work = work
+        registry = devices_only(load_registry(registry_path(settings)), work.node_id)
+        self.reattach_seconds = registry.reattach_seconds if wait else 0.0
+        self._provider = LocalInferenceProvider(registry, poll_interval=POLL_SECONDS,
+                                                reattach_seconds=self.reattach_seconds)
+        self._store = DispatchStore(registry.state_dir)
+        self._ledger = ReceiptLedger(registry.state_dir)
+        self._cancelled = cancelled
+        self.last_evidence: dict[str, Any] | None = None
+
+    async def chat(self, prompt: str, *, response_schema: dict[str, Any] | None = None) -> str:
+        del response_schema  # a device's output is checked by the caller; no constrained mode is claimed
+        return await asyncio.to_thread(self.run, prompt)
+
+    def run(self, prompt: str) -> str:
+        earlier = self._store.load(self.work.request_id)
+        try:
+            route = self._route(earlier)
+        except RoutingDenied as exc:
+            reasons = [str(item.get("reason", "")).split(":", 1)[0] for item in exc.considered]
+            raise DeviceCallFailed(f"DEVICE_UNAVAILABLE:{(reasons or ['NOT_REGISTERED'])[0]}"[:120]) from None
+        tracked = TrackedDispatch(self._store, self._dispatch(route, earlier), cancelled=self._cancelled)
+        try:
+            execution = self._provider.execute(
+                route, run_id=self.work.work_id, work_package_id=self.work.work_id,
+                inputs=[{"messages": [{"role": "user", "content": prompt}]}], output_path=OUTPUT_PATH,
+                allowed_paths=(OUTPUT_PATH,), timeout_seconds=tracked.item.timeout_seconds,
+                request_id=self.work.request_id, watch=tracked)
+        except NodeExecutionError as exc:
+            if exc.code == CANCELLED:
+                tracked.cancelled()
+            else:
+                tracked.failed(exc.code)
+            raise DeviceCallFailed(exc.code[:120]) from None
+        except PermissionError as exc:  # the credential is gone
+            tracked.failed(str(exc))
+            raise DeviceCallFailed(str(exc)[:120]) from None
+        self._ledger.append(execution.receipt)
+        tracked.succeeded(execution.receipt["receipt_hash"])
+        self.last_evidence = self._evidence(execution)
+        return execution.artifact_bytes.decode("utf-8", errors="replace")
+
+    def _dispatch(self, route: NodeRoute, earlier: Dispatch | None) -> Dispatch:
+        if earlier is not None:
+            return earlier
+        return new_dispatch(
+            work_id=self.work.work_id, request_id=self.work.request_id, node_id=self.work.node_id,
+            node_name=route.registration.node_name or route.descriptor.node_name, model_id=route.model.model_id,
+            project_id=self.work.project_id, kind=self.work.kind,
+            timeout_seconds=min(self.work.timeout_seconds, route.descriptor.limits.max_timeout_seconds))
+
+    def _route(self, earlier: Dispatch | None) -> NodeRoute:
+        """Check the device now. Work it may already have is waited for; new work is not sent to a silent device."""
+        intent = RouteIntent(NodeCapability.LOCAL_INFERENCE, self.work.classification, self.work.project_id,
+                             model_id=earlier.model_id if earlier else None)
+        deadline = time.monotonic() + self.reattach_seconds
+        watch = None if earlier is None else TrackedDispatch(self._store, earlier, cancelled=self._cancelled)
+        while True:
+            try:
+                return self._provider.route(intent)
+            except RoutingDenied as exc:
+                gone = any(str(item.get("reason", "")).startswith(_MAY_COME_BACK) for item in exc.considered)
+                if watch is None or not gone or time.monotonic() >= deadline:
+                    raise
+            watch.waiting_for_device("NODE_OFFLINE")
+            if watch.cancel_requested():
+                watch.cancelled()
+                raise DeviceCallFailed(CANCELLED)
+            time.sleep(RETRY_SECONDS)
+
+    def _evidence(self, execution: NodeExecution) -> dict[str, Any]:
+        """What the job records. ``measured`` is false: PADOS has not measured this model on that device."""
+        route, record = execution.route, execution.record
+        return {"model_ref": route.model.model_id, "provider_id": f"device:{self.work.node_id}",
+                "runtime_ref": route.model.backend_model, "measured": False,
+                "runtime": _usage(record.get("runtime") or {}),
+                "device": {"node_id": self.work.node_id, "name": route.registration.node_name,
+                           "device_job_id": record["job_id"], "receipt_hash": execution.receipt["receipt_hash"],
+                           "output_sha256": record["artifacts"][0]["sha256"],
+                           "classification": self.work.classification.value}}
+
+

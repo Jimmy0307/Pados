@@ -133,6 +133,11 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     # Probes only (health, discovery, an optional fixed PUBLIC probe prompt); it changes no state and appends only
     # content-free attempt receipts, so a repeat is safe.
     ("POST", "/control/providers/{provider_id}/diagnostics"): _NO_WRITE,
+    # Devices (pados.compute_node.routes). A check asks the device and replaces its last answer; taking an
+    # authorization back and choosing a rule end in the same state when repeated.
+    ("POST", "/control/devices/{node_id}/check"): _STATE,
+    ("POST", "/control/devices/{node_id}/revoke"): _STATE,
+    ("POST", "/control/devices/rule"): _STATE,
     # Project knowledge (pados.project_knowledge.routes).
     ("POST", "/control/projects/{project_id}/knowledge/documents/{document_id}/classification"): _STATE,
     ("POST", "/control/projects/{project_id}/knowledge/documents/{document_id}/metadata"): _STATE,  # replaces the whole set

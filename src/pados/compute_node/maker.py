@@ -8,16 +8,20 @@ ExecutionReceipt. Acceptance still happens only in Core validation + CAS.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from pados.compute_node.dispatch import TrackedDispatch
 from pados.compute_node.failures import NodeExecutionError
 from pados.compute_node.manifest import NodeCapability
 from pados.compute_node.provider import (
     PROVIDER_ID,
     LocalInferenceProvider,
+    NodeExecution,
+    NodeRoute,
     RouteIntent,
     RoutingDenied,
 )
@@ -32,6 +36,7 @@ from pados.product_loop.schemas import FailureClass, RuntimeResult, RuntimeStatu
 MAX_EVIDENCE_CHARS = 12_000
 BATCH_SCHEMA = "pados.compute-node.batch.v1"
 MAX_BATCH_ITEMS = 64
+Follow = Callable[[NodeRoute, str, int], TrackedDispatch]
 
 
 def batch_spec(contract: WorkContract) -> tuple[NodeCapability, list[dict[str, Any]]] | None:
@@ -79,13 +84,14 @@ class LocalComputeNodeMaker:
     def __init__(self, approved_root: Path, provider: LocalInferenceProvider, *,
                  classification_floor: DataClassification = DataClassification.INTERNAL,
                  timeout_seconds: float = 120, max_output_tokens: int = 512,
-                 ledger: ReceiptLedger | None = None) -> None:
+                 ledger: ReceiptLedger | None = None, follow: Follow | None = None) -> None:
         self.approved_root = approved_root.resolve()
         self.provider = provider
         self.classification_floor = classification_floor
         self.timeout_seconds = timeout_seconds
         self.max_output_tokens = max_output_tokens
         self.ledger = ledger or ReceiptLedger(provider.registry.state_dir)
+        self.follow = follow  # gives the run its stable request id and records how far it got
 
     async def make(self, contract: WorkContract, *, run_id: str, attempt: int) -> RuntimeResult:
         started = _now()
@@ -107,8 +113,9 @@ class LocalComputeNodeMaker:
             capability, inputs = batch if batch else (NodeCapability.LOCAL_INFERENCE,
                                                       [{"messages": contract_prompt(contract)}])
             route = self.provider.route(RouteIntent(capability, classification, contract.intent.scope_id))
-            execution = self.provider.execute(
-                route, run_id=run_id, work_package_id=contract.work_contract_id,
+            tracked = None if self.follow is None else self.follow(route, run_id, attempt)
+            execution = self._execute(
+                route, tracked, run_id=run_id, work_package_id=contract.work_contract_id,
                 inputs=inputs, output_path=output_path,
                 allowed_paths=tuple(contract.scope.allowed_paths), timeout_seconds=self.timeout_seconds,
                 max_output_tokens=self.max_output_tokens)
@@ -150,6 +157,17 @@ class LocalComputeNodeMaker:
         except OSError:
             return self._failed(run_id, attempt, runtime_id, started, "WORKSPACE_WRITE_FAILED", RuntimeStatus.FAILED,
                                 FailureClass.RUNTIME_FAILURE, retryable=True)
+
+    def _execute(self, route: NodeRoute, tracked: TrackedDispatch | None, **call: Any) -> NodeExecution:
+        if tracked is None:
+            return self.provider.execute(route, **call)
+        try:
+            execution = self.provider.execute(route, request_id=tracked.item.request_id, watch=tracked, **call)
+        except NodeExecutionError as exc:
+            tracked.failed(exc.code)
+            raise
+        tracked.succeeded(execution.receipt["receipt_hash"])
+        return execution
 
     @staticmethod
     def _failed(run_id: str, attempt: int, runtime_id: str, started: str, code: str, status: RuntimeStatus,

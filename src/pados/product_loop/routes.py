@@ -199,12 +199,13 @@ def build_product_loop_service(settings: Settings) -> ProductLoopService:
     proof_engine = build_proof_engine(lane_settings(settings, settings.product_database_name).database_url)
     operational_engine = build_proof_engine(lane_settings(settings, settings.operational_database_name).database_url)
     proof_service = StateProofService(proof_engine, ObjectStore(object_root))
+    from pados.compute_node.product_maker import DeviceProductMaker
     from pados.connectivity.provider_gate import gate_product_loop_maker
 
     gateway = P6_19BStateGateway(proof_service, operational_engine)
     # RC2 SEC-2: the cloud Maker reads each project's recorded classification before anything leaves the host.
     selected = str(settings.product_loop_provider or "").strip().upper()
-    maker_type = ClaudeCodeMaker if selected == "CLAUDE_CODE" else CodexCliMaker
+    maker_type = {"CLAUDE_CODE": ClaudeCodeMaker, "COMPUTE_NODE": DeviceProductMaker}.get(selected, CodexCliMaker)
     maker = maker_type(workspace_root, settings=settings, classification_source=gateway.project_classification)
     return ProductLoopService(
         # Requirement-aware connectivity gate only when PADOS_CONNECTIVITY_CONFIG is set.

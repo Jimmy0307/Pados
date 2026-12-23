@@ -55,6 +55,7 @@ from pados.operability.http import install_operability
 from pados.providers.factory import chat_provider_mode
 from pados.project_knowledge.background import knowledge_lifespan
 from pados.project_knowledge.routes import register_knowledge_routes
+from pados.compute_node.routes import register_device_routes
 from pados.providers.routes import register_provider_routes
 from pados.runtime_plane.plan import ModelPlanner
 from pados.runtime_plane.routes import register_runtime_plane_routes
@@ -70,13 +71,16 @@ def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_level)
     logger = get_logger("pados.api")
+    from pados.compute_node.monitor import device_lifespan
     from pados.connectivity.runtime import connectivity_lifespan
     from pados.identity.audit_store import audit_lifespan
+    from pados.worker.device_jobs import release_orphan
 
     # Background connectivity probe only when configured; unset starts nothing.
     app = FastAPI(title="Personal Autonomous Development OS", version=__version__,
                   lifespan=knowledge_lifespan(audit_lifespan(
-                      settings, connectivity_lifespan(settings.connectivity_config))))
+                      settings, device_lifespan(settings, release_orphan,
+                                                connectivity_lifespan(settings.connectivity_config)))))
 
     def control_auth(
         request: Request,
@@ -777,6 +781,7 @@ def create_app() -> FastAPI:
     register_operations_routes(app, settings)
     register_operations_control_routes(app, settings, Depends(control_auth), session_scope, readiness_report)
     register_external_integration_routes(app, settings, control_auth=Depends(control_auth))
+    register_device_routes(app, settings, control_auth=Depends(control_auth))
     register_graph_routes(app, settings)
     register_product_loop_routes(app, settings)
     mount_remote(app, settings)

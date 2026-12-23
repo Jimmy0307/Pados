@@ -39,6 +39,7 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/approvals",
     "/control/approvals/{approval_id}",
     "/control/decisions",  # projection only (every waiting decision and where it is decided)
+    "/control/devices",  # what is registered and what it last answered; no credential, no certificate
     "/control/factory-runs",  # read only; a factory run is started and decided at a terminal
     "/control/factory-runs/{run_id}",
     "/control/chat/conversations",
@@ -113,6 +114,11 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/chat/conversations/{conversation_id}/messages",
     "/control/chat/messages/{message_id}/cancel",
     "/control/chat/messages/{message_id}/retry",
+    # A device is added and authorized at a terminal only. A browser may look at it now, take its authorization away,
+    # and choose between this computer and devices that the owner already authorized for the project.
+    "/control/devices/rule",
+    "/control/devices/{node_id}/check",
+    "/control/devices/{node_id}/revoke",
     "/control/jobs/{job_id}/cancel",
     "/control/loops",
     "/control/loops/{loop_id}/cancel",

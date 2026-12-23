@@ -49,6 +49,7 @@ from pados.providers.factory import build_chat_provider
 from pados.providers.ollama import MeasuredChatProvider
 from pados.resources.capability_profile import OutputConstraint
 from pados.runtime_plane.usage import record_measured_call
+from pados.worker import device_jobs
 from pados.worker.command import run_registered_command
 from pados.worker.handoff import build_handoff, stable_json, write_handoff_artifacts
 from pados.worker.registry import capability_registry, discover_workers
@@ -431,7 +432,9 @@ def _route_work_request(
     authorization = _assert_ready(session, request_id, route, settings=settings)
     request = authorization.request
     project_id = str(request["project_id"])
-    workers = discover_workers(settings, project_id=project_id)
+    arranged = device_jobs.candidates(session, discover_workers(settings, project_id=project_id), settings,
+                                      project_id=project_id, request_id=request_id)
+    workers = arranged.workers
     # Only worker types the approval names are candidates; an unapproved (cloud) worker never is.
     decision = select_worker(
         workers,
@@ -439,6 +442,8 @@ def _route_work_request(
         risk_level=route.risk_level,
         allowed_worker_types=frozenset(authorization.subject.actor.worker_types),
     )
+    if arranged.explanation:
+        decision = replace(decision, explanation=f"{decision.explanation} {arranged.explanation}")
     if decision.selected_worker_id is None:
         session.execute(
             text("UPDATE control_work_requests SET status = 'BLOCKED', updated_at = now() WHERE id = CAST(:id AS uuid)"),
@@ -465,7 +470,8 @@ def _route_work_request(
         request_id=request_id,
     )
     packet_id = context["context_packet"]["packet_id"]
-    timeout = route.timeout_seconds or capability_registry()[route.capability_id].default_timeout
+    timeout = (route.timeout_seconds or capability_registry()[route.capability_id].default_timeout) \
+        + device_jobs.extra_seconds(settings, worker.worker_id)
     row = session.execute(
         text(
             """
@@ -961,6 +967,9 @@ def _plan_model_call(
         }
     timeout = min(int(job["timeout_seconds"]), int(settings.local_inference_timeout_seconds), timeout_seconds)
     try:
+        if device_jobs.is_device_job(job):
+            device, timeout = device_jobs.device_call(settings, job)
+            return _ModelCall(provider=device, intent=intent, timeout=timeout)
         provider = build_chat_provider(settings, intent=intent, project_id=str(job["project_id"]))
     except ExecutionBindingRefused as exc:
         return {
@@ -1115,7 +1124,7 @@ def _execute_routed_model_job(settings: Any, job_id: str, *, session_factory: An
     with scope(settings) as session:
         lost = fence(session) if fence is not None else None
         if lost is not None:
-            recorded = _release_fenced_claim(session, job, lost)
+            recorded = release_claim(session, job, lost)
         else:
             recorded = _finish_model_job(session, job=job, require_running=True, **outcome)
         kept = isinstance(stdout_path, Path) and session.execute(
@@ -1130,7 +1139,7 @@ def _execute_routed_model_job(settings: Any, job_id: str, *, session_factory: An
     return recorded
 
 
-def _release_fenced_claim(session: Session, job: Mapping[str, Any], code: str) -> dict[str, Any]:
+def release_claim(session: Session, job: Mapping[str, Any], code: str) -> dict[str, Any]:
     """Hand a job this caller claimed back to ROUTED without a result (OP-004); a job in any other state is left."""
     job_id = str(job["id"])
     released = session.execute(

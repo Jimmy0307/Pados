@@ -9,9 +9,10 @@ result is recorded once by the caller's own state change, not here.
 from __future__ import annotations
 
 import hashlib
+import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,8 @@ from pados.compute_node.failures import bounded_code
 from pados.connectivity.storage import atomic_write_json, read_json
 
 MAX_DISPATCHES = 300
+HEARTBEAT_SECONDS = 20.0
+ORPHAN_AFTER_SECONDS = 90.0  # nobody is following this work any more: the process that sent it is gone
 
 
 class DispatchState(StrEnum):
@@ -51,6 +54,8 @@ class Dispatch:
     device_job_id: str | None = None
     code: str | None = None
     waiting_since: str | None = None
+    timeout_seconds: float = 60  # part of what was sent: a repeated request must be the same request
+    receipt_hash: str | None = None
 
     @property
     def open(self) -> bool:
@@ -90,8 +95,9 @@ class DispatchStore:
         found = [item for path in files if (item := _dispatch(read_json(path))) is not None]
         return sorted(found, key=lambda item: item.updated_at, reverse=True)[:limit]
 
-    def for_work(self, work_id: str) -> Dispatch | None:
-        return next((item for item in self.recent(MAX_DISPATCHES) if item.work_id == work_id), None)
+    def orphans(self, *, now: datetime | None = None) -> list[Dispatch]:
+        limit = ((now or datetime.now(UTC)) - timedelta(seconds=ORPHAN_AFTER_SECONDS)).isoformat()
+        return [item for item in self.recent(MAX_DISPATCHES) if item.open and item.updated_at < limit]
 
     def _prune(self) -> None:
         ended = [item for item in self.recent(MAX_DISPATCHES * 2) if not item.open]
@@ -115,6 +121,7 @@ class TrackedDispatch:
         self._store = store
         self._item = item
         self._cancelled = cancelled
+        self._beat = time.monotonic()
 
     @property
     def item(self) -> Dispatch:
@@ -123,6 +130,7 @@ class TrackedDispatch:
     def _to(self, state: DispatchState, **changes: Any) -> None:
         self._item = replace(self._item, state=state, updated_at=_now(), **changes)
         self._store.save(self._item)
+        self._beat = time.monotonic()
 
     def sending(self, request: dict[str, Any]) -> None:
         del request
@@ -136,10 +144,13 @@ class TrackedDispatch:
             self._to(DispatchState.WAITING_DEVICE, waiting_since=_now(), code=bounded_code(code))
 
     def cancel_requested(self) -> bool:
+        """Asked at every poll, so this is also where the file learns that somebody still follows the work."""
+        if time.monotonic() - self._beat >= HEARTBEAT_SECONDS:
+            self._to(self._item.state)
         return self._cancelled()
 
-    def succeeded(self) -> None:
-        self._to(DispatchState.SUCCEEDED, waiting_since=None, code=None)
+    def succeeded(self, receipt_hash: str) -> None:
+        self._to(DispatchState.SUCCEEDED, waiting_since=None, code=None, receipt_hash=receipt_hash)
 
     def failed(self, code: str) -> None:
         self._to(DispatchState.INTERRUPTED if code.startswith("JOB_INTERRUPTED") else DispatchState.FAILED,
@@ -152,6 +163,7 @@ class TrackedDispatch:
 
 
 def new_dispatch(*, work_id: str, request_id: str, node_id: str, node_name: str, model_id: str, project_id: str,
-                 kind: str = "WORKER_JOB") -> Dispatch:
+                 kind: str = "WORKER_JOB", timeout_seconds: float = 60) -> Dispatch:
     now = _now()
-    return Dispatch(work_id, request_id, node_id, node_name, model_id, project_id, DispatchState.SENDING, now, now, kind)
+    return Dispatch(work_id, request_id, node_id, node_name, model_id, project_id, DispatchState.SENDING, now, now, kind,
+                    timeout_seconds=timeout_seconds)

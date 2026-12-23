@@ -6,7 +6,7 @@ import type { MessageKey } from "./i18n";
 export type Page =
   | "goals" | "chat" | "workmap" | "decisions" | "monitor" | "recovery"
   | "product" | "workloop" | "work" | "approvals" | "inbox"
-  | "knowledge" | "memory" | "providers" | "models" | "usage"
+  | "knowledge" | "memory" | "providers" | "models" | "devices" | "usage"
   | "mission" | "operations" | "resources" | "dashboard" | "runs" | "projects" | "database" | "system"
   | "settings" | "integrations" | "identity";
 export type NavItem = { id: Page; label: MessageKey };
@@ -20,7 +20,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     { id: "product", label: "nav.projects" }, { id: "workloop", label: "nav.work" }, { id: "work", label: "nav.newWork" },
     { id: "approvals", label: "nav.approvals" }, { id: "inbox", label: "nav.inbox" }] },
   { id: "knowledge", label: "nav.group.knowledge", pages: [{ id: "knowledge", label: "nav.knowledge" }, { id: "memory", label: "nav.memory" }] },
-  { id: "ai", label: "nav.group.ai", pages: [{ id: "providers", label: "nav.providers" }, { id: "models", label: "nav.models" }, { id: "usage", label: "nav.usage" }] },
+  { id: "ai", label: "nav.group.ai", pages: [{ id: "providers", label: "nav.providers" }, { id: "models", label: "nav.models" }, { id: "devices", label: "nav.devices" }, { id: "usage", label: "nav.usage" }] },
   { id: "operations", label: "nav.group.operations", pages: [
     { id: "mission", label: "nav.mission" }, { id: "resources", label: "nav.resources" }, { id: "operations", label: "nav.operations" }, { id: "dashboard", label: "nav.dashboard" },
     { id: "runs", label: "nav.runs" }, { id: "projects", label: "nav.registered" }, { id: "database", label: "nav.database" }, { id: "system", label: "nav.system" }] },
@@ -28,7 +28,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
 ];
 
 /** Pages whose calls need this browser's session or the control token (writes, and the /control read projections). */
-export const CONTROL_PAGES: ReadonlySet<Page> = new Set<Page>(["goals", "chat", "models", "usage", "workmap", "decisions", "monitor", "recovery", "product", "workloop", "work",
+export const CONTROL_PAGES: ReadonlySet<Page> = new Set<Page>(["goals", "chat", "models", "devices", "usage", "workmap", "decisions", "monitor", "recovery", "product", "workloop", "work",
   "approvals", "knowledge", "providers", "resources", "operations", "settings", "integrations"]);
 
 export function pageLabel(page: Page): MessageKey {

@@ -124,6 +124,8 @@ class NodeRegistry(BaseModel):
     state_dir: Path
     probe_max_age_seconds: float = Field(default=300, gt=0, le=86_400)
     probe_timeout_seconds: float = Field(default=3.0, gt=0, le=60)
+    # How long work that a device already has is waited for, in all, while the device does not answer.
+    reattach_seconds: float = Field(default=300, ge=0, le=3600)
     nodes: tuple[NodeRegistration, ...] = ()
 
     @field_validator("schema_version")

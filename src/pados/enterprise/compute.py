@@ -82,7 +82,9 @@ def profile_for_worker(worker: WorkerSpec) -> ProviderCapabilityProfile:
         provider_id=worker.worker_id,
         locality=Locality.REMOTE if remote else Locality.LOCAL,
         accelerators=(Accelerator.CPU,),
-        privacy_class=DataClassification.INTERNAL if remote else DataClassification.RESTRICTED,
+        # A device (``pados node``) is another computer: an authorization grants INTERNAL at most.
+        privacy_class=(DataClassification.INTERNAL if remote or worker.worker_id.startswith("device:")
+                       else DataClassification.RESTRICTED),
         context_limit_tokens=worker.max_context_tokens,
         model_family=worker.worker_type.value,
         cost_class=CostClass.UNKNOWN if remote else CostClass.FREE_LOCAL,

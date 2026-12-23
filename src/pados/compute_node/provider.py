@@ -47,7 +47,7 @@ from typing import Any
 from pados.compute_node.attachment import JobAttachment, JobWatch
 from pados.compute_node.credentials import NodeSecretResolver
 from pados.compute_node.failures import NodeExecutionError as NodeExecutionError
-from pados.compute_node.failures import bounded_code, failure_evidence
+from pados.compute_node.failures import bounded_code, failure_evidence as _failure
 from pados.compute_node.identity import record_mac, verify
 from pados.compute_node.manifest import (
     ModelAvailability,
@@ -383,12 +383,12 @@ class LocalInferenceProvider:
             try:
                 client = self.prober.client(registration, credential)
             except NodeClientError as exc:  # refused before anything was sent, e.g. an address without encryption
-                raise NodeExecutionError(exc.code, failure=failure_evidence(
+                raise NodeExecutionError(exc.code, failure=_failure(
                     request, None, "NOT_ADMITTED", exc.code)) from None
             attachment = JobAttachment(client, request, timeout_seconds=timeout_seconds, poll_interval=self.poll_interval,
                                        reattach_seconds=self.reattach_seconds, watch=watch)
             try:
-                record = self._finished(attachment, request, credential)
+                record = self._run(attachment, request, credential)
                 self._verify_record(record, request, input_sha, route, credential)
                 artifact = record["artifacts"][0]
                 payload, header = attachment.artifact(str(artifact["artifact_id"]))
@@ -411,24 +411,24 @@ class LocalInferenceProvider:
         return NodeExecution(route, record, payload, receipt)
 
     @staticmethod
-    def _finished(attachment: JobAttachment, request: dict[str, Any], credential: str) -> dict[str, Any]:
+    def _run(attachment: JobAttachment, request: dict[str, Any], credential: str) -> dict[str, Any]:
         """The record of the ended job, once its MAC and the configuration it ran under are verified."""
         record = attachment.follow()
         mac_ok = verify(record_mac(credential, record), record.get("record_mac"))
         if not mac_ok:
             raise NodeExecutionError("NODE_RECEIPT_INVALID",
-                                     failure=failure_evidence(request, record, "RECORD_MAC_INVALID", "NODE_RECEIPT_INVALID"))
+                                     failure=_failure(request, record, "RECORD_MAC_INVALID", "NODE_RECEIPT_INVALID"))
         state = record.get("state")
         if state != "SUCCEEDED":
             code = f"JOB_{bounded_code(state)}:{bounded_code(record.get('error_code'))}"
             raise NodeExecutionError(code, retryable=state == "TIMED_OUT",
-                                     failure=failure_evidence(request, record, str(state), code, mac_verified=True))
+                                     failure=_failure(request, record, str(state), code, mac_verified=True))
         if record.get("execution") != request.get("execution") or (
                 request.get("execution") is not None
                 and (record.get("runtime") or {}).get("execution_requested") != request["execution"]):
             # the echo proves the configuration reached the runtime request; observable behaviour (reasoning
             # despite the switch, truncation, empty output) is checked by the backend itself
-            raise NodeExecutionError("MEASURED_EXECUTION_CONFIG_NOT_APPLIED", failure=failure_evidence(
+            raise NodeExecutionError("MEASURED_EXECUTION_CONFIG_NOT_APPLIED", failure=_failure(
                 request, record, "SUCCEEDED_UNBOUND", "MEASURED_EXECUTION_CONFIG_NOT_APPLIED", mac_verified=True))
         return dict(record)
 

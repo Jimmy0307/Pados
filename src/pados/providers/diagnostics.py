@@ -55,6 +55,7 @@ from pados.local_intelligence.runtimes import (
     RuntimeEndpoint,
     RuntimeHealth,
     describe_runtime,
+    loopback_endpoint,
 )
 from pados.logging_config import get_logger
 from pados.providers.execution_binding import (
@@ -245,6 +246,8 @@ class ProviderDiagnostics:
         view: dict[str, Any] = {
             "provider_id": item.provider_id, "kind": item.kind, "display_name": item.display_name or item.provider_id,
             "source": source, "enabled": item.enabled, "settings": settings,
+            # A direct call goes to this computer only (runtime_plane.plan); another computer has to be a device.
+            "callable": item.kind == GATEWAY_KIND or loopback_endpoint(item.endpoint or "") is not None,
             "auth_env": item.auth_env, "auth_env_present": env_present(item.auth_env),
             # a disabled provider is shown as disabled, whatever an earlier diagnostics run observed
             "reachability": {"state": "DISABLED", "code": "PROVIDER_DISABLED",

@@ -7,7 +7,7 @@ import { isOperatorAuth, type ControlAuth } from "./control-auth";
 import { HttpError } from "./http";
 import { useT, type MessageKey } from "./i18n";
 import { removeProvider, updateProvider, type Provider, type ProviderKind, type ProviderSettings, type ProviderUpdate, type ProviderUse } from "./providers-api";
-import { CLASSIFICATIONS, REQUIREMENTS, formFrom, updateFrom, type ProviderForm } from "./providers-view";
+import { CLASSIFICATIONS, REQUIREMENTS, formFrom, onAnotherComputer, updateFrom, type ProviderForm } from "./providers-view";
 import { Completed, Failed } from "./product-ui";
 
 export const ADDABLE_KINDS = ["ollama", "llama_cpp_native", "openai_compatible", "enterprise_gateway"] as const;
@@ -108,6 +108,7 @@ export function ProviderFields({ kind, settings, submitLabel, onSubmit, busy }: 
     <label>{t("providers.form.displayName")}<input className="control-input" {...field("display_name")} /></label>
     {gateway ? <label>{t("providers.form.contractPath")}<input className="control-input" {...field("contract_path")} /></label>
       : <label>{t("providers.form.endpoint")}<input className="control-input" readOnly={launched} {...field("endpoint")} />{launched && <small>{t("providers.launchTerminal")}</small>}</label>}
+    {!gateway && onAnotherComputer(form.endpoint) && <p className="work-note" role="status" data-testid="provider-not-callable">{t("providers.notCallable")}</p>}
     {kind === "llama_cpp_native" && <label>{t("providers.form.artifactRoot")}<input className="control-input" {...field("artifact_root")} /></label>}
     <label>{t("providers.form.timeout")}<input className="control-input" inputMode="numeric" {...field("timeout_seconds")} /></label>
     <label>{t("providers.form.context")}<input className="control-input" inputMode="numeric" {...field("context_window")} /></label>
