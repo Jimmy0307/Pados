@@ -91,11 +91,11 @@ def words(runs: Sequence[Run]) -> str:
     return "".join(run.text for run in runs)
 
 
-def _inline(token: Token, state: _State) -> Runs:
+def _inline(part: Token, state: _State) -> Runs:
     style = Run("")
     runs: list[Run] = []
     links: list[tuple[str, int]] = []
-    for item in token.children or ():
+    for item in part.children or ():
         name, _, side = item.type.rpartition("_")
         if name == "strong":
             style = replace(style, bold=side == "open")
@@ -132,51 +132,51 @@ def _text(state: _State, runs: Runs) -> Block:
     return Item(runs, level, number, current.group)
 
 
-def _open(token: Token, state: _State) -> None:
-    if token.type in {"bullet_list_open", "ordered_list_open"}:
+def _open(part: Token, state: _State) -> None:
+    if part.type in {"bullet_list_open", "ordered_list_open"}:
         state.groups += 1
-        start = token.attrGet("start")
-        state.lists.append(_List(state.groups, None if token.type.startswith("bullet") else int(1 if start is None else start)))
-    elif token.type in {"bullet_list_close", "ordered_list_close"}:
+        start = part.attrGet("start")
+        state.lists.append(_List(state.groups, None if part.type.startswith("bullet") else int(1 if start is None else start)))
+    elif part.type in {"bullet_list_close", "ordered_list_close"}:
         state.lists.pop()
-    elif token.type == "list_item_open":
+    elif part.type == "list_item_open":
         state.fresh = True
-    elif token.type in {"blockquote_open", "blockquote_close"}:
-        state.quotes += token.nesting
+    elif part.type in {"blockquote_open", "blockquote_close"}:
+        state.quotes += part.nesting
 
 
-def _grid(tokens: Iterator[Token], state: _State) -> Grid:
+def _grid(stream: Iterator[Token], state: _State) -> Grid:
     rows: list[list[Runs]] = []
-    for token in tokens:
-        if token.type == "table_close":
+    for part in stream:
+        if part.type == "table_close":
             break
-        if token.type == "tr_open":
+        if part.type == "tr_open":
             rows.append([])
-        elif token.type == "inline":
-            rows[-1].append(_inline(token, state))
+        elif part.type == "inline":
+            rows[-1].append(_inline(part, state))
     return Grid(tuple(tuple(row) for row in rows))
 
 
 def parse(source: str) -> Parsed:
     state = _State()
     blocks: list[Block] = []
-    tokens = iter(MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"]).parse(source))
+    stream = iter(MarkdownIt("commonmark", {"html": False}).enable(["table", "strikethrough"]).parse(source))
     heading = 0
-    for token in tokens:
-        if token.type == "table_open":
-            blocks.append(_grid(tokens, state))
-        elif token.type == "heading_open":
-            heading = int(token.tag[1])
-        elif token.type == "inline":
-            runs = _inline(token, state)
+    for part in stream:
+        if part.type == "table_open":
+            blocks.append(_grid(stream, state))
+        elif part.type == "heading_open":
+            heading = int(part.tag[1])
+        elif part.type == "inline":
+            runs = _inline(part, state)
             blocks.append(Heading(heading, runs) if heading else _text(state, runs))
             heading = 0
-        elif token.type in {"fence", "code_block"}:
-            blocks.append(Code(token.content.rstrip("\n")))
-        elif token.type == "hr":
+        elif part.type in {"fence", "code_block"}:
+            blocks.append(Code(part.content.rstrip("\n")))
+        elif part.type == "hr":
             blocks.append(Rule())
         else:
-            _open(token, state)
+            _open(part, state)
     return Parsed(tuple(blocks), state.pictures)
 
 
