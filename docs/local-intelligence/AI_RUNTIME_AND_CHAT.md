@@ -82,15 +82,26 @@ Each call reserves its place before it starts, in a file that all PADOS processe
 
 - Only models that are authorized for the project and its data classification can be chosen. A project whose
   classification PADOS does not know sends nothing.
-- Project Markdown files can be given as context: chosen by you, or found by words of the question. What did not fit is
+- Project Markdown files and documents of the knowledge base can be given as context: chosen by you (up to 20 of each), or
+  found by the question. A chosen document is given whole if it fits, otherwise its best passages. What did not fit is
   listed. A file that contains something that looks like a key is not sent.
+- A follow-up such as "and the second one?" is searched twice: alone, and together with your question before it. No model
+  rewrites the question. The answer says when the earlier question was used.
 - `[S1]` in an answer refers to a given passage. A reference to anything else is shown as unverified. A resolved
-  reference proves that the passage was given, not that it supports the sentence.
+  reference proves that the passage was given, not that it supports the sentence. A source from the knowledge base has a
+  button that opens the passage in its surroundings.
 - Every answer is unverified model output. The chat has no tools. **Create a work request** opens the work page with a
   draft; nothing is sent before you review it.
 - The server saves the answer every quarter of a second. Reloading the page continues it. **Stop** closes the
   connection to the runtime, which ends the generation. If PADOS itself is killed, the saved part stays and is shown as
   interrupted.
+- **Going on in a new conversation.** The page offers it when earlier questions no longer fit into the window and when the
+  conversation is full (about 200 questions). You choose: the selected model on this computer writes a summary, or the
+  last questions and answers are carried over without a model. You read the text and can change it; only then does the
+  new conversation start. The text stays marked as unverified model output, is sent as data in its own frame, counts in
+  the window, and keeps the strictest level and all sources of what it covers, so it is held back like an answer. The
+  call is recorded as `CHAT_SUMMARY`. If the model fails, the last questions and answers are already in the editor. A
+  summary is never written by a gateway model, and the earlier conversation is not changed.
 - Conversations are in the operational database (migration `20261223_0022`). Deleting one needs the control token and
   removes its text; the usage record stays.
 
@@ -110,8 +121,8 @@ is as good as its weakest part. PADOS knows no prices. You enter one per connect
 without it the cost is unknown, not zero. A new price does not change earlier costs. Worker calls refer to their job and
 its receipt.
 
-## Checked with real programs on 2026-12-23
+## Checked with real programs on 2026-12-24
 
-`scripts/dogfood/chat_e2e.py --playwright` on Windows 11 with Ollama 0.40.22 and `qwen3:8b`: 20 of 20 steps, among them
-stop, a killed server, a reload in mid-answer and an instruction hidden in a document. The authorization in that script
+`scripts/dogfood/chat_e2e.py --playwright` on Windows 11 with Ollama 0.40.22 and `qwen3:8b`: 26 of 26 steps, among them a
+follow-up question, a summary that starts a new conversation, stop, a killed server, a reload in mid-answer and an instruction hidden in a document. The authorization in that script
 is a test fixture. Not checked with a real server: an enterprise gateway in AI Chat, more than one GPU, Linux.

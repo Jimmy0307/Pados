@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Knowledge search and AI Chat
+
+- **Fixed:** knowledge search read only the first 24 terms of a question, so a long question lost its end; in Chinese that
+  was after about 25 characters. The rarest words are used now, and a large project ranks before it cuts to 2,000
+  passages. Right section first for 12 long Chinese questions: 0.92 instead of 0.17.
+- A follow-up question in AI Chat is searched together with the question before it. Sources from the knowledge base open
+  their passage, and documents of the knowledge base can be chosen as context.
+- A long or full conversation can go on in a new one with a summary by the selected local model, which you read and change
+  first, or with the last questions and answers without a model. New routes:
+  `POST /control/chat/conversations/{id}/continue` and `.../summary`.
+- **Fixed:** the local-model step of a worker cut its input in the middle of JSON. It leaves out whole items now, by the
+  window of the model, and says how many. Graph context shortens a text that is too long instead of dropping it.
+
 ### Installed package
 
 - **Fixed:** an installation had no proof database, so no plan could be submitted, approved or run. `pados init` now makes
