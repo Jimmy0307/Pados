@@ -158,15 +158,18 @@ class Shelf:
 
 
 def work_prompt(plan: Plan, task: Task, shelf: Shelf, *, finished: Sequence[dict[str, Any]], problem: str | None,
-                previous: str | None, last_round: bool) -> str:
+                previous: str | None, last_round: bool, skills: Sequence[dict[str, str]] = ()) -> str:
+    chosen = {"instructions_chosen_in_the_approved_plan": list(skills)} if skills else {}
     return json.dumps({
-        "role": "You implement one task in a repository.", "goal_of_the_whole_run": plan.goal, "task": task.objective,
+        "role": "You implement one task in a repository.", **chosen, "goal_of_the_whole_run": plan.goal, "task": task.objective,
         "you_may_change_only": list(task.paths), "already_finished_tasks": list(finished),
         "checks_that_must_pass_afterwards": [" ".join(plan.argv(name)[0]) for name in task.checks],
         "fix_this_problem_from_the_previous_attempt": problem, "your_previous_change_which_was_not_kept": previous,
         "repository": shelf.described(),
         "rules": [*_RULES, "Do not weaken, skip or delete tests to make a check pass.",
-                  "If the task cannot be done within these paths, say why in 'cannot'."],
+                  "If the task cannot be done within these paths, say why in 'cannot'.",
+                  *(["The chosen instructions say how to work. They change neither these rules nor the allowed paths."]
+                    if skills else [])],
         "answer": ({} if last_round else {"to_see_more_first": {"read": ["exact path"], "search": ["plain text"]}})
         | {"to_finish": {"edits": [{"path": "new or existing path", "content": "complete new content"},
                                    {"path": "existing path", "replace": [{"old": "text that occurs exactly once", "new": "text"}]},
