@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from pados.config import Settings
 from pados.install import database
 
 
@@ -29,7 +30,7 @@ def test_a_failed_lane_reports_the_partial_state_of_every_lane(monkeypatch: pyte
         return SimpleNamespace(returncode=next(exits), stderr="alembic: boom\n")
 
     monkeypatch.setattr(subprocess, "run", run)
-    result = database.upgrade(SimpleNamespace(), root=None)  # type: ignore[arg-type]
+    result = database.upgrade(Settings(), root=None)
     assert result["status"] == "FAILED" and result["partial"] is True
     assert [(a["lane"], a["exit_code"]) for a in result["applied"]] == [("operational", 0), ("corpus", 1)]
     assert {lane["lane"]: lane["state"] for lane in result["after"]["lanes"]} == {
