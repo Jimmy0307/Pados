@@ -91,7 +91,13 @@ _PADOS_CLI = re.compile(r"(?:^|[\s;&|(`])(?:pados(?:\.exe)?|python3?\s+-m\s+pado
 _DB_URL = re.compile(r"postgres(?:ql)?(?:\+[a-z0-9]+)?://(?:[^@\s/'\"]*@)?([^:/\s'\"?]+)", re.IGNORECASE)
 _DB_HOST_ENV = re.compile(r"(?:^|_)(?:DB|DATABASE|PG|POSTGRES)_?HOST$")
 _COMMAND_SPLIT = re.compile(r"&&|\|\||;|\n")
-_PIP_INSTALL = re.compile(r"\bpip3?\s+install\b")
+_PIP_INSTALL = re.compile(r"\bpip3?\s+(?:install|wheel)\b")
+# The two installs a workflow may run: hash-checked wheels of a committed lock, and this project without resolution.
+_LOCKED_INSTALL = re.compile(
+    r"^python -m pip install --require-hashes --only-binary=:all: -r "
+    r"(?:requirements-ci\.lock|scripts/release/audit-requirements\.lock)$")
+_PROJECT_INSTALL = re.compile(r"^python -m pip (?:install --no-deps --no-build-isolation -e \."
+                              r"|wheel \. --no-deps --no-build-isolation -w dist)$")
 _PYTHON_BUILD = re.compile(r"\bpython3?\s+-m\s+build\b")
 _NPM_INSTALL = re.compile(r"\bnpm\s+(?:install|i|add)\b")
 
@@ -303,7 +309,9 @@ def _check_run(label: str, where: str, run: str, ctx: _Context) -> bool:
     if _UNTRUSTED_EXPR.search(run):
         ctx.add(label, PolicyCode.UNTRUSTED_EXPRESSION_IN_RUN, where)
     for command in _COMMAND_SPLIT.split(run):
-        unpinned_pip = _PIP_INSTALL.search(command) and "-c requirements.lock" not in command
+        text = command.strip()
+        unpinned_pip = _PIP_INSTALL.search(command) and not (
+            _LOCKED_INSTALL.fullmatch(text) or _PROJECT_INSTALL.fullmatch(text))
         isolated_build = _PYTHON_BUILD.search(command) and "--no-isolation" not in command
         if unpinned_pip or isolated_build or _NPM_INSTALL.search(command):
             ctx.add(label, PolicyCode.UNPINNED_TOOL_INSTALL, where)

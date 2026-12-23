@@ -271,14 +271,23 @@ def test_cr04_sc07_build_and_attest_jobs_are_separated() -> None:
     "python -m pip install build",
     "python -m build --sdist --wheel",
     "npm install left-pad",
+    # F-09: a constraint file pins versions, not files.
+    'python -m pip install -c requirements.lock -e ".[dev]"',
+    "python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.lock left-pad",
+    "python -m pip install --require-hashes -r requirements-ci.lock",
+    "python -m pip install -r requirements-ci.lock",
+    "python -m pip install -e .",
+    "python -m pip install --no-deps -e .",
+    "python -m pip wheel . --no-deps -w dist",
 ])
 def test_cr04_sc07_unpinned_tool_installs_are_refused(run: str) -> None:
     assert PolicyCode.UNPINNED_TOOL_INSTALL in codes(_replace("python -m pytest -q", run))
 
 
 def test_cr04_sc07_locked_installs_are_accepted() -> None:
-    text = _replace("python -m pytest -q", "python -m pip install -c requirements.lock -r scripts/release/"
-                                           "build-requirements.lock -e . && python -m build --no-isolation && npm ci")
+    text = _replace("python -m pytest -q", "python -m pip install --require-hashes --only-binary=:all: -r "
+                                           "requirements-ci.lock && python -m pip install --no-deps "
+                                           "--no-build-isolation -e . && python -m build --no-isolation && npm ci")
     assert PolicyCode.UNPINNED_TOOL_INSTALL not in codes(text)
 
 

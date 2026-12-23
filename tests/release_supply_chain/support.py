@@ -26,7 +26,7 @@ TREE = "b" * 40
 WHEEL = f"pados-{PRODUCT_VERSION}-py3-none-any.whl"
 SDIST = f"pados-{PRODUCT_VERSION}.tar.gz"
 WEB = f"pados-web-{PRODUCT_VERSION}.tar.gz"
-BUILD_ENVIRONMENT = b"build==1.6.1\nsetuptools==84.0.0\nwheel==0.48.0\n"
+BUILD_ENVIRONMENT = b"build==1.6.1\nsetuptools==84.2.1\nwheel==0.48.0\n"
 KEY_REF = "secretref://homebase/deploy-approval-key"
 TARGET = "home-base-01"
 APPROVER = "op.jimmy"
