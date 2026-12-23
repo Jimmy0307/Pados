@@ -460,7 +460,9 @@ class GatewayBackend:
 
     def run(self, capability: NodeCapability, backend_model: str, item: dict[str, Any], *,
             max_output_tokens: int, timeout_seconds: float, execution: ExecutionConfig | None = None,
-            classification: DataClassification | None = None, idempotency_key: str | None = None) -> BackendOutput:
+            classification: DataClassification | None = None, idempotency_key: str | None = None,
+            on_sent: Callable[[], None] = lambda: None) -> BackendOutput:
+        """``on_sent`` runs after each attempt that reached the gateway, or may have reached it."""
         if capability is not NodeCapability.LOCAL_INFERENCE:
             raise BackendError("CAPABILITY_UNSUPPORTED")
         if execution is not None:
@@ -483,8 +485,15 @@ class GatewayBackend:
 
         def call(n: int) -> Any:
             attempts.append(n)
-            return self._attempt("chat", self.contract.chat.route, body, read_seconds, attempt=n,
-                                 model=backend_model, idempotency_key=key)
+            try:
+                found = self._attempt("chat", self.contract.chat.route, body, read_seconds, attempt=n,
+                                      model=backend_model, idempotency_key=key)
+            except GatewayError as exc:
+                if exc.http_status is not None or exc.write_outcome is WriteOutcome.UNKNOWN:
+                    on_sent()
+                raise
+            on_sent()
+            return found
 
         try:
             document, _ = self._with_retry("chat", call, retry=honoured)

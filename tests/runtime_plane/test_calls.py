@@ -149,3 +149,36 @@ def test_a_missing_key_is_named_and_nothing_is_sent(tmp_path: Path) -> None:
         assert refused(replace(plan, bound=replace(plan.bound, selection=chosen)), book_in(tmp_path), []) \
             == calls.CREDENTIAL_MISSING
         assert runtime.requests == []
+
+
+def sent_by(plan: CallPlan, book: ReservationBook, cancel: CancelToken | None = None) -> int:
+    """How many times the call said that a request left for the model."""
+    marks: list[str] = []
+    with contextlib.suppress(CallFailed):
+        run_call(plan, ASK, book=book, cancel=cancel or CancelToken(), purpose="CHAT", call_id="call-1",
+                 on_start=lambda: None, on_text=lambda _: None, on_sent=lambda: marks.append("sent"))
+    return len(marks)
+
+
+def test_a_call_says_that_it_was_sent_only_when_a_request_left(tmp_path: Path) -> None:
+    book = book_in(tmp_path)
+    with FakeRuntime() as runtime:
+        plan = plan_for(runtime)
+        assert sent_by(plan, book) == 1
+    assert sent_by(plan, book) == 0  # nothing listens there any more
+    breaker = circuit_for(f"local:{runtime.url}")
+    while breaker.acquire():
+        breaker.record_failure("BACKEND_TIMEOUT")
+    assert sent_by(plan, book) == 0
+    with FakeRuntime(status=500) as broken:
+        assert sent_by(plan_for(broken), book) == calls.RETRY.max_attempts  # it left, and no answer came
+
+
+def test_a_missing_key_sends_nothing(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    with FakeRuntime() as runtime:
+        plan = plan_for(runtime, kind="openai_compatible")
+        assert plan.bound is not None and plan.bound.selection is not None
+        chosen = replace(plan.bound.selection, auth_ref="secretref://env/PADOS_TEST_UNSET_KEY")
+        assert sent_by(replace(plan, bound=replace(plan.bound, selection=chosen)), book_in(tmp_path)) == 0

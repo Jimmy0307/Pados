@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 
 from pados.chat.routes import register_chat_routes
 from pados.chat.service import ChatService
-from pados.compute_node.circuit import reset_circuits
+from pados.compute_node.circuit import circuit_for, reset_circuits
 from pados.config import Settings
 from pados.enterprise.classification import DataClassification
 from pados.providers.execution_binding import refuse
@@ -289,6 +289,49 @@ def test_a_failed_runtime_is_reported_and_the_other_model_only_with_permission(w
         assert answered["model"]["fallback_from"] == {"model": "tiny:1b", "code": "BACKEND_HTTP_500"}
     outcomes = [(row["provider_id"], row["outcome"]) for row in world.usage()]
     assert outcomes == [("second", "SUCCEEDED"), ("ollama-local", "FAILED"), ("ollama-local", "FAILED")]
+
+
+def _settled(world: World, response: Any) -> list[dict[str, Any]]:
+    """The usage after a call that may leave none: nothing is written once the generation has ended."""
+    world.until(response.json()["message"]["id"], "FAILED", "COMPLETE")
+    for thread in threading.enumerate():
+        if thread.name == "pados-chat":
+            thread.join(10)
+    return world.usage()
+
+
+def test_a_call_that_never_reached_a_model_used_nothing(world: World) -> None:
+    with FakeRuntime() as gone:
+        local = plan_for(gone)
+    with FakeRuntime(model="second:1b", digest="b" * 64) as other:
+        world.offer(local, plan_for(other, provider_id="second"))
+        assert _settled(world, world.ask(world.open())) == []  # refused connection
+        breaker = circuit_for(f"local:{gone.url}")
+        while breaker.acquire():
+            breaker.record_failure("BACKEND_TIMEOUT")
+        refused = world.ask(world.open())
+        assert _settled(world, refused) == []
+        assert world.message(refused.json()["message"]["id"])["error_code"] == "LOCAL_RUNTIME_CIRCUIT_OPEN"
+        (row,) = _settled(world, world.ask(world.open(), fallback=True))
+    assert (row["provider_id"], row["outcome"], row["input_basis"]) == ("second", "SUCCEEDED", "MEASURED")
+
+
+def test_a_request_without_an_answer_has_unknown_tokens_and_no_cost(world: World) -> None:
+    from decimal import Decimal
+
+    name = f"broken-{uuid4().hex[:8]}"
+    with world.session() as session:
+        usage.set_price(session, provider_id="ollama-local", model_name=name, currency="TWD",
+                        input_per_million=Decimal("9"), output_per_million=Decimal("9"))
+    with FakeRuntime(status=500, model=name) as broken, FakeRuntime(model="second:1b", digest="b" * 64) as other:
+        world.offer(plan_for(broken), plan_for(other, provider_id="second"))
+        rows = _settled(world, world.ask(world.open(), fallback=True))
+    with world.session() as session:
+        usage.remove_price(session, provider_id="ollama-local", model_name=name)
+    (failed,) = [row for row in rows if row["model_name"] == name]
+    assert (failed["outcome"], failed["error_code"]) == ("FAILED", "BACKEND_HTTP_500")
+    assert (failed["input_tokens"], failed["input_basis"], failed["output_basis"]) == (None, "UNKNOWN", "UNKNOWN")
+    assert (failed["cost"], failed["cost_basis"]) == (None, "UNKNOWN") and len(rows) == 2
 
 
 def test_a_local_question_never_falls_back_to_a_gateway(world: World) -> None:

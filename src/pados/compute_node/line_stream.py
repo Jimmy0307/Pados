@@ -14,7 +14,7 @@ import json
 import socket
 import ssl
 import threading
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -109,8 +109,10 @@ def _error_code(response: http.client.HTTPResponse) -> str:
 
 
 def post_lines(endpoint: str, path: str, body: Mapping[str, Any], *, timeout_seconds: float, cancel: CancelToken,
-               credential: SecretValue | None = None) -> Iterator[bytes]:
+               credential: SecretValue | None = None, on_sent: Callable[[], None] = lambda: None) -> Iterator[bytes]:
     """The lines of the answer. ``timeout_seconds`` bounds the WHOLE call, not one read.
+
+    ``on_sent`` runs when the connection stands and the request leaves: before that, nothing reached the runtime.
 
     Raises ``BackendError``: the token's reason when the call was stopped, otherwise a closed transport code."""
     connection, prefix = _connection(endpoint)
@@ -126,6 +128,7 @@ def post_lines(endpoint: str, path: str, body: Mapping[str, Any], *, timeout_sec
         connection.connect()
         opened = connection.sock
         connection.sock = _StoppableSocket(opened, stop)  # the deadline above ends a silent runtime
+        on_sent()
         connection.request("POST", prefix + path, json.dumps(body).encode("utf-8"), headers)
         response = connection.getresponse()
         if response.status != 200:

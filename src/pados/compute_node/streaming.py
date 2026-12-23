@@ -182,8 +182,11 @@ def _context_basis(request: StreamRequest) -> str:
     return "OWNER_DECLARED"
 
 
-def stream_chat(request: StreamRequest, *, cancel: CancelToken, on_text: OnText) -> StreamResult:
-    """Run one chat call and report each piece of text as it arrives. Raises ``BackendError``."""
+def stream_chat(request: StreamRequest, *, cancel: CancelToken, on_text: OnText,
+                on_sent: Callable[[], None] = lambda: None) -> StreamResult:
+    """Run one chat call and report each piece of text as it arrives. Raises ``BackendError``.
+
+    ``on_sent`` runs when the chat request leaves for the runtime; the checks before it do not count."""
     if request.family not in STREAMING_FAMILIES:
         raise BackendError("STREAMING_UNSUPPORTED")
     basis = _context_basis(request)
@@ -198,7 +201,7 @@ def stream_chat(request: StreamRequest, *, cancel: CancelToken, on_text: OnText)
     else:
         body, path, reader = _openai_body(request), "/v1/chat/completions", _fold_openai
     complete = reader(post_lines(request.endpoint, path, body, timeout_seconds=request.timeout_seconds, cancel=cancel,
-                                 credential=request.credential), fold)
+                                 credential=request.credential, on_sent=on_sent), fold)
     if not complete:
         raise BackendError("BACKEND_STREAM_ENDED_EARLY")
     inline = "".join(_THINK_BLOCK.findall("".join(fold.parts))).strip()
