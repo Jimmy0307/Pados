@@ -50,15 +50,17 @@ function Citations({ message }: { message: ChatMessage }): ReactElement | null {
 export type AnswerProps = {
   message: ChatMessage; link: Link; busy: boolean; stopping: boolean; canAskAgain: boolean;
   onStop: () => void; onAgain: () => void; onReload: () => void; onWorkRequest: () => void;
+  onCloud?: () => void;
 };
 
-function Actions({ message, busy, stopping, canAskAgain, onStop, onAgain, onWorkRequest }: AnswerProps): ReactElement {
+function Actions({ message, busy, stopping, canAskAgain, onStop, onAgain, onWorkRequest, onCloud }: AnswerProps): ReactElement {
   const t = useT();
   if (isActive(message.state)) {
     return <div className="product-actions"><button className="control-button" type="button" disabled={stopping} onClick={onStop}>{t(stopping ? "chat.stopping" : "chat.stop")}</button></div>;
   }
   return <div className="product-actions">
     <button className="control-button" type="button" disabled={busy || !canAskAgain} onClick={onAgain}>{t("chat.again")}</button>
+    {onCloud && message.state !== "COMPLETE" && <button className="control-button" type="button" disabled={busy} onClick={onCloud}>{t("cloud.open")}</button>}
     <button className="control-button" type="button" title={t("chat.workRequest.help")} onClick={onWorkRequest}>{t("chat.workRequest")}</button>
   </div>;
 }
@@ -73,6 +75,7 @@ export function Answer(props: AnswerProps): ReactElement {
       <span className={`control-status control-status-${stateTone(message.state)}`} role="status" data-testid="answer-state">{t(`chat.state.${message.state}`)}</span>
       <span className="product-badge" title={t("chat.unverified.help")} data-testid="unverified-label">{t("chat.unverified")}</span></header>
     {message.model.fallback_from && <p className="product-waiting" data-testid="chat-fallback">{t("chat.fallback.used", { model: message.model.fallback_from.model })}</p>}
+    {message.model.escalation && <p className="product-waiting" data-testid="chat-escalated">{t("cloud.sent")}</p>}
     {active && message.model.streaming === false && <p className="control-muted">{t("chat.model.wholeAnswer")}</p>}
     {message.content && <MarkdownPreview source={message.content} />}
     {active && link === "RECONNECTING" && <p className="control-muted" role="status">{t("chat.reconnecting")}</p>}

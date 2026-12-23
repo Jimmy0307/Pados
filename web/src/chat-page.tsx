@@ -4,10 +4,12 @@
 // existing work page with a draft.
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { askAgain, askQuestion, cancelAnswer, chatModels, createConversation, deleteConversation, listConversations, readConversation, type ChatMessage, type ChatModel, type ModelChoice, type StreamEvent } from "./chat-api";
+import { approveCloud, cloudOffers, type CloudOffer, type CloudOffers, type CloudRequest } from "./ai-options-api";
 import { Answer } from "./chat-answer";
 import { ChatForm, type Ask } from "./chat-form";
 import { useAnswerStream } from "./chat-stream";
 import { applyEvent, isActive, mergeSaved, titleFrom, workDraft } from "./chat-view";
+import { CloudPanel } from "./cloud-offer";
 import { hasControlAuth, isOperatorAuth, type ControlAuth } from "./control-auth";
 import { HttpError } from "./http";
 import { useT } from "./i18n";
@@ -92,6 +94,7 @@ function Thread({ auth, onSessionLost, projectId, conversationId, classification
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState("");
+  const [cloud, setCloud] = useState<{ conversationId: string; request: CloudRequest; found: CloudOffers } | null>(null);
   const [attempt, setAttempt] = useState<{ signature: string; key: string } | null>(null);
   // A failed read has no data: what is on the page stays, and so does a running answer.
   useEffect(() => { if (saved.data) setMessages((now) => mergeSaved(now, saved.data?.messages ?? [])); }, [saved.data]);
@@ -143,6 +146,36 @@ function Thread({ auth, onSessionLost, projectId, conversationId, classification
       saved.reload();
     } catch (failure) { failed(failure); } finally { setBusy(false); }
   }
+  // Looking sends nothing to anybody; only the button inside the offer does.
+  async function lookAtCloud(request: CloudRequest): Promise<void> {
+    setBusy(true);
+    setError(null);
+    setCloud(null);
+    let target = conversationId ?? unused;
+    try {
+      target ??= (await createConversation(auth, projectId, titleFrom(request.question))).conversation.id;
+      if (!conversationId) onUnused(target);
+      setCloud({ conversationId: target, request, found: await cloudOffers(auth, target, request) });
+    } catch (failure) { failed(failure); } finally { setBusy(false); }
+  }
+  async function approve(offer: CloudOffer): Promise<void> {
+    if (!cloud) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await approveCloud(auth, cloud.conversationId, cloud.request, offer.offer_id, keyFor(JSON.stringify([offer.offer_id, cloud.request])));
+      setAttempt(null);
+      setCloud(null);
+      if (cloud.conversationId === unused) onUnused(null);
+      if (cloud.conversationId !== conversationId) onStarted(cloud.conversationId);
+      else saved.reload();
+    } catch (failure) {
+      failed(failure);
+      if (failure instanceof HttpError && failure.status === 409) setCloud(null);  // the offer is not valid any more
+    } finally { setBusy(false); }
+  }
+  const cloudFor = (message: ChatMessage) => message.model.measured || message.model.escalation
+    ? () => void lookAtCloud({ question: "", message_id: message.id, mode: message.context.mode ?? "OFF", documents: [], task: null }) : undefined;
   async function stop(message: ChatMessage): Promise<void> {
     setStopping(message.id);
     try { await cancelAnswer(auth, message.id); } catch (failure) { failed(failure); setStopping(""); }
@@ -155,9 +188,11 @@ function Thread({ auth, onSessionLost, projectId, conversationId, classification
       ? <div className="chat-question" key={message.id}><strong>{t("chat.you")}</strong><p>{message.content}</p></div>
       : <Answer key={message.id} message={message} link={stream.link} busy={busy || Boolean(active)} stopping={stopping === message.id} canAskAgain={usable.length > 0}
         onStop={() => void stop(message)} onAgain={() => void again(message)} onReload={() => { saved.reload(); stream.again(); }}
-        onWorkRequest={() => onWork(workDraft(questionOf(message), message.content, t))} />)}</div>
+        onCloud={cloudFor(message)} onWorkRequest={() => onWork(workDraft(questionOf(message), message.content, t))} />)}</div>
     {Boolean(error) && <Failed error={error} />}
+    {cloud && <CloudPanel found={cloud.found} busy={busy} onApprove={(offer) => void approve(offer)} onClose={() => setCloud(null)} />}
     {models && <ChatForm auth={auth} projectId={projectId} classification={classification} models={models} busy={busy} blocked={Boolean(active)} onSend={send}
-      onChoice={(choice, changed) => setForm({ choice, changed })} onOpenModels={onOpenModels} />}
+      onChoice={(choice, changed) => setForm({ choice, changed })} onOpenModels={onOpenModels}
+      onCloud={(ask) => void lookAtCloud({ ...ask, message_id: null })} />}
   </Section>;
 }

@@ -33,7 +33,7 @@ export type ChatUsage = {
 export type ChatMessage = {
   id: string; conversation_id: string; seq: number; role: "user" | "assistant"; state: AnswerState; content: string;
   length: number; reply_to: string | null; error_code: string | null; citations: Citation[]; context: ChatContext;
-  model: { model?: string; provider_id?: string; model_ref?: string; streaming?: boolean; measured?: boolean; fallback_from?: { model: string; code: string } };
+  model: { model?: string; provider_id?: string; model_ref?: string; streaming?: boolean; measured?: boolean; fallback_from?: { model: string; code: string }; escalation?: { offer_id: string; reasons: string[] } };
   usage: ChatUsage | null; label: string | null;
 };
 export type ModelChoice = { provider_id: string; model_ref: string; mode: ContextMode; documents: string[]; fallback: boolean };

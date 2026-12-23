@@ -4,8 +4,10 @@
 import { useEffect, useState, type ReactElement } from "react";
 import { formatDate } from "./api";
 import { reasonKey } from "./chat-view";
+import { Command } from "./command-text";
 import { hasControlAuth, isOperatorAuth, type ControlAuth } from "./control-auth";
 import { hasMessage, useT } from "./i18n";
+import { ExclusivePanel } from "./exclusive-panel";
 import { useLoad } from "./product-load";
 import { Disabled, Empty, Failed, Loading, Section } from "./product-ui";
 import { diagnoseProvider, listProviders, type RegistrationRow } from "./providers-api";
@@ -42,17 +44,9 @@ export function ModelsPage({ auth, onSessionLost }: Access): ReactElement {
     {models.data && !rows.length && <Empty messageKey="models.empty" />}
     {rows.map((row) => <ModelCard key={`${row.provider_id}${row.model}`} row={row} registrations={models.data?.authorizations.registrations ?? []} />)}
     {models.data && <Runtimes auth={auth} runtimes={models.data.runtimes} onChanged={models.reload} />}
+    <ExclusivePanel auth={auth} />
     <Workers auth={auth} />
   </>;
-}
-
-function Command({ text }: { text: string }): ReactElement {
-  const t = useT();
-  const [copied, setCopied] = useState(false);
-  // Without clipboard access the command stays selectable text.
-  const copy = () => { void navigator.clipboard?.writeText(text).then(() => setCopied(true), () => setCopied(false)); };
-  return <div className="model-command"><span className="control-muted">{t("models.command")}</span><code data-testid="model-command">{text}</code>
-    <button className="control-button" type="button" onClick={copy}>{t(copied ? "models.copied" : "models.copy")}</button></div>;
 }
 
 export function ModelCard({ row, registrations }: { row: ModelRow; registrations: RegistrationRow[] }): ReactElement {
@@ -110,6 +104,6 @@ function Workers({ auth }: { auth: ControlAuth }): ReactElement {
     {Boolean(workers.error) && <Failed error={workers.error} onRetry={workers.reload} />}
     {(workers.data?.workers ?? []).filter((item) => CODING_WORKERS.has(item.worker_type)).map((item) => <div className="control-row product-row" key={item.worker_type}>
       <div><strong>{item.worker_type}</strong>{item.version && <small>{t("models.worker.version", { version: item.version })}</small>}<small>{item.reason}</small></div>
-      <span className={`control-status control-status-${item.availability === "AVAILABLE" ? "ok" : "unknown"}`}>{state(item.availability)}</span></div>)}
+      <span className={`control-status control-status-${item.availability === "AVAILABLE" && item.runs_work_requests !== false ? "ok" : "unknown"}`}>{item.availability === "AVAILABLE" && item.runs_work_requests === false ? t("models.worker.noExecutor") : state(item.availability)}</span></div>)}
   </Section>;
 }
