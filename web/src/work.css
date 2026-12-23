@@ -20,3 +20,4 @@
   .work-setting { grid-template-columns: minmax(0, 1fr); }.work-item { padding: 12px; }.control-sidebar { padding: 14px; } }
 .control-access .control-row > .control-button { flex-shrink: 0; white-space: nowrap; }
 .control-main > .control-card + .control-card, .control-main > .control-card + .control-grid, .provider-card, .provider-rule + .control-grid { margin-top: 16px; }
+.memory-side { display: grid; gap: 16px; min-width: 0; }.memory-text { overflow-wrap: anywhere; white-space: pre-wrap; }.work-fields > div { min-width: 0; }.work-item[aria-current="true"] { border-color: #76d6ca; }

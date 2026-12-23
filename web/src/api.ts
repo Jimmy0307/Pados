@@ -48,25 +48,6 @@ export type ControlHealth = {
   checks: Array<{ name: string; status: ApiStatus; detail?: string }>;
 };
 
-export type ControlMemory = {
-  memory_id: string;
-  project_id: string;
-  memory_type: string;
-  title: string;
-  content_summary: string;
-  source_type: string;
-  source_uri: string;
-  source_hash?: string | null;
-  source_trust_level: string;
-  verification_status: string;
-  freshness_status: string;
-  importance: number;
-  retrieval_priority: number;
-  estimated_tokens: number;
-  score: number;
-  retrieval_reason: string;
-};
-
 export type ControlDatabaseTable = {
   schema: string;
   name: string;
