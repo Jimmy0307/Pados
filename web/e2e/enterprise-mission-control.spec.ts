@@ -51,6 +51,7 @@ test("without the optional extension block Mission Control is unchanged", async 
   await open(page, false);
   await expect(page.getByRole("heading", { name: "系統健康狀態 · READY" })).toBeVisible();
   await expect(page.getByRole("region", { name: "企業擴充能力" })).toHaveCount(0);
+  await expect(page.locator(".control-metric .control-status-warning")).toHaveCount(0); // "degraded: no" is good news
 });
 
 test("live: enterprise block renders from the running PADOS API without changing Core health", async ({ page }) => {

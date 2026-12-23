@@ -19,3 +19,4 @@
 @media (max-width: 600px) { .nav-menu { align-items: center; display: flex; justify-content: space-between; width: 100%; }.control-sidebar nav { display: none; }.control-sidebar nav.nav-open { display: block; }.control-sidebar nav .nav-group { grid-template-columns: repeat(2, minmax(0, 1fr)); }.nav-heading { grid-column: 1 / -1; }
   .work-setting { grid-template-columns: minmax(0, 1fr); }.work-item { padding: 12px; }.control-sidebar { padding: 14px; } }
 .control-access .control-row > .control-button { flex-shrink: 0; white-space: nowrap; }
+.control-main > .control-card + .control-card, .control-main > .control-card + .control-grid, .provider-card, .provider-rule + .control-grid { margin-top: 16px; }

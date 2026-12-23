@@ -56,6 +56,13 @@ function StatusTag({ status }: { status?: string | null }): ReactElement {
   return <span className={`control-status control-status-${normalized.toLowerCase()}`}>{normalized}</span>;
 }
 
+const BAD_WHEN_TRUE: ReadonlySet<string> = new Set(["degraded", "blocked"]);
+
+/** An event is something that happened; most have no status, and that is not an unknown one. */
+function ActivityStatus({ status }: { status?: string | null }): ReactElement {
+  return status && status.toUpperCase() !== "UNKNOWN" ? <StatusTag status={status} /> : <span className="control-muted">—</span>;
+}
+
 function StatePanel({ loading, error, empty }: { loading: boolean; error: string | null; empty?: string }): ReactElement {
   const t = useT();
   if (loading) return <div className="control-state">{t("ctl.loading")}</div>;
@@ -74,7 +81,8 @@ function DashboardPage(): ReactElement {
   return <>
     <div className="control-heading"><div><span className="control-eyebrow">{t("dash.eyebrow")}</span><h1>{t("dash.title")}</h1><p>{t("dash.detail")}</p></div><button className="control-button" onClick={() => window.location.reload()}>{t("ctl.refresh")}</button></div>
     <div className="control-metrics"><Metric label={t("dash.runtime")} value={<StatusTag status={health.data.status} />} /><Metric label={t("dash.database")} value={health.data.database.name} /><Metric label={t("dash.projects")} value={health.data.metrics.projects} /><Metric label={t("dash.memory")} value={health.data.metrics.memories} /></div>
-    <div className="control-grid"><section className="control-card"><h2>{t("dash.readiness")}</h2>{health.data.checks.map((check) => <div className="control-row" key={check.name}><span>{check.name}</span><StatusTag status={check.status} /></div>)}</section><section className="control-card"><h2>{t("dash.dataMap")}</h2>{overview.data.data_map.map((item) => <div className="control-row" key={item.entity}><strong>{item.entity}</strong><span>{item.tables.join(" · ")}</span></div>)}</section><section className="control-card"><h2>{t("dash.activity")}</h2>{events.data?.events.map((event) => <div className="control-row" key={`${event.source}-${event.id}`}><StatusTag status={event.status} /><span>{event.name} · {formatDate(event.timestamp)}</span></div>) || <p className="control-muted">{t("dash.activity.none")}</p>}</section></div>
+    <div className="control-grid"><section className="control-card"><h2>{t("dash.readiness")}</h2>{health.data.checks.map((check) => <div className="control-row" key={check.name}><span>{check.name}</span><StatusTag status={check.status} /></div>)}</section><section className="control-card"><h2>{t("dash.dataMap")}</h2>{overview.data.data_map.map((item) => <div className="control-row" key={item.entity}><strong>{item.entity}</strong><span>{item.tables.join(" · ")}</span></div>)}</section><section className="control-card"><h2>{t("dash.activity")}</h2>{events.data?.events.length ? events.data.events.map((event) => <div className="control-row" key={`${event.source}-${event.id}`}><ActivityStatus status={event.status} /><span>{event.name} · {formatDate(event.timestamp)}</span></div>)
+      : events.data ? <p className="control-muted">{t("dash.activity.none")}</p> : <StatePanel loading={events.loading} error={events.error} />}</section></div>
   </>;
 }
 
@@ -88,7 +96,7 @@ function MissionControlPage(): ReactElement {
     <section className="control-card">
       <h2>{t("mission.health", { state: health.state.toUpperCase() })}</h2>
       <div className="control-metrics">
-        {(["alive", "configured", "usable", "ready", "degraded", "blocked"] as const).map((key) => <Metric key={key} label={t(`mission.health.${key}`)} value={<StatusTag status={health[key] ? "OK" : "WARNING"} />} />)}
+        {(["alive", "configured", "usable", "ready", "degraded", "blocked"] as const).map((key) => <Metric key={key} label={t(`mission.health.${key}`)} value={<StatusTag status={health[key] !== BAD_WHEN_TRUE.has(key) ? "OK" : "WARNING"} />} />)}
       </div>
       {health.checks.map((check) => <div className="control-row" key={check.name}><span>{check.name}</span><StatusTag status={check.status} /><small>{check.detail}</small></div>)}
     </section>
@@ -168,7 +176,7 @@ function ActivityPage(): ReactElement {
   const events = useJson<{ events: ControlActivity[] }>("/api/events?page_size=100");
   if (runs.loading || events.loading || runs.error || events.error || !runs.data || !events.data) return <StatePanel loading={runs.loading || events.loading} error={runs.error || events.error} />;
   const rows = [...runs.data.runs, ...events.data.events];
-  return <><Header title={t("activity.title")} detail={t("activity.detail", { count: rows.length })} /><section className="control-card"><div className="control-table-wrap"><table className="control-table"><thead><tr><th>{t("ctl.col.status")}</th><th>{t("activity.col.name")}</th><th>{t("activity.col.time")}</th><th>{t("activity.col.source")}</th></tr></thead><tbody>{rows.map((row) => <tr key={`${row.source}-${row.id}`}><td><StatusTag status={row.status} /></td><td>{row.name}</td><td>{formatDate(row.timestamp)}</td><td>{row.source}</td></tr>)}</tbody></table></div></section></>;
+  return <><Header title={t("activity.title")} detail={t("activity.detail", { count: rows.length })} /><section className="control-card"><div className="control-table-wrap"><table className="control-table"><thead><tr><th>{t("ctl.col.status")}</th><th>{t("activity.col.name")}</th><th>{t("activity.col.time")}</th><th>{t("activity.col.source")}</th></tr></thead><tbody>{rows.map((row) => <tr key={`${row.source}-${row.id}`}><td><ActivityStatus status={row.status} /></td><td>{row.name}</td><td>{formatDate(row.timestamp)}</td><td>{row.source}</td></tr>)}</tbody></table></div></section></>;
 }
 
 function SystemPage(): ReactElement {

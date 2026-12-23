@@ -27,6 +27,8 @@
   still depends on the sources of answers that were dropped. Staged uploads belong to this account only.
 - **Security review, fourth round.** A backup that could not be restored is never called created; folder names with unusual
   spaces work. PADOS starts model servers at `127.0.0.1` only. A conversation takes about 200 questions, then a new one starts.
+- **Fixed:** Mission Control showed WARNING for "degraded" and "blocked" when neither was the case, the dashboard said "no events"
+  while it was loading them, and events without a status were called UNKNOWN. Two pages were too wide on a phone.
 - The Control Center has its own title instead of the title of the document workspace.
 - The package builder refuses web pages that were built for another address (they would be blank).
 - A proposed project decision can be answered in the terminal: `pados memory decision-answer`.
