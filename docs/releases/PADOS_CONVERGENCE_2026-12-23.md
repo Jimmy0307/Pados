@@ -1,5 +1,8 @@
 # PADOS final convergence: backlog, acceptance and owner decisions (2026-12-23)
 
+> **2026-12-24:** what is complete, partial or missing is recorded only in `docs/completion/PADOS_MASTER_COMPLETION_MATRIX.md`. Where this file says
+> COMPLETED, READY or "not built" and the matrix says something else, the matrix is right.
+
 Branch `feat/final-convergence-sprint-20261223`, from `main` at `8dd1253`. Nothing here is merged, published or
 approved. State of the software: **`PADOS_COMPLETION_PENDING_SOFTWARE_AND_EXTERNAL_GATES`** (section 6 says why).
 

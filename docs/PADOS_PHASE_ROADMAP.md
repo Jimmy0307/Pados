@@ -1,5 +1,8 @@
 # PADOS Phase Roadmap
 
+> **2026-12-24:** what is complete, partial or missing is recorded only in `docs/completion/PADOS_MASTER_COMPLETION_MATRIX.md`. Where this file says
+> COMPLETED, READY or "not built" and the matrix says something else, the matrix is right.
+
 Last verified: 2026-07-10
 
 > Snapshot as of the date above; it is not the current state. Current state (2026-10-31): the P7 Authority Baseline
