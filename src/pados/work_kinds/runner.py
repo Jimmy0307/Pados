@@ -71,7 +71,7 @@ def main(arguments: list[str]) -> int:
             raise ToolRefused("WORK_KIND_UNKNOWN")
         outcome, report = run(kind, Path(folder))
     except ToolRefused as exc:
-        outcome, report = Outcome.UNRESOLVED, {"error": exc.code, "files": []}
+        outcome, report = Outcome.UNRESOLVED, {"error": exc.code, "where": exc.where, "files": []}
     sys.stdout.write(json.dumps({"schema_version": SCHEMA, "outcome": outcome.value}, sort_keys=True))
     sys.stderr.write(json.dumps(report, sort_keys=True))  # ASCII: the parent reads it in the system's encoding
     return 0

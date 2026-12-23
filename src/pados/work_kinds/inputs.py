@@ -12,8 +12,10 @@
 from __future__ import annotations
 
 import json
+import re
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -21,7 +23,7 @@ from pados.enterprise.classification import DataClassification
 from pados.execution.context import canonical_hash
 from pados.memory.security import contains_secret
 from pados.project_knowledge.errors import KnowledgeError
-from pados.work_kinds.contract import Choice, FieldKind, InputField, WorkKind
+from pados.work_kinds.contract import Choice, FieldKind, InputField, ToolRefused, WorkKind
 from pados.work_kinds.registry import work_kind
 
 INPUTS_FILE = "inputs.json"
@@ -29,6 +31,7 @@ SCHEMA = "pados.work-inputs.v1"
 INPUTS_MAX_CHARS = 20_000  # of one step, as stored in the request
 DOCUMENT_TEXT_MAX_CHARS = 4_000_000  # of all documents of one step
 MODEL_TEXT_MAX_CHARS = 6_000
+_NUMBER = re.compile(r"-?[0-9]{1,12}(\.[0-9]{1,9})?")
 _BOUND = ("document_id", "version", "title", "file_name", "format", "sha256", "text_sha256", "characters")
 
 
@@ -59,6 +62,13 @@ def _choice(value: object, choices: Sequence[Choice], name: str) -> str:
     if value not in {item.value for item in choices}:
         raise InputRefused("WORK_INPUT_INVALID", name)
     return str(value)
+
+
+def _number(field: InputField, value: object) -> str:
+    text = value.strip() if isinstance(value, str) else ""
+    if not _NUMBER.fullmatch(text) or not field.minimum <= Decimal(text) <= field.maximum:
+        raise InputRefused("WORK_NUMBER_INVALID", f"{field.name} ({field.minimum} - {field.maximum})")
+    return text
 
 
 def _table(field: InputField, value: object) -> list[dict[str, str]]:
@@ -113,11 +123,18 @@ def clean(kind: WorkKind, raw: Mapping[str, Any]) -> dict[str, Any]:
             found = _table(field, value)
         elif field.kind is FieldKind.CHOICE:
             found = _choice(value, field.choices, field.name)
+        elif field.kind is FieldKind.NUMBER:
+            found = _number(field, value)
         else:
             found = _text(value, field.maximum, field.name)
         if not found and field.required:
             raise InputRefused("WORK_INPUT_MISSING", field.name)
         values[field.name] = found
+    if kind.check is not None:
+        try:
+            kind.check(values)
+        except ToolRefused as exc:
+            raise InputRefused(exc.code, exc.where) from None
     return values
 
 
