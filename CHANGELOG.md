@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Review fixes (branch `inc2/review-fixes`)
+
+- AI Chat: a call that never reached a model leaves no usage record, and a call without an answer has unknown tokens and
+  no cost. Saved conversations stay readable while the models cannot be listed.
+- Problems & recovery: an unfinished factory run is "not finished, state unknown" and is not counted as a problem; failed
+  jobs leave the list after 14 days; a shortened list says so.
+- Stopping PADOS no longer waits for document imports; unfinished ones are reported as interrupted and can be retried.
+- Backups include the settings saved on the settings page (`owner-settings/settings.json`). Older backups still restore.
+
 ### Project knowledge
 
 - New page "Knowledge" for a project: import PDF, Markdown, text, HTML, Word, Excel, CSV and JSON, search with evidence that
