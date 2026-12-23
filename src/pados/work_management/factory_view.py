@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Factory runs, read only. A factory run is driven at a terminal and leaves operational files, not PADOS state.
+"""Factory runs, read only. A factory run leaves operational files, not PADOS state.
 
-Starting a run and answering a Decision Request need a person who types a confirmation at a real terminal
+Approving a plan and answering a Decision Request need a person who types a confirmation at a real terminal
 (``dev_factory.cli``), so the page shows the exact command and never sends an answer. Nothing here takes the run's
-lock: whether a process works on a run at this moment is not known, only when it last wrote something.
+lock: whether a process works on a run at this moment is not known, only when it last wrote something. What a person can
+do from the page (go on, stop, discard) is in ``pados.factory_desk``.
 """
 from __future__ import annotations
 
@@ -15,8 +16,10 @@ from pathlib import Path
 from typing import Any
 
 from pados.connectivity.storage import read_json
+from pados.dev_factory import control
 from pados.dev_factory.journal import DONE, Journal
 from pados.dev_factory.plan import FactoryError
+from pados.dev_factory.shown import escaped
 from pados.execution.context import redact
 from pados.install.home import HomeError, resolve_home
 from pados.training._chain import ChainedLogError
@@ -38,9 +41,9 @@ def factory_root(environ: Mapping[str, str] | None = None) -> Path | None:
 
 
 def _shown(value: object, limit: int = 1000) -> str:
-    """An agent can write this text: no control or direction characters, no credential-shaped text."""
-    text = redact(str(value or ""))[:limit]
-    return "".join(ch if ch.isprintable() or ch in "\n\t" else "�" for ch in text)
+    """An agent can write this text: what cannot be seen is shown as its escape, and no credential-shaped text."""
+    text = redact(str(value or ""))
+    return escaped(text if len(text) <= limit else f"{text[:limit]} …", keep="\n\t")
 
 
 def _decision(run_id: str, item: dict[str, Any]) -> dict[str, Any]:
@@ -65,9 +68,12 @@ def _read(directory: Path) -> dict[str, Any]:
     document = read_json(directory / "plan.json")
     plan = document if isinstance(document, dict) else {}
     tasks, run_id = _tasks(state, plan), directory.name
-    pending = [_decision(run_id, item) for item in state["decisions"] if item["answer"] is None]
+    wish = control.read(directory)
+    discarded = wish.wanted == control.DISCARDED  # then nobody is asked anything any more
+    pending = [] if discarded else [_decision(run_id, item) for item in state["decisions"] if item["answer"] is None]
     finished = all(task["status"] == DONE for task in tasks)
-    status = "FINISHED_FOR_HUMAN_REVIEW" if finished else "WAITING_FOR_DECISION" if pending else "STOPPED_OR_WORKING"
+    status = ("DISCARDED" if discarded else "FINISHED_FOR_HUMAN_REVIEW" if finished else "WAITING_FOR_DECISION" if pending
+              else "STOPPED_OR_WORKING")
     # Only the folder's name: the full path would show the person's home directory.
     repository = re.split(r"[\\/]", str(plan.get("repository") or "").rstrip("\\/"))[-1]
     return {"kind": "FACTORY", "id": run_id, "status": status, "goal": _shown(plan.get("goal"), 500),
@@ -75,7 +81,8 @@ def _read(directory: Path) -> dict[str, Any]:
             "branch": _shown(state["branch"], 200) or None, "agent_calls": int(state["agent_calls"]), "tasks": tasks,
             "tasks_done": sum(task["status"] == DONE for task in tasks), "decisions": pending,
             "last_activity_at": datetime.fromtimestamp((directory / "state.json").stat().st_mtime, UTC),
-            "command": None if finished or pending else f"pados factory run {run_id}"}
+            "wanted": wish.wanted, "refusal": wish.code,
+            "command": None if finished or pending or discarded else f"pados factory run {run_id}"}
 
 
 def list_factory_runs(root: Path | None) -> dict[str, Any]:
