@@ -161,3 +161,27 @@ broken, they never change Core readiness. `pados doctor --json` reports each one
 | A machine or node projection is invalid | `MACHINE_INVENTORY_INVALID`, `COMPUTE_NODES_INVALID` | Projection only. Fix the inventory file | `pados doctor`: `machines` / `compute_nodes` observed |
 
 Injected by: `tests/connectivity`, `tests/enterprise`, `tests/machines`.
+
+## Installation, disk and backups
+
+Start with `pados doctor`. It only reads, and names one next step per finding. The codes below are its codes, unless
+another place is named.
+
+| Symptom | Code | Safe recovery | Verify |
+|---|---|---|---|
+| PADOS does not start or answers 503, the database is down | `DATABASE_UNREACHABLE` (doctor), `DATABASE_UNAVAILABLE` (API) | Start PostgreSQL. PADOS connects again by itself. Until then signed-in browsers can still be revoked, and identity events wait on disk | `/health/ready` is 200; the Operations page shows the waiting events |
+| Writing fails, a volume is almost full | `DISK_FULL` | Free space on the named volume. `pados storage cleanup` shows what PADOS can delete. Do not delete below `artifacts`: it is evidence | `disk_space` is PASS |
+| An update stopped between two databases | `MIGRATION_INTERRUPTED` | `pados update --migrate` again. Each migration is one transaction, so a database is either before or after it. Going back means restoring the backup made before the update | `interrupted_update` is PASS |
+| An update stopped while it copied files | `UPDATE_INTERRUPTED` | The version in use is unchanged. Run `pados update` again, then delete the named partial copies | `interrupted_update` is PASS |
+| A restore stopped | `RESTORE_INTERRUPTED` | The original data was not touched. When no restore runs: delete the named temporary folders first (they hold readable data), drop the named databases, restore again | `interrupted_restore` is PASS, and the new databases have no "not finished" comment |
+| A backup stopped | `BACKUP_INTERRUPTED` | Delete the named `.partial` files and make a new backup | `pados backup --verify` |
+| No browser can sign in | `IDENTITY_STORE_DAMAGED` | Keep a copy of the file. Restore it, or remove it and pair the browsers again; the control token keeps working | pairing works |
+| An optional part is missing | `CONFIGURED_FILE_DAMAGED` | Repair the file that the named setting points to, or empty the setting | `configured_files` is PASS |
+| `config.json` or `.env` cannot be read | `CONFIG_INVALID` | Restore the file from a copy, or run `pados config` again. PADOS does not guess values | `pados doctor` runs |
+| Sign-in is refused with 503 | `IDENTITY_AUDIT_UNAVAILABLE` (API) | The event could not be written: free disk space, or start the database when the waiting events fill their space. Revoking still works | a sign-in succeeds and is listed |
+| Many identity events wait | `IDENTITY_AUDIT_WAITS` | Start the database and PADOS | `identity_audit` is PASS |
+| Events on disk were refused by the database | `IDENTITY_AUDIT_BATCH_REJECTED` | They were probably changed on disk. Read and keep the files, then move them away | `identity_audit` is PASS |
+| The database could not be asked | `NOT_ASSESSED` | Fix the database first, then run doctor again | |
+
+Injected by: `tests/install/test_doctor_recovery.py`, `tests/integration/test_backup_restore_postgres.py`,
+`tests/integration/test_identity_audit_postgres.py`, `scripts/dogfood/operations_e2e.py`.

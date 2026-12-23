@@ -339,6 +339,7 @@ def _seal_hash(data: dict[str, Any]) -> str:
     return canonical_hash({key: value for key, value in data.items() if key != "entry_hash"})
 
 
+ADVICE_LOG_MAX_BYTES = 256 * 1024 * 1024
 ADVICE_LOG_KEYS = frozenset(AdviceLogEntry.model_fields)
 
 
@@ -487,7 +488,7 @@ class AdviceLog:
                clock: Callable[[], datetime], anchor: ExternalAnchor | None, *, for_tests: bool) -> None:
         if not 3 <= max_entries <= 100_000:
             raise ValueError("ADVICE_LOG_BOUND_INVALID")
-        self._file = None if path is None else JsonlFile(path, max_bytes=256 * 1024 * 1024,
+        self._file = None if path is None else JsonlFile(path, max_bytes=ADVICE_LOG_MAX_BYTES,
                                                          max_line_bytes=_LOG_LINE_BYTES)
         self._memory: list[dict[str, Any]] = []
         self._cache: tuple[tuple[int, int, int], tuple[AdviceLogEntry, ...]] | None = None

@@ -11,6 +11,7 @@ license = "AGPL-3.0-only"
 license-files = ["LICENSE", "NOTICE"]
 dependencies = [
   "alembic>=1.17,<2",
+  "cryptography>=46,<50",  # Encrypted backups (install/backup_crypto.py): Argon2id and AES-256-GCM
   "fastapi>=0.124,<1",
   "httpx>=0.28,<1",
   "python-multipart>=0.0.20,<1",

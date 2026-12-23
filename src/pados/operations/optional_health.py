@@ -3,7 +3,8 @@
 
 Configuration only. Nothing is contacted, so ``OK`` never means that a node, a machine or an enterprise service
 answers; ``pados doctor`` probes those. A projection that is not configured degrades nothing, and a broken file never
-blocks the core. The report names the projection, never a path, a value or an exception text.
+blocks the core. The learning loop (component C12) is checked further: its files are read and verified
+(``pados.operations.learning_health``). The report names the projection, never a path, a value or an exception text.
 
 Herdr is not here: only its own integrator wiring may import it, and Mission Control shows its state.
 """
@@ -15,6 +16,8 @@ from pados.compute_node.registry import NodeRegistry
 from pados.config import Settings
 from pados.connectivity.config import ConnectivityConfig
 from pados.enterprise.status import load_registry
+from pados.operations.learning_health import CHECKS as LEARNING_CHECKS
+from pados.operations.learning_health import learning_checks
 from pados.machines.inventory import InventoryStore
 from pados.operability.health import CheckStatus, DependencyCheck
 from pados.remote.config import RemoteConfig
@@ -34,12 +37,13 @@ LOAD_TIMEOUT_S = 1.0  # small local files; one on a hanging network drive must n
 def unanswered_checks(reason: str) -> tuple[DependencyCheck, ...]:
     """The checks when loading did not finish: degraded, never left out."""
     return tuple(DependencyCheck(name=name, required=False, status=CheckStatus.DEGRADED, reason=reason)
-                 for name in _LOADERS)
+                 for name in (*_LOADERS, *LEARNING_CHECKS))
 
 
 def optional_configuration_checks(settings: Settings) -> tuple[DependencyCheck, ...]:
-    """One optional check per projection, always in the same order."""
-    return tuple(_check(name, str(getattr(settings, field)).strip(), load) for name, (field, load) in _LOADERS.items())
+    """One optional check per projection and learning store, always in the same order."""
+    projections = (_check(name, str(getattr(settings, field)).strip(), load) for name, (field, load) in _LOADERS.items())
+    return (*projections, *learning_checks(settings.learning_config))
 
 
 def _check(name: str, path: str, load: Callable[[str], object]) -> DependencyCheck:

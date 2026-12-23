@@ -98,12 +98,30 @@ function isAlive(pid) {
   }
 }
 
+// What a start prints before the server has its own bounded log (pados-api.NNNNNN.log) goes to one pair of files per
+// start; after 256 KiB the server stops writing there. Only files with this name are removed: `api-*` files of earlier
+// versions stay until the owner confirms `pados storage cleanup`.
+const KEPT_STARTS = 10;
+const START_LOG = /^start-(\d{4}-\d\d-\d\dT[\dZ-]+)\.(?:out|err)\.log$/;
+
+function dropOldStartLogs(logs, keep = KEPT_STARTS) {
+  const names = fs.readdirSync(logs).filter((name) => START_LOG.test(name));
+  const stamps = [...new Set(names.map((name) => START_LOG.exec(name)[1]))].sort().reverse();
+  const old = new Set(stamps.slice(keep));
+  for (const name of names.filter((item) => old.has(START_LOG.exec(item)[1]))) {
+    try {
+      fs.unlinkSync(path.join(logs, name));
+    } catch { /* still open in another program: the next start tries again */ }
+  }
+}
+
 function startApi(home, runtime, endpoint, env = process.env) {
   const paths = layout(home);
   const instanceId = crypto.randomUUID();
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const stdoutLog = path.join(paths.logs, `api-${stamp}.out.log`);
-  const stderrLog = path.join(paths.logs, `api-${stamp}.err.log`);
+  const stdoutLog = path.join(paths.logs, `start-${stamp}.out.log`);
+  const stderrLog = path.join(paths.logs, `start-${stamp}.err.log`);
+  dropOldStartLogs(paths.logs, KEPT_STARTS - 1);
   const out = fs.openSync(stdoutLog, 'a', 0o600);
   const err = fs.openSync(stderrLog, 'a', 0o600);
   const runEnv = childEnv(home, env);
@@ -187,6 +205,7 @@ async function stopApi(home, { lookup = commandLineOf } = {}) {
 }
 
 module.exports = {
+  dropOldStartLogs,
   stopProcess,
   readState, writeState, clearState, commandLineOf, isOwned, portIsFree, getJson, startApi, waitHealthy,
   stopApi, isAlive, sleep,

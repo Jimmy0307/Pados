@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""The one error of backup and restore: a closed code, never a path, a key or a driver message."""
+from __future__ import annotations
+
+from collections.abc import Mapping
+from types import MappingProxyType
+
+
+class BackupError(RuntimeError):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+# What the owner reads for the codes that concern the key or the state of an encrypted backup.
+KEY_MESSAGES: Mapping[str, str] = MappingProxyType({
+    "BACKUP_KEY_REFUSED": "This passphrase or recovery key does not open the backup. PADOS keeps no copy of either: "
+                          "without one of them the backup cannot be read by anyone, including PADOS.",
+    "BACKUP_HAS_NO_RECOVERY_KEY": "This backup was made without a recovery key. Only its passphrase opens it.",
+    "RECOVERY_KEY_MISTYPED": "The recovery key has a typing mistake. Compare each group of four characters.",
+    "BACKUP_KEY_AREA_DAMAGED": "The part of the file that holds the wrapped keys is damaged. Use another copy.",
+    "BACKUP_DAMAGED_OR_INCOMPLETE": "The backup was changed, is damaged or ends too early. Use another copy.",
+    "BACKUP_KEY_REQUIRED": "This backup is encrypted: give its passphrase at the terminal, or with "
+                           "--passphrase-file or --passphrase-fd.",
+    "BACKUP_FORMAT_NOT_SUPPORTED": "This backup was made by a newer PADOS. Use that version to restore it.",
+    "PASSPHRASE_TOO_SHORT": "Use at least 12 characters, for example five or more random words.",
+    "PASSPHRASES_DIFFER": "The two entries were different. Nothing was written.",
+    "PASSPHRASE_NEEDS_A_TERMINAL": "There is no terminal to type at. Use --passphrase-file or --passphrase-fd.",
+    "KEY_SOURCE_NOT_READABLE": "The file or descriptor with the key cannot be read.",
+    "KEY_SOURCE_NOT_UTF8": "The file with the key is not UTF-8 text.",
+    "KEY_SOURCE_NOT_ONE_LINE": "The file with the key must hold exactly one line.",
+    "ENCRYPT_NOT_REQUESTED": "A key was given without --encrypt. Nothing was written.",
+    "RECOVERY_KEY_FILE_NOT_NEW": "--recovery-key-file must name a new file in an existing directory.",
+    "RECOVERY_KEY_NOT_WRITTEN": "The backup is complete and its passphrase opens it, but the recovery key could not be "
+                                "written. Make a new backup if you need one.",
+    "BACKUP_NAME_NOT_ALLOWED_ON_WINDOWS": "A file in this backup has a name with : or \\, which Windows cannot store. "
+                                          "Restore it on Linux or macOS, or rename the file there and back up again.",
+    "BACKUP_DATABASE_NAME_NOT_SUPPORTED": "Backups support database names of small letters, digits and _ only. Nothing "
+                                          "was written. Rename the database, or use pg_dump for it.",
+    "DISK_FULL": "There is no space left. Nothing incomplete was kept; free some space and run it again.",
+    "RECOVERY_KEY_NEEDS_A_TERMINAL": "There is no terminal to show the recovery key on. Use --recovery-key-file.",
+})

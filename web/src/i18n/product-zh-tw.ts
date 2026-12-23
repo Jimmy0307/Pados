@@ -460,6 +460,6 @@ export const productZhTW: Record<keyof typeof productEn, string> = {
   "res.cleanup.protected": "永不清理",
   "res.cleanup.never": "Evidence、決策、稽核紀錄與唯一副本永遠不會被列為清理對象。",
   "res.cleanup.owner": "需要 Owner 授權",
-  "res.cleanup.ownerHelp": "PADOS 沒有受治理且可復原的清理動作。任何刪除都必須由 Owner 在此頁面之外決定。",
+  "res.cleanup.ownerHelp": "此頁面不會刪除任何東西。過期的紀錄檔、快取與還原殘留檔可在「維運 (Operations)」頁面先預覽、再由你確認後移除；其他資料一律保留。",
   "res.cleanup.total": "預估總計：{size}",
 };

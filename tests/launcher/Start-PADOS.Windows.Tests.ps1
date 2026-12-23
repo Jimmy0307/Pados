@@ -1,3 +1,6 @@
+. (Join-Path $PSScriptRoot 'PadosEnvironment.ps1')
+$SavedPadosEnvironment = Clear-PadosEnvironment
+try {
 # Pester 3.4 tests for scripts/windows/Start-PADOS.ps1 (Windows PowerShell 5.1).
 # Every scenario runs against a fake checkout in $TestDrive and uses its own ports (186xx); it never starts PADOS,
 # never binds 5173 or 8088, and never touches a real .env or database. The start-path scenarios replace the two child
@@ -498,3 +501,5 @@ Start-Sleep -Seconds 300
         $Paths.PidFile | Should Not Exist
     }
 }
+
+} finally { Restore-PadosEnvironment $SavedPadosEnvironment }

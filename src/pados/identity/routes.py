@@ -27,6 +27,7 @@ from pados.identity import actor_http
 from pados.identity import http as identity_http
 from pados.identity.actor_routes import mount_actor_routes
 from pados.identity.actor_sessions import ActorSessions
+from pados.identity.audit import AuditEvent, EventType
 from pados.identity.errors import (
     IDENTITY_DISABLED,
     IDENTITY_STORE_CORRUPT,
@@ -90,7 +91,8 @@ def _actor_summary(settings: Settings, request: Request, service: IdentityServic
 def mount_identity(app: FastAPI, settings: Settings, *, service: IdentityService | None = None,
                    oidc: OidcRuntime | None = None,
                    create_work_request: Callable[[Any], object] | None = None) -> None:
-    app.state.pados_identity = service or IdentityService(settings)
+    # The remote surface may be mounted first; both then share one service and one audit.
+    app.state.pados_identity = service or getattr(app.state, "pados_identity", None) or IdentityService(settings)
     mount_oidc_routes(app, settings, runtime=oidc)
     mount_actor_routes(app, settings, create_work_request=create_work_request)
 
@@ -123,7 +125,11 @@ def mount_identity(app: FastAPI, settings: Settings, *, service: IdentityService
     @app.post(f"{PREFIX}/pairing-codes")
     def mint_pairing_code(request: Request, payload: PairingCodeRequest | None = None) -> JSONResponse:
         service = active_service(request)
-        control_token(request.headers.get(control_security.CONTROL_TOKEN_HEADER))
+        try:
+            control_token(request.headers.get(control_security.CONTROL_TOKEN_HEADER))
+        except HTTPException:
+            service.audit.refused(AuditEvent(EventType.PAIRING_CODE_CREATED, reason="CONTROL_TOKEN_REFUSED"))
+            raise
         minted = call(lambda: service.mint_pairing_code(payload.label if payload else None))
         return identity_http.json_no_store({"pairing_code": display_code(minted.code),
                                            "expires_at": minted.expires_at.isoformat()})

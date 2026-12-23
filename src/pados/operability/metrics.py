@@ -5,7 +5,7 @@ Every metric is declared in ``CATALOG`` with its kind, help text and exact label
 dashboards and alerts will bind to, so they change only with a new name. Recording never raises into the caller:
 
 * an undeclared metric or a wrong label set is dropped and counted in ``pados_metrics_rejected_total``;
-* a label value outside a short safe alphabet becomes ``__invalid__`` (so ids, paths, secrets or free text never
+* a label value outside a short safe alphabet, or shaped like a credential, becomes ``__invalid__`` (so ids, paths, secrets or free text never
   become series);
 * each metric holds at most ``MAX_SERIES`` series; further label combinations collapse into one ``__overflow__``
   series.
@@ -22,6 +22,8 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import StrEnum
+
+from pados.operability.redaction import holds_secret
 
 # Sized for about 120 route templates x status classes x methods; beyond it series collapse into __overflow__.
 MAX_SERIES = 2048
@@ -59,6 +61,8 @@ CATALOG: Mapping[str, MetricSpec] = {
         Kind.COUNTER, "Work refused or stopped because the parent deadline ran out.", ("component",)),
     "pados_operation_duration_seconds": MetricSpec(
         Kind.HISTOGRAM, "Duration of a named internal operation by outcome.", ("operation", "outcome")),
+    "pados_identity_audit_dropped_total": MetricSpec(
+        Kind.COUNTER, "Identity events that could not be recorded.", ("event_type",)),
     "pados_metrics_rejected_total": MetricSpec(
         Kind.COUNTER, "Metric recordings dropped because the name or label set is not declared.", ("reason",)),
 }
@@ -109,7 +113,7 @@ class Registry:
         if set(labels) != set(spec.labels):
             self._reject("LABEL_SET_MISMATCH")
             return None
-        return tuple(value if _SAFE_VALUE.fullmatch(value := str(labels[label])) else INVALID
+        return tuple(value if _SAFE_VALUE.fullmatch(value := str(labels[label])) and not holds_secret(value) else INVALID
                      for label in spec.labels)
 
     def _bounded(self, series: Mapping[tuple[str, ...], object], key: tuple[str, ...]) -> tuple[str, ...]:
@@ -163,7 +167,7 @@ class Registry:
                 lines += [f"# HELP {name} {spec.help}", f"# TYPE {name} {spec.kind.value}"]
                 if spec.kind is Kind.COUNTER:
                     for key, value in sorted(self._counters.get(name, {}).items()):
-                        lines.append(f"{name}{_labels(spec.labels, key)} {value:g}")
+                        lines.append(f"{name}{_labels(spec.labels, key)} {_number(value)}")
                     continue
                 for key, histogram in sorted(self._histograms.get(name, {}).items()):
                     for bound, count in zip(DURATION_BUCKETS, histogram.buckets, strict=True):
@@ -177,6 +181,11 @@ class Registry:
         with self._lock:
             self._counters.clear()
             self._histograms.clear()
+
+
+def _number(value: float) -> str:
+    """Every digit: ``:g`` rounds above a million, and a rounded counter gives wrong rates."""
+    return str(int(value)) if value.is_integer() else repr(value)
 
 
 def _labels(names: tuple[str, ...], values: tuple[str, ...], *, le: str | None = None) -> str:

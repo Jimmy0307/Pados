@@ -28,6 +28,8 @@ from pados.remote.jobs import RemoteJobController
 from pados.remote.ledger import IntentLedger
 from pados.remote.live import LiveRemotePorts
 from pados.remote.presence import WebAuthnPresenceVerifier
+from pados.identity.audit_store import audit_lifespan
+from pados.identity.sessions import IdentityService
 from pados.remote.routes import register_remote_routes
 from pados.remote.service import RemoteOperationsService
 from pados.remote.scanner import build_scanner
@@ -143,9 +145,13 @@ def mount_remote(app: FastAPI, settings: Settings) -> bool:
 
         # Shared background runtime when active, else the per-route monitor.
         connectivity = connectivity_reader(settings.connectivity_config)
+    # The listener and the control plane share one identity store directory, and with it one audit spool.
+    identity: IdentityService | None = getattr(app.state, "pados_identity", None)
+    if identity is None:
+        app.state.pados_identity = identity = IdentityService(settings)
     register_remote_routes(
         app, settings, service=service, deployment=deployment, nodes=lambda: _nodes(settings),
-        connectivity=connectivity, allowed_origins=config.allowed_origins,
+        connectivity=connectivity, allowed_origins=config.allowed_origins, audit=identity.audit,
     )
     return True
 
@@ -155,7 +161,7 @@ def create_remote_app() -> FastAPI:
     from pados.connectivity.runtime import connectivity_lifespan
 
     app = FastAPI(title="PADOS Remote Operations", version=__version__, docs_url=None, redoc_url=None,
-                  lifespan=connectivity_lifespan(settings.connectivity_config))
+                  lifespan=audit_lifespan(settings, connectivity_lifespan(settings.connectivity_config)))
     if not mount_remote(app, settings):
         raise RuntimeError("PADOS_REMOTE_CONFIG_REQUIRED")
     from pados.operability.http import install_operability

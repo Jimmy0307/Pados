@@ -76,6 +76,7 @@ def _default_server(app: Any) -> Any:
 def serve(*, port: int = DEFAULT_PORT, app_factory: Callable[[], Any] = _default_app,
           server_factory: Callable[[Any], Any] = _default_server) -> int:
     from pados.config import get_settings
+    from pados.operability.log_settings import server_log
     from pados.remote.config import RemoteConfig
 
     settings = get_settings()
@@ -88,7 +89,8 @@ def serve(*, port: int = DEFAULT_PORT, app_factory: Callable[[], Any] = _default
     sock = bind_listener(config.bind_host, port)
     try:
         attest_listener(sock, bind_host=config.bind_host)
-        server_factory(app_factory()).run(sockets=[sock])
+        with server_log("remote", settings):
+            server_factory(app_factory()).run(sockets=[sock])
     finally:
         sock.close()
     return 0

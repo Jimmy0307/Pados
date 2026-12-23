@@ -16,6 +16,24 @@
 - New settings `PADOS_KNOWLEDGE_*`. Formats, limits, error codes and measured search quality:
   `docs/product/KNOWLEDGE_BASE.md`.
 
+### Operational management (branch `inc2/ops`)
+
+- `pados backup --encrypt [--recovery-key]`: one file that only the owner's passphrase or recovery key opens (Argon2id,
+  AES-256-GCM). `--change-passphrase`; old unencrypted backups still restore. New dependency: `cryptography`.
+- 維運 (Operations) page and `/control/operations/*`: health, storage per project, cleanup preview, backups, logs, metrics
+  and sign-in records. Deleting needs the control token; a paired browser sees the command.
+- `pados storage cleanup | move-backup`; `pados doctor` names interrupted updates, restores and backups, full disks and
+  damaged files.
+- Sign-ins, refusals and revocations are recorded in the append-only table `identity_audit_events` (migration
+  `20261223_0023`).
+- Every log is limited in size and number (`PADOS_LOG_DIR`, `PADOS_LOG_MAX_BYTES`, `PADOS_LOG_FILES`). Secrets are removed
+  in one place for logs, errors, metrics and diagnostics.
+- `GET /remote/v1/health`, checks of the learning files, a Grafana dashboard, and
+  `scripts/release/observability_check.py`, which runs the real promtool and Prometheus.
+- Fixed: a database password with URL characters such as `@` or `/` did not work. Metric counters above a million were
+  rounded. `scripts/start.ps1` started the API without the start-up refusals
+  of `pados serve`. Removed: `scripts/package_release.ps1`, which nothing called.
+
 ### Final convergence sprint 2026-12-23 (branch `feat/final-convergence-sprint-20261223`)
 
 - The daily work loop in the Control Center: goals, tasks, subtasks and dependencies, plan and run, an interactive work

@@ -14,10 +14,11 @@ Logs carry actor ids and closed codes only.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
+from pados.identity.audit import AuditEvent, EventType, session_ref
 from pados.identity.errors import SESSION_EXPIRED, SESSION_REQUIRED, SESSION_REVOKED, IdentityError
 from pados.identity.sessions import ENDED_SESSION_RETENTION, LAST_SEEN_WRITE_INTERVAL, IdentityService
 from pados.identity.store import ActorSessionRecord
@@ -50,6 +51,11 @@ class IssuedActorSession:
 
 def _revoked(record: ActorSessionRecord, now: datetime) -> ActorSessionRecord:
     return record if record.revoked_at is not None else record.model_copy(update={"revoked_at": now})
+
+
+def _ended(key: str, record: ActorSessionRecord, reason: str) -> AuditEvent:
+    return AuditEvent(EventType.SESSION_REVOKED, reason=reason, actor_id=record.actor_id,
+                      provider_id=record.provider_id, session_ref=session_ref(key))
 
 
 def _live(record: ActorSessionRecord, now: datetime) -> bool:
@@ -90,16 +96,26 @@ class ActorSessions:
             key = self.store.server_key()
             state = self.store.load()
             sessions = dict(state.actor_sessions)
+            replaced: list[AuditEvent] = []
             if presented_session_id and session_id_shape_ok(presented_session_id):
                 old = sessions.get(digest(presented_session_id))
                 if old is not None:
                     sessions[digest(presented_session_id)] = _revoked(old, now)
+                    if old.revoked_at is None:
+                        replaced.append(_ended(digest(presented_session_id), old, "SIGNED_IN_AGAIN"))
             session_id = new_session_id()
             record = ActorSessionRecord(actor_id=actor_id, provider_id=provider_id, issuer=issuer, subject=subject,
                                         created_at=now, expires_at=now + self.lifetime, last_seen_at=now,
                                         binding=self._binding(key))
             sessions[digest(session_id)] = record
-            self.store.save(state.model_copy(update={"actor_sessions": _pruned_and_limited(sessions, actor_id, now)}))
+            limited = _pruned_and_limited(sessions, actor_id, now)
+            replaced += [_ended(key, item, "SESSION_LIMIT") for key, item in sessions.items()
+                         if item.revoked_at is None and key in limited and limited[key].revoked_at is not None]
+            signed_in = AuditEvent(EventType.SSO_SIGN_IN, actor_id=actor_id, provider_id=provider_id,
+                                   session_ref=session_ref(digest(session_id)))
+            with self.identity.audit.granting(signed_in, replace(signed_in, event_type=EventType.SESSION_CREATED)):
+                self.store.save(state.model_copy(update={"actor_sessions": limited}))
+            self.identity.audit.ended(*replaced)
         _log().info("identity.actor_session.issued", actor_id=actor_id, provider_id=provider_id)
         return IssuedActorSession(session_id=session_id, record=record, csrf_token=csrf_token(key, session_id))
 
@@ -150,3 +166,4 @@ class ActorSessions:
                 updated = {**state.actor_sessions, active.key: _revoked(record, self.clock())}
                 self.store.save(state.model_copy(update={"actor_sessions": updated}))
         _log().info("identity.actor_session.revoked", actor_id=active.record.actor_id, reason="LOGOUT")
+        self.identity.audit.ended(_ended(active.key, active.record, "LOGOUT"))

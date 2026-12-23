@@ -3,8 +3,8 @@
 Code: `src/pados/operability/metrics.py`, `src/pados/operability/context.py`, `src/pados/operability/http.py`.
 Tests: `tests/operability/test_op008_metrics_and_trace.py`.
 
-This is a foundation, not monitoring. It gives stable names and labels to bind dashboards and alerts to later. No
-collector or dashboard is configured; those need deployment infrastructure (see "Not done").
+This gives stable names and labels, alert rules and a dashboard. PADOS starts no collector; the owner decides whether to
+run Prometheus and Grafana.
 
 ## Metrics
 
@@ -21,6 +21,7 @@ the process restarts.
 | `pados_deadline_exceeded_total` | counter | `component` (`worker`, `compute_node`) |
 | `pados_operation_duration_seconds` | histogram | `operation`, `outcome` (`ok` / `error`) |
 | `pados_metrics_rejected_total` | counter | `reason` |
+| `pados_identity_audit_dropped_total` | counter | `event_type` |
 
 Rules:
 - **Names are a contract.** A metric changes meaning only under a new name. Counters end in `_total` and histograms
@@ -39,6 +40,18 @@ Rules:
   no ids or bodies. Do not expose the core API port beyond the operator machine. Scraping it remotely needs the same
   network controls as the API itself.
 
+## Alert rules and dashboard
+
+`deploy/observability/pados-alerts.yml` (7 rules) and `deploy/observability/pados-dashboard.json` (Grafana, 12 panels) use
+only the metrics above; `tests/operability/test_observability_files.py` fails when they name another one.
+
+`python scripts/release/observability_check.py DIRECTORY --metrics-url http://127.0.0.1:8000/metrics` checks them with an
+unpacked official Prometheus release, without installing it: `promtool check rules`, `promtool check metrics` (the real
+parser), and a temporary Prometheus that scrapes PADOS and answers every query of the dashboard. Last run: Prometheus
+3.17.0 on Windows, 2026-12-23. The dashboard file was not opened in a real Grafana (NOT_LIVE_VALIDATED).
+
+Counters are printed with every digit. Before 2026-12-23 values above a million were rounded to six digits.
+
 ## Trace context
 
 - The HTTP adapter accepts a W3C `traceparent` (version `00`, lower-case hex, non-zero ids). A valid one continues
@@ -52,8 +65,7 @@ Rules:
 
 ## Not done (needs infrastructure or a later decision)
 
-- A running collector and dashboards. Alert rules exist in `deploy/observability/pados-alerts.yml`; no Prometheus has
-  loaded them yet (NOT_LIVE_VALIDATED).
+- A permanently running collector, and notifications for alerts.
 - Span export and sampling. Spans exist only as ids in logs and headers; there is no span duration export apart from
   `pados_operation_duration_seconds`.
 - Metrics for the remote overlay, compute-node service and corpus lane processes. The catalog is ready for them;

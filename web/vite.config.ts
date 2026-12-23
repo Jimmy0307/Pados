@@ -1,11 +1,14 @@
 import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
+import { boundedLogger } from "./vite-bounded-logger";
 import { ENTRY_MODULES, HTML_ENTRIES, PREBUNDLED_DEPS, devReadinessPlugin } from "./vite-dev-readiness";
 
 export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, ".", "PADOS_");
   return {
     base: command === "build" ? env.PADOS_PAGES_BASE || "/Pados/" : "/",
+    // The launchers send this output to a file, so a dev server that runs for weeks must not fill the disk.
+    customLogger: command === "serve" ? boundedLogger() : undefined,
     plugins: [react(), devReadinessPlugin()],
     build: {
       rollupOptions: {

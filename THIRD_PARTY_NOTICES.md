@@ -56,6 +56,9 @@ because the bundle is part of PADOS Core, the AGPL Corresponding Source (this re
 | MarkupSafe | 3.0.3 | BSD-3-Clause | compatible |
 | mdurl | 0.1.2 | MIT | compatible |
 | psutil | 7.2.2 | BSD-3-Clause | compatible |
+| cryptography | 49.0.0 | Apache-2.0 OR BSD-3-Clause | compatible |
+| cffi | 2.1.1 | MIT-0 | compatible |
+| pycparser | 3.12 | BSD-3-Clause | compatible |
 | psycopg | 3.3.4 | LGPL-3.0-only | compatible (see below) |
 | psycopg-binary | 3.3.4 | LGPL-3.0-only | compatible (see below) |
 | pydantic | 2.13.4 | MIT | compatible |

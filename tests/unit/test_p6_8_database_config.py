@@ -53,4 +53,4 @@ def test_runtime_scripts_do_not_default_to_stale_native_port() -> None:
 def test_alembic_runtime_url_is_sourced_from_settings() -> None:
     env = (ROOT / "migrations" / "env.py").read_text(encoding="utf-8")
 
-    assert 'config.set_main_option("sqlalchemy.url", get_settings().database_url)' in env
+    assert 'config.set_main_option("sqlalchemy.url", get_settings().database_url.replace("%", "%%"))' in env

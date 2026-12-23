@@ -1,7 +1,7 @@
 """Tasks a person writes and edits before any plan exists (project_task_drafts).
 
 Revision ID: 20261223_0024
-Revises: 20261101_0020
+Revises: 20261223_0023
 Create Date: 2026-12-23
 
 ``project_tasks`` (P6.11) cannot hold these rows: it needs an approved ``project_plans`` row, its content is hashed
@@ -20,7 +20,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "20261223_0024"
-down_revision: str | None = "20261101_0020"
+down_revision: str | None = "20261223_0023"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

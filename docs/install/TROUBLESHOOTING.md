@@ -2,7 +2,7 @@
 
 Start with `pados doctor` (add `--json` for scripts). Every failure prints a cause, a suggested action and a code.
 Add `--debug` (or set `PADOS_DEBUG=1`) to see details and stack traces. Logs of the running service are in
-`PADOS_HOME/logs/api-*.err.log` and `api-*.out.log`.
+`PADOS_HOME/logs/pados-api.*.log` (the server) and `start-*.err.log` / `start-*.out.log` (what a start printed).
 
 | Code | What it means | What to do |
 |---|---|---|
@@ -27,7 +27,7 @@ Add `--debug` (or set `PADOS_DEBUG=1`) to see details and stack traces. Logs of 
 | `MIGRATION_CONSENT_REQUIRED` | `pados update` or `pados init` needs to migrate existing data forward and was not confirmed (`pados update`: non-interactive run without `--migrate`/`--yes`, or "no" at the prompt; `pados init`: run without `--migrate`, where `--yes` only confirms disk use); nothing was migrated and the previous runtime stays active | back up both databases (`pg_dump -Fc -d <name> -f <name>.dump`, same for `<name>_corpus`), then `pados update --migrate` (or, from init, `pados init --migrate`); afterwards `--rollback` is refused for that database |
 | `MIGRATIONS_INCOMPATIBLE` | the schema is newer than this version or foreign | use the matching version (`pados update --rollback` or reinstall it) or restore a backup |
 | `PORT_IN_USE` | another program (or PADOS) uses the API port | `pados status`; or `pados init --reconfigure --api-port <port>` |
-| `START_FAILED` | the service exited during startup | `pados doctor`; read `logs/api-*.err.log`; rerun `pados up --debug` |
+| `START_FAILED` | the service exited during startup | `pados doctor`; read the newest `logs/start-*.err.log`; rerun `pados up --debug` |
 | `HEALTH_TIMEOUT` | the service did not report healthy in time | `pados status`, `pados doctor`; `pados up --timeout 180` on slow machines |
 | `NOT_OWNED` | the recorded pid is not a PADOS process started by this CLI | nothing was stopped; the stale record was cleared |
 | `SERVICES_RUNNING` | update/uninstall while PADOS runs | `pados down`, then retry |

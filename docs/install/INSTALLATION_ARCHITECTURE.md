@@ -125,7 +125,7 @@ PADOS_HOME/
   config/     pados.env (PADOS_* keys), control.token, storage-profile.json   owner-only (0700/0600; Windows ACL: owner [+SYSTEM, Administrators])
   runtime/    <version>/ (verified copy of the runtime package), current.json (active + previous + history)
   data/       workspace/, objects/ (PADOS_PRODUCT_WORKSPACE_ROOT / PADOS_PRODUCT_OBJECT_ROOT)
-  logs/       api-<timestamp>.out.log / .err.log
+  logs/       pados-api.<number>.log (server, bounded); start-<timestamp>.out.log / .err.log (start output, last 10)
   cache/      EPHEMERAL (rebuildable; removed by application-only uninstall)
   state/      services.json (pid, instance id, endpoint) for up/down/status
 ```
@@ -180,7 +180,8 @@ is below runtime size plus reserve, and doctor turns `pressure_of` into PASS / W
 | `update` | activate the runtime shipped with this CLI (section 8) |
 | `version` | CLI, runtime package, active runtime, PADOS versions |
 | `uninstall` | application-only removal (runtimes, cache, state) as a dry run unless `--apply`; `--all-data` prints a manual plan only |
-| `runtime`, `model`, `storage`, `node`, `config` | reserved, print "not yet available" (exit 3) |
+| `storage` | `cleanup` and `move-backup`: a preview, then a confirmation bound to it (`docs/operations/OPERATIONS_GUIDE.md`) |
+| `runtime`, `model`, `node`, `config` | reserved, print "not yet available" (exit 3) |
 
 Failure UX: expected failures print `PADOS could not start.` / `Cause: ...` / `Suggested action: ...` / `Code: ...`,
 exit non-zero and show no stack trace; `--debug` or `PADOS_DEBUG=1` adds details and the stack. The Python side

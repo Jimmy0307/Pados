@@ -10,6 +10,7 @@ import { controlEn, controlZhTW } from "./i18n/control";
 import { corpusEn, corpusZhTW } from "./i18n/corpus";
 import { identityEn, identityZhTW } from "./i18n/identity";
 import { knowledgeEn, knowledgeZhTW } from "./i18n/knowledge";
+import { operationsEn, operationsZhTW } from "./i18n/operations";
 import { productEn } from "./i18n/product-en";
 import { productZhTW } from "./i18n/product-zh-tw";
 import { remoteEn, remoteZhTW } from "./i18n/remote";
@@ -19,16 +20,16 @@ export type Locale = "zh-TW" | "en";
 export const DEFAULT_LOCALE: Locale = "zh-TW";
 export type Params = Record<string, string | number>;
 
-const en = { ...productEn, ...actionsEn, ...controlEn, ...corpusEn, ...identityEn, ...knowledgeEn, ...remoteEn, ...workEn } as const;
+const en = { ...productEn, ...actionsEn, ...controlEn, ...corpusEn, ...identityEn, ...knowledgeEn, ...remoteEn, ...workEn, ...operationsEn } as const;
 
 export type MessageKey = keyof typeof en;
 
-const zhTW: Record<MessageKey, string> = { ...productZhTW, ...actionsZhTW, ...controlZhTW, ...corpusZhTW, ...identityZhTW, ...knowledgeZhTW, ...remoteZhTW, ...workZhTW };
+const zhTW: Record<MessageKey, string> = { ...productZhTW, ...actionsZhTW, ...controlZhTW, ...corpusZhTW, ...identityZhTW, ...knowledgeZhTW, ...remoteZhTW, ...workZhTW, ...operationsZhTW };
 
 const catalogues: Record<Locale, Record<MessageKey, string>> = { "zh-TW": zhTW, en };
 
 /** The catalogue modules by surface (the tests check that no key is defined twice). */
-export const CATALOGUE_MODULES = { productEn, actionsEn, controlEn, corpusEn, identityEn, knowledgeEn, remoteEn, workEn } as const;
+export const CATALOGUE_MODULES = { productEn, actionsEn, controlEn, corpusEn, identityEn, knowledgeEn, remoteEn, workEn, operationsEn } as const;
 
 export function hasMessage(key: string): key is MessageKey {
   return Object.prototype.hasOwnProperty.call(en, key);

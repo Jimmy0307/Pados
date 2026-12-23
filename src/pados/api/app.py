@@ -41,6 +41,7 @@ from pados.memory import packet as context_packet
 from pados.memory import service as memory_service
 from pados.memory.retrieval import RetrievalRequest, search_memory
 from pados.operations.optional_health import LOAD_TIMEOUT_S, optional_configuration_checks, unanswered_checks
+from pados.operations.control_routes import register_operations_control_routes
 from pados.operations.routes import register_operations_routes
 from pados.operations.service import system_health
 from pados.product_loop.routes import register_product_loop_routes
@@ -63,10 +64,11 @@ def create_app() -> FastAPI:
     configure_logging(settings.log_level)
     logger = get_logger("pados.api")
     from pados.connectivity.runtime import connectivity_lifespan
+    from pados.identity.audit_store import audit_lifespan
 
     # Background connectivity probe only when configured; unset starts nothing.
     app = FastAPI(title="Personal Autonomous Development OS", version=__version__,
-                  lifespan=connectivity_lifespan(settings.connectivity_config))
+                  lifespan=audit_lifespan(settings, connectivity_lifespan(settings.connectivity_config)))
 
     def control_auth(
         request: Request,
@@ -166,19 +168,22 @@ def create_app() -> FastAPI:
     ready_probe = health_contract.SharedProbe()
     projections_probe = health_contract.SharedProbe()
 
-    @app.get("/health/ready")
-    def health_ready() -> JSONResponse:
+    def readiness_report() -> health_contract.HealthReport:
         # OP-003 readiness: bounded, non-mutating probes. Product Loop lanes are required only when it is enabled.
         # One probe in flight per app, its result reused for two seconds (a hung database leaves one thread, not many).
         assessment, latency, error = health_contract.bounded(lambda: system_health(settings), shared=ready_probe)
         projections, _, late = health_contract.bounded(lambda: optional_configuration_checks(settings),
                                                        timeout_s=LOAD_TIMEOUT_S, shared=projections_probe)
-        report = health_contract.readiness(
+        return health_contract.readiness(
             "pados-api", __version__,
             health_contract.checks_from_system_health(assessment, product_required=settings.product_loop_enabled,
                                              latency_ms=latency, probe_error=error)
-            + (health_contract.chat_provider_check(chat_provider_mode(settings)),) 
+            + (health_contract.chat_provider_check(chat_provider_mode(settings)),)
             + (projections or unanswered_checks(late or "PROBE_FAILED")))
+
+    @app.get("/health/ready")
+    def health_ready() -> JSONResponse:
+        report = readiness_report()
         return JSONResponse(report.model_dump(mode="json"), status_code=report.http_status)
 
     @app.get("/metrics")
@@ -757,6 +762,7 @@ def create_app() -> FastAPI:
     register_corpus_routes(app, settings, include_project_routes=False)
     register_web_routes(app, settings, include_project_routes=False)
     register_operations_routes(app, settings)
+    register_operations_control_routes(app, settings, Depends(control_auth), session_scope, readiness_report)
     register_graph_routes(app, settings)
     register_product_loop_routes(app, settings)
     mount_remote(app, settings)

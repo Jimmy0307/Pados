@@ -48,7 +48,7 @@ def test_a_missing_file_is_reported_except_for_the_machine_inventory(tmp_path: P
     missing = _settings(**dict.fromkeys(FIELDS, str(tmp_path / "missing.json")))
     checks = {check.name: check.status for check in optional_configuration_checks(missing)}
     assert checks.pop("machines_configuration") is CheckStatus.OK  # `pados machine add` creates it: no file, no machines
-    assert set(checks.values()) == {CheckStatus.DEGRADED}
+    assert {checks[name] for name in FIELDS.values() if name in checks} == {CheckStatus.DEGRADED}
 
 
 def test_a_load_that_does_not_finish_is_degraded_and_not_left_out() -> None:
@@ -66,7 +66,7 @@ def test_a_file_that_loads_is_ok() -> None:
 
 def test_alert_rules_use_only_declared_metrics_and_labels() -> None:
     blocks = re.split(r"^      - alert: ", RULES.read_text(encoding="utf-8"), flags=re.M)[1:]  # no YAML parser is locked
-    assert len({block.splitlines()[0] for block in blocks}) == len(blocks) == 6
+    assert len({block.splitlines()[0] for block in blocks}) == len(blocks) == 7
     used: set[str] = set()
     for block in blocks:
         expression = re.search(r"^        expr: (.+)$", block, flags=re.M)

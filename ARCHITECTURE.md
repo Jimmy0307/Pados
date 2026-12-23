@@ -72,6 +72,16 @@ The PWA is static and can be hosted separately from Home Base. It sends versione
 
 Home Base authenticates the actor, checks project access and current scope, enforces idempotency, and routes consequential operations through existing policy and authority. Cross-origin static hosting requires an explicit HTTPS origin allowlist. CORS is not authentication; remote access remains separately authenticated and bound to the private Home Base deployment.
 
+## Operations
+
+Operations observe and tidy; they are not an authority. `pados.operations` serves the Operations page: health, storage per
+project, a cleanup whose confirmation is bound to the hash of its preview, and the list of backups. It may delete only
+expired runtime logs, cache and restore leftovers. Backups (`pados.install.backup*`) are made and restored in the terminal;
+the encrypted container keeps no key ([format](docs/operations/BACKUP_FORMAT.md)). `pados.identity.audit` records sign-ins
+and revocations in an append-only table through a local spool: giving access needs the record, ending access never waits
+for it. `pados.operability.redaction` is the one place that removes secrets from logs, errors, metrics and diagnostics.
+See the [operations guide](docs/operations/OPERATIONS_GUIDE.md).
+
 ## CI and Static Deployment
 
 GitHub Actions use ephemeral hosted runners, have no persistent Home Base access, and do not receive production authority data. The Pages artifact contains static UI files only. A build or deployment job cannot approve tasks, choose a provider, access the authority database, or commit semantic state.

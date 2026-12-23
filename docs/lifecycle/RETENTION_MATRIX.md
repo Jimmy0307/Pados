@@ -72,7 +72,7 @@ Size accounting only (`account_database`); no DB rows are purged by Lifecycle V1
 | `ARTIFACTS` | `PROJECT_EVIDENCE` | `capability_delta_candidates`, `checkpoints`, `development_artifacts`, `development_backfill_records`, `development_change_items`, `development_change_sets`, `memory_artifacts` |
 | `AUTHORITY_METADATA` | `ACCEPTANCE_STATUS` | `capability_registry`, `capability_versions`, `development_validation_receipts`, `result_acceptance_candidates` |
 | `AUTHORITY_METADATA` | `ARTIFACT_HASH` | `state_proof_objects` |
-| `AUTHORITY_METADATA` | `AUDIT_CHAIN` | `audit_events`, `memory_authority_events`, `state_proof_semantic_audit`, `state_proof_semantic_audit_heads` |
+| `AUTHORITY_METADATA` | `AUDIT_CHAIN` | `audit_events`, `identity_audit_events`, `memory_authority_events`, `state_proof_semantic_audit`, `state_proof_semantic_audit_heads` |
 | `AUTHORITY_METADATA` | `CAS_TRANSITION` | `state_proof_commits` |
 | `AUTHORITY_METADATA` | `DECISION_IDENTITY` | `approval_step_up_challenges`, `architecture_decisions`, `capability_changes`, `control_approvals`, `development_decisions`, `memory_decisions`, `project_human_gates`, `residual_plan_amendments`, `result_acceptance_decisions` |
 | `AUTHORITY_METADATA` | `PAYLOAD_TOMBSTONE` | `corpus_purge_tombstones` |

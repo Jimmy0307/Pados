@@ -129,31 +129,41 @@ def _backup_settings(args: argparse.Namespace) -> Any:
 
 
 def cmd_backup(args: argparse.Namespace) -> int:
-    from pados.install import backup
+    from pados.install import backup_cli
 
     try:
-        if args.verify:
-            manifest = backup.verify(Path(args.verify))
-            _emit({"ok": True, "status": "VERIFIED", "created_at": manifest["created_at"],
-                   "databases": [item["lane"] for item in manifest["databases"]], "files": len(manifest["files"])})
-            return 0
-        if not args.to:
-            raise InstallCommandError("USAGE", "Give --to (a new directory) or --verify (an existing backup).")
-        _emit({"ok": True, **backup.create(_backup_settings(args), Path(args.to), tools=backup.Tools(args.pg_bin))})
+        _emit({"ok": True, **backup_cli.run_backup(args, _backup_settings)})
         return 0
-    except backup.BackupError as exc:
-        raise InstallCommandError(exc.code, "The backup was not completed.") from exc
+    except backup_cli.BackupError as exc:
+        raise InstallCommandError(exc.code, backup_cli.message(exc.code, backup_cli.BACKUP_FAILED)) from None
 
 
 def cmd_restore(args: argparse.Namespace) -> int:
-    from pados.install import backup
+    from pados.install import backup_cli
 
     try:
-        _emit({"ok": True, **backup.restore(_backup_settings(args), Path(args.source), suffix=args.suffix,
-                                           files_to=Path(args.files_to), tools=backup.Tools(args.pg_bin))})
+        _emit({"ok": True, **backup_cli.run_restore(args, _backup_settings)})
         return 0
-    except backup.BackupError as exc:
-        raise InstallCommandError(exc.code, "The backup was not restored; existing data was not changed.") from exc
+    except backup_cli.BackupError as exc:
+        raise InstallCommandError(exc.code, backup_cli.message(exc.code, backup_cli.RESTORE_FAILED)) from None
+
+
+def cmd_storage(args: argparse.Namespace) -> int:
+    from pados.install.backup_errors import BackupError
+    from pados.operations import backup_sets, storage_cleanup
+
+    settings = _bootstrapped(args)[1]
+    try:
+        if args.action == "cleanup":
+            result = (storage_cleanup.apply(settings, plan_hash=args.confirm, generated_at=args.at)
+                      if args.confirm or args.at else storage_cleanup.preview(settings))
+        else:
+            result = (backup_sets.apply_move(settings, args.name, plan_hash=args.confirm) if args.confirm
+                      else backup_sets.plan_move(settings, args.name))
+    except (BackupError, storage_cleanup.CleanupRefused) as exc:
+        raise InstallCommandError(exc.code, "Nothing was deleted; see docs/operations/OPERATIONS_GUIDE.md.") from None
+    _emit({"ok": True, **result})
+    return 0
 
 
 def cmd_version(args: argparse.Namespace) -> int:
@@ -189,16 +199,14 @@ def build_parser() -> argparse.ArgumentParser:
     serve = command("serve", cmd_serve)
     serve.add_argument("--instance-id", required=True)
     command("version", cmd_version)
-    saved = command("backup", cmd_backup)
-    saved.add_argument("--to", default=None, help="a new directory for the backup set")
-    saved.add_argument("--verify", default=None, help="check an existing backup set instead")
-    restored = command("restore", cmd_restore)
-    restored.add_argument("--from", dest="source", required=True, help="the backup set")
-    restored.add_argument("--suffix", required=True, help="databases are created as <name>_<suffix>")
-    restored.add_argument("--files-to", required=True, help="a new directory for the stored files")
-    for item in (saved, restored):
-        item.add_argument("--pg-bin", default=None, help="directory of pg_dump, pg_restore and psql (default: PATH)")
-        item.add_argument("--from-environment", action="store_true", help="a checkout: read PADOS_* variables only")
+    space = command("storage", cmd_storage)
+    space.add_argument("action", choices=("cleanup", "move-backup"))
+    space.add_argument("--name", default="")
+    space.add_argument("--confirm", default="", help="the plan hash of the preview")
+    space.add_argument("--at", default="", help="the time of the preview")
+    from pados.install.backup_cli import add_arguments
+
+    add_arguments(command("backup", cmd_backup), command("restore", cmd_restore))
     return parser
 
 

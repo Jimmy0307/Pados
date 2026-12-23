@@ -33,6 +33,7 @@ import httpx
 from pados.config import Settings
 from pados.identity.actor_sessions import ActorSessions, IssuedActorSession
 from pados.identity.actors import ActorBinding, ActorDirectory, load_actor_directory
+from pados.identity.audit import AuditEvent, EventType
 from pados.identity.errors import (
     OIDC_CLIENT_CREDENTIAL_UNAVAILABLE,
     OIDC_PROVIDER_ERROR,
@@ -216,6 +217,7 @@ class OidcRuntime:
         except IdentityError as exc:
             reason = exc.reason if isinstance(exc, OidcFailure) else "refused"
             _log().warning("identity.oidc.refused", provider_id=provider.id, error_code=exc.code, reason=reason)
+            identity.audit.refused(AuditEvent(EventType.SSO_SIGN_IN, reason=exc.code, provider_id=provider.id))
             raise
 
     def _callback(self, identity: IdentityService, provider: ProviderConfig, params: Mapping[str, str],

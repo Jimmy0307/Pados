@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from pados.config import Settings
-from pados.install import backup
+from pados.install import backup, backup_archive
 from pados.install.backup import BackupError
 
 
@@ -17,7 +17,7 @@ def _manifest(root: Path, document: dict[str, object]) -> None:
     (root / backup.SEAL).write_text(hashlib.sha256((root / backup.MANIFEST).read_bytes()).hexdigest(), encoding="ascii")
 
 
-@pytest.mark.parametrize("path", ["../outside", "/etc/passwd", "a/../../b", "C:/x", "a\\..\\b"])
+@pytest.mark.parametrize("path", ["../outside", "/etc/passwd", "a/../../b"])
 def test_a_manifest_cannot_name_a_path_outside_the_set(tmp_path: Path, path: str) -> None:
     _manifest(tmp_path, {"schema": backup.SCHEMA, "databases": [], "files": [{"path": path, "sha256": "0" * 64}]})
     with pytest.raises(BackupError, match="^BACKUP_MANIFEST_INVALID$"):
@@ -55,13 +55,44 @@ def test_the_default_database_is_never_left_out_silently(monkeypatch: pytest.Mon
     monkeypatch.delenv("PADOS_DB_NAME", raising=False)
     settings = Settings(_env_file=None).model_copy(update={"operational_database_name": "op", "corpus_database_name": "co",
                                                            "product_database_name": ""})
-    lanes, absent = backup._lanes(settings, frozenset({"op", "co", settings.db_name}))
+    lanes, absent = backup.lanes_of(settings, frozenset({"op", "co", settings.db_name}))
     assert lanes == {"operational": "op", "corpus": "co", "default": settings.db_name} and absent == []
-    assert backup._lanes(settings, frozenset({"op", "co"})) == ({"operational": "op", "corpus": "co"}, [settings.db_name])
+    assert backup.lanes_of(settings, frozenset({"op", "co"})) == ({"operational": "op", "corpus": "co"}, [settings.db_name])
     same = settings.model_copy(update={"db_name": "op"})
-    assert backup._lanes(same, frozenset({"op", "co"}))[0] == {"operational": "op", "corpus": "co"}
+    assert backup.lanes_of(same, frozenset({"op", "co"}))[0] == {"operational": "op", "corpus": "co"}
 
 
 def test_an_unreadable_directory_fails_the_backup(tmp_path: Path) -> None:
     with pytest.raises(BackupError, match="^BACKUP_DIRECTORY_UNREADABLE$"):
-        list(backup._files(tmp_path / "gone"))
+        list(backup.files_of(tmp_path / "gone"))
+
+
+@pytest.mark.parametrize("path", ["C:/x", "a\\..\\b", "files/s/run 10:30.txt"])
+def test_names_that_mean_something_else_on_windows_are_refused_there_only(tmp_path: Path, path: str,
+                                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(backup, "_WINDOWS", True)
+    with pytest.raises(BackupError, match="^BACKUP_NAME_NOT_ALLOWED_ON_WINDOWS$"):
+        backup._safe(tmp_path, path)
+    document = {"schema": backup.SCHEMA, "databases": [], "files": [{"path": path, "sha256": "0" * 64}]}
+    with pytest.raises(BackupError, match="^BACKUP_NAME_NOT_ALLOWED_ON_WINDOWS$"):
+        backup.checked_manifest(document)
+    monkeypatch.setattr(backup, "_WINDOWS", False)
+    assert backup.checked_manifest(document) == document
+
+
+def test_a_database_that_could_not_be_restored_is_refused_before_the_backup() -> None:
+    settings = Settings(_env_file=None).model_copy(update={"operational_database_name": "pados-dev"})
+    with pytest.raises(BackupError, match="^BACKUP_DATABASE_NAME_NOT_SUPPORTED$"):
+        backup.lanes_of(settings, frozenset({"pados-dev"}))
+
+
+def test_a_file_name_that_is_not_utf8_survives_the_container() -> None:
+    kept = bytearray()
+
+    class Sink:
+        def write(self, data: bytes) -> None:
+            kept.extend(data)
+
+    name = b"files/s/caf\xe9".decode("utf-8", "surrogateescape")
+    backup_archive.add(Sink(), name, [b"x"])
+    assert [entry.name for entry in backup_archive.entries(iter([bytes(kept)]))] == [name]

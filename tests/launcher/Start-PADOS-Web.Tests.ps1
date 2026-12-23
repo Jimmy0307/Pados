@@ -1,3 +1,6 @@
+. (Join-Path $PSScriptRoot 'PadosEnvironment.ps1')
+$SavedPadosEnvironment = Clear-PadosEnvironment
+try {
 $Root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 
 Describe "Start-PADOS-Web launcher" {
@@ -80,3 +83,5 @@ Describe "Start-PADOS-Web backend start goes through pados serve" {
 
     Remove-Item -Recurse -Force -LiteralPath $Logs -ErrorAction SilentlyContinue
 }
+
+} finally { Restore-PadosEnvironment $SavedPadosEnvironment }

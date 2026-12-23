@@ -46,7 +46,7 @@ context_app = typer.Typer(no_args_is_help=True)
 worker_app = typer.Typer(no_args_is_help=True)
 loop_app = typer.Typer(no_args_is_help=True)
 node_app = typer.Typer(no_args_is_help=True, help="Local Compute Node (optional execution substrate).")
-storage_app = typer.Typer(no_args_is_help=True, help="Storage accounting and retention (recommendation only).")
+storage_app = typer.Typer(no_args_is_help=True, help="Storage report, cleanup and cold storage. Nothing is deleted without a confirmed preview.")
 machine_app = typer.Typer(no_args_is_help=True, help="Machine connections (SSH key / ssh-agent / OS credential refs).")
 app.add_typer(memory_app, name="memory")
 app.add_typer(project_app, name="project")
@@ -847,19 +847,20 @@ def serve() -> None:
     from pados.control.security import assert_localhost_binding, assert_unique_control_token
 
     from pados.identity.http import assert_session_transport
+    from pados.operability.log_settings import server_log
 
     settings = get_settings()
     assert_session_transport(settings)  # sessions off loopback need the __Host- Secure cookie (identity design §3.9)
     assert_localhost_binding(settings)
     assert_unique_control_token(settings)
-    if settings.identity_sessions_enabled:
-        # The session cookie variant follows the request scheme: X-Forwarded-* must never rewrite it. The access
-        # log is off because it prints raw query strings (an OIDC callback carries the code and state); the
-        # app's own request log records the route template only.
+    # With sessions the cookie variant follows the request scheme: X-Forwarded-* must never rewrite it. The access
+    # log is then off because it prints raw query strings (an OIDC callback carries the code and state); the
+    # app's own request log records the route template only.
+    options: dict[str, bool] = ({"proxy_headers": False, "access_log": False}
+                                if settings.identity_sessions_enabled else {})
+    with server_log("api", settings):
         uvicorn.run("pados.api.app:app", host=settings.api_host, port=settings.api_port, log_level="info",
-                    proxy_headers=False, access_log=False)
-        return
-    uvicorn.run("pados.api.app:app", host=settings.api_host, port=settings.api_port, log_level="info")
+                    **options)  # type: ignore[arg-type]
 
 
 @node_app.command("serve")
@@ -871,12 +872,14 @@ def node_serve(
 
     from pados.compute_node.config import NodeConfig, validate_bind
     from pados.compute_node.service import NodeRuntime, create_node_app
+    from pados.operability.log_settings import server_log
 
     node_config = NodeConfig.model_validate(json.loads(config.read_text(encoding="utf-8")))
     validate_bind(node_config)
     runtime = NodeRuntime(node_config)
     typer.echo(json.dumps({"node_id": runtime.identity.node_id, "endpoint": node_config.endpoint}))
-    uvicorn.run(create_node_app(runtime), host=node_config.bind_host, port=node_config.port, log_level="warning")
+    with server_log("node", get_settings()):
+        uvicorn.run(create_node_app(runtime), host=node_config.bind_host, port=node_config.port, log_level="warning")
 
 
 @node_app.command("probe")
@@ -1158,6 +1161,61 @@ def storage_report_command(
                    f"eligible_bytes={eligible.get('bytes', 0)}")
     typer.echo(f"recommendation_only={report.get('recommendation_only')} "
                f"autonomous_deletion={report.get('autonomous_deletion')}")
+
+
+def _storage_refusal(error: Exception) -> typer.Exit:
+    typer.echo(getattr(error, "code", "STORAGE_FAILED"), err=True)
+    return typer.Exit(1)
+
+
+@storage_app.command("cleanup")
+def storage_cleanup_command(
+    confirm: Annotated[str, typer.Option("--confirm", help="The plan hash of the preview.")] = "",
+    at: Annotated[str, typer.Option("--at", help="The time of the preview.")] = "",
+    json_output: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Preview what can be deleted (old logs, cache, leftovers of a restore). Deletes only with --confirm and --at."""
+    from pados.operations import storage_cleanup
+
+    settings = get_settings()
+    try:
+        if confirm or at:
+            typer.echo(json.dumps(storage_cleanup.apply(settings, plan_hash=confirm, generated_at=at), indent=2))
+            return
+        plan = storage_cleanup.preview(settings)
+    except storage_cleanup.CleanupRefused as error:
+        raise _storage_refusal(error) from None
+    if json_output:
+        typer.echo(json.dumps(plan, indent=2))
+        return
+    for row in plan["files"]:
+        typer.echo(f"{row['class']} {row['name']} bytes={row['bytes']} age_days={row['age_seconds'] // 86400}")
+    typer.echo(f"items={plan['items']} bytes={plan['bytes']} not_listed={plan['files_not_listed']}")
+    if plan["items"]:
+        typer.echo("Nothing was deleted. To delete exactly this, within 15 minutes:")
+        typer.echo(f"pados storage cleanup --confirm {plan['plan_hash']} --at {plan['generated_at']}")
+
+
+@storage_app.command("move-backup")
+def storage_move_backup(
+    name: Annotated[str, typer.Argument(help="Name of a backup in PADOS_BACKUP_ROOT.")],
+    confirm: Annotated[str, typer.Option("--confirm", help="The plan hash of the preview.")] = "",
+) -> None:
+    """Preview the move of one backup to PADOS_COLD_STORAGE_ROOT. Copies, checks and moves only with --confirm."""
+    from pados.install.backup_errors import BackupError
+    from pados.operations import backup_sets
+
+    settings = get_settings()
+    try:
+        if confirm:
+            typer.echo(json.dumps(backup_sets.apply_move(settings, name, plan_hash=confirm), indent=2))
+            return
+        plan = backup_sets.plan_move(settings, name)
+    except BackupError as error:
+        raise _storage_refusal(error) from None
+    typer.echo(f"{plan['from']} -> {plan['to']} files={len(plan['files'])} bytes={plan['bytes']}")
+    typer.echo("Nothing was moved. To copy, check the copy and then delete the original:")
+    typer.echo(f"pados storage move-backup \"{name}\" --confirm {plan['plan_hash']}")
 
 
 def _machine_store() -> Any:

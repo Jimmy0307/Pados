@@ -1,3 +1,6 @@
+. (Join-Path $PSScriptRoot 'PadosEnvironment.ps1')
+$SavedPadosEnvironment = Clear-PadosEnvironment
+try {
 $ErrorActionPreference = 'Stop'
 
 $launcherPath = Join-Path $PSScriptRoot '..\..\Start-PADOS.ps1'
@@ -81,3 +84,5 @@ Describe 'Start-PADOS runtime selection' {
         (Test-Path (Join-Path $TestDrive 'docker-called.txt')) | Should Be $false
     }
 }
+
+} finally { Restore-PadosEnvironment $SavedPadosEnvironment }

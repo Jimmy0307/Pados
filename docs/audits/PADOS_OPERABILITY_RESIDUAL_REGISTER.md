@@ -304,4 +304,18 @@ Branch `feat/final-convergence-sprint-20261223`, from `main` at `8dd1253`. This 
 | DEPS-40-41 | **VERIFIED** | this branch | Tests that use pypdf 7.4.2 and fastembed 0.10.0 pass; the ranges are widened. Merging or closing the two PRs is the owner's step. |
 | R19-8 (dependency alerts) | **CLOSED on this branch** | this branch | Every Dependabot alert open on 2026-12-23 has its fixed version in the locks; `docs/security/SECURITY_REGISTER_2026-11-14.md`, update 2026-12-23. The alerts close on GitHub after the merge. |
 | BACKUP-PG-MIX (new, found by hosted CI) | **CLOSED** | this branch | `pg_restore` 17 or newer always sends `SET transaction_timeout`, which a server before 17 refuses, so a good backup set could not be restored. `install/backup.py` `_load`; the round-trip test runs on server 16 (hosted Linux and WSL) and 18 (Windows). |
-| C17 health | **CLOSED** | this branch | `operations/optional_health.py`. C07 (a remote health endpoint would answer without a login: owner decision) and C12 (no long-running process to report on) stay INCOMPLETE. |
+| C17 health | **CLOSED** | this branch | `operations/optional_health.py`. C07 and C12 were INCOMPLETE then; see the next section. |
+
+## Operational management (branch `inc2/ops`, 2026-12-23)
+
+| ID | Now | Evidence and what is left |
+|---|---|---|
+| C07 health | **CLOSED** | `GET /remote/v1/health`, behind the login, because the listener can be reached from other computers. `tests/remote/test_remote_health.py`. The gate reports 17 of 17 complete; the gate itself was not changed. |
+| C12 health | **CLOSED** | The learning stores are files, not a process, so the core API reports them: `operations/learning_health.py`, checks in `/health/ready`. `NOT_CONFIGURED` until the owner sets `PADOS_LEARNING_CONFIG`. |
+| OP-008 collector | **PARTIAL** | Rules, exposition, scrape and every dashboard query were checked with Prometheus 3.17.0 (`scripts/release/observability_check.py`). **Open:** the dashboard was not opened in a real Grafana; no permanent collector. |
+| METRIC-ROUNDING (new, found here) | **CLOSED** | Counters above a million were printed with six digits, so `rate()` could read zero. |
+| BACKUP-ENCRYPTION | **CLOSED** | `docs/operations/BACKUP_FORMAT.md`. Restored Windows to WSL Ubuntu and back, in new clusters. **Left:** both on one physical computer; one temporary readable SQL script at restore for a server before 17; no independent cryptographic review. |
+| LOG-BOUND | **CLOSED** | Every PADOS log has a size and a count limit. Files of earlier versions are only previewed. |
+| IDENTITY-AUDIT | **CLOSED** | Migration `20261223_0023`, `identity/audit.py`. A superuser of the database can still change the table: the trigger protects against PADOS and mistakes, not against the owner of the server. |
+| STORAGE-CLEANUP | **CLOSED** | `operations/storage_cleanup.py`: logs, cache, restore leftovers. Artifacts stay out on purpose: records refer to them by hash. |
+| LAUNCHER-TEST-ENV | **CLOSED** | The Pester tests cleared no `PADOS_*` variables. 56 of 56 pass with such variables exported. |

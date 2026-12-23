@@ -77,6 +77,7 @@ def test_the_deliberate_denials() -> None:
                                    ("POST", "/control/projects/{project_id}/knowledge/documents/{document_id}/classification"),
                                    ("POST", "/control/projects/{project_id}/knowledge/documents/{document_id}/remove"),
                                    ("POST", "/control/projects/{project_id}/knowledge/relationships/{relationship_id}/delete"),
+                                   ("POST", "/control/operations/storage/cleanup"),
                                    ("POST", "/control/projections/render"),
                                    ("PUT", "/control/providers/{provider_id}"),
                                    ("PUT", "/control/settings/{key}"),

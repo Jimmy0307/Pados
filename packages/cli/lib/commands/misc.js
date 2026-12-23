@@ -10,7 +10,7 @@ const { activeRuntime, readCurrent, runPython } = require('../runtime');
 const services = require('../services');
 const { write } = require('../output');
 
-const RESERVED = ['runtime', 'model', 'storage', 'node', 'config'];
+const RESERVED = ['runtime', 'model', 'node', 'config'];
 
 async function version(ctx) {
   const result = { cli: cliPackage().version, platform: platformKey(), node: process.version };

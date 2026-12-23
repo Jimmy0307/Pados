@@ -8,7 +8,7 @@ export type Page =
   | "goals" | "workmap" | "decisions" | "monitor" | "recovery"
   | "product" | "workloop" | "work" | "approvals" | "inbox"
   | "knowledge" | "memory" | "providers"
-  | "mission" | "resources" | "dashboard" | "runs" | "projects" | "database" | "system"
+  | "mission" | "operations" | "resources" | "dashboard" | "runs" | "projects" | "database" | "system"
   | "settings" | "identity";
 export type NavItem = { id: Page; label: MessageKey };
 export type NavGroup = { id: string; label: MessageKey; pages: readonly NavItem[] };
@@ -23,14 +23,14 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   { id: "knowledge", label: "nav.group.knowledge", pages: [{ id: "knowledge", label: "nav.knowledge" }, { id: "memory", label: "nav.memory" }] },
   { id: "ai", label: "nav.group.ai", pages: [{ id: "providers", label: "nav.providers" }] },
   { id: "operations", label: "nav.group.operations", pages: [
-    { id: "mission", label: "nav.mission" }, { id: "resources", label: "nav.resources" }, { id: "dashboard", label: "nav.dashboard" },
+    { id: "mission", label: "nav.mission" }, { id: "resources", label: "nav.resources" }, { id: "operations", label: "nav.operations" }, { id: "dashboard", label: "nav.dashboard" },
     { id: "runs", label: "nav.runs" }, { id: "projects", label: "nav.registered" }, { id: "database", label: "nav.database" }, { id: "system", label: "nav.system" }] },
   { id: "settings", label: "nav.group.settings", pages: [{ id: "settings", label: "nav.settings" }, { id: "identity", label: "nav.identity" }] },
 ];
 
 /** Pages whose calls need this browser's session or the control token (writes, and the /control read projections). */
 export const CONTROL_PAGES: ReadonlySet<Page> = new Set<Page>(["goals", "workmap", "decisions", "monitor", "recovery", "product", "workloop", "work",
-  "approvals", "knowledge", "providers", "resources", "settings"]);
+  "approvals", "knowledge", "providers", "resources", "operations", "settings"]);
 
 export function pageLabel(page: Page): MessageKey {
   return NAV_GROUPS.flatMap((group) => group.pages).find((item) => item.id === page)?.label ?? "nav.label";

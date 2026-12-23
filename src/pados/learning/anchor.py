@@ -85,12 +85,14 @@ def continues(previous: Checkpoint | None, new: Checkpoint) -> bool:
 class FileAnchor:
     """``ExternalAnchor`` over an owner-only directory (place it OUTSIDE the advice log's writable store)."""
 
+    HEAD = "anchor.head.json"
+
     def __init__(self, directory: Path, *, max_markers: int = DEFAULT_MAX_MARKERS) -> None:
         if not 1 <= max_markers <= 4096:
             raise ValueError("ANCHOR_BOUND_INVALID")
         self.directory = Path(directory)
         self.max_markers = max_markers
-        self._head = self.directory / "anchor.head.json"
+        self._head = self.directory / self.HEAD
         self._sentinel = self.directory / "anchor.initialized"
 
     @contextmanager
@@ -165,6 +167,15 @@ class FileAnchor:
         if latest is None and markers:
             raise AnchorError("ANCHOR_STATE_INVALID")
         return latest, markers
+
+    def peek(self) -> tuple[Checkpoint | None, tuple[Checkpoint, ...]]:
+        """The state as it is, for health checks: no lock (the head is replaced atomically), nothing created and
+        no interrupted initialization completed."""
+        if not self._exists(self._head):
+            if self._exists(self._sentinel):
+                raise AnchorError("ANCHOR_HEAD_LOST")
+            return None, ()
+        return self._read_head()
 
     def latest(self) -> Checkpoint | None:
         with self._locked():

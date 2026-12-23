@@ -12,9 +12,9 @@ AND every data kind it holds is R0/R1 with the ``DELETE_RECORD`` rule. Never can
   metadata, ledgers, tombstones);
 - unique copies (content-addressed objects, project sources, uploaded or staged records).
 
-There is no governed, reversible cleanup path today (``pados.lifecycle.purge`` is an operator library with exact plan
-hashes and tombstones, not a reversible action), so the plan never offers an execute action: ``execute.available`` is
-false and the guidance is ``OWNER_AUTHORIZATION_REQUIRED``.
+This preview never offers an execute action (``execute.available`` is false, ``OWNER_AUTHORIZATION_REQUIRED``), because
+deleting cannot be undone. The operator's own cleanup of logs, cache and restore leftovers is
+``pados.operations.storage_cleanup``: its own preview, then a confirmation bound to that preview.
 """
 from __future__ import annotations
 

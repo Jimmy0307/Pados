@@ -148,11 +148,13 @@ function pythonArgs(runtime, args) {
 }
 
 // Run `python -m pados.install <args> --home <home>` and parse its JSON output.
-function runPython(runtime, home, args, { timeoutMs = 300000, env = process.env } = {}) {
+// `terminal`: the runtime asks its questions (a passphrase) at this terminal itself; `keyFd` is one more descriptor it reads.
+function runPython(runtime, home, args, { timeoutMs = 300000, env = process.env, terminal = false, keyFd = null } = {}) {
   const runEnv = childEnv(home, env);
   if (runtime.dev && env.PADOS_CLI_DEV_PYTHONPATH) runEnv.PYTHONPATH = env.PADOS_CLI_DEV_PYTHONPATH;
   const result = spawnSync(runtime.python, pythonArgs(runtime, [...args, '--home', home]), {
-    cwd: runtime.appDir, env: runEnv, encoding: 'utf8', timeout: timeoutMs, windowsHide: true, maxBuffer: 64 * 1024 * 1024,
+    cwd: runtime.appDir, env: runEnv, encoding: 'utf8', timeout: timeoutMs, windowsHide: !terminal, maxBuffer: 64 * 1024 * 1024,
+    stdio: terminal ? terminalStdio(keyFd) : 'pipe',
   });
   if (result.error) {
     throw new PadosError('RUNTIME_COMMAND_FAILED', { cause: 'The PADOS runtime could not be started.', details: { error: String(result.error.message) } });
@@ -166,11 +168,20 @@ function runPython(runtime, home, args, { timeoutMs = 300000, env = process.env 
   return { status: result.status, json, stderr: result.stderr };
 }
 
+function terminalStdio(keyFd) {
+  const stdio = ['inherit', 'pipe', 'inherit'];
+  if (keyFd !== null && keyFd > 2) {
+    while (stdio.length < keyFd) stdio.push('ignore');
+    stdio.push(keyFd);
+  }
+  return stdio;
+}
+
 function tail(text, lines = 20) {
   return String(text || '').split(/\r?\n/).slice(-lines).join('\n');
 }
 
 module.exports = {
   MANIFEST_RELATIVE, listFiles, treeDigest, readCurrent, writeCurrent, versionDir, readManifest, installRuntime,
-  verifyInstalled, activeRuntime, runtimeAt, childEnv, pythonArgs, runPython, tail,
+  verifyInstalled, activeRuntime, runtimeAt, childEnv, pythonArgs, runPython, terminalStdio, tail,
 };
