@@ -2,14 +2,16 @@
 import re
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import Field, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
+
+from pados.owner_settings import DEFAULT_FILE, FILE_VARIABLE, stored_values
 
 OPERATIONAL_DATABASE_DEFAULT = "pados_local_runtime"
 CORPUS_DATABASE_DEFAULT = "pados_corpus_runtime"
-OPERATIONAL_REVISION_DEFAULT = "20261101_0020"
+OPERATIONAL_REVISION_DEFAULT = "20261223_0024"
 CORPUS_REVISION_DEFAULT = "20261223_0021"
 EXCLUDED_REVISION_DEFAULT = "20260730_0012"
 IDENTITY_ALLOWED_ORIGINS_DEFAULT = (
@@ -39,12 +41,38 @@ def artifact_root(settings: "Settings") -> Path:
     return Path(settings.artifact_root).expanduser().resolve()
 
 
+class OwnerFileSource(PydanticBaseSettingsSource):
+    """The settings the owner saved on the settings page (``pados.owner_settings``), between environment and ``.env``."""
+
+    def __init__(self, settings_cls: type[BaseSettings], *others: PydanticBaseSettingsSource) -> None:
+        super().__init__(settings_cls)
+        self._others = others
+
+    def get_field_value(self, field: Any, field_name: str) -> tuple[Any, str, bool]:
+        return None, field_name, False  # ``__call__`` answers for all fields at once
+
+    def __call__(self) -> dict[str, Any]:
+        path = next((found[FILE_VARIABLE] for found in (source() for source in self._others) if FILE_VARIABLE in found),
+                    DEFAULT_FILE)
+        return dict(stored_values(Path(str(path)).expanduser()))
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    @classmethod
+    def settings_customise_sources(
+        cls, settings_cls: type[BaseSettings], init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource, dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        owner = OwnerFileSource(settings_cls, init_settings, env_settings, dotenv_settings)
+        return init_settings, env_settings, owner, dotenv_settings, file_secret_settings
 
     env: str = Field(default="local", alias="PADOS_ENV")
     runtime_mode: str = Field(default="native", alias="PADOS_RUNTIME_MODE")
     log_level: str = Field(default="INFO", alias="PADOS_LOG_LEVEL")
+    settings_file: str = Field(default=DEFAULT_FILE, alias="PADOS_SETTINGS_FILE")
     db_host: str = Field(default="127.0.0.1", alias="PADOS_DB_HOST")
     db_port: int = Field(default=5432, alias="PADOS_DB_PORT")
     db_name: str = Field(default="pados_p6_7_validation", alias="PADOS_DB_NAME")

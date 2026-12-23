@@ -153,7 +153,7 @@ test.describe("live product work loop", () => {
     expect(writes.every((request) => request.headers()["x-pados-control-token"] === undefined)).toBe(true);
     expect(writes.filter((r) => /\/control\//.test(r.url())).every((request) => Boolean(request.headers()["x-pados-csrf"]))).toBe(true);
     const memory = await page.evaluate(() => [window.localStorage.length, window.sessionStorage.length, document.documentElement.outerHTML]);
-    expect(memory[0]).toBe(0);
+    expect(memory[0]).toBe(1);  // the display preferences (language), nothing else
     expect(memory[1]).toBe(0);
     expect(String(memory[2])).not.toContain(controlValue);
     expect(leaks).toEqual([]);

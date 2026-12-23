@@ -6,31 +6,37 @@
 import { useMemo, useState, type ReactElement } from "react";
 import { formatDate } from "./api";
 import { hasControlAuth, type ControlAuth } from "./control-auth";
-import { useT, type MessageKey, type Translate } from "./i18n";
+import { GoalMapView } from "./goal-map-view";
+import { useT, type MessageKey } from "./i18n";
+import { MindMap, TreeList, textOf } from "./map-canvas";
 import { pageHref } from "./page-links";
 import { listProjects, workMap } from "./product-api";
 import { useLoad } from "./product-load";
+import { goalMap } from "./work-api";
 import { Chip, Disabled, Empty, Failed, Loading, Section } from "./product-ui";
 import {
-  LAYOUT, allIds, buildWorkTree, edgePath, expandedSet, layoutTree, searchNodes, selectNode, selectedNode, toggleNode,
-  visibleRows, withExpanded, type MapMemory, type MapNode, type Text, type WorkMapData,
+  allIds, buildWorkTree, expandedSet, searchNodes, selectNode, selectedNode, toggleNode, withExpanded, type MapMemory, type MapNode, type WorkMapData,
 } from "./work-map";
 
+export { textOf };
 export type OpenWork = (projectId: string, loopId?: string, draft?: { title: string; text: string }) => void;
-type Props = { auth: ControlAuth; onSessionLost?: (error: unknown) => void; memory: MapMemory; onMemory: (memory: MapMemory) => void; onOpenWork: OpenWork };
+type Props = { auth: ControlAuth; onSessionLost?: (error: unknown) => void; memory: MapMemory; onMemory: (memory: MapMemory) => void; onOpenWork: OpenWork; onOpenGoal: (projectId: string, goalId: string, taskId?: string) => void };
 
-export function textOf(t: Translate, text: Text): string {
-  return "text" in text ? text.text : t(text.key, text.params);
-}
-
-export function WorkMapPage({ auth, onSessionLost, memory, onMemory, onOpenWork }: Props): ReactElement {
+export function WorkMapPage({ auth, onSessionLost, memory, onMemory, onOpenWork, onOpenGoal }: Props): ReactElement {
   const t = useT();
   const allowed = hasControlAuth(auth);
   const projects = useLoad(allowed ? () => listProjects(auth) : null, [auth, allowed], onSessionLost);
   const list = projects.data?.projects || [];
   const projectId = memory.projectId && list.some((p) => p.id === memory.projectId) ? memory.projectId : list[0]?.id || null;
   const work = useLoad(allowed && projectId ? () => workMap(auth, projectId) : null, [auth, allowed, projectId], onSessionLost);
+  const goalLoad = useLoad(allowed && projectId ? () => goalMap(auth, projectId) : null, [auth, allowed, projectId], onSessionLost);
+  // While another project loads, the hook still holds the previous one's goals.
+  const goals = { ...goalLoad, data: goalLoad.data?.project_id === projectId ? goalLoad.data : null };
   if (!allowed) return <Disabled reason={t("auth.required")} />;
+  const project = list.find((p) => p.id === projectId);
+  // Until the person chooses, a project with goals opens on its goals, and one without on its records.
+  const view = memory.view ?? (goals.data?.goals.length ? "goals" : "records");
+  const settled = Boolean(memory.view || goals.data || goals.error);
   return <>
     <div className="control-heading"><div><span className="control-eyebrow">PADOS</span><h1>{t("map.title")}</h1><p>{t("map.detail")}</p></div></div>
     <p className="control-muted map-authority">{t("map.authority")}</p>
@@ -40,9 +46,13 @@ export function WorkMapPage({ auth, onSessionLost, memory, onMemory, onOpenWork 
     {list.length > 0 && <label className="map-project">{t("map.project")}
       <select className="control-input" name="map-project" value={projectId || ""} onChange={(e) => onMemory({ ...memory, projectId: e.target.value })}>
         {list.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
-    {work.loading && !work.data && <Loading />}
-    {Boolean(work.error) && <Failed error={work.error} onRetry={work.reload} />}
-    {work.data && work.data.project.id === projectId && <WorkMapView data={work.data} memory={memory} onMemory={onMemory} onOpenWork={onOpenWork} onRefresh={work.reload} />}
+    {settled && list.length > 0 && <div className="map-modes" role="group" aria-label={t("map.view")}>{(["goals", "records"] as const).map((item) => <button key={item} type="button" className={`control-button${view === item ? " product-primary" : ""}`}
+      aria-pressed={view === item} onClick={() => onMemory({ ...memory, view: item })}>{t(`map.view.${item}`)}</button>)}</div>}
+    {view === "goals" && Boolean(goals.error) && <Failed error={goals.error} onRetry={goals.reload} />}
+    {view === "goals" && project && goals.data && <GoalMapView key={project.id} auth={auth} onSessionLost={onSessionLost} project={project} data={goals.data} memory={memory} onMemory={onMemory} onOpenGoal={onOpenGoal} onRefresh={goals.reload} />}
+    {(work.loading && !work.data || !settled) && <Loading />}
+    {view === "records" && Boolean(work.error) && <Failed error={work.error} onRetry={work.reload} />}
+    {settled && view === "records" && work.data && work.data.project.id === projectId && <WorkMapView data={work.data} memory={memory} onMemory={onMemory} onOpenWork={onOpenWork} onRefresh={work.reload} />}
   </>;
 }
 
@@ -84,50 +94,6 @@ export function WorkMapView({ data, memory, onMemory, onOpenWork, onRefresh }: {
     </Section>
     <NodeDetail node={selected} onOpenWork={onOpenWork} />
   </div>;
-}
-
-type TreeProps = { root: MapNode; expanded: ReadonlySet<string>; selectedId: string | null; hits: ReadonlySet<string>; onSelect: (id: string) => void; onToggle: (id: string) => void };
-
-function NodeLabel({ node }: { node: MapNode }): ReactElement {
-  const t = useT();
-  return <><small className="map-kind">{t(`map.kind.${node.kind}` as MessageKey)}</small>
-    <span className="map-title">{textOf(t, node.title)}</span></>;
-}
-
-function MindMap({ root, expanded, selectedId, hits, onSelect, onToggle }: TreeProps): ReactElement {
-  const t = useT();
-  const layout = layoutTree(root, expanded);
-  return <div className="map-canvas" data-testid="work-map-canvas">
-    <div className="map-stage" style={{ width: layout.width, height: layout.height }}>
-      <svg className="map-edges" width={layout.width} height={layout.height} aria-hidden="true">
-        {layout.edges.map((edge) => <path key={`${edge.from.node.id}>${edge.to.node.id}`} d={edgePath(edge.from, edge.to)} />)}
-      </svg>
-      {layout.placed.map(({ node, x, y, expanded: open }) => <div key={node.id} data-node-id={node.id} data-kind={node.kind} data-state={node.state}
-        className={`map-node map-kind-${node.kind} map-state-${node.state}${node.id === selectedId ? " map-selected" : ""}${hits.has(node.id) ? " map-hit" : ""}`}
-        style={{ left: x, top: y, width: LAYOUT.nodeWidth, height: LAYOUT.nodeHeight }}>
-        <button type="button" className="map-node-main" aria-pressed={node.id === selectedId} title={textOf(t, node.title)} onClick={() => onSelect(node.id)}>
-          <NodeLabel node={node} /><span className="map-node-status">{node.status}{node.blocking ? " · !" : ""}</span>
-        </button>
-        {node.children.length > 0 && node !== root && <button type="button" className="map-toggle" aria-expanded={open}
-          aria-label={t(open ? "map.collapse" : "map.expand", { name: textOf(t, node.title) })} onClick={() => onToggle(node.id)}>{open ? "−" : "+"}</button>}
-      </div>)}
-    </div>
-  </div>;
-}
-
-function TreeList({ root, expanded, selectedId, hits, onSelect, onToggle }: TreeProps): ReactElement {
-  const t = useT();
-  return <ul className="map-list" role="tree" data-testid="work-map-list">
-    {visibleRows(root, expanded).map(({ node, depth, expanded: open }) => <li key={node.id} role="treeitem" aria-level={depth + 1}
-      aria-expanded={node.children.length ? open : undefined} aria-selected={node.id === selectedId} data-node-id={node.id} data-state={node.state}
-      className={`map-row map-state-${node.state}${node.id === selectedId ? " map-selected" : ""}${hits.has(node.id) ? " map-hit" : ""}`} style={{ paddingLeft: depth * 18 }}>
-      {node.children.length > 0 && depth > 0
-        ? <button type="button" className="map-toggle" aria-label={t(open ? "map.collapse" : "map.expand", { name: textOf(t, node.title) })} onClick={() => onToggle(node.id)}>{open ? "−" : "+"}</button>
-        : <span className="map-toggle-space" />}
-      <button type="button" className="map-row-main" onClick={() => onSelect(node.id)}><NodeLabel node={node} /></button>
-      <Chip value={node.status} />
-    </li>)}
-  </ul>;
 }
 
 function NodeDetail({ node, onOpenWork }: { node: MapNode | null; onOpenWork: OpenWork }): ReactElement {

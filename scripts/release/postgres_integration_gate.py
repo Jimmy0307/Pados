@@ -50,7 +50,9 @@ SUITE_PATHS: dict[str, tuple[str, ...]] = {
                    "tests/integration/test_rc2_exec1_no_executor_route_postgres.py",
                    "tests/integration/test_op004_idempotency_postgres.py",
                    "tests/integration/test_control_work_request_capture_postgres.py",
-                   "tests/integration/test_n1_schema_guard_postgres.py"),
+                   "tests/integration/test_n1_schema_guard_postgres.py",
+                   "tests/integration/test_work_management_postgres.py",
+                   "tests/integration/test_work_overviews_postgres.py"),
     # SEC-9 (model call outside the routing transaction) uses the D4 handoff database.
     "d4-handoff": ("tests/integration/test_rc2_loop_model_handoff_postgres.py",
                    "tests/integration/test_sec9_model_call_outside_transaction_postgres.py",
@@ -71,6 +73,7 @@ SUITE_PATHS: dict[str, tuple[str, ...]] = {
     "p6-11": ("tests/integration/test_p6_11_controller_postgres.py", "tests/integration/test_p6_11_gap_postgres.py",
               "tests/integration/test_p6_11_human_gate_postgres.py", "tests/integration/test_p6_11_outcome_postgres.py"),
     "migration": ("tests/integration/test_rc2_migration_0018.py",
+                  "tests/integration/test_work_drafts_migration_0024.py",
                   "tests/integration/test_final_convergence_migration_0017.py",
                   "tests/integration/test_backup_restore_postgres.py",
                   "tests/integration/test_knowledge_migration_0021.py"),

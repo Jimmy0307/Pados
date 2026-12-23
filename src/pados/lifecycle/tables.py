@@ -32,7 +32,7 @@ _BY_KIND: dict[DataKind, tuple[str, ...]] = {
         "projects", "context_project_registry", "memory_records", "memory_relationships",
         "graph_workspaces", "graph_nodes", "graph_edges", "graph_groups", "graph_intents",
         "cognitive_work_items", "project_goals", "project_plans", "project_tasks",
-        "project_task_dependencies", "project_gaps", "project_replan_proposals", "tasks", "task_goals",
+        "project_task_dependencies", "project_task_drafts", "project_task_draft_dependencies", "project_gaps", "project_replan_proposals", "tasks", "task_goals",
         "task_plans", "task_plan_steps", "task_dependencies", "skills", "goal_runtime_bindings",
     ),
     _K.PROJECT_SOURCE: (

@@ -253,6 +253,9 @@ control token 都不能接受結果（`RESULT_ACCEPTANCE_REQUIRES_STEP_UP`）。
 
 ## 9. 工作心智圖（Work Map）
 
+目標、任務、執行監看、待我決定、復原與設定頁面見 [WORK_MANAGEMENT_GUIDE_zh-TW.md](WORK_MANAGEMENT_GUIDE_zh-TW.md)。
+有目標的專案會先顯示可編輯的 **目標與任務**；以下說明 **執行與紀錄** 檢視。
+
 左側 **工作心智圖 (Work Map)**，選擇專案。結構是 專案 → 目標 → 任務 → 子任務 → 執行 → Evidence → 決策。
 
 - **心智圖**／**清單** 兩種檢視；**全部展開**、**收合**、**重新整理**、**尋找任務**；

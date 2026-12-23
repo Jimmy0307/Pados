@@ -26,10 +26,12 @@ import {
 import { getAuthorizationEligibility } from "./authorization";
 import { ControlCenter } from "./control-center";
 import { LocaleContext, useT, type Locale, type MessageKey } from "./i18n";
-import { LocaleSwitch, usePageLocale } from "./i18n/page-locale";
+import { LocaleSwitch, SetLocaleContext, usePageLocale } from "./i18n/page-locale";
 import { openedBySsoReturn } from "./sso-panel";
 import { projectPlaceholder } from "./project-placeholder";
 import "./styles.css";
+import "./work.css";
+import "./theme.css";
 
 type LocaleProps = { locale: Locale; onLocale: (locale: Locale) => void };
 
@@ -279,9 +281,9 @@ function formatBytes(bytes: number) {
 }
 
 function Root() : ReactNode {
-  // One locale for both surfaces, in page memory only: switching between them keeps it.
+  // One locale for both surfaces, kept in this browser (preferences.ts): switching between them keeps it.
   const [locale, setLocale] = usePageLocale();
-  return <LocaleContext.Provider value={locale}><App locale={locale} onLocale={setLocale} /></LocaleContext.Provider>;
+  return <LocaleContext.Provider value={locale}><SetLocaleContext.Provider value={setLocale}><App locale={locale} onLocale={setLocale} /></SetLocaleContext.Provider></LocaleContext.Provider>;
 }
 
 createRoot(document.getElementById("root")!).render(<Root />);

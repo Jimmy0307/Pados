@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// 待我決定 (Decisions): everything that waits for a person, with its evidence and the one place where it is decided. Only a
+// work approval is decided here (the existing routes); a result needs WebAuthn in the Remote console, a factory request a
+// typed confirmation at a terminal. This page never offers a shorter way.
+import type { ReactElement } from "react";
+import { authDescription, hasControlAuth } from "./control-auth";
+import { PlanSteps } from "./goal-plan";
+import { useT } from "./i18n";
+import { useFormatDate } from "./i18n/page-locale";
+import { pageHref } from "./page-links";
+import { decide } from "./product-api";
+import { useLoad } from "./product-load";
+import { Disabled, Empty, Loading, Section } from "./product-ui";
+import { decisionQueue } from "./work-api";
+import type { DecisionItem, LeftOut, PlanStep } from "./work-types";
+import { codeText, PageTitle, useAction, WorkFailed, type Access } from "./work-ui";
+
+type DecisionsPageProps = Access & { onOpenGoal: (projectId: string, goalId: string) => void; onReview: (approvalId: string) => void; onRecovery: () => void };
+
+export function DecisionsPage(props: DecisionsPageProps): ReactElement {
+  const { auth, onSessionLost } = props;
+  const t = useT();
+  const allowed = hasControlAuth(auth);
+  const queue = useLoad(allowed ? () => decisionQueue(auth) : null, [auth, allowed], onSessionLost);
+  if (!allowed) return <Disabled reason={t("auth.required")} />;
+  const items = queue.data?.items ?? [];
+  return <>
+    <PageTitle title="decisions.title" detail="decisions.detail" onRefresh={queue.reload} />
+    <Section title={t("decisions.count", { count: items.length })} testId="decision-queue">
+      {queue.loading && !queue.data && <Loading />}
+      {Boolean(queue.error) && <WorkFailed error={queue.error} onRetry={queue.reload} />}
+      {queue.data && !items.length && <Empty messageKey="decisions.empty" />}
+      {items.map((item) => <DecisionCard key={item.id} item={item} {...props} onDone={queue.reload} />)}
+      {queue.data?.truncated && <p className="control-muted">{t("map.truncated")}</p>}
+    </Section>
+  </>;
+}
+
+const textIn = (item: DecisionItem, key: string): string => { const value = item.evidence[key]; return typeof value === "string" || typeof value === "number" ? String(value) : ""; };
+const rowsIn = <T,>(item: DecisionItem, key: string): T[] => { const value = item.evidence[key]; return Array.isArray(value) ? value as T[] : []; };
+
+function DecisionCard({ item, auth, onSessionLost, onOpenGoal, onReview, onRecovery, onDone }: DecisionsPageProps & { item: DecisionItem; onDone: () => void }): ReactElement {
+  const t = useT();
+  const date = useFormatDate();
+  const action = useAction(onSessionLost);
+  const { project_id: projectId, goal_id: goalId, approval_id: approvalId } = item;
+  const settle = (verb: "approve" | "reject"): void => {
+    if (!approvalId || !window.confirm(t(`decisions.${verb}.ask`, { title: item.title, auth: authDescription(auth, t) }))) return;
+    void action.run(async () => { await decide(auth, { id: approvalId, status: "PENDING", version: item.version ?? 0 }, verb, ""); onDone(); });
+  };
+  return <article className="work-item" data-testid="decision" data-kind={item.kind} data-where={item.where}>
+    <h3>{item.title}</h3><p><span className="work-chip work-chip-blocked">{t(`decisions.kind.${item.kind}`)}</span> <small className="control-muted">{item.project_name} · {date(item.created_at)}</small></p>
+    <DecisionEvidence item={item} />
+    <p className="control-muted">{t(`decisions.where.${item.where}`)}</p>
+    {Boolean(action.error) && <WorkFailed error={action.error} onRetry={() => { action.clear(); onDone(); }} />}
+    {item.where === "TERMINAL" && <ul className="map-plain">{(item.commands ?? []).map((command) => <li key={command}><code className="work-command">{command}</code></li>)}</ul>}
+    <div className="product-actions">
+      {item.where === "CONTROL_CENTER" && <><button className="control-button product-primary" type="button" disabled={action.busy} onClick={() => settle("approve")}>{t("plan.approve")}</button>
+        <button className="control-button" type="button" disabled={action.busy} onClick={() => settle("reject")}>{t("plan.reject")}</button>
+        {approvalId && <button className="control-button" type="button" onClick={() => onReview(approvalId)}>{t("decisions.review")}</button>}</>}
+      {item.where === "REMOTE_CONSOLE" && <a className="control-button" href={pageHref("remote", import.meta.env.BASE_URL, { view: "actions" })}>{t("map.openDecision")}</a>}
+      {item.where === "RECOVERY" && <button className="control-button product-primary" type="button" onClick={onRecovery}>{t("decisions.recovery")}</button>}
+      {projectId && goalId && <button className="control-button" type="button" onClick={() => onOpenGoal(projectId, goalId)}>{t("monitor.openGoal")}</button>}
+    </div>
+  </article>;
+}
+
+function DecisionEvidence({ item }: { item: DecisionItem }): ReactElement | null {
+  const t = useT();
+  if (item.kind === "PLAN") return <><PlanSteps steps={rowsIn<PlanStep>(item, "steps")} leftOut={rowsIn<LeftOut>(item, "left_out")} /><Request text={textIn(item, "request_text")} /></>;
+  if (item.kind === "APPROVAL") return <><p>{textIn(item, "summary")}</p><Request text={textIn(item, "request_text")} /></>;
+  const facts = ["verification_status", "status", "code", "reason", "goal", "task_id", "kind", "problem", "branch", "candidate_id", "candidate_digest", "loop_id", "detail"]
+    .map((key) => [key, textIn(item, key)] as const).filter(([, value]) => value);
+  return <dl className="work-facts">{facts.map(([key, value]) => <div key={key}><dt>{codeText(t, "fact", key)}</dt><dd>{key === "code" ? codeText(t, "cause", value) : value}</dd></div>)}</dl>;
+}
+
+function Request({ text }: { text: string }): ReactElement | null {
+  const t = useT();
+  return text ? <details className="product-receipts"><summary>{t("decisions.request")}</summary><pre className="product-pre">{text}</pre></details> : null;
+}

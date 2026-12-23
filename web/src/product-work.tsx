@@ -188,7 +188,7 @@ function RunPanel({ auth, onSessionLost, loopId, onCheckAgain, onOpenProject }: 
   useEffect(() => { refresh().catch((failure) => { setError(failure); if (isSessionLost(failure)) onSessionLost?.(failure); }); }, [refresh, onSessionLost]);
   // Drive the existing TaskLoop one step at a time while it runs; any other status waits for the person.
   useEffect(() => {
-    if (!loop || loopPhase(loop.status) !== "running" || busy || error || steps.current >= MAX_STEPS_PER_VIEW) return;
+    if (!loop || loopPhase(loop.status) !== "running" || busy || error || steps.current >= Math.max(MAX_STEPS_PER_VIEW, loop.max_iterations ?? 0)) return;
     const timer = setTimeout(() => {
       steps.current += 1;
       setBusy(true);

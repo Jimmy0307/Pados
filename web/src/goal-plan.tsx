@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// From the goal's tasks to a governed run: what a plan would contain, submit, approve, start, and the plans made so far.
+// A submitted plan is a frozen copy: editing tasks afterwards never changes it, it only makes a new revision possible.
+import { useState, type ReactElement } from "react";
+import type { ControlAuth } from "./control-auth";
+import { authDescription } from "./control-auth";
+import { useT } from "./i18n";
+import { useFormatDate } from "./i18n/page-locale";
+import { decide } from "./product-api";
+import { newKey } from "./product-flow";
+import { Chip, Section } from "./product-ui";
+import type { GoalClient } from "./work-api";
+import type { GoalPage, GoalPlan, LeftOut, PlanStep, Task } from "./work-types";
+import { codeText, refusalText, useAction, WorkFailed } from "./work-ui";
+
+type StepListProps = { steps: readonly PlanStep[]; leftOut: readonly LeftOut[]; tasks?: readonly Task[] };
+
+export function PlanSteps({ steps, leftOut, tasks = [] }: StepListProps): ReactElement {
+  const t = useT();
+  const titleOf = (id: string): string => tasks.find((task) => task.id === id)?.title ?? leftOut.find((item) => item.task_id === id)?.title ?? id;
+  return <>
+    <ol className="product-steps" data-testid="plan-steps">{steps.map((step) => <li key={step.sequence} value={step.sequence}>{step.title} <small className="control-muted">{t(`task.kind.${step.work_kind}`)}</small>
+      {step.status && <> <Chip value={step.status} /></>}</li>)}</ol>
+    {leftOut.length > 0 && <div data-testid="plan-left-out"><p className="control-muted">{t("plan.leftOut")}</p><ul className="map-plain">{leftOut.map((item) => <li key={item.task_id}>{item.title} · {codeText(t, "plan.reason", item.reason)}
+      {item.waiting_for.length > 0 && <> ({item.waiting_for.map(titleOf).join("、")})</>}</li>)}</ul></div>}
+  </>;
+}
+
+type GoalPlanPanelProps = { page: GoalPage; client: GoalClient; auth: ControlAuth; onPage: (page: GoalPage) => void; onReload: () => void; onOpenRun: (loopId: string) => void; onSessionLost?: (error: unknown) => void };
+
+export function GoalPlanPanel({ page, client, auth, onPage, onReload, onOpenRun, onSessionLost }: GoalPlanPanelProps): ReactElement {
+  const t = useT();
+  const action = useAction(onSessionLost);
+  const [key, setKey] = useState(() => newKey("web-goal-plan"));
+  const { preview, plans, goal } = page;
+  const [latest, ...older] = plans;
+  const openPlan = latest && ["WAITING_APPROVAL", "APPROVED", "APPROVAL_EXPIRED"].includes(latest.state) ? latest : null;
+  const send = (work: () => Promise<GoalPage>): Promise<boolean> => action.run(async () => { onPage(await work()); });
+  const submit = async (): Promise<void> => {
+    if (openPlan && !window.confirm(t("plan.replace.ask", { version: openPlan.version }))) return;
+    if (await send(() => client.submitPlan(preview.digest, key))) setKey(newKey("web-goal-plan"));
+  };
+  const offer = !goal.closed && (!openPlan || preview.differs_from_plan === true || openPlan.state === "APPROVAL_EXPIRED");
+  return <Section title={t("plan.title")} testId="goal-plan">
+    <p className="control-muted">{t("plan.detail")}</p>
+    {Boolean(action.error) && <WorkFailed error={action.error} onRetry={() => { action.clear(); onReload(); }} />}
+    {latest && <PlanCard plan={latest} auth={auth} busy={action.busy} onOpenRun={onOpenRun}
+      onDecide={(verb) => send(async () => { await decide(auth, latest.approval, verb, ""); return client.read(); })}
+      onStart={() => send(() => client.startPlan(latest.id))} onWithdraw={() => send(() => client.withdrawPlan(latest.id))} />}
+    {openPlan && preview.differs_from_plan && <p className="work-note" data-testid="plan-differs">{t("plan.differs", { version: openPlan.version })}</p>}
+    {offer && <div data-testid="plan-preview"><h3>{t(latest ? "plan.next" : "plan.preview")}</h3>
+      <PlanSteps steps={preview.steps} leftOut={preview.left_out} tasks={page.tasks} />
+      {preview.refusal && <p className="work-note" data-testid="plan-refusal">{refusalText(t, preview.refusal)}</p>}
+      <div className="product-actions"><button className="control-button product-primary" type="button" disabled={action.busy || !preview.can_submit} onClick={() => void submit()}>{t(openPlan ? "plan.submitRevision" : "plan.submit")}</button></div></div>}
+    {older.length > 0 && <details className="product-audit"><summary>{t("plan.older", { count: older.length })}</summary>{older.map((plan) => <div key={plan.id} className="work-version">
+      <strong>{t("plan.version", { version: plan.version })}</strong> · {codeText(t, "plan.state", plan.state)}{plan.loop_id && <> · <button className="link-button" type="button" onClick={() => onOpenRun(plan.loop_id ?? "")}>{t("map.openRun")}</button></>}
+      <PlanSteps steps={plan.steps} leftOut={plan.left_out} tasks={page.tasks} /></div>)}</details>}
+  </Section>;
+}
+
+type PlanCardProps = { plan: GoalPlan; auth: ControlAuth; busy: boolean; onDecide: (verb: "approve" | "reject") => Promise<boolean>; onStart: () => Promise<boolean>; onWithdraw: () => Promise<boolean>; onOpenRun: (loopId: string) => void };
+
+function PlanCard({ plan, auth, busy, onDecide, onStart, onWithdraw, onOpenRun }: PlanCardProps): ReactElement {
+  const t = useT();
+  const date = useFormatDate();
+  const ask = (verb: "approve" | "reject"): void => {
+    if (window.confirm(t(`plan.${verb}.ask`, { version: plan.version, count: plan.steps.length, auth: authDescription(auth, t) }))) void onDecide(verb);
+  };
+  return <div className="work-plan" data-testid="plan-current" data-state={plan.state}>
+    <p><strong>{t("plan.version", { version: plan.version })}</strong> · <span>{codeText(t, "plan.state", plan.state)}</span> <small className="control-muted">{t("plan.fromGoal", { version: plan.goal_version })}</small></p>
+    <PlanSteps steps={plan.steps} leftOut={plan.left_out} />
+    {plan.state === "APPROVED" && plan.approval.expires_at && <p className="control-muted">{t("plan.expires", { at: date(plan.approval.expires_at) })}</p>}
+    {plan.result && <p>{t("task.result", { result: plan.result })}</p>}
+    <div className="product-actions">
+      {plan.state === "WAITING_APPROVAL" && <><button className="control-button product-primary" type="button" disabled={busy} onClick={() => ask("approve")}>{t("plan.approve")}</button>
+        <button className="control-button" type="button" disabled={busy} onClick={() => ask("reject")}>{t("plan.reject")}</button></>}
+      {plan.state === "APPROVED" && <button className="control-button product-primary" type="button" disabled={busy} onClick={() => void onStart()}>{t("plan.start")}</button>}
+      {["WAITING_APPROVAL", "APPROVED", "APPROVAL_EXPIRED"].includes(plan.state) && <button className="control-button" type="button" disabled={busy} onClick={() => void onWithdraw()}>{t("plan.withdraw")}</button>}
+      {plan.loop_id && <button className={`control-button${plan.state === "RUNNING" ? " product-primary" : ""}`} type="button" onClick={() => onOpenRun(plan.loop_id ?? "")}>{t("map.openRun")}</button>}
+    </div>
+  </div>;
+}

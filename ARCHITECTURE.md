@@ -127,6 +127,24 @@ approval, CAS or memory code, and its result is not a `ResultCandidate`. Agents 
 candidate is a Git tree id; checks run in an operating-system sandbox on verified exports; the other provider reviews.
 See `docs/development/DEVELOPMENT_FACTORY.md` and `docs/architecture/public/development-factory-2026-12-23.mmd`.
 
+## Web Work Management
+
+`src/pados/work_management` lets the owner run the daily loop from the Control Center. It adds no authority; each fact
+keeps one home:
+
+| Fact | Home |
+| --- | --- |
+| Goal, its versions and history | `project_goals`, `project_goal_events` |
+| Editable tasks and dependencies | `project_task_drafts`, `project_task_draft_dependencies` (migration `20261223_0024`); drafts, never execution state |
+| Plan | `project_plans`: a frozen copy of the drafts, approved through the existing WORK_ROUTE approval |
+| Execution | The TaskLoop tables; a task's state is computed from them and is never stored |
+| Acceptance | `result_acceptance_decisions`, by Remote step-up only |
+
+Monitoring, decisions and recovery are projections. They offer only actions that already exist, on their existing routes,
+and say when the Remote console or a terminal decides. Factory runs are read from their verified journal. The settings
+page writes an allowlist of five settings to `PADOS_SETTINGS_FILE`, with the control token only. User guide:
+`docs/product/WORK_MANAGEMENT_GUIDE_zh-TW.md`.
+
 ## Implementation State
 
 Release baseline 2026-11-14: see `docs/releases/PADOS_LOCAL_DOGFOOD_BASELINE_2026-11-14.md` for what is implemented, validated synthetic, validated with a real runtime, experimental, disabled and blocked, with the diagrams in `docs/architecture/public/release-baseline-2026-11-14.mmd` and `capability-status-2026-11-14.mmd`. No new authority path was added. The existing result-acceptance guard was tightened (the control token can no longer decide a ResultCandidate approval, and since PR #27 the guard does not depend on the PostgreSQL schema), and one owner-accepted Core change bounded artifact reads (DI-9).

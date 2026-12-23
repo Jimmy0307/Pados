@@ -309,7 +309,7 @@ export const productZhTW: Record<keyof typeof productEn, string> = {
   "nav.resources": "資源與儲存 (Resources)",
   "map.title": "工作心智圖",
   "map.detail": "每個專案的目標、任務、子任務、執行、Evidence 與決策，直接讀自 PADOS 的紀錄。",
-  "map.authority": "僅供檢視：心智圖每次都從後端重新讀取，不會變更任何資料。新的工作一律透過工作需求與核准進行。",
+  "map.authority": "心智圖每次都從後端重新讀取。在「目標與任務」可以新增與連接任務；執行與接受結果一律要在各自的頁面經過核准。",
   "map.project": "專案",
   "map.chooseProject": "選擇專案",
   "map.noProjects": "還沒有專案。請先在「專案」頁建立。",

@@ -307,7 +307,7 @@ export const productEn = {
   "nav.resources": "Resources",
   "map.title": "Work Map",
   "map.detail": "Each project's goals, tasks, subtasks, executions, Evidence and decisions, read from PADOS records.",
-  "map.authority": "A view only: the map is rebuilt from the backend on every read and changes nothing. New work goes through a work request and its approval.",
+  "map.authority": "The map is rebuilt from the backend on every read. Under Goals & tasks you can add and connect tasks; running work and accepting a result always need their approval on their own page.",
   "map.project": "Project",
   "map.chooseProject": "Choose a project",
   "map.noProjects": "No projects yet. Create one on the Projects page.",

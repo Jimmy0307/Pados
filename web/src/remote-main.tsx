@@ -8,6 +8,7 @@ import { LocaleSwitch, usePageLocale } from "./i18n/page-locale";
 import { ActionsSignInHint, ActionsView, AttentionView, ConnectivityBanner, LocalConsoleHint, REMOTE_VIEWS, TaskAssignmentView, WorkMapView, type RemoteView } from "./remote-console";
 import { remoteInitialView } from "./page-links";
 import "./remote.css";
+import "./theme.css";
 
 /** The text a person confirms before the authenticator is asked: the exact candidate the server presented. */
 function decisionText(binding: StepUpBinding, t: Translate): string {

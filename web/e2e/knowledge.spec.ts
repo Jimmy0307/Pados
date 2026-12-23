@@ -40,6 +40,8 @@ async function open(page: Page, world: World): Promise<void> {
   });
   await page.goto("/operator.html");
   await page.getByRole("button", { name: "Control Center" }).click();
+  const menu = page.locator(".nav-menu"); // on a narrow screen the pages are behind it
+  if (await menu.isVisible()) await menu.click();
   await page.getByRole("navigation", { name: "控制中心導覽" }).getByRole("button", { name: "知識庫 (Knowledge)" }).click();
   await page.locator("input[name=control-token]").fill("synthetic-control-value");
   await page.getByRole("button", { name: "使用 token" }).click();

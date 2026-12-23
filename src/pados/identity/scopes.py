@@ -32,6 +32,9 @@ RouteKey = tuple[str, str]
 _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/approvals",
     "/control/approvals/{approval_id}",
+    "/control/decisions",  # projection only (every waiting decision and where it is decided)
+    "/control/factory-runs",  # read only; a factory run is started and decided at a terminal
+    "/control/factory-runs/{run_id}",
     "/control/health",  # no control_auth at all (public); listed so the UI contract is complete
     "/control/jobs",
     "/control/jobs/{job_id}",
@@ -56,12 +59,18 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/projects/{project_id}/knowledge/jobs",
     "/control/projects/{project_id}/knowledge/jobs/{job_id}",
     "/control/projects/{project_id}/knowledge/relationships",
+    "/control/projects/{project_id}/goal-map",
+    "/control/projects/{project_id}/goals",
+    "/control/projects/{project_id}/goals/{goal_id}",
     "/control/projects/{project_id}/messages",
     "/control/projects/{project_id}/work",  # projection only
     "/control/projects/{project_id}/work-map",  # projection only (Work Map)
     "/control/providers",
     "/control/providers/{provider_id}",
+    "/control/recovery",  # projection only
     "/control/resources",  # read-only measured/UNKNOWN metrics and a cleanup preview (no deletion)
+    "/control/runs",  # projection only (live loops and jobs)
+    "/control/settings",  # effective settings and their source; a secret is only "set" or "not set"
     "/control/sync/events",
     "/control/task-goals/{goal_id}",
     "/control/task-plans/{plan_id}",
@@ -94,6 +103,22 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/projects/{project_id}/knowledge/relationships/{relationship_id}/confirm",
     "/control/projects/{project_id}/knowledge/relationships/{relationship_id}/reject",
     "/control/projects/{project_id}/knowledge/search",  # a ranked read
+    # Goals and tasks are the person's own text and authorize nothing; a plan still needs its WORK_ROUTE approval.
+    "/control/projects/{project_id}/goals",
+    "/control/projects/{project_id}/goals/{goal_id}/archive",
+    "/control/projects/{project_id}/goals/{goal_id}/confirm",
+    "/control/projects/{project_id}/goals/{goal_id}/edit",
+    "/control/projects/{project_id}/goals/{goal_id}/plans",
+    "/control/projects/{project_id}/goals/{goal_id}/plans/{plan_id}/start",
+    "/control/projects/{project_id}/goals/{goal_id}/plans/{plan_id}/withdraw",
+    "/control/projects/{project_id}/goals/{goal_id}/tasks",
+    "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/archive",
+    "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/dependencies",
+    "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/dependencies/remove",
+    "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/edit",
+    "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/move",
+    "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/report",
+    "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/restore",
     "/control/projects/{project_id}/messages",
     "/control/providers/{provider_id}/diagnostics",  # observes; writes only content-free attempt receipts
     "/control/providers/{provider_id}/disable",  # narrows within the configured setup
@@ -122,6 +147,8 @@ SESSION_DENIED: Final[Mapping[RouteKey, str]] = MappingProxyType({
         "deletion: ends the project's hold on a document and purges content no project uses",
     ("POST", "/control/projects/{project_id}/knowledge/relationships/{relationship_id}/delete"):
         "deletion: removes a recorded relationship together with its author and evidence",
+    ("PUT", "/control/settings/{key}"): "changes how PADOS runs: it can lengthen how long an approval or a session is "
+        "valid; kept to the control token",
     ("POST", "/control/projections/render"): "writes projection files into the vault on disk",
     ("POST", "/control/loops/{loop_id}/pause"): "with resume, a pause from a budget or human-wait stop returns the "
         "loop to RUNNING past its iteration budget (security review 2026-11-16); the Control Center does not pause, "

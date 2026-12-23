@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // A small message catalogue for the product work loop: Traditional Chinese (zh-TW) first, English in full through
 // the page's language switch. Technical terms (TaskLoop, ResultCandidate, WebAuthn, step-up, Evidence, SHA-256) stay
-// in English on purpose. No dependency and no browser storage: the chosen locale lives in page memory only.
+// in English on purpose. No dependency; the chosen locale is one of the two kept preferences (./preferences.ts).
 // Each surface keeps its messages in ./i18n/*.ts, merged here with type safety:
 // a zh-TW message missing from any of them does not compile.
 import { createContext, useContext } from "react";
@@ -13,21 +13,22 @@ import { knowledgeEn, knowledgeZhTW } from "./i18n/knowledge";
 import { productEn } from "./i18n/product-en";
 import { productZhTW } from "./i18n/product-zh-tw";
 import { remoteEn, remoteZhTW } from "./i18n/remote";
+import { workEn, workZhTW } from "./i18n/work";
 
 export type Locale = "zh-TW" | "en";
 export const DEFAULT_LOCALE: Locale = "zh-TW";
 export type Params = Record<string, string | number>;
 
-const en = { ...productEn, ...actionsEn, ...controlEn, ...corpusEn, ...identityEn, ...knowledgeEn, ...remoteEn } as const;
+const en = { ...productEn, ...actionsEn, ...controlEn, ...corpusEn, ...identityEn, ...knowledgeEn, ...remoteEn, ...workEn } as const;
 
 export type MessageKey = keyof typeof en;
 
-const zhTW: Record<MessageKey, string> = { ...productZhTW, ...actionsZhTW, ...controlZhTW, ...corpusZhTW, ...identityZhTW, ...knowledgeZhTW, ...remoteZhTW };
+const zhTW: Record<MessageKey, string> = { ...productZhTW, ...actionsZhTW, ...controlZhTW, ...corpusZhTW, ...identityZhTW, ...knowledgeZhTW, ...remoteZhTW, ...workZhTW };
 
 const catalogues: Record<Locale, Record<MessageKey, string>> = { "zh-TW": zhTW, en };
 
 /** The catalogue modules by surface (the tests check that no key is defined twice). */
-export const CATALOGUE_MODULES = { productEn, actionsEn, controlEn, corpusEn, identityEn, knowledgeEn, remoteEn } as const;
+export const CATALOGUE_MODULES = { productEn, actionsEn, controlEn, corpusEn, identityEn, knowledgeEn, remoteEn, workEn } as const;
 
 export function hasMessage(key: string): key is MessageKey {
   return Object.prototype.hasOwnProperty.call(en, key);
