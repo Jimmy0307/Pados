@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Pure helpers of the goal page: the order of the tree, where a move goes, the text of the forms. No state is decided here.
+import { sentInputs, type KindInputs, type WorkKindView } from "./work-kinds";
 import type { GoalText, Task, TaskText } from "./work-types";
 
 export type TaskRow = { task: Task; depth: number };
@@ -59,12 +60,12 @@ export const goalForm = (goal: GoalText): GoalForm => ({ objective: goal.objecti
 export const goalText = (form: GoalForm): GoalText => ({ objective: form.objective.trim(), desired_outcomes: linesOf(form.outcomes), success_criteria: linesOf(form.criteria), constraints: linesOf(form.constraints) });
 export const goalReady = (form: GoalForm): boolean => { const text = goalText(form); return Boolean(text.objective && text.desired_outcomes.length && text.success_criteria.length); };
 
-export type TaskForm = { title: string; description: string; criteria: string; kind: string };
-export const EMPTY_TASK_FORM: TaskForm = { title: "", description: "", criteria: "", kind: "CHECK_LINKS" };
-export const taskForm = (task: TaskText): TaskForm => ({ title: task.title, description: task.description, criteria: textOfLines(task.acceptance_criteria), kind: task.work_kind ?? "" });
-export const taskText = (form: TaskForm): TaskText => ({
+export type TaskForm = { title: string; description: string; criteria: string; kind: string; inputs: KindInputs };
+export const EMPTY_TASK_FORM: TaskForm = { title: "", description: "", criteria: "", kind: "CHECK_LINKS", inputs: {} };
+export const taskForm = (task: TaskText): TaskForm => ({ title: task.title, description: task.description, criteria: textOfLines(task.acceptance_criteria), kind: task.work_kind ?? "", inputs: task.work_inputs ?? {} });
+export const taskText = (form: TaskForm, kinds: readonly WorkKindView[] = []): TaskText => ({
   title: form.title.trim(), description: form.description.trim(), acceptance_criteria: linesOf(form.criteria),
-  work_kind: form.kind === "CHECK_LINKS" || form.kind === "SUMMARIZE" ? form.kind : null,
+  work_kind: form.kind || null, work_inputs: form.kind ? sentInputs(kinds.find((kind) => kind.id === form.kind), form.inputs) : {},
 });
 
 export type Duration = { hours: number; minutes: number; seconds: number };

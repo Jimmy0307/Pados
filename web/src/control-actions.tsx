@@ -164,54 +164,6 @@ export function missingAuthText(pairingOffered: boolean, t: Translate): string {
 
 type WriteProps = { auth: ControlAuth; pairingOffered?: boolean; onSessionLost?: (error: unknown) => void };
 
-export function WorkRequestPage({ auth, projects, pairingOffered = false, onSessionLost }: WriteProps & { projects: Project[] }): ReactElement {
-  const t = useT();
-  const [projectId, setProjectId] = useState("");
-  // One key per request being written: a retry after an unknown outcome is the same request, not a second one.
-  const [requestKey, setRequestKey] = useState(() => idempotencyKey("web-work"));
-  const [notice, setNotice] = useState<Message | null>(null);
-  const [created, setCreated] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault();
-    const formElement = event.currentTarget;
-    const form = new FormData(formElement);
-    setBusy(true);
-    setNotice(null);
-    try {
-      const result = await createWorkRequest(auth, projectId, String(form.get("title") || ""), String(form.get("body") || ""),
-        undefined, requestKey, String(form.get("capability") || ""));
-      setCreated(result.work_request.id);
-      setRequestKey(idempotencyKey("web-work"));
-      formElement.reset();
-    } catch (error) {
-      setNotice(message((translate) => translate("request.failed", { reason: workRequestFailure(error, translate) })));
-      if (isSessionLost(error)) onSessionLost?.(error);  // read the session again; never resend the write
-    } finally {
-      setBusy(false);
-    }
-  }
-  return <section className="control-card"><h2>{t("newWork.title")}</h2>
-    <p className="control-muted">{t("request.help")}</p>
-    {!projects.length && <p className="control-muted">{t("request.noProjects")}</p>}
-    <form className="control-form" aria-label={t("newWork.title")} onSubmit={(event) => void submit(event)}>
-      <label>{t("request.project")}<select className="control-input" required value={projectId} onChange={(event) => setProjectId(event.target.value)}>
-        <option value="">{t("request.chooseProject")}</option>
-        {projects.map((project) => <option key={project.id} value={project.id}>{project.name || project.slug || project.id}</option>)}
-      </select></label>
-      <label>{t("request.title")}<input className="control-input" name="title" required maxLength={300} /></label>
-      <label>{t("request.capability")}<select className="control-input" name="capability" required defaultValue="">
-        <option value="">{t("request.chooseCapability")}</option>
-        {WORK_CAPABILITIES.map((item) => <option key={item.id} value={item.id}>{t(item.label)}</option>)}
-      </select></label>
-      <label>{t("request.body")}<textarea className="control-input" name="body" required rows={5} maxLength={WORK_TEXT_MAX_LENGTH} /></label>
-      <button className="control-button" type="submit" disabled={!hasControlAuth(auth) || busy}>{hasControlAuth(auth) ? t("request.submit") : missingAuthText(pairingOffered, t)}</button>
-    </form>
-    {created && <p role="status">{t("request.created", { id: created })}</p>}
-    {notice && <p className="control-error" role="alert">{notice.render(t)}</p>}
-  </section>;
-}
-
 export function ApprovalsPage({ auth, items, focus, pairingOffered = false, onSessionLost }: WriteProps & { items: DecisionInboxItem[]; focus: string | null }): ReactElement {
   const t = useT();
   const approvals = items.filter((item) => item.type === "APPROVAL");

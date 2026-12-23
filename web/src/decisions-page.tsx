@@ -15,7 +15,7 @@ import { decisionQueue } from "./work-api";
 import type { DecisionItem, LeftOut, PlanStep } from "./work-types";
 import { codeText, PageTitle, useAction, WorkFailed, type Access } from "./work-ui";
 
-type DecisionsPageProps = Access & { onOpenGoal: (projectId: string, goalId: string) => void; onReview: (approvalId: string) => void; onRecovery: () => void };
+type DecisionsPageProps = Access & { onOpenGoal: (projectId: string, goalId: string) => void; onReview: (approvalId: string) => void; onRecovery: () => void; onOpenRequest: (projectId: string, requestId: string) => void };
 
 export function DecisionsPage(props: DecisionsPageProps): ReactElement {
   const { auth, onSessionLost } = props;
@@ -39,14 +39,16 @@ export function DecisionsPage(props: DecisionsPageProps): ReactElement {
 const textIn = (item: DecisionItem, key: string): string => { const value = item.evidence[key]; return typeof value === "string" || typeof value === "number" ? String(value) : ""; };
 const rowsIn = <T,>(item: DecisionItem, key: string): T[] => { const value = item.evidence[key]; return Array.isArray(value) ? value as T[] : []; };
 
-function DecisionCard({ item, auth, onSessionLost, onOpenGoal, onReview, onRecovery, onDone }: DecisionsPageProps & { item: DecisionItem; onDone: () => void }): ReactElement {
+function DecisionCard({ item, auth, onSessionLost, onOpenGoal, onReview, onRecovery, onOpenRequest, onDone }: DecisionsPageProps & { item: DecisionItem; onDone: () => void }): ReactElement {
   const t = useT();
   const date = useFormatDate();
   const action = useAction(onSessionLost);
-  const { project_id: projectId, goal_id: goalId, approval_id: approvalId } = item;
+  const { project_id: projectId, goal_id: goalId, approval_id: approvalId, request_id: requestId } = item;
   const settle = (verb: "approve" | "reject"): void => {
     if (!approvalId || !window.confirm(t(`decisions.${verb}.ask`, { title: item.title, auth: authDescription(auth, t) }))) return;
-    void action.run(async () => { await decide(auth, { id: approvalId, status: "PENDING", version: item.version ?? 0 }, verb, ""); onDone(); });
+    void action.run(async () => { await decide(auth, { id: approvalId, status: "PENDING", version: item.version ?? 0 }, verb, "");
+      // An approved single request is not running yet: go where it is started.
+      if (verb === "approve" && projectId && requestId && !goalId && item.kind === "APPROVAL") onOpenRequest(projectId, requestId); else onDone(); });
   };
   return <article className="work-item" data-testid="decision" data-kind={item.kind} data-where={item.where}>
     <h3>{item.title}</h3><p><span className="work-chip work-chip-blocked">{t(`decisions.kind.${item.kind}`)}</span> <small className="control-muted">{item.project_name} · {date(item.created_at)}</small></p>
@@ -60,6 +62,7 @@ function DecisionCard({ item, auth, onSessionLost, onOpenGoal, onReview, onRecov
         {approvalId && <button className="control-button" type="button" onClick={() => onReview(approvalId)}>{t("decisions.review")}</button>}</>}
       {item.where === "REMOTE_CONSOLE" && <a className="control-button" href={pageHref("remote", import.meta.env.BASE_URL, { view: "actions" })}>{t("map.openDecision")}</a>}
       {item.where === "RECOVERY" && <button className="control-button product-primary" type="button" onClick={onRecovery}>{t("decisions.recovery")}</button>}
+      {projectId && requestId && !goalId && item.kind === "APPROVAL" && <button className="control-button" type="button" onClick={() => onOpenRequest(projectId, requestId)}>{t("request.open")}</button>}
       {projectId && goalId && <button className="control-button" type="button" onClick={() => onOpenGoal(projectId, goalId)}>{t("monitor.openGoal")}</button>}
     </div>
   </article>;
@@ -68,7 +71,7 @@ function DecisionCard({ item, auth, onSessionLost, onOpenGoal, onReview, onRecov
 function DecisionEvidence({ item }: { item: DecisionItem }): ReactElement | null {
   const t = useT();
   if (item.kind === "PLAN") return <><PlanSteps steps={rowsIn<PlanStep>(item, "steps")} leftOut={rowsIn<LeftOut>(item, "left_out")} /><Request text={textIn(item, "request_text")} /></>;
-  if (item.kind === "APPROVAL") return <><p>{textIn(item, "summary")}</p><Request text={textIn(item, "request_text")} /></>;
+  if (item.kind === "APPROVAL") return <><p className="product-draft">{textIn(item, "summary")}</p><Request text={textIn(item, "request_text")} /></>;
   const facts = ["verification_status", "status", "code", "reason", "goal", "task_id", "kind", "problem", "branch", "candidate_id", "candidate_digest", "loop_id", "detail"]
     .map((key) => [key, textIn(item, key)] as const).filter(([, value]) => value);
   return <dl className="work-facts">{facts.map(([key, value]) => <div key={key}><dt>{codeText(t, "fact", key)}</dt><dd>{key === "code" ? codeText(t, "cause", value) : value}</dd></div>)}</dl>;

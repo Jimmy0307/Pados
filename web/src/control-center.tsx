@@ -3,7 +3,7 @@ import { useResource } from "./useResource";
 import { EnterprisePanel } from "./enterprise-panel";
 import { ComputeNodesPanel } from "./compute-nodes-panel";
 import { useContext, useEffect, useMemo, useState, type ReactElement } from "react";
-import { ApprovalsPage, WorkRequestPage } from "./control-actions";
+import { ApprovalsPage } from "./control-actions";
 import type { ControlAuth } from "./control-auth";
 import { ControlAccessPanel, IdentityPage, IdentityStatus, useIdentity } from "./identity-panel";
 import { openedBySsoReturn } from "./sso-panel";
@@ -206,13 +206,6 @@ function ApprovalsSurface({ access, focus }: { access: WriteAccess; focus: strin
   return <><Header title={t("approvals.title")} detail={t("approvals.detail")} /><ApprovalsPage {...access} items={inbox.data.items} focus={focus} /></>;
 }
 
-function WorkRequestSurface({ access }: { access: WriteAccess }): ReactElement {
-  const t = useT();
-  const projects = useJson<{ projects: Project[] }>("/api/projects?page_size=100");
-  if (projects.loading || projects.error || !projects.data) return <StatePanel loading={projects.loading} error={projects.error} />;
-  return <><Header title={t("newWork.title")} detail={t("newWork.detail")} /><WorkRequestPage {...access} projects={projects.data.projects} /></>;
-}
-
 export function ControlCenter({ onBack }: { onBack: () => void }): ReactElement {
   const t = useT();
   const [page, setPage] = useState<Page>(() => (openedBySsoReturn() ? "identity" : "mission"));  // SSO return message
@@ -236,21 +229,23 @@ export function ControlCenter({ onBack }: { onBack: () => void }): ReactElement 
   const locale = useContext(LocaleContext);
   const [productProject, setProductProject] = useState<string | null>(null);
   type Draft = { title: string; text: string };
-  const [workTarget, setWorkTarget] = useState<{ projectId: string | null; loopId: string | null; draft: Draft | null; nonce: number }>({ projectId: null, loopId: null, draft: null, nonce: 0 });
+  const [workTarget, setWorkTarget] = useState<{ projectId: string | null; loopId: string | null; requestId?: string; draft: Draft | null; nonce: number }>({ projectId: null, loopId: null, draft: null, nonce: 0 });
   const openWork = (projectId: string, loopId?: string, draft?: Draft) => { setWorkTarget((w) => ({ projectId, loopId: loopId || null, draft: draft || null, nonce: w.nonce + 1 })); setPage("workloop"); };
+  const openRequest = (projectId: string, requestId: string): void => { setWorkTarget((w) => ({ projectId, loopId: null, requestId, draft: null, nonce: w.nonce + 1 })); setPage("workloop"); };
   // 工作心智圖: expanded nodes, the selection and the view mode live in page memory for this session only.
   const [mapMemory, setMapMemory] = useState<MapMemory>(EMPTY_MEMORY);
   const openProject = (projectId: string) => { setProductProject(projectId); setPage("product"); };
   const [goal, setGoal] = useState<GoalTarget>(NO_GOAL);
   const openGoal = (projectId: string, goalId: string, taskId?: string): void => { setGoal({ projectId, goalId, taskId: taskId ?? null }); setPage("goals"); };
   const content = page === "goals" ? <GoalsPage auth={auth} onSessionLost={identity.sessionLost} target={goal} onTarget={setGoal} onOpenRun={openWork} />
-    : page === "decisions" ? <DecisionsPage auth={auth} onSessionLost={identity.sessionLost} onOpenGoal={openGoal} onReview={review} onRecovery={() => setPage("recovery")} />
+    : page === "decisions" ? <DecisionsPage auth={auth} onSessionLost={identity.sessionLost} onOpenGoal={openGoal} onReview={review} onRecovery={() => setPage("recovery")} onOpenRequest={openRequest} />
     : page === "monitor" ? <MonitorPage auth={auth} onSessionLost={identity.sessionLost} onOpenRun={openWork} onOpenGoal={openGoal} />
-    : page === "recovery" ? <RecoveryPage auth={auth} onSessionLost={identity.sessionLost} onOpenRun={openWork} onOpenGoal={openGoal} onNewRequest={(projectId) => openWork(projectId)} />
+    : page === "recovery" ? <RecoveryPage auth={auth} onSessionLost={identity.sessionLost} onOpenRun={openWork} onOpenGoal={openGoal} onNewRequest={(projectId) => openWork(projectId)} onOpenRequest={openRequest} />
     : page === "settings" ? <SettingsPage auth={auth} onSessionLost={identity.sessionLost} onPage={setPage} />
-    : page === "product" ? <ProductProjectsPage auth={auth} onSessionLost={identity.sessionLost} selected={productProject} onSelect={setProductProject} onOpenWork={openWork} />
+    : page === "product" ? <ProductProjectsPage auth={auth} onSessionLost={identity.sessionLost} selected={productProject} onSelect={setProductProject} onOpenWork={openWork} onOpenRequest={openRequest} />
     : page === "knowledge" ? <KnowledgePage auth={auth} onSessionLost={identity.sessionLost} selected={productProject} onSelect={setProductProject} />
-    : page === "workloop" ? <WorkPage key={workTarget.nonce} auth={auth} onSessionLost={identity.sessionLost} initialProjectId={workTarget.projectId} resumeLoopId={workTarget.loopId} initialDraft={workTarget.draft} onOpenProject={openProject} />
+    : page === "workloop" ? <WorkPage key={workTarget.nonce} auth={auth} onSessionLost={identity.sessionLost} initialProjectId={workTarget.projectId} resumeLoopId={workTarget.loopId} resumeRequestId={workTarget.requestId} initialDraft={workTarget.draft} pairingOffered={access.pairingOffered} onOpenProject={openProject} />
+    : page === "work" ? <WorkPage key="new" {...access} initialProjectId={null} resumeLoopId={null} onOpenProject={openProject} />
     : page === "workmap" ? <WorkMapPage auth={auth} onSessionLost={identity.sessionLost} memory={mapMemory} onMemory={setMapMemory} onOpenWork={openWork} onOpenGoal={openGoal} />
     : page === "resources" ? <ResourcesPage auth={auth} onSessionLost={identity.sessionLost} />
     : page === "operations" ? <OperationsPage auth={auth} onSessionLost={identity.sessionLost} />
@@ -259,6 +254,6 @@ export function ControlCenter({ onBack }: { onBack: () => void }): ReactElement 
     : page === "chat" ? <ChatPage auth={auth} onSessionLost={identity.sessionLost} onOpenWork={openWork} onOpenModels={() => setPage("models")} />
     : page === "models" ? <ModelsPage auth={auth} onSessionLost={identity.sessionLost} />
     : page === "usage" ? <UsagePage auth={auth} onSessionLost={identity.sessionLost} />
-    : page === "mission" ? <MissionControlPage /> : page === "inbox" ? <DecisionInboxPage onReview={review} /> : page === "approvals" ? <ApprovalsSurface access={access} focus={focus} /> : page === "work" ? <WorkRequestSurface access={access} /> : page === "identity" ? <><Header title={t("device.title")} detail={t("device.detail")} /><IdentityPage identity={identity} auth={auth} controlValue={controlValue} onControlValue={setControlValue} /></> : page === "dashboard" ? <DashboardPage /> : page === "projects" ? <ProjectsPage /> : page === "memory" ? <MemoryPage /> : page === "database" ? <DatabasePage /> : page === "runs" ? <ActivityPage /> : <SystemPage />;
+    : page === "mission" ? <MissionControlPage /> : page === "inbox" ? <DecisionInboxPage onReview={review} /> : page === "approvals" ? <ApprovalsSurface access={access} focus={focus} /> : page === "identity" ? <><Header title={t("device.title")} detail={t("device.detail")} /><IdentityPage identity={identity} auth={auth} controlValue={controlValue} onControlValue={setControlValue} /></> : page === "dashboard" ? <DashboardPage /> : page === "projects" ? <ProjectsPage /> : page === "memory" ? <MemoryPage /> : page === "database" ? <DatabasePage /> : page === "runs" ? <ActivityPage /> : <SystemPage />;
   return <div className="control-shell"><aside className="control-sidebar"><div className="control-brand"><strong>PADOS</strong><span>{t("nav.brand")}</span></div><ControlNav page={page} onPage={setPage} /><div className="control-identity-side"><IdentityStatus view={identity.view} /></div><button className="control-back" onClick={onBack}>{t("nav.back")}</button><p className="control-muted">{t("nav.note")}</p></aside><main className="control-main" lang={locale}>{writes && <ControlAccessPanel identity={identity} controlValue={controlValue} onControlValue={setControlValue} />}{content}</main></div>;
 }

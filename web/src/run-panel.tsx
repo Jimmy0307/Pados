@@ -12,8 +12,9 @@ import {
   controlLoop, getLoop, loadEvidence, loopEvents, projectWork, stepLoop, submitCandidate,
   type Candidate, type Evidence, type Loop, type LoopDriver,
 } from "./product-api";
-import { candidateState, isDraftRun, isModelAnswer, isStopped, loopPhase, parseDraft, parseProbeReport, stepUpState } from "./product-flow";
+import { candidateState, isDraftRun, isKindRun, isModelAnswer, isStopped, loopPhase, parseDraft, parseProbeReport, stepUpState } from "./product-flow";
 import { useLoad } from "./product-load";
+import { RunOutputs } from "./run-outputs";
 import { Blocked, Chip, Completed, Disabled, Failed, Loading, Section } from "./product-ui";
 import { codeText } from "./work-ui";
 
@@ -24,7 +25,7 @@ const LOOK_DELAY_MS = 1500;
 const MAX_STEPS_PER_VIEW = 12;
 
 export function RunPanel({ auth, onSessionLost, loopId, onCheckAgain, onOpenProject }: Access & {
-  loopId: string; onCheckAgain: (projectId: string) => void; onOpenProject: (projectId: string) => void;
+  loopId: string; onCheckAgain: (projectId: string, requestId: string | null) => void; onOpenProject: (projectId: string) => void;
 }): ReactElement {
   const t = useT();
   const [loop, setLoop] = useState<(Loop & { project_id?: string }) | null>(null);
@@ -91,9 +92,10 @@ export function RunPanel({ auth, onSessionLost, loopId, onCheckAgain, onOpenProj
       <ul className="product-log" data-testid="loop-log">{events.map((event, index) => <li key={index}><code>{event.event_type}</code> <small>{formatDate(event.event_time)}</small></li>)}</ul>
       {Boolean(error) && <Failed error={error} onRetry={() => { setError(null); steps.current = 0; void refresh(); }} />}
     </Section>
+    {isStopped(loop.status) && <RunOutputs auth={auth} loopId={loopId} />}
     {isStopped(loop.status) && phase !== "cancelled" && <EvidencePanel auth={auth} loopId={loopId} completed={phase === "completed"} />}
     {isStopped(loop.status) && projectId && <ResultPanel auth={auth} onSessionLost={onSessionLost} loop={loop} projectId={projectId}
-      onCheckAgain={() => onCheckAgain(projectId)} onOpenProject={() => onOpenProject(projectId)} />}
+      onCheckAgain={() => onCheckAgain(projectId, loop.request_id || null)} onOpenProject={() => onOpenProject(projectId)} />}
   </>;
 }
 
@@ -101,6 +103,7 @@ function EvidencePanel({ auth, loopId, completed }: { auth: ControlAuth; loopId:
   const t = useT();
   const evidence = useLoad<Evidence | null>(() => loadEvidence(auth, loopId), [auth, loopId]);
   const draft = completed ? parseDraft(evidence.data?.stdout?.content) : null;
+  const stopped = evidence.data?.iterations.at(-1)?.decision_reason;
   const report = draft ? null : parseProbeReport(evidence.data?.stderr?.content);
   return <Section title={t("work.evidence")} testId="work-evidence">
     {evidence.loading && <Loading />}
@@ -109,7 +112,10 @@ function EvidencePanel({ auth, loopId, completed }: { auth: ControlAuth; loopId:
       <p className="control-muted">{t("work.evidence.draftHelp")}</p></div>}
     {report && report.broken.length > 0 && <div className="product-broken" data-testid="broken-links"><strong>{t("work.evidence.broken")}</strong>
       <ul>{report.broken.map((item) => <li key={`${item.file}->${item.target}`}><code>{t("work.evidence.brokenItem", item)}</code></li>)}</ul></div>}
-    {report && report.broken.length === 0 && !report.error && <Completed message={t("work.evidence.none", { count: report.referencesChecked ?? 0, files: report.filesChecked ?? 0 })} />}
+    {report && report.filesChecked !== null && report.broken.length === 0 && !report.error && <Completed message={t("work.evidence.none", { count: report.referencesChecked ?? 0, files: report.filesChecked ?? 0 })} />}
+    {!completed && stopped && <p className="control-muted" data-testid="stop-reason">{t("outputs.reason", { reason: codeText(t, "error", stopped) })}</p>}
+    {report?.error && <Blocked message={codeText(t, "error", report.error)} />}
+    {evidence.data?.stderr && report?.filesChecked === null && <details className="product-receipts"><summary>{t("outputs.report")}</summary><pre className="product-pre" data-testid="tool-report">{evidence.data.stderr.content}</pre></details>}
     {evidence.data && <details className="product-receipts" open><summary>{t("work.evidence.receipts")}</summary>
       <p className="control-muted">job {shortId(evidence.data.jobId)} · {t("work.evidence.integrity", { integrity: (evidence.data.stderr || evidence.data.stdout)?.integrity || "—" })}</p>
       <ul>{evidence.data.artifacts.map((artifact) => <li key={`${artifact.artifact_type}-${artifact.sha256}`}><code>{artifact.artifact_type}</code> <small>SHA-256 {artifact.sha256}</small></li>)}</ul>
@@ -141,6 +147,7 @@ function ResultPanel({ auth, onSessionLost, loop, projectId, onCheckAgain, onOpe
       setBusy(false);
     }
   }
+  const kindRun = isKindRun(work.data?.plans, loop.active_plan_id);
   const drafted = isDraftRun(work.data?.plans, loop.active_plan_id);
   const state = candidateState(row || (submitted ? { verification_status: submitted.verification_status, decision: null } : null));
   const stepUp = stepUpState(work.data?.step_up);
@@ -152,9 +159,11 @@ function ResultPanel({ auth, onSessionLost, loop, projectId, onCheckAgain, onOpe
     <div className="product-actions"><button className="control-button" type="button" onClick={onOpenProject}>{t("work.draft.open")}</button>
       <button className="control-button" type="button" onClick={onCheckAgain}>{t("work.newRequest")}</button></div></Section>;
   return <Section title={t("work.candidate")} testId="work-result">
-    {phase === "waiting_human" && <Blocked message={t("work.blocked.human")} next={t("work.blocked.next")}>
+    {phase === "waiting_human" && !kindRun && <Blocked message={t("work.blocked.human")} next={t("work.blocked.next")}>
       <button className="control-button" type="button" onClick={onOpenProject}>{t("work.fixDocs")}</button>
       <button className="control-button product-primary" type="button" onClick={onCheckAgain}>{t("work.checkAgain")}</button></Blocked>}
+    {phase === "waiting_human" && kindRun && <Blocked message={t("outputs.partial")} next={t("outputs.partial.next")}>
+      <button className="control-button product-primary" type="button" onClick={onCheckAgain}>{t("request.copy")}</button></Blocked>}
     {phase === "cancelled" && <div className="product-actions">
       <button className="control-button" type="button" onClick={onOpenProject}>{t("work.fixDocs")}</button>
       <button className="control-button" type="button" onClick={onCheckAgain}>{t("work.checkAgain")}</button></div>}

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The product work loop's client calls the existing control routes with the session (CSRF, no token) or the token,
-// in the governed order: goal, plan, loop, start; and the page states render with plain words and technical codes.
+// and the page states render with plain words and technical codes.
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,10 +8,10 @@ import { CONTROL_TOKEN_HEADER, CSRF_HEADER, type SessionAuth } from "./control-a
 import { HttpError } from "./http";
 import { LocaleContext } from "./i18n";
 import {
-  createCapturedRequest, createProject, decide, loadEvidence, proposePlan, startApprovedPlan, submitCandidate, writeDocument,
+  createProject, decide, loadEvidence, submitCandidate, writeDocument,
 } from "./product-api";
-import { buildPlanTemplate } from "./product-flow";
 import { Blocked, Disabled, Failed, MarkdownPreview } from "./product-ui";
+import { askAgain, askForWork, requestRun, startRequest } from "./work-kinds";
 
 type Sent = { url: string; init: RequestInit };
 const session: SessionAuth = { kind: "session", csrfToken: "csrf-1", deviceId: "dev_1" };
@@ -52,13 +52,14 @@ describe("product API client", () => {
     expect(header(sent[0].init, CONTROL_TOKEN_HEADER)).toBe("tok");
   });
 
-  it("captures the request with its capability and proposes the template as a WORK_ROUTE approval", async () => {
-    const { sent, fetcher } = router({ "/control/work-requests": { work_request: { id: "r1", body: "{}" } }, "/control/approvals": { approval: { id: "a1" } } });
-    await createCapturedRequest(session, "p1", "檢查", "請檢查", "RUN_STATIC_ANALYSIS", "web-work-1", fetcher);
-    const plan = buildPlanTemplate({ projectId: "p1", requestId: "r1", rootGoalId: "goal-root:1", title: "檢查", text: "請檢查" });
-    await proposePlan(session, "p1", plan, "web-plan-1", fetcher);
-    expect(body(sent[0])).toEqual({ project_id: "p1", title: "檢查", body: "請檢查", idempotency_key: "web-work-1", requested_capability: "RUN_STATIC_ANALYSIS" });
-    expect(body(sent[1])).toEqual({ project_id: "p1", proposal_summary: plan.proposalSummary, subject: plan.subject, idempotency_key: "web-plan-1" });
+  it("asks for work once: the kind, its typed inputs and the key of this content", async () => {
+    const { sent, fetcher } = router({ "/control/projects/p1/work-requests": { run: { id: "r1", state: "WAITING_APPROVAL" } } });
+    const inputs = { documents: [{ document_id: "d1", version: 2 }] };
+    const { run } = await askForWork(session, "p1", { title: "檢查", text: "請檢查", work_kind: "DOCUMENT_TO_MARKDOWN", inputs }, "web-work-1", fetcher);
+    expect(run.state).toBe("WAITING_APPROVAL");
+    expect(sent.map((s) => [s.init.method, s.url])).toEqual([["POST", "/control/projects/p1/work-requests"]]);
+    expect(body(sent[0])).toEqual({ title: "檢查", text: "請檢查", work_kind: "DOCUMENT_TO_MARKDOWN", inputs, idempotency_key: "web-work-1" });
+    expect(header(sent[0].init, CSRF_HEADER)).toBe("csrf-1");
   });
 
   it("decides with the approval's version and a fresh key", async () => {
@@ -69,18 +70,14 @@ describe("product API client", () => {
     expect(body(sent[0]).idempotency_key).toMatch(/^web-approve-[0-9a-f]{24}$/);
   });
 
-  it("after approval creates the goal, the plan and the TaskLoop, then starts it, in that order", async () => {
-    const { sent, fetcher } = router({
-      "/control/task-goals": { task_goal: { id: "g1" } }, "/control/task-plans": { task_plan: { id: "t1" } },
-      "/control/loops/l1/start": { loop: { id: "l1", status: "RUNNING" } }, "/control/loops": { loop: { id: "l1", status: "READY" } },
-    });
-    const plan = buildPlanTemplate({ projectId: "p1", requestId: "r1", rootGoalId: "goal-root:1", title: "t", text: "x" });
-    const loop = await startApprovedPlan(session, { projectId: "p1", requestId: "r1", approvalId: "a1", plan }, fetcher);
-    expect(loop.status).toBe("RUNNING");
-    expect(sent.map((s) => s.url)).toEqual(["/control/task-goals", "/control/task-plans", "/control/loops", "/control/loops/l1/start"]);
-    expect(body(sent[0])).toMatchObject({ project_id: "p1", request_id: "r1", approval_id: "a1" });
-    expect(body(sent[1])).toMatchObject({ task_goal_id: "g1", approval_id: "a1", steps: plan.steps });
-    expect(body(sent[2])).toMatchObject({ task_goal_id: "g1", active_plan_id: "t1", approval_id: "a1", max_iterations: 4 });
+  it("starts, reads and asks again for a request by its id alone; the page sends no plan", async () => {
+    const { sent, fetcher } = router({ "/control/work-requests/r1/start": { run: { id: "r1", state: "STARTED", loop_id: "l1", loop_status: "RUNNING" } }, "/control/work-requests/r1": { run: { id: "r1" } } });
+    const { run } = await startRequest(session, "r1", fetcher);
+    expect(run).toMatchObject({ loop_id: "l1", loop_status: "RUNNING" });
+    await requestRun(session, "r1", fetcher);
+    await askAgain(session, "r1", fetcher);
+    expect(sent.map((s) => [s.init.method ?? "GET", s.url])).toEqual([["POST", "/control/work-requests/r1/start"], ["GET", "/control/work-requests/r1/run"], ["POST", "/control/work-requests/r1/plan"]]);
+    expect([body(sent[0]), body(sent[2])]).toEqual([{}, {}]);
   });
 
   it("loads the latest job's artifacts and verified texts as evidence", async () => {

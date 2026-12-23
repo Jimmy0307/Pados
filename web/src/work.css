@@ -20,3 +20,6 @@
   .work-setting { grid-template-columns: minmax(0, 1fr); }.work-item { padding: 12px; }.control-sidebar { padding: 14px; } }
 .control-access .control-row > .control-button { flex-shrink: 0; white-space: nowrap; }
 .control-main > .control-card + .control-card, .control-main > .control-card + .control-grid, .provider-card, .provider-rule + .control-grid { margin-top: 16px; }
+.kind-documents { display: grid; gap: 4px; max-height: 240px; overflow: auto; }.product-capabilities input[type="checkbox"] { display: inline; margin: 0 6px 0 0; width: auto; }.product-capabilities label { overflow-wrap: anywhere; }
+.kind-row { border-bottom: 1px solid #2a3851; padding-bottom: 8px; }.kind-row .work-fields { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }.product-capabilities { min-width: 0; }
+.goal-progress { accent-color: #5ec98f; height: 8px; width: 100%; }

@@ -4,9 +4,10 @@ import { useState, type FormEvent, type ReactElement } from "react";
 import { useT } from "./i18n";
 import { useFormatDate } from "./i18n/page-locale";
 import { goalForm, goalReady, goalText, type GoalForm } from "./goal-tasks";
+import { AchieveForm, GoalNumbers } from "./goal-achieve";
 import { Chip, Section } from "./product-ui";
 import type { GoalClient } from "./work-api";
-import type { Goal, GoalEvent, GoalPage, GoalText, GoalVersion } from "./work-types";
+import type { Goal, GoalEvent, GoalPage, GoalProgress, GoalText, GoalVersion } from "./work-types";
 import { codeText, Field, StaleNote, useAction, WorkFailed } from "./work-ui";
 
 type GoalFieldsProps = { form: GoalForm; onForm: (form: GoalForm) => void };
@@ -34,12 +35,13 @@ function GoalWords({ text }: { text: GoalText }): ReactElement {
 
 const shown = (goal: GoalText): string => [goal.objective, ...goal.desired_outcomes, ...goal.success_criteria, ...goal.constraints].join("\n");
 
-type GoalCardProps = { goal: Goal; client: GoalClient; onPage: (page: GoalPage) => void; onReload: () => void; onSessionLost?: (error: unknown) => void };
+type GoalCardProps = { goal: Goal; progress?: GoalProgress; client: GoalClient; onPage: (page: GoalPage) => void; onReload: () => void; onSessionLost?: (error: unknown) => void };
 
-export function GoalCard({ goal, client, onPage, onReload, onSessionLost }: GoalCardProps): ReactElement {
+export function GoalCard({ goal, progress, client, onPage, onReload, onSessionLost }: GoalCardProps): ReactElement {
   const t = useT();
   const action = useAction(onSessionLost);
   const [editing, setEditing] = useState(false);
+  const [closing, setClosing] = useState(false);
   const confirmed = goal.confirmed_version !== null;
   const draft = goal.status === "DRAFT";
   const send = (work: () => Promise<GoalPage>): Promise<boolean> => action.run(async () => { onPage(await work()); });
@@ -51,10 +53,14 @@ export function GoalCard({ goal, client, onPage, onReload, onSessionLost }: Goal
     {goal.closed && <p className="control-muted">{t("goal.note.closed")}</p>}
     {editing ? <GoalEditor goal={goal} busy={action.busy} onCancel={() => { setEditing(false); action.clear(); }}
       onSave={async (text, hash) => { if (await send(() => client.edit(text, hash))) setEditing(false); }} /> : <GoalWords text={goal} />}
+    {progress && <GoalNumbers progress={progress} />}
+    {closing && progress && !goal.closed && !draft && <AchieveForm goal={goal} progress={progress} busy={action.busy} onCancel={() => setClosing(false)}
+      onAchieve={(outcome, note, seen) => send(() => client.achieve(goal.content_hash, outcome, note, seen))} />}
     {Boolean(action.error) && <WorkFailed error={action.error} onRetry={() => { action.clear(); onReload(); }} />}
-    {!goal.closed && !editing && <div className="product-actions">
+    {!goal.closed && !editing && !closing && <div className="product-actions">
       {draft && <button className="control-button product-primary" type="button" disabled={action.busy} onClick={confirmGoal}>{t("goal.confirm")}</button>}
       <button className="control-button" type="button" disabled={action.busy} onClick={() => setEditing(true)}>{t(draft ? "goal.edit" : "goal.editNew")}</button>
+      {!draft && progress && <button className="control-button product-primary" type="button" disabled={action.busy || progress.runs_open > 0} onClick={() => setClosing(true)}>{t("achieve.open")}</button>}
       <button className="control-button" type="button" disabled={action.busy} onClick={archive}>{t(draft && confirmed ? "goal.archiveDraft" : "goal.archive")}</button>
     </div>}
     {goal.versions.length > 1 && <Versions versions={goal.versions} />}

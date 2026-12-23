@@ -85,16 +85,16 @@ function GoalView({ auth, onSessionLost, projectId, goalId, taskId, onTask, onBa
     <button className="control-button product-back" type="button" onClick={onBack}>{t("goals.back")}</button>
     {loaded.loading && !page && <Loading />}
     {Boolean(loaded.error) && <WorkFailed error={loaded.error} onRetry={loaded.reload} />}
-    {page && <><GoalCard goal={page.goal} {...shared} />
-      <TaskSection page={page} selectedId={taskId} onSelect={onTask} {...shared} />
+    {page && <><GoalCard goal={page.goal} progress={page.progress} {...shared} />
+      <TaskSection page={page} auth={auth} selectedId={taskId} onSelect={onTask} {...shared} />
       <GoalPlanPanel page={page} auth={auth} {...shared} />
       <GoalHistory events={page.history} /></>}
   </>;
 }
 
-type TaskSectionProps = { page: GoalPage; client: GoalClient; selectedId: string | null; onSelect: (taskId: string | null) => void; onPage: (page: GoalPage) => void; onReload: () => void; onOpenRun: (loopId: string) => void; onSessionLost?: (error: unknown) => void };
+type TaskSectionProps = { page: GoalPage; auth: ControlAuth; client: GoalClient; selectedId: string | null; onSelect: (taskId: string | null) => void; onPage: (page: GoalPage) => void; onReload: () => void; onOpenRun: (loopId: string) => void; onSessionLost?: (error: unknown) => void };
 
-function TaskSection({ page, client, selectedId, onSelect, onPage, onReload, onOpenRun, onSessionLost }: TaskSectionProps): ReactElement {
+function TaskSection({ page, auth, client, selectedId, onSelect, onPage, onReload, onOpenRun, onSessionLost }: TaskSectionProps): ReactElement {
   const t = useT();
   const action = useAction(onSessionLost);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
@@ -115,11 +115,11 @@ function TaskSection({ page, client, selectedId, onSelect, onPage, onReload, onO
           {task.subtasks > 0 && <small className="control-muted">{t("tasks.progress", { done: task.subtasks_done, total: task.subtasks })}</small>}</button>
         <span className={`work-chip work-chip-${task.state.toLowerCase()}`}>{t(`task.state.${task.state}`)}</span></li>)}</ul>
       {Boolean(action.error) && <WorkFailed error={action.error} onRetry={() => { action.clear(); onReload(); }} />}
-      {!goal.closed && <NewTask key={childOf ?? "top"} heading={parent ? t("tasks.newChild", { title: parent.title }) : t("tasks.new")} busy={action.busy} onCreate={create} onCancel={parent ? () => setChildOf(null) : undefined} />}
+      {!goal.closed && <NewTask key={childOf ?? "top"} auth={auth} projectId={goal.project_id} heading={parent ? t("tasks.newChild", { title: parent.title }) : t("tasks.new")} busy={action.busy} onCreate={create} onCancel={parent ? () => setChildOf(null) : undefined} />}
       {page.archived_tasks.length > 0 && <details className="product-audit" data-testid="archived-tasks"><summary>{t("tasks.archived", { count: page.archived_tasks.length })}</summary><ul className="product-doc-list">{page.archived_tasks.map((task) => <li key={task.id}><span>{task.title}</span>
         {!goal.closed && <button className="control-button" type="button" disabled={action.busy} aria-label={t("tasks.restoreNamed", { title: task.title })} onClick={() => restore(task.id, task.revision)}>{t("tasks.restore")}</button>}</li>)}</ul></details>}
     </Section>
-    {selected ? <TaskPanel key={selected.id} task={selected} tasks={tasks} client={client} locked={goal.closed} onPage={onPage} onReload={onReload} onSelect={onSelect} onAddChild={() => setChildOf(selected.id)} onOpenRun={onOpenRun} onSessionLost={onSessionLost} />
+    {selected ? <TaskPanel key={selected.id} auth={auth} projectId={goal.project_id} task={selected} tasks={tasks} client={client} locked={goal.closed} onPage={onPage} onReload={onReload} onSelect={onSelect} onAddChild={() => setChildOf(selected.id)} onOpenRun={onOpenRun} onSessionLost={onSessionLost} />
       : <Section title={t("task.panel")} testId="task-panel"><p className="control-muted">{t("tasks.selectHint")}</p></Section>}
   </div>;
 }

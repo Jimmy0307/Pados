@@ -7,7 +7,7 @@ import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONTROL_TOKEN_HEADER, controlFailure, controlRequest, createWorkRequest, decideApproval, decisionPrompt,
-  getApproval, WorkRequestPage, type ControlApproval } from "./control-actions";
+  getApproval, type ControlApproval } from "./control-actions";
 import { CSRF_HEADER, SAME_ORIGIN_COOKIES, authorizedInit, hasControlAuth, type SessionAuth } from "./control-auth";
 import { HttpError } from "./http";
 import { LocaleContext, translator } from "./i18n";
@@ -37,6 +37,7 @@ import {
   type IdentityView,
 } from "./identity";
 import { ControlAccessPanel, DeviceList, IdentityPage, type Identity } from "./identity-panel";
+import { WorkPage } from "./product-work";
 const en = translator("en");
 const zh = translator("zh-TW");
 
@@ -510,9 +511,10 @@ describe("what the Control Center shows", () => {
   });
 
   it("asks to pair or enter the token on a write page with nothing to write with", () => {
-    const html = renderEn(createElement(WorkRequestPage, { auth: "", projects: [], pairingOffered: true }));
+    const page = { auth: "", initialProjectId: null, resumeLoopId: null, onOpenProject: () => undefined };
+    const html = renderEn(createElement(WorkPage, { ...page, pairingOffered: true }));
     expect(html).toContain("Pair this browser or enter the control token first");
-    const legacy = renderEn(createElement(WorkRequestPage, { auth: "", projects: [] }));
+    const legacy = renderEn(createElement(WorkPage, page));
     expect(legacy).toContain("Enter the control token first");
   });
 });

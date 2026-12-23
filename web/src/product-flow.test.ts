@@ -5,8 +5,8 @@ import { describe, expect, it } from "vitest";
 import { HttpError } from "./http";
 import { DEFAULT_LOCALE, englishKeys, missingTranslations, translate } from "./i18n";
 import { RequestKeys,
-  CAPABILITY_OPTIONS, OPERATIONS, buildPlanTemplate, canMakePlan, candidateState, failureView, isStopped, loopPhase, markdownBlocks,
-  capabilityOptions, isDraftRun, isModelAnswer, parseDraft, parseProbeReport, rootGoalId, stepUpState,
+  canMakePlan, candidateState, failureView, isStopped, loopPhase, markdownBlocks,
+  isDraftRun, isKindRun, isModelAnswer, parseDraft, parseProbeReport, rootGoalId, stepUpState,
 } from "./product-flow";
 
 describe("i18n", () => {
@@ -36,40 +36,11 @@ describe("i18n", () => {
   });
 });
 
-describe("plan template", () => {
-  const plan = buildPlanTemplate({ projectId: "p1", requestId: "r1", rootGoalId: "goal-root:abc", title: "檢查文件連結", text: "請檢查連結" });
-
-  it("authorizes exactly one read-only markdown_reference_check step bound to the root goal", () => {
-    expect(plan.source).toBe("DETERMINISTIC_TEMPLATE");
-    expect(plan.subject).toEqual({ kind: "WORK_ROUTE", schema_version: "pados.approval-subject.v1", project_id: "p1", request_id: "r1",
-      actor: { surfaces: ["TASK_LOOP"], worker_types: ["DETERMINISTIC_TOOL"] }, operations: OPERATIONS, scope_version_ref: null, task_envelope_hash: null });
-    expect(OPERATIONS).toEqual([{ step_sequence: 1, capability_id: "RUN_STATIC_ANALYSIS", command_id: "markdown_reference_check", max_risk_level: "LOW" }]);
-    expect(plan.steps).toHaveLength(1);
-    expect(plan.steps[0]).toMatchObject({ sequence: 1, product_goal_id: "goal-root:abc", required_capability: "RUN_STATIC_ANALYSIS",
-      command_id: "markdown_reference_check", output_contract: { pados_capability_outcome: "pados.capability-outcome.v1" } });
-    expect(plan.risk).toBe("LOW");
-    expect(plan.prohibitedActions).toEqual(["merge", "push", "deploy"]);
-    expect(plan.proposalSummary).toMatch(/^Deterministic template \(no AI\)/);
-    expect(plan.goal.objective.length).toBeLessThanOrEqual(1000);
-  });
-
-  it("sends the summary to the local model only, with no command and no other capability", () => {
-    const summary = buildPlanTemplate({ projectId: "p1", requestId: "r1", rootGoalId: "goal-root:abc", title: "摘要", text: "一段文字" }, "SUMMARIZE");
-    expect(summary.subject).toMatchObject({ project_id: "p1", request_id: "r1", actor: { surfaces: ["TASK_LOOP"], worker_types: ["OLLAMA"] },
-      operations: [{ step_sequence: 1, capability_id: "SUMMARIZE", command_id: null, max_risk_level: "LOW" }] });
-    expect(summary.steps).toHaveLength(1);
-    expect(summary.steps[0]).not.toHaveProperty("product_goal_id"); // a model never declares the goal met
-    expect(summary.steps[0]).toMatchObject({ required_capability: "SUMMARIZE", preferred_worker_types: ["OLLAMA"] });
-    expect(summary.steps[0]).not.toHaveProperty("command_id");
-    expect(String(summary.steps[0].title).length).toBeLessThanOrEqual(200);
-  });
-
-  it("offers the summary only when the server reports a usable local model", () => {
-    const runnable = (rows: Parameters<typeof capabilityOptions>[0]) => capabilityOptions(rows).filter((o) => o.available).map((o) => o.id);
-    const model = { worker_type: "OLLAMA", availability: "AVAILABLE", capabilities: ["SUMMARIZE"] };
-    expect(runnable([model])).toEqual(["RUN_STATIC_ANALYSIS", "SUMMARIZE"]);
-    for (const rows of [null, [], [{ ...model, availability: "UNAVAILABLE" }], [{ ...model, availability: "DISABLED" }], [{ ...model, capabilities: [] }],
-      [{ ...model, worker_type: "CODEX_CLI" }]]) expect(runnable(rows)).toEqual(["RUN_STATIC_ANALYSIS"]);
+describe("run kinds", () => {
+  it("knows a run of registered kinds, and keeps the link check's own words", () => {
+    const plans = [{ id: "a", steps: [{ required_capability: "RUN_STATIC_ANALYSIS", command_id: "kind_eight_d_report" }] },
+      { id: "b", steps: [{ required_capability: "RUN_STATIC_ANALYSIS", command_id: "markdown_reference_check" }, { required_capability: "RUN_STATIC_ANALYSIS", command_id: "kind_eight_d_report" }] }];
+    expect(["a", "b", "c", undefined].map((plan) => isKindRun(plans, plan))).toEqual([true, false, false, false]);
   });
 
   it("knows a run that only drafted text", () => {
@@ -88,10 +59,6 @@ describe("plan template", () => {
     const answer = JSON.stringify({ result_summary: "not JSON although a schema was asked for" }, null, 2);
     for (const text of [answer, answer.slice(0, 40)]) expect(isModelAnswer(text)).toBe(true);
     for (const text of ['{"outcome": "COMPLETE"}', "3 files checked", "", null]) expect(isModelAnswer(text)).toBe(false);
-  });
-
-  it("offers only the deterministic check as runnable without asking the server", () => {
-    expect(CAPABILITY_OPTIONS.filter((o) => o.available).map((o) => o.id)).toEqual(["RUN_STATIC_ANALYSIS"]);
   });
 
   it("reads the captured envelope's root goal and nothing else", () => {
