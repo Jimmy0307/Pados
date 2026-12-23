@@ -517,6 +517,10 @@ class LlamaCppServerBackend:
                 "runtime_context_window": state.context_window, "measured_context_window": execution.context_window})
         return state.model_path, state.context_window, self._verified_artifact(backend_model, state.model_path)
 
+    def verify_served(self, backend_model: str, execution: ExecutionConfig) -> tuple[str | None, int, str]:
+        """(model path, window, digest) after checking the served model against the pin; for the streaming adapter."""
+        return self._verified_window(backend_model, execution)
+
     def _verified_artifact(self, backend_model: str, model_path: str | None) -> str:
         """The pinned manifest digest, returned only when the served file (inside ``artifact_root``) hashes to it."""
         pinned = self._pinned.get(backend_model)

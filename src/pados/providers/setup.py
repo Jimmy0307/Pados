@@ -35,9 +35,17 @@ MAX_SETUP_BYTES = 256 * 1024
 ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]{1,63}$")
 LOCAL_KINDS = ("ollama", "llama_cpp", "llama_cpp_native", "openai_compatible", "mlx_openai_compatible")
 GATEWAY_KIND = "enterprise_gateway"
+NATIVE_KIND = "llama_cpp_native"
 ProviderKind = Literal["ollama", "llama_cpp", "llama_cpp_native", "openai_compatible", "mlx_openai_compatible",
                        "enterprise_gateway"]
-Requirement = Literal["STRUCTURED_OUTPUT", "TEXT_SUMMARY"]
+Requirement = Literal["STRUCTURED_OUTPUT", "TEXT_SUMMARY", "TEXT_CHAT"]
+
+
+def loopback_port(endpoint: str | None) -> int | None:
+    """The port of an ``http://127.0.0.1:<port>`` endpoint, the only address PADOS starts a server on."""
+    match = re.fullmatch(r"http://(?:127\.0\.0\.1|localhost):(\d{2,5})/?", endpoint or "")
+    port = int(match.group(1)) if match else 0
+    return port if 1024 <= port <= 65_535 else None
 
 
 class SetupError(Exception):
@@ -56,6 +64,30 @@ class ResourceLimits(BaseModel):
     max_output_tokens: int = Field(default=1024, ge=1, le=32_768)
 
 
+class RuntimeLaunch(BaseModel):
+    """How PADOS starts this provider's own ``llama-server``: a closed set of options, no free-form flag.
+
+    It names a program to run, so only the terminal can write it (``pados runtime configure``); the HTTP API refuses
+    any change to it, with any credential."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    executable: str = Field(max_length=400)
+    model: str = Field(max_length=400)
+    context_tokens: int = Field(default=8192, ge=512, le=262_144)
+    gpu_layers: int | Literal["auto", "all"] = "auto"
+    cpu_moe_layers: int | None = Field(default=None, ge=0, le=512)
+    threads: int | None = Field(default=None, ge=1, le=256)
+    ready_timeout_seconds: int = Field(default=600, ge=5, le=3600)
+
+    @field_validator("executable", "model")
+    @classmethod
+    def local_file(cls, value: str) -> str:
+        if "\x00" in value or not Path(value).is_absolute() or value.startswith(("\\\\", "//")):
+            raise ValueError("PROVIDER_LAUNCH_PATH_MUST_BE_LOCAL_ABSOLUTE")
+        return value
+
+
 class ProviderSettings(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -72,6 +104,9 @@ class ProviderSettings(BaseModel):
     max_classification: DataClassification = DataClassification.PUBLIC
     limits: ResourceLimits = Field(default_factory=ResourceLimits)
     auth_env: str | None = None  # the NAME of an environment variable; resolved as secretref://env/<NAME>
+    # llama.cpp reports a file path but no digest. PADOS hashes the served file itself, only inside this directory.
+    artifact_root: str | None = Field(default=None, max_length=400)
+    launch: RuntimeLaunch | None = None
 
     @field_validator("auth_env")
     @classmethod
@@ -88,6 +123,17 @@ class ProviderSettings(BaseModel):
         if any(not re.fullmatch(r"\*|[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}", item) for item in value):
             raise ValueError("PROVIDER_PROJECT_ID_INVALID")
         return tuple(dict.fromkeys(value))
+
+    @model_validator(mode="after")
+    def native_fields(self) -> ProviderSettings:
+        if self.kind != NATIVE_KIND and (self.artifact_root is not None or self.launch is not None):
+            raise ValueError("PROVIDER_ARTIFACT_ROOT_ONLY_FOR_LLAMA_CPP_NATIVE")
+        if self.artifact_root is not None and ("\x00" in self.artifact_root
+                                               or not Path(self.artifact_root).is_absolute()):
+            raise ValueError("PROVIDER_ARTIFACT_ROOT_MUST_BE_ABSOLUTE")
+        if self.launch is not None and loopback_port(self.endpoint) is None:
+            raise ValueError("PROVIDER_LAUNCH_NEEDS_A_LOOPBACK_ENDPOINT")
+        return self
 
     @model_validator(mode="after")
     def kind_fields(self) -> ProviderSettings:
@@ -108,6 +154,11 @@ class ProviderSettings(BaseModel):
     @property
     def auth_ref(self) -> str | None:
         return f"secretref://env/{self.auth_env}" if self.auth_env else None
+
+    @property
+    def identity_root(self) -> str | None:
+        """Where the served model file may lie for its digest to be derived."""
+        return self.artifact_root or (str(Path(self.launch.model).parent) if self.launch is not None else None)
 
     def admits_project(self, project_id: str) -> bool:
         return "*" in self.project_ids or project_id in self.project_ids
@@ -203,3 +254,9 @@ def set_enabled(setup: ProvidersSetup, provider_id: str, enabled: bool) -> Provi
     if current is None:
         raise SetupError("PROVIDER_NOT_CONFIGURED", 404)
     return upsert(setup, current.model_copy(update={"enabled": enabled}))
+
+
+def remove(setup: ProvidersSetup, provider_id: str) -> ProvidersSetup:
+    if setup.get(provider_id) is None:
+        raise SetupError("PROVIDER_NOT_CONFIGURED", 404)
+    return setup.model_copy(update={"providers": tuple(p for p in setup.providers if p.provider_id != provider_id)})
