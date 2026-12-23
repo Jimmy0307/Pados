@@ -10,7 +10,7 @@ export type Label = { zh: string; en: string };
 export type KindChoice = { value: string; label: Label };
 export type KindColumn = { name: string; label: Label; choices: KindChoice[]; required: boolean; maximum: number };
 export type KindField = {
-  name: string; kind: "DOCUMENTS" | "TEXT" | "CHOICE" | "TABLE"; label: Label; maximum: number; help: Label | null; required: boolean;
+  name: string; kind: "DOCUMENTS" | "TEXT" | "CHOICE" | "TABLE" | "NUMBER"; label: Label; maximum: number; minimum?: number; help: Label | null; required: boolean;
   formats: string[]; choices: KindChoice[]; columns: KindColumn[];
 };
 export type WorkKindView = {
@@ -33,7 +33,7 @@ export const rowsOf = (value: KindValue | undefined): TableRow[] => Array.isArra
 /** What a new form starts with: the first choice, and one empty row in a table. */
 export function emptyInputs(kind: WorkKindView | undefined): KindInputs {
   return Object.fromEntries((kind?.inputs ?? []).map((field) =>
-    [field.name, field.kind === "CHOICE" ? field.choices[0]?.value ?? "" : field.kind === "TABLE" ? [emptyRow(field)] : field.kind === "TEXT" ? "" : []]));
+    [field.name, field.kind === "CHOICE" ? field.choices[0]?.value ?? "" : field.kind === "TABLE" ? [emptyRow(field)] : field.kind === "DOCUMENTS" ? [] : ""]));
 }
 
 /** A row counts when the person typed something; a chosen list value alone is not something typed. */
@@ -51,11 +51,17 @@ export function sentInputs(kind: WorkKindView | undefined, values: KindInputs): 
   return Object.fromEntries(found.filter(([, value]) => value.length > 0));
 }
 
+/** As the server reads it: plain digits, at most nine decimals, inside the range of the field. */
+export function numberReady(field: KindField, text: string): boolean {
+  return /^-?\d{1,12}(\.\d{1,9})?$/.test(text) && Number(text) >= (field.minimum ?? 0) && Number(text) <= field.maximum;
+}
+
 export function inputsReady(kind: WorkKindView | undefined, values: KindInputs): boolean {
   const sent = sentInputs(kind, values);
   return Boolean(kind) && (kind?.inputs ?? []).every((field) => {
     const value = sent[field.name];
     if (!value) return !field.required;
+    if (field.kind === "NUMBER") return typeof value === "string" && numberReady(field, value);
     return field.kind !== "TABLE" || rowsOf(value).every((row) => field.columns.every((column) => !column.required || Boolean(row[column.name])));
   });
 }

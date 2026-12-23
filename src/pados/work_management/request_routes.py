@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from pados.config import artifact_root
 from pados.enterprise.classification import DataClassification, parse_classification
+from pados.file_response import file_response
 from pados.loop import scope_authority
 from pados.project_knowledge.service import KnowledgeService
 from pados.work_kinds import registry
@@ -111,6 +112,4 @@ def register_request_routes(app: FastAPI, settings: Any, *, control_auth: Any, s
                 return {"file": outputs.read_output(session, artifact_root(settings), str(job_id), name)}
 
         found: outputs.OutputContent = run(_read)["file"]
-        return Response(found.data, media_type=found.media_type, headers={
-            "Content-Disposition": f'attachment; filename="{found.name}"', "X-Content-Type-Options": "nosniff",
-            "Cache-Control": "no-store", "X-PADOS-SHA256": found.sha256})
+        return file_response(found.name, found.media_type, found.sha256, found.data)

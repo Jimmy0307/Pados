@@ -8,6 +8,8 @@ const projectId = "11111111-1111-4111-8111-111111111111";
 const loopId = "22222222-2222-4222-8222-222222222222";
 const goalId = "33333333-3333-4333-8333-333333333333";
 const jobId = "44444444-4444-4444-8444-444444444444";
+// A hostile chart: the script and the outside picture must do nothing.
+const CHART = '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><script>window.top.document.title = "ran"</script><image href="http://127.0.0.1:9/x.png" width="1" height="1"/><rect width="80" height="40" fill="#257de0"/></svg>';
 type Row = Record<string, unknown>;
 
 class Server {
@@ -20,6 +22,7 @@ class Server {
   goalStatus = "ACTIVE";
   recovery: Row[] = [];
   runs: Row[] = [];
+  files = ["8d-report.md"];
 
   loop(): Row {
     return { id: loopId, project_id: projectId, status: this.loopStatus, current_iteration: 1, max_iterations: 4, request_id: requestId, active_plan_id: "plan-1", approval_id: "a-work" };
@@ -39,7 +42,7 @@ class Server {
     const answers: Record<string, unknown> = {
       [`/control/loops/${loopId}`]: { loop: this.loop(), driver: { drives: this.drives, state: this.drives ? "WAITING" : null, code: null } }, [`/control/loops/${loopId}/events`]: { events: [{ event_type: "LOOP_STARTED" }] },
       [`/control/loops/${loopId}/iterations`]: { iterations: [{ id: "i", iteration_number: 1, job_id: jobId, status: "DECIDED" }] }, [`/control/jobs/${jobId}/artifacts`]: { artifacts: [] },
-      [`/control/jobs/${jobId}/outputs`]: { outputs: [{ name: "8d-report.md", sha256: "c".repeat(64) }] }, [`/control/projects/${projectId}/work`]: work,
+      [`/control/jobs/${jobId}/outputs`]: { outputs: this.files.map((name) => ({ name, sha256: "c".repeat(64) })) }, [`/control/projects/${projectId}/work`]: work,
       [`/control/projects/${projectId}/documents`]: { documents: [], writable: true, truncated: false }, [`/control/projects/${projectId}/context-summary`]: { context: { memory_counts: [] } },
       [`/control/projects/${projectId}/messages`]: { messages: [] }, [`/control/projects/${projectId}/goals`]: { goals: [(this.goalPage().goal)] }, [`/control/projects/${projectId}/goals/${goalId}`]: this.goalPage(),
       "/control/runs": { loops: this.runs, jobs: [], truncated: false, silent_after_seconds: 600 }, "/control/factory-runs": { runs: [], truncated: false },
@@ -51,7 +54,9 @@ class Server {
   async answer(route: Route): Promise<void> {
     const request = route.request();
     const path = new URL(request.url()).pathname;
-    if (path.endsWith("/8d-report.md")) return route.fulfill({ body: "# 8D 報告\n\nD1 團隊", headers: { "Content-Type": "application/octet-stream" } });
+    if (path.endsWith("/8d-report.md")) return route.fulfill({ body: "# 8D 報告\n\nD1 團隊\n\n| 欄 | 平均 |\n| --- | --- |\n| \\<溫度\\> | 180.3 |\n", headers: { "Content-Type": "text/markdown; charset=utf-8", "X-PADOS-SHA256": "c".repeat(64) } });
+    if (path.endsWith("/chart-01.svg")) return route.fulfill({ body: CHART, headers: { "Content-Type": "image/svg+xml", "X-PADOS-SHA256": "c".repeat(64) } });
+    if (path.endsWith("/document.docx")) return route.fulfill({ body: Buffer.from("PK"), headers: { "Content-Type": "application/octet-stream" } });
     if (path.startsWith(`/control/work-requests/${requestId}`)) {
       if (path.endsWith("/start")) this.request = requestRun({ project_id: projectId, state: "STARTED", loop_id: loopId, loop_status: "RUNNING" });
       if (path.endsWith("/plan")) this.request = requestRun({ project_id: projectId });
@@ -102,8 +107,55 @@ test("a request is opened from its project, approved and started; the page then 
   expect(server.paths().filter((path) => path.endsWith("/step"))).toEqual([]);
   server.loopStatus = "COMPLETED";
   await expect(page.getByTestId("loop-status").locator("[data-code]")).toHaveAttribute("data-code", "COMPLETED", { timeout: 10_000 });
-  await page.getByTestId("run-output").getByRole("button", { name: "顯示文字" }).click();
-  await expect(page.getByTestId("output-text")).toContainText("D1 團隊");
+  await page.getByTestId("run-output").getByRole("button", { name: "檢視 8d-report.md" }).click();
+  await expect(page.getByTestId("file-viewer").getByTestId("markdown-preview")).toContainText("D1 團隊");
+});
+
+test("a report with a table, a chart and an Office file of a run, on a phone", async ({ page }) => {
+  const server = new Server();
+  server.files = ["8d-report.md", "chart-01.svg", "document.docx"];
+  server.loopStatus = "COMPLETED";
+  server.request = requestRun({ project_id: projectId, state: "STARTED", loop_id: loopId, loop_status: "COMPLETED" });
+  await open(page, server, "專案 Projects");
+  await openRequest(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "檢視 8d-report.md" }).click();
+  const viewer = page.getByTestId("file-viewer");
+  await expect(viewer.getByRole("columnheader", { name: "平均" })).toBeVisible();
+  await expect(viewer.getByRole("cell", { name: "<溫度>" })).toBeVisible();
+  await viewer.getByRole("button", { name: "關閉" }).click();
+  const title = await page.title();
+  await page.getByRole("button", { name: "檢視 chart-01.svg" }).click();
+  const chart = viewer.getByRole("img", { name: "chart-01.svg" });
+  await expect.poll(() => chart.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(80);
+  await expect(chart).toHaveAttribute("src", /^data:image\/svg\+xml/);
+  expect(await page.title()).toBe(title);
+  await viewer.getByRole("button", { name: "關閉" }).click();
+  await expect(page.getByRole("button", { name: "檢視 document.docx" })).toHaveCount(0);
+  const saved = page.waitForEvent("download");
+  await page.getByRole("button", { name: "儲存檔案 document.docx" }).click();
+  expect((await saved).suggestedFilename()).toBe("document.docx");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("a pasted table and a number go to the server, and a refusal names the cell", async ({ page }) => {
+  const server = new Server();
+  await open(page, server, "工作需求 → 執行");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator("select[name=project]").selectOption(projectId);
+  await page.locator("select[name=work-kind]").selectOption("FCM_SIMULATION");
+  const plan = page.getByRole("button", { name: "產生計畫", exact: true });
+  await page.locator("textarea[name=input-table]").fill("\tA\tB\nA\t0\t0.5\nB\t\t0");
+  await page.locator("input[name=input-rounds]").fill("5000");
+  await expect(plan).toBeDisabled();
+  await page.locator("input[name=input-rounds]").fill("50");
+  await page.unroute("**/control/projects/*/work-requests");
+  await page.route("**/control/projects/*/work-requests", (route) => { server.writes.push(route.request()); return route.fulfill({ status: 422, json: { detail: "TABLE_VALUE_MISSING: B3" } }); });
+  await plan.click();
+  await expect(page.getByText("有儲存格是空的。", { exact: false })).toBeVisible();
+  await expect(page.getByTestId("refusal-detail")).toHaveText("B3");
+  expect(server.writes[0].postDataJSON()).toMatchObject({ work_kind: "FCM_SIMULATION", inputs: { rounds: "50" } });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
 test("an open page steps the run only when the server says that it does not", async ({ page }) => {

@@ -118,7 +118,7 @@ function EvidencePanel({ auth, loopId, completed }: { auth: ControlAuth; loopId:
       <ul>{report.broken.map((item) => <li key={`${item.file}->${item.target}`}><code>{t("work.evidence.brokenItem", item)}</code></li>)}</ul></div>}
     {report && report.filesChecked !== null && report.broken.length === 0 && !report.error && <Completed message={t("work.evidence.none", { count: report.referencesChecked ?? 0, files: report.filesChecked ?? 0 })} />}
     {!completed && stopped && <p className="control-muted" data-testid="stop-reason">{t("outputs.reason", { reason: codeText(t, "error", stopped) })}</p>}
-    {report?.error && <Blocked message={codeText(t, "error", report.error)} />}
+    {report?.error && <Blocked message={[codeText(t, "error", report.error), report.where].filter(Boolean).join(" ")} />}
     {evidence.data?.stderr && report?.filesChecked === null && <details className="product-receipts"><summary>{t("outputs.report")}</summary><pre className="product-pre" data-testid="tool-report">{evidence.data.stderr.content}</pre></details>}
     {evidence.data && <details className="product-receipts" open><summary>{t("work.evidence.receipts")}</summary>
       <p className="control-muted">{t("work.evidence.job", { id: shortId(evidence.data.jobId) })} · {t("work.evidence.integrity", { integrity: (evidence.data.stderr || evidence.data.stdout)?.integrity || "—" })}</p>
