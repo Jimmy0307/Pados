@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
+import psutil
 import pytest
 from factory_support import git, make_repository, plan, task
 
@@ -105,3 +106,32 @@ def test_a_level_raised_while_the_server_was_down_sends_nothing_after_the_restar
     until(lambda: control.read(made.journal.directory).code is not None)
     wish = control.read(made.journal.directory)
     assert (wish.wanted, wish.code, made.journal.state()["agent_calls"]) == (control.NONE, "PROJECT_LEVEL_RAISED", 0)
+
+
+def test_nothing_survives_a_server_that_is_killed(tmp_path: Path, fakes: Path) -> None:
+    repository, root = make_repository(tmp_path / "repo"), tmp_path / "home" / "factory"
+    made, approved = Factory(root / RUN, Settings(_env_file=None)), plan(repository, task("one", "a.py"), python=PYTHON)
+    made.start(approved, approved_digest=approved.digest, approved_by="test")
+    (fakes / "SLOW").touch()
+    control.want(made.journal.directory, control.RUN)
+    server = subprocess.Popen([sys.executable, str(Path(__file__).with_name("server_to_kill.py")), str(root)], stdin=subprocess.DEVNULL)
+    below: list[psutil.Process] = []
+    try:
+        until(lambda: (fakes / "WORKING").exists() or (control.read(made.journal.directory).code is not None))
+        if (code := control.read(made.journal.directory).code) in NO_SANDBOX:
+            pytest.skip(f"this host cannot provide the sandbox: {code}")
+        assert code is None
+        killed = psutil.Process(int((root / "server.pid").read_text(encoding="utf-8")))
+        below = killed.children(recursive=True)
+        assert any("fake_agents.py" in " ".join(item.cmdline()) for item in below)
+        killed.kill()  # no lifespan, no goodbye
+        _, alive = psutil.wait_procs(below, timeout=60)
+        assert alive == []
+    finally:
+        for item in below:
+            if item.is_running():
+                item.kill()
+        server.kill()
+        server.wait(10)
+    assert made.journal.state()["tasks"]["one"]["status"] in ("PENDING", "WORKING")
+    assert control.read(made.journal.directory).wanted == control.RUN  # the next server goes on
