@@ -9,6 +9,7 @@ import { loadEvidence } from "./product-api";
 import { useLoad } from "./product-load";
 import { Disabled, Empty, Loading, Section } from "./product-ui";
 import { RunActions } from "./run-actions";
+import { SoonScheduled } from "./schedule-view";
 import { factoryRun, factoryRuns, liveRuns } from "./work-api";
 import type { FactoryRun, RunRow } from "./work-types";
 import { codeText, PageTitle, WorkFailed, type Access } from "./work-ui";
@@ -16,7 +17,7 @@ import { ServerText, StatusLabel } from "./status-label";
 
 export const REFRESH_MS = 5000;
 
-type MonitorPageProps = Access & { onOpenRequest: (projectId: string, requestId: string) => void; onOpenRun: (projectId: string, loopId: string) => void; onOpenGoal: (projectId: string, goalId: string) => void };
+type MonitorPageProps = Access & { onSchedules: () => void; onOpenRequest: (projectId: string, requestId: string) => void; onOpenRun: (projectId: string, loopId: string) => void; onOpenGoal: (projectId: string, goalId: string) => void };
 
 /** Read again every few seconds, only while the page is visible. */
 export function useRefresh(reload: () => void, active: boolean): void {
@@ -27,7 +28,7 @@ export function useRefresh(reload: () => void, active: boolean): void {
   }, [reload, active]);
 }
 
-export function MonitorPage({ auth, onSessionLost, onOpenRequest, onOpenRun, onOpenGoal }: MonitorPageProps): ReactElement {
+export function MonitorPage({ auth, onSessionLost, onSchedules, onOpenRequest, onOpenRun, onOpenGoal }: MonitorPageProps): ReactElement {
   const t = useT();
   const allowed = hasControlAuth(auth);
   const [live, setLive] = useState(true);
@@ -51,6 +52,7 @@ export function MonitorPage({ auth, onSessionLost, onOpenRequest, onOpenRun, onO
       {open.map(row)}
       {runs.data?.truncated && <p className="control-muted">{t("map.truncated")}</p>}
     </Section>
+    <SoonScheduled auth={auth} onSessionLost={onSessionLost} onSchedules={onSchedules} onOpenRequest={onOpenRequest} />
     <Section title={t("monitor.factory")} testId="monitor-factory"><p className="control-muted">{t("monitor.factory.detail")}</p>
       {Boolean(factory.error) && <WorkFailed error={factory.error} onRetry={factory.reload} />}
       {factory.data && !factory.data.runs.length && <Empty messageKey="monitor.factory.none" />}
