@@ -71,7 +71,17 @@ Restore a readable backup only from a place that nobody else can write to. An en
    is. A project folder that was empty is empty again; project folders that you keep elsewhere are still named at their
    old place, so on the same computer both installations would work in them. Run `pados doctor`, start PADOS, and look at a few projects before you delete anything old. Models have to be
    registered and authorized again on this computer.
-5. A backup made before this release has no record of where its files lay. It still restores, but evidence and project
+   Or let PADOS do this step: add `--activate` to the command. It changes exactly these lines, keeps the old file as
+   `pados.env.before-<suffix>`, and prints a checklist of what is left for you. Rename that file back to undo it.
+5. What does **not** move, on purpose, because it is a permission or a secret of one computer. Do it again on the new one:
+
+   | What | How |
+   |---|---|
+   | Keys and passwords | Put them into the environment again; the checklist names the variables, never a value |
+   | Paired browsers, sign-ins, phone access | Pair again |
+   | Models | `pados model register`, `pados model authorize` |
+   | Devices | `pados node add`, `pados node authorize` |
+6. A backup made before this release has no record of where its files lay. It still restores, but evidence and project
    folders open only when they lie at their old place.
 
 Restoring is possible only in a terminal. It needs PADOS stopped, it decides which data is current, and the key should not

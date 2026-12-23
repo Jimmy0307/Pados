@@ -10,7 +10,7 @@
 - **Identity.** `node_id = "lcn-" + sha256("pados-lcn-identity\n" + identity_key)[:20]`. The 32-byte identity key is generated once and persisted with mode 0600 in the node's state dir, so the id is stable across restarts and independent of hostname or IP.
 - **Proof.** `/health` and `/capabilities` accept `?nonce=`. The node returns `identity_proof = HMAC-SHA256(credential, "pados-node-identity\n{node_id}\n{nonce}")`. PADOS requires `node_id == registration.node_id` **and** a valid proof; a reachable host with the right name is not enough.
 - **Job records.** Each record carries `record_mac = HMAC-SHA256(credential, "pados-node-record\n" + canonical(record without record_mac))`.
-- **Future.** Asymmetric node keys (Ed25519) are planned; the `cryptography` package is not a current PADOS dependency.
+- **TLS.** `pados node init` makes a self-signed certificate. The join code carries it, and PADOS accepts exactly that certificate (`NODE_CERTIFICATE_MISMATCH` otherwise). Plain HTTP is accepted on loopback only.
 
 ## Endpoints
 
@@ -44,6 +44,7 @@
 `QUEUED → RUNNING → SUCCEEDED | FAILED | CANCELLED | TIMED_OUT`
 
 - A timeout or cancel that arrives while a backend call is in flight discards the late result.
+- `INTERRUPTED` (terminal, `NODE_RESTARTED`): the node was restarted during the job. A journal in the state dir holds the content-free record of each admitted request, so a restarted node answers for an old `request_id` with its outcome or with this state. It never starts it again.
 - This is local execution state only; there is no project or task model on the node.
 
 ## PADOS verification (all fail closed)

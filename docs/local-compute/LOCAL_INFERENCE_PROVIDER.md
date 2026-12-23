@@ -21,6 +21,10 @@
 
 Backend response text is never propagated.
 
+**A server on another computer.** PADOS on the home computer calls model servers at loopback addresses only. A server at a
+LAN address can be saved as a connection, and the page says at once that nothing can use it. Make that computer a device
+instead: [ADD_A_SECOND_COMPUTER.md](ADD_A_SECOND_COMPUTER.md).
+
 ## Model identity
 
 - Canonical: `model_id = <backend_id>/<backend_model>@<digest|version>`.
@@ -67,6 +71,8 @@ headroom) and measured evidence satisfy the operator's `CapabilityRequirement` f
 It carries no prompt or output text.
 
 ## Product-loop integration
+
+`PADOS_PRODUCT_LOOP_PROVIDER=COMPUTE_NODE` selects it (through `DeviceProductMaker`, which takes the devices that you authorized for the project).
 
 `LocalComputeNodeMaker(approved_root, provider)` is a Direct Maker for `ProductLoopService`. It:
 

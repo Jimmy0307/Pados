@@ -243,6 +243,10 @@ Route classification (kept in step with `scopes.py`; 57 `control_auth` routes af
 | POST | `/control/providers/{provider_id}/enable` | allowed | **denied** | Lifts a restriction the operator set; control token (CLI) only. Disable stays available to sessions |
 | POST | `/control/providers/{provider_id}/disable` | allowed | allowed | Narrows |
 | PUT | `/control/providers/{provider_id}` | allowed | **denied** | Operator configuration that can repoint a runtime endpoint or a gateway contract; control token (CLI) only |
+| GET | `/control/devices` | allowed | allowed | Devices read: state, capabilities, authorization and work; never a credential |
+| POST | `/control/devices/{node_id}/check` | allowed | allowed | Asks the device for its state |
+| POST | `/control/devices/{node_id}/revoke` | allowed | allowed | Narrows. Adding and authorizing have no route: terminal only |
+| POST | `/control/devices/rule` | allowed | allowed | Chooses among devices that the owner already authorized for the project |
 | GET | `/control/jobs/{job_id}/artifacts/{artifact_type}/content` | allowed | allowed | Evidence read: bounded text, only while its SHA-256 matches the receipt |
 | GET | `/control/projects/{project_id}` | allowed | allowed | Control Center read |
 | GET | `/control/projects/{project_id}/activity` | allowed | allowed | Control Center read |

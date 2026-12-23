@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+### Second computer
+
+- **Devices.** `pados node init`, `add`, `authorize`, `revoke`, `remove`, `list` and the page **裝置 (Devices)**: add another
+  computer without editing JSON, see its models, measured RAM/VRAM and last contact, and let it work for named projects.
+  Authorizing needs a terminal on the home computer. See `docs/local-compute/ADD_A_SECOND_COMPUTER.md`.
+- Approved **summarize** steps can run on a device, by a rule per project that explains itself. `CONFIDENTIAL` and
+  `RESTRICTED` work stays at home. `PADOS_PRODUCT_LOOP_PROVIDER=COMPUTE_NODE` uses a device for the product loop.
+- **Lost connection:** the page says 連線中斷，等待裝置, PADOS asks again for the same request, and one result is recorded. A
+  device that was restarted reports `INTERRUPTED`; PADOS never repeats such work by itself. Waiting work can be cancelled.
+- **Changed:** a device is reached with TLS and its own pinned certificate. Plain HTTP is refused beyond this computer, so a
+  device of an earlier version at a LAN address must be set up again with `pados node init` and `pados node add`.
+- A model server at a LAN address is now marked as not usable when it is added; it was saved without a word and never called.
+- **Remote console:** a task from the phone becomes a draft goal at home. Tabs for jobs and projects. **Changed:** an actor
+  with `may_control_jobs` can now really pause and cancel an approved run; before, that was refused for every run. Resuming
+  is possible only at home.
+- `pados restore --activate` switches an installation to what was restored and lists what is left to do by hand.
+- `scripts/acceptance/device_acceptance.py` and `docs/operations/DEVICE_ACCEPTANCE_RUNBOOK.md` for two physical computers.
+  Not yet done with real hardware, and exo was not tested either: `NOT_LIVE_VALIDATED`.
+
 ### Installed package
 
 - **Fixed:** an installation had no proof database, so no plan could be submitted, approved or run. `pados init` now makes

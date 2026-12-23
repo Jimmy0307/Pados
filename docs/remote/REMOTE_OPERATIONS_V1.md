@@ -165,10 +165,24 @@ state and refuses with:
 
 ## Job control
 
-Product-loop runs are bounded and synchronous, so the live backend reports
+An approved run of a goal (`loop:<id>`) can be paused while it is running and can be cancelled, by an actor with
+`may_control_jobs` for its project. This goes through the same functions as the buttons at home. It **cannot be resumed
+remotely** (`RESUME_UNSUPPORTED`): a paused run goes on only at the home computer. Before this release the same actors got
+`PAUSE_UNSUPPORTED` for every run, so set `may_control_jobs` to `false` for an actor that should only read.
+
+Product-loop runs are bounded and synchronous, so for them the live backend reports
 `PAUSE_UNSUPPORTED` / `CANCEL_UNSUPPORTED` rather than pretending. When a backend
 does support cancellation, it moves through `CANCEL_REQUESTED -> CANCEL_ACKNOWLEDGED -> CANCEL_COMPLETED`.
 A client disconnect never cancels a job.
+
+## What a remote task becomes at home
+
+`START_TASK` creates a work request and, in the same transaction, a **draft goal**. Nothing runs. The owner completes the
+draft at home, makes a plan and approves it. The same intent sent twice gives one draft and never overwrites an edited one.
+Text that a goal refuses stays in the work request only.
+
+The console then shows, for each task: the state of the draft, who works on it (worker id, capability, state), artifacts and
+evidence as id, kind and digest, and receipt digests. It never shows a result text, a path or a prompt.
 
 ## Evidence
 
