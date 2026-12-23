@@ -5,13 +5,14 @@ from __future__ import annotations
 
 from typing import Annotated, Any, cast
 
-from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 
 from pados.local_request import is_local_request
 from pados.config import Settings
+from pados.file_response import file_response
 
-from . import operator
+from . import operator, staged_files
 
 # The id routes name no project in their path, so the asking project is a required query parameter: a batch, document,
 # page or evidence id of another project answers exactly like one that does not exist.
@@ -42,8 +43,12 @@ def _local_only(request: Request, settings: Settings) -> None:
 
 
 def _call(function: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
+    return cast(dict[str, Any], _guarded(function, *args, **kwargs))
+
+
+def _guarded(function: Any, *args: Any, **kwargs: Any) -> Any:
     try:
-        return cast(dict[str, Any], function(*args, **kwargs))
+        return function(*args, **kwargs)
     except operator.OperatorError as exc:
         raise HTTPException(
             status_code=exc.status_code,
@@ -113,6 +118,13 @@ def register_corpus_routes(
     def batch(batch_id: str, project_id: ProjectScope, request: Request) -> dict[str, Any]:
         guard(request)
         return _call(operator.get_batch, project_id, batch_id)
+
+    @app.get("/api/corpus/batches/{batch_id}/file", dependencies=content)
+    def batch_file(batch_id: str, project_id: ProjectScope, request: Request,
+                   path: Annotated[str, Query(min_length=1, max_length=400)]) -> Response:
+        guard(request)
+        name, sha256, data = _guarded(staged_files.staged_file, project_id, batch_id, path)
+        return file_response(name, "application/pdf", sha256, data)
 
     @app.post("/api/corpus/batches/{batch_id}/scan")
     def scan_batch(batch_id: str, project_id: ProjectScope, request: Request) -> dict[str, Any]:

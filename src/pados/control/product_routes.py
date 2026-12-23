@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Annotated, Any
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.exc import DataError, NoResultFound
@@ -33,10 +33,11 @@ from sqlalchemy.orm import Session
 
 from pados.config import artifact_root
 from pados.control import project_documents as documents
-from pados.control import product_projects, resource_summary, work_projection
+from pados.control import artifact_files, product_projects, resource_summary, work_projection
 from pados.control import service as control_service
 from pados.control.product_errors import ProductControlError, require_uuid
 from pados.control.project_setup import ensure_local_proof_scope
+from pados.file_response import file_response
 from pados.logging_config import get_logger
 
 DOCUMENT_EVENT = "PROJECT_DOCUMENT_WRITTEN"
@@ -519,3 +520,15 @@ def register_product_control_routes(app: FastAPI, settings: Any, *, control_auth
             return {"status": "ok", "artifact": artifact}
 
         return run(_content)
+
+    # The recorded file itself, for the artifact viewer: same checks, larger limit, never shown by the browser on its own.
+    @app.get("/control/jobs/{job_id}/artifacts/{artifact_type}/file")
+    def control_job_artifact_file(job_id: str, artifact_type: str, _: ControlAuth,
+                                  sha256: Annotated[str | None, Query(max_length=64)] = None) -> Response:
+        def _file() -> artifact_files.ArtifactFile:
+            checked = require_uuid(job_id)
+            with session_scope(settings) as session:
+                return artifact_files.read_artifact_file(session, artifact_root(settings), checked, artifact_type, sha256)
+
+        found = run(_file)
+        return file_response(found.name, found.media_type, found.sha256, found.data)

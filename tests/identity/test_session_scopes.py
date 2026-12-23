@@ -99,7 +99,8 @@ def test_the_allowlist_is_only_get_and_post_of_the_control_center_contract() -> 
     corpus = {path for _, path in SESSION_ALLOWED if path.startswith("/api/")}
     assert corpus == {"/api/projects/{project_id}/corpus/documents", "/api/projects/{project_id}/corpus/search",
                       "/api/corpus/documents/{document_id}", "/api/corpus/documents/{document_id}/versions",
-                      "/api/corpus/documents/{document_id}/pages/{page_number}", "/api/corpus/evidence/{evidence_span_id}"}
+                      "/api/corpus/documents/{document_id}/pages/{page_number}", "/api/corpus/evidence/{evidence_span_id}",
+                      "/api/corpus/batches/{batch_id}/file"}
     assert all(path.startswith(("/control/", "/memory/search")) for _, path in SESSION_ALLOWED if path not in corpus)
     assert ("GET", "/memory/search") in SESSION_ALLOWED
     assert not any(path.startswith("/memory/facts") for _, path in SESSION_ALLOWED)
@@ -109,6 +110,7 @@ def test_the_allowlist_is_only_get_and_post_of_the_control_center_contract() -> 
                 ("GET", "/control/projects/{project_id}/documents/content"),
                 ("GET", "/control/projects/{project_id}/work"),
                 ("GET", "/control/jobs/{job_id}/artifacts/{artifact_type}/content"),
+                ("GET", "/control/jobs/{job_id}/artifacts/{artifact_type}/file"),
                 ("GET", "/control/projects/{project_id}/work-map"), ("GET", "/control/resources"),
                 ("GET", "/control/providers"), ("GET", "/control/providers/{provider_id}"),
                 ("POST", "/control/providers/{provider_id}/diagnostics"),

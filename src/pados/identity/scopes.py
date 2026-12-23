@@ -31,6 +31,7 @@ RouteKey = tuple[str, str]
 # What a paired browser may call (the Control Center's own needs). Grouped by surface; keep each list sorted.
 _SESSION_READS: Final[tuple[str, ...]] = (
     # The corpus workspace's document reads: the same text the knowledge routes below give a paired browser.
+    "/api/corpus/batches/{batch_id}/file",  # one staged PDF of the project, to look at it before it is authorized
     "/api/corpus/documents/{document_id}",
     "/api/corpus/documents/{document_id}/pages/{page_number}",
     "/api/corpus/documents/{document_id}/versions",
@@ -51,6 +52,7 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/jobs/{job_id}",
     "/control/jobs/{job_id}/artifacts",
     "/control/jobs/{job_id}/artifacts/{artifact_type}/content",  # digest-verified evidence text, read only
+    "/control/jobs/{job_id}/artifacts/{artifact_type}/file",  # the same evidence as a file; a worker's handoff is refused
     "/control/loops",
     "/control/loops/{loop_id}",
     "/control/loops/{loop_id}/events",
