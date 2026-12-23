@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Search by meaning
+
+- An installed PADOS can now search project knowledge by meaning, in Traditional Chinese and English:
+  `pados model embedding status | install | remove`. The engine and the model are an optional download of 344 MiB on Windows
+  (358 MiB on Linux), not part of the package. The command shows files, sizes, sources and licences and asks first. It
+  downloads only pinned files, checks their SHA-256, goes on after an interruption, and also installs from a folder.
+- The model is now `snowflake-arctic-embed-m-v2.0` (Apache-2.0) instead of an English-only one. **Existing vectors are not
+  used any more:** install the new model and choose Reindex. The Knowledge page offers it. No database migration.
+- A model that fails during a search no longer ends it with an error; the search goes on by keyword and says why. A search
+  no longer waits for a whole import that is being indexed.
+
 ### Installed package
 
 - **Fixed:** an installation had no proof database, so no plan could be submitted, approved or run. `pados init` now makes

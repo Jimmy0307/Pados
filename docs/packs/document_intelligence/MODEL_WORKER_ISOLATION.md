@@ -178,6 +178,33 @@ capability.
 **Before any default-on proposal:** Windows network isolation (A or B) is in place, the pin finding above is
 resolved, and the owner accepts the residual table.
 
+## Owner decision: the embedding of project knowledge (OPEN, 2026-12-24)
+
+Search by meaning is now installable (`pados model embedding install`), so more computers will run the embedding model. It
+runs **inside the PADOS process**, as before. It is not contained.
+
+What limits it there, without the worker:
+
+- The engine (ONNX Runtime, Tokenizers, NumPy) and the model come from pinned addresses and are checked by SHA-256. The
+  engine's files are hashed again before the first import, and the bytes of the model that are loaded are the ones hashed.
+- The model is a graph and a tokenizer file. No Python code of a model is loaded or run.
+- CPU provider only, at most 4 threads and half of the processors, at most 4 windows of 512 tokens at a time, texts of at
+  most 2000 characters, one computation at a time, 120 seconds for each batch.
+- The model is not loaded when less than 1536 MiB is free. A failure is a closed code, and search goes on by keyword.
+
+What the worker would add: a memory ceiling that the kernel enforces, a crash of the native code that ends the worker and
+not PADOS, an empty environment, and no socket on Linux.
+
+What stays open on Windows with the worker: native code inside the worker can still open a socket, or ask another process
+over COM or RPC ("Network isolation", option C). A default-on worker therefore needs the owner's acceptance of that
+residual, or option A or B first.
+
+After the acceptance the change is one argument: `PinnedModels.embedder` in `src/pados/packs/knowledge/provider.py` passes
+`subprocess_factory(...)` as `factory` instead of `_factory(component)`. Three things belong to the same change:
+`test_di_worker_default_off.py`, which pins today's default, has to be changed with the owner's approval; the worker has to
+know the `onnx` engine and find its folder; and the headroom above has to be measured again, because this model needs
+about 1.3 GiB at its peak.
+
 ## Evidence
 
 - `tests/packs/document_intelligence/test_di_worker_isolation.py`:

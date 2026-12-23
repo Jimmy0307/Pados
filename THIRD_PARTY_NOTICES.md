@@ -96,6 +96,19 @@ separately installed programs or services and keep their own licenses. Some are 
 the pack metadata as "license review required"). Model weights carry model-specific licenses that PADOS records
 but does not grant.
 
+### Search by meaning (downloaded only by `pados model embedding install`)
+
+Not part of any PADOS package. The command shows these files and licences and asks before it downloads them from their
+publishers; each file is checked by SHA-256. The licence files of the packages stay in the installed folder, and
+`embedding.sbom.cdx.json` next to it is the inventory (CycloneDX).
+
+| Component | Version | Licence | Source |
+|---|---|---|---|
+| ONNX Runtime | 1.32.0 | MIT | PyPI |
+| Tokenizers | 0.23.3 | Apache-2.0 (declared in the package's metadata; its wheel contains no licence file) | PyPI |
+| NumPy | 2.5.5 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0; the wheel also embeds OpenBLAS (BSD-3-Clause) and GCC runtime libraries (GPL-3.0 with the GCC Runtime Library Exception), see its licence files | PyPI |
+| snowflake-arctic-embed-m-v2.0, int8 ONNX | revision `95c2741480856aa9666782eb4afe11959938017f` | Apache-2.0 | Hugging Face, `Snowflake/snowflake-arctic-embed-m-v2.0` |
+
 ## Development and build only (not shipped)
 
 These include 190+ MIT and other permissive packages, plus:
