@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import os
 import re
 import secrets
 from collections.abc import Mapping
@@ -31,6 +30,7 @@ from urllib.parse import urlencode
 import httpx
 
 from pados.config import Settings
+from pados.enterprise.secrets import service_environment
 from pados.identity.actor_sessions import ActorSessions, IssuedActorSession
 from pados.identity.actors import ActorBinding, ActorDirectory, load_actor_directory
 from pados.identity.audit import AuditEvent, EventType
@@ -105,7 +105,7 @@ class OidcRuntime:
     def __init__(self, settings: Settings, *, transport: httpx.BaseTransport | None = None,
                  environ: Mapping[str, str] | None = None) -> None:
         self.settings = settings
-        self.environ = environ if environ is not None else os.environ
+        self.environ = environ if environ is not None else service_environment()
         self.http = build_http_client(transport)
         self._clients: dict[str, ProviderClient] = {}
         self.config: OidcConfig | None = None

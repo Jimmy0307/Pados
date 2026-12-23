@@ -19,7 +19,6 @@ only the NAME of an auth environment variable and whether it is set.
 from __future__ import annotations
 
 import hashlib
-import os
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -45,6 +44,7 @@ from pados.compute_node.manifest import NodeCapability
 from pados.compute_node.registry import NodeRegistration, NodeRegistry
 from pados.config import Settings
 from pados.enterprise.classification import DataClassification
+from pados.enterprise.secrets import environment_secret_present
 from pados.local_intelligence.benchmark import normalize_digest
 from pados.local_intelligence.catalog_store import CatalogStoreError, ModelCatalogStore
 from pados.local_intelligence.declared_identity import declare_identity
@@ -149,7 +149,7 @@ def detected_default(settings: Settings) -> ProviderSettings:
 
 
 def env_present(name: str | None) -> bool | None:
-    return None if name is None else bool(os.environ.get(name))
+    return None if name is None else environment_secret_present(name)
 
 
 class ProviderDiagnostics:

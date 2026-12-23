@@ -73,7 +73,20 @@ def _token_file(explicit: Path | None) -> Path:
     _fail("CONTROL_TOKEN_FILE_NOT_FOUND")
 
 
+def _stored_control_value() -> str | None:
+    """The token of an installation that keeps it in the operating system's credential store."""
+    from pados.install import control_token, credentials
+
+    home = credentials.installed_home()
+    try:
+        return control_token.stored(home) if home else None
+    except credentials.CredentialError:
+        return None
+
+
 def _control_value(explicit: Path | None) -> str:
+    if explicit is None and (kept := _stored_control_value()):
+        return kept
     try:
         value = _token_file(explicit).read_text(encoding="utf-8").strip()
     except OSError:

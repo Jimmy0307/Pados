@@ -74,21 +74,56 @@ class SecretValue:
     __str__ = __repr__
 
 
+def _stored_value(name: str) -> str | None:
+    from pados.install.credentials import stored_environment_value  # local import: only an installation has a store
+
+    return None if reserved_env_name(name) else stored_environment_value(name)
+
+
+class _ServiceEnvironment(Mapping[str, str]):
+    """The environment, with the keys that the owner stored for this installation behind it. It lists only the
+    environment, so that a copy of it never holds a stored key."""
+
+    def __getitem__(self, name: str) -> str:
+        value = os.environ.get(name) or _stored_value(name)
+        if value is None:
+            raise KeyError(name)
+        return value
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(os.environ)
+
+    def __len__(self) -> int:
+        return len(os.environ)
+
+
+def service_environment() -> Mapping[str, str]:
+    return _ServiceEnvironment()
+
+
+def environment_secret_present(name: str) -> bool:
+    """Whether a provider key can be resolved. The value itself stays here."""
+    return bool(service_environment().get(name))
+
+
 class SecretResolver(Protocol):
     def resolve(self, ref: str) -> SecretValue | None:
         """Resolve one reference; ``None`` when unavailable."""
 
 
 class EnvironmentSecretResolver:
-    """Resolves ``secretref://env/<NAME>`` from an explicit environment mapping."""
+    """Resolves ``secretref://env/<NAME>`` from the environment, then from the installation's credential store
+    (``pados secret set NAME``). An explicit mapping is used alone."""
 
     def __init__(self, environ: Mapping[str, str] | None = None) -> None:
         self._environ = os.environ if environ is None else environ
+        self._stored = environ is None
 
     def resolve(self, ref: str) -> SecretValue | None:
         if not ref.startswith("secretref://env/"):
             return None
-        value = self._environ.get(ref.removeprefix("secretref://env/"))
+        name = ref.removeprefix("secretref://env/")
+        value = self._environ.get(name) or (_stored_value(name) if self._stored else None)
         return SecretValue(value) if value else None
 
 

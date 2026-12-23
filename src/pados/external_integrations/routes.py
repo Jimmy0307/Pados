@@ -5,7 +5,6 @@ There is no route that writes: who may sign in, who may approve and which scanne
 operator, so that a browser session can never widen them (``docs/operations/EXTERNAL_ACCEPTANCE_RUNBOOK.md``).
 """
 # No ``from __future__ import annotations``: FastAPI must see the annotation built from the local ``control_auth``.
-import os
 from collections.abc import Mapping
 from dataclasses import asdict
 from typing import Annotated, Any
@@ -13,6 +12,7 @@ from typing import Annotated, Any
 from fastapi import FastAPI
 
 from pados.config import Settings
+from pados.enterprise.secrets import service_environment
 from pados.external_integrations.catalog import INTEGRATIONS, RUNBOOK
 from pados.external_integrations.checks import entries_of
 from pados.external_integrations.model import Integration, Label, overall
@@ -25,7 +25,7 @@ def _view(settings: Settings, item: Integration, environ: Mapping[str, str]) -> 
 
 
 def integrations_view(settings: Settings, environ: Mapping[str, str] | None = None) -> dict[str, Any]:
-    active = os.environ if environ is None else environ
+    active = service_environment() if environ is None else environ
     return {"runbook": RUNBOOK, "integrations": [_view(settings, item, active) for item in INTEGRATIONS]}
 
 

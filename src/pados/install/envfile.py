@@ -9,6 +9,7 @@ Credentials are never stored in the file. The database password is named by a Se
 (``PADOS_DB_PASSWORD_REF``):
 
 * ``secretref://env/<NAME>``: the value of environment variable ``NAME`` at launch time (memory only);
+* ``secretref://os/database``: the operating system's credential store of this account (``pados.install.credentials``);
 * ``secretref://libpq/passfile``: libpq resolves it from ``PGPASSFILE`` / the default passfile, or the server
   uses trust/peer authentication. ``PADOS_DB_PASSFILE`` (a path, not a secret) may name the passfile.
 """
@@ -28,6 +29,10 @@ PASSWORD_REF_KEY = "PADOS_DB_PASSWORD_REF"
 CONFIG_FILE_KEY = "PADOS_CONFIG_FILE"
 PASSFILE_KEY = "PADOS_DB_PASSFILE"
 LIBPQ_PASSFILE_REF = "secretref://libpq/passfile"
+OS_STORE_REF = "secretref://os/database"
+MANAGED_KEY = "PADOS_DB_MANAGED"
+# For the private PostgreSQL only the file counts: a variable left from another PostgreSQL must not point PADOS elsewhere.
+_MANAGED_KEYS = ("PADOS_DB_HOST", "PADOS_DB_PORT", "PADOS_DB_USER", PASSWORD_REF_KEY, MANAGED_KEY)
 DEFAULT_PASSWORD_REF = "secretref://env/PADOS_DB_PASSWORD"
 # Keys whose non-empty value in the configuration file means a credential was written to disk.
 SECRET_KEYS = frozenset({"PADOS_DB_PASSWORD"})
@@ -82,11 +87,17 @@ def findings(values: Mapping[str, str]) -> ConfigFindings:
                           password_ref_valid=ref is None or is_secret_ref(ref))
 
 
+def is_managed(values: Mapping[str, str]) -> bool:
+    """Whether this installation has its private PostgreSQL (``pados.install.local_postgres``)."""
+    return values.get(MANAGED_KEY, "").strip().casefold() == "true"
+
+
 def apply_config(values: Mapping[str, str], environ: MutableMapping[str, str]) -> tuple[str, ...]:
     """Copy file values into ``environ`` where the environment does not already define them."""
     applied: list[str] = []
+    fixed = _MANAGED_KEYS if is_managed(values) else ()
     for key, value in values.items():
-        if key not in environ:
+        if key not in environ or key in fixed:
             environ[key] = value
             applied.append(key)
     _resolve_password(environ)
@@ -104,6 +115,9 @@ def _resolve_password(environ: MutableMapping[str, str]) -> None:
         # Empty, not unset: Core's built-in development default must never be used for an installation.
         environ.setdefault("PADOS_DB_PASSWORD", "")
         return
+    if ref == OS_STORE_REF:
+        environ["PADOS_DB_PASSWORD"] = _stored_password(environ)
+        return
     if ref.startswith("secretref://env/") and is_secret_ref(ref):
         name = ref.removeprefix("secretref://env/")
         value = environ.get(name, "")
@@ -111,6 +125,16 @@ def _resolve_password(environ: MutableMapping[str, str]) -> None:
             environ["PADOS_DB_PASSWORD"] = value
         return
     environ.setdefault("PADOS_DB_PASSWORD", "")
+
+
+def _stored_password(environ: Mapping[str, str]) -> str:
+    """Empty when it is not there: the server then refuses, and ``pados doctor`` says so."""
+    from pados.install.credentials import DATABASE, CredentialError, store_for
+
+    try:
+        return store_for(Path(environ["PADOS_HOME"])).get(DATABASE) or ""
+    except (CredentialError, KeyError):
+        return ""
 
 
 def bootstrap(home: Path, environ: MutableMapping[str, str] | None = None) -> dict[str, str]:
