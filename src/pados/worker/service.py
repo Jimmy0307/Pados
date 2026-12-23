@@ -751,6 +751,22 @@ def _model_response_schema(provider: Any) -> dict[str, Any] | None:
     }
 
 
+def _output_contract_problem(provider: Any, model_text: str) -> str | None:
+    """Why the text is not usable output, or None. A constrained call is checked here and not trusted to the runtime."""
+    if not model_text.strip():
+        return "Model returned empty text."
+    if _model_response_schema(provider) is None:
+        return None
+    try:
+        answer = json.loads(model_text)
+    except ValueError:
+        return "Model output is not JSON."
+    if not isinstance(answer, dict) or set(answer) != {"result_summary"} \
+            or not isinstance(answer["result_summary"], str) or not answer["result_summary"].strip():
+        return "Model output does not match the required schema."
+    return None
+
+
 async def _chat_once(provider: Any, prompt: str, response_schema: dict[str, Any] | None, timeout: int) -> str:
     return await asyncio.wait_for(
         provider.chat(prompt, response_schema=response_schema), timeout=max(1, timeout)
@@ -964,9 +980,9 @@ def _call_model(call: _ModelCall, *, job: Mapping[str, Any], handoff_path: Path,
         evidence = {"measured_execution": getattr(provider, "last_evidence", None)}
         stdout_path = artifact_dir / "stdout.txt"
         stdout_path.write_text(stable_json(_model_stdout_contract(str(model_text))), encoding="utf-8")
-        if not str(model_text).strip():
+        if problem := _output_contract_problem(provider, str(model_text)):
             return {"status": "FAILED", "error_code": "OUTPUT_CONTRACT_FAILED", "validation_status": "FAILED",
-                    "usage_metadata": evidence, "result_summary": "Model returned empty text.",
+                    "usage_metadata": evidence, "result_summary": problem,
                     "stdout_path": stdout_path}
         return {"status": "SUCCEEDED", "error_code": None, "validation_status": "PASSED",
                 "usage_metadata": evidence, "result_summary": str(model_text), "stdout_path": stdout_path}

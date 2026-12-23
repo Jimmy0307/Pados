@@ -15,6 +15,9 @@
   scan fails.
 * When no scanner is configured, the scan status is `MALWARE_SCAN_NOT_CONFIGURED`.
   This is visible in the record and in `/remote/v1/home-base`.
+* `"malware_scanner": "clamav:/absolute/path/to/clamdscan"` in the remote configuration scans every file with that
+  program. Any other value refuses the start. If a scan gives no verdict, the upload is refused with
+  `MALWARE_SCAN_UNAVAILABLE` and nothing is stored. Not yet validated with a live ClamAV installation.
 * Staged files are referenced from intents as `staged:<id>`. Quarantined files are refused.
 
 ## Bulk transfer boundary

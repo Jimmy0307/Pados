@@ -5,6 +5,10 @@ There is no unbound request shape here: the provider is constructed from a ``Bou
 the existing compute-node backend adapter (``pados.compute_node.backends.OllamaBackend``), which is the one place
 that translates the generic ``ExecutionConfig`` into runtime request fields. The backend's echo of the requested
 configuration must equal the bound one, otherwise the call is refused (``MEASURED_EXECUTION_CONFIG_NOT_APPLIED``).
+
+A runtime that keeps failing is left alone for a while: after three dependency failures with no success between them, calls to that
+endpoint are refused (``LOCAL_RUNTIME_CIRCUIT_OPEN``) until one trial call succeeds. No other model is tried instead,
+because a substitute would run without its own measured binding.
 """
 from __future__ import annotations
 
@@ -15,6 +19,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from pados.compute_node.backends import BackendError, InferenceBackend, OllamaBackend
+from pados.compute_node.circuit import circuit_for
 from pados.compute_node.manifest import NodeCapability
 from pados.providers.execution_binding import (
     MEASURED_EXECUTION_CONFIG_MISMATCH,
@@ -26,6 +31,8 @@ from pados.resources.capability_profile import ExecutionConfig, OutputConstraint
 
 _RUNTIME_METRICS = ("done_reason", "eval_count", "prompt_eval_count", "total_duration", "response_schema_sha256")
 BACKEND_TIMEOUT = "BACKEND_TIMEOUT"
+CIRCUIT_OPEN = "LOCAL_RUNTIME_CIRCUIT_OPEN"
+_RUNTIME_DOWN = (BACKEND_TIMEOUT, "ENDPOINT_FAILURE:", "BACKEND_HTTP_5")  # every other code shows that it answered
 
 
 class MeasuredExecutionFailed(RuntimeError):
@@ -64,16 +71,25 @@ class MeasuredChatProvider:
     async def chat(self, prompt: str, *, response_schema: Mapping[str, Any] | None = None) -> str:
         item = self._item(prompt, response_schema)
         self.last_evidence = None
+        circuit = circuit_for(f"local:{self.bound.endpoint}")
+        if not circuit.acquire():
+            self.last_evidence = {**self.bound.evidence(), "error_code": CIRCUIT_OPEN}
+            raise MeasuredExecutionFailed(CIRCUIT_OPEN)
         try:
             output = await asyncio.to_thread(
                 self.backend.run, NodeCapability.LOCAL_INFERENCE, self.bound.runtime_ref, item,
                 max_output_tokens=self.bound.execution.max_output_tokens,
                 timeout_seconds=float(self.bound.timeout_seconds), execution=self.bound.execution)
         except BackendError as exc:
+            (circuit.record_failure if exc.code.startswith(_RUNTIME_DOWN) else circuit.record_neutral)(exc.code)
             self.last_evidence = {**self.bound.evidence(), "error_code": exc.code, "runtime": dict(exc.detail)}
             if exc.code == BACKEND_TIMEOUT:
                 raise MeasuredExecutionTimeout(exc.code) from None
             raise MeasuredExecutionFailed(exc.code) from None
+        except BaseException:
+            circuit.record_failure("CALL_ABORTED")  # also ends a trial call, which would otherwise block all later ones
+            raise
+        circuit.record_success()
         self._verify_applied(output.runtime)
         metrics = {key: output.runtime[key] for key in _RUNTIME_METRICS if key in output.runtime}
         self.last_evidence = {**self.bound.evidence(), "runtime": metrics}
