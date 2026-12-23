@@ -16,6 +16,7 @@ from pados.install import control_token, credentials, desktop, desktop_data
 from pados.install.credentials import FileStore
 from pados.install.desktop import DesktopError, Program
 from pados.install.desktop_page import ProgressPage
+from pados.install.envfile import read_config
 from pados.install.home import config_file, ensure_layout
 
 Answers = dict[str, Any]
@@ -92,9 +93,13 @@ def test_a_setup_that_was_interrupted_is_finished(program: FakeProgram) -> None:
 
 def test_a_port_that_another_program_took_is_replaced(program: FakeProgram) -> None:
     home = _installed(program, "a", "a")
+    config_file(home).write_text("PADOS_API_PORT=8088\nPADOS_IDENTITY_ALLOWED_ORIGINS=http://127.0.0.1:8088\n", encoding="utf-8")
     ANSWERS["up"] = [DesktopError("PORT_IN_USE"), UP]
     _go(program)
-    assert "PADOS_API_PORT=8088\n" not in config_file(home).read_text(encoding="utf-8")
+    values = read_config(config_file(home))
+    port = values["PADOS_API_PORT"]
+    assert port != "8088"
+    assert values["PADOS_IDENTITY_ALLOWED_ORIGINS"] == f"http://127.0.0.1:{port},http://localhost:{port}"
 
 
 def test_a_new_version_is_put_to_use_and_asks_before_a_migration(program: FakeProgram) -> None:

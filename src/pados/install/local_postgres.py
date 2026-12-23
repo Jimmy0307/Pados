@@ -68,6 +68,20 @@ log_parameter_max_length_on_error = 0
 """
 
 
+# initdb hands paths of the program folder to the server as SQL text in the code page of Windows. A UTF-8 cluster refuses
+# them when, say, the account name is Chinese. So initdb makes a cluster without an encoding, and these statements replace
+# its databases by UTF-8 ones, before anybody uses it.
+_UTF8 = "ENCODING 'UTF8' LOCALE_PROVIDER builtin BUILTIN_LOCALE 'C.UTF-8'"
+_UTF8_TEMPLATES = (
+    "ALTER DATABASE template1 IS_TEMPLATE false", "DROP DATABASE template1",
+    f"CREATE DATABASE template1 TEMPLATE template0 {_UTF8} IS_TEMPLATE true",
+    "ALTER DATABASE template0 IS_TEMPLATE false", "DROP DATABASE template0",
+    "CREATE DATABASE template0 TEMPLATE template1 IS_TEMPLATE true ALLOW_CONNECTIONS false",
+    "REVOKE CREATE, TEMPORARY ON DATABASE template0, template1 FROM PUBLIC",
+)
+_UTF8_MAINTENANCE = ("DROP DATABASE postgres", "CREATE DATABASE postgres TEMPLATE template0")
+
+
 class PostgresError(RuntimeError):
     def __init__(self, code: str, detail: str = "") -> None:
         super().__init__(code)
@@ -89,7 +103,7 @@ class Component:
         path = self.bin / (f"{name}.exe" if os.name == "nt" else name)
         if not path.is_file():
             raise PostgresError("POSTGRES_COMPONENT_INCOMPLETE", name)
-        return str(path)
+        return usable_path(self.bin) + os.sep + path.name
 
     def manifest(self) -> dict[str, Any]:
         try:
@@ -222,8 +236,8 @@ class Cluster:
             with os.fdopen(descriptor, "w", encoding="ascii") as handle:
                 handle.write(superuser + "\n")
             if self._run("initdb", ["-D", usable_path(staging.parent) + os.sep + staging.name, "-U", "postgres", "-A", "scram-sha-256",
-                                    "--pwfile", usable_path(secret_file), "-E", "UTF8", "--locale=C",
-                                    "--locale-provider=builtin", "--builtin-locale=C.UTF-8", "--data-checksums"]) != 0:
+                                    "--pwfile", usable_path(secret_file), "-E", "SQL_ASCII", "--locale=C",
+                                    "--data-checksums"]) != 0:
                 raise PostgresError("POSTGRES_NOT_CREATED", self._tail())
         finally:
             secret_file.unlink(missing_ok=True)
@@ -246,6 +260,11 @@ class Cluster:
         password = credentials.new_secret()
         self._start(directory, port)
         try:
+            for database, statements in (("postgres", _UTF8_TEMPLATES), ("template1", _UTF8_MAINTENANCE)):
+                with psycopg.connect(host=HOST, port=port, user="postgres", password=superuser, dbname=database,
+                                     autocommit=True, connect_timeout=10) as connection:
+                    for statement in statements:
+                        connection.execute(sql.SQL(statement))
             with psycopg.connect(host=HOST, port=port, user="postgres", password=superuser, dbname="postgres",
                                  autocommit=True, connect_timeout=10) as connection:
                 connection.execute(sql.SQL("CREATE ROLE {} LOGIN CREATEDB NOSUPERUSER PASSWORD {}").format(

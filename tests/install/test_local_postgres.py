@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import socket
 from collections.abc import Iterator
 from pathlib import Path
@@ -71,8 +72,12 @@ def test_a_lock_file_of_another_program_is_not_our_server(tmp_path: Path) -> Non
 
 @pytest.fixture(scope="module", params=["plain", "with space 使用者"])
 def made(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[Cluster, FileStore]]:
-    home = tmp_path_factory.mktemp("pg") / str(request.param)
-    cluster, store = Cluster(home, Component(BUILT)), credentials.file_store(home)
+    folder = tmp_path_factory.mktemp("pg") / str(request.param)
+    home, programs = folder, BUILT
+    if request.param != "plain":  # the setup puts both below the user's profile, whose name can have any characters
+        programs = Path(shutil.copytree(BUILT, folder / "Programs" / "postgres"))
+        home = folder / "home"
+    cluster, store = Cluster(home, Component(programs)), credentials.file_store(home)
     cluster.create(store, local_postgres.free_port())
     yield cluster, store
     cluster.stop()
@@ -168,3 +173,19 @@ def test_a_rotated_and_a_lost_password(made: tuple[Cluster, FileStore]) -> None:
     texts = b"".join(path.read_bytes() for folder in (cluster.home / "logs", cluster.data / "log")
                      for path in folder.glob("*"))
     assert not any(secret.encode() in texts for secret in (first, second, third))
+
+
+@needs_component
+def test_every_database_is_utf8_with_vectors_wherever_the_programs_lie(made: tuple[Cluster, FileStore]) -> None:
+    cluster, store = made
+    port = cluster.start(0)
+    with _connect(cluster, store, port) as connection:
+        kinds = connection.execute("SELECT datname, pg_encoding_to_char(encoding), datistemplate, datallowconn FROM pg_database "
+                                   "WHERE datname IN ('postgres', 'template0', 'template1') ORDER BY datname").fetchall()
+        assert kinds == [("postgres", "UTF8", False, True), ("template0", "UTF8", True, False), ("template1", "UTF8", True, True)]
+        connection.execute("CREATE DATABASE text_check")
+    with _connect(cluster, store, port, dbname="text_check") as connection:
+        connection.execute("CREATE EXTENSION vector")
+        row = connection.execute("SELECT getdatabaseencoding(), upper('é'), length('驗收'), '[1,2]'::vector <-> '[1,2]'").fetchone()
+        connection.execute("SELECT * FROM pg_available_extensions")
+    assert row == ("UTF8", "É", 2, 0.0)

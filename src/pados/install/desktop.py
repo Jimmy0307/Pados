@@ -29,6 +29,7 @@ from pados.install.home import config_file, resolve_home
 RECORD = "install.txt"
 PAGE = "/ui/operator.html"
 DEFAULT_PORT = 8088
+ORIGINS_KEY = "PADOS_IDENTITY_ALLOWED_ORIGINS"
 _COMMAND_SECONDS = 5 * 3600  # a backup before an update can take long
 _OTHER_START_SECONDS = 900.0
 _NEVER_FINISHED = frozenset({"DATABASE_MISSING", "MIGRATIONS_PENDING"})
@@ -148,10 +149,17 @@ def start(program: Program, home: Path) -> str:
             if error.code in _NEVER_FINISHED:
                 program.pados(home, "init", "--create-databases", "--yes")  # never migrates data that exists
             elif error.code == "PORT_IN_USE" and not values.get("PADOS_REMOTE_CONFIG"):
-                update_config(home, {"PADOS_API_PORT": str(local_postgres.free_port())})
+                _change_port(home, values)
             else:
                 raise
     raise DesktopError("START_FAILED")
+
+
+def _change_port(home: Path, values: Mapping[str, str]) -> None:
+    """Another program has the port. The pages of the new address must be allowed to pair, too."""
+    port = local_postgres.free_port()
+    origins = {ORIGINS_KEY: f"http://127.0.0.1:{port},http://localhost:{port}"} if values.get(ORIGINS_KEY) else {}
+    update_config(home, {"PADOS_API_PORT": str(port), **origins})
 
 
 def page_address(endpoint: str, home: Path) -> str:
@@ -266,7 +274,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         result = COMMANDS[options.command](this_program(), options)
     except (DesktopError, ConfigFileError, credentials.CredentialError, ValueError, OSError) as error:
-        result = {"status": "FAILED", "code": str(getattr(error, "code", type(error).__name__))}
+        result = {"status": "FAILED", "code": str(getattr(error, "code", type(error).__name__)), "detail": getattr(error, "detail", "")}
     if options.json:
         sys.stdout.write(json.dumps(result, sort_keys=True) + "\n")
     elif not options.quiet and options.command in {"status", "stop"}:

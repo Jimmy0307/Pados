@@ -29,6 +29,7 @@ import type { SessionAuth } from "./control-auth";
 import { useIdentity } from "./identity-panel";
 import { LocaleContext, useT, type Locale, type MessageKey } from "./i18n";
 import { LocaleSwitch, SetLocaleContext, usePageLocale } from "./i18n/page-locale";
+import { openedByPairingLink } from "./pairing-link";
 import { openedBySsoReturn } from "./sso-panel";
 import { projectPlaceholder } from "./project-placeholder";
 import "./styles.css";
@@ -52,7 +53,7 @@ function App({ locale, onLocale }: LocaleProps) {
   const [evidence, setEvidence] = useState<Record<string, unknown> | null>(null);
   const [busy, setBusy] = useState<MessageKey | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
-  const [surface, setSurface] = useState<"operator" | "control">(() => (openedBySsoReturn() ? "control" : "operator"));  // back from SSO sign-in
+  const [surface, setSurface] = useState<"operator" | "control">(() => (openedBySsoReturn() || openedByPairingLink() ? "control" : "operator"));
 
   // Document text needs this browser's paired session, like the Control Center; the batch workflow does not.
   const identity = useIdentity();
