@@ -26,7 +26,9 @@ export function RequestPanel({ auth, onSessionLost, requestId, onStarted, onRevi
   const [error, setError] = useState<unknown>(null);
   const run = found.data?.run;
   // A run exists: show it. This also catches a start whose answer was lost, or that another page made.
-  useEffect(() => { if (run?.loop_id) onStarted(run.loop_id); }, [run?.loop_id]);  // eslint-disable-line react-hooks/exhaustive-deps
+  // A run that was made but never started (its page was closed in between) is started here.
+  const ready = run?.state === "APPROVED" || run?.loop_status === "READY";
+  useEffect(() => { if (run?.loop_id && !ready) onStarted(run.loop_id); }, [run?.loop_id, ready]);  // eslint-disable-line react-hooks/exhaustive-deps
   async function act(work: () => Promise<void>): Promise<void> {
     setBusy(true);
     setError(null);
@@ -49,14 +51,14 @@ export function RequestPanel({ auth, onSessionLost, requestId, onStarted, onRevi
   return <Section title={run.title} testId="work-plan">
     <RequestFacts run={run} />
     {run.state === "REFUSED" && <Completed message={t("work.rejected")} />}
-    {run.state === "APPROVED" && <Blocked message={t("request.approved")} />}
+    {ready && <Blocked message={t("request.approved")} />}
     {run.state === "APPROVAL_EXPIRED" && <Blocked message={t("request.expired")} />}
     {run.state === "NOT_RUNNABLE" && <Blocked message={t("request.notRunnable")} next={t("request.notRunnable.next")} />}
     <div className="product-actions">
       {run.state === "WAITING_APPROVAL" && <><button className="control-button product-primary" type="button" disabled={busy} onClick={() => void settle(run, "approve")}>{t("work.approve")}</button>
         <button className="control-button" type="button" disabled={busy} onClick={() => void settle(run, "revise")}>{t("work.revise")}</button>
         <button className="control-button" type="button" disabled={busy} onClick={() => void settle(run, "reject")}>{t("work.reject")}</button></>}
-      {run.state === "APPROVED" && <button className="control-button product-primary" type="button" disabled={busy} onClick={() => void act(async () => found.put(await startRequest(auth, run.id)))}>{t("plan.start")}</button>}
+      {ready && <button className="control-button product-primary" type="button" disabled={busy} onClick={() => void act(async () => found.put(await startRequest(auth, run.id)))}>{t("plan.start")}</button>}
       {["APPROVAL_EXPIRED", "REFUSED", "NO_APPROVAL"].includes(run.state) && <button className="control-button product-primary" type="button" disabled={busy} onClick={() => void act(async () => found.put(await askAgain(auth, run.id)))}>{t("request.askAgain")}</button>}
       {run.step && run.state !== "WAITING_APPROVAL" && <button className="control-button" type="button" onClick={() => onAgain(run)}>{t("request.copy")}</button>}
     </div>

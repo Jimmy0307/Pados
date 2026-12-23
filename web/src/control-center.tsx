@@ -239,7 +239,7 @@ export function ControlCenter({ onBack }: { onBack: () => void }): ReactElement 
   const openGoal = (projectId: string, goalId: string, taskId?: string): void => { setGoal({ projectId, goalId, taskId: taskId ?? null }); setPage("goals"); };
   const content = page === "goals" ? <GoalsPage auth={auth} onSessionLost={identity.sessionLost} target={goal} onTarget={setGoal} onOpenRun={openWork} />
     : page === "decisions" ? <DecisionsPage auth={auth} onSessionLost={identity.sessionLost} onOpenGoal={openGoal} onReview={review} onRecovery={() => setPage("recovery")} onOpenRequest={openRequest} />
-    : page === "monitor" ? <MonitorPage auth={auth} onSessionLost={identity.sessionLost} onOpenRun={openWork} onOpenGoal={openGoal} />
+    : page === "monitor" ? <MonitorPage auth={auth} onSessionLost={identity.sessionLost} onOpenRequest={openRequest} onOpenRun={openWork} onOpenGoal={openGoal} />
     : page === "recovery" ? <RecoveryPage auth={auth} onSessionLost={identity.sessionLost} onOpenRun={openWork} onOpenGoal={openGoal} onNewRequest={(projectId) => openWork(projectId)} onOpenRequest={openRequest} />
     : page === "settings" ? <SettingsPage auth={auth} onSessionLost={identity.sessionLost} onPage={setPage} />
     : page === "product" ? <ProductProjectsPage auth={auth} onSessionLost={identity.sessionLost} selected={productProject} onSelect={setProductProject} onOpenWork={openWork} onOpenRequest={openRequest} />

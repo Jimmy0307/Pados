@@ -19,6 +19,7 @@ class Server {
   progress = { tasks: 2, tasks_done: 1, tasks_failed: 0, results_accepted: 0, results_waiting: 0, runs_open: 0 };
   goalStatus = "ACTIVE";
   recovery: Row[] = [];
+  runs: Row[] = [];
 
   loop(): Row {
     return { id: loopId, project_id: projectId, status: this.loopStatus, current_iteration: 1, max_iterations: 4, request_id: requestId, active_plan_id: "plan-1", approval_id: "a-work" };
@@ -41,6 +42,7 @@ class Server {
       [`/control/jobs/${jobId}/outputs`]: { outputs: [{ name: "8d-report.md", sha256: "c".repeat(64) }] }, [`/control/projects/${projectId}/work`]: work,
       [`/control/projects/${projectId}/documents`]: { documents: [], writable: true, truncated: false }, [`/control/projects/${projectId}/context-summary`]: { context: { memory_counts: [] } },
       [`/control/projects/${projectId}/messages`]: { messages: [] }, [`/control/projects/${projectId}/goals`]: { goals: [(this.goalPage().goal)] }, [`/control/projects/${projectId}/goals/${goalId}`]: this.goalPage(),
+      "/control/runs": { loops: this.runs, jobs: [], truncated: false, silent_after_seconds: 600 }, "/control/factory-runs": { runs: [], truncated: false },
       "/control/recovery": { truncated: false, recent_days: 14, items: this.recovery }, "/control/decisions": { items: [], truncated: false },
     };
     return answers[path] ?? {};
@@ -125,6 +127,18 @@ test("an approved request that nobody started is found in recovery and started t
   await page.getByRole("button", { name: "開始執行", exact: true }).click();
   await expect(page.getByTestId("loop-status")).toContainText("RUNNING");
   expect(server.paths()).toEqual([`/control/work-requests/${requestId}/start`]);  // no second approval was asked for
+});
+
+test("the monitor opens the request of a run that was made but never started", async ({ page }) => {
+  const server = new Server();
+  server.request = requestRun({ project_id: projectId, state: "STARTED", loop_id: loopId, loop_status: "READY" });
+  server.runs = [{ kind: "LOOP", id: loopId, request_id: requestId, project_id: projectId, project_name: "Synthetic", objective: "Check the docs links", status: "READY", goal_id: null, step: null, steps_total: 1, steps_passed: 0,
+    elapsed_seconds: 0, last_activity_at: "2026-12-24T01:00:00Z", job_id: null, job_status: null, worker_type: null, stale: false, finished: false, code: null, reason: null, actions: [] }];
+  await open(page, server, "執行監看");
+  await page.getByTestId("run").getByRole("button", { name: "開啟需求" }).click();
+  await page.getByRole("button", { name: "開始執行", exact: true }).click();
+  await expect(page.getByTestId("loop-status")).toContainText("RUNNING");
+  expect(server.paths()).toEqual([`/control/work-requests/${requestId}/start`]);
 });
 
 test("an expired approval is asked for again, never given", async ({ page }) => {

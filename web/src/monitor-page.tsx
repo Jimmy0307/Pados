@@ -15,7 +15,7 @@ import { codeText, PageTitle, WorkFailed, type Access } from "./work-ui";
 
 export const REFRESH_MS = 5000;
 
-type MonitorPageProps = Access & { onOpenRun: (projectId: string, loopId: string) => void; onOpenGoal: (projectId: string, goalId: string) => void };
+type MonitorPageProps = Access & { onOpenRequest: (projectId: string, requestId: string) => void; onOpenRun: (projectId: string, loopId: string) => void; onOpenGoal: (projectId: string, goalId: string) => void };
 
 /** Read again every few seconds, only while the page is visible. */
 export function useRefresh(reload: () => void, active: boolean): void {
@@ -26,7 +26,7 @@ export function useRefresh(reload: () => void, active: boolean): void {
   }, [reload, active]);
 }
 
-export function MonitorPage({ auth, onSessionLost, onOpenRun, onOpenGoal }: MonitorPageProps): ReactElement {
+export function MonitorPage({ auth, onSessionLost, onOpenRequest, onOpenRun, onOpenGoal }: MonitorPageProps): ReactElement {
   const t = useT();
   const allowed = hasControlAuth(auth);
   const [live, setLive] = useState(true);
@@ -36,7 +36,7 @@ export function MonitorPage({ auth, onSessionLost, onOpenRun, onOpenGoal }: Moni
   useRefresh(runs.reload, allowed && live && !runs.error && !runs.loading);
   if (!allowed) return <Disabled reason={t("auth.required")} />;
   const all = [...(runs.data?.loops ?? []), ...(runs.data?.jobs ?? [])];
-  const row = (run: RunRow): ReactElement => <RunCard key={run.id} run={run} auth={auth} onSessionLost={onSessionLost} onDone={runs.reload} onOpenRun={onOpenRun} onOpenGoal={onOpenGoal} />;
+  const row = (run: RunRow): ReactElement => <RunCard key={run.id} run={run} auth={auth} onSessionLost={onSessionLost} onDone={runs.reload} onOpenRequest={onOpenRequest} onOpenRun={onOpenRun} onOpenGoal={onOpenGoal} />;
   const open = all.filter((run) => !run.finished);
   const ended = all.filter((run) => run.finished);
   return <>
@@ -59,12 +59,12 @@ export function MonitorPage({ auth, onSessionLost, onOpenRun, onOpenGoal }: Moni
   </>;
 }
 
-type RunCardProps = Access & { run: RunRow; onDone: () => void; onOpenRun: MonitorPageProps["onOpenRun"]; onOpenGoal: MonitorPageProps["onOpenGoal"] };
+type RunCardProps = Access & { run: RunRow; onDone: () => void; onOpenRequest: MonitorPageProps["onOpenRequest"]; onOpenRun: MonitorPageProps["onOpenRun"]; onOpenGoal: MonitorPageProps["onOpenGoal"] };
 
-function RunCard({ run, auth, onSessionLost, onDone, onOpenRun, onOpenGoal }: RunCardProps): ReactElement {
+function RunCard({ run, auth, onSessionLost, onDone, onOpenRequest, onOpenRun, onOpenGoal }: RunCardProps): ReactElement {
   const t = useT();
   const date = useFormatDate();
-  const goalId = run.goal_id;
+  const { goal_id: goalId, request_id: requestId } = run;
   return <article className="work-item" data-testid="run" data-state={run.status}>
     <h3>{run.objective}</h3>
     <p><span className={`work-chip${run.stale ? " work-chip-blocked" : ""}`}>{codeText(t, "run.status", run.status)}</span> <small className="control-muted">{run.project_name} · {t(run.kind === "LOOP" ? "monitor.kind.LOOP" : "monitor.kind.JOB")}</small></p>
@@ -79,6 +79,7 @@ function RunCard({ run, auth, onSessionLost, onDone, onOpenRun, onOpenGoal }: Ru
     <RunActions id={run.id} actions={run.actions} auth={auth} onDone={onDone} onSessionLost={onSessionLost} />
     <div className="product-actions">
       {run.kind === "LOOP" && <button className="control-button" type="button" onClick={() => onOpenRun(run.project_id, run.id)}>{t("map.openRun")}</button>}
+      {requestId && !goalId && <button className="control-button" type="button" onClick={() => onOpenRequest(run.project_id, requestId)}>{t("request.open")}</button>}
       {goalId && <button className="control-button" type="button" onClick={() => onOpenGoal(run.project_id, goalId)}>{t("monitor.openGoal")}</button>}</div>
     {run.kind === "LOOP" && run.job_id && <Logs auth={auth} loopId={run.id} />}
   </article>;
