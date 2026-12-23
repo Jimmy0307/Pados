@@ -3,6 +3,10 @@
 
 import { actionKey, createSingleFlight, HttpError, requestJson, type RequestOutcome } from "./http";
 import type { Translate } from "./i18n";
+
+/** Confirms a new device on the computer that runs PADOS; no browser can do that. */
+export const CONFIRM_COMMAND = "pados remote confirm";
+
 export type Bucket = "WAITING_APPROVAL" | "FAILED" | "RUNNING" | "COMPLETED";
 
 export interface RemoteRun {
@@ -342,7 +346,7 @@ export class RemoteClient {
   }
 
   /** Register this device's authenticator: returns a public descriptor for the operator to enrol. */
-  async presenceDescriptor(label: string): Promise<Record<string, unknown>> {
+  async registerPresence(label: string): Promise<{ descriptor: Record<string, unknown>; check_code?: string }> {
     const options = await this.call<{ public_key: { challenge: string; rp: { id: string; name: string };
       user: { id: string; name: string; displayName: string }; pubKeyCredParams: { type: "public-key"; alg: number }[];
       timeout: number } }>("/presence/enrollment-options", { method: "POST" });

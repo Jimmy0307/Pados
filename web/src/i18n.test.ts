@@ -41,7 +41,7 @@ const CHINESE = /[\u4e00-\u9fff]/;
 // technical detail of errors that are matched by their code (http.ts describes them), a command or pattern the user
 // types, a file type and a CSS value.
 const ALLOWED = new Set(["PADOS", "XXXXX-XXXXX", "https://pados.example.com", "Edge browser", "Firefox browser", "Chrome browser", "Safari browser",
-  "pados device pair", "pados model revoke", "PDF", "top left"]);
+  "pados device pair", "pados remote confirm", "pados model revoke", "PDF", "top left"]);
 
 function hardCodedText(name: string, source: string): string[] {
   const file = ts.createSourceFile(name, source, ts.ScriptTarget.ES2022, true, name.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);

@@ -29,6 +29,7 @@ from pados.remote.simulated import InMemoryRemotePorts
 from pados.remote.staging import StagingArea
 from pados.remote.step_up import SESSION_HEADER, InMemoryStepUpStore, StepUpService
 from tests.product_loop_approval import approved
+from pados.remote.enrolment import PendingEnrolments
 from tests.remote.presence_support import SoftwareAuthenticator, verifier
 
 PROJECT = "proj-remote"
@@ -126,6 +127,7 @@ def build_slice(
     settings: Settings | None = None,
     bind_host: str = "100.64.0.10",
     allowed_origins: tuple[str, ...] = (),
+    pending: PendingEnrolments | None = None,
 ) -> Slice:
     workspace = tmp_path / "workspace"
     workspace.mkdir(parents=True)
@@ -194,6 +196,7 @@ def build_slice(
         deployment=check_remote_deployment(active, remote_bind_host=bind_host),
         nodes=lambda: {"status": "COMPUTE_NODES_NOT_CONFIGURED", "nodes": [], "model_endpoints_exposed": False},
         allowed_origins=allowed_origins,
+        pending=pending,
     )
     return Slice(
         client=TestClient(app),

@@ -32,6 +32,7 @@ from pados.cli.model_measure import model_measure as _model_measure  # noqa: F40
 from pados.cli.runtime import runtime_app
 from pados.dev_factory.cli import factory_app
 from pados.exclusive_inference.cli import exclusive_app
+from pados.install.secrets_cli import secret_app
 from pados.logging_config import configure_logging, get_logger, resolve_log_level
 from pados.operability.context import bind_context, context_from_headers
 from pados.loop import service as loop_service
@@ -39,6 +40,7 @@ from pados.loop.schemas import LoopCreate, TaskGoalCreate, TaskPlanCreate
 from pados.memory import packet as context_packet
 from pados.memory import service as memory_service
 from pados.memory.retrieval import RetrievalRequest, search_memory
+from pados.remote.cli import remote_app
 from pados.worker import registry as worker_registry
 
 app = typer.Typer(no_args_is_help=True)
@@ -63,6 +65,8 @@ app.add_typer(exclusive_app, name="exclusive")
 app.add_typer(factory_app, name="factory")
 app.add_typer(model_app, name="model")
 app.add_typer(runtime_app, name="runtime")
+app.add_typer(remote_app, name="remote")
+app.add_typer(secret_app, name="secret")
 
 EVENT_TYPE_HELP = "Allowed values: " + ", ".join(sorted(memory_service.VALID_EVENT_PAYLOAD_KEYS))
 

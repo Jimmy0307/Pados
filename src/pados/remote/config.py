@@ -38,6 +38,10 @@ class RemoteConfig:
     def notification_outbox_path(self) -> Path:
         return self.notification_outbox_override or self.ledger_path.parent / "notification-outbox.json"
 
+    @property
+    def pending_enrolments_path(self) -> Path:
+        return self.ledger_path.parent / "pending-enrolments.json"
+
     def workspace_for(self, project_id: str) -> Path | None:
         for pid, path in self.project_workspaces:
             if pid == project_id:

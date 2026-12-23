@@ -468,9 +468,9 @@ class WebAuthnPresenceVerifier:
     ) -> dict[str, Any]:
         """Verify a registration response and return the public descriptor.
 
-        This changes nothing: the operator adds the descriptor to the actor's
-        ``presence_credentials`` in the remote configuration, so enrolment stays
-        a deliberate act on the existing identity authority.
+        This changes nothing: the operator accepts the descriptor at the terminal
+        (``pados remote confirm``, or by editing the actor's ``presence_credentials``),
+        so enrolment stays a deliberate act on the existing identity authority.
         """
         if not isinstance(registration, Mapping) or set(registration) - {"client_data_json", "attestation_object"}:
             raise PresenceError("REGISTRATION_SHAPE_INVALID")

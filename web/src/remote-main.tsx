@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useCallback, useEffect, useState, type FormEvent, type ReactElement } from "react";
 import { createRoot } from "react-dom/client";
-import { RemoteApiError, RemoteClient, describeRemoteFailure, deriveBanner, homeBaseUnreachable, type AttentionProjection, type ConnectivityProjection, type RemoteNodes, type RemoteRun, type StepUpBinding, type WorkMapProjection } from "./remote-api";
+import { CONFIRM_COMMAND, RemoteApiError, RemoteClient, describeRemoteFailure, deriveBanner, homeBaseUnreachable, type AttentionProjection, type ConnectivityProjection, type RemoteNodes, type RemoteRun, type StepUpBinding, type WorkMapProjection } from "./remote-api";
 import { LocaleContext, hasMessage, useT, type Locale, type MessageKey, type Translate } from "./i18n";
 import { message, say, type Message } from "./i18n/message";
 import { LocaleSwitch, usePageLocale } from "./i18n/page-locale";
@@ -145,8 +145,9 @@ function RemoteApp({ locale, onLocale }: { locale: Locale; onLocale: (locale: Lo
     run, decision, undefined, (binding) => window.confirm(decisionText(binding, t))));
   const onEnroll = () => void (async () => {
     try {
-      const descriptor = await client.presenceDescriptor("pados-remote-device");
-      setNotice(say("remote.notice.descriptor", { descriptor: JSON.stringify(descriptor) }));
+      const { descriptor, check_code: code } = await client.registerPresence("pados-remote-device");
+      setNotice(code ? say("remote.notice.checkCode", { code, command: CONFIRM_COMMAND })
+        : say("remote.notice.descriptor", { descriptor: JSON.stringify(descriptor) }));
     } catch (error) {
       setNotice(message((translate) => translate("remote.notice.outcome", { action: translate("remote.act.register"),
         outcome: error instanceof RemoteApiError ? describeRemoteFailure(error, translate) : translate("remote.notice.webauthnUnavailable") })));

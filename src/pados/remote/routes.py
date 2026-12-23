@@ -23,6 +23,7 @@ from pados.operability.context import REQUEST_ID_HEADER
 from pados.operability.resilience import DEADLINE_HEADER
 from pados.remote.auth import RemoteSession, authorize_project
 from pados.remote.deployment import RemoteDeploymentCheck, listener_attestation, listener_violation
+from pados.remote.enrolment import EnrolmentError, PendingEnrolments
 from pados.remote.health import remote_readiness
 from pados.remote.intent import RemoteIntentError
 from pados.remote.service import RemoteOperationsService
@@ -64,6 +65,7 @@ def register_remote_routes(
     connectivity: Callable[[], dict[str, Any]] | None = None,
     allowed_origins: tuple[str, ...] = (),
     audit: IdentityAudit | None = None,
+    pending: PendingEnrolments | None = None,
 ) -> None:
     def note_refusal(event_type: EventType, reason: str, actor: str | None = None) -> None:
         if audit is not None:
@@ -185,7 +187,7 @@ def register_remote_routes(
         challenge = step_up.enrollment_challenge(session.actor.actor_id)  # server-held, single-use
         return {"public_key": step_up.verifier.registration_options(
             challenge, actor_id=session.actor.actor_id, user_handle=user_handle_for(session.actor.actor_id)),
-            "enrollment": "DESCRIPTOR_ONLY_OPERATOR_MUST_ADD_TO_REMOTE_CONFIG"}
+            "enrollment": "PENDING_UNTIL_CONFIRMED_AT_THE_TERMINAL"}
 
     @app.post(f"{PREFIX}/presence/enrollment-descriptor")
     def enrollment_descriptor(body: dict[str, Any], actor: Actor = None, credential: Credential = None) -> dict[str, Any]:
@@ -205,7 +207,13 @@ def register_remote_routes(
             note_refusal(EventType.ENROLLMENT_DESCRIBED, exc.code, session.actor.actor_id)
             raise HTTPException(status_code=403 if isinstance(exc, StepUpError) else 422, detail=exc.code) from exc
         note_grant(EventType.ENROLLMENT_DESCRIBED, session.actor.actor_id)
-        return {"actor_id": session.actor.actor_id, "descriptor": descriptor}
+        # Remembered, not enrolled: only ``pados remote confirm`` at the terminal changes who may approve.
+        try:
+            waiting = pending.add(session.actor.actor_id, descriptor) if pending else {}
+        except (EnrolmentError, OSError) as exc:
+            code = exc.code if isinstance(exc, EnrolmentError) else "PENDING_ENROLMENT_NOT_SAVED"
+            raise HTTPException(status_code=503, detail=code) from exc
+        return {"actor_id": session.actor.actor_id, "descriptor": descriptor, **waiting}
 
     def control_route(action: str) -> Callable[..., Any]:
         async def handler(

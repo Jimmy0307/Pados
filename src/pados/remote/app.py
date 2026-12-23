@@ -24,6 +24,7 @@ from pados.product_loop.state import P6_19BStateGateway
 from pados.remote.config import RemoteConfig
 from pados.remote.context import RemoteContextReconstructor
 from pados.remote.deployment import RemoteDeploymentCheck, check_remote_deployment
+from pados.remote.enrolment import PendingEnrolments
 from pados.remote.jobs import RemoteJobController
 from pados.remote.ledger import IntentLedger
 from pados.remote.live import LiveRemotePorts
@@ -152,6 +153,7 @@ def mount_remote(app: FastAPI, settings: Settings) -> bool:
     register_remote_routes(
         app, settings, service=service, deployment=deployment, nodes=lambda: _nodes(settings),
         connectivity=connectivity, allowed_origins=config.allowed_origins, audit=identity.audit,
+        pending=PendingEnrolments(config.pending_enrolments_path),
     )
     return True
 
