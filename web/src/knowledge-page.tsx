@@ -8,6 +8,7 @@ import { useT } from "./i18n";
 import { getKnowledge, type Hit, type KnowledgeAccess, type KnowledgeStatus } from "./knowledge-api";
 import { KnowledgeDocuments } from "./knowledge-documents";
 import { ImportSection } from "./knowledge-import";
+import { SearchByMeaning } from "./knowledge-meaning";
 import { KnowledgeRelationships } from "./knowledge-relationships";
 import { KnowledgeSearch } from "./knowledge-search";
 import { labelled } from "./knowledge-view";
@@ -47,7 +48,7 @@ function ProjectKnowledge(access: KnowledgeAccess): ReactElement {
   const knowledge = status.data.knowledge;
   if (knowledge.state !== "READY") return <NotConfigured status={knowledge} onRetry={status.reload} />;
   return <>
-    <Engines status={knowledge} />
+    <Engines access={access} status={knowledge} onChanged={() => { status.reload(); changed(); }} />
     <ImportSection access={access} status={knowledge} changes={changes} onDocuments={changed} />
     <KnowledgeSearch access={access} status={knowledge} picked={picked} onPick={pick} />
     <KnowledgeDocuments access={access} status={knowledge} changes={changes} onChanged={changed} />
@@ -63,7 +64,7 @@ function NotConfigured({ status, onRetry }: { status: KnowledgeStatus; onRetry: 
   </Blocked>;
 }
 
-function Engines({ status }: { status: KnowledgeStatus }): ReactElement {
+function Engines({ access, status, onChanged }: { access: KnowledgeAccess; status: KnowledgeStatus; onChanged: () => void }): ReactElement {
   const t = useT();
   const rows: Array<[string, string, string]> = [
     [t("knowledge.engine.search"), status.embedding.state === "READY" ? "READY" : "KEYWORD", status.embedding.state === "READY" ? t("knowledge.engine.hybrid", { model: status.embedding.model }) : t("knowledge.engine.keyword", { reason: status.embedding.state })],
@@ -72,5 +73,6 @@ function Engines({ status }: { status: KnowledgeStatus }): ReactElement {
   ];
   return <Section title={t("knowledge.engines")} testId="knowledge-engines">
     {rows.map(([name, state, text]) => <div className="control-row" key={name}><span>{name}</span><span><Chip value={state} /> {text}</span></div>)}
+    <SearchByMeaning access={access} status={status} onChanged={onChanged} />
   </Section>;
 }

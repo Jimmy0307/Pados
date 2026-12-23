@@ -13,10 +13,18 @@ const post = (body: unknown = {}): RequestInit => ({ method: "POST", body: JSON.
 /** Who asks, about which project. */
 export type KnowledgeAccess = { auth: ControlAuth; project: string; onSessionLost?: (error: unknown) => void };
 export type KnowledgeFormat = { label: string; extensions: string[]; max_bytes: number; needs_ocr: boolean };
+export type SemanticPart = { kind: string; name: string; version: string; license: string; source: string; bytes: number };
+/** The optional download behind search by meaning. */
+export type SemanticComponent = { model: string; state: string; command: string; download_bytes: number; installed_bytes: number; parts: SemanticPart[] };
+/** ``other_model``: passages that only an earlier model has read. They are not found by meaning until a reindex. */
+export type Embedding = {
+  model: string; state: string; component: SemanticComponent | null;
+  index: { passages: number; indexed: number; other_model: number } | null;
+};
 export type KnowledgeStatus = {
   state: "READY" | "NOT_CONFIGURED"; reason: string; next_step: string | null; command: string | null;
   project_classification: Classification;
-  embedding: { model: string; state: string }; ocr: { engine: string; state: string; live_validation: string };
+  embedding: Embedding; ocr: { engine: string; state: string; live_validation: string };
   malware_scanner: "CONFIGURED" | "NOT_CONFIGURED" | "INVALID"; reranker: { mode: string; applied: boolean };
   formats: KnowledgeFormat[];
 };
