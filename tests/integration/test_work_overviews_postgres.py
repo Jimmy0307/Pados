@@ -17,6 +17,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from pados.loop import service as loop_service
+from pados.memory import service as memory_service
 from pados.work_management import routes, runs
 from pados.work_management.decisions import decision_queue
 from pados.work_management.recovery import recovery_items
@@ -184,3 +185,22 @@ def test_refusals_are_clean(desk: Desk, client: TestClient) -> None:
     assert client.get(f"{root}/not-an-id").status_code == 422
     assert client.get("/control/factory-runs/..%2Fx").status_code == 404
     assert client.get("/control/factory-runs/20260101-00000000").json()["detail"] == "RUN_NOT_FOUND"
+
+
+@pytest.mark.parametrize("approve", [True, False])
+def test_a_proposed_decision_is_answered_once_and_stays_in_the_ledger(desk: Desk, approve: bool) -> None:
+    proposed = memory_service.record_decision(
+        desk.session, project_id=desk.project_id, run_id=None, decision_type="architecture", question="Which store?",
+        decision="PostgreSQL", rationale="one authority", status="PROPOSED")
+    (item,) = waiting(desk)
+    assert item["where"] == "TERMINAL" and len(item["commands"]) == 2 and proposed in item["commands"][0]
+    answer = memory_service.answer_proposed_decision(desk.session, proposed, approve=approve, rationale="agreed on Monday",
+                                                     decided_by="cli")
+    assert waiting(desk) == []
+    kept = desk.session.execute(text("SELECT status, supersedes_decision_id::text FROM memory_decisions "
+                                     "WHERE id IN (CAST(:a AS uuid), CAST(:b AS uuid)) ORDER BY supersedes_decision_id NULLS FIRST"),
+                                {"a": proposed, "b": answer}).all()
+    assert [tuple(row) for row in kept] == [("PROPOSED", None), ("APPROVED" if approve else "REJECTED", proposed)]
+    for again in (proposed, answer):
+        with pytest.raises(ValueError, match="DECISION_ALREADY_ANSWERED"):
+            memory_service.answer_proposed_decision(desk.session, again, approve=True, rationale="x", decided_by="cli")

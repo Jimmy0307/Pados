@@ -632,6 +632,28 @@ def memory_decision_add(
     typer.echo(json.dumps(payload, indent=2, sort_keys=True) if json_output else decision_id)
 
 
+@memory_app.command("decision-answer")
+def memory_decision_answer(
+    decision_id: Annotated[UUID, typer.Option("--decision-id", help="The proposed decision, from the decision queue.")],
+    approve: Annotated[bool, typer.Option("--approve/--reject", help="The person's answer.")],
+    rationale: Annotated[str, typer.Option("--rationale", help="Why. Kept with the decision.")],
+) -> None:
+    """Answer a proposed project decision. The answer is a new entry; the proposal is kept."""
+    if not rationale.strip(" ."):
+        raise typer.BadParameter("give the reason for the answer", param_hint="--rationale")
+    if not (sys.stdin.isatty() and typer.confirm(f"{'Approve' if approve else 'Reject'} this decision as a person?")):
+        typer.echo("DECISION_NEEDS_A_PERSON: run this in a terminal and confirm", err=True)
+        raise typer.Exit(code=1)
+    try:
+        with session_scope() as session:
+            answer = memory_service.answer_proposed_decision(session, str(decision_id), approve=approve,
+                                                             rationale=rationale, decided_by="cli")
+    except ValueError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(answer)
+
+
 @memory_app.command("artifact-register")
 def memory_artifact_register(
     project_id: Annotated[UUID, typer.Option("--project-id", help="Project UUID.")],

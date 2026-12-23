@@ -104,8 +104,9 @@ def resolve_database_semantic_context(
             /*context:decisions*/
             SELECT id::text AS id, project_id::text AS project_id, decision_type,
                    question, decision, rationale, status, evidence_uri, created_at
-            FROM memory_decisions
+            FROM memory_decisions d
             WHERE project_id = CAST(:project_id AS uuid) AND status = 'PROPOSED'
+              AND NOT EXISTS (SELECT 1 FROM memory_decisions later WHERE later.supersedes_decision_id = d.id)
             ORDER BY created_at ASC, id ASC LIMIT 16
         """,
         "accepted": """

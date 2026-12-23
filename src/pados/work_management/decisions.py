@@ -5,9 +5,9 @@
 
 * CONTROL_CENTER  a work approval; the existing approve, revise and reject routes
 * REMOTE_CONSOLE  a verified result; only a fresh WebAuthn step-up decides it, the control API refuses
-* TERMINAL        a factory Decision Request; a person types the confirmation at a terminal (``commands``)
+* TERMINAL        a factory Decision Request or a proposed project decision; a person answers at a terminal (``commands``)
 * RECOVERY        a run that stopped and needs a direction (recovery page)
-* NO_PAGE         a project gate or a proposed decision that no product page can decide yet; shown, not hidden
+* NO_PAGE         a gate of the project-goal engine. No product flow opens one; if one exists it is shown, not hidden
 """
 from __future__ import annotations
 
@@ -42,11 +42,15 @@ _GATES = """
     FROM project_human_gates g JOIN projects p ON p.id = g.project_id
     WHERE g.status IN ('OPEN', 'PENDING_APPROVAL')
       AND (CAST(:project AS uuid) IS NULL OR g.project_id = CAST(:project AS uuid))
-    UNION ALL
-    SELECT d.id::text, d.project_id::text, p.name, d.question, d.decision_type, d.created_at, NULL
+    ORDER BY created_at LIMIT :limit"""
+# The ledger only grows: a proposal is answered by a later decision that supersedes it.
+_PROPOSALS = """
+    SELECT d.id::text AS id, d.project_id::text AS project_id, p.name AS project_name, d.question, d.decision,
+           d.rationale, d.created_at
     FROM memory_decisions d JOIN projects p ON p.id = d.project_id
     WHERE d.status = 'PROPOSED' AND (CAST(:project AS uuid) IS NULL OR d.project_id = CAST(:project AS uuid))
-    ORDER BY created_at LIMIT :limit"""
+      AND NOT EXISTS (SELECT 1 FROM memory_decisions later WHERE later.supersedes_decision_id = d.id)
+    ORDER BY d.created_at LIMIT :limit"""
 
 
 def _request_text(body: object) -> str | None:
@@ -99,6 +103,14 @@ def _recovery(item: dict[str, Any]) -> dict[str, Any]:
                          "reason": item["reason"], "step": item["step"]}}
 
 
+def _proposal(row: dict[str, Any]) -> dict[str, Any]:
+    command = f"pados memory decision-answer --decision-id {row['id']} --rationale \"...\""
+    return {"id": f"proposal:{row['id']}", "kind": "PROJECT", "where": "TERMINAL", "project_id": row["project_id"],
+            "project_name": row["project_name"], "goal_id": None, "approval_id": None, "created_at": row["created_at"],
+            "title": redact(str(row["question"]))[:500], "commands": [f"{command} --approve", f"{command} --reject"],
+            "evidence": {"detail": redact(str(row["decision"]))[:2000], "reason": redact(str(row["rationale"]))[:2000]}}
+
+
 def decision_queue(session: Session, factory: Path | None, project_id: str | None = None) -> dict[str, Any]:
     values = {"project": project_id, "limit": _LIMIT}
     candidates = {row["approval_id"]: row for row in rows(session, _CANDIDATES, {})}
@@ -113,5 +125,7 @@ def decision_queue(session: Session, factory: Path | None, project_id: str | Non
                "project_name": row["project_name"], "goal_id": row["goal_id"], "approval_id": None,
                "created_at": row["created_at"], "title": redact(str(row["question"]))[:500],
                "evidence": {"detail": row["detail"]}} for row in gates]
+    proposals = rows(session, _PROPOSALS, values)
+    items += [_proposal(row) for row in proposals]
     return {"projection": "pados.work.decisions.v1", "authority": "PROJECTION_ONLY", "items": items,
-            "truncated": len(approvals) >= _LIMIT or len(gates) >= _LIMIT}
+            "truncated": max(len(approvals), len(gates), len(proposals)) >= _LIMIT}

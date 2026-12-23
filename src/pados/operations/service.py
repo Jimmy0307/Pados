@@ -308,7 +308,8 @@ def _pending_decisions(session: Session) -> list[dict[str, Any]]:
         """SELECT id::text AS id, project_id::text AS project_id,
                   decision_type, question, rationale, status, created_at,
                   'memory_decisions' AS source
-           FROM memory_decisions WHERE status = 'PROPOSED'
+           FROM memory_decisions d WHERE status = 'PROPOSED'
+             AND NOT EXISTS (SELECT 1 FROM memory_decisions later WHERE later.supersedes_decision_id = d.id)
            ORDER BY created_at ASC, id ASC""",
     )
     return [*gates, *decisions]

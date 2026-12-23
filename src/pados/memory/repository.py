@@ -473,6 +473,19 @@ def append_event(
     return str(event_id)
 
 
+def lock_decision(session: Session, decision_id: str) -> dict[str, Any] | None:
+    """One ledger entry, locked so that two answers cannot pass each other, and whether a later one supersedes it."""
+    row = session.execute(text(
+        "SELECT project_id::text AS project_id, run_id::text AS run_id, decision_type, question, decision, status, "
+        "evidence_uri FROM memory_decisions WHERE id = CAST(:id AS uuid) FOR UPDATE"), {"id": decision_id}).mappings().first()
+    if row is None:
+        return None
+    answered = session.execute(text(
+        "SELECT EXISTS (SELECT 1 FROM memory_decisions WHERE supersedes_decision_id = CAST(:id AS uuid))"),
+        {"id": decision_id}).scalar_one()
+    return {**row, "answered": bool(answered)}
+
+
 def insert_decision(
     session: Session,
     *,

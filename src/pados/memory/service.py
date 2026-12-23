@@ -711,6 +711,20 @@ def append_run_event(
     )
 
 
+def answer_proposed_decision(session: Session, decision_id: str, *, approve: bool, rationale: str, decided_by: str) -> str:
+    """A person's answer to a PROPOSED decision: a new ledger entry that supersedes it. The proposal stays as it is."""
+    proposal = repository.lock_decision(session, decision_id)
+    if proposal is None:
+        raise ValueError("DECISION_NOT_FOUND")
+    if proposal["status"] != "PROPOSED" or proposal["answered"]:
+        raise ValueError("DECISION_ALREADY_ANSWERED")
+    return record_decision(
+        session, project_id=proposal["project_id"], run_id=proposal["run_id"], decision_type=proposal["decision_type"],
+        question=proposal["question"], decision=proposal["decision"], rationale=rationale,
+        status="APPROVED" if approve else "REJECTED", decided_by=decided_by, evidence_uri=proposal["evidence_uri"],
+        supersedes_decision_id=decision_id)
+
+
 def record_decision(
     session: Session,
     *,
