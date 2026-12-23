@@ -305,7 +305,8 @@ def test_a_rule_widened_after_the_approval_sends_nothing(home: Home) -> None:
     rules = RuleStore(load_registry(registry_path(home.settings)).state_dir)
     said = home.query("SELECT proposal_summary FROM control_approvals WHERE project_id = CAST(:p AS uuid) "
                       "AND subject_kind = 'WORK_ROUTE'", p=home.project_id)[0]["proposal_summary"]
-    assert "Second computer" in said and said.endswith(home.second.code.node_id)
+    assert "Second computer" in said and said.endswith(
+        f"{home.second.code.node_id} certificate sha256 {home.second.code.fingerprint}")
     with session_scope(home.settings) as session:
         loop_service.cancel_loop(session, home.loop_id)
         rules.set("projects", home.project_id, TargetRule(TargetMode.LOCAL_ONLY))

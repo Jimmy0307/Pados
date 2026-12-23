@@ -4,20 +4,35 @@
 The request id is fixed before the first send, and the node answers a repeated id with the job it already has. So after
 a lost connection the same request is simply asked again: sending it twice cannot run it twice. The time spent waiting
 for a node that stopped answering is bounded for the whole job (``reattach_seconds``).
+
+Before each call to the node ``allowed`` is asked whether the node may still have the work. When it may not, the job is
+ended there and nothing more is sent.
 """
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable
 from typing import Any, Protocol
 
-from pados.compute_node.failures import NodeExecutionError, failure_evidence
+from pados.compute_node.failures import NodeExecutionError, NotAllowed, failure_evidence
 from pados.compute_node.registry import NodeClient, NodeClientError
 
 OPEN_STATES = frozenset({"QUEUED", "RUNNING"})
 CONNECTION_LOST = frozenset({"NODE_OFFLINE", "NODE_TIMEOUT"})
 MAX_RETRY_PAUSE_SECONDS = 2.0
 CANCELLED = "JOB_CANCELLED_BY_OWNER"
+
+
+_JOB_ID = re.compile(r"[A-Za-z0-9-]{1,80}")
+_ARTIFACT_ID = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+def _identifier(value: object, form: re.Pattern[str]) -> str:
+    """An id the node chose becomes part of an address and of our records, so only its known form is taken."""
+    if not isinstance(value, str) or not form.fullmatch(value):
+        raise NodeExecutionError("NODE_RECEIPT_INVALID")
+    return value
 
 
 class JobWatch(Protocol):
@@ -30,6 +45,8 @@ class JobWatch(Protocol):
     def waiting_for_device(self, code: str) -> None: ...
 
     def cancel_requested(self) -> bool: ...
+
+    def ended_there(self) -> None: ...
 
 
 class _Unwatched:
@@ -45,30 +62,36 @@ class _Unwatched:
     def cancel_requested(self) -> bool:
         return False
 
+    def ended_there(self) -> None:
+        pass
+
 
 class JobAttachment:
     def __init__(self, client: NodeClient, request: dict[str, Any], *, timeout_seconds: float, poll_interval: float,
-                 reattach_seconds: float, watch: JobWatch | None = None) -> None:
+                 reattach_seconds: float, watch: JobWatch | None = None,
+                 allowed: Callable[[], object] = lambda: None) -> None:
         self._client = client
         self._request = request
         self._poll = poll_interval
         self._reattach = reattach_seconds
         self._watch = watch or _Unwatched()
+        self._allowed = allowed
+        self._sent = False
+        self._job_id: str | None = None
         self._waited = 0.0
         self._deadline = time.monotonic() + timeout_seconds + 5
 
     def follow(self) -> dict[str, Any]:
         """The job's record in its final state."""
-        self._watch.sending(self._request)
-        record = self._answered(lambda: self._client.execute(self._request), None)
+        record = self._answered(self._send, None)
+        job_id = self._job_id = _identifier(record.get("job_id"), _JOB_ID)
         self._watch.running(record)
         while record.get("state") in OPEN_STATES:
-            job_id = str(record["job_id"])
             if self._watch.cancel_requested():
-                self._stop(job_id)
+                self.stop()
                 raise NodeExecutionError(CANCELLED, failure=failure_evidence(self._request, record, "CANCELLED", CANCELLED))
             if time.monotonic() > self._deadline:
-                self._stop(job_id)
+                self.stop()
                 raise NodeExecutionError("JOB_TIMED_OUT", retryable=True, failure=failure_evidence(
                     self._request, record, "CLIENT_DEADLINE", "JOB_TIMED_OUT"))
             time.sleep(self._poll)
@@ -76,23 +99,48 @@ class JobAttachment:
         return record
 
     def artifact(self, artifact_id: str) -> tuple[bytes, str | None]:
+        wanted = _identifier(artifact_id, _ARTIFACT_ID)
         try:
-            return self._answered(lambda: self._client.artifact(artifact_id), None)
+            return self._answered(lambda: self._client.artifact(wanted), None)
         except NodeExecutionError as exc:
             if exc.status in {404, 409}:
                 raise NodeExecutionError("ARTIFACT_MISSING" if exc.status == 404 else "ARTIFACT_TAMPERED") from None
             raise
 
-    def _stop(self, job_id: str) -> None:
+    def _send(self) -> dict[str, Any]:
+        if not self._sent:
+            self._sent = True
+            self._watch.sending(self._request)
+        return self._client.execute(self._request)
+
+    def stop(self) -> None:
+        """End the job on the node and have its answer deleted. Without a confirmation the watch still says so."""
+        if not self._sent:
+            return
         try:
-            self._client.cancel(job_id)
-        except NodeClientError:
-            pass  # the node ends the job by its own time limit
+            if self._job_id is None:
+                self._client.cancel_request(str(self._request["request_id"]))
+            else:
+                self._client.cancel(self._job_id)
+        except NodeClientError as exc:
+            if exc.code != "JOB_NOT_FOUND":
+                return  # told later; the node also ends the job by its own time limit
+        self._watch.ended_there()
+
+    def check(self, record: dict[str, Any] | None) -> None:
+        """Raises ``NotAllowed`` after ending the job on the node, when it may no longer have this work."""
+        try:
+            self._allowed()
+        except NotAllowed as exc:
+            self.stop()
+            raise NotAllowed(exc.code, failure=failure_evidence(
+                self._request, record, "PERMISSION_WITHDRAWN", exc.code)) from None
 
     def _answered[T](self, call: Callable[[], T], record: dict[str, Any] | None) -> T:
         lost_at: float | None = None
         pause = max(self._poll, 0.05)
         while True:
+            self.check(record)
             try:
                 answer = call()
             except NodeClientError as exc:

@@ -2,8 +2,8 @@
 """The background look at the registered devices, while the API runs.
 
 Once a minute, and only if devices are registered: one authenticated question per device with the registry's short time
-limit, one device after the other, so a round costs at most that limit per device. The same round tells a returned
-device that its work was cancelled, and frees work whose sender is gone so that it can be picked up again.
+limit, all devices at the same time, so a slow one delays nobody else. The same round tells a device what is still due
+(its work was cancelled, its answer can be deleted), and frees work whose sender is gone so that it is picked up again.
 """
 from __future__ import annotations
 
@@ -11,52 +11,61 @@ import asyncio
 import threading
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import FastAPI
 
-from pados.compute_node.device_registry import DeviceError, device, devices, load_registry, registry_path
-from pados.compute_node.dispatch import Dispatch, DispatchState, DispatchStore
-from pados.compute_node.registry import NodeClientError, NodeProber, NodeRegistry
+from pados.compute_node.device_messages import Told, settle_answer, settle_cancellation
+from pados.compute_node.device_registry import devices, load_registry, registry_path
+from pados.compute_node.dispatch import MAX_DISPATCHES, Dispatch, DispatchState, DispatchStore
+from pados.compute_node.parallel import each_apart
+from pados.compute_node.registry import NodeProber, NodeRegistration, NodeRegistry
 from pados.config import Settings
 from pados.logging_config import get_logger
 
 INTERVAL_SECONDS = 60.0
+ANSWER_KEPT_SECONDS = 600.0  # a result that nobody recorded in this time is asked for again as new work
 _LOG = get_logger("pados.compute_node.monitor")
 Lifespan = Callable[[FastAPI], AbstractAsyncContextManager[None]]
 Release = Callable[[Settings, Dispatch], bool]
 
 
-def _tell(registry: NodeRegistry, item: Dispatch) -> bool:
-    """Cancel one job on its device. False: the device still does not answer."""
-    try:
-        node = device(registry, item.node_id)
-    except DeviceError:
-        return True  # the device was removed; it ends the job by its own time limit
-    prober = NodeProber(registry)
-    try:
-        with prober.boundary.resolved({node.auth_ref}, authorized_refs={node.auth_ref}) as values:
-            client = prober.client(node, values[node.auth_ref].reveal())
-            try:
-                client.cancel(str(item.device_job_id))
-            finally:
-                client.close()
-    except NodeClientError as exc:
-        return exc.status == 404  # the device does not know the job, so there is nothing to stop
-    except PermissionError:
-        return True  # the credential is gone, so nothing can be told
-    return True
+def _due(item: Dispatch, now: datetime) -> bool:
+    """Whether the answer of this work can be deleted on the device: whoever would record it had time enough."""
+    return item.answer_on_device and not item.open and item.updated_at < (
+        now - timedelta(seconds=ANSWER_KEPT_SECONDS)).isoformat()
+
+
+def _messages(registry: NodeRegistry, node_id: str | None) -> int:
+    """Tell one device (``None``: those no longer registered) what is due. Stops at the first message it does not take."""
+    known = {node.node_id for node in devices(registry)}
+    now, told = datetime.now(UTC), 0
+    for item in DispatchStore(registry.state_dir).recent(MAX_DISPATCHES * 2):
+        if item.node_id != node_id and (node_id is not None or item.node_id in known):
+            continue
+        cancelled = item.state is DispatchState.CANCEL_PENDING
+        if not cancelled and not _due(item, now):
+            continue
+        if (settle_cancellation if cancelled else settle_answer)(registry, item) is Told.NOT_NOW:
+            break
+        told += cancelled
+    return told
 
 
 def deliver_cancellations(registry: NodeRegistry) -> int:
-    store, told = DispatchStore(registry.state_dir), 0
-    for item in store.recent():
-        if item.state is DispatchState.CANCEL_PENDING and _tell(registry, item):
-            store.save(replace(item, state=DispatchState.CANCELLED, updated_at=datetime.now(UTC).isoformat()))
-            told += 1
-    return told
+    """How many cancellations were settled. Each device is asked apart from the others."""
+    counts: list[int] = [_messages(registry, None)]
+    each_apart(devices(registry), lambda node: counts.append(_messages(registry, node.node_id)))
+    return sum(counts)
+
+
+def _free(settings: Settings, registry: NodeRegistry, release: Release) -> None:
+    for item in DispatchStore(registry.state_dir).orphans():
+        try:
+            release(settings, item)
+        except Exception as exc:  # noqa: BLE001 - one piece of work must not keep the others
+            _LOG.warning("device.monitor.release_failed", work_id=item.work_id, error=type(exc).__name__)
 
 
 def run_round(settings: Settings, release: Release) -> None:
@@ -64,14 +73,15 @@ def run_round(settings: Settings, release: Release) -> None:
     if not path.is_file():
         return
     registry = load_registry(path)
-    registered = devices(registry)
+    _free(settings, registry, release)
     prober = NodeProber(registry)
-    for node in registered:
+
+    def look(node: NodeRegistration) -> None:
         prober.probe(node)
-    if registered:
-        deliver_cancellations(registry)
-    for item in DispatchStore(registry.state_dir).orphans():
-        release(settings, item)
+        _messages(registry, node.node_id)
+
+    each_apart(devices(registry), look)
+    _messages(registry, None)
 
 
 class DeviceMonitor:

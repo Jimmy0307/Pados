@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """What an approval says about other computers, and what follows from it when the work is sent.
 
-The person reads the names in the summary; its last line repeats the rule and the device ids in a fixed form. That
-line is what the worker reads back: a device it does not name never gets the work, whatever the rule says later. A
-summary without the line (also every approval from before it existed) allows no device.
+The person reads the names in the summary; its last line repeats the rule and names each device by its id and the
+SHA-256 of its certificate. That line is what the worker reads back: a device it does not name never gets the work,
+whatever the rule says later, and another computer that uses the same id has another certificate. A summary without the
+line (also every approval from before it had this form) allows no device.
 """
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from pados.compute_node.registry import NodeRegistration
+from pados.compute_node.transport import certificate_fingerprint
 
 NOT_COVERED = "DEVICE_NOT_COVERED_BY_APPROVAL"
 MAX_NAMED = 10
@@ -28,28 +30,34 @@ class TargetMode(StrEnum):
 _WHEN = {TargetMode.LOCAL_FIRST: "If this computer has no ready model, the text may be sent to another computer",
          TargetMode.DEVICE_FIRST: "The text is sent to another computer first",
          TargetMode.DEVICE_ONLY: "The text is sent to another computer"}
-_LINE = re.compile(r"other computers allowed \((LOCAL_FIRST|DEVICE_FIRST|DEVICE_ONLY)\): "
-                   r"(lcn-[a-f0-9]{20}(?:, lcn-[a-f0-9]{20})*)")
+_ONE = r"lcn-[a-f0-9]{20} certificate sha256 [a-f0-9]{64}"
+_LINE = re.compile(rf"other computers allowed \((LOCAL_FIRST|DEVICE_FIRST|DEVICE_ONLY)\): ({_ONE}(?:, {_ONE})*)")
+
+
+def named(node: NodeRegistration) -> str | None:
+    """The device as the approval names it. One without a certificate cannot be told from another, so it has no name."""
+    if node.tls_certificate is None:
+        return None
+    return f"{node.node_id} certificate sha256 {certificate_fingerprint(node.tls_certificate)}"
 
 
 @dataclass(frozen=True)
 class ApprovedDevices:
     mode: TargetMode = TargetMode.LOCAL_ONLY
-    node_ids: frozenset[str] = frozenset()
+    names: frozenset[str] = frozenset()
 
-    def covers(self, node_id: str, *, local_ready: bool) -> bool:
+    def covers(self, node: NodeRegistration, *, local_ready: bool) -> bool:
         """Approved as a stand-in for this computer means: not while this computer can do the work itself."""
-        return node_id in self.node_ids and not (self.mode is TargetMode.LOCAL_FIRST and local_ready)
+        return named(node) in self.names and not (self.mode is TargetMode.LOCAL_FIRST and local_ready)
 
 
 def notice(mode: TargetMode, nodes: Sequence[NodeRegistration]) -> str:
     """The lines to put at the very end of a summary; empty when no device may get the work."""
-    named = nodes[:MAX_NAMED]
-    if not named or mode is TargetMode.LOCAL_ONLY:
+    found = [(node.node_name or node.node_id, name) for node in nodes if (name := named(node)) is not None][:MAX_NAMED]
+    if not found or mode is TargetMode.LOCAL_ONLY:
         return ""
-    names = "; ".join(" ".join((node.node_name or node.node_id).split())[:80] for node in named)
-    return (f"\n{_WHEN[mode]}: {names}.\n"
-            f"other computers allowed ({mode.value}): {', '.join(node.node_id for node in named)}")
+    shown = "; ".join(" ".join(title.split())[:80] for title, _ in found)
+    return f"\n{_WHEN[mode]}: {shown}.\nother computers allowed ({mode.value}): {', '.join(name for _, name in found)}"
 
 
 def approved_devices(summary: str) -> ApprovedDevices:

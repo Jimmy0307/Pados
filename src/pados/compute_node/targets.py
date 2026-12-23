@@ -14,6 +14,8 @@ The Worker Router still selects; this module only says which candidates it sees 
 """
 from __future__ import annotations
 
+import re
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +26,7 @@ from pydantic import ValidationError
 from pados.compute_node.approval_notice import NOT_COVERED, ApprovedDevices, TargetMode, notice
 from pados.compute_node.device_registry import devices, load_registry, registry_path
 from pados.compute_node.manifest import ModelAvailability, NodeCapability, NodeDescriptor, NodeState
+from pados.compute_node.parallel import each_apart
 from pados.compute_node.registry import NodeProber, NodeRegistration, NodeRegistry, load_probe
 from pados.compute_node.visibility import probe_age
 from pados.config import Settings
@@ -35,6 +38,7 @@ DEVICE_WORKER = "device:"
 # The model work a device can do: one bounded text answer. Nothing that changes files or runs commands.
 DEVICE_CAPABILITIES = (CapabilityId.SUMMARIZE,)
 MAX_REQUEST_RULES = 500
+_READS, _PAUSE_SECONDS = 3, 0.02
 
 
 @dataclass(frozen=True)
@@ -63,9 +67,14 @@ class RuleStore:
         self.path = state_dir / "routing.json"
 
     def _document(self) -> dict[str, dict[str, Any]]:
-        if not self.path.exists():
-            return {"projects": {}, "requests": {}}
-        value = read_json(self.path)
+        value = None
+        for left in reversed(range(_READS)):
+            if not self.path.exists():
+                return {"projects": {}, "requests": {}}
+            value = read_json(self.path)
+            if value is not None or not left:
+                break
+            time.sleep(_PAUSE_SECONDS)  # replaced at this moment: on Windows it cannot be opened for an instant
         if not isinstance(value, dict) or not all(isinstance(value.get(key), dict) for key in ("projects", "requests")):
             raise ValueError("DEVICE_RULES_UNREADABLE")
         return value
@@ -91,12 +100,13 @@ class RuleStore:
             atomic_write_json(self.path, {**document, group: entries})
 
 
-def _why_not(node: NodeRegistration, project_id: str | None) -> str | None:
+def why_not(node: NodeRegistration, project_id: str | None,
+            capability: NodeCapability = NodeCapability.LOCAL_INFERENCE) -> str | None:
     if not node.authorized:
         return "DEVICE_NOT_AUTHORIZED"
     if project_id is not None and not node.admits_project(project_id):
         return "DEVICE_NOT_AUTHORIZED_FOR_PROJECT"
-    if NodeCapability.LOCAL_INFERENCE not in node.allowed_capabilities:
+    if capability not in node.allowed_capabilities:
         return "DEVICE_CAPABILITY_NOT_AUTHORIZED"
     return None
 
@@ -140,27 +150,25 @@ def _registry(settings: Settings) -> NodeRegistry | None:
 
 
 def device_workers(settings: Settings, *, project_id: str | None, request_id: str | None = None,
-                   classification: DataClassification | None = None, refresh: bool = False) -> dict[str, WorkerSpec]:
-    """The devices as candidates of the Worker Router, in order. ``refresh`` asks devices whose last answer is old."""
+                   classification: DataClassification | None = None) -> dict[str, WorkerSpec]:
+    """The devices as candidates of the Worker Router, in order, from their last answers. Asks no device."""
     registry = _registry(settings)
     if registry is None:
         return {}
     rule = RuleStore(registry.state_dir).rule(project_id, request_id) if project_id else TargetRule()
     found: list[tuple[int, NodeRegistration, str | None]] = []
     for node in devices(registry):
-        reason = _why_not(node, project_id)
+        reason = why_not(node, project_id)
         if rule.mode is TargetMode.LOCAL_ONLY or (rule.node_id is not None and rule.node_id != node.node_id):
             reason = reason or "EXCLUDED_BY_YOUR_RULE"
         evidence: Mapping[str, Any] = load_probe(registry.state_dir, node.node_id) or {}
-        if reason is None and refresh and probe_age(evidence.get("probed_at")) > registry.probe_max_age_seconds:
-            evidence = NodeProber(registry).probe(node)
         reason = reason or _why_not_now(node, evidence, registry.probe_max_age_seconds, classification)
         found.append((_load(evidence), node, reason))
     found.sort(key=lambda item: (item[0], item[1].node_id))
     return {DEVICE_WORKER + node.node_id: _spec(node, reason) for _, node, reason in found}
 
 
-def approval_notice(settings: Settings, *, project_id: str, request_id: str,
+def approval_notice(settings: Settings, *, project_id: str, request_id: str | None,
                     classification: DataClassification) -> str:
     """The devices the owner's rule allows for this work now, in words for its approval. Whether a device answers at
     this moment does not matter: it may do so when the work starts."""
@@ -168,16 +176,31 @@ def approval_notice(settings: Settings, *, project_id: str, request_id: str,
     if registry is None:
         return ""
     rule = RuleStore(registry.state_dir).rule(project_id, request_id)
-    allowed = [node for node in devices(registry) if _why_not(node, project_id) is None
+    allowed = [node for node in devices(registry) if why_not(node, project_id) is None
                and rule.node_id in {None, node.node_id} and node.max_classification.permits(classification)]
     return notice(rule.mode, sorted(allowed, key=lambda node: node.node_id))
 
 
-def _covered(workers: Mapping[str, WorkerSpec], approved: ApprovedDevices, local_ready: bool) -> dict[str, WorkerSpec]:
+def _covered(workers: Mapping[str, WorkerSpec], registry: NodeRegistry, approved: ApprovedDevices,
+             local_ready: bool) -> dict[str, WorkerSpec]:
     """The devices with the ones the approval does not cover shown as not available, and why."""
-    return {key: spec if spec.reason or approved.covers(key.removeprefix(DEVICE_WORKER), local_ready=local_ready)
+    covered = {DEVICE_WORKER + node.node_id for node in registry.nodes if approved.covers(node, local_ready=local_ready)}
+    return {key: spec if spec.reason or key in covered
             else spec.model_copy(update={"availability": WorkerAvailability.UNAVAILABLE, "reason": NOT_COVERED})
             for key, spec in workers.items()}
+
+
+def refresh_devices(settings: Settings) -> None:
+    """Ask the authorized devices whose last answer is old, all at the same time.
+
+    Call it before a database transaction begins: a slow device must not hold a lock. Routing itself asks nobody."""
+    registry = _registry(settings)
+    if registry is None:
+        return
+    prober = NodeProber(registry)
+    old = [node for node in devices(registry) if why_not(node, None) is None and probe_age(
+        (load_probe(registry.state_dir, node.node_id) or {}).get("probed_at")) > registry.probe_max_age_seconds]
+    each_apart(old, lambda node: prober.probe(node))
 
 
 @dataclass(frozen=True)
@@ -189,6 +212,12 @@ class Arranged:
 _WHY = {TargetMode.LOCAL_FIRST: "this computer first, a device only when it has no ready model",
         TargetMode.DEVICE_FIRST: "a device first, this computer when no device is ready",
         TargetMode.DEVICE_ONLY: "only the chosen device", TargetMode.LOCAL_ONLY: "only this computer"}
+
+
+def routed_mode(explanation: str) -> TargetMode | None:
+    """The rule under which a job was routed, from the explanation ``arrange`` wrote for it."""
+    found = re.search(r"Rule (LOCAL_FIRST|DEVICE_FIRST|DEVICE_ONLY|LOCAL_ONLY): ", explanation)
+    return None if found is None else TargetMode(found[1])
 
 
 def arrange(workers: Mapping[str, WorkerSpec], settings: Settings, *, project_id: str, request_id: str,
@@ -205,7 +234,7 @@ def arrange(workers: Mapping[str, WorkerSpec], settings: Settings, *, project_id
     if mode is TargetMode.LOCAL_ONLY or (mode is TargetMode.LOCAL_FIRST and local_ready):
         return Arranged(others, f"Rule {mode.value}: {_WHY[mode]}.")
     found = _covered(device_workers(settings, project_id=project_id, request_id=request_id,
-                                    classification=classification, refresh=True), approved, local_ready)
+                                    classification=classification), registry, approved, local_ready)
     rest = {key: spec for key, spec in others.items() if key not in local}
     if mode is TargetMode.DEVICE_ONLY:
         ordered = {**rest, **found}

@@ -15,20 +15,30 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from pados.compute_node.approval_notice import NOT_COVERED, approved_devices
+from pados.compute_node.approval_notice import NOT_COVERED, TargetMode, approved_devices
 from pados.compute_node.chat_adapter import DeviceChatProvider, DeviceWork
 from pados.compute_node.device_registry import load_registry, registry_path
 from pados.compute_node.dispatch import Dispatch, DispatchState, DispatchStore
-from pados.compute_node.targets import DEVICE_WORKER, Arranged, approval_notice, arrange
+from pados.compute_node.permission import Standing
+from pados.compute_node.targets import (
+    DEVICE_WORKER,
+    Arranged,
+    approval_notice,
+    arrange,
+    routed_mode,
+)
 from pados.config import Settings
+from pados.control.approval_subject import APPROVAL_EXPIRED, APPROVAL_NOT_APPROVED, APPROVAL_REVOKED
 from pados.corpus.associations import project_classification
 from pados.enterprise.classification import DataClassification
+from pados.logging_config import get_logger
 from pados.work_kinds.inputs import document_ids
 from pados.worker.router import RoutingDecision
 from pados.worker.schemas import WorkerSpec
 from pados.worker.step_inputs import knowledge_reader
 
-_CANCEL_CHECK_SECONDS = 1.0
+_CANCEL_CHECK_SECONDS = 0.5
+_LOG = get_logger("pados.worker.device_jobs")
 _CONNECTION_MARGIN_SECONDS = 30  # the checks before and after the run
 
 
@@ -110,21 +120,58 @@ class DeviceInputRefused(ValueError):
         self.code = code
 
 
+_NOW = text("""
+    SELECT a.status, (a.expires_at IS NOT NULL AND a.expires_at <= now()) AS expired, a.proposal_summary,
+           p.status AS project_status
+    FROM worker_jobs j JOIN projects p ON p.id = j.project_id LEFT JOIN control_approvals a ON a.id = j.approval_id
+    WHERE j.id = CAST(:id AS uuid)""")
+
+
+def _standing(settings: Settings, job: Mapping[str, Any], folder: Path) -> Standing:
+    """The job's approval, its project and the level of everything in its input, as the database has them now."""
+    from pados.db import session_scope
+
+    with session_scope(settings) as session:
+        row = session.execute(_NOW, {"id": str(job["id"])}).mappings().one()
+    refusal = None
+    if row["status"] == "CANCELLED":
+        refusal = APPROVAL_REVOKED
+    elif row["status"] != "APPROVED":
+        refusal = APPROVAL_NOT_APPROVED
+    elif row["expired"]:
+        refusal = APPROVAL_EXPIRED
+    elif str(row["project_status"]).upper() != "ACTIVE":
+        refusal = "PROJECT_NOT_ACTIVE"
+    return Standing(_level(settings, str(job["project_id"]), folder), approved_devices(str(row["proposal_summary"] or "")),
+                    refusal)
+
+
 def device_call(settings: Settings, job: Mapping[str, Any], folder: Path) -> tuple[DeviceChatProvider, int]:
     """The provider for this job and the time the caller has to allow it. ``folder`` holds the job's frozen input.
 
-    Only a job claimed in its own short transaction (RUNNING) may wait for a lost device: the other path holds the
-    caller's transaction open during the call."""
-    claimed = str(job["status"]) == "RUNNING"
+    Only for a job claimed in its own short transaction (RUNNING): the call may wait long for a lost device."""
+    if str(job["status"]) != "RUNNING":
+        raise DeviceInputRefused("DEVICE_JOB_NOT_CLAIMED")
     project_id = str(job["project_id"])
     level = _level(settings, project_id, folder)
     extra = extra_seconds(settings, str(job["worker_id"]))
     run_seconds = max(1, min(int(job["timeout_seconds"]) - extra, int(settings.local_inference_timeout_seconds)))
-    provider = DeviceChatProvider(
-        settings, DeviceWork(str(job["id"]), str(job["worker_id"]).removeprefix(DEVICE_WORKER), project_id, level,
-                             run_seconds),
-        cancelled=_still_wanted(settings, str(job["id"])), wait=claimed)
-    return provider, run_seconds + (extra if claimed else _CONNECTION_MARGIN_SECONDS)
+    work = DeviceWork(str(job["id"]), str(job["worker_id"]).removeprefix(DEVICE_WORKER), project_id, level, run_seconds,
+                      work_request_id=str(job["request_id"]),
+                      routed=routed_mode(str(job["routing_explanation"] or "")) or TargetMode.DEVICE_FIRST)
+    provider = DeviceChatProvider(settings, work, standing=lambda: _standing(settings, job, folder),
+                                  cancelled=_still_wanted(settings, str(job["id"])))
+    return provider, run_seconds + extra
+
+
+def answer_recorded(provider: Any) -> None:
+    """After the result is in the database. A failure here changes nothing: the device is told again later."""
+    if not isinstance(provider, DeviceChatProvider):
+        return
+    try:
+        provider.recorded()
+    except Exception as exc:  # noqa: BLE001 - the job is over; only the device's copy is still there
+        _LOG.warning("device.answer_not_deleted", error=type(exc).__name__)
 
 
 def release_orphan(settings: Settings, item: Dispatch) -> bool:
@@ -136,7 +183,7 @@ def release_orphan(settings: Settings, item: Dispatch) -> bool:
 
     store = DispatchStore(load_registry(registry_path(settings)).state_dir)
     if item.kind != "WORKER_JOB":
-        store.save(replace(item, state=DispatchState.FAILED, code="SENDER_GONE"))
+        store.save(replace(item, state=DispatchState.CANCEL_PENDING, code="SENDER_GONE"))
         return False
     with session_scope(settings) as session:
         found = session.execute(text("SELECT status FROM worker_jobs WHERE id = CAST(:id AS uuid) FOR UPDATE"),
@@ -148,5 +195,5 @@ def release_orphan(settings: Settings, item: Dispatch) -> bool:
             release_claim(session, get_job(session, item.work_id), "DEVICE_WORK_SENDER_GONE")
             return True
     if found not in {"ROUTED", "QUEUED"}:  # the job ended without this result
-        store.save(replace(item, state=DispatchState.CANCEL_PENDING if item.device_job_id else DispatchState.CANCELLED))
+        store.save(replace(item, state=DispatchState.CANCEL_PENDING))  # the device may have it, known job id or not
     return False

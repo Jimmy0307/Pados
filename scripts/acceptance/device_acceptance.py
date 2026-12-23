@@ -39,12 +39,14 @@ from external_evidence import (  # noqa: E402
     evidence,
 )
 
+from pados.compute_node.approval_notice import ApprovedDevices, TargetMode, named  # noqa: E402
 from pados.compute_node.chat_adapter import DeviceCallFailed, DeviceChatProvider, DeviceWork  # noqa: E402
 from pados.compute_node.config import is_loopback_host  # noqa: E402
 from pados.compute_node.device_registry import DeviceError, device, load_registry, registry_path  # noqa: E402
 from pados.compute_node.dispatch import Dispatch, DispatchState, DispatchStore  # noqa: E402
 from pados.compute_node.enrolment import check_device  # noqa: E402
 from pados.compute_node.monitor import deliver_cancellations  # noqa: E402
+from pados.compute_node.permission import LEVEL_REFUSED, Standing  # noqa: E402
 from pados.compute_node.registry import NodeRegistration  # noqa: E402
 from pados.config import Settings, get_settings  # noqa: E402
 from pados.enterprise.classification import DataClassification  # noqa: E402
@@ -78,7 +80,8 @@ class Trial:
         return self.store().load(self.work.request_id)
 
     def _send(self) -> None:
-        provider = DeviceChatProvider(self.settings, self.work, cancelled=self.cancel.is_set)
+        provider = DeviceChatProvider(self.settings, self.work, standing=_standing(self.settings, self.work),
+                                      cancelled=self.cancel.is_set)
         try:
             provider.run(PROMPT)
             self.receipt = (provider.last_evidence or {}).get("device", {}).get("receipt_hash")
@@ -134,17 +137,25 @@ def _outcome(scenario: str, trial: Trial) -> list[Check]:
     return found
 
 
+def _standing(settings: Settings, work: DeviceWork) -> Callable[[], Standing]:
+    """The owner starts this script for one device and one fixed public text: that is the approval, and it names the
+    device as it is registered at the start. The registry and the owner's rule are still read again before each call."""
+    name = named(device(load_registry(registry_path(settings)), work.node_id))
+    given = Standing(work.classification, ApprovedDevices(TargetMode.DEVICE_ONLY, frozenset({name} if name else ())))
+    return lambda: given
+
+
 def _before(settings: Settings, node: NodeRegistration, project: str) -> list[Check]:
     _node, probe = check_device(settings, node.node_id)
     other = DeviceWork(f"acceptance-refusal-{uuid.uuid4()}", node.node_id, project, DataClassification.RESTRICTED, 30)
     refused = ""
     try:
-        DeviceChatProvider(settings, other, wait=False).run("must not be sent")
+        DeviceChatProvider(settings, other, standing=_standing(settings, other), wait=False).run("must not be sent")
     except DeviceCallFailed as exc:
         refused = exc.code
     return [check("device_proved_its_identity", probe.get("state") in {"ONLINE", "BUSY"}, "DEVICE_NOT_VERIFIED"),
             check("connection_is_encrypted", node.endpoint.startswith("https://"), "NODE_TRANSPORT_NOT_ENCRYPTED"),
-            check("restricted_text_is_not_sent", refused.startswith("DEVICE_UNAVAILABLE:"), "CLASSIFICATION_NOT_ENFORCED")]
+            check("restricted_text_is_not_sent", refused == LEVEL_REFUSED, "CLASSIFICATION_NOT_ENFORCED")]
 
 
 def accept(settings: Settings, scenario: str, project: str, node_id: str, say: Callable[[str], None]) -> Finding:

@@ -4,16 +4,21 @@ from __future__ import annotations
 import socket
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 import uvicorn
 
-from pados.cli.node import server_options
+from pados.compute_node.approval_notice import ApprovedDevices, TargetMode, named
+from pados.compute_node.chat_adapter import DeviceChatProvider, DeviceWork
 from pados.compute_node.config import NodeConfig
+from pados.compute_node.device_registry import device as registered
+from pados.compute_node.device_registry import load_registry, registry_path
+from pados.compute_node.node_server import server_options
 from pados.compute_node.node_setup import TEST_SERVER, JoinCode, NodePlan, init_node
+from pados.compute_node.permission import Standing
 from pados.compute_node.service import NodeRuntime, create_node_app
 from pados.config import Settings
 
@@ -43,6 +48,19 @@ class Device:
 def set_up(directory: Path, port: int | None = None) -> tuple[NodeConfig, JoinCode]:
     plan = NodePlan("Second computer", "127.0.0.1", port or free_port(), False, (TEST_SERVER,))
     return init_node(directory, plan, now=lambda: NOW)
+
+
+def approved_for(settings: Settings, work: DeviceWork, mode: TargetMode = TargetMode.DEVICE_FIRST) -> Standing:
+    """An approval that names the work's device as it is registered now."""
+    name = named(registered(load_registry(registry_path(settings)), work.node_id))
+    return Standing(work.classification, ApprovedDevices(mode, frozenset({str(name)})))
+
+
+def device_chat(settings: Settings, work: DeviceWork, *, standing: Callable[[], Standing] | None = None,
+                cancelled: Callable[[], bool] = lambda: False, wait: bool = True) -> DeviceChatProvider:
+    """The provider with an approval that stands, unless the test gives its own."""
+    given = approved_for(settings, work)
+    return DeviceChatProvider(settings, work, standing=standing or (lambda: given), cancelled=cancelled, wait=wait)
 
 
 @contextmanager

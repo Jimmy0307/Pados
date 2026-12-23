@@ -994,6 +994,9 @@ def loop_step(
         "--owner", help="Hold the loop's lease as this owner; refused while another owner holds it.")] = None,
     json_output: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
+    from pados.compute_node.targets import refresh_devices
+
+    refresh_devices(get_settings())  # before any transaction: a slow device must not hold a lock
     # A local-model call runs after the routing transaction commits (RC2 SEC-9).
     result = loop_service.run_step(
         get_settings(),

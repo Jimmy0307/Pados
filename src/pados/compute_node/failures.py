@@ -21,6 +21,10 @@ class NodeExecutionError(RuntimeError):
         self.failure = failure  # diagnostic evidence of a failed node job (never a receipt, never authority)
 
 
+class NotAllowed(NodeExecutionError):
+    """The work must not go to the device, or must end there (``permission.still_allowed``). ``code`` is closed."""
+
+
 FAILURE_SCHEMA = "pados.compute-node.failure-evidence.v1"
 MAX_EVIDENCE_RECORD_CHARS = 32_768
 _CODE_UNSAFE = re.compile(r"[^A-Za-z0-9_:.\-]")

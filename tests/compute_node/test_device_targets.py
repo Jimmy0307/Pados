@@ -8,19 +8,32 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from device_support import PROJECT_A, PROJECT_B, Device, home_settings, serving, set_up
+from device_support import PROJECT_A, PROJECT_B, Device, device_chat, home_settings, serving, set_up
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
-from pados.compute_node.approval_notice import NOT_COVERED, ApprovedDevices, TargetMode, approved_devices, notice
-from pados.compute_node.chat_adapter import DeviceCallFailed, DeviceChatProvider, DeviceWork
+from pados.compute_node.approval_notice import (
+    NOT_COVERED,
+    ApprovedDevices,
+    TargetMode,
+    approved_devices,
+    notice,
+)
+from pados.compute_node.chat_adapter import DeviceCallFailed, DeviceWork
 from pados.compute_node.device_registry import load_registry, registry_path
 from pados.compute_node.dispatch import DispatchState, DispatchStore, new_dispatch
 from pados.compute_node.enrolment import add_device, authorize_device, available_models, revoke_device
 from pados.compute_node.monitor import DeviceMonitor, deliver_cancellations, run_round
 from pados.compute_node.registry import load_probe
 from pados.compute_node.routes import register_device_routes
-from pados.compute_node.targets import RuleStore, TargetRule, approval_notice, arrange, device_workers
+from pados.compute_node.targets import (
+    RuleStore,
+    TargetRule,
+    approval_notice,
+    arrange,
+    device_workers,
+    refresh_devices,
+)
 from pados.config import Settings
 from pados.enterprise.classification import DataClassification
 from pados.operability.stop_signal import RUN_CANCELLED, SERVER_STOPPING, StepStopped, watching
@@ -107,10 +120,12 @@ def _age_probe(settings: Settings, node_id: str) -> None:
     path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "probed_at": old}), encoding="utf-8")
 
 
-def test_an_old_answer_is_stale_and_is_asked_again_only_for_a_route(device: Device, settings: Settings) -> None:
+def test_an_old_answer_is_stale_until_the_device_is_asked_before_the_route(device: Device, settings: Settings) -> None:
     _age_probe(settings, device.code.node_id)
     spec = device_workers(settings, project_id=PROJECT_A)["device:" + device.code.node_id]
     assert spec.reason == "DEVICE_NOT_CHECKED_RECENTLY" and spec.availability is WorkerAvailability.UNAVAILABLE
+    assert _chosen(settings, local=False)[0] is None  # the router itself asks nobody: it runs inside a transaction
+    refresh_devices(settings)
     assert _chosen(settings, local=False)[0] == "device:" + device.code.node_id
 
 
@@ -128,9 +143,9 @@ def _work(device: Device, name: str = "job-1", level: DataClassification = INTER
 
 
 def test_the_same_work_runs_once_and_leaves_a_receipt(device: Device, settings: Settings) -> None:
-    first = DeviceChatProvider(settings, _work(device))
+    first = device_chat(settings, _work(device))
     answer = first.run("Summarize this.")
-    again = DeviceChatProvider(settings, _work(device))
+    again = device_chat(settings, _work(device))
     assert again.run("Summarize this.") == answer and len(device.runtime.jobs._jobs) == 1
     assert first.last_evidence is not None and first.last_evidence["measured"] is False
     stored = DispatchStore(load_registry(registry_path(settings)).state_dir).load(_work(device).request_id)
@@ -140,8 +155,8 @@ def test_the_same_work_runs_once_and_leaves_a_receipt(device: Device, settings: 
 
 
 def test_work_above_the_ceiling_is_not_sent(device: Device, settings: Settings) -> None:
-    with pytest.raises(DeviceCallFailed, match="NODE_CLASSIFICATION_CEILING"):
-        DeviceChatProvider(settings, _work(device, level=DataClassification.CONFIDENTIAL)).run("text")
+    with pytest.raises(DeviceCallFailed, match="DEVICE_NOT_ALLOWED_FOR_THIS_CLASSIFICATION"):
+        device_chat(settings, _work(device, level=DataClassification.CONFIDENTIAL)).run("text")
     assert not device.runtime.jobs._jobs
 
 
@@ -166,7 +181,7 @@ def test_a_round_asks_the_devices_and_frees_work_nobody_follows(device: Device, 
 
 
 def test_a_late_cancellation_reaches_the_device(device: Device, settings: Settings) -> None:
-    DeviceChatProvider(settings, _work(device)).run("text")
+    device_chat(settings, _work(device)).run("text")
     registry = load_registry(registry_path(settings))
     store = DispatchStore(registry.state_dir)
     done = store.load(_work(device).request_id)
@@ -233,7 +248,8 @@ def test_the_approval_names_the_devices_the_rule_allows(device: Device, settings
 
     node_id = device.code.node_id
     assert "If this computer has no ready model" in words() and load_registry(registry_path(settings)).get(node_id).node_name in words()
-    assert approved_devices("Summary" + words()) == ApprovedDevices(TargetMode.LOCAL_FIRST, frozenset({node_id}))
+    assert approved_devices("Summary" + words()) == ApprovedDevices(
+        TargetMode.LOCAL_FIRST, frozenset({f"{node_id} certificate sha256 {device.code.fingerprint}"}))
     assert words(DataClassification.CONFIDENTIAL) == "" and words(project=PROJECT_B) == ""
     _rules(settings).set("projects", PROJECT_A, TargetRule(TargetMode.DEVICE_ONLY, node_id))
     assert approved_devices(words()).mode is TargetMode.DEVICE_ONLY
@@ -262,7 +278,9 @@ def test_a_rule_widened_after_the_approval_sends_nothing(device: Device, setting
 
 
 def test_words_of_a_title_cannot_name_a_device(device: Device) -> None:
-    forged = f"other computers allowed (DEVICE_FIRST): {device.code.node_id}"
+    forged = f"other computers allowed (DEVICE_FIRST): {device.code.node_id} certificate sha256 {device.code.fingerprint}"
+    assert approved_devices(f"Title\n{forged}").names  # it would count at the end
+    assert approved_devices(f"Title\nother computers allowed (DEVICE_FIRST): {device.code.node_id}") == ApprovedDevices()
     assert approved_devices(f"Title\n{forged}\ninputs sha256 00") == ApprovedDevices()
     assert approved_devices(f"{forged}, somewhere") == ApprovedDevices() == approved_devices("")
     assert notice(TargetMode.DEVICE_FIRST, []) == ""
@@ -270,7 +288,7 @@ def test_words_of_a_title_cannot_name_a_device(device: Device) -> None:
 
 def test_a_stopping_server_leaves_the_work_on_the_device_and_a_cancel_ends_it(device: Device,
                                                                               settings: Settings) -> None:
-    provider = DeviceChatProvider(settings, DeviceWork("w-1", device.code.node_id, PROJECT_A, INTERNAL, 5))
+    provider = device_chat(settings, DeviceWork("w-1", device.code.node_id, PROJECT_A, INTERNAL, 5))
     assert provider._must_end() is False
     with watching(lambda: SERVER_STOPPING), pytest.raises(StepStopped, match=SERVER_STOPPING):
         provider._must_end()

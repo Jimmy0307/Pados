@@ -71,6 +71,7 @@ class ModelStandIn:
     calls: int = 0
     hold: threading.Event = field(default_factory=threading.Event)
     port: int = 0
+    answer: str = "A short summary."
 
     @contextlib.contextmanager
     def running(self) -> Iterator[ModelStandIn]:
@@ -94,7 +95,7 @@ class ModelStandIn:
                 stand_in.calls += 1
                 stand_in.hold.wait(60)
                 with contextlib.suppress(OSError):  # the node may be gone by now
-                    self._json({"choices": [{"message": {"content": "A short summary."}}],
+                    self._json({"choices": [{"message": {"content": stand_in.answer}}],
                                 "usage": {"prompt_tokens": 11, "completion_tokens": 4}})
 
             def log_message(self, format: str, *args: object) -> None:

@@ -3,18 +3,21 @@
 
 The request id comes from the work itself and is on disk before anything is sent. If this process or the connection
 ends in between, the next attempt for the same work finds the file, asks the same device for the same request and gets
-the one result.
+the one result. Whether the device may have the work is asked again before each of these calls (``permission``).
 """
 from __future__ import annotations
 
 import asyncio
 import time
+import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from pados.compute_node.approval_notice import TargetMode
 from pados.compute_node.attachment import CANCELLED
-from pados.compute_node.device_registry import devices_only, load_registry, registry_path
+from pados.compute_node.device_messages import settle_answer
+from pados.compute_node.device_registry import load_registry, registry_path
 from pados.compute_node.dispatch import (
     Dispatch,
     DispatchStore,
@@ -22,9 +25,16 @@ from pados.compute_node.dispatch import (
     new_dispatch,
     stable_request_id,
 )
-from pados.compute_node.failures import NodeExecutionError
+from pados.compute_node.failures import NodeExecutionError, NotAllowed
 from pados.compute_node.manifest import NodeCapability
-from pados.compute_node.provider import LocalInferenceProvider, NodeExecution, NodeRoute, RouteIntent, RoutingDenied
+from pados.compute_node.permission import SendPermission, Standing
+from pados.compute_node.provider import (
+    LocalInferenceProvider,
+    NodeExecution,
+    NodeRoute,
+    RouteIntent,
+    RoutingDenied,
+)
 from pados.compute_node.receipts import ReceiptLedger
 from pados.config import Settings
 from pados.enterprise.classification import DataClassification
@@ -32,9 +42,11 @@ from pados.operability.stop_signal import RUN_CANCELLED, StepStopped, stop_reaso
 from pados.worker.prompt import ModelWindow
 
 OUTPUT_PATH = "answer.txt"
-POLL_SECONDS = 0.5
+POLL_SECONDS = 1.0  # each look also reads the permission again
+NOT_PLAIN_TEXT = "DEVICE_ANSWER_NOT_PLAIN_TEXT"
 RETRY_SECONDS = 2.0
 WINDOW = ModelWindow()  # what the text is cut to, and the output asked for
+_MAX_COUNT = 2**53
 _MAY_COME_BACK = ("NODE_OFFLINE", "NODE_BUSY")
 
 
@@ -52,6 +64,8 @@ class DeviceWork:
     classification: DataClassification
     timeout_seconds: float
     kind: str = "WORKER_JOB"
+    work_request_id: str | None = None  # its own rule beats the project's
+    routed: TargetMode | None = None  # the rule under which the device was chosen
 
     @property
     def request_id(self) -> str:
@@ -65,21 +79,34 @@ def _usage(runtime: Mapping[str, Any]) -> dict[str, Any]:
     counts = {"prompt_eval_count": runtime.get("prompt_eval_count", usage.get("prompt_tokens")),
               "eval_count": runtime.get("eval_count", usage.get("completion_tokens")),
               "total_duration": runtime.get("total_duration")}
-    return {key: value for key, value in counts.items() if isinstance(value, int) and not isinstance(value, bool)}
+    return {key: value for key, value in counts.items()
+            if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= _MAX_COUNT}
+
+
+def _plain_text(answer: bytes) -> str:
+    """The database refuses NUL, and a terminal obeys control characters: such an answer is refused, never repaired."""
+    try:
+        text = answer.decode("utf-8")
+    except UnicodeDecodeError:
+        raise DeviceCallFailed(NOT_PLAIN_TEXT) from None
+    if any(unicodedata.category(one) == "Cc" and one not in "\n\r\t" for one in text):
+        raise DeviceCallFailed(NOT_PLAIN_TEXT)
+    return text
 
 
 class DeviceChatProvider:
     """``chat`` and ``last_evidence`` of the worker's provider contract. The answer is returned only after the
-    device's record, its artifact hash and the current authorization were checked."""
+    device's record, its artifact hash and the current permission were checked. ``standing`` reads what the caller's
+    records say now about the approval and the level of the work."""
 
-    def __init__(self, settings: Settings, work: DeviceWork, *, cancelled: Callable[[], bool] = lambda: False,
-                 wait: bool = True) -> None:
+    def __init__(self, settings: Settings, work: DeviceWork, *, standing: Callable[[], Standing],
+                 cancelled: Callable[[], bool] = lambda: False, wait: bool = True) -> None:
         self._settings = settings
         self.work = work
-        registry = devices_only(load_registry(registry_path(settings)), work.node_id)
+        self._permission = SendPermission(settings, work.project_id, work.classification, standing,
+                                          work.work_request_id, work.routed)
+        registry = load_registry(registry_path(settings))
         self.reattach_seconds = registry.reattach_seconds if wait else 0.0
-        self._provider = LocalInferenceProvider(registry, poll_interval=POLL_SECONDS,
-                                                reattach_seconds=self.reattach_seconds)
         self._store = DispatchStore(registry.state_dir)
         self._ledger = ReceiptLedger(registry.state_dir)
         self._cancelled = cancelled
@@ -101,20 +128,30 @@ class DeviceChatProvider:
     def run(self, prompt: str) -> str:
         earlier = self._store.load(self.work.request_id)
         try:
-            route = self._route(earlier)
+            provider, route = self._route(earlier)
+        except NotAllowed as exc:
+            if earlier is not None:
+                self._tracked(earlier, sent_before=True).not_allowed(exc.code)
+            raise DeviceCallFailed(exc.code[:120]) from None
         except RoutingDenied as exc:
             reasons = [str(item.get("reason", "")).split(":", 1)[0] for item in exc.considered]
             raise DeviceCallFailed(f"DEVICE_UNAVAILABLE:{(reasons or ['NOT_REGISTERED'])[0]}"[:120]) from None
-        tracked = TrackedDispatch(self._store, self._dispatch(route, earlier), cancelled=self._must_end)
+        tracked = self._tracked(earlier or self._dispatch(route), sent_before=earlier is not None)
         try:
-            execution = self._provider.execute(
+            execution = provider.execute(
                 route, run_id=self.work.work_id, work_package_id=self.work.work_id,
                 inputs=[{"messages": [{"role": "user", "content": prompt}]}], output_path=OUTPUT_PATH,
                 allowed_paths=(OUTPUT_PATH,), timeout_seconds=tracked.item.timeout_seconds,
                 max_output_tokens=min(WINDOW.output_tokens, route.descriptor.limits.max_output_tokens),
                 request_id=self.work.request_id, watch=tracked)
+            answer = _plain_text(execution.artifact_bytes)
+        except DeviceCallFailed as exc:
+            tracked.failed(exc.code)
+            raise
         except NodeExecutionError as exc:
-            if exc.code == CANCELLED:
+            if isinstance(exc, NotAllowed):
+                tracked.not_allowed(exc.code)
+            elif exc.code == CANCELLED:
                 tracked.cancelled()
             else:
                 tracked.failed(exc.code)
@@ -125,26 +162,42 @@ class DeviceChatProvider:
         self._ledger.append(execution.receipt)
         tracked.succeeded(execution.receipt["receipt_hash"])
         self.last_evidence = self._evidence(execution)
-        return execution.artifact_bytes.decode("utf-8", errors="replace")
+        return answer
 
-    def _dispatch(self, route: NodeRoute, earlier: Dispatch | None) -> Dispatch:
-        if earlier is not None:
-            return earlier
+    def recorded(self) -> None:
+        """The caller stored the result: the device may delete its copy. If it cannot be told now, the background
+        look tells it, and the device deletes it by itself after a while."""
+        item = self._store.load(self.work.request_id)
+        if item is not None and item.answer_on_device:
+            settle_answer(load_registry(registry_path(self._settings)), item)
+
+    def _tracked(self, item: Dispatch, *, sent_before: bool) -> TrackedDispatch:
+        return TrackedDispatch(self._store, item, cancelled=self._must_end, sent_before=sent_before)
+
+    def _dispatch(self, route: NodeRoute) -> Dispatch:
         return new_dispatch(
             work_id=self.work.work_id, request_id=self.work.request_id, node_id=self.work.node_id,
             node_name=route.registration.node_name or route.descriptor.node_name, model_id=route.model.model_id,
             project_id=self.work.project_id, kind=self.work.kind,
             timeout_seconds=min(self.work.timeout_seconds, route.descriptor.limits.max_timeout_seconds))
 
-    def _route(self, earlier: Dispatch | None) -> NodeRoute:
+    def _provider(self, model_id: str | None) -> LocalInferenceProvider:
+        """With the list of devices as it is now; each later call asks for the permission again."""
+        registry = self._permission.still_allowed(self.work.node_id, model_id=model_id)
+        return LocalInferenceProvider(
+            registry, poll_interval=POLL_SECONDS, reattach_seconds=self.reattach_seconds,
+            allowed=lambda node, model: self._permission.still_allowed(node.node_id, used=node, model_id=model))
+
+    def _route(self, earlier: Dispatch | None) -> tuple[LocalInferenceProvider, NodeRoute]:
         """Check the device now. Work it may already have is waited for; new work is not sent to a silent device."""
         intent = RouteIntent(NodeCapability.LOCAL_INFERENCE, self.work.classification, self.work.project_id,
                              model_id=earlier.model_id if earlier else None)
         deadline = time.monotonic() + self.reattach_seconds
-        watch = None if earlier is None else TrackedDispatch(self._store, earlier, cancelled=self._must_end)
+        watch = None if earlier is None else self._tracked(earlier, sent_before=True)
         while True:
+            provider = self._provider(intent.model_id)
             try:
-                return self._provider.route(intent)
+                return provider, provider.route(intent)
             except RoutingDenied as exc:
                 gone = any(str(item.get("reason", "")).startswith(_MAY_COME_BACK) for item in exc.considered)
                 if watch is None or not gone or time.monotonic() >= deadline:

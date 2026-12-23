@@ -173,13 +173,15 @@ class LocalInferenceProvider:
 
     def __init__(self, registry: NodeRegistry, *, resolver: SecretResolver | None = None,
                  http: HttpFactory | None = None, poll_interval: float = 0.05,
-                 measured: MeasuredExecutionGate | None = None, reattach_seconds: float = 0.0) -> None:
+                 measured: MeasuredExecutionGate | None = None, reattach_seconds: float = 0.0,
+                 allowed: Callable[[NodeRegistration, str], object] = lambda _node, _model: None) -> None:
         self.registry = registry
         self.reattach_seconds = reattach_seconds  # how long a job is waited for after its node stopped answering
         self.resolver = resolver or NodeSecretResolver(registry.state_dir)
         self.prober = NodeProber(registry, resolver=self.resolver, http=http)
         self.poll_interval = poll_interval
         self.measured = measured
+        self.allowed = allowed  # the caller's current permission for a (node, model); raises ``NotAllowed``
 
     # -- measured gate -------------------------------------------------------
     def _requirement(self, intent: RouteIntent) -> CapabilityRequirement:
@@ -386,12 +388,14 @@ class LocalInferenceProvider:
                 raise NodeExecutionError(exc.code, failure=_failure(
                     request, None, "NOT_ADMITTED", exc.code)) from None
             attachment = JobAttachment(client, request, timeout_seconds=timeout_seconds, poll_interval=self.poll_interval,
-                                       reattach_seconds=self.reattach_seconds, watch=watch)
+                                       reattach_seconds=self.reattach_seconds, watch=watch,
+                                       allowed=lambda: self.allowed(registration, route.model.model_id))
             try:
                 record = self._run(attachment, request, credential)
                 self._verify_record(record, request, input_sha, route, credential)
                 artifact = record["artifacts"][0]
                 payload, header = attachment.artifact(str(artifact["artifact_id"]))
+                attachment.check(record)  # once more now that the answer is here, before anybody uses it
             finally:
                 client.close()
         digest = hashlib.sha256(payload).hexdigest()

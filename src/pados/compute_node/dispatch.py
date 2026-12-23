@@ -32,7 +32,7 @@ class DispatchState(StrEnum):
     SUCCEEDED = "SUCCEEDED"
     FAILED = "FAILED"
     INTERRUPTED = "INTERRUPTED"  # the device restarted while it worked
-    CANCEL_PENDING = "CANCEL_PENDING"  # cancelled here; the device has not been told yet
+    CANCEL_PENDING = "CANCEL_PENDING"  # ended here; the device has not confirmed that it ended it too
     CANCELLED = "CANCELLED"
 
 
@@ -56,6 +56,7 @@ class Dispatch:
     waiting_since: str | None = None
     timeout_seconds: float = 60  # part of what was sent: a repeated request must be the same request
     receipt_hash: str | None = None
+    answer_on_device: bool = False  # the device still holds the answer and may delete it
 
     @property
     def open(self) -> bool:
@@ -100,7 +101,8 @@ class DispatchStore:
         return [item for item in self.recent(MAX_DISPATCHES) if item.open and item.updated_at < limit]
 
     def _prune(self) -> None:
-        ended = [item for item in self.recent(MAX_DISPATCHES * 2) if not item.open]
+        ended = [item for item in self.recent(MAX_DISPATCHES * 2)
+                 if not item.open and item.state is not DispatchState.CANCEL_PENDING]
         for old in ended[MAX_DISPATCHES:]:
             self._path(old.request_id).unlink(missing_ok=True)
 
@@ -117,9 +119,12 @@ def _dispatch(document: Any) -> Dispatch | None:
 class TrackedDispatch:
     """The ``JobWatch`` that keeps the file up to date and asks the caller whether the work was cancelled."""
 
-    def __init__(self, store: DispatchStore, item: Dispatch, *, cancelled: Callable[[], bool] = lambda: False) -> None:
+    def __init__(self, store: DispatchStore, item: Dispatch, *, cancelled: Callable[[], bool] = lambda: False,
+                 sent_before: bool = False) -> None:
         self._store = store
         self._item = item
+        self._device_may_have_it = sent_before
+        self._device_confirmed = False
         self._cancelled = cancelled
         self._beat = time.monotonic()
 
@@ -134,6 +139,7 @@ class TrackedDispatch:
 
     def sending(self, request: dict[str, Any]) -> None:
         del request
+        self._device_may_have_it = True
         self._to(DispatchState.SENDING)
 
     def running(self, record: dict[str, Any]) -> None:
@@ -150,16 +156,31 @@ class TrackedDispatch:
         return self._cancelled()
 
     def succeeded(self, receipt_hash: str) -> None:
-        self._to(DispatchState.SUCCEEDED, waiting_since=None, code=None, receipt_hash=receipt_hash)
+        self._to(DispatchState.SUCCEEDED, waiting_since=None, code=None, receipt_hash=receipt_hash,
+                 answer_on_device=True)
 
     def failed(self, code: str) -> None:
         self._to(DispatchState.INTERRUPTED if code.startswith("JOB_INTERRUPTED") else DispatchState.FAILED,
-                 waiting_since=None, code=bounded_code(code))
+                 waiting_since=None, code=bounded_code(code),
+                 answer_on_device=self._item.device_job_id is not None)  # refused or never fetched: delete it there
 
-    def cancelled(self) -> None:
-        """A device that could not be reached still has to hear it (``monitor.deliver_cancellations``)."""
-        unheard = self._item.state is DispatchState.WAITING_DEVICE and self._item.device_job_id is not None
-        self._to(DispatchState.CANCEL_PENDING if unheard else DispatchState.CANCELLED, waiting_since=None)
+    def ended_there(self) -> None:
+        """The device confirmed that the job is over and its answer deleted, or that it never had one."""
+        self._device_confirmed = True
+
+    def cancelled(self, code: str | None = None) -> None:
+        """CANCELLED only once the device confirmed it. Until then it still has to hear it, also when the connection
+        was lost before its job id was known (``monitor.deliver_cancellations``)."""
+        unheard = self._device_may_have_it and not self._device_confirmed
+        self._to(DispatchState.CANCEL_PENDING if unheard else DispatchState.CANCELLED, waiting_since=None,
+                 code=bounded_code(code))
+
+    def not_allowed(self, code: str) -> None:
+        """The permission was taken back: work the device may have is ended there, other work was never sent."""
+        if self._device_may_have_it:
+            self.cancelled(code)
+        else:
+            self.failed(code)
 
 
 def new_dispatch(*, work_id: str, request_id: str, node_id: str, node_name: str, model_id: str, project_id: str,

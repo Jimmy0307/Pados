@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from pados import __version__
 from pados.api.project_surfaces import register_project_surfaces
 from pados.local_request import LoopbackHostGuard, is_local_request
+from pados.compute_node.targets import refresh_devices
 from pados.config import artifact_root, get_settings
 from pados.control import projections
 from pados.chat.routes import register_chat_routes
@@ -409,6 +410,7 @@ def create_app() -> FastAPI:
         route = payload.model_copy(update={"surface": "CONTROL_API", "step_sequence": None})
 
         def _route() -> dict[str, Any]:
+            refresh_devices(settings)  # before the transaction: a slow device must not hold its locks
             with session_scope(settings) as session:
                 routed = worker_service.route_work_request(
                     session,
