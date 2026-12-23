@@ -32,7 +32,7 @@ LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 _NUMBERS = {"PADOS_APPROVAL_TTL_SECONDS": (300, 604800), "PADOS_LOCAL_INFERENCE_TIMEOUT_SECONDS": (1, 600),
             "PADOS_IDENTITY_SESSION_TTL_SECONDS": (300, 2592000), "PADOS_IDENTITY_IDLE_TIMEOUT_SECONDS": (120, 2592000)}
 _PROTECTED = ("db_password", "control_api_token_hash")
-_PATHS = frozenset({"product_workspace_root", "product_object_root", "artifact_root", "settings_file"})
+_PATHS = frozenset({"product_workspace_root", "product_object_root", "artifact_root", "settings_file", "obsidian_vault"})
 _CONFIGURED = frozenset({"model_catalog_path", "storage_policy_path", "remote_config", "enterprise_config",
                          "compute_nodes_config", "connectivity_config", "machines_config", "identity_oidc_config"})
 SECTIONS: dict[str, tuple[str, ...]] = {
@@ -42,7 +42,8 @@ SECTIONS: dict[str, tuple[str, ...]] = {
     "sessions": ("identity_sessions_enabled", "identity_session_ttl_seconds", "identity_idle_timeout_seconds",
                  "identity_cookie_secure"),
     "storage": ("db_host", "db_port", "operational_database_name", "operational_revision", "product_workspace_root",
-                "product_object_root", "artifact_root", "storage_policy_path"),
+                "product_object_root", "artifact_root", "storage_policy_path", "obsidian_vault",
+                "obsidian_max_classification"),
     "optional": ("model_catalog_path", "remote_config", "enterprise_config", "compute_nodes_config",
                  "connectivity_config", "machines_config", "identity_oidc_config"),
     "protected": _PROTECTED,

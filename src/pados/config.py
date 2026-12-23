@@ -85,6 +85,9 @@ class Settings(BaseSettings):
     log_files: int = Field(default=5, ge=2, le=100, alias="PADOS_LOG_FILES")
     backup_root: str = Field(default="", alias="PADOS_BACKUP_ROOT")  # empty: <PADOS_HOME>/backups, else runtime/backups
     cold_storage_root: str = Field(default="", alias="PADOS_COLD_STORAGE_ROOT")
+    # The Obsidian vault project notes are exported to (pados.vault); empty: no folder export, a ZIP still works.
+    obsidian_vault: str = Field(default="", alias="PADOS_OBSIDIAN_VAULT")
+    obsidian_max_classification: str = Field(default="INTERNAL", alias="PADOS_OBSIDIAN_MAX_CLASSIFICATION")
     db_host: str = Field(default="127.0.0.1", alias="PADOS_DB_HOST")
     db_port: int = Field(default=5432, alias="PADOS_DB_PORT")
     db_name: str = Field(default="pados_p6_7_validation", alias="PADOS_DB_NAME")

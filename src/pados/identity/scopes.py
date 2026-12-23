@@ -84,7 +84,13 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/projects/{project_id}/goal-map",
     "/control/projects/{project_id}/goals",
     "/control/projects/{project_id}/goals/{goal_id}",
+    "/control/projects/{project_id}/memory",
+    "/control/projects/{project_id}/memory/results",  # accepted results for which no memory was proposed
+    "/control/projects/{project_id}/memory/{memory_id}",
     "/control/projects/{project_id}/messages",
+    "/control/projects/{project_id}/vault",
+    "/control/projects/{project_id}/vault/archive",  # the project's notes as a ZIP: texts this session reads anyway
+    "/control/projects/{project_id}/vault/preview",
     "/control/projects/{project_id}/work",  # projection only
     "/control/projects/{project_id}/work-map",  # projection only (Work Map)
     "/control/providers",
@@ -148,7 +154,14 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/move",
     "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/report",
     "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/restore",
+    # Memory: a browser proposes and declines. What workers are given changes with the control token only (denied below).
+    "/control/projects/{project_id}/memory/check",  # compares sources; can only mark a memory STALE
+    "/control/projects/{project_id}/memory/decisions",  # a PROPOSED decision
+    "/control/projects/{project_id}/memory/notes",  # a CANDIDATE
+    "/control/projects/{project_id}/memory/results/{candidate_id}/propose",  # a CANDIDATE of a committed acceptance
+    "/control/projects/{project_id}/memory/{memory_id}/decline",  # closes a CANDIDATE that no worker was given
     "/control/projects/{project_id}/messages",
+    "/control/projects/{project_id}/vault/import",  # candidates, proposed decisions and work requests only
     "/control/providers/{provider_id}/diagnostics",  # observes; writes only content-free attempt receipts
     "/control/providers/{provider_id}/disable",  # narrows within the configured setup
     "/control/task-goals",
@@ -166,6 +179,12 @@ SESSION_DENIED: Final[Mapping[RouteKey, str]] = MappingProxyType({
                                    "(control token) action, not a browser one",
     ("POST", "/memory/facts"): "memory write: adds a fact to long-term memory",
     ("POST", "/memory/facts/{memory_id}/promote"): "memory write: promotes a fact's trust level",
+    ("POST", "/control/projects/{project_id}/memory/{memory_id}/confirm"): "puts a text into the context of every "
+        "worker of the project",
+    ("POST", "/control/projects/{project_id}/memory/{memory_id}/retire"): "takes a confirmed text away from workers; "
+        "there is no way back except a new memory",
+    ("POST", "/control/projects/{project_id}/memory/decisions/{decision_id}/answer"): "answers a project decision, which "
+        "until now needed a terminal",
     ("POST", "/control/providers/{provider_id}/enable"): "lifts a restriction the operator set (a disabled "
         "provider); kept to the control token (CLI). A session may still disable, which only narrows",
     ("PUT", "/control/providers/{provider_id}"): "operator configuration: can repoint a runtime endpoint or a gateway "
@@ -186,6 +205,7 @@ SESSION_DENIED: Final[Mapping[RouteKey, str]] = MappingProxyType({
     ("PUT", "/control/model-prices"): "sets what every later cost is computed from",
     ("DELETE", "/control/model-prices"): "changes what every later cost is computed from",
     ("DELETE", "/control/chat/conversations/{conversation_id}"): "destroys a conversation and its evidence references",
+    ("POST", "/control/projects/{project_id}/vault/export"): "writes files into the vault folder on disk",
     ("POST", "/control/projections/render"): "writes projection files into the vault on disk",
     ("POST", "/control/loops/{loop_id}/pause"): "with resume, a pause from a budget or human-wait stop returns the "
         "loop to RUNNING past its iteration budget (security review 2026-11-16); the Control Center does not pause, "
