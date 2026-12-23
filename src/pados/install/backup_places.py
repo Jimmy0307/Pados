@@ -1,0 +1,135 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Files that the databases name by their full path: where they were, and where a restore put them.
+
+A project folder and the outputs of a run are stored in the databases with an absolute path. A restored database would go
+on naming the folders of the computer the backup came from. The manifest therefore records where each saved store lay, and
+the restore writes the new places into the NEW databases, before they are given out. The databases a backup was made from
+are never changed, and neither is a record of what happened (events, audit, the folder a finished job ran in).
+
+Objects of the proof database are immutable records; ``pados.object_location`` finds those by content.
+"""
+from __future__ import annotations
+
+from collections.abc import Iterable
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
+from typing import Any
+
+from sqlalchemy import Connection, create_engine, text
+from sqlalchemy.exc import SQLAlchemyError
+
+from pados.config import Settings, lane_settings
+from pados.install.backup_errors import BackupError
+
+# (table, column): everything PADOS opens again by a stored path, in the operational and the corpus database.
+LOCATORS = (("projects", "root_path"), ("context_project_registry", "canonical_root"), ("context_sources", "canonical_path"),
+            ("worker_job_artifacts", "path"), ("memory_artifacts", "canonical_path"))
+SETTINGS_OF_STORES = {
+    "artifacts": "PADOS_ARTIFACT_ROOT", "product-objects": "PADOS_PRODUCT_OBJECT_ROOT", "projects": "PADOS_PRODUCT_WORKSPACE_ROOT",
+    "corpus-objects": "PADOS_CORPUS_RUNTIME_ARTIFACT_ROOT", "corpus-staging": "PADOS_CORPUS_APPROVED_STAGING_ROOT"}
+SETTINGS_OF_LANES = {"operational": ("PADOS_DB_NAME", "PADOS_OPERATIONAL_DATABASE_NAME"), "corpus": ("PADOS_CORPUS_DATABASE_NAME",),
+                     "proof": ("PADOS_PRODUCT_DATABASE_NAME",)}
+
+
+def parsed(stored: str) -> PurePath:
+    """A path as the computer meant it that wrote it, which may have been another kind of computer."""
+    windows = PureWindowsPath(stored)
+    return windows if windows.drive else PurePosixPath(stored)
+
+
+def places_of(candidates: dict[str, Path], saved: dict[str, Path]) -> dict[str, dict[str, str]]:
+    """For each store that exists: its place on this computer and the saved store (and folder) that holds it."""
+    places = {}
+    for name, path in candidates.items():
+        if name not in SETTINGS_OF_STORES:
+            continue
+        if holder := next((other for other, root in saved.items() if path.is_relative_to(root)), None):
+            places[name] = {"was": str(path), "store": holder, "folder": path.relative_to(saved[holder]).as_posix()}
+    return places
+
+
+def checked_places(manifest: dict[str, Any]) -> dict[str, dict[str, str]]:
+    """The recorded places; a backup made before they were recorded has none."""
+    places = manifest.get("places", {})
+    for place in places.values():
+        inside = PurePosixPath(place["folder"])
+        if not parsed(place["was"]).is_absolute() or inside.is_absolute() or ".." in inside.parts or "\\" in place["folder"]:
+            raise ValueError
+        if place["store"] not in SETTINGS_OF_STORES:
+            raise ValueError
+    return {str(name): dict(place) for name, place in places.items()}
+
+
+def _new_place(files: Path, place: dict[str, str]) -> Path:
+    return files / place["store"] / place["folder"]
+
+
+def moved(stored: str, places: Iterable[dict[str, str]], files: Path) -> str | None:
+    """The new text of a stored path, or ``None`` when it lay in no saved store or was not restored."""
+    old = parsed(stored)
+    for place in places:
+        root = parsed(place["was"])
+        if type(old) is type(root) and old.is_relative_to(root) and ".." not in old.parts:
+            target = _new_place(files, place).joinpath(*old.relative_to(root).parts)
+            return (target.as_posix() if "/" in stored else str(target)) if target.exists() else None
+    return None
+
+
+def _exists(connection: Connection, table: str) -> bool:
+    return connection.execute(text("SELECT to_regclass(:name) IS NOT NULL"), {"name": table}).scalar_one() is True
+
+
+def _relocate(connection: Connection, places: list[dict[str, str]], files: Path) -> int:
+    changed = 0
+    for table, column in LOCATORS:
+        if not _exists(connection, table):
+            continue
+        rows = connection.execute(text(f"SELECT DISTINCT {column} FROM {table} WHERE {column} IS NOT NULL")).scalars().all()
+        for old in rows:
+            if (new := moved(str(old), places, files)) is not None:
+                changed += connection.execute(text(f"UPDATE {table} SET {column} = :new WHERE {column} = :old"),
+                                              {"new": new, "old": old}).rowcount
+    return changed
+
+
+def relocate(settings: Settings, databases: dict[str, str], manifest: dict[str, Any], files: Path) -> int:
+    """Name the restored files in the restored databases. All of one database, or nothing and the restore fails."""
+    places = sorted(checked_places(manifest).values(), key=lambda place: len(place["was"]), reverse=True)  # the innermost first
+    changed = 0
+    for lane, name in databases.items():
+        if lane == "proof" or not places:
+            continue
+        engine = create_engine(lane_settings(settings, name).database_url, connect_args={"connect_timeout": 5})
+        try:
+            with engine.begin() as connection:
+                changed += _relocate(connection, places, files)
+        except SQLAlchemyError:
+            raise BackupError("RESTORE_PATHS_NOT_UPDATED") from None
+        finally:
+            engine.dispose()
+    return changed
+
+
+def settings_for(databases: dict[str, str], manifest: dict[str, Any], files: Path) -> dict[str, str]:
+    """The settings that make an installation use what was restored."""
+    chosen = {key: name for lane, name in databases.items() for key in SETTINGS_OF_LANES.get(lane, ())}
+    for store, place in checked_places(manifest).items():
+        chosen[SETTINGS_OF_STORES[store]] = str(_new_place(files, place))
+    if (files / "owner-settings" / "settings.json").is_file():
+        chosen["PADOS_SETTINGS_FILE"] = str(files / "owner-settings" / "settings.json")
+    return chosen
+
+
+def folders_elsewhere(settings: Settings, database: str, saved: dict[str, Path]) -> list[str]:
+    """Project folders the owner keeps in other places: named, never copied."""
+    engine = create_engine(lane_settings(settings, database).database_url, connect_args={"connect_timeout": 5})
+    try:
+        with engine.connect() as connection:
+            if not _exists(connection, "projects"):
+                return []
+            rows = connection.execute(text("SELECT DISTINCT root_path FROM projects WHERE root_path IS NOT NULL")).scalars().all()
+    except SQLAlchemyError:
+        raise BackupError("DATABASE_NOT_READABLE") from None
+    finally:
+        engine.dispose()
+    roots = [str(path) for path in saved.values()]
+    return sorted(str(row) for row in rows if not any(parsed(str(row)).is_relative_to(root) for root in roots))

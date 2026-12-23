@@ -182,3 +182,18 @@ def test_a_missing_key_sends_nothing(tmp_path: Path) -> None:
         assert plan.bound is not None and plan.bound.selection is not None
         chosen = replace(plan.bound.selection, auth_ref="secretref://env/PADOS_TEST_UNSET_KEY")
         assert sent_by(replace(plan, bound=replace(plan.bound, selection=chosen)), book_in(tmp_path)) == 0
+
+
+def test_permission_is_asked_before_every_request_also_before_a_retry(tmp_path: Path) -> None:
+    asked: list[int] = []
+
+    def permitted() -> None:
+        asked.append(1)
+        if len(asked) == 2:
+            raise CallFailed("CHAT_SOURCES_CHANGED")
+
+    book = book_in(tmp_path)
+    with FakeRuntime(failures=1) as runtime, pytest.raises(CallFailed, match="CHAT_SOURCES_CHANGED"):
+        run_call(plan_for(runtime), ASK, book=book, cancel=CancelToken(), purpose="CHAT", call_id="call-1",
+                 on_start=lambda: None, on_text=lambda _: None, before_send=permitted)
+    assert len(runtime.requests) == 1 and book.snapshot() == ()

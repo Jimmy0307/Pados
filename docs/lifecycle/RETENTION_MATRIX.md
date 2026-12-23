@@ -75,7 +75,7 @@ Size accounting only (`account_database`); no DB rows are purged by Lifecycle V1
 | `AUTHORITY_METADATA` | `AUDIT_CHAIN` | `audit_events`, `identity_audit_events`, `memory_authority_events`, `state_proof_semantic_audit`, `state_proof_semantic_audit_heads` |
 | `AUTHORITY_METADATA` | `CAS_TRANSITION` | `state_proof_commits` |
 | `AUTHORITY_METADATA` | `DECISION_IDENTITY` | `approval_step_up_challenges`, `architecture_decisions`, `capability_changes`, `control_approvals`, `development_decisions`, `memory_decisions`, `project_human_gates`, `residual_plan_amendments`, `result_acceptance_decisions` |
-| `AUTHORITY_METADATA` | `PAYLOAD_TOMBSTONE` | `corpus_purge_tombstones` |
+| `AUTHORITY_METADATA` | `PAYLOAD_TOMBSTONE` | `corpus_purge_tombstones`, `corpus_project_removed_levels` |
 | `AUTHORITY_METADATA` | `RESULT_RECEIPT_SUMMARY` | `state_proof_results` |
 | `AUTHORITY_METADATA` | `SCOPE_VERSION_TRANSITION` | `state_proof_scope_heads`, `state_proof_scope_versions` |
 | `CACHE` | `CACHE_ENTRY` | `context_packet_items`, `context_packets`, `p6_21h_product_read_index`, `state_proof_projections` |

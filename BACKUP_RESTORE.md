@@ -20,11 +20,13 @@ must not be older than the server's. The database account needs CREATEDB to rest
 installable by it.
 
 Restore never replaces anything. It creates `<database>_<suffix>` and a new directory, and refuses if either exists. To
-switch, point these at the new names and directories, as far as you use them, and run `pados doctor`:
+switch, put the settings that the command prints into the configuration and run `pados doctor`. They are, as far as you
+use them:
 
 - databases: `PADOS_DB_NAME`, `PADOS_OPERATIONAL_DATABASE_NAME`, `PADOS_CORPUS_DATABASE_NAME`,
   `PADOS_PRODUCT_DATABASE_NAME`;
 - files: `PADOS_ARTIFACT_ROOT` (`artifacts`), `PADOS_PRODUCT_OBJECT_ROOT` (`product-objects`),
+  `PADOS_PRODUCT_WORKSPACE_ROOT` (`projects`),
   `PADOS_CORPUS_RUNTIME_ARTIFACT_ROOT` (`corpus-objects`, `corpus-operator`), `PADOS_CORPUS_APPROVED_STAGING_ROOT`
   (`corpus-staging`);
 - saved settings: `PADOS_SETTINGS_FILE` (`owner-settings/settings.json`), or copy that file to its old place. An older set
@@ -38,8 +40,9 @@ Stop PADOS first (`pados down`). The backup refuses while the PADOS API answers 
 checkout; it does not see other programs that write, such as a compute node. Databases and files are read one after the
 other, so a change in between could leave parts that do not match.
 
-Not in the set: the configuration file, secrets, and project workspaces (`PADOS_PRODUCT_WORKSPACE_ROOT`: your source
-folders; use Git or your own backup). Links are not followed. The result and the manifest list everything left out.
+In the set are also the project folders below `PADOS_PRODUCT_WORKSPACE_ROOT`. If those are large source folders with their
+own backup, add `--without-projects`. Not in the set: the configuration file, secrets, and project folders anywhere else.
+Links are not followed. The result and the manifest list everything left out.
 
 ## Checkout
 

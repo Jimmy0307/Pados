@@ -87,6 +87,8 @@ Authorization receipts are JSON files under the artifact root (`authorizations/`
 
 ### Authorization and limits
 
+- **Reading.** Routes that return document text, titles or evidence need the control token or a paired browser, and a
+  `project_id` for the documents of a project. Routes that only return metadata of accepted sources need none.
 - **Receipts.** The backend writes them (`authorize_batch`), not the client.
   - The authorizer is `PADOS_CORPUS_OPERATOR_NAME`, or the OS user if that is unset.
   - Expiry is 24 h by default, allowed 1-168 h.

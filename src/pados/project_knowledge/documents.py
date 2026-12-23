@@ -161,14 +161,19 @@ def evidence(session: Session, project: UUID, evidence_id: UUID) -> dict[str, An
 
 def levels(session: Session, project: UUID, *, identities: list[UUID],
            hashes: list[str]) -> list[tuple[str, DataClassification]]:
-    """The recorded level of each named document, and of each document that has (or had) the named content."""
+    """The recorded level of each named document, and of each document that has (or had) the named content. Content of a
+    removed document keeps the level it had, until the project imports it again."""
     rows = session.execute(text(
         "SELECT CAST(id AS text) AS key, classification FROM corpus_project_documents "
         "WHERE project_id = :p AND id = ANY(:d) UNION ALL "
         "SELECT left(v.content_hash, 64), a.classification FROM corpus_project_documents a "
         "JOIN corpus_project_document_versions m ON m.project_document_id = a.id "
         "JOIN corpus_document_versions v ON v.id = m.document_version_id "
-        "WHERE a.project_id = :p AND left(v.content_hash, 64) = ANY(:h)"),
+        "WHERE a.project_id = :p AND left(v.content_hash, 64) = ANY(:h) UNION ALL "
+        "SELECT r.content_hash, r.classification FROM corpus_project_removed_levels r "
+        "WHERE r.project_id = :p AND r.content_hash = ANY(:h) AND NOT EXISTS (SELECT 1 "
+        "FROM corpus_project_document_versions m JOIN corpus_document_versions v ON v.id = m.document_version_id "
+        "WHERE m.project_id = :p AND left(v.content_hash, 64) = r.content_hash)"),
         {"p": project, "d": identities, "h": hashes}).mappings()
     return [(row["key"], DataClassification(row["classification"])) for row in rows]
 

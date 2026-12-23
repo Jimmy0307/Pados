@@ -39,6 +39,7 @@ KEY_MESSAGES: Mapping[str, str] = MappingProxyType({
                                           "was written. Rename the database, or use pg_dump for it.",
     "SERVICES_RUNNING": "PADOS is running, or something holds its port and does not answer. Stop it first (pados down): "
                         "a change during the backup would leave parts that do not match.",
+    "RESTORE_PATHS_NOT_UPDATED": "The restored databases could not be pointed at the restored files. Nothing was kept.",
     "BACKUP_BUSY": "Another program changes or moves this backup now. Try again when it is done.",
     "DISK_FULL": "There is no space left. Nothing incomplete was kept; free some space and run it again.",
     "RECOVERY_KEY_NEEDS_A_TERMINAL": "There is no terminal to show the recovery key on. Use --recovery-key-file.",

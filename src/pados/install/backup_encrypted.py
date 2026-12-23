@@ -22,7 +22,7 @@ from typing import Any, BinaryIO
 
 from pados.config import Settings
 from pados.connectivity.storage import StoreLockTimeout, store_lock
-from pados.install import backup, backup_archive, backup_crypto, backup_targets
+from pados.install import backup, backup_archive, backup_crypto, backup_places, backup_targets
 from pados.install.backup_crypto import KdfCost, Secret, Unlocked
 from pados.install.backup_errors import BackupError
 from pados.install.backup_process import Tools, disk_code
@@ -93,7 +93,7 @@ def create(settings: Settings, destination: Path, owner: Secret, *, recovery: Se
         writer = backup_crypto.ChunkWriter(handle, opened)
         databases = [_add_database(settings, client, writer, lane, name) for lane, name in lanes.items()]
         files = [_add_file(writer, name, source) for name, source in backup.saved_files(settings, stores, links)]
-        manifest = backup.manifest_of(settings, databases, files, links=links, missing=missing, absent=absent,
+        manifest = backup.manifest_of(settings, databases, files, links=links, stores=stores, missing=missing, absent=absent,
                                       encrypted=True)
         backup_archive.add(writer, MANIFEST_ENTRY, [json.dumps(manifest, sort_keys=True).encode("utf-8")])
         writer.finish()
@@ -203,7 +203,8 @@ def restore(settings: Settings, source: Path, secret: Secret, *, suffix: str, fi
                 backup.restore_entry(settings, client, targets, item, entry.blocks)
             if pending:
                 raise BackupError("BACKUP_CONTENT_MISMATCH")
-    return backup.restored(manifest, targets)
+            relocated = backup_places.relocate(settings, targets.databases, manifest, targets.directory)
+    return backup.restored(manifest, targets, relocated)
 
 
 def change_passphrase(source: Path, secret: Secret, new: Secret, *, cost: KdfCost | None = None) -> dict[str, Any]:

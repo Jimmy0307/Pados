@@ -79,7 +79,9 @@ def _nothing() -> None:
     return None
 
 
-def _attempt(request: StreamRequest, cancel: CancelToken, on_text: _Watch, on_sent: Callable[[], None]) -> StreamResult:
+def _attempt(request: StreamRequest, cancel: CancelToken, on_text: _Watch, on_sent: Callable[[], None],
+             before_send: Callable[[], None]) -> StreamResult:
+    before_send()  # also before a retry, which may come minutes later
     circuit = circuit_for(f"local:{request.endpoint}")
     if not circuit.acquire():
         raise BackendError(CIRCUIT_OPEN)
@@ -101,7 +103,7 @@ def _attempt(request: StreamRequest, cancel: CancelToken, on_text: _Watch, on_se
 
 
 def _stream(plan: CallPlan, messages: Messages, cancel: CancelToken, on_text: _Watch,
-            on_sent: Callable[[], None]) -> StreamResult:
+            on_sent: Callable[[], None], before_send: Callable[[], None]) -> StreamResult:
     request = _request(plan, messages)
 
     def retryable(exc: BaseException) -> bool:
@@ -111,13 +113,15 @@ def _stream(plan: CallPlan, messages: Messages, cancel: CancelToken, on_text: _W
     def pause(seconds: float) -> None:
         cancel.wait(seconds)
 
-    return retry_call(lambda: _attempt(request, cancel, on_text, on_sent), operation="runtime.chat", policy=RETRY,
+    return retry_call(lambda: _attempt(request, cancel, on_text, on_sent, before_send), operation="runtime.chat", policy=RETRY,
                       retryable=retryable, sleep=pause)
 
 
-def _gateway(plan: CallPlan, messages: Messages, on_text: _Watch, key: str, on_sent: Callable[[], None]) -> StreamResult:
+def _gateway(plan: CallPlan, messages: Messages, on_text: _Watch, key: str, on_sent: Callable[[], None],
+             before_send: Callable[[], None]) -> StreamResult:
     """The gateway adapter retries by its own contract, answers in one piece and cannot be stopped half way."""
     assert plan.gateway is not None
+    before_send()
     output = plan.gateway.run(NodeCapability.LOCAL_INFERENCE, plan.model, {"messages": messages},
                               max_output_tokens=plan.max_output_tokens,
                               timeout_seconds=plan.gateway.contract.timeouts.read_seconds,
@@ -141,17 +145,17 @@ def _demand(plan: CallPlan, purpose: str) -> Demand:
 
 def run_call(plan: CallPlan, messages: Messages, *, book: ReservationBook, cancel: CancelToken, purpose: str,
              call_id: str, on_start: Callable[[], None], on_text: Callable[[str], None],
-             on_sent: Callable[[], None] = _nothing) -> CallResult:
+             on_sent: Callable[[], None] = _nothing, before_send: Callable[[], None] = _nothing) -> CallResult:
     """Make the call. ``on_start`` runs once the call has its place, ``on_sent`` whenever a request has left for the
-    model: having a place is not a call yet. Raises ``CallFailed``."""
+    model: having a place is not a call yet. ``before_send`` may still refuse by raising ``CallFailed``. Raises ``CallFailed``."""
     queued = time.monotonic()
     watch = _Watch(on_text)
     try:
         with book.reserve(_demand(plan, purpose), cancel):
             on_start()
             started = time.monotonic()
-            result = _stream(plan, messages, cancel, watch, on_sent) if plan.bound is not None \
-                else _gateway(plan, messages, watch, call_id, on_sent)
+            result = _stream(plan, messages, cancel, watch, on_sent, before_send) if plan.bound is not None \
+                else _gateway(plan, messages, watch, call_id, on_sent, before_send)
             if cancel.reason == CANCELLED:
                 raise CallFailed(CANCELLED)
             ended = time.monotonic()

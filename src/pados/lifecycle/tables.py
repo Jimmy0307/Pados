@@ -26,7 +26,7 @@ _BY_KIND: dict[DataKind, tuple[str, ...]] = {
                            "result_acceptance_decisions"),
     _K.ACCEPTANCE_STATUS: ("development_validation_receipts", "capability_versions", "capability_registry",
                            "result_acceptance_candidates"),
-    _K.PAYLOAD_TOMBSTONE: ("corpus_purge_tombstones",),
+    _K.PAYLOAD_TOMBSTONE: ("corpus_purge_tombstones", "corpus_project_removed_levels"),
     # R2 project content and evidence
     _K.GOVERNED_PROJECT_CONTENT: (
         "projects", "context_project_registry", "memory_records", "memory_relationships",

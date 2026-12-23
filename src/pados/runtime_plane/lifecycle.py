@@ -63,18 +63,47 @@ def _process(item: Started) -> psutil.Process | None:
 
 
 def _end_tree(process: psutil.Process) -> None:
-    """End the server and every program it started. Only those: each is known by its process id and creation time."""
-    tree = [process, *process.children(recursive=True)]
-    for signal_ in ("terminate", "kill"):
+    """End the server and every program it started. Only those: each is known by its process id and creation time.
+
+    The search is repeated after each round: a program that started a new one just before it ended is still its parent
+    by process id, and the new one is younger. Not found: a program whose own parent came and went between two looks.
+    A model server does neither; programs that are not trusted run in the sandbox of ``dev_factory`` instead."""
+    family = {process.pid: process.create_time()}
+    tree = [process, *_descendants(family)]
+    for signal_ in ("terminate", "kill", "kill", "kill"):
         for item in tree:
             try:
                 getattr(item, signal_)()
             except psutil.NoSuchProcess:
                 continue
-        _, tree = psutil.wait_procs(tree, timeout=STOP_SECONDS)
+        _, alive = psutil.wait_procs(tree, timeout=STOP_SECONDS)
+        tree = list({item.pid: item for item in (*alive, *_descendants(family))}.values())
         if not tree:
             return
     raise psutil.TimeoutExpired(STOP_SECONDS, process.pid)
+
+
+def _alive(process: psutil.Process) -> bool:  # asked for few: on Windows the status of every program takes seconds
+    try:
+        return bool(process.status() != psutil.STATUS_ZOMBIE)
+    except psutil.NoSuchProcess:
+        return False
+    except psutil.Error:
+        return True  # cannot tell: it still has to be ended
+
+
+def _descendants(family: dict[int, float]) -> list[psutil.Process]:
+    """Every live program whose parent is in ``family``, which grows with it: parents that ended stay in it."""
+    everyone = list(psutil.process_iter(["ppid", "create_time"]))
+    found: dict[int, psutil.Process] = {}
+    while True:
+        new = [item for item in everyone if item.pid not in family and item.info["create_time"] is not None
+               and item.info["ppid"] in family and item.info["create_time"] >= family[item.info["ppid"]]
+               and _alive(item)]
+        if not new:
+            return list(found.values())
+        found.update({item.pid: item for item in new})
+        family.update({item.pid: item.info["create_time"] for item in new})
 
 
 def runtime_config(item: ProviderSettings) -> RuntimeConfig:
@@ -216,6 +245,9 @@ class RuntimeLifecycle:
                 self.stop(provider_id)
                 raise LifecycleError("RUNTIME_READY_TIMEOUT", 502)
             time.sleep(0.5)
+        if not self._is_ours(provider_id, config.port):
+            self.stop(provider_id)
+            raise LifecycleError("RUNTIME_PORT_TAKEN_BY_ANOTHER_PROGRAM", 502)
         try:
             served = LlamaCppServerBackend("pados-lifecycle", item.endpoint or "").state()
         except BackendError:
@@ -225,6 +257,18 @@ class RuntimeLifecycle:
             self.stop(provider_id)
             raise LifecycleError("RUNTIME_SERVES_ANOTHER_MODEL", 502)
         return self.status(item)
+
+    def _is_ours(self, provider_id: str, port: int) -> bool:
+        """The program that listens on the port is the one PADOS started, or one that it started itself."""
+        record = self._load().get(provider_id)
+        process = None if record is None else _process(record)
+        if process is None:
+            return False
+        try:
+            return any(item.status == psutil.CONN_LISTEN and item.laddr.port == port
+                       for one in (process, *process.children(recursive=True)) for item in one.net_connections("tcp"))
+        except psutil.Error:
+            return False
 
     def stop(self, provider_id: str) -> dict[str, Any]:
         """End the server PADOS started for this provider. Nothing else is ever ended."""

@@ -29,6 +29,7 @@ Usage: pados <command> [options]
              migration needs --migrate / --yes or an interactive yes: back up first)
   backup     --to DIR  save both databases and the stored files (--verify PATH checks a backup)
              --to FILE --encrypt  one file that only your passphrase opens; --recovery-key adds a second key, shown once
+             --without-projects leaves the project folders out
              --change-passphrase FILE  give an encrypted backup another passphrase
   restore    --from PATH --suffix NAME --files-to DIR  into new databases and a new directory
              both: --pg-bin DIR when pg_dump / pg_restore are not on PATH; the passphrase is asked for at the terminal

@@ -424,3 +424,33 @@ def test_cost_exists_only_from_an_entered_price_and_keeps_the_price_it_was_made_
     assert total["calls"] == 4 and total["unpriced_calls"] == 2 and total["tokens_basis"] == "UNKNOWN"
     assert [(item["currency"], float(item["cost"]), item["basis"]) for item in total["costs"]] == [("TWD", 16.0, "ESTIMATED")]
     assert project["project_id"] == world.project_id
+
+
+@pytest.mark.parametrize("change", ["project", "document"])
+def test_a_level_raised_while_the_question_waits_stops_it_before_it_is_sent(world: World, change: str) -> None:
+    (world.folder / "pump.md").write_text("# Pump\nThe pump seal lasts 400 hours.\n", encoding="utf-8")
+    waiting, go_on = threading.Event(), threading.Event()
+    reserve, allowed = world.service.book.reserve, world.service.source.still_allowed
+
+    @contextmanager
+    def queued(*args: Any) -> Iterator[Any]:
+        with reserve(*args) as place:
+            waiting.set()
+            go_on.wait(10)
+            yield place
+
+    world.service.book.reserve = queued  # type: ignore[method-assign, assignment]
+    with FakeRuntime() as runtime:
+        world.offer(plan_for(runtime))
+        asked = world.ask(world.open(), "How long does the pump seal last?", mode="SEARCH")
+        assert asked.status_code == 200 and waiting.wait(10)
+        if change == "project":
+            with world.session() as session:
+                session.execute(text("UPDATE projects SET classification = 'restricted' WHERE id = CAST(:p AS uuid)"),
+                                {"p": world.project_id})
+        else:
+            world.service.source.still_allowed = lambda _p, items, _c: [False for _ in items]  # type: ignore[method-assign]
+        go_on.set()
+        found = world.until(asked.json()["message"]["id"], "FAILED")
+        assert found["error_code"] == "CHAT_SOURCES_CHANGED" and runtime.requests == [] and found["usage"] is None
+    assert allowed is not None

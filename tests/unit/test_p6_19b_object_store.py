@@ -34,3 +34,18 @@ def test_payload_mutation_is_detected_and_paths_are_root_contained(tmp_path: Pat
     )
     with pytest.raises(ValueError, match="OUTSIDE_APPROVED_ROOT"):
         store.read(outside)
+
+
+def test_a_restored_store_finds_an_object_by_its_content_and_nothing_else(tmp_path: Path) -> None:
+    old, new = ObjectStore(tmp_path / "old"), ObjectStore(tmp_path / "new")
+    ref = old.put_bytes(b"evidence", media_type="text/plain", object_kind="RESULT_PAYLOAD")
+    with pytest.raises(ValueError, match="OUTSIDE_APPROVED_ROOT"):  # the file still exists at the old place
+        new.read(ref)
+    copy = Path(new.put_bytes(b"evidence", media_type="text/plain", object_kind="RESULT_PAYLOAD").storage_uri)
+    assert new.read(ref) == b"evidence"
+    copy.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="HASH_MISMATCH"):
+        new.read(ref)
+    renamed = ObjectRef(**{**ref.__dict__, "storage_uri": str(tmp_path / "old" / "secrets.txt")})
+    with pytest.raises(ValueError, match="OUTSIDE_APPROVED_ROOT"):
+        new.read(renamed)

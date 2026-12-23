@@ -94,7 +94,14 @@ Each call reserves its place before it starts, in a file that all PADOS processe
 - Conversations are in the operational database (migration `20261223_0022`). Deleting one needs the control token and
   removes its text; the usage record stays.
 
-`pados.chat.context.ContextSource` is the port for retrieval. `ProjectMarkdownSource` is the only implementation today.
+- Earlier answers of the conversation are sent again only while every source behind them may still be sent. A document that
+  was removed, or that has a higher level now, ends the history before that answer; the answer says how many turns were
+  held back. The same question is asked once more right before the text leaves, and before a retry: a question that waited
+  in the queue while a level was raised fails with `CHAT_SOURCES_CHANGED` and sends nothing. Text that already left cannot
+  be called back.
+
+`pados.chat.context.ContextSource` is the port for retrieval: `ProjectMarkdownSource` (files) and `KnowledgeSource`
+(knowledge base), joined by `ProjectSources`.
 
 ## Usage and cost
 

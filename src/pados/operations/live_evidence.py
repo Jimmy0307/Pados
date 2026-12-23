@@ -14,6 +14,7 @@ import hashlib
 import json
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +23,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from pados.execution.receipts import verify_execution_receipt
+from pados.object_location import located
 
 LIVE_EVIDENCE_MAX_AGE = timedelta(days=7)
 CANDIDATE_LIMIT = 5
@@ -69,7 +71,7 @@ def evaluate_live_evidence(
     return {"status": "LIVE_UAT_UNVERIFIED", "reason": "NO_CANDIDATE_RECEIPT_VERIFIED"}
 
 
-def live_provider_evidence(session: Session, provider_id: str, *, now: datetime | None = None) -> dict[str, Any]:
+def live_provider_evidence(session: Session, provider_id: str, *, object_root: str, now: datetime | None = None) -> dict[str, Any]:
     try:
         rows = session.execute(text("""
             SELECT r.id::text AS result_id, r.provider_id, r.status AS result_status,
@@ -84,12 +86,17 @@ def live_provider_evidence(session: Session, provider_id: str, *, now: datetime 
     except SQLAlchemyError as exc:
         return {"status": "LIVE_UAT_UNAVAILABLE", "reason": type(exc).__name__}
     return evaluate_live_evidence([dict(row) for row in rows], provider_id=provider_id,
-                                  now=now or datetime.now(UTC), read_manifest=_read_manifest)
+                                  now=now or datetime.now(UTC), read_manifest=partial(_read_manifest, object_root))
 
 
-def _read_manifest(row: Mapping[str, Any]) -> Mapping[str, Any] | None:
+def _read_manifest(object_root: str, row: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    if not object_root:
+        return None
     try:
-        payload = Path(str(row["storage_uri"])).read_bytes()
+        path = located(Path(object_root).expanduser().resolve(), str(row["storage_uri"]), str(row["content_hash"]))
+        if path is None:
+            return None
+        payload = path.read_bytes()
     except OSError:
         return None
     if hashlib.sha256(payload).hexdigest() != str(row["content_hash"]).removeprefix("sha256:"):

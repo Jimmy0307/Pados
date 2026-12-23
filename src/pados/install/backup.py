@@ -24,7 +24,7 @@ from pathlib import Path, PurePosixPath
 from typing import IO, Any
 
 from pados.config import Settings, artifact_root
-from pados.install import backup_targets
+from pados.install import backup_places, backup_targets
 from pados.install.backup_errors import BackupError
 from pados.install.backup_process import Tools, disk_code
 from pados.install.database import app_root
@@ -59,9 +59,11 @@ def databases_of(settings: Settings) -> frozenset[str]:
     return frozenset(backup_targets.query(settings, "postgres", "select datname from pg_database"))
 
 
-def stores_of(settings: Settings) -> tuple[dict[str, Path], list[str]]:
-    """The file stores that exist, without one nested in another, and the names of those that do not."""
+def candidates_of(settings: Settings) -> dict[str, Path]:
+    """Every configured file store, whether it exists or not."""
     candidates = {"artifacts": artifact_root(settings)}
+    if settings.product_workspace_root:
+        candidates["projects"] = Path(settings.product_workspace_root).expanduser().resolve()
     if settings.product_object_root:
         candidates["product-objects"] = Path(settings.product_object_root).resolve()
     # The rules of pados.corpus.configuration and pados.corpus.operator_config.
@@ -72,6 +74,12 @@ def stores_of(settings: Settings) -> tuple[dict[str, Path], list[str]]:
     staging = os.environ.get("PADOS_CORPUS_APPROVED_STAGING_ROOT")
     if staging:
         candidates["corpus-staging"] = (app_root() / staging).resolve()
+    return candidates
+
+
+def stores_of(settings: Settings) -> tuple[dict[str, Path], list[str]]:
+    """The file stores that exist, without one nested in another, and the names of those that do not."""
+    candidates = candidates_of(settings)
     present = {name: path for name, path in candidates.items() if path.is_dir()}
     kept: dict[str, Path] = {}
     for name, path in sorted(present.items(), key=lambda item: len(item[1].parts)):
@@ -130,12 +138,13 @@ def revision_of(settings: Settings, database: str) -> list[str]:
 
 
 def manifest_of(settings: Settings, databases: list[dict[str, Any]], files: list[dict[str, Any]], *,
-                links: dict[str, list[str]], missing: list[str], absent: list[str], encrypted: bool) -> dict[str, Any]:
+                links: dict[str, list[str]], stores: dict[str, Path], missing: list[str], absent: list[str],
+                encrypted: bool) -> dict[str, Any]:
     left_out = {"links": {name: found for name, found in links.items() if found}, "missing_stores": missing,
                 "missing_databases": absent,
-                "project_workspaces": [settings.product_workspace_root] if settings.product_workspace_root else []}
+                "project_folders": backup_places.folders_elsewhere(settings, settings.operational_database_name, stores)}
     return {"schema": SCHEMA, "created_at": datetime.now(UTC).isoformat(), "encrypted": encrypted, "left_out": left_out,
-            "databases": databases, "stores": sorted(links), "files": files}
+            "places": backup_places.places_of(candidates_of(settings), stores), "databases": databases, "stores": sorted(links), "files": files}
 
 
 def created(manifest: dict[str, Any], path: Path) -> dict[str, Any]:
@@ -181,7 +190,8 @@ def _write_set(settings: Settings, client: Tools, root: Path, stores: dict[str, 
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, target)
         files.append(_entry(root, target))
-    manifest = manifest_of(settings, databases, files, links=links, missing=missing, absent=absent, encrypted=False)
+    manifest = manifest_of(settings, databases, files, links=links, stores=stores, missing=missing,
+                           absent=absent, encrypted=False)
     (root / MANIFEST).write_text(json.dumps(manifest, indent=1, sort_keys=True), encoding="utf-8")
     (root / SEAL).write_text(_digest(root / MANIFEST), encoding="ascii")
     return {**created(manifest, root), "manifest_sha256": _digest(root / MANIFEST)}
@@ -208,6 +218,7 @@ def checked_manifest(document: Any) -> dict[str, Any]:
                    for item in manifest["databases"]):
             raise ValueError
         expected_digests(manifest)
+        backup_places.checked_places(manifest)
     except (ValueError, KeyError, TypeError, AttributeError):
         raise BackupError("BACKUP_MANIFEST_INVALID") from None
     return manifest
@@ -252,7 +263,8 @@ def restore(settings: Settings, source: Path, *, suffix: str, files_to: Path, to
                         restore_entry(settings, client, targets, item, _blocks(copy))
                 else:
                     restore_entry(settings, client, targets, item, _blocks(handle))
-    return restored(manifest, targets)
+        relocated = backup_places.relocate(settings, targets.databases, manifest, targets.directory)
+    return restored(manifest, targets, relocated)
 
 
 def _blocks(handle: IO[bytes]) -> Iterator[bytes]:
@@ -309,11 +321,12 @@ def restore_entry(settings: Settings, client: Tools, targets: backup_targets.Tar
         raise BackupError("BACKUP_CONTENT_MISMATCH")
 
 
-def restored(manifest: dict[str, Any], targets: backup_targets.Targets) -> dict[str, Any]:
+def restored(manifest: dict[str, Any], targets: backup_targets.Targets, relocated: int) -> dict[str, Any]:
     return {"status": "RESTORED", "databases": targets.databases, "files_to": str(targets.directory),
             "files": len(manifest["files"]),
-            "next": "Point the PADOS_*_DATABASE_NAME, store and PADOS_SETTINGS_FILE settings at these, then run: pados "
-                    "doctor"}
+            "paths_updated": relocated,
+            "settings": backup_places.settings_for(targets.databases, manifest, targets.directory),
+            "next": "Put the lines under settings into config/pados.env (a checkout: .env), then run: pados doctor"}
 
 
 class _Checked:

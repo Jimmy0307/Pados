@@ -2,6 +2,7 @@
 """A backup set round trip against a real PostgreSQL server, and the refusals that protect existing data."""
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import shutil
@@ -14,7 +15,7 @@ import pytest
 from sqlalchemy import create_engine, text
 
 from pados.config import Settings, lane_settings
-from pados.install import backup, backup_crypto, backup_encrypted, backup_targets
+from pados.install import backup, backup_cli, backup_crypto, backup_encrypted, backup_targets
 from pados.install.backup import BackupError, Tools
 from pados.install.backup_crypto import KdfCost
 from pados.owner_settings import SCHEMA, stored_values
@@ -84,6 +85,48 @@ def test_a_set_round_trips_into_new_databases_and_a_new_directory(installation: 
         backup.create(installation, tmp_path / "set", tools=TOOLS)
     with pytest.raises(BackupError, match="^BACKUP_INSIDE_A_STORE$"):
         backup.create(installation, tmp_path / "artifacts" / "set", tools=TOOLS)
+
+
+@pytest.mark.parametrize("encrypted", [False, True])
+def test_project_folders_come_back_and_the_restored_database_names_them(installation: Settings, tmp_path: Path,
+                                                                        encrypted: bool) -> None:
+    workspace, elsewhere = tmp_path / "workspace", tmp_path / "elsewhere"
+    (workspace / "plan-1").mkdir(parents=True)
+    (workspace / "plan-1" / "guide.md").write_text("mine", encoding="utf-8")
+    settings = installation.model_copy(update={"product_workspace_root": str(workspace)})
+    old = {"project": str(workspace / "plan-1"), "artifact": (tmp_path / "artifacts" / "ab" / EVIDENCE).as_posix()}
+    _sql(settings, settings.operational_database_name, "create table projects (root_path text)",
+         f"insert into projects values ($p${old['project']}$p$), ($p${elsewhere}$p$)",
+         "create table worker_job_artifacts (path text)", f"insert into worker_job_artifacts values ($p${old['artifact']}$p$)")
+    back, target = tmp_path / "back", tmp_path / "set"
+    if encrypted:
+        created = backup_encrypted.create(settings, target, OWNER, tools=TOOLS, cost=COST)
+        restored = backup_encrypted.restore(settings, target, OWNER, suffix="p1", files_to=back, tools=TOOLS)
+    else:
+        created = backup.create(settings, target, tools=TOOLS)
+        restored = backup.restore(settings, target, suffix="p1", files_to=back, tools=TOOLS)
+    assert created["left_out"]["project_folders"] == [str(elsewhere)]
+    name = restored["databases"]["operational"]
+    assert set(_sql(settings, name, "select root_path from projects")) == {str(back / "projects" / "plan-1"), str(elsewhere)}
+    assert _sql(settings, name, "select path from worker_job_artifacts") == [(back / "artifacts" / "ab" / EVIDENCE).as_posix()]
+    assert old["project"] in _sql(settings, settings.operational_database_name, "select root_path from projects")
+    assert (back / "projects" / "plan-1" / "guide.md").read_text(encoding="utf-8") == "mine"
+    assert restored["paths_updated"] == 2 and restored["settings"]["PADOS_PRODUCT_WORKSPACE_ROOT"] == str(back / "projects")
+
+
+def test_project_folders_can_be_left_out_and_are_named(installation: Settings, tmp_path: Path) -> None:
+    folder = tmp_path / "workspace" / "large"
+    folder.mkdir(parents=True)
+    (folder / "big.bin").write_bytes(b"x")
+    settings = installation.model_copy(update={"product_workspace_root": str(tmp_path / "workspace"), "api_port": 1})
+    _sql(settings, settings.operational_database_name, "create table projects (root_path text)",
+         f"insert into projects values ($p${folder}$p$)")
+    parser, restoring = argparse.ArgumentParser(), argparse.ArgumentParser()
+    backup_cli.add_arguments(parser, restoring)
+    args = parser.parse_args(["--to", str(tmp_path / "set"), "--without-projects", "--pg-bin", os.environ.get("PADOS_PG_BIN", "")])
+    created = backup_cli.run_backup(args, lambda _: settings)
+    assert created["left_out"]["project_folders"] == [str(folder)]
+    assert not (tmp_path / "set" / "files" / "projects").exists()
 
 
 def test_without_saved_settings_there_is_nothing_to_keep(installation: Settings, tmp_path: Path) -> None:

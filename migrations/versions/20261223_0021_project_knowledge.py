@@ -135,6 +135,14 @@ END $body$;
 CREATE TRIGGER corpus_purge_tombstones_append_only BEFORE UPDATE OR DELETE ON corpus_purge_tombstones
     FOR EACH ROW EXECUTE FUNCTION corpus_purge_tombstones_append_only();
 
+CREATE TABLE corpus_project_removed_levels (
+    project_id uuid NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    content_hash text NOT NULL,
+    classification text NOT NULL CHECK (classification IN {CLASSIFICATIONS}),
+    recorded_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (project_id, content_hash)
+);
+
 ALTER TABLE corpus_pages ADD COLUMN anchor jsonb;
 ALTER TABLE corpus_document_versions ADD COLUMN detected_doi text;
 
@@ -188,6 +196,7 @@ BEGIN
        OR EXISTS (SELECT 1 FROM corpus_project_relationships WHERE origin <> 'LEGACY' OR status <> 'PROPOSED')
        OR EXISTS (SELECT 1 FROM corpus_knowledge_jobs WHERE status IN ('QUEUED', 'RUNNING'))
        OR EXISTS (SELECT 1 FROM corpus_purge_tombstones)
+       OR EXISTS (SELECT 1 FROM corpus_project_removed_levels)
        OR EXISTS (SELECT 1 FROM corpus_pages WHERE anchor IS NOT NULL)
     THEN
         RAISE EXCEPTION 'KNOWLEDGE_DOWNGRADE_REFUSED: project knowledge exists that the older schema cannot hold; '
@@ -209,6 +218,7 @@ def downgrade() -> None:
         DROP TABLE corpus_chunk_embeddings;
         ALTER TABLE corpus_document_versions DROP COLUMN detected_doi;
         ALTER TABLE corpus_pages DROP COLUMN anchor;
+        DROP TABLE corpus_project_removed_levels;
         DROP TABLE corpus_purge_tombstones;
         DROP FUNCTION corpus_purge_tombstones_append_only();
         DROP TABLE corpus_knowledge_jobs;

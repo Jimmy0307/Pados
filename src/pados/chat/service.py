@@ -219,7 +219,7 @@ class ChatService:
             self._save(message_id, found["id"], client_key, request, question, question_id, plan, prompt)
             self._launch(Generation(message_id, found["project_id"], plan, prompt, build,
                                     lambda failed: self._fallbacks(failed, found["project_id"], request),
-                                    self.sessions, self.book))
+                                    self.sessions, self.book, self._still_permitted))
         except ChatRefused:
             if (known := self._same_request(found["id"], client_key)) is None:
                 raise
@@ -227,6 +227,17 @@ class ChatService:
         finally:
             self._starting.discard(message_id)
         return self.message(message_id)
+
+    def _still_permitted(self, project_id: str, plan: CallPlan, prompt: Prompt) -> bool:
+        """Asked again right before the text leaves: an answer can wait in the queue while a person raises the level of
+        the project or of a document, or removes the document."""
+        try:
+            with self.sessions() as session:
+                level = self._classification(self._project(session, project_id))
+        except ChatRefused:
+            return False
+        return plan.classification.permits(level) and all(
+            self.source.still_allowed(project_id, list(prompt.origins), plan.classification))
 
     def _plan(self, request: dict[str, Any], project_id: str, level: DataClassification) -> CallPlan:
         try:

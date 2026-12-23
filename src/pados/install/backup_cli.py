@@ -30,6 +30,8 @@ def add_arguments(saved: argparse.ArgumentParser, restored: argparse.ArgumentPar
     saved.add_argument("--encrypt", action="store_true", help="write one file that only your passphrase opens")
     saved.add_argument("--recovery-key", action="store_true",
                        help="with --encrypt: also make a recovery key, shown once")
+    saved.add_argument("--without-projects", action="store_true",
+                       help="leave out the project folders below PADOS_PRODUCT_WORKSPACE_ROOT")
     saved.add_argument("--new-passphrase-file", type=Path, default=None, help="with --change-passphrase")
     restored.add_argument("--from", dest="source", required=True, help="the backup")
     restored.add_argument("--suffix", required=True, help="databases are created as <name>_<suffix>")
@@ -94,6 +96,12 @@ def _create_encrypted(args: argparse.Namespace, settings: Settings) -> dict[str,
     return result
 
 
+def _what_to_save(args: argparse.Namespace, settings: Settings) -> Settings:
+    refuse_while_running(settings)
+    # Without a workspace every project folder counts as one the owner keeps elsewhere: named, not copied.
+    return settings.model_copy(update={"product_workspace_root": ""}) if args.without_projects else settings
+
+
 def run_backup(args: argparse.Namespace, settings_of: SettingsOf) -> dict[str, Any]:
     if args.change_passphrase:
         opened_with = _existing_key(args)
@@ -104,13 +112,11 @@ def run_backup(args: argparse.Namespace, settings_of: SettingsOf) -> dict[str, A
         return _summary(backup_encrypted.verify(source, _existing_key(args)) if backup_encrypted.is_encrypted(source)
                         else backup.verify(source))
     if args.encrypt:
-        settings = settings_of(args)
-        refuse_while_running(settings)
+        settings = _what_to_save(args, settings_of(args))
         return _create_encrypted(args, settings)
     if args.recovery_key or args.passphrase_file or args.passphrase_fd is not None:
         raise BackupError("ENCRYPT_NOT_REQUESTED")  # never write plaintext for someone who gave a key
-    settings = settings_of(args)
-    refuse_while_running(settings)
+    settings = _what_to_save(args, settings_of(args))
     return backup.create(settings, Path(args.to), tools=backup.Tools(args.pg_bin))
 
 

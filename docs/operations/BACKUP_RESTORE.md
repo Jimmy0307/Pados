@@ -1,8 +1,9 @@
 # Backup and recovery
 
-For the owner of a PADOS installation. A backup holds the databases, the stored documents and evidence, and
-the settings saved on the settings page. It does **not**
-hold passwords, tokens, the identity store, model files or your project folders; the command names what it left out.
+For the owner of a PADOS installation. A backup holds the databases, the stored documents and evidence, the settings
+saved on the settings page, and the project folders below `PADOS_PRODUCT_WORKSPACE_ROOT` (`--without-projects` leaves them out). It does **not** hold
+passwords, tokens, the identity store, model files and their authorization, or project folders that you keep somewhere
+else; the command names what it left out.
 
 ## Make a backup
 
@@ -65,8 +66,12 @@ Restore a readable backup only from a place that nobody else can write to. An en
    ```
 
 3. The databases are created as `<name>_fromold` and the files go to the new folder. **Nothing that exists is replaced.**
-4. Point PADOS at them (`pados config`, or `.env` in a checkout), run `pados doctor`, start PADOS, and look at a few
-   projects before you delete anything old.
+4. The command prints a few lines such as `PADOS_DB_NAME=…`. Put them into `config/pados.env` in place of the lines with the
+   same names (in a checkout: `.env`). The restored databases already name the restored files, so keep the folder where it
+   is. Run `pados doctor`, start PADOS, and look at a few projects before you delete anything old. Models have to be
+   registered and authorized again on this computer.
+5. A backup made before this release has no record of where its files lay. It still restores, but evidence and project
+   folders open only when they lie at their old place.
 
 Restoring is possible only in a terminal. It needs PADOS stopped, it decides which data is current, and the key should not
 pass through a browser. Pair browsers and sign in again afterwards: sessions and tokens are not part of a backup.

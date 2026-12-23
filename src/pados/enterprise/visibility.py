@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from pados.enterprise.status import enterprise_status
+from pados.object_location import located
 
 MAX_CONTEXT_OBJECT_BYTES = 2_000_000
 # Known PADOS provider identities (ExecutionReceipt.provider_id) and where they execute.
@@ -86,8 +87,8 @@ def _extension_summary(row: dict[str, Any], object_root: str) -> dict[str, Any] 
     if not object_root:
         return None
     root = Path(object_root).resolve()
-    target = Path(str(row.get("storage_uri") or "")).resolve()
-    if not target.is_relative_to(root) or not target.is_file():
+    target = located(root, str(row.get("storage_uri") or ""), str(row.get("content_hash") or ""))
+    if target is None or not target.is_file():
         return None
     if target.stat().st_size > MAX_CONTEXT_OBJECT_BYTES:
         return None

@@ -210,6 +210,11 @@ INVENTORY: tuple[PersistencePoint, ...] = (
         Guard.ASSERT_MINIMIZED, may_hold_prohibited=False, risks=(),
     ),
     PersistencePoint(
+        "corpus_project_removed_levels", "pados.project_knowledge.removal.remove",
+        (DataKind.PAYLOAD_TOMBSTONE,), "table corpus_project_removed_levels (corpus database): project, content hash, level",
+        Guard.STRUCTURAL, may_hold_prohibited=False, risks=(),
+    ),
+    PersistencePoint(
         "storage_placement_index", "pados.lifecycle.storage_index.PlacementIndexStore.save",
         (DataKind.STORAGE_PLACEMENT_INDEX,),
         "operator-chosen owner-only JSON, digest-sealed, atomic replace under a store lock", Guard.ASSERT_MINIMIZED,

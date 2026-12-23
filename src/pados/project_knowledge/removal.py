@@ -92,6 +92,13 @@ def remove(session: Session, project: UUID, document: UUID, *, confirmation: str
         "AND :d IN (target_document_id, result_document_id)"), {"p": project, "d": document}).first()
     if busy:
         raise KnowledgeError("KNOWLEDGE_DOCUMENT_BUSY")
+    session.execute(text(  # the same content may also lie in the project folder: removal must not lower its level
+        "INSERT INTO corpus_project_removed_levels(project_id, content_hash, classification) "
+        "SELECT DISTINCT a.project_id, left(v.content_hash, 64), a.classification FROM corpus_project_documents a "
+        "JOIN corpus_project_document_versions m ON m.project_document_id = a.id "
+        "JOIN corpus_document_versions v ON v.id = m.document_version_id WHERE a.id = :d AND a.project_id = :p "
+        "ON CONFLICT (project_id, content_hash) DO UPDATE SET classification = excluded.classification, recorded_at = now()"),
+        {"d": document, "p": project})
     session.execute(text("DELETE FROM corpus_project_documents WHERE id = :d AND project_id = :p"),
                     {"d": document, "p": project})
     _purge_unused(session, versions, canonical, actor)

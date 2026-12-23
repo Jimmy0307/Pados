@@ -17,6 +17,7 @@ from pados.cli.runtime import configure_launch
 from pados.config import Settings
 from pados.exclusive_inference.inventory import Resources
 from pados.providers.setup import ProvidersSetupStore, SetupError, set_enabled
+from pados.runtime_plane import lifecycle as lifecycle_module
 from pados.runtime_plane.lifecycle import RUNNING, STOPPED, LifecycleError, RuntimeLifecycle, Started
 
 SCRIPT = Path(__file__).with_name("server_script.py")
@@ -190,3 +191,45 @@ def test_stopping_also_ends_what_the_server_started_and_nothing_else(world: Worl
         parent.kill()
         parent.communicate()
         other.wait()
+
+
+def test_a_program_that_takes_over_the_address_is_not_taken_for_the_started_server(world: World) -> None:
+    """The answer, the model and the window are right, but the server PADOS started does not listen there."""
+    def spawn_silent(command: list[str], **options: Any) -> subprocess.Popen[bytes]:
+        return subprocess.Popen([sys.executable, "-c", "import time;time.sleep(90)"], **options)
+
+    lifecycle = world.make(spawn=spawn_silent)
+    lifecycle.start("tiny")
+    stranger = subprocess.Popen([sys.executable, str(SCRIPT), str(world.port), str(world.model), "8192"])
+    try:
+        assert code(lambda: lifecycle.wait_ready("tiny")) == "RUNTIME_PORT_TAKEN_BY_ANOTHER_PROGRAM"
+        assert stranger.poll() is None and lifecycle._load() == {}
+    finally:
+        stranger.kill()
+        stranger.wait()
+
+
+def test_a_child_that_appears_while_the_server_ends_is_ended_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    parent = subprocess.Popen([sys.executable, "-c",
+                               "import subprocess,sys,time;print(0,flush=True);input();print(subprocess.Popen([sys.executable,'-c',"
+                               "'import time;time.sleep(90)'],stdin=subprocess.DEVNULL).pid,flush=True);time.sleep(90)"],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    assert parent.stdout is not None and parent.stdout.readline()  # it runs, also behind a venv launcher
+    found, late, real = [], [], lifecycle_module._descendants
+
+    def first_look_is_too_early(family: dict[int, float]) -> list[psutil.Process]:
+        found.append(real(family))
+        if len(found) == 1:
+            assert parent.stdin is not None and parent.stdout is not None
+            parent.stdin.write(b"\n")
+            parent.stdin.flush()
+            late.append(psutil.Process(int(parent.stdout.readline())))
+        return found[-1]
+
+    monkeypatch.setattr(lifecycle_module, "_descendants", first_look_is_too_early)
+    try:
+        lifecycle_module._end_tree(psutil.Process(parent.pid))
+        assert not late[0].is_running()
+    finally:
+        parent.kill()
+        parent.communicate()

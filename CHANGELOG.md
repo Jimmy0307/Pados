@@ -12,6 +12,13 @@
   its version. They were out of reach after an update, and `pados uninstall --apply` removed them. They are in
   `PADOS_HOME/data` now, and `uninstall` refuses while such files of an earlier version exist (`OWNER_FILES_IN_RUNTIME`).
 - **Fixed:** the settings page could not change the log level of an installation.
+- **Security review, second round.** Content of a removed document keeps its level in the project folder until it is
+  imported again. A chat question that waited is checked again right before it is sent (`CHAT_SOURCES_CHANGED`). A model
+  server counts as ready only if the program that answers is the one PADOS started, and stopping it also ends programs
+  that it starts at the last moment.
+- **Fixed:** backups did not contain the project folders that PADOS makes, and a restored installation looked for evidence
+  and projects at the paths of the old computer. Both are restored now, the databases name the new places, and
+  `pados restore` prints the settings to use.
 - `pados init --browser-pairing`. A `.env` in the current directory no longer affects an installation.
 
 ### Security review fixes

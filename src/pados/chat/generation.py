@@ -31,6 +31,7 @@ _LOG = get_logger("pados.chat")
 SAVE_SECONDS = 0.25
 MAX_ANSWER_CHARS = 200_000
 PURPOSE = "CHAT"
+SOURCES_CHANGED = "CHAT_SOURCES_CHANGED"
 # Only when the chosen model could not answer at all. A refusal of policy or a stop never leads to another model.
 _FALLBACK = (CIRCUIT_OPEN, BACKEND_TIMEOUT, "ENDPOINT_FAILURE:", "BACKEND_HTTP_5", "MODEL_NOT_FOUND")
 SessionFactory = Callable[[], AbstractContextManager[Session]]
@@ -48,6 +49,7 @@ class Generation:
     fallbacks: Callable[[CallPlan], Iterable[CallPlan]]
     sessions: SessionFactory
     book: ReservationBook
+    permitted: Callable[[str, CallPlan, Prompt], bool]
     cancel: CancelToken = field(default_factory=CancelToken)
     state: str = "QUEUED"
     done: threading.Event = field(default_factory=threading.Event)
@@ -71,6 +73,10 @@ class Generation:
 
     def _begin(self) -> None:
         self.state, self._started = "STREAMING", time.monotonic()
+
+    def _check(self) -> None:
+        if not self.permitted(self.project_id, self.plan, self.prompt):
+            raise CallFailed(SOURCES_CHANGED)
 
     def _mark_sent(self) -> None:
         self._sent = True
@@ -117,7 +123,7 @@ class Generation:
     def _attempt(self) -> CallResult:
         return run_call(self.plan, self.prompt.messages, book=self.book, cancel=self.cancel, purpose=PURPOSE,
                         call_id=self.message_id, on_start=self._begin, on_text=self._append,
-                        on_sent=self._mark_sent)
+                        on_sent=self._mark_sent, before_send=self._check)
 
     def _save_loop(self) -> None:
         saved: tuple[str, str] | None = None

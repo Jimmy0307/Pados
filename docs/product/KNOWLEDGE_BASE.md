@@ -126,6 +126,13 @@ their staged copy under the artifact root.
 
 The complete list is `src/pados/project_knowledge/errors.py`.
 
+## Removing a document
+
+Removing takes the document out of this project. Content that no project uses any more is deleted. Two records stay: a
+tombstone without project, title or text, and for this project the hash of the content with its level. The second one is
+there because the same file may also lie in the project folder: without it, removing a confidential document would let AI
+Chat send that file to a model of a lower level. Importing the document again replaces the record.
+
 ## Going back
 
 Migration `20261223_0021` adds tables and columns and keeps every existing row. `alembic downgrade 20260730_0011`

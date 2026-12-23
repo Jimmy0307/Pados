@@ -94,12 +94,12 @@ class Installed:
         kept = [line for line in path.read_text(encoding="utf-8").splitlines() if line.split("=", 1)[0] not in values]
         path.write_text("\n".join([*kept, *(f"{key}={value}" for key, value in values.items())]) + "\n", encoding="utf-8")
 
-    def program_digest(self) -> str:
-        """Every file of the installed program: using PADOS must not change any of them."""
-        digest, root = hashlib.sha256(), self.home / "runtime"
-        for path in sorted(p for p in root.rglob("*") if p.is_file()):
-            digest.update(f"{path.relative_to(root).as_posix()}\0{hashlib.sha256(path.read_bytes()).hexdigest()}\n".encode())
-        return digest.hexdigest()
+    def program_files(self) -> dict[str, str]:
+        """The SHA-256 of every file of the installed version: using PADOS must not change, add or remove any."""
+        current = json.loads((self.home / "runtime" / "current.json").read_text(encoding="utf-8"))["version"]
+        root = self.home / "runtime" / current
+        return {path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+                for path in sorted(root.rglob("*")) if path.is_file()}
 
 
 class Journey:
@@ -136,7 +136,7 @@ class Journey:
             "init", "init", "--non-interactive", "--storage", "LIGHTWEIGHT", "--db-host", "127.0.0.1", "--db-port",
             str(self.args.pg_port), "--db-user", "pados", "--db-name", "pados_continuous", "--db-password-ref",
             "secretref://libpq/passfile", "--api-port", str(port), "--create-databases", "--browser-pairing", "--json")
-        self.facts["program"] = self.app.program_digest()
+        self.facts["program"] = self.app.program_files()
         up, _ = self.app.pados("up_first", "up", "--json")
         doctor, health = self.app.pados("doctor", "doctor", "--json", check=False)
         self.must("02_initialized_and_started", report["database"]["status"] == "CURRENT" and up == 0
@@ -317,23 +317,18 @@ class Journey:
         self.key.unlink()
         self.must("18_restored_beside_the_original", code == 0 and files.is_dir(), exit=code, status=report.get("status"),
                   folders=sorted(p.relative_to(files).as_posix() for p in files.glob("*/*")))
-        self.adopt(files, first)
+        self.adopt(report["settings"], first)
         self.remembered("19_the_restored_installation_knows_everything", model=False)
+        self.works_on()
         self.app.pados("down_restored", "down", "--json")
 
-    def adopt(self, files: Path, first: Installed) -> None:
-        """Point the new installation at what was restored, as the backup guide says, and pair again."""
-        old, new = first.home / "config" / "pados.env", self.app.home / "data"
-        name = "pados_continuous"
-        for store, target in (("artifacts", "artifacts"), ("product-objects", "objects"), ("corpus-objects", "corpus"),
-                              ("owner-settings", "local")):
-            if (source := next(iter(sorted(files.rglob(store))), None)) is not None:
-                shutil.copytree(source, new / target, dirs_exist_ok=True)
+    def adopt(self, settings: dict[str, str], first: Installed) -> None:
+        """Use what was restored with the settings that ``pados restore`` prints, and pair again."""
+        self.facts["program_after"] = first.program_files()
+        first.home.rename(first.home.with_name("home-of-another-computer"))  # nothing may be read from the old place
+        old = first.home.with_name("home-of-another-computer") / "config" / "pados.env"
         remote = next(line for line in old.read_text(encoding="utf-8").splitlines() if line.startswith("PADOS_REMOTE_CONFIG="))
-        self.app.configure(
-            PADOS_DB_NAME=f"{name}_{SUFFIX}", PADOS_OPERATIONAL_DATABASE_NAME=f"{name}_{SUFFIX}",
-            PADOS_CORPUS_DATABASE_NAME=f"{name}_corpus_{SUFFIX}", PADOS_PRODUCT_DATABASE_NAME=f"{name}_proof_{SUFFIX}",
-            PADOS_REMOTE_CONFIG=remote.split("=", 1)[1])
+        self.app.configure(**settings, PADOS_REMOTE_CONFIG=remote.split("=", 1)[1])
         self.app.pados("up_restored", "up", "--json")
         old_session = self.browser.send("GET", "/control/projects").status
         _, minted = self.app.pados("device_pair_restored", "device", "pair", "--json", "--label", "Restored")
@@ -342,12 +337,23 @@ class Journey:
         again = self.ctx.pair(self.browser, str(minted["pairing_code"])).status
         self.must("18b_old_sign_ins_are_not_restored", old_session in {401, 403} and again == 200, old_session=old_session)
 
+    def works_on(self) -> None:
+        """The restored project is not a museum piece: a document changes and a new check runs on it."""
+        api, docs = self.work.api, f"/control/projects/{self.project_id}/documents"
+        listed = sorted(item["path"] for item in api.call("GET", docs)[1]["documents"])
+        written, _ = api.call("POST", docs, {"path": "after.md", "content": "Back to the [guide](guide.md).\n",
+                                             "idempotency_key": product.key("web-doc")})
+        check = api.check(self.project_id, "還原後再檢查", "還原後檢查所有 Markdown 連結。")
+        self.must("19b_work_goes_on_in_the_restored_project", listed == ["README.md", "guide.md", "plan.md"] and written == 200
+                  and check["final_status"] == "COMPLETED", documents=listed, http=written, status=check["final_status"])
+
     def leave(self) -> None:
-        same = self.app.program_digest() == self.facts["program"]
+        before, homes = self.facts["program"], (self.facts["program_after"], self.app.program_files())
+        changed = sorted({name for after in homes for name in before.keys() | after.keys() if before.get(name) != after.get(name)})
         _, plan = self.app.pados("uninstall", "uninstall", "--apply", "--json")
         kept = (self.app.home / "data").is_dir() and any((self.app.home / "data").rglob("*"))
-        self.must("20_program_unchanged_and_uninstall_keeps_the_data", same and kept and not (self.app.home / "runtime").exists(),
-                  program_files_unchanged=same, kept=plan.get("keep"))
+        self.must("20_program_unchanged_and_uninstall_keeps_the_data", not changed and kept
+                  and not (self.app.home / "runtime").exists(), program_files=len(before), changed=changed[:20], kept=plan.get("keep"))
 
 
 def identity_platform() -> str:
@@ -357,7 +363,7 @@ def identity_platform() -> str:
 def leaks(journey: Journey) -> None:
     ctx, run = journey.ctx, journey.run
     known = {value for values in ctx.secrets_seen.values() for value in values if value}
-    logs = [p for home in ("home", "home-restored") for p in (journey.root / home / "logs").glob("*") if p.is_file()]
+    logs = [p for home in ("home-of-another-computer", "home-restored") for p in (journey.root / home / "logs").glob("*") if p.is_file()]
     for path in logs:
         shutil.copy2(path, run.out / f"{path.parents[1].name}-{path.name}")
     files = [p for p in run.out.rglob("*") if p.is_file()]

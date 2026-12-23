@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from pados.object_location import located
+
 
 @dataclass(frozen=True)
 class ObjectRef:
@@ -64,8 +66,8 @@ class ObjectStore:
         return self.put_bytes(payload, media_type="application/json", object_kind=object_kind)
 
     def read(self, ref: ObjectRef) -> bytes:
-        target = Path(ref.storage_uri).resolve()
-        if not target.is_relative_to(self.root):
+        target = located(self.root, ref.storage_uri, ref.content_hash)
+        if target is None:
             raise ValueError("OBJECT_PATH_OUTSIDE_APPROVED_ROOT")
         payload = target.read_bytes()
         if hashlib.sha256(payload).hexdigest() != ref.content_hash:

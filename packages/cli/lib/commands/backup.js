@@ -11,7 +11,7 @@ const { write } = require('../output');
 
 const KEY_VALUES = ['pg-bin', 'passphrase-file', 'passphrase-fd', 'recovery-key-file'];
 const BACKUP_SPEC = {
-  booleans: ['encrypt', 'recovery-key', 'use-recovery-key'],
+  booleans: ['encrypt', 'recovery-key', 'use-recovery-key', 'without-projects'],
   values: ['to', 'verify', 'change-passphrase', 'new-passphrase-file', ...KEY_VALUES],
 };
 const RESTORE_SPEC = { booleans: ['use-recovery-key'], values: ['from', 'suffix', 'files-to', ...KEY_VALUES] };
@@ -34,7 +34,8 @@ function keyArguments(flags) {
     if (flags[flag]) args.push(name, path.resolve(flags[flag]));
   }
   if (flags.passphraseFd !== undefined) args.push('--passphrase-fd', String(keyDescriptor(flags)));
-  for (const [flag, name] of [['encrypt', '--encrypt'], ['recoveryKey', '--recovery-key'], ['useRecoveryKey', '--use-recovery-key']]) {
+  for (const [flag, name] of [['encrypt', '--encrypt'], ['recoveryKey', '--recovery-key'], ['useRecoveryKey', '--use-recovery-key'],
+    ['withoutProjects', '--without-projects']]) {
     if (flags[flag]) args.push(name);
   }
   return args;
@@ -80,7 +81,8 @@ async function restore(ctx) {
   if (!from || !suffix || !filesTo) throw usage('Give --from PATH, --suffix NAME and --files-to DIR.');
   const result = call(ctx, ['restore', '--from', path.resolve(from), '--suffix', suffix, '--files-to', path.resolve(filesTo)]);
   write(ctx.json ? JSON.stringify(result, null, 2)
-    : `Restored into ${Object.values(result.databases).join(', ')} and ${result.files_to}.\n${result.next}`);
+    : `Restored into ${Object.values(result.databases).join(', ')} and ${result.files_to}.\n`
+      + `${Object.entries(result.settings).map(([key, value]) => `  ${key}=${value}`).join('\n')}\n${result.next}`);
   return 0;
 }
 

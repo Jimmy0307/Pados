@@ -330,3 +330,19 @@ def test_levels_name_the_strictest_record_of_the_asking_project_only(engine: Eng
     assert knowledge.levels(first, document_ids=[document], hashes=[digest]) == {
         document: LEVEL.CONFIDENTIAL, digest: LEVEL.CONFIDENTIAL}
     assert knowledge.levels(second, document_ids=[document], hashes=[digest]) == {}
+
+
+def test_removed_content_keeps_its_level_until_it_is_imported_again(engine: Engine, tmp_path: Path) -> None:
+    knowledge, body = service(engine, tmp_path), f"deal {uuid4().hex}"
+    digest = hashlib.sha256(body.encode()).hexdigest()
+    mine, other = new_project(engine), new_project(engine)
+    document = add(knowledge, mine, "deal.md", body)["document_id"]
+    knowledge.classify(mine, document, LEVEL.RESTRICTED, actor="t", may_lower=True)
+    knowledge.remove(mine, document, confirmation=knowledge.removal_preview(mine, document)["confirmation"], actor="t")
+    assert knowledge.levels(mine, document_ids=[document], hashes=[digest]) == {digest: LEVEL.RESTRICTED}
+    assert knowledge.levels(other, document_ids=[], hashes=[digest]) == {}
+    same_file = [{"sha256": digest}]
+    assert KnowledgeSource(knowledge).still_allowed(mine, same_file, LEVEL.INTERNAL) == [False]
+    again = add(knowledge, mine, "deal.md", body)["document_id"]
+    knowledge.classify(mine, again, LEVEL.INTERNAL, actor="t", may_lower=True)
+    assert KnowledgeSource(knowledge).still_allowed(mine, same_file, LEVEL.INTERNAL) == [True]

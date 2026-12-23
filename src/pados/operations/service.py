@@ -268,7 +268,7 @@ def _live_evidence(settings: Settings, proof_database: str, provider_id: str) ->
     engine = get_engine(lane_settings(settings, proof_database))
     try:
         with Session(engine) as session:
-            return live_provider_evidence(session, provider_id)
+            return live_provider_evidence(session, provider_id, object_root=settings.product_object_root)
     finally:
         engine.dispose()
 

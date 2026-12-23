@@ -246,6 +246,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         _emit({"ok": False, "code": exc.code, "message": "PADOS_HOME is not usable."})
     except Exception as exc:  # noqa: BLE001 - the boundary turns every failure into a coded result
         _emit({"ok": False, "code": "INTERNAL_ERROR", "message": type(exc).__name__})
-    if debug:
-        traceback.print_exc()
+        if debug:
+            from pados.operability.redaction import redact_text
+
+            sys.stderr.write(redact_text(traceback.format_exc()))
     return EXIT_ERROR
