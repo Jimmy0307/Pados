@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +19,11 @@ from pados.mcp_gateway.registry import ServerStore, usable
 ADD = {"name": "add", "description": "Add.", "inputSchema": {"type": "object"}}
 SECRET = "correct-horse-battery-staple"
 Reply = Callable[[dict[str, Any], httpx.Request], httpx.Response]
+
+
+class Unread(httpx.SyncByteStream):
+    def __iter__(self) -> Iterator[bytes]:
+        raise AssertionError("the body was read")
 
 
 def answer(message: dict[str, Any]) -> dict[str, Any]:
@@ -45,7 +50,10 @@ def web(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[Reply], Se
         def handle(request: httpx.Request) -> httpx.Response:
             assert str(request.url) == "https://mcp.example.test/mcp"
             assert request.headers["authorization"] == f"Bearer {SECRET}"
-            return reply(json.loads(request.content), request)
+            made = reply(json.loads(request.content), request)
+            if isinstance(made.stream, Unread):
+                return made
+            return httpx.Response(made.status_code, headers=made.headers, stream=httpx.ByteStream(made.content))
 
         monkeypatch.setattr(http_client, "_client", lambda timeout: httpx.Client(
             transport=httpx.MockTransport(handle), follow_redirects=False, trust_env=False))
@@ -90,3 +98,17 @@ def test_an_unreachable_server(web: Callable[[Reply], ServerStore]) -> None:
     with pytest.raises(ExtensionError) as caught:
         discover(web(down), "web")
     assert str(caught.value) == "MCP_HTTP_UNREACHABLE" and caught.value.__cause__ is None
+
+
+@pytest.mark.parametrize("encoding", ["gzip", "gzip, gzip", "br", "x-unknown", "identity"])
+def test_a_compressed_answer_is_refused_unread(web: Callable[[Reply], ServerStore], encoding: str) -> None:
+    """A few KiB can unpack to gigabytes, so PADOS asks for no compression and takes none."""
+    asked: list[str] = []
+
+    def bomb(message: dict[str, Any], request: httpx.Request) -> httpx.Response:
+        asked.append(request.headers["accept-encoding"])
+        return httpx.Response(200, stream=Unread(), headers={"Content-Type": "application/json", "Content-Encoding": encoding})
+
+    with pytest.raises(ExtensionError) as caught:
+        discover(web(bomb), "web")
+    assert caught.value.code == "MCP_HTTP_ENCODING_UNSUPPORTED" and asked == ["identity"]

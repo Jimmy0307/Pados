@@ -139,3 +139,16 @@ def test_runtimes_are_labelled_and_switched(home: Path) -> None:
     run("external", "enable", "rea")
     run("external", "remove", "rea")
     assert "RUNTIME_UNKNOWN" in run("external", "health", "other", code=1)
+
+
+def test_a_script_cannot_turn_anything_on_again_or_send_a_goal(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    run("mcp", "server", "add", "local", "--project", PROJECT, "--", PYTHON)
+    run("mcp", "server", "disable", "local")
+    run("external", "set-openmaic", "--project", PROJECT, "--endpoint", "http://127.0.0.1:9")
+    monkeypatch.setattr(external_cli.ExternalRuntimes, "learn", lambda *_: pytest.fail("the goal was sent"))
+    monkeypatch.setattr(person, "_at_terminal", lambda: False)
+    assert "A_PERSON_AT_A_TERMINAL_IS_REQUIRED" in run("external", "learn", "CAD", "--project", PROJECT, code=1)
+    run("external", "disable", "openmaic")
+    for arguments in (("mcp", "server", "enable", "local"), ("external", "enable", "openmaic")):
+        assert "A_PERSON_AT_A_TERMINAL_IS_REQUIRED" in run(*arguments, code=1)
+    assert "local disabled" in run("mcp", "server", "list") and "openmaic DISABLED" in run("external", "list")

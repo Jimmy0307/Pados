@@ -121,7 +121,15 @@ def server_discover(server_id: ServerId) -> None:
 
 @server_app.command("enable")
 def server_enable(server_id: ServerId) -> None:
-    """Allow the use of a disabled server again."""
+    """Allow the use of a disabled server again. Its approved tools can be used at once."""
+    with refusals():
+        entry = ServerStore(extensions_dir()).get(server_id)
+        where = entry.url or " ".join(json.dumps(item, ensure_ascii=True) for item in entry.command)
+        typer.echo(f"Server {entry.server_id}: {printable(where)}")
+        for tool in entry.tools:
+            if tool.state == "AUTHORISED":
+                typer.echo(f"  usable again: {printable(tool.name)}")
+        person_confirms(server_id, "enable this server")
     _switch(server_id, True)
 
 

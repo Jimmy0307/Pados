@@ -122,6 +122,13 @@ def _switch(name: str, enabled: bool) -> None:
 @external_app.command("enable")
 def external_enable(name: Name) -> None:
     """Use a configured runtime again."""
+    with refusals():
+        settings = ExternalRuntimes(extensions_dir()).settings.load()
+        [view] = [item for item in runtime_views(settings) if item["name"] == _name(name)]
+        if view["where"] is None:
+            raise ExtensionError("RUNTIME_NOT_CONFIGURED")
+        typer.echo(f"{name}: {printable(view['where'])}")
+        person_confirms(name, "enable this runtime")
     _switch(name, True)
 
 
@@ -165,9 +172,11 @@ def external_inspect(file: Annotated[Path, typer.Argument(help="The file REA may
 @external_app.command("learn")
 def external_learn(goal: Annotated[str, typer.Argument(help="What you want to learn (at most 400 characters).")],
                    project: Project) -> None:
-    """Send one learning goal to OpenMAIC."""
+    """Send one learning goal to OpenMAIC. You confirm the text, because its model may be a cloud service."""
     with refusals():
         [found] = known_projects((project,))
+        typer.echo(f"OpenMAIC, and the model it chooses, will get: {printable(goal)}")
+        person_confirms("learn", "send this once")
         receipt = ExternalRuntimes(extensions_dir()).learn(found, goal)
     echo_json({**receipt.model_dump(mode="json"), "evidence": EVIDENCE})
     if not receipt.accepted_into_loop:

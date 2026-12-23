@@ -1,6 +1,7 @@
 """REA and OpenMAIC against local stand-ins: real processes and a real loopback server, not the real products."""
 from __future__ import annotations
 
+import gzip
 import json
 import sys
 import threading
@@ -15,7 +16,7 @@ import pytest
 from pados.enterprise.classification import DataClassification
 from pados.extensions.store import ExtensionError
 from pados.external_runtimes.config import OpenMaicRuntime, ReaRuntime, configured
-from pados.external_runtimes.providers import ExternalRuntimes
+from pados.external_runtimes.providers import ExternalRuntimes, http_json
 from pados.mcp_server.data import ProjectFacts
 
 PROJECT = "11111111-1111-4111-8111-111111111111"
@@ -142,3 +143,31 @@ def test_a_learning_session_is_created_and_followed(tmp_path: Path, endpoint: st
 ])
 def test_openmaic_must_be_on_this_computer(tmp_path: Path, endpoint: str, code: str) -> None:
     assert refused(with_openmaic, tmp_path, endpoint) == code
+
+
+def test_openmaic_answers_are_taken_without_compression_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[str] = []
+
+    class Handler(_OpenMaic):
+        def do_GET(self) -> None:
+            asked.append(self.headers["Accept-Encoding"])
+            raw = gzip.compress(b'{"status": "ok"}')
+            self.send_response(200)
+            self.send_header("Content-Encoding", "gzip")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with pytest.raises(ValueError, match="RUNTIME_ANSWER_COMPRESSED"):
+            http_json("GET", f"http://127.0.0.1:{server.server_address[1]}/api/health", None, 5)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert asked == ["identity"]
+
+
+def test_rea_from_a_network_place_is_refused(tmp_path: Path) -> None:
+    assert refused(with_rea, tmp_path, command=(PYTHON, "\\\\host\\share\\cli.js")) == "MCP_SERVER_COMMAND_NETWORK_PATH"

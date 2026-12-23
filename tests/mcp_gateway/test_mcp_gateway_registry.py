@@ -123,3 +123,25 @@ def test_withdrawn_disabled_and_removed(tmp_path: Path) -> None:
     assert refused(usable, store.get("fake"), "add") == "MCP_TOOL_NOT_APPROVED"
     store.remove("fake")
     assert refused(store.get, "fake") == "MCP_SERVER_NOT_FOUND"
+
+
+@pytest.mark.parametrize("argument", [
+    "\\\\host\\share\\x.js", "//host/share/x.js", "\\\\?\\UNC\\host\\share\\x.js", "\\/host/share", "--script=\\\\host\\share\\x.js",
+    "--path=C:\\a;\\\\host\\b", "-I\\\\host\\share", "file://host/share/x.js", "--import=file:////host/x.js",
+], ids=range(9))
+def test_a_network_place_in_the_command_is_refused(tmp_path: Path, argument: str) -> None:
+    assert refused(ServerStore(tmp_path).add, "one", project_ids=(PROJECT,), command=(PYTHON, argument)
+                   ) == "MCP_SERVER_COMMAND_NETWORK_PATH"
+
+
+def test_ordinary_arguments_are_no_network_places(tmp_path: Path) -> None:
+    command = (PYTHON, "--api=https://example.org/a//b", "https://example.org", "C:\\\\tools\\\\x", "a//b", "file:///C:/x.js")
+    assert ServerStore(tmp_path).add("one", project_ids=(PROJECT,), command=command).command == command
+
+
+def test_a_file_named_after_an_equals_sign_is_pinned(tmp_path: Path) -> None:
+    script = tmp_path / "a=b.js"
+    script.write_text("1", encoding="utf-8")
+    store = ServerStore(tmp_path / "store")
+    entry = store.add("one", project_ids=(PROJECT,), command=(PYTHON, f"--script={script}"))
+    assert [item.path for item in entry.files] == [PYTHON, str(script)]

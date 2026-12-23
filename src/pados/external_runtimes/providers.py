@@ -57,6 +57,7 @@ from pados.external_runtimes.config import (
 )
 from pados.identity.fs_security import make_private_directory
 from pados.mcp_gateway.containment import run_worker
+from pados.mcp_gateway.http_client import IDENTITY
 from pados.mcp_server.data import ProjectFacts
 
 EVIDENCE = "NOT_LIVE_VALIDATED"
@@ -119,11 +120,14 @@ class ContainedRea:
 
 
 def http_json(method: str, url: str, body: dict[str, Any] | None, timeout: float) -> tuple[int, Any]:
-    """The transport of the OpenMAIC adapter: no redirect, no proxy, a bounded body. The adapter normalizes errors."""
+    """The transport of the OpenMAIC adapter: no redirect, no proxy, no compression, a
+    bounded body. The adapter normalizes errors."""
     with httpx.Client(timeout=timeout, trust_env=False, follow_redirects=False) as client:
-        with client.stream(method, url, json=body) as response:
+        with client.stream(method, url, json=body, headers=IDENTITY) as response:
+            if "content-encoding" in response.headers:
+                raise ValueError("RUNTIME_ANSWER_COMPRESSED")
             raw = b""
-            for chunk in response.iter_bytes():
+            for chunk in response.iter_raw():
                 raw += chunk
                 if len(raw) > MAX_HTTP_BYTES:
                     raise ValueError("RUNTIME_ANSWER_TOO_LARGE")

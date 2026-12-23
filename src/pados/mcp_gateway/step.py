@@ -26,6 +26,7 @@ from pados.mcp_gateway.registry import usable
 
 MAX_ARGUMENT_TEXT = 2400  # what a person can still read in the approval; longer arguments are refused, not cut
 MAX_SUMMARY = 4000
+MAX_WHERE = 900
 MAX_STEPS = 200
 StepStatus = Literal["PROPOSED", "RUNNING", "COMPLETED", "FAILED", "CANCELLED"]
 
@@ -131,8 +132,10 @@ def argument_text(arguments: dict[str, Any]) -> str:
 def summary(step: McpPlanStep, entry: McpServerEntry) -> str:
     """The text of the approval: the whole call. The server's own description is not in it; it is a stranger's text."""
     where = entry.url if entry.url is not None else json.dumps(list(entry.command), ensure_ascii=True)
+    cut = (f" (CUT: only the first {MAX_WHERE} of {len(where)} characters; pados mcp server list shows all)"
+           if len(where) > MAX_WHERE else "")
     name = step.tool.encode("unicode_escape").decode("ascii")
-    text = (f"Call one tool of an MCP server, once.\nServer: {step.server_id}\nRuns: {where[:900]}\nTool: {name}\n"
+    text = (f"Call one tool of an MCP server, once.\nServer: {step.server_id}\nRuns{cut}: {where[:MAX_WHERE]}\nTool: {name}\n"
             f"Data level sent: {step.classification.value}\nTime limit: {step.timeout_seconds:g} s\n"
             f"Step: {step.step_id}\nArguments:\n{argument_text(step.arguments)}\n"
             "The answer is unverified text of that server.")

@@ -23,6 +23,8 @@ _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 _NOT_A_SERVER = frozenset({"npx", "uvx", "pipx", "bunx", "pnpx", "npm", "pnpm", "yarn", "uv", "pip", "cmd", "powershell",
                            "pwsh", "sh", "bash", "dash", "zsh", "fish", "wsl", "sudo", "env", "docker"})
 _SCRIPTS = frozenset({".bat", ".cmd", ".ps1", ".sh"})
+# \\host\share, //host/share, \\?\UNC\..., also after "=", ";" or a short option, and file://host/...
+_NETWORK_PLACE = re.compile(r"(?:^(?:-[A-Za-z])?|[^\w:.\\/])[\\/]{2}|file:(?:[\\/]{2}[^\\/]|[\\/]{4})", re.IGNORECASE)
 MAX_PINNED_FILE = 1024 * 1024 * 1024
 
 
@@ -48,8 +50,14 @@ def digest_of(path: str) -> str:
 
 
 def pinned_files(command: tuple[str, ...]) -> tuple[PinnedFile, ...]:
-    """The program and every argument that names a file: together they are what will run."""
-    return tuple(PinnedFile(path=item, sha256=digest_of(item)) for item in dict.fromkeys(command) if _local_file(item))
+    """The program and every argument that names a file, also as ``--name=file``: together they are what will run."""
+    named = (part for item in command for part in _parts(item))
+    return tuple(PinnedFile(path=item, sha256=digest_of(item)) for item in dict.fromkeys(named) if _local_file(item))
+
+
+def _parts(argument: str) -> tuple[str, ...]:
+    """The argument, and what follows each "=" in it."""
+    return argument, *(argument[at + 1:] for at, character in enumerate(argument) if character == "=")
 
 
 class ToolApproval(Record):
@@ -161,6 +169,8 @@ def check_command(command: tuple[str, ...]) -> None:
     program = Path(command[0])
     if not program.is_absolute() or command[0].startswith(("\\\\", "//")):
         raise ValueError("MCP_SERVER_COMMAND_MUST_BE_ABSOLUTE")
+    if any(_NETWORK_PLACE.search(item) for item in command[1:]):  # another computer could exchange that file at any time
+        raise ValueError("MCP_SERVER_COMMAND_NETWORK_PATH")
     if program.stem.lower() in _NOT_A_SERVER or program.suffix.lower() in _SCRIPTS:
         # A shell gives arguments a second meaning, and a package runner downloads what it then runs.
         raise ValueError("MCP_SERVER_COMMAND_IS_A_SHELL_OR_INSTALLER")

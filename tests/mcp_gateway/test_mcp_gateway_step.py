@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from mcp_gateway_support import PROJECT, register
+from mcp_gateway_support import PROJECT, PYTHON, SERVER, register
 
 import pados.mcp_gateway.run as run_module
 from pados.config import Settings
@@ -183,3 +183,54 @@ def test_an_error_of_the_tool_is_a_failed_step(desk: Desk) -> None:
     assert outcome.reported == "no such record"
     tool = desk.gateway.servers.get("fake").tool("add")
     assert tool is not None and tool.validated_digest is None
+
+
+@pytest.mark.parametrize("level", [DataClassification.PUBLIC, DataClassification.CONFIDENTIAL,
+                                   DataClassification.RESTRICTED])
+def test_a_project_whose_level_changed_after_the_approval_stops_the_step(desk: Desk, level: DataClassification) -> None:
+    step = desk.propose()
+    desk.approve()
+    desk.project = ProjectFacts(PROJECT, "P", "ACTIVE", level)
+    assert refused(desk.gateway.run, step) == "MCP_PROJECT_LEVEL_CHANGED" and desk.calls == []
+
+
+def test_a_level_that_changes_while_the_step_starts_stops_the_call(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    step = desk.propose()
+    desk.approve()
+
+    def raised(session: Any, project_id: str, kind: str, payload: dict[str, Any]) -> None:
+        desk.project = ProjectFacts(PROJECT, "P", "ACTIVE", DataClassification.RESTRICTED)
+
+    monkeypatch.setattr(run_module, "append_sync_event", raised)
+    assert desk.gateway.run(step).status == "FAILED" and desk.calls == []
+
+
+def test_the_server_that_is_called_is_the_one_that_was_approved(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The registration is exchanged for the moment in which the step reads it, and is back at the next check."""
+    step = desk.propose()
+    desk.approve()
+    servers, real = desk.gateway.servers, desk.gateway.servers.get
+    exchanged = [real("fake").model_copy(update={"command": (PYTHON, "-B", str(SERVER), "other")})]
+
+    def started(session: Any, project_id: str, kind: str, payload: dict[str, Any]) -> None:
+        if kind == "MCP_STEP_STARTED":
+            monkeypatch.setattr(servers, "get", lambda name: exchanged.pop() if exchanged else real(name))
+
+    monkeypatch.setattr(run_module, "append_sync_event", started)
+    outcome = desk.gateway.run(step)
+    assert (outcome.status, outcome.code, desk.calls) == ("FAILED", "MCP_SERVER_CHANGED_SINCE_APPROVAL", [])
+
+
+def test_the_approval_says_when_the_command_is_cut(desk: Desk) -> None:
+    desk.propose()
+    assert "cut" not in desk.approval["proposal_summary"].lower()
+    desk.gateway.servers.remove("fake")
+    long = tuple(f"--option-{number}={'x' * 90}" for number in range(12))
+    desk.gateway.servers.add("fake", project_ids=(PROJECT,), command=(PYTHON, "-B", str(SERVER), "good", *long),
+                             max_classification=DataClassification.INTERNAL)
+    tool = discover(desk.gateway.servers, "fake").tool("add")
+    assert tool is not None
+    desk.gateway.servers.approve_tool("fake", "add", tool.digest)
+    desk.propose()
+    text = desk.approval["proposal_summary"]
+    assert "CUT: only the first 900 of" in text and text.index("CUT") < text.index("--option-0")

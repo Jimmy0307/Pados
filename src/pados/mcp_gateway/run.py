@@ -26,6 +26,7 @@ from pados.extensions.store import ExtensionError
 from pados.identity.fs_security import make_private_directory
 from pados.mcp_gateway.connect import call_tool
 from pados.mcp_gateway.fabric import ARGUMENTS_KIND, JSON_TYPE, RESULT_KIND, Call, StepRun, canonical, execute_step
+from pados.mcp_gateway.model import McpServerEntry, PinnedTool
 from pados.mcp_gateway.registry import ServerStore, usable
 from pados.mcp_gateway.step import McpPlanStep, StepStore, StoredStep, plan_step, summary
 from pados.mcp_server.data import ControlData, ProjectFacts
@@ -82,7 +83,9 @@ class Gateway:
     def approval_problem(self, stored: StoredStep) -> str | None:
         """Why the approval does not allow this step at this moment; None when it does."""
         try:
-            self._project(stored.step.project_id)
+            project = self._project(stored.step.project_id)
+            if project.classification is not stored.step.classification:
+                return "MCP_PROJECT_LEVEL_CHANGED"  # the person approved sending data of another level
             with self._scope(self._settings) as session:
                 found = get_approval(session, stored.approval_id)
         except ExtensionError as exc:
@@ -107,10 +110,17 @@ class Gateway:
         if current.step != stored.step or current.status == "CANCELLED":
             raise ExtensionError("MCP_STEP_CANCELLED")
         entry = self.servers.get(stored.step.server_id)
-        if entry.digest != stored.step.server_digest:
+        self._same(stored.step, entry)
+
+    @staticmethod
+    def _same(step: McpPlanStep, entry: McpServerEntry) -> PinnedTool:
+        """The tool of exactly the server and the text the approval names."""
+        if entry.digest != step.server_digest:
             raise ExtensionError("MCP_SERVER_CHANGED_SINCE_APPROVAL")
-        if usable(entry, stored.step.tool).digest != stored.step.tool_digest:
+        tool = usable(entry, step.tool)
+        if tool.digest != step.tool_digest:
             raise ExtensionError("MCP_TOOL_CHANGED")
+        return tool
 
     def _record(self, step: McpPlanStep, event: str, **facts: Any) -> None:
         """Digests and codes only: the event log carries no argument and no answer."""
@@ -142,9 +152,10 @@ class Gateway:
 
     def _execute(self, stored: StoredStep) -> StepRun:
         step, entry = stored.step, self.servers.get(stored.step.server_id)
+        tool = self._same(step, entry)  # this entry is the one that gets called, so this one is compared
         arguments = ObjectStoreArtifacts(self._work / "objects").put(
             canonical(step.arguments), media_type=JSON_TYPE, kind=ARGUMENTS_KIND)
-        return execute_step(step, stored.approval_id, entry, usable(entry, step.tool), arguments=arguments,
+        return execute_step(step, stored.approval_id, entry, tool, arguments=arguments,
                             directory=self._work, authorised=lambda: self._check(stored), call=self._call)
 
     def _finish(self, stored: StoredStep, ran: StepRun | None, code: str | None) -> StepOutcome:

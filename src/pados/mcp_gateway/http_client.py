@@ -2,7 +2,8 @@
 """The same conversation with an MCP server over Streamable HTTP.
 
 Only the registered address is ever contacted: no redirect is followed, no proxy or credential is taken from the
-environment, and the body is read up to a limit under one deadline. The bearer token comes from the environment
+environment, and the body is read up to a limit under one deadline. Compression is neither asked for nor accepted: a few
+kilobytes can unpack to gigabytes before a limit on the unpacked size is even looked at. The bearer token comes from the environment
 variable the owner named and appears in no answer, record or error.
 """
 from __future__ import annotations
@@ -23,6 +24,9 @@ MAX_BODY_BYTES = 4 * 1024 * 1024
 _MAX_SESSION_ID = 512
 
 
+IDENTITY = {"Accept-Encoding": "identity"}
+
+
 def _client(timeout: float) -> httpx.Client:
     return httpx.Client(timeout=timeout, trust_env=False, follow_redirects=False)
 
@@ -32,7 +36,8 @@ class HttpSession:
         self._client = client
         self._url = url
         self._clock = clock
-        self._headers = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json",
+        self._headers = {**IDENTITY, "Accept": "application/json, text/event-stream",
+                         "Content-Type": "application/json",
                          **({"Authorization": f"Bearer {token}"} if token else {})}
         self._next = 0
 
@@ -62,6 +67,8 @@ class HttpSession:
                     raise McpError("MCP_HTTP_UNAUTHORISED")
                 if not 200 <= response.status_code < 300:  # a redirect ends here as well
                     raise McpError("MCP_HTTP_STATUS")
+                if "content-encoding" in response.headers:
+                    raise McpError("MCP_HTTP_ENCODING_UNSUPPORTED")
                 session = response.headers.get("mcp-session-id")
                 if session and len(session) <= _MAX_SESSION_ID and session.isascii() and session.isprintable():
                     self._headers["Mcp-Session-Id"] = session
@@ -76,7 +83,7 @@ class HttpSession:
     def _lines(self, response: httpx.Response) -> Iterator[bytes]:
         """Lines of the body, read under the size limit and the deadline."""
         size, rest = 0, b""
-        for chunk in response.iter_bytes():
+        for chunk in response.iter_raw():
             self._clock.left()
             size += len(chunk)
             if size > MAX_BODY_BYTES:
