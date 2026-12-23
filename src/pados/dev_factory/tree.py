@@ -73,6 +73,8 @@ class Repository:
             "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0", "GIT_NO_REPLACE_OBJECTS": "1",
             "GIT_ATTR_NOSYSTEM": "1", "GIT_OPTIONAL_LOCKS": "0", "GIT_INDEX_FILE": str(records / "index"), "LC_ALL": "C"}
         found = cls(root, "", records / "index", env)._git("rev-parse", "--path-format=absolute", "--git-common-dir", at=root)
+        if any(is_link(item) for item in (root, *root.parents)):
+            raise FactoryError("REPOSITORY_PATH_IS_A_LINK")  # it could point elsewhere after the approval
         # Git would otherwise search the parent directories and open a repository nobody named.
         if cls(root, "", records / "index", env)._git("rev-parse", "--show-cdup", at=root).strip():
             raise FactoryError("REPOSITORY_IS_NOT_THE_TOP_DIRECTORY")
@@ -234,11 +236,18 @@ class Repository:
             path = directory / PurePosixPath(item.path)
             try:
                 facts = path.lstat()
+                if facts.st_nlink != 1 or any(is_link(directory / PurePosixPath(up)) for up in PurePosixPath(item.path).parents):
+                    return False
                 if not stat.S_ISREG(facts.st_mode) or facts.st_size > MAX_EXPORT_BYTES or blob_id(path.read_bytes(), like=item.blob) != item.blob:
                     return False
             except OSError:
                 return False
         return True
+
+
+
+def is_link(path: Path) -> bool:
+    return path.is_symlink() or path.is_junction()
 
 
 def _collides(paths: Sequence[str]) -> bool:

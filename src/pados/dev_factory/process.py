@@ -42,14 +42,15 @@ def trusted_program(name: str) -> str:
     raise FactoryError(f"{name.upper()}_NOT_INSTALLED")
 
 
-def programs() -> dict[str, str]:
-    """The programs of this computer that a run would use outside the sandbox. They are part of what a person approves."""
-    found = {}
+def programs() -> dict[str, str | None]:
+    """The programs of this computer that a run would use outside the sandbox. They are part of what a person approves.
+    One that is not installed is None and stays that way for the run."""
+    found: dict[str, str | None] = {}
     for name in _PROGRAMS:
         try:
             found[name] = trusted_program(name)
         except FactoryError:
-            continue
+            found[name] = None
     return found
 
 
@@ -82,9 +83,13 @@ def bounded(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str], data: byt
 
 def _adopt_orphans() -> set[int]:
     """On Linux, let every process whose parent ends below this one become its child, so that leaving the process group
-    or the session is no way out. Returns the children that exist already and are not this call's."""
-    if not sys.platform.startswith("linux"):
+    or the session is no way out. Returns the children that exist already and are not this call's.
+
+    Only for the command line, which does one thing at a time: a child started elsewhere meanwhile would be ended too."""
+    if sys.platform == "win32":
         return set()
+    if not sys.platform.startswith("linux"):
+        raise FactoryError("PLATFORM_CANNOT_CONTAIN_AGENTS")
     if ctypes.CDLL(None, use_errno=True).prctl(_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0:
         raise FactoryError("AGENT_START_FAILED")
     return {child.pid for child in psutil.Process().children()}

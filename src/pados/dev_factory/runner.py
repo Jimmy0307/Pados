@@ -20,7 +20,7 @@ from pados.dev_factory import agents, conversation
 from pados.dev_factory.conversation import MAX_ROUNDS, Review, Shelf, Work, applied, parse, review_prompt, work_prompt
 from pados.dev_factory.journal import DONE, PENDING, REJECTED, WAITING, WORKING, Journal, with_task
 from pados.dev_factory.plan import Agent, FactoryError, Plan, Task, high_risk, reviewer_of
-from pados.dev_factory.process import programs, trusted_program
+from pados.dev_factory.process import programs
 from pados.dev_factory.sandbox import Limits, Sandbox, SandboxResult, Toolchain
 from pados.dev_factory.sandbox.toolchain import prepare
 from pados.dev_factory.tree import MAX_DIFF_CHARS, Export, Repository, outside, secret_shaped
@@ -85,8 +85,8 @@ class Factory:
         try:
             with store_lock(self.journal.lock, timeout=1.0):
                 plan = self.journal.plan()
-                approved = self.journal.state()["approval"].get("programs", {})
-                if any(trusted_program(name) != path for name, path in approved.items()):
+                approved = self.journal.state()["approval"].get("programs")
+                if approved is not None and approved != programs():
                     raise FactoryError("PROGRAM_NOT_THE_APPROVED_ONE")
                 yield plan
         except StoreLockTimeout:

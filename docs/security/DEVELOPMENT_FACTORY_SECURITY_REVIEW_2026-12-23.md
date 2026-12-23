@@ -71,6 +71,20 @@ finding was checked against the code and by a test. Regression tests: `tests/dev
 | Run records can be edited by the same account (MEDIUM) | True, accepted. Events are hash-chained; that shows damage, not a forger with the same account | Written into the threat model |
 | Missing cgroup is ignored (MEDIUM, unconfirmed) | Not a defect: the setup script reads the limits back and refuses to start the check | None |
 
+The same reviewer then read the changes (text only) and still answered BLOCKED. What followed:
+
+| Point | Answer |
+|---|---|
+| A program missing at approval time was left out of the approval | Fixed: it is recorded as missing and must stay so |
+| The repository path may be a link | Fixed: refused |
+| The comparison after a check followed links above a file and ignored hard links | Fixed |
+| Systems other than Windows and Linux have no process containment | Fixed: refused (the sandbox refused them already) |
+| A check may change a file and restore it | Accepted: the tests are written by the agent and decide their own exit code, so this gives them nothing new. That is why the other provider reviews and HIGH risk needs a person |
+| The file at an approved program path may be replaced; files inside the chosen environment can be read | Accepted: replacing it needs the owner's rights, and programs that update themselves would otherwise stop every long run. Do not keep credentials in a virtual environment |
+| Model authorization and cgroup limits not confirmed from the text supplied | Covered by `tests/local_intelligence/test_model_command.py` and `tests/dev_factory/test_sandbox.py` (run on Linux) |
+
+No reviewer has approved the state after these last changes; they are covered by the tests named here.
+
 Interfaces the second review had not tested are now probed from inside the real AppContainer
 (`tests/dev_factory/test_windows_boundary.py`): a named pipe of the same user, memory and handles of another process, the
 task scheduler, raw volume and disk reads, the user's registry hive, the home directory and the credential store are all

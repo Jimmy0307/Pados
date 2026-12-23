@@ -86,3 +86,52 @@ def test_a_program_that_leaves_its_process_group_still_ends_with_the_call(tmp_pa
     finally:
         other.kill()
         other.wait(10)
+
+
+def _link(link: Path, target: Path) -> None:
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+def test_a_repository_behind_a_link_is_refused(tmp_path: Path) -> None:
+    root = make_repository(tmp_path / "repo")
+    _link(tmp_path / "link", tmp_path)
+    with pytest.raises(FactoryError, match="^REPOSITORY_PATH_IS_A_LINK$"):
+        Repository.open(tmp_path / "link" / "repo", "r", tmp_path)
+    assert Repository.open(root, "r", tmp_path)
+
+
+def test_a_directory_replaced_by_a_link_with_the_same_content_is_a_change(tmp_path: Path) -> None:
+    root = make_repository(tmp_path / "repo")
+    (root / "pkg").mkdir()
+    (root / "pkg" / "b.py").write_bytes(b"B = 0\n")
+    git(root, "add", "--all")
+    git(root, "commit", "--quiet", "-m", "package")
+    repository, directory = Repository.open(root, "r", tmp_path), tmp_path / "export"
+    directory.mkdir()
+    tree = repository.tree_of("HEAD")
+    repository.export(tree, directory)
+    assert repository.unchanged(tree, directory)
+    (directory / "pkg").rename(tmp_path / "elsewhere")
+    _link(directory / "pkg", tmp_path / "elsewhere")
+    assert not repository.unchanged(tree, directory)
+
+
+def test_a_program_that_appears_after_the_approval_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = make_repository(tmp_path / "repo")
+    real = process.trusted_program
+
+    def without_codex(name: str) -> str:
+        if name == "codex":
+            raise FactoryError("CODEX_NOT_INSTALLED")
+        return real(name)
+
+    monkeypatch.setattr(process, "trusted_program", without_codex)
+    run = factory(tmp_path, plan(root, task("one", "a.py")), Agents([edit("a.py", "A = 2\n")]))
+    monkeypatch.setattr(process, "trusted_program", lambda name: real("git") if name == "codex" else real(name))
+    with pytest.raises(FactoryError, match="^PROGRAM_NOT_THE_APPROVED_ONE$"):
+        run.advance()
