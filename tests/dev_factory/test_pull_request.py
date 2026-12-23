@@ -1,0 +1,241 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""``pados factory pr``: a finished run becomes a draft pull request, with a fake ``gh`` and a local bare repository.
+
+GitHub is never contacted: only the address of the remote and the allowed protocol are replaced. The pushes are real."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+from factory_support import Agents, NoBoundary, edit, git, make_repository, plan, task
+from typer.testing import CliRunner
+
+from pados.config import Settings
+from pados.dev_factory import cli, control, pull_request
+from pados.dev_factory.runner import Factory
+from pados.factory_desk.run_detail import run_detail
+from pados.identity import person
+
+RUN = "20261224-0a1b2c3d"
+BRANCH = f"pados-factory/{RUN}/main"
+URL = "https://github.com/acme/tool/pull/7"
+CLI = CliRunner()
+
+
+class Hub:
+    """The repository of a person, its remote and the fake GitHub."""
+
+    def __init__(self, folder: Path) -> None:
+        self.folder, self.remote, self.programs = folder, folder / "remote.git", folder / "programs"
+        self.repository = make_repository(folder / "repo")
+        git(self.repository, "init", "--quiet", "--bare", str(self.remote))
+        git(self.repository, "push", "--quiet", str(self.remote), "HEAD:refs/heads/trunk")
+        git(self.repository, "remote", "add", "origin", "git@github.com:acme/tool.git")
+        self.programs.mkdir()
+        shutil.copy(Path(__file__).with_name("fake_gh.py"), self.programs)
+        if sys.platform == "win32":
+            (self.programs / "gh.cmd").write_text(f'@"{sys.executable}" "%~dp0fake_gh.py" %*\n', encoding="utf-8")
+        else:
+            (self.programs / "gh").write_text(f'#!/bin/sh\nexec "{sys.executable}" "$(dirname "$0")/fake_gh.py" "$@"\n', encoding="utf-8")
+            (self.programs / "gh").chmod(0o755)
+        self.answers: dict[str, Any] = {}
+        self.about()
+
+    def about(self, **change: Any) -> None:
+        self.say("repo view", {"nameWithOwner": "acme/tool", "visibility": "PRIVATE", "isArchived": False,
+                               "defaultBranchRef": {"name": "trunk"}, **change})
+        self.say("pr list", [])
+        self.say("pr create", URL)
+
+    def say(self, call: str, answer: Any) -> None:
+        self.answers = {**self.answers, call: answer}
+        (self.programs / "gh.json").write_text(json.dumps(self.answers), encoding="utf-8")
+
+    def calls(self) -> list[dict[str, Any]]:
+        found = self.programs / "calls.jsonl"
+        return [json.loads(line) for line in found.read_text(encoding="utf-8").splitlines()] if found.exists() else []
+
+    def branches(self) -> dict[str, str]:
+        lines = git(self.remote, "for-each-ref", "--format=%(refname) %(objectname)").splitlines()
+        return {line.split()[0]: line.split()[1] for line in lines}
+
+    def run(self, content: str = "A = 1\n", **change: Any) -> Factory:
+        made = Factory(self.folder / "home" / "factory" / RUN, Settings(_env_file=None), agent=Agents([edit("a.py", content)]),
+                       sandbox=lambda _plan, _work: NoBoundary())
+        approved = plan(self.repository, task("one", "a.py"), **change)
+        made.start(approved, approved_digest=approved.digest, approved_by="someone")
+        made.advance()
+        return made
+
+
+@pytest.fixture
+def hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Hub:
+    made = Hub(tmp_path)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(made.programs), os.environ["PATH"]]))
+    monkeypatch.setattr(pull_request, "_address", lambda _name: str(made.remote))
+    monkeypatch.setattr(pull_request, "PROTOCOL", "file")
+    monkeypatch.setattr(cli, "_runs", lambda: tmp_path / "home" / "factory")
+    return made
+
+
+@pytest.fixture
+def typing(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+    def types(words: str | None = None, before: Callable[[], object] = lambda: None) -> None:
+        def typed(prompt: str) -> str:
+            before()
+            return words if words is not None else prompt.split("'")[1]
+
+        monkeypatch.setattr(person, "_at_terminal", lambda: True)
+        monkeypatch.setattr(person, "_typed", typed)
+        monkeypatch.setattr(person, "_account", lambda: "someone")
+
+    return types
+
+
+def ask() -> Any:
+    return CLI.invoke(cli.factory_app, ["pr", RUN])
+
+
+def refused(code: str, hub: Hub) -> None:
+    """The refusal, with nothing pushed and no pull request asked for."""
+    before = hub.branches()
+    result = ask()
+    assert result.exit_code == 1 and f"REFUSED {code}" in result.output, result.output
+    assert hub.branches() == before and not [item for item in hub.calls() if item["arguments"][:2] == ["pr", "create"]]
+
+
+def test_a_finished_run_becomes_one_branch_and_one_draft(hub: Hub, typing: Callable[..., None]) -> None:
+    made = hub.run(goal="Fix the value for @somebody, closes #12")
+    git(hub.repository, "tag", "private-tag")
+    git(hub.repository, "branch", "private-branch")
+    trunk = hub.branches()["refs/heads/trunk"]
+    typing()
+    result = ask()
+    assert result.exit_code == 0, result.output
+    commit = made.journal.state()["checkpoint"]
+    for shown in ("acme/tool", "PRIVATE", "trunk", BRANCH, commit, '"a.py"', "Nothing is merged"):
+        assert shown in result.output
+    assert hub.branches() == {"refs/heads/trunk": trunk, f"refs/heads/{BRANCH}": commit}
+    calls = hub.calls()
+    assert [item["arguments"][:2] for item in calls] == [["repo", "view"], ["pr", "list"], ["pr", "create"]]
+    sent = calls[-1]["arguments"]
+    assert "--draft" in sent and sent[sent.index("--base") + 1] == "trunk" and sent[sent.index("--head") + 1] == BRANCH
+    assert "```text\nFix the value for @somebody, closes #12\n```" in calls[-1]["body"]  # inside a code block nobody is notified
+    assert "someone" not in json.dumps(calls) and str(hub.folder) not in calls[-1]["body"]
+    assert run_detail(cli._runs(), RUN)["pull_request"]["url"] == URL
+    assert [item["event"] for item in made.journal.events()][-3:] == ["PULL_REQUEST_CONFIRMED", "BRANCH_PUSHED", "PULL_REQUEST_CREATED"]
+    assert "PULL_REQUEST_EXISTS" in ask().output
+
+
+def test_it_needs_a_person_and_the_right_words(hub: Hub, typing: Callable[..., None]) -> None:
+    hub.run()
+    refused("A_PERSON_AT_A_TERMINAL_IS_REQUIRED", hub)
+    typing("yes")
+    refused("CONFIRMATION_MISMATCH", hub)
+
+
+def test_a_run_discarded_while_the_person_reads_is_not_pushed(hub: Hub, typing: Callable[..., None]) -> None:
+    made = hub.run()
+    typing(before=lambda: control.want(made.journal.directory, control.DISCARDED))
+    refused("RUN_DISCARDED", hub)
+
+
+@pytest.mark.parametrize(("about", "code"), [
+    ({"isArchived": True}, "GITHUB_REPOSITORY_IS_ARCHIVED"), ({"defaultBranchRef": {"name": BRANCH}}, "BRANCH_IS_THE_DEFAULT_BRANCH"),
+    ({"defaultBranchRef": None}, "GITHUB_ANSWER_UNREADABLE"), ({"nameWithOwner": "../evil"}, "GITHUB_ANSWER_UNREADABLE"),
+    ({"defaultBranchRef": {"name": "gone"}}, "GITHUB_NOT_REACHED")])
+def test_what_github_says_can_refuse_it(hub: Hub, typing: Callable[..., None], about: dict[str, Any], code: str) -> None:
+    hub.run()
+    hub.about(**about)
+    typing()
+    refused(code, hub)
+
+
+def test_internal_code_does_not_go_to_a_public_repository(hub: Hub, typing: Callable[..., None], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PADOS_PRODUCT_LOOP_CLOUD_MAX_CLASSIFICATION", "INTERNAL")
+    hub.run(classification="INTERNAL")
+    hub.about(visibility="PUBLIC")
+    typing()
+    refused("REPOSITORY_IS_PUBLIC_AND_THE_CODE_IS_NOT", hub)
+
+
+@pytest.mark.parametrize("origin", ["https://gitlab.com/acme/tool.git", "https://github.com.evil.example/acme/tool", "ext::sh -c x", "--upload-pack=x", ""])
+def test_only_an_origin_on_github_is_used(hub: Hub, typing: Callable[..., None], origin: str) -> None:
+    hub.run()
+    git(hub.repository, "config", "remote.origin.url", origin)
+    typing()
+    refused("ORIGIN_IS_NOT_GITHUB", hub)
+
+
+def test_an_earlier_private_commit_does_not_travel_along(hub: Hub, typing: Callable[..., None]) -> None:
+    (hub.repository / "private.txt").write_text("not pushed yet", encoding="utf-8")
+    git(hub.repository, "add", "-A")
+    git(hub.repository, "commit", "--quiet", "-m", "private")
+    hub.run()
+    typing()
+    refused("BASE_NOT_ON_GITHUB", hub)
+
+
+def test_a_branch_of_somebody_else_is_never_overwritten(hub: Hub, typing: Callable[..., None]) -> None:
+    hub.run()
+    git(hub.repository, "push", "--quiet", str(hub.remote), f"HEAD:refs/heads/{BRANCH}")
+    typing()
+    refused("BRANCH_EXISTS_ON_GITHUB", hub)
+
+
+def test_a_branch_that_appears_at_the_last_moment_is_not_forced(hub: Hub, typing: Callable[..., None], tmp_path: Path) -> None:
+    hub.run()
+    other = git(hub.repository, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "of somebody else")
+    typing(before=lambda: git(hub.repository, "push", "--quiet", str(hub.remote), f"{other}:refs/heads/{BRANCH}"))
+    assert "REFUSED PUSH_REFUSED" in ask().output and hub.branches()[f"refs/heads/{BRANCH}"] == other
+
+
+def test_a_run_that_waits_or_a_moved_branch_is_refused(hub: Hub, typing: Callable[..., None]) -> None:
+    made = hub.run()
+    typing()
+    git(hub.repository, "update-ref", f"refs/heads/{BRANCH}", "HEAD")
+    refused("RUN_BRANCH_MOVED", hub)
+    state = made.journal.state()
+    made.journal.save({**state, "tasks": {"one": {**state["tasks"]["one"], "status": "WAITING"}}})
+    refused("RUN_NOT_FINISHED", hub)
+
+
+def test_a_key_in_the_history_is_refused(hub: Hub, typing: Callable[..., None], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("pados.dev_factory.runner.secret_shaped", lambda _contents: False)  # as if the first search had missed it
+    hub.run("KEY = 'AKIA" + "ABCDEFGHIJKLMNOP'\n")
+    typing()
+    refused("CHANGE_HOLDS_A_KEY", hub)
+
+
+def test_a_failed_request_can_be_repeated_after_the_push(hub: Hub, typing: Callable[..., None]) -> None:
+    hub.run()
+    hub.say("pr create", None)
+    typing()
+    assert "PULL_REQUEST_NOT_CREATED" in ask().output and f"refs/heads/{BRANCH}" in hub.branches()
+    hub.say("pr list", [{"url": URL}])  # GitHub had made it after all
+    assert ask().exit_code == 0 and run_detail(cli._runs(), RUN)["pull_request"]["url"] == URL
+
+
+def test_without_the_program_it_says_which_one_is_missing(hub: Hub, typing: Callable[..., None], monkeypatch: pytest.MonkeyPatch) -> None:
+    hub.run()
+    real = pull_request.trusted_program
+
+    def missing(name: str) -> str:
+        return real(name if name != "gh" else "no-such-gh")
+
+    monkeypatch.setattr(pull_request, "trusted_program", missing)
+    typing()
+    assert "NO-SUCH-GH_NOT_INSTALLED" in ask().output
+
+
+def test_the_program_gets_its_sign_in_and_none_of_the_servers_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PADOS_DB_PASSWORD", "x")
+    monkeypatch.setenv("GH_TOKEN", "y")
+    passed = pull_request.GitHub.environment()
+    assert "PADOS_DB_PASSWORD" not in passed and passed["GH_TOKEN"] == "y" and passed["GH_HOST"] == "github.com"

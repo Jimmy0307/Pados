@@ -91,6 +91,28 @@ def test_an_unknown_run_is_refused(written: Path, run_id: str) -> None:
     assert result.exit_code == 1 and "RUN_NOT_FOUND" in result.output
 
 
+UNSEEN = "\u202eabc\u202c x\u200by \ufe01\u3164\U000e0041"  # direction, zero width, variation selector, filler, tag
+
+
+def test_what_a_person_approves_is_what_the_worker_gets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Characters that nobody can see are shown as escapes before the approval, and reach the worker unchanged."""
+    monkeypatch.setattr(cli, "_runs", lambda: tmp_path / "home" / "factory")
+    repository, path = make_repository(tmp_path / "repo"), tmp_path / "plan.json"
+    objective = f"Set the value in a.py {UNSEEN}"
+    path.write_text(plan(repository, task("one", "a.py", objective=objective), goal=UNSEEN).model_dump_json(by_alias=True), encoding="utf-8")
+    _typed(monkeypatch, _as_asked)
+    agents, made = Agents([edit("a.py", "A = 1\n")]), runner.Factory
+    monkeypatch.setattr(cli, "Factory", lambda directory, settings: made(directory, settings, agent=agents,
+                                                                         sandbox=lambda _plan, _work: NoBoundary()))
+    started = CLI.invoke(cli.factory_app, ["start", str(path)]).stdout
+    assert not set(UNSEEN) & set(started) - set("abcxy ")
+    approved, _, rest = started.partition('\n}\n')
+    assert json.loads(approved + "\n}")["tasks"][0]["objective"] == objective
+    assert "\\u202e" in started and "\\u200b" in started and "\\ufe01" in started and "\\udb40\\udc41" in started
+    CLI.invoke(cli.factory_app, ["run", json.loads(rest)["run_id"]])
+    assert agents.prompts("task")[0] == objective and agents.prompts("goal_of_the_whole_run") == [UNSEEN]
+
+
 def test_text_of_an_agent_cannot_steer_the_terminal(capsys: pytest.CaptureFixture[str]) -> None:
     cli._show({"question": "a\u009b2J\u202e\x1b[0m 中文"})
     shown = capsys.readouterr().out

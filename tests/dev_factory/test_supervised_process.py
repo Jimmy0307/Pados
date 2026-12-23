@@ -1,0 +1,88 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""The whole way with real processes: supervisor, its worker process, the real sandbox and Git. Only the agents are fakes."""
+from __future__ import annotations
+
+import os
+import shutil
+import sys
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+import pytest
+from factory_support import git, make_repository, plan, task
+
+from pados.config import Settings
+from pados.dev_factory import control
+from pados.dev_factory.runner import Factory
+from pados.factory_desk.supervisor import FactorySupervisor
+
+RUN = "20261224-0a1b2c3d"
+PYTHON = str(getattr(sys, "_base_executable", sys.executable)) if sys.platform == "win32" else sys.executable
+NO_SANDBOX = {"SANDBOX_TOOLS_MISSING", "SANDBOX_SCOPE_NOT_CONFIRMED", "SANDBOX_SETUP_FAILED"}
+
+
+def install_fakes(folder: Path) -> Path:
+    folder.mkdir()
+    shutil.copy(Path(__file__).with_name("fake_agents.py"), folder)
+    for name in ("codex", "claude"):
+        if sys.platform == "win32":
+            (folder / f"{name}.cmd").write_text(f'@"{sys.executable}" "%~dp0fake_agents.py" {name} %*\n', encoding="utf-8")
+        else:
+            (folder / name).write_text(f'#!/bin/sh\nexec "{sys.executable}" "$(dirname "$0")/fake_agents.py" {name} "$@"\n', encoding="utf-8")
+            (folder / name).chmod(0o755)
+    return folder
+
+
+def until(done: Callable[[], bool], seconds: float = 150) -> None:
+    deadline = time.monotonic() + seconds
+    while not done():
+        assert time.monotonic() < deadline, "it did not happen in time"
+        time.sleep(0.1)
+
+
+@pytest.fixture
+def servers() -> Iterator[list[FactorySupervisor]]:
+    made: list[FactorySupervisor] = []
+    yield made
+    for one in made:
+        one.stop()
+
+
+@pytest.fixture
+def fakes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    folder = install_fakes(tmp_path / "programs")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(folder), os.environ["PATH"]]))
+    monkeypatch.setenv("PADOS_HOME", str(tmp_path / "home"))
+    return folder
+
+
+def serve(root: Path, servers: list[FactorySupervisor]) -> FactorySupervisor:
+    made = FactorySupervisor(lambda: root, scan_seconds=0.1)
+    servers.append(made)
+    made.start()
+    return made
+
+
+def test_a_started_run_is_stopped_taken_up_by_the_next_server_and_finished(tmp_path: Path, fakes: Path, servers: list[FactorySupervisor]) -> None:
+    repository, root = make_repository(tmp_path / "repo"), tmp_path / "home" / "factory"
+    made, approved = Factory(root / RUN, Settings(_env_file=None)), plan(repository, task("one", "a.py"), python=PYTHON)
+    made.start(approved, approved_digest=approved.digest, approved_by="test")
+    (fakes / "SLOW").touch()
+    control.want(made.journal.directory, control.RUN)
+    first = serve(root, servers)
+    until(lambda: (fakes / "WORKING").exists() or control.read(made.journal.directory).code is not None)
+    if (code := control.read(made.journal.directory).code) in NO_SANDBOX:
+        pytest.skip(f"this host cannot provide the sandbox: {code}")
+    assert code is None
+    begun = time.monotonic()
+    first.stop()  # the server goes down while an agent works
+    assert time.monotonic() - begun < 20
+    state = made.journal.state()["tasks"]["one"]
+    assert (state["status"], state["attempts"], control.read(made.journal.directory).wanted) == ("PENDING", 0, control.RUN)
+    (fakes / "SLOW").unlink()
+    serve(root, servers)
+    until(lambda: control.read(made.journal.directory).wanted == control.NONE)
+    assert control.read(made.journal.directory).code is None and made.summary()["status"] == "FINISHED_FOR_HUMAN_REVIEW"
+    assert git(repository, "show", f"pados-factory/{RUN}/main:a.py") == "A = 1"
+    assert [item["event"] for item in made.journal.events()].count("RUN_STOPPED") == 1

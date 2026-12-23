@@ -22,6 +22,7 @@ from typing import Any
 
 from pados.dev_factory.sandbox.base import Limits, SandboxResult, SandboxUnavailable, Toolchain, disk_low, tail
 from pados.execution.windows_job import _EXTENDED_LIMIT, _TICKS_PER_SECOND, _ExtendedLimit, _kernel32, _library
+from pados.operability.stop_signal import stop_reason
 
 _LIMIT_FLAGS = 0x4 | 0x8 | 0x200 | 0x400 | 0x2000  # job time, processes, job memory, no crash dialog, kill on close
 _UI_LIMITS, _UI_ALL = 4, 0xFF
@@ -271,8 +272,8 @@ def run(name: str, argv: list[str], tree: Path, toolchain: Toolchain, scratch: P
 def _finish(api: Any, job: _Job, made: _Process, log: Path, timeout: float) -> SandboxResult:
     deadline, stopped = time.monotonic() + timeout, None
     while api.WaitForSingleObject(made.process, _POLL_MS) == _WAIT_TIMEOUT:
-        if time.monotonic() > deadline or disk_low(log.parent):
-            stopped = "TIMEOUT" if time.monotonic() > deadline else "DISK_LOW"
+        if time.monotonic() > deadline or disk_low(log.parent) or stop_reason() is not None:
+            stopped = "TIMEOUT" if time.monotonic() > deadline else "STOPPED" if stop_reason() is not None else "DISK_LOW"
             break
     code = ctypes.c_uint32()
     api.GetExitCodeProcess(made.process, ctypes.byref(code))

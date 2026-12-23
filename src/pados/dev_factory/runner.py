@@ -16,7 +16,7 @@ from uuid import uuid4
 
 from pados.config import Settings
 from pados.connectivity.storage import StoreLockTimeout, store_lock
-from pados.dev_factory import agents, conversation
+from pados.dev_factory import agents, control, conversation
 from pados.dev_factory.conversation import MAX_ROUNDS, Review, Shelf, Work, applied, parse, review_prompt, work_prompt
 from pados.dev_factory.journal import DONE, PENDING, REJECTED, WAITING, WORKING, Journal, with_task
 from pados.dev_factory.plan import Agent, FactoryError, Plan, Task, high_risk, reviewer_of
@@ -26,10 +26,16 @@ from pados.dev_factory.sandbox.toolchain import prepare
 from pados.dev_factory.tree import MAX_DIFF_CHARS, Export, Repository, outside, secret_shaped
 from pados.enterprise.classification import DataClassification, parse_classification
 from pados.execution.context import redact
+from pados.operability.stop_signal import StepStopped, StopCheck, raise_if_stopped, watching
 
 AgentCall = Callable[..., agents.AgentResult]
 OPTIONS = {"HIGH_RISK_RESULT": ("ACCEPT", "RETRY", "REJECT"), "ATTEMPTS_EXHAUSTED": ("RETRY", "REJECT"),
            "RESULT_NO_LONGER_APPLIES": ("RETRY", "REJECT")}
+
+
+def _never() -> str | None:
+    """A proof of a boundary is never cut short: a stopped one would look like a boundary that did not hold."""
+    return None
 
 
 class CheckSandbox(Protocol):
@@ -85,6 +91,7 @@ class Factory:
         try:
             with store_lock(self.journal.lock, timeout=1.0):
                 plan = self.journal.plan()
+                control.refuse_discarded(self.journal.directory)
                 approved = self.journal.state()["approval"].get("programs")
                 if approved is not None and approved != programs():
                     raise FactoryError("PROGRAM_NOT_THE_APPROVED_ONE")
@@ -98,30 +105,41 @@ class Factory:
         with self._sandbox_for(plan, self._work) as sandbox:
             targets = [repository.git_dir / "HEAD", repository.git_dir / "config", self.journal.directory / "state.json",
                        Path.home() / ".gitconfig"]
-            sandbox.verify([item for item in targets if item.is_file()])
+            with watching(_never):
+                sandbox.verify([item for item in targets if item.is_file()])
             self.journal.event("SANDBOX_VERIFIED")
             yield sandbox
 
-    def advance(self) -> dict[str, Any]:
-        """Work until every task is finished or waits for a person."""
-        with self._active() as plan:
-            egress_allowed(plan, self.settings)
-            repository = self._repository(plan)
-            self._recover(plan)
-            if self._next(plan) is None:
-                return self.summary()
-            self._inspect_agents()
-            with self._checking(plan, repository) as sandbox:
-                try:
-                    while (task := self._next(plan)) is not None:
-                        self._attempt(plan, task, repository, sandbox)
-                except _BudgetSpent:
-                    self.journal.event("AGENT_BUDGET_SPENT")
+    def advance(self, *, also: StopCheck | None = None) -> dict[str, Any]:
+        """Work until every task is finished, waits for a person, or a person asks the run to stop. ``also`` is another
+        reason to stop, such as the server that started this process going down."""
+        with self._active() as plan, watching(control.stop_check(self.journal.directory, also=also)):
+            try:
+                return self._work_on(plan)
+            except StepStopped as exc:
+                self.journal.event("RUN_STOPPED", detail=exc.code)
+                return {**self.summary(), "stopped_by": exc.code}
+
+    def _work_on(self, plan: Plan) -> dict[str, Any]:
+        egress_allowed(plan, self.settings)
+        repository = self._repository(plan)
+        self._recover(plan)
+        if self._next(plan) is None:
             return self.summary()
+        raise_if_stopped()
+        self._inspect_agents()
+        with self._checking(plan, repository) as sandbox:
+            try:
+                while (task := self._next(plan)) is not None:
+                    self._attempt(plan, task, repository, sandbox)
+            except _BudgetSpent:
+                self.journal.event("AGENT_BUDGET_SPENT")
+        return self.summary()
 
     def _inspect_agents(self) -> None:
         if self._agent is None:
-            agents.inspect_codex()
+            with watching(_never):
+                agents.inspect_codex()
             self.journal.event("AGENTS_HAVE_NO_TOOLS", detail=f"{agents.installed('CODEX')}; {agents.installed('CLAUDE_CODE')}")
 
     def _repository(self, plan: Plan) -> Repository:
@@ -169,7 +187,7 @@ class Factory:
         except _Rejected as exc:
             self._failed(plan, task, number, exc.problem, exc.change)
             return
-        except _BudgetSpent:
+        except (_BudgetSpent, StepStopped):  # neither says anything about the change
             self.journal.save(with_task(self.journal.state(), task.task_id, status=PENDING, attempts=number - 1))
             raise
         commit = repository.commit(tree, checkpoint, self._message(task))
@@ -257,6 +275,7 @@ class Factory:
             with self._exported(repository, tree, sandbox.prepare_tree) as export:
                 done = sandbox.run(argv, export.directory, limits=Limits(memory_bytes=plan.check_memory_mib * 1024**2),
                                    timeout=timeout)
+                raise_if_stopped()
                 unchanged = repository.unchanged(tree, export.directory)
             output = redact(done.output.decode("utf-8", "replace"))
             self.journal.evidence(f"{name}-check-{position}", {
@@ -297,8 +316,11 @@ class Factory:
         state = self.journal.state()
         if state["agent_calls"] >= plan.max_agent_calls:
             raise _BudgetSpent
+        raise_if_stopped()
         self.journal.save({**state, "agent_calls": state["agent_calls"] + 1})
-        return (self._agent or agents.call)(agent, prompt, timeout=plan.agent_timeout_seconds)
+        done = (self._agent or agents.call)(agent, prompt, timeout=plan.agent_timeout_seconds)
+        raise_if_stopped()  # an answer that was cut off is no answer
+        return done
 
     # -- outcomes ----------------------------------------------------------------------------------------------
     def _accept(self, task: Task, repository: Repository, commit: str, **state_change: Any) -> None:
@@ -381,6 +403,7 @@ class Factory:
         statuses = {name: item["status"] for name, item in state["tasks"].items()}
         pending = [item for item in state["decisions"] if item["answer"] is None]
         finished = all(status == DONE for status in statuses.values())
-        return {"run_id": self.journal.directory.name, "status": "FINISHED_FOR_HUMAN_REVIEW" if finished
+        discarded = control.read(self.journal.directory).wanted == control.DISCARDED
+        return {"run_id": self.journal.directory.name, "status": "DISCARDED" if discarded else "FINISHED_FOR_HUMAN_REVIEW" if finished
                 else "WAITING_FOR_DECISION" if pending else "STOPPED", "tasks": statuses, "decisions": pending,
                 "agent_calls": state["agent_calls"], "branch": state["branch"], "merged": False}  # there is no merge or push
