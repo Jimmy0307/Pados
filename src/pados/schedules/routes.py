@@ -22,6 +22,7 @@ from pados.work_management.http import model_ready, run
 from pados.work_management.request_routes import input_binder
 
 SessionFactory = Callable[[Any], AbstractContextManager[Session]]
+InSession = Callable[[Callable[[Session], dict[str, Any]]], object]
 PROJECT_SCHEDULES = "/control/projects/{project_id}/schedules"
 SCHEDULE = "/control/schedules/{schedule_id}"
 
@@ -44,16 +45,22 @@ def _lookup(knowledge: KnowledgeService | None, project_id: str) -> store.Docume
     return _find
 
 
-def register_schedule_routes(app: FastAPI, settings: Any, *, control_auth: Any, session_scope: SessionFactory,
-                             knowledge: KnowledgeService | None) -> None:
-    ControlAuth = Annotated[None, control_auth]
-
-    def on(act: Callable[[Session], dict[str, Any]]) -> object:
+def _in_session(settings: Any, session_scope: SessionFactory) -> InSession:
+    def _on(act: Callable[[Session], dict[str, Any]]) -> object:
         def _act() -> dict[str, Any]:
             with session_scope(settings) as session:
                 return act(session)
 
         return run(_act)
+
+    return _on
+
+
+def register_schedule_routes(app: FastAPI, settings: Any, *, control_auth: Any, session_scope: SessionFactory,
+                             knowledge: KnowledgeService | None) -> None:
+    ControlAuth = Annotated[None, control_auth]
+
+    on = _in_session(settings, session_scope)
 
     def runner() -> dict[str, Any]:
         found = getattr(app.state, "pados_schedules", None)
@@ -84,6 +91,12 @@ def register_schedule_routes(app: FastAPI, settings: Any, *, control_auth: Any, 
     @app.get(SCHEDULE)
     def schedule_view(schedule_id: UUID, _: ControlAuth) -> object:
         return on(lambda session: {"schedule": store.view(session, str(schedule_id))})
+
+    _register_changes(app, on, control_auth, knowledge)
+
+
+def _register_changes(app: FastAPI, on: InSession, control_auth: Any, knowledge: KnowledgeService | None) -> None:
+    ControlAuth = Annotated[None, control_auth]
 
     @app.post(SCHEDULE + "/pause")
     def schedule_pause(schedule_id: UUID, payload: store.ScheduleRevision, _: ControlAuth) -> object:
