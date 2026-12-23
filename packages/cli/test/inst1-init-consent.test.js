@@ -43,10 +43,10 @@ test('init migrates existing data forward only with the dedicated --migrate cons
   const { unconsentedMigration } = require('../lib/commands/init');
   const upgrade = { status: 'UPGRADE_AVAILABLE', lanes: [
     { lane: 'operational', database: 'pados', state: 'UPGRADE_AVAILABLE', revisions: ['20261010_0018'],
-      target_revision: '20261101_0020' },
+      target_revision: '20261223_0022' },
     { lane: 'corpus', database: 'pados_corpus', state: 'CURRENT' }] };
-  assert.deepEqual(unconsentedMigration(upgrade, {}), ['operational (pados): 20261010_0018 -> 20261101_0020']);
-  assert.deepEqual(unconsentedMigration(upgrade, { yes: true }), ['operational (pados): 20261010_0018 -> 20261101_0020'],
+  assert.deepEqual(unconsentedMigration(upgrade, {}), ['operational (pados): 20261010_0018 -> 20261223_0022']);
+  assert.deepEqual(unconsentedMigration(upgrade, { yes: true }), ['operational (pados): 20261010_0018 -> 20261223_0022'],
     '--yes confirms disk use only and never migrates data');
   assert.equal(unconsentedMigration(upgrade, { migrate: true }), null);
   const fresh = { status: 'UNINITIALIZED', lanes: [{ lane: 'operational', state: 'UNINITIALIZED' },
