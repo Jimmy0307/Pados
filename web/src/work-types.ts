@@ -30,7 +30,7 @@ export type PlanPreview = { steps: PlanStep[]; left_out: LeftOut[]; digest: stri
 export type PlanState = "WAITING_APPROVAL" | "APPROVED" | "APPROVAL_EXPIRED" | "REJECTED" | "RUNNING" | "FINISHED" | "REPLACED" | string;
 export type GoalPlan = {
   id: string; version: number; goal_version: number; state: PlanState; created_at?: string; steps: PlanStep[]; left_out: LeftOut[];
-  approval: { id: string; status: string; version: number; expires_at: string | null };
+  approval: { id: string; status: string; version: number; expires_at: string | null; proposal_summary?: string | null };
   loop_id: string | null; loop_status: string | null; result: string | null;
 };
 export type GoalEvent = { sequence_number: number; event_type: string; event_time?: string; payload: Record<string, unknown> };

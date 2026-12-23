@@ -12,6 +12,7 @@ import { useLoad } from "./product-load";
 import { Blocked, Chip, Completed, Loading, Section } from "./product-ui";
 import { askAgain, requestRun, startRequest } from "./work-kinds";
 import type { RequestRun } from "./work-types";
+import { ApprovalText } from "./approval-text";
 import { codeText, WorkFailed } from "./work-ui";
 
 type RequestPanelProps = {
@@ -74,7 +75,7 @@ function RequestFacts({ run }: { run: RequestRun }): ReactElement {
   return <>
     {step && <><p className="product-badge" data-testid="plan-source">{t(step.draft ? "work.plan.sourceModel" : "work.plan.source")}</p>
       <p className="control-muted">{t(step.draft ? "work.plan.sourceModelHelp" : "work.plan.sourceHelp")}</p></>}
-    {approval && <pre className="product-pre" data-testid="plan-approval">{approval.proposal_summary}</pre>}
+    <ApprovalText text={approval?.proposal_summary} />
     {step && Object.keys(step.inputs).length > 0 && <details className="product-receipts"><summary>{t("request.inputs")}</summary><pre className="product-pre" data-testid="request-inputs">{JSON.stringify(step.inputs, null, 2)}</pre></details>}
     <dl className="control-details">
       {run.text && <div><dt>{t("decisions.request")}</dt><dd className="product-draft">{run.text}</dd></div>}

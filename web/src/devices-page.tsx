@@ -127,5 +127,6 @@ export function HowToAdd({ first, projectId }: { first: boolean; projectId?: str
       <li>{t("compute.add.serve")}<Command text="pados node serve" /></li>
       <li>{t("compute.add.add")}<Command text="pados node add" /></li>
       <li>{t("compute.add.authorize")}<Command text={authorizeCommand("<lcn-id>", projectId)} /></li>
-    </ol><p className="control-muted">{t("compute.add.note")}</p></details>;
+    </ol><p className="control-muted">{t("compute.add.note")}</p>
+    <p className="control-muted">{t("compute.add.rotate")}</p><Command text="pados node rotate" /></details>;
 }

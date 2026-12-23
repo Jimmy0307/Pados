@@ -13,6 +13,7 @@ import { useLoad } from "./product-load";
 import { Disabled, Empty, Loading, Section } from "./product-ui";
 import { decisionQueue } from "./work-api";
 import type { DecisionItem, LeftOut, PlanStep } from "./work-types";
+import { ApprovalText } from "./approval-text";
 import { codeText, PageTitle, useAction, WorkFailed, type Access } from "./work-ui";
 
 type DecisionsPageProps = Access & { onOpenGoal: (projectId: string, goalId: string) => void; onReview: (approvalId: string) => void; onRecovery: () => void; onOpenRequest: (projectId: string, requestId: string) => void };
@@ -70,8 +71,8 @@ function DecisionCard({ item, auth, onSessionLost, onOpenGoal, onReview, onRecov
 
 function DecisionEvidence({ item }: { item: DecisionItem }): ReactElement | null {
   const t = useT();
-  if (item.kind === "PLAN") return <><PlanSteps steps={rowsIn<PlanStep>(item, "steps")} leftOut={rowsIn<LeftOut>(item, "left_out")} /><Request text={textIn(item, "request_text")} /></>;
-  if (item.kind === "APPROVAL") return <><p className="product-draft">{textIn(item, "summary")}</p><Request text={textIn(item, "request_text")} /></>;
+  if (item.kind === "PLAN") return <><PlanSteps steps={rowsIn<PlanStep>(item, "steps")} leftOut={rowsIn<LeftOut>(item, "left_out")} /><ApprovalText text={textIn(item, "summary")} /><Request text={textIn(item, "request_text")} /></>;
+  if (item.kind === "APPROVAL") return <><ApprovalText text={textIn(item, "summary")} /><Request text={textIn(item, "request_text")} /></>;
   const facts = ["verification_status", "status", "code", "reason", "goal", "task_id", "kind", "problem", "branch", "candidate_id", "candidate_digest", "loop_id", "detail"]
     .map((key) => [key, textIn(item, key)] as const).filter(([, value]) => value);
   return <dl className="work-facts">{facts.map(([key, value]) => <div key={key}><dt>{codeText(t, "fact", key)}</dt><dd>{key === "code" ? codeText(t, "cause", value) : value}</dd></div>)}</dl>;

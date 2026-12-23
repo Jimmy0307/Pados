@@ -12,6 +12,7 @@ import { Chip, Section } from "./product-ui";
 import type { GoalClient } from "./work-api";
 import { labelText } from "./work-kinds";
 import type { GoalPage, GoalPlan, LeftOut, PlanStep, Task } from "./work-types";
+import { ApprovalText } from "./approval-text";
 import { codeText, refusalText, useAction, WorkFailed } from "./work-ui";
 
 type StepListProps = { steps: readonly PlanStep[]; leftOut: readonly LeftOut[]; tasks?: readonly Task[] };
@@ -71,6 +72,7 @@ function PlanCard({ plan, auth, busy, onDecide, onStart, onWithdraw, onOpenRun }
   return <div className="work-plan" data-testid="plan-current" data-state={plan.state}>
     <p><strong>{t("plan.version", { version: plan.version })}</strong> · <span>{codeText(t, "plan.state", plan.state)}</span> <small className="control-muted">{t("plan.fromGoal", { version: plan.goal_version })}</small></p>
     <PlanSteps steps={plan.steps} leftOut={plan.left_out} />
+    {["WAITING_APPROVAL", "APPROVED"].includes(plan.state) && <ApprovalText text={plan.approval.proposal_summary} />}
     {plan.state === "APPROVED" && plan.approval.expires_at && <p className="control-muted">{t("plan.expires", { at: date(plan.approval.expires_at) })}</p>}
     {plan.result && <p>{t("task.result", { result: plan.result })}</p>}
     <div className="product-actions">

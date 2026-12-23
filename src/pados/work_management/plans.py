@@ -286,5 +286,6 @@ def plan_view(goal: GoalLineage, plan: dict[str, Any]) -> dict[str, Any]:
             "steps": [{**step, "status": plan["steps_state"].get(int(step["sequence"]))} for step in snapshot["steps"]],
             "left_out": snapshot["left_out"], "request_id": snapshot["request_id"],
             "approval": {"id": plan["approval_ref"], "status": plan["approval_status"],
-                         "version": plan["approval_version"], "expires_at": plan["approval_expires_at"]},
+                         "version": plan["approval_version"], "expires_at": plan["approval_expires_at"],
+                         "proposal_summary": plan["approval_summary"]},
             "loop_id": plan["loop_id"], "loop_status": plan["loop_status"], "result": plan["result"]}

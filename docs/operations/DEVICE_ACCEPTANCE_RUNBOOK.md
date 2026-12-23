@@ -49,8 +49,13 @@ tell whether another address is another computer: a virtual machine also gives `
 4. Repeat it and unplug the device during the work. The page must say 連線中斷，等待裝置. Plug it in: the run ends normally and
    there is one job, not two.
 5. Repeat it, unplug, and choose **Cancel this work**.
-6. Choose **Take authorization back** and start once more. The job must fail; nothing may be sent.
+6. Choose **Take authorization back** while a job runs on the device. The job must fail with `DEVICE_NOT_AUTHORIZED` within a few
+   seconds and its answer must not appear.
+7. Start once more. The step must not start on the device; nothing may be sent.
+8. On the device run `pados node rotate`. Without a restart of `pados node serve` the home computer must be refused at once
+   (`pados node probe`). Restart it, remove, add and authorize the device again. An approval from before must not be used:
+   `DEVICE_NOT_COVERED_BY_APPROVAL`.
 
 ## Clean up
 
-`pados node remove lcn-…` on the home computer. On the device stop `pados node serve` and remove the firewall rule if you made one.
+`pados node remove lcn-…` on the home computer. If the join code was shown to anybody, run `pados node rotate` on the device. Then stop `pados node serve` and remove the firewall rule if you made one.

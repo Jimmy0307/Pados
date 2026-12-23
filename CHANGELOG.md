@@ -99,15 +99,23 @@
 - **Lost connection:** the page says 連線中斷，等待裝置, PADOS asks again for the same request, and one result is recorded. A
   device that was restarted reports `INTERRUPTED`; a step of a plan is then tried once more.
   Waiting work can be cancelled, a cancelled run ends its job on the device, and a restarted server finds the job again.
-- **An approval names the devices** that the project's rule allows at that moment. If the rule is widened afterwards,
-  nothing is sent for that work (`DEVICE_NOT_COVERED_BY_APPROVAL`). Approvals from before name no device.
+- **An approval names the devices** that the project's rule allows at that moment, each by its id and the SHA-256 of its
+  certificate. If the rule is widened afterwards, nothing is sent for that work (`DEVICE_NOT_COVERED_BY_APPROVAL`). Approvals
+  from before name no device. The product loop holds to the same: `pados node approval-line` prints the text that its approval
+  needs.
+- **Taking back counts at once,** also for work a device already has: revoke, remove, the rule, the approval and the levels
+  are read again before every send, while the device works, and before its answer is accepted.
+- Only the objective, the request and its documents go to a device; no facts, decisions, failures or memories.
+- A device deletes an answer when it is recorded at home, and after an hour in any case. `pados node rotate` makes a new join
+  code and refuses the old one at once. Size, form and time of a device's answer and the connections to a device are limited.
+- The page of a plan and "Waiting for me" show the whole text of an approval; before, a plan was approved without it.
 - **Changed:** a device is reached with TLS and its own pinned certificate. Plain HTTP is refused beyond this computer, so a
   device of an earlier version at a LAN address must be set up again with `pados node init` and `pados node add`.
 - A model server at a LAN address is now marked as not usable when it is added; it was saved without a word and never called.
 - **Remote console:** a task from the phone becomes a draft goal at home. Tabs for jobs and projects. **Changed:** an actor
   with `may_control_jobs` can now really pause and cancel an approved run; before, that was refused for every run. Resuming
   is possible only at home.
-- `pados restore --activate` switches an installation to what was restored and lists what is left to do by hand.
+- `pados restore --activate` switches an installation to what was restored and lists what is left to do by hand; `--switch-back` undoes it.
 - `scripts/acceptance/device_acceptance.py` and `docs/operations/DEVICE_ACCEPTANCE_RUNBOOK.md` for two physical computers.
   Not yet done with real hardware, and exo was not tested either: `NOT_LIVE_VALIDATED`.
 
