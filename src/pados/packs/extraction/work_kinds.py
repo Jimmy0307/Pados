@@ -73,7 +73,7 @@ WORK_KINDS = (
              inputs=(InputField("documents", FieldKind.DOCUMENTS, Label("文件", "Documents"), 5),),
              outputs=(OutputFile("documents.md", "text/markdown", Label("Markdown 檔", "Markdown file")),),
              tool=to_markdown),
-    WorkKind("SPREADSHEET_TO_CSV", "1", Label("把試算表轉成 CSV", "Turn a spreadsheet into CSV"),
+    WorkKind("SPREADSHEET_TO_CSV", "2", Label("把試算表轉成 CSV", "Turn a spreadsheet into CSV"),
              Label("把 Excel 或 CSV 文件的儲存格寫成一個 CSV 檔。公式只取上次儲存的值。",
                    "Writes the cells of an Excel or CSV document into one CSV file. A formula gives its last saved value."),
              Runs.TOOL,

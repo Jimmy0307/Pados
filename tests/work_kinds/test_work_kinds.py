@@ -18,6 +18,7 @@ from pados.enterprise.classification import DataClassification
 from pados.packs.extraction.work_kinds import to_csv, to_markdown
 from pados.packs.problem_solving.work_kinds import eight_d
 from pados.project_knowledge import parsers
+from pados.project_knowledge.publishing import normalized
 from pados.project_knowledge.errors import KnowledgeError
 from pados.work_kinds import inputs, registry, runner
 from pados.work_kinds.contract import Document, Label, Outcome, OutputFile, Passage, Runs, ToolInput, ToolResult, WorkKind
@@ -29,12 +30,13 @@ INTERNAL = DataClassification.INTERNAL
 
 
 def document(name: str, data: str | bytes) -> Document:
+    """The document as a tool gets it: read by the real parser and with the white space that the import really stores."""
     raw = data.encode() if isinstance(data, str) else data
     kind = {"csv": "csv", "xlsx": "xlsx", "md": "markdown", "txt": "text"}[name.rsplit(".", 1)[1]]
     units = parsers.parse(kind, raw).units
     label = {"csv": "CSV", "xlsx": "Excel", "markdown": "Markdown", "text": "Text"}[kind]
     return Document("d-1", 1, name, name, label, hashlib.sha256(raw).hexdigest(),
-                    tuple(Passage(number, unit.anchor, unit.section, unit.text)
+                    tuple(Passage(number, unit.anchor, unit.section, normalized(unit))
                           for number, unit in enumerate(units, start=1)))
 
 

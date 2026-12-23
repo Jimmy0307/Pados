@@ -8,8 +8,17 @@ from typing import Any
 import pytest
 
 from pados.packs.extraction.quotes import QUOTE_REPORT
-from pados.work_kinds import inputs
-from pados.work_kinds.contract import FieldKind, InputField, Label, Outcome, ToolRefused, ToolResult
+from pados.work_kinds import inputs, tables
+from pados.work_kinds.contract import (
+    Document,
+    FieldKind,
+    InputField,
+    Label,
+    Outcome,
+    Passage,
+    ToolRefused,
+    ToolResult,
+)
 from pados.work_kinds.inputs import InputRefused
 from pados.work_kinds.tables import check_table, read_table
 from pados.work_kinds.writing import csv_file, xml_text
@@ -73,3 +82,21 @@ def test_words_must_be_given() -> None:
 def test_cells_that_look_like_formulas_are_defused_and_xml_is_escaped() -> None:
     assert csv_file([("=1+1", "-2", "@x")]).decode("utf-8-sig") == "'=1+1,-2,'@x\r\n"
     assert xml_text("<a b='\"&\x00") == "&lt;a b=&#39;&quot;&amp;\ufffd"
+
+
+@pytest.mark.parametrize("data", ["a,b,c\n,2,3\n1,,3\n1,2,\n,,3\n", "a,,c\n,2,3\n1,,3\n1,2,\n,,3\n"])
+def test_empty_cells_of_an_imported_csv_stay_empty_and_in_their_column(data: str) -> None:
+    rows = tables.rows_of(document("t.csv", data))
+    assert all(row.certain for row in rows)
+    assert [row.cells for row in rows[1:]] == [("", "2", "3"), ("1", "", "3"), ("1", "2", ""), ("", "", "3")]
+
+
+def test_a_row_of_another_length_is_not_read_as_more_lines_of_the_row_before() -> None:
+    rows = tables.rows_of(document("t.csv", "a,b,c\n1,2,x\n4,5\n"))
+    assert not all(row.certain for row in rows)
+
+
+def test_a_sheet_cell_that_starts_with_a_new_line_keeps_its_place() -> None:
+    passage = Passage(1, {"kind": "cells", "sheet": "S"}, "S", "A1: a | B1: b\nA2:\nx y | B2: 2")
+    rows = tables.rows_of(Document("d", 1, "t", "t.xlsx", "Excel", "0" * 64, (passage,)))
+    assert [row.cells for row in rows] == [("a", "b"), ("x y", "2")]

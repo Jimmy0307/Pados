@@ -50,7 +50,7 @@ def _code(call: Any) -> str:
     ("a.txt", lambda w: f"first\nThe {w} is here.", "lines", "L1-2"),
     ("a.html", lambda w: f"<html><body><p>The {w} is here.</p></body></html>", "lines", "L1"),
     ("a.docx", lambda w: docx(paragraph(f"The {w} is here.")), "blocks", "block 1"),
-    ("a.pptx", lambda w: pptx((shape("Plan", "title"), shape(f"The {w} is here.", "body"))), "slide", "slide 1 (speaker notes)"),
+    ("a.pptx", lambda w: pptx(("", shape(f"The {w} is here.", "body"))), "slide", "slide 1 (speaker notes)"),
     ("a.xlsx", lambda w: xlsx(f'<row r="1">{cell("A1", w)}</row>'), "cells", "Data!A1"),
     ("a.csv", lambda w: f"name,value\n{w},1\n", "cells", None),
     ("a.json", lambda w: '{"outer": {"inner": "' + w + '"}}', "json", None),

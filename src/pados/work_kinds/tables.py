@@ -2,7 +2,8 @@
 """Tables for tools: from an imported Excel or CSV document, or from text pasted into the form.
 
 The import keeps text, not the file. It writes a sheet row as ``A7: value | B7: value`` and a CSV row as
-``name: value | ...``; ``rows_of`` turns that back into cells. A row that can be read in more than one way is marked
+``name: value | ...``, with white space collapsed (``project_knowledge.publishing.normalized``), so nothing but the
+separator stays of an empty cell. ``rows_of`` turns that back into cells. A row that can be read in more than one way is marked
 ``certain = False``. ``read_table`` refuses such a row, because a calculation must not run on a guess.
 """
 from __future__ import annotations
@@ -21,7 +22,8 @@ from pados.work_kinds.contract import Document, FieldKind, InputField, Label, To
 TYPED_MAX_CHARS = 15_000
 CELLS_MAX = 200_000
 SHEETS = ("Excel", "CSV")
-_SHEET_ROW = re.compile(r"([A-Z]{1,3})([1-9][0-9]{0,6}): ")
+_SHEET_ROW = re.compile(r"([A-Z]{1,3})([1-9][0-9]{0,6}):(?:\s|$)")
+_SEPARATOR = re.compile(r"(?<= )\|(?= )")
 _NO_VALUE = "(formula without a saved value)"
 _COLUMNS_MAX = 16_384
 _NUMBER = re.compile(r"[+-]?(?:[0-9]{1,16}|[0-9]{1,3}(?:,[0-9]{3}){1,4})?(?:\.[0-9]{1,20})?(?:[eE][+-]?[0-9]{1,2})?")
@@ -112,12 +114,12 @@ def _sheet_row(sheet: str, line: str) -> SheetRow:
     start = _SHEET_ROW.match(line)
     if start is None:
         return SheetRow(sheet, (line,), certain=False)
-    parts = re.split(rf" \| (?=[A-Z]{{1,3}}{start[2]}: )", line)
+    parts = re.split(rf" \| (?=[A-Z]{{1,3}}{start[2]}:(?:\s|$))", line)
     cells: dict[int, str] = {}
     for part in parts:
-        name, _, value = part.partition(": ")
-        cells[_column(name.removesuffix(start[2]))] = value
-    order = [_column(part.partition(": ")[0].removesuffix(start[2])) for part in parts]
+        name, _, value = part.partition(":")
+        cells[_column(name.removesuffix(start[2]))] = value.strip()
+    order = [_column(part.partition(":")[0].removesuffix(start[2])) for part in parts]
     width = max(order)
     if width > _COLUMNS_MAX:
         return SheetRow(sheet, (line,), False, int(start[2]))
@@ -126,23 +128,30 @@ def _sheet_row(sheet: str, line: str) -> SheetRow:
                     int(start[2]))
 
 
+def _plain_cells(line: str) -> tuple[str, ...]:
+    """The cells of a row without names; two separators next to each other share one space."""
+    return tuple(cell.strip() for cell in _SEPARATOR.split(f" {line} "))
+
+
 def _csv_rows(text: str) -> Iterator[SheetRow]:
     lines = text.split("\n")
-    header = lines[0].split(" | ")
-    first, records = f"{header[0]}: ", [lines[0]]
+    header = _plain_cells(lines[0])
+    first, records = f"{header[0]}:", [lines[0]]
     for line in lines[1:]:
         # With named cells every record starts with the first name; any other line continues the record before it.
         if line.startswith(first) or not any(item.startswith(first) for item in lines[1:]):
             records.append(line)
         else:
             records[-1] += f"\n{line}"
-    named = re.compile(r" \| ".join(rf"{re.escape(name)}: (.*?)" for name in header), re.DOTALL)
-    yield SheetRow("", tuple(header))
+    named = re.compile(r" \| ".join(rf"{re.escape(name)}:(?:\s(.*?))?" for name in header), re.DOTALL)
+    yield SheetRow("", header)
     for record in records[1:]:
         match = named.fullmatch(record)
-        cells = match.groups() if match else tuple(record.split(" | "))
-        doubtful = any(f" | {name}: " in cell for cell in cells for name in header[1:])
-        yield SheetRow("", tuple(str(cell) for cell in cells), len(cells) == len(header) and not doubtful)
+        cells = tuple((cell or "").strip() for cell in match.groups()) if match else _plain_cells(record)
+        # A row of another length has no names, so it looks like more lines of the last cell.
+        doubtful = any(f" | {name}:" in cell for cell in cells for name in header[1:]) or any(
+            "\n" in cell and _SEPARATOR.search(cell) for cell in cells)
+        yield SheetRow("", cells, len(cells) == len(header) and not doubtful)
 
 
 def rows_of(document: Document) -> list[SheetRow]:

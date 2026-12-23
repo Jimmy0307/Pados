@@ -96,6 +96,15 @@ def test_asking_twice_with_one_key_is_one_request_with_one_approval(asker: Asker
         asker.ask("DOCUMENT_TO_MARKDOWN", DOCUMENT)
 
 
+def test_a_second_run_of_a_project_waits_for_the_first_with_a_code(asker: Asker) -> None:
+    first, second = asker.ask(), asker.ask(key="r-2", title="Another")
+    asker.decide(first)
+    asker.decide(second)
+    asker.start(first)
+    refused("PROJECT_HAS_ACTIVE_RUN", lambda: asker.start(second))
+    assert asker.view(second)["state"] == "APPROVED" and asker.start(first)["state"] == "STARTED"
+
+
 @pytest.mark.parametrize("how", ["expired", "refused"])
 def test_an_approval_that_is_gone_is_asked_for_again_and_never_given(asker: Asker, how: str) -> None:
     run = asker.ask()
