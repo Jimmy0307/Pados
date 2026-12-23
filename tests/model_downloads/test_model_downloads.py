@@ -127,7 +127,8 @@ def test_a_wrong_address_or_digest_is_refused(pub: Publisher, url: str, digest: 
     assert code(lambda: gguf_offer(url, digest, connect=pub.connect)) == expected
 
 
-@pytest.mark.parametrize("address", ["127.0.0.1", PRIVATE, "169.254.169.254", "::1", f"::ffff:{PRIVATE}", "100.64.0.1"])
+@pytest.mark.parametrize("address", ["127.0.0.1", PRIVATE, "169.254.169.254", "::1", f"::ffff:{PRIVATE}", "100.64.0.1",
+                                     "64:ff9b::7f00:1", "64:ff9b::a00:1", "::127.0.0.1", "fec0::1", "192.88.99.1", "2002:7f00:1::1"])
 def test_an_address_inside_the_network_is_not_contacted(monkeypatch: pytest.MonkeyPatch, address: str) -> None:
     monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [(0, 0, 0, "", ("93.184.216.34", 443)), (0, 0, 0, "", (address, 443))])
     assert code(lambda: connect_public("files.example")) == "DOWNLOAD_ADDRESS_NOT_PUBLIC"
@@ -136,8 +137,16 @@ def test_an_address_inside_the_network_is_not_contacted(monkeypatch: pytest.Monk
 def test_a_redirect_is_checked_like_the_first_address(pub: Publisher) -> None:
     pub.pages["/small.gguf"] = (302, {"Location": "http://127.0.0.1/x"}, b"")
     assert code(lambda: gguf_offer(PLAIN, sha(GGUF), connect=pub.connect)) == "DOWNLOAD_URL_INVALID"
+    pub.pages["/small.gguf"] = (302, {"Location": "https://[bad"}, b"")
+    assert code(lambda: gguf_offer(PLAIN, sha(GGUF), connect=pub.connect)) == "DOWNLOAD_URL_INVALID"
     pub.pages["/small.gguf"] = (302, {"Location": PLAIN}, b"")
     assert code(lambda: gguf_offer(PLAIN, sha(GGUF), connect=pub.connect)) == "DOWNLOAD_TOO_MANY_REDIRECTS"
+
+
+def test_an_answer_nested_without_end_is_refused(pub: Publisher) -> None:
+    pub.pages["/v2/library/tiny/manifests/2b"] = (200, {}, b"[" * 200_000)
+    assert code(lambda: ollama_offer("tiny:2b", connect=pub.connect)) == "PUBLISHER_ANSWER_INVALID"
+    assert code(lambda: transfer._pull_line("[" * 60_000)) == "OLLAMA_ANSWER_INVALID"
 
 
 # --- a GGUF file ------------------------------------------------------------------------------------------------------
@@ -168,6 +177,25 @@ def test_an_interrupted_file_is_continued(pub: Publisher, tmp_path: Path, ranges
         pub.pages["/small.gguf"] = (200, {}, GGUF)
     assert made.run(wanted, offer["offer_id"], by="test")["state"] == "DONE"
     assert pub.seen[-1][2]["range"] == f"bytes={have}-" and (made.files / "small.gguf").read_bytes() == GGUF
+
+
+def test_a_full_disk_is_not_called_an_unreachable_server(pub: Publisher, tmp_path: Path,
+                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    pub.files["/small.gguf"] = GGUF
+    made, wanted, real = desk(pub, tmp_path), Wanted(url=PLAIN, sha256=sha(GGUF)), Path.open
+
+    def full(path: Path, mode: str = "r", *more: Any, **named: Any) -> Any:
+        opened = real(path, mode, *more, **named)
+        if path.suffix != ".part" or "r" in mode:
+            return opened
+        opened.close()
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(Path, "open", full)
+    assert pulled(made, wanted)["code"] == "DOWNLOAD_COULD_NOT_BE_STORED"
+    monkeypatch.setattr(Path, "open", real)
+    pub.cut = 1000
+    assert pulled(made, wanted)["code"] == "DOWNLOAD_INTERRUPTED"
 
 
 def test_a_changed_piece_a_wrong_digest_and_another_file_do_not_pass(pub: Publisher, tmp_path: Path) -> None:
@@ -278,3 +306,9 @@ def test_a_download_whose_program_ended_is_not_shown_as_running(pub: Publisher, 
     path = made.records / f"{found['id']}.json"
     path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "state": "RUNNING"}), encoding="utf-8")
     assert made.list()[0]["state"] == "INTERRUPTED"
+    with service_module.store_lock(made.records / service_module.PLACE), \
+            service_module.store_lock(made._own_place("b" * 16)):  # another download runs now
+        assert made.read(found["id"])["state"] == "INTERRUPTED"
+        assert code(lambda: made.cancel(found["id"])) == "DOWNLOAD_NOT_RUNNING"
+    with service_module.store_lock(made._own_place(found["id"])):
+        assert made.read(found["id"])["state"] == "RUNNING"

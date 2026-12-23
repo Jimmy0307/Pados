@@ -34,11 +34,17 @@ class DownloadRefused(Exception):  # noqa: N818 - a refusal, not an internal err
 Connector = Callable[[str], http.client.HTTPConnection]
 
 
+# Addresses that carry another one, or once did. ``ipaddress`` calls some of them global, and a translator on the way
+# would turn them into an address inside this network: IPv4-compatible, NAT64, Teredo, 6to4 and its relays, site-local.
+_CARRIERS = tuple(ipaddress.ip_network(item) for item in (
+    "::/96", "64:ff9b::/96", "64:ff9b:1::/48", "2001::/32", "2002::/16", "fec0::/10", "192.88.99.0/24"))
+
+
 def _public(address: str) -> bool:
     found = ipaddress.ip_address(address)
     if isinstance(found, ipaddress.IPv6Address) and found.ipv4_mapped is not None:
         found = found.ipv4_mapped
-    return found.is_global and not found.is_multicast
+    return found.is_global and not found.is_multicast and not any(found in item for item in _CARRIERS)
 
 
 class _Pinned(http.client.HTTPSConnection):
@@ -83,23 +89,48 @@ def split_https(url: str) -> tuple[str, str]:
 
 
 @contextmanager
+def _network() -> Iterator[None]:
+    try:
+        yield
+    except (OSError, http.client.HTTPException):
+        raise DownloadRefused("DOWNLOAD_SERVER_UNREACHABLE", 502) from None
+
+
+def _reader(response: http.client.HTTPResponse) -> Callable[[int], bytes]:
+    def read(size: int) -> bytes:
+        with _network():
+            return response.read(size)
+
+    return read
+
+
+def _next(url: str, location: str) -> str:
+    try:
+        return urljoin(url, location)
+    except ValueError:
+        raise DownloadRefused("DOWNLOAD_URL_INVALID", 422) from None
+
+
+@contextmanager
 def opened(url: str, *, connect: Connector = connect_public, headers: Mapping[str, str] | None = None,
            body: bytes | None = None) -> Iterator[Answer]:
-    """The answer after at most ``MAX_REDIRECTS`` redirects. Its body is read by the caller, as far as it wants."""
+    """The answer after at most ``MAX_REDIRECTS`` redirects. Its body is read by the caller, as far as it wants.
+
+    Only the network counts as an unreachable server; an error of the caller, such as a full disk, stays its own."""
     for _ in range(MAX_REDIRECTS + 1):
         host, target = split_https(url)
         connection = connect(host)
         try:
-            connection.request("GET" if body is None else "POST", target, body=body, headers={
-                "Host": host, "User-Agent": AGENT, "Accept-Encoding": "identity", "Connection": "close", **(headers or {})})
-            response = connection.getresponse()
+            with _network():
+                connection.request("GET" if body is None else "POST", target, body=body, headers={
+                    "Host": host, "User-Agent": AGENT, "Accept-Encoding": "identity", "Connection": "close",
+                    **(headers or {})})
+                response = connection.getresponse()
             if response.status in _REDIRECT:
-                url = urljoin(url, response.getheader("Location") or "")
+                url = _next(url, response.getheader("Location") or "")
                 continue
-            yield Answer(response.status, {key.lower(): value for key, value in response.getheaders()}, response.read)
+            yield Answer(response.status, {key.lower(): value for key, value in response.getheaders()}, _reader(response))
             return
-        except (OSError, http.client.HTTPException):
-            raise DownloadRefused("DOWNLOAD_SERVER_UNREACHABLE", 502) from None
         finally:
             connection.close()
     raise DownloadRefused("DOWNLOAD_TOO_MANY_REDIRECTS", 502)
@@ -121,5 +152,5 @@ def read_small(url: str, limit: int, *, connect: Connector = connect_public, hea
 def parse_json(data: bytes) -> Any:
     try:
         return json.loads(data)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise DownloadRefused("PUBLISHER_ANSWER_INVALID", 502) from None

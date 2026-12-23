@@ -58,6 +58,11 @@ def test_a_bad_answer_is_refused(tmp_path: Path) -> None:
     failed("PROVIDER_KEY_NOT_SET", FakeImageServer(), tmp_path, auth_env="PAINTER_KEY_THAT_IS_NOT_SET")
 
 
+def test_an_answer_nested_without_end_is_refused() -> None:
+    with pytest.raises(CallFailed, match="IMAGE_ANSWER_INVALID"):
+        images._decoded(b"[" * 200_000)
+
+
 def test_a_server_that_drips_is_left_at_the_timeout(tmp_path: Path) -> None:
     failed("BACKEND_TIMEOUT", FakeImageServer(drip=0.4), tmp_path, timeout_seconds=1)
 

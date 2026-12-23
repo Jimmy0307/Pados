@@ -36,7 +36,7 @@ SPARE_BYTES = 2 * 1024**3  # the disk is never filled to the brim
 BEAT_SECONDS = 1.0
 READ_ATTEMPTS = 10
 MAX_SHOWN = 20
-PLACE = "one-at-a-time"  # held while a download runs, by whichever program runs it
+PLACE = "one-at-a-time"  # held while a download runs, by whichever program runs it; the download holds its own as well
 _ID = re.compile(r"[0-9a-f]{16}")
 _LOG = get_logger("pados.model_downloads")
 
@@ -127,16 +127,19 @@ class ModelDownloads:
         atomic_write_json(self._path(download_id), made)
         return made
 
-    def _working(self) -> bool:
-        """Whether some program holds the place now. The system gives it back when that program ends."""
+    def _own_place(self, download_id: str) -> Path:
+        return self._path(download_id).with_suffix(".run")
+
+    def _working(self, download_id: str) -> bool:
+        """Whether some program runs this download now. The system gives its lock back when that program ends."""
         try:
-            with store_lock(self.records / PLACE, timeout=0.0):
+            with store_lock(self._own_place(download_id), timeout=0.0):
                 return False
         except StoreLockTimeout:
             return True
 
     def _shown(self, record: dict[str, Any]) -> dict[str, Any]:
-        state = INTERRUPTED if record["state"] == RUNNING and not self._working() else record["state"]
+        state = INTERRUPTED if record["state"] == RUNNING and not self._working(str(record["id"])) else record["state"]
         return {key: value for key, value in {**record, "state": state}.items() if key != "schema"}
 
     def list_shown(self) -> list[dict[str, Any]]:
@@ -213,7 +216,8 @@ class ModelDownloads:
             began: Callable[[dict[str, Any]], None] = lambda record: None) -> dict[str, Any]:
         offer = self._checked(wanted, offer_id)
         try:
-            with store_lock(self.records / PLACE, timeout=1.0):  # a reader may hold it for a moment
+            with store_lock(self.records / PLACE, timeout=1.0), \
+                    store_lock(self._own_place(offer.offer_id[:16]), timeout=1.0):  # a reader may hold it for a moment
                 download_id, record = self._begin(offer, by)
                 began(self._shown(record))
                 return self._transfer(offer, download_id, record, watch)

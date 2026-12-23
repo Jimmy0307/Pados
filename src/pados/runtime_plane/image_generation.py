@@ -97,7 +97,7 @@ def _decoded(raw: bytes) -> bytes:
     try:
         document: Any = json.loads(raw)
         return base64.b64decode(document["data"][0]["b64_json"], validate=True)
-    except (ValueError, KeyError, IndexError, TypeError, binascii.Error):
+    except (ValueError, KeyError, IndexError, TypeError, RecursionError, binascii.Error):
         raise CallFailed("IMAGE_ANSWER_INVALID") from None
 
 

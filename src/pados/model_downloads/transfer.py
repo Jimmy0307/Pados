@@ -96,7 +96,7 @@ def fetch_file(offer: Offer, folder: Path, tell: Progress, *, connect: Connector
 def _pull_line(raw: str) -> dict[str, Any]:
     try:
         found = json.loads(raw) if len(raw) <= MAX_LINE else None
-    except ValueError:
+    except (ValueError, RecursionError):
         found = None
     if not isinstance(found, dict):
         raise DownloadRefused("OLLAMA_ANSWER_INVALID", 502)
@@ -110,14 +110,14 @@ def _compared(offer: Offer, base: str) -> str:
     try:
         listed = httpx.get(f"{base}/api/tags", timeout=10.0, trust_env=False).json()["models"]
         served = next(str(item["digest"]) for item in listed if item["name"] == offer.name)
-    except (httpx.HTTPError, ValueError, KeyError, TypeError, StopIteration):
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, StopIteration, RecursionError):
         raise DownloadRefused("OLLAMA_DOES_NOT_LIST_THE_MODEL", 502) from None
     if served.removeprefix("sha256:") == offer.digest:
         return VERIFIED
     try:
         stored = json.loads(ollama_manifest_path(ollama_models_dir(None), offer.name).read_text(encoding="utf-8"))
         files = {str(item["digest"]) for item in (*stored["layers"], stored["config"])}
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return NOT_COMPARED
     if files != {digest for digest, _ in offer.parts}:
         raise DownloadRefused("MODEL_CHANGED_AT_PUBLISHER")
