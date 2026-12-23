@@ -103,8 +103,8 @@ test('init refuses configuration options it would otherwise silently ignore (INS
 test('a partly applied migration lists every lane and where it is (INST-4)', () => {
   const { laneLines } = require('../lib/commands/init');
   const database = { status: 'FAILED', applied: { status: 'FAILED', partial: true, after: { lanes: [
-    { lane: 'operational', state: 'CURRENT', current_revision: '20261223_0024', target_revision: '20261223_0024' },
+    { lane: 'operational', state: 'CURRENT', current_revision: '20261224_0025_planning', target_revision: '20261224_0025_planning' },
     { lane: 'corpus', state: 'UNINITIALIZED', current_revision: null, target_revision: '20260730_0011' }] } } };
-  assert.deepEqual(laneLines(database), ['  operational: CURRENT at 20261223_0024',
+  assert.deepEqual(laneLines(database), ['  operational: CURRENT at 20261224_0025_planning',
     '  corpus: UNINITIALIZED (target 20260730_0011)']);
 });
