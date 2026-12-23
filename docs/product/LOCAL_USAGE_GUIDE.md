@@ -63,8 +63,9 @@ The manual way still works:
 - `http://127.0.0.1:8088/health/ready` lists each dependency. `operational_database` is required; the others,
   including `corpus_database`, are optional. `chat_provider` is `NOT_CONFIGURED` by default, which is expected.
 - Web console: `cd web; npm ci; npm run dev`, then open **`http://127.0.0.1:5173/operator.html`**. That is the local
-  operator console (Corpus Operator, and the Control Center tab with Mission Control, the Decision Inbox, Approvals
-  and New work request). The root page `http://127.0.0.1:5173/` is the **Remote console sign-in**, which needs Remote
+  Control Center. It opens on goals and tasks; the document workspace (Corpus Operator), Mission Control, the Decision
+  Inbox, Approvals and New work request are in the folded **Advanced** group. Every page has its own address
+  (`/operator.html#/goals`). The root page `http://127.0.0.1:5173/` is the **Remote console sign-in**, which needs Remote
   Operations configured; it links to the local console. In a build served under a sub-path (for example `/Pados/`),
   every page link stays under that sub-path.
 - The older one-command start, `.\Start-PADOS-Web.ps1`, also still works. It picks the next free port silently and
