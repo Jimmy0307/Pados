@@ -4,6 +4,9 @@
 
 ### Installed package
 
+- **Fixed:** an installation had no proof database, so no plan could be submitted, approved or run. `pados init` now makes
+  and migrates `<name>_proof` as well. For an earlier installation see `PROOF_DB_UNCONFIGURED` in
+  `docs/install/TROUBLESHOOTING.md`.
 - `pados device | model | runtime | memory | project | exclusive | factory | ...` now work in an installation.
 - **Fixed:** an installation wrote artifacts, pairings, model connections and saved settings into the program directory of
   its version. They were out of reach after an update, and `pados uninstall --apply` removed them. They are in

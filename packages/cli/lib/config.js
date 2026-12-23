@@ -65,7 +65,8 @@ function buildConfig(home, options = {}) {
     ['PADOS_DB_NAME', merged.dbName],
     ['PADOS_OPERATIONAL_DATABASE_NAME', merged.dbName],
     ['PADOS_CORPUS_DATABASE_NAME', `${merged.dbName}_corpus`],
-    ['PADOS_PRODUCT_DATABASE_NAME', ''],
+    // Core accepts the proof database (approved project scopes) only on this computer; without it no plan can run.
+    ['PADOS_PRODUCT_DATABASE_NAME', LOOPBACK.has(merged.dbHost) ? `${merged.dbName}_proof` : ''],
     ['PADOS_PRODUCT_WORKSPACE_ROOT', path.join(paths.data, 'workspace')],
     ['PADOS_PRODUCT_OBJECT_ROOT', path.join(paths.data, 'objects')],
     ['PADOS_PRODUCT_LOOP_PROVIDER', 'AUTO'],

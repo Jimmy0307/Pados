@@ -24,6 +24,7 @@ test('config uses Core PADOS_* keys, loopback API and a SecretRef instead of a p
   assert.equal(values.PADOS_DB_PASSWORD_REF, 'secretref://env/PADOS_DB_PASSWORD');
   assert.equal(values.PADOS_DB_NAME, values.PADOS_OPERATIONAL_DATABASE_NAME);
   assert.notEqual(values.PADOS_CORPUS_DATABASE_NAME, values.PADOS_DB_NAME);
+  assert.equal(values.PADOS_PRODUCT_DATABASE_NAME, `${values.PADOS_DB_NAME}_proof`); // without it no plan can run
   assert.ok(values.PADOS_PRODUCT_OBJECT_ROOT.startsWith(path.join(dir, 'data')));
 });
 

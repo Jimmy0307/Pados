@@ -14,7 +14,7 @@ const { humanBytes, write } = require('../output');
 
 const SPEC = { booleans: ['rollback', 'no-migrate', 'migrate'], values: [] };
 
-const BACKUP_ADVICE = 'Back up both PADOS databases first, e.g. pg_dump -Fc -d <name> -f <name>.dump and the same for <name>_corpus. '
+const BACKUP_ADVICE = 'Back up the PADOS databases first, e.g. pg_dump -Fc -d <name> -f <name>.dump and the same for <name>_corpus and <name>_proof. '
   + 'After the migration, pados update --rollback is refused for this database.';
 
 // Forward migration needs explicit consent (review R-3): --yes / --migrate, or an interactive yes. Otherwise nothing

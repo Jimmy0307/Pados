@@ -102,7 +102,7 @@ def check_database(settings: Any) -> tuple[dict[str, Any], dict[str, Any], dict[
                           "choose dedicated database names (pados init --db-name ...)")
         return blocked, finding("migrations", Level.BLOCKED, "NOT_ASSESSED", "Database targets are not allowed."), report
     states = {lane["lane"]: lane["state"] for lane in report["lanes"]}
-    managed = [lane for lane in report["lanes"] if lane["state"] != database.LaneState.NOT_MANAGED.value]
+    managed = report["lanes"]
     blocking = {
         database.LaneState.UNREACHABLE.value: ("DATABASE_UNREACHABLE", "PostgreSQL is not reachable.",
                                                "start PostgreSQL, then run: pados doctor"),

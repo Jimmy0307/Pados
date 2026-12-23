@@ -12,7 +12,7 @@ PostgreSQL, model runtimes or models for you, and it never connects to a cloud s
 |---|---|
 | Windows 10/11 x64 or Linux x64 (glibc) | macOS arm64 is prepared but not available yet |
 | Node.js 20 or newer | only for the `pados` command itself |
-| PostgreSQL 16+ with the pgvector extension | local or on your network; PADOS uses two databases (operational and corpus) |
+| PostgreSQL 16+ with the pgvector extension | local or on your network; PADOS uses three databases: operational, corpus and proof. The proof database must be on this computer; with a database elsewhere PADOS runs without plans and execution |
 | Linux only: your distribution's libpq | Debian/Ubuntu `libpq5`, Fedora/RHEL `libpq` (usually already installed with PostgreSQL clients) |
 | About 200 MB for the runtime plus your data | the default storage mode keeps a 2 GiB free-space reserve |
 
@@ -60,8 +60,8 @@ npm install -g --offline pados-ai-runtime-linux-x64-0.1.0-alpha.1.tgz pados-ai-c
    pados init --non-interactive --storage LIGHTWEIGHT --db-host 127.0.0.1 --db-port 5432 --db-user pados --db-name pados_app
    ```
 
-   - `--create-databases` creates the two PADOS databases if your database user may create databases.
-     Otherwise create `pados_app` and `pados_app_corpus` yourself (`CREATE DATABASE ...`).
+   - `--create-databases` creates the three PADOS databases if your database user may create databases.
+     Otherwise create `pados_app`, `pados_app_corpus` and `pados_app_proof` yourself (`CREATE DATABASE ...`).
    - `--api-port 8088` chooses the local port (loopback only).
    - `--storage STANDARD` or `FULL_LOCAL` keeps more data locally; `FULL_LOCAL` asks for `--yes`.
 
@@ -128,6 +128,7 @@ skip the question, back up and pass `--migrate` (or `--yes`):
 ```sh
 pg_dump -Fc -d pados_app -f pados_app.dump
 pg_dump -Fc -d pados_app_corpus -f pados_app_corpus.dump
+pg_dump -Fc -d pados_app_proof -f pados_app_proof.dump
 pados update --migrate
 ```
 

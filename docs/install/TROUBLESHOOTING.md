@@ -19,7 +19,7 @@ Add `--debug` (or set `PADOS_DEBUG=1`) to see details and stack traces. Logs of 
 | `SECRET_IN_CONFIG` (doctor warning) | a credential is stored in the configuration file | remove it; use `PADOS_DB_PASSWORD_REF` |
 | `DATABASE_UNREACHABLE` | PostgreSQL does not answer at the configured host/port | start PostgreSQL; check `PADOS_DB_HOST` / `PADOS_DB_PORT`; firewall |
 | `DATABASE_AUTHENTICATION_FAILED` | wrong or missing password | export the variable named by `PADOS_DB_PASSWORD_REF` (default `PADOS_DB_PASSWORD`) in the same shell that runs `pados` |
-| `DATABASE_MISSING` | the PADOS databases do not exist | `pados init --create-databases`, or create `<name>` and `<name>_corpus` yourself |
+| `DATABASE_MISSING` | the PADOS databases do not exist | `pados init --create-databases`, or create `<name>`, `<name>_corpus` and `<name>_proof` yourself |
 | `DATABASE_DRIVER_UNAVAILABLE` | Linux: libpq is not installed | install `libpq5` (Debian/Ubuntu) or `libpq` (Fedora/RHEL); PADOS never installs it for you |
 | `DATABASE_TARGET_REFUSED` / `PROTECTED_DATABASE_TARGET` | database names collide with protected developer databases or with each other | choose dedicated names: `pados init --reconfigure --db-name <name>` |
 | `MIGRATIONS_PENDING` | the schema is older than this version | `pados update --migrate` applies the migrations (on a fresh install, `pados init` initializes empty databases) |
@@ -40,8 +40,9 @@ Add `--debug` (or set `PADOS_DEBUG=1`) to see details and stack traces. Logs of 
 ## Doctor warnings that are expected on a fresh install
 
 - `runtime: NO_LOCAL_RUNTIME`, `models: NO_LOCAL_MODELS` - no local model runtime (such as Ollama) is running. Optional.
-- `readiness: CORE_DEGRADED` with `PROOF_DB_UNCONFIGURED` - Core and the API run; the optional proof lane for the
-  full product loop is set up separately (`docs/product/QUICKSTART.md`).
+- `readiness: CORE_DEGRADED` with `PROOF_DB_UNCONFIGURED` - the installation has no proof database, so plans cannot be
+  submitted or run. An earlier release candidate never made one: put `PADOS_PRODUCT_DATABASE_NAME=<name>_proof` into
+  `config/pados.env` and run `pados init --create-databases`. With a database on another computer this is expected.
 - `disk_pressure: STORAGE_PRESSURED` - less than 15 % of the volume is free after the reserve. PADOS keeps running and
   avoids growth; nothing is deleted.
 

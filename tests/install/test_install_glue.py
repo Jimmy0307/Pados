@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from pados.config import get_settings
+from pados.config import PROOF_REVISION_HEAD, get_settings
 from pados.install import cli, database, doctor
 from pados.install.envfile import (
     ConfigFileError,
@@ -147,6 +147,24 @@ def test_lane_status_classification(clean_env: None) -> None:
     assert status(("a",)) is database.LaneState.UPGRADE_AVAILABLE
     assert status(("zzz_newer",)) is database.LaneState.INCOMPATIBLE
     assert status(("a", "b")) is database.LaneState.INCOMPATIBLE
+
+
+@pytest.mark.parametrize(("main", "proof", "state"), [
+    (None, None, "UNINITIALIZED"),
+    (database.PROOF_MAIN_REVISIONS, (PROOF_REVISION_HEAD,), "CURRENT"),
+    (database.PROOF_MAIN_REVISIONS, None, "UPGRADE_AVAILABLE"),  # stopped between its two graphs
+    (database.PROOF_MAIN_REVISIONS[:1], None, "UPGRADE_AVAILABLE"),
+    (("20261223_0024",), None, "INCOMPATIBLE"),  # an operational database under the name of the proof database
+    (database.PROOF_MAIN_REVISIONS, ("p6_99_9999",), "INCOMPATIBLE"),
+])
+def test_the_proof_lane_is_read_from_both_of_its_graphs(clean_env: None, monkeypatch: pytest.MonkeyPatch,
+                                                        main: tuple[str, ...] | None, proof: tuple[str, ...] | None,
+                                                        state: str) -> None:
+    settings = get_settings().model_copy(update={"product_database_name": "pados_app_x_proof"})
+    lane = database.managed_lanes(settings)[2]
+    monkeypatch.setattr(database, "_read_revisions", lambda _settings, table="alembic_version": proof if "p6" in table else main)
+    assert database.lane_status(settings, lane).state == state
+    assert [graph for graph, _ in lane.steps] == ["alembic.ini", "alembic.ini", "alembic_p6_19b.ini"]
 
 
 def test_connection_error_classification() -> None:

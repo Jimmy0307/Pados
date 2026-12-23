@@ -3,7 +3,8 @@
 
 Targets come from Core ``Settings`` (``operational_revision`` / ``corpus_revision``) and upgrades run through the
 existing ``alembic.ini`` / ``migrations/`` of the active runtime; nothing here defines a schema or a revision. The
-optional proof lane needs the P6.19B graph and is reported, never migrated automatically.
+proof lane holds the approved scope of each project; without it a plan can be neither submitted nor run. It has the two
+fixed main revisions its own graph asks for, and then that graph (docs/product/QUICKSTART.md).
 """
 from __future__ import annotations
 
@@ -20,9 +21,11 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 
-from pados.config import Settings, lane_settings
+from pados.config import PROOF_REVISION_HEAD, Settings, lane_settings
 
 _DATABASE_NAME = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+MAIN_GRAPH, PROOF_GRAPH = "alembic.ini", "alembic_p6_19b.ini"
+PROOF_MAIN_REVISIONS = ("20260730_0011", "20260808_0013")  # EXPECTED_MAIN_ALEMBIC_HEADS of migrations/p6_19b/env.py
 
 
 class LaneState(StrEnum):
@@ -33,7 +36,6 @@ class LaneState(StrEnum):
     DATABASE_MISSING = "DATABASE_MISSING"
     AUTHENTICATION_FAILED = "AUTHENTICATION_FAILED"
     UNREACHABLE = "UNREACHABLE"
-    NOT_MANAGED = "NOT_MANAGED"
 
 
 @dataclass(frozen=True)
@@ -41,6 +43,13 @@ class Lane:
     name: str
     database: str
     target_revision: str
+
+    @property
+    def steps(self) -> tuple[tuple[str, str], ...]:
+        """The Alembic graph and revision of each upgrade, in order."""
+        if self.name != "proof":
+            return ((MAIN_GRAPH, self.target_revision),)
+        return (*((MAIN_GRAPH, revision) for revision in PROOF_MAIN_REVISIONS), (PROOF_GRAPH, self.target_revision))
 
 
 @dataclass(frozen=True)
@@ -67,10 +76,13 @@ def app_root() -> Path:
 
 
 def managed_lanes(settings: Settings) -> tuple[Lane, ...]:
-    return (
+    lanes = (
         Lane("operational", settings.operational_database_name, settings.operational_revision),
         Lane("corpus", settings.corpus_database_name, settings.corpus_revision),
     )
+    if not settings.product_database_name:
+        return lanes
+    return (*lanes, Lane("proof", settings.product_database_name, PROOF_REVISION_HEAD))
 
 
 def target_error(settings: Settings) -> str | None:
@@ -96,40 +108,63 @@ def classify_connection_error(exc: BaseException) -> LaneState:
     return LaneState.UNREACHABLE
 
 
-def ancestors_of(target: str, root: Path | None = None) -> frozenset[str]:
+def ancestors_of(target: str, root: Path | None = None, graph: str = MAIN_GRAPH) -> frozenset[str]:
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
     base = root or app_root()
-    config = Config(str(base / "alembic.ini"))
-    config.set_main_option("script_location", str(base / "migrations"))
+    config = Config(str(base / graph))
+    config.set_main_option("script_location", str(base / ("migrations/p6_19b" if graph == PROOF_GRAPH else "migrations")))
     script = ScriptDirectory.from_config(config)
     return frozenset(item.revision for item in script.iterate_revisions(target, "base"))
 
 
-def _read_revisions(settings: Settings) -> tuple[str, ...] | None:
+def _read_revisions(settings: Settings, table: str = "alembic_version") -> tuple[str, ...] | None:
     from pados.db import get_engine
     from pados.db.relations import relation_visible
 
     engine = get_engine(settings)
     try:
         with engine.connect() as connection:
-            if not relation_visible(connection, "alembic_version"):
+            if not relation_visible(connection, table):
                 return None
-            rows = connection.execute(text("select version_num from alembic_version")).scalars().all()
+            rows = connection.execute(text(f"select version_num from {table}")).scalars().all()  # a constant name
             return tuple(sorted(str(row) for row in rows))
     finally:
         engine.dispose()
 
 
+def _proof_status(lane: Lane, main: tuple[str, ...], proof: tuple[str, ...],
+                  ancestors: Callable[[str], frozenset[str]]) -> LaneStatus:
+    """The proof lane has two graphs; one that was started and not finished is continued, a foreign one is refused."""
+    state, detail = LaneState.UPGRADE_AVAILABLE, ""
+    if set(main) == set(PROOF_MAIN_REVISIONS) and proof == (lane.target_revision,):
+        state = LaneState.CURRENT
+    elif len(proof) > 1 or not set(proof) <= ancestors(lane.target_revision) | {lane.target_revision} or not all(
+            item in PROOF_MAIN_REVISIONS or (not proof and item in _before_proof()) for item in main):
+        state, detail = LaneState.INCOMPATIBLE, "not the revisions of a proof database of this runtime"
+    return LaneStatus(lane.name, lane.database, lane.target_revision, state, (*main, *proof), detail)
+
+
+def _before_proof() -> frozenset[str]:
+    return frozenset().union(*(ancestors_of(item) for item in PROOF_MAIN_REVISIONS))
+
+
+def _proof_ancestors(target: str) -> frozenset[str]:
+    return ancestors_of(target, graph=PROOF_GRAPH)
+
+
 def lane_status(settings: Settings, lane: Lane, ancestors: Callable[[str], frozenset[str]] = ancestors_of) -> LaneStatus:
     try:
         revisions = _read_revisions(lane_settings(settings, lane.database))
+        proof = _read_revisions(lane_settings(settings, lane.database), "p6_19b_alembic_version") if lane.name == "proof" else None
     except (DBAPIError, SQLAlchemyError) as exc:
         return LaneStatus(lane.name, lane.database, lane.target_revision, classify_connection_error(exc),
                           detail=type(getattr(exc, "orig", exc)).__name__)
     if revisions is None or not revisions:
         return LaneStatus(lane.name, lane.database, lane.target_revision, LaneState.UNINITIALIZED)
+    if lane.name == "proof":
+        return _proof_status(lane, revisions, proof or (), _proof_ancestors)
     if settings.excluded_revision in revisions or len(revisions) != 1:
         return LaneStatus(lane.name, lane.database, lane.target_revision, LaneState.INCOMPATIBLE, revisions,
                           "revision set is not a single accepted head")
@@ -156,14 +191,11 @@ def check(settings: Settings) -> dict[str, Any]:
     if error:
         return {"status": "BLOCKED", "error": error, "lanes": []}
     statuses = [lane_status(settings, lane) for lane in managed_lanes(settings)]
-    if settings.product_database_name:
-        statuses.append(LaneStatus("proof", settings.product_database_name, "P6.19B", LaneState.NOT_MANAGED,
-                                   detail="proof lane is migrated explicitly (docs/product/QUICKSTART.md)"))
     return {"status": _summary(statuses), "lanes": [item.as_dict() for item in statuses]}
 
 
 def _summary(statuses: list[LaneStatus]) -> str:
-    states = {item.state for item in statuses if item.state is not LaneState.NOT_MANAGED}
+    states = {item.state for item in statuses}
     if states <= {LaneState.CURRENT}:
         return "CURRENT"
     if states & {LaneState.UNREACHABLE, LaneState.AUTHENTICATION_FAILED, LaneState.DATABASE_MISSING,
@@ -196,6 +228,17 @@ def create_missing_databases(settings: Settings) -> list[str]:
     return created
 
 
+def _upgrade_lane(lane: Lane, base: Path) -> subprocess.CompletedProcess[str]:
+    """Every graph of the lane, in order; the first failure ends it."""
+    for graph, revision in lane.steps:
+        completed = subprocess.run(
+            [sys.executable, "-B", "-m", "alembic", "-c", str(base / graph), "upgrade", revision],
+            cwd=base, env={**os.environ, "PADOS_DB_NAME": lane.database}, capture_output=True, text=True, check=False, timeout=600)
+        if completed.returncode != 0:
+            break
+    return completed
+
+
 def upgrade(settings: Settings, *, root: Path | None = None) -> dict[str, Any]:
     """Upgrade managed lanes that are UNINITIALIZED or UPGRADE_AVAILABLE to their exact target revision."""
     before = check(settings)
@@ -203,17 +246,13 @@ def upgrade(settings: Settings, *, root: Path | None = None) -> dict[str, Any]:
         return {"status": "BLOCKED", "before": before, "applied": []}
     base = root or app_root()
     applied: list[dict[str, Any]] = []
-    for lane in before["lanes"]:
-        if lane["state"] not in {LaneState.UNINITIALIZED.value, LaneState.UPGRADE_AVAILABLE.value}:
+    states = {lane["lane"]: lane["state"] for lane in before["lanes"]}
+    behind = {LaneState.UNINITIALIZED.value, LaneState.UPGRADE_AVAILABLE.value}
+    for lane in managed_lanes(settings):
+        if states[lane.name] not in behind:
             continue
-        environment = {**os.environ, "PADOS_DB_NAME": lane["database"]}
-        completed = subprocess.run(
-            [sys.executable, "-B", "-m", "alembic", "-c", str(base / "alembic.ini"), "upgrade",
-             lane["target_revision"]],
-            cwd=base, env=environment, capture_output=True, text=True, check=False, timeout=600,
-        )
-        applied.append({"lane": lane["lane"], "target_revision": lane["target_revision"],
-                        "exit_code": completed.returncode})
+        completed = _upgrade_lane(lane, base)
+        applied.append({"lane": lane.name, "target_revision": lane.target_revision, "exit_code": completed.returncode})
         if completed.returncode != 0:
             # Report where every lane is now, so an operator can see which lanes moved before the failure (INST-4).
             return {"status": "FAILED", "before": before, "applied": applied,

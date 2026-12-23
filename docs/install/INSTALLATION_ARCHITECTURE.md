@@ -146,11 +146,12 @@ PADOS_HOME/
   never leaves the machine and is not a user credential.
 - Doctor reports `SECRET_IN_CONFIG` if a credential appears in the file and checks owner-only modes on POSIX.
 
-Database names default to `pados_app` (operational) and `pados_app_corpus` (corpus); the developer databases
-(`pados_local_runtime`, `pados_corpus_runtime`, `pados_proof_runtime`) are refused by the existing doctor rule. The
-optional proof lane is not migrated automatically (it needs the explicit P6.19B sequence in
-`docs/product/QUICKSTART.md`), so readiness reports `CORE_DEGRADED` / `PROOF_DB_UNCONFIGURED` until an operator sets
-it up. This is reported honestly, not hidden.
+Database names default to `pados_app` (operational), `pados_app_corpus` (corpus) and `pados_app_proof` (proof: the
+approved scope of each project, without which no plan can be submitted or run); the developer databases
+(`pados_local_runtime`, `pados_corpus_runtime`, `pados_proof_runtime`) are refused by the existing doctor rule. All
+three are created and migrated by the same commands; the proof lane follows the fixed sequence of
+`docs/product/QUICKSTART.md`. Core accepts it only on this computer: with a database elsewhere it stays unconfigured and
+readiness reports `CORE_DEGRADED` / `PROOF_DB_UNCONFIGURED`.
 
 ## 6. Storage modes (PC-H05)
 
