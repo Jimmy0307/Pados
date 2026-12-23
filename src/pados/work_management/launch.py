@@ -1,0 +1,136 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""From an approved snapshot of steps to a started TaskLoop; shared by goal plans and single work requests.
+
+A step is ``{sequence, title, description, work_kind, inputs, depends_on}``. ``subject`` is the exact authority a
+person approves (one operation for each step), ``frozen_work`` is what the request stores of the typed inputs, and
+``launch`` makes the task goal, task plan and loop from the same steps through the existing services, which check the
+approval again. Nothing here approves.
+"""
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from sqlalchemy.orm import Session
+
+from pados.control import service as control_service
+from pados.control.approval_subject import SUBJECT_KIND_WORK_ROUTE, SUBJECT_SCHEMA_VERSION
+from pados.loop import service as loop_service
+from pados.loop.schemas import LoopCreate, PlanStepCreate, StepType, StopPolicy, TaskGoalCreate, TaskPlanCreate
+from pados.work_kinds import inputs, registry
+from pados.work_kinds.contract import Runs, WorkKind
+from pados.work_management.common import WorkRefused
+from pados.work_protocol.models import TaskEnvelope
+from pados.worker.schemas import CapabilityId, WorkerType
+
+Step = Mapping[str, Any]
+OUTCOME_CONTRACT = {"pados_capability_outcome": "pados.capability-outcome.v1"}
+OWNER = "control-api"
+# A read-only step may run once more after a failure; ``StopPolicy.max_attempts_per_step`` (2) bounds it.
+FAILURE_POLICY = "retry_transient"
+_MODEL = (CapabilityId.SUMMARIZE, WorkerType.OLLAMA)
+_TOOL = (CapabilityId.RUN_STATIC_ANALYSIS, WorkerType.DETERMINISTIC_TOOL)
+
+
+def kind_of(step: Step) -> WorkKind:
+    found = registry.work_kind(str(step["work_kind"]))
+    if found is None:
+        raise WorkRefused("WORK_KIND_NOT_AVAILABLE", detail=str(step["work_kind"]))
+    return found
+
+
+def _authority(kind: WorkKind) -> tuple[CapabilityId, WorkerType]:
+    return _MODEL if kind.runs is Runs.LOCAL_MODEL else _TOOL
+
+
+def main_capability(steps: Sequence[Step]) -> CapabilityId:
+    found = [_authority(kind_of(step))[0] for step in steps]
+    return _TOOL[0] if _TOOL[0] in found else found[0]
+
+
+def subject(project_id: str, request_id: str, steps: Sequence[Step]) -> dict[str, Any]:
+    kinds = [kind_of(step) for step in steps]
+    return {"kind": SUBJECT_KIND_WORK_ROUTE, "schema_version": SUBJECT_SCHEMA_VERSION, "project_id": project_id,
+            "request_id": request_id, "scope_version_ref": None, "task_envelope_hash": None,
+            "actor": {"surfaces": ["TASK_LOOP"], "worker_types": sorted({_authority(kind)[1].value for kind in kinds})},
+            "operations": [{"step_sequence": step["sequence"], "capability_id": _authority(kind)[0].value,
+                            "command_id": registry.command_id(kind), "max_risk_level": "LOW"}
+                           for step, kind in zip(steps, kinds, strict=True)]}
+
+
+def frozen_work(steps: Sequence[Step], *, text: str | None = None) -> dict[str, Any] | None:
+    """The typed inputs of the steps that have any; None keeps the stored body as it was before kinds existed."""
+    frozen: dict[str, Any] = {}
+    for step in steps:
+        kind, values = kind_of(step), dict(step.get("inputs") or {})
+        if kind.runs is not Runs.TOOL and not values:
+            continue
+        frozen[str(step["sequence"])] = {
+            "kind": kind.kind_id, "kind_version": kind.version, "title": step["title"], "values": values,
+            "text": text if text is not None else step["description"], "digest": inputs.digest(kind.kind_id, values)}
+    return {"schema": inputs.SCHEMA, "steps": frozen} if frozen else None
+
+
+def input_lines(step: Step) -> list[str]:
+    """What the approval says about a step's inputs."""
+    kind, values = kind_of(step), dict(step.get("inputs") or {})
+    lines = inputs.summary(kind, values)
+    if kind.runs is Runs.LOCAL_MODEL:
+        lines += [f"The model reads only the beginning of: {title}" for title in inputs.left_out(values)]
+    return lines
+
+
+def bound_sequence(steps: Sequence[Step]) -> int | None:
+    """The step that answers for the request's root goal: the last deterministic one. A model never does."""
+    found = [int(step["sequence"]) for step in steps if kind_of(step).runs is not Runs.LOCAL_MODEL]
+    return found[-1] if found else None
+
+
+def _plan_step(step: Step, bound: int | None, root_goal_id: str) -> PlanStepCreate:
+    kind = kind_of(step)
+    capability, worker = _authority(kind)
+    model = kind.runs is Runs.LOCAL_MODEL
+    title = f"Summarize briefly, in the language of the text: {step['title']}" if model else str(step["title"])
+    return PlanStepCreate(
+        sequence=step["sequence"], product_goal_id=root_goal_id if step["sequence"] == bound else None,
+        title=title[:200], description=step["description"], required_capability=capability,
+        command_id=registry.command_id(kind), step_type=StepType.DRAFT if model else StepType.RUN_VALIDATION,
+        preferred_worker_types=[worker], dependencies=step["depends_on"], timeout_seconds=kind.timeout_seconds,
+        output_contract={} if model else OUTCOME_CONTRACT, failure_policy=FAILURE_POLICY)
+
+
+def _root_goal(body: str) -> str:
+    """The root goal id of the envelope the server captured with the request."""
+    return str(TaskEnvelope.model_validate(json.loads(body)["task_envelope"]).normalized_goals[0].goal_id)
+
+
+@dataclass(frozen=True)
+class Launch:
+    project_id: str
+    request_id: str
+    approval_id: str
+    objective: str
+    criteria: tuple[str, ...]
+    steps: tuple[Step, ...]
+    key: str
+
+
+def launch(session: Session, plan: Launch, settings: Any) -> str:
+    """Create and start the loop under the approval that is in force. The same key gives the same loop."""
+    request = control_service.get_work_request(session, plan.request_id)
+    root_goal, bound, count = _root_goal(str(request["body"])), bound_sequence(plan.steps), len(plan.steps)
+    limits = StopPolicy(max_iterations=min(100, 2 * count + 4), max_execution_seconds=max(1800, 240 * count))
+    goal = loop_service.create_task_goal(session, TaskGoalCreate(
+        project_id=plan.project_id, request_id=plan.request_id, approval_id=plan.approval_id,
+        objective=plan.objective, success_criteria=list(plan.criteria), idempotency_key=plan.key))
+    task_plan = loop_service.create_task_plan(session, TaskPlanCreate(
+        task_goal_id=str(goal["id"]), approval_id=plan.approval_id, stop_policy=limits, idempotency_key=plan.key,
+        steps=[_plan_step(step, bound, root_goal) for step in plan.steps]), settings=settings)
+    loop = loop_service.create_loop(session, LoopCreate(
+        task_goal_id=str(goal["id"]), active_plan_id=str(task_plan["id"]), approval_id=plan.approval_id,
+        max_iterations=limits.max_iterations, max_execution_seconds=limits.max_execution_seconds,
+        idempotency_key=plan.key))
+    loop_service.start_loop(session, str(loop["id"]), owner_instance=OWNER)
+    return str(loop["id"])

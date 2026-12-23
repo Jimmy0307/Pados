@@ -16,7 +16,7 @@ from pados.work_management.routes import register_work_routes
 def register_project_surfaces(app: FastAPI, settings: Settings, *, control_auth: Any, session_scope: Any,
                               knowledge: Any) -> None:
     # Goals, tasks, plans, monitor, decisions, recovery and settings.
-    register_work_routes(app, settings, control_auth=control_auth, session_scope=session_scope)
+    register_work_routes(app, settings, control_auth=control_auth, session_scope=session_scope, knowledge=knowledge)
     # Today, board, timeline, links, search, project changes and files.
     register_planning_routes(app, settings, control_auth=control_auth, session_scope=session_scope, knowledge=knowledge)
     register_memory_routes(app, settings, control_auth=control_auth, session_scope=session_scope)

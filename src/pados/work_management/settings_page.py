@@ -29,6 +29,7 @@ from pados.work_management.common import WorkRefused
 
 HISTORY_MAX = 100
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+_CHOICES = {"PADOS_LOG_LEVEL": LOG_LEVELS, "PADOS_STEP_DRIVER_ENABLED": ("true", "false")}
 _NUMBERS = {"PADOS_APPROVAL_TTL_SECONDS": (300, 604800), "PADOS_LOCAL_INFERENCE_TIMEOUT_SECONDS": (1, 600),
             "PADOS_IDENTITY_SESSION_TTL_SECONDS": (300, 2592000), "PADOS_IDENTITY_IDLE_TIMEOUT_SECONDS": (120, 2592000)}
 _PROTECTED = ("db_password", "control_api_token_hash")
@@ -37,7 +38,7 @@ _CONFIGURED = frozenset({"model_catalog_path", "storage_policy_path", "remote_co
                          "compute_nodes_config", "connectivity_config", "machines_config", "identity_oidc_config"})
 SECTIONS: dict[str, tuple[str, ...]] = {
     "general": ("env", "runtime_mode", "log_level", "settings_file"),
-    "work": ("approval_ttl_seconds", "local_inference_timeout_seconds", "product_loop_enabled",
+    "work": ("step_driver_enabled", "step_driver_workers", "approval_ttl_seconds", "local_inference_timeout_seconds", "product_loop_enabled",
              "product_loop_cloud_max_classification"),
     "sessions": ("identity_sessions_enabled", "identity_session_ttl_seconds", "identity_idle_timeout_seconds",
                  "identity_cookie_secure"),
@@ -115,7 +116,7 @@ def settings_view(running: Any, environ: Mapping[str, str] | None = None) -> dic
         low, high = _NUMBERS.get(alias, (None, None))
         return {"key": alias, "value": shown, "source": source, "editable": alias in EDITABLE and source != "ENVIRONMENT",
                 "after_restart": upcoming if upcoming != shown else None, "minimum": low, "maximum": high,
-                "choices": list(LOG_LEVELS) if alias == "PADOS_LOG_LEVEL" else None}
+                "choices": list(_CHOICES[alias]) if alias in _CHOICES else None}
 
     sections: list[dict[str, Any]] = [{"id": section, "settings": [item(name) for name in names]} for section, names in SECTIONS.items()]
     return {"revision": document["revision"], "sections": sections, "history": list(reversed(document["history"]))[:20],
@@ -124,10 +125,11 @@ def settings_view(running: Any, environ: Mapping[str, str] | None = None) -> dic
 
 def _checked(key: str, value: str) -> str:
     cleaned = value.strip()
-    if key == "PADOS_LOG_LEVEL":
-        if cleaned.upper() not in LOG_LEVELS:
-            raise WorkRefused("SETTING_VALUE_INVALID", 422, ", ".join(LOG_LEVELS))
-        return cleaned.upper()
+    if key in _CHOICES:
+        chosen = next((one for one in _CHOICES[key] if one.upper() == cleaned.upper()), None)
+        if chosen is None:
+            raise WorkRefused("SETTING_VALUE_INVALID", 422, ", ".join(_CHOICES[key]))
+        return chosen
     low, high = _NUMBERS[key]
     if not cleaned.isascii() or not cleaned.isdigit() or not low <= int(cleaned) <= high:
         raise WorkRefused("SETTING_VALUE_INVALID", 422, f"{low}-{high}")

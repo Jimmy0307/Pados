@@ -5,7 +5,7 @@ import asyncio
 import hashlib
 import json
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Coroutine, Mapping
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -44,13 +44,16 @@ from pados.memory.security import assert_memory_content, assert_no_secret
 from pados.operability.context import operation_scope, trace_fields
 from pados.operability.metrics import METRICS
 from pados.operability.resilience import DeadlineExceeded, capped_timeout
+from pados.operability.stop_signal import POLL_SECONDS, StepStopped, is_watched, raise_if_stopped
 from pados.providers.execution_binding import ExecutionBindingRefused, ExecutionIntent
 from pados.providers.factory import build_chat_provider
 from pados.providers.ollama import MeasuredChatProvider
 from pados.resources.capability_profile import OutputConstraint
 from pados.runtime_plane.usage import record_measured_call
+from pados.work_kinds.inputs import model_material
 from pados.worker.command import run_registered_command
 from pados.worker.handoff import build_handoff, stable_json, write_handoff_artifacts
+from pados.worker import step_inputs
 from pados.worker.prompt import ModelPrompt, ModelWindow, build_model_prompt
 from pados.worker.registry import capability_registry, discover_workers
 from pados.worker.router import select_worker
@@ -551,6 +554,8 @@ def _route_work_request(
     )
     _event(session, job_id, str(job["project_id"]), "CONTEXT_MATERIALIZED", {"packet_id": packet_id})
     _event(session, job_id, str(job["project_id"]), "ARTIFACT_REGISTERED", {"path": handoff_json.as_posix()})
+    step_inputs.prepare_inputs(session, settings, job=job, body=str(request["body"]), sequence=route.step_sequence,
+                               folder=handoff_dir)
     final_job = _execute_deterministic_if_requested(
         session,
         job=job,
@@ -627,9 +632,13 @@ def _execute_deterministic_if_requested(
             working_directory=project_root,
             environment={"PADOS_RUNTIME_MODE": "native", "PYTHONPATH": str(project_root / "src")},
             timeout_seconds=timeout_seconds,
+            job_folder=artifact_dir,
         ),
         project_root=project_root,
     )
+    if result["status"] == "SUCCEEDED" and (problem := step_inputs.register_outputs(
+            session, job=job, command=command_id, evidence=str(result.get("stderr", "")), folder=artifact_dir)):
+        result = {**result, "status": "FAILED", "error_code": problem}
     stdout_path = artifact_dir / "stdout.txt"
     stderr_path = artifact_dir / "stderr.txt"
     stdout_path.write_text(str(result.get("stdout", "")), encoding="utf-8")
@@ -753,7 +762,7 @@ def _model_prompt(handoff_path: Path, job: Mapping[str, Any], window: ModelWindo
         "recent_failures": handoff.get("recent_failures", []),
         "constraints": handoff.get("constraints", []),
     }
-    if request_text := _captured_request_text(handoff):
+    if request_text := model_material(handoff_path.parent, _captured_request_text(handoff)):
         assert_memory_content(request_text, field_name="worker_model_prompt")
     prompt = build_model_prompt(objective=objective, context=context, request_text=request_text,
                                 window=window or ModelWindow())
@@ -791,9 +800,21 @@ def _output_contract_problem(provider: Any, model_text: str) -> str | None:
 
 
 async def _chat_once(provider: Any, prompt: str, response_schema: dict[str, Any] | None, timeout: int) -> str:
-    return await asyncio.wait_for(
-        provider.chat(prompt, response_schema=response_schema), timeout=max(1, timeout)
-    )
+    call = provider.chat(prompt, response_schema=response_schema)
+    return await asyncio.wait_for(_until_stopped(call) if is_watched() else call, timeout=max(1, timeout))
+
+
+async def _until_stopped(call: Coroutine[Any, Any, str]) -> str:
+    """The answer, unless somebody stops the step first; cancelling the call makes the provider hang up."""
+    task = asyncio.ensure_future(call)
+    try:
+        while not (await asyncio.wait({task}, timeout=POLL_SECONDS))[0]:
+            raise_if_stopped()
+        return task.result()
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.wait({task})
 
 
 def _run_model_chat(provider: Any, prompt: str, timeout: int) -> str:
@@ -1017,6 +1038,8 @@ def _call_model(call: _ModelCall, *, job: Mapping[str, Any], handoff_path: Path,
                     "stdout_path": stdout_path}
         return {"status": "SUCCEEDED", "error_code": None, "validation_status": "PASSED",
                 "usage_metadata": evidence, "result_summary": str(model_text), "stdout_path": stdout_path}
+    except StepStopped:
+        raise
     except (TimeoutError, asyncio.TimeoutError, FutureTimeout):
         return {"status": "TIMED_OUT", "error_code": "TIMED_OUT", "validation_status": "FAILED",
                 "usage_metadata": {"measured_execution": getattr(provider, "last_evidence", None)},
@@ -1115,9 +1138,14 @@ def _execute_routed_model_job(settings: Any, job_id: str, *, session_factory: An
         _event(session, job_id, str(job["project_id"]), "JOB_STARTED", {"deferred": True})
     handoff_path = Path(str(handoff))
     planned = _plan_model_call(job, settings=settings, timeout_seconds=int(job["timeout_seconds"]))
-    outcome = planned if isinstance(planned, dict) else _call_model(
-        planned, job=job, handoff_path=handoff_path, artifact_dir=handoff_path.parent
-    )
+    try:
+        outcome = planned if isinstance(planned, dict) else _call_model(
+            planned, job=job, handoff_path=handoff_path, artifact_dir=handoff_path.parent
+        )
+    except StepStopped as stopped:  # a cancelled job keeps its state; one the stopping server ran is queued again
+        with scope(settings) as session:
+            _release_fenced_claim(session, job, stopped.code)
+        raise
     stdout_path = outcome.get("stdout_path")
     with scope(settings) as session:
         lost = fence(session) if fence is not None else None

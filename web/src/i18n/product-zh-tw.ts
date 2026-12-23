@@ -102,6 +102,8 @@ export const productZhTW: Record<keyof typeof productEn, string> = {
   "work.run.cancel": "取消",
   "work.run.log": "進度紀錄",
   "work.run.running": "正在執行…",
+  "work.run.background": "伺服器會自行繼續這次執行。您可以關閉此頁，稍後再回來查看。",
+  "work.run.foreground": "只有在此頁開啟時，這次執行才會繼續。",
   "work.run.paused": "已暫停。按「繼續」以接續執行。",
   "work.run.cancelled": "執行已取消。",
   "work.evidence": "Evidence 證據",

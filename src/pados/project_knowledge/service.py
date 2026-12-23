@@ -27,7 +27,7 @@ from pados.corpus.operator_config import corpus_settings
 from pados.db.engine import bind_parent_deadline
 from pados.enterprise.classification import DataClassification
 from pados.logging_config import get_logger
-from pados.project_knowledge import documents, indexing, jobs, relationships, removal, staging
+from pados.project_knowledge import documents, exact, indexing, jobs, relationships, removal, staging
 from pados.project_knowledge.availability import (
     OperationalProjects,
     ProjectAuthority,
@@ -174,6 +174,13 @@ class KnowledgeService:
     def unit(self, project_id: str, document_id: str, version: int, number: int) -> dict[str, Any]:
         with self._scope(project_id) as (session, project):
             return documents.unit(session, project, documents.uuid_or_missing(document_id), version, number)
+
+    def exact_version(self, project_id: str, document_id: str, version: int) -> dict[str, Any]:
+        """One version with all its text (``exact``): the input of work that names this document."""
+        project, level = self._project(project_id)
+        with self._session() as session:
+            return _effective(exact.exact_version(session, project, documents.uuid_or_missing(document_id), version),
+                              level)
 
     def evidence(self, project_id: str, evidence_id: str) -> dict[str, Any]:
         project, level = self._project(project_id)
@@ -361,6 +368,13 @@ class KnowledgeService:
             pool, self._pool = self._pool, None
         if pool is not None:
             pool.close()
+
+    def dispose(self) -> None:
+        """Close the database connections of a service that only read (one job, one request)."""
+        with self._lock:
+            engine, self._engine = self._engine, None
+        if engine is not None:
+            engine.dispose()
 
     def stop(self) -> None:
         """The server ends: drop what waits, wait for nothing. ``mark_interrupted`` reports the open rows later."""

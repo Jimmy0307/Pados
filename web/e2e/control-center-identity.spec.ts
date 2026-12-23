@@ -1,5 +1,6 @@
 import { test, expect, type Page, type Request, type Route } from "@playwright/test";
 import { openAdvanced } from "./navigation";
+import { answerWork } from "./work-fixtures";
 
 // Mocked API: pairing this browser in the Control Center (docs/identity/UNIFIED_IDENTITY_SESSION_DESIGN.md §3).
 // After pairing, the token box is gone and a write carries the session's CSRF header and no control token; a
@@ -33,11 +34,7 @@ async function openControlCenter(page: Page, server: Server): Promise<void> {
     return route.fulfill({ json: { device_id: paired.device_id, device_label: paired.device_label, csrf_token: csrf,
       expires_at: paired.expires_at, idle_timeout_seconds: 7200 } });
   });
-  await page.route("**/control/work-requests", (route) => {
-    server.writes.push(route.request());
-    return server.workReply ? server.workReply(route)
-      : route.fulfill({ json: { status: "ok", work_request: { id: "wwwwwwww-0000-4000-8000-000000000003" } } });
-  });
+  await answerWork(page, projectId, server.writes, (route) => server.workReply?.(route));
   await page.goto("/operator.html");
   await openAdvanced(page);
 }
@@ -47,11 +44,11 @@ function nav(page: Page, name: string) {
 }
 
 async function fillWorkRequest(page: Page): Promise<void> {
-  await page.getByLabel("專案").selectOption(projectId);
+  await page.locator("select[name=project]").selectOption(projectId);
   await page.getByLabel("標題").fill("Check the docs links");
-  await page.getByLabel("所需能力").selectOption("RUN_STATIC_ANALYSIS");
+  await page.locator("select[name=work-kind]").selectOption("CHECK_LINKS");
   await page.getByLabel("要做什麼").fill("Run the markdown reference check on docs/.");
-  await page.getByRole("button", { name: "建立工作需求" }).click();
+  await page.getByRole("button", { name: "產生計畫", exact: true }).click();
 }
 
 test("a paired browser writes with its session and CSRF header, never the control token, and survives a reload", async ({ page }) => {
@@ -68,7 +65,7 @@ test("a paired browser writes with its session and CSRF header, never the contro
   expect(server.writes[0].postDataJSON()).toEqual({ pairing_code: "ABCDE-FGHJK", device_label: expect.any(String) });
 
   await fillWorkRequest(page);
-  await expect(page.getByText("已建立工作需求 wwwwwwww-0000-4000-8000-000000000003。")).toBeVisible();
+  await expect(page.getByTestId("work-plan")).toContainText("Check the docs links");
   const write = server.writes[1].headers();
   expect(write["x-pados-csrf"]).toBe(csrf);
   expect(write["x-pados-control-token"]).toBeUndefined();
@@ -95,11 +92,12 @@ test("an expired session is reported, not retried, and the person is asked to pa
   await nav(page, "新增工作需求").click();
   await expect(page.getByRole("button", { name: "登出", exact: true })).toBeVisible();
   await fillWorkRequest(page);
-  await expect(page.getByText(/未建立：這個瀏覽器的工作階段已過期/)).toBeVisible();
+  await expect(page.getByText("這個瀏覽器的工作階段已結束。請在上方重新配對。")).toBeVisible();
   await expect(page.getByRole("button", { name: "配對這個瀏覽器", exact: true })).toBeVisible();
   // A notice already on the page follows the language switch; the code stays, and nothing is sent again.
   await page.getByRole("button", { name: "English", exact: true }).click();
-  await expect(page.getByText(/Not created: This browser's session has expired.*\(SESSION_EXPIRED, request srv-1\)/)).toBeVisible();
+  await expect(page.getByTestId("work-compose").getByText("SESSION_EXPIRED")).toHaveCount(1);
+  await expect(page.getByTestId("work-compose")).toContainText("srv-1");
   await expect(page.getByRole("button", { name: "Pair this browser", exact: true })).toBeVisible();
   expect(server.writes).toHaveLength(1);
 });
@@ -113,7 +111,7 @@ test("with pairing off, the control token box is offered as before, with how to 
   await page.locator("input[name=control-token]").fill("synthetic-control-value");
   await page.getByRole("button", { name: "使用 token" }).click();
   await fillWorkRequest(page);
-  await expect(page.getByText("已建立工作需求 wwwwwwww-0000-4000-8000-000000000003。")).toBeVisible();
+  await expect(page.getByTestId("work-plan")).toContainText("Check the docs links");
   expect(server.writes[0].headers()["x-pados-control-token"]).toBe("synthetic-control-value");
   expect(server.writes[0].headers()["x-pados-csrf"]).toBeUndefined();
 });

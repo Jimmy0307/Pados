@@ -17,11 +17,11 @@ import type { Page } from "./navigation";
 import { OperationsPage } from "./operations-page";
 import {
   ActivityPage, ApprovalsSurface, DashboardPage, DatabasePage, DecisionInboxPage, MissionControlPage,
-  RegisteredProjectsPage, SystemPage, WorkRequestSurface, type WriteAccess,
+  RegisteredProjectsPage, SystemPage, type WriteAccess,
 } from "./overview-pages";
 import { Header } from "./overview-parts";
 import { ProjectsPage } from "./product-projects";
-import { WorkPage } from "./product-work";
+import { WorkPage, type ShownWork } from "./product-work";
 import { ProvidersPage } from "./providers-page";
 import { RecoveryPage } from "./recovery-page";
 import { ResourcesPage } from "./resources-page";
@@ -40,6 +40,7 @@ export type WorkDraft = { title: string; text: string };
 export type PageProps = {
   access: WriteAccess; route: Route; visit: number; go: Go; draft: WorkDraft | null;
   openWork: (project: string, run?: string, draft?: WorkDraft) => void;
+  openRequest: (project: string, request: string) => void;
   openGoal: (project: string, goal: string, task?: string) => void;
   review: (approval: string) => void;
 };
@@ -52,10 +53,10 @@ function Goals({ access, route, go, openWork }: PageProps): ReactElement {
 }
 
 function Work({ access, route, visit, go, draft }: PageProps): ReactElement {
-  // The run that the page itself started is written into the address, so that a reload shows it again.
-  const onRun = (run: string | null, project: string | null): void => { go({ page: "workloop", project: project ?? route.project, run: run ?? undefined }, { replace: true, force: true }); };
-  return <WorkPage key={visit} auth={access.auth} onSessionLost={access.onSessionLost} initialProjectId={route.project ?? null} resumeLoopId={route.run ?? null} initialDraft={draft}
-    onRun={onRun} onOpenProject={(project) => { go({ page: "product", project }); }} />;
+  // The request or run that the page itself opened is written into the address, so that a reload shows it again.
+  const onShown = ({ run, request, project }: ShownWork): void => { go({ page: "workloop", project: project ?? route.project, run, request }, { replace: true, force: true }); };
+  return <WorkPage key={visit} auth={access.auth} onSessionLost={access.onSessionLost} initialProjectId={route.project ?? null} resumeLoopId={route.run ?? null} resumeRequestId={route.request ?? null} initialDraft={draft}
+    pairingOffered={access.pairingOffered} onShown={onShown} onOpenProject={(project) => { go({ page: "product", project }); }} />;
 }
 
 function WorkMap({ access, route, go, openWork, openGoal, memory, onMemory }: PageProps & { memory: MapMemory; onMemory: (memory: MapMemory) => void }): ReactElement {
@@ -69,7 +70,7 @@ function WorkMap({ access, route, go, openWork, openGoal, memory, onMemory }: Pa
 
 export function PageContent(props: ContentProps): ReactElement {
   const t = useT();
-  const { access, route, go, openWork, openGoal, review, identity, controlValue, onControlValue } = props;
+  const { access, route, go, openWork, openRequest, openGoal, review, identity, controlValue, onControlValue } = props;
   // 工作心智圖: expanded nodes, the selection and the view mode live in page memory for this visit only.
   const [map, setMap] = useState<MapMemory>(EMPTY_MEMORY);
   const shared = { auth: access.auth, onSessionLost: access.onSessionLost };
@@ -81,12 +82,12 @@ export function PageContent(props: ContentProps): ReactElement {
     search: () => <SearchPage {...shared} onOpenGoal={openGoal} onOpenRun={openWork} onOpenProject={(project) => { go({ page: "product", project }); }}
       onOpenKnowledge={(project) => { go({ page: "knowledge", project }); }} onOpenMemory={page("memory")} />,
     goals: () => <Goals {...props} />,
-    product: () => <ProjectsPage {...shared} selected={route.project ?? null} onSelect={(project) => { go({ page: "product", project: project ?? undefined }); }} onOpenWork={openWork} />,
+    product: () => <ProjectsPage {...shared} selected={route.project ?? null} onSelect={(project) => { go({ page: "product", project: project ?? undefined }); }} onOpenWork={openWork} onOpenRequest={openRequest} />,
     workmap: () => <WorkMap {...props} memory={map} onMemory={setMap} />,
-    decisions: () => <DecisionsPage {...shared} onOpenGoal={openGoal} onReview={review} onRecovery={page("recovery")} />,
+    decisions: () => <DecisionsPage {...shared} onOpenGoal={openGoal} onReview={review} onRecovery={page("recovery")} onOpenRequest={openRequest} />,
     workloop: () => <Work {...props} />,
-    monitor: () => <MonitorPage {...shared} onOpenRun={openWork} onOpenGoal={openGoal} />,
-    recovery: () => <RecoveryPage {...shared} onOpenRun={openWork} onOpenGoal={openGoal} onNewRequest={(project) => openWork(project)} />,
+    monitor: () => <MonitorPage {...shared} onOpenRequest={openRequest} onOpenRun={openWork} onOpenGoal={openGoal} />,
+    recovery: () => <RecoveryPage {...shared} onOpenRun={openWork} onOpenGoal={openGoal} onNewRequest={(project) => openWork(project)} onOpenRequest={openRequest} />,
     chat: () => <ChatPage {...shared} onOpenWork={openWork} onOpenModels={page("models")} />,
     knowledge: () => <KnowledgePage {...shared} selected={route.project ?? null} onSelect={(project) => { go({ page: "knowledge", project: project ?? undefined }); }}
       document={route.document ?? null} onDocument={(document) => { go({ page: "knowledge", project: route.project, document: document ?? undefined }, { replace: true, force: true }); }} />,
@@ -106,7 +107,7 @@ export function PageContent(props: ContentProps): ReactElement {
     system: () => <SystemPage />,
     inbox: () => <DecisionInboxPage onReview={review} />,
     approvals: () => <ApprovalsSurface access={access} focus={route.approval ?? null} />,
-    work: () => <WorkRequestSurface access={access} />,
+    work: () => <WorkPage key={props.visit} {...access} initialProjectId={null} resumeLoopId={null} onOpenProject={(project) => { go({ page: "product", project }); }} />,
     projects: () => <RegisteredProjectsPage />,
     database: () => <DatabasePage />,
     corpus: () => <CorpusOperator auth={access.auth} loadingSession={identity.view.phase === "loading"} onPair={page("identity")} />,

@@ -281,13 +281,13 @@ def test_cr04_sc07_build_and_attest_jobs_are_separated() -> None:
     "python -m pip wheel . --no-deps -w dist",
 ])
 def test_cr04_sc07_unpinned_tool_installs_are_refused(run: str) -> None:
-    assert PolicyCode.UNPINNED_TOOL_INSTALL in codes(_replace("python -m pytest -q", run))
+    assert PolicyCode.UNPINNED_TOOL_INSTALL in codes(_replace("python -m pytest -q", f"'{run}'"))
 
 
 def test_cr04_sc07_locked_installs_are_accepted() -> None:
-    text = _replace("python -m pytest -q", "python -m pip install --require-hashes --only-binary=:all: -r "
+    text = _replace("python -m pytest -q", "'python -m pip install --require-hashes --only-binary=:all: -r "
                                            "requirements-ci.lock && python -m pip install --no-deps "
-                                           "--no-build-isolation -e . && python -m build --no-isolation && npm ci")
+                                           "--no-build-isolation -e . && python -m build --no-isolation && npm ci'")
     assert PolicyCode.UNPINNED_TOOL_INSTALL not in codes(text)
 
 

@@ -55,5 +55,5 @@ Loop governance must define maximum iterations, replans, worker failures, contex
 - P6.8 Obsidian Control Surface: project cards, portfolio command center, Goal/Plan/Progress display, approval controls, SQL-to-Markdown projection, Canvas regeneration.
 - P6.9 Worker Router: Ollama adapter, Claude Code runtime adapter, Codex CLI adapter, capability routing, context budget, timeout, retry, isolation, worktree governance, usage logging.
 - P6.10 Deterministic Task Loop: plan, execute, verify, repair, stop with limits and stop policy.
-- P6.11 Project Goal Loop: persistent Goal, versioned Plan, multiple task loops, acceptance criteria, evidence aggregation, replanning, escalation.
+- P6.11 Project Goal Loop: persistent Goal, versioned Plan, multiple task loops, acceptance criteria, evidence aggregation, replanning, escalation. Delivered for the product as goal plans (`pados.work_management`) that a person approves and `pados.step_driver` steps. `ProjectControllerService.run_cycle` keeps its tests but has no product caller: it runs on its own `project_tasks`, so using it as well would give one goal two executors. A person closes a goal.
 - P6.12 Portfolio Loop: cross-project priority, stale project detection, deadline/dependency/resource conflicts, today plan, executive summary, decision queue.

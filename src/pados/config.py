@@ -13,7 +13,7 @@ from pados.owner_settings import DEFAULT_FILE, FILE_VARIABLE, stored_values
 
 OPERATIONAL_DATABASE_DEFAULT = "pados_local_runtime"
 CORPUS_DATABASE_DEFAULT = "pados_corpus_runtime"
-OPERATIONAL_REVISION_DEFAULT = "20261224_0025_planning"
+OPERATIONAL_REVISION_DEFAULT = "20261224_0026"
 CORPUS_REVISION_DEFAULT = "20261223_0021"
 EXCLUDED_REVISION_DEFAULT = "20260730_0012"
 IDENTITY_ALLOWED_ORIGINS_DEFAULT = (
@@ -149,6 +149,9 @@ class Settings(BaseSettings):
     control_request_max_bytes: int = Field(default=8192, alias="PADOS_CONTROL_REQUEST_MAX_BYTES")
     # How long an approved WORK_ROUTE approval may authorize new work (RC2 SEC-4); 5 minutes to 7 days.
     approval_ttl_seconds: int = Field(default=86400, ge=300, le=604800, alias="PADOS_APPROVAL_TTL_SECONDS")
+    # Runs a person started go on in the server without an open page (pados.step_driver). Off: the page steps them.
+    step_driver_enabled: bool = Field(default=True, alias="PADOS_STEP_DRIVER_ENABLED")
+    step_driver_workers: int = Field(default=2, ge=1, le=8, alias="PADOS_STEP_DRIVER_WORKERS")
     product_workspace_root: str = Field(default="", alias="PADOS_PRODUCT_WORKSPACE_ROOT")
     product_object_root: str = Field(default="", alias="PADOS_PRODUCT_OBJECT_ROOT")
     # Optional storage policy document (pados.lifecycle.storage_policy: budget, warning fractions, retention windows)

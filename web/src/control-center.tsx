@@ -64,6 +64,7 @@ function usePageProps(state: RouteState, access: PageProps["access"]): PageProps
     if (go({ page: "workloop", project, run })) setDraft(words ? { visit: visit + 1, words } : null);
   };
   return { access, route, visit, go, openWork, draft: draft?.visit === visit ? draft.words : null,
+    openRequest: (project, request) => { go({ page: "workloop", project, request }); },
     openGoal: (project, goal, task) => { go({ page: "goals", project, goal, task }); },
     review: (approval) => { go({ page: "approvals", approval }); } };
 }
@@ -80,7 +81,7 @@ export function ControlCenter(): ReactElement {
   usePageArrival(main, state);
   const open = (next: Page): boolean => state.go({ page: next, project: PROJECT_PAGES.has(next) ? lastProject : undefined });
   const current = state.route.page;
-  // Every other page only reads, but its reads need the same session or token: offer pairing there until one exists.
+  // Every other page only reads, but its reads need the same session or token, so offer pairing there until one exists.
   const offerAccess = CONTROL_PAGES.has(current) || (current !== "identity" && !hasControlAuth(auth));
   const reads = useMemo(() => ({ auth, onSessionLost: identity.sessionLost }), [auth, identity.sessionLost]);
   return <div className="app-shell">

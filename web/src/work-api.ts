@@ -3,7 +3,7 @@
 // now, so a page never shows a state it computed itself.
 import { controlRequest } from "./control-actions";
 import type { ControlAuth } from "./control-auth";
-import type { DecisionItem, FactoryRun, FactoryRunDetail, Goal, GoalMapData, GoalPage, GoalText, RecoveryItem, RunAction, RunsView, SettingsView, TaskText } from "./work-types";
+import type { DecisionItem, FactoryRun, FactoryRunDetail, Goal, GoalMapData, GoalOutcome, GoalPage, GoalText, RecoveryItem, RunAction, RunsView, SettingsView, TaskText } from "./work-types";
 
 type Fetcher = typeof fetch | undefined;
 const id = (value: string): string => encodeURIComponent(value);
@@ -21,6 +21,7 @@ export type GoalClient = {
   edit: (text: GoalText, expectedHash: string) => Promise<GoalPage>;
   confirm: (expectedHash: string) => Promise<GoalPage>;
   archive: (expectedHash: string) => Promise<GoalPage>;
+  achieve: (expectedHash: string, outcome: GoalOutcome, note: string, openWorkSeen: boolean) => Promise<GoalPage>;
   addTask: (text: TaskText, parentId: string | null, key: string) => Promise<GoalPage>;
   editTask: (taskId: string, text: TaskText, revision: number) => Promise<GoalPage>;
   moveTask: (taskId: string, parentId: string | null, position: number, revision: number) => Promise<GoalPage>;
@@ -43,6 +44,7 @@ export function goalClient(auth: ControlAuth, projectId: string, goalId: string,
     edit: (text, expectedHash) => post(`${root}/edit`, { ...text, expected_hash: expectedHash }),
     confirm: (expectedHash) => post(`${root}/confirm`, { expected_hash: expectedHash }),
     archive: (expectedHash) => post(`${root}/archive`, { expected_hash: expectedHash }),
+    achieve: (expectedHash, outcome, note, openWorkSeen) => post(`${root}/achieve`, { expected_hash: expectedHash, outcome, note, open_work_seen: openWorkSeen }),
     addTask: (text, parentId, key) => post(`${root}/tasks`, { ...text, parent_id: parentId, idempotency_key: key }),
     editTask: (taskId, text, revision) => post(task(taskId, "edit"), { ...text, expected_revision: revision }),
     moveTask: (taskId, parentId, position, revision) => post(task(taskId, "move"), { parent_id: parentId, position, expected_revision: revision }),

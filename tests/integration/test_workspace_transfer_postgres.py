@@ -75,6 +75,21 @@ def test_a_plan_goes_out_and_into_another_project_and_is_the_same_there(desk: De
     assert page["status"] == "DRAFT" and all(card["state"] != "DONE" for card in page["tasks"])
 
 
+def test_a_kind_this_installation_lacks_is_named_and_left_for_a_person(desk: Desk, tmp_path: Path) -> None:
+    desk.add("Check links")
+    document = copy.deepcopy(exported(desk))
+    document["goals"][0]["tasks"][0]["work_kind"] = "FROM_ANOTHER_VERSION"
+    target = another(desk, tmp_path, "Target")
+    assert preview(target, document)["goals"][0]["tasks_without_kind"] == 1
+    bring_in(target, document)
+    assert exported(target)["goals"][-1]["tasks"][0]["work_kind"] is None
+
+
+def test_inputs_go_with_a_task_but_never_a_document_of_this_installation() -> None:
+    row = {"work_kind": "SUMMARIZE", "work_inputs": {"documents": [{"document_id": "d", "version": 1}], "other": "x"}}
+    assert transfer._portable_inputs(row) == {}
+
+
 def test_the_file_holds_no_id_state_report_or_run(desk: Desk) -> None:
     filled(desk)
     shown = str(exported(desk))

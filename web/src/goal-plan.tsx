@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // From the goal's tasks to a governed run: what a plan would contain, submit, approve, start, and the plans made so far.
 // A submitted plan is a frozen copy: editing tasks afterwards never changes it, it only makes a new revision possible.
-import { useState, type ReactElement } from "react";
+import { useContext, useState, type ReactElement } from "react";
 import type { ControlAuth } from "./control-auth";
 import { authDescription } from "./control-auth";
-import { useT } from "./i18n";
+import { LocaleContext, useT } from "./i18n";
 import { useFormatDate } from "./i18n/page-locale";
 import { decide } from "./product-api";
 import { RequestKeys } from "./product-flow";
 import { Chip, Section } from "./product-ui";
 import type { GoalClient } from "./work-api";
+import { labelText } from "./work-kinds";
 import type { GoalPage, GoalPlan, LeftOut, PlanStep, Task } from "./work-types";
 import { codeText, refusalText, useAction, WorkFailed } from "./work-ui";
 
@@ -17,9 +18,10 @@ type StepListProps = { steps: readonly PlanStep[]; leftOut: readonly LeftOut[]; 
 
 export function PlanSteps({ steps, leftOut, tasks = [] }: StepListProps): ReactElement {
   const t = useT();
+  const locale = useContext(LocaleContext);
   const titleOf = (id: string): string => tasks.find((task) => task.id === id)?.title ?? leftOut.find((item) => item.task_id === id)?.title ?? id;
   return <>
-    <ol className="product-steps" data-testid="plan-steps">{steps.map((step) => <li key={step.sequence} value={step.sequence}>{step.title} <small className="control-muted">{t(`task.kind.${step.work_kind}`)}</small>
+    <ol className="product-steps" data-testid="plan-steps">{steps.map((step) => <li key={step.sequence} value={step.sequence}>{step.title} <small className="control-muted">{step.kind_label ? labelText(step.kind_label, locale) : codeText(t, "task.kind", step.work_kind)}</small>
       {step.status && <> <Chip value={step.status} /></>}</li>)}</ol>
     {leftOut.length > 0 && <div data-testid="plan-left-out"><p className="control-muted">{t("plan.leftOut")}</p><ul className="map-plain">{leftOut.map((item) => <li key={item.task_id}>{item.title} · {codeText(t, "plan.reason", item.reason)}
       {item.waiting_for.length > 0 && <> ({t("list.names", { names: item.waiting_for.map(titleOf) })})</>}</li>)}</ul></div>}

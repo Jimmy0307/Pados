@@ -15,7 +15,7 @@ def tasks_of(session: Session, goal_ids: Sequence[str], *, archived: bool = Fals
     """The tasks of the goals with these first-version ids, in the order a person sees within each goal."""
     clause = "" if archived else " AND archived_at IS NULL"
     return rows(session, "SELECT id::text AS id, project_goal_id::text AS goal_id, parent_id::text AS parent_id, title, "
-                "description, acceptance_criteria, work_kind, position, revision, reported_done_at, archived_at, "
+                "description, acceptance_criteria, work_kind, work_inputs, position, revision, reported_done_at, archived_at, "
                 "content_hash, created_at, updated_at, start_date, due_date, priority, milestone_id::text AS milestone_id, "
                 f"owner_label FROM project_task_drafts WHERE project_goal_id = ANY(CAST(:goals AS uuid[])){clause} "
                 "ORDER BY position, created_at, id", {"goals": list(goal_ids)}) if goal_ids else []

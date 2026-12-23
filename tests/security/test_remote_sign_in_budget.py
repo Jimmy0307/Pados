@@ -21,19 +21,19 @@ class _Clock:
 def test_the_budget_of_one_address_and_actor_refills_with_the_window() -> None:
     clock = _Clock()
     budget = SignInBudget(clock=clock)
-    assert [budget.failed("10.0.0.1", "owner") for _ in range(10)] == [False] * 9 + [True]
-    assert budget.retry_after("10.0.0.1", "owner") is not None
-    assert budget.retry_after("10.0.0.1", "other") is None
-    assert budget.retry_after("10.0.0.2", "owner") is None  # the owner's own device is not locked out
+    assert [budget.failed("192.0.2.1", "owner") for _ in range(10)] == [False] * 9 + [True]
+    assert budget.retry_after("192.0.2.1", "owner") is not None
+    assert budget.retry_after("192.0.2.1", "other") is None
+    assert budget.retry_after("192.0.2.2", "owner") is None  # the owner's own device is not locked out
     clock.now += 301
-    assert budget.retry_after("10.0.0.1", "owner") is None
+    assert budget.retry_after("192.0.2.1", "owner") is None
 
 
 def test_trying_many_names_uses_up_the_budget_of_the_address() -> None:
     budget = SignInBudget(clock=_Clock())
     for number in range(40):
-        budget.failed("10.0.0.1", f"name-{number}")
-    assert budget.retry_after("10.0.0.1", "never-tried") is not None
+        budget.failed("192.0.2.1", f"name-{number}")
+    assert budget.retry_after("192.0.2.1", "never-tried") is not None
 
 
 def test_memory_is_bounded() -> None:

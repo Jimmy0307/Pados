@@ -47,5 +47,5 @@ export type SearchHit = { id: string; project_id: string; project_name: string; 
 export type SearchAnswer = { query: string; groups: Record<SearchKind, SearchHit[]>; more: SearchKind[]; unavailable: Partial<Record<SearchKind, string>> };
 
 export type PlanFile = Record<string, unknown>;
-export type ImportedGoal = { objective: string; tasks: number; dependencies: number; same_name_exists: boolean };
+export type ImportedGoal = { objective: string; tasks: number; dependencies: number; tasks_without_kind?: number; same_name_exists: boolean };
 export type ImportPreview = { goals: ImportedGoal[]; milestones_new: number; milestones_reused: number; digest: string; source_project: string; left_out: { links_to_other_goals: number; closed_goals: number } };

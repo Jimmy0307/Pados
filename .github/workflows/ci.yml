@@ -51,7 +51,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install locked dependencies
-        run: python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.lock && python -m pip install --no-deps --no-build-isolation -e . && python -m pip check
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.lock && python -m pip install --no-deps --no-build-isolation -e . && python -m pip check
       - name: CI authority boundary policy
         run: python scripts/release/ci_policy_check.py ci-policy.json
       - name: Ruff
@@ -176,7 +177,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install locked dependencies
-        run: python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.lock && python -m pip install --no-deps --no-build-isolation -e . && python -m pip check
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.lock && python -m pip install --no-deps --no-build-isolation -e . && python -m pip check
       - name: Windows-native suites
         run: python -m pytest -q tests/platform tests/consolidation tests/enterprise tests/compute_node tests/productization tests/release_supply_chain
       # Lifecycle (incl. storage flexibility and storage accounting), advisory learning and security hardening on
@@ -229,6 +231,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install locked dependencies
-        run: python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.lock && python -m pip install --no-deps --no-build-isolation -e . && python -m pip check
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.lock && python -m pip install --no-deps --no-build-isolation -e . && python -m pip check
       - name: Static and contract checks
         run: ruff check src tests && mypy src && python -m pytest -q tests/compute_node tests/enterprise tests/productization tests/release_supply_chain

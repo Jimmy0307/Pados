@@ -21,12 +21,12 @@ import { Blocked, Chip, Completed, Disabled, Empty, Failed, Loading, MarkdownPre
 import { CapabilityLabel, EventName, ServerText, statusText } from "./status-label";
 
 type Access = { auth: ControlAuth; onSessionLost?: (error: unknown) => void };
-type Navigation = { selected: string | null; onSelect: (projectId: string | null) => void; onOpenWork: (projectId: string, loopId?: string) => void };
+type Navigation = { selected: string | null; onSelect: (projectId: string | null) => void; onOpenWork: (projectId: string, loopId?: string) => void; onOpenRequest: (projectId: string, requestId: string) => void };
 
-export function ProjectsPage({ auth, onSessionLost, selected, onSelect, onOpenWork }: Access & Navigation): ReactElement {
+export function ProjectsPage({ auth, onSessionLost, selected, onSelect, onOpenWork, onOpenRequest }: Access & Navigation): ReactElement {
   const t = useT();
   if (!hasControlAuth(auth)) return <Disabled reason={t("auth.required")} />;
-  if (selected) return <ProjectDetail auth={auth} onSessionLost={onSessionLost} projectId={selected} onBack={() => onSelect(null)} onOpenWork={onOpenWork} />;
+  if (selected) return <ProjectDetail auth={auth} onSessionLost={onSessionLost} projectId={selected} onBack={() => onSelect(null)} onOpenWork={onOpenWork} onOpenRequest={onOpenRequest} />;
   return <ProjectList auth={auth} onSessionLost={onSessionLost} onSelect={onSelect} />;
 }
 
@@ -88,7 +88,7 @@ function CreateProject({ auth, onSessionLost, onCreated }: Access & { onCreated:
   </Section>;
 }
 
-function ProjectDetail({ auth, onSessionLost, projectId, onBack, onOpenWork }: Access & { projectId: string; onBack: () => void; onOpenWork: (projectId: string, loopId?: string) => void }): ReactElement {
+function ProjectDetail({ auth, onSessionLost, projectId, onBack, onOpenWork, onOpenRequest }: Access & Pick<Navigation, "onOpenRequest"> & { projectId: string; onBack: () => void; onOpenWork: (projectId: string, loopId?: string) => void }): ReactElement {
   const t = useT();
   const work = useLoad(() => projectWork(auth, projectId), [auth, projectId], onSessionLost);
   const project = work.data?.project;
@@ -101,14 +101,14 @@ function ProjectDetail({ auth, onSessionLost, projectId, onBack, onOpenWork }: A
       <button className="control-button product-primary" type="button" onClick={() => onOpenWork(projectId)}>{t("projects.ask")}</button></div>
     {work.loading && !work.data && <Loading />}
     {Boolean(work.error) && <Failed error={work.error} onRetry={work.reload} />}
-    {work.data && <WorkSummary work={work.data} onOpenRun={(loopId) => onOpenWork(projectId, loopId)} />}
+    {work.data && <WorkSummary work={work.data} onOpenRun={(loopId) => onOpenWork(projectId, loopId)} onOpenRequest={(requestId) => onOpenRequest(projectId, requestId)} />}
     <Documents auth={auth} onSessionLost={onSessionLost} projectId={projectId} onSaved={work.reload} />
     {project && <ProjectTools auth={auth} onSessionLost={onSessionLost} project={project} onChanged={work.reload} />}
     {work.data && <Knowledge auth={auth} projectId={projectId} work={work.data} />}
   </>;
 }
 
-function WorkSummary({ work, onOpenRun }: { work: ProjectWork; onOpenRun: (loopId: string) => void }): ReactElement {
+function WorkSummary({ work, onOpenRun, onOpenRequest }: { work: ProjectWork; onOpenRequest: (requestId: string) => void; onOpenRun: (loopId: string) => void }): ReactElement {
   const t = useT();
   const stepsByGoal = new Map(work.plans.map((plan) => [plan.task_goal_id, plan]));
   return <div className="product-grid">
@@ -119,6 +119,11 @@ function WorkSummary({ work, onOpenRun }: { work: ProjectWork; onOpenRun: (loopI
           {plan?.steps.map((step) => <small key={step.sequence}>{step.sequence}. {step.title} · <CapabilityLabel id={step.required_capability} />{step.command_id && <> · <code>{step.command_id}</code></>} · {t("work.plan.risk")} {statusText(t, step.risk_level)} · <Chip value={step.status} /></small>)}</div>
           <Chip value={goal.status} /></div>;
       })}
+    </Section>
+    <Section title={t("requests.title")} testId="project-requests">
+      {work.work_requests.length === 0 ? <Empty messageKey="requests.empty" /> : work.work_requests.map((request) => <div className="control-row product-row" key={request.id}>
+        <div><strong>{request.title}</strong><small>{formatDate(request.created_at)}</small></div>
+        <button className="control-button" type="button" onClick={() => onOpenRequest(request.id)}>{t("request.open")}</button></div>)}
     </Section>
     <Section title={t("project.history")} testId="project-history">
       {work.loops.length === 0 ? <Empty messageKey="project.history.empty" /> : work.loops.map((loop) => <div className="control-row product-row" key={loop.id}>

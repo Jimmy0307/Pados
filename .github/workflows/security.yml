@@ -131,7 +131,8 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install locked dependencies
-        run: python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.lock && python -m pip install --no-deps --no-build-isolation -e . && python -m pip check
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.lock && python -m pip install --no-deps --no-build-isolation -e . && python -m pip check
       - name: Repository secret scan (values are never printed)
         run: python scripts/release/secret_scan.py secret-scan.json
       - name: CI authority boundary policy
@@ -154,7 +155,8 @@ jobs:
       - name: Hash-checked locks match the pins
         run: python scripts/release/hashed_lock.py --check
       - name: Install pip-audit (hash-checked)
-        run: python -m pip install --require-hashes --only-binary=:all: -r scripts/release/audit-requirements.lock
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r scripts/release/audit-requirements.lock
       # The locks are only read: nothing in them is installed here. A known vulnerability fails the job; the fix is a
       # version bump, never an ignore flag.
       - name: Audit the shipped wheels, the development lock and the audit tool

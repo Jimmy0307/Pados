@@ -14,6 +14,7 @@ from pados.work_management.actions import TERMINAL, cause_code, job_actions, loo
 from pados.work_management.common import rows
 
 RUNS_MAX = 100
+STARTED_BY = "control-api"  # the owner the start route records; ``pados.step_driver`` steps only these
 SILENT_SECONDS = 600  # twice the loop lease: whoever stepped it is gone
 
 _LOOPS = """
@@ -24,7 +25,8 @@ _LOOPS = """
            a.last_activity_at, EXTRACT(EPOCH FROM (now() - a.last_activity_at))::bigint AS silent_seconds,
            i.decision_reason, i.iteration_status, i.job_id, i.job_status, i.job_error, i.worker_type,
            s.steps_total, s.steps_passed, c.sequence AS step_sequence, c.title AS step_title, c.status AS step_status,
-           pg.goal_id
+           l.request_id::text AS request_id, pg.goal_id, (SELECT payload_json->>'owner' FROM task_loop_events WHERE loop_id = l.id
+             AND event_type = 'LOOP_STARTED' ORDER BY sequence_number DESC LIMIT 1) AS started_by
     FROM task_loops l
     JOIN projects p ON p.id = l.project_id
     JOIN task_goals g ON g.id = l.task_goal_id
@@ -52,7 +54,7 @@ _LOOPS = """
              a.last_activity_at DESC LIMIT :limit"""
 
 _JOBS = """
-    SELECT j.id::text AS id, j.project_id::text AS project_id, p.name AS project_name, r.title AS objective, j.status,
+    SELECT j.id::text AS id, j.request_id::text AS request_id, j.project_id::text AS project_id, p.name AS project_name, r.title AS objective, j.status,
            j.capability_id, j.worker_type, j.error_code, j.validation_status, j.queued_at AS created_at, j.started_at,
            j.completed_at, j.timeout_seconds,
            EXTRACT(EPOCH FROM (COALESCE(j.completed_at, now()) - COALESCE(j.started_at, j.queued_at)))::bigint
@@ -71,20 +73,32 @@ def _reason(row: dict[str, Any]) -> str | None:
     return redact(str(value))[:300] if value else None
 
 
-def loop_view(row: dict[str, Any]) -> dict[str, Any]:
-    status = str(row["status"])
+def _driving(row: dict[str, Any], driver: dict[str, Any] | None) -> dict[str, Any] | None:
+    """What this server's step driver does with a running loop; None when somebody else has to step it."""
+    if driver is None or not driver["drives"] or row["status"] != "RUNNING" \
+            or row.get("started_by") not in {None, STARTED_BY}:
+        return None
+    known = next((item for item in driver["loops"] if item["loop_id"] == str(row["id"])), None)
+    return {key: known[key] for key in ("state", "failures", "code")} if known \
+        else {"state": "WAITING", "failures": 0, "code": None}
+
+
+def loop_view(row: dict[str, Any], driver: dict[str, Any] | None = None) -> dict[str, Any]:
+    status, driven = str(row["status"]), _driving(row, driver)
     stale = status == "RUNNING" and int(row["silent_seconds"] or 0) > SILENT_SECONDS
     troubled = status not in {"READY", "RUNNING", "VALIDATING", "COMPLETED", "CANCELLED"}
     reason = _reason(row) if troubled else None
     code = cause_code(status, reason, row["job_error"]) if troubled else ("RUN_IS_SILENT" if stale else None)
+    actions = loop_actions(str(row["id"]), status, code=code or "", stale=stale)
+    if driven is not None:  # the server steps it; a second stepper would only get in its way
+        actions = [action for action in actions if action["id"] != "step"]
     step = None if row["step_sequence"] is None else {
         "sequence": row["step_sequence"], "title": row["step_title"], "status": row["step_status"]}
-    keep = ("id", "project_id", "project_name", "objective", "status", "goal_id", "current_iteration",
+    keep = ("id", "project_id", "project_name", "objective", "status", "goal_id", "request_id", "current_iteration",
             "max_iterations", "steps_total", "steps_passed", "created_at", "started_at", "completed_at",
             "elapsed_seconds", "last_activity_at", "silent_seconds", "job_id", "job_status", "worker_type")
     return {"kind": "LOOP", **{key: row[key] for key in keep}, "step": step, "stale": stale,
-            "finished": status in TERMINAL, "code": code, "reason": reason,
-            "actions": loop_actions(str(row["id"]), status, code=code or "", stale=stale)}
+            "finished": status in TERMINAL, "code": code, "reason": reason, "driven": driven, "actions": actions}
 
 
 def job_view(row: dict[str, Any]) -> dict[str, Any]:
@@ -95,9 +109,11 @@ def job_view(row: dict[str, Any]) -> dict[str, Any]:
             "job_id": row["id"], "job_status": status, "actions": job_actions(str(row["id"]), status)}
 
 
-def list_runs(session: Session, project_id: str | None = None) -> dict[str, Any]:
+def list_runs(session: Session, project_id: str | None = None, *,
+              driver: dict[str, Any] | None = None) -> dict[str, Any]:
+    """``driver`` is what this server's step driver says about itself (``pados.step_driver``)."""
     values = {"project": project_id, "limit": RUNS_MAX}
     loops, jobs = rows(session, _LOOPS, values), rows(session, _JOBS, values)
     return {"projection": "pados.work.runs.v1", "authority": "PROJECTION_ONLY",
-            "loops": [loop_view(row) for row in loops], "jobs": [job_view(row) for row in jobs],
-            "truncated": len(loops) >= RUNS_MAX or len(jobs) >= RUNS_MAX, "silent_after_seconds": SILENT_SECONDS}
+            "loops": [loop_view(row, driver) for row in loops], "jobs": [job_view(row) for row in jobs],
+            "driver": driver, "truncated": len(loops) >= RUNS_MAX or len(jobs) >= RUNS_MAX, "silent_after_seconds": SILENT_SECONDS}

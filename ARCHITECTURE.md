@@ -149,7 +149,7 @@ keeps one home:
 | Fact | Home |
 | --- | --- |
 | Goal, its versions and history | `project_goals`, `project_goal_events` |
-| Editable tasks and dependencies | `project_task_drafts`, `project_task_draft_dependencies` (migration `20261223_0024`); drafts, never execution state |
+| Editable tasks and dependencies | `project_task_drafts`, `project_task_draft_dependencies` (migrations `20261223_0024`, `20261224_0026`); drafts, never execution state |
 | Dates, priority, milestones, links between goals | Columns of `project_task_drafts`, `project_milestones`, `project_goal_schedules`, `project_item_links` (migration `20261224_0025_planning`); a link can only make a task wait |
 | Plan | `project_plans`: a frozen copy of the drafts, approved through the existing WORK_ROUTE approval |
 | Execution | The TaskLoop tables; a task's state is computed from them and is never stored |

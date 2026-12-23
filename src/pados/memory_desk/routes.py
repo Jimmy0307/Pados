@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from pados.control.security import CONTROL_TOKEN_HEADER
 from pados.memory_desk import accepted_results, changes, reads
-from pados.work_management.routes import run
+from pados.work_management.http import run
 
 SessionFactory = Callable[[Any], AbstractContextManager[Session]]
 BASE = "/control/projects/{project_id}/memory"

@@ -29,6 +29,8 @@ from sqlalchemy.orm import Session
 from pados.control import service as control_service
 from pados.control.product_projects import project_view
 from pados.project_goal.repository import stable_hash
+from pados.work_kinds import registry
+from pados.work_kinds.contract import FieldKind
 from pados.work_management import goals as goal_service
 from pados.work_management import planning, tasks
 from pados.work_management.common import WorkRefused, require_live_project, rows
@@ -57,7 +59,8 @@ class FileTask(_Part):
     title: str = Field(max_length=1000)
     description: str = Field(default="", max_length=10_000)
     acceptance_criteria: list[str] = Field(default_factory=list, max_length=100)
-    work_kind: tasks.WorkKind | None = None
+    work_kind: str | None = Field(default=None, max_length=40)
+    work_inputs: dict[str, Any] = Field(default_factory=dict)  # without documents: those belong to one installation
     start_date: date | None = None
     due_date: date | None = None
     priority: planning.Priority = "NORMAL"
@@ -115,10 +118,16 @@ def _open_work(session: Session, project_id: str) -> tuple[WorkSet, int]:
     return read_work(session, open_goals), len(found) - len(open_goals)
 
 
+def _portable_inputs(row: Mapping[str, Any]) -> dict[str, Any]:
+    kind = registry.work_kind(str(row["work_kind"]))
+    names = {field.name for field in kind.inputs if field.kind is not FieldKind.DOCUMENTS} if kind else set()
+    return {name: value for name, value in row["work_inputs"].items() if name in names}
+
+
 def _file_task(row: Mapping[str, Any], keys: Mapping[str, str], stones: Mapping[str, str]) -> FileTask:
     return FileTask(key=keys[row["id"]], parent=keys.get(str(row["parent_id"])), title=row["title"],
                     description=row["description"], acceptance_criteria=row["acceptance_criteria"],
-                    work_kind=row["work_kind"], start_date=row["start_date"], due_date=row["due_date"],
+                    work_kind=row["work_kind"], work_inputs=_portable_inputs(row), start_date=row["start_date"], due_date=row["due_date"],
                     priority=row["priority"], milestone=stones.get(str(row["milestone_id"])),
                     owner_label=row["owner_label"], depends_on=[keys[item] for item in row["depends_on"]])
 
@@ -233,6 +242,12 @@ def _import_milestones(session: Session, project_id: str, document: PlanFile, ke
     return found, reused
 
 
+def _can_run(row: FileTask) -> bool:
+    """Whether this installation has the kind of work and the file carries every input the kind needs."""
+    kind = registry.work_kind(row.work_kind) if row.work_kind else None
+    return kind is not None and all(row.work_inputs.get(field.name) for field in kind.inputs if field.required)
+
+
 def _import_goal(session: Session, project_id: str, goal: FileGoal, stones: Mapping[str, str], key: str) -> str:
     made = goal_service.create_goal(session, project_id, goal_service.GoalCreate(
         objective=goal.objective, desired_outcomes=goal.desired_outcomes, success_criteria=goal.success_criteria,
@@ -241,9 +256,11 @@ def _import_goal(session: Session, project_id: str, goal: FileGoal, stones: Mapp
         start_date=goal.start_date, due_date=goal.due_date, expected_revision=0))
     ids: dict[str, str] = {}
     for row in goal.tasks:
+        runs = _can_run(row)  # otherwise a person chooses the kind and its inputs again
         ids[row.key] = str(tasks.create_task(session, project_id, made, tasks.TaskCreate(
             title=row.title, description=row.description, acceptance_criteria=row.acceptance_criteria,
-            work_kind=row.work_kind, parent_id=ids[row.parent] if row.parent else None, idempotency_key=f"import:{row.key}",
+            work_kind=row.work_kind if runs else None, work_inputs=row.work_inputs if runs else {},
+            parent_id=ids[row.parent] if row.parent else None, idempotency_key=f"import:{row.key}",
             planning=planning.TaskPlanning(start_date=row.start_date, due_date=row.due_date, priority=row.priority,
                                            milestone_id=stones[row.milestone] if row.milestone else None,
                                            owner_label=row.owner_label)))["id"])
@@ -270,6 +287,7 @@ def _run_import(session: Session, project_id: str, document: PlanFile, key: str)
             raise WorkRefused(exc.code, exc.status, detail=f"{goal.objective[:80]}: {exc.detail}".rstrip(": ")) from exc
         entries.append({"goal_id": made, "objective": goal.objective, "tasks": len(goal.tasks),
                         "dependencies": sum(len(row.depends_on) for row in goal.tasks),
+                        "tasks_without_kind": sum(bool(row.work_kind) and not _can_run(row) for row in goal.tasks),
                         "same_name_exists": goal.objective.strip() in known})
     return {"goals": entries, "milestones_new": len(document.milestones) - reused, "milestones_reused": reused,
             "left_out": document.left_out.model_dump()}

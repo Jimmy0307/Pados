@@ -209,6 +209,8 @@ def _scalar(text: str, number: int) -> Any:
         if flow.pos != len(text):
             raise YamlSubsetError("TRAILING_SCALAR_CONTENT", number)
         return value
+    if ": " in text or text.endswith(":"):  # not a plain scalar in YAML: a real parser refuses the file
+        raise YamlSubsetError("UNSUPPORTED_SCALAR", number)
     return _plain(text, number)
 
 

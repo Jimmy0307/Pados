@@ -66,14 +66,14 @@ export function GoalMapView({ auth, onSessionLost, project, data, memory, onMemo
       {data.truncated && <p className="control-muted">{t("map.truncated")}</p>}
       {!root.children.length ? <Empty messageKey="goals.empty" /> : memory.mode === "map" ? <MindMap {...tree} /> : <TreeList {...tree} />}
     </Section>
-    <GoalNodePanel node={selected} busy={action.busy} onOpen={open} onLink={setLinking}
+    <GoalNodePanel auth={auth} projectId={project.id} node={selected} busy={action.busy} onOpen={open} onLink={setLinking}
       onCreate={(node, text, key) => change(node, (client) => client.addTask(text, node.refs.taskId ?? null, key))} />
   </div>;
 }
 
-type GoalNodePanelProps = { node: MapNode | null; busy: boolean; onOpen: (node: MapNode) => void; onLink: (node: MapNode) => void; onCreate: (node: MapNode, text: TaskText, key: string) => Promise<boolean> };
+type GoalNodePanelProps = { auth: ControlAuth; projectId: string; node: MapNode | null; busy: boolean; onOpen: (node: MapNode) => void; onLink: (node: MapNode) => void; onCreate: (node: MapNode, text: TaskText, key: string) => Promise<boolean> };
 
-function GoalNodePanel({ node, busy, onOpen, onLink, onCreate }: GoalNodePanelProps): ReactElement {
+function GoalNodePanel({ auth, projectId, node, busy, onOpen, onLink, onCreate }: GoalNodePanelProps): ReactElement {
   const t = useT();
   const [adding, setAdding] = useState<string | null>(null);
   const [key] = useState(() => requestKey("web-map-task"));
@@ -88,6 +88,6 @@ function GoalNodePanel({ node, busy, onOpen, onLink, onCreate }: GoalNodePanelPr
     <div className="product-actions"><button className="control-button product-primary" type="button" onClick={() => onOpen(node)}>{t("map.openItem")}</button>
       <button className="control-button" type="button" disabled={busy} onClick={() => setAdding(node.id)}>{t(node.refs.taskId ? "task.addChild" : "map.addTask")}</button>
       {node.refs.taskId && <button className="control-button" type="button" disabled={busy} onClick={() => onLink(node)}>{t("map.addDependency")}</button>}</div>
-    {form && <NewTask heading={t(node.refs.taskId ? "task.addChild" : "map.addTask")} busy={busy} onCreate={create} onCancel={() => setAdding(null)} />}
+    {form && <NewTask auth={auth} projectId={projectId} heading={t(node.refs.taskId ? "task.addChild" : "map.addTask")} busy={busy} onCreate={create} onCancel={() => setAdding(null)} />}
   </Section>;
 }

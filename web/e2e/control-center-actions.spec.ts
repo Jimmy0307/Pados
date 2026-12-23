@@ -1,5 +1,6 @@
 import { test, expect, type Page, type Request } from "@playwright/test";
 import { openAdvanced } from "./navigation";
+import { answerWork } from "./work-fixtures";
 
 // Mocked API: the Control Center's local actions. The inbox sends a result acceptance to the Remote console's
 // Actions view (never to an API route), reviews a work package approval in the console with the control token and an
@@ -45,10 +46,7 @@ async function openControlCenter(page: Page, writes: Request[]): Promise<void> {
     writes.push(route.request());
     return route.fulfill({ json: { status: "ok", approval: { ...approval, status: "APPROVED", version: 3 } } });
   });
-  await page.route("**/control/work-requests", (route) => {
-    writes.push(route.request());
-    return route.fulfill({ json: { status: "ok", work_request: { id: "wwwwwwww-0000-4000-8000-000000000003" } } });
-  });
+  await answerWork(page, projectId, writes);
   await page.goto("/operator.html");
   await openAdvanced(page);
 }
@@ -115,20 +113,20 @@ test("a result acceptance has no decide buttons in the Control Center", async ({
   await expect(row.getByRole("button")).toHaveCount(0);
 });
 
-test("a work request is created on the existing control route", async ({ page }) => {
+test("the new work request entry leads into the working path", async ({ page }) => {
   const writes: Request[] = [];
   await openControlCenter(page, writes);
   await nav(page, "新增工作需求").click();
   await expect(page.getByRole("button", { name: "請先輸入 control token" })).toBeDisabled();
   await page.locator("input[name=control-token]").fill("synthetic-control-value");
   await page.getByRole("button", { name: "使用 token" }).click();
-  await page.getByLabel("專案").selectOption(projectId);
+  await page.locator("select[name=project]").selectOption(projectId);
   await page.getByLabel("標題").fill("Check the docs links");
-  await page.getByLabel("所需能力").selectOption("RUN_STATIC_ANALYSIS");
+  await page.locator("select[name=work-kind]").selectOption("CHECK_LINKS");
   await page.getByLabel("要做什麼").fill("Run the markdown reference check on docs/.");
-  await page.getByRole("button", { name: "建立工作需求" }).click();
-  await expect(page.getByText("已建立工作需求 wwwwwwww-0000-4000-8000-000000000003。")).toBeVisible();
-  expect(writes[0].postDataJSON()).toMatchObject({ project_id: projectId, title: "Check the docs links",
-    requested_capability: "RUN_STATIC_ANALYSIS" });
+  await page.getByRole("button", { name: "產生計畫", exact: true }).click();
+  await expect(page.getByTestId("work-plan")).toContainText("Check the docs links");
+  expect(new URL(writes[0].url()).pathname).toBe(`/control/projects/${projectId}/work-requests`);
+  expect(writes[0].postDataJSON()).toMatchObject({ title: "Check the docs links", work_kind: "CHECK_LINKS" });
   expect(writes[0].headers()["x-pados-control-token"]).toBe("synthetic-control-value");
 });

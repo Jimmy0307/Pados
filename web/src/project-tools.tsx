@@ -89,6 +89,7 @@ function ImportSummary({ preview, busy, onApply, onCancel }: { preview: ImportPr
   const left = preview.left_out;
   return <div className="work-item" data-testid="import-preview"><h3>{t("tools.import.preview", { name: preview.source_project })}</h3>
     <ul className="product-doc-list">{preview.goals.map((goal, index) => <li key={index}><span><strong>{goal.objective}</strong> <small>{t("tools.import.goal", { tasks: goal.tasks, dependencies: goal.dependencies })}</small>
+      {Boolean(goal.tasks_without_kind) && <small className="work-refusal"> {t("tools.import.withoutKind", { count: goal.tasks_without_kind ?? 0 })}</small>}
       {goal.same_name_exists && <small className="work-refusal"> {t("tools.import.sameName")}</small>}</span></li>)}</ul>
     <p>{t("tools.import.milestones", { made: preview.milestones_new, used: preview.milestones_reused })}</p>
     {left.links_to_other_goals + left.closed_goals > 0 && <p className="control-muted">{t("tools.import.leftOut", { links: left.links_to_other_goals, goals: left.closed_goals })}</p>}

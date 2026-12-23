@@ -28,7 +28,7 @@ from pados.project_knowledge.errors import KnowledgeError
 from pados.project_knowledge.service import KnowledgeService
 from pados.vault import archive, folder, paths, proposals
 from pados.vault.snapshot import ROWS_MAX, DocumentIndex, Snapshot, read_project
-from pados.work_management.routes import run
+from pados.work_management.http import run
 
 SessionFactory = Callable[[Any], AbstractContextManager[Session]]
 BASE = "/control/projects/{project_id}/vault"

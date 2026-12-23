@@ -6,7 +6,7 @@ import {
   type ControlTableRows, type DecisionInbox, type MissionControl, type Project,
 } from "./api";
 import { ComputeNodesPanel } from "./compute-nodes-panel";
-import { ApprovalsPage, InboxNeeds, WorkRequestPage } from "./control-actions";
+import { ApprovalsPage, InboxNeeds } from "./control-actions";
 import { hasControlAuth, type ControlAuth } from "./control-auth";
 import { EnterprisePanel } from "./enterprise-panel";
 import { hasMessage, useT } from "./i18n";
@@ -178,12 +178,4 @@ export function ApprovalsSurface({ access, focus }: { access: WriteAccess; focus
   // Without a session or token the page stays, empty: what it said about the last decision must outlive an ended session.
   if (hasControlAuth(access.auth) && (inbox.loading || inbox.error || !inbox.data)) return <StatePanel loading={inbox.loading} error={inbox.error} />;
   return <><Header title={t("approvals.title")} detail={t("approvals.detail")} /><ApprovalsPage {...access} items={inbox.data?.items ?? []} focus={focus} /></>;
-}
-
-export function WorkRequestSurface({ access }: { access: WriteAccess }): ReactElement {
-  const t = useT();
-  const projects = useJson<{ projects: Project[] }>("/api/projects?page_size=100");
-  // The form stays when a session ends: the text written in it and the reason of a refusal must not disappear.
-  if (hasControlAuth(access.auth) && (projects.loading || projects.error || !projects.data)) return <StatePanel loading={projects.loading} error={projects.error} />;
-  return <><Header title={t("newWork.title")} detail={t("newWork.detail")} /><WorkRequestPage {...access} projects={projects.data?.projects ?? []} /></>;
 }

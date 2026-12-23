@@ -193,3 +193,4 @@ class CommandInvocation(BaseModel):
     working_directory: Path
     environment: dict[str, str] = Field(default_factory=dict)
     timeout_seconds: int
+    job_folder: Path | None = None  # where a kind of ``pados.work_kinds`` finds its inputs and leaves its files

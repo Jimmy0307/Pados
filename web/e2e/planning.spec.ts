@@ -53,7 +53,7 @@ class Backend {
     const root = `/control/projects/${projectId}`;
     const reads: Record<string, () => unknown> = { "/control/today": () => this.today(), "/control/search": () => this.search(url), [`${root}/planning`]: () => this.planning(), [`${root}/goals/${goalId}`]: () => this.goalPage(),
       "/control/projects": () => ({ projects: [{ id: projectId, name: "示範專案", status: "ACTIVE" }, { id: otherId, name: "舊專案", status: "ARCHIVED" }] }), [`${root}/goal-map`]: () => ({ project_id: projectId, goals: [], closed_goals: 0, truncated: false }),
-      [`${root}/work`]: () => ({ project: { id: projectId, name: "示範專案", status: "ACTIVE", description: "" }, goals: [], plans: [], loops: [], candidates: [], events: [] }), [`${root}/export/tasks-csv`]: () => ({ file_name: "pados-demo-tasks.csv", content: "\ufeffgoal\r\n" }),
+      [`${root}/work`]: () => ({ project: { id: projectId, name: "示範專案", status: "ACTIVE", description: "" }, goals: [], work_requests: [], plans: [], loops: [], candidates: [], events: [] }), [`${root}/export/tasks-csv`]: () => ({ file_name: "pados-demo-tasks.csv", content: "\ufeffgoal\r\n" }),
       [`${root}/context-summary`]: () => ({ context: { memory_counts: [] } }), [`${root}/messages`]: () => ({ messages: [] }),
       [`${root}/documents`]: () => ({ documents: [], truncated: false, writable: true, reconciliation: { state: "CLEAN", pending: 0, failed: [], unaudited: [] } }) };
     return reads[url.pathname]?.() ?? {};

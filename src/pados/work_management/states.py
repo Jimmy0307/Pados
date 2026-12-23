@@ -31,7 +31,8 @@ _TEXT = ("title", "description", "acceptance_criteria", "work_kind")
 
 
 def text_hash(task: Mapping[str, Any]) -> str:
-    return stable_hash({key: task[key] for key in _TEXT})
+    inputs = {"work_inputs": task["work_inputs"]} if task.get("work_inputs") else {}
+    return stable_hash({**{key: task[key] for key in _TEXT}, **inputs})
 
 
 @dataclass(frozen=True)
