@@ -4,6 +4,11 @@
 
 ### Final convergence sprint 2026-12-23 (branch `feat/final-convergence-sprint-20261223`)
 
+- The daily work loop in the Control Center: goals, tasks, subtasks and dependencies, plan and run, an interactive work
+  map, live runs, one queue for every waiting decision, recovery, and settings, with grouped navigation (a menu button
+  on a phone). Migration `20261223_0024` adds the task drafts. New setting `PADOS_SETTINGS_FILE`: a file for five
+  settings the owner may change on the page; it ranks below the environment and above `.env`. The page language and a
+  dark or light theme are now kept in the browser. Guide: `docs/product/WORK_MANAGEMENT_GUIDE_zh-TW.md`.
 - Development factory (`pados factory draft | show | start | run | status | decide`): a local model drafts a plan, a
   person approves it, Codex and Claude Code work and review each other, checks run in a sandbox, HIGH risk results wait
   for a person. Never merges or pushes. Two independent security reviews; all findings above "low" are fixed.
