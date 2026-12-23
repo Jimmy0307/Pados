@@ -17,15 +17,13 @@ This module names no model, vendor or runtime parameter: runtime translation sta
 """
 from __future__ import annotations
 
-import threading
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
-from urllib.parse import urlsplit
 
 from pados.capability.inference import registration_authorizes
 from pados.capability.seams import InferenceRequest
@@ -34,7 +32,16 @@ from pados.config import Settings
 from pados.enterprise.classification import DataClassification
 from pados.local_intelligence.catalog_store import CatalogStoreError, ModelCatalogStore
 from pados.local_intelligence.live import LiveLocalState
-from pados.local_intelligence.runtimes import default_runtime_endpoints
+from pados.providers.selection import (
+    ExecutionBindingRefused,
+    ExecutionRefusal,
+    RuntimeSelection,
+    default_selection,
+    live_state,
+    record_endpoint,
+    refuse,
+    selection_of,
+)
 from pados.providers.setup import ProvidersSetup, ProvidersSetupStore, SetupError
 from pados.resources.capability_profile import (
     BindingPolicy,
@@ -53,10 +60,12 @@ from pados.resources.capability_profile import (
 )
 from pados.resources.models import ModelCatalog
 
+__all__ = ["BoundExecution", "ExecutionBindingRefused", "ExecutionIntent", "ExecutionRefusal", "RuntimeSelection",
+           "default_selection", "record_endpoint", "refuse", "resolve_bound_execution", "selection_of"]
+
 EVIDENCE_SCHEMA = "pados.providers.measured-execution.v1"
 AUTHORIZATION_SOURCE = "COMPUTE_NODE_REGISTRATION"
 _STAGE_ID = "consumer-inference"
-_MAX_REASONS = 32
 
 MEASURED_PROFILE_STORE_NOT_CONFIGURED = "MEASURED_PROFILE_STORE_NOT_CONFIGURED"
 MODEL_CATALOG_STORE_INVALID = "MODEL_CATALOG_STORE_INVALID"
@@ -74,8 +83,8 @@ PROVIDER_DISABLED = "PROVIDER_DISABLED"
 PROVIDER_CLASSIFICATION_NOT_ADMITTED = "PROVIDER_CLASSIFICATION_NOT_ADMITTED"
 PROVIDER_PROJECT_NOT_IN_SCOPE = "PROVIDER_PROJECT_NOT_IN_SCOPE"
 PROVIDERS_SETUP_INVALID = "PROVIDERS_SETUP_INVALID"
-# Every local model call is authorized at this classification, LOCAL_ONLY; a project's own classification is not read
-# here yet (documented in DOGFOOD_AI_ENABLEMENT_zh-TW.md section 6; tracked as a release residual).
+# The classification of a call whose caller names none (the worker and the graph; see DOGFOOD_AI_ENABLEMENT_zh-TW.md
+# section 6). AI Chat passes the project's own classification.
 REQUEST_CLASSIFICATION = DataClassification.INTERNAL
 
 
@@ -84,6 +93,7 @@ class ExecutionIntent(StrEnum):
 
     STRUCTURED_OUTPUT = "STRUCTURED_OUTPUT"
     TEXT_SUMMARY = "TEXT_SUMMARY"
+    TEXT_CHAT = "TEXT_CHAT"
 
 
 INTENT_REQUIREMENTS: Mapping[ExecutionIntent, CapabilityRequirement] = MappingProxyType({
@@ -91,36 +101,11 @@ INTENT_REQUIREMENTS: Mapping[ExecutionIntent, CapabilityRequirement] = MappingPr
         floors=(CapabilityFloor(capability=MeasuredCapability.STRUCTURED_JSON),)),
     ExecutionIntent.TEXT_SUMMARY: CapabilityRequirement(
         floors=(CapabilityFloor(capability=MeasuredCapability.SUMMARIZATION),)),
+    # The operator writes Traditional Chinese or English, so both must have been measured under one configuration.
+    ExecutionIntent.TEXT_CHAT: CapabilityRequirement(
+        floors=(CapabilityFloor(capability=MeasuredCapability.TEXT_GENERATION_ZH_TW),
+                CapabilityFloor(capability=MeasuredCapability.TEXT_GENERATION_EN))),
 })
-
-
-@dataclass(frozen=True)
-class ExecutionRefusal:
-    code: str
-    reasons: tuple[str, ...] = ()
-
-
-class ExecutionBindingRefused(Exception):  # noqa: N818 - a refusal, not an internal error
-    def __init__(self, refusal: ExecutionRefusal) -> None:
-        super().__init__(refusal.code if not refusal.reasons else f"{refusal.code}:{','.join(refusal.reasons)}")
-        self.refusal = refusal
-
-
-def refuse(code: str, reasons: Iterable[str] = ()) -> ExecutionBindingRefused:
-    return ExecutionBindingRefused(ExecutionRefusal(code, tuple(dict.fromkeys(reasons))[:_MAX_REASONS]))
-
-
-def record_endpoint(url: str) -> str:
-    """scheme://host:port only: credentials, paths and queries are never recorded."""
-    parsed = urlsplit(url)
-    try:
-        port = parsed.port
-    except ValueError:
-        port = None
-    host = parsed.hostname or "invalid"
-    host = f"[{host}]" if ":" in host else host
-    scheme = parsed.scheme if parsed.scheme in {"http", "https"} else "invalid"
-    return f"{scheme}://{host}" + (f":{port}" if port else "")
 
 
 @dataclass(frozen=True)
@@ -141,6 +126,11 @@ class BoundExecution:
     endpoint: str
     timeout_seconds: int
     authorization: str = AUTHORIZATION_SOURCE
+    # For the caller that makes and reserves the call; not part of the recorded evidence.
+    selection: RuntimeSelection | None = None
+    memory_mib: int = 0
+    free_mib: int | None = None  # GPU and RAM together when the binding was made
+    model_resident: bool = False
 
     def evidence(self) -> dict[str, Any]:
         """JSON-safe, secret-free record of the binding (endpoint as scheme://host:port only)."""
@@ -152,6 +142,7 @@ class BoundExecution:
             "execution": self.execution.model_dump(mode="json"), "config_hash": self.config_hash,
             "endpoint": record_endpoint(self.endpoint), "authorization": self.authorization,
             "timeout_seconds": self.timeout_seconds,
+            "provider_id": self.selection.provider_id if self.selection is not None else None,
         }
 
 
@@ -159,22 +150,8 @@ CatalogLoader = Callable[[Path], ModelCatalog]
 LiveFactory = Callable[[Settings], LiveLocalState]
 RegistrationsLoader = Callable[[Path], tuple[NodeRegistration, ...]]
 
-_LIVE_STATES: dict[tuple[str, ...], LiveLocalState] = {}
-_LIVE_LOCK = threading.Lock()
-
-
 def _load_catalog(path: Path) -> ModelCatalog:
     return ModelCatalogStore(path).load()
-
-
-def _live_state(settings: Settings) -> LiveLocalState:
-    """One shared observer per configured endpoint set (it re-observes on its own bounded refresh interval)."""
-    endpoints = default_runtime_endpoints(settings.ollama_base_url)
-    key = tuple(item.model_dump_json() for item in endpoints)
-    with _LIVE_LOCK:
-        if key not in _LIVE_STATES:
-            _LIVE_STATES[key] = LiveLocalState.local(endpoints)
-        return _LIVE_STATES[key]
 
 
 def _load_registrations(path: Path) -> tuple[NodeRegistration, ...]:
@@ -192,15 +169,19 @@ def _load_setup(settings: Settings) -> ProvidersSetup:
 SetupLoader = Callable[[Settings], ProvidersSetup]
 
 
-def _owner_narrowing(settings: Settings, project_id: str, setup_loader: SetupLoader) -> None:
-    """The owner's provider setup can only refuse: a disabled provider, or a project outside its scope. A provider
-    without a setup entry is not narrowed (the measured profile and the registration still decide)."""
+def _setup(settings: Settings, setup_loader: SetupLoader) -> ProvidersSetup:
     try:
-        setup = setup_loader(settings)
+        return setup_loader(settings)
     except SetupError:
         raise refuse(PROVIDERS_SETUP_INVALID) from None
-    family = settings.chat_provider.strip().casefold()
-    endpoint = record_endpoint(settings.ollama_base_url)
+
+
+def _owner_narrowing(setup: ProvidersSetup, selection: RuntimeSelection, project_id: str,
+                     classification: DataClassification) -> None:
+    """The owner's provider setup can only refuse: a disabled provider, or a project outside its scope. A provider
+    without a setup entry is not narrowed (the measured profile and the registration still decide)."""
+    family = selection.family
+    endpoint = record_endpoint(selection.endpoint)
     for item in setup.providers:
         if item.kind != family or item.endpoint is None or record_endpoint(item.endpoint) != endpoint:
             continue
@@ -208,13 +189,14 @@ def _owner_narrowing(settings: Settings, project_id: str, setup_loader: SetupLoa
             raise refuse(PROVIDER_DISABLED, (item.provider_id,))
         if not item.admits_project(project_id):
             raise refuse(PROVIDER_PROJECT_NOT_IN_SCOPE, (item.provider_id,))
-        # Local model calls are authorized at REQUEST_CLASSIFICATION (see _authorize); a setup ceiling below it refuses
-        # (security review 2026-11-16: the setup's max_classification was shown in the UI but not applied here).
-        if not item.max_classification.permits(REQUEST_CLASSIFICATION):
+        # The call is authorized at ``classification`` (see _authorize); a setup ceiling below it refuses (security review
+        # 2026-11-16: the setup's max_classification was shown in the UI but not applied here).
+        if not item.max_classification.permits(classification):
             raise refuse(PROVIDER_CLASSIFICATION_NOT_ADMITTED, (item.provider_id,))
 
 
-def _select_profile(settings: Settings, catalog_loader: CatalogLoader) -> ModelCapabilityProfile:
+def _select_profile(settings: Settings, selection: RuntimeSelection,
+                    catalog_loader: CatalogLoader) -> ModelCapabilityProfile:
     path = settings.model_catalog_path.strip()
     if not path:
         raise refuse(MEASURED_PROFILE_STORE_NOT_CONFIGURED)
@@ -222,9 +204,9 @@ def _select_profile(settings: Settings, catalog_loader: CatalogLoader) -> ModelC
         catalog = catalog_loader(Path(path))
     except (CatalogStoreError, OSError, ValueError):
         raise refuse(MODEL_CATALOG_STORE_INVALID) from None
-    family = settings.chat_provider.strip().casefold()
     matches = [p for p in catalog.capability_profiles()
-               if p.artifact.runtime_family == family and p.artifact.artifact_ref == settings.chat_model]
+               if p.artifact.runtime_family == selection.family and p.artifact.artifact_ref == selection.artifact_ref
+               and selection.model_ref in (None, p.artifact.model_ref)]
     if not matches:
         raise refuse(MODEL_PROFILE_NOT_REGISTERED)
     if len(matches) > 1:
@@ -232,9 +214,8 @@ def _select_profile(settings: Settings, catalog_loader: CatalogLoader) -> ModelC
     return matches[0]
 
 
-def _bind(profile: ModelCapabilityProfile, settings: Settings, live_factory: LiveFactory,
-          now: Callable[[], datetime]) -> LiveRuntimeBinding:
-    device, runtimes = live_factory(settings).observations()
+def _bind(profile: ModelCapabilityProfile, live: LiveLocalState, now: Callable[[], datetime]) -> LiveRuntimeBinding:
+    device, runtimes = live.observations()
     binding = bind_live(profile, runtimes, device, now=now(), policy=BindingPolicy())
     if not binding.bindable or binding.runtime_ref is None or binding.runtime_version is None \
             or binding.device_profile_id is None:
@@ -243,7 +224,7 @@ def _bind(profile: ModelCapabilityProfile, settings: Settings, live_factory: Liv
 
 
 def _authorize(profile: ModelCapabilityProfile, settings: Settings, intent: ExecutionIntent, project_id: str,
-               registrations_loader: RegistrationsLoader) -> None:
+               classification: DataClassification, registrations_loader: RegistrationsLoader) -> None:
     path = settings.compute_nodes_config.strip()
     if not path:
         raise refuse(MODEL_AUTHORIZATION_NOT_CONFIGURED)
@@ -252,7 +233,7 @@ def _authorize(profile: ModelCapabilityProfile, settings: Settings, intent: Exec
     except (OSError, ValueError):
         raise refuse(MODEL_AUTHORIZATION_STORE_INVALID) from None
     request = InferenceRequest(project_id=project_id, stage_id=_STAGE_ID, capability_id=intent.value,
-                               risk_level="LOW", classification=REQUEST_CLASSIFICATION,
+                               risk_level="LOW", classification=classification,
                                network_policy="LOCAL_ONLY", grant_hash="")
     try:
         authorized = registration_authorizes(lambda: registrations)(profile, request) is True
@@ -280,20 +261,25 @@ def _measured_condition(profile: ModelCapabilityProfile, requirement: Capability
 
 def resolve_bound_execution(settings: Settings, intent: ExecutionIntent, *, project_id: str,
                             catalog_loader: CatalogLoader = _load_catalog,
-                            live_factory: LiveFactory = _live_state,
+                            live_factory: LiveFactory | None = None,
                             registrations_loader: RegistrationsLoader = _load_registrations,
                             now: Callable[[], datetime] = _now,
-                            setup_loader: SetupLoader = _load_setup) -> BoundExecution:
-    """The measured execution the configured chat model may run for ``intent``; raises ``ExecutionBindingRefused``.
+                            setup_loader: SetupLoader = _load_setup, selection: RuntimeSelection | None = None,
+                            classification: DataClassification = REQUEST_CLASSIFICATION) -> BoundExecution:
+    """The measured execution a model may run for ``intent``; raises ``ExecutionBindingRefused``. Without a
+    ``selection`` it is the chat model the settings name.
 
     The injection points exist for tests only; production uses the catalog store, the local live observer and
     the compute-node registry named by settings."""
     if not isinstance(intent, ExecutionIntent) or not project_id:
         raise refuse(MEASURED_EXECUTION_INTENT_REQUIRED)
-    _owner_narrowing(settings, project_id, setup_loader)
-    profile = _select_profile(settings, catalog_loader)
-    binding = _bind(profile, settings, live_factory, now)
-    _authorize(profile, settings, intent, project_id, registrations_loader)
+    setup = _setup(settings, setup_loader)
+    chosen = selection or default_selection(settings, setup)
+    _owner_narrowing(setup, chosen, project_id, classification)
+    profile = _select_profile(settings, chosen, catalog_loader)
+    # Authorization is a file read and the observation is not: an unauthorized model is refused without probing.
+    _authorize(profile, settings, intent, project_id, classification, registrations_loader)
+    binding = _bind(profile, live_factory(settings) if live_factory is not None else live_state(chosen), now)
     requirement = INTENT_REQUIREMENTS[intent]
     condition = _measured_condition(profile, requirement, binding)
     assert binding.runtime_ref is not None and binding.runtime_version is not None  # checked in _bind
@@ -303,5 +289,8 @@ def resolve_bound_execution(settings: Settings, intent: ExecutionIntent, *, proj
         manifest_digest=profile.artifact.manifest_digest, runtime_ref=binding.runtime_ref,
         runtime_version=binding.runtime_version, device_profile_id=binding.device_profile_id,
         binding_hash=binding.binding_hash, requirement_hash=requirement.requirement_hash,
-        execution=condition.config, config_hash=condition.config.config_hash, endpoint=settings.ollama_base_url,
-        timeout_seconds=settings.local_inference_timeout_seconds)
+        execution=condition.config, config_hash=condition.config.config_hash, endpoint=chosen.endpoint,
+        timeout_seconds=chosen.timeout_seconds, selection=chosen,
+        memory_mib=max(profile.footprint.gpu_memory_mib, profile.footprint.resident_size_mib),
+        free_mib=None if (room := binding.headroom) is None else room.free_gpu_memory_mib + room.available_ram_mib,
+        model_resident=room is not None and room.model_resident)

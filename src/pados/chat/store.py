@@ -1,0 +1,162 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Conversations and messages in PostgreSQL. SQL only; who may call what is the service's decision."""
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+ACTIVE = ("QUEUED", "STREAMING")
+FINAL = ("COMPLETE", "TRUNCATED", "CANCELLED", "FAILED", "INTERRUPTED")
+MAX_CONVERSATIONS = 200
+MAX_MESSAGES = 400
+_MESSAGE = ("id::text, conversation_id::text, seq, role, state, content, reply_to::text, model, context, citations, "
+            "error_code, cancel_requested, created_at, finished_at")
+
+
+def project(session: Session, project_id: str) -> dict[str, Any] | None:
+    row = session.execute(text("SELECT id::text, name, root_path, classification FROM projects "
+                               "WHERE id = CAST(:id AS uuid)"), {"id": project_id}).mappings().first()
+    return dict(row) if row else None
+
+
+def create_conversation(session: Session, project_id: str, title: str) -> dict[str, Any]:
+    return dict(session.execute(text(
+        "INSERT INTO chat_conversations(project_id, title) VALUES (CAST(:p AS uuid), :t) "
+        "RETURNING id::text, project_id::text, title, created_at, updated_at"),
+        {"p": project_id, "t": title}).mappings().one())
+
+
+def conversations(session: Session, project_id: str) -> list[dict[str, Any]]:
+    return [dict(row) for row in session.execute(text(
+        "SELECT c.id::text, c.project_id::text, c.title, c.created_at, c.updated_at, "
+        "(SELECT count(*) FROM chat_messages m WHERE m.conversation_id = c.id AND m.role = 'user') AS questions "
+        "FROM chat_conversations c WHERE c.project_id = CAST(:p AS uuid) ORDER BY c.updated_at DESC LIMIT :n"),
+        {"p": project_id, "n": MAX_CONVERSATIONS}).mappings()]
+
+
+def conversation(session: Session, conversation_id: str, *, lock: bool = False) -> dict[str, Any] | None:
+    row = session.execute(text(
+        "SELECT id::text, project_id::text, title, created_at, updated_at FROM chat_conversations "
+        f"WHERE id = CAST(:id AS uuid) {'FOR UPDATE' if lock else ''}"), {"id": conversation_id}).mappings().first()
+    return dict(row) if row else None
+
+
+def delete_conversation(session: Session, conversation_id: str) -> None:
+    session.execute(text("DELETE FROM chat_conversations WHERE id = CAST(:id AS uuid)"), {"id": conversation_id})
+
+
+def messages(session: Session, conversation_id: str) -> list[dict[str, Any]]:
+    """The newest messages, oldest first."""
+    rows = session.execute(text(f"SELECT {_MESSAGE} FROM chat_messages WHERE conversation_id = CAST(:c AS uuid) "
+                                "ORDER BY seq DESC LIMIT :n"), {"c": conversation_id, "n": MAX_MESSAGES}).mappings()
+    return [dict(row) for row in rows][::-1]
+
+
+def message(session: Session, message_id: str) -> dict[str, Any] | None:
+    row = session.execute(text(f"SELECT {_MESSAGE}, request FROM chat_messages WHERE id = CAST(:id AS uuid)"),
+                          {"id": message_id}).mappings().first()
+    return dict(row) if row else None
+
+
+def answer_for_key(session: Session, conversation_id: str, client_key: str) -> str | None:
+    """The answer already started for this key: a repeated request must not ask twice."""
+    row = session.execute(text(
+        "SELECT a.id::text FROM chat_messages q JOIN chat_messages a ON a.reply_to = q.id "
+        "WHERE q.conversation_id = CAST(:c AS uuid) AND q.client_key = :k ORDER BY a.seq LIMIT 1"),
+        {"c": conversation_id, "k": client_key}).first()
+    if row is None:  # a retry keeps its key on the answer itself
+        row = session.execute(text("SELECT id::text FROM chat_messages WHERE conversation_id = CAST(:c AS uuid) "
+                                   "AND client_key = :k AND role = 'assistant'"),
+                              {"c": conversation_id, "k": client_key}).first()
+    return str(row[0]) if row else None
+
+
+def active(session: Session, conversation_id: str) -> list[dict[str, Any]]:
+    return [dict(row) for row in session.execute(text(
+        "SELECT id::text, owner_pid, owner_created FROM chat_messages WHERE conversation_id = CAST(:c AS uuid) "
+        "AND state IN ('QUEUED', 'STREAMING')"), {"c": conversation_id}).mappings()]
+
+
+def _next_seq(session: Session, conversation_id: str) -> int:
+    return int(session.execute(text("SELECT coalesce(max(seq), 0) + 1 FROM chat_messages "
+                                    "WHERE conversation_id = CAST(:c AS uuid)"), {"c": conversation_id}).scalar_one())
+
+
+def add_question(session: Session, conversation_id: str, content: str, client_key: str) -> str:
+    return str(session.execute(text(
+        "INSERT INTO chat_messages(conversation_id, seq, role, state, content, client_key, finished_at) "
+        "VALUES (CAST(:c AS uuid), :seq, 'user', 'COMPLETE', :content, :key, now()) RETURNING id::text"),
+        {"c": conversation_id, "seq": _next_seq(session, conversation_id), "content": content,
+         "key": client_key}).scalar_one())
+
+
+def add_answer(session: Session, conversation_id: str, *, message_id: str, question_id: str, request: dict[str, Any],
+               model: dict[str, Any], context: dict[str, Any], owner: tuple[int, float],
+               client_key: str | None = None) -> None:
+    session.execute(text("UPDATE chat_conversations SET updated_at = now() WHERE id = CAST(:c AS uuid)"),
+                    {"c": conversation_id})
+    session.execute(text(
+        """
+        INSERT INTO chat_messages(id, conversation_id, seq, role, state, reply_to, request, model, context, owner_pid,
+                                  owner_created, client_key)
+        VALUES (CAST(:id AS uuid), CAST(:c AS uuid), :seq, 'assistant', 'QUEUED', CAST(:q AS uuid), CAST(:request AS jsonb),
+                CAST(:model AS jsonb), CAST(:context AS jsonb), :pid, :created, :key)
+        """),
+        {"id": message_id, "c": conversation_id, "seq": _next_seq(session, conversation_id), "q": question_id,
+         "request": json.dumps(request), "model": json.dumps(model), "context": json.dumps(context),
+         "pid": owner[0], "created": owner[1], "key": client_key})
+
+
+def progress(session: Session, message_id: str, *, state: str, content: str) -> bool:
+    """Save what was generated so far. Returns whether somebody asked to stop, or the answer is gone."""
+    row = session.execute(text(
+        "UPDATE chat_messages SET state = :state, content = :content WHERE id = CAST(:id AS uuid) "
+        "AND state IN ('QUEUED', 'STREAMING') RETURNING cancel_requested"),
+        {"id": message_id, "state": state, "content": content}).first()
+    return row is None or bool(row[0])
+
+
+def switch_model(session: Session, message_id: str, *, model: dict[str, Any], context: dict[str, Any]) -> None:
+    session.execute(text("UPDATE chat_messages SET model = CAST(:m AS jsonb), context = CAST(:x AS jsonb) "
+                         "WHERE id = CAST(:id AS uuid)"),
+                    {"id": message_id, "m": json.dumps(model), "x": json.dumps(context)})
+
+
+def finish(session: Session, message_id: str, *, state: str, content: str, citations: list[dict[str, Any]],
+           error_code: str | None) -> None:
+    session.execute(text(
+        "UPDATE chat_messages SET state = :state, content = :content, citations = CAST(:cites AS jsonb), "
+        "error_code = :code, finished_at = now(), owner_pid = NULL, owner_created = NULL "
+        "WHERE id = CAST(:id AS uuid) AND state IN ('QUEUED', 'STREAMING')"),
+        {"id": message_id, "state": state, "content": content, "cites": json.dumps(citations),
+         "code": error_code})
+
+
+def interrupt(session: Session, message_id: str) -> dict[str, Any] | None:
+    """The process that was writing this answer is gone; what it saved stays, marked as unfinished.
+
+    Returns the lost call to the one caller that made the change, and only when the model had begun to answer."""
+    row = session.execute(text(
+        "UPDATE chat_messages SET state = 'INTERRUPTED', error_code = 'PROCESS_ENDED', finished_at = now(), "
+        "owner_pid = NULL, owner_created = NULL WHERE id = CAST(:id AS uuid) AND state IN ('QUEUED', 'STREAMING') "
+        "RETURNING model, context, length(content) > 0 AS answering, (SELECT project_id::text FROM chat_conversations "
+        "WHERE id = conversation_id) AS project_id"), {"id": message_id}).mappings().first()
+    return {k: row[k] for k in ("model", "context", "project_id")} if row is not None and row["answering"] else None
+
+
+def request_cancel(session: Session, message_id: str) -> None:
+    session.execute(text("UPDATE chat_messages SET cancel_requested = true WHERE id = CAST(:id AS uuid) "
+                         "AND state IN ('QUEUED', 'STREAMING')"), {"id": message_id})
+
+
+def usage_of(session: Session, message_ids: list[str]) -> dict[str, dict[str, Any]]:
+    if not message_ids:
+        return {}
+    rows = session.execute(text(
+        "SELECT chat_message_id::text AS message_id, input_tokens, input_basis, output_tokens, output_basis, "
+        "duration_ms, duration_basis, cost::text, currency, cost_basis FROM model_usage "
+        "WHERE chat_message_id = ANY(CAST(:ids AS uuid[])) ORDER BY recorded_at"), {"ids": message_ids}).mappings()
+    return {row["message_id"]: {k: v for k, v in row.items() if k != "message_id"} for row in rows}

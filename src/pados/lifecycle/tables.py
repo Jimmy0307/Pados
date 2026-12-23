@@ -32,7 +32,8 @@ _BY_KIND: dict[DataKind, tuple[str, ...]] = {
         "projects", "context_project_registry", "memory_records", "memory_relationships",
         "graph_workspaces", "graph_nodes", "graph_edges", "graph_groups", "graph_intents",
         "cognitive_work_items", "project_goals", "project_plans", "project_tasks",
-        "project_task_dependencies", "project_task_drafts", "project_task_draft_dependencies", "project_gaps", "project_replan_proposals", "tasks", "task_goals",
+        "project_task_dependencies", "project_task_drafts", "project_task_draft_dependencies",
+        "project_gaps", "project_replan_proposals", "tasks", "task_goals", "chat_conversations", "chat_messages", "model_prices",
         "task_plans", "task_plan_steps", "task_dependencies", "skills", "goal_runtime_bindings",
     ),
     _K.PROJECT_SOURCE: (
@@ -55,6 +56,7 @@ _BY_KIND: dict[DataKind, tuple[str, ...]] = {
         "corpus_ingestion_events", "project_goal_loops", "project_goal_cycles", "project_goal_events",
         "project_progress_snapshots", "project_progress_deltas", "task_progress_snapshots",
         "task_progress_deltas", "corpus_knowledge_jobs", "context_runs", "skill_runs", "remote_step_up_sessions",
+        "model_usage",
     ),
     # R0 rebuildable projections / caches
     _K.CACHE_ENTRY: ("context_packets", "context_packet_items", "p6_21h_product_read_index",

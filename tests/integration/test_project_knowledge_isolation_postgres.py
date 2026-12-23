@@ -22,6 +22,8 @@ from sqlalchemy.orm import Session
 
 from pados.corpus import project_reads
 from pados.corpus.associations import Provenance
+from pados.chat.context import SEARCH, ContextRequest
+from pados.chat.knowledge_source import ABOVE_LEVEL, KnowledgeSource
 from pados.enterprise.classification import DataClassification
 from pados.project_knowledge.errors import KnowledgeError
 from pados.project_knowledge.extraction import OcrSettings, extract
@@ -306,3 +308,14 @@ def test_an_edit_shows_the_stricter_project_level(engine: Engine, tmp_path: Path
         connection.execute(text("UPDATE projects SET classification = 'CONFIDENTIAL' WHERE id = :p"), {"p": UUID(project)})
     edited = knowledge.update_metadata(project, document, title="t", tags=[], notes="", archived=False, actor="t")
     assert edited["classification"] == "CONFIDENTIAL"
+
+
+def test_a_conversation_gets_only_its_own_project_and_only_its_level(engine: Engine, tmp_path: Path) -> None:
+    knowledge = service(engine, tmp_path)
+    mine, other = new_project(engine), new_project(engine)
+    add(knowledge, mine, "open.md", b"# Pump\nThe turbine seal lasts 400 hours.\n")
+    add(knowledge, mine, "closed.md", b"# Pump\nThe turbine seal supplier is secret.\n", classification=LEVEL.RESTRICTED)
+    add(knowledge, other, "foreign.md", b"# Pump\nThe turbine seal of another project.\n")
+    found = KnowledgeSource(knowledge).retrieve(ContextRequest(mine, "turbine seal", SEARCH, (), 2000, LEVEL.INTERNAL))
+    assert {item.document for item in found.passages} == {"open.md"} and "400 hours" in found.passages[0].text
+    assert [item.reason for item in found.omissions] == [ABOVE_LEVEL]

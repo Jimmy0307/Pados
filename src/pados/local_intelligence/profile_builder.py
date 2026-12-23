@@ -29,6 +29,7 @@ from pados.execution.context import canonical_hash
 from pados.learning.profiles import wilson_lower_bound
 from pados.local_intelligence.bench_summary import summarize
 from pados.local_intelligence.bench_tasks import long_context_tasks, quality_tasks, task_set_digest
+from pados.local_intelligence.benchmark import normalize_digest
 from pados.resources.capability_profile import (
     CapabilityConstraint,
     CapabilityEvidenceRef,
@@ -237,7 +238,8 @@ def _runtime(discovery: Mapping[str, Any]) -> Mapping[str, Any]:
     return runtimes[0] if len(runtimes) == 1 and isinstance(runtimes[0], dict) else {}
 
 
-def verify_evidence(evidence: M2Evidence, pin: PinnedIdentity) -> tuple[Check, ...]:
+def verify_evidence(evidence: M2Evidence, pin: PinnedIdentity, *, weights_visible: bool = True) -> tuple[Check, ...]:
+    """``weights_visible`` is False only for a server whose identity the owner declared: no file can be checked."""
     checks: list[Check] = []
 
     def check(name: str, ok: bool, detail: str = "") -> None:
@@ -273,7 +275,7 @@ def verify_evidence(evidence: M2Evidence, pin: PinnedIdentity) -> tuple[Check, .
     check("local_manifest_sha256", f"sha256:{pull.get('local_manifest_sha256')}" == pin.manifest_digest)
     check("observed_manifest_digest", pull.get("observed_manifest_digest") == pin.manifest_digest)
     check("pull_record_pinned_layers", tuple(pull.get("pinned_layers") or ()) == pin.layer_digests)
-    for phase in ("blobs_before", "blobs_after"):
+    for phase in ("blobs_before", "blobs_after") if weights_visible else ():
         blobs = evidence.result.get(phase) or {}
         ok = all((blobs.get(layer) or {}).get("complete_bytes") is not None
                  and (blobs.get(layer) or {}).get("partial_files") == 0 for layer in pin.layer_digests)
@@ -281,13 +283,13 @@ def verify_evidence(evidence: M2Evidence, pin: PinnedIdentity) -> tuple[Check, .
         check(f"pinned_layer_blobs_{phase.split('_')[1]}", ok)
     ps_digests = {(m or {}).get("digest") for r in evidence.raw if r.get("record_type") == "ps"
                   for m in r.get("models") or []}
-    check("runtime_loaded_digest", ps_digests == {pin.manifest_digest.removeprefix("sha256:")}, str(len(ps_digests)))
+    check("runtime_loaded_digest", {normalize_digest(d) for d in ps_digests} == {pin.manifest_digest}, str(len(ps_digests)))
     for phase, discovery in (("before", evidence.runtime_before), ("after", evidence.runtime_after)):
         runtime = _runtime(discovery)
         listed_models = {m.get("name"): m.get("digest") for m in runtime.get("models") or []}
         check(f"runtime_version_{phase}", runtime.get("version") == pin.runtime_version, str(runtime.get("version")))
         check(f"runtime_lists_pinned_digest_{phase}",
-              listed_models.get(pin.artifact_ref) == pin.manifest_digest.removeprefix("sha256:"))
+              normalize_digest(listed_models.get(pin.artifact_ref)) == pin.manifest_digest)
     check("device_identity_stable", device_profile_id(evidence.before) == device_profile_id(evidence.after))
     meta = next((r for r in evidence.raw if r.get("record_type") == "meta"), {})
     check("benchmark_version_mapped", meta.get("benchmark_version") in CATEGORY_MAP,
@@ -414,8 +416,9 @@ def execution_conditions(raw: tuple[dict[str, Any], ...], meta: Mapping[str, Any
     return tuple(conditions)
 
 
-def build_capability_profile(evidence: M2Evidence, pin: PinnedIdentity, *, archive_sha256: str) -> ModelCapabilityProfile:
-    failed = [c for c in verify_evidence(evidence, pin) if c.status != "PASS"]
+def build_capability_profile(evidence: M2Evidence, pin: PinnedIdentity, *, archive_sha256: str,
+                             weights_visible: bool = True) -> ModelCapabilityProfile:
+    failed = [c for c in verify_evidence(evidence, pin, weights_visible=weights_visible) if c.status != "PASS"]
     if failed:
         raise EvidenceRefused("EVIDENCE_NOT_VERIFIED:" + failed[0].name)
     raw = evidence.raw
@@ -480,12 +483,18 @@ def build_capability_profile(evidence: M2Evidence, pin: PinnedIdentity, *, archi
 
     cold_refs = [str(r["task_id"]) for r in ok_calls if r.get("phase") == "cold_start"]
     warm_refs = [str(r["task_id"]) for r in ok_calls if r.get("phase") == "warm_start"]
-    observations.append(_timed(MeasuredCapability.COLD_START_LATENCY, values("cold_start", "wall_s"), "s", cold_refs,
-                               started, context_tokens=8192, note="unload then first request, includes model load"))
-    observations.append(_timed(MeasuredCapability.WARM_LATENCY, values("warm_start", "ttft_s"), "s", warm_refs, started,
-                               context_tokens=8192, note="time to first token, model resident"))
-    observations.append(_timed(MeasuredCapability.GENERATION_THROUGHPUT, values("warm_start", "gen_tokens_per_s"),
-                               "tokens_per_s", warm_refs, started, context_tokens=8192))
+
+    def timed(capability: MeasuredCapability, found: list[float], unit: str, refs: list[str], note: str | None = None,
+              context: int | None = 8192) -> None:
+        if found:  # a runtime that cannot unload, or reports no rate, leaves the capability not measured
+            observations.append(_timed(capability, found, unit, refs, started, context_tokens=context, note=note))
+
+    timed(MeasuredCapability.COLD_START_LATENCY, values("cold_start", "wall_s"), "s", cold_refs,
+          "unload then first request, includes model load")
+    timed(MeasuredCapability.WARM_LATENCY, values("warm_start", "ttft_s"), "s", warm_refs,
+          "time to first token, model resident")
+    timed(MeasuredCapability.GENERATION_THROUGHPUT, values("warm_start", "gen_tokens_per_s"), "tokens_per_s", warm_refs)
+
     def phase_calls(phase: str) -> list[tuple[str, str]]:
         return [(phase, str(r.get("task_id"))) for r in calls if r.get("phase") == phase]
 
@@ -497,8 +506,8 @@ def build_capability_profile(evidence: M2Evidence, pin: PinnedIdentity, *, archi
     condition_groups[(MeasuredCapability.WARM_LATENCY, None)] = phase_calls("warm_start")
     condition_groups[(MeasuredCapability.GENERATION_THROUGHPUT, None)] = phase_calls("warm_start")
     prompt = [float(r["prompt_tokens_per_s"]) for r in ok_calls if isinstance(r.get("prompt_tokens_per_s"), int | float)]
-    observations.append(_timed(MeasuredCapability.PROMPT_THROUGHPUT, prompt, "tokens_per_s",
-                               [str(r["task_id"]) for r in ok_calls], started, note="all successful calls"))
+    timed(MeasuredCapability.PROMPT_THROUGHPUT, prompt, "tokens_per_s", [str(r["task_id"]) for r in ok_calls],
+          "all successful calls", None)
     concurrency = [r for r in raw if r.get("record_type") == "concurrency"]
     clean = [int(r["level"]) for r in concurrency if r.get("errors") == 0]
     if concurrency:
@@ -568,7 +577,7 @@ def build_capability_profile(evidence: M2Evidence, pin: PinnedIdentity, *, archi
     contexts = sorted({int((r.get("options") or {}).get("num_ctx") or 0) for r in calls} - {0})
     artifact = ModelArtifactIdentity(
         runtime_family=str(runtime.get("runtime_type")), artifact_ref=pin.artifact_ref,
-        manifest_digest=pin.manifest_digest, layer_digests=pin.layer_digests, model_family=str(tags.get("family")),
+        manifest_digest=pin.manifest_digest, layer_digests=pin.layer_digests, model_family=str(tags.get("family") or "unknown"),
         parameter_size=tags.get("parameter_size"), quantization=tags.get("quantization"),
         weights_format=tags.get("format"))
     binding = ModelRuntimeBinding(

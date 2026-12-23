@@ -28,6 +28,8 @@ from pados.db import check_database, get_engine, session_scope
 from pados.db.relations import relation_visible
 from pados.identity.cli import device_app
 from pados.cli.model import model_app
+from pados.cli.model_measure import model_measure as _model_measure  # noqa: F401 - adds commands to model_app
+from pados.cli.runtime import runtime_app
 from pados.dev_factory.cli import factory_app
 from pados.exclusive_inference.cli import exclusive_app
 from pados.logging_config import configure_logging, get_logger, resolve_log_level
@@ -60,6 +62,7 @@ app.add_typer(device_app, name="device")
 app.add_typer(exclusive_app, name="exclusive")
 app.add_typer(factory_app, name="factory")
 app.add_typer(model_app, name="model")
+app.add_typer(runtime_app, name="runtime")
 
 EVENT_TYPE_HELP = "Allowed values: " + ", ".join(sorted(memory_service.VALID_EVENT_PAYLOAD_KEYS))
 

@@ -41,7 +41,7 @@ const CHINESE = /[\u4e00-\u9fff]/;
 // technical detail of errors that are matched by their code (http.ts describes them), a command or pattern the user
 // types, a file type and a CSS value.
 const ALLOWED = new Set(["PADOS", "XXXXX-XXXXX", "https://pados.example.com", "Edge browser", "Firefox browser", "Chrome browser", "Safari browser",
-  "pados device pair", "PDF", "top left"]);
+  "pados device pair", "pados model revoke", "PDF", "top left"]);
 
 function hardCodedText(name: string, source: string): string[] {
   const file = ts.createSourceFile(name, source, ts.ScriptTarget.ES2022, true, name.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
@@ -73,6 +73,7 @@ describe("the pages' own text", () => {
   const sources = import.meta.glob([
     "./main.tsx", "./control-center.tsx", "./control-actions.tsx", "./identity-panel.tsx", "./enterprise-panel.tsx",
     "./compute-nodes-panel.tsx", "./sso-panel.tsx", "./remote-main.tsx", "./remote-console.tsx", "./identity.ts", "./sso.ts",
+    "./chat-page.tsx", "./chat-answer.tsx", "./chat-form.tsx", "./models-page.tsx", "./usage-page.tsx", "./provider-setup.tsx",
     "./page-links.ts", "./remote-api.ts", "./authorization.ts", "./control-auth.ts", "./project-placeholder.ts", "./http.ts",
     "./knowledge-page.tsx", "./knowledge-import.tsx", "./knowledge-documents.tsx", "./knowledge-search.tsx",
     "./knowledge-relationships.tsx", "./knowledge-action.tsx", "./knowledge-view.ts",
@@ -85,7 +86,7 @@ describe("the pages' own text", () => {
   });
 
   it("comes from the catalogue", () => {
-    expect(Object.keys(sources)).toHaveLength(24);
+    expect(Object.keys(sources)).toHaveLength(30);
     expect(Object.entries(sources).flatMap(([name, source]) => hardCodedText(name, source))).toEqual([]);
   });
 });

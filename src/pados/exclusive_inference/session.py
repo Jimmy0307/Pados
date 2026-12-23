@@ -19,7 +19,7 @@ import psutil  # type: ignore[import-untyped]
 
 from pados.compute_node.backends import BackendError, LlamaCppServerBackend
 from pados.execution.windows_job import ContainmentError, EndsWithParent
-from pados.exclusive_inference import control, inventory
+from pados.exclusive_inference import control, inventory, model_files
 from pados.exclusive_inference.config import ExclusiveConfig, ExclusiveError, program_key
 from pados.operability.logfiles import LogPolicy, SegmentWriter, pump
 
@@ -38,10 +38,13 @@ class Plan:
     competitors: tuple[inventory.ProcessFact, ...]
     before: inventory.Resources
     refusals: tuple[str, ...]
+    memory: model_files.MemoryEstimate | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {"plan_id": self.plan_id, "ready": not self.refusals, "refusals": list(self.refusals),
                 "resources": self.before.as_dict(),
+                # Before anything is paused: a model that does not fit now may fit after the pause, which is checked.
+                "memory": self.memory.as_dict() if self.memory is not None else None,
                 "will_pause": [{"pid": item.pid, "name": item.name, "rss_mib": item.rss_mib} for item in self.pause],
                 "competitors": [{"pid": item.pid, "name": item.name, "rss_mib": item.rss_mib, "uses_gpu": item.uses_gpu,
                                  "ai_runtime": item.ai_runtime, "protection": item.protection}
@@ -56,12 +59,17 @@ def plan(config: ExclusiveConfig, store: control.StateStore,
     refusals = []
     if store.path.exists():
         refusals.append("EXCLUSIVE_SESSION_ACTIVE")
-    refusals += [code for path, code in ((config.runtime.executable, "RUNTIME_NOT_FOUND"),
-                                         (config.runtime.model, "MODEL_NOT_FOUND")) if not Path(path).is_file()]
+    if not Path(config.runtime.executable).is_file():
+        refusals.append("RUNTIME_NOT_FOUND")
+    now, memory = inventory.resources(), None
+    try:
+        memory = model_files.estimate(config, model_files.model_parts(Path(config.runtime.model)), now)
+    except ExclusiveError as exc:
+        refusals.append(exc.code)
     bound = {"config": config.model_dump(mode="json"),
              "pause": sorted({program_key(item.executable or "") for item in targets})}
     digest = hashlib.sha256(json.dumps(bound, sort_keys=True).encode("utf-8")).hexdigest()[:16]
-    return Plan(digest, targets, inventory.competitors(found), inventory.resources(), tuple(refusals))
+    return Plan(digest, targets, inventory.competitors(found), now, tuple(refusals), memory)
 
 
 def _unload_ollama(config: ExclusiveConfig) -> list[str]:
@@ -165,6 +173,12 @@ class ExclusiveSession:
             raise ExclusiveError("INSUFFICIENT_RAM")
         if self.config.min_free_vram_mib and (now.vram_free_mib or 0) < self.config.min_free_vram_mib:
             raise ExclusiveError("INSUFFICIENT_VRAM")
+        parts = model_files.model_parts(Path(self.config.runtime.model))
+        memory = model_files.estimate(self.config, parts, now)
+        self.receipt["memory_estimate"] = memory.as_dict()
+        if not memory.fits and not self.config.accept_paging:
+            raise ExclusiveError("MODEL_DOES_NOT_FIT")
+        self.receipt["manifest_digest"] = model_files.verify_identity(self.config)
 
     def _start(self) -> RunningModel:
         assert self._state is not None

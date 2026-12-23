@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Where every discovered local model stands on the way to being usable, and the exact next step.
+
+Four separate steps, none of which follows from another: discovered, measured, registered, authorized. The commands are
+shown, not run: measuring occupies the machine for minutes and authorizing is a person's decision at the terminal.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from pados.config import Settings
+from pados.local_intelligence.benchmark import normalize_digest
+from pados.local_intelligence.declared_identity import DECLARED_FAMILIES, identity_basis
+from pados.local_intelligence.measurement import REPORT_FILE, REPORT_SCHEMA
+
+MEASURE, REGISTER, AUTHORIZE, READY, BLOCKED = "MEASURE", "REGISTER", "AUTHORIZE", "READY", "BLOCKED"
+MAX_REPORTS = 200
+
+
+def measurements_dir(settings: Settings) -> Path:
+    return Path(settings.providers_setup_path).resolve().parent / "measurements"
+
+
+def reports(settings: Settings) -> list[dict[str, Any]]:
+    """Finished measurements on this machine, newest first."""
+    root = measurements_dir(settings)
+    found: list[dict[str, Any]] = []
+    for path in sorted(root.glob(f"*/{REPORT_FILE}"), key=lambda p: p.stat().st_mtime, reverse=True)[:MAX_REPORTS]:
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+            if document["schema"] != REPORT_SCHEMA:
+                continue
+            artifact = document["profile"]["artifact"]
+            found.append({"path": _shown_path(path), "profile_id": str(document["profile_id"]), "built_at": document["built_at"],
+                          "kind": artifact["runtime_family"], "digest": artifact["manifest_digest"],
+                          "runtime_version": document["profile"]["binding"]["runtime_version"]})
+        except (OSError, ValueError, KeyError, TypeError):
+            continue  # an unfinished or foreign directory is not a measurement
+    return found
+
+
+def _shown_path(path: Path) -> str:
+    """With ``~`` for the home folder: a paired browser sees this command and need not learn the account's name."""
+    try:
+        return str(Path("~") / path.relative_to(Path.home()))
+    except ValueError:
+        return str(path)
+
+
+def _quoted(value: str) -> str:
+    return f'"{value}"' if any(char in value for char in " &()~") else value
+
+
+def next_step(provider_id: str, kind: str, runtime_version: str | None, row: dict[str, Any],
+              measured: list[dict[str, Any]]) -> dict[str, Any]:
+    """The one thing to do next for a discovered model (a row of the provider diagnostics)."""
+    state, reasons = row["governance"], row.get("reasons") or []
+    measure = f"pados model measure {provider_id} {_quoted(row['model'])}"
+    if state == "AUTHORIZED_AND_MEASURED":
+        return {"step": READY, "command": None, "code": None}
+    if state == "MEASURED_NOT_AUTHORIZED":
+        return {"step": AUTHORIZE, "command": f"pados model authorize {row['model_ref']} --project <project id>",
+                "code": None}
+    if row["digest"] is None:
+        return {"step": BLOCKED, "command": None, "code": "MODEL_CONTEXT_WINDOW_NOT_DECLARED"
+                if kind in DECLARED_FAMILIES else "MODEL_DIGEST_NOT_REPORTED"}
+    if state == "MEASURED_NOT_APPLICABLE" and not {"RUNTIME_VERSION_NOT_MEASURED", "DEVICE_NOT_MEASURED"} & set(reasons):
+        return {"step": BLOCKED, "command": None, "code": reasons[0] if reasons else "LIVE_BINDING_REFUSED"}
+    # A report counts only for exactly this model on the runtime version that runs now.
+    report = next((r for r in measured if r["kind"] == kind and r["digest"] == normalize_digest(row["digest"])
+                   and r["runtime_version"] == runtime_version and r["profile_id"] != row["profile_id"]), None)
+    if report is not None:
+        return {"step": REGISTER, "code": None,
+                "command": f"pados model register {_quoted(report['path'])} --profile-id {report['profile_id']}"}
+    return {"step": MEASURE, "command": measure, "code": reasons[0] if reasons else None}
+
+
+def model_rows(settings: Settings, views: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Every model the last diagnostics of each local provider found, with its state and next step."""
+    measured = reports(settings)
+    return [{**row, "provider_id": view["provider_id"], "provider_kind": view["kind"], "provider_name": view["display_name"],
+             "identity": identity_basis(view["kind"]), "checked_at": view["checked_at"],
+             "next": next_step(view["provider_id"], view["kind"], view["reachability"].get("runtime_version"), row,
+                               measured)}
+            for view in views if view["enabled"] and view["kind"] != "enterprise_gateway" for row in view["models"]]

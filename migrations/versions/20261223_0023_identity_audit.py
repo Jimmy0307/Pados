@@ -1,7 +1,7 @@
 """Append-only identity audit events.
 
 Revision ID: 20261223_0023
-Revises: 20261101_0020
+Revises: 20261223_0022
 Create Date: 2026-12-23
 
 Pairing, sessions, device revocation, single sign-on, step-up and enrollment (``pados.identity.audit``). The
@@ -16,7 +16,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "20261223_0023"
-down_revision: str | None = "20261101_0020"
+down_revision: str | None = "20261223_0022"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

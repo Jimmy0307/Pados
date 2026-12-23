@@ -35,6 +35,10 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/decisions",  # projection only (every waiting decision and where it is decided)
     "/control/factory-runs",  # read only; a factory run is started and decided at a terminal
     "/control/factory-runs/{run_id}",
+    "/control/chat/conversations",
+    "/control/chat/conversations/{conversation_id}",
+    "/control/chat/messages/{message_id}/stream",  # a view of a saved answer
+    "/control/chat/models",
     "/control/health",  # no control_auth at all (public); listed so the UI contract is complete
     "/control/jobs",
     "/control/jobs/{job_id}",
@@ -51,6 +55,10 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/operations/storage/cleanup",  # GET is the preview; the POST that deletes is denied below
     "/control/operations/storage/duplicates",
     "/control/operations/summary",
+    "/control/model-capacity",
+    "/control/model-prices",
+    "/control/model-usage",
+    "/control/models",  # carries the commands for the terminal; measures and authorizes nothing
     "/control/projects",
     "/control/projects/{project_id}",
     "/control/projects/{project_id}/activity",
@@ -92,6 +100,11 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/approvals/{approval_id}/reject",
     "/control/approvals/{approval_id}/revise",
     "/control/approvals/{approval_id}/revoke",
+    # AI Chat has no side effect beyond its own record: no tool, no work, only models already authorized for the project.
+    "/control/chat/conversations",
+    "/control/chat/conversations/{conversation_id}/messages",
+    "/control/chat/messages/{message_id}/cancel",
+    "/control/chat/messages/{message_id}/retry",
     "/control/jobs/{job_id}/cancel",
     "/control/loops",
     "/control/loops/{loop_id}/cancel",
@@ -159,6 +172,12 @@ SESSION_DENIED: Final[Mapping[RouteKey, str]] = MappingProxyType({
         "valid; kept to the control token",
     ("POST", "/control/operations/storage/cleanup"): "deletes files from disk; the page shows the preview and the exact "
         "command, and the confirmation needs the control token",
+    ("DELETE", "/control/providers/{provider_id}"): "destroys operator configuration",
+    ("POST", "/control/providers/{provider_id}/start"): "runs a program on this computer",
+    ("POST", "/control/providers/{provider_id}/stop"): "a session could not start the server again; kept with start",
+    ("PUT", "/control/model-prices"): "sets what every later cost is computed from",
+    ("DELETE", "/control/model-prices"): "changes what every later cost is computed from",
+    ("DELETE", "/control/chat/conversations/{conversation_id}"): "destroys a conversation and its evidence references",
     ("POST", "/control/projections/render"): "writes projection files into the vault on disk",
     ("POST", "/control/loops/{loop_id}/pause"): "with resume, a pause from a budget or human-wait stop returns the "
         "loop to RUNNING past its iteration budget (security review 2026-11-16); the Control Center does not pause, "

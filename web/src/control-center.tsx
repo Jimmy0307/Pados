@@ -14,7 +14,10 @@ import { KnowledgePage } from "./knowledge-page";
 import { ProjectsPage as ProductProjectsPage } from "./product-projects";
 import { WorkPage } from "./product-work";
 import { OperationsPage } from "./operations-page";
+import { ChatPage } from "./chat-page";
+import { ModelsPage } from "./models-page";
 import { ProvidersPage } from "./providers-page";
+import { UsagePage } from "./usage-page";
 import { ResourcesPage } from "./resources-page";
 import { EMPTY_MEMORY, type MapMemory } from "./work-map";
 import { WorkMapPage } from "./work-map-page";
@@ -243,6 +246,9 @@ export function ControlCenter({ onBack }: { onBack: () => void }): ReactElement 
     : page === "resources" ? <ResourcesPage auth={auth} onSessionLost={identity.sessionLost} />
     : page === "operations" ? <OperationsPage auth={auth} onSessionLost={identity.sessionLost} />
     : page === "providers" ? <ProvidersPage auth={auth} onSessionLost={identity.sessionLost} />
+    : page === "chat" ? <ChatPage auth={auth} onSessionLost={identity.sessionLost} onOpenWork={openWork} onOpenModels={() => setPage("models")} />
+    : page === "models" ? <ModelsPage auth={auth} onSessionLost={identity.sessionLost} />
+    : page === "usage" ? <UsagePage auth={auth} onSessionLost={identity.sessionLost} />
     : page === "mission" ? <MissionControlPage /> : page === "inbox" ? <DecisionInboxPage onReview={review} /> : page === "approvals" ? <ApprovalsSurface access={access} focus={focus} /> : page === "work" ? <WorkRequestSurface access={access} /> : page === "identity" ? <><Header title={t("device.title")} detail={t("device.detail")} /><IdentityPage identity={identity} auth={auth} controlValue={controlValue} onControlValue={setControlValue} /></> : page === "dashboard" ? <DashboardPage /> : page === "projects" ? <ProjectsPage /> : page === "memory" ? <MemoryPage /> : page === "database" ? <DatabasePage /> : page === "runs" ? <ActivityPage /> : <SystemPage />;
   return <div className="control-shell"><aside className="control-sidebar"><div className="control-brand"><strong>PADOS</strong><span>{t("nav.brand")}</span></div><ControlNav page={page} onPage={setPage} /><div className="control-identity-side"><IdentityStatus view={identity.view} /></div><button className="control-back" onClick={onBack}>{t("nav.back")}</button><p className="control-muted">{t("nav.note")}</p></aside><main className="control-main" lang={locale}>{writes && <ControlAccessPanel identity={identity} controlValue={controlValue} onControlValue={setControlValue} />}{content}</main></div>;
 }

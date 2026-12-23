@@ -47,6 +47,7 @@ from pados.config import Settings
 from pados.enterprise.classification import DataClassification
 from pados.local_intelligence.benchmark import normalize_digest
 from pados.local_intelligence.catalog_store import CatalogStoreError, ModelCatalogStore
+from pados.local_intelligence.declared_identity import declare_identity
 from pados.local_intelligence.device import DeviceProfile, DeviceProfiler
 from pados.local_intelligence.live import LiveLocalState, device_observation, runtime_observation
 from pados.local_intelligence.runtimes import (
@@ -167,6 +168,11 @@ class ProviderDiagnostics:
         self._checks: dict[str, TokenBucket] = {}
         self._probes: dict[str, TokenBucket] = {}
         self._global = TokenBucket(capacity=GLOBAL_BURST, refill_seconds=GLOBAL_REFILL_SECONDS)
+
+    def forget(self, provider_id: str) -> None:
+        """Drop what was observed about a removed provider, so that a later entry of the same name starts empty."""
+        with self._lock:
+            self._last = {key: value for key, value in self._last.items() if key != provider_id}
 
     # -- configuration --------------------------------------------------------------------------------------------
     def providers(self, setup: ProvidersSetup) -> list[tuple[ProviderSettings, str]]:
@@ -309,8 +315,9 @@ class ProviderDiagnostics:
     def _diagnose_local(self, item: ProviderSettings, now: datetime) -> dict[str, Any]:
         assert item.endpoint is not None
         runtime_id = item.provider_id if item.provider_id[0].isalpha() else f"p-{item.provider_id}"
-        descriptor = self._describe(RuntimeEndpoint(runtime_id=runtime_id, runtime_type=item.kind,
-                                                    endpoint=item.endpoint), now)
+        descriptor = declare_identity(self._describe(RuntimeEndpoint(
+            runtime_id=runtime_id, runtime_type=item.kind, endpoint=item.endpoint, artifact_root=item.identity_root),
+            now), item.context_window)
         state = {RuntimeHealth.HEALTHY: "REACHABLE", RuntimeHealth.UNREACHABLE: "UNREACHABLE",
                  RuntimeHealth.PROBE_FAILED: "DEGRADED"}.get(descriptor.health, "NOT_CHECKED")
         code = descriptor.failure_code

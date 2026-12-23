@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// AI 對話 (AI Chat): questions to a model that is authorized for the project, with the project's own documents as
+// context. The page reads and asks; it has no control that changes a project. "Create a work request" only opens the
+// existing work page with a draft.
+import { useEffect, useState, type ReactElement } from "react";
+import { askAgain, askQuestion, cancelAnswer, chatModels, createConversation, deleteConversation, listConversations, readConversation, type ChatMessage, type ModelChoice, type StreamEvent } from "./chat-api";
+import { Answer } from "./chat-answer";
+import { ChatForm, type Ask } from "./chat-form";
+import { useAnswerStream } from "./chat-stream";
+import { applyEvent, isActive, mergeSaved, titleFrom, workDraft } from "./chat-view";
+import { hasControlAuth, isOperatorAuth, type ControlAuth } from "./control-auth";
+import { useT } from "./i18n";
+import { isSessionLost } from "./identity";
+import { listProjects } from "./product-api";
+import { newKey } from "./product-flow";
+import { useLoad } from "./product-load";
+import { Disabled, Empty, Failed, Loading, Section } from "./product-ui";
+
+type Access = { auth: ControlAuth; onSessionLost?: (error: unknown) => void };
+type Draft = { title: string; text: string };
+export type ChatPageProps = Access & { onOpenWork: (projectId: string, loopId: undefined, draft: Draft) => void; onOpenModels: () => void };
+
+export function ChatPage({ auth, onSessionLost, onOpenWork, onOpenModels }: ChatPageProps): ReactElement {
+  const t = useT();
+  const [chosen, setChosen] = useState("");
+  const projects = useLoad(hasControlAuth(auth) ? () => listProjects(auth) : null, [auth], onSessionLost);
+  if (!hasControlAuth(auth)) return <Disabled reason={t("auth.required")} />;
+  const list = projects.data?.projects ?? [];
+  const projectId = chosen || (list.length === 1 ? list[0].id : "");
+  return <>
+    <div className="control-heading"><div><span className="control-eyebrow">PADOS</span><h1>{t("chat.title")}</h1><p>{t("chat.detail")}</p></div></div>
+    {projects.loading && !projects.data && <Loading />}
+    {Boolean(projects.error) && <Failed error={projects.error} onRetry={projects.reload} />}
+    {projects.data && <label className="chat-field">{t("chat.project")}<select className="control-input" name="chat-project" value={projectId} onChange={(event) => setChosen(event.target.value)}>
+      <option value="">{t("chat.project.choose")}</option>{list.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
+    {projectId && <ProjectChat key={projectId} auth={auth} onSessionLost={onSessionLost} projectId={projectId} onOpenModels={onOpenModels}
+      onWork={(draft) => onOpenWork(projectId, undefined, draft)} />}
+  </>;
+}
+
+function ProjectChat({ auth, onSessionLost, projectId, onWork, onOpenModels }: Access & { projectId: string; onWork: (draft: Draft) => void; onOpenModels: () => void }): ReactElement {
+  const t = useT();
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [opened, setOpened] = useState(0); // a new thread per opened conversation; a first question keeps its thread
+  const [error, setError] = useState<unknown>(null);
+  const models = useLoad(() => chatModels(auth, projectId), [auth, projectId], onSessionLost);
+  const conversations = useLoad(() => listConversations(auth, projectId), [auth, projectId], onSessionLost);
+  const [confirming, setConfirming] = useState(false);
+  const rows = conversations.data?.conversations ?? [];
+  function open(id: string | null): void { setConversationId(id); setOpened((now) => now + 1); setConfirming(false); setError(null); }
+  async function removeConversation(id: string): Promise<void> {
+    try { await deleteConversation(auth, id); open(null); conversations.reload(); } catch (failure) { setError(failure); }
+  }
+  return <div className="chat-layout">
+    <Section title={t("chat.conversations")} testId="chat-conversations">
+      <button className="control-button" type="button" onClick={() => open(null)}>{t("chat.new")}</button>
+      {Boolean(conversations.error) && <Failed error={conversations.error} onRetry={conversations.reload} />}
+      {conversations.data && !rows.length && <Empty messageKey="chat.conversations.empty" />}
+      <ul className="chat-conversations">{rows.map((item) => <li key={item.id}>
+        <button type="button" className="control-table-button" aria-current={item.id === conversationId} onClick={() => open(item.id)}>{item.title}</button></li>)}</ul>
+      {conversationId && isOperatorAuth(auth) && !confirming && <button className="control-button" type="button" onClick={() => setConfirming(true)}>{t("chat.delete")}</button>}
+      {conversationId && confirming && <div className="product-waiting" role="alertdialog" aria-label={t("chat.delete")}><p>{t("chat.delete.confirm")}</p><div className="product-actions">
+        <button className="control-button" type="button" onClick={() => void removeConversation(conversationId)}>{t("chat.delete.yes")}</button>
+        <button className="control-button" type="button" autoFocus onClick={() => setConfirming(false)}>{t("chat.delete.no")}</button></div></div>}
+      {Boolean(error) && <Failed error={error} />}
+    </Section>
+    <div>
+      {models.loading && !models.data && <Loading />}
+      {Boolean(models.error) && <Failed error={models.error} onRetry={models.reload} />}
+      {models.data && <Thread key={opened} auth={auth} onSessionLost={onSessionLost} projectId={projectId} conversationId={conversationId}
+        classification={models.data.classification} models={models.data.models} onWork={onWork} onOpenModels={onOpenModels}
+        onStarted={(id) => { setConversationId(id); conversations.reload(); }} />}
+    </div>
+  </div>;
+}
+
+type ThreadProps = Access & { projectId: string; conversationId: string | null; classification: string; models: Parameters<typeof ChatForm>[0]["models"];
+  onWork: (draft: Draft) => void; onOpenModels: () => void; onStarted: (conversationId: string) => void };
+
+function Thread({ auth, onSessionLost, projectId, conversationId, classification, models, onWork, onOpenModels, onStarted }: ThreadProps): ReactElement {
+  const t = useT();
+  const saved = useLoad(conversationId ? () => readConversation(auth, conversationId) : null, [auth, conversationId], onSessionLost);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [form, setForm] = useState<{ choice: ModelChoice | null; changed: boolean }>({ choice: null, changed: false });
+  const [error, setError] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  const [stopping, setStopping] = useState("");
+  const [attempt, setAttempt] = useState<{ signature: string; key: string } | null>(null);
+  // A failed read has no data: what is on the page stays, and so does a running answer.
+  useEffect(() => { if (saved.data) setMessages((now) => mergeSaved(now, saved.data?.messages ?? [])); }, [saved.data]);
+  const active = messages.find((item) => item.role === "assistant" && isActive(item.state)) ?? null;
+  const update = (event: StreamEvent) => setMessages((now) => now.map((item) => item.id === active?.id ? applyEvent(item, event) : item));
+  const stream = useAnswerStream(auth, active, update);
+
+  function failed(failure: unknown): void {
+    setError(failure);
+    if (isSessionLost(failure)) onSessionLost?.(failure);
+  }
+  // The same question keeps its key until it was accepted, so pressing Send again after a lost reply asks once.
+  function keyFor(signature: string): string {
+    if (attempt?.signature === signature) return attempt.key;
+    const key = newKey("chat");
+    setAttempt({ signature, key });
+    return key;
+  }
+  async function send(ask: Ask): Promise<boolean> {
+    setBusy(true);
+    setError(null);
+    let target = conversationId;
+    try {
+      target ??= (await createConversation(auth, projectId, titleFrom(ask.question))).conversation.id;
+      await askQuestion(auth, target, ask.question, ask.choice, keyFor(JSON.stringify(ask)));
+      setAttempt(null);
+      return true;
+    } catch (failure) {
+      failed(failure);
+      return false;
+    } finally {
+      if (target && target !== conversationId) onStarted(target);
+      else saved.reload();
+      setBusy(false);
+    }
+  }
+  async function again(message: ChatMessage): Promise<void> {
+    setBusy(true);
+    setError(null);
+    // The settings of the first attempt, unless the person changed the form or that model may not be used any more.
+    const same = models.some((item) => item.usable && item.provider_id === message.model.provider_id && item.model_ref === message.model.model_ref);
+    const other = form.changed || !same ? form.choice : null;
+    try {
+      await askAgain(auth, message.id, other, keyFor(JSON.stringify([message.id, other])));
+      setAttempt(null);
+      saved.reload();
+    } catch (failure) { failed(failure); } finally { setBusy(false); }
+  }
+  async function stop(message: ChatMessage): Promise<void> {
+    setStopping(message.id);
+    try { await cancelAnswer(auth, message.id); } catch (failure) { failed(failure); setStopping(""); }
+  }
+  const questionOf = (message: ChatMessage) => messages.find((item) => item.id === message.reply_to)?.content ?? "";
+  return <Section title={t("chat.title")} testId="chat-thread">
+    {saved.loading && !saved.data && <Loading />}
+    {Boolean(saved.error) && <Failed error={saved.error} onRetry={saved.reload} />}
+    <div className="chat-messages">{messages.map((message) => message.role === "user"
+      ? <div className="chat-question" key={message.id}><strong>{t("chat.you")}</strong><p>{message.content}</p></div>
+      : <Answer key={message.id} message={message} link={stream.link} busy={busy || Boolean(active)} stopping={stopping === message.id} canAskAgain={models.some((item) => item.usable)}
+        onStop={() => void stop(message)} onAgain={() => void again(message)} onReload={() => { saved.reload(); stream.again(); }}
+        onWorkRequest={() => onWork(workDraft(questionOf(message), message.content, t))} />)}</div>
+    {Boolean(error) && <Failed error={error} />}
+    <ChatForm auth={auth} projectId={projectId} classification={classification} models={models} busy={busy} blocked={Boolean(active)} onSend={send}
+      onChoice={(choice, changed) => setForm({ choice, changed })} onOpenModels={onOpenModels} />
+  </Section>;
+}

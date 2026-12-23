@@ -1,0 +1,143 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""``/control/chat``: AI Chat for the Control Center, behind the single ``control_auth`` dependency.
+
+SESSION SCOPES (``src/pados/identity/scopes.py``): a paired browser may read, open a conversation, ask, stop and ask
+again. None of these can run a tool, change a project or approve anything, and the model must already be authorized for
+the project by a person at the terminal. Deleting a conversation destroys a record and stays with the control token.
+
+The stream is a view of a saved answer, not the answer itself. It can be opened late, twice or not at all.
+"""
+# No ``from __future__ import annotations``: FastAPI must see the route annotations built from the local
+# ``control_auth`` dependency at definition time.
+import asyncio
+import json
+import time
+from collections.abc import AsyncIterator, Callable
+from typing import Annotated, Any, Literal
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
+
+from pados.chat import store
+from pados.chat.service import ChatRefused, ChatService
+from pados.control.product_errors import ProductControlError
+
+LIVE_SECONDS, SAVED_SECONDS, BEAT_SECONDS = 0.08, 0.5, 10.0
+MAX_STREAM_SECONDS = 60.0  # then the browser reconnects, which checks its session again
+
+
+class NewConversation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: str = Field(max_length=40)
+    title: str = Field(min_length=1, max_length=200, pattern=r"\S")
+
+
+class ModelRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider_id: str = Field(max_length=40)
+    model_ref: str = Field(max_length=300)
+    mode: Literal["OFF", "SELECTED", "SEARCH"] = "OFF"
+    documents: list[Annotated[str, Field(max_length=400)]] = Field(default_factory=list, max_length=20)
+    fallback: bool = False
+
+
+class Question(ModelRequest):
+    question: str = Field(min_length=1, max_length=32_000)
+    idempotency_key: str = Field(min_length=8, max_length=80)
+
+
+class Retry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    idempotency_key: str = Field(min_length=8, max_length=80)
+    model: ModelRequest | None = None
+
+
+def _event(name: str, data: dict[str, Any]) -> str:
+    return f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
+
+
+async def follow(service: ChatService, message_id: str, offset: int) -> AsyncIterator[str]:
+    """Text from ``offset`` on, each state change, and at the end the whole saved message."""
+    started = beat = time.monotonic()
+    state = None
+    while time.monotonic() - started < MAX_STREAM_SECONDS:
+        live = service.live(message_id)
+        if live is not None and live.state in store.ACTIVE:
+            now, content, pause = live.state, live.text, LIVE_SECONDS
+        else:
+            saved = await run_in_threadpool(service.message, message_id)
+            if saved["state"] not in store.ACTIVE:
+                yield _event("done", {"message": saved})
+                return
+            now, content, pause = saved["state"], saved["content"], SAVED_SECONDS
+        if now != state:
+            state = now
+            yield _event("state", {"state": now})
+        if len(content) > offset:
+            yield _event("text", {"offset": offset, "text": content[offset:], "next": len(content)})
+            offset, beat = len(content), time.monotonic()
+        elif time.monotonic() - beat > BEAT_SECONDS:
+            beat = time.monotonic()
+            yield ": waiting\n\n"
+        await asyncio.sleep(pause)
+    yield _event("reconnect", {"next": offset})
+
+
+def register_chat_routes(app: FastAPI, service: ChatService, *, control_auth: Any) -> None:
+    ControlAuth = Annotated[None, control_auth]
+
+    def run(handler: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+        try:
+            return {"status": "ok", **handler()}
+        except (ChatRefused, ProductControlError) as exc:
+            raise HTTPException(status_code=exc.status, detail=exc.code) from exc
+
+    @app.get("/control/chat/models")
+    def chat_models(project_id: Annotated[str, Query(max_length=40)], _: ControlAuth) -> object:
+        return run(lambda: service.models(project_id))
+
+    @app.get("/control/chat/conversations")
+    def chat_conversations(project_id: Annotated[str, Query(max_length=40)], _: ControlAuth) -> object:
+        return run(lambda: {"conversations": service.conversations(project_id)})
+
+    @app.post("/control/chat/conversations")
+    def chat_create(payload: NewConversation, _: ControlAuth) -> object:
+        return run(lambda: {"conversation": service.create(payload.project_id, payload.title)})
+
+    @app.get("/control/chat/conversations/{conversation_id}")
+    def chat_read(conversation_id: str, _: ControlAuth) -> object:
+        return run(lambda: service.read(conversation_id))
+
+    @app.delete("/control/chat/conversations/{conversation_id}")
+    def chat_delete(conversation_id: str, _: ControlAuth) -> object:
+        def delete() -> dict[str, Any]:
+            service.delete(conversation_id)
+            return {"deleted": conversation_id}
+
+        return run(delete)
+
+    @app.post("/control/chat/conversations/{conversation_id}/messages")
+    def chat_ask(conversation_id: str, payload: Question, _: ControlAuth) -> object:
+        request = payload.model_dump(exclude={"question", "idempotency_key"})
+        return run(lambda: {"message": service.ask(conversation_id, question=payload.question,
+                                                   client_key=payload.idempotency_key, request=request)})
+
+    @app.post("/control/chat/messages/{message_id}/cancel")
+    def chat_cancel(message_id: str, _: ControlAuth) -> object:
+        return run(lambda: {"message": service.cancel(message_id)})
+
+    @app.post("/control/chat/messages/{message_id}/retry")
+    def chat_retry(message_id: str, payload: Retry, _: ControlAuth) -> object:
+        request = payload.model.model_dump() if payload.model is not None else None
+        return run(lambda: {"message": service.retry(message_id, client_key=payload.idempotency_key, request=request)})
+
+    @app.get("/control/chat/messages/{message_id}/stream")
+    def chat_stream(message_id: str, _: ControlAuth, offset: Annotated[int, Query(ge=0, le=1_000_000)] = 0) -> object:
+        run(lambda: {"message": service.message(message_id)})  # an unknown message is a 404, not an empty stream
+        return StreamingResponse(follow(service, message_id, offset), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})

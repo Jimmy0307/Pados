@@ -180,6 +180,9 @@ git diff 9b975a9..4671127 --stat -- migrations 'alembic*'    # 沒有任何輸�
 三個資料庫保持原樣。Owner 合併時若 `main` 另外收進了含 migration 的 PR，請對 `<merged main sha>` 重跑上面的指令
 （把 `4671127` 換成 `<merged main sha>`）；有輸出時先停下來，依該 PR 的說明處理，不要套用本手冊。
 
+> 2026-12-23 補充：AI 對話與用量紀錄新增了操作資料庫 migration `20261223_0022`（只新增資料表）。升級到含有它的版本時
+> **需要**先備份，再執行 `alembic upgrade`；本節的「不需要」只適用於 #35–#39。
+
 ---
 
 ## (g) 保留 `.env`、token 與資料庫；新的選用設定

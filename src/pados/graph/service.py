@@ -54,6 +54,7 @@ from pados.loop import service as loop_service
 from pados.providers.discovery import MOCK_MODEL_CHOICES, ai_runtime_catalog
 from pados.providers.base import LLMProvider
 from pados.providers.execution_binding import ExecutionBindingRefused, ExecutionIntent, ExecutionRefusal
+from pados.runtime_plane.usage import record_measured_call
 from pados.providers.factory import (
     ProviderNotConfiguredError,
     build_chat_provider,
@@ -154,6 +155,22 @@ def _cognitive_provider(
         intent=ExecutionIntent.STRUCTURED_OUTPUT,
         project_id=project_id or _inference_project_id(settings, workspace_id),
     )
+
+
+async def _recorded_chat(settings: Settings, provider: LLMProvider, prompt: str, workspace_id: str) -> str:
+    """One cognitive call, with its usage recorded whether it answered or failed."""
+    error_code: str | None = "MODEL_CALL_FAILED"
+    try:
+        response = await provider.chat(prompt, response_schema=cognition.COGNITIVE_RESPONSE_SCHEMA)
+        error_code = None
+        return response
+    finally:
+        if (evidence := _measured_evidence(provider)) is not None:
+            with session_scope(settings) as session:
+                project = _workspace(session, workspace_id).get("project_id")
+                record_measured_call(
+                    session, evidence, project_id=str(project) if project else None, purpose="COGNITIVE", outcome="FAILED" if error_code else "SUCCEEDED",
+                    error_code=str(evidence.get("error_code") or error_code or "") or None)
 
 
 def _measured_evidence(provider: object) -> dict[str, Any] | None:
@@ -1434,7 +1451,7 @@ async def process_cognitive_item(
         prompt = cognition.build_prompt(operation, {"synthesis_spec": specification})
         estimated_provider_tokens = await provider.estimate_context(prompt)
         _enforce_provider_context_budget(specification, int(estimated_provider_tokens))
-        response = await provider.chat(prompt, response_schema=cognition.COGNITIVE_RESPONSE_SCHEMA)
+        response = await _recorded_chat(settings, provider, prompt, str(item["workspace_id"]))
         measured_execution = _measured_evidence(provider)
         provider_response = cognition.parse_cognitive_response(response)
         cognition.validate_evidence_refs(
@@ -1770,7 +1787,7 @@ async def refresh_living_synthesis(
         prompt = cognition.build_prompt(CognitiveOperation.THINK, {"synthesis_spec": synthesis_spec})
         estimated_provider_tokens = await provider.estimate_context(prompt)
         _enforce_provider_context_budget(synthesis_spec, int(estimated_provider_tokens))
-        response = await provider.chat(prompt, response_schema=cognition.COGNITIVE_RESPONSE_SCHEMA)
+        response = await _recorded_chat(settings, provider, prompt, workspace_id)
         measured_execution = _measured_evidence(provider)
         provider_response = cognition.parse_cognitive_response(response)
         cognition.validate_evidence_refs(

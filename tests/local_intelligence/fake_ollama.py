@@ -145,7 +145,7 @@ class FakeOllama:
                     self._json({"models": models})
                 elif self.path == "/api/ps":
                     self._json({"models": [{"name": "qwen3:8b", "size": 6_400_000_000, "size_vram": 6_400_000_000,
-                                            "context_length": 8192}] if fake.loaded else []})
+                                            "digest": fake.digest_hex, "context_length": 8192}] if fake.loaded else []})
                 else:
                     self._json({"error": "not found"}, 404)
 

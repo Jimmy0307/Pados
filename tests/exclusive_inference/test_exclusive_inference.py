@@ -70,7 +70,7 @@ def config(tmp_path: Path) -> ExclusiveConfig:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     return ExclusiveConfig.model_validate({
-        "schema": "pados.exclusive-inference.config.v1", "min_available_ram_mib": 0,
+        "schema": "pados.exclusive-inference.config.v1", "min_available_ram_mib": 0, "ram_margin_mib": 0,
         "runtime": {"executable": INTERPRETER, "model": str(model), "port": port, "context_tokens": 2048,
                     "ready_timeout_seconds": 20}})
 
@@ -143,6 +143,17 @@ def test_too_little_memory_never_starts_the_model(config: ExclusiveConfig, tmp_p
     with pytest.raises(ExclusiveError, match="^INSUFFICIENT_RAM$"), opened:
         raise AssertionError("never started")
     assert opened.receipt["server"] == "NOT_STARTED"
+
+
+def test_a_model_that_does_not_fit_is_refused_and_everything_resumes(
+        config: ExclusiveConfig, worker: psutil.Process, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = StateStore(tmp_path / "state")
+    _permit(monkeypatch, _fact(worker))
+    opened = _open(config.model_copy(update={"ram_margin_mib": 1_000_000}), store, tmp_path)
+    with pytest.raises(ExclusiveError, match="^MODEL_DOES_NOT_FIT$"), opened:
+        raise AssertionError("never started")
+    assert worker.status() != psutil.STATUS_STOPPED and opened.receipt["server"] == "NOT_STARTED"
+    assert opened.receipt["memory_estimate"]["fits"] is False and opened.receipt["restored"] is True
 
 
 def test_a_crashed_session_is_restored_from_its_record(worker: psutil.Process, tmp_path: Path) -> None:

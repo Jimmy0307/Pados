@@ -40,7 +40,7 @@ PROOF = "pados_ci_rc2_proof"
 MIGRATION = "pados_fc_migration_ci"   # migration suites require a pados_fc_migration_* database
 DATABASES = (OPS, D4, RESIDUAL, PROOF, MIGRATION)
 # Minimum passing tests per suite (the RC2 acceptance counts), so a silently shrunken suite fails the gate.
-MIN_TESTS = {"d1-binding": 31, "d4-handoff": 89, "residual": 25, "proof-lane": 26, "p6-11": 7, "migration": 29}
+MIN_TESTS = {"d1-binding": 97, "d4-handoff": 90, "residual": 25, "proof-lane": 26, "p6-11": 7, "migration": 30}
 # The pytest paths of each suite. The runtime lane registry repeats them (``suite_paths``) and the lane reader
 # checks every suite report against them, so one suite's report cannot stand in for another's.
 SUITE_PATHS: dict[str, tuple[str, ...]] = {
@@ -52,7 +52,8 @@ SUITE_PATHS: dict[str, tuple[str, ...]] = {
                    "tests/integration/test_control_work_request_capture_postgres.py",
                    "tests/integration/test_n1_schema_guard_postgres.py",
                    "tests/integration/test_work_management_postgres.py",
-                   "tests/integration/test_work_overviews_postgres.py"),
+                   "tests/integration/test_work_overviews_postgres.py",
+                   "tests/integration/test_chat_postgres.py"),
     # SEC-9 (model call outside the routing transaction) uses the D4 handoff database.
     "d4-handoff": ("tests/integration/test_rc2_loop_model_handoff_postgres.py",
                    "tests/integration/test_sec9_model_call_outside_transaction_postgres.py",
@@ -78,7 +79,8 @@ SUITE_PATHS: dict[str, tuple[str, ...]] = {
                   "tests/integration/test_backup_restore_postgres.py",
                   "tests/integration/test_knowledge_migration_0021.py",
                   "tests/integration/test_identity_audit_postgres.py",
-                  "tests/integration/test_storage_usage_postgres.py"),
+                  "tests/integration/test_storage_usage_postgres.py",
+                  "tests/integration/test_runtime_plane_migration_0022.py"),
 }
 
 

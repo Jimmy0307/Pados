@@ -76,6 +76,11 @@ def _tls_context() -> ssl.SSLContext:
 class OllamaClient:
     """Loopback-only measurement client for Ollama's native API (no proxies, no credentials)."""
 
+    # What a runner may ask of the runtime; a client of a server with a fixed window says otherwise.
+    can_unload = True
+    max_context: int | None = None  # None: the window is a parameter of each request
+    reasoning_switch = True
+
     def __init__(self, endpoint: str, *, timeout: float = 600.0) -> None:
         if loopback_endpoint(endpoint) is None:
             raise BenchmarkRefused("BENCHMARK_LOOPBACK_ONLY")
@@ -302,8 +307,14 @@ class BenchmarkRunner:
         return entry
 
     # -- phases ---------------------------------------------------------------------------------------------------
+    def _skip(self, phase: str, task_id: str, reason: str) -> None:
+        self.record({"record_type": "skip", "phase": phase, "task_id": task_id, "reason": reason})
+
     def latency(self, *, cold_runs: int = 3, warm_runs: int = 5) -> None:
         prompt = DETERMINISM_PROMPT
+        if not self.client.can_unload:
+            self._skip("cold_start", "cold", "RUNTIME_CANNOT_UNLOAD")
+            cold_runs = 0
         for index in range(cold_runs):
             self.client.unload(self.model)
             self._call("cold_start", f"cold_{index + 1}", prompt, num_ctx=8192, num_predict=64, think=False)
@@ -316,6 +327,9 @@ class BenchmarkRunner:
         """short -> ~8K -> ~16K; 16K is attempted only when every 8K call succeeded (never forced)."""
         for task in long_context_tasks():
             size = task.category.rsplit("_", 1)[-1]
+            if self.client.max_context is not None and task.num_ctx > self.client.max_context:
+                self._skip("context", task.task_id, "LARGER_THAN_THE_SERVED_WINDOW")
+                continue
             if size == "16k" and not self._context_ok:
                 self.record({"record_type": "skip", "phase": "context", "task_id": task.task_id,
                              "reason": "8K_NOT_STABLE"})
@@ -341,6 +355,9 @@ class BenchmarkRunner:
 
     def quality(self) -> None:
         for task in quality_tasks():
+            if task.think and not self.client.reasoning_switch:
+                self._skip("quality", task.task_id, "RUNTIME_HAS_NO_REASONING_SWITCH")
+                continue
             self._quality(task)
 
     def determinism(self, runs: int = 3) -> None:
@@ -417,6 +434,9 @@ class BenchmarkRunner:
 
     def reload_cycle(self, cycles: int = 2) -> None:
         """Unload/reload the model (``keep_alive=0``); a runtime PROCESS restart is an operator action, not automated."""
+        if not self.client.can_unload:
+            self._skip("reload", "reload_cycles", "RUNTIME_CANNOT_UNLOAD")
+            return
         oks = []
         for index in range(cycles):
             self.client.unload(self.model)

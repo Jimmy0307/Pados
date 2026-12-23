@@ -3,14 +3,15 @@
 // 第一層 連線狀態 (reachable or not) and 第二層 治理狀態 per model (已授權並測量 / 已測量但未授權 / 未授權). Buttons test the
 // connection, enable or disable a provider and edit its non-sensitive settings (never a key value). Every call is a /control route; the
 // server decides and nothing here can make a model usable.
-import { useState, type FormEvent, type ReactElement } from "react";
+import { useState, type ReactElement } from "react";
 import { formatDate } from "./api";
 import { hasControlAuth, isOperatorAuth, type ControlAuth } from "./control-auth";
 import { isSessionLost } from "./identity";
-import { useT, type MessageKey } from "./i18n";
-import { diagnoseProvider, listProviders, toggleProvider, updateProvider, type Provider, type ProviderCheck, type ProviderModel, type ProvidersOverview, type ProviderUpdate } from "./providers-api";
-import { CLASSIFICATIONS, REQUIREMENTS, codeKey, formFrom, governanceKey, governanceTone, governedSummary, reachKey, reachTone, shortDigest, updateFrom, type ProviderForm } from "./providers-view";
+import { useT } from "./i18n";
+import { diagnoseProvider, listProviders, toggleProvider, updateProvider, type Provider, type ProviderCheck, type ProviderModel, type ProvidersOverview } from "./providers-api";
+import { codeKey, governanceKey, governanceTone, governedSummary, reachKey, reachTone, shortDigest } from "./providers-view";
 import { useLoad } from "./product-load";
+import { AddProvider, ProviderFields, RemoveProvider } from "./provider-setup";
 import { Completed, Disabled, Empty, Failed, Loading, Section } from "./product-ui";
 
 type Access = { auth: ControlAuth; onSessionLost?: (error: unknown) => void };
@@ -39,6 +40,7 @@ export function ProvidersPage({ auth, onSessionLost }: Access): ReactElement {
     {overview.data && overview.data.providers.length === 0 && <Empty messageKey="providers.empty" />}
     {overview.data && overview.data.providers.map((provider) => <ProviderCard key={provider.provider_id} auth={auth} onSessionLost={onSessionLost}
       provider={provider} revision={overview.data?.setup_revision ?? 0} onChanged={overview.reload} />)}
+    {overview.data && <AddProvider auth={auth} taken={overview.data.providers.map((item) => item.provider_id)} revision={overview.data.setup_revision} onChanged={overview.reload} />}
     {overview.data && <CatalogAndAuthorizations overview={overview.data} />}
   </>;
 }
@@ -98,13 +100,14 @@ export function ProviderCard({ auth, onSessionLost, provider: initial, revision,
     {gateway && <p className="control-muted">{t("providers.testProbe.help")}</p>}
     {Boolean(error) && <Failed error={error} />}
     {saved !== null && <Completed message={t("providers.saved", { revision: saved })} />}
-    {editing && <EditForm provider={provider} onSubmit={(update) => act("save", async () => {
+    {editing && <ProviderFields kind={provider.kind} settings={provider.settings} submitLabel="providers.save" onSubmit={(update) => act("save", async () => {
       const response = await updateProvider(auth, provider.provider_id, update, revision);
       setSaved(response.setup_revision);
       setEditing(false);
       onChanged();
       return response.provider;
     })} busy={busy === "save"} />}
+    {editing && <RemoveProvider auth={auth} provider={provider} revision={revision} onChanged={onChanged} />}
     <Models models={provider.models} />
     <Checks checks={provider.checks} />
   </section>;
@@ -150,42 +153,6 @@ function Checks({ checks }: { checks: ProviderCheck[] }): ReactElement | null {
       {check.reasons && check.reasons.length > 0 && <details><summary>{t("providers.reasons")}</summary>{check.reasons.map((reason) => <div key={reason}><Reason code={reason} /></div>)}</details>}
     </div>)}
   </details>;
-}
-
-function EditForm({ provider, onSubmit, busy }: { provider: Provider; onSubmit: (update: ProviderUpdate) => void; busy: boolean }): ReactElement {
-  const t = useT();
-  const [form, setForm] = useState<ProviderForm>(() => formFrom(provider.settings));
-  const [problem, setProblem] = useState<MessageKey | null>(null);
-  const gateway = provider.kind === "enterprise_gateway";
-  const field = (name: keyof ProviderForm) => ({ name, value: form[name], onChange: (event: { target: { value: string } }) => setForm({ ...form, [name]: event.target.value }) });
-  function submit(event: FormEvent<HTMLFormElement>): void {
-    event.preventDefault();
-    const result = updateFrom(provider.kind, form);
-    if ("error" in result) {
-      setProblem(result.error);
-      return;
-    }
-    setProblem(null);
-    onSubmit(result.update);
-  }
-  return <form className="provider-form" onSubmit={submit} aria-label={t("providers.edit")}>
-    <p className="control-muted">{t("providers.form.help")}</p>
-    <label>{t("providers.form.displayName")}<input className="control-input" {...field("display_name")} /></label>
-    {gateway ? <label>{t("providers.form.contractPath")}<input className="control-input" {...field("contract_path")} /></label>
-      : <label>{t("providers.form.endpoint")}<input className="control-input" {...field("endpoint")} /></label>}
-    <label>{t("providers.form.timeout")}<input className="control-input" inputMode="numeric" {...field("timeout_seconds")} /></label>
-    <label>{t("providers.form.context")}<input className="control-input" inputMode="numeric" {...field("context_window")} /></label>
-    <label>{t("providers.form.requirement")}<select className="control-input" {...field("capability_requirement")}>
-      <option value="">{t("providers.form.requirement.none")}</option>{REQUIREMENTS.map((item) => <option key={item} value={item}>{item}</option>)}</select></label>
-    <label>{t("providers.form.projects")}<input className="control-input" {...field("project_ids")} /></label>
-    <label>{t("providers.form.classification")}<select className="control-input" {...field("max_classification")}>
-      {CLASSIFICATIONS.filter((item) => !gateway || item !== "RESTRICTED").map((item) => <option key={item} value={item}>{item}</option>)}</select></label>
-    <label>{t("providers.form.concurrency")}<input className="control-input" inputMode="numeric" {...field("max_concurrent_calls")} /></label>
-    <label>{t("providers.form.maxOutput")}<input className="control-input" inputMode="numeric" {...field("max_output_tokens")} /></label>
-    {!gateway && <label>{t("providers.form.authEnv")}<input className="control-input" autoComplete="off" {...field("auth_env")} /></label>}
-    {problem && <p className="control-error" role="alert" data-testid="form-problem">{t(problem)}</p>}
-    <button className="control-button" type="submit" disabled={busy}>{t("providers.save")}</button>
-  </form>;
 }
 
 function CatalogAndAuthorizations({ overview }: { overview: ProvidersOverview }): ReactElement {

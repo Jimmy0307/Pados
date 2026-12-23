@@ -28,9 +28,20 @@ These are commands of the Python `pados` program (`.venv\Scripts\pados.exe` in a
   "suspend": ["C:\\Full\\Path\\To\\player.exe"],
   "unload_ollama": true,
   "min_available_ram_mib": 14336,
-  "min_free_vram_mib": 6000
+  "min_free_vram_mib": 6000,
+  "ram_margin_mib": 4096,
+  "accept_paging": false,
+  "expected_manifest_digest": "sha256:..."
 }
 ```
+
+A split model is named by its first part. All parts must be there, in one folder and with matching headers.
+`pados exclusive identity --config exclusive.json` hashes every part and prints the digest for
+`expected_manifest_digest`; with it, the server starts only if every byte is the same.
+
+The plan estimates the memory the model needs outside the GPU and refuses with `MODEL_DOES_NOT_FIT` when that plus
+`ram_margin_mib` is not available. `accept_paging: true` accepts a model that Windows must read from disk again and
+again; the machine can then become very slow for everybody.
 
 ## Rules
 
@@ -88,6 +99,9 @@ measured profiles, registration, approval and policy still decide what runs.
 
 ## Not done
 
-- The model is not a measured profile or a registered compute node, so governed work cannot use it.
-  `LocalArtifactIdentity` does not accept split GGUF files.
+- The model is not a measured profile or a registered compute node, so governed work cannot use it. Split GGUF files
+  have an identity now, but nobody has measured this model through `pados model measure`.
+- With the memory check of 2026-12-23 the 35B model was refused on this machine: it needs 20,310 MiB and about 13 GB
+  were available (`MODEL_DOES_NOT_FIT`, server not started). The table above is from an earlier run without this check.
+  The whole path was rehearsed with a 0.5B model and a test process: start, 327 tokens/s, stop, process resumed.
 - Pausing real desktop programs was tested with test processes only, not with the owner's programs.

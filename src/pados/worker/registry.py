@@ -155,6 +155,8 @@ def _ollama_spec(settings: Settings, *, project_id: str | None) -> WorkerSpec:
         return _ollama_unavailable(exc.refusal.code)
     except Exception:  # noqa: BLE001 - discovery failures never make a model appear eligible
         return _ollama_unavailable("MEASURED_EXECUTION_DISCOVERY_FAILED")
+    if settings.chat_provider.strip().casefold() != "ollama":  # the binding already saw the model on its own runtime
+        return _local_model_spec("Local Model Worker", WorkerAvailability.AVAILABLE, "")
     try:
         response = httpx.get(f"{settings.ollama_base_url.rstrip('/')}/api/tags", timeout=2.0)
     except httpx.HTTPError:
@@ -171,10 +173,14 @@ def _ollama_spec(settings: Settings, *, project_id: str | None) -> WorkerSpec:
     else:
         availability = WorkerAvailability.AVAILABLE if models else WorkerAvailability.UNAVAILABLE
         reason = "" if models else "no local models listed"
+    return _local_model_spec("Ollama Local Worker", availability, reason)
+
+
+def _local_model_spec(display_name: str, availability: WorkerAvailability, reason: str) -> WorkerSpec:
     return WorkerSpec(
         worker_id="ollama-local",
         worker_type=WorkerType.OLLAMA,
-        display_name="Ollama Local Worker",
+        display_name=display_name,
         version="local-endpoint",
         availability=availability,
         capabilities=[CapabilityId.SUMMARIZE, CapabilityId.CLASSIFY_REQUEST],

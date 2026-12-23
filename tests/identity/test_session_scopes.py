@@ -82,6 +82,12 @@ def test_the_deliberate_denials() -> None:
                                    ("PUT", "/control/providers/{provider_id}"),
                                    ("PUT", "/control/settings/{key}"),
                                    ("POST", "/control/providers/{provider_id}/enable"),
+                                   ("DELETE", "/control/providers/{provider_id}"),
+                                   ("POST", "/control/providers/{provider_id}/start"),
+                                   ("POST", "/control/providers/{provider_id}/stop"),
+                                   ("PUT", "/control/model-prices"),
+                                   ("DELETE", "/control/model-prices"),
+                                   ("DELETE", "/control/chat/conversations/{conversation_id}"),
                                    ("POST", "/control/loops/{loop_id}/pause"),
                                    ("POST", "/control/loops/{loop_id}/resume")}
     assert all(reason.strip() for reason in SESSION_DENIED.values())

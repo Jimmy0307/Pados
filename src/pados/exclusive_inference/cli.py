@@ -14,6 +14,7 @@ from pados.connectivity.storage import atomic_write_json
 from pados.exclusive_inference.config import ExclusiveError, load_config
 from pados.exclusive_inference.control import StateStore, owner_alive
 from pados.exclusive_inference.evaluate import evaluate, llama_server_call, ollama_call
+from pados.exclusive_inference.model_files import manifest_digest, model_parts
 from pados.exclusive_inference.session import ExclusiveSession, measure, plan, recover
 from pados.install.home import resolve_home
 
@@ -39,6 +40,17 @@ def exclusive_plan(config: ConfigOption) -> None:
     """Show what would be paused and whether the model can start. Changes nothing."""
     try:
         _show(plan(load_config(config), _store()).as_dict())
+    except ExclusiveError as exc:
+        raise _refuse(exc) from None
+
+
+@exclusive_app.command("identity")
+def exclusive_identity(config: ConfigOption) -> None:
+    """Hash every part of the model and print its manifest digest, for 'expected_manifest_digest'. Reads all bytes."""
+    try:
+        model = Path(load_config(config).runtime.model)
+        parts = model_parts(model)
+        _show({"parts": [part.name for part in parts], "manifest_digest": manifest_digest(model)})
     except ExclusiveError as exc:
         raise _refuse(exc) from None
 

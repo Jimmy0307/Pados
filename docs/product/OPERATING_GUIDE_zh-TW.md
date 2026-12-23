@@ -286,7 +286,7 @@ control token 都不能接受結果（`RESULT_ACCEPTANCE_REQUIRES_STEP_UP`）。
 **Ollama (PADOS settings)** 來自 `OLLAMA_BASE_URL`（預設 `http://127.0.0.1:11434`），不需另外設定。按 **測試連線**
 看到模型清單與摘要值（身分）。
 
-- **測量**：用 Stage B 腳本在這台機器、這個執行環境版本上量測模型（`scripts/stage_b/`），結果登錄到模型目錄
+- **測量**：左側 **模型管理** 會顯示每個模型確切的下一步命令。用 `pados model measure` 在這台機器、這個執行環境版本上量測，結果登錄到模型目錄
   （`PADOS_MODEL_CATALOG`）。執行環境版本不同時會顯示 `RUNTIME_VERSION_NOT_MEASURED`（證據不適用）。
 - **授權**：compute-node 註冊（`PADOS_COMPUTE_NODES_CONFIG`）明確列出這個模型。
 - 只有「已測量的設定檔與此模型（相同摘要值）、這個執行環境與這台裝置相符，**且**註冊已授權」才是
@@ -298,6 +298,9 @@ M4.1 受治理流程跑一次真實任務 `REAL_TASK_DOGFOOD=PASS`：臨時的�
 
 以上是在臨時 runtime 上的 TEST 結果。您自己的環境要讓專案使用模型，還需要逐步完成目錄、量測、登錄、授權與聊天提供者設定，
 每一步的狀態見 [DOGFOOD_AI_ENABLEMENT_zh-TW.md](DOGFOOD_AI_ENABLEMENT_zh-TW.md)。
+
+**AI 對話**、**模型管理**、**AI 容量與用量** 三個頁面，以及 llama.cpp 與 OpenAI 相容伺服器的用法，見
+[AI_RUNTIME_AND_CHAT.md](../local-intelligence/AI_RUNTIME_AND_CHAT.md)。
 
 ### 10.2 企業 AI 閘道
 
