@@ -23,6 +23,12 @@
 - **Fixed:** an imported CSV with empty cells was refused or read as uncertain when it was turned into a table.
 - **Fixed:** starting work while another run of the project was unfinished gave an internal error. It says now that the
   other run must be finished or cancelled first.
+- **Tables are read exactly.** An import now also keeps the cells of Excel and CSV files and the lines of text and Markdown,
+  next to the search text. Import a file from before this version once more before you use it for a table or an Office file;
+  PADOS asks for it. `0,5` is not a number, and a `1,234` that can be read in two ways is refused with its cell.
+- A run that made files but has a remark can be closed as seen. Its files stay, it does not count as completed, and the next run
+  of the project can start.
+- **Fixed:** a fuzzy cognitive map that settles in ever smaller swings was called a cycle (method version 4).
 - `markdown-it-py` (MIT, already installed through another package) is now a direct dependency.
 
 ### Memory and Obsidian

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import csv
 import hashlib
 import http.client
 import io
@@ -65,6 +66,8 @@ The ospreyword pump failed twice.
 """
 CASES = "case,price,quality,result\na,1,high,good\nb,2,high,good\nc,3,low,bad\nd,4,low,bad\n"
 CRITERIA = [{"column": "price", "direction": "COST"}, {"column": "quality", "direction": "GAIN", "order": "low, high"}]
+NASTY = 'name;value;note\n"x | B2: 77";0,125;"two\nlines"\nshort\n;007;=1+1\n'
+SWING = "x,A,B\nA,0,-1\nB,-1,0"  # its swings become so slowly smaller that ten steps decide nothing
 NOTES = ('<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
          'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr>'
          '<p:ph type="body"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Mention the kestrelnote budget.</a:t></a:r></a:p>'
@@ -92,6 +95,7 @@ class Runner:
     def __init__(self, ctx: identity.Context, browser: identity.Browser, work: work_e2e.Work) -> None:
         self.ctx, self.browser, self.requests = ctx, browser, background.Requests(work)
         self.source = knowledge.Knowledge(ctx, browser, work.project_id)
+        self.last = ""
         self.documents: dict[str, str] = {}
         self.folder = ctx.run.out / "files"
 
@@ -129,6 +133,7 @@ class Runner:
         http_status, asked = self.requests.ask(kind, kind, inputs)
         if http_status != 200:
             return False, f"HTTP_{http_status} {str(asked)[:200]}", {}
+        self.last = str(asked["id"])
         early, _ = self.requests.start(asked["id"])
         approved = self.requests.approve(asked)
         started, _ = self.requests.start(asked["id"])
@@ -145,7 +150,7 @@ class Runner:
 
 def imports(run: dogfood.Run, runner: Runner) -> None:
     status = {name: runner.upload(name, data) for name, data in (
-        ("matrix.csv", MATRIX.encode()), ("measured.csv", MEASURED.encode()), ("handover.md", GUIDE.encode()), ("review.pptx", deck()))}
+        ("matrix.csv", MATRIX.encode()), ("measured.csv", MEASURED.encode()), ("nasty.csv", NASTY.encode()), ("handover.md", GUIDE.encode()), ("review.pptx", deck()))}
     hits = runner.source.search("kestrelnote")["results"]
     run.record("documents_and_slides_are_imported", set(status.values()) == {"SUCCEEDED"}
                and [hit["anchor_label"] for hit in hits][:1] == ["slide 2 (speaker notes)"], imports=status,
@@ -207,6 +212,35 @@ def quotes(run: dogfood.Run, runner: Runner) -> None:
                status=status, files=sorted(files))
 
 
+def exact_cells(run: dogfood.Run, runner: Runner) -> None:
+    gate, status, files = runner.make("SPREADSHEET_TO_CSV", {"document": runner.ref("nasty.csv")})
+    cells = list(csv.reader(io.StringIO(files.get("table.csv", b"").decode("utf-8-sig"), newline="")))
+    run.record("the_cells_of_a_difficult_file_come_back_exactly", gate and status == "COMPLETED" and cells == [
+        ["name", "value", "note"], ["x | B2: 77", "0,125", "two\nlines"], ["short", "", ""], ["", "007", "'=1+1"]],
+        status=status, cells=cells)
+
+
+def closing(run: dogfood.Run, runner: Runner) -> None:
+    """A result with a remark keeps the project busy until a person has seen it and closes the run."""
+    start = [{"concept": name, "value": "0.8", "fixed": "NO"} for name in ("A", "B")]
+    gate, status, files = runner.make("FCM_SIMULATION", {"table": SWING, "start": start, "transfer": "TANH", "update_rule": "KOSKO",
+                                                         "steepness": "1", "max_iterations": "10", "language": "en"})
+    request_id = runner.last
+    asked = runner.requests.ask("after", "TEXT_TO_WORD", {"source": "# Next"})[1]
+    runner.requests.approve(asked)
+    busy = runner.requests.start(asked["id"])
+    loop = runner.requests.run(request_id)["loop_id"]
+    closed = runner.requests.work.call("POST", f"/control/loops/{loop}/close", {})
+    kept = {item["name"]: runner.file(item) for item in runner.requests.outputs(request_id)}
+    submitted = runner.requests.work.call("POST", f"/control/loops/{loop}/result-candidate", {})[0]
+    after = runner.requests.start(asked["id"])[0]
+    end = background.wait_for(lambda: runner.requests.run(asked["id"])["loop_status"])
+    run.record("a_run_with_a_remark_is_closed_and_keeps_its_files", gate and status.startswith("WAITING_HUMAN")
+               and busy[0] == 409 and closed[0] == 200 and closed[1]["loop"]["status"] == "CANCELLED" and kept == files
+               and len(kept) > 1 and submitted >= 400 and after == 200 and end == "COMPLETED", status=status[:300], busy=busy[0],
+               closed=closed[0], files=sorted(kept), submit_refused=submitted, next_run=end)
+
+
 def playwright(ctx: identity.Context, args: argparse.Namespace, project_name: str) -> None:
     evidence = args.evidence.resolve()
     evidence.mkdir(parents=True, exist_ok=True)
@@ -243,6 +277,8 @@ def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[s
         summary(run, runner)
         office(run, runner, args.office)
         quotes(run, runner)
+        exact_cells(run, runner)
+        closing(run, runner)
         if args.playwright:
             playwright(ctx, args, name)
         else:

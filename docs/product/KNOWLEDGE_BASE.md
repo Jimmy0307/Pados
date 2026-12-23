@@ -102,6 +102,9 @@ What is read, and what never happens:
   shows which of the two it comes from. Slide numbers, dates and footers are left out; text inside pictures, charts and
   diagrams is not read, and the import says so.
 - **PDF:** the text layer. A page without text needs OCR. Encrypted files are refused.
+- **What is kept:** the text, not the file. Of Excel and CSV files also every cell with its row and column, and of text and
+  Markdown the exact lines, so that a table or an Office file can be made without guessing. Importing a file from before
+  this version again adds that to the same document; the import says so, and nothing else changes.
 - A file whose content is plainly another format is refused.
 
 Not supported: old Office files (`.doc`, `.ppt`, `.xls`), e-books, archives, audio and video.

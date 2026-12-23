@@ -85,6 +85,7 @@ describe("files of a run", () => {
 });
 
 it("shows a file that a second try made again only once, and a different one of the same name too", async () => {
+  vi.stubGlobal("location", { hostname: "127.0.0.1" });
   const f = (async (url: string) => Response.json(url.endsWith("iterations") ? { iterations: ["j1", "j2", "j3"].map((job_id) => ({ job_id })) }
     : { outputs: [{ name: "a.md", sha256: url.includes("j3") ? "new" : "old" }] })) as unknown as typeof fetch;
   expect(await loopOutputs("token", "l1", f)).toEqual([{ job_id: "j2", name: "a.md", sha256: "old" }, { job_id: "j3", name: "a.md", sha256: "new" }]);

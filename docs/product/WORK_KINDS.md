@@ -62,7 +62,7 @@ Restart PADOS. A module that does not load, or that repeats an id, is left out a
 `GET /control/work-kinds`; the server still starts.
 
 **Inputs.** `TEXT`, `NUMBER` (a decimal from `minimum` to `maximum`, kept as text), `CHOICE`, `TABLE` (rows of text; a column may have choices), and `DOCUMENTS` (exact versions of
-imported project documents, limited by `formats`). `maximum` counts characters, rows or documents. All inputs of
+imported project documents, limited by `formats`; `exact` lists the formats whose stored cells or lines the tool needs). `maximum` counts characters, rows or documents. All inputs of
 one step hold at most 20,000 characters. A `TEXT` of at most 200 characters is one line in the form.
 
 **Check before approval.** `check` of a kind looks at the typed values when the request is made and raises `ToolRefused`,
@@ -70,8 +70,24 @@ so a person learns of a mistake before anything is stored or approved. It sees r
 what is wrong in a document is found when the tool runs.
 
 **Helpers.** `pados.work_kinds.tables` has the three table fields (`TABLE_INPUTS`) and reads them into cells.
-It refuses an imported row that can be read in two ways. `pados.work_kinds.writing` writes CSV that starts no formula, JSON,
+See "Exact tables and lines". `pados.work_kinds.writing` writes CSV that starts no formula, JSON,
 Markdown tables and XML text. A kind should use them instead of its own.
+
+**Exact tables and lines.** The text of a document is made for search: white space is collapsed and cells are joined. An import
+therefore also stores, next to that text, the cells of an Excel or CSV file (row, column, kind, text) and the lines of a text or
+Markdown file. `tables.read_document` and `Passage.source` give exactly these, with their own SHA-256 in the request. A document
+imported before this existed is refused with `WORK_DOCUMENT_IMPORT_AGAIN`: importing the same file again adds what is missing.
+A table is never rebuilt from the text. Numbers follow one rule (`pados.work_kinds.cells`), which `number_rule` puts in a report:
+
+| Written | Read as |
+|---|---|
+| `0.5`, `-3`, `1e3`, `1,234,567`, `1,234.5` | a number |
+| `1,234` | 1234 when commas separate the cells or another cell settles it; otherwise `TABLE_NUMBER_AMBIGUOUS` with the cell |
+| `0,5`, `007`, `１２`, more than 10 to the power 15 | text; the data summary says so |
+| `TRUE`, a date of Excel | text, without a mean |
+| a formula of Excel | its saved value; without one `TABLE_FORMULA_NOT_SAVED` with the cell |
+
+When the first line of a CSV or a pasted table allows two separators, it is refused (`TABLE_SEPARATOR_NOT_CERTAIN`).
 
 **Outcome.** `COMPLETE` only when the whole request was met; only then can the person submit the result for acceptance.
 `PARTIAL` and `UNRESOLVED` stop the run and wait for the person. Raise `ToolRefused("A_CLOSED_CODE")` for input the tool
@@ -97,10 +113,13 @@ cannot use; `ToolRefused("A_CLOSED_CODE", "B7")` also names the place in the per
 6. The run page shows Markdown, CSV, JSON and text. An SVG chart is shown as a picture, so nothing in it can run. Office files
    can only be saved.
 
-A project has one unfinished run at a time. Starting another one is refused with `PROJECT_HAS_ACTIVE_RUN`.
+A project has one unfinished run at a time. Starting another one is refused with `PROJECT_HAS_ACTIVE_RUN`. A run that waits
+because its result is incomplete can be closed as seen (`POST /control/loops/{loop_id}/close`). This is the governed cancel with a
+record of the files: the run ends as `CANCELLED`, its files stay, and nothing can be submitted for acceptance.
 
 A kind grants nothing: plan, approval, governed loop step, receipt and result candidate stay as they are. Tool kinds use
 the existing `RUN_STATIC_ANALYSIS` capability at LOW risk.
 
-Tests to copy: `tests/work_kinds/test_work_kinds.py`. Its `document()` stores the text as an import does, with white space
-collapsed. `scripts/dogfood/kinds_e2e.py` runs the kinds above for real, from the import to the saved file.
+Tests to copy: `tests/work_kinds/test_work_kinds.py`. Its `document()` stores a file as an import does.
+`tests/work_kinds/test_cells_exact.py` writes random tables as CSV, Excel and pasted text and compares every kind with the
+true cells; add a new kind that reads tables there. `scripts/dogfood/kinds_e2e.py` runs the kinds above for real, from the import to the saved file.
