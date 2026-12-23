@@ -14,6 +14,15 @@ from pados.work_kinds.contract import Choice, FieldKind, InputField, Label
 LANGUAGE = InputField("language", FieldKind.CHOICE, Label("報告語言", "Language of the report"), 1, choices=(
     Choice("zh", Label("繁體中文", "Traditional Chinese")), Choice("en", Label("英文", "English"))))
 _NUMBER = re.compile(r"[+-]?[0-9][0-9.,]*([eE][+-]?[0-9]+)?%?")
+_NOT_XML = re.compile("[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+
+
+def xml_text(value: str) -> str:
+    """Text for an XML element or attribute (SVG, Office). A character that XML can not hold becomes U+FFFD."""
+    clean = _NOT_XML.sub("\ufffd", value)
+    for sign, name in (("&", "&amp;"), ("<", "&lt;"), (">", "&gt;"), ('"', "&quot;"), ("'", "&#39;")):
+        clean = clean.replace(sign, name)
+    return clean
 
 
 def starts_formula(cell: str) -> bool:

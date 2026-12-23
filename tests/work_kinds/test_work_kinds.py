@@ -30,9 +30,9 @@ INTERNAL = DataClassification.INTERNAL
 
 def document(name: str, data: str | bytes) -> Document:
     raw = data.encode() if isinstance(data, str) else data
-    kind = {"csv": "csv", "xlsx": "xlsx", "md": "markdown"}[name.rsplit(".", 1)[1]]
+    kind = {"csv": "csv", "xlsx": "xlsx", "md": "markdown", "txt": "text"}[name.rsplit(".", 1)[1]]
     units = parsers.parse(kind, raw).units
-    label = {"csv": "CSV", "xlsx": "Excel", "markdown": "Markdown"}[kind]
+    label = {"csv": "CSV", "xlsx": "Excel", "markdown": "Markdown", "text": "Text"}[kind]
     return Document("d-1", 1, name, name, label, hashlib.sha256(raw).hexdigest(),
                     tuple(Passage(number, unit.anchor, unit.section, unit.text)
                           for number, unit in enumerate(units, start=1)))

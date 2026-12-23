@@ -171,15 +171,19 @@ def read_table(given: ToolInput, *, corner: bool = False) -> Table:
     return typed if typed is not None else _from_document(documents[0], str(given.values.get("sheet") or ""), corner)
 
 
-def _typed(text: str, corner: bool) -> Table:
+def typed_rows(text: str) -> list[tuple[str, ...]]:
+    """The cells of a pasted table: tabs (as copied from a spreadsheet), commas or semicolons."""
     first = text.partition("\n")[0]
     delimiter = "\t" if "\t" in first else max((",", ";"), key=first.count)
     try:
-        rows = [tuple(row) for row in csv.reader(io.StringIO(text, newline=""), delimiter=delimiter, strict=True)]
+        return [tuple(row) for row in csv.reader(io.StringIO(text, newline=""), delimiter=delimiter, strict=True)]
     except csv.Error:
         raise ToolRefused("TABLE_NOT_READABLE") from None
+
+
+def _typed(text: str, corner: bool) -> Table:
     source = {"kind": "typed", "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
-    return _table([(number, row) for number, row in enumerate(rows, start=1)], source, corner)
+    return _table([(number, row) for number, row in enumerate(typed_rows(text), start=1)], source, corner)
 
 
 def sheets_of(document: Document) -> dict[str, list[SheetRow]]:
