@@ -44,6 +44,7 @@ class StreamRequest:
     timeout_seconds: float
     credential: SecretValue | None = None
     artifact_root: str | None = None
+    projector: str | None = None  # the file for pictures that belongs to the pinned digest
     pinned_digest: str | None = None
     declared_context: int | None = None
     tools: tuple[dict[str, Any], ...] = ()
@@ -173,7 +174,7 @@ def _openai_body(request: StreamRequest) -> dict[str, Any]:
 
 def _native_check(request: StreamRequest) -> Callable[[], object]:
     backend = LlamaCppServerBackend("pados-stream", request.endpoint, artifact_root=request.artifact_root,
-                                    pinned_digests={request.model: request.pinned_digest})
+                                    projector=request.projector, pinned_digests={request.model: request.pinned_digest})
     return lambda: backend.verify_served(request.model, request.execution)
 
 

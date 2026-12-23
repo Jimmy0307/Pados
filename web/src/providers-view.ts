@@ -53,7 +53,7 @@ export function shortDigest(digest: string | null | undefined): string {
 export type ProviderForm = {
   display_name: string; endpoint: string; contract_path: string; timeout_seconds: string; context_window: string;
   capability_requirement: "" | Requirement; project_ids: string; max_classification: Classification;
-  max_concurrent_calls: string; max_output_tokens: string; auth_env: string; artifact_root: string; image_model: string;
+  max_concurrent_calls: string; max_output_tokens: string; auth_env: string; artifact_root: string; projector: string; image_model: string;
 };
 
 export function formFrom(settings: ProviderSettings): ProviderForm {
@@ -63,7 +63,7 @@ export function formFrom(settings: ProviderSettings): ProviderForm {
     capability_requirement: settings.capability_requirement || "", project_ids: settings.project_ids.join(", "),
     max_classification: settings.max_classification, max_concurrent_calls: String(settings.limits.max_concurrent_calls),
     max_output_tokens: String(settings.limits.max_output_tokens), auth_env: settings.auth_env || "",
-    artifact_root: settings.artifact_root || "", image_model: settings.image_model || "",
+    artifact_root: settings.artifact_root || "", projector: settings.projector || "", image_model: settings.image_model || "",
   };
 }
 
@@ -95,7 +95,7 @@ export function updateFrom(kind: ProviderSettings["kind"], form: ProviderForm): 
       capability_requirement: form.capability_requirement || null,
       project_ids: form.project_ids.split(/[\s,]+/).map((item) => item.trim()).filter(Boolean),
       max_classification: form.max_classification, limits: { max_concurrent_calls: concurrency, max_output_tokens: output },
-      auth_env: env || null, ...(kind === "llama_cpp_native" ? { artifact_root: form.artifact_root.trim() || null } : {}),
+      auth_env: env || null, ...(kind === "llama_cpp_native" ? { artifact_root: form.artifact_root.trim() || null, projector: form.projector.trim() || null } : {}),
       ...(kind === "openai_compatible" ? { image_model: form.image_model.trim() || null } : {}),
     },
   };

@@ -360,8 +360,8 @@ class LlamaCppServerRuntimeProbe:
 
     runtime_type = LLAMA_CPP_NATIVE
 
-    def __init__(self, artifact_root: str | None = None) -> None:
-        self._identity = LocalArtifactIdentity(artifact_root) if artifact_root else None
+    def __init__(self, artifact_root: str | None = None, projector: str | None = None) -> None:
+        self._identity = LocalArtifactIdentity(artifact_root, projector) if artifact_root else None
 
     def describe(self, *, runtime_id: str, endpoint: str, fetch: Fetch, session: ProbeSession,
                  now: datetime) -> RuntimeDescriptor:
@@ -423,6 +423,7 @@ class RuntimeEndpoint(BaseModel):
     # Operator-configured directory of model files whose digest PADOS derives from the bytes (only for a runtime
     # that reports a model path but no digest). Read-only; absolute; never part of a descriptor.
     artifact_root: str | None = Field(default=None, max_length=400)
+    projector: str | None = Field(default=None, max_length=400)  # the model's file for pictures; part of its digest
 
     @field_validator("runtime_type")
     @classmethod
@@ -438,6 +439,9 @@ class RuntimeEndpoint(BaseModel):
                 raise ValueError("ARTIFACT_ROOT_UNSUPPORTED_FOR_RUNTIME_TYPE")
             if "\x00" in self.artifact_root or not Path(self.artifact_root).is_absolute():
                 raise ValueError("ARTIFACT_ROOT_MUST_BE_ABSOLUTE")
+        if self.projector is not None and (self.artifact_root is None or "\x00" in self.projector
+                                           or not Path(self.projector).is_absolute()):
+            raise ValueError("PROJECTOR_NEEDS_AN_ABSOLUTE_PATH_AND_AN_ARTIFACT_ROOT")
         return self
 
 
@@ -455,7 +459,7 @@ def describe_runtime(target: RuntimeEndpoint, *, now: datetime, fetch: Fetch | N
                             RuntimeHealth.NOT_PROBED)
     probe = RUNTIME_PROBES[target.runtime_type]
     if target.artifact_root is not None:  # validated: only the runtime kind that needs a PADOS-derived digest
-        probe = LlamaCppServerRuntimeProbe(target.artifact_root)
+        probe = LlamaCppServerRuntimeProbe(target.artifact_root, target.projector)
     return probe.describe(runtime_id=target.runtime_id, endpoint=endpoint,
                           fetch=fetch or loopback_fetch(*loopback), session=session, now=now)
 

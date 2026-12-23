@@ -68,6 +68,7 @@ class ProviderUpdate(BaseModel):
     limits: ResourceLimits = Field(default_factory=ResourceLimits)
     auth_env: str | None = Field(default=None, max_length=64)
     artifact_root: str | None = Field(default=None, max_length=400)
+    projector: str | None = Field(default=None, max_length=400)
     image_model: str | None = Field(default=None, max_length=160)
 
 
@@ -159,7 +160,7 @@ def register_provider_routes(app: FastAPI, settings: Settings, *, control_auth: 
             if kept.get("launch") is not None and (payload.kind != kept["kind"] or payload.endpoint != kept["endpoint"]):
                 # The launch entry names a program PADOS may run; it belongs to 'pados runtime configure'.
                 raise SetupError("PROVIDER_LAUNCH_IS_SET_AT_THE_TERMINAL", 409)
-            for name in ("artifact_root", "image_model"):  # an older page that does not know the field
+            for name in ("artifact_root", "projector", "image_model"):  # an older page that does not know the field
                 if name not in payload.model_fields_set:
                     document = {**document, name: kept.get(name)}
             settings_item = parse_settings({**document, "provider_id": provider_id, "launch": kept.get("launch"),

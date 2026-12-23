@@ -113,6 +113,9 @@ class ProviderSettings(BaseModel):
     auth_env: str | None = None  # the NAME of an environment variable; resolved as secretref://env/<NAME>
     # llama.cpp reports a file path but no digest. PADOS hashes the served file itself, only inside this directory.
     artifact_root: str | None = Field(default=None, max_length=400)
+    # The projector file of a server that somebody else starts. It is part of the model's digest: another one needs a
+    # new measurement and authorization. A server that PADOS starts names it in ``launch``.
+    projector: str | None = Field(default=None, max_length=400)
     launch: RuntimeLaunch | None = None
     # The model this server makes pictures with (/v1/images/generations). None: PADOS never asks it for one.
     image_model: str | None = Field(default=None, min_length=1, max_length=160)
@@ -140,6 +143,10 @@ class ProviderSettings(BaseModel):
         if self.artifact_root is not None and ("\x00" in self.artifact_root
                                                or not Path(self.artifact_root).is_absolute()):
             raise ValueError("PROVIDER_ARTIFACT_ROOT_MUST_BE_ABSOLUTE")
+        if self.projector is not None and (self.artifact_root is None or self.launch is not None or "\x00" in self.projector
+                                           or self.projector.startswith(("\\\\", "//"))
+                                           or not Path(self.projector).is_absolute()):
+            raise ValueError("PROVIDER_PROJECTOR_NEEDS_AN_ABSOLUTE_PATH_AND_A_MODEL_FOLDER")
         if self.launch is not None and loopback_port(self.endpoint) is None:
             raise ValueError("PROVIDER_LAUNCH_NEEDS_A_LOOPBACK_ENDPOINT")
         if self.image_model is not None and (self.kind != IMAGE_KIND or loopback_port(self.endpoint) is None):
@@ -170,6 +177,10 @@ class ProviderSettings(BaseModel):
     def identity_root(self) -> str | None:
         """Where the served model file may lie for its digest to be derived."""
         return self.artifact_root or (str(Path(self.launch.model).parent) if self.launch is not None else None)
+
+    @property
+    def identity_projector(self) -> str | None:
+        return self.launch.projector if self.launch is not None else self.projector
 
     def admits_project(self, project_id: str) -> bool:
         return "*" in self.project_ids or project_id in self.project_ids

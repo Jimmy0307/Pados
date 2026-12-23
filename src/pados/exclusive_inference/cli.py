@@ -52,9 +52,11 @@ def exclusive_plan(config: ConfigOption = None) -> None:
 def exclusive_identity(config: ConfigOption = None) -> None:
     """Hash every part of the model and print its manifest digest, for 'expected_manifest_digest'. Reads all bytes."""
     try:
-        model = Path(_config(config).runtime.model)
+        runtime = _config(config).runtime
+        model = Path(runtime.model)
         parts = model_parts(model)
-        _show({"parts": [part.name for part in parts], "manifest_digest": manifest_digest(model)})
+        _show({"parts": [part.name for part in parts], "projector": runtime.projector and Path(runtime.projector).name,
+               "manifest_digest": manifest_digest(model, runtime.projector)})
     except ExclusiveError as exc:
         raise _refuse(exc) from None
 

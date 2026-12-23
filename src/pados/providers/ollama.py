@@ -75,7 +75,7 @@ def _backend(bound: BoundExecution) -> InferenceBackend:
         return OllamaBackend("pados-chat", bound.endpoint)
     if chosen.family == LLAMA_CPP_NATIVE:
         return LlamaCppServerBackend("pados-chat", bound.endpoint, artifact_root=chosen.artifact_root,
-                                     pinned_digests={bound.runtime_ref: bound.manifest_digest})
+                                     projector=chosen.projector, pinned_digests={bound.runtime_ref: bound.manifest_digest})
     return DeclaredBackend(bound)
 
 

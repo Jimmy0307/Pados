@@ -500,13 +500,13 @@ class LlamaCppServerBackend:
     kind = LLAMA_CPP_NATIVE
 
     def __init__(self, backend_id: str, endpoint: str, *, transport: Transport | None = None,
-                 probe_timeout: float = 3.0, artifact_root: str | None = None,
+                 probe_timeout: float = 3.0, artifact_root: str | None = None, projector: str | None = None,
                  pinned_digests: Mapping[str, str | None] | None = None) -> None:
         self.backend_id = backend_id
         self.endpoint = endpoint.rstrip("/")
         self._call = transport or http_transport()
         self._probe_timeout = probe_timeout
-        self._identity = LocalArtifactIdentity(artifact_root) if artifact_root else None
+        self._identity = LocalArtifactIdentity(artifact_root, projector) if artifact_root else None
         # backend model -> pinned manifest digest (None: declared without a pin, or with conflicting pins)
         self._pinned = dict(pinned_digests or {})
 

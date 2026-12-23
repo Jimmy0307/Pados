@@ -74,14 +74,14 @@ def verify_identity(config: ExclusiveConfig) -> str | None:
     """The manifest digest over every part, compared with the configured one. Reads all bytes of the model."""
     if config.runtime.expected_manifest_digest is None:
         return None
-    digest = manifest_digest(Path(config.runtime.model))
+    digest = manifest_digest(Path(config.runtime.model), config.runtime.projector)
     if digest != config.runtime.expected_manifest_digest:
         raise ExclusiveError("MODEL_ARTIFACT_MISMATCH")
     return digest
 
 
-def manifest_digest(model: Path) -> str:
-    artifact = LocalArtifactIdentity(model.parent).identify(str(model))
+def manifest_digest(model: Path, projector: str | None = None) -> str:
+    artifact = LocalArtifactIdentity(model.parent, projector).identify(str(model))
     if artifact is None:
         raise ExclusiveError("MODEL_ARTIFACT_UNVERIFIABLE")
     return artifact.manifest_digest

@@ -139,7 +139,7 @@ def identify(target: MeasurementTarget) -> Identity:
 def _native_layers(target: MeasurementTarget, digest: str) -> tuple[tuple[str, int], ...]:
     path = LlamaCppServerBackend("pados-measure", target.endpoint.endpoint).state().model_path
     root = target.endpoint.artifact_root
-    artifact = LocalArtifactIdentity(root).identify(path) if root and path else None
+    artifact = LocalArtifactIdentity(root, target.endpoint.projector).identify(path) if root and path else None
     if artifact is None or artifact.manifest_digest != digest:
         raise BenchmarkRefused("MODEL_ARTIFACT_UNVERIFIABLE")
     return artifact.layers

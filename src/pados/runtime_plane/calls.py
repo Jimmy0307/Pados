@@ -75,7 +75,8 @@ def _request(plan: CallPlan, messages: Messages, pictures: Pictures) -> StreamRe
     execution = bound.execution.model_copy(update={"max_output_tokens": plan.max_output_tokens})
     return StreamRequest(family=item.kind, endpoint=bound.endpoint, model=bound.runtime_ref, messages=messages,
                          execution=execution, timeout_seconds=float(bound.timeout_seconds), credential=credential,
-                         artifact_root=bound.selection.artifact_root, pinned_digest=bound.manifest_digest,
+                         artifact_root=bound.selection.artifact_root, projector=bound.selection.projector,
+                         pinned_digest=bound.manifest_digest,
                          declared_context=bound.selection.declared_context, pictures=pictures)
 
 
