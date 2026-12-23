@@ -1,9 +1,13 @@
 # Backup and recovery
 
 For the owner of a PADOS installation. A backup holds the databases, the stored documents and evidence, the settings
-saved on the settings page, and the project folders below `PADOS_PRODUCT_WORKSPACE_ROOT` (`--without-projects` leaves them out). It does **not** hold
+saved on the settings page, the settings of MCP servers, MCP clients and skills (`PADOS_EXTENSIONS_DIR`), and the project folders below
+`PADOS_PRODUCT_WORKSPACE_ROOT` (`--without-projects` leaves them out). It does **not** hold
 passwords, tokens, the identity store, model files and their authorization, or project folders that you keep somewhere
 else; the command names what it left out.
+
+Of an MCP client the backup holds the SHA-256 of its token, never the token. A client that you revoked after the backup is allowed
+again when you restore it: look at `pados mcp client list` and revoke it once more.
 
 ## Make a backup
 

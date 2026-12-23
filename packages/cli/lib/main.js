@@ -41,7 +41,7 @@ Usage: pados <command> [options]
              or read from --passphrase-file FILE / --passphrase-fd N; --use-recovery-key [--recovery-key-file FILE]
   version    show CLI, runtime and PADOS versions
   uninstall  remove the application only (dry run unless --apply; --all-data prints a plan)
-  storage    cleanup  show old logs, cache and restore leftovers that can go; deletes only with --confirm HASH --at TIME
+  storage    cleanup  show old logs, cache, restore leftovers and expired uploads that can go; deletes only with --confirm HASH --at TIME
              move-backup NAME  show the move of a backup to PADOS_COLD_STORAGE_ROOT; moves only with --confirm HASH
 
 Commands of PADOS itself (each explains itself with --help):
@@ -50,6 +50,8 @@ Commands of PADOS itself (each explains itself with --help):
   exclusive  run one large local model alone                         node       the local compute node
   remote     setup, confirm: accept results in the Remote console with your own device, without editing files
   secret     set, rotate, remove, list: passwords and keys, kept by the operating system
+  mcp        let Claude Code, Codex or an IDE ask PADOS, and use the tools of MCP servers with approval
+  skill      review instructions that a plan may choose         external   turn on REA or OpenMAIC
   project | memory | context | loop | worker | factory | machine     projects, records and unattended work
 
 Global options: --json  --debug  --help   Environment: PADOS_HOME, PADOS_DEBUG=1`;

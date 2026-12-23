@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 
 from pados.control.product_errors import ProductControlError
 from pados.db.relations import relation_visible
-from pados.memory.security import contains_secret
+from pados.memory.security import holds_credential
 
 LIMIT = 50
 EXECUTION_LIMIT = 200
@@ -192,6 +192,6 @@ def artifact_content(session: Session, artifact_root: Path, job_id: str, artifac
     if hashlib.sha256(data).hexdigest() != str(row["sha256"]).lower():
         raise ProductControlError("ARTIFACT_INTEGRITY_MISMATCH", 409)
     content = data.decode("utf-8", errors="replace")
-    redacted = contains_secret(content)
+    redacted = holds_credential(content)
     return {"job_id": job_id, "artifact_type": artifact_type, "sha256": str(row["sha256"]).lower(), "size": len(data),
             "integrity": "VERIFIED", "redacted": redacted, "content": "[REDACTED]" if redacted else content}

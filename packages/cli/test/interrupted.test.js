@@ -158,5 +158,7 @@ test('the first setup takes no folder with files of somebody', () => {
   assert.throws(() => claimHome(home), code('HOME_NOT_EMPTY'));
   assert.deepEqual(fs.readdirSync(home), ['mine.txt']);
   claimHome(path.join(home, 'new'));
+  fs.mkdirSync(path.join(home, 'only-models', 'models'), { recursive: true }); // the default place of local models
+  claimHome(path.join(home, 'only-models'));
   assert.ok(fs.existsSync(path.join(home, 'new', 'pados-home.json')));
 });

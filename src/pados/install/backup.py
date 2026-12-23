@@ -74,6 +74,9 @@ def candidates_of(settings: Settings) -> dict[str, Path]:
     staging = os.environ.get("PADOS_CORPUS_APPROVED_STAGING_ROOT")
     if staging:
         candidates["corpus-staging"] = (app_root() / staging).resolve()
+    extensions = Path(settings.extensions_dir).expanduser().resolve()
+    if extensions.is_dir():  # made by the first MCP server, client or skill. It holds digests of tokens, never a token
+        candidates["extensions"] = extensions
     return candidates
 
 

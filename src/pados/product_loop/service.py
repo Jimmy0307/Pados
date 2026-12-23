@@ -15,6 +15,7 @@ from pados.product_loop.authorization import (
     product_dispatch_hash,
     resolve_approved_workspace_root,
 )
+from pados.product_loop.context_guard import assert_context_minimized, without_credentials
 from pados.product_loop.maker import DirectMaker
 from pados.product_loop.read_model import build_durable_read, contract_summary
 from pados.product_loop.schemas import (
@@ -212,6 +213,7 @@ class ProductLoopService:
         # rejected root creates no run context, no read index row, no snapshot,
         # no receipt, and no Maker invocation.
         self.assert_workspace_root_approved(request)
+        assert_context_minimized(request.context)
         project_context_resolver = getattr(self.state_gateway, "resolve_project_context", None)
         if callable(project_context_resolver):
             try:
@@ -259,15 +261,8 @@ class ProductLoopService:
         )
         await self.state_gateway.persist_run_context(
             self._run_context_payload(
-                run_id=run_id,
-                started_at=started_at,
-                request=request,
-                goal=goal,
-                intent=intent,
-                composition=composition,
-                design=design,
-                decision=decision,
-                contract=contract,
+                run_id=run_id, started_at=started_at, request=request, goal=goal, intent=intent,
+                composition=composition, design=design, decision=decision, contract=contract,
             )
         )
         await self._persist_read_snapshot(
@@ -669,7 +664,7 @@ class ProductLoopService:
             "design": design.model_dump(mode="json"),
             "decision": decision.model_dump(mode="json"),
             "contract": contract_summary(contract).model_dump(mode="json"),
-            "bounded_context": request.context if self.approved_workspace_root is not None else {},
+            "bounded_context": without_credentials(request.context) if self.approved_workspace_root is not None else {},
         }
 
     def _build_contract(

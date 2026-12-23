@@ -8,8 +8,8 @@ const { PadosError } = require('../errors');
 const { withDatabase } = require('../database');
 const { activeRuntime, childEnv, pythonArgs } = require('../runtime');
 
-const CORE_GROUPS = ['context', 'device', 'exclusive', 'factory', 'loop', 'machine', 'memory', 'model', 'node', 'project',
-  'remote', 'runtime', 'secret', 'worker'];
+const CORE_GROUPS = ['context', 'device', 'exclusive', 'external', 'factory', 'loop', 'machine', 'mcp', 'memory', 'model',
+  'node', 'project', 'remote', 'runtime', 'secret', 'skill', 'worker'];
 const WITHOUT_DATABASE = new Set(['factory', 'secret']); // `secret rotate database` starts it itself
 
 function runCore(ctx, runtime, name) {

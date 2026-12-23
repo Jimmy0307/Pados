@@ -32,7 +32,8 @@ def create_conversation(session: Session, project_id: str, title: str) -> dict[s
 def conversations(session: Session, project_id: str) -> list[dict[str, Any]]:
     return [dict(row) for row in session.execute(text(
         "SELECT c.id::text, c.project_id::text, c.title, c.created_at, c.updated_at, "
-        "(SELECT count(*) FROM chat_messages m WHERE m.conversation_id = c.id AND m.role = 'user') AS questions "
+        "(SELECT count(*) FROM chat_messages m WHERE m.conversation_id = c.id AND m.role = 'user' "
+        "AND m.context->>'kind' IS NULL) AS questions "
         "FROM chat_conversations c WHERE c.project_id = CAST(:p AS uuid) ORDER BY c.updated_at DESC LIMIT :n"),
         {"p": project_id, "n": MAX_CONVERSATIONS}).mappings()]
 
@@ -91,6 +92,28 @@ def add_question(session: Session, conversation_id: str, content: str, client_ke
         "VALUES (CAST(:c AS uuid), :seq, 'user', 'COMPLETE', :content, :key, now()) RETURNING id::text"),
         {"c": conversation_id, "seq": _next_seq(session, conversation_id), "content": content,
          "key": client_key}).scalar_one())
+
+
+def add_carrier(session: Session, conversation_id: str, context: dict[str, Any]) -> str:
+    """The first row of a conversation that continues another one (see ``continuation``). Its text comes later."""
+    return str(session.execute(text(
+        "INSERT INTO chat_messages(conversation_id, seq, role, state, context, finished_at) "
+        "VALUES (CAST(:c AS uuid), :seq, 'user', 'COMPLETE', CAST(:x AS jsonb), now()) RETURNING id::text"),
+        {"c": conversation_id, "seq": _next_seq(session, conversation_id), "x": json.dumps(context)}).scalar_one())
+
+
+def continuation_for_key(session: Session, source_id: str, key: str) -> str | None:
+    """The conversation already started from ``source_id`` with this key."""
+    row = session.execute(text(
+        "SELECT m.conversation_id::text FROM chat_messages m JOIN chat_conversations c ON c.id = m.conversation_id "
+        "WHERE c.project_id = (SELECT project_id FROM chat_conversations WHERE id = CAST(:s AS uuid)) "
+        "AND m.seq = 1 AND m.context->>'from' = CAST(:f AS text) AND m.context->>'key' = :k"), {"s": source_id, "f": source_id, "k": key}).first()
+    return str(row[0]) if row else None
+
+
+def use_carrier(session: Session, message_id: str, *, content: str, context: dict[str, Any]) -> None:
+    session.execute(text("UPDATE chat_messages SET content = :t, context = CAST(:x AS jsonb), finished_at = now() "
+                         "WHERE id = CAST(:id AS uuid)"), {"id": message_id, "t": content, "x": json.dumps(context)})
 
 
 def add_answer(session: Session, conversation_id: str, *, message_id: str, question_id: str, request: dict[str, Any],

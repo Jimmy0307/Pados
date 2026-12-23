@@ -21,6 +21,7 @@ from pados.config import Settings, lane_revisions_accepted
 from pados.control import service as control_service
 from pados.db import check_database, get_engine
 from pados.memory.retrieval import RetrievalRequest, search_memory
+from pados.runtime_plane.tokens import estimate_tokens
 from pados.web import WEB_VERSION
 
 MAX_PAGE_SIZE = 100
@@ -471,7 +472,7 @@ def list_memories(
                 "freshness_status": str(value.get("freshness_status")),
                 "importance": int(value.get("importance") or 0),
                 "retrieval_priority": int(value.get("retrieval_priority") or 0),
-                "estimated_tokens": max(1, (len(summary) + len(title) + 3) // 4),
+                "estimated_tokens": estimate_tokens(f"{title}\n{summary}"),
                 "score": 0,
                 "retrieval_reason": "recent",
                 "authority_event_id": value.get("authority_event_id"),

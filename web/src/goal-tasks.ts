@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Pure helpers of the goal page: the order of the tree, where a move goes, the text of the forms. No state is decided here.
+import type { Priority, TaskPlanning } from "./planning-types";
+import { sentInputs, type KindInputs, type WorkKindView } from "./work-kinds";
 import type { GoalText, Task, TaskText } from "./work-types";
 
 export type TaskRow = { task: Task; depth: number };
@@ -59,12 +61,14 @@ export const goalForm = (goal: GoalText): GoalForm => ({ objective: goal.objecti
 export const goalText = (form: GoalForm): GoalText => ({ objective: form.objective.trim(), desired_outcomes: linesOf(form.outcomes), success_criteria: linesOf(form.criteria), constraints: linesOf(form.constraints) });
 export const goalReady = (form: GoalForm): boolean => { const text = goalText(form); return Boolean(text.objective && text.desired_outcomes.length && text.success_criteria.length); };
 
-export type TaskForm = { title: string; description: string; criteria: string; kind: string };
-export const EMPTY_TASK_FORM: TaskForm = { title: "", description: "", criteria: "", kind: "CHECK_LINKS" };
-export const taskForm = (task: TaskText): TaskForm => ({ title: task.title, description: task.description, criteria: textOfLines(task.acceptance_criteria), kind: task.work_kind ?? "" });
-export const taskText = (form: TaskForm): TaskText => ({
+export type TaskForm = { title: string; description: string; criteria: string; kind: string; inputs: KindInputs; start: string; due: string; priority: Priority; milestone: string; owner: string };
+export const EMPTY_TASK_FORM: TaskForm = { title: "", description: "", criteria: "", kind: "CHECK_LINKS", inputs: {}, start: "", due: "", priority: "NORMAL", milestone: "", owner: "" };
+export const taskForm = (task: Omit<TaskText, "planning"> & TaskPlanning): TaskForm => ({ title: task.title, description: task.description, criteria: textOfLines(task.acceptance_criteria), kind: task.work_kind ?? "",
+  inputs: task.work_inputs ?? {}, start: task.start_date ?? "", due: task.due_date ?? "", priority: task.priority, milestone: task.milestone_id ?? "", owner: task.owner_label });
+export const taskText = (form: TaskForm, kinds: readonly WorkKindView[] = []): TaskText => ({
   title: form.title.trim(), description: form.description.trim(), acceptance_criteria: linesOf(form.criteria),
-  work_kind: form.kind === "CHECK_LINKS" || form.kind === "SUMMARIZE" ? form.kind : null,
+  work_kind: form.kind || null, work_inputs: form.kind ? sentInputs(kinds.find((kind) => kind.id === form.kind), form.inputs) : {},
+  planning: { start_date: form.start || null, due_date: form.due || null, priority: form.priority, milestone_id: form.milestone || null, owner_label: form.owner.trim() },
 });
 
 export type Duration = { hours: number; minutes: number; seconds: number };

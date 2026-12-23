@@ -290,9 +290,11 @@ line on stderr while one is set. Do not set them for normal use.
 Windows archive (its programs must carry a valid signature of EnterpriseDB), removes what PADOS does not use, compiles pgvector from
 its pinned source with MSVC, and adds the Visual C++ runtime next to the programs. EnterpriseDB publishes no digest, so that pin was
 computed from the first download. The compiled `vector.dll` is not bit-identical between two builds; `component.json` records it.
-**A new part** (for example an engine for semantic search) gets an entry in `components.json`, a build script that writes
+**A new part** gets an entry in `components.json`, a build script that writes
 `build/<name>/component.json` with its pins and tree digest, its name in `FOLDERS` of `build_installer.py`, and its folder in the
-four lists of `pados.nsi`. No such part exists yet.
+four lists of `pados.nsi`. No such part exists yet. The engine and model for
+search by meaning are not a part of the package: `pados model embedding install` downloads them, when a person asks for it, into the
+model folder (`docs/product/KNOWLEDGE_BASE.md`). A package that brings them along would use this slot and `install --from`.
 
 **Private database** (`pados.install.local_postgres`). One cluster per PADOS_HOME in `data/postgres/<major>`, listening on 127.0.0.1
 only, on a free port that is written to `pados.env`, `scram-sha-256` for every connection, with a random password for a role that is no

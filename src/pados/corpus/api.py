@@ -5,13 +5,14 @@ from __future__ import annotations
 
 from typing import Annotated, Any, cast
 
-from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 
 from pados.local_request import is_local_request
 from pados.config import Settings
+from pados.file_response import file_response
 
-from . import operator
+from . import operator, staged_files
 
 # The id routes name no project in their path, so the asking project is a required query parameter: a batch, document,
 # page or evidence id of another project answers exactly like one that does not exist.
@@ -42,8 +43,12 @@ def _local_only(request: Request, settings: Settings) -> None:
 
 
 def _call(function: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
+    return cast(dict[str, Any], _guarded(function, *args, **kwargs))
+
+
+def _guarded(function: Any, *args: Any, **kwargs: Any) -> Any:
     try:
-        return cast(dict[str, Any], function(*args, **kwargs))
+        return function(*args, **kwargs)
     except operator.OperatorError as exc:
         raise HTTPException(
             status_code=exc.status_code,
@@ -65,28 +70,28 @@ def register_corpus_routes(
     def guard(request: Request) -> None:
         _local_only(request, settings)
 
-    @app.get("/api/runtime")
+    @app.get("/api/runtime", dependencies=content)
     def runtime_info(request: Request) -> dict[str, Any]:
         guard(request)
         return _call(operator.runtime_info)
 
     if include_project_routes:
-        @app.get("/api/projects")
+        @app.get("/api/projects", dependencies=content)
         def projects(request: Request) -> dict[str, Any]:
             guard(request)
             return _call(operator.list_projects)
 
-        @app.get("/api/projects/{project_id}")
+        @app.get("/api/projects/{project_id}", dependencies=content)
         def project(project_id: str, request: Request) -> dict[str, Any]:
             guard(request)
             return _call(operator.get_project, project_id)
 
-    @app.get("/api/projects/{project_id}/corpus/status")
+    @app.get("/api/projects/{project_id}/corpus/status", dependencies=content)
     def corpus_status(project_id: str, request: Request) -> dict[str, Any]:
         guard(request)
         return _call(operator.project_status, project_id)
 
-    @app.post("/api/projects/{project_id}/corpus/batches", status_code=201)
+    @app.post("/api/projects/{project_id}/corpus/batches", status_code=201, dependencies=content)
     async def create_batch(
         project_id: str,
         request: Request,
@@ -99,7 +104,7 @@ def register_corpus_routes(
             uploads.append(operator.StagedUpload(upload.filename or "", upload.content_type or "", content))
         return _call(operator.stage_batch, project_id, uploads)
 
-    @app.get("/api/projects/{project_id}/corpus/batches")
+    @app.get("/api/projects/{project_id}/corpus/batches", dependencies=content)
     def project_batches(
         project_id: str,
         request: Request,
@@ -109,22 +114,29 @@ def register_corpus_routes(
         guard(request)
         return _call(operator.list_batches, project_id, page=page, page_size=page_size)
 
-    @app.get("/api/corpus/batches/{batch_id}")
+    @app.get("/api/corpus/batches/{batch_id}", dependencies=content)
     def batch(batch_id: str, project_id: ProjectScope, request: Request) -> dict[str, Any]:
         guard(request)
         return _call(operator.get_batch, project_id, batch_id)
 
-    @app.post("/api/corpus/batches/{batch_id}/scan")
+    @app.get("/api/corpus/batches/{batch_id}/file", dependencies=content)
+    def batch_file(batch_id: str, project_id: ProjectScope, request: Request,
+                   path: Annotated[str, Query(min_length=1, max_length=400)]) -> Response:
+        guard(request)
+        name, sha256, data = _guarded(staged_files.staged_file, project_id, batch_id, path)
+        return file_response(name, "application/pdf", sha256, data)
+
+    @app.post("/api/corpus/batches/{batch_id}/scan", dependencies=content)
     def scan_batch(batch_id: str, project_id: ProjectScope, request: Request) -> dict[str, Any]:
         guard(request)
         return _call(operator.scan_batch, project_id, batch_id)
 
-    @app.post("/api/corpus/batches/{batch_id}/review")
+    @app.post("/api/corpus/batches/{batch_id}/review", dependencies=content)
     def review_batch(batch_id: str, project_id: ProjectScope, payload: BatchReviewRequest, request: Request) -> dict[str, Any]:
         guard(request)
         return _call(operator.review_batch, project_id, batch_id, payload.selected_files)
 
-    @app.post("/api/corpus/batches/{batch_id}/authorize")
+    @app.post("/api/corpus/batches/{batch_id}/authorize", dependencies=content)
     def authorize_batch(batch_id: str, project_id: ProjectScope, payload: BatchAuthorizationRequest, request: Request) -> dict[str, Any]:
         guard(request)
         return _call(
@@ -137,12 +149,12 @@ def register_corpus_routes(
             ingest_after=payload.ingest_after,
         )
 
-    @app.post("/api/corpus/batches/{batch_id}/ingest")
+    @app.post("/api/corpus/batches/{batch_id}/ingest", dependencies=content)
     def ingest_batch(batch_id: str, project_id: ProjectScope, request: Request) -> dict[str, Any]:
         guard(request)
         return _call(operator.ingest_batch, project_id, batch_id)
 
-    @app.post("/api/corpus/batches/{batch_id}/retry")
+    @app.post("/api/corpus/batches/{batch_id}/retry", dependencies=content)
     def retry_batch(batch_id: str, project_id: ProjectScope, request: Request) -> dict[str, Any]:
         guard(request)
         return _call(operator.retry_batch, project_id, batch_id)

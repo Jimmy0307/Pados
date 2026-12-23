@@ -4,8 +4,8 @@
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { hasMessage, translator } from "./i18n";
-import { classifyDocument, importFile, removeDocument, searchKnowledge, type Evidence, type Job, type KnowledgeFormat } from "./knowledge-api";
-import { acceptList, allowedLevels, isLower, isOpen, jobText, parseTags, quoteParts, refusedFile, warningText } from "./knowledge-view";
+import { classifyDocument, importFile, removeDocument, searchKnowledge, type Embedding, type Evidence, type Job, type KnowledgeFormat } from "./knowledge-api";
+import { acceptList, allowedLevels, indexOffer, isLower, isOpen, jobText, parseTags, quoteParts, refusedFile, warningText } from "./knowledge-view";
 
 beforeEach(() => { vi.stubGlobal("location", { hostname: "127.0.0.1" }); });
 
@@ -23,6 +23,15 @@ describe("knowledge rules", () => {
     expect(refusedFile({ name: "a.pdf", size: 11 }, formats)).toBe("error.KNOWLEDGE_FILE_TOO_LARGE");
     expect(refusedFile({ name: "a.pdf", size: 0 }, formats)).toBe("error.KNOWLEDGE_FILE_EMPTY");
     expect(refusedFile({ name: "a.pdf.exe", size: 1 }, formats)).toBe("error.KNOWLEDGE_FORMAT_UNSUPPORTED");
+  });
+
+  it("offers a reindex only when the usable model has not read every passage", () => {
+    const embedding = (value: Partial<Embedding>): Embedding => ({ model: "m", state: "READY", component: null, index: { passages: 5, indexed: 5, other_model: 0 }, ...value });
+    expect(indexOffer(embedding({}))).toBeNull();
+    expect(indexOffer(embedding({ index: null }))).toBeNull();
+    expect(indexOffer(embedding({ index: { passages: 5, indexed: 1, other_model: 0 } }))).toBe("knowledge.meaning.incomplete");
+    expect(indexOffer(embedding({ index: { passages: 5, indexed: 1, other_model: 4 } }))).toBe("knowledge.meaning.otherModel");
+    expect(indexOffer(embedding({ state: "MODEL_DIR_MISSING", index: { passages: 5, indexed: 0, other_model: 5 } }))).toBeNull();
   });
 
   it("offers no level below the project's", () => {

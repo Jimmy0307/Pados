@@ -178,3 +178,13 @@ def test_python_and_node_take_the_same_lock(program: Scripted, monkeypatch: pyte
 
 def test_the_exit_code_tells_an_answer_from_a_program_that_cannot_run() -> None:
     assert desktop.EXIT_CODES == {"KEPT": 3, "FAILED": 4}
+
+
+def test_local_models_that_were_there_first_are_no_obstacle_and_are_never_deleted(tmp_path: Path) -> None:
+    """%LOCALAPPDATA%\\pados\\models is the default place of local models and lies in the default data folder."""
+    home = tmp_path / "PADOS"
+    model = home / "models" / "mine" / "model.onnx"
+    model.parent.mkdir(parents=True)
+    model.write_bytes(b"model")
+    _made(home)
+    assert desktop_data.delete(home) == ["models"] and model.read_bytes() == b"model"

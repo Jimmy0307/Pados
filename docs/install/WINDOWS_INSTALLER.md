@@ -113,7 +113,8 @@ is on purpose. Run `pados remote setup` again after you added a project.
 Use **Uninstall PADOS**, or the list of installed apps in Windows. Your data stays in `%LOCALAPPDATA%\PADOS`, and a later
 installation uses it again. The uninstaller deletes your data only if you check the box for it and confirm a second question.
 It then deletes what PADOS itself makes in the data folder, including the backups of updates. Your own files in that folder stay,
-and so do backups in other folders.
+and so do backups in other folders and the folder `models`: local AI models, also the one for search by meaning. To remove that
+one, run `pados model embedding remove` before you uninstall, or delete the folder afterwards.
 
 The uninstaller keeps the data and says so, even if you checked the box, when another PADOS installation of your account uses the
 same data, when PADOS did not make the data folder itself (for example an earlier npm installation), or when the program is damaged.

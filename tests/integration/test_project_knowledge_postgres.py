@@ -15,12 +15,14 @@ import pytest
 from sqlalchemy import Engine, text
 
 from pados.enterprise.classification import DataClassification
+from pados.project_knowledge import search as search_module
 from pados.project_knowledge import service as service_module
 from pados.project_knowledge.errors import KnowledgeError
 from pados.project_knowledge.extraction import OcrSettings
 from pados.project_knowledge.extraction import extract as real_extract
 from pados.project_knowledge.relationships import NewRelationship, RelationshipType
 from pados.project_knowledge.service import KnowledgeService
+from pados.project_knowledge.tools import ToolError
 from tests.integration.project_knowledge_support import WordEmbedder, add, new_project, service, start
 from tests.integration.test_sec9_model_call_outside_transaction_postgres import engine  # noqa: F401 - fixture
 from tests.project_knowledge.files import cell, docx, paragraph, xlsx
@@ -187,6 +189,53 @@ def test_reindex_is_idempotent_and_continues_where_it_stopped(engine: Engine, tm
     assert found["reranker"] == {"mode": "SHADOW", "applied": False}
 
 
+class ShortEmbedder(WordEmbedder):
+    """Another model with vectors of another length. It breaks after ``limit`` texts."""
+
+    model, limit = "test-short", 10_000
+
+    def embed(self, texts: Any) -> list[tuple[float, ...]]:
+        if self.texts >= self.limit:
+            raise ToolError("LOCAL_MODEL_TIMEOUT")
+        return [vector[:8] for vector in super().embed(texts)]
+
+
+def test_a_new_model_never_mixes_with_the_vectors_of_the_old_one(engine: Engine, tmp_path: Path) -> None:
+    old, project = service(engine, tmp_path, WordEmbedder()), new_project(engine)
+    word = f"w{uuid4().hex}"
+    add(old, project, "a.md", "\n\n".join(f"# Part {n}\n\n{word} {uuid4()}" for n in range(70)))
+    assert old.status(project)["embedding"]["index"] == {"passages": 70, "indexed": 70, "other_model": 0}
+    embedder = ShortEmbedder()
+    new = service(engine, tmp_path, embedder)
+    assert new.status(project)["embedding"]["index"] == {"passages": 70, "indexed": 0, "other_model": 70}
+    before = _find(new, project, word)
+    assert before["results"] and all(hit["similarity"] is None for hit in before["results"])  # keywords only, no error
+    embedder.limit = embedder.texts + 32
+    broken = new.reindex(project, None, actor="tester")
+    new.close()
+    assert new.job(project, broken["id"])["status"] == "FAILED"
+    assert new.status(project)["embedding"]["index"] == {"passages": 70, "indexed": 32, "other_model": 0}
+    spent, embedder.limit = embedder.texts, 10_000
+    done = new.reindex(project, None, actor="tester")
+    new.close()
+    assert new.job(project, done["id"])["outcome"] == "REINDEXED" and embedder.texts - spent == 38
+    assert _find(new, project, word)["results"][0]["similarity"] is not None
+    sizes = {row[0]: row[1] for row in engine.connect().execute(text(
+        "SELECT e.model, max(vector_dims(e.embedding)) FROM corpus_chunk_embeddings e JOIN corpus_chunks c ON c.id = e.chunk_id "
+        "JOIN corpus_project_document_versions m ON m.document_version_id = c.document_version_id "
+        "WHERE m.project_id = :p GROUP BY e.model"), {"p": UUID(project)})}
+    assert sizes == {"test-words": 64, "test-short": 8}
+
+
+def test_a_model_that_fails_during_a_search_leaves_the_keywords(engine: Engine, tmp_path: Path) -> None:
+    embedder, word = ShortEmbedder(), f"w{uuid4().hex}"
+    knowledge, project = service(engine, tmp_path, embedder), new_project(engine)
+    add(knowledge, project, "a.md", f"The {word} is here.")
+    embedder.limit = 0
+    found = _find(knowledge, project, word)
+    assert (found["mode"], found["semantic_unavailable"], len(found["results"])) == ("KEYWORD", "LOCAL_MODEL_TIMEOUT", 1)
+
+
 def test_metadata_belongs_to_the_project_and_archived_documents_leave_search(engine: Engine, tmp_path: Path) -> None:
     knowledge, project, word = service(engine, tmp_path), new_project(engine), f"w{uuid4().hex}"
     document = add(knowledge, project, "a.md", word)["document_id"]
@@ -201,11 +250,60 @@ def test_metadata_belongs_to_the_project_and_archived_documents_leave_search(eng
                                                    archived=False, actor="t")) == "KNOWLEDGE_REQUEST_INVALID"
 
 
+def test_titles_are_found_in_the_named_projects_only_and_as_the_person_named_them(engine: Engine, tmp_path: Path) -> None:
+    knowledge, project, other = service(engine, tmp_path), new_project(engine), new_project(engine)
+    mark = uuid4().hex
+    mine = add(knowledge, project, "a.md", f"one {mark}")["document_id"]
+    foreign = add(knowledge, other, "b.md", f"two {mark}")["document_id"]
+    for owner, document in ((project, mine), (other, foreign)):
+        knowledge.update_metadata(owner, document, title=f"手冊（第二版）100% {mark}", tags=[], notes="", archived=False,
+                                  actor="tester")
+    words = ["%手冊（第二版）%", f"%{mark}%"]
+    found = knowledge.find_titles([project], words, 10)
+    assert [(row["id"], row["project_id"]) for row in found] == [(mine, project)]
+    assert found[0]["title"].startswith("手冊（第二版）")
+    assert {row["id"] for row in knowledge.find_titles([project, other], words, 10)} == {mine, foreign}
+    assert knowledge.find_titles([project], [r"%100\%%", "%one%"], 10) == []  # the content is not searched
+    assert knowledge.find_titles([], words, 10) == []
+
+
 def test_search_finds_chinese_by_character_pairs_and_treats_wildcards_as_text(engine: Engine, tmp_path: Path) -> None:
     knowledge, project = service(engine, tmp_path), new_project(engine)
     add(knowledge, project, "zh.md", f"本研究比較專案知識管理的方法 {uuid4()}")
     assert _find(knowledge, project, "知識管理")["results"][0]["keyword_score"] > 0
     assert _code(lambda: _find(knowledge, project, " % _ ")) == "KNOWLEDGE_QUERY_EMPTY"
+
+
+def test_the_end_of_a_long_question_finds_its_passage(engine: Engine, tmp_path: Path) -> None:
+    knowledge, project = service(engine, tmp_path, WordEmbedder("ENGINE_NOT_INSTALLED")), new_project(engine)
+    add(knowledge, project, "pump.md", f"離心泵的潤滑油更換週期是三個月 {uuid4()}")
+    add(knowledge, project, "other.md", f"供應商名單與倉庫表單 {uuid4()}")
+    question = "我們公司去年換了供應商，倉庫的同事一直在抱怨流程太複雜而且要填的表單很多，另外想請教一下潤滑油更換週期"
+    found = _find(knowledge, project, question)
+    assert "pump.md" in {item["file_name"] for item in found["results"]} and not found["question_limited"]
+    longer = _find(knowledge, project, " ".join(f"filler{number}" for number in range(900)) + " 潤滑油更換週期")
+    assert [item["file_name"] for item in longer["results"]] == ["pump.md"] and longer["question_limited"]
+
+
+def test_the_best_passage_survives_the_candidate_limit(
+        engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(search_module, "MAX_CANDIDATES", 3)
+    knowledge, project = service(engine, tmp_path, WordEmbedder("ENGINE_NOT_INSTALLED")), new_project(engine)
+    for number in range(12):
+        add(knowledge, project, f"n{number}.md", f"The gasket is mentioned once among other words {uuid4()}")
+    add(knowledge, project, "best.md", f"Gasket torque: tighten the gasket, then check the gasket {uuid4()}")
+    for query in ("gasket", "gasket torque"):
+        found = _find(knowledge, project, query)
+        assert found["results"][0]["file_name"] == "best.md" and found["candidates_truncated"], query
+
+
+def test_a_search_can_be_narrowed_to_documents_of_the_project_only(engine: Engine, tmp_path: Path) -> None:
+    knowledge, project, other = service(engine, tmp_path), new_project(engine), new_project(engine)
+    mine = [add(knowledge, project, f"{name}.md", f"gasket {name} {uuid4()}")["document_id"] for name in ("a", "b")]
+    foreign = add(knowledge, other, "c.md", f"gasket c {uuid4()}")["document_id"]
+    found = knowledge.search(project, "gasket", ceiling=LEVEL.RESTRICTED, limit=10, document_ids=[mine[1], foreign])
+    assert [item["document_id"] for item in found["results"]] == [mine[1]]
+    assert not knowledge.search(project, "gasket", ceiling=LEVEL.RESTRICTED, limit=10, document_ids=[foreign])["results"]
 
 
 def test_a_persons_relationship_is_confirmed_and_needs_visible_evidence(engine: Engine, tmp_path: Path) -> None:

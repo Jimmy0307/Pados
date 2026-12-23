@@ -7,7 +7,8 @@ engineering inventory, not legal advice.
 PADOS vendors no third-party source code and modifies none. The full inventory is produced by
 `scripts/release/dependency_distribution.py` (and `scripts/release/license_inventory.py`), run on the release branch.
 Inventory basis for this page: `requirements.lock` and `web/package-lock.json` at the AGPL relicensing commit
-(239 locked packages: 36 Python runtime, 4 npm bundled, the rest development/build only).
+(239 locked packages: 36 Python runtime, 4 npm bundled, the rest development/build only); since then `pdfjs-dist` (bundled),
+`axe-core` (tests only) and the optional `@napi-rs/canvas` packages of `pdfjs-dist` (never bundled) were added.
 
 The Windows setup program and the portable ZIP also carry programs of others: PostgreSQL and pgvector with their libraries
 (`packages/installer/POSTGRES_NOTICES.md`; two of them, libintl and libiconv, are under LGPL-2.1-or-later), Node.js (MIT) and
@@ -19,7 +20,7 @@ has an SBOM.
 | License family | Where | Compatible with distributing PADOS under AGPL-3.0-only? |
 |---|---|---|
 | MIT, BSD-2-Clause, BSD-3-Clause, ISC, PSF-2.0 | Most runtime and all bundled components | Yes (permissive; keep their notices) |
-| Apache-2.0 (`tzdata`; `structlog` is `MIT OR Apache-2.0`) | Runtime | Yes, one way: Apache-2.0 code may be combined into a GPLv3/AGPLv3 work, not the reverse |
+| Apache-2.0 (`tzdata`, `pdfjs-dist`; `structlog` is `MIT OR Apache-2.0`) | Runtime and frontend bundle | Yes, one way: Apache-2.0 code may be combined into a GPLv3/AGPLv3 work, not the reverse |
 | LGPL-3.0-only (`psycopg`, `psycopg-binary`) | Runtime, unmodified, imported as a separately installed library | Yes (LGPLv3 is GPLv3-family; dynamic use of an unmodified library) |
 | MPL-2.0 (`certifi`) | Runtime, unmodified data files | Yes (MPL-2.0 section 3.3 secondary-license compatibility; MPL file-level terms stay with certifi) |
 | GPLv2-only, proprietary, SSPL, BUSL, "Commons Clause" | none found | Would be incompatible; none present |
@@ -34,9 +35,11 @@ not affect PADOS's outbound license.
 | react | 19.2.8 | MIT | compatible | `THIRD_PARTY_LICENSES/react-19.2.8.LICENSE.txt` |
 | react-dom | 19.2.8 | MIT | compatible | `THIRD_PARTY_LICENSES/react-dom-19.2.8.LICENSE.txt` |
 | scheduler | 0.27.0 | MIT | compatible | `THIRD_PARTY_LICENSES/scheduler-0.27.0.LICENSE.txt` |
+| pdfjs-dist (PDF viewer; with Adobe's character tables, BSD-3-Clause) | 6.5.438 | Apache-2.0 | compatible, one way | `THIRD_PARTY_LICENSES/pdfjs-dist-6.5.438.LICENSE.txt` |
 | vite (module-preload helper) | 7.3.8 | MIT | compatible | `THIRD_PARTY_LICENSES/vite-7.3.8.LICENSE.txt` |
 
-The minified bundle carries no license comments. Any distribution of `web/dist` must include these notices, and,
+The minified bundle carries no license comments of its own (the PDF worker keeps its notice). The fonts, WebAssembly
+decoders and sample code of `pdfjs-dist` are not included. Any distribution of `web/dist` must include these notices, and,
 because the bundle is part of PADOS Core, the AGPL Corresponding Source (this repository's `web/` sources).
 
 ## Python runtime dependencies (installed by pip; not bundled in the `pados` wheel)
@@ -61,7 +64,7 @@ because the bundle is part of PADOS Core, the AGPL Corresponding Source (this re
 | MarkupSafe | 3.0.3 | BSD-3-Clause | compatible |
 | mdurl | 0.1.2 | MIT | compatible |
 | psutil | 7.2.2 | BSD-3-Clause | compatible |
-| cryptography | 49.0.0 | Apache-2.0 OR BSD-3-Clause | compatible |
+| cryptography | 50.0.2 | Apache-2.0 OR BSD-3-Clause | compatible |
 | cffi | 2.1.1 | MIT-0 | compatible |
 | pycparser | 3.12 | BSD-3-Clause | compatible |
 | psycopg | 3.3.4 | LGPL-3.0-only | compatible (see below) |
@@ -104,11 +107,26 @@ separately installed programs or services and keep their own licenses. Some are 
 the pack metadata as "license review required"). Model weights carry model-specific licenses that PADOS records
 but does not grant.
 
+### Search by meaning (downloaded only by `pados model embedding install`)
+
+Not part of any PADOS package. The command shows these files and licences and asks before it downloads them from their
+publishers; each file is checked by SHA-256. The licence files of the packages stay in the installed folder, and
+`embedding.sbom.cdx.json` next to it is the inventory (CycloneDX).
+
+| Component | Version | Licence | Source |
+|---|---|---|---|
+| ONNX Runtime | 1.32.0 | MIT | PyPI |
+| Tokenizers | 0.23.3 | Apache-2.0 (declared in the package's metadata; its wheel contains no licence file) | PyPI |
+| NumPy | 2.5.5 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0; the wheel also embeds OpenBLAS (BSD-3-Clause) and GCC runtime libraries (GPL-3.0 with the GCC Runtime Library Exception), see its licence files | PyPI |
+| snowflake-arctic-embed-m-v2.0, int8 ONNX | revision `95c2741480856aa9666782eb4afe11959938017f` | Apache-2.0 | Hugging Face, `Snowflake/snowflake-arctic-embed-m-v2.0` |
+
 ## Development and build only (not shipped)
 
 These include 190+ MIT and other permissive packages, plus:
 
 - `pathspec` (MPL-2.0; lint and type tooling);
+- `axe-core` (MPL-2.0; accessibility checks in the browser tests);
+- `@napi-rs/canvas` (MIT; an optional package of `pdfjs-dist` for Node.js, installed by npm and not used);
 - `caniuse-lite` (CC-BY-4.0; browser data used at build time);
 - `typescript` (Apache-2.0).
 

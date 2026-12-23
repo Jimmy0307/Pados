@@ -9,6 +9,7 @@ fails closed with 503 and the list of violations.
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextvars import ContextVar
 from typing import Annotated, Any
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request
@@ -28,13 +29,17 @@ from pados.remote.health import remote_readiness
 from pados.remote.intent import RemoteIntentError
 from pados.remote.service import RemoteOperationsService
 from pados.remote.presence import PresenceError, b64url_decode, user_handle_for
-from pados.remote.staging import StagingError
+from pados.remote.sign_in_budget import SignInBudget, source_key
+from pados.remote.staging import StagingError, StagingQuotaExceeded
 from pados.remote.step_up import SESSION_HEADER, StepUpError
 
 ACTOR_HEADER = "X-PADOS-Remote-Actor"
 PROOF_HEADER = "X-PADOS-Remote-Proof"
 PREFIX = "/remote/v1"
 MAX_UPLOAD_BODY = 64 * 1024 * 1024
+RATE_LIMITED = "REMOTE_RATE_LIMITED"
+# Where the current request came from, set by ``listener_guard`` for the sign-in budget. Never logged or stored.
+_SOURCE: ContextVar[str] = ContextVar("pados_remote_source", default="unknown")
 # Module level so FastAPI can resolve the (postponed) annotations.
 Actor = Annotated[str | None, Header(alias=ACTOR_HEADER)]
 Credential = Annotated[str | None, Header(alias=PROOF_HEADER)]
@@ -66,7 +71,10 @@ def register_remote_routes(
     allowed_origins: tuple[str, ...] = (),
     audit: IdentityAudit | None = None,
     pending: PendingEnrolments | None = None,
+    budget: SignInBudget | None = None,
 ) -> None:
+    sign_ins = budget or SignInBudget()
+
     def note_refusal(event_type: EventType, reason: str, actor: str | None = None) -> None:
         if audit is not None:
             audit.refused(AuditEvent(event_type, reason=reason, actor_id=actor, surface="REMOTE"))
@@ -88,6 +96,7 @@ def register_remote_routes(
             if violation is not None:
                 return JSONResponse(status_code=503, content={"detail": {"remote": "DISABLED",
                                                                           "violations": [violation]}})
+            _SOURCE.set(source_key(request.client.host if request.client else None))
         return await call_next(request)
 
     def connectivity_view() -> dict[str, Any]:
@@ -95,13 +104,25 @@ def register_remote_routes(
             return {"status": "CONNECTIVITY_NOT_CONFIGURED", "home_base": "RUNNING", "semantic_authority": "NONE"}
         return connectivity()
 
+    def authenticated(svc: RemoteOperationsService, source: str, actor: str | None, presented: str | None) -> RemoteSession:
+        try:
+            return svc.registry.authenticate(actor, presented)
+        except PermissionError:
+            if presented and sign_ins.failed(source, actor):  # a missing proof is not a guess
+                note_refusal(EventType.REMOTE_SIGN_IN, RATE_LIMITED)
+            raise
+
     def session_for(
         actor: str | None, presented: str | None, handle: str | None = None
     ) -> tuple[RemoteOperationsService, RemoteSession]:
         if not deployment.ok or service is None:
             raise HTTPException(status_code=503, detail={"remote": "DISABLED", **deployment.to_dict()})
+        source = _SOURCE.get()
+        wait = sign_ins.retry_after(source, actor)
+        if wait is not None:  # before the comparison: a right proof is not told apart from a wrong one
+            raise HTTPException(status_code=429, detail=RATE_LIMITED, headers={"Retry-After": str(wait)})
         try:
-            session = service.registry.authenticate(actor, presented)
+            session = authenticated(service, source, actor, presented)
             if handle is not None:
                 # The actor credential is still required; the handle only binds context.
                 if service.step_up is None:
@@ -246,6 +267,11 @@ def register_remote_routes(
         svc, session = session_for(actor, credential)
         return svc.attention(session)
 
+    @app.get(f"{PREFIX}/notifications")
+    def notifications(actor: Actor = None, credential: Credential = None) -> dict[str, Any]:
+        svc, session = session_for(actor, credential)
+        return svc.notifications(session)
+
     @app.get(f"{PREFIX}/work-map")
     def work_map(actor: Actor = None, credential: Credential = None) -> dict[str, Any]:
         svc, session = session_for(actor, credential)
@@ -307,6 +333,8 @@ def register_remote_routes(
             )
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except StagingQuotaExceeded as exc:
+            raise HTTPException(status_code=507, detail=exc.code) from exc
         except (StagingError, ValueError) as exc:
             raise HTTPException(status_code=422, detail=getattr(exc, "code", str(exc))) from exc
         return staged.to_dict()

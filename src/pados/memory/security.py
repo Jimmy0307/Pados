@@ -34,10 +34,15 @@ def contains_terminal_output(value: str) -> bool:
     return TERMINAL_CONTROL_PATTERN.search(value) is not None
 
 
+def holds_credential(value: str) -> bool:
+    """The full check for text a person or a program asks PADOS to keep: also ghp_/github_pat_/xox*/AKIA/bearer shapes."""
+    return contains_secret(value) or redact(value) != value
+
+
 def assert_memory_content(value: str, *, field_name: str) -> None:
     """Memory writes: shared secret check, provider-token shapes, and no raw terminal output."""
     assert_no_secret(value, field_name=field_name)
-    if redact(value) != value:  # execution-context detector: ghp_/github_pat_/xox*/AKIA/bearer shapes
+    if holds_credential(value):
         raise ValueError(f"secret-like content rejected in {field_name}")
     if contains_terminal_output(value):
         raise ValueError(f"raw terminal output rejected in {field_name}")

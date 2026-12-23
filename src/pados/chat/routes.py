@@ -3,7 +3,9 @@
 
 SESSION SCOPES (``src/pados/identity/scopes.py``): a paired browser may read, open a conversation, ask, stop and ask
 again. None of these can run a tool, change a project or approve anything, and the model must already be authorized for
-the project by a person at the terminal. Deleting a conversation destroys a record and stays with the control token.
+the project by a person at the terminal. Approving a cloud offer sends one question to a model that was authorized the
+same way, which a paired browser may also choose directly; the offer adds the reason, the cost and an audit record.
+Deleting a conversation destroys a record and stays with the control token.
 
 The stream is a view of a saved answer, not the answer itself. It can be opened late, twice or not at all.
 """
@@ -14,6 +16,7 @@ import json
 import time
 from collections.abc import AsyncIterator, Callable
 from typing import Annotated, Any, Literal
+from uuid import UUID
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import StreamingResponse
@@ -21,11 +24,15 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from pados.chat import store
+from pados.chat.continuation import MAX_SUMMARY_CHARS
 from pados.chat.service import ChatRefused, ChatService
 from pados.control.product_errors import ProductControlError
 
 LIVE_SECONDS, SAVED_SECONDS, BEAT_SECONDS = 0.08, 0.5, 10.0
 MAX_STREAM_SECONDS = 60.0  # then the browser reconnects, which checks its session again
+
+
+Task = Literal["QUESTION", "SUMMARY", "EXTRACTION", "REASONING", "CODE"]
 
 
 class NewConversation(BaseModel):
@@ -42,11 +49,54 @@ class ModelRequest(BaseModel):
     model_ref: str = Field(max_length=300)
     mode: Literal["OFF", "SELECTED", "SEARCH"] = "OFF"
     documents: list[Annotated[str, Field(max_length=400)]] = Field(default_factory=list, max_length=20)
+    knowledge_documents: list[UUID] = Field(default_factory=list, max_length=20)
     fallback: bool = False
+
+
+class SummaryModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    provider_id: str = Field(max_length=40)
+    model_ref: str = Field(max_length=300)
+
+
+class Continue(BaseModel):
+    """``model`` drafts the summary. Without it, the draft is a copy of the last questions and answers."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    idempotency_key: str = Field(min_length=8, max_length=80)
+    title: str = Field(min_length=1, max_length=200, pattern=r"\S")
+    model: SummaryModel | None = None
+
+
+class UseSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(min_length=1, max_length=MAX_SUMMARY_CHARS)
+    method: Literal["MODEL", "LAST_TURNS"]
 
 
 class Question(ModelRequest):
     question: str = Field(min_length=1, max_length=32_000)
+    idempotency_key: str = Field(min_length=8, max_length=80)
+
+
+class CloudQuestion(BaseModel):
+    """A question that no local model could answer: a new one, or one asked before (``message_id`` of a failed answer)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    question: str = Field(default="", max_length=32_000)
+    message_id: str | None = Field(default=None, max_length=40)
+    mode: Literal["OFF", "SELECTED", "SEARCH"] = "OFF"
+    documents: list[Annotated[str, Field(max_length=400)]] = Field(default_factory=list, max_length=20)
+    knowledge_documents: list[UUID] = Field(default_factory=list, max_length=20)
+    task: Task | None = None
+
+
+class CloudApproval(CloudQuestion):
+    offer_id: str = Field(pattern=r"^[0-9a-f]{64}$")
     idempotency_key: str = Field(min_length=8, max_length=80)
 
 
@@ -88,18 +138,51 @@ async def follow(service: ChatService, message_id: str, offset: int) -> AsyncIte
     yield _event("reconnect", {"next": offset})
 
 
-def register_chat_routes(app: FastAPI, service: ChatService, *, control_auth: Any) -> None:
+def _answer(handler: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    try:
+        return {"status": "ok", **handler()}
+    except (ChatRefused, ProductControlError) as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.code) from exc
+
+
+def _register_continuation(app: FastAPI, service: ChatService, *, control_auth: Any) -> None:
     ControlAuth = Annotated[None, control_auth]
 
-    def run(handler: Callable[[], dict[str, Any]]) -> dict[str, Any]:
-        try:
-            return {"status": "ok", **handler()}
-        except (ChatRefused, ProductControlError) as exc:
-            raise HTTPException(status_code=exc.status, detail=exc.code) from exc
+    @app.post("/control/chat/conversations/{conversation_id}/continue")
+    def chat_continue(conversation_id: str, payload: Continue, _: ControlAuth) -> object:
+        request = payload.model.model_dump() if payload.model is not None else None
+        return _answer(lambda: service.continue_in_new(conversation_id, client_key=payload.idempotency_key,
+                                                       title=payload.title, request=request))
+
+    @app.post("/control/chat/conversations/{conversation_id}/summary")
+    def chat_use_summary(conversation_id: str, payload: UseSummary, _: ControlAuth) -> object:
+        return _answer(lambda: service.use_summary(conversation_id, text=payload.text, method=payload.method))
+
+
+def register_chat_routes(app: FastAPI, service: ChatService, *, control_auth: Any) -> None:
+    ControlAuth = Annotated[None, control_auth]
+    run = _answer
+    _register_continuation(app, service, control_auth=control_auth)
 
     @app.get("/control/chat/models")
     def chat_models(project_id: Annotated[str, Query(max_length=40)], _: ControlAuth) -> object:
         return run(lambda: service.models(project_id))
+
+    @app.get("/control/chat/model-suggestion")
+    def chat_model_suggestion(project_id: Annotated[str, Query(max_length=40)], _: ControlAuth, task: Task = "QUESTION",
+                              context_tokens: Annotated[int, Query(ge=0, le=2_000_000)] = 0,
+                              interactive: bool = True) -> object:
+        return run(lambda: service.suggest(project_id, task=task, context_tokens=context_tokens, interactive=interactive))
+
+    @app.post("/control/chat/conversations/{conversation_id}/cloud-offer")
+    def chat_cloud_offer(conversation_id: str, payload: CloudQuestion, _: ControlAuth) -> object:
+        return run(lambda: service.offers.offer(conversation_id, payload.model_dump(mode="json")))
+
+    @app.post("/control/chat/conversations/{conversation_id}/cloud-approval")
+    def chat_cloud_approval(conversation_id: str, payload: CloudApproval, _: ControlAuth) -> object:
+        request = payload.model_dump(mode="json", exclude={"offer_id", "idempotency_key"})
+        return run(lambda: {"message": service.offers.approve(conversation_id, offer_id=payload.offer_id,
+                                                              client_key=payload.idempotency_key, request=request)})
 
     @app.get("/control/chat/conversations")
     def chat_conversations(project_id: Annotated[str, Query(max_length=40)], _: ControlAuth) -> object:
@@ -123,7 +206,7 @@ def register_chat_routes(app: FastAPI, service: ChatService, *, control_auth: An
 
     @app.post("/control/chat/conversations/{conversation_id}/messages")
     def chat_ask(conversation_id: str, payload: Question, _: ControlAuth) -> object:
-        request = payload.model_dump(exclude={"question", "idempotency_key"})
+        request = payload.model_dump(mode="json", exclude={"question", "idempotency_key"})
         return run(lambda: {"message": service.ask(conversation_id, question=payload.question,
                                                    client_key=payload.idempotency_key, request=request)})
 
@@ -133,7 +216,7 @@ def register_chat_routes(app: FastAPI, service: ChatService, *, control_auth: An
 
     @app.post("/control/chat/messages/{message_id}/retry")
     def chat_retry(message_id: str, payload: Retry, _: ControlAuth) -> object:
-        request = payload.model.model_dump() if payload.model is not None else None
+        request = payload.model.model_dump(mode="json") if payload.model is not None else None
         return run(lambda: {"message": service.retry(message_id, client_key=payload.idempotency_key, request=request)})
 
     @app.get("/control/chat/messages/{message_id}/stream")

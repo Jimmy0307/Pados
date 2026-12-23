@@ -40,15 +40,16 @@ test.describe("live local summary", () => {
 
     // Off until a project is chosen, off for a project without authorization, on for the authorized one.
     await nav.getByRole("button", { name: "工作需求 → 執行" }).click();
-    const summary = page.getByRole("radio", { name: /摘要一段文字/ });
-    await expect(summary).toBeDisabled();
+    const kind = page.locator("select[name=work-kind]");
+    const summary = kind.locator("option[value=SUMMARIZE]");
+    await expect(summary).toHaveAttribute("disabled", "");
     const project = page.locator("select[name=project]");
     await project.selectOption({ label: `${env("PADOS_E2E_PROJECT_NAME")} B` });
-    await expect(page.getByText("這個專案沒有可用的本機 AI 模型")).toBeVisible({ timeout: 30_000 });
-    await expect(summary).toBeDisabled();
+    await expect(page.getByTestId("kind-refusal").filter({ hasText: "沒有可用的本機 AI 模型" })).toBeVisible({ timeout: 30_000 });
+    await expect(summary).toHaveAttribute("disabled", "");
     await project.selectOption({ label: env("PADOS_E2E_PROJECT_NAME") });
-    await expect(summary).toBeEnabled({ timeout: 30_000 });
-    await summary.check();
+    await expect(summary).not.toHaveAttribute("disabled", "", { timeout: 30_000 });
+    await kind.selectOption("SUMMARIZE");
     await page.getByLabel("要摘要的文字").fill(TEXT);
     await shot(page, "01-summary-request");
 
@@ -57,7 +58,7 @@ test.describe("live local summary", () => {
     await expect(page.getByTestId("work-plan")).toContainText("SUMMARIZE");
     await shot(page, "02-plan-review");
     await page.getByRole("button", { name: "核准", exact: true }).click();
-    await expect(page.getByTestId("loop-status")).toContainText("COMPLETED", { timeout: 240_000 });
+    await expect(page.getByTestId("loop-status").locator('[data-code="COMPLETED"]').first()).toBeVisible({ timeout: 240_000 });
 
     // The draft carries a fact of the text, so the text did reach the model; it is labelled as a draft.
     await expect(page.getByTestId("summary-draft")).toContainText("37");

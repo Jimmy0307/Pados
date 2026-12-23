@@ -1,4 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
+import { mockPairedSession } from "./paired-session";
+import { openPage } from "./navigation";
 
 const projectId = "325f8168-efec-4818-99ac-b00a03d6accd";
 
@@ -28,6 +30,7 @@ async function routeReviewedBatch(page: Page, batchId: string, status: { value: 
 }
 
 test.beforeEach(async ({ page }) => {
+  await mockPairedSession(page);
   await page.route("**/api/projects", (route) => route.fulfill({ json: { projects: [{ id: projectId, name: "PADOS Demo Project" }] } }));
   await page.route(`**/api/projects/${projectId}/corpus/status`, (route) => route.fulfill({ json: { corpus: { status: "READY", database: "pados_corpus_runtime", revision: "20261223_0021", embedding_policy: "KEYWORD_ONLY", counts: { documents: 5, pages: 63, chunks: 203, evidence_spans: 203 }, pending_review_batches: 0 } } }));
   await page.route(`**/api/projects/${projectId}/corpus/batches`, (route) => route.fulfill({ json: { batches: [] } }));
@@ -35,7 +38,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("operator workspace loads with policy and project-scoped metrics", async ({ page }) => {
-  await page.goto("/operator.html");
+  await page.goto("/operator.html#/corpus");
   await expect(page.getByRole("heading", { name: "Corpus 文件工作區" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "PADOS Demo Project" })).toBeVisible();
   await expect(page.getByText("TEXT_FIRST_PYPDF")).toBeVisible();
@@ -50,7 +53,7 @@ test("document names are asked for only by a paired browser, and search sends it
   await page.route("**/identity/v1/session", (route) => (paired
     ? route.fulfill({ json: { enabled: true, authenticated: true, device_id: "dev-1", device_label: "Test", auth_method: "PAIRING", csrf_token: "synthetic-csrf" } })
     : route.fulfill({ json: { enabled: true, authenticated: false } })));
-  await page.goto("/operator.html");
+  await page.goto("/operator.html#/corpus");
   await expect(page.getByRole("button", { name: "配對這個瀏覽器" }).first()).toBeVisible();
   expect(asked).toBe(0);
   paired = true;
@@ -71,10 +74,10 @@ test("staging is explicit and does not authorize or ingest automatically", async
       await route.fulfill({ json: { batches: [] } });
     }
   });
-  await page.goto("/operator.html");
+  await page.goto("/operator.html#/corpus");
   await page.locator("input[type=file]").setInputFiles({ name: "paper.pdf", mimeType: "application/pdf", buffer: Buffer.from("pdf") });
   await page.getByRole("button", { name: "暫存所選檔案" }).click();
-  await expect(page.getByText("STAGED").first()).toBeVisible();
+  await expect(page.locator('[data-code="STAGED"]').first()).toHaveText("已暫存");
   await expect(page.getByRole("button", { name: "授權", exact: true })).toBeDisabled();
   await expect(page.getByRole("button", { name: "授權並匯入" })).toBeDisabled();
 });
@@ -83,7 +86,7 @@ test("reviewed metadata enables authorization after detail refresh", async ({ pa
   const batchId = "22222222-2222-4222-8222-222222222222";
   await routeReviewedBatch(page, batchId, { value: "PENDING_HUMAN_AUTHORIZATION" });
 
-  await page.goto("/operator.html");
+  await page.goto("/operator.html#/corpus");
   await page.getByRole("button", { name: "檢視", exact: true }).click();
 
   await expect(page.getByRole("button", { name: "授權", exact: true })).toBeEnabled();
@@ -107,11 +110,11 @@ test("successful Authorize updates the batch without ingest", async ({ page }) =
     await route.fulfill({ json: { status: "ok" } });
   });
 
-  await page.goto("/operator.html");
+  await page.goto("/operator.html#/corpus");
   await page.getByRole("button", { name: "檢視", exact: true }).click();
   await page.getByRole("button", { name: "授權", exact: true }).click();
 
-  await expect(page.getByText("AUTHORIZED", { exact: true }).last()).toBeVisible();
+  await expect(page.locator('[data-code="AUTHORIZED"]').last()).toHaveText("已授權");
   expect(authorizeCount).toBe(1);
   expect(ingestCount).toBe(0);
 });
@@ -135,11 +138,11 @@ test("Authorize and Ingest performs one authorization and one ingest", async ({ 
     await route.fulfill({ json: { status: "ok", batch_id: batchId, state: "PUBLISHED", ingest: { status: "ok" } } });
   });
 
-  await page.goto("/operator.html");
+  await page.goto("/operator.html#/corpus");
   await page.getByRole("button", { name: "檢視", exact: true }).click();
   await page.getByRole("button", { name: "授權並匯入", exact: true }).click();
 
-  await expect(page.getByText("PUBLISHED", { exact: true }).last()).toBeVisible();
+  await expect(page.locator('[data-code="PUBLISHED"]').last()).toHaveText("已匯入");
   expect(authorizeCount).toBe(1);
   expect(authorizationExpiry).toBeUndefined();
   expect(ingestEndpointCount).toBe(1);
@@ -160,7 +163,7 @@ test("authorization failure prevents ingest", async ({ page }) => {
     await route.fulfill({ json: { status: "ok" } });
   });
 
-  await page.goto("/operator.html");
+  await page.goto("/operator.html#/corpus");
   await page.getByRole("button", { name: "檢視", exact: true }).click();
   await page.getByRole("button", { name: "授權並匯入", exact: true }).click();
 
@@ -182,11 +185,11 @@ test("review refreshes stale batch state before authorization", async ({ page })
     await route.fulfill({ json: { status: "ok", batch: reviewedBatch(batchId), manifest_sha256: "a".repeat(64) } });
   });
 
-  await page.goto("/operator.html");
+  await page.goto("/operator.html#/corpus");
   await page.getByRole("button", { name: "檢視", exact: true }).click();
   await page.getByRole("button", { name: "審查", exact: true }).click();
 
-  await expect(page.getByText("PENDING HUMAN AUTHORIZATION", { exact: true }).last()).toBeVisible();
+  await expect(page.locator('[data-code="PENDING_HUMAN_AUTHORIZATION"]').last()).toHaveText("等待您授權");
   await expect(page.getByRole("button", { name: "授權", exact: true })).toBeEnabled();
   expect(reviewCount).toBe(1);
 });
@@ -197,7 +200,7 @@ test("backend forbidden authorization is surfaced to the operator", async ({ pag
   await routeReviewedBatch(page, batchId, status);
   await page.route(`**/api/corpus/batches/${batchId}/authorize?*`, (route) => route.fulfill({ status: 403, json: { detail: { code: "LOCAL_ONLY", message: "Corpus operator API is local-only", write_occurred: false } } }));
 
-  await page.goto("/operator.html");
+  await page.goto("/operator.html#/corpus");
   await page.getByRole("button", { name: "檢視", exact: true }).click();
   await page.getByRole("button", { name: "授權", exact: true }).click();
 
@@ -208,9 +211,10 @@ test("one language switch covers both surfaces and is kept, and nothing else is 
   await page.route("**/api/mission-control", (route) => route.fulfill({ json: { projects: [], projection_only: true, authority: "PADOS",
     system_health: { alive: true, configured: true, usable: true, ready: true, degraded: false, blocked: false, state: "ready", checks: [] } } }));
   await page.route("**/identity/**", (route) => route.fulfill({ status: 404, json: {} }));
+  await mockPairedSession(page);
   const writes: string[] = [];
   page.on("request", (request) => { if (request.method() !== "GET") writes.push(request.url()); });
-  await page.goto("/operator.html");
+  await page.goto("/operator.html#/corpus");
   await expect(page.getByRole("heading", { name: "Corpus 文件工作區" })).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("lang", "zh-TW");
   await page.getByRole("button", { name: "English", exact: true }).click();
@@ -218,12 +222,12 @@ test("one language switch covers both surfaces and is kept, and nothing else is 
   await expect(page.getByRole("button", { name: "Stage selected files" })).toBeDisabled();
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
 
-  await page.getByRole("button", { name: "Control Center", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "System health · READY" })).toBeVisible();
+  await openPage(page, "mission");
+  await expect(page.getByRole("heading", { name: "System health · Ready", exact: true })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Control center navigation" }).getByRole("button", { name: "Runs & Events" })).toBeVisible();
   await page.getByRole("button", { name: "中文", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "系統健康狀態 · READY" })).toBeVisible();
-  await page.getByRole("button", { name: "← 文件庫 Corpus Operator" }).click();
+  await expect(page.getByRole("heading", { name: "系統健康狀態 · 就緒" })).toBeVisible();
+  await openPage(page, "corpus");
   await expect(page.getByRole("heading", { name: "Corpus 文件工作區" })).toBeVisible();
 
   expect(writes).toEqual([]);

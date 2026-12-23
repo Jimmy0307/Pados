@@ -8,6 +8,9 @@ score and the similarity of every candidate, so keyword, dense and hybrid rankin
 Measured: Success@1/3/5 and MRR@10 of the first passage from an expected document; the best similarity of questions the
 documents answer against questions they do not; median latency of a ten-result search.
 
+A second set asks long questions, with what a person writes before the question itself. The Chinese ones are about the
+Chinese guides and are judged by the section of the best passage, because there are only a few such documents.
+
 Limits (also in the output): one author wrote the questions and the expected documents; judgement is per document, not
 per passage; technical English only; one computer, CPU. It compares the rankings on THIS set and says nothing about
 other collections. The cross-encoder reranker stays SHADOW and is not measured or promoted here.
@@ -76,6 +79,41 @@ QUESTIONS: dict[str, tuple[str, ...]] = {
     "Which checks must have evidence before a release on each platform?": ("operations/RUNTIME_LANE_GATE.md",),
     "Testing in a virtual machine without a network": ("operations/VMWARE_OFFLINE_VALIDATION.md",),
 }
+GUIDE, WORK, AI = "product/OPERATING_GUIDE_zh-TW.md", "product/WORK_MANAGEMENT_GUIDE_zh-TW.md", "product/DOGFOOD_AI_ENABLEMENT_zh-TW.md"
+# long question -> document#part of the heading. Written before the first measurement of the long set.
+LONG_CHINESE: dict[str, tuple[str, ...]] = {
+    "我們部門上週才剛換了新的筆電，同事之間也常常共用同一台電腦，資訊安全的主管很在意這件事，所以我想先確認一下，配對碼的有效時間有多長":
+        (f"{GUIDE}#2. 配對登入",),
+    "昨天開會的時候主管說以後所有的說明文件都要放進系統裡面，不要再用電子郵件寄來寄去，那麼新增一個檔案的時候，單檔上限是多少":
+        (f"{GUIDE}#4. 新增 Markdown",),
+    "我是第一次使用這套軟體，之前都是用試算表在追蹤進度，現在專案已經建立好了也有幾份文件，接下來想知道核准之前會不會執行任何東西":
+        (f"{GUIDE}#6. 檢視計畫與核准",),
+    "上個月離職的同事曾經用自己的瀏覽器登入過，我們擔心他還能看到裡面的資料，請問要怎麼做才能讓那台裝置的所有工作階段結束，也就是撤銷裝置":
+        (f"{GUIDE}#12. 登出與撤銷裝置",),
+    "磁碟空間最近一直不夠用，我們已經把舊照片都搬到外接硬碟了但是還是跳出警告，想問清理計畫會不會真的刪除東西，稽核紀錄會不會被清掉":
+        (f"{GUIDE}#11. 資源與儲存",),
+    "公司去年跟外面的廠商簽了合約，他們提供一個人工智慧的服務，法務部門要求我們先弄清楚資料會送到哪裡，所以想問閘道的資料分級預設上限是什麼":
+        (f"{GUIDE}#10. 連接 AI",),
+    "團隊裡面有五個人，每個人負責的部分都不一樣，有些事情一定要等別人做完才能開始，如果兩個任務互相等待的相依，伺服器會怎麼處理":
+        (f"{WORK}#1. 目標與任務",),
+    "老闆很喜歡看圖，不喜歡看一長串的文字，上次簡報的時候我們把所有的項目都畫成一張大圖給他看，那心智圖用鍵盤的方向鍵要怎麼走訪節點":
+        (f"{WORK}#3. 工作心智圖",),
+    "昨天晚上下班之前我啟動了一個檢查，今天早上來看的時候好像卡住了，畫面也沒有什麼變化，超過多久沒有活動的執行會被列在問題與復原":
+        (f"{WORK}#6. 問題與復原",),
+    "因為我們的作業系統是英文版，新來的同事看不太懂，另外他覺得白色的畫面很刺眼，除了語言與佈景主題之外，設定檔案損壞時會發生什麼事":
+        (f"{WORK}#7. 設定",),
+    "我們已經把計畫送出去給主管看了，結果客戶臨時又改了需求，所以有幾個任務要重新編輯，請問舊計畫的核准會不會同時撤銷，要不要提出新的修訂":
+        (f"{WORK}#2. 計畫與執行",),
+    "顯示卡是去年年底買的，記憶體不算大，也不確定能不能跑得動，我們想先在自己的電腦上試試看，請問量測完之後要怎麼把設定檔登錄到模型目錄":
+        (f"{AI}#3. 把設定檔登錄到模型目錄",),
+}
+_BEFORE = ("We moved to a new office last month and several colleagues share one computer now, so I am going through all of our "
+           "open points before the meeting with the auditors on Thursday, and my manager asked me to write everything down. ")
+LONG_ENGLISH: dict[str, tuple[str, ...]] = {_BEFORE + question: QUESTIONS[question] for question in (
+    "How long is audit data kept before it may be purged?", "Which redirect address do I register for Google sign-in?",
+    "Can a sandbox mount my home directory?", "Which counters can Prometheus scrape?",
+    "How is a notification delivered after a crash?", "Is npm trusted to authorize anything?",
+    "Uploading a large file from a phone", "Testing in a virtual machine without a network")}
 UNANSWERABLE = ("How do I bake sourdough bread?", "Who won the 1998 football world cup?", "Best time to plant tulips",
                 "Symptoms of iron deficiency", "Train timetable from Lyon to Paris", "Chord progression for a slow blues",
                 "How tall is Mount Kilimanjaro?", "Recipe for vegetable curry")
@@ -101,6 +139,11 @@ def corpus() -> dict[str, bytes]:
             for folder in FOLDERS for path in sorted((ROOT / "docs" / folder).glob("*.md"))}
 
 
+def chinese_corpus() -> dict[str, bytes]:
+    return {path.relative_to(ROOT / "docs").as_posix(): path.read_bytes().replace(b"\r\n", b"\n")
+            for path in sorted((ROOT / "docs" / "product").glob("*_zh-TW.md"))}
+
+
 def load(engine: Engine, folder: Path, documents: dict[str, bytes],
          level: DataClassification = DataClassification.PUBLIC) -> tuple[UUID, dict[str, str], float]:
     project = uuid4()
@@ -122,8 +165,11 @@ def load(engine: Engine, folder: Path, documents: dict[str, bytes],
     return project, names, time.perf_counter() - started
 
 
-def first_rank(ranking: list[str], expected: tuple[str, ...]) -> int | None:
-    return next((position for position, name in enumerate(ranking, start=1) if name in expected), None)
+def first_rank(ranking: list[tuple[str, str]], expected: tuple[str, ...]) -> int | None:
+    """``ranking`` holds document and section; an expected ``document#part`` names a part of the heading as well."""
+    wanted = [item.partition("#") for item in expected]
+    return next((position for position, (name, section) in enumerate(ranking, start=1)
+                 if any(name == document and part in section for document, _, part in wanted)), None)
 
 
 def summary(ranks: list[int | None]) -> dict[str, float]:
@@ -148,22 +194,27 @@ def measure(engine: Engine, project: UUID, names: dict[str, str], *,
     ranks: dict[str, list[int | None]] = {name: [] for name in orders}
     questions, latencies, answerable = [], [], []
     for question, expected in (QUESTIONS if asked is None else asked).items():
-        hits = ask(question, ALL)["results"]
+        hits, documents = ask(question, ALL)["results"], {item.partition("#")[0] for item in expected}
         for name, value in orders.items():
             scored = sorted((hit for hit in hits if value(hit) is not None), key=lambda hit: -(value(hit) or 0))
-            ranks[name].append(first_rank([names[hit["document_id"]] for hit in scored], expected))
+            ranks[name].append(first_rank([(names[hit["document_id"]], hit["section"] or "") for hit in scored], expected))
         answerable.append(max((hit["similarity"] for hit in hits
-                               if hit["similarity"] and names[hit["document_id"]] in expected), default=0.0))
+                               if hit["similarity"] and names[hit["document_id"]] in documents), default=0.0))
         questions.append({"question": question, "expected": expected, "best_expected_similarity": answerable[-1],
                           **{name: values[-1] for name, values in ranks.items()}})
         started = time.perf_counter()
         ask(question, 10)
         latencies.append(time.perf_counter() - started)
-    foreign = [max((hit["similarity"] or 0.0 for hit in ask(question, ALL)["results"]), default=0.0) for question in unanswerable]
+    foreign = [max((hit["similarity"] or 0.0 for hit in ask(question, ALL)["results"]), default=0.0) for question in unanswerable] or [0.0]
     return {"rankings": {name: summary(values) for name, values in ranks.items()},
             "similarity": {"expected_document_min": min(answerable), "expected_document_median": statistics.median(answerable),
                            "unanswerable_best_max": max(foreign), "unanswerable_best_median": statistics.median(foreign)},
             "search_ms_median": round(statistics.median(latencies) * 1000, 1), "questions": questions}
+
+
+def _long(engine: Engine, project: UUID, names: dict[str, str], asked: dict[str, tuple[str, ...]]) -> dict[str, Any]:
+    found = measure(engine, project, names, asked=asked, unanswerable=())
+    return {"questions_count": len(asked), **{key: found[key] for key in ("rankings", "search_ms_median", "questions")}}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -178,7 +229,9 @@ def main(argv: list[str] | None = None) -> int:
     documents, engine = corpus(), create_engine(args.database_url)
     with tempfile.TemporaryDirectory(prefix="pados-bench-") as folder:
         project, names, seconds = load(engine, Path(folder), documents)
-    result = measure(engine, project, names)
+        chinese, chinese_names, _ = load(engine, Path(folder), chinese_corpus())
+    result = {**measure(engine, project, names), "long_english": _long(engine, project, names, LONG_ENGLISH),
+              "long_chinese": _long(engine, chinese, chinese_names, LONG_CHINESE)}
     with engine.connect() as connection:
         chunks = connection.execute(text(
             "SELECT count(*) FROM corpus_chunks c JOIN corpus_project_document_versions m USING (document_version_id) "
@@ -190,8 +243,9 @@ def main(argv: list[str] | None = None) -> int:
               "platform": platform.platform(), "measured": datetime.now(UTC).isoformat(), "reranker": "SHADOW, not measured",
               "limits": (__doc__ or "").split("Limits (also in the output): ")[1].split("\n\n")[0].replace("\n", " "), **result}
     args.out.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(json.dumps({key: report[key] for key in ("documents", "passages", "rankings", "similarity", "search_ms_median",
-                                                   "import_and_embed_seconds")}, indent=1))
+    shown = {key: report[key] for key in ("documents", "passages", "rankings", "similarity", "search_ms_median",
+                                          "import_and_embed_seconds")}
+    print(json.dumps({**shown, "long": {key: report[key]["rankings"] for key in ("long_english", "long_chinese")}}, indent=1))
     return 0
 
 

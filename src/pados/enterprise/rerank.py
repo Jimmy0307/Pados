@@ -106,6 +106,9 @@ Transport = Callable[[str, bytes, Mapping[str, str]], tuple[int, bytes]]
 class HttpReranker:
     """Generic HTTP reranker (``{query, documents}`` -> ``{results:[{index, relevance_score}]}``).
 
+    Nothing builds one from configuration today. The endpoint receives the evidence text, so only a private address
+    without credentials in the URL is accepted (F-29).
+
     The transport is injected; the credential is a resolved SecretRef handed in
     only for the call and redacted from any error. Responses that do not match
     the schema fail closed with ``RERANK_SCHEMA_INVALID``.
@@ -115,6 +118,10 @@ class HttpReranker:
 
     def __init__(self, *, endpoint: str, model: str, version: str, transport: Transport | None,
                  credential: SecretValue | None = None) -> None:
+        from pados.compute_node.config import private_http_url  # that module imports this package
+
+        if private_http_url(endpoint) is None:
+            raise ValueError("RERANK_ENDPOINT_MUST_BE_PRIVATE_WITHOUT_CREDENTIALS")
         self.reranker_id = "pados.rerank.http"
         self.endpoint = endpoint
         self.model = model

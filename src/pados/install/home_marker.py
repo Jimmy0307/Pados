@@ -18,6 +18,8 @@ MARKER = "pados-home.json"
 SCHEMA = "pados.home.v1"
 UNFINISHED = Path("state") / "setup-unfinished"  # until PADOS ran once (packages/cli/lib/commands/lifecycle.js)
 
+MODELS = "models"  # local models may lie here before PADOS is installed (default_model_root); they are never deleted
+
 
 class HomeNotEmpty(ValueError):
     code = "HOME_NOT_EMPTY"
@@ -35,7 +37,7 @@ def claim(home: Path) -> None:
     """For the first setup: take an empty or a new folder. A folder with files of somebody is refused."""
     if read(home) is not None or config_file(home).is_file():
         return
-    if home.is_dir() and any(home.iterdir()):
+    if home.is_dir() and any(path.name.casefold() != MODELS for path in home.iterdir()):
         raise HomeNotEmpty(HomeNotEmpty.code)
     (home / "state").mkdir(parents=True)
     (home / UNFINISHED).write_text("", encoding="ascii")

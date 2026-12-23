@@ -531,9 +531,10 @@
     {
       "path": "tests/install/test_backup_places.py",
       "rules": [
-        "local_user_path"
+        "local_user_path",
+        "secret_like"
       ],
-      "reason": "A made-up Windows home folder (C:/Users/a) that the path mapping tests need"
+      "reason": "A made-up Windows home folder (C:/Users/a) that the path mapping tests need, and a token made by the test itself"
     },
     {
       "path": "tests/operability/test_import_time_loggers.py",
@@ -541,6 +542,254 @@
         "secret_like"
       ],
       "reason": "Synthetic secret-shaped value that the test expects to be redacted"
+    },
+    {
+      "path": "integrations/obsidian/pados-control-surface/src/main.ts",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Names of the variable that holds the control token in memory; no value"
+    },
+    {
+      "path": "integrations/obsidian/pados-control-surface/dist/main.js",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Built from src/main.ts: names of the token variable; no value"
+    },
+    {
+      "path": "integrations/obsidian/pados-control-surface/tests/plugin.test.mjs",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic control value for the plugin test"
+    },
+    {
+      "path": "tests/integration/test_memory_desk_postgres.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic secret-shaped text that the memory page must refuse"
+    },
+    {
+      "path": "tests/compute_node/test_stoppable_call.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "A cancel token parameter with its type, not a credential"
+    },
+    {
+      "path": "tests/runtime_plane/test_owner_routes.py",
+      "rules": [
+        "email"
+      ],
+      "reason": "Synthetic address with a user name that the test expects to be refused"
+    },
+    {
+      "path": "tests/security/test_node_key_separation.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Variable that reads the header of a synthetic request; no value in the source"
+    },
+    {
+      "path": "tests/security/test_persisted_content_checks.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic secret-shaped values that the tests expect to be refused or redacted"
+    },
+    {
+      "path": "web/e2e/ai-options.spec.ts",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic secret-shaped values that the tests expect to be refused or redacted"
+    },
+    {
+      "path": "web/src/ai-options.test.ts",
+      "rules": [
+        "email",
+        "secret_like"
+      ],
+      "reason": "Synthetic secret-shaped values that the tests expect to be refused or redacted"
+    },
+    {
+      "path": "docs/capability/MCP_SKILLS_AND_RUNTIMES.md",
+      "rules": [
+        "local_user_path",
+        "machine_path"
+      ],
+      "reason": "Example paths of a user called me and of the default folder"
+    },
+    {
+      "path": "src/pados/mcp_gateway/http_client.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Code that handles an access token in a variable of that name; no value is in the file"
+    },
+    {
+      "path": "src/pados/mcp_server/cli.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Code that handles an access token in a variable of that name; no value is in the file"
+    },
+    {
+      "path": "src/pados/mcp_server/clients.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Code that handles an access token in a variable of that name; no value is in the file"
+    },
+    {
+      "path": "src/pados/mcp_server/serve.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Code that handles an access token in a variable of that name; no value is in the file"
+    },
+    {
+      "path": "tests/extensions/test_extension_commands.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "A token made by the test itself in a temporary folder"
+    },
+    {
+      "path": "tests/extensions/test_extension_overview.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "A token made by the test itself in a temporary folder"
+    },
+    {
+      "path": "tests/integration/test_mcp_postgres.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "A token made by the test itself in a temporary folder"
+    },
+    {
+      "path": "tests/mcp_server/test_mcp_clients.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "A token made by the test itself in a temporary folder"
+    },
+    {
+      "path": "tests/external_runtimes/test_external_runtimes.py",
+      "rules": [
+        "private_ipv4",
+        "secret_like"
+      ],
+      "reason": "An invented address that must be refused, and synthetic secret-shaped values"
+    },
+    {
+      "path": "tests/mcp_gateway/test_mcp_gateway_http.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic secret-shaped values that the tests expect to be hidden or refused"
+    },
+    {
+      "path": "tests/mcp_gateway/test_mcp_gateway_registry.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic secret-shaped values that the tests expect to be hidden or refused"
+    },
+    {
+      "path": "tests/mcp_server/mcp_server_support.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic secret-shaped values that the tests expect to be hidden or refused"
+    },
+    {
+      "path": "tests/mcp_server/test_mcp_tool_host.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic secret-shaped values that the tests expect to be hidden or refused"
+    },
+    {
+      "path": "tests/mcp_server/test_mcp_decisions.py",
+      "rules": [
+        "local_user_path"
+      ],
+      "reason": "An invented path that must not reach a client"
+    },
+    {
+      "path": "src/pados/install/control_token.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Code that handles the generated database password or control token in a variable of that name; no value is in the file"
+    },
+    {
+      "path": "src/pados/install/desktop.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Code that handles the generated database password or control token in a variable of that name; no value is in the file"
+    },
+    {
+      "path": "src/pados/install/local_postgres.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Code that handles the generated database password or control token in a variable of that name; no value is in the file"
+    },
+    {
+      "path": "src/pados/install/postgres_cli.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Code that handles the generated database password or control token in a variable of that name; no value is in the file"
+    },
+    {
+      "path": "packages/installer/acceptance/run.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Reads the generated password of the test installation to prove that no file holds it; no value is in the file"
+    },
+    {
+      "path": "tests/install/test_desktop.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "A password or token made by the test itself for a throwaway folder, or a synthetic one"
+    },
+    {
+      "path": "tests/install/test_local_postgres.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "A password or token made by the test itself for a throwaway folder, or a synthetic one"
+    },
+    {
+      "path": "tests/release_supply_chain/test_windows_setup_runs.py",
+      "rules": [
+        "local_user_path"
+      ],
+      "reason": "The public folder of Windows (C:/Users/Public), which every account may change; the setup must refuse it"
+    },
+    {
+      "path": "docs/install/WINDOWS_INSTALLER.md",
+      "rules": [
+        "machine_path"
+      ],
+      "reason": "Example of a folder outside the user profile"
+    },
+    {
+      "path": "docs/install/WINDOWS_INSTALLER.zh-TW.md",
+      "rules": [
+        "machine_path"
+      ],
+      "reason": "Example of a folder outside the user profile"
     }
   ],
   "release_blocker_findings": [],

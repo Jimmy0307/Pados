@@ -136,7 +136,8 @@ function ensureLayout(home, { platform = process.platform } = {}) {
 function claimHome(home) {
   const marker = path.join(home, 'pados-home.json');
   if (fs.existsSync(marker) || fs.existsSync(layout(home).configFile)) return;
-  if (fs.existsSync(home) && fs.readdirSync(home).length > 0) throw new PadosError('HOME_NOT_EMPTY');
+  // Local models may lie here before PADOS is installed; they are never deleted.
+  if (fs.existsSync(home) && fs.readdirSync(home).some((name) => name.toLowerCase() !== 'models')) throw new PadosError('HOME_NOT_EMPTY');
   fs.mkdirSync(layout(home).state, { recursive: true });
   fs.writeFileSync(path.join(layout(home).state, 'setup-unfinished'), '');
   fs.writeFileSync(marker, `${JSON.stringify({ schema: 'pados.home.v1', programs: [] })}\n`);

@@ -284,6 +284,9 @@ class Run:
         self.desktop("stop")
         target = self.backups / "one"
         self.backups.mkdir()
+        settings = self.home / "data" / "local" / "extensions" / "skills.json"  # the settings of skills and MCP servers
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text("{}", encoding="utf-8")
         self.pados("backup", "--to", str(target))
         self.browser.follow(self.open()["address"])
         self.browser.create_project("After the backup")
@@ -291,6 +294,9 @@ class Run:
         self.pados("restore", "--from", str(target), "--activate")
         self.browser.follow(self.open()["address"])
         check(self.browser.projects() == ["After the upgrade", "Before the upgrade"], "the restored copy is in use")
+        config = (self.home / "config" / "pados.env").read_text(encoding="utf-8")
+        check("PADOS_EXTENSIONS_DIR=" in config and list((self.home / "data").glob("restored-*/**/extensions/skills.json")),
+              "the settings of skills and MCP servers are restored, too")
         self.desktop("stop")
         self.pados("restore", "--switch-back")
         self.browser.follow(self.open()["address"])

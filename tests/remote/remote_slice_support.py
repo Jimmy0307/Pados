@@ -26,6 +26,7 @@ from pados.remote.ledger import IntentLedger
 from pados.remote.routes import ACTOR_HEADER, PROOF_HEADER, register_remote_routes
 from pados.remote.service import RemoteOperationsService
 from pados.remote.simulated import InMemoryRemotePorts
+from pados.remote.sign_in_budget import SignInBudget
 from pados.remote.staging import StagingArea
 from pados.remote.step_up import SESSION_HEADER, InMemoryStepUpStore, StepUpService
 from tests.product_loop_approval import approved
@@ -128,6 +129,7 @@ def build_slice(
     bind_host: str = "100.64.0.10",
     allowed_origins: tuple[str, ...] = (),
     pending: PendingEnrolments | None = None,
+    budget: SignInBudget | None = None,
 ) -> Slice:
     workspace = tmp_path / "workspace"
     workspace.mkdir(parents=True)
@@ -197,6 +199,7 @@ def build_slice(
         nodes=lambda: {"status": "COMPUTE_NODES_NOT_CONFIGURED", "nodes": [], "model_endpoints_exposed": False},
         allowed_origins=allowed_origins,
         pending=pending,
+        budget=budget,
     )
     return Slice(
         client=TestClient(app),

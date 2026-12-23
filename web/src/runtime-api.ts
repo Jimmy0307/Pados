@@ -15,7 +15,7 @@ export type ModelRow = ProviderModel & {
 };
 export type RuntimeStatus = { managed: boolean; state: "RUNNING" | "STARTING" | "STOPPED" | null; started_at: number | null; model: string | null };
 export type ModelsOverview = { models: ModelRow[]; runtimes: Record<string, RuntimeStatus>; authorizations: { status: string; registrations: RegistrationRow[] } };
-export type WorkerSummary = { worker_type: string; availability: string; version: string | null; reason: string };
+export type WorkerSummary = { worker_type: string; availability: string; version: string | null; reason: string; runs_work_requests?: boolean };
 export type Ticket = { ticket_id: string; provider_id: string; model: string; purpose: string; gpu: string | null; state: "ACTIVE" | "WAITING"; queued_at: number; exclusive: boolean };
 export type Capacity = {
   limits: { per_gpu: number; queue_length: number; wait_seconds: number }; exclusive_session: boolean; tickets: Ticket[];

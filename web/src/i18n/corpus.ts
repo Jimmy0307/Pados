@@ -3,7 +3,6 @@
 export const corpusEn = {
   "corpus.eyebrow": "PADOS / LOCAL OPERATOR",
   "corpus.title": "Corpus workspace",
-  "corpus.title.control": "Control Center",
   "corpus.surface.operator": "Corpus Operator",
   "corpus.surface.control": "Control Center",
   "corpus.localhostOnly": "localhost only",
@@ -89,7 +88,7 @@ export const corpusEn = {
   "corpus.docs.untitled": "Untitled document",
   "corpus.docs.size": "{pages} pages · {chunks} chunks",
   "corpus.pairOpen": "Pair this browser",
-  "corpus.pairFirst": "Document names and text are shown to a paired browser only. Pair this browser in the Control Center.",
+  "corpus.pairFirst": "Projects, batches and documents are shown to a paired browser only. Pair this browser in the Control Center.",
   "corpus.docs.empty": "No documents in this project.",
   "corpus.evidence.label": "Evidence detail",
   "corpus.evidence.eyebrow": "EVIDENCE ANCHOR",
@@ -114,7 +113,6 @@ export const corpusEn = {
 export const corpusZhTW: Record<keyof typeof corpusEn, string> = {
   "corpus.eyebrow": "PADOS／本機操作",
   "corpus.title": "Corpus 文件工作區",
-  "corpus.title.control": "控制中心",
   "corpus.surface.operator": "文件庫 Corpus Operator",
   "corpus.surface.control": "控制中心 Control Center",
   "corpus.localhostOnly": "僅限 localhost",
@@ -200,7 +198,7 @@ export const corpusZhTW: Record<keyof typeof corpusEn, string> = {
   "corpus.docs.untitled": "未命名文件",
   "corpus.docs.size": "{pages} 頁 · {chunks} 個區塊",
   "corpus.pairOpen": "配對這個瀏覽器",
-  "corpus.pairFirst": "文件名稱與內容只會顯示給已配對的瀏覽器。請先在控制中心配對這個瀏覽器。",
+  "corpus.pairFirst": "專案、批次與文件只會顯示給已配對的瀏覽器。請先在控制中心配對這個瀏覽器。",
   "corpus.docs.empty": "這個專案沒有任何文件。",
   "corpus.evidence.label": "Evidence 詳細資料",
   "corpus.evidence.eyebrow": "EVIDENCE 錨點",

@@ -10,9 +10,11 @@ const other = "aaaaaaaa-0000-4000-8000-000000000002";
 const evidenceId = "eeeeeeee-0000-4000-8000-000000000001";
 const relation = "bbbbbbbb-0000-4000-8000-000000000001";
 const at = "2026-12-23T08:00:00+00:00";
+const part = { kind: "MODEL", name: "onnx/model.onnx", version: "a".repeat(40), license: "MIT", source: `https://huggingface.co/a/model/resolve/${"a".repeat(40)}/onnx/model.onnx`, bytes: 118346824 };
+const component = { model: "multilingual", state: "ENGINE_NOT_INSTALLED", command: "pados model embedding install", download_bytes: 175686656, installed_bytes: 236978176, parts: [part] };
 const status = {
   state: "READY", reason: "CURRENT", next_step: null, command: null, project_classification: "INTERNAL",
-  embedding: { model: "bge-small-en-v1.5-onnx-q", state: "ENGINE_NOT_INSTALLED" },
+  embedding: { model: "multilingual", state: "ENGINE_NOT_INSTALLED", index: { passages: 2, indexed: 0, other_model: 0 }, component },
   ocr: { engine: "tesseract", state: "OCR_ENGINE_NOT_INSTALLED", live_validation: "NOT_LIVE_VALIDATED" },
   malware_scanner: "NOT_CONFIGURED", reranker: { mode: "SHADOW", applied: false },
   formats: [{ label: "Markdown", extensions: [".md", ".markdown"], max_bytes: 10485760, needs_ocr: false },
@@ -57,6 +59,7 @@ function answer(world: World, path: string, method: string): { status?: number; 
     removes: { versions: 1, units: 2, evidence: 2, relationships: 1 } } } };
   if (path === `/documents/${doc}/remove`) { world.removed = true; return { json: { removal: {} } }; }
   if (path === "/jobs") return { json: { jobs: world.jobs } };
+  if (path === "/reindex") return { status: 202, json: { job: job({ kind: "REINDEX", status: "QUEUED", error_code: null }) } };
   if (path === "/jobs/j1/retry" || path === "/imports") {
     world.jobs = [job({ status: "SUCCEEDED", outcome: "NEW_DOCUMENT", error_code: null, retryable: false, file_name: "plan.md" })];
     return { status: 202, json: { job: job({ status: "QUEUED", error_code: null }) } };
@@ -78,6 +81,34 @@ test("a database that is not ready is explained with the command to run", async 
   await expect(page.getByText("知識庫的資料庫版本比目前的 PADOS 舊。")).toBeVisible();
   await expect(page.getByTestId("knowledge-command")).toHaveText("python -m pados.install migrate");
   await expect(page.getByTestId("knowledge-import")).toHaveCount(0);
+});
+
+test("search by meaning names its download and shows the command, and never starts it", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const state = world();
+  await open(page, state);
+  const meaning = page.getByTestId("knowledge-meaning");
+  await expect(meaning).toContainText("尚未安裝引擎與模型。");
+  await expect(meaning).toContainText("168 MiB");
+  await expect(page.getByTestId("knowledge-meaning-command")).toHaveText("pados model embedding install");
+  await expect(meaning.getByRole("button")).toHaveCount(0);
+  await meaning.getByText("檔案、來源與授權").click();
+  await expect(meaning).toContainText("授權 MIT");
+  await expect(meaning).toContainText(part.source);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  expect(state.writes).toHaveLength(0);
+});
+
+test("after a change of the model the project can be indexed again", async ({ page }) => {
+  const state = world({ status: { ...status, embedding: { model: "multilingual", state: "READY", index: { passages: 9, indexed: 3, other_model: 6 }, component: { ...component, state: "INSTALLED", download_bytes: 0 } } } });
+  await open(page, state);
+  const meaning = page.getByTestId("knowledge-meaning");
+  await expect(meaning).toContainText("9 個段落中有 3 個已用新模型建立索引");
+  await expect(page.getByTestId("knowledge-meaning-command")).toHaveCount(0);
+  await meaning.getByRole("button", { name: "立即補齊索引" }).click();
+  await expect.poll(() => state.writes.length).toBe(1);
+  expect(new URL(state.writes[0].url()).pathname).toBe(`${base}/reindex`);
+  expect(state.writes[0].postDataJSON()).toEqual({ document_id: null });
 });
 
 test("a file is sent as the raw body and its job is shown; a refused file is not sent", async ({ page }) => {
@@ -168,4 +199,17 @@ test("one failed poll does not end the tracking of an import", async ({ page }) 
   state.jobs = [job({ status: "SUCCEEDED", outcome: "NEW_DOCUMENT", error_code: null, retryable: false, file_name: "plan.md" })];
   await expect(jobs.locator("[data-status=SUCCEEDED]")).toHaveCount(1);
   await expect(jobs.getByRole("alert")).toHaveCount(0);
+});
+
+test("the original file is compared with the recorded SHA-256 in the browser and is not sent", async ({ page }) => {
+  const state = world();
+  await open(page, state);
+  const documents = page.getByTestId("knowledge-documents");
+  await documents.getByRole("button", { name: /研究計畫/ }).click();
+  await documents.getByRole("button", { name: "查看原始檔案" }).click();
+  await documents.locator(".local-original input[type=file]").setInputFiles({ name: "other.md", mimeType: "text/markdown", buffer: Buffer.from("# 另一份") });
+  const viewer = page.getByTestId("file-viewer");
+  await expect(viewer.getByRole("heading", { name: "另一份" })).toBeVisible();
+  await expect(viewer.getByText("這是另一個檔案")).toBeVisible();  // the recorded digest is another one
+  expect(state.writes).toHaveLength(0);
 });

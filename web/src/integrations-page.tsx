@@ -9,6 +9,7 @@ import { Answer, type SectionProps } from "./operations-parts";
 import { useLoad } from "./product-load";
 import { Disabled, Section } from "./product-ui";
 import { codeText, PageTitle } from "./work-ui";
+import { StatusLabel } from "./status-label";
 
 type OpenModels = { onOpenModels: () => void };
 
@@ -33,7 +34,7 @@ export function IntegrationsView({ data, onOpenModels }: { data: Integrations } 
 
 function Badge({ prefix, value }: { prefix: string; value: string }): ReactElement {
   const t = useT();
-  return <li><span className={`control-status control-status-${toneOfIntegration(value)}`}>{value}</span><small>{codeText(t, prefix, value)}</small></li>;
+  return <li><span className={`control-status control-status-${toneOfIntegration(value)}`} data-code={value} title={value}>{codeText(t, `${prefix}.short`, value)}</span><small>{codeText(t, prefix, value)}</small></li>;
 }
 
 function Card({ item, runbook, onOpenModels }: { item: Integration; runbook: string } & OpenModels): ReactElement {
@@ -64,7 +65,7 @@ function EntryView({ entry }: { entry: Entry }): ReactElement {
   const t = useT();
   const facts = Object.entries(entry.facts);
   return <div className="integration-entry">
-    <p><strong>{entry.entry_id}</strong> <span className={`control-status control-status-${toneOfIntegration(entry.state)}`}>{entry.state}</span></p>
+    <p><strong>{entry.entry_id}</strong> <StatusLabel value={entry.state} tone={toneOfIntegration(entry.state)} /></p>
     {entry.code && <p role="alert"><code>{entry.code}</code>{entry.reason && <> <code>{entry.reason}</code></>}</p>}
     {entry.missing.length > 0 && <><small>{t("integrations.missing")}</small>
       <ul className="res-list">{entry.missing.map((item) => <li key={`${item.code}${item.name}`}>{item.name && <code>{item.name}</code>}<span>{codeText(t, "integrations.missing", item.code)}</span></li>)}</ul></>}

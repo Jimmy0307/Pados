@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
-from pados.chat.context import KEY_LIKE_TEXT, SEARCH, SELECTED, ContextRequest, Omission, Passage, RetrievedContext
+from pados.chat.context import KEY_LIKE_TEXT, OVER_BUDGET, SEARCH, SELECTED, UNREADABLE, ContextRequest, Omission, Passage, RetrievedContext
 from pados.chat.history import Turn, sendable
 from pados.chat.knowledge_source import ABOVE_LEVEL, FILE_ABOVE_LEVEL, KNOWLEDGE, UNAVAILABLE, KnowledgeSource, ProjectSources
-from pados.chat.prompt import build_prompt
+from pados.chat.prompt import Prompt, build_prompt
 from pados.enterprise.classification import DataClassification
 from pados.project_knowledge.errors import KnowledgeError
 
@@ -28,11 +29,24 @@ class FakeKnowledge:
         self.items, self.withheld, self.error = {item["id"]: item for item in items}, withheld, error
         self.gone: set[str] = set()
         self.ceilings: list[DataClassification] = []
+        self.asked: list[str] = []
+        self.best: dict[str, list[str]] = {}  # question -> evidence ids; without an entry, every item
 
-    def search(self, project_id: str, query: str, *, ceiling: DataClassification, limit: int) -> dict[str, Any]:
-        self.ceilings.append(ceiling)
+    def reading_order(self, project_id: str, document_ids: Collection[str], *, limit: int) -> list[dict[str, Any]]:
         if self.error:
             raise KnowledgeError(self.error)
+        return [{"evidence_id": key, **{name: item[name] for name in ("document_id", "file_name", "classification")}}
+                for wanted in document_ids for key, item in [pair for pair in self.items.items()
+                                                             if pair[1]["document_id"] == wanted][:limit]]
+
+    def search(self, project_id: str, query: str, *, ceiling: DataClassification, limit: int,
+               document_ids: Collection[str] | None = None) -> dict[str, Any]:
+        self.ceilings.append(ceiling)
+        self.asked.append(query)
+        if self.error:
+            raise KnowledgeError(self.error)
+        if query in self.best:
+            return {"results": [{"evidence_id": key} for key in self.best[query]], "withheld_documents": self.withheld}
         return {"results": [{"evidence_id": key} for key in self.items], "withheld_documents": self.withheld}
 
     def evidence(self, project_id: str, evidence_id: str) -> dict[str, Any]:
@@ -163,3 +177,89 @@ def test_a_file_that_was_imported_with_a_higher_level_is_not_read_from_the_folde
     knowledge = FakeKnowledge(_evidence(1, classification="CONFIDENTIAL", content_hash="b" * 64))
     found = ProjectSources(Files("the deal"), KnowledgeSource(knowledge)).retrieve(ask(mode))
     assert not found.passages and Omission("f0.md", FILE_ABOVE_LEVEL) in found.omissions
+
+
+def _follow_up(knowledge: FakeKnowledge) -> RetrievedContext:
+    return KnowledgeSource(knowledge).retrieve(replace(ask(), question="And the second one?", earlier="Which pumps leak?"))
+
+
+def test_a_follow_up_is_searched_with_the_question_before_it_and_alone() -> None:
+    knowledge = FakeKnowledge(*(_evidence(number) for number in range(1, 6)))
+    joined = "Which pumps leak?\nAnd the second one?"
+    knowledge.best = {joined: ["e1", "e2", "e3"], "And the second one?": ["e4", "e1", "e5"]}
+    found = _follow_up(knowledge)
+    assert knowledge.asked == [joined, "And the second one?"]
+    assert [item.evidence_id for item in found.passages] == ["e1", "e4", "e2", "e3", "e5"]
+
+
+def test_the_prompt_passes_the_last_question_and_records_that_it_was_used() -> None:
+    seen: list[ContextRequest] = []
+
+    def retrieve(request: ContextRequest) -> RetrievedContext:
+        seen.append(request)
+        return RetrievedContext()
+
+    def build(turns: list[Turn], **options: Any) -> Prompt:
+        return build_prompt(question="And the second?", turns=turns, window=8192, max_output=768, project_id="p",
+                            documents=(), classification=LEVEL.INTERNAL, retrieve=retrieve, **{"mode": SEARCH, **options})
+
+    turns = [Turn("Old?", "a"), Turn("Which pumps leak?", "Two.")]
+    summary = Turn("Asked before the summary?", "They spoke about pumps.")
+    assert build(turns).context["earlier_question_used"] is True
+    assert build([]).context["earlier_question_used"] is False
+    assert build([], summary=summary).context["summary_included"] is True
+    build(turns, held_turns=1)  # what may not be sent does not steer the search either
+    assert [item.earlier for item in seen] == ["Which pumps leak?", "", "Asked before the summary?", ""]
+
+
+def _choose(knowledge: FakeKnowledge, *documents: str, tokens: int = 1000) -> RetrievedContext:
+    return KnowledgeSource(knowledge).retrieve(replace(ask(SELECTED, tokens), knowledge_documents=documents))
+
+
+def test_a_chosen_document_is_given_whole_in_its_own_order() -> None:
+    parts = [_evidence(number, document_id="d", file_name="manual.pdf") for number in range(1, 5)]
+    knowledge = FakeKnowledge(*parts, _evidence(9))
+    knowledge.best = {"what was found?": ["e3"]}
+    found = _choose(knowledge, "d")
+    assert [item.evidence_id for item in found.passages] == ["e1", "e2", "e3", "e4"] and not found.omissions
+
+
+def test_a_chosen_document_that_is_too_long_gives_its_best_passages_and_says_so() -> None:
+    parts = [_evidence(number, document_id="d", file_name="manual.pdf", quote="word " * 60) for number in range(1, 20)]
+    knowledge = FakeKnowledge(*parts)
+    knowledge.best = {"what was found?": ["e17", "e4"]}
+    found = _choose(knowledge, "d", tokens=300)
+    assert [item.evidence_id for item in found.passages] == ["e4", "e17"]
+    assert found.omissions == (Omission("manual.pdf", OVER_BUDGET),)
+
+
+def test_a_chosen_document_of_another_project_or_above_the_level_gives_nothing_but_a_notice() -> None:
+    knowledge = FakeKnowledge(_evidence(1, classification="CONFIDENTIAL"))
+    knowledge.best = {"what was found?": []}
+    assert _choose(knowledge, "d1") == RetrievedContext((), (Omission(KNOWLEDGE, ABOVE_LEVEL),))
+    assert _choose(knowledge, "elsewhere") == RetrievedContext((), (Omission(KNOWLEDGE, UNREADABLE),))
+    assert _choose(FakeKnowledge(error="KNOWLEDGE_NOT_CONFIGURED"), "d1").omissions == (Omission(KNOWLEDGE, UNAVAILABLE),)
+
+
+def test_chosen_files_and_documents_share_the_room() -> None:
+    parts = [_evidence(number, document_id="d", quote="found " * 60) for number in range(8)]
+    knowledge = FakeKnowledge(*parts)
+    request = replace(ask(SELECTED, 600), knowledge_documents=("d",), documents=("f0.md",))
+    found = ProjectSources(Files("word " * 40), KnowledgeSource(knowledge)).retrieve(request)
+    assert sum(item.tokens for item in found.passages) <= 600 and {item.place is None for item in found.passages} == {True, False}
+
+
+def test_a_document_after_a_very_long_one_is_still_read_and_keys_do_not_cost_endless_reads() -> None:
+    long = [_evidence(number, document_id="long", file_name="long.pdf") for number in range(1, 2500)]
+    knowledge = FakeKnowledge(*long, _evidence(9000, document_id="short", file_name="short.md"))
+    knowledge.best = {"what was found?": ["e9000"]}
+    found = _choose(knowledge, "long", "short", tokens=300)
+    assert "short.md" in {item.document for item in found.passages}
+    assert found.omissions == (Omission("long.pdf", OVER_BUDGET),)
+
+    keys = FakeKnowledge(*(_evidence(number, document_id="d", text="ghp_" + "a1B2" * 9) for number in range(500)))
+    keys.best = {"what was found?": []}
+    reads: list[str] = []
+    evidence = keys.evidence
+    keys.evidence = lambda project, item: reads.append(item) or evidence(project, item)  # type: ignore[method-assign, func-returns-value]
+    assert _choose(keys, "d").passages == () and len(reads) < 20

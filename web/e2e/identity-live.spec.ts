@@ -1,4 +1,5 @@
 import { test, expect, type Request } from "@playwright/test";
+import { openAdvanced } from "./navigation";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
@@ -45,7 +46,7 @@ test.describe("live identity: pairing and the paired session", () => {
 
     const code = mintPairingCode(env("PADOS_E2E_PYTHON"), apiUrl, tokenFile);
     await page.goto("/operator.html");
-    await page.getByRole("button", { name: "Control Center" }).click();
+    await openAdvanced(page);
     const nav = page.getByRole("navigation", { name: "控制中心導覽" });
     await nav.getByRole("button", { name: "新增工作需求" }).click();
     await expect(page.getByText("尚未配對", { exact: true }).first()).toBeVisible();
@@ -57,25 +58,25 @@ test.describe("live identity: pairing and the paired session", () => {
     await expect(page.locator("input[name=control-token]")).toHaveCount(0);
 
     await page.reload();
-    await page.getByRole("button", { name: "Control Center" }).click();
+    await openAdvanced(page);
     await nav.getByRole("button", { name: "新增工作需求" }).click();
     await expect(page.getByText(`已配對為 ${label}（裝置 dev_`).first()).toBeVisible();
     await expect(page.getByRole("button", { name: "登出", exact: true })).toBeVisible();
     await expect(page.locator("input[name=control-token]")).toHaveCount(0);
 
-    await page.getByLabel("專案").selectOption({ label: projectName });
+    await page.locator("select[name=project]").selectOption({ label: projectName });
     await page.getByLabel("標題").fill("Live session work request");
-    await page.getByLabel("所需能力").selectOption("RUN_STATIC_ANALYSIS");
+    await page.locator("select[name=work-kind]").selectOption("CHECK_LINKS");
     await page.getByLabel("要做什麼").fill("Synthetic: check every Markdown reference in docs/.");
-    await page.getByRole("button", { name: "建立工作需求" }).click();
-    const created = page.getByText(/^已建立工作需求 [0-9a-f-]{36}。$/);
-    await expect(created).toBeVisible();
-    const requestId = (await created.textContent())?.match(/[0-9a-f-]{36}/)?.[0];
+    const reply = page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/work-requests"));
+    await page.getByRole("button", { name: "產生計畫", exact: true }).click();
+    const requestId = (await (await reply).json()).run.id as string;
+    await expect(page.getByTestId("work-plan")).toContainText("Live session work request");
     const stored = await page.request.get(`${apiUrl}/control/work-requests/${requestId}`,
       { headers: { "X-PADOS-Control-Token": controlValue } });
     expect(stored.status()).toBe(200);
     expect((await stored.json()).work_request.title).toBe("Live session work request");
-    const write = writes.find((request) => request.url().endsWith("/control/work-requests"));
+    const write = writes.find((request) => request.method() === "POST" && request.url().endsWith("/work-requests"));
     expect(write, "the work request went through the Vite proxy as a browser write").toBeTruthy();
     const sent = await write!.allHeaders();
     expect(sent["x-pados-control-token"]).toBeUndefined();

@@ -31,7 +31,8 @@ export function KnowledgeSearch({ access, status, picked, onPick }: Props): Reac
     {answer && !action.busy && <div aria-live="polite">
       <p className="control-muted">{answer.mode === "HYBRID" ? t("knowledge.search.hybrid") : t("knowledge.search.keyword", { reason: answer.semantic_unavailable ?? "NOT_INDEXED" })}
         {answer.withheld_documents > 0 && <> {t("knowledge.search.withheld", { count: answer.withheld_documents, level: answer.ceiling })}</>}
-        {answer.candidates_truncated && <> {t("knowledge.search.truncated")}</>}</p>
+        {answer.candidates_truncated && <> {t("knowledge.search.truncated")}</>}
+        {answer.question_limited && <> {t("knowledge.search.limited")}</>}</p>
       {!answer.results.length && <Empty messageKey="knowledge.search.none" />}
       <ol className="knowledge-list">{answer.results.map((hit) => <HitRow key={hit.evidence_id} access={access} hit={hit} open={open === hit.evidence_id} picked={picked.some((item) => item.evidence_id === hit.evidence_id)} onPick={() => onPick(hit)}
         onToggle={() => setOpen(open === hit.evidence_id ? null : hit.evidence_id)} />)}</ol></div>}

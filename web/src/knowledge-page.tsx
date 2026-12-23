@@ -8,18 +8,21 @@ import { useT } from "./i18n";
 import { getKnowledge, type Hit, type KnowledgeAccess, type KnowledgeStatus } from "./knowledge-api";
 import { KnowledgeDocuments } from "./knowledge-documents";
 import { ImportSection } from "./knowledge-import";
+import { SearchByMeaning } from "./knowledge-meaning";
 import { KnowledgeRelationships } from "./knowledge-relationships";
 import { KnowledgeSearch } from "./knowledge-search";
 import { labelled } from "./knowledge-view";
 import { useLoad } from "./product-load";
 import { Blocked, Chip, Disabled, Failed, Loading, Section } from "./product-ui";
 
-type PageProps = { auth: ControlAuth; onSessionLost?: (error: unknown) => void; selected: string | null; onSelect: (project: string | null) => void };
+type PageProps = { auth: ControlAuth; onSessionLost?: (error: unknown) => void; selected: string | null; onSelect: (project: string | null) => void;
+  /** The document whose details are open: part of the page's address. */
+  document?: string | null; onDocument?: (document: string | null) => void };
 
-export function KnowledgePage({ auth, onSessionLost, selected, onSelect }: PageProps): ReactElement {
+export function KnowledgePage({ auth, onSessionLost, selected, onSelect, document = null, onDocument }: PageProps): ReactElement {
   const t = useT();
   const allowed = hasControlAuth(auth);
-  const projects = useLoad(allowed ? () => getJson<{ projects: Project[] }>("/api/projects?page_size=100") : null, [allowed]);
+  const projects = useLoad(allowed ? () => getJson<{ projects: Project[] }>("/api/projects?page_size=100", auth) : null, [auth, allowed]);
   if (!allowed) return <Disabled reason={t("auth.required")} />;
   return <div className="knowledge">
     <div className="control-heading"><div><span className="control-eyebrow">PADOS</span><h1>{t("knowledge.title")}</h1><p>{t("knowledge.detail")}</p></div></div>
@@ -30,11 +33,11 @@ export function KnowledgePage({ auth, onSessionLost, selected, onSelect }: PageP
         <option value="">{t("knowledge.project.choose")}</option>
         {projects.data.projects.map((project) => <option key={project.id} value={project.id}>{project.name || project.id}</option>)}
       </select></label>}
-    {selected && <ProjectKnowledge key={selected} auth={auth} project={selected} onSessionLost={onSessionLost} />}
+    {selected && <ProjectKnowledge key={selected} auth={auth} project={selected} onSessionLost={onSessionLost} document={document} onDocument={onDocument} />}
   </div>;
 }
 
-function ProjectKnowledge(access: KnowledgeAccess): ReactElement {
+function ProjectKnowledge({ document, onDocument, ...access }: KnowledgeAccess & Pick<PageProps, "document" | "onDocument">): ReactElement {
   const t = useT();
   const status = useLoad(() => getKnowledge(access.auth, access.project), [access.auth, access.project], access.onSessionLost);
   const [changes, setChanges] = useState(0);
@@ -47,10 +50,10 @@ function ProjectKnowledge(access: KnowledgeAccess): ReactElement {
   const knowledge = status.data.knowledge;
   if (knowledge.state !== "READY") return <NotConfigured status={knowledge} onRetry={status.reload} />;
   return <>
-    <Engines status={knowledge} />
+    <Engines access={access} status={knowledge} onChanged={() => { status.reload(); changed(); }} />
     <ImportSection access={access} status={knowledge} changes={changes} onDocuments={changed} />
     <KnowledgeSearch access={access} status={knowledge} picked={picked} onPick={pick} />
-    <KnowledgeDocuments access={access} status={knowledge} changes={changes} onChanged={changed} />
+    <KnowledgeDocuments access={access} status={knowledge} changes={changes} onChanged={changed} document={document} onDocument={onDocument} />
     <KnowledgeRelationships access={access} picked={picked} changes={changes} onChanged={changed} />
   </>;
 }
@@ -63,7 +66,7 @@ function NotConfigured({ status, onRetry }: { status: KnowledgeStatus; onRetry: 
   </Blocked>;
 }
 
-function Engines({ status }: { status: KnowledgeStatus }): ReactElement {
+function Engines({ access, status, onChanged }: { access: KnowledgeAccess; status: KnowledgeStatus; onChanged: () => void }): ReactElement {
   const t = useT();
   const rows: Array<[string, string, string]> = [
     [t("knowledge.engine.search"), status.embedding.state === "READY" ? "READY" : "KEYWORD", status.embedding.state === "READY" ? t("knowledge.engine.hybrid", { model: status.embedding.model }) : t("knowledge.engine.keyword", { reason: status.embedding.state })],
@@ -72,5 +75,6 @@ function Engines({ status }: { status: KnowledgeStatus }): ReactElement {
   ];
   return <Section title={t("knowledge.engines")} testId="knowledge-engines">
     {rows.map(([name, state, text]) => <div className="control-row" key={name}><span>{name}</span><span><Chip value={state} /> {text}</span></div>)}
+    <SearchByMeaning access={access} status={status} onChanged={onChanged} />
   </Section>;
 }

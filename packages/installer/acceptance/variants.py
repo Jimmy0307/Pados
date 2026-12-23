@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from components import sha256_file, tree_digest  # noqa: E402
 
-HEAD, BEFORE = "20261223_0024", "20261223_0023"
+HEAD, BEFORE = "20261224_0026", "20261224_0025_planning"
 BROKEN = "20991231_9999"
 OLDER_VERSION, BROKEN_VERSION = "0.0.9-alpha.1", "0.9.0-alpha.1"
 MIGRATION = f'''"""A migration that fails, for the acceptance run."""

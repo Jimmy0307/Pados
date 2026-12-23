@@ -18,20 +18,23 @@ from uuid import UUID
 
 import typer
 
+from pados.cli.embedding import embedding_app
 from pados.compute_node.identity_providers import SecurityProfile
 from pados.compute_node.manifest import NodeCapability
 from pados.compute_node.registry import LOCAL_MODEL_AUTH_REF, NodeRegistration, NodeRegistry
 from pados.config import Settings, get_settings
 from pados.connectivity.storage import atomic_write_json, store_lock
 from pados.enterprise.classification import DataClassification
+from pados.exclusive_inference.live import running_model
 from pados.identity.person import NotConfirmed, confirmed
 from pados.local_intelligence.catalog_store import CatalogStoreError, ModelCatalogStore
 from pados.local_intelligence.declared_identity import OWNER_DECLARED, identity_basis
-from pados.providers.setup import ProvidersSetupStore, SetupError
+from pados.providers.setup import NATIVE_KIND, ProvidersSetupStore, SetupError
 from pados.resources.capability_profile import ModelCapabilityProfile
 from pados.resources.models import ModelCatalog, ModelRuntimeProfile
 
 model_app = typer.Typer(no_args_is_help=True, help="Local AI models: register a measurement, authorize, revoke.")
+model_app.add_typer(embedding_app, name="embedding")
 MAX_REPORT_BYTES = 4 * 1024 * 1024
 DECLARED_WARNING = ("This server does not say which weights it serves. The authorization names the address and the model name; "
                     "PADOS cannot notice when somebody serves another model under them.")
@@ -138,6 +141,9 @@ def model_endpoint(settings: Settings, profile: ModelCapabilityProfile) -> str:
     family = profile.artifact.runtime_family
     if family == "ollama":
         return settings.ollama_base_url
+    served = running_model()
+    if family == NATIVE_KIND and served is not None and served.model == profile.artifact.artifact_ref:
+        return served.endpoint
     entries = [item for item in ProvidersSetupStore(settings.providers_setup_path).load().providers if item.kind == family]
     if not entries or entries[0].endpoint is None:
         raise ModelCommandError("PROVIDER_NOT_CONFIGURED")

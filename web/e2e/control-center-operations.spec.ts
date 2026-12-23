@@ -70,8 +70,8 @@ test("a paired browser reads every section, gets the cleanup command, and has no
   const server = fresh(paired);
   await openOperations(page, server);
   await expect(page.getByRole("heading", { level: 1, name: "維運" })).toBeVisible();
-  await expect(page.getByTestId("ops-health")).toContainText("LEARNING_STORE_UNREADABLE");
-  await expect(page.getByTestId("ops-storage")).toContainText("OVER_BUDGET");
+  await expect(page.getByTestId("ops-health").locator('[data-code="LEARNING_STORE_UNREADABLE"]')).toHaveText("無法讀取學習紀錄");
+  await expect(page.getByTestId("ops-storage").locator('[data-code="OVER_BUDGET"]')).toHaveText("超過預算");
   await expect(page.getByTestId("ops-logs")).toContainText("/synthetic/logs");
   await expect(page.getByTestId("ops-metrics")).toContainText("Prometheus text 0.0.4");
   const cleanup = page.getByTestId("ops-cleanup");
@@ -134,11 +134,11 @@ test("the audit is filtered by the server and paged; the page fits a phone in bo
   await page.setViewportSize({ width: 390, height: 844 });
   await openOperations(page, server);
   const audit = page.getByTestId("ops-audit");
-  await expect(audit).toContainText("SESSION_CREATED");
+  await expect(audit.locator('td [data-code="SESSION_CREATED"]').first()).toHaveText("已建立工作階段");
   await audit.getByRole("button", { name: "較早的紀錄" }).click();
   await expect(audit.locator("tbody tr")).toHaveCount(1);
   await audit.locator("select[name=audit-outcome]").selectOption("REFUSED");
-  await expect(audit).toContainText("PAIRING_CODE_INVALID");
+  await expect(audit.locator('td [data-code="PAIRING_CODE_INVALID"]').first()).toHaveText("配對碼未被接受");
   await expect(audit).toContainText("7 次");
   const last = new URL(server.requests[server.requests.length - 1].url());
   expect(last.searchParams.get("outcome")).toBe("REFUSED");

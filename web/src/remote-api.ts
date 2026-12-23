@@ -33,6 +33,21 @@ export interface AttentionProjection {
   projection: string;
 }
 
+export type NotificationKind = "APPROVAL_REQUIRED" | "JOB_FAILED" | "JOB_COMPLETED" | "UPLOAD_QUARANTINED";
+export interface RemoteNotification {
+  notification_id: string;
+  kind: NotificationKind;
+  project_id: string;
+  subject_id: string;
+  detail: { title?: string | null };
+  created_at: string;
+}
+
+/** What is newer than the last look. ``seen`` is a time, never an id, project or title. */
+export function unseen(items: RemoteNotification[], seen: string): RemoteNotification[] {
+  return items.filter((item) => item.created_at > seen);
+}
+
 export interface RemoteGoalProjection {
   goal_id: string;
   title: string;
@@ -269,6 +284,11 @@ export class RemoteClient {
 
   attention(): Promise<AttentionProjection> {
     return this.call("/attention");
+  }
+
+  async notifications(): Promise<RemoteNotification[]> {
+    const answer = await this.call<{ notifications?: RemoteNotification[] }>("/notifications");
+    return Array.isArray(answer.notifications) ? answer.notifications : [];  // an unexpected answer is no news, not a crash
   }
 
   workMap(): Promise<WorkMapProjection> {

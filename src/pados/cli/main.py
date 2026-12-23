@@ -32,6 +32,7 @@ from pados.cli.model_measure import model_measure as _model_measure  # noqa: F40
 from pados.cli.runtime import runtime_app
 from pados.dev_factory.cli import factory_app
 from pados.exclusive_inference.cli import exclusive_app
+from pados.external_runtimes.cli import external_app
 from pados.install.secrets_cli import secret_app
 from pados.logging_config import configure_logging, get_logger, resolve_log_level
 from pados.operability.context import bind_context, context_from_headers
@@ -39,8 +40,12 @@ from pados.loop import service as loop_service
 from pados.loop.schemas import LoopCreate, TaskGoalCreate, TaskPlanCreate
 from pados.memory import packet as context_packet
 from pados.memory import service as memory_service
+from pados.mcp_gateway.cli import register as register_mcp_gateway
+from pados.mcp_server.cli import mcp_app
 from pados.memory.retrieval import RetrievalRequest, search_memory
 from pados.remote.cli import remote_app
+from pados.skills.cli import skill_app
+from pados.step_driver.run_watch import cancel_run
 from pados.worker import registry as worker_registry
 
 app = typer.Typer(no_args_is_help=True)
@@ -67,6 +72,10 @@ app.add_typer(model_app, name="model")
 app.add_typer(runtime_app, name="runtime")
 app.add_typer(remote_app, name="remote")
 app.add_typer(secret_app, name="secret")
+register_mcp_gateway(mcp_app)
+app.add_typer(mcp_app, name="mcp")
+app.add_typer(skill_app, name="skill")
+app.add_typer(external_app, name="external")
 
 EVENT_TYPE_HELP = "Allowed values: " + ", ".join(sorted(memory_service.VALID_EVENT_PAYLOAD_KEYS))
 
@@ -1102,8 +1111,7 @@ def loop_resume(loop_id: Annotated[UUID, typer.Option("--loop-id", help="Loop UU
 
 @loop_app.command("cancel")
 def loop_cancel(loop_id: Annotated[UUID, typer.Option("--loop-id", help="Loop UUID.")], json_output: Annotated[bool, typer.Option("--json")] = False) -> None:
-    with session_scope() as session:
-        row = loop_service.cancel_loop(session, str(loop_id))
+    row = cancel_run(get_settings(), str(loop_id), session_factory=session_scope)
     _echo_json({"status": "ok", "loop": row}, json_output)
 
 

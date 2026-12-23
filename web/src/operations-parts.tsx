@@ -6,11 +6,12 @@ import { useT } from "./i18n";
 import { toneOf } from "./operations";
 import type { Loaded } from "./product-load";
 import { Failed, Loading } from "./product-ui";
+import { StatusLabel } from "./status-label";
 
 export type SectionProps = { auth: ControlAuth; onSessionLost?: (error: unknown) => void };
 
 export function Status({ value }: { value: string }): ReactElement {
-  return <span className={`control-status control-status-${toneOf(value)}`}>{value}</span>;
+  return <StatusLabel value={value} tone={toneOf(value)} />;
 }
 
 export function Command({ lines }: { lines: string[] }): ReactElement {

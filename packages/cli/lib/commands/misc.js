@@ -47,7 +47,7 @@ function sizeOf(target) {
 }
 
 // Application-only removal deletes runtimes, cache and service state; it keeps config/, data/, logs/ and every
-// database. Removing PADOS data is NOT performed by this CLI (deletion authority: pados.lifecycle.purge, and
+// database. Removing PADOS data is NOT performed by this CLI (expired files: pados storage cleanup;
 // databases belong to the operator); --all-data prints that plan only.
 // Earlier release candidates let Core write artifacts, identity and model connections into the program directory.
 function ownerFilesInRuntime(home) {
@@ -70,7 +70,7 @@ function uninstallPlan(home, { allData = false } = {}) {
     plan.all_data_steps = [
       'pados down',
       'back up: pg_dump each PADOS database and copy PADOS_HOME/data and PADOS_HOME/config',
-      'delete PADOS records through the operator-invoked purge (pados.lifecycle.purge) if required',
+      'this ends the history, decisions and evidence for good: PADOS has no command for it',
       'drop the PADOS databases yourself (DROP DATABASE ...) after verifying the backup',
       `remove ${home} manually`,
       'npm uninstall -g @pados-ai/cli',

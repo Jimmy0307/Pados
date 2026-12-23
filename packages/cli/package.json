@@ -23,7 +23,7 @@
     "@pados-ai/runtime-win32-x64": "0.1.0-alpha.2"
   },
   "scripts": {
-    "test": "node --test test/"
+    "test": "node --test \"test/*.test.js\""
   },
   "keywords": [
     "pados",

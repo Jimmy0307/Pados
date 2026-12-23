@@ -31,6 +31,8 @@ def turns_of(messages: list[dict[str, Any]], before: str | None = None) -> list[
     questions, answers = {}, {}
     earlier = True
     for item in messages:
+        if item["role"] == "user" and (item.get("context") or {}).get("kind"):
+            continue  # a carried summary is not a question (see continuation); nor is its draft an answer to one
         if item["role"] == "user":
             earlier = earlier and item["id"] != before  # a later answer may still belong to an earlier question
             if earlier:

@@ -9,11 +9,16 @@ import { applyTheme, loadPreferences, savePreferences } from "../preferences";
 /** Changes the page's locale from inside a page (the settings page). */
 export const SetLocaleContext = createContext<(locale: Locale) => void>(() => undefined);
 
+/** <html lang> is set before the page is drawn: dates (api.ts formatDate) are written in that language. */
+function written(locale: Locale): Locale {
+  document.documentElement.lang = locale;
+  return locale;
+}
+
 export function usePageLocale(): [Locale, (locale: Locale) => void] {
-  const [locale, setLocale] = useState<Locale>(() => loadPreferences().locale);
+  const [locale, setLocale] = useState<Locale>(() => written(loadPreferences().locale));
   useEffect(() => { applyTheme(loadPreferences().theme); }, []);
-  useEffect(() => { document.documentElement.lang = locale; }, [locale]);
-  const change = useCallback((next: Locale): void => { setLocale(next); savePreferences({ locale: next }); }, []);
+  const change = useCallback((next: Locale): void => { setLocale(written(next)); savePreferences({ locale: next }); }, []);
   return [locale, change];
 }
 

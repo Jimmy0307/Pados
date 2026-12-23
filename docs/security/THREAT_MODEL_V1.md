@@ -31,7 +31,7 @@
 | 14 | Path traversal | Workspace or host files | Provider or request | B5 | FileChange paths must be relative with no `..`. Declared-path allowlist. Approved-root checks | None known | ACCEPTED |
 | 15 | Symlink / reparse-point attacks | Host files | Local attacker | B5 | SafeWorkspaceFS: POSIX `O_NOFOLLOW`/dir-fd; Windows handle-based checks rejecting reparse points, short names, ADS and hard links (W01) | Windows symlink-creation privilege was not available for testing; covered with junctions | ACCEPTED |
 | 16 | Cross-project data leakage | Project isolation | Other project | B4, B6 | Project-scoped scopes, grants, registrations (`project_ids`), memory isolation tests, per-project Mission Control grouping | Single-user deployments share one OS account | ACCEPTED |
-| 17 | Default control token hash | Control API | Anyone with the public source | B1 | Loopback-only API. `pados init` generates a unique token. Doctor warns `DEFAULT_CONTROL_TOKEN_HASH_IN_USE` | A deployment that skips `pados init` accepts the publicly known default token from local processes | DEFERRED (BETA_BLOCKER: remove the default) |
+| 17 | Default control token hash | Control API | Anyone with the public source | B1 | Loopback-only API. `pados init` generates a unique token. Doctor warns `DEFAULT_CONTROL_TOKEN_HASH_IN_USE` | A deployment that skips `pados init` accepts the publicly known default token from local processes | CLOSED (2026-12-24): the default hash is refused for every control request (`DEFAULT_CONTROL_TOKEN_REFUSED`, `control/security.py:25,35`) |
 
 ---
 
@@ -67,14 +67,14 @@ one semantic commit path, one audit authority.
 
 | STRIDE | Threat | Existing control (evidence) | Gap / required control |
 |---|---|---|---|
-| S | Unauthenticated or forged actor | Per-request actor+proof, SHA-256 hash compared with `hmac.compare_digest`, dummy hash for unknown actors (`auth.py:90-98`); every route goes through `session_for` (`routes.py:59-65`) | No lockout or rate limit on 401 (F-12). Unsalted SHA-256 of the proof (F-13) |
+| S | Unauthenticated or forged actor | Per-request actor+proof, SHA-256 hash compared with `hmac.compare_digest`, dummy hash for unknown actors (`auth.py:90-98`); every route goes through `session_for` (`routes.py:59-65`) | Unsalted SHA-256 of the proof (F-13) |
 | S | Pass-the-hash with the stored digest | The digest is re-hashed before compare (`auth.py:95`) | — (SH-R02) |
 | T | Client ships context, history or identity | `FORBIDDEN_CONTEXT_KEYS`, `CLIENT_IDENTITY_FORBIDDEN`, unknown-field rejection (`intent.py:38`, `intent.py:187`) | — |
 | T | Approval bound to a different candidate/run/version | `bind_remote_decision` + `apply_remote_decision` re-verify actor, candidate, manifest, ScopeVersion; CAS `expected_version` (`approval.py:87`, `approval.py:113-156`); presentation pinned by `proposal_hash` (`live.py:156-174`) | — |
 | R | Remote actions not attributable | Hash-chained intent ledger with actor+session (`service.py:120-138`, `ledger.py:55`) | Chain has no anchored head, so tail truncation is undetectable (F-16). Multi-process appends can fork the chain (F-15) |
 | I | Cross-project read (runs, uploads, approvals) | `authorize_project` (`auth.py:104`), `_owned_run` (`service.py:150`), upload ACL (`routes.py:167`), attention scoped to the actor's projects (`service.py:247`) | `/nodes` and `/mission-control` show every node to any actor (F-14) |
 | I | Status reads copied goal text into the ledger | **FIXED**: `_ledger_view` keeps run ids and a digest (`service.py:95`); ledger records pass `assert_minimized` (`service.py:137`) | — |
-| D | Chunked upload with no Content-Length was buffered without limit | **FIXED**: `bounded_body` streams with a hard cap (`routes.py:32`) | No per-actor storage quota; identical uploads are stored twice (F-11) |
+| D | Chunked upload with no Content-Length was buffered without limit | **FIXED**: `bounded_body` streams with a hard cap (`routes.py:32`) | Quota for each actor and in total; identical bytes stored once (F-11, fixed) |
 | D | Duplicate execution: replay after reconnect, concurrent retry | Ledger replay guard keyed on `request_fingerprint` + actor (`service.py:199-209`); DB idempotency key `remote:<intent_id>` (`live.py:79`). **FIXED**: an atomic claim persisted in the ledger under the OS lock before dispatch (`ledger.py:159`, `service.py:183-199`). The claim is bound to actor and request fingerprint; an unresolved claim is never re-dispatched | Claim recovery after a crash is a human step (`IntentLedger.release`) |
 | E | Viewer approves or controls jobs | `may_approve` (`auth.py:109`), `REMOTE_JOB_CONTROL_NOT_ALLOWED` (`service.py:190`) | — |
 | E | Shell, SQL, filesystem or model passthrough | No such route exists; `remote_shell: NOT_PROVIDED` (`routes.py:186`) | — (SH-R12 enforces it on every new route) |
@@ -110,6 +110,10 @@ one semantic commit path, one audit authority.
 | T | Stale telemetry presented as live | `stale` flag from `probe_max_age_seconds` (`visibility.py:30`). **FIXED**: future, naive or unparseable timestamps count as stale (`visibility.py:52-62`) | The `state` field keeps the last value next to `stale: true`. Clients must render stale as unknown (REQUIRED_FOR_CONNECTIVITY, SH-N11) |
 
 ## 4. Sandbox Fabric (`src/pados/sandbox`)
+
+**Contracts and a simulation only.** `SimulatedSandboxAdapter` runs the step in the PADOS process and isolates nothing;
+its record says `enforced: false`, and no product code uses the package. The boundary that is enforced and tested is
+`src/pados/dev_factory/sandbox` (section 10).
 
 - **Assets.** The host filesystem and LAN, and staged inputs. **Entry points.** `SandboxAdapter.run`,
   `assert_mount_allowed`.
@@ -160,8 +164,8 @@ one semantic commit path, one audit authority.
 - **Current workflow** (`.github/workflows/ci.yml`): `permissions: contents: read`, GitHub-hosted
   runners, no `secrets.*`, no `pull_request_target`. Verified statically by
   `test_hardening_ci_static.py`.
-- **Required (REQUIRED_FOR_CICD).** Pin actions by commit SHA (all are tag-pinned: F-08). Install with
-  `--require-hashes` from a hash-locked lock file (F-09). Never run PR code on self-hosted runners or
+- **Required (REQUIRED_FOR_CICD).** Pin actions by commit SHA (F-08, done). Install with
+  `--require-hashes` from a hash-locked lock file (F-09, done). Never run PR code on self-hosted runners or
   with secrets. Release signing and publishing go in a separate, manually approved job on protected
   tags only. CI output is evidence, not authority: no CI job may import authority modules or call
   `commit_result` / `decide_approval` (static test SH-C03/SH-C04).
@@ -175,21 +179,17 @@ one semantic commit path, one audit authority.
   happens only for authorized refs (`secrets.py:75-90`). Observability uses an attribute allowlist
   (`observability.py:48`). Memory used a weaker detector than execution context, so GitHub, Slack and
   AWS key shapes were accepted. **FIXED** for memory candidates and events
-  (`memory/security.py:36`). `record_decision` and `register_markdown_source` still use the weaker
-  `assert_no_secret` (F-18, REQUIRED_FOR_LIFECYCLE).
-- **Retention.** Remote ledger, staging and decision-presentation files have no purge path in this
-  tree (F-11, F-19, REQUIRED_FOR_LIFECYCLE). `product_loop/service.py:652` persists `bounded_context`
-  without a minimization guard (F-20).
-- **Backup** (`scripts/backup.ps1`, `BACKUP_RESTORE.md`). The dump is plaintext with no integrity
-  hash. It covers one database only, not the proof/product lane or the content-addressed object
-  store, and it falls back to the development DB credential (F-21).
+  (`memory/security.py:36`), and since 2026-12-24 for `record_decision`, `register_markdown_source`, project
+  documents, project names and work items (F-18).
+- **Retention.** `pados storage cleanup` previews and deletes expired remote uploads, old logs, cache and restore
+  leftovers. The remote ledger is evidence and has no purge. `bounded_context` is checked and redacted (F-20).
+- **Backup** (`install/backup*.py`). A set covers every database and store with a SHA-256 manifest and can be
+  encrypted. An unencrypted set is not authenticated (F-21, closed).
 - **Reconnect.** Intent replay returns the original outcome (SH-R06). Jobs are PADOS-owned, and a
   client disconnect never cancels a job (`jobs.py:120`).
-- **Notification retry.** The push payload is metadata-only (`notifications.py:25`). The outbox is in
-  memory (`notifications.py:78`). Any persisted outbox must call `assert_minimized` and keep
-  `PUSH_ALLOWED_KEYS` (REQUIRED_FOR_CONNECTIVITY, SH-K01). Connectivity freshness has the same
-  future/naive timestamp defects as compute-node visibility had: `connectivity/config.py:91` reports a
-  future snapshot as fresh and crashes on a naive one (F-22, REQUIRED_FOR_CONNECTIVITY).
+- **Notifications.** The Remote console shows them (`GET /remote/v1/notifications`, computed from current state for
+  the actor's own projects). PADOS sends nothing to a push or mail service: the push payload and the outbox are
+  contracts without a sender (SH-K01). A future-dated or naive connectivity snapshot counts as stale (F-22, closed).
 
 ## 10. Development factory (`src/pados/dev_factory`)
 
@@ -226,14 +226,43 @@ untrusted agents. Reviews and evidence:
 | A project learns that another project has the same document, or reads it | Every read starts from the association of the asking project; content is stored once, but its existence is not told | `tests/integration/test_project_knowledge_postgres.py` |
 | A document lowers or loses its level and reaches a model | The highest level counts, also after removal; asked again before each request and each retry; the history is cut at the first answer that may not be sent | `tests/integration/test_chat_postgres.py`, `tests/chat/test_chat_text.py` |
 | Text in a document gives orders | The chat has no tool and no writer of work, approvals, memory or documents; answers are labelled unverified | `test_an_instruction_in_a_document_triggers_nothing` |
+| A summary carries an order or restricted text into a new conversation | It is data in a frame that its text cannot close, never a source or an instruction; a person reads it first; it keeps the strictest level and all sources of what it covers, and is held back like an answer | `tests/chat/test_continuation.py`, `tests/integration/test_chat_continuation_postgres.py` |
 | Another program answers in place of a model server | Exact address `127.0.0.1`; the listener must be the process PADOS started, or its child | `tests/runtime_plane/test_lifecycle.py` |
 | A crafted document exhausts or escapes the reader | A contained process with memory and time limits; no entities, no extraction to disk | `tests/project_knowledge/test_extraction.py` |
 | A backup is read, changed or exchanged | Argon2id and AES-256-GCM in chunks bound to their order; checked bytes only go to PostgreSQL. An unencrypted backup is **not** authenticated | `tests/integration/test_backup_restore_postgres.py`, `docs/operations/BACKUP_FORMAT.md` |
 | A crafted backup writes outside its folder or points at the live installation | Names and places are checked for both kinds of path; all stored paths move into the restored files | `tests/install/test_backup_places.py` |
 | Clean-up deletes something the owner did not see | Bound to the hash of the preview; links are not followed; artifacts are never in it | `tests/operations` |
 
-Accepted: programs of the same account of the operating system are not a boundary; a few read-only pages answer on loopback
-without a credential (owner decision 13 of `docs/releases/PADOS_CONVERGENCE_2026-12-23.md`).
+Accepted: programs of the same account of the operating system are not a boundary; on loopback only `/health`,
+`/health/live`, `/health/ready`, `/ready`, `/metrics` and the sign-in routes answer without a credential.
+
+## Local routes, removals and Windows workers (2026-12-24)
+
+**Local routes.** Until 2026-12-24 the console's own `/api` pages, the corpus routes and the graph API answered every
+local caller without a credential. All of them now need the control token or a paired session with that route in its
+scope; the graph API needs the control token itself. There is no switch that turns this off. A request whose `Host` is
+not a loopback name is refused with 403 `HOST_NOT_ALLOWED`, so a name of another site that points to this computer
+(DNS rebinding) reaches nothing. Tests: `tests/security/test_local_route_credentials.py`.
+
+**Removals.** A document that is removed from a project disappears from search, evidence and relationships, and its
+stored text is deleted when no project uses it. Three copies stay: answers in earlier chats with the short passages
+shown beside them (up to 400 characters each, deleted with the conversation), backups that already exist, and the
+person's own file. The page says so before the removal. An actor whose identity binding is gone is refused at the next
+request; the bindings are read when the server starts. An interrupted removal of an expired upload is found and
+finished by the next cleanup.
+
+**Windows document and model workers have no network boundary of the operating system.** They run in a Job Object with
+low integrity, one process, memory and time limits and no inherited environment, which does not stop a connection. The
+AppContainer of the development factory would, but using it here is not a small change:
+
+- it gives a program no standard input and one log file, while both workers exchange their data through pipes;
+- a container cannot read a Python installed in a user profile, so it needs a private copy of the runtime or changed
+  access lists on the installed one;
+- the document worker starts often and several at a time, and each start would register and remove a container profile;
+- its start code and the one of the workers (low integrity, Job Object, no environment) would have to become one.
+
+Until then: the document worker runs only PADOS's own readers, which have no code that connects. The model worker is off
+by default, refuses connections inside Python, and on Linux a system-call filter denies new sockets. Status: OPEN (medium) for Windows.
 
 ## Findings
 
@@ -242,32 +271,32 @@ without a credential (owner decision 13 of `docs/releases/PADOS_CONVERGENCE_2026
 | F-01 | MEDIUM | Remote upload | Chunked body (no Content-Length) buffered fully before any size check | `routes.py` pre-fix `await request.body()` | FIXED: `bounded_body` (`routes.py:32`); test `test_chunked_upload_cannot_bypass_the_body_cap` |
 | F-02 | HIGH | Sandbox | Output names `../..`/absolute wrote outside the outbox, onto the host. Input names allowed drive/ADS/device/empty forms | pre-fix `adapter.py:101-112` | FIXED: `_plain_name` (`adapter.py:38`); `test_sandbox_output_*`, `test_sandbox_input_names_*` |
 | F-03 | MEDIUM | Bulk inbox | TOCTOU: a symlink swapped in after `lstat`/`resolve` was followed by `read_bytes` | pre-fix `staging.py:213-219` | FIXED: `_read_checked_file` (`staging.py:229`); `test_bulk_inbox_symlink_swapped_in_after_the_check_is_not_followed` |
-| F-04 | MEDIUM | Compute node | The node credential is sent as a cleartext Bearer value and is also the HMAC identity key, so one sniffed request defeats identity proof. The descriptor is not covered by the proof | `registry.py:150`, `identity.py:50` | REQUIRED_FOR_COMPUTE_NODE (protocol change): derive separate auth and proof keys (HKDF), sign the response body, require https on non-loopback under TRUSTED_LAN. Not changed here (protocol compatibility) |
+| F-04 | MEDIUM | Compute node | The node credential is sent as a cleartext Bearer value and is also the HMAC identity key, so one sniffed request defeats identity proof. The descriptor is not covered by the proof | `registry.py:150`, `identity.py:50` | FIXED (2026-12-24): HKDF-SHA256 derives one key per purpose; the node sees only `v2.<derived>` for sign-in, never the shared secret or the proof key (`compute_node/identity.py:67`); no fallback to v1. `tests/security/test_node_key_separation.py`. Still open: the response body is not covered by the proof (SH-N10) |
 | F-05 | HIGH | Home Base | Deployment guard checks the configured bind host, not the actual listening socket | `app.py:140`, `deployment.py:70` | FIXED (cc13fa0 + CR-05): guarded launcher `remote/serve.py:31-100` binds and attests the socket (`deployment.py:114`). Non-loopback requests require the attestation and the attested address and port (`deployment.py:145`, `routes.py:57`) |
 | F-06 | MEDIUM | Release | Release secret scan fails at base on lifecycle files (enum value literals) | `release/package.py:75`; `tests/security/test_p6_6_adversarial.py -k release_zip` | REQUIRED_FOR_LIFECYCLE: restructure those literals; never widen `ALLOWED_LOCAL_DEFAULTS` |
 | F-07 | MEDIUM | Memory | Raw terminal output (ANSI/OSC/C0/C1) and GitHub/Slack/AWS token shapes accepted by memory candidate/event writes | pre-fix `memory/security.py:13-32` | FIXED: `assert_memory_content` (`memory/security.py:36`); `test_raw_terminal_output_cannot_enter_memory`, `test_secret_material_cannot_enter_memory` |
-| F-08 | MEDIUM | CI | Actions pinned by mutable tag (`@v4`, `@v5`) | `.github/workflows/ci.yml:17-27` | REQUIRED_FOR_CICD: pin by SHA |
-| F-09 | MEDIUM | Dependencies | `pip install -c requirements.lock` is not hash-checked | `ci.yml:20` | REQUIRED_FOR_CICD: `--require-hashes` with a hashed lock |
+| F-08 | MEDIUM | CI | Actions pinned by mutable tag (`@v4`, `@v5`) | `.github/workflows/ci.yml:17-27` | CLOSED: every external action is pinned by commit SHA; `release/workflow_policy.py` refuses anything else |
+| F-09 | MEDIUM | Dependencies | `pip install -c requirements.lock` is not hash-checked | `ci.yml:20` | FIXED (2026-12-24): every workflow installs from `requirements-ci.lock` with `--require-hashes`; `scripts/release/hashed_lock.py --check` keeps it equal to the plain lock; `python-audit` in `security.yml` scans the locks |
 | F-10 | LOW | Worker shell | `target` starting with `-` becomes an option (`--fix`, `-p<plugin>`). The production caller passes no target today | `worker/command.py:80-84` | FIXED (cc13fa0): a leading-dash path is passed as `./<path>` (`worker/command.py:86`) |
-| F-11 | LOW | Staging | No per-actor quota; identical bytes stored once per upload; no purge | `staging.py:154-176` | REQUIRED_FOR_LIFECYCLE: content-addressed blob with refcount, quota, R1 purge |
-| F-12 | LOW | Remote auth | No rate limit or lockout on failed proofs | `routes.py:59-65` | Recommend a per-actor/IP failure budget (429) and alerting |
+| F-11 | LOW | Staging | No per-actor quota; identical bytes stored once per upload; no purge | `staging.py:154-176` | FIXED (2026-12-24): 500 files and 1 GiB for each actor, 4 GiB in total (`StagingQuota`, `remote/staging.py:54`); identical bytes are stored once; expired uploads go with `pados storage cleanup` |
+| F-12 | LOW | Remote auth | No rate limit or lockout on failed proofs | `routes.py:59-65` | FIXED (2026-12-24): 10 failures for an address and actor, 40 for an address, in 5 minutes, then 429 with `Retry-After` (`remote/sign_in_budget.py`). In memory: a restart resets it |
 | F-13 | LOW | Remote auth | Proof hashed with unsalted SHA-256; a weak operator-chosen proof is offline-guessable from the config | `auth.py:95`, `control/security.py:13` | ACCEPTED_RISK when proofs are generated with at least 128 bits of entropy; recommend a generator command and documentation |
 | F-14 | LOW | Remote | `/nodes` and `/mission-control` are not project-scoped | `routes.py` `node_status`; `app.py:62` | Recommend filtering by `registration.project_ids ∩ actor.projects` |
 | F-15 | LOW | Remote ledger | `threading.Lock` only: multi-process appends can fork the hash chain. The in-flight guard is per process | `ledger.py:22-40` | FIXED (cc13fa0: OS file lock; CR-05: persisted claims `ledger.py:159`, `service.py:183`) |
 | F-16 | INFO | Remote ledger | Truncating the ledger tail is undetectable and makes an intent_id re-dispatchable (requires host file write, out of scope per #4) | `ledger.py:55` | Recommend a periodic anchored head (audit chain) |
 | F-17 | LOW | Compute node | Link-local (incl. `169.254.169.254` metadata) is accepted as LAN by design | `config.py:104` | ACCEPTED_RISK (operator-authored registry, fixed path `/capabilities`); recommend denying the metadata IPs |
-| F-18 | LOW | Memory | `record_decision` and `register_markdown_source` use the weaker `assert_no_secret` | `memory/service.py:151`, `memory/service.py:727` | REQUIRED_FOR_LIFECYCLE: call `assert_memory_content` (outside allowlist) |
+| F-18 | LOW | Memory | `record_decision` and `register_markdown_source` use the weaker `assert_no_secret` | `memory/service.py:151`, `memory/service.py:727` | FIXED (2026-12-24): both use `assert_memory_content` (`memory/service.py:157,747`); `tests/security/test_persisted_content_checks.py` |
 | F-19 | LOW | Lifecycle/remote | (a) Ledger `context=` field trips the prohibited-name rule. Verified: it is the fingerprint summary only, allow-listed by name. (b) READ outcomes ledgered compact rows incl. goal text | `service.py:137`, `service.py:95` | (a) VERIFIED by `test_ledgered_context_is_the_fingerprint_summary_only`; (b) FIXED by `test_status_reads_do_not_copy_projection_rows_into_the_intent_ledger` |
-| F-20 | LOW | Product loop | `_run_context_payload` persists `bounded_context` without `assert_minimized` | `product_loop/service.py:652` | REQUIRED_FOR_LIFECYCLE / product-loop owner (outside allowlist) |
-| F-21 | MEDIUM | Backup | Plaintext dump, no hash, one DB only, no object store, default-credential fallback | `scripts/backup.ps1:20-46` | REQUIRED_FOR_LIFECYCLE / ops: encrypt, hash, cover both lanes and the object store, fail without an explicit credential |
-| F-22 | LOW | Connectivity | Future snapshot reported fresh; a naive timestamp raises TypeError | `connectivity/config.py:91` | REQUIRED_FOR_CONNECTIVITY: same rule as `compute_node/visibility.py:52` |
+| F-20 | LOW | Product loop | `_run_context_payload` persists `bounded_context` without `assert_minimized` | `product_loop/service.py:652` | FIXED (2026-12-24): a context that is not minimized is refused before a run exists, and the stored copy is redacted (`product_loop/context_guard.py`) |
+| F-21 | MEDIUM | Backup | Plaintext dump, no hash, one DB only, no object store, default-credential fallback | `scripts/backup.ps1:20-46` | CLOSED for the product: `pados backup` covers every database and store, has a SHA-256 manifest and can encrypt (`install/backup*.py`); `scripts/backup.ps1` calls it. The Docker branch of that developer script still writes one plain dump |
+| F-22 | LOW | Connectivity | Future snapshot reported fresh; a naive timestamp raises TypeError | `connectivity/config.py:91` | CLOSED: a future-dated or naive snapshot counts as stale (`connectivity/config.py:178`) |
 | F-23 | LOW | Compute node | Private-host check used `ipaddress.is_private`, which admits 6to4/Teredo/NAT64 and reserved ranges and varies by CPython patch | pre-fix `config.py:97-110` | FIXED: explicit allowlist (`config.py:104`); `test_private_host_check_is_an_explicit_allowlist` |
 | F-24 | LOW | Compute node | Node error detail persisted verbatim (credential echo); an over-long reason crashed probes and routing | pre-fix `registry.py:162` | FIXED: `_error_code` (`registry.py:172`) |
 | F-25 | LOW | Compute node | Future/naive probe timestamps were treated as fresh or crashed visibility | pre-fix `visibility.py:50-56` | FIXED (`visibility.py:52`) |
 | F-26 | LOW | Remote | Concurrent same-`intent_id` requests could both dispatch when the port awaits (latent: current ports do not yield) | pre-fix `service.py:136-142` | FIXED: `INTENT_IN_FLIGHT` |
 | F-27 | LOW | Remote auth | Actor registry silently ignored plaintext credential fields | pre-fix `auth.py:52-66` | FIXED: `REMOTE_PLAINTEXT_CREDENTIAL_FORBIDDEN` |
 | F-28 | MEDIUM | Enterprise | Revoked text was not part of `unauthorized_texts`, so the output leak guard passed copies of revoked evidence | pre-fix `pipeline.py:228-232` | FIXED (`pipeline.py:228`); `test_revoked_text_is_part_of_the_output_leak_guard` |
-| F-29 | LOW | Enterprise | `HttpReranker` accepts any endpoint (no private/userinfo check); not constructed from config today | `rerank.py:105-120` | Recommend validation at the config-binding point (a constructor check would change accepted tests) |
+| F-29 | LOW | Enterprise | `HttpReranker` accepts any endpoint (no private/userinfo check); not constructed from config today | `rerank.py:105-120` | FIXED (2026-12-24): the constructor refuses an endpoint that is not private or carries credentials (`enterprise/rerank.py:124`). It still has no caller |
 | F-30 | INFO | Repo | `ruff check src tests` fails at base on `tests/consolidation/test_phase2_context_resolver.py:150` (E731) | ruff output | Owner of that test |
 
 ### Fixer round 1: independent review CR-05 (all ten findings accepted)
