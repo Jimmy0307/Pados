@@ -80,6 +80,14 @@ export async function sha256Of(data: Uint8Array<ArrayBuffer>): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+/**
+ * An SVG chart that a kind of work made, as the source of an <img>, where no script runs. A data: address has no origin,
+ * so nothing inside could act as this page. SVG from anywhere else stays a download (``fileKind``).
+ */
+export function chartAddress(data: Uint8Array<ArrayBuffer>): string {
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(new TextDecoder().decode(data))}`;
+}
+
 type Refusal = { detail?: unknown; error?: { code?: string; request_id?: string } };
 
 function refusalOf(response: Response, body: Refusal, requestId: string): HttpError {
@@ -111,6 +119,10 @@ export async function fetchFile(auth: ControlAuth, url: string, fetcher: typeof 
 
 export const artifactFile = (auth: ControlAuth, jobId: string, type: string, sha256: string): Promise<ViewerFile> =>
   fetchFile(auth, `/control/jobs/${encodeURIComponent(jobId)}/artifacts/${encodeURIComponent(type)}/file?sha256=${encodeURIComponent(sha256)}`);
+
+/** A file that a run made; the server checks its digest before it sends it. */
+export const outputFile = (auth: ControlAuth, jobId: string, name: string): Promise<ViewerFile> =>
+  fetchFile(auth, `/control/jobs/${encodeURIComponent(jobId)}/outputs/${encodeURIComponent(name)}`);
 
 export const stagedPdf = (auth: ControlAuth, projectId: string, batchId: string, path: string): Promise<ViewerFile> =>
   fetchFile(auth, `/api/corpus/batches/${encodeURIComponent(batchId)}/file?${new URLSearchParams({ project_id: projectId, path }).toString()}`);

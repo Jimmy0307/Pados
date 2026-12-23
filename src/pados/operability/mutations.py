@@ -139,6 +139,7 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     ("POST", "/control/loops/{loop_id}/pause"): _STATE,  # status predicates (RC2 SEC-3)
     ("POST", "/control/loops/{loop_id}/resume"): _STATE,
     ("POST", "/control/loops/{loop_id}/cancel"): _STATE,
+    ("POST", "/control/loops/{loop_id}/close"): _STATE,  # closed once; again gives the same answer
     ("POST", "/api/projects/{project_id}/corpus/batches"): _RECONCILE,
     ("POST", "/api/corpus/batches/{batch_id}/scan"): _RECONCILE,
     ("POST", "/api/corpus/batches/{batch_id}/review"): _RECONCILE,

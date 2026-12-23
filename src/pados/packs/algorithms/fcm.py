@@ -12,11 +12,17 @@ Public method definitions implemented here (no third-party code):
 
 The weight matrix is a square dataset: row i, column j holds w_ij in [-1, 1], the influence of concept i on
 concept j; self-loops are refused. Inference stops at a fixed point (max |A(t+1) - A(t)| <= epsilon), at a
-limit cycle (A(t+1) within epsilon of an earlier state, period <= max_period), or at max_iterations
+limit cycle (A(t+1) equals an earlier state, period <= max_period), or at max_iterations
 (status MAX_ITERATIONS: reported, not hidden). Clamped concepts keep their EXACT initial value - the
 decimal the user wrote - throughout the computation, so their influence on other concepts uses that value
 (v3; v2 quantized it first). Only their REPORTED representation (final state, trajectory) is rounded to
 ``precision`` like every other reported value.
+
+A limit cycle is reported only when a state comes back exactly, digit for digit, after 2 to max_period steps (v4; v3
+accepted a state within epsilon, and so took a slowly damped oscillation for a cycle). Every free value lies on the grid of
+``precision`` decimals and the step is a function of the state alone, so an exact return proves that the computed states
+repeat for ever and that the size of the steps no longer shrinks. A swing not larger than ten units of that grid is not
+called a cycle, because rounding alone can cause it. MAX_ITERATIONS therefore means undecided.
 
 Replay determinism: the platform ``libm`` is never used. Inputs (floats) enter as the decimal their
 shortest repr denotes; every step is computed with the standard-library ``decimal`` module in a fixed
@@ -41,7 +47,8 @@ from pados.packs.algorithms.contracts import AlgorithmError, Dataset, quantize, 
 from pados.packs.algorithms.meter import Deadline
 
 ALGORITHM_ID = "fcm.inference"
-ALGORITHM_VERSION = "3"  # v3: clamped concepts keep their exact initial decimal (v2: decimal, quantized steps)
+ALGORITHM_VERSION = "4"  # v4: a cycle is an exact return (v3: exact clamped concepts; v2: decimal, quantized steps)
+_CYCLE_SWING_MIN = 10  # units of the last reported decimal
 MAX_CONCEPTS = 64
 WORK_DIGITS = 40
 _ONE = Decimal(1)
@@ -184,6 +191,10 @@ def _distance(a: State, b: State) -> Decimal:
     return max(abs(x - y) for x, y in zip(a, b, strict=True))
 
 
+def _swings(states: list[State], digits: int) -> bool:
+    return max(_distance(a, b) for a, b in zip(states, states[1:], strict=False)) > Decimal(_CYCLE_SWING_MIN).scaleb(-digits)
+
+
 def initial_state(concepts: tuple[str, ...], parameters: FcmParameters, clamped: frozenset[int]) -> State:
     """Clamped concepts: the exact decimal the user wrote (never rounded for computation); every other
     concept is quantized, so every compared free value lives on the same decimal grid.
@@ -225,8 +236,8 @@ def compute(dataset: Dataset, parameters: FcmParameters, *,
                     break
                 earliest = max(0, len(history) - 1 - parameters.max_period)
                 match = next((k for k in range(len(history) - 3, earliest - 1, -1)
-                              if _distance(nxt, history[k]) <= epsilon), None)
-                if match is not None:
+                              if nxt == history[k]), None)
+                if match is not None and _swings(history[match:], digits):
                     status, period = FcmStatus.LIMIT_CYCLE, len(history) - 1 - match
                     break
     except ArithmeticError:

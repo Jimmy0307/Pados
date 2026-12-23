@@ -19,6 +19,7 @@ class FieldKind(StrEnum):
     TEXT = "TEXT"
     CHOICE = "CHOICE"
     TABLE = "TABLE"  # rows of text, one value for each column
+    NUMBER = "NUMBER"  # a plain decimal, kept as the text the person typed
 
 
 class Runs(StrEnum):
@@ -34,11 +35,14 @@ class Outcome(StrEnum):
 
 
 class ToolRefused(ValueError):
-    """A tool can not work with this input. ``code`` is closed and carries no content."""
+    """A tool can not work with this input. ``code`` is closed and carries no content.
 
-    def __init__(self, code: str) -> None:
+    ``where`` names the place in the person's own input, for example ``B7`` or a name they typed.
+    """
+
+    def __init__(self, code: str, where: str = "") -> None:
         super().__init__(code)
-        self.code = code
+        self.code, self.where = code, where
 
 
 @dataclass(frozen=True)
@@ -64,7 +68,7 @@ class Column:
 
 @dataclass(frozen=True)
 class InputField:
-    """One typed input. ``maximum`` counts documents, characters or rows, by ``kind``."""
+    """One typed input. ``maximum`` counts documents, characters or rows, by ``kind``; it is the largest NUMBER."""
 
     name: str
     kind: FieldKind
@@ -75,10 +79,14 @@ class InputField:
     formats: tuple[str, ...] = ()  # DOCUMENTS: the format labels accepted; empty accepts all
     choices: tuple[Choice, ...] = ()
     columns: tuple[Column, ...] = ()
+    minimum: int = 0  # the smallest NUMBER
+    # DOCUMENTS: the formats of which the tool gets ``Passage.source``. Such a document that was imported before that was
+    # kept is refused when a person asks.
+    exact: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         shaped = {FieldKind.CHOICE: bool(self.choices), FieldKind.TABLE: bool(self.columns)}.get(self.kind, True)
-        if not _NAME.fullmatch(self.name) or self.maximum < 1 or not shaped:
+        if not _NAME.fullmatch(self.name) or self.maximum < 1 or self.minimum > self.maximum or not shaped:
             raise ValueError("WORK_KIND_FIELD_INVALID")
 
 
@@ -99,7 +107,8 @@ class Passage:
     number: int
     anchor: Mapping[str, Any]
     section: str | None
-    text: str
+    text: str  # made for people and search: white space is collapsed, and a cell can not be told from the next
+    source: Any = None  # with ``InputField.exact``: the cells (``pados.work_kinds.cells``) or the lines as they are in the file
 
 
 @dataclass(frozen=True)
@@ -113,13 +122,14 @@ class Document:
     format: str
     sha256: str
     passages: tuple[Passage, ...]
+    warnings: tuple[str, ...] = ()  # what the import said it did not read, as closed codes
 
 
 @dataclass(frozen=True)
 class ToolInput:
     title: str
     text: str
-    values: Mapping[str, Any]  # TEXT and CHOICE: str; TABLE: a list of {column: str}
+    values: Mapping[str, Any]  # TEXT, CHOICE and NUMBER: str; TABLE: a list of {column: str}
     documents: Mapping[str, tuple[Document, ...]]
 
 
@@ -141,10 +151,14 @@ class WorkKind:
     outputs: tuple[OutputFile, ...] = ()
     tool: Callable[[ToolInput], ToolResult] | None = None
     timeout_seconds: int = 120
+    # Looks at the cleaned values before anything is stored and raises ToolRefused, so a person learns of a mistake in
+    # what they typed before they approve. Documents are references here; their content is only read by the tool.
+    check: Callable[[Mapping[str, Any]], None] | None = None
 
     def __post_init__(self) -> None:
         names = [item.name for item in self.inputs], [item.name for item in self.outputs]
         if (not _KIND.fullmatch(self.kind_id) or any(len(set(group)) != len(group) for group in names)
                 or (self.runs is Runs.TOOL) != (self.tool is not None)
+                or (self.check is not None and self.runs is not Runs.TOOL)
                 or (self.runs is Runs.TOOL and not self.outputs) or not 1 <= self.timeout_seconds <= 600):
             raise ValueError("WORK_KIND_INVALID")

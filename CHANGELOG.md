@@ -41,6 +41,25 @@
 - **Changed:** starting a request while another run of the project is unfinished answers `PROJECT_HAS_ACTIVE_RUN` (409)
   instead of an internal error.
 
+### Analysis, charts and Office files
+
+- New kinds of work, each with approval and real files: **DEMATEL**, **DRSA** decision rules, **fuzzy cognitive map**, **data
+  summary with charts**, **quotes from documents**, and text or tables as **Word, PowerPoint and Excel** files. A table is an
+  imported Excel or CSV document, or pasted from a spreadsheet. A missing or unreadable value is named by its cell, for a
+  pasted table before the approval; nothing is filled in. No PDF: see `docs/product/WORK_KINDS.md`.
+- **PowerPoint import** into the project knowledge, with the slide number as the place and speaker notes labelled.
+- Files of a run open in the file viewer: reports, tables and charts. Office files can be saved.
+- **Fixed:** an imported CSV with empty cells was refused or read as uncertain when it was turned into a table.
+- **Fixed:** starting work while another run of the project was unfinished gave an internal error. It says now that the
+  other run must be finished or cancelled first.
+- **Tables are read exactly.** An import now also keeps the cells of Excel and CSV files and the lines of text and Markdown,
+  next to the search text. Import a file from before this version once more before you use it for a table or an Office file;
+  PADOS asks for it. `0,5` is not a number, and a `1,234` that can be read in two ways is refused with its cell.
+- A run that made files but has a remark can be closed as seen. Its files stay, it does not count as completed, and the next run
+  of the project can start.
+- **Fixed:** a fuzzy cognitive map that settles in ever smaller swings was called a cycle (method version 4).
+- `markdown-it-py` (MIT, already installed through another package) is now a direct dependency.
+
 ### Memory and Obsidian
 
 - An accepted result proposes one memory with its evidence (result, run, receipts). It is a candidate: a person confirms it. A
