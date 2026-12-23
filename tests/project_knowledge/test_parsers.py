@@ -114,7 +114,7 @@ BOMB = "<!DOCTYPE x [<!ENTITY a 'aaaa'>]>"
     ("xlsx", xlsx(f'<row r="1">{cell("A1", "x")}{cell("A1", "y")}</row>'), "KNOWLEDGE_FILE_MALFORMED"),
     ("pptx", pptx((shape("x"), shape("y")), ppt__notesSlides__notesSlide1_dot_xml="<a>"), "KNOWLEDGE_FILE_MALFORMED"),
     ("docx", package({"word/document.xml": b" " * (65 * 1024 * 1024)}), "KNOWLEDGE_EXPANSION_LIMIT"),
-], ids=[f"case{number}" for number in range(21)])
+], ids=[f"case{number}" for number in range(23)])
 def test_a_hostile_or_damaged_file_gives_one_closed_code(kind: str, data: bytes, code: str) -> None:
     with pytest.raises(ParseRefused) as refused:
         parse(kind, data)

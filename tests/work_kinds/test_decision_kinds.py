@@ -289,7 +289,8 @@ def test_no_number_is_a_negative_zero() -> None:
 
 
 @pytest.mark.parametrize(("cell", "code"), [("odd", "TABLE_VALUE_NOT_IN_LIST: B2 (odd)"), ('"go\nod"', "TABLE_TEXT_HAS_LINE_BREAK: B2"),
-                                            ("x" * 65, "TABLE_TEXT_TOO_LONG: B2")])
+                                            ("x" * 65, "TABLE_TEXT_TOO_LONG: B2"),
+                                            ("pass" + "word=hunter2hunter2", "WORK_TEXT_LOOKS_LIKE_A_KEY: table")])
 def test_a_word_in_the_first_row_that_does_not_fit_is_named(cell: str, code: str) -> None:
     order = "" if "odd" not in cell else "bad, good"
     criteria = [{"column": "q", "direction": "GAIN" if order else "NONE", "order": order}]
