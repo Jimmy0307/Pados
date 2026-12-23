@@ -14,7 +14,7 @@ dependencies = [
   "fastapi>=0.124,<1",
   "httpx>=0.28,<1",
   "python-multipart>=0.0.20,<1",
-  "pypdf>=6.21.4,<7",  # Configuration decode budget (packs/ocr/_pdf_worker.py, corpus/_pdf_parse_worker.py); 6.21.4 = advisories fixed
+  "pypdf>=6.21.4,<8",  # Configuration decode budget (packs/ocr/_pdf_worker.py, corpus/_pdf_parse_worker.py); 6.21.4 = advisories fixed
   "psutil>=7,<8",
   "psycopg[binary]>=3.3,<4",
   "pydantic-settings>=2.12,<3",
@@ -33,7 +33,7 @@ dev = [
 # Optional local engines for the Document Intelligence packs (Apache-2.0 FastEmbed over MIT ONNX Runtime, CPU).
 # Never a Core dependency: without it the dense and cross-encoder capabilities report ENGINE_NOT_INSTALLED.
 document-intelligence = [
-  "fastembed>=0.9.1,<0.10"
+  "fastembed>=0.9.1,<0.11"
 ]
 
 [project.scripts]

@@ -17,6 +17,7 @@
     "LICENSE",
     "NOTICE",
     "THIRD_PARTY_NOTICES.md",
+    "sbom.cdx.json",
     "README.md"
   ],
   "preferUnplugged": true
