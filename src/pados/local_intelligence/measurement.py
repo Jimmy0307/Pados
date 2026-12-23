@@ -76,12 +76,26 @@ def ollama_models_dir(configured: Path | None) -> Path:
 
 def ollama_manifest_path(models_dir: Path, model: str) -> Path:
     """``qwen3:8b``, ``user/name:tag`` or ``host/user/name:tag`` below ``manifests``."""
+    return models_dir.joinpath("manifests", *_manifest_parts(model, "registry.ollama.ai"))
+
+
+def _manifest_parts(model: str, host: str) -> list[str]:
     name, _, tag = model.rpartition(":") if ":" in model.rsplit("/", 1)[-1] else (model, "", "latest")
     parts = name.split("/")
     if ".." in parts or not all(parts):
         raise BenchmarkRefused("MODEL_NAME_INVALID")
-    prefix = {1: ["registry.ollama.ai", "library"], 2: ["registry.ollama.ai"]}.get(len(parts), [])
-    return models_dir.joinpath("manifests", *prefix, *parts, tag)
+    return [*{1: [host, "library"], 2: [host]}.get(len(parts), []), *parts, tag]
+
+
+def _stored_manifest(models_dir: Path, model: str, digest: str) -> bytes:
+    """The publisher's manifest. Newer Ollama versions rewrite the one below ``manifests`` and keep the original, whose
+    digest they report, below ``manifests-v2``. Only a file with the reported digest is taken."""
+    places = (ollama_manifest_path(models_dir, model),
+              models_dir.joinpath("manifests-v2", *_manifest_parts(model, "ollama.com")))
+    found = [path.read_bytes() for path in places if path.is_file()]
+    if not found:
+        raise BenchmarkRefused("MODEL_STORE_NOT_FOUND")
+    return next((item for item in found if f"sha256:{hashlib.sha256(item).hexdigest()}" == digest), found[0])
 
 
 def _describe(target: MeasurementTarget) -> RuntimeDescriptor:
@@ -92,10 +106,7 @@ def _describe(target: MeasurementTarget) -> RuntimeDescriptor:
 
 
 def _ollama_identity(target: MeasurementTarget, digest: str, version: str) -> Identity:
-    path = ollama_manifest_path(ollama_models_dir(target.models_dir), target.model)
-    if not path.is_file():
-        raise BenchmarkRefused("MODEL_STORE_NOT_FOUND")
-    manifest = path.read_bytes()
+    manifest = _stored_manifest(ollama_models_dir(target.models_dir), target.model, digest)
     refusal = identity_refusal(PinnedArtifact(target.model, digest), digest, manifest)
     if refusal is not None or f"sha256:{hashlib.sha256(manifest).hexdigest()}" != digest:
         raise BenchmarkRefused(refusal or "LOCAL_MANIFEST_DIGEST_MISMATCH")
