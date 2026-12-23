@@ -1,6 +1,6 @@
-# Release maturity statement: 0.1.0a1 (ALPHA)
+# Release maturity statement: 0.1.0a2 (ALPHA)
 
-PADOS 0.1.0a1 is an **alpha** release. It is **not production-ready**.
+PADOS 0.1.0a2 is an **alpha** release. It is **not production-ready**.
 
 **What is proven by automated gates**
 

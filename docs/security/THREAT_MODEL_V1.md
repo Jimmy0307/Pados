@@ -1,4 +1,4 @@
-# PADOS threat model V1 (0.1.0a1)
+# PADOS threat model V1 (0.1.0a2)
 
 **Scope.** LOCAL_SINGLE_USER and TRUSTED_LAN profiles. PADOS does **not** claim perfect security. Residual risks are stated explicitly, and HARDENED_ENTERPRISE is out of scope for this release.
 

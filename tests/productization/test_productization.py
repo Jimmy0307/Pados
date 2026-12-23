@@ -96,7 +96,7 @@ def test_version_init_and_security_posture(tmp_path, monkeypatch):
 
     version = CliRunner().invoke(cli.app, ["version", "--json"])
     report = json.loads(version.output)
-    assert report["product"] == {"version": "0.1.0a1", "channel": "alpha"}
+    assert report["product"] == {"version": "0.1.0a2", "channel": "alpha"}
     assert report["protocols"]["compute_node"] == "pados.compute-node.protocol.v1"
     monkeypatch.delenv("PADOS_DB_PASSWORD", raising=False)
     created = CliRunner().invoke(cli.app, ["init", "--dir", str(tmp_path)])

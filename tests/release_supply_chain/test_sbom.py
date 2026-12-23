@@ -33,7 +33,7 @@ def test_cyclonedx_required_fields() -> None:
                         cyclonedx["serialNumber"])
     assert cyclonedx["metadata"]["timestamp"] == TIMESTAMP
     root = cyclonedx["metadata"]["component"]
-    assert root["name"] == "pados" and root["version"] == "0.1.0a1" and root["purl"] == "pkg:pypi/pados@0.1.0a1"
+    assert root["name"] == "pados" and root["version"] == "0.1.0a2" and root["purl"] == "pkg:pypi/pados@0.1.0a2"
     assert root["licenses"] == [{"license": {"id": "AGPL-3.0-only"}}]
     for component in cyclonedx["components"]:
         assert {"type", "bom-ref", "name", "version", "purl"} <= set(component)

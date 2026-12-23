@@ -1,4 +1,4 @@
-# Public API boundary (0.1.0a1)
+# Public API boundary (0.1.0a2)
 
 Every externally visible name is classified as one of:
 

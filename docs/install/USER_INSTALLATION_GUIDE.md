@@ -29,12 +29,12 @@ or run it without installing: `npx @pados-ai/cli init`.
 ### Installing from tarballs
 
 ```sh
-npm install -g --offline pados-ai-runtime-linux-x64-0.1.0-alpha.1.tgz pados-ai-cli-0.1.0-alpha.1.tgz
+npm install -g --offline pados-ai-runtime-linux-x64-0.1.0-alpha.2.tgz pados-ai-cli-0.1.0-alpha.2.tgz
 ```
 
 (use `pados-ai-runtime-win32-x64-...` on Windows). Check a tarball first with its `.sha256` file:
-`sha256sum -c pados-ai-cli-0.1.0-alpha.1.tgz.sha256` (Linux) or
-`Get-FileHash pados-ai-cli-0.1.0-alpha.1.tgz` (PowerShell).
+`sha256sum -c pados-ai-cli-0.1.0-alpha.2.tgz.sha256` (Linux) or
+`Get-FileHash pados-ai-cli-0.1.0-alpha.2.tgz` (PowerShell).
 
 ## Set up
 

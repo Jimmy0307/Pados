@@ -1,6 +1,6 @@
 # PADOS
 
-**Intelligent Mindmap-driven Portable Cognitive & Execution Operating System**. Status: `0.1.0a1` (**alpha**, not production-ready). License: AGPL-3.0-only, with commercial licensing available from the copyright holder (see `LICENSE`, `LICENSING.md`, `COMMERCIAL.md`, `THIRD_PARTY_NOTICES.md`).
+**Intelligent Mindmap-driven Portable Cognitive & Execution Operating System**. Status: `0.1.0a2` (**alpha**, not production-ready). License: AGPL-3.0-only, with commercial licensing available from the copyright holder (see `LICENSE`, `LICENSING.md`, `COMMERCIAL.md`, `THIRD_PARTY_NOTICES.md`).
 
 ## 1. What PADOS is
 
