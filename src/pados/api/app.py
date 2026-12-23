@@ -54,6 +54,9 @@ from pados.operability.metrics import METRICS
 from pados.operability.http import install_operability
 from pados.providers.factory import chat_provider_mode
 from pados.project_knowledge.background import knowledge_lifespan
+from pados.step_driver.background import step_driver_lifespan
+from pados.step_driver.driver import StepDriver
+from pados.step_driver.run_watch import cancel_run, step_loop
 from pados.project_knowledge.routes import register_knowledge_routes
 from pados.providers.routes import register_provider_routes
 from pados.runtime_plane.plan import ModelPlanner
@@ -74,9 +77,11 @@ def create_app() -> FastAPI:
     from pados.identity.audit_store import audit_lifespan
 
     # Background connectivity probe only when configured; unset starts nothing.
+    driver = StepDriver(settings, lambda chosen: session_scope(chosen))  # started by the lifespan, not here
     app = FastAPI(title="Personal Autonomous Development OS", version=__version__,
-                  lifespan=knowledge_lifespan(audit_lifespan(
-                      settings, connectivity_lifespan(settings.connectivity_config))))
+                  lifespan=step_driver_lifespan(driver, knowledge_lifespan(audit_lifespan(
+                      settings, connectivity_lifespan(settings.connectivity_config)))))
+    app.state.pados_step_driver = driver
 
     def control_auth(
         request: Request,
@@ -186,7 +191,7 @@ def create_app() -> FastAPI:
             "pados-api", __version__,
             health_contract.checks_from_system_health(assessment, product_required=settings.product_loop_enabled,
                                              latency_ms=latency, probe_error=error)
-            + (health_contract.chat_provider_check(chat_provider_mode(settings)),)
+            + (health_contract.chat_provider_check(chat_provider_mode(settings)), driver.health())
             + (projections or unanswered_checks(late or "PROBE_FAILED")))
 
     @app.get("/health/ready")
@@ -609,9 +614,9 @@ def create_app() -> FastAPI:
     def control_get_loop(loop_id: str, _: ControlAuth) -> object:
         def _get() -> dict[str, Any]:
             with session_scope(settings) as session:
-                return loop_service.get_loop(session, loop_id)
+                return {"loop": loop_service.get_loop(session, loop_id), "driver": driver.about(session, loop_id)}
 
-        return guarded(lambda: {"status": "ok", "loop": _get()})
+        return guarded(lambda: {"status": "ok", **_get()})
 
     @app.post("/control/loops/{loop_id}/result-candidate")
     def control_submit_result_candidate(loop_id: str, _: ControlAuth) -> object:
@@ -645,13 +650,8 @@ def create_app() -> FastAPI:
 
         def _step() -> dict[str, Any]:
             # A local-model call runs after the routing transaction commits (RC2 SEC-9).
-            return loop_service.run_step(
-                settings,
-                loop_id=loop_id,
-                artifact_root=artifact_root(settings),
-                idempotency_key=payload["idempotency_key"],
-                session_factory=session_scope,
-            )
+            return step_loop(settings, loop_id=loop_id, artifact_root=artifact_root(settings),
+                             idempotency_key=payload["idempotency_key"], session_factory=session_scope)
 
         return guarded(lambda: {"status": "ok", **_step()})
 
@@ -673,11 +673,8 @@ def create_app() -> FastAPI:
 
     @app.post("/control/loops/{loop_id}/cancel")
     def control_cancel_loop(loop_id: str, _: ControlAuth) -> object:
-        def _cancel() -> dict[str, Any]:
-            with session_scope(settings) as session:
-                return loop_service.cancel_loop(session, loop_id)
-
-        return guarded(lambda: {"status": "ok", "loop": _cancel()})
+        # Also ends the registered command or the model call that the run is waiting for.
+        return guarded(lambda: {"status": "ok", "loop": cancel_run(settings, loop_id, session_factory=session_scope)})
 
     @app.get("/control/loops/{loop_id}/iterations")
     def control_loop_iterations(loop_id: str, _: ControlAuth) -> object:

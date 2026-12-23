@@ -286,7 +286,9 @@ def _register_overviews(app: FastAPI, settings: Any, *, control_auth: Any, sessi
 
     @app.get("/control/runs")
     def work_runs(_: ControlAuth, project_id: UUID | None = None) -> object:
-        return read(runs.list_runs, project_id)
+        driver = getattr(app.state, "pados_step_driver", None)
+        seen = None if driver is None else driver.view()
+        return read(lambda session, project: runs.list_runs(session, project, driver=seen), project_id)
 
     @app.get("/control/factory-runs")
     def work_factory_runs(_: ControlAuth) -> object:

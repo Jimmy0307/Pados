@@ -21,6 +21,8 @@ export type DocumentReceipt = { path: string; size: number; sha256: string; repl
 export type WorkRequest = { id: string; title: string; body: string; status?: string };
 export type Approval = { id: string; status: string; version: number | string; subject_kind?: string | null; proposal_summary?: string | null; expires_at?: string | null };
 export type Loop = { id: string; status: string; current_iteration?: number; max_iterations?: number; final_result?: unknown; request_id?: string; approval_id?: string; active_plan_id?: string; task_goal_id?: string; created_at?: string; completed_at?: string | null };
+/** Whether the server steps this run by itself. When it does, a page only looks. */
+export type LoopDriver = { drives: boolean; state: string | null; code: string | null };
 export type LoopEvent = { sequence_number?: number; event_type: string; event_time?: string; payload_json?: unknown };
 export type Iteration = { id: string; iteration_number: number; job_id?: string | null; status: string; decision?: string | null; decision_reason?: string | null };
 export type JobArtifact = { artifact_type: string; path?: string; sha256: string; created_at?: string };
@@ -107,7 +109,7 @@ export async function startApprovedPlan(auth: ControlAuth, input: { projectId: s
 }
 
 export const getLoop = (auth: ControlAuth, loopId: string, f?: Fetcher) =>
-  controlRequest<{ loop: Loop }>(`/control/loops/${id(loopId)}`, auth, {}, f);
+  controlRequest<{ loop: Loop; driver?: LoopDriver | null }>(`/control/loops/${id(loopId)}`, auth, {}, f);
 
 export const stepLoop = (auth: ControlAuth, loopId: string, f?: Fetcher) =>
   controlRequest<{ loop?: Loop; decision?: string; decision_reason?: string; status?: string }>(`/control/loops/${id(loopId)}/step`, auth,

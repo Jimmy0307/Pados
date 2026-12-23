@@ -43,8 +43,12 @@ export type RunRow = {
   step: { sequence: number; title: string; status: string } | null; steps_total?: number; steps_passed?: number;
   created_at?: string; started_at?: string | null; completed_at?: string | null; elapsed_seconds: number | null; last_activity_at?: string | null;
   job_id: string | null; job_status: string | null; worker_type: string | null; stale: boolean; finished: boolean; code: string | null; reason: string | null; actions: RunAction[];
+  /** What the server's step driver does with this run; null when the server does not step it. */
+  driven?: { state: string; failures: number; code: string | null } | null;
 };
-export type RunsView = { loops: RunRow[]; jobs: RunRow[]; truncated: boolean; silent_after_seconds: number };
+/** The step driver of this server: OFF, NOT_STARTED, STOPPED, TROUBLE or WORKING. */
+export type StepDriverView = { state: string; drives: boolean; workers: number; error: string | null; loops: Array<{ loop_id: string; state: string; failures: number; code: string | null; at: string }> };
+export type RunsView = { loops: RunRow[]; jobs: RunRow[]; truncated: boolean; silent_after_seconds: number; driver?: StepDriverView | null };
 
 export type FactoryDecision = { decision_id: string; task_id: string; kind: string; question: string; options: string[]; branch: string | null; commands: string[] };
 export type FactoryTask = { task_id: string; objective: string; status: string; attempts: number; problem: string | null };

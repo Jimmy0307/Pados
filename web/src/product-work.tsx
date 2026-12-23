@@ -4,22 +4,20 @@
 // stepped through its own routes, Pause / Resume / Cancel, the Evidence (verified job artifacts), 提交候選結果, and the
 // decision that only the Remote WebAuthn step-up can make. This page never shows a result as accepted unless the
 // backend recorded that decision; the control plane's refusal (RESULT_ACCEPTANCE_REQUIRES_STEP_UP) is guidance here.
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactElement } from "react";
-import { formatDate, shortId } from "./api";
-import { hasControlAuth, isOperatorAuth, type ControlAuth } from "./control-auth";
+import { useEffect, useState, type FormEvent, type ReactElement } from "react";
+import { shortId } from "./api";
+import { hasControlAuth, type ControlAuth } from "./control-auth";
 import { isSessionLost } from "./identity";
 import { useT } from "./i18n";
-import { pageHref } from "./page-links";
 import {
-  controlLoop, createCapturedRequest, decide, getLoop, listProjects, loadEvidence, loopEvents, projectWork, projectWorkers, proposePlan,
-  startApprovedPlan, stepLoop, submitCandidate, type Approval, type Candidate, type Evidence, type Loop, type WorkRequest,
+  createCapturedRequest, decide, listProjects, projectWorkers, proposePlan, startApprovedPlan, type Approval, type Loop, type WorkRequest,
 } from "./product-api";
 import {
-  CHECK_CAPABILITY, CHECK_COMMAND, SUMMARY_CAPABILITY, buildPlanTemplate, canMakePlan, candidateState, capabilityOptions, isDraftRun, isModelAnswer, isStopped, loopPhase, newKey, RequestKeys,
-  parseDraft, parseProbeReport, rootGoalId, stepUpState, type PlanTemplate,
+  CHECK_CAPABILITY, CHECK_COMMAND, SUMMARY_CAPABILITY, buildPlanTemplate, canMakePlan, capabilityOptions, newKey, RequestKeys, rootGoalId, type PlanTemplate,
 } from "./product-flow";
 import { useLoad } from "./product-load";
 import { Blocked, Chip, Completed, Disabled, Failed, Loading, Section } from "./product-ui";
+import { RunPanel } from "./run-panel";
 
 type Access = { auth: ControlAuth; onSessionLost?: (error: unknown) => void };
 type Draft = { projectId: string; capability: string; title: string; text: string };
@@ -28,9 +26,6 @@ type Stage =
   | { kind: "plan"; projectId: string; request: WorkRequest; plan: PlanTemplate; approval: Approval; folder: string }
   | { kind: "rejected" }
   | { kind: "run"; loopId: string };
-
-const STEP_DELAY_MS = 400;
-const MAX_STEPS_PER_VIEW = 12;
 
 export function WorkPage({ auth, onSessionLost, initialProjectId, resumeLoopId, initialDraft, onOpenProject }: Access & {
   initialProjectId: string | null; resumeLoopId: string | null; onOpenProject: (projectId: string) => void;
@@ -168,156 +163,5 @@ function PlanReview({ auth, onSessionLost, stage, onRevised, onRejected, onStart
     </div>
     {busy && <Loading />}
     {Boolean(error) && <Failed error={error} />}
-  </Section>;
-}
-
-function RunPanel({ auth, onSessionLost, loopId, onCheckAgain, onOpenProject }: Access & {
-  loopId: string; onCheckAgain: (projectId: string) => void; onOpenProject: (projectId: string) => void;
-}): ReactElement {
-  const t = useT();
-  const [loop, setLoop] = useState<(Loop & { project_id?: string }) | null>(null);
-  const [events, setEvents] = useState<Array<{ event_type: string; event_time?: string }>>([]);
-  const [error, setError] = useState<unknown>(null);
-  const [busy, setBusy] = useState(false);
-  const steps = useRef(0);
-  const refresh = useCallback(async () => {
-    const [current, log] = await Promise.all([getLoop(auth, loopId), loopEvents(auth, loopId)]);
-    setLoop(current.loop);
-    setEvents(log.events);
-    return current.loop;
-  }, [auth, loopId]);
-  useEffect(() => { refresh().catch((failure) => { setError(failure); if (isSessionLost(failure)) onSessionLost?.(failure); }); }, [refresh, onSessionLost]);
-  // Drive the existing TaskLoop one step at a time while it runs; any other status waits for the person.
-  useEffect(() => {
-    if (!loop || loopPhase(loop.status) !== "running" || busy || error || steps.current >= Math.max(MAX_STEPS_PER_VIEW, loop.max_iterations ?? 0)) return;
-    const timer = setTimeout(() => {
-      steps.current += 1;
-      setBusy(true);
-      stepLoop(auth, loopId).then(() => refresh()).catch((failure) => setError(failure)).finally(() => setBusy(false));
-    }, STEP_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [auth, loopId, loop, busy, error, refresh]);
-  async function control(verb: "pause" | "resume" | "cancel"): Promise<void> {
-    setError(null);
-    try {
-      await controlLoop(auth, loopId, verb);
-      steps.current = 0;
-      await refresh();
-    } catch (failure) {
-      setError(failure);
-    }
-  }
-  if (!loop) return error ? <Failed error={error} /> : <Loading />;
-  const phase = loopPhase(loop.status);
-  const projectId = String(loop.project_id || "");
-  return <>
-    <Section title={t("work.run")} testId="work-run">
-      <div className="control-row"><span>{t("work.run.status")}</span><span data-testid="loop-status"><Chip value={loop.status} /></span></div>
-      <div className="control-row"><span>TaskLoop {shortId(loop.id)}</span><span>{t("work.run.progress", { current: loop.current_iteration ?? 0, max: loop.max_iterations ?? 0 })}</span></div>
-      {phase === "running" && <Loading label={t("work.run.running")} />}
-      {phase === "paused" && <Blocked message={t("work.run.paused")} />}
-      {phase === "cancelled" && <Completed message={t("work.run.cancelled")} />}
-      <div className="product-actions">
-        {isOperatorAuth(auth) && <>
-          <button className="control-button" type="button" disabled={phase !== "running"} onClick={() => void control("pause")}>{t("work.run.pause")}</button>
-          <button className="control-button" type="button" disabled={phase !== "paused"} onClick={() => void control("resume")}>{t("work.run.resume")}</button>
-        </>}
-        <button className="control-button" type="button" disabled={!["running", "paused", "waiting_human", "blocked"].includes(phase)} onClick={() => void control("cancel")}>{t("work.run.cancel")}</button>
-      </div>
-      <h3>{t("work.run.log")}</h3>
-      <ul className="product-log" data-testid="loop-log">{events.map((event, index) => <li key={index}><code>{event.event_type}</code> <small>{formatDate(event.event_time)}</small></li>)}</ul>
-      {Boolean(error) && <Failed error={error} onRetry={() => { setError(null); steps.current = 0; void refresh(); }} />}
-    </Section>
-    {isStopped(loop.status) && phase !== "cancelled" && <EvidencePanel auth={auth} loopId={loopId} completed={phase === "completed"} />}
-    {isStopped(loop.status) && projectId && <ResultPanel auth={auth} onSessionLost={onSessionLost} loop={loop} projectId={projectId}
-      onCheckAgain={() => onCheckAgain(projectId)} onOpenProject={() => onOpenProject(projectId)} />}
-  </>;
-}
-
-function EvidencePanel({ auth, loopId, completed }: { auth: ControlAuth; loopId: string; completed: boolean }): ReactElement {
-  const t = useT();
-  const evidence = useLoad<Evidence | null>(() => loadEvidence(auth, loopId), [auth, loopId]);
-  const draft = completed ? parseDraft(evidence.data?.stdout?.content) : null;
-  const report = draft ? null : parseProbeReport(evidence.data?.stderr?.content);
-  return <Section title={t("work.evidence")} testId="work-evidence">
-    {evidence.loading && <Loading />}
-    {Boolean(evidence.error) && <Failed error={evidence.error} onRetry={evidence.reload} />}
-    {draft && <div data-testid="summary-draft"><strong>{t("work.evidence.draft")}</strong><p className="product-draft">{draft}</p>
-      <p className="control-muted">{t("work.evidence.draftHelp")}</p></div>}
-    {report && report.broken.length > 0 && <div className="product-broken" data-testid="broken-links"><strong>{t("work.evidence.broken")}</strong>
-      <ul>{report.broken.map((item) => <li key={`${item.file}->${item.target}`}><code>{t("work.evidence.brokenItem", item)}</code></li>)}</ul></div>}
-    {report && report.broken.length === 0 && !report.error && <Completed message={t("work.evidence.none", { count: report.referencesChecked ?? 0, files: report.filesChecked ?? 0 })} />}
-    {evidence.data && <details className="product-receipts" open><summary>{t("work.evidence.receipts")}</summary>
-      <p className="control-muted">job {shortId(evidence.data.jobId)} · {t("work.evidence.integrity", { integrity: (evidence.data.stderr || evidence.data.stdout)?.integrity || "—" })}</p>
-      <ul>{evidence.data.artifacts.map((artifact) => <li key={`${artifact.artifact_type}-${artifact.sha256}`}><code>{artifact.artifact_type}</code> <small>SHA-256 {artifact.sha256}</small></li>)}</ul>
-      {evidence.data.stdout && !isModelAnswer(evidence.data.stdout.content) && <pre className="product-pre">{evidence.data.stdout.content}</pre>}
-    </details>}
-  </Section>;
-}
-
-function ResultPanel({ auth, onSessionLost, loop, projectId, onCheckAgain, onOpenProject }: Access & {
-  loop: Loop; projectId: string; onCheckAgain: () => void; onOpenProject: () => void;
-}): ReactElement {
-  const t = useT();
-  const work = useLoad(() => projectWork(auth, projectId), [auth, projectId], onSessionLost);
-  const [submitted, setSubmitted] = useState<Candidate | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-  const phase = loopPhase(loop.status);
-  const row = work.data?.candidates.find((candidate) => candidate.loop_id === loop.id) || null;
-  async function submit(): Promise<void> {
-    setBusy(true);
-    setError(null);
-    try {
-      setSubmitted((await submitCandidate(auth, loop.id)).candidate);
-      work.reload();
-    } catch (failure) {
-      setError(failure);
-      if (isSessionLost(failure)) onSessionLost?.(failure);
-    } finally {
-      setBusy(false);
-    }
-  }
-  const drafted = isDraftRun(work.data?.plans, loop.active_plan_id);
-  const state = candidateState(row || (submitted ? { verification_status: submitted.verification_status, decision: null } : null));
-  const stepUp = stepUpState(work.data?.step_up);
-  const remote = pageHref("remote", import.meta.env.BASE_URL, { view: "actions" });
-  if (!work.data) return work.error ? <Failed error={work.error} onRetry={work.reload} /> : <Loading />;
-  if (drafted) return <Section title={t("work.draft.next")} testId="work-draft">
-    {phase === "completed" && <p>{t("work.draft.keep")}</p>}
-    {["failed", "blocked", "waiting_human"].includes(phase) && <Blocked message={`TaskLoop ${loop.status}`} next={t("work.failed.next")} />}
-    <div className="product-actions"><button className="control-button" type="button" onClick={onOpenProject}>{t("work.draft.open")}</button>
-      <button className="control-button" type="button" onClick={onCheckAgain}>{t("work.newRequest")}</button></div></Section>;
-  return <Section title={t("work.candidate")} testId="work-result">
-    {phase === "waiting_human" && <Blocked message={t("work.blocked.human")} next={t("work.blocked.next")}>
-      <button className="control-button" type="button" onClick={onOpenProject}>{t("work.fixDocs")}</button>
-      <button className="control-button product-primary" type="button" onClick={onCheckAgain}>{t("work.checkAgain")}</button></Blocked>}
-    {phase === "cancelled" && <div className="product-actions">
-      <button className="control-button" type="button" onClick={onOpenProject}>{t("work.fixDocs")}</button>
-      <button className="control-button" type="button" onClick={onCheckAgain}>{t("work.checkAgain")}</button></div>}
-    {(phase === "blocked" || phase === "failed") && <Blocked message={`TaskLoop ${loop.status}`} next={t("work.failed.next")}>
-      <button className="control-button" type="button" onClick={onCheckAgain}>{t("work.checkAgain")}</button></Blocked>}
-    {!state && (phase === "completed"
-      ? <button className="control-button product-primary" type="button" disabled={busy} onClick={() => void submit()}>{t("work.submit")}</button>
-      : <Disabled reason={t("work.submit.disabled")} />)}
-    {busy && <Loading />}
-    {Boolean(error) && <Failed error={error} />}
-    {state === "VERIFICATION_FAILED" && <Failed error={new Error("RESULT_CANDIDATE_VERIFICATION_FAILED")} />}
-    {state === "ACCEPTED" && <Completed message={t("work.candidate.accepted")} />}
-    {state === "REJECTED" && <Blocked message={t("work.candidate.rejected")} />}
-    {state === "WAITING_STEP_UP" && <div className="product-waiting" data-testid="candidate-waiting">
-      <p><Chip value="WAITING_APPROVAL" /> <strong>{t("work.candidate.waiting")}</strong></p>
-      <p>{t("work.candidate.verified", { status: row?.verification_status || submitted?.verification_status || "—" })} · approval <Chip value={row?.approval_status || "PENDING"} /></p>
-      <p className="control-muted">{t("work.candidate.waitingHelp")}</p>
-      {stepUp === "remote_not_configured" && <Blocked message={t("work.stepup.notConfigured")} next={t("work.stepup.notConfiguredNext")} />}
-      {stepUp === "no_presence_device" && <Blocked message={t("work.stepup.noDevice")} next={t("work.stepup.noDeviceNext")} />}
-      {stepUp === "ready" && <p>{t("work.stepup.ready")}</p>}
-      <div className="product-actions"><a className="control-button" href={remote}>{t("work.candidate.open")}</a>
-        <button className="control-button" type="button" onClick={work.reload}>{t("work.candidate.refresh")}</button></div>
-    </div>}
-    {work.data && <details className="product-audit"><summary>{t("work.audit")}</summary>
-      <ul className="product-log">{work.data.events.slice(0, 30).map((event) => <li key={event.sequence_number}><code>{event.event_type}</code> <small>{formatDate(event.event_time)}</small></li>)}</ul>
-      <p className="control-muted">WORK_ROUTE {shortId(String(loop.approval_id || ""))} · request {shortId(String(loop.request_id || ""))}{row?.approval_id ? ` · result approval ${shortId(row.approval_id)}` : ""}</p>
-    </details>}
   </Section>;
 }

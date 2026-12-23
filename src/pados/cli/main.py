@@ -39,6 +39,7 @@ from pados.loop.schemas import LoopCreate, TaskGoalCreate, TaskPlanCreate
 from pados.memory import packet as context_packet
 from pados.memory import service as memory_service
 from pados.memory.retrieval import RetrievalRequest, search_memory
+from pados.step_driver.run_watch import cancel_run
 from pados.worker import registry as worker_registry
 
 app = typer.Typer(no_args_is_help=True)
@@ -1098,8 +1099,7 @@ def loop_resume(loop_id: Annotated[UUID, typer.Option("--loop-id", help="Loop UU
 
 @loop_app.command("cancel")
 def loop_cancel(loop_id: Annotated[UUID, typer.Option("--loop-id", help="Loop UUID.")], json_output: Annotated[bool, typer.Option("--json")] = False) -> None:
-    with session_scope() as session:
-        row = loop_service.cancel_loop(session, str(loop_id))
+    row = cancel_run(get_settings(), str(loop_id), session_factory=session_scope)
     _echo_json({"status": "ok", "loop": row}, json_output)
 
 

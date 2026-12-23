@@ -191,6 +191,8 @@ def create_databases(host: str, port: int, user: str, db_pass: str, names: list[
 def base_env(args: argparse.Namespace, root: Path, db_pass: str) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if not k.startswith("PADOS_")}
     env.update({
+        # These runs step their loops themselves; scripts/dogfood/background_run_e2e.py is the one for the step driver.
+        "PADOS_STEP_DRIVER_ENABLED": "false",
         "PYTHONUTF8": "1", "PADOS_ENV": "local", "PADOS_RUNTIME_MODE": "native", "PADOS_API_HOST": "127.0.0.1",
         "PADOS_API_PORT": str(args.api_port), "PADOS_DB_HOST": args.pg_host, "PADOS_DB_PORT": str(args.pg_port),
         "PADOS_DB_USER": args.pg_user, "PADOS_DB_PASSWORD": db_pass or "trust-auth-no-password",

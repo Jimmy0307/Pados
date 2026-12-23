@@ -45,6 +45,7 @@ export function MonitorPage({ auth, onSessionLost, onOpenRun, onOpenGoal }: Moni
     <Section title={t("monitor.open", { count: open.length })} testId="monitor-open">
       {runs.loading && !runs.data && <Loading />}
       {Boolean(runs.error) && <WorkFailed error={runs.error} onRetry={runs.reload} />}
+      {runs.data?.driver && <p className={runs.data.driver.state === "WORKING" ? "control-muted" : "work-note"} data-testid="step-driver" data-state={runs.data.driver.state}>{codeText(t, "driver.state", runs.data.driver.state)}{runs.data.driver.error && <> <code>{runs.data.driver.error}</code></>}</p>}
       {runs.data && !open.length && <Empty messageKey="monitor.none" />}
       {open.map(row)}
       {runs.data?.truncated && <p className="control-muted">{t("map.truncated")}</p>}
@@ -72,6 +73,7 @@ function RunCard({ run, auth, onSessionLost, onDone, onOpenRun, onOpenGoal }: Ru
       <div><dt>{t("monitor.elapsed")}</dt><dd>{durationText(run.elapsed_seconds)}</dd></div>
       <div><dt>{t("monitor.last")}</dt><dd>{date(run.last_activity_at ?? undefined)}</dd></div>
       {run.worker_type && <div><dt>{t("monitor.worker")}</dt><dd>{run.worker_type}{run.job_status ? ` · ${codeText(t, "run.status", run.job_status)}` : ""}</dd></div>}
+      {run.driven && <div><dt>{t("driver.label")}</dt><dd>{codeText(t, "driver.loop", run.driven.state)}{run.driven.code && <> <code>{run.driven.code}</code></>}</dd></div>}
       {run.code && <div><dt>{t("monitor.cause")}</dt><dd>{codeText(t, "cause", run.code)} <code>{run.code}</code></dd></div>}
     </dl>
     <RunActions id={run.id} actions={run.actions} auth={auth} onDone={onDone} onSessionLost={onSessionLost} />

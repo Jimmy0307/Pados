@@ -100,6 +100,8 @@ export const productEn = {
   "work.run.cancel": "Cancel",
   "work.run.log": "Progress log",
   "work.run.running": "Running…",
+  "work.run.background": "The server continues this run by itself. You can close this page and come back later.",
+  "work.run.foreground": "This run goes on only while this page is open.",
   "work.run.paused": "Paused. Resume to continue.",
   "work.run.cancelled": "The run was cancelled.",
   "work.evidence": "Evidence",
