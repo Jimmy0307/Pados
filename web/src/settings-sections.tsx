@@ -22,6 +22,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   stored("optional", "settings.section.optional"),
   stored("protected", "settings.section.protected", "settings.section.protected.detail"),
   { id: "providers", title: "nav.providers", detail: "settings.section.providers.detail", page: "providers" },
+  { id: "integrations", title: "nav.integrations", detail: "settings.section.integrations.detail", page: "integrations" },
   { id: "knowledge", title: "nav.knowledge", detail: "settings.section.knowledge.detail", page: "knowledge" },
   { id: "operations", title: "nav.operations", detail: "settings.section.operations.detail", page: "operations" },
   { id: "resources", title: "nav.resources", detail: "settings.section.resources.detail", page: "resources" },
