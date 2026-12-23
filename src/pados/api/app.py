@@ -40,6 +40,7 @@ from pados.loop.schemas import LoopCreate, TaskGoalCreate, TaskPlanCreate
 from pados.memory import packet as context_packet
 from pados.memory import service as memory_service
 from pados.memory.retrieval import RetrievalRequest, search_memory
+from pados.operations.optional_health import optional_configuration_checks
 from pados.operations.routes import register_operations_routes
 from pados.operations.service import system_health
 from pados.product_loop.routes import register_product_loop_routes
@@ -161,17 +162,20 @@ def create_app() -> FastAPI:
         return JSONResponse(health_contract.liveness("pados-api", __version__).model_dump(mode="json"))
 
     ready_probe = health_contract.SharedProbe()
+    projections_probe = health_contract.SharedProbe()
 
     @app.get("/health/ready")
     def health_ready() -> JSONResponse:
         # OP-003 readiness: bounded, non-mutating probes. Product Loop lanes are required only when it is enabled.
         # One probe in flight per app, its result reused for two seconds (a hung database leaves one thread, not many).
         assessment, latency, error = health_contract.bounded(lambda: system_health(settings), shared=ready_probe)
+        projections, _, _ = health_contract.bounded(lambda: optional_configuration_checks(settings),
+                                                    shared=projections_probe)
         report = health_contract.readiness(
             "pados-api", __version__,
             health_contract.checks_from_system_health(assessment, product_required=settings.product_loop_enabled,
                                              latency_ms=latency, probe_error=error)
-            + (health_contract.chat_provider_check(chat_provider_mode(settings)),))
+            + (health_contract.chat_provider_check(chat_provider_mode(settings)),) + (projections or ()))
         return JSONResponse(report.model_dump(mode="json"), status_code=report.http_status)
 
     @app.get("/metrics")

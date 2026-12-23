@@ -30,6 +30,7 @@ Each check has `name`, `required`, `status` (`OK`, `DEGRADED`, `FAILED`, `NOT_CO
 | `provider_routing` | only with the Product Loop | `PROVIDER_UNAVAILABLE` (not configured while the Product Loop is disabled) |
 | `corpus_database` | never | `CORPUS_DB_UNAVAILABLE`, `CORPUS_MIGRATION_STALE` (degraded), `CORPUS_DB_UNCONFIGURED` (not configured). Retrieval and ingestion only; the core loop does not need it. |
 | `chat_provider` | never | `MOCK_CHAT_PROVIDER_SELECTED` (degraded), `CHAT_PROVIDER_UNCONFIGURED` (not configured). `OK` means configured, not that a live call succeeded. |
+| `enterprise_`, `compute_nodes_`, `connectivity_`, `herdr_`, `machines_` and `remote_configuration` | never | `PROJECTION_CONFIG_INVALID` (degraded: the configured file does not load), `PROJECTION_NOT_CONFIGURED`. `OK` means that the file loads, not that anything answers; `pados doctor` probes that. |
 
 A probe that does not finish in time reports `PROBE_TIMEOUT`. One that raises reports `PROBE_FAILED`, and its message
 is never shown. Credentials, connection strings, hosts and exception text never appear in any health response.

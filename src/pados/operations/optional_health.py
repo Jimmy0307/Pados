@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Health of the optional projections (component C17): does each configured file load?
+
+Configuration only. Nothing is contacted, so ``OK`` never means that a node, a machine or an enterprise service
+answers; ``pados doctor`` probes those. A projection that is not configured degrades nothing, and a broken file never
+blocks the core. The report names the projection, never a path, a value or an exception text.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+
+from pados.compute_node.registry import NodeRegistry
+from pados.config import Settings
+from pados.connectivity.config import ConnectivityConfig
+from pados.enterprise.status import load_registry
+from pados.herdr.config import HerdrConfig
+from pados.machines.inventory import InventoryStore
+from pados.operability.health import CheckStatus, DependencyCheck
+from pados.remote.config import RemoteConfig
+
+_LOADERS: Mapping[str, tuple[str, Callable[[str], object]]] = {
+    "enterprise_configuration": ("enterprise_config", load_registry),
+    "compute_nodes_configuration": ("compute_nodes_config", NodeRegistry.load),
+    "connectivity_configuration": ("connectivity_config", ConnectivityConfig.load),
+    "herdr_configuration": ("herdr_config", HerdrConfig.load),
+    "machines_configuration": ("machines_config", lambda path: InventoryStore(path).load()),
+    "remote_configuration": ("remote_config", RemoteConfig.load),
+}
+
+
+def optional_configuration_checks(settings: Settings) -> tuple[DependencyCheck, ...]:
+    """One optional check per projection, always in the same order."""
+    return tuple(_check(name, str(getattr(settings, field)).strip(), load) for name, (field, load) in _LOADERS.items())
+
+
+def _check(name: str, path: str, load: Callable[[str], object]) -> DependencyCheck:
+    if not path:
+        return DependencyCheck(name=name, required=False, status=CheckStatus.NOT_CONFIGURED,
+                               reason="PROJECTION_NOT_CONFIGURED")
+    try:
+        load(path)
+    except Exception:  # noqa: BLE001 - every loader has its own error types; the health report carries only a code
+        return DependencyCheck(name=name, required=False, status=CheckStatus.DEGRADED,
+                               reason="PROJECTION_CONFIG_INVALID")
+    return DependencyCheck(name=name, required=False, status=CheckStatus.OK)

@@ -15,6 +15,8 @@
   request are validated against their schema.
 - Remote: the `malware_scanner` setting was accepted and ignored. It now runs ClamAV, and an unsupported value or a scan
   without a verdict is refused.
+- `/health/ready` reports whether each configured optional projection loads (component C17). Prometheus alert rules in
+  `deploy/observability/pados-alerts.yml`, not yet loaded by a real Prometheus.
 - Linux launcher `scripts/linux/start-pados.sh`; a CycloneDX SBOM in every npm runtime package.
 - Dependencies: pypdf 7 and fastembed 0.10 are allowed (the content of PR #40 and #41). The locks move to pypdf
   7.4.2, vite 7.3.8, vitest 4.1.12 and jsdom 29.1.1, for the alerts listed in the security register.

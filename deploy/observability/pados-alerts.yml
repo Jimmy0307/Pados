@@ -1,0 +1,37 @@
+# Prometheus alert rules for a PADOS server. Scrape http://127.0.0.1:<PADOS_API_PORT>/metrics on the same computer:
+# the endpoint needs no login, so never publish it. The thresholds are starting points for one user, not measured limits.
+groups:
+  - name: pados
+    rules:
+      - alert: PadosDown
+        expr: up{job="pados"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: PADOS does not answer. See docs/operations/RECOVERY_RUNBOOKS.md, Core API.
+      - alert: PadosServerErrors
+        expr: sum(rate(pados_http_requests_total{status_class="5xx"}[5m])) > 0.05
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: PADOS answers with server errors. pados_http_errors_total names the error code and the route.
+      - alert: PadosDependencyFailing
+        expr: sum by (dependency, error_code) (increase(pados_dependency_failures_total[10m])) > 3
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.dependency }} fails with {{ $labels.error_code }}."
+      - alert: PadosRetriesExhausted
+        expr: sum by (operation) (increase(pados_retry_attempts_total{result="exhausted"}[15m])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.operation }} gave up after its last retry."
+      - alert: PadosDeadlineExceeded
+        expr: sum by (component) (increase(pados_deadline_exceeded_total[15m])) > 3
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $labels.component }} stops work because its time runs out."
+      - alert: PadosMetricsRejected
+        expr: increase(pados_metrics_rejected_total[1h]) > 0
+        labels: {severity: info}
+        annotations:
+          summary: A metric was recorded with an undeclared name or label. This is a defect in PADOS.
