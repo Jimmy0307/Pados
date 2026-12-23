@@ -62,6 +62,19 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     # A started plan answers with its own run; a withdrawn one is refused as closed.
     ("POST", "/control/projects/{project_id}/goals/{goal_id}/plans/{plan_id}/start"): _STATE,
     ("POST", "/control/projects/{project_id}/goals/{goal_id}/plans/{plan_id}/withdraw"): _STATE,
+    # Planning (pados.work_management.planning_routes): edits name the revision they were made from; a link that is there
+    # and a project that already has the name or the state stay as they are.
+    ("POST", "/control/projects/{project_id}/milestones"): _KEY,
+    ("POST", "/control/projects/{project_id}/milestones/{milestone_id}/edit"): _STATE,
+    ("POST", "/control/projects/{project_id}/milestones/{milestone_id}/archive"): _STATE,
+    ("POST", "/control/projects/{project_id}/goals/{goal_id}/schedule"): _STATE,
+    ("POST", "/control/projects/{project_id}/goals/{goal_id}/links"): _STATE,
+    ("POST", "/control/projects/{project_id}/goals/{goal_id}/links/remove"): _STATE,
+    ("POST", "/control/projects/{project_id}/rename"): _STATE,
+    ("POST", "/control/projects/{project_id}/archive"): _STATE,
+    ("POST", "/control/projects/{project_id}/restore"): _STATE,
+    ("POST", "/control/projects/{project_id}/import/preview"): _NO_WRITE,
+    ("POST", "/control/projects/{project_id}/import"): _KEY,
     # Memory page and Obsidian. A repeat of a proposal finds the first one: by key (notes), by its text while it is open
     # (decisions), by the accepted result, or by the hash of the edited note.
     ("POST", "/control/projects/{project_id}/memory/notes"): _KEY,

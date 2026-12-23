@@ -16,7 +16,8 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from pados.models.context_memory import MemoryCandidate
-from pados.project_knowledge.search import bm25, tokens
+from pados.project_knowledge.search import bm25
+from pados.project_knowledge.terms import tokens
 from pados.runtime_plane.tokens import estimate_tokens
 
 CJK_REASON = "cjk_lexical"

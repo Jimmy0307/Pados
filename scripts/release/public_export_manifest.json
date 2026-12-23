@@ -541,6 +541,34 @@
         "secret_like"
       ],
       "reason": "Synthetic secret-shaped value that the test expects to be redacted"
+    },
+    {
+      "path": "integrations/obsidian/pados-control-surface/src/main.ts",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Names of the variable that holds the control token in memory; no value"
+    },
+    {
+      "path": "integrations/obsidian/pados-control-surface/dist/main.js",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Built from src/main.ts: names of the token variable; no value"
+    },
+    {
+      "path": "integrations/obsidian/pados-control-surface/tests/plugin.test.mjs",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic control value for the plugin test"
+    },
+    {
+      "path": "tests/integration/test_memory_desk_postgres.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic secret-shaped text that the memory page must refuse"
     }
   ],
   "release_blocker_findings": [],
