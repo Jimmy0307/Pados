@@ -52,6 +52,11 @@
 - `pados skill`: reviewed Markdown instructions that a development factory plan may choose by digest.
 - `pados external`: turns on the REA and OpenMAIC adapters. They were tested with stand-ins only (`NOT_LIVE_VALIDATED`).
 - New page **Extensions** (擴充功能) and `GET /control/extensions`, read only. Guide: `docs/capability/MCP_SKILLS_AND_RUNTIMES.md`.
+- **Security review.** Skills with any character that draws nothing are refused (variation selectors, fillers), and the terminal
+  shows such characters escaped. MCP clients get a fixed title for an open approval, never its text. Compressed answers of MCP
+  servers and of OpenMAIC are refused. A step stops when the project's data level changed after it was proposed. Network paths in
+  a server's command are refused, and files named as `--name=file` are pinned. `mcp server enable`, `external enable` and
+  `external learn` need a person at the terminal. The browser's approval dialog says when it shows only part of the text.
 - No new dependency and no database change. Backups do not contain the new settings (`PADOS_EXTENSIONS_DIR`) yet.
 
 ### Security review fixes

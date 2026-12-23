@@ -10,8 +10,8 @@ Four optional things, all off until a person turns them on at a terminal of the 
 | Skills | A plan chooses reviewed instructions | `pados skill add, list, show, enable, disable, remove` |
 | External runtimes | REA inspects a file, OpenMAIC runs a learning session | `pados external ...` |
 
-Commands that give access (`client add`, `server add`, `tool approve`, `skill enable`, `external set-*`,
-`external inspect`) need a person who types a word at a real terminal. A script or an agent with piped input is refused.
+Commands that give access (`client add`, `server add`, `tool approve`, `server enable`, `skill enable`,
+`external set-*`, `external enable`, `external inspect`, `external learn`) need a person who types a word at a real terminal. A script or an agent with piped input is refused.
 
 In a source checkout, write `python -m pados.cli.main` instead of `pados`.
 
@@ -73,6 +73,7 @@ work and approves a plan. There is no tool to approve, decide, run, change or de
 - A project of another client, one above the client's level and one that does not exist give the same answer.
 - Every call is written to the event log (`MCP_CLIENT_CALL`: client, tool, outcome, digests; no question and no text). An answer
   that cannot be recorded is not given.
+- An open approval is listed with a fixed title: its text can hold paths, commands and arguments, and a client gets none of it.
 - Text shaped like a key is removed. An answer has at most 96 KiB; long lists are cut and say so.
 - The text of your documents is marked as untrusted. That is a hint for the client's model, not a protection.
 
@@ -104,9 +105,14 @@ token in an environment variable. `--env NAME` passes one variable to a program.
 - The approval of a tool is bound to its name, description and schemas. Right before a call PADOS asks the server again; a
   changed tool is not called (`MCP_TOOL_CHANGED`). A changed program file closes all tools (`MCP_SERVER_PROGRAM_CHANGED`).
   PADOS sees the program and the files named in the command, not the libraries they load.
+- Name the files of the server by absolute path, also as `--name=C:\...`: PADOS pins those. A relative path is not pinned. Places
+  on a network (`\\host\share`, `//host/share`, `file://host/...`) are refused; a mapped drive letter is not recognised.
+- A server on the web must answer without compression (`MCP_HTTP_ENCODING_UNSUPPORTED`).
 - Shells, scripts and package runners (`cmd`, `bash`, `npx`, `uvx`, `docker` ...) are refused as the program.
 - PADOS checks the arguments itself. A tool whose schema uses something PADOS cannot check (for example `pattern`) cannot be
   approved. Arguments with a key, or longer than a person can review, are refused.
+- The approval counts for the data level the project had when the step was proposed. If the level changes, up or down, the step is
+  refused (`MCP_PROJECT_LEVEL_CHANGED`); propose it again. The approval says so when a long command is cut in its text.
 - The approval allows one call and is used up when the call starts, also when it fails. It is valid as long as other approvals
   (`PADOS_APPROVAL_TTL_SECONDS`). Withdrawing the tool, disabling the server or cancelling the step stops it before.
 - The answer is stored with its digest and a receipt. It is unverified text; PADOS starts nothing because of it.
@@ -142,7 +148,8 @@ pados skill enable careful-review --project PROJECT_ID
 ```
 
 `enable` shows the complete text first. PADOS keeps its own copy and checks its digest at each use. After a change of the file, add
-it again with a new version; every project has to enable the new text again. Files with invisible characters or keys are refused.
+it again with a new version; every project has to enable the new text again. Files with invisible characters or keys
+are refused. That includes variation selectors, so an emoji such as a coloured warning sign (U+26A0 U+FE0F) is refused too.
 
 A development factory plan chooses a skill by its digest (`enable` prints this line); the plan's approval covers it:
 
@@ -186,6 +193,8 @@ account only. **PADOS backups do not contain this folder yet.** After a restore,
 | `MCP_PROJECT_NOT_AVAILABLE` | The project is not in the client's list or its level is higher than the client's. |
 | `MCP_AUDIT_UNAVAILABLE` | The database could not record the call. Nothing was given or sent. |
 | `MCP_TOOL_CHANGED`, `MCP_SERVER_PROGRAM_CHANGED` | `pados mcp server discover`, read the tool, approve it again. |
+| `MCP_PROJECT_LEVEL_CHANGED` | The project's level changed after the step was proposed. Propose it again. |
+| `MCP_SERVER_COMMAND_NETWORK_PATH` | Copy the server to this computer and register that copy. |
 | `MCP_DATA_LEVEL_TOO_HIGH_FOR_SERVER` | The project's level is higher than the server's. |
 | `MCP_ISOLATION_UNAVAILABLE` | An elevated terminal, or a system without the container. |
 | `SKILL_CHANGED`, `SKILL_NOT_ENABLED` | Read and enable the text, and use its digest in the plan. |
