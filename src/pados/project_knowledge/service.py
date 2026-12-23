@@ -185,12 +185,21 @@ class KnowledgeService:
                 found[key] = max(found.get(key, level), recorded, key=lambda item: item.rank)
         return found
 
-    def search(self, project_id: str, query: str, *, ceiling: DataClassification, limit: int) -> dict[str, Any]:
+    def search(self, project_id: str, query: str, *, ceiling: DataClassification, limit: int,
+               document_ids: Collection[str] | None = None) -> dict[str, Any]:
         project, level = self._project(project_id)
+        chosen = None if document_ids is None else [documents.uuid_or_missing(item) for item in document_ids]
         with self._session() as session:
             found = search(session, project, query, ceiling=ceiling, project_level=level, embedder=self.embedder,
-                           limit=limit)
+                           limit=limit, documents=chosen)
         return {**found, "results": [_effective(item, level) for item in found["results"]]}
+
+    def reading_order(self, project_id: str, document_ids: Collection[str], *, limit: int) -> list[dict[str, Any]]:
+        """The passages of some documents in the order of their text; ids that are not this project's give nothing."""
+        project, level = self._project(project_id)
+        ids = [documents.uuid_or_missing(item) for item in document_ids]
+        with self._session() as session:
+            return [_effective(item, level) for item in documents.reading_order(session, project, ids, limit=limit)]
 
     # -- metadata, classification, removal -----------------------------------------------------------------------------
     def update_metadata(self, project_id: str, document_id: str, *, title: str | None, tags: list[str], notes: str,
