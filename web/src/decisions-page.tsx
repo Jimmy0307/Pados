@@ -71,10 +71,20 @@ function DecisionCard({ item, auth, onSessionLost, onOpenGoal, onReview, onRecov
 function DecisionEvidence({ item }: { item: DecisionItem }): ReactElement | null {
   const t = useT();
   if (item.kind === "PLAN") return <><PlanSteps steps={rowsIn<PlanStep>(item, "steps")} leftOut={rowsIn<LeftOut>(item, "left_out")} /><Request text={textIn(item, "request_text")} /></>;
-  if (item.kind === "APPROVAL") return <><p className="product-draft">{textIn(item, "summary")}</p><Request text={textIn(item, "request_text")} /></>;
+  if (item.kind === "APPROVAL") return <><ScheduleNote item={item} /><p className="product-draft">{textIn(item, "summary")}</p><Request text={textIn(item, "request_text")} /></>;
   const facts = ["verification_status", "status", "code", "reason", "goal", "task_id", "kind", "problem", "branch", "candidate_id", "candidate_digest", "loop_id", "detail"]
     .map((key) => [key, textIn(item, key)] as const).filter(([, value]) => value);
   return <dl className="work-facts">{facts.map(([key, value]) => <div key={key}><dt>{codeText(t, "fact", key)}</dt><dd>{key === "code" ? codeText(t, "cause", value) : value}</dd></div>)}</dl>;
+}
+
+type AskedBy = { title: string; closes_at: string };
+
+/** Who asked, when it was not the person: a schedule, and until when it waits. */
+function ScheduleNote({ item }: { item: DecisionItem }): ReactElement | null {
+  const t = useT();
+  const date = useFormatDate();
+  const schedule = item.evidence.schedule as AskedBy | null | undefined;
+  return schedule ? <p className="work-note" data-testid="decision-schedule">{t("schedule.decision", { title: schedule.title, at: date(schedule.closes_at) })}</p> : null;
 }
 
 function Request({ text }: { text: string }): ReactElement | null {

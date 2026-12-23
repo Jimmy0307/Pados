@@ -56,6 +56,7 @@ from pados.operability.metrics import METRICS
 from pados.operability.http import install_operability
 from pados.providers.factory import chat_provider_mode
 from pados.project_knowledge.background import knowledge_lifespan
+from pados.schedules.runner import schedules_lifespan
 from pados.step_driver.background import step_driver_lifespan
 from pados.step_driver.driver import StepDriver
 from pados.step_driver.run_watch import cancel_run, step_loop
@@ -80,8 +81,8 @@ def create_app() -> FastAPI:
     # Background connectivity probe only when configured; unset starts nothing.
     driver = StepDriver(settings, lambda chosen: session_scope(chosen))  # started by the lifespan, not here
     app = FastAPI(title="Personal Autonomous Development OS", version=__version__,
-                  lifespan=step_driver_lifespan(driver, knowledge_lifespan(audit_lifespan(
-                      settings, connectivity_lifespan(settings.connectivity_config)))))
+                  lifespan=schedules_lifespan(settings, lambda chosen: session_scope(chosen), step_driver_lifespan(
+                      driver, knowledge_lifespan(audit_lifespan(settings, connectivity_lifespan(settings.connectivity_config))))))
     app.state.pados_step_driver = driver
 
     def control_auth(

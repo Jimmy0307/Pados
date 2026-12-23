@@ -12,6 +12,17 @@
   used any more:** install the new model and choose Reindex. The Knowledge page offers it. No database migration.
 - A model that fails during a search no longer ends it with an error; the search goes on by keyword and says why. A search
   no longer waits for a whole import that is being indexed.
+### Schedules and research
+
+- **Schedules** page: ask for the same work again at a time (once, daily, weekly, with a time zone) or when a document gets a
+  new version. A schedule only asks; every request needs its own approval and then starts by itself. At most one request of
+  a schedule waits; an unanswered one closes after the chosen hours. Migration `20261224_0027_schedules` (additive), setting
+  `PADOS_SCHEDULES_ENABLED` (default `true`). Today, Live runs and Waiting for me show scheduled requests.
+- **Research** page: a question with hypotheses, exact document versions, a step budget and stop rules. Four work kinds find
+  passages, check quotes word for word, compare hypotheses and write a report. A citation without a checked source never
+  reaches the report. Experiments are not run. See `docs/product/SCHEDULES_AND_RESEARCH.md`.
+- **Changed:** starting a request while another run of the project is unfinished answers `PROJECT_HAS_ACTIVE_RUN` (409)
+  instead of an internal error.
 
 ### Memory and Obsidian
 
