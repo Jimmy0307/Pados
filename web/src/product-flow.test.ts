@@ -10,17 +10,17 @@ import {
 } from "./product-flow";
 
 describe("i18n", () => {
-  it("defaults to Traditional Chinese and falls back to English per key", () => {
+  it("defaults to Traditional Chinese, with every key in both languages", () => {
     expect(DEFAULT_LOCALE).toBe("zh-TW");
     expect(translate("zh-TW", "work.submit")).toBe("提交候選結果");
     expect(translate("en", "work.submit")).toBe("Submit result candidate");
-    expect(translate("zh-TW", "lang.switch")).toBe("中文 / English");  // not translated: English fallback
+    expect(translate("zh-TW", "lang.switch")).toBe("中文 / English");
     expect(translate("zh-TW", "projects.created", { name: "示範" })).toBe("已建立專案 示範。");
     expect(translate("en", "work.run.progress", { current: 1 })).toBe("Iteration 1 of at most {max}");
   });
 
-  it("translates every product message except the language switch", () => {
-    expect(missingTranslations("zh-TW")).toEqual(["lang.switch"]);
+  it("translates every message", () => {
+    expect(missingTranslations("zh-TW")).toEqual([]);
     expect(englishKeys().length).toBeGreaterThan(100);
     // The web boundary lint's forbidden words, built from fragments so this test itself stays lint-clean.
     const forbidden = new RegExp(["sec" + "ret", "pass" + "word", "creden" + "tial"].join("|"), "i");

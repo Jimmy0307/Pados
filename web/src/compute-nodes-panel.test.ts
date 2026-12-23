@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createElement } from "react";
+import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { ComputeNodesVisibility } from "./api";
+import { LocaleContext } from "./i18n";
 import { ComputeNodesPanel } from "./compute-nodes-panel";
+
+/** The existing English assertions render with the English locale; the zh-TW default has its own test below. */
+function renderEn(element: ReactElement): string {
+  return renderToStaticMarkup(createElement(LocaleContext.Provider, { value: "en" }, element));
+}
+
 
 const computeNodes: ComputeNodesVisibility = {
   status: "COMPUTE_NODES_CONFIGURED", projection_only: true,
@@ -22,11 +29,11 @@ const computeNodes: ComputeNodesVisibility = {
 
 describe("Compute nodes panel", () => {
   it("renders nothing without registered nodes", () => {
-    expect(renderToStaticMarkup(createElement(ComputeNodesPanel, {}))).toBe("");
+    expect(renderEn(createElement(ComputeNodesPanel, {}))).toBe("");
   });
 
   it("shows state, platform, capabilities, models, load, last check, last execution and reasons", () => {
-    const html = renderToStaticMarkup(createElement(ComputeNodesPanel, { computeNodes }));
+    const html = renderEn(createElement(ComputeNodesPanel, { computeNodes }));
     expect(html).toContain("windows-dev-node");
     expect(html).toContain("WINDOWS amd64 · LOCAL · LOCAL_INFERENCE");
     expect(html).toContain("ollama/local-model@abc123def456 (AVAILABLE)");
@@ -34,5 +41,8 @@ describe("Compute nodes panel", () => {
     expect(html).toContain("last execution run 12345678…789abc · SUCCEEDED");
     expect(html).toContain("OFFLINE (STALE)");
     expect(html).toContain("NODE_OFFLINE");
+    const localized = renderToStaticMarkup(createElement(ComputeNodesPanel, { computeNodes }));
+    expect(localized).toContain("負載 執行中 0/1，排隊中 0");
+    expect(localized).toContain("必須通過驗證與 CAS 才會被接受");
   });
 });

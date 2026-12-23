@@ -4,6 +4,8 @@
 // - the paired browser session path: no control token at all. The HttpOnly session cookie travels by itself
 //   (same-origin only), and every state-changing request adds the session's CSRF token in X-PADOS-CSRF.
 // The CSRF token is held in page memory only, like the control token, and never in browser storage, a URL or a log.
+import type { Translate } from "./i18n";
+
 export const CONTROL_TOKEN_HEADER = "X-PADOS-Control-Token";
 export const CSRF_HEADER = "X-PADOS-CSRF";
 /** The session cookie is sent to this page's own origin only (the Vite dev server proxies to the API unchanged). */
@@ -35,9 +37,9 @@ export function isStateChanging(method: string | undefined): boolean {
 }
 
 /** What the person confirms a decision is recorded with. */
-export function authDescription(auth: ControlAuth): string {
-  if (!isSessionAuth(auth)) return "the control token";
-  return auth.deviceId ? `this browser's paired session (device ${auth.deviceId})` : "this browser's paired session";
+export function authDescription(auth: ControlAuth, t: Translate): string {
+  if (!isSessionAuth(auth)) return t("auth.with.token");
+  return auth.deviceId ? t("auth.with.sessionDevice", { device: auth.deviceId }) : t("auth.with.session");
 }
 
 /** The request init for one call on either path; the caller's own headers win, as before. */

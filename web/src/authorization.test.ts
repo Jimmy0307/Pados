@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { getAuthorizationEligibility } from "./authorization";
 import type { Batch } from "./api";
+import { translate } from "./i18n";
 
 const validBatch = (overrides: Partial<Batch> = {}): Batch => ({
   batch_id: "batch",
@@ -62,16 +63,22 @@ describe("authorization eligibility", () => {
   it("reports missing manifest identity", () => {
     const result = getAuthorizationEligibility(validBatch({ manifest_sha256: undefined }));
     expect(result.enabled).toBe(false);
-    expect(result.reasons).toContain("manifest identity is missing or malformed");
+    expect(result.reasons).toContain("corpus.reason.manifest");
   });
 
   it("reports unreadable and OCR-required files", () => {
     const result = getAuthorizationEligibility(validBatch({ files: [{ ...validBatch().files![0], readability: "UNREADABLE", requires_ocr: true }] }));
-    expect(result.reasons).toEqual(expect.arrayContaining(["selected file is unreadable", "OCR is required while OCR is disabled"]));
+    expect(result.reasons).toEqual(expect.arrayContaining(["corpus.reason.unreadable", "corpus.reason.ocrRequired"]));
+  });
+
+  it("explains every reason in both languages", () => {
+    const { reasons } = getAuthorizationEligibility(validBatch({ manifest_sha256: undefined, files: [{ ...validBatch().files![0], readability: "UNREADABLE", requires_ocr: true }] }));
+    expect(reasons.map((reason) => translate("en", reason))).toEqual(["selected file is unreadable", "OCR is required while OCR is disabled", "manifest identity is missing or malformed"]);
+    expect(reasons.map((reason) => translate("zh-TW", reason))).toEqual(["所選檔案無法讀取", "檔案需要 OCR，但 OCR 已停用", "缺少 manifest 識別，或格式不正確"]);
   });
 
   it("reports a pending authorization mutation", () => {
     const result = getAuthorizationEligibility(validBatch(), true);
-    expect(result.reasons).toContain("authorization mutation is in progress");
+    expect(result.reasons).toContain("corpus.reason.pending");
   });
 });

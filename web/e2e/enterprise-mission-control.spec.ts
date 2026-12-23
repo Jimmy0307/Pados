@@ -38,10 +38,10 @@ async function open(page: Page, enterprise: boolean) {
 
 test("Mission Control shows enterprise health, provenance, provider, execution class and authorization failures", async ({ page }) => {
   await open(page, true);
-  const card = page.getByRole("region", { name: "Enterprise capabilities" });
-  await expect(card.getByRole("heading", { name: "Enterprise capabilities" })).toBeVisible();
-  await expect(card.getByText("knowledge.local · KNOWLEDGE_RETRIEVAL · IN_PROCESS · max RESTRICTED")).toBeVisible();
-  await expect(card.getByText("PADOS_FILE_DIRECT_MAKER · LOCAL · 2 sources (INTERNAL, PUBLIC)")).toBeVisible();
+  const card = page.getByRole("region", { name: "企業擴充能力" });
+  await expect(card.getByRole("heading", { name: "企業擴充能力" })).toBeVisible();
+  await expect(card.getByText("knowledge.local · KNOWLEDGE_RETRIEVAL · IN_PROCESS · 上限 RESTRICTED")).toBeVisible();
+  await expect(card.getByText("PADOS_FILE_DIRECT_MAKER · LOCAL · 2 個來源（INTERNAL, PUBLIC）")).toBeVisible();
   await expect(card.getByText("EVIDENCE_WITHHELD")).toBeVisible();
   await expect(card.getByText("CAPABILITY_UNAUTHORIZED")).toBeVisible();
   await expect(card.getByText(/CORE READY/)).toBeVisible();
@@ -49,8 +49,8 @@ test("Mission Control shows enterprise health, provenance, provider, execution c
 
 test("without the optional extension block Mission Control is unchanged", async ({ page }) => {
   await open(page, false);
-  await expect(page.getByRole("heading", { name: "System health · READY" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Enterprise capabilities" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "系統健康狀態 · READY" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "企業擴充能力" })).toHaveCount(0);
 });
 
 test("live: enterprise block renders from the running PADOS API without changing Core health", async ({ page }) => {
@@ -59,8 +59,8 @@ test("live: enterprise block renders from the running PADOS API without changing
   expect(live.enterprise, "optional enterprise block").toBeTruthy();
   await page.goto("/operator.html");
   await page.getByRole("button", { name: "Control Center" }).click();
-  await expect(page.getByRole("heading", { name: `System health · ${live.system_health.state.toUpperCase()}` })).toBeVisible();
-  const card = page.getByRole("region", { name: "Enterprise capabilities" });
+  await expect(page.getByRole("heading", { name: `系統健康狀態 · ${live.system_health.state.toUpperCase()}` })).toBeVisible();
+  const card = page.getByRole("region", { name: "企業擴充能力" });
   for (const capability of live.enterprise.capabilities) {
     await expect(card.getByText(new RegExp(`^${capability.capability_id} · `))).toBeVisible();
   }

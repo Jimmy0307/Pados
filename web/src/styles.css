@@ -135,7 +135,7 @@ code { color: #8de0d5; font-size: 11px; }
 .product-editor { border-top: 1px solid #2a3851; display: grid; gap: 8px; margin-top: 12px; padding-top: 12px; }.product-editor label { color: #8a98b1; display: grid; gap: 6px; }.product-editor h3 { font-size: 14px; margin: 0; }
 .product-editor-panes { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }.product-editor-text { font-family: ui-monospace, Consolas, monospace; width: 100%; }
 .product-md-preview { background: #0f1729; border: 1px solid #2a3851; border-radius: 8px; min-height: 120px; padding: 10px 14px; }.product-md-h { font-weight: 800; margin: 8px 0; }.product-md-h1 { font-size: 20px; }.product-md-h2 { font-size: 17px; }.product-md-item { margin: 4px 0; }.product-md-link { color: #76d6ca; }.product-md-link small { color: #8a98b1; }
-.product-back { border: 0; margin: 0 0 8px; padding: 6px 0; }.control-locale { margin-top: 0; }
+.product-back { border: 0; margin: 0 0 8px; padding: 6px 0; }
 @media (max-width: 900px) { .product-editor-panes { grid-template-columns: 1fr; } }
 @media (max-width: 600px) { .control-main { padding: 18px 14px 40px; }.product-actions .control-button { flex: 1 1 140px; }.control-input { width: 100%; }.control-form textarea { width: 100%; } }
 

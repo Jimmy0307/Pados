@@ -7,6 +7,8 @@
 // (WRITE_OUTCOME_UNKNOWN, never retried), a stale session (SESSION_STALE) and a network failure. Only safe reads are
 // retried, once. An identical write already in flight is not sent twice.
 
+import type { Translate } from "./i18n";
+
 export const REQUEST_ID_HEADER = "X-Request-ID";
 export const DEADLINE_HEADER = "X-Request-Deadline-Ms";
 export const DEFAULT_TIMEOUT_MS = 15_000;
@@ -144,19 +146,31 @@ export function actionKey(method: string, url: string, body: BodyInit | null | u
   return `${method.toUpperCase()} ${url} ${typeof body === "string" ? body : body ? "[binary]" : ""}`;
 }
 
+// A client-side refusal or an unusable answer: ``CODE_LOCAL_ONLY: ...`` or ``CODE_RESPONSE_INVALID: ...``.
+const LOCAL_ONLY_ERROR = /^([A-Z][A-Z0-9_]*_LOCAL_ONLY): /;
+const RESPONSE_INVALID_ERROR = /^([A-Z][A-Z0-9_]*_RESPONSE_INVALID: .*)$/;
+
+function describeOther(error: unknown, t: Translate): string {
+  const text = error instanceof Error ? error.message : String(error);
+  const localOnly = LOCAL_ONLY_ERROR.exec(text);
+  if (localOnly) return t("failure.localOnly", { code: localOnly[1] });
+  const invalid = RESPONSE_INVALID_ERROR.exec(text);
+  return invalid ? t("failure.responseInvalid", { code: invalid[1] }) : text;
+}
+
 /** A short operator-facing description of a failed request, distinct per outcome. */
-export function describeFailure(error: unknown): string {
-  if (!(error instanceof HttpError)) return error instanceof Error ? error.message : String(error);
-  const reference = error.requestId ? ` Request ${error.requestId}.` : "";
+export function describeFailure(error: unknown, t: Translate): string {
+  if (!(error instanceof HttpError)) return describeOther(error, t);
+  const reference = error.requestId ? t("failure.reference", { id: error.requestId }) : "";
   switch (error.outcome) {
     case "REQUEST_TIMEOUT":
-      return `The server did not answer in time.${reference}`;
+      return `${t("failure.timeout")}${reference}`;
     case "WRITE_OUTCOME_UNKNOWN":
-      return `The change may or may not have been applied. Refresh and check before trying again.${reference}`;
+      return `${t("failure.writeUnknown")}${reference}`;
     case "SESSION_STALE":
-      return `Your session is no longer valid. Sign in again.${reference}`;
+      return `${t("failure.sessionStale")}${reference}`;
     case "NETWORK_ERROR":
-      return `The server could not be reached.${reference}`;
+      return `${t("failure.network")}${reference}`;
     default:
       return `${error.code}.${reference}`;
   }

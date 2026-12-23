@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createElement } from "react";
+import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { EnterpriseVisibility } from "./api";
+import { LocaleContext } from "./i18n";
 import { EnterprisePanel } from "./enterprise-panel";
+
+/** The existing English assertions render with the English locale; the zh-TW default has its own test below. */
+function renderEn(element: ReactElement): string {
+  return renderToStaticMarkup(createElement(LocaleContext.Provider, { value: "en" }, element));
+}
+
 
 const enterprise: EnterpriseVisibility = {
   status: "ENTERPRISE_EXTENSION_READY",
@@ -21,15 +28,18 @@ const enterprise: EnterpriseVisibility = {
 
 describe("Enterprise panel", () => {
   it("renders nothing when the extension block is absent", () => {
-    expect(renderToStaticMarkup(createElement(EnterprisePanel, {}))).toBe("");
+    expect(renderEn(createElement(EnterprisePanel, {}))).toBe("");
   });
 
   it("shows capability health, provenance, provider, execution class and authorization failures", () => {
-    const html = renderToStaticMarkup(createElement(EnterprisePanel, { enterprise }));
+    const html = renderEn(createElement(EnterprisePanel, { enterprise }));
     expect(html).toContain("Enterprise capabilities");
     expect(html).toContain("knowledge.local");
     expect(html).toContain("PADOS_FILE_DIRECT_MAKER · LOCAL · 2 sources (INTERNAL, PUBLIC)");
     expect(html).toContain("EVIDENCE_WITHHELD");
     expect(html).toContain("CORE READY");
+    const localized = renderToStaticMarkup(createElement(EnterprisePanel, { enterprise }));
+    expect(localized).toContain("PADOS_FILE_DIRECT_MAKER · LOCAL · 2 個來源（INTERNAL, PUBLIC）");
+    expect(localized).toContain("Evidence 不等於事實");
   });
 });

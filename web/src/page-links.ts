@@ -2,6 +2,8 @@
 // Page links that work at the site root (the local dev server) and under a sub-path (a build with base "/Pados/").
 // Pages are joined to Vite's BASE_URL; an absolute "/operator.html" would leave the sub-path.
 
+import { hasMessage, type Translate } from "./i18n";
+
 export type ConsolePage = "remote" | "operator";
 export type RemoteViewId = "map" | "tasks" | "attention" | "actions";
 
@@ -40,27 +42,24 @@ export type InboxAction =
   | { kind: "in-console"; view: "approvals"; approvalId: string; label: string; hint: string }
   | { kind: "reference"; path: string; hint: string };
 
-const NEEDS_TEXT: Record<string, string> = {
-  REMOTE_SIGN_IN: "sign in to the Remote console (actor and access proof from PADOS_REMOTE_CONFIG)",
-  ENROLLED_WEBAUTHN_DEVICE: "a WebAuthn device enrolled for that actor (Actions, then Register this device)",
-  CONTROL_TOKEN: "the control token written by pados init",
-};
-
-function needsHint(needs: string[] | undefined): string {
-  const parts = (needs ?? []).map((need) => NEEDS_TEXT[need] ?? need);
-  return parts.length ? `Needs ${parts.join("; ")}.` : "";
+function needsHint(needs: string[] | undefined, t: Translate): string {
+  const parts = (needs ?? []).map((need) => {
+    const key = `open.needs.${need}`;
+    return hasMessage(key) ? t(key) : need;
+  });
+  return parts.length ? t("open.needs", { needs: parts.join(t("open.needs.separator")) }) : "";
 }
 
 /** Where a person acts on an inbox item. A result acceptance opens the Remote console's Actions view. */
-export function inboxAction(open: InboxOpen | undefined, target: string, base: string): InboxAction {
+export function inboxAction(open: InboxOpen | undefined, target: string, base: string, t: Translate): InboxAction {
   if (open?.surface === "REMOTE_CONSOLE") {
     return { kind: "link", href: pageHref("remote", base, { view: open.view || "actions" }),
-      label: "Open in Remote console", hint: needsHint(open.needs) };
+      label: t("open.remote"), hint: needsHint(open.needs, t) };
   }
   if (open?.surface === "CONTROL_CENTER" && open.approval_id) {
-    return { kind: "in-console", view: "approvals", approvalId: open.approval_id, label: "Review",
-      hint: needsHint(open.needs) };
+    return { kind: "in-console", view: "approvals", approvalId: open.approval_id, label: t("review.open"),
+      hint: needsHint(open.needs, t) };
   }
   return { kind: "reference", path: open?.path || target,
-    hint: "No console page yet: use this API route with the control token, or the CLI." };
+    hint: t("open.reference") };
 }

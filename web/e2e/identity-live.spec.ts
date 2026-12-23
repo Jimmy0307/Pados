@@ -46,29 +46,29 @@ test.describe("live identity: pairing and the paired session", () => {
     const code = mintPairingCode(env("PADOS_E2E_PYTHON"), apiUrl, tokenFile);
     await page.goto("/operator.html");
     await page.getByRole("button", { name: "Control Center" }).click();
-    const nav = page.getByRole("navigation", { name: "Control center navigation" });
-    await nav.getByRole("button", { name: "New work request" }).click();
-    await expect(page.getByText("Not paired", { exact: true }).first()).toBeVisible();
+    const nav = page.getByRole("navigation", { name: "控制中心導覽" });
+    await nav.getByRole("button", { name: "新增工作需求" }).click();
+    await expect(page.getByText("尚未配對", { exact: true }).first()).toBeVisible();
     await page.locator("input[name=pairing-code]").fill(code.toLowerCase().replace("-", " "));
     await expect(page.locator("input[name=pairing-code]")).toHaveValue(code);
     await page.locator("input[name=device-label]").fill(label);
-    await page.getByRole("button", { name: "Pair this browser", exact: true }).click();
-    await expect(page.getByText(`Paired as ${label} (device dev_`).first()).toBeVisible();
+    await page.getByRole("button", { name: "配對這個瀏覽器", exact: true }).click();
+    await expect(page.getByText(`已配對為 ${label}（裝置 dev_`).first()).toBeVisible();
     await expect(page.locator("input[name=control-token]")).toHaveCount(0);
 
     await page.reload();
     await page.getByRole("button", { name: "Control Center" }).click();
-    await nav.getByRole("button", { name: "New work request" }).click();
-    await expect(page.getByText(`Paired as ${label} (device dev_`).first()).toBeVisible();
-    await expect(page.getByRole("button", { name: "Log out" })).toBeVisible();
+    await nav.getByRole("button", { name: "新增工作需求" }).click();
+    await expect(page.getByText(`已配對為 ${label}（裝置 dev_`).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "登出", exact: true })).toBeVisible();
     await expect(page.locator("input[name=control-token]")).toHaveCount(0);
 
-    await page.getByLabel("Project").selectOption({ label: projectName });
-    await page.getByLabel("Title").fill("Live session work request");
-    await page.getByLabel("Capability it needs").selectOption("RUN_STATIC_ANALYSIS");
-    await page.getByLabel("What should be done").fill("Synthetic: check every Markdown reference in docs/.");
-    await page.getByRole("button", { name: "Create work request" }).click();
-    const created = page.getByText(/^Created work request [0-9a-f-]{36}\.$/);
+    await page.getByLabel("專案").selectOption({ label: projectName });
+    await page.getByLabel("標題").fill("Live session work request");
+    await page.getByLabel("所需能力").selectOption("RUN_STATIC_ANALYSIS");
+    await page.getByLabel("要做什麼").fill("Synthetic: check every Markdown reference in docs/.");
+    await page.getByRole("button", { name: "建立工作需求" }).click();
+    const created = page.getByText(/^已建立工作需求 [0-9a-f-]{36}。$/);
     await expect(created).toBeVisible();
     const requestId = (await created.textContent())?.match(/[0-9a-f-]{36}/)?.[0];
     const stored = await page.request.get(`${apiUrl}/control/work-requests/${requestId}`,
@@ -88,9 +88,9 @@ test.describe("live identity: pairing and the paired session", () => {
     expect(String(memory[2])).not.toContain(controlValue);
     expect(String(memory[3])).not.toContain(controlValue);
 
-    await page.getByRole("button", { name: "Log out" }).click();
-    await expect(page.getByText(/^Logged out: this browser's session was revoked/).first()).toBeVisible();
-    await expect(page.getByRole("button", { name: "Pair this browser", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "登出", exact: true }).click();
+    await expect(page.getByText(/^已登出：這個瀏覽器的工作階段已被撤銷/).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: "配對這個瀏覽器", exact: true })).toBeVisible();
     const after = await page.evaluate(async () => (await fetch("/identity/v1/session", { credentials: "same-origin" })).json());
     expect(after.authenticated).toBe(false);
     expect(writes.every((request) => request.headers()["x-pados-control-token"] === undefined)).toBe(true);

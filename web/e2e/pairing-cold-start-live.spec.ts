@@ -53,12 +53,12 @@ test.describe("live cold start pairing", () => {
     try {
       await page.goto("/operator.html");
       await page.getByRole("button", { name: "Control Center" }).click();
-      await page.getByRole("navigation", { name: "Control center navigation" }).getByRole("button", { name: "專案 Projects" }).click();
+      await page.getByRole("navigation", { name: "控制中心導覽" }).getByRole("button", { name: "專案 Projects" }).click();
       await expect(page.locator("input[name=pairing-code]")).toBeVisible();
       await page.locator("input[name=pairing-code]").fill(mintPairingCode());
       await page.locator("input[name=device-label]").fill(label);
-      await page.getByRole("button", { name: "Pair this browser", exact: true }).click();
-      await expect(page.getByText(`Paired as ${label} (device dev_`).first()).toBeVisible({ timeout: 20_000 });
+      await page.getByRole("button", { name: "配對這個瀏覽器", exact: true }).click();
+      await expect(page.getByText(`已配對為 ${label}（裝置 dev_`).first()).toBeVisible({ timeout: 20_000 });
     } finally {
       writeFileSync(join(env("PADOS_E2E_EVIDENCE_DIR"), `cold-start-events-${process.env.PADOS_E2E_ITERATION ?? "0"}.json`),
         JSON.stringify(events, null, 2), "utf8");

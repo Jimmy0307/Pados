@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import type { Translate } from "./i18n";
+
 /** The project selector's placeholder: loading, failed and empty are different states, and empty says what to do. */
-export function projectPlaceholder(state: { loaded: boolean; failed: boolean; count: number }): string | null {
+export function projectPlaceholder(state: { loaded: boolean; failed: boolean; count: number }, t: Translate): string | null {
   if (state.count > 0) return null;
-  if (!state.loaded) return "Loading projects…";
-  if (state.failed) return "Projects could not be loaded (see the error above)";
-  return "No projects yet: run pados project create --name <name> --root-path <folder>";
+  if (!state.loaded) return t("corpus.project.loading");
+  if (state.failed) return t("corpus.project.failed");
+  return t("corpus.project.none");
 }

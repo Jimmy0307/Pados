@@ -105,28 +105,28 @@ test("mobile remote console: sign in, attention, approve, send intent", async ({
   });
 
   await page.goto(`${localOrigin}/`);
-  await page.getByLabel("Actor").fill("owner");
-  await page.getByLabel("Access proof").fill("synthetic-proof");
-  await page.getByLabel("Confirm Home Base origin").check();
-  await page.getByRole("button", { name: "Connect" }).click();
+  await page.getByLabel("Actor（操作者）").fill("owner");
+  await page.getByLabel("Access proof（存取證明）").fill("synthetic-proof");
+  await page.getByLabel("確認 Home Base 來源").check();
+  await page.getByRole("button", { name: "連線" }).click();
 
-  await page.getByRole("navigation", { name: "PADOS views" }).getByRole("button", { name: "Attention" }).click();
-  await expect(page.getByRole("region", { name: "Needs attention" })).toContainText("Tighten README");
-  await page.getByRole("navigation", { name: "PADOS views" }).getByRole("button", { name: "Map" }).click();
-  await page.getByRole("button", { name: "Zoom in" }).click();
+  await page.getByRole("navigation", { name: "PADOS 頁面" }).getByRole("button", { name: "待注意" }).click();
+  await expect(page.getByRole("region", { name: "需要注意" })).toContainText("Tighten README");
+  await page.getByRole("navigation", { name: "PADOS 頁面" }).getByRole("button", { name: "心智圖" }).click();
+  await page.getByRole("button", { name: "放大" }).click();
   await expect(page.getByText("110%", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Collapse goals" }).click();
-  await expect(page.getByRole("button", { name: /GOAL · PENDING/ })).toHaveCount(0);
-  await page.getByRole("button", { name: "Expand goals" }).click();
-  await page.getByRole("button", { name: /ORIGINAL TASK.*Prepare launch memo/ }).click();
-  await expect(page.getByRole("complementary", { name: "Work details" })).toContainText("scope:4");
-  await page.getByRole("button", { name: "Close details" }).click();
-  const box = await page.getByRole("navigation", { name: "PADOS views" }).boundingBox();
+  await page.getByRole("button", { name: "收合目標" }).click();
+  await expect(page.getByRole("button", { name: /目標 · PENDING/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "展開目標" }).click();
+  await page.getByRole("button", { name: /原始任務.*Prepare launch memo/ }).click();
+  await expect(page.getByRole("complementary", { name: "工作詳細資料" })).toContainText("scope:4");
+  await page.getByRole("button", { name: "關閉詳細資料" }).click();
+  const box = await page.getByRole("navigation", { name: "PADOS 頁面" }).boundingBox();
   expect(box && box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
 
-  await page.getByRole("navigation", { name: "PADOS views" }).getByRole("button", { name: "Actions" }).click();
-  await page.getByRole("button", { name: "Approve" }).click();
-  await expect(page.getByRole("status")).toContainText("approve: COMMITTED");
+  await page.getByRole("navigation", { name: "PADOS 頁面" }).getByRole("button", { name: "動作" }).click();
+  await page.getByRole("button", { name: "核准", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("核准：COMMITTED");
   expect(posted.map((item) => item.url)).toEqual(["/remote/v1/sessions", "/remote/v1/approvals/appr-1/step-up",
     "/remote/v1/approvals/appr-1/step-up/c-1/verify", "/remote/v1/approvals/appr-1/approve"]);
   expect(presenceVerified).toBe(true);
@@ -136,14 +136,14 @@ test("mobile remote console: sign in, attention, approve, send intent", async ({
   expect((posted[3].body as Record<string, unknown>).step_up_proof).toBe("step-up-proof:1");
   expect(Object.keys(posted[1].body as Record<string, unknown>)).toEqual(["action"]);
 
-  await page.getByRole("navigation", { name: "PADOS views" }).getByRole("button", { name: "Tasks" }).click();
-  await page.getByLabel("Project").selectOption("proj-a");
-  await page.getByLabel("Original intent").fill("summarise status");
-  await page.getByLabel("Priority").selectOption("HIGH");
-  await page.getByLabel("Deadline").fill("2026-10-06T09:30");
-  await page.getByRole("button", { name: "Create task" }).click();
-  await expect(page.getByRole("status")).toContainText("create task: SUBMITTED");
-  await expect(page.getByRole("region", { name: "Tasks" })).toContainText("summarise status");
+  await page.getByRole("navigation", { name: "PADOS 頁面" }).getByRole("button", { name: "任務" }).click();
+  await page.getByLabel("專案").selectOption("proj-a");
+  await page.getByLabel("原始意圖").fill("summarise status");
+  await page.getByLabel("優先順序").selectOption("HIGH");
+  await page.getByLabel("期限").fill("2026-10-06T09:30");
+  await page.getByRole("button", { name: "建立任務" }).click();
+  await expect(page.getByRole("status")).toContainText("建立任務：SUBMITTED");
+  await expect(page.getByRole("region", { name: "任務" })).toContainText("summarise status");
   const intent = posted[4].body as Record<string, unknown>;
   expect(Object.keys(intent).sort()).toEqual(["deadline", "human_message", "intent_id", "intent_type", "priority", "project_id"]);
   expect(intent.priority).toBe("HIGH");
@@ -156,11 +156,11 @@ test("mobile remote console: sign in, attention, approve, send intent", async ({
 test("mobile offline state never reports an unavailable Home Base as successful", async ({ page }) => {
   await page.route("**/remote/v1/**", (route) => route.abort("internetdisconnected"));
   await page.goto("/");
-  await page.getByLabel("Actor").fill("owner");
-  await page.getByLabel("Access proof").fill("synthetic-proof");
-  await page.getByLabel("Confirm Home Base origin").check();
-  await page.getByRole("button", { name: "Connect" }).click();
-  await expect(page.getByRole("alert")).toContainText("OFFLINE · REMOTE UNREACHABLE");
+  await page.getByLabel("Actor（操作者）").fill("owner");
+  await page.getByLabel("Access proof（存取證明）").fill("synthetic-proof");
+  await page.getByLabel("確認 Home Base 來源").check();
+  await page.getByRole("button", { name: "連線" }).click();
+  await expect(page.getByRole("alert")).toContainText("離線 · 無法連線到 Remote");
   await expect(page.getByRole("status")).toHaveCount(0);
   const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }));
   expect(stored).not.toContain("synthetic-proof");
@@ -191,17 +191,17 @@ test("refused task submission preserves the original intent for retry", async ({
   });
 
   await page.goto("/");
-  await page.getByLabel("Actor").fill("owner");
-  await page.getByLabel("Access proof").fill("synthetic-proof");
-  await page.getByLabel("Confirm Home Base origin").check();
-  await page.getByRole("button", { name: "Connect" }).click();
-  await page.getByRole("navigation", { name: "PADOS views" }).getByRole("button", { name: "Tasks" }).click();
-  await page.getByLabel("Project").selectOption("proj-a");
-  await page.getByLabel("Original intent").fill("retain this task if Home Base refuses it");
-  await page.getByRole("button", { name: "Create task" }).click();
+  await page.getByLabel("Actor（操作者）").fill("owner");
+  await page.getByLabel("Access proof（存取證明）").fill("synthetic-proof");
+  await page.getByLabel("確認 Home Base 來源").check();
+  await page.getByRole("button", { name: "連線" }).click();
+  await page.getByRole("navigation", { name: "PADOS 頁面" }).getByRole("button", { name: "任務" }).click();
+  await page.getByLabel("專案").selectOption("proj-a");
+  await page.getByLabel("原始意圖").fill("retain this task if Home Base refuses it");
+  await page.getByRole("button", { name: "建立任務" }).click();
 
-  await expect(page.getByRole("status")).toContainText("create task: Refused: TASK_REFUSED");
-  await expect(page.getByLabel("Original intent")).toHaveValue("retain this task if Home Base refuses it");
+  await expect(page.getByRole("status")).toContainText("建立任務：已拒絕：TASK_REFUSED");
+  await expect(page.getByLabel("原始意圖")).toHaveValue("retain this task if Home Base refuses it");
 });
 
 test("the access proof is not sent before the Home Base origin is confirmed", async ({ page }) => {
@@ -216,14 +216,17 @@ test("the access proof is not sent before the Home Base origin is confirmed", as
   });
 
   await page.goto("/");
-  await page.getByLabel("Actor").fill("owner");
-  await page.getByLabel("Access proof").fill("synthetic-proof");
-  await page.getByRole("button", { name: "Connect" }).click();
+  await page.getByLabel("Actor（操作者）").fill("owner");
+  await page.getByLabel("Access proof（存取證明）").fill("synthetic-proof");
+  await page.getByRole("button", { name: "連線" }).click();
 
-  await expect(page.getByRole("alert")).toContainText("Confirm that the selected origin");
+  await expect(page.getByRole("alert")).toContainText("請先確認所選來源");
   expect(requests).toBe(0);
-  await page.getByLabel("Confirm Home Base origin").check();
-  await page.getByRole("button", { name: "Connect" }).click();
-  await expect(page.getByText("HOME BASE ONLINE / REMOTE CONNECTED")).toBeVisible();
+  await page.getByLabel("確認 Home Base 來源").check();
+  await page.getByRole("button", { name: "連線" }).click();
+  await expect(page.getByText("Home Base 在線／Remote 已連線")).toBeVisible();
   expect(requests).toBeGreaterThan(0);
+  await page.getByRole("button", { name: "English", exact: true }).click();
+  await expect(page.getByText("HOME BASE ONLINE / REMOTE CONNECTED")).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "PADOS views" }).getByRole("button", { name: "Attention" })).toBeVisible();
 });

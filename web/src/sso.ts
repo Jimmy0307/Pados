@@ -9,6 +9,8 @@
 // An SSO sign-in never grants the control token's authority, never pairs a browser, and never accepts a result.
 // Nothing here touches browser storage, cookies (the session cookie is HttpOnly) or the console.
 import { HttpError, describeFailure, requestJson } from "./http";
+import { hasMessage, type MessageKey, type Translate } from "./i18n";
+import { message, type Message } from "./i18n/message";
 import { isLocalPage } from "./local-page";
 import { CSRF_HEADER, SAME_ORIGIN_COOKIES } from "./control-auth";
 
@@ -36,30 +38,10 @@ export type SsoState = { enabled: boolean; providers: SsoProvider[]; actorPresen
 /** The redirect back from a provider, as read from the address once. */
 export type SsoReturn = { kind: "ok" } | { kind: "error"; code: string };
 
-// zh-TW first: the person reads why; the closed code is in the expandable detail.
-export const SSO_OK_MESSAGE = "已透過單一登入（SSO）完成登入。";
-export const SSO_GENERIC_ERROR = "單一登入未完成，未建立任何登入工作階段。";
-export const SSO_MESSAGES: Readonly<Record<string, string>> = {
-  SSO_IDENTITY_NOT_BOUND: "身分提供者已確認您的身分，但這個身分尚未綁定到任何 PADOS 使用者。請管理員在 PADOS_IDENTITY_ACTORS_CONFIG 中加入您的 issuer 與 subject。",
-  OIDC_STATE_INVALID: "這次登入已過期，或是在另一個瀏覽器開始的。請從這個頁面重新登入。",
-  OIDC_TOKEN_INVALID: "身分提供者回傳的身分權杖未通過驗證，因此沒有登入。",
-  OIDC_PROVIDER_ERROR: "身分提供者拒絕或取消了這次登入。",
-  OIDC_PROVIDER_UNAVAILABLE: "目前無法連線到身分提供者，請稍後再試。",
-  OIDC_PROVIDER_NOT_CONFIGURED: "這個登入方式沒有在伺服器上設定。",
-  OIDC_CONFIG_INVALID: "伺服器的單一登入設定無效，請管理員查看伺服器日誌。",
-  ACTORS_CONFIG_INVALID: "伺服器的使用者綁定設定無效，請管理員查看伺服器日誌。",
-  OIDC_START_RATE_LIMITED: "登入嘗試太頻繁，請稍候再試。",
-  IDENTITY_DISABLED: "這個伺服器沒有啟用瀏覽器登入工作階段。",
-  ORIGIN_NOT_ALLOWED: "伺服器不接受這個頁面的來源，請從 http://127.0.0.1:5173 或 http://127.0.0.1:8088 開啟。",
-  IDENTITY_STORE_CORRUPT: "伺服器的身分資料無法使用，請管理員處理。",
-  IDENTITY_STORE_INSECURE: "伺服器的身分資料存放位置權限不安全，已拒絕使用，請管理員處理。",
-  SESSION_EXPIRED: "單一登入工作階段已過期，請重新登入。",
-  SESSION_REVOKED: "單一登入工作階段已結束，請重新登入。",
-  SESSION_REQUIRED: "目前沒有單一登入工作階段。",
-};
-
-export function ssoMessage(code: string): string {
-  return SSO_MESSAGES[code] ?? SSO_GENERIC_ERROR;
+/** The person reads why (i18n/identity.ts, in the page's language); the closed code is in the expandable detail. */
+export function ssoMessage(code: string, t: Translate): string {
+  const key = `sso.code.${code}`;
+  return t(hasMessage(key) ? key : "sso.generic");
 }
 
 // ---- the redirect back from the provider ----------------------------------------------------------------------
@@ -96,8 +78,8 @@ export function consumeSsoReturn(address: AddressLike | undefined = globalThis.l
   return found;
 }
 
-export function ssoReturnMessage(found: SsoReturn): string {
-  return found.kind === "ok" ? SSO_OK_MESSAGE : ssoMessage(found.code);
+export function ssoReturnMessage(found: SsoReturn, t: Translate): string {
+  return found.kind === "ok" ? t("sso.ok") : ssoMessage(found.code, t);
 }
 
 // ---- response parsing (checked, not trusted) ----------------------------------------------------------------
@@ -198,7 +180,7 @@ export type SsoView =
   | { phase: "hidden" }
   | { phase: "signed-out"; providers: SsoProvider[] }
   | { phase: "signed-in"; profile: ActorProfile; providers: SsoProvider[] }
-  | { phase: "unavailable"; reason: string };
+  | { phase: "unavailable"; reason: Message };
 
 /** Read the session and, with an actor session, the actor; the section is hidden when SSO offers nothing. */
 export async function loadSsoView(fetcher?: typeof fetch): Promise<SsoView> {
@@ -208,7 +190,7 @@ export async function loadSsoView(fetcher?: typeof fetch): Promise<SsoView> {
     state = await getSsoState(fetcher);
   } catch (error) {
     if (error instanceof HttpError && error.status === 404) return { phase: "hidden" };  // an older server
-    return { phase: "unavailable", reason: ssoFailure(error) };
+    return { phase: "unavailable", reason: message((t) => ssoFailure(error, t)) };
   }
   if (!state.enabled) return { phase: "hidden" };
   if (state.actorPresent) {
@@ -216,19 +198,19 @@ export async function loadSsoView(fetcher?: typeof fetch): Promise<SsoView> {
       return { phase: "signed-in", profile: await getActorProfile(fetcher), providers: state.providers };
     } catch (error) {
       // A session the server no longer binds (binding or provider removed) is simply not signed in.
-      if (!(error instanceof HttpError) || error.status !== 403) return { phase: "unavailable", reason: ssoFailure(error) };
+      if (!(error instanceof HttpError) || error.status !== 403) return { phase: "unavailable", reason: message((t) => ssoFailure(error, t)) };
     }
   }
   return state.providers.length ? { phase: "signed-out", providers: state.providers } : { phase: "hidden" };
 }
 
-export function ssoFailure(error: unknown): string {
-  if (error instanceof HttpError) return `${ssoMessage(error.code)} (${error.code})`;
-  return describeFailure(error);
+export function ssoFailure(error: unknown, t: Translate): string {
+  if (error instanceof HttpError) return `${ssoMessage(error.code, t)} (${error.code})`;
+  return describeFailure(error, t);
 }
 
-export const ROLE_LABELS: Readonly<Record<string, string>> = {
-  viewer: "檢視者（viewer）",
-  contributor: "貢獻者（contributor）：可建立工作請求",
-  approver: "核准者（approver）",
+export const ROLE_LABELS: Readonly<Record<string, MessageKey>> = {
+  viewer: "sso.role.viewer",
+  contributor: "sso.role.contributor",
+  approver: "sso.role.approver",
 };

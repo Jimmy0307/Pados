@@ -3,20 +3,22 @@
 // paired session on reload, pairs with a one-time code, and then makes changes without any control token (the
 // cookie, plus X-PADOS-CSRF on writes only). With pairing off or not done, the control token path is unchanged.
 // Nothing is written to browser storage, and a refused session write is reported, never retried.
-import { createElement } from "react";
+import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONTROL_TOKEN_HEADER, controlFailure, controlRequest, createWorkRequest, decideApproval, decisionPrompt,
   getApproval, WorkRequestPage, type ControlApproval } from "./control-actions";
 import { CSRF_HEADER, SAME_ORIGIN_COOKIES, authorizedInit, hasControlAuth, type SessionAuth } from "./control-auth";
 import { HttpError } from "./http";
+import { LocaleContext, translator } from "./i18n";
+import { say, type Message } from "./i18n/message";
 import {
-  IDENTITY_MESSAGES,
   confirmAndRevoke,
   controlAuthFor,
   defaultDeviceLabel,
   getSession,
   identityFailure,
+  identityMessageKey,
   identityStatusText,
   isCompletePairingCode,
   isSessionLost,
@@ -35,6 +37,14 @@ import {
   type IdentityView,
 } from "./identity";
 import { ControlAccessPanel, DeviceList, IdentityPage, type Identity } from "./identity-panel";
+const en = translator("en");
+const zh = translator("zh-TW");
+
+/** The existing English assertions render with the English locale; the zh-TW default has its own test below. */
+function renderEn(element: ReactElement): string {
+  return renderToStaticMarkup(createElement(LocaleContext.Provider, { value: "en" }, element));
+}
+
 
 type Sent = { url: string; init: RequestInit };
 type Reply = { status: number; body: unknown };
@@ -94,7 +104,9 @@ describe("restoring the session on reload", () => {
     expect(await loadIdentityView(recorder(ok({ enabled: false, authenticated: false, providers: [] })).fetcher))
       .toEqual({ phase: "disabled" });
     const old = await loadIdentityView(recorder({ status: 404, body: { detail: "Not Found" } }).fetcher);
-    expect(old).toMatchObject({ phase: "unavailable", reason: expect.stringContaining("does not offer browser pairing") });
+    expect(old.phase).toBe("unavailable");
+    expect(old.phase === "unavailable" && old.reason.render(en)).toContain("does not offer browser pairing");
+    expect(old.phase === "unavailable" && old.reason.render(zh)).toContain("不提供瀏覽器配對");
   });
 
   it("ignores any session the server reports while pairing is off", async () => {
@@ -148,7 +160,7 @@ describe("pairing this browser", () => {
   it("sends nothing for an incomplete code", async () => {
     const { sent, fetcher } = recorder(ok({}));
     const failure = await pair("ABCDE-FG", "", fetcher).catch((error: unknown) => error);
-    expect(identityFailure(failure)).toContain("whole 10-character code");
+    expect(identityFailure(failure, en)).toContain("whole 10-character code");
     expect(sent).toHaveLength(0);
   });
 
@@ -163,7 +175,7 @@ describe("pairing this browser", () => {
     const { sent, fetcher } = recorder(refusal(status, code));
     const failure = await pair("ABCDE-FGHJK", "", fetcher).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(HttpError);
-    const message = identityFailure(failure);
+    const message = identityFailure(failure, en);
     expect(message).toContain(words);
     expect(message).toContain(code);
     expect(message).toContain("request srv-1");
@@ -177,17 +189,17 @@ describe("pairing this browser", () => {
     expect(failure).toBeInstanceOf(HttpError);
     expect((failure as HttpError).outcome).toBe("WRITE_OUTCOME_UNKNOWN");
     expect(calls).toBe(1);
-    const message = pairFailure(failure);
+    const message = pairFailure(failure, en);
     expect(message).toContain("did not reach this page");
     expect(message).toContain("pados device pair");
     expect(message).toContain(`request ${(failure as HttpError).requestId}`);
     // Any other refusal keeps its own explanation.
     const refused = new HttpError("SERVER_ERROR", 400, "PAIRING_CODE_EXPIRED", "r-1", false, "NO");
-    expect(pairFailure(refused)).toBe(identityFailure(refused));
+    expect(pairFailure(refused, en)).toBe(identityFailure(refused, en));
   });
 
   it("does not reveal whether an unknown or a wrong code was sent", () => {
-    expect(IDENTITY_MESSAGES.PAIRING_CODE_INVALID).not.toMatch(/unknown|wrong|exist/i);
+    expect(en("pair.code.PAIRING_CODE_INVALID")).not.toMatch(/unknown|wrong|exist/i);
   });
 });
 
@@ -251,27 +263,27 @@ describe("control requests with a paired session", () => {
       const failure = await createWorkRequest(sessionAuth, "p1", "t", "b", fetcher).catch((error: unknown) => error);
       expect(sent).toHaveLength(1);
       expect(isSessionLost(failure)).toBe(true);
-      expect(controlFailure(failure)).toContain(code);
-      expect(controlFailure(failure)).toContain(IDENTITY_MESSAGES[code]);
+      expect(controlFailure(failure, en)).toContain(code);
+      expect(controlFailure(failure, en)).toContain(en(identityMessageKey(code)!));
     });
 
   it("keep the outcome of an unanswered write unknown, not failed", async () => {
     const down = vi.fn(async () => { throw new TypeError("Failed to fetch"); }) as unknown as typeof fetch;
     const failure = await decideApproval(sessionAuth, approval, "reject", "", down).catch((error: unknown) => error);
     expect(down).toHaveBeenCalledTimes(1);
-    expect(controlFailure(failure)).toContain("may or may not have been applied");
+    expect(controlFailure(failure, en)).toContain("may or may not have been applied");
   });
 
   it("keep the step-up guidance when a result acceptance is refused", async () => {
     const { fetcher } = recorder(refusal(403, "RESULT_ACCEPTANCE_REQUIRES_STEP_UP"));
     const failure = await decideApproval(sessionAuth, approval, "approve", "", fetcher).catch((error: unknown) => error);
-    expect(controlFailure(failure)).toContain("WebAuthn step-up in the Remote console");
+    expect(controlFailure(failure, en)).toContain("WebAuthn step-up in the Remote console");
     expect(isSessionLost(failure)).toBe(false);
   });
 
   it("tell the person what a decision is recorded with", () => {
-    expect(decisionPrompt(approval, "approve", sessionAuth)).toContain("paired session (device dev_0123456789abcdef)");
-    expect(decisionPrompt(approval, "approve", "tok")).toContain("with the control token");
+    expect(decisionPrompt(approval, "approve", sessionAuth, en)).toContain("paired session (device dev_0123456789abcdef)");
+    expect(decisionPrompt(approval, "approve", "tok", en)).toContain("with the control token");
   });
 });
 
@@ -289,7 +301,7 @@ describe("the control token path when there is no session", () => {
   it.each<[string, IdentityView]>([
     ["disabled", { phase: "disabled" }],
     ["unpaired", { phase: "unpaired", providers: [] }],
-    ["unavailable", { phase: "unavailable", reason: "x" }],
+    ["unavailable", { phase: "unavailable", reason: say("pair.unavailable.server") }],
     ["loading", { phase: "loading" }],
   ])("uses the typed token while pairing is %s", (_name, view) => {
     expect(controlAuthFor(view, "tok-1")).toBe("tok-1");
@@ -339,14 +351,14 @@ describe("logging out and revoking devices", () => {
   it("revokes only after the person confirms", async () => {
     const { sent, fetcher } = recorder(ok({ status: "ok" }));
     const prompts: string[] = [];
-    expect(await confirmAndRevoke(sessionAuth, devices[1], (text) => { prompts.push(text); return false; }, fetcher)).toBe("cancelled");
+    expect(await confirmAndRevoke(sessionAuth, devices[1], (text) => { prompts.push(text); return false; }, en, fetcher)).toBe("cancelled");
     expect(sent).toHaveLength(0);
-    expect(await confirmAndRevoke(sessionAuth, devices[1], () => true, fetcher)).toBe("revoked");
+    expect(await confirmAndRevoke(sessionAuth, devices[1], () => true, en, fetcher)).toBe("revoked");
     expect(sent[0].url).toBe("/identity/v1/devices/dev_bbbb/revoke");
     expect(sent[0].init.method).toBe("POST");
     expect(headers(sent[0].init)[CSRF_HEADER]).toBe(CSRF);
     expect(prompts[0]).toContain("Old desktop (dev_bbbb)");
-    expect(revokePrompt(devices[0])).toContain("browser you are using");
+    expect(revokePrompt(devices[0], en)).toContain("browser you are using");
   });
 
   it("revokes with the control token, and refuses a malformed device id without sending", async () => {
@@ -361,11 +373,11 @@ describe("logging out and revoking devices", () => {
   it("explains an unknown device", async () => {
     const { fetcher } = recorder(refusal(404, "DEVICE_NOT_FOUND"));
     const failure = await revokeDevice(sessionAuth, "dev_zzzz", fetcher).catch((error: unknown) => error);
-    expect(identityFailure(failure)).toContain("not known");
+    expect(identityFailure(failure, en)).toContain("not known");
   });
 
   it("shows the devices, marks this browser, and offers revoke only for active ones", () => {
-    const html = renderToStaticMarkup(createElement(DeviceList, { devices, busy: false, onRevoke: () => undefined }));
+    const html = renderEn(createElement(DeviceList, { devices, busy: false, onRevoke: () => undefined }));
     expect(html).toContain("This browser");
     expect(html).toContain("dev_aaaa");
     expect(html.match(/>Revoke</g)).toHaveLength(2);
@@ -374,8 +386,8 @@ describe("logging out and revoking devices", () => {
 
   it("says when a session the page was using is gone", () => {
     const paired: IdentityView = { phase: "paired", session, providers: [] };
-    expect(sessionEndedNotice(paired, { phase: "unpaired", providers: [] })).toContain("Pair this browser again");
-    expect(sessionEndedNotice(paired, { phase: "disabled" })).toContain("PADOS_IDENTITY_SESSIONS_ENABLED");
+    expect(sessionEndedNotice(paired, { phase: "unpaired", providers: [] })?.render(en)).toContain("Pair this browser again");
+    expect(sessionEndedNotice(paired, { phase: "disabled" })?.render(en)).toContain("PADOS_IDENTITY_SESSIONS_ENABLED");
     expect(sessionEndedNotice({ phase: "unpaired", providers: [] }, { phase: "unpaired", providers: [] })).toBeNull();
     expect(sessionEndedNotice(paired, paired)).toBeNull();
   });
@@ -385,14 +397,17 @@ describe("closed error codes", () => {
   it.each(["IDENTITY_DISABLED", "PAIRING_CODE_INVALID", "PAIRING_CODE_EXPIRED", "PAIRING_RATE_LIMITED", "SESSION_REQUIRED",
     "SESSION_EXPIRED", "SESSION_REVOKED", "CSRF_INVALID", "ORIGIN_NOT_ALLOWED", "DEVICE_NOT_FOUND", "DEVICE_LIMIT"])(
     "%s has an operator-facing message", (code) => {
-      const message = identityFailure(new HttpError("SERVER_ERROR", 403, code, "r-9", false, "NO"));
+      const message = identityFailure(new HttpError("SERVER_ERROR", 403, code, "r-9", false, "NO"), en);
       expect(message.length).toBeGreaterThan(code.length + 30);
       expect(message).toContain(`(${code}, request r-9)`);
+      const localized = identityFailure(new HttpError("SERVER_ERROR", 403, code, "r-9", false, "NO"), zh);
+      expect(localized).toMatch(/^.*[\u4e00-\u9fff]{4}/);
+      expect(localized).toContain(`（${code}，請求編號 r-9）`);
     });
 
   it("re-pairing is the advice for an expired or revoked session", () => {
-    expect(IDENTITY_MESSAGES.SESSION_EXPIRED).toContain("pados device pair");
-    expect(IDENTITY_MESSAGES.SESSION_REVOKED).toContain("pados device pair");
+    expect(en("pair.code.SESSION_EXPIRED")).toContain("pados device pair");
+    expect(en("pair.code.SESSION_REVOKED")).toContain("pados device pair");
   });
 
   it("only session codes make the page read the session again", () => {
@@ -403,11 +418,11 @@ describe("closed error codes", () => {
 });
 
 describe("what the Control Center shows", () => {
-  function identity(view: IdentityView, notice = ""): Identity {
+  function identity(view: IdentityView, notice: Message | null = null): Identity {
     const none = async () => null;
     return { view, notice, refresh: async () => undefined, pair: none, logout: none, sessionLost: () => undefined };
   }
-  const render = (view: IdentityView, controlValue = "", notice = "") => renderToStaticMarkup(createElement(ControlAccessPanel,
+  const render = (view: IdentityView, controlValue = "", notice: Message | null = null) => renderEn(createElement(ControlAccessPanel,
     { identity: identity(view, notice), controlValue, onControlValue: () => undefined }));
   const format = (value?: string) => value || "—";
 
@@ -443,7 +458,7 @@ describe("what the Control Center shows", () => {
 
   it("expired: says to pair again", () => {
     const html = render({ phase: "unpaired", providers: [] }, "", sessionEndedNotice(
-      { phase: "paired", session, providers: [] }, { phase: "unpaired", providers: [] }) || "");
+      { phase: "paired", session, providers: [] }, { phase: "unpaired", providers: [] }));
     expect(html).toContain("session has ended");
     expect(html).toContain("Pair this browser again");
   });
@@ -457,19 +472,37 @@ describe("what the Control Center shows", () => {
   });
 
   it("unavailable: the reason, and the token box", () => {
-    const html = render({ phase: "unavailable", reason: "This server does not offer browser pairing. Use the control token." });
+    const html = render({ phase: "unavailable", reason: say("pair.unavailable.server") });
     expect(html).toContain("does not offer browser pairing");
     expect(html).toContain('name="control-token"');
   });
 
+  it("shows the pairing form, the session and its limits in zh-TW by default", () => {
+    const show = (view: IdentityView) => renderToStaticMarkup(createElement(ControlAccessPanel,
+      { identity: identity(view), controlValue: "", onControlValue: () => undefined }));
+    const unpaired = show({ phase: "unpaired", providers: [] });
+    expect(unpaired).toContain("尚未配對");
+    expect(unpaired).toContain("在這台電腦的終端機執行 <code>pados device pair</code>");
+    expect(unpaired).toContain("改用 control token");
+    const paired = show({ phase: "paired", session, providers: [] });
+    expect(paired).toContain("已配對為 Edge on desk（裝置 dev_0123456789abcdef），到期時間 ");
+    expect(paired).toContain("登出");
+    expect(paired).not.toContain('name="control-token"');
+    expect(paired).not.toContain(CSRF);
+    const page = renderToStaticMarkup(createElement(IdentityPage, { identity: identity({ phase: "disabled" }), auth: "",
+      controlValue: "", onControlValue: () => undefined }));
+    expect(page).toContain("權限與 control token 完全相同，絕不會更多");
+    expect(page).toContain("WebAuthn step-up");
+  });
+
   it("states the status in plain words", () => {
-    expect(identityStatusText({ phase: "unpaired", providers: [] }, format)).toBe("Not paired");
-    expect(identityStatusText({ phase: "paired", session, providers: [] }, format))
+    expect(identityStatusText({ phase: "unpaired", providers: [] }, format, en)).toBe("Not paired");
+    expect(identityStatusText({ phase: "paired", session, providers: [] }, format, en))
       .toBe("Paired as Edge on desk (device dev_0123456789abcdef), expires 2026-11-17T10:00:00Z");
   });
 
   it("keeps the step-up guidance on the identity page", () => {
-    const html = renderToStaticMarkup(createElement(IdentityPage, { identity: identity({ phase: "disabled" }), auth: "",
+    const html = renderEn(createElement(IdentityPage, { identity: identity({ phase: "disabled" }), auth: "",
       controlValue: "", onControlValue: () => undefined }));
     expect(html).toContain("WebAuthn step-up");
     expect(html).toContain("Remote console");
@@ -477,9 +510,9 @@ describe("what the Control Center shows", () => {
   });
 
   it("asks to pair or enter the token on a write page with nothing to write with", () => {
-    const html = renderToStaticMarkup(createElement(WorkRequestPage, { auth: "", projects: [], pairingOffered: true }));
+    const html = renderEn(createElement(WorkRequestPage, { auth: "", projects: [], pairingOffered: true }));
     expect(html).toContain("Pair this browser or enter the control token first");
-    const legacy = renderToStaticMarkup(createElement(WorkRequestPage, { auth: "", projects: [] }));
+    const legacy = renderEn(createElement(WorkRequestPage, { auth: "", projects: [] }));
     expect(legacy).toContain("Enter the control token first");
   });
 });

@@ -2,10 +2,11 @@
 // The Control Center's write actions use the existing control API: the same routes, the control token header, the
 // server's idempotency and version checks. Nothing is stored in the browser, and the server's refusal of a result
 // acceptance (RESULT_ACCEPTANCE_REQUIRES_STEP_UP) reaches the person as the code.
-import { createElement } from "react";
+import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { describeFailure } from "./http";
+import { LocaleContext, translator } from "./i18n";
 import {
   CONTROL_TOKEN_HEADER,
   ControlTokenPanel,
@@ -19,6 +20,14 @@ import {
   workRequestFailure,
   type ControlApproval,
 } from "./control-actions";
+const en = translator("en");
+const zh = translator("zh-TW");
+
+/** The existing English assertions render with the English locale; the zh-TW default has its own test below. */
+function renderEn(element: ReactElement): string {
+  return renderToStaticMarkup(createElement(LocaleContext.Provider, { value: "en" }, element));
+}
+
 
 type Sent = { url: string; init: RequestInit };
 
@@ -71,8 +80,8 @@ describe("control API actions", () => {
     const { fetcher } = recorder(409, { error: { schema_version: "pados.error.v1", code: "TASK_ENVELOPE_SCOPE_VERSION_UNAVAILABLE",
       category: "CONFLICT", message: "conflict", retryable: false, request_id: "r1", write_occurred: "NO" } });
     const failure = await createWorkRequest("tok-1", "p1", "t", "b", fetcher, "k", "RUN_TESTS").catch((error: unknown) => error);
-    expect(workRequestFailure(failure)).toContain("proof database");
-    expect(workRequestFailure(new Error("boom"))).toBe("boom");
+    expect(workRequestFailure(failure, en)).toContain("proof database");
+    expect(workRequestFailure(new Error("boom"), en)).toBe("boom");
   });
 
   it("offers only capabilities the server accepts", () => {
@@ -100,22 +109,33 @@ describe("control API actions", () => {
   it("surfaces the server's refusal of a result acceptance as its code", async () => {
     const { fetcher } = recorder(403, { detail: "RESULT_ACCEPTANCE_REQUIRES_STEP_UP" });
     const failure = await decideApproval("tok-1", approval, "approve", "", fetcher).catch((error: unknown) => error);
-    expect(describeFailure(failure)).toContain("RESULT_ACCEPTANCE_REQUIRES_STEP_UP");
+    expect(describeFailure(failure, en)).toContain("RESULT_ACCEPTANCE_REQUIRES_STEP_UP");
   });
 
   it("asks the person to confirm exactly what is decided", () => {
-    const prompt = decisionPrompt(approval, "approve");
+    const prompt = decisionPrompt(approval, "approve", "", en);
     for (const part of ["APPROVE", approval.id, "project p1", "version 3", "RUN_VALIDATION markdown_reference_check",
                         "risk up to LOW", "request r1", "Run the markdown reference check"]) {
       expect(prompt).toContain(part);
     }
-    expect(decisionPrompt({ ...approval, subject_kind: null, subject_json: null }, "reject")).toContain("cannot route work");
+    expect(decisionPrompt({ ...approval, subject_kind: null, subject_json: null }, "reject", "", en)).toContain("cannot route work");
+  });
+
+  it("asks for the same confirmation in zh-TW, with the decision, ids and codes unchanged", () => {
+    for (const [verb, words] of [["approve", "核准（APPROVE）"], ["reject", "拒絕（REJECT）"], ["revise", "要求修改（REVISE）"]] as const) {
+      const prompt = decisionPrompt(approval, verb, "", zh);
+      for (const part of [words, approval.id, "專案 p1", "版本 3", "WORK_ROUTE", "RUN_VALIDATION markdown_reference_check",
+                          "風險上限 LOW", "需求 r1", "COMMAND", "Run the markdown reference check", "control token"]) {
+        expect(prompt).toContain(part);
+      }
+    }
+    expect(decisionPrompt({ ...approval, subject_kind: null, subject_json: null }, "reject", "", zh)).toContain("無法據此指派工作");
   });
 });
 
 describe("the control token stays in page memory", () => {
   it("is a masked field that the browser is told not to remember", () => {
-    const html = renderToStaticMarkup(createElement(ControlTokenPanel, { controlValue: "", onChange: () => undefined, local: true }));
+    const html = renderEn(createElement(ControlTokenPanel, { controlValue: "", onChange: () => undefined, local: true }));
     expect(html).toContain('type="password"');
     expect(html).toContain('autoComplete="off"');
     expect(html).toMatch(/memory only/);
@@ -148,9 +168,12 @@ describe("the control token is used only on this computer", () => {
   });
 
   it("does not offer the token field on another host", () => {
-    const html = renderToStaticMarkup(createElement(ControlTokenPanel, { controlValue: "", onChange: () => undefined, local: false }));
+    const html = renderEn(createElement(ControlTokenPanel, { controlValue: "", onChange: () => undefined, local: false }));
     expect(html).not.toContain("<input");
     expect(html).toMatch(/this computer/);
+    const localized = renderToStaticMarkup(createElement(ControlTokenPanel, { controlValue: "", onChange: () => undefined, local: false }));
+    expect(localized).not.toContain("<input");
+    expect(localized).toContain("不接受 control token");
   });
 
   it("keeps one idempotency key for a retried request", async () => {

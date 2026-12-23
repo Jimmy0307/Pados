@@ -53,41 +53,43 @@ async function openControlCenter(page: Page, writes: Request[]): Promise<void> {
 }
 
 function nav(page: Page, name: string) {
-  return page.getByRole("navigation", { name: "Control center navigation" }).getByRole("button", { name });
+  return page.getByRole("navigation", { name: "控制中心導覽" }).getByRole("button", { name });
 }
 
 test("a result acceptance opens the Remote console's Actions view and says what is needed", async ({ page }) => {
   await openControlCenter(page, []);
-  await nav(page, "Decision / Action Inbox").click();
-  const link = page.getByRole("link", { name: "Open in Remote console" });
+  await nav(page, "決策與待辦收件匣").click();
+  const link = page.getByRole("link", { name: "在 Remote 主控台開啟" });
   await expect(link).toHaveAttribute("href", "/?view=actions");
-  await expect(page.getByText(/WebAuthn device enrolled/).first()).toBeVisible();
+  await expect(page.getByText(/註冊的 WebAuthn 裝置/).first()).toBeVisible();
   await expect(page.locator('a[href="/remote/v1/approvals"]')).toHaveCount(0);
   await link.click();
   await expect(page).toHaveURL(/\/\?view=actions$/);
-  await expect(page.getByText("After you connect, the Actions view opens.")).toBeVisible();
-  await expect(page.getByText(/Register this device/)).toBeVisible();
+  await expect(page.getByText("連線後會開啟「動作」頁面。")).toBeVisible();
+  await expect(page.getByText(/註冊這個裝置/)).toBeVisible();
 });
 
 test("a work package approval is reviewed and decided only after the person confirms it", async ({ page }) => {
   const writes: Request[] = [];
   await openControlCenter(page, writes);
-  await nav(page, "Decision / Action Inbox").click();
-  await page.getByRole("button", { name: "Review" }).click();
-  await expect(page.getByRole("heading", { name: "Approvals", exact: true })).toBeVisible();
-  await expect(page.getByText(`Enter the control token above to review approval ${routeApproval}.`)).toBeVisible();
+  await nav(page, "決策與待辦收件匣").click();
+  await page.getByRole("button", { name: "檢視" }).click();
+  await expect(page.getByRole("heading", { name: "待核准項目", exact: true })).toBeVisible();
+  await expect(page.getByText(`請先在上方輸入 control token，才能檢視核准項目 ${routeApproval}。`)).toBeVisible();
   await page.locator("input[name=control-token]").fill("synthetic-control-value");
-  await page.getByRole("button", { name: "Use token" }).click();
-  await expect(page.getByText("RUN_VALIDATION markdown_reference_check · risk up to LOW")).toBeVisible();
+  await page.getByRole("button", { name: "使用 token" }).click();
+  await expect(page.getByText("RUN_VALIDATION markdown_reference_check · 風險上限 LOW")).toBeVisible();
 
   let prompt = "";
   page.once("dialog", (dialog) => { prompt = dialog.message(); void dialog.dismiss(); });
-  await page.getByRole("button", { name: "Approve" }).click();
-  await expect.poll(() => prompt).toContain(`APPROVE approval ${routeApproval}`);
+  await page.getByRole("button", { name: "核准", exact: true }).click();
+  await expect.poll(() => prompt).toContain(`核准（APPROVE）核准項目 ${routeApproval}`);
   expect(writes).toHaveLength(0);  // dismissed: nothing sent
 
   page.once("dialog", (dialog) => void dialog.accept());
-  await page.getByRole("button", { name: "Approve" }).click();
+  await page.getByRole("button", { name: "核准", exact: true }).click();
+  await expect(page.getByText("已記錄：APPROVED。")).toBeVisible();
+  await page.getByRole("button", { name: "English", exact: true }).click();
   await expect(page.getByText("Recorded: APPROVED.")).toBeVisible();
   expect(writes).toHaveLength(1);
   expect(writes[0].headers()["x-pados-control-token"]).toBe("synthetic-control-value");
@@ -98,25 +100,25 @@ test("a work package approval is reviewed and decided only after the person conf
 
 test("a result acceptance has no decide buttons in the Control Center", async ({ page }) => {
   await openControlCenter(page, []);
-  await nav(page, "Approvals").click();
+  await nav(page, "待核准項目").click();
   const row = page.getByRole("row").filter({ hasText: "Result acceptance for task t1" });
-  await expect(row.getByRole("link", { name: "Open in Remote console" })).toBeVisible();
+  await expect(row.getByRole("link", { name: "在 Remote 主控台開啟" })).toBeVisible();
   await expect(row.getByRole("button")).toHaveCount(0);
 });
 
 test("a work request is created on the existing control route", async ({ page }) => {
   const writes: Request[] = [];
   await openControlCenter(page, writes);
-  await nav(page, "New work request").click();
-  await expect(page.getByRole("button", { name: "Enter the control token first" })).toBeDisabled();
+  await nav(page, "新增工作需求").click();
+  await expect(page.getByRole("button", { name: "請先輸入 control token" })).toBeDisabled();
   await page.locator("input[name=control-token]").fill("synthetic-control-value");
-  await page.getByRole("button", { name: "Use token" }).click();
-  await page.getByLabel("Project").selectOption(projectId);
-  await page.getByLabel("Title").fill("Check the docs links");
-  await page.getByLabel("Capability it needs").selectOption("RUN_STATIC_ANALYSIS");
-  await page.getByLabel("What should be done").fill("Run the markdown reference check on docs/.");
-  await page.getByRole("button", { name: "Create work request" }).click();
-  await expect(page.getByText("Created work request wwwwwwww-0000-4000-8000-000000000003.")).toBeVisible();
+  await page.getByRole("button", { name: "使用 token" }).click();
+  await page.getByLabel("專案").selectOption(projectId);
+  await page.getByLabel("標題").fill("Check the docs links");
+  await page.getByLabel("所需能力").selectOption("RUN_STATIC_ANALYSIS");
+  await page.getByLabel("要做什麼").fill("Run the markdown reference check on docs/.");
+  await page.getByRole("button", { name: "建立工作需求" }).click();
+  await expect(page.getByText("已建立工作需求 wwwwwwww-0000-4000-8000-000000000003。")).toBeVisible();
   expect(writes[0].postDataJSON()).toMatchObject({ project_id: projectId, title: "Check the docs links",
     requested_capability: "RUN_STATIC_ANALYSIS" });
   expect(writes[0].headers()["x-pados-control-token"]).toBe("synthetic-control-value");

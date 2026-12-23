@@ -1,9 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createElement } from "react";
+import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { LocaleContext, translator } from "./i18n";
 import { RemoteClient, projectsOf, type AttentionProjection, type RemoteRun, type WorkMapProjection } from "./remote-api";
 import { ActionsView, AttentionView, JobsView, NodesView, ProjectsView, REMOTE_VIEWS, TaskAssignmentView, WorkMapView } from "./remote-console";
+const en = translator("en");
+const zh = translator("zh-TW");
+
+/** The existing English assertions render with the English locale; the zh-TW default has its own test below. */
+function renderEn(element: ReactElement): string {
+  return renderToStaticMarkup(createElement(LocaleContext.Provider, { value: "en" }, element));
+}
+
 
 const waiting: RemoteRun = { run_id: "run-w", project_id: "proj-a", goal: "Tighten README", bucket: "WAITING_APPROVAL",
   progress_status: "VERIFIED", semantic_commit_status: "NOT_COMMITTED", approval_ref: "appr-1" };
@@ -23,32 +32,41 @@ const workMap: WorkMapProjection = {
 
 describe("remote console", () => {
   it("has the four mobile control views", () => {
-    expect(REMOTE_VIEWS.map((v) => v.label)).toEqual(["Map", "Tasks", "Attention", "Actions"]);
+    expect(REMOTE_VIEWS.map((v) => en(v.label))).toEqual(["Map", "Tasks", "Attention", "Actions"]);
+    expect(REMOTE_VIEWS.map((v) => zh(v.label))).toEqual(["心智圖", "任務", "待注意", "動作"]);
   });
 
   it("renders the attention projection buckets", () => {
-    const html = renderToStaticMarkup(createElement(AttentionView, { view }));
+    const html = renderEn(createElement(AttentionView, { view }));
     for (const title of ["Needs attention", "Running", "Waiting approval", "Failed", "Completed"]) expect(html).toContain(title);
     expect(html).toContain("Tighten README");
     expect(html).toContain("Nothing here.");
   });
 
   it("offers approve/reject only for pending decisions", () => {
-    const html = renderToStaticMarkup(createElement(ActionsView, { view }));
+    const html = renderEn(createElement(ActionsView, { view }));
     expect(html).toContain("Approve");
     expect(html).toContain("Reject");
     expect(html).not.toContain("Fix build");
   });
 
+  it("says in zh-TW, by default, that an approval covers only the exact candidate shown", () => {
+    const html = renderToStaticMarkup(createElement(ActionsView, { view }));
+    expect(html).toContain("核准只適用於畫面上這一個候選結果");
+    expect(html).toContain("只能使用一次的證明");
+    expect(html).toContain("semantic commit NOT_COMMITTED");
+    expect(html).toContain(">核准</button>");
+  });
+
   it("offers pause/cancel only for running jobs", () => {
-    const html = renderToStaticMarkup(createElement(JobsView, { view, onControl: () => undefined }));
+    const html = renderEn(createElement(JobsView, { view, onControl: () => undefined }));
     expect(html.match(/Cancel/g)?.length).toBe(1);
   });
 
   it("groups projects and shows node health without endpoints", () => {
     expect(projectsOf(view).map((p) => p.project_id)).toEqual(["proj-a", "proj-b"]);
-    expect(renderToStaticMarkup(createElement(ProjectsView, { view }))).toContain("1 waiting");
-    const nodes = renderToStaticMarkup(createElement(NodesView, { nodes: { status: "OK", model_endpoints_exposed: false,
+    expect(renderEn(createElement(ProjectsView, { view }))).toContain("1 waiting");
+    const nodes = renderEn(createElement(NodesView, { nodes: { status: "OK", model_endpoints_exposed: false,
       nodes: [{ node_id: "n1", node_name: "rtx-node", state: "ONLINE", stale: false, authorized: true }] } }));
     expect(nodes).toContain("rtx-node");
     expect(nodes).not.toContain("11434");
@@ -66,7 +84,7 @@ describe("remote console", () => {
   });
 
   it("projects captured task lineage and labels missing assignments", () => {
-    const html = renderToStaticMarkup(createElement(WorkMapView, {
+    const html = renderEn(createElement(WorkMapView, {
       projection: workMap, selectedId: "goal-1", onSelect: () => undefined,
     }));
     expect(html).toContain("PADOS WORK MAP");
@@ -78,7 +96,7 @@ describe("remote console", () => {
   });
 
   it("offers intent, project, priority, and optional deadline in task creation", () => {
-    const html = renderToStaticMarkup(createElement(TaskAssignmentView, { tasks: workMap.tasks, projects: workMap.projects, onCreate: async () => true }));
+    const html = renderEn(createElement(TaskAssignmentView, { tasks: workMap.tasks, projects: workMap.projects, onCreate: async () => true }));
     expect(html).toContain("Original intent");
     expect(html).toContain("Project");
     expect(html).toContain("Priority");
@@ -159,15 +177,15 @@ describe("connectivity banner", () => {
   it("never presents transport loss as Home Base failure", async () => {
     const { deriveBanner } = await import("./remote-api");
     const { ConnectivityBanner } = await import("./remote-console");
-    expect(deriveBanner({ browserOnline: false, reachable: false }).text).toContain("DISCONNECTED");
-    expect(deriveBanner({ browserOnline: true, reachable: false }).text).toContain("RECONNECTING");
+    expect(deriveBanner({ browserOnline: false, reachable: false }, en).text).toContain("DISCONNECTED");
+    expect(deriveBanner({ browserOnline: true, reachable: false }, en).text).toContain("RECONNECTING");
     const wanDown = deriveBanner({ browserOnline: true, reachable: true,
-      connectivity: { home_base: "RUNNING", links: { WAN: { link: "WAN", state: "OFFLINE" } } } });
+      connectivity: { home_base: "RUNNING", links: { WAN: { link: "WAN", state: "OFFLINE" } } } }, en);
     expect(wanDown.text).toBe("HOME BASE RUNNING / WAN OFFLINE");
-    expect(deriveBanner({ browserOnline: true, reachable: true, connectivity: null }).text)
+    expect(deriveBanner({ browserOnline: true, reachable: true, connectivity: null }, en).text)
       .toBe("HOME BASE ONLINE / REMOTE CONNECTED");
-    for (const banner of [wanDown, deriveBanner({ browserOnline: true, reachable: false })]) {
-      const html = renderToStaticMarkup(createElement(ConnectivityBanner, { banner, lastSync: "10:00" }));
+    for (const banner of [wanDown, deriveBanner({ browserOnline: true, reachable: false }, en)]) {
+      const html = renderEn(createElement(ConnectivityBanner, { banner, lastSync: "10:00" }));
       expect(html).not.toMatch(/dead|failed|down/i);
       expect(html).toContain("not cached on this device");
     }
