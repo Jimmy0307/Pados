@@ -29,12 +29,15 @@ def paragraph(text: str, style: str = "") -> str:
     return f"<w:p>{mark}<w:r><w:t>{text}</w:t></w:r></w:p>"
 
 
-def xlsx(cells: str, *, sheet: str = "Data", state: str = "visible") -> bytes:
-    return package({
+def xlsx(cells: str, *, sheet: str = "Data", state: str = "visible", **extra: str | bytes) -> bytes:
+    """``xl__styles_dot_xml``: the part xl/styles.xml with the styles of the cells."""
+    more = {key.replace("__", "/").replace("_dot_", "."): value for key, value in extra.items()}
+    styles = '<Relationship Id="rId2" Type="t" Target="styles.xml"/>' if "xl/styles.xml" in more else ""
+    return package({**more,
         "xl/workbook.xml": f'<workbook {S} {R}><sheets><sheet name="{sheet}" sheetId="1" state="{state}" r:id="rId1"/>'
                            "</sheets></workbook>",
         "xl/_rels/workbook.xml.rels": f'<Relationships xmlns="{RELS}"><Relationship Id="rId1" Type="t" '
-                                      'Target="worksheets/sheet1.xml"/></Relationships>',
+                                      f'Target="worksheets/sheet1.xml"/>{styles}</Relationships>',
         "xl/worksheets/sheet1.xml": f"<worksheet {S}><sheetData>{cells}</sheetData></worksheet>"})
 
 

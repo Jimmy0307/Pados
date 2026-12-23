@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
 
+from pados.project_knowledge import extraction
+from pados.project_knowledge.errors import KnowledgeError
 from pados.project_knowledge.parsers import ParseRefused, parse
 from pados.project_knowledge.units import UNIT_CHARS, anchor_label
-from tests.project_knowledge.files import cell, docx, package, paragraph, pptx, shape, xlsx
+from tests.project_knowledge.files import S, cell, docx, package, paragraph, pptx, shape, xlsx
 
 
 def _labels(kind: str, data: bytes) -> list[tuple[str, str]]:
@@ -107,6 +110,8 @@ BOMB = "<!DOCTYPE x [<!ENTITY a 'aaaa'>]>"
     ("pptx", pptx((shape(""), "")), "KNOWLEDGE_NO_TEXT"),
     ("pptx", pptx((shape("x"), ""), ppt__slides__slide1_dot_xml=BOMB + "<a/>"), "KNOWLEDGE_XML_REFUSED"),
     ("pptx", pptx((shape("x"), ""), ppt__slides__slide1_dot_xml=b" " * (65 * 1024 * 1024)), "KNOWLEDGE_EXPANSION_LIMIT"),
+    ("pptx", pptx(("<p:sp/>" * 2_100_000, "")), "KNOWLEDGE_EXPANSION_LIMIT"),
+    ("xlsx", xlsx(f'<row r="1">{cell("A1", "x")}{cell("A1", "y")}</row>'), "KNOWLEDGE_FILE_MALFORMED"),
     ("pptx", pptx((shape("x"), shape("y")), ppt__notesSlides__notesSlide1_dot_xml="<a>"), "KNOWLEDGE_FILE_MALFORMED"),
     ("docx", package({"word/document.xml": b" " * (65 * 1024 * 1024)}), "KNOWLEDGE_EXPANSION_LIMIT"),
 ], ids=[f"case{number}" for number in range(21)])
@@ -114,3 +119,33 @@ def test_a_hostile_or_damaged_file_gives_one_closed_code(kind: str, data: bytes,
     with pytest.raises(ParseRefused) as refused:
         parse(kind, data)
     assert refused.value.code == code
+
+
+def test_the_cells_and_lines_are_kept_as_they_are_next_to_the_text() -> None:
+    [unit] = parse("csv", b'a;b\n\n"x | b: 7";"two\nlines"\n1\n').units
+    assert unit.source == {"separator": ";", "certain": True, "rows": [
+        [1, [[1, "t", "a"], [2, "t", "b"]]], [3, [[1, "t", "x | b: 7"], [2, "t", "two\nlines"]]], [4, [[1, "t", "1"]]]]}
+    [text] = parse("markdown", b"\n\n  indented\n\n").units
+    assert (text.source, text.anchor["line_start"], text.text) == (2, 1, "  indented")
+    assert parse("html", b"<p>x</p>").units[0].source is None
+
+
+@pytest.mark.parametrize(("serial", "style", "shown"), [
+    ("45000", 1, ["d", "2023-03-15"]), ("45000.75", 2, ["d", "2023-03-15 18:00:00"]), ("0.5", 3, ["d", "12:00:00"]),
+    ("1", 1, ["d", "1900-01-01"]), ("60", 1, ["n", "60"]), ("45000", 0, ["n", "45000"]), ("1.5", 4, ["n", "1.5"]),
+    ("7", 5, ["n", "7"]), ("-3", 1, ["n", "-3"])])
+def test_a_date_is_a_day_and_no_number(serial: str, style: int, shown: list[str]) -> None:
+    formats = ('<numFmts><numFmt numFmtId="170" formatCode="yyyy&quot;年&quot;m/d\\ hh:mm"/><numFmt numFmtId="171" formatCode="[h]:mm"/>'
+               '<numFmt numFmtId="172" formatCode="[Red]#,##0&quot; days&quot;"/></numFmts>')
+    styles = f'<styleSheet {S}>{formats}<cellXfs>' + "".join(
+        f'<xf numFmtId="{number}"/>' for number in (0, 14, 170, 20, 171, 172)) + "</cellXfs></styleSheet>"
+    data = xlsx(f'<row r="1"><c r="A1" s="{style}"><v>{serial}</v></c></row>', **{"xl__styles_dot_xml": styles})
+    [unit] = parse("xlsx", data).units
+    assert unit.text == f"A1: {serial}" and unit.source["rows"][0][1] == [[1, *shown]]
+
+
+@pytest.mark.parametrize("source", [5, "x", {"rows": []}, {"separator": ",", "certain": True, "rows": [[1, [[2, "t", "a"], [1, "t", "b"]]]]},
+                                    {"separator": "|", "certain": True, "rows": []}, {"separator": ",", "certain": True, "rows": [[1, [[1, "z", "a"]]]]}])
+def test_cells_in_another_shape_are_not_taken_from_the_worker(source: Any) -> None:
+    with pytest.raises(KnowledgeError):
+        extraction._units([[{"kind": "cells", "range": "A1:A1"}, None, "a", source]])

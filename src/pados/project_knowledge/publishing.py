@@ -26,7 +26,7 @@ from pados.corpus.associations import (
     new_canonical_document,
 )
 from pados.corpus.ingestion import chunk_text_pages
-from pados.project_knowledge.documents import association
+from pados.project_knowledge.documents import SOURCE_KEY, association
 from pados.project_knowledge.errors import KnowledgeError
 from pados.project_knowledge.extraction import Extraction
 from pados.project_knowledge.formats import Format
@@ -83,7 +83,7 @@ def _store_units(session: Session, document: UUID, version: UUID, units: Sequenc
         "normalized_text, char_start, char_end, anchor) VALUES (:i, :d, :v, :n, :s, :r, :t, 0, :e, CAST(:a AS jsonb))"),
         [{"i": page_ids[page.page_number], "d": document, "v": version, "n": page.page_number, "s": page.section,
           "r": unit.text.replace("\0", ""), "t": page.normalized_text, "e": len(page.normalized_text),
-          "a": json.dumps(unit.anchor)} for page, unit in zip(pages, units, strict=True)])
+          "a": json.dumps(unit.anchor if unit.source is None else {**unit.anchor, SOURCE_KEY: unit.source})} for page, unit in zip(pages, units, strict=True)])
     chunks = [(uuid4(), chunk) for chunk in chunk_text_pages(pages)]
     if chunks:
         rows = [{"i": identity, "d": document, "v": version, "x": page_ids[chunk.page_number], "o": chunk.chunk_order,
@@ -141,6 +141,31 @@ def _existing_version(session: Session, key: str, content: NewContent) -> UUID |
     return UUID(str(row[0]))
 
 
+def _add_source(session: Session, project: UUID, key: str, units: Sequence[Unit]) -> bool:
+    """Give a version of this project that was imported before ``Unit.source`` was kept what it lacks.
+
+    Only when the text read now is the text stored then, so that nothing a citation points at changes.
+    """
+    rows = session.execute(text(
+        "SELECT x.id, x.normalized_text, x.anchor FROM corpus_pages x "
+        "JOIN corpus_document_versions v ON v.id = x.document_version_id WHERE v.content_hash = :h AND EXISTS (SELECT 1 FROM "
+        "corpus_project_document_versions m WHERE m.document_version_id = v.id AND m.project_id = :p) ORDER BY x.page_number"),
+        {"h": key, "p": project}).all()
+    if (not rows or all(SOURCE_KEY in (row[2] or {}) for row in rows) or any(unit.source is None for unit in units)
+            or [(row[1], row[2]) for row in rows] != [(normalized(unit), unit.anchor) for unit in units]):
+        return False
+    session.execute(text("UPDATE corpus_pages SET anchor = anchor || CAST(:a AS jsonb) WHERE id = :i"),
+                    [{"i": row[0], "a": json.dumps({SOURCE_KEY: unit.source})} for row, unit in zip(rows, units, strict=True)])
+    return True
+
+
+def complete(session: Session, project: UUID, content: NewContent) -> UUID | None:
+    """The project's own document with these bytes when this reading added what an earlier import did not keep."""
+    lock_content(session, content.content_hash)
+    held = association_holding(session, project, content.content_hash)
+    return held if held and _add_source(session, project, _stored_key(session, content), content.extraction.units) else None
+
+
 def publish(session: Session, project: UUID, content: NewContent, provenance: Provenance,
             target: UUID | None) -> UUID:
     """Store the content (once), give the project its version, and return the project's document id."""
@@ -159,4 +184,5 @@ def publish(session: Session, project: UUID, content: NewContent, provenance: Pr
         version = _new_version(session, canonical, key, content)
     document = target or associate(session, project, canonical, provenance)
     add_version(session, project, document, version, provenance)
+    _add_source(session, project, key, content.extraction.units)  # another project may have stored it before it was kept
     return document

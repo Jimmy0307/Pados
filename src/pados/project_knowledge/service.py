@@ -39,7 +39,7 @@ from pados.project_knowledge.background import WorkerPool
 from pados.project_knowledge.errors import AUTOMATIC_RETRY, KnowledgeError
 from pados.project_knowledge.extraction import extract
 from pados.project_knowledge.formats import FORMATS, format_of, safe_file_name
-from pados.project_knowledge.publishing import NewContent, publish
+from pados.project_knowledge.publishing import NewContent, complete, publish
 from pados.project_knowledge.jobs import NewJob
 from pados.project_knowledge.relationships import NewRelationship
 from pados.project_knowledge.search import search
@@ -447,7 +447,7 @@ class KnowledgeService:
                                           lambda done, total: self._report(identity, "EMBEDDING", done, total))
 
     def _import(self, project: UUID, identity: UUID, row: dict[str, Any]) -> None:
-        document, warnings = row["result_document_id"], []
+        document, warnings, read_again = row["result_document_id"], [], False
         if document is None:  # otherwise an earlier attempt stored it and only the embedding is left
             self._report(identity, "SCANNING")
             data = self.staging.read(identity, row["content_hash"])
@@ -461,12 +461,14 @@ class KnowledgeService:
                                     DataClassification(row["classification"]), scanned,
                                     extraction.parser_version, tuple(extraction.warnings))
             with self._session() as session:
-                document = publish(session, project, NewContent(item, row["content_hash"], len(data), extraction),
-                                   provenance, row["target_document_id"])
+                content = NewContent(item, row["content_hash"], len(data), extraction)
+                document = complete(session, project, content)
+                read_again = document is not None
+                document = document or publish(session, project, content, provenance, row["target_document_id"])
                 jobs.published(session, identity, document)
-            warnings = list(extraction.warnings)
+            warnings = [*extraction.warnings, *(["READ_AGAIN"] if read_again else [])]
         reason = self._embed(project, identity, document)
-        self._finish(identity, "NEW_VERSION" if row["target_document_id"] else "NEW_DOCUMENT",
+        self._finish(identity, "READ_AGAIN" if read_again else "NEW_VERSION" if row["target_document_id"] else "NEW_DOCUMENT",
                      [*warnings, *([f"EMBEDDING_UNAVAILABLE:{reason}"] if reason else [])])
         self.staging.discard(identity)
 

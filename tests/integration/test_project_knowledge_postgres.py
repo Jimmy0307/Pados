@@ -95,6 +95,42 @@ def test_the_same_bytes_twice_in_one_project_point_at_the_own_document(engine: E
     assert again["document_id"] == first["document_id"] and list(tmp_path.iterdir()) == []
 
 
+def test_the_exact_cells_and_lines_are_stored_and_never_shown_as_an_anchor(engine: Engine, tmp_path: Path) -> None:
+    knowledge, project, word = service(engine, tmp_path), new_project(engine), f"w{uuid4().hex}"
+    for name, data, source in (
+            ("t.csv", f'a,b\n"{word} | b: 7",\n', {"separator": ",", "certain": True, "rows": [
+                [1, [[1, "t", "a"], [2, "t", "b"]]], [2, [[1, "t", f"{word} | b: 7"]]]]}),
+            ("t.md", f"\n# T\n\n    {word}  x\n", f"# T\n\n    {word}  x\n")):
+        document = add(knowledge, project, name, data)["document_id"]
+        found = knowledge.exact_version(project, document, 1)
+        assert [unit["source"] for unit in found["units"]] == [source]
+        assert found["source_sha256"] and all("source_record" not in unit["anchor"] for unit in found["units"])
+    hits = _find(knowledge, project, word)["results"]
+    shown = [knowledge.evidence(project, hit["evidence_id"]) for hit in hits]
+    pages = [knowledge.unit(project, hit["document_id"], hit["version"], hit["unit"]) for hit in hits]
+    assert len(hits) == 2 and "source_record" not in str([hits, shown, pages])
+
+
+def test_importing_an_old_file_again_adds_its_cells_and_changes_nothing_else(engine: Engine, tmp_path: Path) -> None:
+    knowledge, project, other = service(engine, tmp_path), new_project(engine), new_project(engine)
+    body = f"a,b\n{uuid4()},2\n"
+    first = add(knowledge, project, "t.csv", body)["document_id"]
+    whole = knowledge.exact_version(project, first, 1)
+    with engine.begin() as connection:
+        connection.execute(text("UPDATE corpus_pages x SET anchor = x.anchor - 'source_record' FROM corpus_project_document_versions m "
+                                "WHERE m.document_version_id = x.document_version_id AND m.project_document_id = :d"), {"d": first})
+    before = knowledge.exact_version(project, first, 1)
+    assert before["source_sha256"] is None and before["text_sha256"] == whole["text_sha256"]
+    again = add(knowledge, project, "t.csv", body)
+    assert (again["status"], again["outcome"], again["document_id"], again["warnings"][0]) == (
+        "SUCCEEDED", "READ_AGAIN", first, "READ_AGAIN")
+    assert knowledge.exact_version(project, first, 1) == whole
+    assert add(knowledge, project, "t.csv", body)["error_code"] == "KNOWLEDGE_ALREADY_IN_PROJECT"
+    second = add(knowledge, other, "t.csv", body)
+    assert second["outcome"] == "NEW_DOCUMENT"
+    assert knowledge.exact_version(other, second["document_id"], 1)["source_sha256"] == whole["source_sha256"]
+
+
 @pytest.mark.parametrize(("name", "data", "code"), [
     ("broken.docx", b"PK\x03\x04 not a zip", "KNOWLEDGE_FILE_MALFORMED"),
     ("broken.json", b"{", "KNOWLEDGE_FILE_MALFORMED"),
