@@ -38,7 +38,7 @@ _CONFIGURED = frozenset({"model_catalog_path", "storage_policy_path", "remote_co
                          "compute_nodes_config", "connectivity_config", "machines_config", "identity_oidc_config"})
 SECTIONS: dict[str, tuple[str, ...]] = {
     "general": ("env", "runtime_mode", "log_level", "settings_file"),
-    "work": ("step_driver_enabled", "step_driver_workers", "approval_ttl_seconds", "local_inference_timeout_seconds", "product_loop_enabled",
+    "work": ("step_driver_enabled", "step_driver_workers", "schedules_enabled", "approval_ttl_seconds", "local_inference_timeout_seconds", "product_loop_enabled",
              "product_loop_cloud_max_classification"),
     "sessions": ("identity_sessions_enabled", "identity_session_ttl_seconds", "identity_idle_timeout_seconds",
                  "identity_cookie_secure"),
