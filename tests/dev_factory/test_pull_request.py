@@ -17,8 +17,11 @@ from factory_support import Agents, NoBoundary, edit, git, make_repository, plan
 from typer.testing import CliRunner
 
 from pados.config import Settings
-from pados.dev_factory import cli, control, pull_request
+from pados.dev_factory import cli, control, project_level, pull_request
+from pados.dev_factory.plan import FactoryError
+from pados.dev_factory.project_level import Project
 from pados.dev_factory.runner import Factory
+from pados.enterprise.classification import DataClassification as Level
 from pados.factory_desk.run_detail import run_detail
 from pados.identity import person
 
@@ -98,6 +101,19 @@ def typing(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
     return types
 
 
+def registered(hub: Hub, monkeypatch: pytest.MonkeyPatch, change: dict[str, Any]) -> Callable[[], None]:
+    """A public project of the repository; the returned function is the person who changes it."""
+    now = {"level": Level.PUBLIC, "archived": False}
+
+    def read(_settings: Settings) -> tuple[Project, ...]:
+        if now.get("away"):
+            raise FactoryError(project_level.UNREADABLE)
+        return () if now.get("gone") else (Project("p1", str(hub.repository), now["level"], now["archived"]),)
+
+    monkeypatch.setattr(project_level, "read_projects", read)
+    return lambda: now.update(change)
+
+
 def ask() -> Any:
     return CLI.invoke(cli.factory_app, ["pr", RUN])
 
@@ -161,6 +177,7 @@ def test_what_github_says_can_refuse_it(hub: Hub, typing: Callable[..., None], a
 
 def test_internal_code_does_not_go_to_a_public_repository(hub: Hub, typing: Callable[..., None], monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PADOS_PRODUCT_LOOP_CLOUD_MAX_CLASSIFICATION", "INTERNAL")
+    monkeypatch.setattr(cli, "get_settings", lambda: Settings(_env_file=None))  # the shared one was read before
     hub.run(classification="INTERNAL")
     hub.about(visibility="PUBLIC")
     typing()
@@ -246,3 +263,50 @@ def test_the_program_gets_its_sign_in_and_none_of_the_servers_secrets(monkeypatc
     monkeypatch.setenv("GH_TOKEN", "y")
     passed = pull_request.GitHub.environment()
     assert "PADOS_DB_PASSWORD" not in passed and passed["GH_TOKEN"] == "y" and passed["GH_HOST"] == "github.com"
+
+
+HELD = [({"level": Level.CONFIDENTIAL}, "PROJECT_LEVEL_RAISED"), ({"archived": True}, "PROJECT_IS_ARCHIVED"),
+        ({"gone": True}, "PROJECT_DELETED"), ({"away": True}, "PROJECT_LEVEL_UNREADABLE")]
+
+
+@pytest.mark.parametrize(("change", "code"), HELD)
+def test_a_project_that_changed_after_the_run_is_not_published(hub: Hub, typing: Callable[..., None], monkeypatch: pytest.MonkeyPatch,
+                                                              change: dict[str, Any], code: str) -> None:
+    happens = registered(hub, monkeypatch, change)
+    hub.run()
+    happens()
+    typing()
+    refused(code, hub)
+    assert hub.calls() == []  # GitHub was not even asked
+
+
+@pytest.mark.parametrize(("change", "code"), HELD)
+def test_a_project_that_changes_while_the_person_reads_is_not_pushed(hub: Hub, typing: Callable[..., None], monkeypatch: pytest.MonkeyPatch,
+                                                                    change: dict[str, Any], code: str) -> None:
+    happens = registered(hub, monkeypatch, change)
+    hub.run()
+    typing(before=happens)
+    refused(code, hub)
+
+
+def test_the_level_of_the_project_decides_about_a_public_repository(hub: Hub, typing: Callable[..., None], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli, "get_settings", lambda: Settings(_env_file=None, PADOS_PRODUCT_LOOP_CLOUD_MAX_CLASSIFICATION="INTERNAL"))
+    happens = registered(hub, monkeypatch, {"level": Level.INTERNAL})
+    hub.about(visibility="PUBLIC")
+    hub.run()
+    typing(before=happens)
+    refused("REPOSITORY_IS_PUBLIC_AND_THE_CODE_IS_NOT", hub)
+
+
+def test_a_project_that_changes_during_the_push_gets_no_pull_request(hub: Hub, typing: Callable[..., None], monkeypatch: pytest.MonkeyPatch) -> None:
+    happens, push = registered(hub, monkeypatch, {"level": Level.CONFIDENTIAL}), pull_request.Outbox.push
+    hub.run()
+    typing()
+
+    def slow(*arguments: Any) -> None:
+        push(*arguments)
+        happens()
+
+    monkeypatch.setattr(pull_request.Outbox, "push", slow)
+    assert "REFUSED PROJECT_LEVEL_RAISED" in ask().output
+    assert not [item for item in hub.calls() if item["arguments"][:2] == ["pr", "create"]]

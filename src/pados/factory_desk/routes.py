@@ -18,7 +18,7 @@ from pados.factory_desk.actions import RunDesk
 from pados.factory_desk.background import supervise
 from pados.factory_desk.plans import DraftAsk, DraftEdit, DraftRevision, PlanDesk
 from pados.factory_desk.run_detail import run_diff
-from pados.factory_desk.supervisor import FactorySupervisor
+from pados.factory_desk.supervisor import FactorySupervisor, spawn
 from pados.work_management import factory_view
 from pados.work_management.http import run
 
@@ -30,10 +30,11 @@ DRAFT = DRAFTS + "/{draft_id}"
 
 def register_factory_routes(app: FastAPI, settings: Any, *, control_auth: Any,
                             session_scope: Callable[[Any], AbstractContextManager[Session]]) -> None:
-    supervisor = FactorySupervisor(factory_view.factory_root, enabled=bool(getattr(settings, "step_driver_enabled", False)))
+    supervisor = FactorySupervisor(factory_view.factory_root, enabled=bool(getattr(settings, "step_driver_enabled", False)),
+                                   start_process=lambda directory: spawn(directory, settings))
     supervise(app, supervisor)
     app.state.pados_factory_supervisor = supervisor
-    _register_runs(app, RunDesk(factory_view.factory_root, supervisor, lambda: session_scope(settings)), control_auth)
+    _register_runs(app, RunDesk(factory_view.factory_root, supervisor, lambda: session_scope(settings), settings), control_auth)
     _register_drafts(app, PlanDesk(settings, session_scope, factory_view.factory_root), control_auth)
 
 

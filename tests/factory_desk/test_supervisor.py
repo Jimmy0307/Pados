@@ -57,6 +57,7 @@ def until(done: Callable[[], bool]) -> None:
 def bench(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Bench]:
     monkeypatch.setattr(module, "RETRY_FIRST", 0.02)
     monkeypatch.setattr(module, "OTHER_PROCESS_SECONDS", 0.05)
+    monkeypatch.setattr(module, "DATABASE_SECONDS", 0.05)
     made = Bench(tmp_path / "factory")
     yield made
     for one in made.servers:
@@ -117,11 +118,12 @@ def test_one_run_at_a_time_and_the_other_says_that_it_waits(bench: Bench) -> Non
     until(lambda: server.about(OTHER) == "WORKING")
 
 
-def test_a_run_another_process_works_on_is_tried_later(bench: Bench) -> None:
-    bench.program = 'print(\'{"outcome": "REFUSED", "code": "RUN_ALREADY_ACTIVE"}\')'
+@pytest.mark.parametrize(("code", "state"), [("RUN_ALREADY_ACTIVE", "OTHER_PROCESS"), ("PROJECT_LEVEL_UNREADABLE", "NO_DATABASE")])
+def test_a_run_that_only_has_to_wait_is_tried_later(bench: Bench, code: str, state: str) -> None:
+    bench.program = f'print(\'{{"outcome": "REFUSED", "code": "{code}"}}\')'
     control.want(bench.run(), control.RUN)
     server = bench.server()
-    until(lambda: server.about(RUN) == "OTHER_PROCESS")
+    until(lambda: server.about(RUN) == state)
     bench.program = ENDED
     until(lambda: control.read(bench.run()).wanted == control.NONE)
 

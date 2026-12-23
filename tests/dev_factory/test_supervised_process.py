@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator
@@ -15,6 +16,7 @@ from factory_support import git, make_repository, plan, task
 from pados.config import Settings
 from pados.dev_factory import control
 from pados.dev_factory.runner import Factory
+from pados.factory_desk import supervisor
 from pados.factory_desk.supervisor import FactorySupervisor
 
 RUN = "20261224-0a1b2c3d"
@@ -54,11 +56,15 @@ def fakes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     folder = install_fakes(tmp_path / "programs")
     monkeypatch.setenv("PATH", os.pathsep.join([str(folder), os.environ["PATH"]]))
     monkeypatch.setenv("PADOS_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(supervisor, "PROGRAM", (str(Path(__file__).with_name("supervised_without_database.py")),))
     return folder
 
 
 def serve(root: Path, servers: list[FactorySupervisor]) -> FactorySupervisor:
-    made = FactorySupervisor(lambda: root, scan_seconds=0.1)
+    def start(directory: Path) -> subprocess.Popen[bytes]:
+        return supervisor.spawn(directory, Settings(_env_file=None, PADOS_DB_PASSWORD="synthetic-from-the-server"))
+
+    made = FactorySupervisor(lambda: root, scan_seconds=0.1, start_process=start)
     servers.append(made)
     made.start()
     return made
@@ -86,3 +92,16 @@ def test_a_started_run_is_stopped_taken_up_by_the_next_server_and_finished(tmp_p
     assert control.read(made.journal.directory).code is None and made.summary()["status"] == "FINISHED_FOR_HUMAN_REVIEW"
     assert git(repository, "show", f"pados-factory/{RUN}/main:a.py") == "A = 1"
     assert [item["event"] for item in made.journal.events()].count("RUN_STOPPED") == 1
+
+
+def test_a_level_raised_while_the_server_was_down_sends_nothing_after_the_restart(tmp_path: Path, fakes: Path,
+                                                                                servers: list[FactorySupervisor]) -> None:
+    repository, root = make_repository(tmp_path / "repo"), tmp_path / "home" / "factory"
+    made, approved = Factory(root / RUN, Settings(_env_file=None)), plan(repository, task("one", "a.py"), python=PYTHON)
+    made.start(approved, approved_digest=approved.digest, approved_by="test")
+    control.want(made.journal.directory, control.RUN)
+    (made.journal.directory / "RAISED").touch()
+    serve(root, servers)
+    until(lambda: control.read(made.journal.directory).code is not None)
+    wish = control.read(made.journal.directory)
+    assert (wish.wanted, wish.code, made.journal.state()["agent_calls"]) == (control.NONE, "PROJECT_LEVEL_RAISED", 0)

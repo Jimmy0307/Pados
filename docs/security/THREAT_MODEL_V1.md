@@ -215,11 +215,12 @@ credentials, the run's records, and the claim that what was checked and reviewed
 | A session names another folder or program | The page sends a project id; path, commit, level and interpreter are the server's. Check commands are shown whole before the approval | `test_words_become_a_draft_that_a_person_edits_and_asks_for`, `test_draft_store.py` |
 | Text looks different to the approving person than to the worker | One rule for every invisible or reordering character (`extensions.text.visible`); shown as escapes, given to the worker unchanged; refused in drafts from the page | `test_what_a_person_approves_is_what_the_worker_gets`, `test_invisible_text_is_shown_and_reaches_the_worker_unchanged` |
 | Two processes work on one run, or a run outlives the server | The run's lock; one supervisor; a lifeline that closes with the server; an interrupted attempt counts | `tests/factory_desk/`, `test_supervised_process.py` |
-| A started process inherits the server's secrets | Variables with secret names are not passed on | `tests/factory_desk/` |
-| A plan is written while a project is public and used after its level was raised | Asking for approval and starting from the page compare with the level now. The terminal and a run that goes on after a restart use the level of the approved plan | `test_a_project_whose_level_was_raised_does_not_go_to_the_cloud` |
+| A started process inherits the server's secrets | Variables with secret names are not passed on. The one it needs, the database connection for the project's level, comes over its standard input: not in an environment, a command line or a file | `tests/factory_desk/`, `test_the_process_of_the_server_reads_the_servers_database` |
+| A plan is written while a project is public and used after its level was raised | The project is read from the database right before every dispatch to a worker or reviewer and before a push, from page and terminal; the strictest level decides | `test_project_level.py`, `test_a_project_that_changes_while_the_person_reads_is_not_pushed` |
+| The project is archived or deleted, or the database is away, at that moment | Closed codes; nothing is sent, the attempt does not count. The run remembers its projects (of the folder, inside it, of its skills), so a deleted one is not taken for none and no other one replaces it. A folder is compared by its identity too, so another name for it does not hide its project | `test_archived_deleted_or_unreadable_sends_nothing_and_can_go_on_later`, `test_no_other_project_stands_in_for_a_deleted_or_archived_one`, `test_another_name_of_the_same_folder_finds_the_project`, `test_factory_project_level_postgres.py` |
 | A stop is lost because the process was not ready yet | A stop that is there when the process begins counts | `test_a_stop_before_the_process_was_ready_counts_for_work_that_the_page_asked_for` |
 | The page shows a key from a change | A change with text shaped like a key is withheld as a whole | `test_a_change_that_holds_a_key_is_withheld` |
-| A pull request sends more than the person saw | One commit to one new branch from an empty repository; the base must already be on GitHub; every commit is searched for keys; a public repository takes only a `PUBLIC` plan | `test_pull_request.py` |
+| A pull request sends more than the person saw | One commit to one new branch from an empty repository; the base must already be on GitHub; every commit is searched for keys; a public repository takes only a `PUBLIC` plan of a `PUBLIC` project | `test_pull_request.py` |
 | A pull request merges, overwrites or speaks for somebody | Draft only, no force, never the default branch, typed confirmation; text of a plan is a code block | `test_pull_request.py` |
 
 A session can use the local model, write plan drafts and start or stop **approved** runs. A stolen session can thus spend
@@ -227,6 +228,10 @@ the agent calls that a person already approved, or discard a run; it cannot wide
 GitHub sign-in and is trusted like the two agent programs. Tasks a model suggests for a goal are checked against a schema,
 shown as a draft and stored only when a person saves the row; memories given to a model step are confirmed ones of the
 same project within the model's classification ceiling, and the run lists them.
+
+Remaining risk of the level: a call that already runs is not ended when the level is raised, and a repository that no
+project is registered for (also a clone or worktree of a registered one in another folder) goes by the plan's own level,
+which the approving person sees.
 
 A Job Object bounds and ends processes. It is not a file or network boundary; the AppContainer is, and it is tested
 separately. Remaining risk: the two agent programs run with the user's account and are trusted to honour their switches;

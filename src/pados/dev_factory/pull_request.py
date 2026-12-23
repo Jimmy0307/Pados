@@ -26,6 +26,7 @@ from pados.dev_factory import control
 from pados.dev_factory.journal import DONE, Journal
 from pados.dev_factory.plan import FactoryError, Plan
 from pados.dev_factory.process import trusted_program
+from pados.dev_factory.project_level import ProjectGate
 from pados.dev_factory.shown import escaped
 from pados.dev_factory.tree import Repository, secret_shaped
 from pados.enterprise.classification import DataClassification
@@ -217,27 +218,31 @@ def _without_keys(repository: Repository, base: str, commit: str) -> tuple[str, 
     return tuple(item.decode("utf-8", "replace").strip() for item in messages)
 
 
-def _target(github: GitHub, repository: Repository, plan: Plan) -> dict[str, Any]:
+def _target(github: GitHub, repository: Repository, plan: Plan, level: DataClassification) -> dict[str, Any]:
     origin = _ORIGIN.fullmatch(repository.origin(Path(plan.repository)))
     if origin is None:
         raise FactoryError("ORIGIN_IS_NOT_GITHUB")
     about = github.about(f"{origin['owner']}/{origin['name']}")
     if about["archived"]:
         raise FactoryError("GITHUB_REPOSITORY_IS_ARCHIVED")
-    if about["visibility"] not in ("PRIVATE", "INTERNAL") and plan.classification is not DataClassification.PUBLIC:
-        raise FactoryError("REPOSITORY_IS_PUBLIC_AND_THE_CODE_IS_NOT")
+    _readers_may_see(about["visibility"], level)
     if about["default"] == repository.branch:
         raise FactoryError("BRANCH_IS_THE_DEFAULT_BRANCH")
     return about
 
 
-def prepare(journal: Journal, plan: Plan, folder: Path) -> tuple[Offer, GitHub, Outbox]:
+def _readers_may_see(visibility: str, level: DataClassification) -> None:
+    if visibility not in ("PRIVATE", "INTERNAL") and level is not DataClassification.PUBLIC:
+        raise FactoryError("REPOSITORY_IS_PUBLIC_AND_THE_CODE_IS_NOT")
+
+
+def prepare(journal: Journal, plan: Plan, folder: Path, level: DataClassification) -> tuple[Offer, GitHub, Outbox]:
     """Everything that can be refused before a person is asked. Reads GitHub and changes nothing there."""
     repository = Repository.open(Path(plan.repository), journal.directory.name, journal.directory)
     commit = _accepted(journal, repository)
     messages = _without_keys(repository, plan.base, commit)
     github = GitHub(folder)
-    about = _target(github, repository, plan)
+    about = _target(github, repository, plan, level)
     files = repository.changed(repository.tree_of(plan.base), repository.tree_of(commit))
     address = _address(about["name"])
     outbox = Outbox(folder, repository, github.program)
@@ -257,20 +262,25 @@ def created(directory: Path) -> dict[str, str] | None:
     return {key: str(document.get(key)) for key in ("url", "repository", "branch", "commit")}
 
 
-def publish(directory: Path, confirm: Callable[[Offer], str]) -> dict[str, str]:
-    """Prepare, let ``confirm`` show the offer and take the person's word (it raises otherwise), push and open the draft."""
-    journal = Journal(directory)
+def publish(journal: Journal, gate: ProjectGate, confirm: Callable[[Offer], str]) -> dict[str, str]:
+    """Prepare, let ``confirm`` show the offer and take the person's word (it raises otherwise), push and open the draft.
+
+    GitHub is outside this computer like the agents are, so ``gate`` is asked too: first, and again right before the push."""
+    directory = journal.directory
     try:
         with store_lock(journal.lock, timeout=1.0), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as name:
             control.refuse_discarded(directory)
             if created(directory) is not None:
                 raise FactoryError("PULL_REQUEST_EXISTS")
-            offer, github, outbox = prepare(journal, journal.plan(), Path(name))
+            plan = journal.plan()
+            offer, github, outbox = prepare(journal, plan, Path(name), gate.level(plan))
             person = confirm(offer)
             control.refuse_discarded(directory)  # the page may have discarded it while the person was reading
             journal.event("PULL_REQUEST_CONFIRMED", detail=f"{offer.repository} {offer.commit} by {person}")
+            _readers_may_see(offer.visibility, gate.level(plan))  # reading and typing take time
             outbox.push(offer.address, offer.commit, offer.branch)
             journal.event("BRANCH_PUSHED", detail=f"{offer.repository} {offer.branch}")
+            _readers_may_see(offer.visibility, gate.level(plan))  # the text of the draft goes out too, and a push can take minutes
             url = github.open_request(offer) or github.create_draft(offer)
             record = {"url": url, "repository": offer.repository, "branch": offer.branch, "commit": offer.commit}
             atomic_write_json(directory / RECORD, {"schema": RECORD_SCHEMA, **record})

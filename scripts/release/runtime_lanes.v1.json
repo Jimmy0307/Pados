@@ -201,7 +201,7 @@
           "migration"
         ],
         "min_passed": {
-          "d1-binding": 254,
+          "d1-binding": 258,
           "d4-handoff": 113,
           "residual": 25,
           "proof-lane": 30,
@@ -228,7 +228,8 @@
             "tests/integration/test_workspace_planning_postgres.py",
             "tests/integration/test_workspace_transfer_postgres.py",
             "tests/integration/test_task_suggestions_postgres.py",
-            "tests/integration/test_fitting_memories_postgres.py"
+            "tests/integration/test_fitting_memories_postgres.py",
+            "tests/integration/test_factory_project_level_postgres.py"
           ],
           "d4-handoff": [
             "tests/integration/test_rc2_loop_model_handoff_postgres.py",

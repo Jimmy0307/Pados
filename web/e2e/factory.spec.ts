@@ -152,6 +152,18 @@ test("without a starter there is a reason and a command instead of a button", as
   await expect(next.getByRole("button", { name: /^(開始|繼續)$/ })).toHaveCount(0);
 });
 
+for (const [code, words] of [["PROJECT_LEVEL_RAISED", "分級高於"], ["PROJECT_IS_ARCHIVED", "已封存"], ["PROJECT_DELETED", "已不在登錄中"], ["PROJECT_LEVEL_UNREADABLE", "資料庫沒有回應"]]) {
+  test(`a run that stopped with ${code} says why and can go on`, async ({ page }) => {
+    const backend = new Backend();
+    backend.change = { refusal: code };
+    await open(page, backend, `factory?run=${runId}`);
+    await expect(page.getByTestId("factory-refusal")).toContainText(words);
+    backend.refuse["/start"] = code;  // not changed yet: the start is refused with the same words
+    await page.getByTestId("factory-next").getByRole("button", { name: "繼續" }).click();
+    await expect(page.getByRole("alert").first()).toContainText(words);
+  });
+}
+
 test("suggested tasks are a draft: nothing is saved before rows are chosen", async ({ page }) => {
   const backend = new Backend();
   await open(page, backend, `goals?project=${projectId}&goal=${goalId}`);

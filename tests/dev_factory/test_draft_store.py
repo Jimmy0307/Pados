@@ -10,9 +10,11 @@ import pytest
 from factory_support import make_repository, plan, task
 from typer.testing import CliRunner
 
-from pados.dev_factory import cli
+from pados.dev_factory import cli, project_level
 from pados.dev_factory.draft_store import ASKED, OPEN, STARTED, Draft, DraftStore, drafts_beside
 from pados.dev_factory.plan import FactoryError
+from pados.dev_factory.project_level import Project
+from pados.enterprise.classification import DataClassification
 from pados.identity import person
 
 CLI = CliRunner()
@@ -25,7 +27,9 @@ def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> DraftStore:
 
 
 @pytest.fixture
-def draft(store: DraftStore, tmp_path: Path) -> Draft:
+def draft(store: DraftStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Draft:
+    project = Project("p1", str(tmp_path / "repo"), DataClassification.PUBLIC, False)
+    monkeypatch.setattr(project_level, "read_projects", lambda _settings: (project,))
     made = plan(make_repository(tmp_path / "repo"), task("one", "a.py"))
     return store.create("p1", made.model_dump(mode="json", by_alias=True), written_by="PERSON")
 
@@ -54,6 +58,15 @@ def test_a_draft_is_asked_for_and_then_approved_at_a_terminal(store: DraftStore,
     assert "DRAFT_ALREADY_STARTED" in CLI.invoke(cli.factory_app, ["approve", draft.draft_id]).output
     with pytest.raises(FactoryError, match="^DRAFT_ALREADY_STARTED$"):
         store.delete(draft.draft_id, done.revision)
+
+
+def test_a_draft_whose_project_was_deleted_becomes_no_run(store: DraftStore, draft: Draft, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked = store.change(draft.draft_id, 1, status=ASKED)
+    monkeypatch.setattr(project_level, "read_projects", lambda _settings: ())
+    _typing(monkeypatch)
+    refused = CLI.invoke(cli.factory_app, ["approve", draft.draft_id])
+    assert refused.exit_code == 1 and "PROJECT_DELETED" in refused.output
+    assert not cli._runs().exists() and store.read(draft.draft_id) == asked
 
 
 def test_a_draft_that_changes_while_it_is_read_is_not_started(store: DraftStore, draft: Draft, monkeypatch: pytest.MonkeyPatch) -> None:

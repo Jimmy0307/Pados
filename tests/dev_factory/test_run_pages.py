@@ -12,6 +12,7 @@ import pytest
 from factory_support import CHANGES, Agents, NoBoundary, edit, git, make_repository, plan, task
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import OperationalError
 
 from pados.config import Settings
 from pados.dev_factory import control
@@ -123,9 +124,13 @@ class Projects:
     """The one query the plan desk makes."""
 
     def __init__(self, folder: Path, level: str = "public", status: str = "active") -> None:
-        self.row = {"root_path": str(folder), "classification": level, "status": status}
+        self.row = {"id": PROJECT, "root_path": str(folder), "classification": level, "status": status}
+
+    away = False
 
     def execute(self, _sql: Any, _values: Any) -> Projects:
+        if self.away:
+            raise OperationalError("SELECT", {}, Exception("the server closed the connection"))
         return self
 
     def mappings(self) -> Projects:
@@ -183,6 +188,10 @@ def test_a_project_whose_level_was_raised_does_not_go_to_the_cloud(root: Path, r
     for path, body in ((f"factory-runs/{RUN}/start", {}), (f"factory-drafts/{draft['id']}/submit", {"revision": draft["revision"]})):
         refused = web.post(f"/control/{path}", json=body)
         assert (refused.status_code, refused.json()["detail"]) == (409, "PROJECT_LEVEL_RAISED")
+    projects.row.update(classification="public", status="archived")
+    assert web.post(f"/control/factory-runs/{RUN}/start").json()["detail"] == "PROJECT_IS_ARCHIVED"
+    projects.away = True
+    assert web.post(f"/control/factory-runs/{RUN}/start").json()["detail"] == "PROJECT_LEVEL_UNREADABLE"
     assert control.read(made.journal.directory).wanted == control.NONE
 
 

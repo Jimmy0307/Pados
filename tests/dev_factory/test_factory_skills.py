@@ -7,15 +7,24 @@ import pytest
 from factory_support import Agents, NoBoundary, edit, make_repository, plan, task
 
 from pados.config import get_settings
-from pados.dev_factory import cli
+from pados.dev_factory import cli, project_level
 from pados.dev_factory.plan import FactoryError, SkillChoice
+from pados.dev_factory.project_level import Project
 from pados.dev_factory.runner import Factory
+from pados.enterprise.classification import DataClassification
 from pados.factory_desk.run_detail import run_detail
 from pados.skills.store import SkillStore
 
 PROJECT = "11111111-1111-4111-8111-111111111111"
 TEXT = ("---\nname: small-steps\nversion: 1.0.0\npurpose: p\ninputs:\nrequires:\nlicence: MIT\nsource: own\n---\n"
         "Change one thing at a time.\n")
+
+
+@pytest.fixture(autouse=True)
+def registered(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The project that the skills are enabled for."""
+    project = Project(PROJECT, str(tmp_path / "other"), DataClassification.PUBLIC, False)
+    monkeypatch.setattr(project_level, "read_projects", lambda _settings: (project,))
 
 
 def test_a_plan_without_skills_keeps_its_digest(tmp_path: Path) -> None:

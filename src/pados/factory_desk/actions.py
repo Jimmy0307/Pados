@@ -11,12 +11,13 @@ from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from pados.dev_factory import control
 from pados.dev_factory.journal import Journal
 from pados.dev_factory.plan import FactoryError
-from pados.factory_desk.plans import refuse_raised_level
+from pados.dev_factory.project_level import UNREADABLE, Project, allowed, projects_in
 from pados.factory_desk.run_detail import _directory, blocked_code, run_detail
 from pados.factory_desk.supervisor import FactorySupervisor
 from pados.work_management.common import WorkRefused
@@ -24,8 +25,15 @@ from pados.work_management.common import WorkRefused
 
 class RunDesk:
     def __init__(self, root: Callable[[], Path | None], supervisor: FactorySupervisor,
-                 sessions: Callable[[], AbstractContextManager[Session]]) -> None:
-        self._root, self._supervisor, self._sessions = root, supervisor, sessions
+                 sessions: Callable[[], AbstractContextManager[Session]], settings: Any) -> None:
+        self._root, self._supervisor, self._sessions, self._settings = root, supervisor, sessions, settings
+
+    def _projects(self) -> tuple[Project, ...]:
+        try:
+            with self._sessions() as session:
+                return projects_in(session)
+        except SQLAlchemyError:
+            raise FactoryError(UNREADABLE) from None
 
     def page(self, run_id: str) -> dict[str, Any]:
         return {"run": run_detail(self._root(), run_id, drive=self._supervisor.about(run_id)),
@@ -38,10 +46,10 @@ class RunDesk:
         try:
             journal = Journal(directory)
             plan = journal.plan()
-            if (blocked := blocked_code(plan, journal.state())) is not None:
+            state = journal.state()
+            if (blocked := blocked_code(plan, state)) is not None:
                 raise WorkRefused(blocked)
-            with self._sessions() as session:
-                refuse_raised_level(session, plan)
+            allowed(plan, state.get("projects", {}), self._projects(), self._settings)  # the run asks again before every dispatch
             if control.refuse_discarded(directory).wanted != control.RUN:  # pressed twice, wished once
                 control.want(directory, control.RUN)
                 journal.event("START_REQUESTED")

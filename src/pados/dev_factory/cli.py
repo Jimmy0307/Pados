@@ -111,7 +111,7 @@ def factory_show(plan: PlanArgument) -> None:
         raise _refuse(exc) from None
 
 
-def _approved(loaded: Plan) -> tuple[str, Callable[[], None]]:
+def _approved(loaded: Plan, project_id: str | None = None) -> tuple[str, Callable[[], None]]:
     """Show the whole plan and take a person's approval of its digest. Returns the new run's id and what creates it."""
     _show({**describe(loaded), "skills": chosen_skills(loaded, get_settings())})
     word = loaded.digest[:8]
@@ -119,7 +119,8 @@ def _approved(loaded: Plan) -> tuple[str, Callable[[], None]]:
     run_id = f"{datetime.now(UTC):%Y%m%d}-{uuid4().hex[:8]}"
 
     def create() -> None:
-        Factory(_runs() / run_id, get_settings()).start(loaded, approved_digest=loaded.digest, approved_by=person)
+        Factory(_runs() / run_id, get_settings()).start(loaded, approved_digest=loaded.digest, approved_by=person,
+                                                      project_id=project_id)
 
     return run_id, create
 
@@ -143,7 +144,7 @@ def factory_approve(draft_id: Annotated[str, typer.Argument(help="The draft's id
         seen = store.read(draft_id)
         if seen.status != ASKED:
             raise FactoryError("DRAFT_ALREADY_STARTED" if seen.status == STARTED else "DRAFT_NOT_SUBMITTED")
-        run_id, create = _approved(seen.parsed())
+        run_id, create = _approved(seen.parsed(), seen.project_id)
         store.started(seen, run_id, create)
         _show({"run_id": run_id, "next": f"Press start on the factory page, or type: pados factory run {run_id}"})
     except (FactoryError, NotConfirmed) as exc:
@@ -178,7 +179,8 @@ def factory_pr(run_id: RunArgument) -> None:
         return confirmed(f"Type '{word}' to push this branch and open the draft: ", word)
 
     try:
-        _show({**publish(_factory(run_id).journal.directory, confirm), "next": "Read the draft on GitHub. PADOS never merges it."})
+        run = _factory(run_id)
+        _show({**publish(run.journal, run.gate, confirm), "next": "Read the draft on GitHub. PADOS never merges it."})
     except (FactoryError, NotConfirmed) as exc:
         raise _refuse(exc) from None
 

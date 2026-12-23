@@ -5,7 +5,6 @@ The page names a registered project and never a path. Repository, commit, classi
 """
 from __future__ import annotations
 
-import os
 import sys
 import tempfile
 from collections.abc import Callable
@@ -20,7 +19,7 @@ from sqlalchemy.orm import Session
 from pados.dev_factory.draft import draft_plan
 from pados.dev_factory.draft_store import ASKED, STARTED, Draft, DraftStore, drafts_beside
 from pados.dev_factory.plan import PLAN_SCHEMA, Check, FactoryError, Plan, reviewer_of
-from pados.dev_factory.runner import egress_allowed
+from pados.dev_factory.project_level import RAISED, current, egress_allowed, projects_in
 from pados.dev_factory.tree import Repository
 from pados.enterprise.classification import DataClassification
 from pados.local_question.service import UNUSABLE, QuestionFailed, ask
@@ -108,12 +107,11 @@ def _source(session: Session, project_id: str) -> _Source:
     return _Source(root, base, files, level_of(found[0]["classification"]))
 
 
-def refuse_raised_level(session: Session, plan: Plan) -> None:
-    """The plan holds the level its project had when it was written. A level that was raised since then counts."""
-    here = os.path.normcase(plan.repository)
-    for row in rows(session, "SELECT root_path, classification FROM projects", {}):
-        if os.path.normcase(str(Path(str(row["root_path"])))) == here and not plan.classification.permits(level_of(row["classification"])):
-            raise WorkRefused("PROJECT_LEVEL_RAISED")
+def _refuse_other_level(session: Session, draft: Draft) -> None:
+    """A person approves the level that the plan shows, so nobody is asked about a plan whose project was raised since."""
+    plan = draft.parsed()
+    if not plan.classification.permits(current(plan, {draft.project_id: plan.repository}, projects_in(session))[0]):
+        raise FactoryError(RAISED)
 
 
 def draft_view(draft: Draft | str, settings: Any) -> dict[str, Any]:
@@ -211,7 +209,7 @@ class PlanDesk:
     def submit(self, draft_id: str, revision: int) -> dict[str, Any]:
         def ask_person(store: DraftStore) -> Draft:
             with self._sessions(self._settings) as session:
-                refuse_raised_level(session, store.read(draft_id).parsed())
+                _refuse_other_level(session, store.read(draft_id))
             return store.change(draft_id, revision, status=ASKED)
 
         return self._after(ask_person)

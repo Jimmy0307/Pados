@@ -21,11 +21,11 @@ from pados.dev_factory.conversation import MAX_ROUNDS, Review, Shelf, Work, appl
 from pados.dev_factory.journal import DONE, PENDING, REJECTED, WAITING, WORKING, Journal, with_task
 from pados.dev_factory.plan import Agent, FactoryError, Plan, Task, high_risk, reviewer_of
 from pados.dev_factory.process import programs
+from pados.dev_factory.project_level import HELD, ProjectGate, Projects
 from pados.dev_factory.sandbox import Limits, Sandbox, SandboxResult, Toolchain
 from pados.dev_factory.sandbox.toolchain import prepare
 from pados.dev_factory.shown import without_places
 from pados.dev_factory.tree import MAX_DIFF_CHARS, Export, Repository, outside, secret_shaped
-from pados.enterprise.classification import DataClassification, parse_classification
 from pados.execution.context import redact
 from pados.extensions.store import ExtensionError
 from pados.operability.stop_signal import StepStopped, StopCheck, raise_if_stopped, watching
@@ -63,13 +63,6 @@ class _Rejected(Exception):
         self.problem, self.change = problem, change
 
 
-def egress_allowed(plan: Plan, settings: Settings) -> None:
-    """Both agents are cloud services and may ask for any file: the repository's classification decides."""
-    ceiling = parse_classification(settings.product_loop_cloud_max_classification or "PUBLIC")
-    if ceiling is DataClassification.RESTRICTED or not ceiling.permits(plan.classification):
-        raise FactoryError("CLOUD_EGRESS_CLASSIFICATION_REFUSED")
-
-
 def chosen_skills(plan: Plan, settings: Settings) -> list[dict[str, str]]:
     """The texts the plan names, each still enabled for its project with exactly this digest."""
     if not plan.skills:
@@ -84,8 +77,9 @@ def chosen_skills(plan: Plan, settings: Settings) -> list[dict[str, str]]:
 
 class Factory:
     def __init__(self, directory: Path, settings: Settings, *, agent: AgentCall | None = None,
-                 sandbox: Callable[[Plan, Path], CheckSandbox] | None = None) -> None:
+                 sandbox: Callable[[Plan, Path], CheckSandbox] | None = None, projects: Projects | None = None) -> None:
         self.journal, self.settings = Journal(directory), settings
+        self.gate = ProjectGate(self.journal, settings, projects)
         self._agent, self._sandbox_for = agent, sandbox or self._system_sandbox
         self._work = directory.parent.parent / "factory-work" / directory.name  # apart from the run's records
 
@@ -94,12 +88,12 @@ class Factory:
         return Sandbox(f"pados.factory.{self.journal.directory.name}", toolchain, work / "scratch")
 
     # -- lifecycle -----------------------------------------------------------------------------------------------
-    def start(self, plan: Plan, *, approved_digest: str, approved_by: str) -> None:
+    def start(self, plan: Plan, *, approved_digest: str, approved_by: str, project_id: str | None = None) -> None:
         if approved_digest != plan.digest:
             raise FactoryError("PLAN_NOT_APPROVED")
-        egress_allowed(plan, self.settings)
+        projects = self.gate.first(plan, project_id)
         chosen_skills(plan, self.settings)
-        self.journal.create(plan, {"digest": approved_digest, "by": approved_by, "programs": programs()})
+        self.journal.create(plan, {"digest": approved_digest, "by": approved_by, "programs": programs()}, projects)
 
     @contextmanager
     def _active(self) -> Iterator[Plan]:
@@ -136,9 +130,13 @@ class Factory:
             except StepStopped as exc:
                 self.journal.event("RUN_STOPPED", detail=exc.code)
                 return {**self.summary(), "stopped_by": exc.code}
+            except FactoryError as exc:
+                if exc.code in HELD and self.journal.events()[-1]["detail"] != exc.code:  # said once, however often it is tried
+                    self.journal.event("PROJECT_HELD", detail=exc.code)
+                raise
 
     def _work_on(self, plan: Plan) -> dict[str, Any]:
-        egress_allowed(plan, self.settings)
+        self.gate.level(plan)
         chosen_skills(plan, self.settings)
         repository = self._repository(plan)
         self._recover(plan)
@@ -207,6 +205,10 @@ class Factory:
             return
         except (_BudgetSpent, StepStopped):  # neither says anything about the change
             self.journal.save(with_task(self.journal.state(), task.task_id, status=PENDING, attempts=number - 1))
+            raise
+        except FactoryError as exc:
+            if exc.code in HELD:  # nothing was sent, so the attempt does not count
+                self.journal.save(with_task(self.journal.state(), task.task_id, status=PENDING, attempts=number - 1))
             raise
         commit = repository.commit(tree, checkpoint, self._message(task))
         if high_risk(task):
@@ -333,10 +335,12 @@ class Factory:
                 f"- {item.file}: {item.problem}" for item in review.blocking), diff)
 
     def _call(self, plan: Plan, agent: Agent, prompt: str) -> agents.AgentResult:
-        state = self.journal.state()
-        if state["agent_calls"] >= plan.max_agent_calls:
+        """The only way to a worker or a reviewer. The project is read last, right before the prompt leaves."""
+        if self.journal.state()["agent_calls"] >= plan.max_agent_calls:
             raise _BudgetSpent
         raise_if_stopped()
+        self.gate.level(plan)
+        state = self.journal.state()
         self.journal.save({**state, "agent_calls": state["agent_calls"] + 1})
         done = (self._agent or agents.call)(agent, prompt, timeout=plan.agent_timeout_seconds)
         raise_if_stopped()  # an answer that was cut off is no answer
@@ -410,7 +414,8 @@ class Factory:
                 problem = f"The accepted change does not hold on the newer branch: {exc.problem[:1000]}\nDo it again?"
             except _BudgetSpent:
                 raise FactoryError("AGENT_BUDGET_SPENT") from None
-            state = {**state, "agent_calls": self.journal.state()["agent_calls"]}
+            now = self.journal.state()
+            state = {**state, "agent_calls": now["agent_calls"], "projects": now.get("projects", {})}
         if problem or tree is None:
             self._ask(task, "RESULT_NO_LONGER_APPLIES", str(problem), state=state)
             return

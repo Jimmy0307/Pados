@@ -10,6 +10,9 @@
 - A run started from the page works in its own process, survives the page and goes on after a restart of the server.
 - `pados factory pr RUN` opens a **draft** pull request through the installed `gh` after a typed confirmation. It never merges,
   forces or writes to the default branch.
+- The factory reads the project's level and state again before every call of a worker or reviewer and before a push. A project
+  that was raised, archived or deleted, or a database that does not answer, stops the run without sending anything; it can go
+  on later. **Changed:** `pados factory start`, `run` and `pr` therefore need the database.
 - **Suggest tasks** on a goal: the local model proposes tasks, kinds and dependencies. Only the rows that you choose are saved.
 - **Changed:** steps that use a model get the confirmed memories that fit the task instead of only the 12 newest, and memories
   of the kind "procedure" too. The run lists what its model was given and offers the memory candidate of an accepted result.

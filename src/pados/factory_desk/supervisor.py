@@ -25,27 +25,31 @@ from typing import Any
 
 import psutil  # type: ignore[import-untyped]  # no stubs are pinned
 
+from pados.config import Settings, get_settings
 from pados.dev_factory import control
 from pados.dev_factory.plan import FactoryError
-from pados.dev_factory.supervised import RUN_ID
+from pados.dev_factory.project_level import UNREADABLE
+from pados.dev_factory.supervised import RUN_ID, connection
 from pados.logging_config import get_logger
 
 _LOG = get_logger("pados.factory_desk.supervisor")
 SCAN_SECONDS = 1.0
 AT_ONCE = 1
 OTHER_PROCESS_SECONDS = 5.0
+DATABASE_SECONDS = 30.0
 RETRY_FIRST = 5.0
 GIVE_UP_AFTER = 3
 STOP_SECONDS = 180.0  # the proof of a boundary is never cut short, so an asked stop can take this long
 SHUTDOWN_SECONDS = 20.0
 PROCESS_FAILED = "RUN_PROCESS_FAILED"
 _SECRET_WORDS = ("PASSWORD", "TOKEN", "SECRET", "KEY", "COOKIE", "CREDENTIAL", "DATABASE_URL")
+PROGRAM = ("-m", "pados.dev_factory.supervised")
 Spawn = Callable[[Path], "subprocess.Popen[bytes]"]
 
 
 @dataclass(frozen=True)
 class Watched:
-    """``state``: WORKING, STOPPING, QUEUED, OTHER_PROCESS or RETRYING."""
+    """``state``: WORKING, STOPPING, QUEUED, OTHER_PROCESS, NO_DATABASE or RETRYING."""
 
     state: str
     revision: int = 0
@@ -56,17 +60,26 @@ class Watched:
 
 
 def _environment() -> dict[str, str]:
-    """The server's own secrets are of no use to a run, so its process does not get them."""
+    """What the server holds as a secret is not in the environment of a run. The one that a run needs comes with ``spawn``."""
     return {key: value for key, value in os.environ.items() if not any(word in key.upper() for word in _SECRET_WORDS)}
 
 
-def spawn(directory: Path) -> subprocess.Popen[bytes]:
+def spawn(directory: Path, settings: Settings | None = None) -> subprocess.Popen[bytes]:
+    """The process reads the project's level before every dispatch, so it is told where the database is. That goes through
+    its standard input and not into its environment, where a program it starts could inherit it."""
     flags = 0
     if sys.platform == "win32":
         flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
-    return subprocess.Popen([sys.executable, "-P", "-m", "pados.dev_factory.supervised", directory.name], cwd=directory,
-                            env=_environment(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            creationflags=flags, start_new_session=sys.platform != "win32")
+    process = subprocess.Popen([sys.executable, "-P", *PROGRAM, directory.name], cwd=directory,
+                               env=_environment(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                               creationflags=flags, start_new_session=sys.platform != "win32")
+    assert process.stdin is not None
+    try:
+        process.stdin.write(connection(settings or get_settings()))
+        process.stdin.flush()
+    except OSError:  # it ended already; the next look says why
+        _LOG.warning("factory_supervisor.process_took_no_input")
+    return process
 
 
 def _end(process: subprocess.Popen[bytes]) -> None:
@@ -210,6 +223,8 @@ class FactorySupervisor:
                 control.want(directory, control.NONE, only_if=item.revision)
         elif code == "RUN_ALREADY_ACTIVE":
             self._runs[directory.name] = Watched("OTHER_PROCESS", item.revision, next_try=now + OTHER_PROCESS_SECONDS)
+        elif code == UNREADABLE:  # after a restart the database can come later than this server; nothing was sent
+            self._runs[directory.name] = Watched("NO_DATABASE", item.revision, next_try=now + DATABASE_SECONDS)
         elif code:  # a closed refusal stays true until a person does something about it
             del self._runs[directory.name]
             control.want(directory, control.NONE, code=code[:80], only_if=item.revision)
