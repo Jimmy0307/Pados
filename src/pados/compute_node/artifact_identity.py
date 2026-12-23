@@ -1,17 +1,17 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Verifiable identity of a local single-file model artifact that a runtime loads by PATH and reports no digest for.
+"""Verifiable identity of a local model artifact (one file, or a split GGUF) that a runtime loads by PATH and reports no digest for.
 
 Some runtimes (e.g. a llama.cpp server) report which file they serve, but no content digest. PADOS then derives the
 identity itself, from the bytes, and only for files inside an operator-configured artifact root:
 
-    layer digest    = sha256(file bytes)
+    layer digest    = sha256(file bytes), one layer per file, in part order
     manifest digest = sha256(canonical JSON {"schema", "media_type", "layers": [{"digest", "size_bytes"}]})
 
 The identity is content-addressed (file name, path and timestamps are not part of it), deterministic and reproducible
 by anyone holding the file (``sha256sum`` plus the canonical manifest below). No digest is ever fabricated: a path
 outside the root, a relative path (the runtime's working directory is unknown), a link, a non-regular file, a file
-without the format's magic bytes, a split (multi-file) model, a file that changed while it was hashed or any I/O
-failure gives ``None``, and a binding that needs the digest is then ``MODEL_ARTIFACT_NOT_PRESENT`` (fail closed).
+without the format's magic bytes, a split model with a missing, foreign or misnumbered part (each part's own header is
+checked, not only its name), a file that changed while the model was hashed or any I/O failure gives ``None``, and a binding that needs the digest is then ``MODEL_ARTIFACT_NOT_PRESENT`` (fail closed).
 
 Reads only: the configured root's files, by the path the runtime reported. Nothing is written, moved or downloaded.
 Hashes are cached by (resolved path, size, modification time, status-change time, inode, device), so a
@@ -23,39 +23,44 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import re
 import stat
 import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
 
+from pados.compute_node.gguf import GGUF_MAGIC, GgufError, check_split_part, split_parts
+
 ARTIFACT_MANIFEST_SCHEMA = "pados.local-artifact-manifest.v1"
 GGUF_MEDIA_TYPE = "application/x-gguf"
-GGUF_MAGIC = b"GGUF"
 MAX_REPORTED_PATH = 1024
 _CHUNK = 1 << 20
 _CACHE_LIMIT = 64
-_SPLIT = re.compile(r"-\d{5}-of-\d{5}\.gguf$", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
 class LocalArtifact:
     manifest_digest: str  # sha256:<hex> of the canonical manifest
-    layer_digest: str  # sha256:<hex> of the file bytes
-    size_bytes: int
+    layer_digest: str  # sha256:<hex> of the file bytes (of the first part when the model is split)
+    size_bytes: int  # of all parts
+    layers: tuple[tuple[str, int], ...] = ()  # (digest, size) of every file, in part order
 
 
-def manifest_digest_for(layer_digest: str, size_bytes: int) -> str:
-    """The canonical manifest digest of a single-layer local artifact (reproducible without PADOS)."""
+def manifest_digest_of(layers: tuple[tuple[str, int], ...]) -> str:
+    """The canonical manifest digest of a local artifact (reproducible without PADOS)."""
     document = {"schema": ARTIFACT_MANIFEST_SCHEMA, "media_type": GGUF_MEDIA_TYPE,
-                "layers": [{"digest": layer_digest, "size_bytes": size_bytes}]}
+                "layers": [{"digest": digest, "size_bytes": size} for digest, size in layers]}
     encoded = json.dumps(document, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return "sha256:" + hashlib.sha256(encoded).hexdigest()
 
 
+def manifest_digest_for(layer_digest: str, size_bytes: int) -> str:
+    """The canonical manifest digest of a single-file artifact."""
+    return manifest_digest_of(((layer_digest, size_bytes),))
+
+
 _CacheKey = tuple[str, int, int, int, int, int]
-_cache: dict[_CacheKey, LocalArtifact] = {}
+_cache: dict[_CacheKey, str] = {}  # file -> layer digest
 _cache_lock = threading.Lock()
 
 
@@ -74,31 +79,45 @@ class LocalArtifactIdentity:
                 or "\x00" in reported_path:
             return None
         candidate = Path(reported_path)
-        if not candidate.is_absolute() or _SPLIT.search(candidate.name) or candidate.suffix.lower() != ".gguf":
+        if not candidate.is_absolute() or candidate.suffix.lower() != ".gguf":
             return None
         try:
-            if stat.S_ISLNK(candidate.lstat().st_mode):
+            parts = split_parts(candidate)
+            hashed = [self._layer(path, index, len(parts)) for index, path in enumerate(parts)]
+            # Hashing a large model takes minutes: every part must still be the file that was hashed.
+            if any(not _same_file(Path(key[0]), key) for key, _ in hashed):
                 return None
-            resolved = candidate.resolve(strict=True)
-            if not resolved.is_relative_to(self.root) or not stat.S_ISREG(resolved.stat().st_mode):
-                return None
-            with resolved.open("rb") as handle:
-                key = _signature(resolved, os.fstat(handle.fileno()))
-                with _cache_lock:
-                    cached = _cache.get(key)
-                if cached is not None and _same_file(resolved, key):
-                    return cached
-                artifact = _hash_handle(handle, key[1])
-                after = _signature(resolved, os.fstat(handle.fileno()))  # re-stat the OPEN file (red-team F-2)
-            if artifact is None or after != key or not _same_file(resolved, key):
-                return None  # not the expected format, the file changed while it was read, or the path was swapped
         except (OSError, ValueError, RuntimeError):
             return None
+        layers = tuple((digest, key[1]) for key, digest in hashed)
+        return LocalArtifact(manifest_digest=manifest_digest_of(layers), layer_digest=layers[0][0],
+                             size_bytes=sum(size for _, size in layers), layers=layers)
+
+    def _layer(self, path: Path, index: int, count: int) -> tuple[_CacheKey, str]:
+        """The signature and digest of one file; raises for anything that is not a verified part of this model."""
+        if stat.S_ISLNK(path.lstat().st_mode):
+            raise ValueError("ARTIFACT_IS_A_LINK")
+        resolved = path.resolve(strict=True)
+        if not resolved.is_relative_to(self.root) or not stat.S_ISREG(resolved.stat().st_mode):
+            raise ValueError("ARTIFACT_OUTSIDE_ROOT")
+        with resolved.open("rb") as handle:
+            key = _signature(resolved, os.fstat(handle.fileno()))
+            if count > 1:
+                check_split_part(handle, index, count)
+                handle.seek(0)
+            with _cache_lock:
+                cached = _cache.get(key)
+            if cached is not None:
+                return key, cached
+            digest = _hash_handle(handle, key[1])
+            after = _signature(resolved, os.fstat(handle.fileno()))  # re-stat the OPEN file (red-team F-2)
+        if digest is None or after != key:
+            raise GgufError("ARTIFACT_CHANGED_OR_INVALID")
         with _cache_lock:
             if len(_cache) >= _CACHE_LIMIT:
                 _cache.pop(next(iter(_cache)))
-            _cache[key] = artifact
-        return artifact
+            _cache[key] = digest
+        return key, digest
 
 
 def _signature(path: Path, observed: os.stat_result) -> _CacheKey:
@@ -115,7 +134,7 @@ def _same_file(path: Path, key: _CacheKey) -> bool:
     return (current.st_size, current.st_mtime_ns, current.st_ino, current.st_dev) == (key[1], key[2], key[4], key[5])
 
 
-def _hash_handle(handle: BinaryIO, expected_size: int) -> LocalArtifact | None:
+def _hash_handle(handle: BinaryIO, expected_size: int) -> str | None:
     digest = hashlib.sha256()
     size = 0
     head = handle.read(len(GGUF_MAGIC))
@@ -128,5 +147,4 @@ def _hash_handle(handle: BinaryIO, expected_size: int) -> LocalArtifact | None:
         size += len(chunk)
     if size != expected_size:
         return None
-    layer = "sha256:" + digest.hexdigest()
-    return LocalArtifact(manifest_digest=manifest_digest_for(layer, size), layer_digest=layer, size_bytes=size)
+    return "sha256:" + digest.hexdigest()

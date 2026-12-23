@@ -60,6 +60,8 @@ class RuntimeConfig(_Model):
     threads: int | None = Field(default=None, ge=1, le=256)
     load_mode: Literal["auto", "mmap", "none", "mlock"] = "auto"
     ready_timeout_seconds: int = Field(default=600, ge=5, le=3600)
+    # The digest 'pados exclusive identity' printed. When set, every part is hashed before each start.
+    expected_manifest_digest: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
 
     @field_validator("executable", "model")
     @classmethod
@@ -88,6 +90,11 @@ class ExclusiveConfig(_Model):
     ollama_endpoint: str = "http://127.0.0.1:11434"
     min_available_ram_mib: int = Field(default=6144, ge=0, le=1_048_576)
     min_free_vram_mib: int = Field(default=0, ge=0, le=1_048_576)
+    # Kept free on top of the part of the model that the GPU cannot hold.
+    ram_margin_mib: int = Field(default=4096, ge=0, le=1_048_576)
+    # Start although the model does not fit: a memory-mapped model is then read from the disk while it runs, which is
+    # slow and squeezes every other program. The two minimums above still apply.
+    accept_paging: bool = False
 
     @field_validator("suspend")
     @classmethod
