@@ -4,11 +4,13 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from pados.memory.security import assert_no_secret
 from pados.operability.resilience import DeadlineExceeded, capped_timeout
+from pados.operability.stop_signal import POLL_SECONDS, StepStopped, is_watched, stop_reason
 from pados.worker.schemas import CommandInvocation, ErrorCode
 
 PARENT_DEADLINE_EXCEEDED = "PARENT_DEADLINE_EXCEEDED"
@@ -115,6 +117,30 @@ def allowed_environment(env: dict[str, str]) -> dict[str, str]:
     return result
 
 
+def _run(argv: list[str], *, cwd: Path, env: dict[str, str], timeout: float) -> subprocess.CompletedProcess[str]:
+    """``subprocess.run``, and while somebody may cancel the step, one that ends the process when they do."""
+    if not is_watched():
+        return subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True, shell=False, check=False,
+                              timeout=timeout)
+    deadline = time.monotonic() + timeout
+    with subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                          shell=False) as process:
+        while True:
+            left = deadline - time.monotonic()
+            try:
+                stdout, stderr = process.communicate(timeout=max(0.01, min(POLL_SECONDS, left)))
+                return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
+            except subprocess.TimeoutExpired:
+                reason = stop_reason()
+                if reason is None and left > POLL_SECONDS:
+                    continue
+                process.kill()
+                stdout, stderr = process.communicate()
+                if reason is not None:
+                    raise StepStopped(reason) from None
+                raise subprocess.TimeoutExpired(argv, timeout, output=stdout, stderr=stderr) from None
+
+
 def run_registered_command(invocation: CommandInvocation, *, project_root: Path) -> dict[str, object]:
     working_directory = _resolve_under(project_root, invocation.working_directory)
     argv = build_argv(invocation, project_root=project_root)
@@ -131,16 +157,7 @@ def run_registered_command(invocation: CommandInvocation, *, project_root: Path)
         return {"status": "TIMED_OUT", "exit_code": None, "stdout": "", "stderr": "",
                 "error_code": PARENT_DEADLINE_EXCEEDED}
     try:
-        completed = subprocess.run(
-            argv,
-            cwd=working_directory,
-            env=process_env,
-            capture_output=True,
-            text=True,
-            shell=False,
-            check=False,
-            timeout=timeout,
-        )
+        completed = _run(argv, cwd=working_directory, env=process_env, timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         stdout = exc.stdout if isinstance(exc.stdout, str) else ""
         stderr = exc.stderr if isinstance(exc.stderr, str) else ""

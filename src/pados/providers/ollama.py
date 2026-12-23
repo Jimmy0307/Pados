@@ -22,6 +22,7 @@ from pydantic import ValidationError
 
 from pados.compute_node.backends import (
     LLAMA_CPP_NATIVE,
+    STOPPABLE_CALL,
     BackendError,
     BackendOutput,
     InferenceBackend,
@@ -31,6 +32,7 @@ from pados.compute_node.backends import (
 from pados.compute_node.circuit import circuit_for
 from pados.compute_node.line_stream import CancelToken
 from pados.compute_node.manifest import NodeCapability
+from pados.operability.stop_signal import is_watched, stop_reason
 from pados.providers.declared_backend import DeclaredBackend
 from pados.providers.execution_binding import (
     MEASURED_EXECUTION_CONFIG_MISMATCH,
@@ -96,6 +98,7 @@ class MeasuredChatProvider:
         def run() -> BackendOutput:
             if cancel.cancelled:  # the caller gave up while this waited
                 raise BackendError(cancel.reason or BACKEND_TIMEOUT)
+            STOPPABLE_CALL.set(cancel if is_watched() else None)  # this thread's own copy of the context
             return self.backend.run(NodeCapability.LOCAL_INFERENCE, self.bound.runtime_ref, item,
                                     max_output_tokens=self.bound.execution.max_output_tokens,
                                     timeout_seconds=float(self.bound.timeout_seconds), execution=self.bound.execution)
@@ -129,7 +132,9 @@ class MeasuredChatProvider:
             raise MeasuredExecutionFailed(exc.code) from None
         except BaseException:
             cancel.cancel()
-            circuit.record_failure("CALL_ABORTED")  # also ends a trial call, which would otherwise block all later ones
+            # Both also end a trial call, which would otherwise block all later ones. A person's cancel says nothing
+            # about the runtime.
+            (circuit.record_failure if stop_reason() is None else circuit.record_neutral)("CALL_ABORTED")
             raise
         circuit.record_success()
         self._verify_applied(output.runtime)
