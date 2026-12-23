@@ -1,7 +1,10 @@
 # PADOS final convergence: backlog, acceptance and owner decisions (2026-12-23)
 
 Branch `feat/final-convergence-sprint-20261223`, from `main` at `8dd1253`. Nothing here is merged, published or
-approved. State of the software: **`PADOS_COMPLETION_PENDING_EXTERNAL_GATES`** (section 6 says why).
+approved. State of the software: **`PADOS_COMPLETION_PENDING_SOFTWARE_AND_EXTERNAL_GATES`** (section 6 says why).
+
+Pull request #42 is frozen as the validated checkpoint: tag `checkpoint/pr42-01c48cf`, commit `01c48cf`, tree
+`6905247b5abc5ee42fd72b5a91dc17ae568932d7`. Work continues on `feat/convergence-increment-2`.
 
 This file is the index of the sprint. Details stay in the documents it names.
 
@@ -113,6 +116,10 @@ Live runs with real processes on Windows 11 and PostgreSQL 18, all exit 0:
 
 Logs, reports and the package are kept on the build computer in `PADOS-handoff/final-sprint-20261223/`, not in Git.
 
+The historical Windows failures: the recorded list names 170 test cases. 169 now pass, none is skipped. The last one
+checks a workflow file (`pages.yml`) that did not exist on `main` at the baseline. The 155 skips are listed one by one in
+`docs/audits/SKIPPED_TESTS_2026-12-23.md`.
+
 ### The 17 acceptance steps
 
 | Step | Evidence | Class |
@@ -150,7 +157,8 @@ Built by the hosted `rc-ci` workflow from the commit above, never published. Art
 |---|---|---|
 | `PADOS_SOFTWARE_COMPLETION_VALIDATED` | **No** | Section 2 still lists software that is not built |
 | `PADOS_RELEASE_CANDIDATE_READY` | **No** | The owner has not reviewed the branch; section 2 lists external validation that is missing |
-| `PADOS_COMPLETION_PENDING_EXTERNAL_GATES` | **Yes** | Also with software work left; the label is not only about external gates here |
+| `PADOS_COMPLETION_PENDING_EXTERNAL_GATES` | **No** | Software work is left |
+| `PADOS_COMPLETION_PENDING_SOFTWARE_AND_EXTERNAL_GATES` | **Yes** | Section 2 |
 
 Not Production Ready.
 
