@@ -260,20 +260,23 @@ def frozen_step(body: str, sequence: int, kept: KeptWork | None = None) -> dict[
     return dict(step)
 
 
-def _commands(kind: WorkKind, values: dict[str, Any], project_id: str, checks: RegisteredChecks | None) -> dict[str, Any]:
+def _commands(kind: WorkKind, values: dict[str, Any], project_id: str, checks: Callable[[], RegisteredChecks] | None) -> dict[str, Any]:
     """The values with each approved command in place of its name, refused when the owner changed or removed it."""
     frozen = values.pop(REGISTERED, {})
     names = _checks_of(kind, values)
-    if names and checks is None:
+    if not names:
+        return values
+    if checks is None:
         raise InputRefused("PROJECT_CHECK_NOT_REGISTERED")
     try:
-        return {**values, **{name: checks.for_step(project_id, frozen[name]) for name in names if checks is not None}}
+        found = checks()
+        return {**values, **{name: found.for_step(project_id, frozen[name]) for name in names}}
     except CheckError as exc:
         raise InputRefused(exc.code, exc.detail) from None
 
 
 def _payload(step: Mapping[str, Any], *, project_id: str, level: DataClassification,
-             reader: DocumentReader, checks: RegisteredChecks | None = None) -> dict[str, Any]:
+             reader: DocumentReader, checks: Callable[[], RegisteredChecks] | None = None) -> dict[str, Any]:
     kind = work_kind(str(step["kind"]))
     if kind is None or kind.version != step["kind_version"]:
         raise InputRefused("WORK_KIND_NOT_AVAILABLE")
@@ -297,8 +300,8 @@ def _payload(step: Mapping[str, Any], *, project_id: str, level: DataClassificat
 
 def write_job_inputs(folder: Path, body: str, sequence: int, *, project_id: str, level: DataClassification,
                      reader: Callable[[], DocumentReader], kept: KeptWork | None = None,
-                     checks: RegisteredChecks | None = None) -> Path | None:
-    """``inputs.json`` for one job, or None for a step without typed inputs."""
+                     checks: Callable[[], RegisteredChecks] | None = None) -> Path | None:
+    """``inputs.json`` for one job, or None for a step without typed inputs. ``checks`` is read only for a step that has one."""
     try:
         step = frozen_step(body, sequence, kept)
         if step is None:

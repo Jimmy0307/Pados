@@ -138,7 +138,7 @@ def job_input(tmp_path: Path, values: dict[str, Any], checks: RegisteredChecks) 
     folder = tmp_path / uuid4().hex
     folder.mkdir()
     path = inputs.write_job_inputs(folder, body(values), 1, project_id=PROJECT, level=DataClassification.INTERNAL,
-                                   reader=lambda: None, checks=checks)  # type: ignore[arg-type,return-value]
+                                   reader=lambda: None, checks=lambda: checks)  # type: ignore[arg-type,return-value]
     assert path is not None
     return {"folder": folder, **json.loads(path.read_text(encoding="utf-8"))}
 

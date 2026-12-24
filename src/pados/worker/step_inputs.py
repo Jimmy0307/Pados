@@ -70,7 +70,7 @@ def prepare_inputs(session: Session, settings: Any, *, job: Mapping[str, Any], b
         path = inputs.write_job_inputs(folder, body, sequence, project_id=str(job["project_id"]),
                                        level=parse_classification(level), reader=lambda: reader,
                                        kept=_kept_work(session, str(job["request_id"])),
-                                       checks=registered_checks(settings))
+                                       checks=lambda: registered_checks(settings))
     if path is not None:
         _register(session, job, "inputs", path)
 
