@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Language servers
+
+- New kind of work **Find where a name is defined and used**: name a file, a line and a name in it.
+- New kind of work **List the problems a language server reports**, for the project or for some folders or files.
+- `pados language-server allow | list | remove`: the owner allows an installed Pyright, basedpyright or TypeScript 7. PADOS copies it, tests the copy in the
+  sandbox and binds each approval to its version and SHA-256. PADOS brings no language server and installs none.
+- The server runs only in the sandbox, on a copy of the source files, without a network and without settings of the project. Results name what was not
+  looked at; an answer that is not finished is never shown as "nothing found".
+- New setting `PADOS_LANGUAGE_SERVERS`. See `docs/packs/language_servers/LANGUAGE_SERVERS.md`.
+
 ### Drawings (DXF)
 
 - **Import a DXF drawing** into a project. Its texts, attributes, overridden dimensions and the names of its layers and blocks are found by the
