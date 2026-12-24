@@ -194,6 +194,8 @@ def _write_set(settings: Settings, client: Tools, root: Path, stores: dict[str, 
         with dump.open("xb") as file:
             for block in client.output(settings, "pg_dump", ["--dbname", database, "--format", "custom"]):
                 file.write(block)
+            file.flush()
+            os.fsync(file.fileno())  # as pg_dump does for a file of its own: a set that is called created survives a power failure
         databases.append({"lane": lane, "database": database, "revision": revision, **_entry(root, dump)})
     files, links = [], dict[str, list[str]]()
     for name, source in saved_files(settings, stores, links):

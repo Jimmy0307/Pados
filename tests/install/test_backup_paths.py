@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 
@@ -70,7 +71,10 @@ def test_the_dump_program_never_gets_the_name_of_the_backup_folder(tmp_path: Pat
     monkeypatch.setattr(backup_places, "folders_elsewhere", lambda *_: [])
     folder = tmp_path / "ไทย 한글"
     folder.mkdir()
+    on_disk: list[int] = []
+    monkeypatch.setattr(os, "fsync", lambda number: on_disk.append(os.fstat(number).st_size))
     backup._write_set(Settings(_env_file=None), RecordingTools(), folder, {}, [], None)
+    assert on_disk == [len(b"PGDMP and the rest")]  # whole, and before the set is called created
     assert (folder / "operational.dump").read_bytes() == b"PGDMP and the rest"
     assert RecordingTools.words == ["--dbname", "op", "--format", "custom"]
 
