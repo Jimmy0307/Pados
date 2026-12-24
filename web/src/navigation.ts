@@ -5,7 +5,7 @@ import type { MessageKey } from "./i18n";
 
 export const ALL_PAGES = [
   "today", "board", "timeline", "search", "goals", "chat", "workmap", "decisions", "monitor", "factory", "recovery", "schedules", "research",
-  "product", "workloop", "work", "approvals", "inbox",
+  "product", "workloop", "approvals", "inbox",
   "knowledge", "memory", "obsidian", "providers", "models", "usage",
   "mission", "operations", "resources", "dashboard", "runs", "projects", "database", "system",
   "settings", "integrations", "extensions", "identity", "corpus",
@@ -32,12 +32,12 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     { id: "operations", label: "nav.operations" }, { id: "resources", label: "nav.resources" }] },
   { id: "advanced", label: "nav.group.advanced", folded: true, pages: [
     { id: "mission", label: "nav.mission" }, { id: "dashboard", label: "nav.dashboard" }, { id: "runs", label: "nav.runs" }, { id: "system", label: "nav.system" },
-    { id: "inbox", label: "nav.inbox" }, { id: "approvals", label: "nav.approvals" }, { id: "work", label: "nav.newWork" },
+    { id: "inbox", label: "nav.inbox" }, { id: "approvals", label: "nav.approvals" },
     { id: "projects", label: "nav.registered" }, { id: "database", label: "nav.database" }, { id: "corpus", label: "corpus.surface.operator" }] },
 ];
 
 /** Pages whose calls need this browser's session or the control token (writes, and the /control read projections). */
-export const CONTROL_PAGES: ReadonlySet<Page> = new Set<Page>(["goals", "schedules", "research", "chat", "models", "usage", "workmap", "decisions", "monitor", "factory", "recovery", "product", "workloop", "work",
+export const CONTROL_PAGES: ReadonlySet<Page> = new Set<Page>(["goals", "schedules", "research", "chat", "models", "usage", "workmap", "decisions", "monitor", "factory", "recovery", "product", "workloop",
   "approvals", "knowledge", "memory", "obsidian", "today", "board", "timeline", "search", "providers", "resources", "operations", "settings", "integrations", "extensions"]);
 
 export function pageLabel(page: Page): MessageKey {

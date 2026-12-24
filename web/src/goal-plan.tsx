@@ -9,6 +9,7 @@ import { useFormatDate } from "./i18n/page-locale";
 import { decide } from "./product-api";
 import { RequestKeys } from "./product-flow";
 import { Chip, Section } from "./product-ui";
+import { statusText } from "./status-label";
 import type { GoalClient } from "./work-api";
 import { labelText } from "./work-kinds";
 import type { GoalPage, GoalPlan, LeftOut, PlanStep, Task } from "./work-types";
@@ -42,6 +43,8 @@ export function GoalPlanPanel({ page, client, auth, onPage, onReload, onOpenRun,
     if (openPlan && !window.confirm(t("plan.replace.ask", { version: openPlan.version }))) return;
     if (await send(() => client.submitPlan(preview.digest, keys.for(preview.digest)))) keys.done();
   };
+  // The last run ended without finishing: the next plan is made from what is left, on the same path as any other plan.
+  const broken = latest?.state === "FINISHED" && latest.loop_status !== "COMPLETED" ? latest : null;
   const offer = !goal.closed && (!openPlan || preview.differs_from_plan === true || openPlan.state === "APPROVAL_EXPIRED");
   return <Section title={t("plan.title")} testId="goal-plan">
     <p className="control-muted">{t("plan.detail")}</p>
@@ -50,14 +53,22 @@ export function GoalPlanPanel({ page, client, auth, onPage, onReload, onOpenRun,
       onDecide={(verb) => send(async () => { await decide(auth, latest.approval, verb, ""); return client.read(); })}
       onStart={() => send(() => client.startPlan(latest.id))} onWithdraw={() => send(() => client.withdrawPlan(latest.id))} />}
     {openPlan && preview.differs_from_plan && <p className="work-note" data-testid="plan-differs">{t("plan.differs", { version: openPlan.version })}</p>}
-    {offer && <div data-testid="plan-preview"><h3>{t(latest ? "plan.next" : "plan.preview")}</h3>
+    {offer && <div data-testid="plan-preview"><h3>{t(broken ? "replan.title" : latest ? "plan.next" : "plan.preview")}</h3>
+      {broken && <WhatIsLeft plan={broken} tasks={page.tasks} left={preview.steps.length} />}
       <PlanSteps steps={preview.steps} leftOut={preview.left_out} tasks={page.tasks} />
       {preview.refusal && <p className="work-note" data-testid="plan-refusal">{refusalText(t, preview.refusal)}</p>}
-      <div className="product-actions"><button className="control-button product-primary" type="button" disabled={action.busy || !preview.can_submit} onClick={() => void submit()}>{t(openPlan ? "plan.submitRevision" : "plan.submit")}</button></div></div>}
+      <div className="product-actions"><button className="control-button product-primary" type="button" disabled={action.busy || !preview.can_submit} onClick={() => void submit()}>{t(openPlan ? "plan.submitRevision" : broken ? "replan.submit" : "plan.submit")}</button></div></div>}
     {older.length > 0 && <details className="product-audit"><summary>{t("plan.older", { count: older.length })}</summary>{older.map((plan) => <div key={plan.id} className="work-version">
       <strong>{t("plan.version", { version: plan.version })}</strong> · {codeText(t, "plan.state", plan.state)}{plan.loop_id && <> · <button className="link-button" type="button" onClick={() => onOpenRun(plan.loop_id ?? "")}>{t("map.openRun")}</button></>}
       <PlanSteps steps={plan.steps} leftOut={plan.left_out} tasks={page.tasks} /></div>)}</details>}
   </Section>;
+}
+
+function WhatIsLeft({ plan, tasks, left }: { plan: GoalPlan; tasks: readonly Task[]; left: number }): ReactElement {
+  const t = useT();
+  const inState = (state: string): number => tasks.filter((task) => task.state === state).length;
+  return <div data-testid="replan"><p>{t("replan.detail", { version: plan.version, status: statusText(t, plan.loop_status) })}</p>
+    <p>{t("replan.counts", { done: inState("DONE"), failed: inState("FAILED"), left })}</p></div>;
 }
 
 type PlanCardProps = { plan: GoalPlan; auth: ControlAuth; busy: boolean; onDecide: (verb: "approve" | "reject") => Promise<boolean>; onStart: () => Promise<boolean>; onWithdraw: () => Promise<boolean>; onOpenRun: (loopId: string) => void };

@@ -3,7 +3,7 @@
 import { controlRequest } from "./control-actions";
 import type { ControlAuth } from "./control-auth";
 import type { ProductProject } from "./product-api";
-import type { ImportPreview, LinkTarget, Milestone, PlanFile, PlanningPage, SearchAnswer, TodayView } from "./planning-types";
+import type { ImportPreview, LinkTarget, Milestone, PlanFile, PlanningPage, ProjectGoal, ProjectProgress, SearchAnswer, TextAnswer, TodayView } from "./planning-types";
 import type { GoalPage } from "./work-types";
 
 type Fetcher = typeof fetch | undefined;
@@ -12,9 +12,15 @@ const project = (projectId: string): string => `/control/projects/${id(projectId
 const post = <T>(auth: ControlAuth, path: string, body: unknown, f?: Fetcher): Promise<T> => controlRequest<T>(path, auth, { method: "POST", body: JSON.stringify(body) }, f);
 
 export const todayView = (auth: ControlAuth, day: string, f?: Fetcher): Promise<TodayView> => controlRequest(`/control/today?day=${id(day)}`, auth, {}, f);
+/** ``expected`` is the order on the screen: a newer one is not overwritten. */
+export const orderProjects = (auth: ControlAuth, day: string, order: readonly string[], expected: readonly string[], f?: Fetcher): Promise<TodayView> => post(auth, `/control/project-order?day=${id(day)}`, { order, expected }, f);
+export const projectProgress = (auth: ControlAuth, projectId: string, f?: Fetcher): Promise<{ quiet_days: number; project: ProjectProgress; goals: ProjectGoal[] }> => controlRequest(`${project(projectId)}/progress`, auth, {}, f);
 export const planningPage = (auth: ControlAuth, projectId: string, f?: Fetcher): Promise<PlanningPage> => controlRequest(`${project(projectId)}/planning`, auth, {}, f);
 export const searchAll = (auth: ControlAuth, query: string, projectId: string | null, f?: Fetcher): Promise<SearchAnswer> =>
   controlRequest(`/control/search?q=${id(query)}${projectId ? `&project_id=${id(projectId)}` : ""}`, auth, {}, f);
+/** Inside documents and memory records; nothing above ``ceiling`` is answered, only counted. */
+export const searchText = (auth: ControlAuth, query: string, projectId: string | null, ceiling: string, f?: Fetcher): Promise<TextAnswer> =>
+  controlRequest(`/control/search/text?q=${id(query)}&ceiling=${id(ceiling)}${projectId ? `&project_id=${id(projectId)}` : ""}`, auth, {}, f);
 
 const goal = (projectId: string, goalId: string): string => `${project(projectId)}/goals/${id(goalId)}`;
 export const scheduleGoal = (auth: ControlAuth, projectId: string, goalId: string, start: string | null, due: string | null, revision: number, f?: Fetcher): Promise<GoalPage> =>

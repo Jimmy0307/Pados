@@ -12,6 +12,7 @@ import { listDocuments as listKnowledge, type KnowledgeDocument } from "./knowle
 import { ModelAdvice } from "./model-advice";
 import { listDocuments } from "./product-api";
 import { useLoad } from "./product-load";
+import { statusText } from "./status-label";
 import { Blocked, Empty, Failed, Loading } from "./product-ui";
 
 export type Ask = { question: string; choice: ModelChoice };
@@ -109,7 +110,7 @@ function KnowledgePicker({ auth, projectId, chosen, onChange }: { auth: ControlA
   return <fieldset className="chat-documents" data-testid="chat-knowledge-documents"><legend>{t("chat.context.chooseKnowledge")}</legend>
     {documents.map((item) => { const on = chosen.includes(item.id);
       return <label className="chat-check" key={item.id}><input type="checkbox" checked={on} disabled={!on && chosen.length >= MAX_DOCUMENTS}
-        onChange={() => onChange(on ? chosen.filter((id) => id !== item.id) : [...chosen, item.id])} /> {item.title}{file(item)} · {item.classification}</label>; })}
+        onChange={() => onChange(on ? chosen.filter((id) => id !== item.id) : [...chosen, item.id])} /> {item.title}{file(item)} · {statusText(t, item.classification)}</label>; })}
     {documents.length < total && <button className="control-button" type="button" onClick={() => setPages((now) => now + 1)}>{t("chat.context.more", { shown: documents.length, total })}</button>}</fieldset>;
 }
 
