@@ -164,7 +164,7 @@ test("a result opens its evidence at the anchor, and a proposal stays a proposal
   await open(page, world());
   await page.getByLabel("想找什麼？").fill("方法");
   await page.keyboard.press("Enter");
-  await expect(page.getByText(/僅依關鍵字搜尋（ENGINE_NOT_INSTALLED）/)).toBeVisible();
+  await expect(page.getByText(/僅依關鍵字搜尋。尚未安裝引擎與模型/)).toBeVisible();
   await expect(page.getByText("1 份高於 RESTRICTED 的文件未納入。")).toBeVisible();
   await page.getByTestId("knowledge-hit").getByRole("button", { name: "開啟證據" }).click();
   const evidence = page.getByTestId("knowledge-hit").getByTestId("knowledge-evidence");

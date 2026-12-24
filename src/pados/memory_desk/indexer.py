@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """New and changed memories are read by the local model without anybody pressing a button.
 
-One daemon thread looks every few seconds for texts the model has not read and gives them to ``index_some``, the same
+One daemon thread looks every few seconds for texts the model has not read and gives them to ``read_some``, the same
 batches as the button of the Memory page. It writes search vectors and nothing else. Without the model it does not touch
 the database. It ends with the server; a text that was not reached is read the next time. A project whose texts cannot be
 read is tried again later and later; the other projects do not wait for it.
@@ -19,7 +19,7 @@ from fastapi import FastAPI
 from sqlalchemy.orm import Session
 
 from pados.logging_config import get_logger
-from pados.memory_desk.meaning import index_some, unread_projects
+from pados.memory_desk.meaning import read_some, unread_projects
 from pados.project_knowledge.background import Lifespan
 from pados.project_knowledge.indexing import Embedder
 
@@ -95,14 +95,12 @@ class MemoryIndexer:
         return first
 
     def _read(self, project_id: str) -> str | None:
-        read = -1
+        problem: str | None = None
         while not self._stopping.is_set():
-            state = index_some(self._sessions, project_id, self._embedder)
-            if state["reason"] is not None:
-                return str(state["reason"])
-            if state["indexed"] >= state["total"] or state["indexed"] <= read:
-                return None
-            read = int(state["indexed"])
+            count, found = read_some(self._sessions, project_id, self._embedder)
+            problem = found or problem
+            if not count:
+                return problem
         return None
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -28,6 +29,29 @@ def _picture(text: str, font: str | None = None) -> bytes:
     out = io.BytesIO()
     image.save(out, format="PNG", dpi=(300, 300))
     return out.getvalue()
+
+
+def test_a_photo_is_read() -> None:
+    """Tesseract's library writes a JPEG to a temporary file first; on Windows only its container has a place for it."""
+    out = io.BytesIO()
+    pytest.importorskip("PIL.Image").open(io.BytesIO(_picture("Reservoir pressure 4182 kPa"))).save(out, format="JPEG")
+    assert "4182" in extract(format_of("photo.jpg"), out.getvalue(), _settings("eng")).units[0].text
+
+
+def test_the_engine_may_lie_in_a_folder_of_any_name(tmp_path: Path) -> None:
+    """As with ``PADOS_HOME`` in the profile of a user with a Chinese name."""
+    engine = Path(os.environ["PADOS_TESSERACT"])
+    if os.name != "nt":
+        pytest.skip("copies the engine as it lies on Windows")
+    place = tmp_path / "\u738b\u5c0f\u660e with a blank"
+    (place / "data").mkdir(parents=True)
+    for item in engine.parent.iterdir():
+        if item == engine or item.suffix.lower() == ".dll":
+            shutil.copyfile(item, place / item.name)
+    shutil.copyfile(Path(os.environ["PADOS_TESSDATA"]) / "eng.traineddata", place / "data" / "eng.traineddata")
+    shutil.copytree(Path(os.environ["PADOS_TESSDATA"]) / "configs", place / "data" / "configs")
+    settings = OcrSettings(executable=str(place / engine.name), engine_version="5", tessdata_dir=str(place / "data"), languages=("eng",))
+    assert "4182" in extract(format_of("scan.png"), _picture("Reservoir pressure 4182 kPa"), settings).units[0].text
 
 
 def _scan(picture: bytes) -> bytes:

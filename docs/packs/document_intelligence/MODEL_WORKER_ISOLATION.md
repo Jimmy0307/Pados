@@ -1,9 +1,9 @@
-# Model worker isolation: OS-enforced memory and network limits (candidate; worker stays opt-in)
+# Model worker isolation: OS-enforced memory and network limits
 
-Status: implemented as hardening of the **opt-in** model worker (`model_worker.py`, `worker_isolation.py`). The
-default stays in-process. Nothing in PADOS selects the worker: an operator opts in by passing
-`subprocess_factory(...)` as the engine `factory`, and a test pins that (`test_di_worker_default_off.py`). This
-document is the evidence the owner asked for **before** any default-on proposal. It does not make that proposal.
+Status: hardening of the model worker (`model_worker.py`, `worker_isolation.py`). **Since 2026-12-24 search by meaning runs in
+it** ("The embedding of project knowledge" below). The engines of this pack still default to in-process; an operator opts in by
+passing `subprocess_factory(...)` as the engine `factory`. A test pins that only the search does so
+(`test_di_worker_default_off.py`). The measurements and options below are from the time before.
 
 When the worker is used, OS isolation is on (`os_isolation=True`). Turning it off is only for diagnosis; the RSS
 watchdog alone remains. Any isolation step that cannot be completed fails closed with
@@ -90,11 +90,9 @@ What remains:
   file, the pin and the input are read only afterwards.
 - `RLIMIT_AS` bounds address space, not resident memory, so the watchdog stays the `max_ram_mb` bound. As on
   Windows, an allocation refused inside native code is a closed code that does not name the cap.
-- `RLIMIT_AS` applies to each process, and the worker may still `fork`. The cap therefore does not bound a tree,
-  and a child bypasses it until the watchdog, which sums the whole tree, kills everything. A child inherits the
-  socket filter. Kill on close also signals the worker's whole process group, which reaches re-parented
-  children. A double-forked process that leaves the group is not reached. Denying `fork`/`clone` would also
-  forbid the engine's threads, so this is left to a cgroup (see Headroom).
+- `RLIMIT_AS` applies to each process, so it bounds the worker only because the filter refuses it every new process
+  (2026-12-25): `fork`, `vfork` and a `clone` that is not a thread fail with `EPERM`, `clone3` with `ENOSYS`, after which the
+  C library uses `clone`. Before, a process that forked twice left the group, lived on and held the pipes of PADOS open.
 - The filter is a denylist for the network-reaching calls named above. The filesystem is not confined, so the
   worker can write anything its user can (Landlock is the proposed next step).
 
@@ -159,7 +157,7 @@ capability.
 | Landlock (ABI 4: TCP bind and connect) | Linux, kernel 6.7 or later | none | not implemented | TCP only (no UDP, no Unix). A good next step for **filesystem** confinement |
 | Windows Firewall outbound rule per program | Windows | administrator | not implemented | Rules match an executable path. The worker is `python.exe`, shared with every other Python use, so this needs a dedicated interpreter copy. Brokered traffic (BITS, WinHTTP through other services) is not covered |
 | Windows Filtering Platform filter | Windows | administrator (BFE) | not implemented | strongest host filter, but it needs an installer component and admin |
-| AppContainer (LowBox token, no `internetClient` capabilities) | Windows | **none** | not implemented | Needs (1) a CreateProcess path with `STARTUPINFOEX` and `SECURITY_CAPABILITIES` (`subprocess` cannot pass it; ctypes `CreateProcessW` with our own pipes) and (2) a one-time read and execute ACL grant for the AppContainer SID on the Python installation, the venv and the scratch directory (the per-user Python install here; a Program Files install needs admin once). It also confines file system and object access |
+| AppContainer (LowBox token, no `internetClient` capabilities) | Windows | **none** | not for this worker; document workers use it since 2026-12-24 (`pados.execution.app_container`, with private copies in place of the grant) | Needs (1) a CreateProcess path with `STARTUPINFOEX` and `SECURITY_CAPABILITIES` (`subprocess` cannot pass it; ctypes `CreateProcessW` with our own pipes) and (2) a one-time read and execute ACL grant for the AppContainer SID on the Python installation, the venv and the scratch directory (the per-user Python install here; a Program Files install needs admin once). It also confines file system and object access |
 
 **Recommendation:**
 
@@ -178,32 +176,35 @@ capability.
 **Before any default-on proposal:** Windows network isolation (A or B) is in place, the pin finding above is
 resolved, and the owner accepts the residual table.
 
-## Owner decision: the embedding of project knowledge (OPEN, 2026-12-24)
+## The embedding of project knowledge (in the worker since 2026-12-24)
 
-Search by meaning is now installable (`pados model embedding install`), so more computers will run the embedding model. It
-runs **inside the PADOS process**, as before. It is not contained.
+Search by meaning, over documents and memories, computes in this worker. The model is Snowflake Arctic Embed M v2.0 with ONNX
+Runtime. The change was asked for with this row of the completion matrix (S-21); the open Windows residual is above
+("Network isolation", option C) and in the threat model.
 
-What limits it there, without the worker:
+| Rule | Value |
+| --- | --- |
+| Start | with the first text; the model's hashes are checked in the worker, and the bytes that are hashed are loaded |
+| Memory | ended above 1536 MiB of memory in use; on Windows the kernel refuses more than 2048 MiB; not started when less than 1536 MiB is free |
+| Answer | within 60 seconds, handing the text over included, or the process is ended; a start may take up to 10 minutes, because it reads and hashes the model |
+| Talk | one numbered request, one answer with its number; anything else that the process says ends it and is not kept |
+| Waiting | at most 8 questions and 8 blocks of passages; the next one is told `busy` and search uses words |
+| Idle | ends after 5 minutes without a text |
+| Failures | after 3 with questions within 10 minutes no question starts it until the first of them is 10 minutes old; the same for passages of documents and memories after 6. The two are counted apart |
+| A text that ends it | after a batch that failed each text is tried alone. One that ends the process twice while another text can be read is not given to it again, also after a restart of PADOS. Only its SHA-256 is kept, beside the model (at most 2000), and it goes with the model. The import names it, and the search finds the text by its words |
 
-- The engine (ONNX Runtime, Tokenizers, NumPy) and the model come from pinned addresses and are checked by SHA-256. The
-  engine's files are hashed again before the first import, and the bytes of the model that are loaded are the ones hashed.
-- The model is a graph and a tokenizer file. No Python code of a model is loaded or run.
-- CPU provider only, at most 4 threads and half of the processors, at most 4 windows of 512 tokens at a time, texts of at
-  most 2000 characters, one computation at a time, 120 seconds for each batch.
-- The model is not loaded when less than 1536 MiB is free. A failure is a closed code, and search goes on by keyword.
+Measured on Windows 11 with the real model, one run each, before (in the server) and after (in the worker):
 
-What the worker would add: a memory ceiling that the kernel enforces, a crash of the native code that ends the worker and
-not PADOS, an empty environment, and no socket on Linux.
+| | Before | After |
+| --- | --- | --- |
+| Memory of the server at the end | 966 to 970 MB | 69 MB, and 953 MB in the worker while it runs |
+| First question | 2.1 to 2.4 s | 3.1 s |
+| A question, median | 25 to 27.5 ms | 28.1 ms |
+| 60 passages | 13.6 to 14.1 s | 13.8 s |
+| Vectors | | the same, bit for bit; nothing is indexed again |
 
-What stays open on Windows with the worker: native code inside the worker can still open a socket, or ask another process
-over COM or RPC ("Network isolation", option C). A default-on worker therefore needs the owner's acceptance of that
-residual, or option A or B first.
-
-After the acceptance the change is one argument: `PinnedModels.embedder` in `src/pados/packs/knowledge/provider.py` passes
-`subprocess_factory(...)` as `factory` instead of `_factory(component)`. Three things belong to the same change:
-`test_di_worker_default_off.py`, which pins today's default, has to be changed with the owner's approval; the worker has to
-know the `onnx` engine and find its folder; and the headroom above has to be measured again, because this model needs
-about 1.3 GiB at its peak.
+The largest block (12 texts of 2000 characters) needed 1323 MB of the job's memory. On Linux, vectors were equal to those of
+Windows.
 
 ## Evidence
 
@@ -227,7 +228,7 @@ about 1.3 GiB at its peak.
     With isolation off both are allowed, which shows the OS layer is what blocks them.
 - `tests/packs/document_intelligence/test_di_worker_default_off.py`:
   - the engines default to the in-process factories.
-  - no module under `src/` or `scripts/` references the worker.
+  - under `src/` and `scripts/` only the search by meaning (`packs/knowledge/provider.py`) uses the worker.
   - no Document Intelligence module or model script imports a model-conversion toolchain (Optimum, ONNX, torch,
     transformers, the ONNX Runtime quantization and transformers tools, tf2onnx, OpenVINO, CTranslate2).
   - the fetch script imports the hub client only inside its operator action, which requires `--approve`.

@@ -54,7 +54,7 @@ from pados.project_knowledge.jobs import NewJob
 from pados.project_knowledge.library import Library
 from pados.project_knowledge.relationships import NewRelationship
 from pados.project_knowledge.search import search
-from pados.project_knowledge.tools import OcrSettings
+from pados.project_knowledge.tools import TEXT_REFUSED, OcrSettings
 
 _LOG = get_logger("pados.project_knowledge")
 MAX_ATTEMPTS = 3
@@ -460,11 +460,11 @@ class KnowledgeService:
                 self._import(project, identity, row)
             else:
                 reason = self._embed(project, identity, row["target_document_id"])
-                if reason:
+                if reason and reason != TEXT_REFUSED:
                     raise KnowledgeError("KNOWLEDGE_PROCESSING_FAILED") if reason not in indexing.NO_MODEL else _NoModel(reason)
-                self._finish(identity, "REINDEXED", [])
+                self._finish(identity, "REINDEXED", _not_read(reason))
         except _NoModel as exc:
-            self._finish(identity, "KEYWORD_ONLY", [f"EMBEDDING_UNAVAILABLE:{exc.reason}"])
+            self._finish(identity, "KEYWORD_ONLY", _not_read(exc.reason))
         except KnowledgeError as exc:
             _LOG.info("knowledge.job_failed", job_id=str(identity), error_code=exc.code)
             return exc
@@ -511,8 +511,7 @@ class KnowledgeService:
                 jobs.published(session, identity, document, existed=outcome != "NEW_DOCUMENT", outcome=outcome,
                                warnings=warnings)
         reason = self._embed(project, identity, document)
-        self._finish(identity, outcome,
-                     [*warnings, *([f"EMBEDDING_UNAVAILABLE:{reason}"] if reason else [])])
+        self._finish(identity, outcome, [*warnings, *_not_read(reason)])
         self.staging.discard(identity)
 
     @staticmethod
@@ -524,6 +523,12 @@ class KnowledgeService:
             return again[0], again[1], [*warnings, _AGAIN[again[1]]]
         document, existed = publish(session, project, content, provenance, target, place)
         return document, "NEW_VERSION" if existed else "NEW_DOCUMENT", warnings
+
+
+def _not_read(reason: str | None) -> list[str]:
+    if reason is None:
+        return []
+    return ["PASSAGES_BY_WORDS_ONLY"] if reason == TEXT_REFUSED else [f"EMBEDDING_UNAVAILABLE:{reason}"]
 
 
 _AGAIN = {"READ_AGAIN": "READ_AGAIN", "NEW_VERSION": "READ_DIFFERENTLY"}  # outcome of ``read_again`` to its warning

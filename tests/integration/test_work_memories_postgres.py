@@ -201,6 +201,22 @@ def test_a_model_that_fails_is_reported_and_tried_again_later(session: Session, 
     assert project in unread_projects(session, "test-related")
 
 
+def test_one_text_the_model_cannot_read_does_not_hide_the_older_ones(session: Session, project: str, scope: Scope) -> None:
+    class Picky(Model):
+        def embed(self, texts: Any) -> list[tuple[float, ...]]:
+            if any("poison" in item for item in texts):
+                raise ToolError("LOCAL_MODEL_FAILED")
+            return super().embed(texts)
+
+    older = [remember(session, project, f"Nightly backup {number}", "Runs.") for number in range(3)]
+    remember(session, project, "poison", "Runs.")
+    model = Picky()
+    assert MemoryIndexer(scope, model).look_once() == "LOCAL_MODEL_FAILED"
+    read = session.execute(text("SELECT count(*) FROM memory_text_embeddings e JOIN memory_records m ON m.id = e.memory_id "
+                                "WHERE m.project_id = CAST(:p AS uuid)"), {"p": project}).scalar_one()
+    assert read == len(older) and project in unread_projects(session, model.model)
+
+
 def test_nothing_is_hashed_while_nothing_changes(session: Session, project: str, scope: Scope) -> None:
     """The look every few seconds: a changed text loses its vector (a trigger), so a missing vector says enough."""
     remember(session, project, "Nightly backup", "Runs at ten.")

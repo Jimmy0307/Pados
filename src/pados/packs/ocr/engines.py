@@ -35,6 +35,7 @@ binding failures surface only as closed codes raised without exception chaining 
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from importlib.util import find_spec
@@ -59,6 +60,7 @@ from pados.execution.bounded_process import (
     BoundedRunError,
     ProcessBudget,
     RunFailure,
+    readable_engine,
     run_bounded,
 )
 from pados.packs.ocr._isolated import (
@@ -174,15 +176,35 @@ def tesseract_argv(config: TesseractConfig, languages: Sequence[str]) -> list[st
     """Fixed argv: image on stdin, TSV on stdout, page segmentation 3; nothing comes from the document."""
     if not languages or any(not re.fullmatch(r"[a-z]{3}(_[a-z]{3,4})?", code) for code in languages):
         raise CapabilityAdapterError("LANGUAGE_UNSUPPORTED")
-    argv = [str(config.executable), "stdin", "stdout", "-l", "+".join(languages), "--psm", "3"]
-    if config.tessdata_dir is not None:
-        argv += ["--tessdata-dir", str(config.tessdata_dir)]
-    return [*argv, "tsv"]
+    return _argv(str(config.executable), None if config.tessdata_dir is None else str(config.tessdata_dir), languages)
+
+
+def _argv(program: str, data: str | None, languages: Sequence[str]) -> list[str]:
+    return [program, "stdin", "stdout", "-l", "+".join(languages), "--psm", "3",
+            *(("--tessdata-dir", data) if data is not None else ()), "tsv"]
 
 
 def tesseract_environment() -> dict[str, str]:
     """Minimal environment: no inherited variables (and so no credentials), single-threaded for replay."""
     return {"OMP_THREAD_LIMIT": "1", "LC_ALL": "C"}
+
+
+def run_tesseract(config: TesseractConfig, languages: Sequence[str], image: bytes) -> BoundedRun:
+    """Recognize one image under the configured budget; raises ``BoundedRunError``.
+
+    On Windows the engine runs in an AppContainer, from copies of the program and of the wanted language data. The data
+    is named relative to the program: Tesseract cannot open every folder name (a Chinese user name on an English
+    Windows), and the copies lie in the user's profile."""
+    argv = tesseract_argv(config, languages)
+    if sys.platform == "win32":
+        argv = _contained_tesseract(config, languages)
+    return run_bounded(argv, stdin=image, env=tesseract_environment(), budget=config.budget, confined=True)
+
+
+def _contained_tesseract(config: TesseractConfig, languages: Sequence[str]) -> list[str]:
+    program, words = readable_engine(config.executable, config.tessdata_dir or config.executable.parent / "tessdata",
+                                     [f"{code}.traineddata" for code in languages], ("configs", "tessconfigs"))
+    return _argv(str(program), f"../{words.name}", languages)
 
 
 def _tsv_numbers(fields: Sequence[str]) -> tuple[tuple[int, ...], tuple[float, ...]] | None:
@@ -250,15 +272,14 @@ class TesseractCliAdapter(OcrStageAdapter):
         if source.media_type not in IMAGE_MEDIA_TYPES:
             raise CapabilityAdapterError("MEDIA_TYPE_UNSUPPORTED")  # PDFs need rasterization first
         manifest = read_manifest(request, context, source)
-        argv = tesseract_argv(config, tesseract_languages(params.language_hints))
+        languages = tesseract_languages(params.language_hints)
         budget = config.budget
         if source.size_bytes > budget.max_input_bytes:
             raise CapabilityAdapterError(OCR_SOURCE_TOO_LARGE)
         failure: RunFailure | None = None
         completed: BoundedRun | None = None
         try:
-            completed = run_bounded(argv, stdin=context.artifacts.get(source), env=tesseract_environment(),
-                                    budget=budget)
+            completed = run_tesseract(config, languages, context.artifacts.get(source))
         except BoundedRunError as exc:
             failure = exc.reason
         if failure is not None or completed is None:  # raised outside the handler: no chained context

@@ -31,8 +31,9 @@ class MeasurementStart(_Body):
 
 class RegistrationStart(_Body):
     profile_id: str = Field(pattern=r"^mcp-[0-9a-f]{8,64}$")
-    # The earlier permission the person was shown and confirmed: for how many projects this model may be used again.
-    confirmed_permission: str = Field(default="0", pattern=r"^(0|[1-9][0-9]{0,5}|ALL)$")
+    # The earlier permission the person was shown and confirmed (``earlier_permission_id``): none, all projects, or
+    # the digest of exactly the projects in which this model may be used again.
+    confirmed_permission: str = Field(default="0", pattern=r"^(0|ALL|[0-9a-f]{16})$")
 
 
 class Revocation(_Body):

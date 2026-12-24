@@ -11,10 +11,13 @@ from __future__ import annotations
 import hashlib
 import itertools
 import sys
+import time
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+import psutil
 
 _HERE = Path(__file__).resolve()
 sys.path.insert(0, str(_HERE.parents[2] / "pipeline"))
@@ -205,3 +208,17 @@ def workbench(tmp_path: Path, *, live: bool = False, cross_fails: bool = False, 
 
 
 __all__ = ["corpus", "SCORED_CONTRACT", "Workbench", "workbench", "live_models_present", "PROJECT"]
+
+
+def ended(pid: int, within: float = 5.0) -> bool:
+    """A process that ends can disappear between two looks at it, or wait for its parent to collect it."""
+    until = time.monotonic() + within
+    while True:
+        try:
+            if psutil.Process(pid).status() == psutil.STATUS_ZOMBIE:
+                return True
+        except psutil.NoSuchProcess:
+            return True
+        if time.monotonic() > until:
+            return False
+        time.sleep(0.05)

@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Default-off invariant: the model worker runs only when an operator explicitly opts in, and nothing converts a
-model automatically.
+"""Default-off invariant for this pack's engines: the model worker runs only when an operator explicitly opts in, and
+nothing converts a model automatically. The search by meaning of the product is the one user of the worker (DI-1, 2026-12-24).
 
 The only opt-in switch is the engine ``factory``: ``PinnedTextEmbedder`` / ``PinnedCrossEncoder`` default to the
 in-process FastEmbed factories, and the worker is used only when a caller passes ``subprocess_factory(...)``.
-No PADOS module or operator script does that, and the governed Document Intelligence workflow starts no process.
+Only the knowledge pack does that, for the model of the search, and the governed Document Intelligence workflow starts no process.
 No module imports a model-conversion toolchain; the operator's fetch script downloads only pinned files.
 """
 from __future__ import annotations
@@ -55,7 +55,7 @@ def test_the_engines_default_to_the_in_process_factories() -> None:
         assert parameters["private_copy"].default is False
 
 
-def test_no_pados_module_or_operator_script_opts_into_the_worker() -> None:
+def test_only_the_search_by_meaning_uses_the_worker() -> None:
     worker = REPO / "src" / "pados" / "packs" / "document_intelligence" / "model_worker.py"
     offenders = []
     for path in _python_files("src", "scripts"):
@@ -66,7 +66,7 @@ def test_no_pados_module_or_operator_script_opts_into_the_worker() -> None:
         used |= {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
         if any(name.startswith(WORKER_MODULE) for name in _imports(tree)) or used & WORKER_NAMES:
             offenders.append(path.relative_to(REPO).as_posix())
-    assert offenders == []
+    assert offenders == ["src/pados/packs/knowledge/provider.py"]
 
 
 def test_no_module_imports_a_model_conversion_toolchain() -> None:

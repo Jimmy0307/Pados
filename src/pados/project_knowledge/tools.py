@@ -23,6 +23,7 @@ DISTRIBUTION: Final = "pados"
 NOT_INSTALLED: Final = "KNOWLEDGE_TOOLS_NOT_INSTALLED"
 REFUSED: Final = "KNOWLEDGE_TOOLS_REFUSED"
 PORT_CODES: Final = frozenset({NOT_INSTALLED, REFUSED})
+TEXT_REFUSED: Final = "MODEL_WORKER_TEXT_REFUSED"  # the search model ends at this text, so it is found by its words only
 OCR_NOT_INSTALLED: Final = "OCR_ENGINE_NOT_INSTALLED"
 
 

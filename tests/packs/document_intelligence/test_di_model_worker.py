@@ -14,9 +14,8 @@ import os
 import stat
 from pathlib import Path
 
-import psutil
 import pytest
-from di_support import live_models_present
+from di_support import ended, live_models_present
 
 from pados.packs.document_intelligence.local_models import (
     EngineIdentity,
@@ -111,6 +110,10 @@ def test_the_worker_embeds_through_the_unchanged_engine_contract(tmp_path: Path)
         engine.close()
 
 
+def test_removing_a_copy_that_is_already_gone_is_quiet(tmp_path: Path) -> None:
+    discard(tmp_path / "gone")  # at the end of the program two cleanups may both come here
+
+
 def test_a_missed_deadline_kills_the_worker_and_the_next_call_recovers(tmp_path: Path) -> None:
     pin, root = _pin(tmp_path, timeout_seconds=3.0)
     backend = SubprocessModelBackend(pin, root, engine="hashing-test-engine", deadline=1.0)
@@ -119,7 +122,7 @@ def test_a_missed_deadline_kills_the_worker_and_the_next_call_recovers(tmp_path:
         with pytest.raises(LocalModelError) as excinfo:
             backend.embed(["__sleep__:30"], batch_size=1)
         assert excinfo.value.code == "LOCAL_MODEL_TIMEOUT"
-        assert pid is not None and not psutil.pid_exists(pid) or psutil.Process(pid).status() == "zombie"
+        assert pid is not None and ended(pid)
         assert len(backend.embed(["again"], batch_size=1)) == 1  # a fresh worker
         assert backend.worker_pid != pid
     finally:
@@ -163,7 +166,7 @@ def test_close_removes_the_process_and_the_private_copy(tmp_path: Path) -> None:
     pid, copy = backend.worker_pid, backend.model_dir
     backend.close()
     assert copy is not None and not copy.exists()
-    assert pid is not None and (not psutil.pid_exists(pid) or psutil.Process(pid).status() == "zombie")
+    assert pid is not None and ended(pid)
 
 
 def test_an_unknown_engine_is_refused(tmp_path: Path) -> None:

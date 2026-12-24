@@ -103,7 +103,7 @@ def isolated_pdf(operation: str, payload: bytes, request: Mapping[str, Any], *,
     run: BoundedRun | None = None
     try:
         run = run_bounded(pdf_worker_command(budget), stdin=header + b"\n" + payload, env=minimal_environment(),
-                          budget=budget, self_limiting=True)
+                          budget=budget, self_limiting=True, confined=True)
     except BoundedRunError as exc:
         code = _PARSE_CODES[exc.reason]
     if run is None or code is not None:
@@ -145,6 +145,9 @@ def binding_worker_command(target: str, budget: ProcessBudget) -> list[str]:
 def isolated_binding(target: str, payload: bytes, request: Mapping[str, Any], *, env: Mapping[str, str],
                      budget: ProcessBudget, codes: frozenset[str]) -> dict[str, Any]:
     """Run an operator engine binding (``module:function``) in the binding worker under ``budget``.
+
+    The binding is a program of the operator that may need its own files, a GPU or a server, so it is the one child that
+    is not ``confined``: on Windows it keeps the Job Object and the Low integrity only.
 
     Returns the binding's validated JSON object (the caller validates it as ``ocr.engine-result/v1``)
     or raises a closed code: the run failures above, ``ENGINE_BUDGET_EXCEEDED`` (MemoryError in the

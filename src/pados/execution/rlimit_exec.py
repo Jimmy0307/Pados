@@ -55,12 +55,14 @@ EXIT_EXEC_FAILED = 118  # the launcher could not exec the configured binary
 EXIT_EXECUTABLE_REFUSED = 119  # the configured binary failed re-validation in the launcher
 LIMITS_PREFIX = "pados-rlimits/2:"
 _TOKEN = re.compile(r"pados-rlimits/2:as=([0-9]{1,12}),cpu=([0-9]{1,4}),fsize=0,nofile=([0-9]{1,5}),core=0,"
-                    r"nproc=0")
+                    r"parent=[0-9]{1,10},nproc=0")
+_PARENT = re.compile(r",parent=([0-9]{1,10})(?:,|$)")
 _MAX_ARGS = 64
 _MAX_ARG_CHARS = 4096
 CAP_SYS_ADMIN = 21
 CAP_SYS_RESOURCE = 24
 _CAPABILITY_SETS = ("CapEff", "CapPrm", "CapAmb")  # effective, permitted (can be raised), ambient (kept on exec)
+_PR_SET_PDEATHSIG, _PR_GET_PDEATHSIG, _SIGKILL = 1, 2, 9
 _PR_SET_NO_NEW_PRIVS, _PR_GET_NO_NEW_PRIVS = 38, 39
 
 
@@ -79,9 +81,9 @@ def job_limits(limits: Limits) -> windows_job.JobLimits:
 
 
 def encode_limits(limits: Limits) -> str:
-    """The one argv token a child parses (fixed field order; nothing optional)."""
+    """The one argv token a child parses (fixed field order; nothing optional). It names this process as the parent."""
     return (f"{LIMITS_PREFIX}as={limits.memory_bytes},cpu={limits.cpu_seconds},fsize=0,"
-            f"nofile={limits.max_open_files},core=0,nproc=0")
+            f"nofile={limits.max_open_files},core=0,parent={os.getpid()},nproc=0")
 
 
 def parse_limits(value: str) -> Limits | None:
@@ -314,14 +316,32 @@ else:
             return False
 
 
+def end_with_parent(stated: str) -> bool:
+    """Linux: the kernel kills this process when the thread that started it ends, so a killed PADOS leaves no worker behind that
+    nobody watches. A parent that ended before this call sends nothing any more; then another process than the one named in
+    the limits is the parent now, and this one does not go on. The setting survives the exec of an engine. Windows: closing the job does it. Elsewhere nothing does."""
+    if not sys.platform.startswith("linux"):
+        return True
+    import ctypes  # in the child only
+
+    named = _PARENT.search(stated)
+    try:
+        libc, found = ctypes.CDLL(None, use_errno=True), ctypes.c_int()
+        return bool(libc.prctl(_PR_SET_PDEATHSIG, _SIGKILL, 0, 0, 0) == 0
+                    and libc.prctl(_PR_GET_PDEATHSIG, ctypes.byref(found), 0, 0, 0) == 0 and found.value == _SIGKILL
+                    and named is not None and int(named[1]) in (os.getppid(), os.getpid()))  # its own: nothing was started
+    except (OSError, AttributeError):
+        return False
+
+
 def enter_limits(argv: Sequence[str]) -> bool:
     """A child's first action: ``argv`` must be exactly one limits token, the process must be
-    unprivileged, every limit must apply, and (Linux) no-new-privileges must be set."""
+    unprivileged, every limit must apply, and (Linux) no-new-privileges and the end with the parent must be set."""
     if len(argv) != 1:
         return False
     limits = parse_limits(argv[0])
     return (limits is not None and privilege_refusal() is None and apply_limits(limits)
-            and lock_privileges())
+            and lock_privileges() and end_with_parent(argv[0]))
 
 
 def launcher_argv(limits: Limits, command: Sequence[str]) -> list[str]:

@@ -8,6 +8,7 @@ reported as interrupted later, when it can be tried again.
 """
 from __future__ import annotations
 
+import sys
 import threading
 import time
 from collections import deque
@@ -107,11 +108,20 @@ class Heartbeat:
                     return
 
 
+def _forget_documents() -> None:
+    """Remove what document readers of a killed PADOS left. A file of theirs may hold text of a document."""
+    if sys.platform == "win32":
+        from pados.execution.app_container import clear_leftovers
+
+        threading.Thread(target=clear_leftovers, name="pados-reader-leftovers", daemon=True).start()
+
+
 def knowledge_lifespan(inner: Lifespan | None) -> Lifespan:
     """Stop the imports when the server stops (``register_knowledge_routes`` names the service)."""
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        _forget_documents()
         async with inner(app) if inner is not None else nullcontext():
             try:
                 yield

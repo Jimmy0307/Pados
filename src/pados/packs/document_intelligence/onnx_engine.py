@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """A small text embedder over ONNX Runtime and Tokenizers, for pins with a ``TextRecipe``.
 
-It exists because FastEmbed does not know the multilingual model and would bring some 25 more packages. The engine runs
-inside the PADOS process (the contained model worker is an owner decision, see MODEL_WORKER_ISOLATION.md), so it keeps
-what can go wrong small:
+It exists because FastEmbed does not know the multilingual model and would bring some 25 more packages. In the
+product it runs in the model worker (``model_worker``, MODEL_WORKER_ISOLATION.md); what can go wrong is kept small anyway:
 
 * **The hashed bytes are the loaded bytes.** Each pinned file is read once, checked against size and SHA-256, and that
   buffer is given to the engine. Nobody can exchange a file between check and load.

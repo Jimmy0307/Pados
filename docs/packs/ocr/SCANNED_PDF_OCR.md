@@ -1,7 +1,7 @@
 # Scanned-PDF OCR: assessment, candidate and first live execution (DI-4)
 
 Status: **candidate, not wired into a template.** One live execution has succeeded, on clean synthetic renders
-(details below). Real-scan quality is NOT_VALIDATED. Windows containment exists (R19-3), but no live Tesseract run was made there.
+(details below). Real-scan quality is NOT_VALIDATED. On Windows it runs in an AppContainer; there only synthetic pages were tried (2026-12-24).
 
 ## What was missing
 

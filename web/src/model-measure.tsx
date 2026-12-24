@@ -87,17 +87,19 @@ export function MeasureProgress({ item }: { item: Measurement }): ReactElement {
 export function StepActions({ row, desk }: { row: ModelRow; desk: MeasureDesk }): ReactElement | null {
   const t = useT();
   const [asked, setAsked] = useState(false);
+  const [askedToRegister, setAskedToRegister] = useState(false);
   const { step, profile_id: profileId } = row.next;
   if (step === "AUTHORIZE") return <p className="control-muted" data-testid="authorize-why">{t("measure.authorize.why")}</p>;
   if (step !== "MEASURE" && step !== "REGISTER") return null;
   if (!desk.operator) return <p className="control-muted">{t("measure.operatorOnly")}</p>;
   if (step === "REGISTER") {
     const earlier = row.next.earlier_permission ?? "0";
+    const register = (): void => { setAskedToRegister(false); if (profileId) desk.register(profileId, row.next.earlier_permission_id ?? "0"); };
     if (!profileId) return null;
-    if (!asked) return <button className="control-button product-primary" type="button" disabled={desk.busy} onClick={() => earlier === "0" ? desk.register(profileId, earlier) : setAsked(true)}>{t("measure.register")}</button>;
+    if (earlier === "0" || !askedToRegister) return <button className="control-button product-primary" type="button" disabled={desk.busy} onClick={() => earlier === "0" ? register() : setAskedToRegister(true)}>{t("measure.register")}</button>;
     return <div className="product-waiting" data-testid="earlier-permission"><p>{t(permissionKey(earlier, "measure.register.earlier"), { count: earlier })}</p><div className="product-actions">
-      <button className="control-button product-primary" type="button" disabled={desk.busy} onClick={() => { setAsked(false); desk.register(profileId, earlier); }}>{t("measure.register.now")}</button>
-      <button className="control-button" type="button" onClick={() => setAsked(false)}>{t("cloud.close")}</button></div></div>;
+      <button className="control-button product-primary" type="button" disabled={desk.busy} onClick={register}>{t("measure.register.now")}</button>
+      <button className="control-button" type="button" onClick={() => setAskedToRegister(false)}>{t("cloud.close")}</button></div></div>;
   }
   if (!asked) return <button className="control-button product-primary" type="button" disabled={desk.busy || desk.running} onClick={() => setAsked(true)}>{t("measure.start")}</button>;
   return <div className="product-waiting"><p>{t("measure.confirm")}</p><div className="product-actions">

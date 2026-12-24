@@ -76,6 +76,7 @@ def test_an_installation_has_a_place_for_its_machines(tmp_path: Path, monkeypatc
     config = tmp_path / "pados.env"
     config.write_text("", encoding="utf-8")
     monkeypatch.setenv("PADOS_CONFIG_FILE", str(config))
+    monkeypatch.setenv("PADOS_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("PADOS_PROVIDERS_SETUP", str(tmp_path / "local" / "providers.json"))
     get_settings.cache_clear()
     result = CliRunner().invoke(app, ["machine", "list", "--json"])

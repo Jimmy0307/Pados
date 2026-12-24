@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import json
 import os
+import runpy
+import shutil
 import subprocess
 import sys
 import threading
@@ -17,7 +19,8 @@ from uuid import uuid4
 import pytest
 from test_sandbox import _inside, _said, sandbox, toolchain  # noqa: F401  (fixtures)
 
-from pados.dev_factory.sandbox import Sandbox
+from pados.dev_factory.sandbox import Limits, Sandbox
+from pados.execution import app_container
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows interfaces")
 
@@ -105,3 +108,46 @@ def test_no_other_windows_interface_leads_out(sandbox: Sandbox, tmp_path: Path) 
             winreg.OpenKey(winreg.HKEY_CURRENT_USER, key)
         _remove_traces(key, mark)
     assert {name for name, value in inside.items() if value == "OPEN"} == set(), {"outside": outside, "inside": inside}
+
+
+def test_a_check_sees_no_screen_no_window_and_no_clipboard_and_finds_no_way_back(sandbox: Sandbox, tmp_path: Path) -> None:  # noqa: F811
+    """The control, that these tries succeed outside, is in ``tests/unit/test_contained_screen.py``."""
+    tries = runpy.run_path(str(Path(__file__).parents[1] / "unit" / "screen_tries.py"))["TRIES"]
+    told = _said(_inside(sandbox, tmp_path, tries))
+    assert [name for name, reached in told.items() if reached] == []
+
+
+TOOLS = """
+import json, os, subprocess, sys
+found = {}
+for name, command in json.loads(sys.argv[1]).items():
+    try:
+        done = subprocess.run(command, capture_output=True, timeout=25)
+        found[name] = [done.returncode, done.stdout.decode("utf-8", "replace").strip()[:60]]
+    except OSError as error: found[name] = [type(error).__name__, ""]
+print(json.dumps(found))
+"""
+
+
+def test_the_tools_of_a_check_start_as_they_do_on_the_desktop_of_the_person(sandbox: Sandbox, tmp_path: Path,  # noqa: F811
+                                                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    wanted = {"python": [sandbox.toolchain.python, "-I", "-c", "print(6 * 7)"], "cmd": ["cmd.exe", "/c", "echo 42"],
+              "powershell": [app_container.system("System32", "WindowsPowerShell", "v1.0", "powershell.exe"), "-NoProfile", "-Command", "6 * 7"]}
+    node, git = shutil.which("node"), shutil.which("git")
+    if git:
+        wanted["git"] = [git, "--version"]
+    tree = tmp_path / "exports" / "tools" / "tree"
+    sandbox.prepare_tree(tree)
+    (tree / "code.py").write_text(TOOLS, encoding="utf-8")
+    if node:  # a copy, because the one of the person may be in their profile, which a check can not read
+        shutil.copyfile(node, tree / "node.exe")
+        wanted["node"] = [str(tree / "node.exe"), "-p", "6 * 7"]
+
+    def started() -> dict[str, list[object]]:
+        return dict(_said(sandbox.run([sandbox.toolchain.python, "-I", "code.py", json.dumps(wanted)], tree, limits=Limits(), timeout=120)))
+
+    apart = started()
+    monkeypatch.setattr(app_container, "private_desktop", lambda: None)
+    print(apart)
+    assert apart == started()
+    assert {apart[name][0] for name in ("python", "cmd", *(["node"] if node else []))} == {0}

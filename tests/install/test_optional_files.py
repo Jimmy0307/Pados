@@ -122,6 +122,6 @@ def test_every_place_that_asks_for_the_folder_of_an_installation_is_known() -> N
         "install/desktop.py", "install/data_work.py",  # the launcher of an installation, and its work on its own databases
         "identity/cli.py",  # reads the control token of an installation when the checkout has none; writes nothing
         "packs/document_intelligence/local_models.py",  # reads the owner's own models; writes nothing
-        "dev_factory/sandbox/leftover.py", "dev_factory/sandbox/windows.py",  # the folders of Windows for its sandbox
+        "execution/app_container.py", "execution/container_leftovers.py", "dev_factory/sandbox/windows.py",  # the folders of Windows for a container
         "dev_factory/pull_request.py", "product_loop/codex_provider.py", "capability_loop/mcp_stdio.py",  # names of variables for a child
     }
