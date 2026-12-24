@@ -1,6 +1,7 @@
 # P0: "pythonw.exe - Bad Image", 0xc000007b, in the Windows setup acceptance (2026-12-24)
 
-Status: cause proved, fixed. The proof on this computer is in the last section. The run on a second, clean Windows is open.
+Status: cause proved, changed. **The full acceptance is open**: no run has passed all steps yet. It stays open until a passing run is in
+the table "The complete acceptance runs" with its commit. The run on a second, clean Windows is open, too.
 
 ## What happened
 
@@ -167,7 +168,7 @@ It closed the points above and named four smaller ones. All are changed, each wi
 | bbab76a | failed at step 12 | product: a process was still there after the limit (above) |
 | 8324c50 | failed at step 6 | test program: two threads shared the answers of `psutil` (above) |
 | 639fb3a | failed at step 1 | test program: it had the names of the newest migrations fixed. It now reads them from the package |
-| 26be59d | failed at step 18 of 25 | test program: "every kind of damage through every door" stops PADOS and left it stopped, and the next step asked the server |
+| 26be59d | failed at step 18 of 24 | test program: "every kind of damage through every door" stops PADOS and left it stopped, and the next step asked the server |
 
 So the steps after "every kind of damage through every door" had never run in this order, and everything that was said about them before
 rested on the single tests of `tests/release_supply_chain`, not on the acceptance. These steps are: damage in the copy in the data folder,
@@ -213,3 +214,5 @@ part of it that goes on running could damage the exchange of the files.
   program of the same account can make one.
 
 ## Proof
+
+None yet: no complete run has passed. The hashes and the result of every step are entered here from the first run that does.

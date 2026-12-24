@@ -32,7 +32,9 @@
 - The setup refuses a folder whose name the database cannot read on this Windows, before it changes anything.
 - A backup without encryption, and so the backup inside `pados update`, also works in a folder whose name has letters outside the code page
   of Windows. `pg_dump` could not open its file there.
-- The uninstaller of a second installation that shares its data with another one stops PADOS first, instead of refusing.
+- The uninstaller of a second installation that shares its data with another one stops PADOS first, instead of refusing, and says so.
+- After an interrupted setup whose exchange cannot be taken back, `check` names the damage and `stop` works, instead of "a setup is at work".
+- `pados key reset` also revokes keys that were written into `remote.json`, and says so when that file cannot be read.
 - `install.txt` that was cut short no longer makes PADOS start with another data folder. Every refusal of the setup is in its log.
 - The uninstaller says when a part of the program could not be deleted (exit code 2) and can be repeated.
 - The command line checks the copy of the program in the data folder before each command and makes a damaged one again.
