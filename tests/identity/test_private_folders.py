@@ -21,14 +21,6 @@ WINDOWS_ONLY = pytest.mark.skipif(sys.platform != "win32", reason="access lists 
 POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="modes exist on POSIX only")
 
 
-def _elevated() -> bool:
-    if sys.platform != "win32":
-        return False
-    import ctypes
-
-    return bool(ctypes.windll.shell32.IsUserAnAdmin())
-
-
 def _entries(path: Path) -> list[tuple[str, str, str]]:
     from pados.identity.private_folders import access_list
 
@@ -201,18 +193,6 @@ def test_a_repair_reaches_what_is_inside(tmp_path: Path) -> None:
     private_folders._give_to_account(folder)
     for path in (folder, folder / "file"):
         assert {sid for _, _, sid in _entries(path)} == {_user(), "SY", "BA"}
-
-
-@WINDOWS_ONLY
-@pytest.mark.skipif(not _elevated(), reason="needs a process with administrator rights; the hosted Windows runner has them")
-def test_an_elevated_run_repairs_what_an_earlier_one_left(tmp_path: Path) -> None:
-    make_private_folder(tmp_path / "home")
-    old = tmp_path / "home" / "backups"
-    old.mkdir(mode=0o700)
-    if not private_folders.access_list(old).startswith("O:BA"):
-        pytest.skip("on this Windows the account and not the group owns what an elevated program makes")
-    assert closed_folders(tmp_path / "home", repair=True) == []
-    assert _user() in {sid for _, _, sid in _entries(old)}
 
 
 @WINDOWS_ONLY

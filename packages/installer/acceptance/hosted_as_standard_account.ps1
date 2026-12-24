@@ -30,4 +30,6 @@ while (-not $child.HasExited -and (Get-Date) -lt $until) {
 Start-Sleep -Seconds 2
 Show-NewLines
 if (-not (Test-Path "$out\code.txt")) { throw 'the acceptance gave no exit code' }
-exit [int](Get-Content "$out\code.txt")
+$answer = "$(Get-Content "$out\code.txt" -Raw)".Trim()
+if ($answer -notmatch '^\d+$') { throw "the acceptance gave no exit code: '$answer'" }  # [int]'' would be 0
+exit [int]$answer

@@ -29,7 +29,7 @@ try {
     if ($administrator) { throw 'this account has administrator rights' }
 
     # cmd writes the bytes of Python as they are; PowerShell would change them.
-    $line = "`"`"$python`" packages\installer\acceptance\run.py --packages dist-npm --work `"$work`" --limit 80" +
+    $line = "`"`"$python`" packages\installer\acceptance\run.py --hosted --packages dist-npm --work `"$work`" --limit 80" +
         " --evidence dist-installer\acceptance-evidence.json --setup `"$setup`" --zip `"$zip`" >> `"$Out\said.txt`" 2>&1`""
     & "$env:SystemRoot\System32\cmd.exe" /d /s /c $line
     $code = $LASTEXITCODE

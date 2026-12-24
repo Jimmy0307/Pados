@@ -40,5 +40,7 @@ def test_the_windows_job_has_the_tools_before_the_tests_and_counts_them() -> Non
                             for name in ("hosted_as_standard_account.ps1", "hosted_run.ps1", "run.py"))
     assert "run: ./packages/installer/acceptance/hosted_as_standard_account.ps1" in job
     assert "$env:RUNNER_TEMP 'standard-account'" in account and "'hosted_run.ps1'" in account and "exit [int]" in account
+    assert "'^\\d+$') { throw" in account, "an empty file is no success"
+    assert "run.py --hosted " in inside and "check(not self.hosted" in run, "what cannot be tried there is a failure there"
     assert "acceptance\\run.py" in inside and f'Copy-Item "$work\\{folder}" "$Out\\logs"' in inside
     assert f'self.work / "{folder}"' in run

@@ -156,6 +156,7 @@ class Run:
         self.program, self.home, self.backups = self.root / "Program Files", self.root / "home", self.root / "backups"
         self.browser = Browser()
         self.setups: dict[str, Path] = {}
+        self.hosted: bool = options.hosted
         self.given = (options.setup and options.setup.resolve(), options.zip and options.zip.resolve())
         self.others: Path | None = options.variants and options.variants.resolve()
         self.portable = Path()
@@ -265,6 +266,7 @@ class Run:
         try:
             open_to_all.mkdir()
         except OSError as error:
+            check(not self.hosted, f"on the hosted computer {open_to_all.parent} can be written: {type(error).__name__}")
             return f"not tried: {type(error).__name__}"
         try:
             check(self.install("older", f"/D={open_to_all / 'PADOS'}") == 2, "a folder that others can change is refused")
@@ -471,6 +473,7 @@ def main() -> int:
     parser.add_argument("--variants", type=Path, help="take the older and the broken version from the work folder of another run")
     parser.add_argument("--folder", default=" 驗收", help="end of the name of the test folder: blanks, Chinese or nothing")
     parser.add_argument("--limit", type=float, help="minutes; the run then keeps its logs and ends, before a workflow ends it")
+    parser.add_argument("--hosted", action="store_true", help="a disposable computer: what cannot be tried there fails the run")
     options = parser.parse_args()
     work = options.work.resolve()
     work.mkdir(parents=True, exist_ok=True)

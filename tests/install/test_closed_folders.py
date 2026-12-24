@@ -2,8 +2,8 @@
 """``FOLDER_OF_ADMINISTRATORS``: from the refusal, on the way that PADOS advises, to a start that works.
 
 A process without administrator rights cannot make a folder of the administrators, but it can take its own right away. The one start
-as administrator is then this very program that also takes such a folder for one of theirs; everything else is real. Where the tests
-run as administrator (the hosted runner) the folder is a real one."""
+as administrator is then this very program that also takes such a folder for one of theirs; everything else is real. The real
+folders are in test_folders_of_administrators.py, for the hosted runner."""
 from __future__ import annotations
 
 import argparse
@@ -36,7 +36,6 @@ def _elevated() -> bool:
 
 
 NORMAL = pytest.mark.skipif(_elevated(), reason="an administrator can open the folder")
-ELEVATED = pytest.mark.skipif(not _elevated(), reason="needs administrator rights; the hosted Windows runner has them")
 
 
 def _icacls(folder: Path, *what: str) -> None:
@@ -130,20 +129,6 @@ def test_the_command_line_repairs_it_in_the_same_way(program: FakeProgram, close
         "private_folders._is_of_administrators = lambda sddl: '(A;OICI;FA;;;BA)' in sddl\n", encoding="ascii")
     assert _pados(home, tmp_path / "rights", "up")["code"] != CODE
     assert _pados(home, None, command)["code"] != CODE and os.listdir(folder) == []
-
-
-@ELEVATED
-def test_a_real_folder_of_administrators_is_repaired_by_the_start(program: FakeProgram) -> None:
-    home = _installed(program, "a", "a")
-    folder = home / "backups"
-    folder.rmdir()
-    folder.mkdir(mode=0o700)
-    _icacls(folder, "/setowner", ADMINISTRATORS)
-    assert private_folders._is_of_administrators(private_folders.access_list(folder)), private_folders.access_list(folder)
-    assert desktop.cmd_start(program, _options())["status"] == "RUNNING"
-    from pados.identity.fs_security import current_user_sid
-
-    assert f"(A;OICI;FA;;;{current_user_sid()})" in private_folders.access_list(folder)
 
 
 def test_everybody_gives_the_same_advice(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
