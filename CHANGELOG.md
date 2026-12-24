@@ -44,6 +44,8 @@
   free GPU, with progress and cancel. Authorizing stays a command of a person at a terminal; the page says why. If exactly this
   model was authorized before, the page says for how many projects and asks before it registers.
 - **Changed:** `pados exclusive run` is refused with `MEASUREMENT_HOLDS_GPU` while a model is being measured. The measurement goes on.
+- **Fixed (Linux and macOS):** a program that Exclusive Inference Mode had paused could stay paused, although the receipt said `RESUMED`, when
+  the session ended at once: the pause had not taken effect yet when PADOS looked. It is now always told to go on.
 - **Changed:** `pados model register` refuses a report whose catalog description does not follow from its measurement.
 - The capacity list and the coding programs show words instead of the server's codes and English reasons.
 - **Changed:** at most 8 requests to resume a run may wait at the same time; the next one is refused with

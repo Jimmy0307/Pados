@@ -181,8 +181,7 @@ def _resume(item: Paused) -> Paused:
         process = _same(item.pid, item.created)
         if process is None:
             return replace(item, outcome="GONE")
-        if process.status() == psutil.STATUS_STOPPED:
-            process.resume()
+        process.resume()  # always: a pause can take effect only after the state was read, and a running program is not changed by this
         return replace(item, outcome="RESUMED")
     except psutil.Error:
         return replace(item, outcome="RESUME_FAILED")
