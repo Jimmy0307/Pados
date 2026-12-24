@@ -63,10 +63,12 @@ def program_copies_of_the_tests(_checkout_of_the_tests: Path) -> Iterator[None]:
     """The readable program copies of contained workers (Windows) are made once for all tests, whatever settings a test makes."""
     from pados.execution import contained_program
 
-    place = _checkout_of_the_tests / "runtime" / "local" / "cache" / "contained"
+    inside = Path("runtime", "local", "cache", "contained")
+    before = set((ROOT / inside).glob("*"))
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(contained_program, "cache_folder", lambda: place)
+        patch.setattr(contained_program, "cache_folder", lambda: _checkout_of_the_tests / inside)
         yield
+    assert set((ROOT / inside).glob("*")) <= before, "a process that a test started had no PADOS_HOME and copied programs into the checkout"
 
 
 @pytest.fixture(scope="session", autouse=True)

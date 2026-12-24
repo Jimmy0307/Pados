@@ -97,7 +97,7 @@ def test_a_fresh_process_running_the_pipeline_loads_no_authority_writer(tmp_path
         loaded = sorted(name for name in sys.modules if name.startswith({AUTHORITY_MODULES!r}))
         print(json.dumps({{"status": result.status.value, "loaded": loaded}}))
     """)
-    env = {key: value for key, value in os.environ.items() if not key.startswith("PADOS_")}
+    env = {key: value for key, value in os.environ.items() if not key.startswith("PADOS_") or key == "PADOS_HOME"}  # the folder of the tests
     completed = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=120,
                                env=env, check=False)
     assert completed.returncode == 0, completed.stderr[-2000:]
