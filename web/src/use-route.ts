@@ -10,7 +10,8 @@ export type GoOptions = { replace?: boolean; force?: boolean };
 export type Go = (route: Route, options?: GoOptions) => boolean;
 export type RouteState = { route: Route; /** Counts the entries that were opened: a new one starts its page afresh. */ visit: number; go: Go };
 
-const TASK_FIELDS = '[data-testid="task-editor"]';
+/** What is replaced when only the selection changes. */
+const SELECTED_FIELDS = '[data-testid="task-editor"], [data-testid="memory-detail"]';
 type Entry = { index: number };
 
 function entryIndex(state: unknown): number | null {
@@ -33,7 +34,7 @@ export function useRoute(first: Route | null, ask: () => boolean): RouteState {
   useEffect(() => { question.current = ask; });
 
   const mayLeave = useCallback((to: Route): boolean => {
-    const lost = watcher.current?.hasUnsaved(leavesView(current.current, to) ? undefined : TASK_FIELDS) ?? false;
+    const lost = watcher.current?.hasUnsaved(leavesView(current.current, to) ? undefined : SELECTED_FIELDS) ?? false;
     return !lost || question.current();
   }, []);
 

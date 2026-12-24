@@ -56,20 +56,20 @@ function Goals({ access, route, go, openWork }: PageProps): ReactElement {
     onTarget={(next) => { go({ page: "goals", project: next.projectId ?? undefined, goal: next.goalId ?? undefined, task: next.taskId ?? undefined }, { replace: next.goalId !== null && next.goalId === target.goalId }); }} />;
 }
 
-function Work({ access, route, visit, go, draft }: PageProps): ReactElement {
+function Work({ access, route, visit, go, draft, openGoal }: PageProps): ReactElement {
   // The request or run that the page itself opened is written into the address, so that a reload shows it again.
   const onShown = ({ run, request, project }: ShownWork): void => { go({ page: "workloop", project: project ?? route.project, run, request }, { replace: true, force: true }); };
   return <WorkPage key={visit} auth={access.auth} onSessionLost={access.onSessionLost} initialProjectId={route.project ?? null} resumeLoopId={route.run ?? null} resumeRequestId={route.request ?? null} initialDraft={draft}
-    pairingOffered={access.pairingOffered} onShown={onShown} onOpenProject={(project) => { go({ page: "product", project }); }} />;
+    pairingOffered={access.pairingOffered} onShown={onShown} onOpenProject={(project) => { go({ page: "product", project }); }} onOpenGoal={openGoal} />;
 }
 
-function WorkMap({ access, route, go, openWork, openGoal, memory, onMemory }: PageProps & { memory: MapMemory; onMemory: (memory: MapMemory) => void }): ReactElement {
+function WorkMap({ access, route, go, openWork, openRequest, review, openGoal, memory, onMemory }: PageProps & { memory: MapMemory; onMemory: (memory: MapMemory) => void }): ReactElement {
   const shown = route.project && route.project !== memory.projectId ? { ...memory, projectId: route.project } : memory;
   const remember = (next: MapMemory): void => {
     if (next.projectId !== shown.projectId && !go({ page: "workmap", project: next.projectId ?? undefined })) return;
     onMemory(next);
   };
-  return <WorkMapPage auth={access.auth} onSessionLost={access.onSessionLost} memory={shown} onMemory={remember} onOpenWork={openWork} onOpenGoal={openGoal} />;
+  return <WorkMapPage auth={access.auth} onSessionLost={access.onSessionLost} memory={shown} onMemory={remember} onOpenWork={openWork} onOpenRequest={openRequest} onOpenApproval={review} onOpenGoal={openGoal} />;
 }
 
 export function PageContent(props: ContentProps): ReactElement {
@@ -78,27 +78,32 @@ export function PageContent(props: ContentProps): ReactElement {
   // 工作心智圖: expanded nodes, the selection and the view mode live in page memory for this visit only.
   const [map, setMap] = useState<MapMemory>(EMPTY_MEMORY);
   const shared = { auth: access.auth, onSessionLost: access.onSessionLost };
+  const openProject = (project: string, document?: string): void => { go({ page: "product", project, document }); };
+  const openMemory = (project: string, memory: string): void => { go({ page: "memory", project, memory }); };
   const page = (next: Page) => (): void => { go({ page: next }); };
   const pages: Record<Page, () => ReactElement> = {
-    today: () => <TodayPage {...shared} onOpenGoal={openGoal} onOpenRun={openWork} onDecisions={page("decisions")} onSchedules={page("schedules")} onOpenRequest={openRequest} />,
+    today: () => <TodayPage {...shared} onOpenGoal={openGoal} onOpenRun={openWork} onDecisions={page("decisions")} onSchedules={page("schedules")} onOpenRequest={openRequest} onOpenProject={(project) => openProject(project)} />,
     schedules: () => <SchedulesPage {...shared} selected={route.project ?? null} onSelect={(project) => { go({ page: "schedules", project }); }} onOpenRequest={openRequest} onOpenRun={openWork} />,
     research: () => <ResearchPage {...shared} selected={route.project ?? null} goalId={route.goal ?? null} onSelect={(project, goal) => { go({ page: "research", project, goal }); }} onOpenRequest={openRequest} onOpenRun={openWork} onOpenGoal={openGoal} />,
     board: () => <BoardPage {...shared} selected={route.project ?? null} onSelect={(project) => { go({ page: "board", project }); }} onOpenGoal={openGoal} />,
     timeline: () => <TimelinePage {...shared} selected={route.project ?? null} onSelect={(project) => { go({ page: "timeline", project }); }} onOpenGoal={openGoal} />,
-    search: () => <SearchPage {...shared} onOpenGoal={openGoal} onOpenRun={openWork} onOpenProject={(project) => { go({ page: "product", project }); }}
-      onOpenKnowledge={(project) => { go({ page: "knowledge", project }); }} onOpenMemory={page("memory")} />,
+    search: () => <SearchPage {...shared} words={route.q ?? ""} project={route.project ?? null} visit={props.visit} onSearch={(q, project) => { go({ page: "search", q, project: project ?? undefined }); }}
+      onOpenGoal={openGoal} onOpenRun={openWork} onOpenProject={openProject} onOpenKnowledge={(project, document) => { go({ page: "knowledge", project, document }); }} onOpenMemory={openMemory} />,
     goals: () => <Goals {...props} />,
-    product: () => <ProjectsPage {...shared} selected={route.project ?? null} onSelect={(project) => { go({ page: "product", project: project ?? undefined }); }} onOpenWork={openWork} onOpenRequest={openRequest} />,
+    product: () => <ProjectsPage {...shared} selected={route.project ?? null} onSelect={(project) => { go({ page: "product", project: project ?? undefined }); }} document={route.document ?? null} onDocument={(document) => { go({ page: "product", project: route.project, document: document ?? undefined }, { replace: true, force: true }); }}
+      onOpenWork={openWork} onOpenRequest={openRequest} onOpenGoal={openGoal} onGoals={(project) => { go({ page: "goals", project }); }} />,
     workmap: () => <WorkMap {...props} memory={map} onMemory={setMap} />,
-    decisions: () => <DecisionsPage {...shared} onOpenGoal={openGoal} onReview={review} onRecovery={page("recovery")} onOpenRequest={openRequest} />,
+    decisions: () => <DecisionsPage {...shared} onOpenGoal={openGoal} onReview={review} onRecovery={page("recovery")} onOpenRequest={openRequest} onOpenRun={openWork} onOpenMemory={openMemory} onOpenFactory={(run) => { go({ page: "factory", run }); }} />,
     workloop: () => <Work {...props} />,
     monitor: () => <MonitorPage {...shared} onSchedules={page("schedules")} onOpenRequest={openRequest} onOpenRun={openWork} onOpenGoal={openGoal} />,
     factory: () => <FactoryPage {...shared} target={{ run: route.run, draft: route.draft }} onTarget={(target) => { go({ page: "factory", ...target }); }} />,
     recovery: () => <RecoveryPage {...shared} onOpenRun={openWork} onOpenGoal={openGoal} onNewRequest={(project) => openWork(project)} onOpenRequest={openRequest} />,
-    chat: () => <ChatPage {...shared} onOpenWork={openWork} onOpenModels={page("models")} />,
+    chat: () => <ChatPage {...shared} visit={props.visit} target={{ projectId: route.project ?? null, conversationId: route.conversation ?? null }}
+      onTarget={(next, how) => { go({ page: "chat", project: next.projectId ?? undefined, conversation: next.conversationId ?? undefined }, { replace: how === "STARTED", force: how !== "CHOSEN" }); }} onOpenWork={openWork} onOpenModels={page("models")} />,
     knowledge: () => <KnowledgePage {...shared} selected={route.project ?? null} onSelect={(project) => { go({ page: "knowledge", project: project ?? undefined }); }}
       document={route.document ?? null} onDocument={(document) => { go({ page: "knowledge", project: route.project, document: document ?? undefined }, { replace: true, force: true }); }} />,
-    memory: () => <MemoryPage {...shared} selected={route.project ?? null} onSelect={(project) => { go({ page: "memory", project }); }} />,
+    memory: () => <MemoryPage {...shared} selected={route.project ?? null} onSelect={(project) => { go({ page: "memory", project }); }} target={{ memoryId: route.memory ?? null, words: route.q ?? "" }}
+      onTarget={(project, next, saved) => { go({ page: "memory", project, memory: next.memoryId ?? undefined, q: next.words || undefined }, { force: saved }); }} />,
     obsidian: () => <VaultPage {...shared} selected={route.project ?? null} onSelect={(project) => { go({ page: "obsidian", project }); }} />,
     providers: () => <ProvidersPage {...shared} />,
     models: () => <ModelsPage {...shared} />,
@@ -114,9 +119,8 @@ export function PageContent(props: ContentProps): ReactElement {
     runs: () => <ActivityPage />,
     system: () => <SystemPage />,
     inbox: () => <DecisionInboxPage onReview={review} />,
-    approvals: () => <ApprovalsSurface access={access} focus={route.approval ?? null} />,
-    work: () => <WorkPage key={props.visit} {...access} initialProjectId={null} resumeLoopId={null} onOpenProject={(project) => { go({ page: "product", project }); }} />,
-    projects: () => <RegisteredProjectsPage />,
+    approvals: () => <ApprovalsSurface access={access} focus={route.approval ?? null} links={{ onOpenGoal: openGoal, onOpenRequest: openRequest, onOpenRun: openWork }} />,
+    projects: () => <RegisteredProjectsPage onOpenProject={(project) => openProject(project)} />,
     database: () => <DatabasePage />,
     corpus: () => <CorpusOperator auth={access.auth} loadingSession={identity.view.phase === "loading"} onPair={page("identity")} />,
   };

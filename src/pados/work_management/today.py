@@ -11,7 +11,8 @@ person or a plan can take up now, and each entry says which of the rules put it 
 5. unfinished work waits for it, the most first
 6. the rest
 
-Ties are settled by due date, priority, how much waits for it, the names of project and goal, and the place in the goal.
+Ties are settled by due date, priority, how much waits for it, the order the person gave the projects (then their names), and
+the place in the goal. A question that nothing in PADOS can answer (``NO_PAGE``) is no decision that waits for the person.
 """
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ from sqlalchemy.orm import Session
 
 from pados.execution.context import redact
 from pados.work_management import goals as goal_service
+from pados.work_management import portfolio
 from pados.work_management.common import ARCHIVED_PROJECT, WorkRefused, rows
 from pados.work_management.decisions import decision_queue
 from pados.work_management.links import link_views
@@ -32,7 +34,7 @@ from pados.work_management.planning import PRIORITY_ORDER, overdue
 from pados.work_management.runs import list_runs
 from pados.work_management.workset import WorkSet, progress, read_work
 
-GOALS_MAX, LIST_MAX, SUGGESTED_MAX = 300, 50, 12
+GOALS_MAX, COUNTED_MAX, LIST_MAX, SUGGESTED_MAX = 300, 600, 50, 12
 SOON_DAYS, ACCEPTED_DAYS = 7, 14
 _ACCEPTED = """
     SELECT d.candidate_id::text AS id, c.project_id::text AS project_id, p.name AS project_name, g.objective,
@@ -138,16 +140,18 @@ def _blocked(work: WorkSet, tasks: Sequence[Mapping[str, Any]]) -> list[dict[str
 
 
 def today_view(session: Session, factory: Path | None, today: date) -> dict[str, Any]:
-    projects = rows(session, "SELECT id::text AS id, name FROM projects WHERE status <> :archived ORDER BY name, id",
-                    {"archived": ARCHIVED_PROJECT})
+    projects = portfolio.active_projects(session)
     names = {str(row["id"]): str(row["name"]) for row in projects}
-    open_goals = [goal for project_id in names for goal in goal_service.list_goals(session, project_id) if not goal.closed]
+    lineages = [goal for project_id in names for goal in goal_service.list_goals(session, project_id)]
+    open_goals = [goal for goal in lineages if not goal.closed]
     work = read_work(session, open_goals[:GOALS_MAX])
+    reached = [goal for goal in portfolio.counted_goals(lineages) if goal.closed]
+    everything = read_work(session, [*open_goals, *reached][:COUNTED_MAX]) if reached else work
     tasks = [{**row, "project_id": goal.project_id, "project_name": names[goal.project_id],
               "goal_objective": goal.current["objective"]} for goal in work.goals for row in work.tasks[goal.root_id]]
     queue = decision_queue(session, factory)
     decisions = [{key: item[key] for key in ("id", "kind", "where", "title", "project_id", "project_name", "goal_id",
-                                             "created_at")} for item in queue["items"]]
+                                             "created_at")} for item in queue["items"] if item["where"] != "NO_PAGE"]
     runs = list_runs(session)
     running = [row for row in (*runs["loops"], *runs["jobs"]) if not row["finished"]]
     leaves = [task for task in tasks if not task["subtasks"]]
@@ -160,9 +164,11 @@ def today_view(session: Session, factory: Path | None, today: date) -> dict[str,
                  *suggest(tasks, _waited_for(work), today)]
     return {"projection": "pados.work.today.v1", "authority": "PROJECTION_ONLY", "today": today,
             "soon_days": SOON_DAYS, "accepted_days": ACCEPTED_DAYS, "projects": len(projects),
+            "quiet_days": portfolio.QUIET_DAYS, "portfolio": portfolio.project_entries(projects, everything, today),
+            "conflicts": portfolio.date_conflicts(work, names, today),
             "counts": {name: len(found) for name, found in sections.items()},
             **{name: found[:LIST_MAX] for name, found in sections.items()}, "suggested": suggested[:SUGGESTED_MAX],
-            "goals": _progress(work, names, today), "truncated": len(open_goals) > GOALS_MAX or bool(queue["truncated"])}
+            "goals": _progress(work, names, today), "truncated": len(open_goals) > GOALS_MAX or len(open_goals) + len(reached) > COUNTED_MAX or bool(queue["truncated"])}
 
 
 def _accepted(session: Session) -> list[dict[str, Any]]:

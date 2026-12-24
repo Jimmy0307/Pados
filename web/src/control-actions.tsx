@@ -19,6 +19,7 @@ import { hasIdentityMessage, identityFailure, isSessionLost } from "./identity";
 import { isLocalPage } from "./local-page";
 import type { DecisionInboxItem } from "./api";
 import { StatusLabel, statusText } from "./status-label";
+import { WhereItStarts, type StartLinks } from "./where-it-starts";
 
 export { CONTROL_TOKEN_HEADER } from "./control-auth";
 export { isLocalPage } from "./local-page";
@@ -181,7 +182,7 @@ export function InboxNeeds({ item }: { item: DecisionInboxItem }): ReactElement 
   return <span title={item.required_human_action}>{hasMessage(key) ? t(key) : item.required_human_action}</span>;
 }
 
-export function ApprovalsPage({ auth, items, focus, pairingOffered = false, onSessionLost }: WriteProps & { items: DecisionInboxItem[]; focus: string | null }): ReactElement {
+export function ApprovalsPage({ auth, items, focus, links, pairingOffered = false, onSessionLost }: WriteProps & { items: DecisionInboxItem[]; focus: string | null; links?: StartLinks }): ReactElement {
   const t = useT();
   const approvals = items.filter((item) => item.type === "APPROVAL");
   const [selected, setSelected] = useState<string | null>(focus);
@@ -196,11 +197,11 @@ export function ApprovalsPage({ auth, items, focus, pairingOffered = false, onSe
           {action.kind === "in-console" && <button className="control-button" type="button" onClick={() => setSelected(action.approvalId)}>{t("review.open")}</button>}
         </td></tr>;
       })}</tbody></table></div>
-    {selected && <ApprovalReview key={selected} auth={auth} approvalId={selected} pairingOffered={pairingOffered} onSessionLost={onSessionLost} />}
+    {selected && <ApprovalReview key={selected} auth={auth} approvalId={selected} pairingOffered={pairingOffered} links={links} onSessionLost={onSessionLost} />}
   </section>;
 }
 
-function ApprovalReview({ auth, approvalId, pairingOffered = false, onSessionLost }: WriteProps & { approvalId: string }): ReactElement {
+function ApprovalReview({ auth, approvalId, pairingOffered = false, links, onSessionLost }: WriteProps & { approvalId: string; links?: StartLinks }): ReactElement {
   const t = useT();
   const formatDate = useFormatDate();
   const [approval, setApproval] = useState<ControlApproval | null>(null);
@@ -255,6 +256,7 @@ function ApprovalReview({ auth, approvalId, pairingOffered = false, onSessionLos
         <button className="control-button" type="button" disabled={busy} onClick={() => void decide("revise")}>{t("review.revise")}</button>
       </div></>}
     {notice && <p role="status">{notice.render(t)}</p>}
+    {links && approval.status === "APPROVED" && approval.subject_json?.request_id && <WhereItStarts {...links} auth={auth} projectId={approval.project_id} requestId={approval.subject_json.request_id} onSessionLost={onSessionLost} />}
     <p className="control-muted"><RichText text={t("review.remoteOnly")} parts={{
       console: <a href={pageHref("remote", import.meta.env.BASE_URL, { view: "actions" })}>{t("remoteConsole")}</a> }} /></p>
   </div>;

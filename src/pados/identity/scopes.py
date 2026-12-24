@@ -133,6 +133,7 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/projects/{project_id}/vault/archive",  # the project's notes as a ZIP: texts this session reads anyway
     "/control/projects/{project_id}/vault/preview",
     "/control/projects/{project_id}/planning",  # projection only (board and timeline)
+    "/control/projects/{project_id}/progress",  # projection only
     "/control/projects/{project_id}/work",  # projection only
     "/control/projects/{project_id}/work-map",  # projection only (Work Map)
     "/control/providers",
@@ -143,6 +144,7 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/schedules",
     "/control/schedules/{schedule_id}",
     "/control/search",  # names only, of what the pages above already show
+    "/control/search/text",  # passages and memories this session reads on their own pages, under the chosen level
     "/control/spending-limits",
     "/control/settings",  # effective settings and their source; a secret is only "set" or "not set"
     "/control/sync/events",
@@ -194,6 +196,7 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/loops/{loop_id}/start",
     "/control/loops/{loop_id}/step",
     "/control/operations/backups/{name}/verify",  # reads one backup in the backup folder and writes nothing
+    "/control/project-order",  # the order of the projects on Today; it changes nothing else
     "/control/projects",  # bounded: a folder under the approved workspace root, no path or id typed
     "/control/projects/{project_id}/documents",  # .md only, inside the project root, no silent overwrite
     "/control/projects/{project_id}/knowledge/documents/{document_id}/metadata",  # title, tags, notes, archive; never the level

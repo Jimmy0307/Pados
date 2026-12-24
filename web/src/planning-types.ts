@@ -36,14 +36,26 @@ export type Suggestion = { rule: number; reasons: Reason[] } & ((Omit<TodayItem,
 export type BlockedItem = TodayItem & { waiting_for: string[]; waiting_outside: Array<Pick<ItemLink, "withheld" | "title" | "project_name">> };
 export type AcceptedResult = { id: string; project_id: string; project_name: string; objective: string; loop_id: string; accepted_at: string };
 export type GoalProgress = { id: string; project_id: string; project_name: string; objective: string; status: GoalStatus; due_date: string | null; done: number; total: number; overdue: boolean };
+/** How far a project is. ``quiet``: nothing was recorded in it for as many days as the page names. */
+export type ProjectProgress = { id: string; name: string; last_activity_at: string; quiet_for_days: number; quiet: boolean; goals_open: number; goals_reached: number; tasks_done: number; tasks_total: number; overdue: number };
+export type ProjectGoal = { id: string; objective: string; status: string; closed: boolean; due_date: string | null; done: number; total: number };
+type DatedItem = { project_id: string; project_name: string; goal_id: string; task_id: string | null; title: string };
+export type TooEarly = DatedItem & { due_date: string; other: { withheld: boolean; title: string | null; project_name: string | null; due_date: string | null } };
+export type SameDay = { date: string; items: DatedItem[] };
+export type DateConflicts = { too_early: TooEarly[]; same_day: SameDay[]; count: number; ahead_days: number };
 export type TodayView = {
   today: string; soon_days: number; accepted_days: number; projects: number; counts: Record<"overdue" | "due_soon" | "running" | "blocked" | "decisions" | "accepted", number>;
   suggested: Suggestion[]; decisions: TodayDecision[]; overdue: TodayItem[]; due_soon: TodayItem[]; running: RunRow[]; blocked: BlockedItem[]; accepted: AcceptedResult[]; goals: GoalProgress[]; truncated: boolean;
+  quiet_days: number; portfolio: ProjectProgress[]; conflicts: DateConflicts;
 };
 
 export const SEARCH_KINDS = ["projects", "goals", "tasks", "files", "documents", "results", "memory"] as const;
 export type SearchKind = (typeof SEARCH_KINDS)[number];
 export type SearchHit = { id: string; project_id: string; project_name: string; project_archived: boolean; title: string; status: string; goal_id?: string; loop_id?: string; path?: string };
+type TextPlace = { id: string; project_id: string; project_name: string; project_archived: boolean; title: string; text: string; classification: string };
+export type PassageText = TextPlace & { document_id: string; place: string; version: number; by: "WORDS" | "MEANING" };
+export type MemoryText = TextPlace & { state: string; freshness: string };
+export type TextAnswer = { query: string; ceiling: string; documents: PassageText[]; memories: MemoryText[]; withheld: { documents: number; projects: number }; more: string[]; not_reached: string[]; unavailable: { documents?: string } };
 export type SearchAnswer = { query: string; groups: Record<SearchKind, SearchHit[]>; more: SearchKind[]; unavailable: Partial<Record<SearchKind, string>> };
 
 export type PlanFile = Record<string, unknown>;

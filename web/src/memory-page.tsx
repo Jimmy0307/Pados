@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // 記憶 (Memory): what PADOS keeps about one project, in which state, from which source, and what a person may do with it.
 import { useState, type ReactElement } from "react";
+import { useAddressWords } from "./address-words";
 import { hasControlAuth } from "./control-auth";
 import { useT } from "./i18n";
 import { useFormatDate } from "./i18n/page-locale";
@@ -15,10 +16,16 @@ import { codeText, PageTitle, ProjectSelect, useAction, WorkFailed, type Access 
 const STATES: readonly MemoryState[] = ["CANDIDATE", "HUMAN_CONFIRMED", "PROMOTED", "CONFLICT_CANDIDATE", "SUPERSEDED", "REJECTED", "LEGACY_UNKNOWN"];
 const FRESHNESS = ["CURRENT", "STALE", "EXPIRED", "UNKNOWN"] as const;
 const NO_FILTER: MemoryFilter = { q: "", state: "", freshness: "", offset: 0 };
+/** The open memory and the words of the search are in the page address. */
+export type MemoryTarget = { memoryId: string | null; words: string };
+type ShowMemory = (target: MemoryTarget, saved?: boolean) => void;
 
 export type ProjectPageProps = Access & { selected: string | null; onSelect: (projectId: string) => void };
 
-export function MemoryPage({ auth, onSessionLost, selected, onSelect }: ProjectPageProps): ReactElement {
+type MemoryPageProps = ProjectPageProps & { target: MemoryTarget; onTarget: (projectId: string, target: MemoryTarget, saved: boolean) => void };
+const NOTHING_OPEN: MemoryTarget = { memoryId: null, words: "" };
+
+export function MemoryPage({ auth, onSessionLost, selected, onSelect, target, onTarget }: MemoryPageProps): ReactElement {
   const t = useT();
   const allowed = hasControlAuth(auth);
   const projects = useLoad(allowed ? () => listProjects(auth) : null, [auth, allowed], onSessionLost);
@@ -31,23 +38,27 @@ export function MemoryPage({ auth, onSessionLost, selected, onSelect }: ProjectP
     {Boolean(projects.error) && <WorkFailed error={projects.error} onRetry={projects.reload} />}
     {projects.data && !list.length && <Disabled reason={t("map.noProjects")} />}
     {projectId && <><ProjectSelect projects={list} value={projectId} onChange={onSelect} />
-      <ProjectMemory key={projectId} auth={auth} onSessionLost={onSessionLost} projectId={projectId} /></>}
+      <ProjectMemory key={projectId} auth={auth} onSessionLost={onSessionLost} projectId={projectId} target={selected === projectId ? target : NOTHING_OPEN} onTarget={(next, saved = false) => onTarget(projectId, next, saved)} /></>}
   </>;
 }
 
-function ProjectMemory({ auth, onSessionLost, projectId }: Access & { projectId: string }): ReactElement {
-  const [filter, setFilter] = useState<MemoryFilter>(NO_FILTER);
-  const [open, setOpen] = useState<string | null>(null);
+function ProjectMemory({ auth, onSessionLost, projectId, target, onTarget }: Access & { projectId: string; target: MemoryTarget; onTarget: ShowMemory }): ReactElement {
+  const { memoryId: open, words } = target;
+  const [chosen, setChosen] = useState<MemoryFilter>(NO_FILTER);
+  // Other words start again at the first page of results.
+  const filter: MemoryFilter = { ...chosen, q: words, offset: chosen.q === words ? chosen.offset : 0 };
+  const setOpen = (memoryId: string | null, saved = false): void => onTarget({ memoryId, words }, saved);
+  const setFilter = (next: MemoryFilter): void => { setChosen(next); if (next.q !== words) onTarget({ memoryId: open, words: next.q }); };
   const [replacing, setReplacing] = useState<Replacing | null>(null);
-  const found = useLoad(() => listMemories(auth, projectId, filter), [auth, projectId, filter], onSessionLost);
+  const found = useLoad(() => listMemories(auth, projectId, filter), [auth, projectId, filter.q, filter.state, filter.freshness, filter.offset], onSessionLost);
   const access = { auth, onSessionLost, projectId };
   return <>
-    <MissingResults {...access} onProposed={(memoryId) => { setOpen(memoryId); found.reload(); }} />
+    <MissingResults {...access} onProposed={(memoryId) => { setOpen(memoryId, true); found.reload(); }} />
     <div className="work-columns">
       <MemoryResults {...access} found={found} filter={filter} onFilter={setFilter} open={open} onOpen={setOpen} />
       <div className="memory-side">
         {open && <MemoryPanel key={open} {...access} memoryId={open} onChanged={found.reload} onClose={() => setOpen(null)} onReplace={setReplacing} />}
-        <NoteForm key={replacing?.id ?? "new"} {...access} replacing={replacing} onStop={() => setReplacing(null)} onSaved={(memoryId) => { setOpen(memoryId); found.reload(); }} />
+        <NoteForm key={replacing?.id ?? "new"} {...access} replacing={replacing} onStop={() => setReplacing(null)} onSaved={(memoryId) => { setOpen(memoryId, true); found.reload(); }} />
         <DecisionForm {...access} onSaved={found.reload} />
       </div>
     </div>
@@ -59,7 +70,7 @@ type ResultsProps = Access & { projectId: string; found: ReturnType<typeof useLo
 function MemoryResults({ auth, onSessionLost, projectId, found, filter, onFilter, open, onOpen }: ResultsProps): ReactElement {
   const t = useT();
   const action = useAction(onSessionLost);
-  const [words, setWords] = useState(filter.q);
+  const [words, setWords] = useAddressWords(filter.q);
   const [checked, setChecked] = useState<CheckResult | null>(null);
   const page = found.data;
   const change = (part: Partial<MemoryFilter>): void => onFilter({ ...filter, offset: 0, ...part });
