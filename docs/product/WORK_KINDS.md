@@ -23,7 +23,11 @@ the web, the routes, the worker or any core file.
 | `TABLE_TO_EXCEL` | a pasted table or one imported document | `table.xlsx` | tool |
 | `DRAWING_REPORT` | one imported DXF drawing; language | `report.md`, `parts.csv`, `texts.csv`, `dimensions.csv`, `result.json`; `preview.svg` when it can be drawn | tool |
 | `DRAWING_COMPARE` | two imported DXF drawings, or two versions of one; language | `comparison.md`, `changes.csv`, `result.json` | tool |
+| `PYTHON_SYMBOLS` | folders or files of the project (optional); language | `python-symbols.md`, `python-symbols.csv` | tool |
+| `PROJECT_CHECK` | a command the owner registered for the project; language | `check-report.md`, `check-output.txt` | tool, in the sandbox |
 | `EIGHT_D_REPORT` | facts, one row each; documents (optional); language | `8d-report.md`, `8d-report.json` | tool |
+| `A3_REPORT` | facts, one row each; documents (optional); language | `a3-report.md`, `a3-report.json` | tool |
+| `EVIDENCE_PACK` | up to 10 imported documents; facts, each with its quote; language | `evidence-pack.md`, `.csv`, `.json` | tool |
 | `RESEARCH_FIND_PASSAGES` | hypotheses with search terms; documents; language | `passages.md`, `passages.json` | tool |
 | `RESEARCH_EVIDENCE_TABLE` | question; hypotheses; documents; quotes with your judgement | `evidence.md`, `evidence.csv`, `evidence.json` | tool |
 | `RESEARCH_COMPARISON` | the same, and how many quotes are enough | `comparison.md`, `comparison.json` | tool |
@@ -38,7 +42,37 @@ the web, the routes, the worker or any core file.
   `docs/packs/drawings/DRAWINGS_CAPABILITY_PACK_V1.md`.
 - **DANP, Choquet and ROV.** `packs/algorithms` declares their contracts but has no calculation, so there is nothing to run.
 - **The evidence pack of `packs/intelligence`.** It describes one governed run from its ledger and receipts, not documents.
-  `QUOTE_REPORT` gives exact quotes from documents with their place and SHA-256, without a model.
+  `EVIDENCE_PACK` checks facts from documents and names conflicts; `QUOTE_REPORT` gives exact quotes from documents with their place and SHA-256, without a model.
+  Both find whole words and whole numbers only: `able` is not found in `unable`, `12` is not found in `12.5`, `12,500` or `-12`. The
+  evidence pack also refuses a quote when a negation stands directly before it (`not`, `不`, `未`, `無`, `非`) and shows the words
+  around each quote. A quote that begins or ends where a line break divides a word or number (`un-` / `able`, `12,` / `500`) is
+  refused with that reason: include both parts. A number is never joined over white space: `3.` / `5` is not `3.5`. It cannot tell whether the quote supports the fact; read the words around it.
+
+## Checks of a project
+
+`PROJECT_CHECK` runs a command of the project, such as its tests. The owner registers it at a terminal:
+
+```bash
+pados project check add PROJECT_ID --name tests --python /full/path/to/project/.venv/bin/python -- "{python}" -m pytest -q
+pados project check list PROJECT_ID
+pados project check remove PROJECT_ID tests
+```
+
+- The arguments are passed exactly as written; no shell reads them. `{python}` stands for the interpreter of `--python`,
+  whose installed packages are made available read-only (on Windows a copy is kept under the PADOS home).
+- `add` makes and tests the sandbox first and refuses when this computer cannot provide it. There is no way to run a check
+  without the sandbox: AppContainer and Job Object on Windows, namespaces and a cgroup on Linux.
+- The command sees a copy of the files of the **last commit**, no network and none of your other files. Changes that are not
+  committed are not checked. The approval names the commit; when the project has another one at the start, the step is refused
+  with `PROJECT_CHECK_CHANGED` and you ask again. A check that changes the files it tests does not pass. At most 420 seconds, 4 GiB of memory.
+- The approval shows the exact arguments and covers them by digest. When the owner changes or removes the command afterwards,
+  the step is refused.
+- Nothing of the project is started outside the sandbox: PADOS reads `pyvenv.cfg` instead of asking the project's Python, starts no
+  Python, Git or agent program that lies in the project folder, and overrides every Git setting of the repository that names a
+  command. The environment itself may lie in the project (`.venv`), but it must be made from a Python installed elsewhere. The Python
+  of the Microsoft Store (`PLAN_PYTHON_FROM_THE_STORE`) and the switchers of pyenv cannot be used; name an installed `python` itself.
+- A check that fails gives a report and ends as "partly done". Text shaped like a credential hides the whole output.
+- The commands are in `project-checks.json` (setting `PADOS_PROJECT_CHECKS`), which only the owner's account can write.
 
 ## Add a kind
 

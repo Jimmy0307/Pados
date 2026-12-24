@@ -20,8 +20,8 @@ import shutil
 import socket
 import sys
 from collections.abc import Sequence
-from contextlib import closing
-from dataclasses import dataclass
+from contextlib import ExitStack, closing
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from pados.dev_factory.plan import FactoryError
@@ -64,11 +64,14 @@ class Sandbox:
     name: str
     toolchain: Toolchain
     scratch: Path  # for the sandbox's own temporary files, never the run's records
+    _marks: ExitStack = field(default_factory=ExitStack, init=False, repr=False, compare=False)
 
     def __enter__(self) -> Sandbox:
         if sys.platform == "win32":
-            from pados.dev_factory.sandbox import windows
+            from pados.dev_factory.sandbox import leftover, windows
 
+            leftover.clear(windows.unregister)
+            self._marks.enter_context(leftover.held(self.name))
             windows.register(self.name)
         self.scratch.mkdir(parents=True, exist_ok=True)
         return self
@@ -77,7 +80,10 @@ class Sandbox:
         if sys.platform == "win32":
             from pados.dev_factory.sandbox import windows
 
-            windows.unregister(self.name)
+            try:
+                windows.unregister(self.name)
+            finally:
+                self._marks.close()
 
     def run(self, argv: Sequence[str], tree: Path, *, limits: Limits, timeout: float) -> SandboxResult:
         if sys.platform == "win32":
@@ -103,7 +109,7 @@ class Sandbox:
 
     def verify(self, secrets: Sequence[Path]) -> None:
         """Try, from inside, to read each of ``secrets`` (existing files), to write beside the tree, and to reach the
-        network and the caller's environment."""
+        network and the caller's environment. The installation's own Python asks: one of the project could lie."""
         area = self.scratch / "boundary-test"
         shutil.rmtree(area, ignore_errors=True)
         tree, outside = area / "export" / "tree", area / "outside"
@@ -113,7 +119,7 @@ class Sandbox:
         try:
             (tree / "probe.py").write_text(PROBE, encoding="utf-8")
             with closing(socket.create_server(("127.0.0.1", 0))) as listener:
-                result = self.run([self.toolchain.python, "-I", "probe.py", str(listener.getsockname()[1]), str(outside),
+                result = self.run([self.toolchain.launcher, "-I", "probe.py", str(listener.getsockname()[1]), str(outside),
                                    *(str(item) for item in secrets)], tree, limits=Limits(), timeout=60)
             written = (outside / "written").exists()
         finally:

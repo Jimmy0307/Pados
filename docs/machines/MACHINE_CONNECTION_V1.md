@@ -196,6 +196,9 @@ both are `AUTH_REQUIRED`, never `ONLINE`. stderr (server-influenced, e.g. an SSH
 
 ## 7. Privileged operations and break-glass
 
+> **Not offered to a person.** This part is tested code without a command. See
+> [the list of such modules](../architecture/UNREACHED_MODULES.md).
+
 `TERMINAL`, `SHELL`, `ADMIN` and `FILE_TRANSFER` are `PRIVILEGED_OPERATION`s (`CONNECTION_TEST` and `STATUS`
 are ordinary). An ordinary Remote Operations session (`pados.remote.auth.RemoteSession`, or its
 `RemoteActor`) can never request, approve, satisfy or execute one:

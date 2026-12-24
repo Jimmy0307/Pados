@@ -23,12 +23,14 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
+import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from pados.compute_node.config import private_http_url
+from pados.compute_node.config import is_private_host, private_http_url
 from pados.connectivity.storage import atomic_write_json, store_lock
 from pados.enterprise.classification import DataClassification
 from pados.enterprise.secrets import looks_like_secret, reserved_env_name
+from pados.local_intelligence.runtimes import loopback_endpoint
 
 SETUP_SCHEMA = "pados.providers.setup.v1"
 MAX_SETUP_BYTES = 256 * 1024
@@ -230,9 +232,22 @@ def parse_settings(document: dict[str, Any]) -> ProviderSettings:
     if document.get("provider_id") == SESSION_PROVIDER_ID:
         raise SetupError("PROVIDER_ID_RESERVED")
     try:
-        return ProviderSettings.model_validate(document)
+        settings = ProviderSettings.model_validate(document)
     except ValidationError as exc:
         raise SetupError(_closed_code(exc)) from None
+    _refuse_unusable_endpoint(settings)
+    return settings
+
+
+def _refuse_unusable_endpoint(settings: ProviderSettings) -> None:
+    """A direct connection is only ever called on this computer, so another address is refused before it is saved.
+
+    A stored setup that already has one still loads; it can be read, changed to a local address or removed.
+    """
+    if settings.endpoint is None or loopback_endpoint(settings.endpoint) is not None:
+        return
+    here = is_private_host(httpx.URL(settings.endpoint).host, allow_lan=False)
+    raise SetupError("PROVIDER_ENDPOINT_NOT_A_LOCAL_BASE" if here else "PROVIDER_ENDPOINT_ON_ANOTHER_COMPUTER")
 
 
 class ProvidersSetupStore:
@@ -277,6 +292,8 @@ def set_enabled(setup: ProvidersSetup, provider_id: str, enabled: bool) -> Provi
     current = setup.get(provider_id)
     if current is None:
         raise SetupError("PROVIDER_NOT_CONFIGURED", 404)
+    if enabled:
+        _refuse_unusable_endpoint(current)
     return upsert(setup, current.model_copy(update={"enabled": enabled}))
 
 

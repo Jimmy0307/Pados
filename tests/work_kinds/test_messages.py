@@ -6,20 +6,24 @@ import ast
 import re
 from pathlib import Path
 
+from pados.dev_factory.project_checks import sandboxed
 from pados.packs.decisions import report
 
 ROOT = Path(__file__).resolve().parents[2]
 PACKS = ROOT / "src" / "pados" / "packs"
 SOURCES = [*(ROOT / "src" / "pados" / "work_kinds").glob("*.py"), *PACKS.glob("decisions/*.py"), *PACKS.glob("statistics/*.py"), *PACKS.glob("drawings/*.py"),
-           *PACKS.glob("extraction/*.py"), *PACKS.glob("problem_solving/*.py"), PACKS / "files" / "work_kinds.py", PACKS / "files" / "blocks.py"]
-NEVER_SHOWN = {"WORK_KIND_UNKNOWN", "WORK_KIND_HAS_NO_TOOL"}  # the page offers only installed kinds that have a tool
+           *PACKS.glob("extraction/*.py"), *PACKS.glob("problem_solving/*.py"), PACKS / "files" / "work_kinds.py", PACKS / "files" / "blocks.py",
+           PACKS / "files" / "python_outline.py", *(ROOT / "src" / "pados" / "dev_factory" / "project_checks").glob("*.py")]
+# The page offers only installed kinds that have a tool, and commands are registered at the terminal.
+NEVER_SHOWN = {"WORK_KIND_UNKNOWN", "WORK_KIND_HAS_NO_TOOL", "PROJECT_CHECK_ARGUMENT_INVALID", "PROJECT_CHECKS_TOO_MANY"}
 
 
 def refused_codes() -> set[str]:
-    codes = set(report._REFUSALS.values()) | {"ALGORITHM_INPUT_NOT_ACCEPTED"}
+    codes = set(report._REFUSALS.values()) | {"ALGORITHM_INPUT_NOT_ACCEPTED", "PROJECT_CHECKS_NONE"}
+    codes |= {sandboxed.NO_SANDBOX, sandboxed.NEEDS_GIT, sandboxed.FILES, sandboxed.PROGRAM, sandboxed.BUSY}
     for path in [*SOURCES, ROOT / "src" / "pados" / "work_management" / "outputs.py"]:
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in {"ToolRefused", "InputRefused", "WorkRefused"}
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in {"ToolRefused", "InputRefused", "CheckError", "WorkRefused"}
                     and node.args and isinstance(node.args[0], ast.Constant)):
                 codes.add(str(node.args[0].value))
     return codes - NEVER_SHOWN

@@ -8,10 +8,10 @@ only when the operator selects it (``PADOS_PRODUCT_LOOP_PROVIDER=CLAUDE_CODE``).
 """
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 from typing import Final
 
+from pados.operability.host_program import find_program
 from pados.product_loop.codex_provider import CodexCliMaker
 from pados.worker.schemas import WorkerType
 
@@ -29,7 +29,7 @@ class ClaudeCodeMaker(CodexCliMaker):
 
     @staticmethod
     def _find_executable() -> str | None:
-        return shutil.which("claude")
+        return find_program("claude")
 
     def _argv(self, workspace: Path) -> list[str]:
         executable = self.executable_resolver()

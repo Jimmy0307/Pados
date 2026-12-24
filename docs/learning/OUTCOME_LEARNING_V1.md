@@ -1,5 +1,8 @@
 # Outcome Learning V1 (non-authoritative)
 
+> **Not offered to a person.** No page, command or kind of work reaches the learning advisor. See
+> [the list of such modules](../architecture/UNREACHED_MODULES.md).
+
 Package: `pados.learning` (`records`, `store`, `profiles`, `advisor`, `advice_log`, `anchor`).
 Hardened per independent reviews CR-11 (OL-01 .. OL-07), CR-11b (OL-08 .. OL-10, OL-01/02/03/04/06/07
 partials) and CR-11c (OL-11, OL-12, OL-02/03/04/07/08/09 partials).

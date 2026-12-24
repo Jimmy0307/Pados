@@ -7,12 +7,12 @@ report of ``pados.packs.intelligence`` is something else: it describes one gover
 from __future__ import annotations
 
 import hashlib
-import re
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from pados.packs.extraction.matching import whole
 from pados.packs.extraction.places import place
 from pados.work_kinds.contract import (
     Document,
@@ -39,11 +39,12 @@ from pados.work_kinds.writing import (
 
 TERMS_MAX, QUOTES_MAX, QUOTE_CHARS = 20, 500, 400
 _WORDS = {
-    "zh": {"title": "引文報告", "method": "逐字搜尋所選文件（不分大小寫），沒有使用 AI，也沒有摘要或解釋。只找相同的字，不找相同的意思；字詞的一部分相同也算，例如 art 也會在 part 中找到。",
+    "zh": {"title": "引文報告", "method": "逐字搜尋所選文件（不分大小寫），沒有使用 AI，也沒有摘要或解釋。只找相同的字，不找相同的意思。英文字與數字必須完整相符：找 part 不會找到 parts，找 12 不會找到 12.5。中文沒有字詞的界線，因此也會在較長的詞中找到。",
            "sources": "來源文件", "found": "找到的引文", "none": "在匯入時讀到的文字中沒有這個詞。圖片與下列未讀取的部分沒有搜尋。", "cut": "引文超過 {max} 則，其餘 {left} 則未列出。",
            "head": ("詞", "引文數", "出現次數"), "times": "在此引文中出現 {n} 次", "notes": "匯入時的說明", "source_head": ("編號", "文件", "版本", "SHA-256"), "digest": "段落 SHA-256"},
     "en": {"title": "Report of quotes", "method": "Searched the chosen documents for the exact words, upper or lower case. No "
-           "AI, no summary and no interpretation. It finds the same letters, not the same meaning, also inside a longer word: art is found in part.",
+           "AI, no summary and no interpretation. It finds the same words, not the same meaning. Words and numbers must be whole: part does not find parts, and 12 does "
+           "not find 12.5. Chinese has no word boundaries, so a word is also found inside a longer one.",
            "sources": "Source documents", "found": "Quotes", "none": "This is not in the text that was imported. Pictures and the parts listed as not read were not searched.",
            "cut": "More than {max} quotes were found; {left} are not listed.", "head": ("Words", "Quotes", "Times found"),
            "times": "found {n} times in this quote", "notes": "Notes of the import",
@@ -84,9 +85,8 @@ def _around(text: str, start: int, end: int) -> str:
 
 
 def _in_passage(term: str, number: int, passage: Passage) -> Iterator[Quote]:
-    pattern = re.compile(r"\s+".join(re.escape(word) for word in term.split()), re.IGNORECASE)
     digest = hashlib.sha256(passage.text.encode("utf-8")).hexdigest()
-    found = Counter(_around(passage.text, *hit.span()) for hit in pattern.finditer(passage.text))
+    found = Counter(_around(passage.text, *hit) for hit in whole(term, passage.text))
     for quote, times in found.items():
         yield Quote(term, number, place(passage), passage.section or "", quote, digest, times)
 
@@ -143,7 +143,7 @@ def quote_report(given: ToolInput) -> ToolResult:
 
 
 QUOTE_REPORT = WorkKind(
-    "QUOTE_REPORT", "3", Label("從文件找出引文", "Find quotes in documents"),
+    "QUOTE_REPORT", "4", Label("從文件找出引文", "Find quotes in documents"),
     Label("列出所選文件中含有指定詞語的每一處原文，附上位置與雜湊值。只找相同的字，不判斷意思；有詞語找不到時，結果會標示為不完整。",
           "Lists every place where the chosen documents contain your words: the exact text, where it is, and its digest. It "
           "finds the same words, not the same meaning. When a word is not found, the result is marked as not complete."),

@@ -30,6 +30,12 @@ export function PlanSteps({ steps, leftOut, tasks = [] }: StepListProps): ReactE
   </>;
 }
 
+/** Every word of the plan. The list above shows titles only, and what is approved is all of it. */
+export function PlanText({ text }: { text?: string | null }): ReactElement | null {
+  const t = useT();
+  return text ? <details className="product-receipts" data-testid="plan-text"><summary>{t("plan.fullText")}</summary><pre className="product-pre">{text}</pre></details> : null;
+}
+
 type GoalPlanPanelProps = { page: GoalPage; client: GoalClient; auth: ControlAuth; onPage: (page: GoalPage) => void; onReload: () => void; onOpenRun: (loopId: string) => void; onSessionLost?: (error: unknown) => void };
 
 export function GoalPlanPanel({ page, client, auth, onPage, onReload, onOpenRun, onSessionLost }: GoalPlanPanelProps): ReactElement {
@@ -57,6 +63,7 @@ export function GoalPlanPanel({ page, client, auth, onPage, onReload, onOpenRun,
     {offer && <div data-testid="plan-preview"><h3>{t(broken ? "replan.title" : latest ? "plan.next" : "plan.preview")}</h3>
       {broken && <WhatIsLeft plan={broken} tasks={page.tasks} left={preview.steps.length} />}
       <PlanSteps steps={preview.steps} leftOut={preview.left_out} tasks={page.tasks} />
+      {preview.steps.length > 0 && <PlanText text={preview.text} />}
       {preview.refusal && <p className="work-note" data-testid="plan-refusal">{refusalText(t, preview.refusal)}</p>}
       <div className="product-actions"><button className="control-button product-primary" type="button" disabled={action.busy || !preview.can_submit} onClick={() => void submit()}>{t(openPlan ? "plan.submitRevision" : broken ? "replan.submit" : "plan.submit")}</button></div></div>}
     {older.length > 0 && <details className="product-audit"><summary>{t("plan.older", { count: older.length })}</summary>{older.map((plan) => <div key={plan.id} className="work-version">
@@ -83,6 +90,7 @@ function PlanCard({ plan, auth, busy, onDecide, onStart, onWithdraw, onOpenRun }
   return <div className="work-plan" data-testid="plan-current" data-state={plan.state}>
     <p><strong>{t("plan.version", { version: plan.version })}</strong> · <span>{codeText(t, "plan.state", plan.state)}</span> <small className="control-muted">{t("plan.fromGoal", { version: plan.goal_version })}</small></p>
     <PlanSteps steps={plan.steps} leftOut={plan.left_out} />
+    <PlanText text={plan.text} />
     {["WAITING_APPROVAL", "APPROVED"].includes(plan.state) && <ApprovalText text={plan.approval.proposal_summary} />}
     {plan.state === "APPROVED" && plan.approval.expires_at && <p className="control-muted">{t("plan.expires", { at: date(plan.approval.expires_at) })}</p>}
     {plan.result && <p>{t("task.result", { result: plan.result })}</p>}

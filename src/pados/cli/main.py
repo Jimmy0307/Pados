@@ -2,7 +2,6 @@
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 from collections.abc import Callable
@@ -29,18 +28,26 @@ from pados.db.relations import relation_visible
 from pados.acceptance_keys.cli import key_app
 from pados.remote.commands import remote_app
 from pados.identity.cli import device_app
+from pados.cli.abilities import abilities
+from pados.cli.connectivity import connectivity_app
 from pados.cli.knowledge import knowledge_app
 from pados.cli.model import model_app
 from pados.cli.model_measure import model_measure as _model_measure  # noqa: F401 - adds commands to model_app
 from pados.cli.model_pull import model_pull as _model_pull  # noqa: F401 - adds a command to model_app
 from pados.cli.node import node_app
+from pados.cli.project_check import check_app
+from pados.cli.provider_key import provider_key_app
+from pados.cli.records import register_record_commands
+from pados.cli.work import goal_app, research_app, schedule_app
+from pados.lifecycle.retention import DataKind
+from pados.operations.record_cleanup import STORES, RecordStore
 from pados.cli.runtime import runtime_app
-from pados.compute_node.device_registry import owner_directory
 from pados.dev_factory.cli import factory_app
 from pados.exclusive_inference.cli import exclusive_app
 from pados.external_runtimes.cli import external_app
 from pados.logging_config import configure_logging, get_logger, resolve_log_level
 from pados.operability.context import bind_context, context_from_headers
+from pados.operability.host_program import find_program, host_environment
 from pados.loop import service as loop_service
 from pados.loop.schemas import LoopCreate, TaskGoalCreate, TaskPlanCreate
 from pados.memory import packet as context_packet
@@ -48,6 +55,7 @@ from pados.memory import service as memory_service
 from pados.mcp_gateway.cli import register as register_mcp_gateway
 from pados.mcp_server.cli import mcp_app
 from pados.memory.retrieval import RetrievalRequest, search_memory
+from pados.project_knowledge.indexing import installed_embedding
 from pados.skills.cli import skill_app
 from pados.step_driver.run_watch import cancel_run
 from pados.worker import registry as worker_registry
@@ -62,12 +70,14 @@ storage_app = typer.Typer(no_args_is_help=True, help="Storage report, cleanup an
 machine_app = typer.Typer(no_args_is_help=True, help="Machine connections (SSH key / ssh-agent / OS credential refs).")
 app.add_typer(memory_app, name="memory")
 app.add_typer(project_app, name="project")
+project_app.add_typer(check_app, name="check")
 app.add_typer(context_app, name="context")
 app.add_typer(worker_app, name="worker")
 app.add_typer(node_app, name="node")
 app.add_typer(loop_app, name="loop")
 app.add_typer(storage_app, name="storage")
 app.add_typer(machine_app, name="machine")
+app.add_typer(connectivity_app, name="connectivity")
 app.add_typer(device_app, name="device")
 app.add_typer(key_app, name="key")
 app.add_typer(remote_app, name="remote")
@@ -76,10 +86,15 @@ app.add_typer(factory_app, name="factory")
 app.add_typer(model_app, name="model")
 app.add_typer(knowledge_app, name="knowledge")
 app.add_typer(runtime_app, name="runtime")
+app.add_typer(provider_key_app, name="provider-key")
 register_mcp_gateway(mcp_app)
 app.add_typer(mcp_app, name="mcp")
 app.add_typer(skill_app, name="skill")
 app.add_typer(external_app, name="external")
+app.add_typer(goal_app, name="goal")
+app.add_typer(schedule_app, name="schedule")
+app.add_typer(research_app, name="research")
+app.command("abilities")(abilities)
 
 EVENT_TYPE_HELP = "Allowed values: " + ", ".join(sorted(memory_service.VALID_EVENT_PAYLOAD_KEYS))
 
@@ -216,7 +231,8 @@ def main(
 
 def _run(command: list[str]) -> tuple[int, str]:
     try:
-        completed = subprocess.run(command, capture_output=True, text=True, errors="replace", check=False, timeout=10)
+        completed = subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace", check=False, timeout=10,
+                                   env=host_environment(os.environ))
         output = (completed.stdout + completed.stderr).strip()
         return completed.returncode, output
     except subprocess.TimeoutExpired as exc:
@@ -343,7 +359,7 @@ def doctor(
             "database_url": settings.safe_database_url,
             "chat_provider": settings.chat_provider,
             "chat_provider_mode": chat_provider_mode(settings),
-            "embed_provider": settings.embed_provider,
+            "embedding": installed_embedding(),
             "local_llm_concurrency": settings.local_llm_concurrency,
             # Reported, not fatal: an unknown level logs at INFO.
             "log_level": {"status": "invalid" if log_level_problem else "ok", "problem": log_level_problem},
@@ -354,16 +370,16 @@ def doctor(
             "migrations": Path("migrations").exists(),
         },
         "postgres_tools": {
-            "psql": shutil.which("psql") is not None,
-            "pg_dump": shutil.which("pg_dump") is not None,
-            "pg_restore": shutil.which("pg_restore") is not None,
+            "psql": find_program("psql") is not None,
+            "pg_dump": find_program("pg_dump") is not None,
+            "pg_restore": find_program("pg_restore") is not None,
         },
     }
 
-    docker = shutil.which("docker")
+    docker = find_program("docker")
     checks["docker"] = {"required": runtime_mode == "docker", "available": docker is not None}
     if runtime_mode == "docker" and docker:
-        code, output = _run(["docker", "--context", "default", "compose", "version"])
+        code, output = _run([docker, "--context", "default", "compose", "version"])
         checks["docker"]["compose_exit_code"] = code
         checks["docker"]["compose"] = output
 
@@ -906,8 +922,12 @@ def serve() -> None:
 @worker_app.command("list")
 def worker_list(json_output: Annotated[bool, typer.Option("--json")] = False) -> None:
     workers = worker_registry.discover_workers(get_settings())
-    payload = {"status": "ok", "workers": [worker.model_dump(mode="json") for worker in workers.values()]}
-    typer.echo(json.dumps(payload, indent=2, sort_keys=True) if json_output else "\n".join(workers))
+    payload = {"status": "ok", **worker_registry.worker_lists(workers)}
+    if json_output:
+        typer.echo(json.dumps(payload, indent=2, sort_keys=True))
+        return
+    typer.echo("\n".join(name for name, worker in workers.items() if worker.runs_work_requests))
+    typer.echo("Claude Code and Codex take no work requests; the development factory runs them: pados factory --help")
 
 
 @worker_app.command("health")
@@ -937,7 +957,7 @@ def worker_diagnose(json_output: Annotated[bool, typer.Option("--json")] = False
     capabilities = worker_registry.capability_registry()
     payload = {
         "status": "ok",
-        "workers": [worker.model_dump(mode="json") for worker in workers.values()],
+        **worker_registry.worker_lists(workers),
         "capability_count": len(capabilities),
         "fail_closed": [
             worker.worker_id
@@ -1133,10 +1153,6 @@ def _install_operator_error_boundaries() -> None:
 _install_operator_error_boundaries()
 
 
-if __name__ == "__main__":
-    app()
-
-
 @storage_app.command("report")
 def storage_report_command(
     runtime_root: Annotated[Path, typer.Option("--runtime-root", help="PADOS runtime directory.")] = Path("runtime"),
@@ -1204,6 +1220,18 @@ def storage_cleanup_command(
         typer.echo(f"pados storage cleanup --confirm {plan['plan_hash']} --at {plan['generated_at']}")
 
 
+def _herdr_records(settings: Any) -> RecordStore | None:
+    from pados.herdr.config import HerdrConfig
+
+    if not settings.herdr_config:
+        return None
+    store = HerdrConfig.load(settings.herdr_config).store()
+    return RecordStore(DataKind.HERDR_TELEMETRY, store.path, store.expired, store.prune, store.recognized)
+
+
+register_record_commands(storage_app, {**STORES, DataKind.HERDR_TELEMETRY: _herdr_records})
+
+
 @storage_app.command("move-backup")
 def storage_move_backup(
     name: Annotated[str, typer.Argument(help="Name of a backup in PADOS_BACKUP_ROOT.")],
@@ -1227,15 +1255,10 @@ def storage_move_backup(
 
 
 def _machine_store() -> Any:
+    from pados.install.home import MACHINES, optional_file
     from pados.machines.inventory import InventoryStore
 
-    settings = get_settings()
-    if settings.machines_config:
-        return InventoryStore(settings.machines_config)
-    if not os.environ.get("PADOS_CONFIG_FILE", "").strip():  # a checkout has no place of its own for it
-        typer.echo("PADOS_MACHINES_CONFIG_REQUIRED", err=True)
-        raise typer.Exit(2)
-    return InventoryStore(owner_directory(settings) / "machines.json")
+    return InventoryStore(get_settings().machines_config or str(optional_file(MACHINES)))
 
 
 def _machine_probe(store: Any, policy_path: str | None) -> Any:
@@ -1275,6 +1298,9 @@ def machine_list(json_output: Annotated[bool, typer.Option("--json")] = False) -
     if json_output:
         typer.echo(json.dumps(rows, indent=2, sort_keys=True, default=str))
         return
+    if not rows:
+        typer.echo("No machine is registered. This is optional: PADOS uses it to reach your other computers over SSH.\n"
+                   "To register one: pados machine add --name NAME --host ADDRESS --user ACCOUNT")
     for row in rows:
         typer.echo(" ".join(f"{key}={row.get(key)}" for key in ("display_name", "machine_id", "connection_state")))
 
@@ -1336,3 +1362,7 @@ def machine_remove(name: Annotated[str, typer.Argument(help="Display name or mac
     from pados.machines.ux import remove_machine
 
     typer.echo(f"removed={_machine_call(lambda: remove_machine(_machine_store(), name))}")
+
+
+if __name__ == "__main__":
+    app()

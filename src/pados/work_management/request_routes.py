@@ -21,7 +21,9 @@ from pados.file_response import file_response
 from pados.loop import scope_authority
 from pados.project_knowledge.service import KnowledgeService
 from pados.work_kinds import registry
+from pados.work_kinds.contract import FieldKind, WorkKind
 from pados.work_kinds.pictures import ProjectPictures
+from pados.work_kinds.project_checks import CheckError, ProjectCheck, ProjectCheckStore, registered_checks
 from pados.work_management import outputs, request_runs, run_close, run_memories
 from pados.work_management.common import WorkRefused
 from pados.work_management.http import models_ready, run
@@ -51,15 +53,28 @@ def input_binder(project_id: str, session_scope: SessionFactory, settings: Any,
                                    {"id": project_id}).scalar_one()
         return ProjectPictures(settings, project_id, Path(str(root)), knowledge)
 
-    return request_runs.binder(project_id, level=level, reader=knowledge, pictures=pictures)
+    return request_runs.binder(project_id, level=level, reader=knowledge, checks=registered_checks(settings),
+                               pictures=pictures)
 
 
 def _kinds(settings: Any, project_id: str | None) -> dict[str, Any]:
     """Every kind with the form it needs. ``refusal`` says why one can not run for this project now."""
     ready = (models_ready(settings, project_id, registry.model_kinds()) if project_id else None) or False
     found = registry.discover()
-    return {"kinds": [{**registry.kind_view(kind), "refusal": registry.model_refusal(kind, ready)}
-                      for kind in found.kinds.values()], "problems": list(found.problems)}
+    problems = list(found.problems)
+    try:
+        checks = ProjectCheckStore(settings.project_checks_path).of_project(project_id) if project_id else ()
+    except CheckError as exc:
+        checks, problems = (), [*problems, exc.code]
+    return {"kinds": [{**registry.kind_view(kind, checks), "refusal": _refusal(kind, ready, checks)}
+                      for kind in found.kinds.values()], "problems": problems}
+
+
+def _refusal(kind: WorkKind, ready: bool | frozenset[str], checks: tuple[ProjectCheck, ...]) -> str | None:
+    if (refusal := registry.model_refusal(kind, ready)) is not None:
+        return refusal
+    needs_check = any(field.kind is FieldKind.PROJECT_CHECK for field in kind.inputs)
+    return "PROJECT_CHECKS_NONE" if needs_check and not checks else None
 
 
 def register_request_routes(app: FastAPI, settings: Any, *, control_auth: Any, session_scope: SessionFactory,

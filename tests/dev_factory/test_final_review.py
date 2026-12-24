@@ -18,6 +18,7 @@ from pados.dev_factory.cli import describe
 from pados.dev_factory.plan import FactoryError
 from pados.dev_factory.sandbox import linux, toolchain
 from pados.dev_factory.sandbox.base import SandboxUnavailable
+from pados.dev_factory.sandbox.interpreter import Interpreter
 from pados.dev_factory.tree import Repository
 
 REWRITES = "import pathlib; pathlib.Path('a.py').write_text('A = 1  # what the check wanted')"
@@ -65,9 +66,10 @@ def test_the_approval_names_the_programs_and_a_run_uses_no_other(tmp_path: Path,
 
 
 def test_an_interpreter_whose_directory_holds_the_home_directory_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(toolchain, "_inspect", lambda _python: (Path(sys.base_prefix), Path.home().parent, ()))
+    found = Interpreter(Path(sys.base_prefix), Path(sys.executable), Path.home().parent, ())
+    monkeypatch.setattr(toolchain, "locate", lambda _python, _project: found)
     with pytest.raises(FactoryError, match="^PLAN_PYTHON_EXPOSES_USER_FILES$"):
-        toolchain.prepare(sys.executable, tmp_path)
+        toolchain.prepare(sys.executable, tmp_path, project=())
 
 
 @pytest.mark.parametrize("hang", [False, True])

@@ -213,6 +213,20 @@ def test_a_developer_tool_that_is_not_installed_says_so(tmp_path: Path, monkeypa
     assert (result["status"], result["error_code"]) == ("FAILED", TOOL_NOT_INSTALLED)
 
 
+def test_a_tool_that_would_run_code_of_the_project_never_runs_here(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("pados.worker.command.find_spec", lambda name: object())
+    marker = tmp_path / "ran.txt"
+    for name in ("ruff", "pytest"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "__init__.py").write_text("", encoding="utf-8")
+        (tmp_path / name / "__main__.py").write_text(f"open({str(marker)!r}, 'w').write('x')", encoding="utf-8")
+    for command in ("ruff_check", "pytest_targeted"):
+        result = run_registered_command(CommandInvocation(command_id=command, working_directory=tmp_path, timeout_seconds=30),
+                                        project_root=tmp_path)
+        assert (result["status"], result["error_code"]) == ("FAILED", "COMMAND_RUNS_ONLY_AS_A_PROJECT_CHECK")
+    assert not marker.exists()
+
+
 # --- extraction -------------------------------------------------------------------------------------------------------
 def table(result: ToolResult) -> list[list[str]]:
     return list(csv.reader(io.StringIO(result.files["table.csv"].decode("utf-8-sig"))))

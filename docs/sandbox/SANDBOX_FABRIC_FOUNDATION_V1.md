@@ -1,5 +1,8 @@
 # Sandbox Fabric Foundation V1
 
+> **Not offered to a person.** No page, command or kind of work reaches the general sandbox contract. See
+> [the list of such modules](../architecture/UNREACHED_MODULES.md).
+
 A sandbox is an **isolation substrate**. It runs bounded work in an ephemeral
 workspace and returns artifacts. It holds no semantic authority: sandbox output
 is a candidate that enters PADOS only through receipt -> validation -> CAS.

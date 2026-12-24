@@ -31,6 +31,7 @@ from pados.remote.phone_text import one_line
 from pados.work_kinds import inputs, registry
 from pados.work_kinds.contract import Runs
 from pados.work_kinds.pictures import ProjectPictures
+from pados.work_kinds.project_checks import RegisteredChecks
 from pados.work_management import launch, remote_drafts
 from pados.work_management.common import WorkRefused, clean_text, rows
 from pados.work_management.tasks import InputBinder, bind_plain
@@ -62,6 +63,8 @@ _CLOSED_ELSEWHERE = """
                 WHEN EXISTS (SELECT 1 FROM project_goal_events WHERE project_id = CAST(:project AS uuid)
                              AND event_type = 'RESEARCH_STEP_ASKED' AND payload_json->>'request_id' = CAST(:id AS text))
                   THEN 'REQUEST_BELONGS_TO_RESEARCH' END AS code"""
+
+_SHORTENED = "\n... (shortened; every value is on the page of the request)"
 
 
 class WorkAsk(BaseModel):
@@ -157,7 +160,7 @@ def view(session: Session, request_id: str) -> dict[str, Any]:
         "draft_id": remote_drafts.draft_of(str(row["idempotency_key"])),
         "step": None if step is None or kind is None else {
             "work_kind": step["work_kind"], "command_id": registry.command_id(kind), "inputs": step["inputs"],
-            "input_lines": launch.input_lines(step), "draft": kind.runs is Runs.LOCAL_MODEL},
+            "input_lines": launch.input_lines(step, complete=True), "draft": kind.runs is Runs.LOCAL_MODEL},
         "approval": None if approval is None else {
             key: approval[key] for key in ("id", "status", "version", "expires_at", "proposal_summary")},
         "loop_id": loop["id"] if loop else None, "loop_status": loop["status"] if loop else None}
@@ -168,8 +171,10 @@ def _summary(step: Mapping[str, Any], room: int) -> str:
     source = "Local AI model drafts text" if kind.runs is Runs.LOCAL_MODEL else "Deterministic, no AI"
     lines = [f"{kind.label.en} ({source}): {step['title']}", *launch.input_lines(step),
              "The step only reads; if it fails it runs at most once more."]
-    digest = f"\ninputs sha256 {inputs.digest(kind.kind_id, step['inputs'])}"
-    return "\n".join(lines)[:room - len(digest)] + digest
+    digest, text = f"\ninputs sha256 {inputs.digest(kind.kind_id, step['inputs'])}", "\n".join(lines)
+    if len(text) + len(digest) > room:
+        text = text[:room - len(digest) - len(_SHORTENED)] + _SHORTENED
+    return text + digest
 
 
 def _approve_request(session: Session, row: Mapping[str, Any], step: Mapping[str, Any], key: str,
@@ -238,6 +243,7 @@ def ask(session: Session, project_id: str, payload: WorkAsk, *, scope_version: i
     text = clean_text(payload.text, limit=TEXT_MAX, code="WORK_TEXT_INVALID", lines=True) or title
     step = {"sequence": 1, "title": title, "description": text, "work_kind": kind.kind_id,
             "inputs": (bind or bind_plain)(kind, payload.inputs), "depends_on": []}
+    [step] = launch.fixed(session, require_uuid(project_id), [step])
     origin = _origin(session, project_id, payload)
     request = work_request_capture.create_captured_work_request(session, WorkRequestCreate(
         project_id=require_uuid(project_id), title=title, body=text, idempotency_key=origin.key,
@@ -251,11 +257,14 @@ def ask(session: Session, project_id: str, payload: WorkAsk, *, scope_version: i
 
 def _again(session: Session, row: Mapping[str, Any], state: str, settings: Any) -> None:
     """A new approval request; one that expired is closed first, so only one is ever open."""
+    step = _runnable(row)
+    if launch.fixed(session, str(row["project_id"]), [step]) != [step]:
+        raise WorkRefused("PROJECT_CHECK_CHANGED")  # an approval of it could never run
     approval = _latest(session, _APPROVAL, row)
     if state == "APPROVAL_EXPIRED" and approval is not None:
         control_service.revoke_approval(session, approval["id"], version=int(approval["version"]),
                                         reason="expired; asked again", idempotency_key=f"asked-again:{approval['id']}")
-    _approve_request(session, row, _runnable(row), f"work-request:{row['id']}:{uuid4()}", settings)
+    _approve_request(session, row, step, f"work-request:{row['id']}:{uuid4()}", settings)
 
 
 def propose(session: Session, request_id: str, *, settings: Any = None) -> dict[str, Any]:
@@ -293,8 +302,8 @@ def start(session: Session, request_id: str, *, settings: Any) -> dict[str, Any]
 
 
 def binder(project_id: str, *, level: Callable[[], Any], reader: inputs.DocumentReader,
-           pictures: Callable[[], ProjectPictures] | None = None) -> InputBinder:
+           checks: RegisteredChecks | None = None, pictures: Callable[[], ProjectPictures] | None = None) -> InputBinder:
     def _bind(kind: Any, raw: Mapping[str, Any]) -> dict[str, Any]:
-        return inputs.bind(kind, raw, project_id=project_id, level=level, reader=reader, pictures=pictures)
+        return inputs.bind(kind, raw, project_id=project_id, level=level, reader=reader, checks=checks, pictures=pictures)
 
     return _bind

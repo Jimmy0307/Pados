@@ -32,7 +32,7 @@ WINDOWS = sys.platform == "win32"
 
 @pytest.fixture(scope="session")
 def toolchain(tmp_path_factory: pytest.TempPathFactory) -> Toolchain:
-    return prepare(PYTHON, tmp_path_factory.getbasetemp().parent / "factory-toolchains")
+    return prepare(PYTHON, tmp_path_factory.getbasetemp().parent / "factory-toolchains", project=())
 
 
 @pytest.fixture

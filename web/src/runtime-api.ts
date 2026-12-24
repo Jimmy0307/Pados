@@ -16,7 +16,9 @@ export type ModelRow = ProviderModel & {
 };
 export type RuntimeStatus = { managed: boolean; state: "RUNNING" | "STARTING" | "STOPPED" | null; started_at: number | null; model: string | null };
 export type ModelsOverview = { models: ModelRow[]; runtimes: Record<string, RuntimeStatus>; authorizations: { status: string; registrations: RegistrationRow[] } };
-export type WorkerSummary = { worker_type: string; availability: string; version: string | null; reason: string; runs_work_requests?: boolean };
+export type WorkerSummary = { worker_type: string; availability: string; version: string | null; reason: string };
+/** A program that only the development factory runs. */
+export type DevelopmentProgram = WorkerSummary & { display_name: string; used_by: "DEVELOPMENT_FACTORY" };
 export type Ticket = { ticket_id: string; provider_id: string; model: string; purpose: string; gpu: string | null; state: "ACTIVE" | "WAITING"; queued_at: number; exclusive: boolean };
 export type Capacity = {
   limits: { per_gpu: number; queue_length: number; wait_seconds: number }; exclusive_session: boolean; tickets: Ticket[];
@@ -36,7 +38,7 @@ export type Usage = { days: number; by_model: UsageTotal[]; by_project: UsageTot
 export type Price = { provider_id: string; model_name: string; currency: string; input_per_million: number | string; output_per_million: number | string };
 
 export const listModels = (auth: ControlAuth, f?: Fetcher) => controlRequest<ModelsOverview>("/control/models", auth, {}, f);
-export const listWorkers = (auth: ControlAuth, f?: Fetcher) => controlRequest<{ workers: WorkerSummary[] }>("/control/workers", auth, {}, f);
+export const listWorkers = (auth: ControlAuth, f?: Fetcher) => controlRequest<{ workers: WorkerSummary[]; development_programs: DevelopmentProgram[] }>("/control/workers", auth, {}, f);
 export const switchRuntime = (auth: ControlAuth, providerId: string, verb: "start" | "stop", f?: Fetcher) =>
   controlRequest<{ runtime: RuntimeStatus }>(`/control/providers/${id(providerId)}/${verb}`, auth, { method: "POST" }, f);
 export const readCapacity = (auth: ControlAuth, f?: Fetcher) => controlRequest<Capacity>("/control/model-capacity", auth, {}, f);

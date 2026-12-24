@@ -11,6 +11,8 @@ store as ``<dir>/runtime/local/identity`` beside ``control.token``); ``<PADOS_HO
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import re
 from pathlib import Path
@@ -32,6 +34,14 @@ BaseUrlOption = Annotated[str | None, typer.Option(
 TokenFileOption = Annotated[Path | None, typer.Option(
     "--token-file", help="Control token file (default: beside the identity store, else PADOS_HOME/config).")]
 JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON document.")]
+
+
+class ApiRefused(Exception):
+    """The call was not made or was refused; ``code`` is closed."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
 
 
 def _fail(code: str) -> NoReturn:
@@ -110,8 +120,21 @@ def _call(method: str, path: str, *, base_url: str | None, token_file: Path | No
     return payload
 
 
+def request_api(method: str, path: str, *, base_url: str | None = None, token_file: Path | None = None,
+                body: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The same call for commands that go on without an answer."""
+    try:
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            return _call(method, path, base_url=base_url, token_file=token_file, body=body)
+    except typer.Exit:
+        raise ApiRefused(said.getvalue().strip() or "API_UNREACHABLE") from None
+
+
 def _echo_json(payload: dict[str, Any]) -> None:
     typer.echo(json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=True))
+
+
+call_api, show_json = _call, _echo_json  # for the other command groups
 
 
 @device_app.command("pair")

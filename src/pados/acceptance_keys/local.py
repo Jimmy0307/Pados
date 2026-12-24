@@ -22,7 +22,7 @@ from pados.acceptance_keys.registry import KeyRegistry
 from pados.acceptance_keys.service import OWNER
 from pados.config import Settings, lane_settings
 from pados.control.security import token_hash
-from pados.remote.approval import PendingDecision
+from pados.remote.approval import PendingDecision, RemoteApprovalOutcome
 from pados.remote.auth import RemoteActor, RemoteActorRegistry, RemoteSession
 from pados.remote.intent import RemoteIntentError
 from pados.remote.service import RemoteOperationsService
@@ -31,6 +31,11 @@ from pados.remote.step_up import SESSION_TTL, StepUpError, StepUpService
 CANDIDATE_PREFIX = "candidate:"
 RESULT_NOT_WAITING = "RESULT_NOT_WAITING"
 RESULT_CHANGED = "RESULT_CHANGED"
+DECISION_NOT_STORED = "DECISION_NOT_STORED"
+_STORED = frozenset({RemoteApprovalOutcome.COMMITTED.value, RemoteApprovalOutcome.REJECTED.value})
+_NOT_STORED = {RemoteApprovalOutcome.NOT_PENDING_HUMAN_DECISION.value: RESULT_NOT_WAITING,
+               RemoteApprovalOutcome.CANDIDATE_MISMATCH.value: RESULT_CHANGED,
+               RemoteApprovalOutcome.SCOPE_VERSION_CHANGED.value: "APPROVAL_SCOPE_VERSION_STALE"}
 _SESSION_MARGIN = timedelta(minutes=10)
 
 
@@ -162,5 +167,7 @@ class LocalAcceptance:
         result = asyncio.run(service.submit(session, {
             "intent_id": f"control-center:{challenge_id}", "intent_type": action, "project_id": decision.scope_id,
             "target_run_id": decision.run_id, "approval_ref": decision.approval_ref, "step_up_proof": proof["proof_ref"]}))
+        if result["outcome"] not in _STORED:  # for example somebody else decided at the same moment: no success
+            raise RemoteIntentError(_NOT_STORED.get(result["outcome"], DECISION_NOT_STORED))
         return {"outcome": result["outcome"], "candidate_id": candidate_id, "candidate_digest": decision.manifest_hash,
                 "presence_method": result.get("presence_method"), "binding_hash": result.get("binding_hash")}

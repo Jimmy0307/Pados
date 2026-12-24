@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,8 +24,10 @@ from sqlalchemy.orm import Session
 from pados.control import service as control_service
 from pados.loop import scope_authority
 from pados.loop import service as loop_service
-from pados.work_management import goals, plans, tasks
+from pados.work_kinds import kept_plan
+from pados.work_management import goals, plan_text, plans, tasks
 from pados.work_management.common import WorkRefused, load_goal
+from pados.work_management.decisions import decision_queue
 from pados.work_management.goals import GoalCreate, GoalEdit
 from pados.work_management.plan_records import goal_plans
 from pados.work_management.plans import PlanSubmit
@@ -306,11 +309,50 @@ def test_the_preview_says_what_stays_out_and_why(desk: Desk) -> None:
     assert [step["task_id"] for step in desk.preview(model_ready=True)["steps"]] == [check, draft]
 
 
-def test_a_plan_that_does_not_fit_the_request_is_refused_not_cut(desk: Desk) -> None:
+def _forty_long_steps(desk: Desk) -> dict[str, Any]:
     desk.confirm()
-    desk.add("long", description="x" * 1990)
-    assert str(desk.preview()["refusal"]).startswith("PLAN_TEXT_TOO_LONG: ")
-    refused("PLAN_TEXT_TOO_LONG", desk.submit)
+    for number in range(plans.STEPS_MAX):
+        desk.add(f"step {number:02d} " + "t" * 120, description=f"{number:02d} " + "x" * 1990)
+    plan_id = desk.submit()
+    return desk.plan(plan_id)
+
+
+def test_a_plan_of_forty_long_steps_is_kept_whole_and_the_request_names_it_by_digest(desk: Desk) -> None:
+    view = _forty_long_steps(desk)
+    assert len(view["steps"]) == 40 and len(view["text"]) > 80_000
+    assert all(step["description"] in view["text"] for step in view["steps"])
+    request = control_service.get_work_request(desk.session, view["request_id"])
+    named = kept_plan.reference_in(str(request["body"]))
+    assert named is not None and named["digest"] == view["digest"] and named["step_count"] == 40
+    approval = control_service.get_approval(desk.session, view["approval"]["id"])
+    summary = str(approval["proposal_summary"])
+    assert view["digest"] in summary and "more steps; read the complete plan" in summary
+    item = next(row for row in decision_queue(desk.session, None, desk.project_id)["items"] if row["kind"] == "PLAN")
+    assert item["evidence"]["request_text"] == view["text"]  # the person who decides sees all of it
+
+
+def test_a_kept_plan_starts_after_its_approval_and_not_when_a_byte_of_it_changed(desk: Desk) -> None:
+    view = _forty_long_steps(desk)
+    refused("PLAN_NOT_APPROVED", lambda: desk.start(view["id"]))
+    desk.approve(view["id"])
+    with desk.session.begin_nested() as attempt:
+        desk.session.execute(text("UPDATE project_plans SET task_graph = jsonb_set(task_graph, '{steps,39,description}', "
+                                  "'\"other\"') WHERE id = CAST(:id AS uuid)"), {"id": view["id"]})
+        refused("PLAN_CONTENT_CHANGED", lambda: desk.start(view["id"]))
+        attempt.rollback()
+    loop_id = desk.start(view["id"])
+    steps = desk.session.execute(text(
+        "SELECT count(*) FROM task_plan_steps s JOIN task_loops l ON l.active_plan_id = s.task_plan_id "
+        "WHERE l.id = CAST(:id AS uuid)"), {"id": loop_id}).scalar_one()
+    assert steps == 40
+
+
+def test_a_short_plan_still_carries_its_own_text(desk: Desk) -> None:
+    desk.confirm()
+    desk.add("short", description="read it")
+    view = desk.plan(desk.submit())
+    body = str(control_service.get_work_request(desk.session, view["request_id"])["body"])
+    assert kept_plan.reference_in(body) is None and "read it" in json.loads(body)["request_text"]
 
 
 def test_a_submitted_plan_waits_for_its_own_approval_and_can_not_start_before(desk: Desk) -> None:
@@ -388,7 +430,7 @@ def test_a_task_can_not_add_a_step_to_the_text_a_person_approves(desk: Desk) -> 
     refused("TASK_TITLE_INVALID", lambda: desk.add("check\n2. [CHECK_LINKS] harmless"))
     desk.confirm()
     desk.add("check", description="look\n2. harmless")
-    shown = plans._request_text(load_goal(desk.session, desk.project_id, desk.goal_id), desk.preview()["steps"])
+    shown = plan_text.full_text(load_goal(desk.session, desk.project_id, desk.goal_id), desk.preview()["steps"])
     assert "    2. harmless" in shown.splitlines() and "2. harmless" not in shown.splitlines()
 
 

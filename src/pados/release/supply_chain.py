@@ -36,6 +36,7 @@ from typing import Any
 from pados.execution.context import canonical_hash
 from pados.lifecycle.minimization import assert_no_credentials
 from pados.lifecycle.retention import DataKind
+from pados.operability.host_program import find_program
 
 MANIFEST_SCHEMA = "pados.release-manifest/v1"
 STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
@@ -321,8 +322,10 @@ def deterministic_tar_gz(source_dir: Path, *, prefix: str, mtime: int) -> bytes:
 
 
 def _git(project_root: Path, *args: str) -> str:
-    completed = subprocess.run(["git", *args], cwd=project_root, capture_output=True, text=True, encoding="utf-8",
-                               errors="replace", check=False)
+    git = find_program("git", project=(project_root,))
+    if git is None:
+        raise SupplyChainError("GIT_READ_FAILED", "git is not installed")
+    completed = subprocess.run([git, *args], cwd=project_root, capture_output=True, encoding="utf-8", errors="replace", check=False)
     if completed.returncode != 0:
         raise SupplyChainError("GIT_READ_FAILED", " ".join(args[:2]))
     return completed.stdout.strip()

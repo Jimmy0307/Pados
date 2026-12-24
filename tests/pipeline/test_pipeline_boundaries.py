@@ -25,6 +25,7 @@ WORK_KIND_CONTRACT = frozenset({
     ("work_kinds.py", "pados.work_kinds.contract"), ("work_kinds.py", "pados.work_kinds.tables"),
     ("work_kinds.py", "pados.work_kinds.writing"), ("places.py", "pados.work_kinds.contract"),
     ("quotes.py", "pados.work_kinds.contract"), ("quotes.py", "pados.work_kinds.writing"),
+    ("evidence_pack.py", "pados.work_kinds.contract"), ("evidence_pack.py", "pados.work_kinds.writing"),
 })
 FORBIDDEN_PACK_MODULES = ("pados.packs.ocr.pipeline", "pados.packs.ocr.fixture", "pados.packs.ocr.engines",
                           "pados.capability.inference", "pados.learning", "pados.training")

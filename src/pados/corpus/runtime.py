@@ -41,6 +41,7 @@ from pados.corpus.project_context import (
 )
 from pados.corpus.security import CorpusBoundaryError, resolve_approved_root, resolve_child_path
 from pados.db import session_scope
+from pados.operability.host_program import find_program
 
 PROJECT_ROOT = repository_root()
 EXPECTED_WORKTREE = PROJECT_ROOT
@@ -180,8 +181,11 @@ def _sha256_bytes(value: bytes) -> str:
 
 
 def _git(*args: str) -> str:
+    git = find_program("git", project=(PROJECT_ROOT,))
+    if git is None:
+        raise CorpusRuntimeBlocked("GIT_PROVENANCE_UNAVAILABLE", "doctor", "git is not installed")
     completed = subprocess.run(
-        ["git", *args],
+        [git, *args],
         cwd=PROJECT_ROOT,
         check=False,
         capture_output=True,
