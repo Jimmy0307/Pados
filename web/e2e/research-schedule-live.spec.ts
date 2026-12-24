@@ -78,9 +78,10 @@ test.describe("research and schedules by hand", () => {
     await shots(page, "research-campaign");
     await page.locator("[data-step=RESEARCH_REPORT]").click();
     await approve(page);
-    await page.getByTestId("run-output").filter({ hasText: "research-report.md" }).getByRole("button", { name: "顯示文字" }).click();
-    await expect(page.getByTestId("output-text")).toContainText("[E1]");
+    await page.getByTestId("run-output").filter({ hasText: "research-report.md" }).getByRole("button", { name: "檢視 research-report.md" }).click();
+    await expect(page.getByTestId("file-viewer")).toContainText("[E1]");
     await shots(page, "research-report");
+    await page.getByTestId("file-viewer").getByRole("button", { name: "關閉" }).click();
     await back();
     await expect(page.getByTestId("research-budget")).toContainText("已使用 2 個");
   });

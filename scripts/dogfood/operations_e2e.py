@@ -31,6 +31,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -160,7 +161,27 @@ def installer(ctx: identity.Context, name: str, *words: str) -> tuple[int, dict[
     return result.returncode, {}
 
 
-def backups(ctx: identity.Context, browser: identity.Browser, pg_bin: Path | None) -> None:
+@dataclass
+class Server:
+    """``pados serve`` of this run. A backup is only made while it is stopped."""
+
+    run: dogfood.Run
+    env: dict[str, str]
+    port: int
+    process: Any = None
+    starts: int = 0
+
+    def start(self) -> None:
+        self.starts += 1
+        self.process = dogfood.start_server(self.run, self.env, self.port, f"serve_operations_{self.starts}")
+
+    def stop(self) -> None:
+        if self.process is not None:
+            dogfood.stop_server(self.process)
+            self.process = None
+
+
+def backups(ctx: identity.Context, browser: identity.Browser, pg_bin: Path | None, server: Server) -> None:
     folder, common = Path(ctx.env["PADOS_BACKUP_ROOT"]), ["--from-environment"]
     if pg_bin:
         common += ["--pg-bin", str(pg_bin)]
@@ -169,9 +190,14 @@ def backups(ctx: identity.Context, browser: identity.Browser, pg_bin: Path | Non
     key.write_text(secrets.token_urlsafe(24), encoding="utf-8")
     ctx.remember("control", key.read_text(encoding="utf-8"))  # the leak scan then looks for it as well
     home = ["--home", str(ctx.root / "home")]
+    refused, answer = installer(ctx, "backup_while_running", "backup", *home, "--to", str(folder / "refused"), *common)
+    ctx.run.record("no_backup_while_pados_runs", refused != 0 and answer.get("code") == "SERVICES_RUNNING"
+                   and not (folder / "refused").exists(), exit=refused, code=answer.get("code"))
+    server.stop()
     plain, _ = installer(ctx, "backup_plain", "backup", *home, "--to", str(folder / "plain"), *common)
     sealed, _ = installer(ctx, "backup_encrypted", "backup", *home, "--to", str(folder / "sealed.padosbak"), "--encrypt",
                           "--passphrase-file", str(key), *common)
+    server.start()
     listed = {row["name"]: row["kind"] for row in read(browser, "backups")["listing"]["sets"]}
     checks = {name: browser.send("POST", f"{OPERATIONS}/backups/{name}/verify") for name in listed}
     ctx.run.record("backups_are_listed_and_checked", (plain, sealed) == (0, 0)
@@ -239,8 +265,9 @@ def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[s
     ctx = identity.Context(run, env, root, identity.Http(args.api_port), args.api_port,
                            f"http://127.0.0.1:{args.web_port}", control_value)
     ctx.remember("control", control_value)
-    server = dogfood.start_server(run, env, args.api_port, "serve_operations")
+    server = Server(run, env, args.api_port)
     try:
+        server.start()
         browser = ctx.browser("Operations E2E")
         paired = ctx.pair(browser, ctx.mint_code("device_pair_cli_json", "Operations E2E"))
         run.record("browser_paired", paired.status == 200 and bool(browser.csrf), http=paired.status)
@@ -249,7 +276,7 @@ def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[s
         measured(ctx, browser, project_name)
         identity_audit(ctx, browser)
         cleanup(ctx, browser)
-        backups(ctx, browser, args.pg_bin)
+        backups(ctx, browser, args.pg_bin, server)
         prometheus(ctx, args.prometheus)
         if args.playwright:
             expired(root / "runtime" / "local" / "cache" / "old-again.bin")
@@ -258,7 +285,7 @@ def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[s
             identity.note(run, "playwright_operations_live", "SKIPPED", reason="run without --playwright")
         revoke_without_database(ctx, browser, cluster)
     finally:
-        dogfood.stop_server(server)
+        server.stop()
     product.leak_scan(ctx)
 
 

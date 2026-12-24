@@ -29,6 +29,7 @@ function watch(page: Page, started: number): Event[] {
   const events: Event[] = [];
   const add = (kind: string, detail: string) => events.push({ at: Date.now() - started, kind, detail: detail.slice(0, 300) });
   page.on("framenavigated", (frame) => { if (frame === page.mainFrame()) add("navigated", frame.url()); });
+  page.on("domcontentloaded", () => add("document", page.url()));
   page.on("console", (message) => { if (/\[vite\]|reload|optimized/i.test(message.text())) add("console", message.text()); });
   page.on("websocket", (socket) => socket.on("framereceived", (frame) => {
     const payload = String(frame.payload);
@@ -63,8 +64,8 @@ test.describe("live cold start pairing", () => {
       writeFileSync(join(env("PADOS_E2E_EVIDENCE_DIR"), `cold-start-events-${process.env.PADOS_E2E_ITERATION ?? "0"}.json`),
         JSON.stringify(events, null, 2), "utf8");
     }
-    // One navigation (the goto), no Vite full reload or update, exactly one pair request and it was answered.
-    expect(events.filter((e) => e.kind === "navigated")).toHaveLength(1);
+    // One document (the goto; a page of the Control Center changes only the address after "#"), no Vite full reload or update, exactly one pair request and it was answered.
+    expect(events.filter((e) => e.kind === "document")).toHaveLength(1);
     expect(events.filter((e) => e.kind === "vite-ws")).toEqual([]);
     expect(events.filter((e) => e.kind === "pair-request")).toHaveLength(1);
     expect(events.filter((e) => e.kind === "identity-failed")).toEqual([]);
