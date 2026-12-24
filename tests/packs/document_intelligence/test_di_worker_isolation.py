@@ -194,10 +194,11 @@ def test_closing_the_job_handle_alone_ends_the_worker(tmp_path: Path) -> None:
     try:
         job, pid = backend.job, backend.worker_pid
         assert job is not None and pid is not None
-        tree = [pid, *(child.pid for child in psutil.Process(pid).children(recursive=True))]
+        worker = psutil.Process(pid)
+        tree = [worker, *worker.children(recursive=True)]  # opened before the end: a member may be gone at once
         job.close()  # what happens if the parent dies: its handle closes, kill-on-close ends the tree
-        psutil.wait_procs([psutil.Process(member) for member in tree if psutil.pid_exists(member)], timeout=10)
-        assert all(_gone(member) for member in tree)
+        _, alive = psutil.wait_procs(tree, timeout=10)
+        assert alive == []
     finally:
         backend.close()
 

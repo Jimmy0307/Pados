@@ -16,6 +16,7 @@ import {
 } from "./product-api";
 import { candidateState, isDraftRun, isKindRun, isModelAnswer, isStopped, loopPhase, parseDraft, parseProbeReport, stepUpState } from "./product-flow";
 import { useLoad } from "./product-load";
+import { RunMemories } from "./run-memories";
 import { RunOutputs } from "./run-outputs";
 import { Blocked, Chip, Completed, Disabled, Failed, Loading, Section } from "./product-ui";
 import { EventName, statusText } from "./status-label";
@@ -158,12 +159,13 @@ function ResultPanel({ auth, onSessionLost, loop, projectId, onCheckAgain, onOpe
   const stepUp = stepUpState(work.data?.step_up);
   const remote = pageHref("remote", import.meta.env.BASE_URL, { view: "actions" });
   if (!work.data) return work.error ? <Failed error={work.error} onRetry={work.reload} /> : <Loading />;
-  if (drafted) return <Section title={t("work.draft.next")} testId="work-draft">
+  const memories = <RunMemories auth={auth} onSessionLost={onSessionLost} loopId={loop.id} version={state} />;
+  if (drafted) return <><Section title={t("work.draft.next")} testId="work-draft">
     {phase === "completed" && <p>{t("work.draft.keep")}</p>}
     {["failed", "blocked", "waiting_human"].includes(phase) && <Blocked message={t("work.run.stopped", { status: statusText(t, loop.status) })} next={t("work.failed.next")} />}
     <div className="product-actions"><button className="control-button" type="button" onClick={onOpenProject}>{t("work.draft.open")}</button>
-      <button className="control-button" type="button" onClick={onCheckAgain}>{t("work.newRequest")}</button></div></Section>;
-  return <Section title={t("work.candidate")} testId="work-result">
+      <button className="control-button" type="button" onClick={onCheckAgain}>{t("work.newRequest")}</button></div></Section>{memories}</>;
+  return <><Section title={t("work.candidate")} testId="work-result">
     {phase === "waiting_human" && !kindRun && <Blocked message={t("work.blocked.human")} next={t("work.blocked.next")}>
       <button className="control-button" type="button" onClick={onOpenProject}>{t("work.fixDocs")}</button>
       <button className="control-button product-primary" type="button" onClick={onCheckAgain}>{t("work.checkAgain")}</button></Blocked>}
@@ -196,5 +198,5 @@ function ResultPanel({ auth, onSessionLost, loop, projectId, onCheckAgain, onOpe
       <ul className="product-log">{work.data.events.slice(0, 30).map((event) => <li key={event.sequence_number}><EventName value={event.event_type} /> <small>{formatDate(event.event_time)}</small></li>)}</ul>
       <p className="control-muted">{t("work.audit.ids", { approval: shortId(String(loop.approval_id || "")), request: shortId(String(loop.request_id || "")) })}{row?.approval_id ? ` · ${t("work.audit.resultApproval", { approval: shortId(row.approval_id) })}` : ""}</p>
     </details>}
-  </Section>;
+  </Section>{memories}</>;
 }

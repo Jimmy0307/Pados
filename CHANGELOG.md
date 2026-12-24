@@ -25,6 +25,25 @@
 - Backups also hold the settings of MCP servers, MCP clients and skills. Tokens are not in them, only their digests.
 - The private database password is never given to another program that took the port of the database.
 
+### Development factory, suggested tasks and memories in work
+
+- New page **Development factory**: write a plan from words with the local model or by hand, edit it, ask for approval; follow a
+  run with its checks, review findings, receipts and change; start an approved run, stop it, discard it. Approvals and
+  decisions stay at a terminal and the page shows the command: `pados factory approve` is new.
+- A run started from the page works in its own process, survives the page and goes on after a restart of the server.
+- `pados factory pr RUN` opens a **draft** pull request through the installed `gh` after a typed confirmation. It never merges,
+  forces or writes to the default branch.
+- The factory reads the project's level and state again before every call of a worker or reviewer and before a push. A project
+  that was raised, archived or deleted, or a database that does not answer, stops the run without sending anything; it can go
+  on later. **Changed:** `pados factory start`, `run` and `pr` therefore need the database.
+- `pados factory pr` reads the repository on GitHub again right before the push and before the draft, refuses changes to files
+  that GitHub or a build service obeys and keys in the title or text, and says that GitHub can run the code at once.
+- **Suggest tasks** on a goal: the local model proposes tasks, kinds and dependencies. Only the rows that you choose are saved.
+- **Changed:** steps that use a model get the confirmed memories that fit the task instead of only the 12 newest, and memories
+  of the kind "procedure" too. The run lists what its model was given and offers the memory candidate of an accepted result.
+- **Changed:** plan and agent text is shown with every invisible or reordering character as an escape, in the terminal and on
+  the page.
+
 ### Search by meaning
 
 - An installed PADOS can now search project knowledge by meaning, in Traditional Chinese and English:
@@ -35,6 +54,17 @@
   used any more:** install the new model and choose Reindex. The Knowledge page offers it. No database migration.
 - A model that fails during a search no longer ends it with an error; the search goes on by keyword and says why. A search
   no longer waits for a whole import that is being indexed.
+### Schedules and research
+
+- **Schedules** page: ask for the same work again at a time (once, daily, weekly, with a time zone) or when a document gets a
+  new version. A schedule only asks; every request needs its own approval and then starts by itself. At most one request of
+  a schedule waits; an unanswered one closes after the chosen hours. Migration `20261224_0027_schedules` (additive), setting
+  `PADOS_SCHEDULES_ENABLED` (default `true`). Today, Live runs and Waiting for me show scheduled requests.
+- **Research** page: a question with hypotheses, exact document versions, a step budget and stop rules. Four work kinds find
+  passages, check quotes word for word, compare hypotheses and write a report. A citation without a checked source never
+  reaches the report. Experiments are not run. See `docs/product/SCHEDULES_AND_RESEARCH.md`.
+- **Changed:** starting a request while another run of the project is unfinished answers `PROJECT_HAS_ACTIVE_RUN` (409)
+  instead of an internal error.
 
 ### Memory and Obsidian
 

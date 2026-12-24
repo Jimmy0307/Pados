@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from pados.factory_desk.routes import register_factory_routes
 from pados.loop import service as loop_service
 from pados.memory import service as memory_service
 from pados.work_management import factory_view, routes, runs
@@ -167,6 +168,7 @@ def client(desk: Desk, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> TestC
             yield desk.session
 
     routes.register_work_routes(app, SimpleNamespace(), control_auth=Depends(lambda: None), session_scope=shared)
+    register_factory_routes(app, SimpleNamespace(), control_auth=Depends(lambda: None), session_scope=shared)
     return TestClient(app)
 
 

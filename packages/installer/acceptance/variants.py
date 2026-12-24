@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from components import sha256_file, tree_digest  # noqa: E402
 
-HEAD, BEFORE = "20261224_0026", "20261224_0025_planning"
+HEAD, BEFORE = "20261224_0027_schedules", "20261224_0026"
 BROKEN = "20991231_9999"
 OLDER_VERSION, BROKEN_VERSION = "0.0.9-alpha.1", "0.9.0-alpha.1"
 MIGRATION = f'''"""A migration that fails, for the acceptance run."""
@@ -51,7 +51,7 @@ def _new_head(app: Path, old: str, new: str) -> None:
 
 def _older(app: Path) -> None:
     _new_head(app, HEAD, BEFORE)
-    for path in (app / "migrations" / "versions").glob(f"{HEAD}_*.py"):
+    for path in (app / "migrations" / "versions").glob(f"{HEAD}*.py"):
         path.unlink()
 
 

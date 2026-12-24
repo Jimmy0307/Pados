@@ -22,6 +22,7 @@ from pathlib import Path
 
 from pados.dev_factory.sandbox.base import Limits, SandboxResult, SandboxUnavailable, Toolchain, disk_low, tail
 from pados.dev_factory.sandbox.syscalls import LAUNCHER
+from pados.operability.stop_signal import stop_reason
 
 CPU_SHARE_PERCENT = 400
 SCOPE_SECONDS = 20.0
@@ -168,7 +169,8 @@ def run(name: str, argv: list[str], tree: Path, toolchain: Toolchain, scratch: P
             members = _admit(process, unit)
             deadline = time.monotonic() + timeout
             while process.poll() is None and stopped is None:
-                stopped = "TIMEOUT" if time.monotonic() > deadline else "DISK_LOW" if disk_low(log.parent) else None
+                stopped = "TIMEOUT" if time.monotonic() > deadline else "DISK_LOW" if disk_low(log.parent) else (
+                    "STOPPED" if stop_reason() is not None else None)
                 time.sleep(0.02)
         finally:
             ended = _end(process, members)

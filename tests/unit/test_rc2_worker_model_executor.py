@@ -97,3 +97,11 @@ def test_the_window_is_the_one_of_the_bound_model() -> None:
     execution = SimpleNamespace(context_window=2048, max_output_tokens=256)
     assert _model_window(SimpleNamespace(bound=SimpleNamespace(execution=execution))) == ModelWindow(2048, 256)
     assert _model_window(object()) == ModelWindow()
+
+
+def test_only_memories_that_are_really_in_the_text_are_recorded(tmp_path: Path) -> None:
+    facts = [{"title": f"fact {number}", "authority_event_id": f"e{number}", "content": "泵浦 " * 60} for number in range(80)]
+    prompt = _budgeted(tmp_path, [*facts, {"title": "of the plan, no memory"}], ModelWindow(4096, 512))
+    kept = json.loads(prompt.text.split("\nContext:\n")[1].split("\nLeft out because")[0])["relevant_facts"]
+    wanted = [{"title": item["title"], "authority_event_id": item["authority_event_id"]} for item in kept if "authority_event_id" in item]
+    assert 0 < len(prompt.memories) < 80 and list(prompt.memories) == wanted

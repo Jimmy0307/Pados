@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any
 
 import pytest
@@ -12,6 +12,7 @@ from factory_support import Agents, NoBoundary, edit, git, make_repository, plan
 from typer.testing import CliRunner
 
 from pados.dev_factory import cli, runner
+from pados.dev_factory.shown import without_places
 from pados.identity import person
 
 CLI = CliRunner()
@@ -91,8 +92,44 @@ def test_an_unknown_run_is_refused(written: Path, run_id: str) -> None:
     assert result.exit_code == 1 and "RUN_NOT_FOUND" in result.output
 
 
+UNSEEN = "\u202eabc\u202c x\u200by \ufe01\u3164\U000e0041"  # direction, zero width, variation selector, filler, tag
+
+
+def test_what_a_person_approves_is_what_the_worker_gets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Characters that nobody can see are shown as escapes before the approval, and reach the worker unchanged."""
+    monkeypatch.setattr(cli, "_runs", lambda: tmp_path / "home" / "factory")
+    repository, path = make_repository(tmp_path / "repo"), tmp_path / "plan.json"
+    objective = f"Set the value in a.py {UNSEEN}"
+    path.write_text(plan(repository, task("one", "a.py", objective=objective), goal=UNSEEN).model_dump_json(by_alias=True), encoding="utf-8")
+    _typed(monkeypatch, _as_asked)
+    agents, made = Agents([edit("a.py", "A = 1\n")]), runner.Factory
+    monkeypatch.setattr(cli, "Factory", lambda directory, settings: made(directory, settings, agent=agents,
+                                                                         sandbox=lambda _plan, _work: NoBoundary()))
+    started = CLI.invoke(cli.factory_app, ["start", str(path)]).stdout
+    assert not set(UNSEEN) & set(started) - set("abcxy ")
+    approved, _, rest = started.partition('\n}\n')
+    assert json.loads(approved + "\n}")["tasks"][0]["objective"] == objective
+    assert "\\u202e" in started and "\\u200b" in started and "\\ufe01" in started and "\\udb40\\udc41" in started
+    CLI.invoke(cli.factory_app, ["run", json.loads(rest)["run_id"]])
+    assert agents.prompts("task")[0] == objective and agents.prompts("goal_of_the_whole_run") == [UNSEEN]
+
+
 def test_text_of_an_agent_cannot_steer_the_terminal(capsys: pytest.CaptureFixture[str]) -> None:
     cli._show({"question": "a\u009b2J\u202e\x1b[0m 中文"})
     shown = capsys.readouterr().out
     assert "中文" in shown and all(item.isprintable() or item in "\r\n" for item in shown)
     assert json.loads(shown) == {"question": "a\u009b2J\u202e\x1b[0m 中文"}
+
+
+def test_every_limit_of_the_plan_is_shown_before_the_approval(tmp_path: Path) -> None:
+    made = plan(make_repository(tmp_path / "repo"), task("one", "a.py"))
+    shown = cli.describe(made)
+    assert {item["timeout_seconds"] for item in shown["checks"].values()} == {check.timeout_seconds for check in made.checks}
+    assert (shown["agent_timeout_seconds"], shown["check_memory_mib"], shown["max_agent_calls"]) == (
+        made.agent_timeout_seconds, made.check_memory_mib, made.max_agent_calls)
+
+
+def test_folders_of_this_computer_are_named_by_a_word() -> None:
+    for home, said in ((r"E:\People\jo.doe", r"E:\People\jo.doe\x e:/people/Jo.Doe/y 'E:\\People\\jo.doe\\z' D:\kept"), ("/people/jo", "/people/jo/x /srv/kept")):
+        shown = without_places(said, {PurePath(home): "<home>"})
+        assert "jo" not in shown.lower() and "<home>" in shown and "kept" in shown

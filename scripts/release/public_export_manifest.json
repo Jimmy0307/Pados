@@ -155,6 +155,13 @@
       "reason": "Synthetic secret-shaped values that the tests expect to be refused or redacted"
     },
     {
+      "path": "tests/dev_factory/test_pull_request.py",
+      "rules": [
+        "email"
+      ],
+      "reason": "the SSH address of a synthetic GitHub repository for the SSH form of the remote, not a person's address"
+    },
+    {
       "path": "tests/dev_factory/test_sandbox.py",
       "rules": [
         "email"
