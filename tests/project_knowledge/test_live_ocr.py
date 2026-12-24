@@ -62,7 +62,6 @@ def _scan(picture: bytes) -> bytes:
 
 def test_an_image_and_a_scanned_pdf_become_text_marked_as_ocr() -> None:
     picture = _picture("Reservoir pressure 4182 kPa")
-    pytest.importorskip("pypdfium2")
     for name, data in (("scan.png", picture), ("scan.pdf", _scan(picture))):
         found = extract(format_of(name), data, _settings("eng"))
         assert "4182" in found.units[0].text and "pressure" in found.units[0].text

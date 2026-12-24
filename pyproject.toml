@@ -17,6 +17,7 @@ dependencies = [
   "markdown-it-py>=4,<5",  # MIT; already installed through typer. Markdown to Word and slides (packs/files/blocks.py)
   "python-multipart>=0.0.20,<1",
   "pypdf>=7.2.0,<8",  # Configuration decode budget (packs/ocr/_pdf_worker.py, corpus/_pdf_parse_worker.py); 7.2.0 = advisories fixed
+  "pypdfium2>=5.16.0,<6",  # PDFium turns the pages of a scanned PDF into pictures for OCR (packs/ocr/_raster_worker.py)
   "psutil>=7,<8",
   "psycopg[binary]>=3.3,<4",
   "pydantic-settings>=2.12,<3",

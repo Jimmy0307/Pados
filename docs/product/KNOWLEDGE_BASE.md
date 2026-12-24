@@ -124,8 +124,13 @@ Not supported: DWG and STEP (save the drawing as DXF), old Office files (`.doc`,
 ### Scans and pictures
 
 OCR uses Tesseract, which PADOS does not include. Until it is installed and configured, a picture answers
-`OCR_ENGINE_NOT_INSTALLED`; the import stays in the list and can be tried again after the installation. Pages of a
-scanned PDF also need a page renderer (`OCR_RASTER_ENGINE_NOT_INSTALLED`). At most 200 pages are read.
+`OCR_ENGINE_NOT_INSTALLED`; the import stays in the list and can be tried again after the installation. PADOS
+itself turns the pages of a scanned PDF into pictures (with PDFium). At most 200 pages are read. `OCR_RASTER_ENGINE_NOT_INSTALLED`
+means that this part of PADOS is missing: install PADOS again.
+
+**Languages.** The Windows setup of Tesseract installs English only, unless you choose more. For Traditional Chinese put
+`chi_tra.traineddata` (Apache-2.0, from the `tessdata_fast` or `tessdata` project of Tesseract) into the folder of the language data and
+set `PADOS_KNOWLEDGE_OCR_LANGUAGES=chi_tra+eng`. Without it the import says `OCR_FAILED`.
 
 OCR was run with a real Tesseract 5.3.4 on Linux: an English picture, an English scanned PDF and a page of Traditional
 Chinese, all made for the test (`tests/project_knowledge/test_live_ocr.py`). On Windows it was run

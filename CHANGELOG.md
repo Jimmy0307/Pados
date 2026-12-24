@@ -23,6 +23,8 @@
   empty one. Deleting the data removes only what PADOS made, in a folder that
   PADOS made, and not data that another installation uses. `pados restore --switch-back --original` returns to the data before the first
   restore.
+- **Scanned PDF files are read by the installed program.** PDFium, which turns their pages into pictures, was missing from the packages. It is
+  in them now, with its licenses. Tesseract stays a program that you install yourself, with the languages that you want.
 - **Damaged program files.** `PADOS.exe` and `pados-run.exe` compare every program file with a list before Python or Node.js starts. A
   missing or changed file is named in a PADOS message (or gives exit code 40 without a window); Windows' own error window no longer
   appears and nothing waits for a click. Before this, a damaged file could stop the setup and the uninstaller behind such a window.
