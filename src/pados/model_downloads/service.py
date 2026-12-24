@@ -256,4 +256,3 @@ class ModelDownloads:
             raise DownloadRefused("DOWNLOAD_NOT_RUNNING")
         self._flag(download_id).touch()
         return found
-

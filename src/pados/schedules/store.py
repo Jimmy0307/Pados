@@ -23,7 +23,7 @@ from pados.control.product_errors import require_uuid
 from pados.project_goal.repository import stable_hash
 from pados.schedules.rules import RuleInvalid, TimeRule, make_rule, next_after, read_rule, upcoming
 from pados.work_kinds import inputs, registry
-from pados.work_kinds.contract import FieldKind, Runs, WorkKind
+from pados.work_kinds.contract import FieldKind, WorkKind
 from pados.work_management import launch, request_runs
 from pados.work_management.common import (
     ARCHIVED_PROJECT,
@@ -91,12 +91,12 @@ def _rule(payload: ScheduleCreate) -> TimeRule:
         raise WorkRefused(exc.code, 422) from None
 
 
-def _kind(payload: ScheduleCreate, model_ready: bool) -> WorkKind:
+def _kind(payload: ScheduleCreate, model_ready: bool | frozenset[str]) -> WorkKind:
     kind = registry.work_kind(payload.work_kind)
     if kind is None:
         raise WorkRefused("WORK_KIND_NOT_AVAILABLE", 422)
-    if kind.runs is Runs.LOCAL_MODEL and not model_ready:
-        raise WorkRefused("LOCAL_MODEL_NOT_READY")
+    if (refusal := registry.model_refusal(kind, model_ready)) is not None:
+        raise WorkRefused(refusal)
     return kind
 
 
@@ -131,7 +131,7 @@ _INSERT = text("""
       :ends_on, :max_requests, :next_run_at, :hash, :key) RETURNING id::text""")
 
 
-def create(session: Session, project_id: str, payload: ScheduleCreate, *, now: datetime, model_ready: bool,
+def create(session: Session, project_id: str, payload: ScheduleCreate, *, now: datetime, model_ready: bool | frozenset[str],
            bind: InputBinder | None, lookup: DocumentLookup | None) -> dict[str, Any]:
     require_live_project(session, project_id)
     if not rows(session, "SELECT id FROM projects WHERE id = CAST(:id AS uuid) FOR UPDATE", {"id": project_id}):
