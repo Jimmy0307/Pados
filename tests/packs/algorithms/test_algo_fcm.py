@@ -103,3 +103,40 @@ def test_numeric_stability_with_extreme_steepness() -> None:
     rows = [[0.0 if i == j else (-1.0 if (i + j) % 2 else 1.0) for j in range(len(names))] for i in range(len(names))]
     result = run(rows, names, initial_state={n: 1.0 for n in names}, steepness=100.0, max_iterations=50)
     assert all(0.0 <= v <= 1.0 and math.isfinite(v) for v in result["final_state"].values())
+
+
+# --- a slow movement is no fixed point --------------------------------------------------------------------------------
+def truth(steepness: float, start: float, steps: int = 200_000) -> float:
+    x = start
+    for _ in range(steps):
+        x = math.tanh(steepness * x)
+    return x
+
+
+@pytest.mark.parametrize(("start", "steepness"), [(1e-7, 5.0), (0.0015, 1.0001), (1e-7, 1.0001), (1e-9, 1.5), (0.0005, 1.0)])
+def test_a_state_that_moves_slowly_is_never_called_converged_before_it_is(start: float, steepness: float) -> None:
+    for limit in (3, 20, 100, 500):
+        result = run([[0, 1], [1, 0]], initial_state={"A": start, "B": start}, transfer="TANH", steepness=steepness,
+                     max_iterations=limit)
+        if result["status"] == "FIXED_POINT":
+            assert result["final_state"]["A"] == pytest.approx(truth(steepness, start), abs=1e-5)
+        else:
+            assert result["status"] == "MAX_ITERATIONS" and result["iterations"] == limit
+    if steepness >= 1.5:
+        assert result["status"] == "FIXED_POINT"
+
+
+def test_a_small_swing_that_still_grows_is_no_cycle() -> None:
+    # x -> -tanh(1.0001 x) swings between -x and x and grows for thousands of steps, by less than the grid in one step.
+    result = run([[0, 1], [-1, 0]], initial_state={"A": 1e-7, "B": 1e-7}, transfer="TANH", steepness=1.0001)
+    assert result["status"] == "MAX_ITERATIONS"
+    strong = run([[0, 1], [-1, 0]], initial_state={"A": 1e-7, "B": 1e-7}, transfer="TANH", steepness=5.0)
+    assert strong["status"] == "LIMIT_CYCLE" and strong["period"] == 4 and abs(strong["final_state"]["A"]) > 0.99
+
+
+def test_a_growing_part_behind_a_settling_one_is_found() -> None:
+    # A and B settle fast; C and D start at 1e-9 and grow by one half in every step.
+    rows = [[0, 0.1, 0, 0], [0.1, 0, 0, 0], [0, 0, 0, 1], [0, 0, 1, 0]]
+    result = run(rows, ("A", "B", "C", "D"), initial_state={"A": 0.5, "B": 0.5, "C": 1e-9, "D": 1e-9}, transfer="TANH",
+                 steepness=1.5)
+    assert result["status"] == "FIXED_POINT" and result["final_state"]["C"] == pytest.approx(truth(1.5, 0.5), abs=1e-5)

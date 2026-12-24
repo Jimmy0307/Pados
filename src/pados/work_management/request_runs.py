@@ -54,12 +54,6 @@ _LOOP = """
     ORDER BY created_at DESC, id DESC LIMIT 1"""
 
 
-# One unfinished loop for each project (``ux_task_loops_one_mutable_per_project``).
-_UNFINISHED = """
-    SELECT id::text AS id FROM task_loops WHERE project_id = CAST(:project AS uuid) AND status IN
-      ('READY', 'RUNNING', 'VALIDATING', 'WAITING_HUMAN', 'PAUSED', 'FAILED_RECOVERABLE') LIMIT 1"""
-
-
 # A request that a schedule or a research campaign made counts there. Once it is closed it stays closed: asked for again
 # from here, it would pass the limit of one open request, or the budget of steps.
 _CLOSED_ELSEWHERE = """
@@ -280,8 +274,6 @@ def start(session: Session, request_id: str, *, settings: Any) -> dict[str, Any]
     step = _runnable(row)
     if found["state"] != "APPROVED":
         raise WorkRefused("APPROVAL_EXPIRED" if found["state"] == "APPROVAL_EXPIRED" else "PLAN_NOT_APPROVED")
-    if busy := _latest(session, _UNFINISHED, row):
-        raise WorkRefused("PROJECT_HAS_ACTIVE_RUN", detail=str(busy["id"]))
     approval_id = str(found["approval"]["id"])
     kind = launch.kind_of(step)
     launch.launch(session, launch.Launch(

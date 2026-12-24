@@ -49,7 +49,8 @@ def _action(name: str, path: str, authority: str = "SESSION") -> dict[str, Any]:
     return {"id": name, "method": "POST", "path": path, "authority": authority}
 
 
-def loop_actions(loop_id: str, status: str, *, code: str = "", stale: bool = False) -> list[dict[str, Any]]:
+def loop_actions(loop_id: str, status: str, *, code: str = "", stale: bool = False,
+                 files: bool = False) -> list[dict[str, Any]]:
     base = f"/control/loops/{loop_id}"
     if status in TERMINAL:
         return []
@@ -60,6 +61,8 @@ def loop_actions(loop_id: str, status: str, *, code: str = "", stale: bool = Fal
         # A step first settles a job that ran out of time, so on a silent loop it is the way to reconcile.
         found.append(_action("reconcile" if stale else "step", f"{base}/step"))
         found.append(_action("pause", f"{base}/pause", "CONTROL_TOKEN"))
+    if status == "WAITING_HUMAN" and files:  # the tool made files and has a remark: see it, end the run, keep them
+        found.append(_action("close", f"{base}/close"))
     if status in RESUMABLE and code not in NEEDS_NEW_PLAN:
         found.append(_action("resume", f"{base}/resume", "CONTROL_TOKEN"))
     return [*found, _action("cancel", f"{base}/cancel")]

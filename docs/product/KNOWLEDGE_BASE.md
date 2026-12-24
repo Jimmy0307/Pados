@@ -81,6 +81,7 @@ Without it (`KNOWLEDGE_TOOLS_NOT_INSTALLED`), PDF text, Markdown, text, HTML, JS
 | Text | `.txt` | 10 MiB | line range |
 | HTML | `.html` `.htm` | 10 MiB | heading and line range of the source |
 | Word | `.docx` | 50 MiB | heading and block range |
+| PowerPoint | `.pptx` | 50 MiB | slide number; speaker notes are marked as such |
 | Excel | `.xlsx` | 50 MiB | sheet and cell range |
 | CSV | `.csv` `.tsv` | 20 MiB | cell range |
 | JSON | `.json` | 10 MiB | JSON path |
@@ -94,14 +95,22 @@ What is read, and what never happens:
   100 levels.
 - **HTML:** only visible text. Scripts, styles and embedded objects are dropped. Nothing is fetched: no picture, style
   sheet, frame or link.
-- **Word and Excel:** at most 10,000 parts, 64 MiB for one part and 128 MiB in total after unpacking. Document type
-  declarations and entities in XML are refused. Macros are never run; the macro formats `.docm` and `.xlsm` are not
-  accepted. Formulas are not evaluated: the value saved in the file is shown, with a note. Hidden sheets are read and
-  marked.
+- **Word, PowerPoint and Excel:** at most 10,000 parts, 64 MiB for one part and 128 MiB in total after unpacking. Document type
+  declarations and entities in XML are refused. Macros are never run; the macro formats `.docm`, `.pptm` and `.xlsm` are not
+  accepted. Formulas are not evaluated: the value saved in the file is shown, with a note. A workbook that was
+  never calculated has no such value, and the text says so. Hidden sheets, rows, columns and slides are read and marked, and merged cells are counted. A workbook
+  with two sheets of the same name is refused. The text of a slide and its speaker notes are separate passages, so a quotation
+  shows which of the two it comes from. Slide numbers, dates and footers are left out; text inside pictures, charts and
+  diagrams is not read, and the import says so.
 - **PDF:** the text layer. A page without text needs OCR. Encrypted files are refused.
+- **What is kept:** the text, not the file. Of Excel files also every cell with its row and column, and of CSV, text and
+  Markdown the exact lines, so that a table or an Office file can be made without guessing. When an earlier PADOS imported the
+  file, import it once more: that adds this to the same version. If the file is read differently now, a new version is added
+  and the earlier one stays, because quotations point at it. The import says which of the two happened. Another project's import never changes
+  what yours shows.
 - A file whose content is plainly another format is refused.
 
-Not supported: old Office files (`.doc`, `.xls`), PowerPoint, e-books, archives, audio and video.
+Not supported: old Office files (`.doc`, `.ppt`, `.xls`), e-books, archives, audio and video.
 
 ### Scans and pictures
 

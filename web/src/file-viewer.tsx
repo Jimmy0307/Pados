@@ -4,14 +4,14 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactElement } from "react";
 import { useDialog } from "./dialog";
 import { ErrorGuard } from "./error-guard";
-import { fileKind, parseCsv, prettyJson, SHOWN_CHARACTERS, SHOWN_ROWS, type FileKind, type ViewerFile } from "./files";
+import { fileKind, parseCsv, prettyJson, SHOWN_CHARACTERS, SHOWN_ROWS, chartAddress, type FileKind, type ViewerFile } from "./files";
 import { useT } from "./i18n";
 import { Failed, Loading, MarkdownPreview } from "./product-ui";
 import { formatBytes } from "./resources";
 
 const PdfView = lazy(() => import("./pdf-view"));
 
-type FileViewerProps = { title: string; load: () => Promise<ViewerFile>; onClose: () => void; note?: string };
+type FileViewerProps = { title: string; load: () => Promise<ViewerFile>; onClose: () => void; note?: string; chart?: boolean };
 type Loaded = { file: ViewerFile | null; error: unknown };
 
 function useFile(load: () => Promise<ViewerFile>): Loaded & { retry: () => void } {
@@ -37,7 +37,7 @@ function useObjectUrl(file: ViewerFile, type: string): string {
   return url;
 }
 
-export function FileViewer({ title, load, onClose, note }: FileViewerProps): ReactElement {
+export function FileViewer({ title, load, onClose, note, chart = false }: FileViewerProps): ReactElement {
   const t = useT();
   const box = useDialog<HTMLDivElement>(onClose);
   const { file, error, retry } = useFile(load);
@@ -48,7 +48,8 @@ export function FileViewer({ title, load, onClose, note }: FileViewerProps): Rea
       {Boolean(error) && <Failed error={error} onRetry={retry} />}
       {file && <FileFacts file={file} />}
       {note && <p className="control-muted">{note}</p>}
-      {file && <FileBody file={file} kind={fileKind(file.mediaType)} />}
+      {file && chart && file.mediaType === "image/svg+xml" && <Picture url={chartAddress(file.data)} name={title} />}
+      {file && !chart && <FileBody file={file} kind={fileKind(file.mediaType)} />}
     </div>
   </div>;
 }
@@ -73,11 +74,14 @@ function FileBody({ file, kind }: { file: ViewerFile; kind: FileKind }): ReactEl
 }
 
 function ImageBody({ file }: { file: ViewerFile }): ReactElement {
+  return <Picture url={useObjectUrl(file, file.mediaType)} name={file.name} />;
+}
+
+function Picture({ url, name }: { url: string; name: string }): ReactElement {
   const t = useT();
-  const url = useObjectUrl(file, file.mediaType);
   const [failed, setFailed] = useState(false);
   if (failed) return <p role="alert">{t("viewer.image.failed")}</p>;
-  return url ? <img className="viewer-image" src={url} alt={file.name} onError={() => setFailed(true)} /> : <Loading />;
+  return url ? <img className="viewer-image" src={url} alt={name} onError={() => setFailed(true)} /> : <Loading />;
 }
 
 function TextBody({ file, kind }: { file: ViewerFile; kind: FileKind }): ReactElement {

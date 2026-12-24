@@ -127,6 +127,17 @@ describe("markdown preview", () => {
     expect(blocks[3]).toEqual({ kind: "code", text: "[not](a link)" });
     expect(blocks[4]).toEqual({ kind: "paragraph", parts: [{ kind: "text", text: "<script>x</script>" }] });
   });
+
+  it("reads tables, and a backslash before a sign as that sign", () => {
+    const cell = (text: string) => text ? [{ kind: "text", text }] : [];
+    const blocks = markdownBlocks("before\n| a \\| b | c |\n| --- | :-: |\n| \\<x\\> |  |\n| --- | --- |\nafter\n| no table |");
+    expect(blocks[1]).toEqual({ kind: "table", head: [cell("a | b"), cell("c")], rows: [[cell("<x>"), cell("")], [cell("---"), cell("---")]] });
+    expect(blocks.map((block) => block.kind)).toEqual(["paragraph", "table", "paragraph"]);
+  });
+
+  it("keeps the place that a refused table names", () => {
+    expect(parseProbeReport('{"error":"TABLE_VALUE_MISSING","where":"B7","files":[]}')).toMatchObject({ error: "TABLE_VALUE_MISSING", where: "B7" });
+  });
 });
 
 describe("making a plan", () => {

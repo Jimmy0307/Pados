@@ -17,11 +17,12 @@ from sqlalchemy.orm import Session
 
 from pados.config import artifact_root
 from pados.enterprise.classification import DataClassification, parse_classification
+from pados.file_response import file_response
 from pados.loop import scope_authority
 from pados.project_knowledge.service import KnowledgeService
 from pados.work_kinds import registry
 from pados.work_kinds.pictures import ProjectPictures
-from pados.work_management import outputs, request_runs, run_memories
+from pados.work_management import outputs, request_runs, run_close, run_memories
 from pados.work_management.common import WorkRefused
 from pados.work_management.http import models_ready, run
 from pados.work_management.tasks import InputBinder
@@ -107,6 +108,15 @@ def register_request_routes(app: FastAPI, settings: Any, *, control_auth: Any, s
         """Puts a task from the phone aside. Refused for every request that has an approval."""
         return _on(request_id, request_runs.dismiss)
 
+    @app.post("/control/loops/{loop_id}/close")
+    def work_run_close(loop_id: UUID, _: ControlAuth) -> object:
+        """Ends a waiting run that made files. The person has seen what is missing; it is not a success."""
+        def _close() -> dict[str, Any]:
+            with session_scope(settings) as session:
+                return {"loop": run_close.close_seen(session, str(loop_id))}
+
+        return run(_close)
+
     @app.get("/control/loops/{loop_id}/memories")
     def work_run_memories(loop_id: UUID, _: ControlAuth) -> object:
         def _read() -> dict[str, Any]:
@@ -130,6 +140,4 @@ def register_request_routes(app: FastAPI, settings: Any, *, control_auth: Any, s
                 return {"file": outputs.read_output(session, artifact_root(settings), str(job_id), name)}
 
         found: outputs.OutputContent = run(_read)["file"]
-        return Response(found.data, media_type=found.media_type, headers={
-            "Content-Disposition": f'attachment; filename="{found.name}"', "X-Content-Type-Options": "nosniff",
-            "Cache-Control": "no-store", "X-PADOS-SHA256": found.sha256})
+        return file_response(found.name, found.media_type, found.sha256, found.data)

@@ -30,7 +30,7 @@ def _reply(payload: bytes) -> dict[str, object]:
     except (RecursionError, ValueError, KeyError, IndexError):  # a file no parser rule foresaw
         return {"code": "KNOWLEDGE_FILE_MALFORMED"}
     return {"title": parsed.title, "warnings": parsed.warnings,
-            "units": [[unit.anchor, unit.section, unit.text] for unit in parsed.units]}
+            "units": [[unit.anchor, unit.section, unit.text, unit.source] for unit in parsed.units]}
 
 
 def main(argv: Sequence[str] | None = None) -> int:
