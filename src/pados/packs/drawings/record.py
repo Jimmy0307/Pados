@@ -14,7 +14,7 @@ from pados.work_kinds.contract import Document, ToolInput, ToolRefused
 
 SCHEMA = "pados.drawing/v3"
 FORMAT = "DXF"
-HANDLES = 20
+HANDLES = 20  # of one line in a table or file for people; the record and result.json have all
 QUANTITIES = ("model", "paper", "model_hidden", "paper_hidden")  # hidden: of these, on layers that are off or frozen
 # What the file itself keeps from being read in full. What PADOS does not read by design is listed and does not count here.
 INCOMPLETE = frozenset({"END_MISSING", "TEXT_DAMAGED", "TEXT_CUT", "CODE_PAGE_UNKNOWN", "COORDINATES_NOT_USABLE", "BLOCKS_ENDLESS"})
@@ -88,7 +88,7 @@ def parts(facts: Mapping[str, Any], name: str = "parts") -> list[Part]:
         part.numbers = {number: _sum(part.numbers[number], item[number]) for number in QUANTITIES}
         part.references += item["references"]
         part.places, part.layers = _more(part.places, [(item["place"], item["count"])]), _more(part.layers, item["layers"])
-        part.handles = list(dict.fromkeys([*part.handles, *item["handles"]]))[:HANDLES]
+        part.handles += item["handles"]
     return sorted(found.values(), key=lambda part: (part.block.upper(), part.attributes, part.hidden_attributes, part.origins))
 
 

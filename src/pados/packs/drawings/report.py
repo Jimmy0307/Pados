@@ -7,6 +7,7 @@ from typing import Any
 
 from pados.packs.drawings.picture import svg
 from pados.packs.drawings.record import (
+    HANDLES,
     Part,
     Read,
     data_file,
@@ -187,9 +188,10 @@ def _dimensions(words: Words, facts: Mapping[str, Any]) -> list[str]:
 def _hidden(words: Words, facts: Mapping[str, Any]) -> list[str]:
     rows = []
     for item in facts["hidden"]:
-        more = item["count"] - len(item["handles"])
+        handles = item["handles"][:HANDLES]
+        more = item["count"] - len(handles)
         rows.append((item["type"], item["block"], item["count"], spots(dict(item["layers"])), ", ".join(place(words, where) for where in item["places"]),
-                     " ".join(item["handles"]) + (f" {words['and'].format(n=more)}" if more > 0 else "")))
+                     " ".join(handles) + (f" {words['and'].format(n=more)}" if more > 0 else "")))
     return [f"## {words['hidden']}", "", words["hidden_note"], "", *table(words, words["hidden_head"], rows)] if rows else []
 
 
@@ -232,9 +234,9 @@ def _parts_file(found: Sequence[Part], sha: str) -> bytes:
         for (tag, text), origin in zip(part.attributes, part.origins, strict=True):
             said = f"{text} ({_ORIGINS[origin]})" if origin else text
             values[tag] = f"{values[tag]} / {said}" if tag in values else said
-        more = part.references - len(part.handles)
+        more = part.references - len(part.handles[:HANDLES])
         rows.append((part.block, *("not countable" if number is None else number for number in part.numbers.values()), part.references,
-                     spots(part.places), spots(part.layers), " ".join(part.handles) + (f" (+{more})" if more > 0 else ""),
+                     spots(part.places), spots(part.layers), " ".join(part.handles[:HANDLES]) + (f" (+{more})" if more > 0 else ""),
                      *(values.get(tag, "") for tag in own),
                      *(["; ".join(f"{tag} = {text}" for tag, text in values.items() if tag in rest)] if rest else []), "; ".join(part.hidden_attributes), sha))
     return csv_file(rows)

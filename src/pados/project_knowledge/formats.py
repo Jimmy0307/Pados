@@ -21,6 +21,8 @@ _TIFF = (b"II*\x00", b"MM\x00*")
 _BINARY = (_ZIP, _PDF, _PNG, _JPEG, *_TIFF, b"\xd0\xcf\x11\xe0", b"MZ", b"\x7fELF", b"\x1f\x8b", b"GIF8", b"Rar!")
 
 
+DXF: Final = "application/dxf"
+
 @dataclass(frozen=True)
 class Format:
     kind: str
@@ -46,7 +48,7 @@ FORMATS: Final[tuple[Format, ...]] = (
     Format("xlsx", "Excel", XLSX, (".xlsx",), 50 * MIB, "cells", (_ZIP,)),
     Format("csv", "CSV", "text/csv", (".csv", ".tsv"), 20 * MIB, "cells"),
     Format("json", "JSON", "application/json", (".json",), 10 * MIB, "json"),
-    Format("dxf", "DXF", "application/dxf", (".dxf",), 50 * MIB, "drawing"),
+    Format("dxf", "DXF", DXF, (".dxf",), 50 * MIB, "drawing"),
     Format("png", "PNG", "image/png", (".png",), 25 * MIB, "page", (_PNG,)),
     Format("jpeg", "JPEG", "image/jpeg", (".jpg", ".jpeg"), 25 * MIB, "page", (_JPEG,)),
     Format("tiff", "TIFF", "image/tiff", (".tif", ".tiff"), 25 * MIB, "page", _TIFF),

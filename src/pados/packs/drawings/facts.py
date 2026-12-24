@@ -41,7 +41,7 @@ from pados.packs.drawings.reader import (
 from pados.packs.drawings.tags import Tag, Value, real, whole
 from pados.packs.drawings.texts import MARKED, cut, paragraph
 
-SCHEMA = "pados.drawing/v3"  # another number needs another PARSER_VERSION too, or importing a file again changes nothing
+SCHEMA = "pados.drawing/v3"  # the same number as in DRAWING_PARSER_VERSION, or importing a file again changes nothing
 MAX_BYTES = 50 * 1024 * 1024
 MAX_RECORD = 2_500_000  # bytes as JSON: every file of a report together may have eight million
 RELEASES = {"AC1006": "R10", "AC1009": "R11/R12", "AC1012": "R13", "AC1014": "R14", "AC1015": "2000", "AC1018": "2004",
@@ -77,6 +77,8 @@ def read_drawing(data: bytes) -> dict[str, Any]:
     marked = _marked(record, texts)
     if marked:
         record = {**record, "notices": {**record["notices"], "UNSEEN_SIGNS": marked}}
+    if _size(record, texts) > MAX_RECORD:
+        record = {**record, **{name: [{**item, "handles": item["handles"][:LISTED]} for item in record[name]] for name in ("parts", "leader_blocks", "hidden")}}
     if _size(record, texts) > MAX_RECORD and record["preview"] is not None:
         record = {**record, "preview": None, "preview_reason": "TOO_MUCH"}
     if _size(record, texts) > MAX_RECORD:
@@ -287,7 +289,7 @@ def _hidden(drawing: Drawing) -> list[dict[str, Any]]:
     found: dict[tuple[str, str], Seen] = defaultdict(Seen)
     for (kind, name), seen in drawing.hidden.items():
         known = found[kind, block_name(drawing, name.upper()) if name else ""]
-        known.count, known.handles = known.count + seen.count, [*known.handles, *seen.handles][:LISTED]
+        known.count, known.handles = known.count + seen.count, [*known.handles, *seen.handles]
         known.layers.update(seen.layers)
         known.places.update(seen.places)
     return [{"type": kind, "block": name, "count": seen.count, "layers": _by_name(seen), "handles": seen.handles,
@@ -319,7 +321,7 @@ def _notices(drawing: Drawing, uses: Uses, spread_out: dict[str, Any]) -> dict[s
     found = {
         "END_MISSING": not drawing.ended, "TEXT_DAMAGED": decoder.damaged, "TEXT_BY_CODE_PAGE": decoder.by_page, "TEXT_CUT": decoder.cut,
         "CODE_PAGE_UNKNOWN": bool(decoder.damaged) and not decoder.unicode and decoder.page is None, "CODE_PAGE_DOUBTFUL": decoder.doubtful(),
-        "COORDINATES_NOT_USABLE": drawing.unusable.count + spread_out["far"], "COORDINATES_NOT_USABLE_AT": drawing.unusable.handles,
+        "COORDINATES_NOT_USABLE": drawing.unusable.count + spread_out["far"], "COORDINATES_NOT_USABLE_AT": drawing.unusable.handles[:LISTED],
         "BLOCKS_ENDLESS": _names(block_name(drawing, key) for key in uses.endless), "BLOCKS_MISSING": missing,
         "HIDDEN_OBJECTS": sum(seen.count for seen in drawing.hidden.values()), "HIDDEN_ATTRIBUTES": sum(1 for item in drawing.texts if item.hidden),
         "ATTRIBUTES_ALL_SHOWN": mode == 2, "ATTRIBUTES_NOT_SHOWN": mode == 0, "BLOCKS_CLIPPED": drawing.clips,

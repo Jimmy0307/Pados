@@ -52,11 +52,13 @@ Not evaluated, and named in every report: layers that are frozen in one viewport
 scale of an inserted block for the dimensions inside it, and the settings for decimals, zeros and the format of units.
 
 `DRAWING_COMPARE` compares everything that the report says. Each section names its fields, and "no difference" is only said about those. A list names what is not compared:
-shapes and positions, handles, the preview, digits after the tenth, capital and small letters in names, colours, line types and line weights, and the content of what is not read.
+shapes and positions, handles, the preview, digits after the tenth, capital and small letters in names, colours, line types and line weights, which copy of a
+block stands where and on which layer a single copy is, and the content of what is not read.
 
 Values that changed places are found by the handles. The handles are trusted when at least half of those in the smaller version are in the other one, for the same type of
 object; how many values changed does not matter. Then two values that changed places are two changes. An object without attributes that moved to another line of the parts
-list is a change too, for the first 20 handles of a line. When the handles are not trusted, or an item says the same under another handle, or a file has no handles and
+list is a change too. A record over the size limit keeps only 20 handles of a line; the comparison then says that it cannot tell. A program may give the handle of a
+deleted object to a new one; the two then show as one changed item, and the report says so. When the handles are not trusted, or an item says the same under another handle, or a file has no handles and
 its order changed, the section says "cannot tell whether values changed places" and never "no difference". The summary has a column for it, `result.json` and the
 evidence have the number, and an item whose own handle now says something else is listed as `UNCLEAR`.
 
@@ -76,12 +78,12 @@ The file is parsed only during the import, in the separate process that reads ev
 | Texts; dimensions; different parts (with the blocks that leaders show) | 30,000; 10,000; 10,000 | refused |
 | Attributes of one block reference, constant attributes of one block | 200 each | refused |
 | Length of a text | 20,000 characters | cut, and counted in the report |
-| Stored record | 2.5 MB | the preview is dropped first, then the drawing is refused |
+| Stored record | 2.5 MB | handles beyond 20 of a line are dropped first, then the preview, then the drawing is refused |
 | Preview | 1,500,000 steps, 100,000 points, 10,000 texts, 32 levels of blocks | no preview, or marked as incomplete |
 | Coordinates | 10 to the power 15 | NaN, infinity and larger values are left out and counted |
 
 A kind of work checks the stored record value for value (`shape.py`). A damaged record, or one of another version of the reader, is refused with
-`WORK_DOCUMENT_IMPORT_AGAIN`. The number of the record belongs to `PARSER_VERSION`: importing the same file again then stores a new record.
+`WORK_DOCUMENT_IMPORT_AGAIN`. Drawings have a parser version of their own, `DRAWING_PARSER_VERSION`, with the number of the record: importing the same file again then stores a new record.
 
 A refusal is `KNOWLEDGE_DRAWING_TOO_COMPLEX`. A block that contains itself is named and not counted. Nested blocks are counted without unfolding
 them, so nesting that doubles at every level costs nothing; a count stops at 10 to the power 12.

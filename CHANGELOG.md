@@ -14,7 +14,6 @@
   parts with their attributes, and types of objects. Each section names its fields, and a list names what is not compared, such as shapes and positions.
   Two values that changed places are two changes. Where the handles can not show it, the comparison says that it can not tell, never "no difference".
 - DWG and STEP are refused with a message that says what to do.
-- **Changed:** PADOS reads documents with parser version 4. A table or text file that a development build imported before must be imported once more before a tool can read its cells.
 - **Changed:** a form that asks for documents lets you choose an older version of a chosen document.
 - Not tested with files of a real CAD program. See `docs/packs/drawings/DRAWINGS_CAPABILITY_PACK_V1.md`.
 

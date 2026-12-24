@@ -265,6 +265,42 @@ def test_two_insertions_that_became_each_other_are_seen_in_the_parts() -> None:
     assert _compare(drawing("BOLT", "NUT", "1", "2"), drawing("BOLT", "NUT", "8", "9"))[0].evidence["cannot_tell"] == {"parts": 2}
 
 
+def _many(exchanged: int | None, count: int = 30) -> Any:
+    names = [["BOLT"] * count, ["NUT"] * count]
+    if exchanged is not None:
+        names[0][exchanged], names[1][exchanged] = "NUT", "BOLT"
+    return dxf.drawing([dxf.insert(f"{row + 1}{n:04X}", name) for row, own in enumerate(names) for n, name in enumerate(own)], [dxf.block("BOLT"), dxf.block("NUT")])
+
+
+def test_an_exchange_after_the_first_handles_of_a_long_line_is_seen() -> None:
+    made, changes = _compare(_many(None), _many(25))
+    assert changes["parts"] == [["CHANGED", "handle 10019", "", "BOLT, model space", "NUT, model space"], ["CHANGED", "handle 20019", "", "NUT, model space", "BOLT, model space"]]
+    assert _compare(_many(None), _many(None))[0].evidence["cannot_tell"] == {}
+    row = next(line for line in _report(_many(None)).files["parts.csv"].decode("utf-8-sig").splitlines() if line.startswith("BOLT,"))
+    assert "10013 (+10)" in row and "10014" not in row
+
+
+def test_a_record_that_had_to_drop_handles_can_not_tell(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pados.packs.drawings import facts
+
+    monkeypatch.setattr(facts, "MAX_RECORD", 2_000)
+    made, changes = _compare(_many(None), _many(25))
+    assert changes["parts"] == [] and made.evidence["cannot_tell"] == {"parts": 21}
+    assert "Cannot tell whether values changed places: 21 items" in made.files["comparison.md"].decode()
+    assert _compare(_many(None), _many(None))[0].evidence["cannot_tell"] == {}
+
+
+def test_what_the_handles_and_the_copies_can_not_show_is_said() -> None:
+    def drawing(first: str, second: str) -> Any:
+        return dxf.drawing([dxf.insert("1", "BOLT", on=first), dxf.insert("2", "BOLT", on=second)], [dxf.block("BOLT")])
+
+    made, changes = _compare(drawing("A", "B"), drawing("B", "A"))
+    text = made.files["comparison.md"].decode()
+    assert changes["parts"] == [] and "COPIES" in made.evidence["not_compared"]
+    assert "Which copy of a block stands where, and on which layer a single copy is." in text
+    assert "give the handle of a deleted object to a new one" in text and "把已刪除物件的處理碼給另一個新物件" in TEXT["zh"]["not_compared"]["HANDLES"]
+
+
 def test_what_a_report_never_reads_is_named_in_both_files() -> None:
     made = _compare(_sizes(("A", 1)), _sizes(("A", 1)))[0]
     assert "Colours, line types and line weights." in made.files["comparison.md"].decode() and "LOOK" in made.evidence["not_compared"]

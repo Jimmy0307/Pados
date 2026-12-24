@@ -12,7 +12,8 @@ import pytest
 from pados.packs.drawings import report
 from pados.packs.drawings.facts import SCHEMA
 from pados.packs.drawings.record import SCHEMA as READ
-from pados.project_knowledge.extraction import PARSER_VERSION
+from pados.project_knowledge.extraction import DRAWING_PARSER_VERSION, PARSER_VERSION, parser_version
+from pados.project_knowledge.formats import FORMATS
 from pados.work_kinds.contract import Document, ToolRefused
 from tests.packs.drawings import drawing_files as dxf
 from tests.packs.drawings.test_compare_fields import BASE, _made, _walk, _with, rich
@@ -26,11 +27,12 @@ def _with_source(source: Any) -> Document:
     return replace(BASE, passages=(replace(BASE.passages[0], source=source),))
 
 
-def test_every_record_belongs_to_a_parser_version() -> None:
-    """Only a new PARSER_VERSION makes PADOS read the same bytes again. Whoever changes the record adds a line here."""
-    since = {"pados.drawing/v3": 4}
-    assert SCHEMA == READ and int(PARSER_VERSION.rpartition("-")[2]) >= since[SCHEMA]
-    assert list(since.values()) == sorted(set(since.values()))
+def test_every_record_has_its_own_parser_version_and_no_other_format_shares_it() -> None:
+    """Only a new version makes PADOS read the same bytes again: the record and the version have the same number. The other
+    formats keep theirs, because their reading did not change."""
+    assert SCHEMA == READ and SCHEMA.rpartition("/v")[2] == DRAWING_PARSER_VERSION.rpartition("-")[2]
+    versions = {item.kind: parser_version(item.media_type) for item in FORMATS}
+    assert versions.pop("dxf") == DRAWING_PARSER_VERSION and set(versions.values()) == {PARSER_VERSION} and PARSER_VERSION == "pados-knowledge-3"
 
 
 @pytest.mark.parametrize("change", [

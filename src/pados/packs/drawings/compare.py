@@ -38,7 +38,7 @@ from pados.work_kinds.contract import (
 )
 from pados.work_kinds.writing import csv_file, markdown_table, plain
 
-NOT_COMPARED = ("SHAPES", "HANDLES", "PREVIEW", "DIGITS", "LETTERS", "LOOK", "CONTENT")
+NOT_COMPARED = ("SHAPES", "HANDLES", "PREVIEW", "DIGITS", "LETTERS", "LOOK", "COPIES", "CONTENT")
 SHOWN, AROUND = 240, 60  # characters of a long text in the table, and how many of them are before the first difference
 Change = tuple[str, str, str, str, str]  # ADDED, REMOVED, CHANGED or UNCLEAR; what; where; before; after
 Facts = Mapping[str, Any]
@@ -194,7 +194,7 @@ def _parts(facts: Facts, words: Words, group: str = "parts") -> Named:
     return found
 
 
-Holders = dict[str, tuple[int, list[str]]]  # what holds the objects -> how many there are, and the handles that are listed
+Holders = dict[str, tuple[int, list[str]]]  # what holds the objects -> how many there are, and the handles that the record has
 
 
 def _part_holders(facts: Facts, words: Words, group: str) -> Holders:
@@ -203,7 +203,8 @@ def _part_holders(facts: Facts, words: Words, group: str) -> Holders:
         part = parts({group: [item]}, group)[0]
         name = f"{_part_name(words, part)}, {place(words, item['place'])}"
         many, handles = found.get(name, (0, []))
-        found[name] = many + part.references, [*handles, *part.handles]
+        handles += part.handles
+        found[name] = many + part.references, handles
     return found
 
 
@@ -211,16 +212,17 @@ def _hidden_holders(facts: Facts) -> Holders:
     return {f"{item['type']} {item['block']}".strip(): (item["count"], item["handles"]) for item in facts["hidden"]}
 
 
-def _holders(before: Holders, after: Holders, kept: bool, handle: str) -> Found:
+def _holders(before: Holders, after: Holders, kept: bool, same: bool, handle: str) -> Found:
     """Objects that stand in another line of the parts list now, while both lines are still there."""
     old, new = ({one: name for name, (_, handles) in side.items() for one in handles} for side in (before, after))
     moved = [(one, name, new[one]) for one, name in old.items() if one in new and new[one] != name and name in after and new[one] in before]
     unclear = 0 if kept else len(moved)
     for name in before.keys() & after.keys():
-        (many, gone), (now, come) = ((count, [one for one in handles if one not in other]) for (count, handles), other in ((before[name], new), (after[name], old)))
-        whole = many == len(before[name][1]) and now == len(after[name][1])  # only the first handles of a long line are listed
-        if whole or len(gone) == len(before[name][1]) and len(come) == len(after[name][1]):
-            unclear += min(len(gone), len(come))
+        (many, own), (now, its) = before[name], after[name]
+        if not same and (0 < len(own) < many or 0 < len(its) < now):  # a very large record keeps only the first handles: the others can be anywhere
+            unclear += min(many, now) - len(set(own) & set(its))
+        else:
+            unclear += min(sum(1 for one in own if one not in new), sum(1 for one in its if one not in old))
     return Found([("CHANGED" if kept else "UNCLEAR", handle.format(handle=one), "", was, now_in) for one, was, now_in in moved], unclear)
 
 
@@ -244,8 +246,10 @@ def _changes(before: Read, after: Read, language: str) -> dict[str, Found]:
     rows = {name: (make(before, words), make(after, words)) for name, make in (("texts", _texts), ("dimensions", _sizes))}
     kept = _keeps_handles([line for old, _ in rows.values() for line in old], [line for _, new in rows.values() for line in new])
 
+    same = before.document.sha256 == after.document.sha256
+
     def named(make: Callable[[Facts, Words], Named], holders: Callable[[Facts], Holders] | None = None) -> Found:
-        moved = _holders(holders(before.facts), holders(after.facts), kept, handle) if holders else Found([])
+        moved = _holders(holders(before.facts), holders(after.facts), kept, same, handle) if holders else Found([])
         return Found([*_named(make(before.facts, words), make(after.facts, words)), *moved.changes], moved.unclear)
 
     def group(name: str) -> Found:

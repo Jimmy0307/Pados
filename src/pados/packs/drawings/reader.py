@@ -38,7 +38,7 @@ from pados.packs.drawings.layout import places, written
 from pados.packs.drawings.tags import BINARY, LARGEST, Tag, Value, tags, whole
 
 MAX_ENTITIES, MAX_BLOCKS, MAX_LAYERS, MAX_TEXTS, MAX_DIMENSIONS = 500_000, 5_000, 5_000, 30_000, 10_000
-MAX_PARTS, MAX_ATTRIBUTES, LISTED = 10_000, 200, 20
+MAX_PARTS, MAX_ATTRIBUTES, LISTED = 10_000, 200, 20  # LISTED: handles of a line that a very large record keeps
 PICTURED = 200  # characters of the picture of one dimension
 LEADERS = frozenset({"MULTILEADER", "MLEADER"})
 DIMENSIONS = frozenset({"DIMENSION", "ARC_DIMENSION", "LARGE_RADIAL_DIMENSION"})
@@ -109,7 +109,7 @@ class Seen:
 
     def add(self, entity: Entity, layer: str, place: str = MODEL) -> None:
         self.count += 1
-        if entity.handle and len(self.handles) < LISTED:
+        if entity.handle:
             self.handles.append(entity.handle)
         self.layers[layer] += 1
         self.places[place] += 1
@@ -461,7 +461,7 @@ class _Reader:
             raise DrawingError("DRAWING_TOO_COMPLEX")
         group.references += 1
         group.layers[layer] += copies
-        if entity.handle and len(group.handles) < LISTED:
+        if entity.handle:
             group.handles.append(entity.handle)
 
     def _place_block(self, entity: Entity, place: str, layer: str, attributes: tuple[Attribute, ...]) -> None:
