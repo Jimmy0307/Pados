@@ -350,7 +350,8 @@ of the development factory, moved to `pados.execution.app_container`.
   run, and answer wrong text. Its answer is checked data, never an instruction.
 - Not in a container: an OCR engine binding that an operator configures in code (it may need its own files or a GPU), MCP
   servers, and the model worker below. They keep the Job Object.
-- Linux: limits of the kernel, no new process, no new privileges, and since 2026-12-24 the end with a killed PADOS. There, a document worker has **no** boundary for
+- Linux: limits of the kernel, no new process, no new privileges, and since 2026-12-24 the end with a killed PADOS (a worker that was taken over can
+  switch that off for itself; it then lives until its processor time is used up, and longer while it only waits). There, a document worker has **no** boundary for
   the network and the file system. Status: OPEN (medium) for Linux.
 
 **The model of search by meaning runs in a worker (2026-12-24, DI-1).** Before, it ran inside the server. It gets the pinned model
