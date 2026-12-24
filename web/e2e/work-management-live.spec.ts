@@ -169,7 +169,7 @@ test.describe("live web work loop", () => {
     await expect(problem).toHaveCount(0);
 
     await go(page, "專案 Projects");
-    await page.getByTestId("project-list").getByRole("button", { name: project }).click();
+    await page.getByTestId("project-list").getByRole("button", { name: project, exact: true }).click();
     await page.getByTestId("project-documents").getByRole("button", { name: "編輯 guide.md" }).click();
     await expect(page.locator("textarea[name=document-content]")).toHaveValue(BROKEN);
     await page.locator("textarea[name=document-content]").fill(FIXED);
