@@ -93,8 +93,13 @@ def build_preview(goal: GoalLineage, tasks: list[dict[str, Any]], edges: list[tu
 def _read(session: Session, goal: GoalLineage, *, model_ready: bool) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     plans = goal_plans(session, goal)
     tasks = load_tasks(session, goal)
-    return build_preview(goal, tasks, load_dependencies(session, goal), plans, model_ready=model_ready,
-                         outside=outside_waits(load_links(session, [goal]), tasks)), plans
+    found = build_preview(goal, tasks, load_dependencies(session, goal), plans, model_ready=model_ready,
+                          outside=outside_waits(load_links(session, [goal]), tasks))
+    try:
+        steps = launch.fixed(session, goal.project_id, found["steps"])
+    except WorkRefused as exc:
+        return {**found, "not_fixed": exc}, plans
+    return {**found, "steps": steps, "digest": kept_plan.plan_digest(goal.current["content_hash"], steps)}, plans
 
 
 def _blocker(goal: GoalLineage, found: dict[str, Any], plans: list[dict[str, Any]]) -> WorkRefused | None:
@@ -110,7 +115,8 @@ def _blocker(goal: GoalLineage, found: dict[str, Any], plans: list[dict[str, Any
         return WorkRefused("PLAN_HAS_NO_STEPS")
     if len(found["steps"]) > STEPS_MAX:
         return WorkRefused("PLAN_TOO_LARGE", detail=f"{len(found['steps'])}/{STEPS_MAX}")
-    return None
+    not_fixed: WorkRefused | None = found.get("not_fixed")
+    return not_fixed
 
 
 def preview(session: Session, project_id: str, goal_id: str, *, model_ready: bool) -> dict[str, Any]:
@@ -118,7 +124,7 @@ def preview(session: Session, project_id: str, goal_id: str, *, model_ready: boo
     found, plans = _read(session, goal, model_ready=model_ready)
     blocked = _blocker(goal, found, plans)
     latest = next((plan for plan in plans if plan["status"] in OPEN_PLANS), None)
-    return {**found, "text": plan_text.full_text(goal, found["steps"]), "can_submit": blocked is None, "refusal": blocked.message if blocked else None,
+    return {"steps": found["steps"], "left_out": found["left_out"], "digest": found["digest"], "text": plan_text.full_text(goal, found["steps"]), "can_submit": blocked is None, "refusal": blocked.message if blocked else None,
             "differs_from_plan": None if latest is None else latest["task_graph"].get("digest") != found["digest"]}
 
 

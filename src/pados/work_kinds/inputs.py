@@ -35,6 +35,7 @@ SHORT_TEXT = 1000  # up to here a field holds a name or a list, and outer white 
 INPUTS_MAX_CHARS = 20_000  # of one step, as stored in the request
 DOCUMENT_TEXT_MAX_CHARS = 4_000_000  # of all documents of one step
 MODEL_TEXT_MAX_CHARS = 6_000
+SHOWN_MAX = 120  # of one value in a summary
 _NUMBER = re.compile(r"-?[0-9]{1,12}(\.[0-9]{1,9})?")
 _BOUND = ("document_id", "version", "title", "file_name", "format", "sha256", "text_sha256", "characters")
 
@@ -218,8 +219,24 @@ def digest(kind_id: str, values: Mapping[str, Any]) -> str:
     return canonical_hash({"kind": kind_id, "values": dict(values)})
 
 
-def summary(kind: WorkKind, values: Mapping[str, Any]) -> list[str]:
-    """Lines for the approval: which documents at which version, and how much of everything else."""
+def _short(value: object) -> str:
+    text = " ".join(str(value).split())
+    return text if len(text) <= SHOWN_MAX else f"{text[:SHOWN_MAX]}... (shortened, {len(text)} characters in all)"
+
+
+def _table_lines(label: str, value: Sequence[Mapping[str, Any]], complete: bool) -> list[str]:
+    if not complete:
+        return [f"{label}: {len(value)} rows" + (" (not shown here)" if value else "")]
+    return [f"{label}: {len(value)} rows",
+            *(f"  {number}: {json.dumps(dict(row), ensure_ascii=False)}" for number, row in enumerate(value, start=1))]
+
+
+def summary(kind: WorkKind, values: Mapping[str, Any], *, complete: bool = False) -> list[str]:
+    """Lines for a person: documents by version and digest, and every other value.
+
+    ``complete`` leaves nothing out: every row of a table and every character. Without it a long value is shortened, and
+    the line says so.
+    """
     lines: list[str] = []
     for field in kind.inputs:
         value = values.get(field.name)
@@ -228,12 +245,13 @@ def summary(kind: WorkKind, values: Mapping[str, Any]) -> list[str]:
         if field.kind is FieldKind.DOCUMENTS:
             lines += [f"{item['title']} (v{item['version']}, sha256 {item['sha256'][:12]})" for item in value]
         elif field.kind is FieldKind.TABLE:
-            lines.append(f"{field.label.en}: {len(value)} rows")
+            lines += _table_lines(field.label.en, value, complete)
         elif field.kind is FieldKind.PROJECT_CHECK:
             command = values[REGISTERED][field.name]
+            lines.append(f"Commit: {command.get('commit') or 'the last one when the approval is asked for'}")
             lines.append(f"Runs in the sandbox, at most {command['timeout_seconds']} seconds: {json.dumps(command['argv'], ensure_ascii=False)}")
         else:
-            lines.append(f"{field.label.en}: {str(value)[:120]}")
+            lines.append(f"{field.label.en}: {value if complete else _short(value)}")
     return lines
 
 
@@ -293,7 +311,7 @@ def _payload(step: Mapping[str, Any], *, project_id: str, level: DataClassificat
                                                           "sha256", "warnings")}, "passages": passages})
         documents[field.name] = loaded
         del values[field.name]
-    # A model step of a kept plan reads its own text: the request only names the plan.
+    # A model step of a kept plan reads the text made for it (``plan_text.step_text``): the request only names the plan.
     return {"title": step["title"], "text": step["text"], "values": values, "documents": documents,
             **({"own_text": True} if step.get("own_text") else {})}
 

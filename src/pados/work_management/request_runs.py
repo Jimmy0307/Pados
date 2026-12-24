@@ -65,6 +65,8 @@ _CLOSED_ELSEWHERE = """
                              AND event_type = 'RESEARCH_STEP_ASKED' AND payload_json->>'request_id' = CAST(:id AS text))
                   THEN 'REQUEST_BELONGS_TO_RESEARCH' END AS code"""
 
+SUMMARY_MAX = 3800
+
 
 class WorkAsk(BaseModel):
     title: str = Field(max_length=1000)
@@ -143,7 +145,7 @@ def view(session: Session, request_id: str) -> dict[str, Any]:
         "state": _state(step, approval, loop),
         "step": None if step is None or kind is None else {
             "work_kind": step["work_kind"], "command_id": registry.command_id(kind), "inputs": step["inputs"],
-            "input_lines": launch.input_lines(step), "draft": kind.runs is Runs.LOCAL_MODEL},
+            "input_lines": launch.input_lines(step, complete=True), "draft": kind.runs is Runs.LOCAL_MODEL},
         "approval": None if approval is None else {
             key: approval[key] for key in ("id", "status", "version", "expires_at", "proposal_summary")},
         "loop_id": loop["id"] if loop else None, "loop_status": loop["status"] if loop else None}
@@ -154,7 +156,10 @@ def _summary(step: Mapping[str, Any]) -> str:
     source = "Local AI model drafts text" if kind.runs is Runs.LOCAL_MODEL else "Deterministic, no AI"
     lines = [f"{kind.label.en} ({source}): {step['title']}", *launch.input_lines(step),
              "The step only reads; if it fails it runs at most once more."]
-    return "\n".join(lines)[:3900] + f"\ninputs sha256 {inputs.digest(kind.kind_id, step['inputs'])}"
+    text = "\n".join(lines)
+    if len(text) > SUMMARY_MAX:
+        text = f"{text[:SUMMARY_MAX]}\n... (shortened; every value is on the page of the request)"
+    return text + f"\ninputs sha256 {inputs.digest(kind.kind_id, step['inputs'])}"
 
 
 def _approve_request(session: Session, row: Mapping[str, Any], step: Mapping[str, Any], key: str, note: str = "") -> None:
@@ -175,6 +180,7 @@ def ask(session: Session, project_id: str, payload: WorkAsk, *, scope_version: i
     text = clean_text(payload.text, limit=TEXT_MAX, code="WORK_TEXT_INVALID", lines=True) or title
     step = {"sequence": 1, "title": title, "description": text, "work_kind": kind.kind_id,
             "inputs": (bind or bind_plain)(kind, payload.inputs), "depends_on": []}
+    [step] = launch.fixed(session, require_uuid(project_id), [step])
     request = work_request_capture.create_captured_work_request(session, WorkRequestCreate(
         project_id=require_uuid(project_id), title=title, body=text, idempotency_key=payload.idempotency_key,
         requested_capability=launch.main_capability([step])), scope_version=scope_version, now=datetime.now(UTC),
@@ -187,11 +193,14 @@ def ask(session: Session, project_id: str, payload: WorkAsk, *, scope_version: i
 
 def _again(session: Session, row: Mapping[str, Any], state: str) -> None:
     """A new approval request; one that expired is closed first, so only one is ever open."""
+    step = _runnable(row)
+    if launch.fixed(session, str(row["project_id"]), [step]) != [step]:
+        raise WorkRefused("PROJECT_CHECK_CHANGED")  # an approval of it could never run
     approval = _latest(session, _APPROVAL, row)
     if state == "APPROVAL_EXPIRED" and approval is not None:
         control_service.revoke_approval(session, approval["id"], version=int(approval["version"]),
                                         reason="expired; asked again", idempotency_key=f"asked-again:{approval['id']}")
-    _approve_request(session, row, _runnable(row), f"work-request:{row['id']}:{uuid4()}")
+    _approve_request(session, row, step, f"work-request:{row['id']}:{uuid4()}")
 
 
 def propose(session: Session, request_id: str) -> dict[str, Any]:

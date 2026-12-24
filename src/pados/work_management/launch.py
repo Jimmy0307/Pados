@@ -9,8 +9,9 @@ approval again. Nothing here approves.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -20,7 +21,8 @@ from pados.control.approval_subject import SUBJECT_KIND_WORK_ROUTE, SUBJECT_SCHE
 from pados.loop import service as loop_service
 from pados.loop.schemas import LoopCreate, PlanStepCreate, StepType, StopPolicy, TaskGoalCreate, TaskPlanCreate
 from pados.work_kinds import inputs, registry
-from pados.work_kinds.contract import Runs, WorkKind
+from pados.work_kinds.contract import Runs, ToolRefused, WorkKind
+from pados.work_kinds.inputs import REGISTERED
 from pados.work_management.common import WorkRefused, rows
 from pados.work_protocol.models import TaskEnvelope
 from pados.worker.schemas import CapabilityId, WorkerType
@@ -60,31 +62,51 @@ def subject(project_id: str, request_id: str, steps: Sequence[Step]) -> dict[str
                            for step, kind in zip(steps, kinds, strict=True)]}
 
 
-def frozen_work(steps: Sequence[Step], *, text: str | None = None, own_text: bool = False) -> dict[str, Any] | None:
+def frozen_work(steps: Sequence[Step], *, text: str | None = None, own_text: Callable[[Step], str] | None = None) -> dict[str, Any] | None:
     """The typed inputs of the steps that have any; None keeps the stored body as it was before kinds existed.
 
-    ``own_text``: every model step reads its own description, because the request does not hold the text of the plan.
+    ``own_text`` makes the text a model step reads, for a request that does not hold the text of the plan.
     """
     frozen: dict[str, Any] = {}
     for step in steps:
         kind, values = kind_of(step), dict(step.get("inputs") or {})
-        reads_own = own_text and kind.runs is Runs.LOCAL_MODEL
-        if kind.runs is not Runs.TOOL and not values and not reads_own:
+        own = own_text(step) if own_text is not None and kind.runs is Runs.LOCAL_MODEL else None
+        if kind.runs is not Runs.TOOL and not values and own is None:
             continue
         frozen[str(step["sequence"])] = {
             "kind": kind.kind_id, "kind_version": kind.version, "title": step["title"], "values": values,
-            "text": text if text is not None else step["description"], "digest": inputs.digest(kind.kind_id, values),
-            **({"own_text": True} if reads_own else {})}
+            "text": own if own is not None else text if text is not None else step["description"], "digest": inputs.digest(kind.kind_id, values),
+            **({"own_text": True} if own is not None else {})}
     return {"schema": inputs.SCHEMA, "steps": frozen} if frozen else None
 
 
-def input_lines(step: Step) -> list[str]:
-    """What the approval says about a step's inputs."""
+def input_lines(step: Step, *, complete: bool = False) -> list[str]:
+    """What a person reads about a step's inputs; ``complete`` for the text that holds the whole plan."""
     kind, values = kind_of(step), dict(step.get("inputs") or {})
-    lines = inputs.summary(kind, values)
+    lines = inputs.summary(kind, values, complete=complete)
     if kind.runs is Runs.LOCAL_MODEL:
         lines += [f"The model reads only the beginning of: {title}" for title in inputs.left_out(values)]
     return lines
+
+
+def fixed(session: Session, project_id: str, steps: Sequence[Step]) -> list[dict[str, Any]]:
+    """The steps with what their kinds fix when an approval is asked for, such as the commit a project check runs on."""
+    made, facts = [dict(step) for step in steps], {}
+    for step in made:
+        kind, values = kind_of(step), dict(step.get("inputs") or {})
+        if kind.fixes is None or REGISTERED not in values:
+            continue
+        if kind.kind_id not in facts:
+            found = rows(session, "SELECT root_path FROM projects WHERE id = CAST(:id AS uuid)", {"id": project_id})
+            if not found:
+                raise WorkRefused("PROJECT_NOT_FOUND", 404)
+            try:
+                facts[kind.kind_id] = dict(kind.fixes(Path(str(found[0]["root_path"]))))
+            except ToolRefused as exc:
+                raise WorkRefused(exc.code, detail=exc.where) from None
+        named = {name: {**command, **facts[kind.kind_id]} for name, command in values[REGISTERED].items()}
+        step["inputs"] = {**values, REGISTERED: named}
+    return made
 
 
 def bound_sequence(steps: Sequence[Step]) -> int | None:

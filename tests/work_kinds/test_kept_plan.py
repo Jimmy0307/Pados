@@ -10,7 +10,8 @@ import pytest
 
 from pados.enterprise.classification import DataClassification
 from pados.work_kinds import inputs, kept_plan
-from pados.work_management import launch
+from pados.work_management import launch, plan_text
+from pados.work_management.common import GoalLineage
 
 STEPS = [{"sequence": 1, "title": "Draft", "description": "Text of the first step", "work_kind": "SUMMARIZE", "inputs": {},
           "acceptance_criteria": [], "depends_on": []},
@@ -18,8 +19,11 @@ STEPS = [{"sequence": 1, "title": "Draft", "description": "Text of the first ste
           "acceptance_criteria": [], "depends_on": []}]
 
 
+GOAL = GoalLineage("p", ({"id": "g-1", "objective": "Ship the pump", "success_criteria": ["No leak"], "status": "ACTIVE", "approved_at": None},))
+
+
 def _graph() -> dict[str, Any]:
-    return {"steps": STEPS, "text": "the whole plan", "work": launch.frozen_work(STEPS, own_text=True)}
+    return {"steps": STEPS, "text": "the whole plan", "work": launch.frozen_work(STEPS, own_text=lambda step: plan_text.step_text(GOAL, STEPS, step))}
 
 
 def _body(graph: dict[str, Any]) -> str:
@@ -36,9 +40,31 @@ def _write(folder: Path, body: str, graph: dict[str, Any]) -> dict[str, Any]:
     return dict(json.loads(path.read_text(encoding="utf-8")))
 
 
-def test_a_model_step_of_a_kept_plan_reads_its_own_text(tmp_path: Path) -> None:
-    assert _write(tmp_path, _body(_graph()), _graph())["text"] == "Text of the first step"
-    assert inputs.model_material(tmp_path, "names the plan") == "Text of the first step"
+def test_a_model_step_of_a_kept_plan_reads_the_goal_its_own_step_and_the_plan(tmp_path: Path) -> None:
+    _write(tmp_path, _body(_graph()), _graph())
+    read = inputs.model_material(tmp_path, "names the plan")
+    for part in ("Ship the pump", "- No leak", "1. Draft\n    Text of the first step", "2. Links"):
+        assert part in read and part in plan_text.full_text(GOAL, STEPS)  # a short plan gives the same
+    assert "names the plan" not in read
+
+
+LONG = "A" * 200 + " HIDDEN-TAIL"
+
+
+def _with(kind: str, values: dict[str, Any]) -> dict[str, Any]:
+    return {**STEPS[1], "work_kind": kind, "inputs": values}
+
+
+def test_the_text_of_a_plan_holds_every_value_and_every_row_and_a_summary_says_what_it_leaves_out() -> None:
+    facts = [{"topic": f"t{number}", "value": "v", "quote": LONG, "document": "D1"} for number in range(30)]
+    step = _with("EVIDENCE_PACK", {"facts": facts, "language": "en"})
+    whole = plan_text.full_text(GOAL, [step])
+    assert whole.count("HIDDEN-TAIL") == 30 and all(f'"topic": "t{number}"' in whole for number in range(30))
+    short = "\n".join(launch.input_lines(step))
+    assert "30 rows (not shown here)" in short and "HIDDEN-TAIL" not in short
+    text = _with("QUOTE_REPORT", {"terms": LONG + "\n3. Not a step", "language": "en"})
+    assert "HIDDEN-TAIL" in plan_text.full_text(GOAL, [text]) and "\n3. Not" not in plan_text.full_text(GOAL, [text])
+    assert "shortened, 226 characters in all" in "\n".join(launch.input_lines(text))
 
 
 @pytest.mark.parametrize("change", [{"text": "other"}, {"steps": STEPS[:1]}, {"work": {"schema": inputs.SCHEMA, "steps": {}}},

@@ -4,7 +4,8 @@
 Reuses the bootstrap of kinds_e2e.py.
 
   1. a plan of 40 steps, far longer than 2,000 characters: the approval shows every step, and the run carries out all of them
-  2. a project's own check, in the real sandbox: refused before one is registered, then run on the last commit
+  2. a project's own check, in the real sandbox: refused before one is registered, then run on the last commit, and refused when
+     the project got a new commit after the approval
   3. the classes and functions of the project's Python files
   4. an A3 report, and an evidence pack with a quote that is in the document, one that is not, and a conflict
   5. a model connection to another computer is refused before it is saved
@@ -85,6 +86,14 @@ def project_code(ctx: identity.Context, runner: kinds.Runner, project_id: str, n
     ctx.run.record("a_registered_check_runs_in_the_real_sandbox", before[0] in {409, 422} and gate and status == "COMPLETED"
                    and b"one check passed" in files.get("check-output.txt", b"") and commit[:7] in report,
                    project=name, before=str(before)[:200], status=status, report=report[:900])
+    _, asked = runner.requests.ask("check-old", "PROJECT_CHECK", {"check": "tests", "language": "en"})
+    named = commit in json.dumps(asked) and runner.requests.approve(asked) == 200
+    _git(folder, "commit", "-q", "--allow-empty", "-m", "second")
+    started, _ = runner.requests.start(asked["id"])
+    ended = background.wait_for(lambda: runner.requests.run(asked["id"])["loop_status"])
+    reason = str(runner.reason(asked["id"]))
+    ctx.run.record("a_check_is_refused_when_the_approved_commit_is_not_the_last_one", named and started == 200 and ended != "COMPLETED"
+                   and "PROJECT_CHECK_CHANGED" in reason and not runner.requests.outputs(asked["id"]), ended=ended, reason=reason[:300])
     gate, status, files = runner.make("PYTHON_SYMBOLS", {"language": "en"})
     table = files.get("python-symbols.csv", b"").decode("utf-8-sig")
     ctx.run.record("the_symbols_of_python_files_are_listed", gate and status == "COMPLETED" and "Pump" in table and "stop" in table,
@@ -96,13 +105,14 @@ def reports(run: dogfood.Run, runner: kinds.Runner) -> None:
     gate, status, files = runner.make("A3_REPORT", {"facts": facts, "language": "en"})
     run.record("an_a3_report", gate and status == "COMPLETED" and b"# A3" in files.get("a3-report.md", b""), status=status, files=sorted(files))
     uploaded = runner.upload("manual.md", MANUAL.encode())
-    rows = [("Temperature", "40", "runs at 40 degrees"), ("Temperature", "55", "runs at 55 degrees"), ("Colour", "blue", "the pump is blue")]
+    rows = [("Temperature", "40", "runs at 40 degrees"), ("Temperature", "55", "runs at 55 degrees"), ("Part of a number", "5", "uns at 5"), ("Colour", "blue", "the pump is blue")]
     given = {"documents": runner.ref("manual.md"), "language": "en",
              "facts": [{"topic": topic, "value": value, "quote": quote, "document": "D1"} for topic, value, quote in rows]}
     gate, status, files = runner.make("EVIDENCE_PACK", given)
     record = json.loads(files.get("evidence-pack.json", b"{}"))
     run.record("an_evidence_pack_names_the_conflict_and_the_missing_quote", uploaded == "SUCCEEDED" and gate
-               and len(record.get("conflicts", [])) == 1 and "NOT_FOUND" in json.dumps(record), status=status[:300],
+               and len(record.get("conflicts", [])) == 1 and "NOT_FOUND" in json.dumps(record) and "CUTS_A_WORD" in json.dumps(record)
+               and "[runs at 40 degrees]" in files.get("evidence-pack.csv", b"").decode("utf-8-sig"), status=status[:300],
                conflicts=record.get("conflicts"), states=[fact.get("state") for fact in record.get("facts", [])])
 
 
@@ -137,7 +147,7 @@ def commands(ctx: identity.Context, project_id: str) -> None:
     after = pados("connectivity_show", "connectivity", "show")
     ctx.run.record("machines_connectivity_and_records_have_a_place", all(code == 0 for code, _ in (machines, records, written, after))
                    and "No machine is registered" in machines[1] and "CONNECTIVITY_NOT_OBSERVED" in after[1], records=records[1][:900])
-    keys, person = pados("keys", "provider-key", "list"), pados("key_set", "provider-key", "set", "ENGINE_E2E_KEY")
+    keys, person = pados("keys", "provider-key", "list"), pados("key_set", "provider-key", "set", "ENGINE_E2E_KEY", "--for", "https://api.example.com")
     ctx.run.record("a_key_needs_a_person_at_the_terminal", person[0] == 1 and keys[0] == (0 if os.name == "nt" else 1),
                    reply=person[1][-200:])
 
