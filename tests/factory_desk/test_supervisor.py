@@ -201,11 +201,12 @@ def test_an_input_line_that_cannot_be_used_is_a_refusal() -> None:
         os.close(reading)
 
 
-def test_a_relative_home_means_the_folder_of_the_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_process_is_told_the_whole_folder_of_the_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("PADOS_HOME", "home")
-    monkeypatch.setattr(module, "PROGRAM", ("-c", "import os; print(os.environ['PADOS_HOME'])"))
+    monkeypatch.setattr(module, "PROGRAM", ("-c", "import sys; print(*sys.argv[1:], sep='|')"))
     directory = Path("home") / "factory" / RUN
     directory.mkdir(parents=True)
     process = module.spawn(directory, Settings(_env_file=None))
-    assert Path(process.communicate(timeout=60)[0].decode().strip()) == tmp_path / "home"
+    assert process.communicate(timeout=60)[0].decode().strip().split("|") == [RUN, str((tmp_path / "home" / "factory").resolve())]
+    for wrong in ([RUN], [RUN, "factory"], ["..", str(tmp_path)]):
+        assert supervised.main(wrong) == 2  # nothing is guessed

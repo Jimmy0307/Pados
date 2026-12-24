@@ -4,8 +4,9 @@
 Three kinds are written in an installation and shorten themselves only when they are written again, so a part that was
 turned off keeps its old records: the connection history, the last checks of compute nodes, and the Herdr telemetry, whose
 store the command line adds (nothing else may import that optional part). Only
-records past their retention window go, by the store that owns them or by ``pados.lifecycle.purge``. Every other kind is
-named with the reason why there is nothing to delete here. Evidence, receipts, approvals and audit are never touched.
+records past their retention window go, by the store that owns them or by ``pados.lifecycle.purge``. The command line also adds
+the content of rejected results (``rejected_content``). Every other kind
+is named with the reason why there is nothing to delete here. Evidence, receipts, approvals and audit are never touched.
 """
 from __future__ import annotations
 
@@ -114,7 +115,7 @@ def _row(settings: Settings, kind: DataKind, stores: Stores) -> dict[str, Any]:
 
 def records_view(settings: Settings, stores: Stores = STORES) -> list[dict[str, Any]]:
     """Every kind a rule allows to delete, where it is, and how many records are past their window. Deletes nothing."""
-    kinds = [kind for kind, policy in CATALOG.items() if policy.purge_rule is PurgeRule.DELETE_RECORD]
+    kinds = [kind for kind, policy in CATALOG.items() if policy.purge_rule is PurgeRule.DELETE_RECORD or kind in stores]
     return [_row(settings, kind, stores) for kind in sorted(kinds, key=lambda kind: (kind not in stores, kind.value))]
 
 
@@ -144,7 +145,7 @@ def delete(store: RecordStore, book: DeletionRecord | None = None) -> int:
         raise RecordsRefused(error.code) from error
     try:
         removed = store.delete()
-    except (PurgeError, FsPolicyError, OSError, ValueError) as error:
+    except (RecordsRefused, PurgeError, FsPolicyError, OSError, ValueError) as error:
         code = str(getattr(error, "code", "RECORDS_UNREADABLE"))
         with suppress(DeletionRecordError):  # the start is on record, without a result
             book.failed(deletion_id, kind, code)

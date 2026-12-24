@@ -734,6 +734,13 @@
       "reason": "A token made by the test itself in a temporary folder"
     },
     {
+      "path": "tests/enterprise/test_key_store.py",
+      "rules": [
+        "email"
+      ],
+      "reason": "Synthetic sign-in address with a user name that the test expects to be refused"
+    },
+    {
       "path": "tests/external_runtimes/test_external_runtimes.py",
       "rules": [
         "private_ipv4",

@@ -171,6 +171,38 @@ def test_cr02c_n06_restore_refuses_a_pending_replaced_before_link(tmp_path: Path
     assert ledger.latest(evidence.artifact_hash)["phase"] == "PENDING"  # type: ignore[index]
 
 
+def test_a_writer_that_publishes_right_after_the_restore_keeps_its_own_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The writer looked before the restore, found nothing, and now replaces the restored name with the same bytes."""
+    store, payload, evidence, ledger, plan = _setup(tmp_path)
+    directory_type = _active_dir_type(store.root)
+    original = directory_type.link
+    made: list[int] = []
+
+    def link(self: Any, src: str, dst: str) -> None:
+        original(self, src, dst)
+        if dst == evidence.artifact_hash:
+            new = payload.parent / "writer.tmp"
+            new.write_bytes(CONTENT)
+            os.replace(new, payload)
+            made.append(os.lstat(payload).st_ino)
+
+    monkeypatch.setattr(directory_type, "link", link)
+    result = apply_purge(plan, approved_plan_hash=plan.plan_hash, now=NOW, authority=_FlipAuthority(evidence, payload), tombstones=ledger)
+    assert result.outcomes[0].status is ItemStatus.RESTORE_CANONICAL_ALREADY_PRESENT
+    assert os.lstat(payload).st_ino == made[0] and payload.read_bytes() == CONTENT
+    assert not list(payload.parent.glob("*.purge-pending"))
+
+
+def test_a_purge_that_only_sets_aside_is_finished_by_the_recovery(tmp_path: Path) -> None:
+    store, payload, evidence, ledger, plan = _setup(tmp_path)
+    authority = StaticRejectionAuthority([evidence])
+    result = apply_purge(plan, approved_plan_hash=plan.plan_hash, now=NOW, authority=authority, tombstones=ledger, set_aside_only=True)
+    assert result.outcomes[0].status is ItemStatus.SET_ASIDE and result.outcomes[0].bytes_freed == 0
+    assert not payload.exists() and [item["phase"] for item in ledger.pending()] == ["PENDING"]
+    (done,) = recover_pending(ledger, object_root=store.root, authority=authority, approved_plan_hash=plan.plan_hash, now=NOW)
+    assert done.status is RecoveryStatus.RECOVERED_COMPLETED and list(payload.parent.iterdir()) == []
+
+
 def test_cr02c_n06_failed_cleanup_keeps_pending(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     store, payload, evidence, ledger, plan = _setup(tmp_path)
     directory_type = _active_dir_type(store.root)

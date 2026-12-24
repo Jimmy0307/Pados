@@ -154,6 +154,7 @@ def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[s
                 "PADOS_PROVIDERS_SETUP": str(local / "providers.json"), "PADOS_CHAT_PROVIDER": "ollama",
                 "PADOS_CHAT_MODEL": args.other_model,
                 "PADOS_IDENTITY_IDLE_TIMEOUT_SECONDS": "3600"})  # a measurement takes minutes; idle expiry is not tested
+    env["PADOS_CONFIG_FILE"] = os.environ["PADOS_CONFIG_FILE"] = str(home / "pados.env")  # an installation of its own
     os.environ["PADOS_HOME"] = str(home)  # the fixture and the governed call run in this process
     (home / "exclusive-inference").mkdir(parents=True)
     (home / "exclusive-inference" / "config.json").write_text(json.dumps({

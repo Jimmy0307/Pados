@@ -27,7 +27,6 @@ from pados.dev_factory.plan import FactoryError
 from pados.dev_factory.process import end_all_children
 from pados.dev_factory.project_level import UNREADABLE
 from pados.dev_factory.runner import Factory
-from pados.install.home import resolve_home
 from pados.operability.stop_signal import SERVER_STOPPING
 
 GRACE_SECONDS = 30.0
@@ -87,7 +86,7 @@ def work(directory: Path, gone: threading.Event, settings: Callable[[], Settings
 
 
 def main(arguments: list[str]) -> int:
-    if len(arguments) != 1 or not RUN_ID.fullmatch(arguments[0]):
+    if len(arguments) != 2 or not RUN_ID.fullmatch(arguments[0]) or not Path(arguments[1]).is_absolute():
         return 2
     gone, lifeline = threading.Event(), _lifeline()
 
@@ -97,7 +96,7 @@ def main(arguments: list[str]) -> int:
         finally:  # only now: the line is not the lifeline's to read
             threading.Thread(target=_watch, args=(lifeline, gone), daemon=True).start()
 
-    answer = work(resolve_home(os.environ) / "factory" / arguments[0], gone, told)
+    answer = work(Path(arguments[1]) / arguments[0], gone, told)
     sys.stdout.write(json.dumps(answer) + "\n")
     sys.stdout.flush()
     return 0

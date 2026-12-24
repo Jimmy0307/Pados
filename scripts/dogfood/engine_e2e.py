@@ -143,8 +143,8 @@ def commands(ctx: identity.Context, project_id: str) -> None:
     held = str(ctx.root / "runtime" / "local" / "control.token")
     remote, project = ["--token-file", held], ["--project", project_id]
 
-    def pados(name: str, *words: str) -> tuple[int, str]:
-        done = subprocess.run([sys.executable, "-m", "pados.cli.main", *words], cwd=work_e2e.REPO, env=ctx.env, capture_output=True,
+    def pados(name: str, *words: str, **more: str) -> tuple[int, str]:
+        done = subprocess.run([sys.executable, "-m", "pados.cli.main", *words], cwd=work_e2e.REPO, env={**ctx.env, **more}, capture_output=True,
                               text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=120)
         (ctx.run.out / f"cli_{name}.txt").write_text(done.stdout + done.stderr, encoding="utf-8")
         return done.returncode, done.stdout + done.stderr
@@ -157,10 +157,18 @@ def commands(ctx: identity.Context, project_id: str) -> None:
     ctx.run.record("abilities_goals_schedules_and_research_answer", able[0] == 0 and "A3_REPORT" in able[1] and "Models: not known" not in able[1]
                    and added[0] == 0 and "DRAFT" in added[1] and "From the terminal" in listed[1] and "Done when: c" in shown[1]
                    and all(code == 0 for code, _ in others), abilities=able[1][-900:], others=[text[-120:] for _, text in others])
-    machines, records = pados("machines", "machine", "list"), pados("records", "storage", "records")
-    written = pados("connectivity", "connectivity", "configure", "--wan", "1.1.1.1:443")  # written, never contacted
-    after = pados("connectivity_show", "connectivity", "show")
+    # A checkout has no inventory of its own and refuses; an installation (it has a settings file) has a default place.
+    settings = ctx.root / "installed.env"
+    settings.write_text("", encoding="utf-8")
+    installed = {"PADOS_CONFIG_FILE": str(settings)}
+    refused = pados("machines_checkout", "machine", "list")
+    machines = pados("machines", "machine", "list", **installed)
+    records = pados("records", "storage", "records")
+    written = pados("connectivity", "connectivity", "configure", "--wan", "1.1.1.1:443", **installed)  # written, never contacted
+    after = pados("connectivity_show", "connectivity", "show", **installed)
+    placed = (ctx.root / "home" / "data" / "local" / "connectivity.json").is_file()  # never in the source folder
     ctx.run.record("machines_connectivity_and_records_have_a_place", all(code == 0 for code, _ in (machines, records, written, after))
+                   and placed and refused[0] == 2 and "PADOS_MACHINES_CONFIG_REQUIRED" in refused[1]
                    and "No machine is registered" in machines[1] and "CONNECTIVITY_NOT_OBSERVED" in after[1], records=records[1][:900])
     keys, person = pados("keys", "provider-key", "list"), pados("key_set", "provider-key", "set", "ENGINE_E2E_KEY", "--for", "https://api.example.com")
     ctx.run.record("a_key_needs_a_person_at_the_terminal", person[0] == 1 and keys[0] == (0 if os.name == "nt" else 1),
@@ -168,7 +176,8 @@ def commands(ctx: identity.Context, project_id: str) -> None:
 
 
 def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[str, str]) -> None:
-    env.update({"PADOS_HOME": str(root / "home"), "PADOS_PROJECT_CHECKS": str(root / "runtime" / "local" / "project-checks.json"),
+    env.update({"PADOS_PROVIDERS_SETUP": str(root / "runtime" / "local" / "providers.json"),  # what a checkout writes stays in this run
+                "PADOS_HOME": str(root / "home"), "PADOS_PROJECT_CHECKS": str(root / "runtime" / "local" / "project-checks.json"),
                 "PADOS_EXTENSIONS_DIR": str(root / "runtime" / "local" / "extensions")})
     control_value = (root / "runtime" / "local" / "control.token").read_text(encoding="utf-8").strip()
     ctx = identity.Context(run, env, root, identity.Http(args.api_port), args.api_port, f"http://127.0.0.1:{args.web_port}", control_value)

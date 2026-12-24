@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 from pados.compute_node.gateway_contract import ContractError, GatewayContract, load_gateway_contract
 from pados.config import Settings
-from pados.enterprise.key_store import key_present
+from pados.enterprise.key_store import issuer_address, key_present
 from pados.external_integrations.model import Entry, Missing, State, checked
 from pados.external_integrations.stand_in import stand_in
 from pados.identity.actors import load_actor_directory
@@ -52,7 +52,7 @@ def shown_tenant(provider: ProviderConfig) -> str:
 def _provider_entry(settings: Settings, provider: ProviderConfig, bound: int, environ: Mapping[str, str]) -> Entry:
     missing = [
         *([] if settings.identity_sessions_enabled else [Missing(SETTING, "PADOS_IDENTITY_SESSIONS_ENABLED")]),
-        *([] if environ.get(provider.client_secret_env) else [Missing(VARIABLE, provider.client_secret_env)]),
+        *([] if key_present(provider.client_secret_env, issuer_address(provider.discovery_issuer), environ) else [Missing(VARIABLE, provider.client_secret_env)]),
         *([] if bound else [Missing("NOBODY_MAY_SIGN_IN", "PADOS_IDENTITY_ACTORS_CONFIG")]),
     ]
     facts: dict[str, str | int | bool] = {"redirect_uri": provider.redirect_uri, "people_bound": bound}
