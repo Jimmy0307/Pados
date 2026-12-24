@@ -5,10 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from pados.packs.language_servers.install import ServerNotUsable
 from pados.packs.language_servers.project import read_project
 from pados.packs.language_servers.session import ask, allowed_of
-from pados.work_kinds.language_servers import AllowedServer
+from pados.work_kinds.language_servers import AllowedServer, ServerNotUsable
 
 _PYTHON = {"one.py": "# 你好 😀\ndef greet(name: str) -> str:\n    return name\n", "two.py": "from one import greet\n\ncount: int = greet('a')\n"}
 _SCRIPT = {"one.ts": "// 你好 😀\nexport function greet(name: string): string { return name }\n", "two.ts": "import { greet } from './one'\n\nexport const count: number = greet('a')\n"}

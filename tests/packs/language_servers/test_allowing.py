@@ -18,12 +18,12 @@ from windows_links import create_link_or_skip
 from pados.cli import language_server as cli
 from pados.config import get_settings
 from pados.enterprise.classification import DataClassification
-from pados.packs.language_servers import install
-from pados.packs.language_servers.install import ServerNotUsable, digest_of, discard, find, keep
+from pados.packs.language_servers import install, proof
+from pados.packs.language_servers.install import digest_of, discard, find, keep
 from pados.packs.language_servers.servers import GUARD, GUARD_SOURCE, NODE, SERVERS, platform_package
 from pados.work_kinds import inputs, registry
 from pados.work_kinds.inputs import InputRefused
-from pados.work_kinds.language_servers import AllowedServer, LanguageServers
+from pados.work_kinds.language_servers import AllowedServer, LanguageServers, ServerNotUsable
 from pados.work_kinds.project_checks import CheckError, RegisteredChecks
 from pados.work_management.request_routes import _refusal
 from pados.work_management.tasks import bind_plain
@@ -222,10 +222,10 @@ def command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, programs: Path) -> 
 def test_the_command_says_what_is_missing_and_needs_a_person(command: Any, programs: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     said = command("allow", "pyright")
     assert said.exit_code == 1 and "npm install -g pyright" in said.output and "PADOS installs nothing" in said.output
-    assert "PADOS knows these language servers" in command("allow", "clangd").output
+    assert "does not know this language server" in command("allow", "clangd").output
     package(modules_of(programs), "pyright")
     proved: list[Path] = []
-    monkeypatch.setattr(cli, "prove", lambda _server, copy, _area: proved.append(copy))
+    monkeypatch.setattr(proof, "prove", lambda _server, copy, _area: proved.append(copy))
     said = command("allow", "pyright")  # no person sits at this terminal
     assert said.exit_code == 1 and "A_PERSON_AT_A_TERMINAL_IS_REQUIRED" in said.output and len(proved) == 1
     assert not proved[0].exists() and not (tmp_path / "allowed.json").exists()
@@ -243,6 +243,6 @@ def test_a_server_that_fails_the_test_is_not_allowed(command: Any, programs: Pat
     def _fails(*_: object) -> None:
         raise ServerNotUsable("LANGUAGE_SERVER_DOES_NOT_WORK")
 
-    monkeypatch.setattr(cli, "prove", _fails)
+    monkeypatch.setattr(proof, "prove", _fails)
     said = command("allow", "pyright")
     assert said.exit_code == 1 and "gave a wrong answer" in said.output and list((tmp_path / "home" / "language-servers" / "copies").iterdir()) == []

@@ -12,8 +12,9 @@ import json
 import os
 import stat
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -36,6 +37,38 @@ class AllowedServer(_Model):
 
     def bound(self) -> dict[str, Any]:
         return self.model_dump(mode="json")
+
+
+class ServerNotUsable(Exception):
+    """``code`` is closed; ``detail`` names what is missing or where it was looked for."""
+
+    def __init__(self, code: str, detail: str = "") -> None:
+        super().__init__(code)
+        self.code, self.detail = code, detail
+
+
+@dataclass(frozen=True)
+class KnownName:
+    name: str
+    install: str  # what a person types to install it
+    reads: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ServerCopy:
+    server: AllowedServer
+    place: Path
+    package: Path  # what was copied
+    node: Path | None
+
+
+class ServerSource(Protocol):
+    """A pack that knows language servers declares one as ``LANGUAGE_SERVER_SOURCE`` beside its kinds of work."""
+
+    def known(self) -> tuple[KnownName, ...]: ...
+    def copy(self, name: str, folder: Path | None, copies: Path, projects: tuple[Path, ...]) -> ServerCopy: ...
+    def prove(self, server: AllowedServer, place: Path, area: Path) -> None: ...
+    def discard(self, copies: Path, name: str, keeping: Path | None = None) -> None: ...
 
 
 class _File(_Model):

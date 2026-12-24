@@ -28,17 +28,10 @@ from pados.packs.language_servers.servers import (
     KnownServer,
     platform_package,
 )
+from pados.work_kinds.language_servers import ServerNotUsable
 
 FILES_MAX, BYTES_MAX, DESCRIPTION_MAX = 30_000, 600 * 1024 * 1024, 1024 * 1024
 _VERSION = re.compile(r"([0-9]{1,6})\.([0-9]{1,6})\.([0-9]{1,6})(?:[-+][0-9A-Za-z.+-]{1,40})?")
-
-
-class ServerNotUsable(Exception):
-    """``code`` is closed; ``detail`` names what is missing or where it was looked for."""
-
-    def __init__(self, code: str, detail: str = "") -> None:
-        super().__init__(code)
-        self.code, self.detail = code, detail
 
 
 @dataclass(frozen=True)

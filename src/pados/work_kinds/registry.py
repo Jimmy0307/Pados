@@ -15,7 +15,7 @@ from typing import Any
 
 from pados.pictures.contract import MAX_PICTURES
 from pados.work_kinds.contract import FieldKind, InputField, Label, Runs, WorkKind
-from pados.work_kinds.language_servers import AllowedServer
+from pados.work_kinds.language_servers import AllowedServer, ServerSource
 from pados.work_kinds.project_checks import ProjectCheck
 
 CHECK, SUMMARY, DESCRIBE = "CHECK_LINKS", "SUMMARIZE", "DESCRIBE_PICTURE"
@@ -75,6 +75,18 @@ def discover() -> Found:
             else:
                 problems.append(f"{name}: {getattr(kind, 'kind_id', type(kind).__name__)}")
     return Found(MappingProxyType(kinds), tuple(problems))
+
+
+def language_server_source() -> ServerSource | None:
+    """The first installed pack that knows language servers."""
+    for name in _module_names():
+        try:
+            source: ServerSource | None = getattr(importlib.import_module(name), "LANGUAGE_SERVER_SOURCE", None)
+        except Exception:  # noqa: BLE001 - ``discover`` names the broken pack
+            continue
+        if source is not None:
+            return source
+    return None
 
 
 def work_kind(kind_id: str) -> WorkKind | None:

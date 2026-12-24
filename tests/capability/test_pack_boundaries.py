@@ -101,6 +101,11 @@ def test_what_runs_in_the_sandbox_needs_nothing_of_pados_and_is_only_copied() ->
         assert not used, path.relative_to(SRC).as_posix()
 
 
+def test_core_names_no_pack() -> None:
+    assert not [path.relative_to(SRC).as_posix() for path in SRC.rglob("*.py")
+                if path.relative_to(SRC).parts[0] != "packs" and "pados.packs" in path.read_text(encoding="utf-8-sig")]
+
+
 def test_packs_never_call_the_stage_binding_path() -> None:
     for path in _pack_files():
         assert not (_names(path) & STAGE_BOUNDARY), path.relative_to(SRC).as_posix()

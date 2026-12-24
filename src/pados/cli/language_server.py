@@ -15,18 +15,17 @@ import typer
 from pados.config import get_settings
 from pados.dev_factory.tree import project_folders
 from pados.identity.person import NotConfirmed, confirmed
-from pados.packs.language_servers.install import ServerNotUsable, discard, find, keep, outside_of
-from pados.packs.language_servers.proof import prove
-from pados.packs.language_servers.servers import SERVERS
 from pados.work_kinds.contract import ToolRefused
-from pados.work_kinds.language_servers import AllowedServer, language_servers
+from pados.work_kinds.language_servers import ServerNotUsable, ServerSource, language_servers
 from pados.work_kinds.project_checks import CheckError
+from pados.work_kinds.registry import language_server_source
 
 language_server_app = typer.Typer(no_args_is_help=True, help="Language servers of this computer that work requests may use. They run only in the sandbox.")
-Name = Annotated[str, typer.Argument(help=f"One of: {', '.join(SERVERS)}.")]
+Name = Annotated[str, typer.Argument(help="A name that 'pados language-server list' shows.")]
 _ERRORS = (CheckError, ServerNotUsable, ToolRefused, NotConfirmed, OSError)
 _HELP = {
-    "LANGUAGE_SERVER_UNKNOWN": f"PADOS knows these language servers: {', '.join(SERVERS)}.",
+    "LANGUAGE_SERVER_UNKNOWN": "PADOS does not know this language server. 'pados language-server list' shows the ones it knows.",
+    "LANGUAGE_SERVER_PACK_MISSING": "This installation of PADOS has no pack that works with language servers.",
     "LANGUAGE_SERVER_NOT_INSTALLED": "This language server was not found on this computer. PADOS installs nothing. Install it with the command above, "
                                      "or name the folder of its npm package with --folder.",
     "LANGUAGE_SERVER_NEEDS_NODE": "This language server needs Node.js, which was not found on this computer.",
@@ -43,6 +42,12 @@ _HELP = {
     "LANGUAGE_SERVER_NOT_ALLOWED": "This language server is not allowed on this computer.",
     "A_PERSON_AT_A_TERMINAL_IS_REQUIRED": "Run this command yourself in a terminal window.",
 }
+
+
+def _source() -> ServerSource:
+    if (found := language_server_source()) is None:
+        raise ServerNotUsable("LANGUAGE_SERVER_PACK_MISSING")
+    return found
 
 
 def _show(document: Any) -> None:
@@ -66,22 +71,17 @@ def server_allow(
     """Copy an installed language server, test the copy in the sandbox, and let work requests use it."""
     servers = language_servers(get_settings())
     try:
-        known = SERVERS.get(name)
-        if known is None:
-            raise ServerNotUsable("LANGUAGE_SERVER_UNKNOWN", name[:40])
-        found = find(known, folder)
-        outside_of(found, project_folders(Path.cwd()) if (Path.cwd() / ".git").exists() else ())
-        copy, digest = keep(found, servers.area / "copies")
-        made = AllowedServer(name=name, label=known.label, version=found.version, sha256=digest)
+        source = _source()
+        found = source.copy(name, folder, servers.area / "copies", project_folders(Path.cwd()) if (Path.cwd() / ".git").exists() else ())
         try:
-            prove(made, copy, servers.area)
-            _show({"name": name, "version": found.version, "copied_from": str(found.package), "node": str(found.node) if found.node else None,
-                   "sha256": digest, "sandbox": "tested"})
+            source.prove(found.server, found.place, servers.area)
+            _show({"name": name, "version": found.server.version, "copied_from": str(found.package), "node": str(found.node) if found.node else None,
+                   "sha256": found.server.sha256, "sandbox": "tested"})
             confirmed(f"Type {name} to let work requests of your projects use this copy in the sandbox: ", name)
-            servers.put(made)
+            servers.put(found.server)
         finally:
             in_use = next((servers.folder(item) for item in servers.allowed() if item.name == name), None)
-            discard(servers.area / "copies", name, keeping=in_use)
+            source.discard(servers.area / "copies", name, keeping=in_use)
         _show({"allowed": name, "next": "Choose 'Find where a name is defined and used' or 'List the problems a language server reports' in the Control Center."})
     except _ERRORS as exc:
         raise _refuse(exc) from None
@@ -92,9 +92,9 @@ def server_list() -> None:
     """The language servers PADOS knows, and which of them are allowed."""
     try:
         allowed = {item.name: item for item in language_servers(get_settings()).allowed()}
-        _show({"servers": [{"name": item.name, "reads": sorted(item.languages), "allowed": item.name in allowed,
+        _show({"servers": [{"name": item.name, "reads": item.reads, "allowed": item.name in allowed,
                             **({"version": allowed[item.name].version, "sha256": allowed[item.name].sha256} if item.name in allowed else
-                               {"install": item.install})} for item in SERVERS.values()]})
+                               {"install": item.install})} for item in _source().known()]})
     except _ERRORS as exc:
         raise _refuse(exc) from None
 
@@ -105,7 +105,7 @@ def server_remove(name: Name) -> None:
     servers = language_servers(get_settings())
     try:
         servers.remove(name)
-        discard(servers.area / "copies", name)
+        _source().discard(servers.area / "copies", name)
         _show({"removed": name})
     except _ERRORS as exc:
         raise _refuse(exc) from None

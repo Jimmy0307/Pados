@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pados.packs.language_servers import find_name, problems
+from pados.packs.language_servers.owner import Source
 from pados.work_kinds.contract import FieldKind, InputField, Label, OutputFile, Runs, WorkKind
 from pados.work_kinds.writing import LANGUAGE
 
@@ -13,6 +14,7 @@ _RECORD = OutputFile("result.json", "application/json", Label("完整紀錄", "C
 _SANDBOX_ZH = "伺服器在沙箱中讀取專案檔案的副本，沒有網路，不會修改任何檔案。"
 _SANDBOX_EN = "The server reads a copy of the project's files in the sandbox, has no network and changes no file."
 
+LANGUAGE_SERVER_SOURCE = Source()
 WORK_KINDS = (
     WorkKind(
         "CODE_NAME_PLACES", "1", Label("找出名稱在哪裡定義、在哪裡使用", "Find where a name is defined and used"),

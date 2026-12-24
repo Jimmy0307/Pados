@@ -23,10 +23,11 @@ from pados.dev_factory.sandbox.toolchain import prepare
 from pados.dev_factory.tree import project_folders
 from pados.packs.language_servers import inside, protocol
 from pados.packs.language_servers.answer import Answer, AnswerInvalid, Reader, read_answer
-from pados.packs.language_servers.install import ServerNotUsable, digest_of
+from pados.packs.language_servers.install import digest_of
 from pados.packs.language_servers.project import Project
 from pados.packs.language_servers.servers import SERVERS, KnownServer
 from pados.work_kinds.contract import ToolRefused
+from pados.work_kinds.language_servers import ServerNotUsable
 
 SECONDS = 300  # for the conversation; the kind of work itself may take 600
 LIMITS = Limits(processes=16)
