@@ -11,7 +11,7 @@ from node_support import DEV_MODEL_ID, ENDPOINT, PROJECT, Node, auth, make_node,
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError
 
-from pados.compute_node.attachment import CANCELLED, RECORDS_AWAY
+from pados.compute_node.attachment import CANCELLED
 from pados.compute_node.backends import DeterministicBackend
 from pados.compute_node.dispatch import DispatchState, DispatchStore, TrackedDispatch, new_dispatch, stable_request_id
 from pados.compute_node.failures import NodeExecutionError
@@ -19,6 +19,7 @@ from pados.compute_node.manifest import NodeCapability
 from pados.compute_node.provider import LocalInferenceProvider, NodeExecution, RouteIntent
 from pados.compute_node.service import NodeRuntime, create_node_app
 from pados.enterprise.classification import DataClassification
+from pados.operability.database_away import DATABASE_UNAVAILABLE
 
 SECRET_TEXT = "the text of the work stays off the disk"
 REQUEST = {"work_package_id": "w", "run_id": "r", "capability": "LOCAL_INFERENCE", "model_id": DEV_MODEL_ID,
@@ -211,7 +212,7 @@ def test_nothing_is_sent_while_the_permission_can_not_be_read(node: Node, tmp_pa
         if path == "/execute":
             sent.append(method)
 
-    with pytest.raises(NodeExecutionError, match=RECORDS_AWAY):
+    with pytest.raises(NodeExecutionError, match=DATABASE_UNAVAILABLE):
         _execute(node, tmp_path, wire, reattach=0.2, request_id="work:1", allowed=_Away(10_000, quiet=0))
     assert sent == [] and not node.runtime.jobs._jobs
 
@@ -221,7 +222,7 @@ def test_a_database_that_stays_away_ends_the_job_on_the_device(tmp_path: Path) -
     node = _holding(tmp_path, held)
     with pytest.raises(NodeExecutionError) as failed:
         _execute(node, tmp_path, lambda *_: None, reattach=0.2, request_id="work:1", allowed=_Away(10_000))
-    assert failed.value.code == RECORDS_AWAY and failed.value.retryable
+    assert failed.value.code == DATABASE_UNAVAILABLE and not failed.value.retryable  # the device may have the work
     job, = node.runtime.jobs._jobs.values()
     held.release.set()
     node.runtime.jobs.shutdown()

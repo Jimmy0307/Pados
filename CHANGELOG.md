@@ -23,7 +23,8 @@
 
 - **Fixed:** when the database of PADOS did not answer for a moment while a device worked, the step failed with a code that says nothing (`e3q8`), and
   the job went on alone on the device. PADOS now asks again, as long as it waits for a lost device. Until the permission can be read,
-  nothing is sent and no answer is taken. When the database stays away, the job is ended on the device and the step fails with `DATABASE_UNAVAILABLE`.
+  nothing is sent and no answer is taken. When the database stays away, the step fails with
+  `DATABASE_UNAVAILABLE` and the job is ended on the device, later if the device can not be reached at that moment.
 
 ### Drawings (DXF)
 

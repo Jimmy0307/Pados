@@ -24,7 +24,9 @@ from dataclasses import dataclass, replace
 from uuid import uuid4
 
 import structlog
-from sqlalchemy.exc import InterfaceError, OperationalError, SQLAlchemyError
+from sqlalchemy.exc import SQLAlchemyError
+
+from pados.operability.database_away import DATABASE_UNAVAILABLE, database_is_away
 
 REQUEST_ID_HEADER = "X-Request-ID"
 CORRELATION_ID_HEADER = "X-Correlation-ID"
@@ -151,8 +153,8 @@ def operation_scope(component: str, *, project_id: str | None = None, run_id: st
 def failure_code(exc: BaseException, default: str) -> str:
     """The code of a failure that a person may see. An exception of SQLAlchemy has a ``code``, too, which names a page of
     its manual (``e3q8``) and says nothing here."""
-    if isinstance(exc, (OperationalError, InterfaceError)):
-        return "DATABASE_UNAVAILABLE"
+    if database_is_away(exc):
+        return DATABASE_UNAVAILABLE
     return default if isinstance(exc, SQLAlchemyError) else str(getattr(exc, "code", default))
 
 
