@@ -65,7 +65,8 @@ class PageText:
 
 
 class OcrReader(Protocol):
-    """Recognition in a contained process. A failure is ``OCR_FAILED`` or ``OCR_RASTER_ENGINE_NOT_INSTALLED``."""
+    """Recognition in a contained process. A failure is ``OCR_FAILED``, ``OCR_LANGUAGE_NOT_INSTALLED`` or
+    ``OCR_RASTER_ENGINE_NOT_INSTALLED``."""
 
     def usable(self, settings: OcrSettings) -> bool: ...
 

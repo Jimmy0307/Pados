@@ -130,12 +130,15 @@ means that this part of PADOS is missing: install PADOS again.
 
 **Languages.** The Windows setup of Tesseract installs English only, unless you choose more. For Traditional Chinese put
 `chi_tra.traineddata` (Apache-2.0, from the `tessdata_fast` or `tessdata` project of Tesseract) into the folder of the language data and
-set `PADOS_KNOWLEDGE_OCR_LANGUAGES=chi_tra+eng`. Without it the import says `OCR_FAILED`.
+set `PADOS_KNOWLEDGE_OCR_LANGUAGES=chi_tra+eng`. When the data of a language that is set is missing, the import refuses with
+`OCR_LANGUAGE_NOT_INSTALLED`; Tesseract alone would go on without it and read Chinese as Latin letters. (On
+Linux PADOS can check this only when `PADOS_KNOWLEDGE_TESSDATA_DIR` is set.)
 
 OCR was run with a real Tesseract 5.3.4 on Linux: an English picture, an English scanned PDF and a page of Traditional
 Chinese, all made for the test (`tests/project_knowledge/test_live_ocr.py`). On Windows it was run
-with Tesseract 5 on English pictures (PNG, JPEG, TIFF) and an English scanned PDF, also made for the test. **With real scans, and
-with Chinese on Windows, it is NOT_LIVE_VALIDATED.**
+with Tesseract 5 on English pictures (PNG, JPEG, TIFF) and an English scanned PDF, also made for the test. On 2026-12-25 the packaged
+program read an English and a Traditional Chinese scanned PDF on Windows, the latter with `chi_tra` of `tessdata_fast` 4.1.0; one
+of 42 Chinese characters was wrong. **With real scans it is NOT_LIVE_VALIDATED.**
 
 ### Who reads a document
 
@@ -310,7 +313,7 @@ their staged copy under the artifact root.
 | `ENGINE_FILES_CHANGED`, `MODEL_FILE_DIGEST_MISMATCH` | Run `pados model embedding install` again: it replaces the changed files |
 | `ENGINE_NEEDS_VC_RUNTIME` | A part of the PADOS program is missing: run the setup program again. Only with a Python of your own: install the Microsoft Visual C++ Redistributable (x64) and restart PADOS |
 | `LOCAL_MODEL_MEMORY_LOW` | Close other programs, then retry |
-| `OCR_ENGINE_NOT_INSTALLED`, `OCR_RASTER_ENGINE_NOT_INSTALLED`, `OCR_FAILED` | See "Scans and pictures" |
+| `OCR_ENGINE_NOT_INSTALLED`, `OCR_LANGUAGE_NOT_INSTALLED`, `OCR_RASTER_ENGINE_NOT_INSTALLED`, `OCR_FAILED` | See "Scans and pictures" |
 
 The complete list is `src/pados/project_knowledge/errors.py`.
 

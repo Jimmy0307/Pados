@@ -69,6 +69,7 @@ CODES: Final = MappingProxyType({
     # OCR: retryable, because the person can install or configure the engine and try the same file again
     "OCR_ENGINE_NOT_INSTALLED": (503, True),
     "OCR_RASTER_ENGINE_NOT_INSTALLED": (503, True),
+    "OCR_LANGUAGE_NOT_INSTALLED": (503, True),
     "OCR_FAILED": (422, True),
 })
 # A new attempt is made automatically only for these; OCR and tool codes need the person to change something first.

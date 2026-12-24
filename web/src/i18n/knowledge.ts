@@ -244,6 +244,7 @@ export const knowledgeEn = {
   "error.KNOWLEDGE_TOOLS_REFUSED": "Another installed package tries to replace the PADOS file readers, so none is used. Remove that package and restart PADOS.",
   "error.OCR_ENGINE_NOT_INSTALLED": "This file needs text recognition (OCR), and no engine is set up. Set PADOS_KNOWLEDGE_TESSERACT_PATH, restart PADOS and try again.",
   "error.OCR_RASTER_ENGINE_NOT_INSTALLED": "The part of PADOS that turns the pages of a scanned PDF into images (pypdfium2) is missing. Install PADOS again.",
+  "error.OCR_LANGUAGE_NOT_INSTALLED": "Tesseract does not have the data of a language that is set in PADOS_KNOWLEDGE_OCR_LANGUAGES, for example chi_tra.traineddata for Traditional Chinese. Add the file to its tessdata folder and try again.",
   "error.OCR_FAILED": "Text recognition failed for this file.",
 } as const;
 
@@ -491,5 +492,6 @@ export const knowledgeZhTW: Record<keyof typeof knowledgeEn, string> = {
   "error.KNOWLEDGE_TOOLS_REFUSED": "另一個已安裝的套件試圖取代 PADOS 的檔案讀取元件，因此全部停用。請移除該套件並重新啟動 PADOS。",
   "error.OCR_ENGINE_NOT_INSTALLED": "這個檔案需要文字辨識（OCR），但尚未設定引擎。請設定 PADOS_KNOWLEDGE_TESSERACT_PATH、重新啟動 PADOS 後再試。",
   "error.OCR_RASTER_ENGINE_NOT_INSTALLED": "缺少將掃描 PDF 的頁面轉為影像的程式元件（pypdfium2）。請重新安裝 PADOS。",
+  "error.OCR_LANGUAGE_NOT_INSTALLED": "Tesseract 缺少 PADOS_KNOWLEDGE_OCR_LANGUAGES 所設定語言的資料，例如繁體中文的 chi_tra.traineddata。請將檔案放入其 tessdata 資料夾後再試。",
   "error.OCR_FAILED": "這個檔案的文字辨識失敗。",
 };

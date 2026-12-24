@@ -2,6 +2,7 @@
 """Real OCR through the product path. Runs when ``PADOS_TESSERACT`` and ``PADOS_TESSDATA`` name an installed engine."""
 from __future__ import annotations
 
+import dataclasses
 import io
 import os
 import shutil
@@ -9,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from pados.project_knowledge.errors import KnowledgeError
 from pados.project_knowledge.extraction import OcrSettings, extract
 from pados.project_knowledge.formats import format_of
 
@@ -66,6 +68,17 @@ def test_an_image_and_a_scanned_pdf_become_text_marked_as_ocr() -> None:
         found = extract(format_of(name), data, _settings("eng"))
         assert "4182" in found.units[0].text and "pressure" in found.units[0].text
         assert found.units[0].anchor["source"] == "ocr" and "TEXT_FROM_OCR" in found.warnings
+
+
+def test_a_language_without_data_is_refused_and_not_read_as_another(tmp_path: Path) -> None:
+    """Tesseract itself goes on with the languages that it has."""
+    shutil.copytree(Path(os.environ["PADOS_TESSDATA"]) / "configs", tmp_path / "configs")
+    shutil.copyfile(Path(os.environ["PADOS_TESSDATA"]) / "eng.traineddata", tmp_path / "eng.traineddata")
+    picture = _picture("Reservoir pressure 4182 kPa")
+    settings = dataclasses.replace(_settings("chi_tra", "eng"), tessdata_dir=str(tmp_path))
+    for name, data in (("scan.png", picture), ("scan.pdf", _scan(picture))):
+        with pytest.raises(KnowledgeError, match="^OCR_LANGUAGE_NOT_INSTALLED"):
+            extract(format_of(name), data, settings)
 
 
 def test_traditional_chinese_is_read() -> None:

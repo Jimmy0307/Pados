@@ -150,6 +150,9 @@ class TesseractConfig:
                              max_open_files=64)
 
 
+LANGUAGE_NOT_INSTALLED = "OCR_LANGUAGE_NOT_INSTALLED"
+
+
 def tesseract_descriptor(engine_version: str = "n/a") -> AdapterDescriptor:
     return AdapterDescriptor(
         adapter_id=TESSERACT_ADAPTER_ID, capability_id=DOCUMENT_OCR, version="1", backend="tesseract-cli",
@@ -190,15 +193,25 @@ def tesseract_environment() -> dict[str, str]:
 
 
 def run_tesseract(config: TesseractConfig, languages: Sequence[str], image: bytes) -> BoundedRun:
-    """Recognize one image under the configured budget; raises ``BoundedRunError``.
+    """Recognize one image under the configured budget; raises ``BoundedRunError``. When the data of a wanted language is
+    missing, Tesseract goes on without it and reads Chinese as Latin letters, so that is refused.
 
     On Windows the engine runs in an AppContainer, from copies of the program and of the wanted language data. The data
     is named relative to the program: Tesseract cannot open every folder name (a Chinese user name on an English
     Windows), and the copies lie in the user's profile."""
     argv = tesseract_argv(config, languages)
+    data = _language_data(config)
+    if data is not None and data.is_dir() and not all((data / f"{code}.traineddata").is_file() for code in languages):
+        raise CapabilityAdapterError(LANGUAGE_NOT_INSTALLED)
     if sys.platform == "win32":
         argv = _contained_tesseract(config, languages)
     return run_bounded(argv, stdin=image, env=tesseract_environment(), budget=config.budget, confined=True)
+
+
+def _language_data(config: TesseractConfig) -> Path | None:
+    """Where the language data lies. ``None``: only the engine knows (a Linux package without a configured folder)."""
+    beside = config.executable.parent / "tessdata"
+    return config.tessdata_dir or (beside if beside.is_dir() else None)
 
 
 def _contained_tesseract(config: TesseractConfig, languages: Sequence[str]) -> list[str]:

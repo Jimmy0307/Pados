@@ -60,7 +60,8 @@ def _pages(result: EngineResult) -> tuple[PageText, ...]:
 
 
 NOT_CONFINED = "KNOWLEDGE_ISOLATION_UNAVAILABLE"
-_PAGE_CODES = {"RASTER_ENGINE_NOT_INSTALLED": "OCR_RASTER_ENGINE_NOT_INSTALLED", "OCR_ISOLATION_UNAVAILABLE": NOT_CONFINED}
+_PAGE_CODES = {"RASTER_ENGINE_NOT_INSTALLED": "OCR_RASTER_ENGINE_NOT_INSTALLED", "OCR_ISOLATION_UNAVAILABLE": NOT_CONFINED,
+               "OCR_LANGUAGE_NOT_INSTALLED": "OCR_LANGUAGE_NOT_INSTALLED"}
 
 
 class TesseractReader:
@@ -81,7 +82,9 @@ class TesseractReader:
             return _pages(parse_tesseract_tsv(run.stdout.decode("utf-8", errors="replace")))
         except BoundedRunError as exc:
             raise ToolError(NOT_CONFINED if exc.reason is RunFailure.ISOLATION_UNAVAILABLE else "OCR_FAILED") from None
-        except (CapabilityAdapterError, OcrContractError):
+        except CapabilityAdapterError as exc:
+            raise ToolError(_PAGE_CODES.get(exc.code, "OCR_FAILED")) from None
+        except OcrContractError:
             raise ToolError("OCR_FAILED") from None
 
     def pdf_pages(self, data: bytes, pages: Sequence[int], settings: OcrSettings) -> tuple[PageText, ...]:
