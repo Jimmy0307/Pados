@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """File bytes to units, for every format that is neither PDF nor image. Runs only in the contained worker.
 
-Standard library and the Office reader of ``tools`` only. Nothing is executed or fetched: HTML scripts, styles and remote
+Standard library and the Office and drawing readers of ``tools`` only. Nothing is executed or fetched: HTML scripts, styles and remote
 references are dropped, macros and embedded objects are never opened (they are listed as not read), and a formula is
 shown with the value the spreadsheet program saved last, never evaluated.
 """
@@ -14,7 +14,7 @@ from dataclasses import dataclass, field, replace
 from html.parser import HTMLParser
 from typing import Any
 
-from pados.project_knowledge.tools import PORT_CODES, ToolError, load_tools
+from pados.project_knowledge.tools import PORT_CODES, KnowledgeTools, ToolError, load_tools
 from pados.project_knowledge.units import Piece, Unit, group
 from pados.work_kinds.cells import (
     BOOLEAN,
@@ -45,7 +45,9 @@ _ESCAPED = re.compile(r"_x([0-9A-Fa-f]{4})_")
 _READ_CODES = {"FILES_INPUT_TOO_LARGE": "KNOWLEDGE_EXPANSION_LIMIT", "OFFICE_XML_REFUSED": "KNOWLEDGE_XML_REFUSED",
                "TABLE_ENCODING_UNSUPPORTED": "KNOWLEDGE_ENCODING_UNSUPPORTED",
                "OFFICE_FORMAT_UNSUPPORTED": "KNOWLEDGE_FILE_MALFORMED",
-               "OFFICE_FILE_DAMAGED": "KNOWLEDGE_FILE_MALFORMED"}
+               "OFFICE_FILE_DAMAGED": "KNOWLEDGE_FILE_MALFORMED",
+               "DRAWING_TOO_LARGE": "KNOWLEDGE_EXPANSION_LIMIT", "DRAWING_TOO_COMPLEX": "KNOWLEDGE_DRAWING_TOO_COMPLEX",
+               "DRAWING_FORMAT_NOT_READ": "KNOWLEDGE_CONTENT_MISMATCH"}
 
 
 class ParseRefused(Exception):
@@ -197,12 +199,22 @@ def parse_html(data: bytes) -> Parsed:
     return Parsed(_line_units(iter(parser.pieces)), " ".join(parser.title.split()) or None)
 
 
-def _office(data: bytes, media_type: str) -> dict[str, Any]:
+def _tool(read: Callable[[KnowledgeTools], dict[str, Any]]) -> dict[str, Any]:
     try:
-        return load_tools().office.read(data, media_type)
+        return read(load_tools())
     except ToolError as exc:
         code = exc.code if exc.code in PORT_CODES else _READ_CODES.get(exc.code, "KNOWLEDGE_FILE_MALFORMED")
     raise ParseRefused(code)
+
+
+def _office(data: bytes, media_type: str) -> dict[str, Any]:
+    return _tool(lambda tools: tools.office.read(data, media_type))
+
+
+def parse_dxf(data: bytes) -> Parsed:
+    result = _tool(lambda tools: tools.drawings.read(data))
+    return Parsed([Unit(item["anchor"], item["text"], None, item["source"]) for item in result["passages"]], result["title"],
+                  result["warnings"])
 
 
 def _merged(count: int) -> list[str]:
@@ -440,7 +452,7 @@ def parse_json(data: bytes) -> Parsed:
 
 PARSERS: dict[str, Callable[[bytes], Parsed]] = {
     "text": parse_text, "markdown": parse_markdown, "html": parse_html, "docx": parse_docx, "pptx": parse_pptx,
-    "xlsx": parse_xlsx, "csv": parse_csv, "json": parse_json}
+    "xlsx": parse_xlsx, "csv": parse_csv, "json": parse_json, "dxf": parse_dxf}
 
 
 def parse(kind: str, data: bytes) -> Parsed:

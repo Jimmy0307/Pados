@@ -17,6 +17,21 @@
   added with a join code (`pados node list` names the others), an old check is not shown as online, and
   Windows Hello is a key that accepts results but not a way to sign in.
 
+### Drawings (DXF)
+
+- **Import a DXF drawing** into a project. Its texts, attributes, overridden dimensions and the names of its layers and blocks are found by the
+  search and can be quoted with layer and handle.
+- New kind of work **Report what a DXF drawing says**: version, unit, layers, objects, blocks with quantities, title block, texts, dimensions with the measured
+  value beside the overridden text, extents, CSV files and a simple preview. What was not read is listed. A unit that is not stated is not guessed. No AI.
+  Quantities are what the drawing shows: objects that are switched off are left out and listed, and what stands on layers that are off or frozen is a number of its own.
+  A block that a leader shows, such as a balloon, is in no quantity and has a column of its own.
+- New kind of work **Compare two versions of a DXF drawing**: what was added, removed and changed in the file, layers, texts, dimensions, blocks,
+  parts with their attributes, and types of objects. Each section names its fields, and a list names what is not compared, such as shapes and positions.
+  Two values that changed places are two changes. Where the handles can not show it, the comparison says that it can not tell, never "no difference".
+- DWG and STEP are refused with a message that says what to do.
+- **Changed:** a form that asks for documents lets you choose an older version of a chosen document.
+- Not tested with files of a real CAD program. See `docs/packs/drawings/DRAWINGS_CAPABILITY_PACK_V1.md`.
+
 ### Checks of a project, Python outline, long plans
 
 - New kind of work **Run this project's own checks**: a request names a command that the owner registered at the terminal with

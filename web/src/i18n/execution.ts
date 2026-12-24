@@ -3,7 +3,7 @@
 export const executionEn = {
   "kind.runs.tool": "Fixed program on this computer, no AI.", "kind.runs.model": "An authorized AI model on this computer drafts the text. The draft can be wrong.", "kind.note": "Note (optional)",
   "kind.documents.count": "({count} of at most {max})", "kind.documents.none": "This project has no imported documents with text. Import them on the Project knowledge page.", "kind.documents.noneOf": "No imported document on this page is one of: {formats}. Import it on the Project knowledge page.",
-  "kind.documents.version": "version {version}", "kind.documents.newer": "version {version} is newer", "kind.documents.previous": "Previous documents", "kind.documents.next": "More documents",
+  "kind.documents.version": "version {version}", "kind.documents.chooseVersion": "Version of {title}", "kind.documents.newer": "version {version} is newer", "kind.documents.previous": "Previous documents", "kind.documents.next": "More documents",
   "kind.row": "Row {n}", "kind.row.add": "Add a row", "kind.row.remove": "Remove", "kind.row.removeNamed": "Remove row {n}",
   "request.approved": "Approved, but not started yet.", "request.expired": "The approval expired before the run was started.", "request.notRunnable": "This request cannot be started here.",
   "request.notRunnable.next": "It belongs to a goal's plan, or it was made without a kind of work PADOS can run. Open the goal, or write a new request.",
@@ -41,7 +41,7 @@ export const executionEn = {
 export const executionZhTW: Record<keyof typeof executionEn, string> = {
   "kind.runs.tool": "在這台電腦執行固定程式，不使用 AI。", "kind.runs.model": "由這台電腦上已授權的 AI 模型撰寫草稿，草稿可能有錯。", "kind.note": "備註（選填）",
   "kind.documents.count": "（已選 {count}，最多 {max}）", "kind.documents.none": "這個專案還沒有含文字的已匯入文件。請到「專案知識」頁匯入。", "kind.documents.noneOf": "這一頁沒有這些格式的已匯入文件：{formats}。請到「專案知識」頁匯入。",
-  "kind.documents.version": "第 {version} 版", "kind.documents.newer": "已有較新的第 {version} 版", "kind.documents.previous": "前一批文件", "kind.documents.next": "更多文件",
+  "kind.documents.version": "第 {version} 版", "kind.documents.chooseVersion": "「{title}」的版本", "kind.documents.newer": "已有較新的第 {version} 版", "kind.documents.previous": "前一批文件", "kind.documents.next": "更多文件",
   "kind.row": "第 {n} 列", "kind.row.add": "新增一列", "kind.row.remove": "移除", "kind.row.removeNamed": "移除第 {n} 列",
   "request.approved": "已核准，但尚未開始。", "request.expired": "還沒開始執行，核准就已過期。", "request.notRunnable": "這個需求無法在這裡開始。",
   "request.notRunnable.next": "它屬於某個目標的計畫，或建立時沒有指定 PADOS 能執行的工作類型。請開啟目標，或撰寫新的需求。",
