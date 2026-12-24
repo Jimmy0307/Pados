@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from scripts.release import required_tests
+
+ROOT = Path(__file__).resolve().parents[2]
+CASE = '<testcase classname="tests.a.test_x" name="one">{}</testcase>'
+
+
+def _report(*cases: str) -> str:
+    return f"<testsuites><testsuite>{''.join(cases)}</testsuite></testsuites>"
+
+
+def test_a_skipped_or_missing_test_is_a_failure() -> None:
+    assert required_tests.problems(_report(CASE.format("")), ["tests/a/test_x.py"]) == []
+    skipped = required_tests.problems(_report(CASE.format('<skipped message="no NSIS"/>')), ["tests/a/test_x.py"])
+    assert skipped == ["NOT_RUN tests.a.test_x::one: no NSIS", "NO_TESTS tests/a/test_x.py"]
+    assert required_tests.problems(_report(CASE.format("")), ["tests/a/test_y.py"]) == ["NO_TESTS tests/a/test_y.py"]
+
+
+def test_the_windows_job_has_the_tools_before_the_tests_and_counts_them() -> None:
+    """On a clean runner NSIS and the private PostgreSQL were not there yet, and all tests of the setup were skipped silently."""
+    job = (ROOT / ".github" / "workflows" / "packaging.yml").read_text(encoding="utf-8")
+    steps = [job.index(text) for text in ("build_postgres.py", "build_installer.py --fetch", "build_launcher.py", "--junitxml=installer-tests.xml",
+                                          "required_tests.py installer-tests.xml", "build_installer.py --packages")]
+    assert steps == sorted(steps)
+    tests = re.findall(r"INSTALLER_TESTS: >-\n((?: +tests/\S+\n)+)", job)[0].split()
+    windows = {f"tests/release_supply_chain/{path.name}" for path in Path(__file__).parent.glob("test_windows_*.py")}
+    assert windows <= set(tests) and all((ROOT / name).is_file() for name in tests)
+    evidence = job.index("name: Keep the evidence of the acceptance")
+    assert "if: always()" in job[evidence:evidence + 200]

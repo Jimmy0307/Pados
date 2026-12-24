@@ -4,6 +4,10 @@
 Windows shows a window for a program that it cannot load (0xc000007b) and waits for a click, so that a silent setup hangs. It also
 writes event 26 (Application Popup) to the System log. The guard looks at both, all the time. When it finds one that belongs to the
 test it ends the processes of the test at once, and ``check`` raises with the file name. It never touches other processes.
+
+Which events are ours, when several runs work at the same time (popup_events.py)? The text names the folder of the test: ours. It names
+another folder: not ours. It names only a program (a missing DLL, 0xc0000142): ours when this test had just started a program of that
+name, and that one never got to work: it ended with an error of Windows, or it still stands there without having computed anything.
 """
 from __future__ import annotations
 
@@ -16,10 +20,10 @@ from pathlib import Path
 from types import TracebackType
 
 import psutil
+from popup_events import PROGRAMS, Popup, Started, is_ours, popups
 
-WEVTUTIL = r"C:\Windows\System32\wevtutil.exe"
 _DIALOG = "#32770"
-_WINDOWS_EVERY, _LOG_EVERY = 0.2, 3.0
+_WINDOWS_EVERY, _LOG_EVERY, _PROGRAMS_EVERY = 0.2, 3.0, 0.4
 
 
 class ErrorWindow(ValueError):
@@ -51,16 +55,6 @@ def dialogs() -> list[tuple[int, int, str]]:
     return found
 
 
-def popup_events(since: float) -> list[str]:
-    """The texts of event 26 since then. ``since`` is a Unix time."""
-    stamp = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(since))
-    query = f"*[System[Provider[@Name='Application Popup'] and (EventID=26) and TimeCreated[@SystemTime>='{stamp}']]]"
-    done = subprocess.run([WEVTUTIL, "qe", "System", f"/q:{query}", "/f:text", "/uni:true"], capture_output=True, timeout=60, check=True,
-                          creationflags=subprocess.CREATE_NO_WINDOW)
-    text = done.stdout.decode("utf-16", "replace")
-    return [part.strip() for part in text.split("Event[") if part.strip()]
-
-
 class ErrorWindowGuard:
     """``marker``: a random part of the folder of the test; it is in the path of everything that the test installs."""
 
@@ -68,6 +62,8 @@ class ErrorWindowGuard:
         self.marker, self.dialogs_too = marker.casefold(), dialogs_too
         self.started, self.found = time.time(), ""
         self._known = {window for window, _, _ in dialogs()}
+        self.of_others: list[Popup] = []  # seen, and judged not to be ours; part of the evidence
+        self._seen: dict[tuple[int, float], Started] = {}
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._watch, name="error-window-guard", daemon=True)
 
@@ -95,9 +91,12 @@ class ErrorWindowGuard:
         return family
 
     def _watch(self) -> None:
-        next_log = 0.0
+        next_log = next_programs = 0.0
         while not self._stop.wait(_WINDOWS_EVERY) and not self.found:
             self._look_at_windows()
+            if time.monotonic() >= next_programs:
+                self._look_at_programs()
+                next_programs = time.monotonic() + _PROGRAMS_EVERY
             if time.monotonic() >= next_log:
                 self._look_at_log()
                 next_log = time.monotonic() + _LOG_EVERY
@@ -116,9 +115,20 @@ class ErrorWindowGuard:
                 self._known.add(window)  # of another program; an error window of Windows itself is in the log
 
     def _look_at_log(self) -> None:
-        mine = [text for text in popup_events(self.started) if self.marker in text.casefold()]
+        found, seen = popups(self.started), tuple(self._seen.values())
+        mine = [popup for popup in found if is_ours(popup, self.marker, seen)]
+        self.of_others = [popup for popup in found if popup not in mine]
         if mine and not self.found:
-            self.found = f"Windows showed an error window (event 26): {mine[0][-600:]}"
+            self.found = f"Windows showed an error window (event 26): {mine[0].caption}: {mine[0].message[-600:]}"
+
+    def _look_at_programs(self) -> None:
+        for process in self.own().values():
+            try:
+                key = (process.pid, process.create_time())
+                if key not in self._seen and process.name().casefold() in PROGRAMS:
+                    self._seen[key] = Started(process.name().casefold(), key[1], process.pid)
+            except psutil.Error:
+                continue
 
     def _end_own(self) -> None:
         for process in self.own().values():

@@ -32,3 +32,36 @@ def test_a_command_without_an_end_is_ended_with_what_it_started(tmp_path: Path) 
         tools.run_limited([str(program)], 2, cwd=tmp_path, env={**made.CLEAN, "STAND_IN": "family"}, output=tmp_path / "output")
     grandchild = int((tmp_path / "output.out").read_text().split()[0])
     assert not made.module("psutil").pid_exists(grandchild)
+
+
+class _Program:
+    def __init__(self, name: str, at: float, *, worked: bool) -> None:
+        self.name, self.at, self._worked = name, at, worked
+
+    def never_worked(self) -> bool:
+        return not self._worked
+
+
+def test_which_error_windows_belong_to_a_test() -> None:
+    events = made.module("popup_events")
+
+    def ours(caption: str, message: str, *started: _Program) -> bool:
+        return bool(events.is_ours(events.Popup(100.0, caption, message), "run-0a1b\\", started))
+
+    stuck, busy, early = (_Program("python.exe", 99.0, worked=False), _Program("python.exe", 99.0, worked=True),
+                          _Program("python.exe", 80.0, worked=False))
+    missing = "The code execution cannot proceed because python312.dll was not found."
+    assert ours("python.exe - Bad Image", r"C:\temp\RUN-0A1B\python312.dll is not designed to run on Windows")
+    assert not ours("python.exe - Bad Image", r"C:\temp\run-9999\python312.dll is not designed to run on Windows", stuck)
+    assert ours("python.exe - System Error", missing, stuck) and ours("python.exe - 應用程式錯誤", "(0xc0000142)", busy, stuck)
+    assert not ours("python.exe - System Error", missing) and not ours("python.exe - System Error", missing, busy, early)
+    assert not ours("game.exe - System Error", missing, stuck) and not ours("node.exe - System Error", missing, stuck)
+
+
+def test_a_window_of_windows_that_names_no_folder_is_found(tmp_path: Path) -> None:
+    """A real one: the DLL of the program is not there, and the program is started without the error mode that prevents the window."""
+    program = made.make_stage(tmp_path / "stage", made.compile_stand_in(tmp_path / "stand-in")) / made.PYTHON / "python.exe"
+    (program.parent / "part.dll").unlink()
+    guard = made.module("error_windows").ErrorWindowGuard(tmp_path.name + "\\", dialogs_too=False)
+    with pytest.raises(made.module("error_windows").ErrorWindow, match=r"event 26.*python\.exe.*part\.dll"), guard:
+        subprocess.Popen([str(program)], env=made.CLEAN, creationflags=0x04000000).wait(60)  # CREATE_DEFAULT_ERROR_MODE

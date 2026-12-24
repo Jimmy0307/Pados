@@ -135,12 +135,29 @@ jobs:
         run: python scripts/release/package_provenance.py verify --platform win32-x64 --dist dist-npm
       - name: Build the private PostgreSQL with pgvector (pinned files, compiled with the MSVC of the runner)
         run: python packages/installer/build_postgres.py
-      # Fails without MSVC, so that the tests after it cannot be left out for want of a compiler.
+      # Everything that the tests below need is there before them, and a test that did not run fails the job.
+      - name: Fetch the pinned NSIS
+        run: python packages/installer/build_installer.py --fetch
       - name: Build the start programs (they check every file before Python or Node starts)
         run: python packages/installer/build_launcher.py
       - name: Tests of the start programs and of the setup, with damaged files and a guard for error windows
-        timeout-minutes: 30
-        run: python -m pytest -q tests/release_supply_chain/test_native_files.py tests/release_supply_chain/test_windows_launcher.py tests/release_supply_chain/test_windows_setup_runs.py tests/release_supply_chain/test_error_window_guard.py tests/dev_factory/test_toolchain_copy.py
+        timeout-minutes: 60
+        shell: bash
+        env:
+          INSTALLER_TESTS: >-
+            tests/release_supply_chain/test_native_files.py
+            tests/release_supply_chain/test_windows_launcher.py
+            tests/release_supply_chain/test_windows_halt.py
+            tests/release_supply_chain/test_windows_switch.py
+            tests/release_supply_chain/test_windows_installer.py
+            tests/release_supply_chain/test_windows_setup_runs.py
+            tests/release_supply_chain/test_windows_setup_faults.py
+            tests/release_supply_chain/test_error_window_guard.py
+            tests/release_supply_chain/test_loaded_modules.py
+            tests/dev_factory/test_toolchain_copy.py
+        run: |
+          python -m pytest -q --junitxml=installer-tests.xml $INSTALLER_TESTS
+          python scripts/release/required_tests.py installer-tests.xml $INSTALLER_TESTS
       - name: Tests with the private PostgreSQL
         run: python -m pytest -q tests/install/test_local_postgres.py tests/install/test_update_safety.py
       # Refuses a file that is no x64 program or needs a DLL that neither PADOS nor every Windows has, and compares the
@@ -153,6 +170,17 @@ jobs:
         run: |
           python packages/installer/acceptance/run.py --packages dist-npm --work "$RUNNER_TEMP/installer-acceptance" \
             --evidence dist-installer/acceptance-evidence.json --setup dist-installer/PADOS-Setup-*-x64.exe --zip dist-installer/PADOS-*-windows-x64.zip
+      # Also, and above all, after a failure.
+      - name: Keep the evidence of the acceptance
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: windows-installer-evidence
+          path: |
+            dist-installer/acceptance-evidence.json
+            installer-tests.xml
+          if-no-files-found: warn
+          retention-days: 30
       - name: Keep the setup program for inspection (release candidate input, not a release)
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

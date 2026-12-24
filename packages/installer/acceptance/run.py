@@ -148,6 +148,7 @@ class Run:
         self.others: Path | None = options.variants and options.variants.resolve()
         self.portable = Path()
         self.steps: list[dict[str, Any]] = []
+        self.evidence: Path = options.evidence
         self.sizes: dict[str, int] = {}
 
     # ---- programs -------------------------------------------------------------------------------------------------
@@ -206,6 +207,15 @@ class Run:
             raise
         self.steps.append({"step": name, "result": "PASSED", "seconds": round(time.monotonic() - started, 1), "facts": facts})
         sys.stdout.write(f"passed ({self.steps[-1]['seconds']} s)\n")
+        self.write_evidence("NOT_FINISHED")  # so that a run that is ended from outside leaves it, too
+
+    def write_evidence(self, result: str) -> None:
+        document = {"schema": "pados.installer.acceptance.v1", "result": result,
+                    "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "windows": sys.getwindowsversion().build,
+                    "source": build_installer._commit(), "steps": self.steps,
+                    "error_windows_of_other_programs": [popup.caption for popup in self.guard.of_others]}
+        self.evidence.parent.mkdir(parents=True, exist_ok=True)
+        self.evidence.write_text(json.dumps(document, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
 
     def build(self) -> dict[str, Any]:
         for name in ("older", "broken"):
@@ -400,7 +410,7 @@ def main() -> int:
              ("a start that is ended at its limit", lambda: limits_and_costs.ended_at_the_limit(run)),
              ("what the check of the files costs", lambda: limits_and_costs.cost_of_the_check(run)),
              ("backup, restore --activate, switch back", run.backup_and_restore),
-             ("a damaged program is repaired, never while it runs", lambda: hard_cases.damaged(run)),
+             ("a damaged program that runs is stopped, repaired and removed", lambda: hard_cases.damaged(run)),
              ("every kind of damage through every door", lambda: damage_cases.every_kind(run)),
              ("damage in the data folder's copy is repaired", lambda: damage_cases.in_the_home(run)),
              ("damaged in five ways at upgrade and uninstall", lambda: damage_cases.at_upgrade_and_uninstall(run)),
@@ -416,10 +426,7 @@ def main() -> int:
     except (AcceptanceFailed, OSError, subprocess.SubprocessError, ValueError, KeyError, SystemExit) as error:
         sys.stdout.write(f"{error}\n")
         run.tidy()
-    evidence = {"schema": "pados.installer.acceptance.v1", "result": result, "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                "windows": sys.getwindowsversion().build, "source": build_installer._commit(), "steps": run.steps}
-    options.evidence.parent.mkdir(parents=True, exist_ok=True)
-    options.evidence.write_text(json.dumps(evidence, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    run.write_evidence(result)
     return 0 if result == "PASSED" else 1
 
 

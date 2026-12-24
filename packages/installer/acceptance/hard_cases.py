@@ -129,33 +129,67 @@ def _killed_exchange(run: Any, version: str) -> dict[str, Any]:
     raise HardCaseFailed("exchange: the moment was never reached")
 
 
-def _truncate(path: Path, size: int = 1000) -> bytes:
-    content = path.read_bytes()
-    path.write_bytes(content[:size])
-    return content
+def _truncate(path: Path, size: int = 1000) -> None:
+    path.write_bytes(path.read_bytes()[:size])
+
+
+def _shut_down_in_order(run: Any, text: str) -> None:
+    """Nothing runs any more, and the database took leave: a clean end leaves no lock file and no work for the next start."""
+    running = [process.info["name"] for process in psutil.process_iter(["exe", "name"])
+               if (process.info["exe"] or "").casefold().startswith((str(run.program).casefold(), str(run.home).casefold()))]
+    check(running == [], f"{text}: nothing runs any more: {running}")
+    check(not list((run.home / "data" / "postgres").glob("*/postmaster.pid")), f"{text}: the database was shut down in order")
+
+
+def _stopped_while_damaged(run: Any, library: Path) -> None:
+    """By a person, from the Start menu and in the terminal. The file stays damaged all the time."""
+    menu = run.call([str(run.program / "PADOS.exe"), "stop", "--quiet"], 900)
+    check(menu.returncode == 40 and library.stat().st_size == 1000, f"the Start menu entry stops a damaged PADOS: {menu.returncode}")
+    _shut_down_in_order(run, "Start menu")
+    check(run.install("current") == 0, "the setup repairs it")
+    run.browser.follow(run.open()["address"])
+    _truncate(library)
+    terminal = run.call([str(run.program / "pados.cmd"), "down", "--json"], 900)
+    check(terminal.returncode == 40 and json.loads(terminal.stdout)["code"] == "FILE_WRONG_SIZE", f"pados down: {terminal.stdout[-300:]!r}")
+    _shut_down_in_order(run, "terminal")
+
+
+def _stopped_without_its_runtime(run: Any) -> None:
+    """The copy of the runtime in the data folder is gone and cannot be made again: ``pados down`` still stops the database."""
+    run.browser.follow(run.open()["address"])
+    record, manifest = run.home / "runtime" / "current.json", _record(run)
+    record.write_text("{}", encoding="utf-8")
+    try:
+        answer = run.pados("down")
+        check(answer["status"] == "STOPPED" and answer["database"] == "STOPPED", f"pados down without a runtime: {answer}")
+        _shut_down_in_order(run, "without a runtime")
+    finally:
+        record.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
 
 def damaged(run: Any) -> dict[str, Any]:
-    """The program files are cut off: python312.dll, so that nothing starts, and the command."""
+    """The program files are cut off: python312.dll, so that nothing starts, and the command. PADOS runs, and stays damaged until the
+    setup repairs it: an earlier version of this test wrote the file back before it stopped PADOS, and so hid that nobody could."""
     library = run.program / "package" / "runtime" / "python" / "python312.dll"
     projects = run.browser.projects()
-    complete = _truncate(library)
-    check(run.install("current") == 2 and run.uninstall() == 2, "while the database runs, nothing is replaced or removed")
-    library.write_bytes(complete)
-    run.desktop("stop")
     _truncate(library)
     _truncate(run.program / "cli" / "bin" / "pados.js", 10)
-    check(run.install("current") == 0, "the setup repairs a damaged program")
+    check(run.install("current") == 0, "the setup stops and repairs a damaged program that runs")
     run.browser.follow(run.open()["address"])
     check(run.browser.projects() == projects, "all data is there")
-    run.desktop("stop")
+    _truncate(library)
+    _stopped_while_damaged(run, library)
+    check(run.install("current") == 0, "and it is repaired again")
+    _stopped_without_its_runtime(run)
+    run.browser.follow(run.open()["address"])
+    check(run.browser.projects() == projects, "all data is there")
     _truncate(library)
     check(run.uninstall("/DELETEDATA=yes") == 3 and not run.registered(), "a damaged program is removed and the data is kept")
     check((run.home / "config" / "pados.env").is_file(), "the data is kept")
     check(run.install("current", f"/HOME={run.home}", f"/D={run.program}") == 0, "it is installed again")
     run.browser.follow(run.open()["address"])
     check(run.browser.projects() == projects, "and uses the data")
-    return {"refused_while_running": True, "repaired": True, "uninstalled_with_data_kept": True}
+    return {"stopped_while_damaged": ["setup", "Start menu", "terminal", "uninstaller"], "repaired": True, "uninstalled_with_data_kept": True}
 
 
 def shared_data(run: Any) -> dict[str, Any]:
