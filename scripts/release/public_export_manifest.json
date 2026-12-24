@@ -148,6 +148,13 @@
   ],
   "allowed_findings": [
     {
+      "path": "packages/installer/acceptance/hosted_as_standard_account.ps1",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Makes a random password for the throwaway account of the hosted computer while it runs; no value in the source"
+    },
+    {
       "path": "tests/dev_factory/test_adversarial.py",
       "rules": [
         "secret_like"
