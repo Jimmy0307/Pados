@@ -20,8 +20,9 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from pados.config import Settings, lane_settings
+from pados.identity.private_folders import make_private_folder
 from pados.install.backup_errors import BackupError
-from pados.install.backup_process import Tools, disk_code
+from pados.install.backup_process import Tools, disk_code, readable
 
 UNFINISHED = "pados: restore not finished"
 SCRIPT_PREFIX = "pados-restore-"
@@ -111,7 +112,7 @@ def new_targets(settings: Settings, client: Tools, manifest: dict[str, Any], *, 
 
 def _new_directory(directory: Path) -> None:
     try:
-        directory.mkdir(parents=True, mode=0o700)
+        make_private_folder(directory, parents=True)
     except FileExistsError:
         raise BackupError("RESTORE_DIRECTORY_EXISTS") from None
     except OSError as error:
@@ -138,7 +139,9 @@ def load(client: Tools, settings: Settings, database: str, dump: Iterable[bytes]
         return
     with tempfile.TemporaryDirectory(prefix=SCRIPT_PREFIX) as private:
         script = Path(private) / "restore.sql"
-        client.feed(settings, "pg_restore", [*options, "--file", str(script)], dump)
+        with script.open("xb"):  # it exists first, so that Windows can give its short name when the programs need that
+            named = readable(script)
+        client.feed(settings, "pg_restore", [*options, "--file", named], dump)
         with script.open("r+b") as file:
             header = file.read(_SCRIPT_HEADER_BYTES).partition(b"\nSELECT ")[0]  # the settings; no data comes before it
             position = header.find(_TRANSACTION_TIMEOUT)
@@ -146,4 +149,4 @@ def load(client: Tools, settings: Settings, database: str, dump: Iterable[bytes]
                 file.seek(position + 1)
                 file.write(b"--" + b" " * (len(_TRANSACTION_TIMEOUT) - 3))
         client.run(settings, "psql", ["--dbname", database, "--no-psqlrc", "--quiet", "--single-transaction",
-                                      "--set", "ON_ERROR_STOP=1", "--file", str(script)])
+                                      "--set", "ON_ERROR_STOP=1", "--file", named])

@@ -22,8 +22,9 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from pados.execution.rlimit_exec import runs_as_administrator
 from pados.execution.windows_job import ContainedFailure, JobLimits, interpreter_command, run_contained
-from pados.extensions.store import ExtensionError
+from pados.extensions.store import RUNS_AS_ADMINISTRATOR, ExtensionError
 from pados.mcp_gateway.model import McpServerEntry
 
 WORKER = Path(__file__).with_name("session_worker.py")
@@ -55,6 +56,8 @@ def _windows(argv: list[str], env: Mapping[str, str], data: bytes, seconds: floa
     done = run_contained(program, stdin=data, env=environment, wall_seconds=seconds, max_stdout_bytes=MAX_OUTPUT_BYTES,
                          limits=JobLimits(memory_bytes=MEMORY_BYTES, cpu_seconds=int(seconds) + 1, processes=MAX_PROCESSES),
                          max_stderr_bytes=64 * 1024)
+    if done.failure is ContainedFailure.ISOLATION_UNAVAILABLE and runs_as_administrator():
+        raise ExtensionError(RUNS_AS_ADMINISTRATOR)
     if done.failure is not None:
         raise ExtensionError(_FAILURES.get(done.failure, "MCP_WORKER_FAILED"))
     return done.stdout

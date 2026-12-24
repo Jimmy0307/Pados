@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from pados.execution.context import canonical_hash
+from pados.identity.private_folders import make_private_folder
 
 ACCEPTED_RISK_WINDOWS = "ACCEPTED_RISK_WINDOWS_PATH_BASED_STAGING"
 MAX_FILES = 64
@@ -167,9 +168,9 @@ def _stage_path_based(source: Path, target: Path) -> tuple[list[StagedFile], dic
 
 def stage_release(source: Path, staging_root: Path) -> StagedRelease:
     """Copy ``source`` into a fresh read-only directory under ``staging_root``."""
-    staging_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    make_private_folder(staging_root, parents=True, exist_ok=True)
     target = staging_root / f"stage-{secrets.token_hex(16)}"
-    target.mkdir(mode=0o700)
+    make_private_folder(target)
     try:
         if _POSIX_SAFE:
             files, documents = _stage_posix(source, target)

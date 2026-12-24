@@ -1,6 +1,6 @@
 {
   "name": "@pados-ai/runtime-win32-x64",
-  "version": "0.1.0-alpha.1",
+  "version": "0.1.0-alpha.2",
   "description": "PADOS runtime for Windows x64: relocatable CPython, locked dependency wheels and PADOS Core (installed into PADOS_HOME by @pados-ai/cli).",
   "license": "AGPL-3.0-only",
   "os": [

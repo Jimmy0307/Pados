@@ -2,14 +2,13 @@
 """RC2 INST-4: when one lane fails mid-migration, the report says which lanes moved and where every lane is now."""
 from __future__ import annotations
 
-import subprocess
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from pados.config import Settings
-from pados.install import database
+from pados.install import data_work, database
 
 
 def _lane(name: str, state: str, current: str | None) -> dict[str, Any]:
@@ -29,7 +28,7 @@ def test_a_failed_lane_reports_the_partial_state_of_every_lane(monkeypatch: pyte
     def run(*_args: Any, **_kwargs: Any) -> SimpleNamespace:
         return SimpleNamespace(returncode=next(exits), stderr="alembic: boom\n")
 
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(data_work, "migrate", run)
     result = database.upgrade(Settings(), root=None)
     assert result["status"] == "FAILED" and result["partial"] is True
     assert [(a["lane"], a["exit_code"]) for a in result["applied"]] == [("operational", 0), ("corpus", 1)]

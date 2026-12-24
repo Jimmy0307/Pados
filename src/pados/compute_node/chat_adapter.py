@@ -24,7 +24,7 @@ from pados.compute_node.dispatch import (
     new_dispatch,
     stable_request_id,
 )
-from pados.compute_node.failures import NodeExecutionError, NotAllowed, plain_text
+from pados.compute_node.failures import NodeExecutionError, NotAllowed, RecordsAway, plain_text
 from pados.compute_node.manifest import NodeCapability
 from pados.compute_node.permission import SendPermission, Standing
 from pados.compute_node.provider import (
@@ -36,6 +36,7 @@ from pados.compute_node.provider import (
 )
 from pados.compute_node.receipts import ReceiptLedger
 from pados.config import Settings
+from pados.operability.database_away import database_is_away
 from pados.enterprise.classification import DataClassification
 from pados.operability.stop_signal import RUN_CANCELLED, StepStopped, stop_reason
 from pados.worker.prompt import ModelWindow
@@ -169,32 +170,46 @@ class DeviceChatProvider:
             project_id=self.work.project_id, kind=self.work.kind,
             timeout_seconds=min(self.work.timeout_seconds, route.descriptor.limits.max_timeout_seconds))
 
-    def _provider(self, model_id: str | None) -> LocalInferenceProvider:
-        """With the list of devices as it is now; each later call asks for the permission again."""
+    def _provider(self, model_id: str | None, deadline: float) -> LocalInferenceProvider:
+        """With the list of devices as it is now; each later call asks for the permission again. What the search for the device
+        already waited is not waited a second time."""
         registry = self._permission.still_allowed(self.work.node_id, model_id=model_id)
         return LocalInferenceProvider(
-            registry, poll_interval=POLL_SECONDS, reattach_seconds=self.reattach_seconds,
+            registry, poll_interval=POLL_SECONDS, reattach_seconds=max(0.0, deadline - time.monotonic()),
             allowed=lambda node, model: self._permission.still_allowed(node.node_id, used=node, model_id=model))
 
     def _route(self, earlier: Dispatch | None) -> tuple[LocalInferenceProvider, NodeRoute]:
-        """Check the device now. Work it may already have is waited for; new work is not sent to a silent device."""
+        """Check the device now. Work it may already have is waited for; new work is not sent to a silent device. While our
+        own records are away nothing is asked of the device, and work it may have is not ended there yet."""
         intent = RouteIntent(NodeCapability.LOCAL_INFERENCE, self.work.classification, self.work.project_id,
                              model_id=earlier.model_id if earlier else None)
         deadline = time.monotonic() + self.reattach_seconds
         watch = None if earlier is None else self._tracked(earlier, sent_before=True)
         while True:
-            provider = self._provider(intent.model_id)
             try:
+                provider = self._provider(intent.model_id, deadline)
                 return provider, provider.route(intent)
+            except RecordsAway:
+                if time.monotonic() >= deadline:
+                    raise
             except RoutingDenied as exc:
                 gone = any(str(item.get("reason", "")).startswith(_MAY_COME_BACK) for item in exc.considered)
                 if watch is None or not gone or time.monotonic() >= deadline:
                     raise
-            watch.waiting_for_device("NODE_OFFLINE")
-            if watch.cancel_requested():
-                watch.cancelled()
+                watch.waiting_for_device("NODE_OFFLINE")
+            if self._cancel_known(watch):
+                if watch is not None:
+                    watch.cancelled()
                 raise DeviceCallFailed(CANCELLED)
-            time.sleep(RETRY_SECONDS)
+            time.sleep(max(0.0, min(RETRY_SECONDS, deadline - time.monotonic())))
+
+    def _cancel_known(self, watch: TrackedDispatch | None) -> bool:
+        try:
+            return self._must_end() if watch is None else watch.cancel_requested()
+        except Exception as exc:
+            if database_is_away(exc):
+                return False  # not known; the permission is read again before anything is sent
+            raise
 
     def _evidence(self, execution: NodeExecution) -> dict[str, Any]:
         """What the job records. ``measured`` is false: PADOS has not measured this model on that device."""

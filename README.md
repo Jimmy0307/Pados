@@ -156,6 +156,10 @@ Stage A product authority closure is implemented and validated on VMware Linux. 
 
 ## Quick Start
 
+On Windows, the setup program installs PADOS without Node.js, Python or PostgreSQL:
+[English](docs/install/WINDOWS_INSTALLER.md), [繁體中文](docs/install/WINDOWS_INSTALLER.zh-TW.md). It is not signed yet and there
+is no public download yet; [packages/installer](packages/installer) builds it.
+
 The commands below match the checked-in Python and web project setup. Full database provisioning and service configuration are in [docs/product/QUICKSTART.md](docs/product/QUICKSTART.md).
 
 ```powershell

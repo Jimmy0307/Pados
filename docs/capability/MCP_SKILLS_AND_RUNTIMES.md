@@ -196,5 +196,6 @@ account only. **PADOS backups do not contain this folder yet.** After a restore,
 | `MCP_PROJECT_LEVEL_CHANGED` | The project's level changed after the step was proposed. Propose it again. |
 | `MCP_SERVER_COMMAND_NETWORK_PATH` | Copy the server to this computer and register that copy. |
 | `MCP_DATA_LEVEL_TOO_HIGH_FOR_SERVER` | The project's level is higher than the server's. |
-| `MCP_ISOLATION_UNAVAILABLE` | An elevated terminal, or a system without the container. |
+| `MCP_RUNS_AS_ADMINISTRATOR` | PADOS or the terminal runs as administrator. End it and start it normally. |
+| `MCP_ISOLATION_UNAVAILABLE` | A system without the container. |
 | `SKILL_CHANGED`, `SKILL_NOT_ENABLED` | Read and enable the text, and use its digest in the plan. |

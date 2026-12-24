@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { PadosError } = require('./errors');
 const { layout, restrictToOwner } = require('./home');
+const { replaceFile } = require('./replace');
 
 const DATABASE_NAME = /^[a-z_][a-z0-9_]{0,55}$/;
 const SECRET_REF = /^secretref:\/\/[a-zA-Z0-9_-]{1,80}\/[a-zA-Z0-9._/-]{1,160}$/;
@@ -72,7 +73,12 @@ function buildConfig(home, options = {}) {
     ['PADOS_PRODUCT_LOOP_PROVIDER', 'AUTO'],
   ];
   // Off unless asked for: the owner decides whether browsers may hold a session.
-  if (merged.browserPairing) entries.push(['PADOS_IDENTITY_SESSIONS_ENABLED', 'true']);
+  if (merged.browserPairing) {
+    entries.push(['PADOS_IDENTITY_SESSIONS_ENABLED', 'true']);
+    // Exactly the pages of this installation: with another port than 8088 the default of Core would refuse them.
+    entries.push(['PADOS_IDENTITY_ALLOWED_ORIGINS', ['127.0.0.1', 'localhost'].map((host) => `http://${host}:${integer(merged.apiPort, '--api-port', 1, 65535)}`).join(',')]);
+  }
+  if (merged.dbManaged) entries.push(['PADOS_DB_MANAGED', 'true']);
   if (merged.dbPassfile) entries.push(['PADOS_DB_PASSFILE', plainValue(path.resolve(merged.dbPassfile), '--db-passfile')]);
   return entries;
 }
@@ -104,7 +110,7 @@ function writeOwnerOnly(file, text) {
   const temporary = `${file}.tmp-${process.pid}`;
   fs.writeFileSync(temporary, text, { mode: 0o600 });
   restrictToOwner(temporary);
-  fs.renameSync(temporary, file);
+  replaceFile(temporary, file);
   restrictToOwner(file);
 }
 

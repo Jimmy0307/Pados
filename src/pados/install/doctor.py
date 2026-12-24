@@ -37,6 +37,17 @@ class Level(StrEnum):
     BLOCKED = "BLOCKED"
 
 
+VECTOR_PROBLEMS = {
+    "PGVECTOR_MISSING": (
+        "This PostgreSQL server does not have the pgvector extension.",
+        "install pgvector for this server's major version (https://github.com/pgvector/pgvector#installation), or use the "
+        "PADOS installer, which brings its own PostgreSQL; then: pados doctor"),
+    "PGVECTOR_NOT_ENABLED": (
+        "pgvector is installed, but this database role may not add it.",
+        "let an administrator of the server run in each PADOS database: CREATE EXTENSION vector; then: pados doctor"),
+}
+
+
 def finding(area: str, level: Level, code: str, summary: str, action: str | None = None,
             **details: Any) -> dict[str, Any]:
     item: dict[str, Any] = {"area": area, "status": level.value, "code": code, "summary": summary}
@@ -97,6 +108,10 @@ def check_database(settings: Any) -> tuple[dict[str, Any], dict[str, Any], dict[
                           "install your distribution's libpq package (Debian/Ubuntu: libpq5; Fedora/RHEL: libpq), "
                           "then: pados doctor")
         return blocked, finding("migrations", Level.WARNING, "NOT_ASSESSED", "Migrations cannot be checked."), report
+    if report.get("error") in VECTOR_PROBLEMS:
+        summary, action = VECTOR_PROBLEMS[report["error"]]
+        return finding("database", Level.BLOCKED, str(report["error"]), summary, action), finding(
+            "migrations", Level.BLOCKED, "NOT_ASSESSED", "The databases cannot be filled without pgvector."), report
     if report.get("error"):
         blocked = finding("database", Level.BLOCKED, str(report["error"]), "Database targets are not allowed.",
                           "choose dedicated database names (pados init --db-name ...)")
@@ -269,6 +284,26 @@ def check_measured_binding(settings: Any, providers: dict[str, Any]) -> dict[str
     return providers
 
 
+def check_private_folders(home: Path) -> list[dict[str, Any]]:
+    from pados.identity.private_folders import REPAIR, FolderOfAdministrators, closed_folders
+
+    closed = closed_folders(home, repair=False)
+    return [finding("private_folders", Level.WARNING, FolderOfAdministrators.code,
+                    "PADOS ran once as administrator, and this account cannot open folders that it made then.",
+                    REPAIR,
+                    folders=[str(path) for path in closed[:5]])] if closed else []
+
+
+def check_rights() -> list[dict[str, Any]]:
+    from pados.execution.rlimit_exec import runs_as_administrator
+
+    return [finding("rights", Level.WARNING, "RUNS_AS_ADMINISTRATOR",
+                    "PADOS runs as administrator; it then reads no files and starts no MCP servers. PADOS 正以系統管理員身分執行，因此不會讀取檔案，"
+                    "也不會啟動 MCP 伺服器。",
+                    "end PADOS and this terminal, then start both normally / 請結束 PADOS 與這個終端機，再以一般方式啟動")
+            ] if runs_as_administrator() else []
+
+
 def check_security(home: Path, settings: Any) -> dict[str, Any]:
     from pados.security_posture import security_posture
 
@@ -303,6 +338,8 @@ def run(home: Path, *, include_device: bool = True,
         db_ok = db_item["status"] == Level.PASS.value
         areas += [db_item, migrations]
     areas += list(check_storage(home))
+    areas += check_private_folders(home)
+    areas += check_rights()
     if settings is not None:
         if include_device:
             areas += check_device_and_runtimes(home, settings)

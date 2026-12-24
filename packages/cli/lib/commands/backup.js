@@ -5,6 +5,9 @@
 
 const path = require('node:path');
 const { PadosError } = require('../errors');
+const { withDatabase } = require('../database');
+const { withLifecycle } = require('../lifecycle-lock');
+const recovery = require('../recovery');
 const { activeRuntime, runPython } = require('../runtime');
 const services = require('../services');
 const { write } = require('../output');
@@ -14,7 +17,7 @@ const BACKUP_SPEC = {
   booleans: ['encrypt', 'recovery-key', 'use-recovery-key', 'without-projects'],
   values: ['to', 'verify', 'change-passphrase', 'new-passphrase-file', ...KEY_VALUES],
 };
-const RESTORE_SPEC = { booleans: ['use-recovery-key', 'activate'], values: ['from', 'suffix', 'files-to', ...KEY_VALUES] };
+const RESTORE_SPEC = { booleans: ['use-recovery-key', 'activate', 'switch-back', 'original'], values: ['from', 'suffix', 'files-to', ...KEY_VALUES] };
 const TIMEOUT_MS = 4 * 3600 * 1000;
 
 function usage(cause) {
@@ -41,10 +44,11 @@ function keyArguments(flags) {
   return args;
 }
 
-function call(ctx, args) {
-  const { json } = runPython(activeRuntime(ctx.home, ctx.env), ctx.home, [...args, ...keyArguments(ctx.flags)], {
+async function call(ctx, args) {
+  const runtime = activeRuntime(ctx.home, ctx.env);
+  const { json } = await withDatabase(ctx, runtime, () => runPython(runtime, ctx.home, [...args, ...keyArguments(ctx.flags)], {
     env: ctx.env, timeoutMs: TIMEOUT_MS, terminal: true, keyFd: keyDescriptor(ctx.flags),
-  });
+  }));
   if (json.ok !== true) throw new PadosError('BACKUP_FAILED', { cause: `${json.message} (${json.code})`, details: json });
   return json;
 }
@@ -63,15 +67,24 @@ function backupText(result) {
   return `Backup saved to ${result.path} (${count}). ${protection} Left out: ${JSON.stringify(result.left_out)}`;
 }
 
+// Nothing starts, stops or updates PADOS meanwhile, and an update that was interrupted is settled first.
+function whileStopped(ctx, command, work) {
+  return withLifecycle(ctx, command, async () => {
+    const state = services.readState(ctx.home);
+    if (state && services.isOwned(state)) throw new PadosError('SERVICES_RUNNING');
+    if (await recovery.recover(ctx) === 'NO_BACKUP') throw new PadosError('UPDATE_NOT_FINISHED');
+    return work();
+  });
+}
+
 async function backup(ctx) {
   const { to, verify, changePassphrase } = ctx.flags;
   if ([to, verify, changePassphrase].filter(Boolean).length !== 1) {
     throw usage('Give one of --to PATH, --verify PATH or --change-passphrase FILE.');
   }
-  const state = services.readState(ctx.home);
-  if (to && state && services.isOwned(state)) throw new PadosError('SERVICES_RUNNING');
   const action = to ? ['--to', to] : verify ? ['--verify', verify] : ['--change-passphrase', changePassphrase];
-  const result = call(ctx, ['backup', action[0], path.resolve(action[1])]);
+  const work = () => call(ctx, ['backup', action[0], path.resolve(action[1])]);
+  const result = to ? await whileStopped(ctx, 'backup', work) : await work();
   write(ctx.json ? JSON.stringify(result, null, 2) : backupText(result));
   return 0;
 }
@@ -82,19 +95,27 @@ function activationText(activation) {
     return `\nThe data is restored, but it is not in use (${activation.code}). Put the lines above into config/pados.env yourself.`;
   }
   const steps = activation.checklist.map((item, index) => `  ${index + 1}. ${item.text}${item.command ? ` [${item.command}]` : ''}`);
-  return `\nconfig/pados.env uses the restored data now. The file as it was: ${activation.previous_config}\nStill to do here:\n${steps.join('\n')}`;
+  const kept = activation.previous_config ? `\nconfig/pados.env uses the restored data now. The file as it was: ${activation.previous_config}` : '';
+  return `${kept}\nStill to do here:\n${steps.join('\n')}`;
 }
 
 async function restore(ctx) {
-  const { from, suffix, filesTo, activate } = ctx.flags;
-  if (!from || !suffix || !filesTo) throw usage('Give --from PATH, --suffix NAME and --files-to DIR.');
-  const state = services.readState(ctx.home);
-  if (activate && state && services.isOwned(state)) throw new PadosError('SERVICES_RUNNING');
-  const result = call(ctx, ['restore', '--from', path.resolve(from), '--suffix', suffix, '--files-to', path.resolve(filesTo),
-    ...(activate ? ['--activate'] : [])]);
+  const { from, suffix, filesTo, activate, switchBack, original } = ctx.flags;
+  if (original && !switchBack) throw usage('--original belongs to --switch-back.');
+  if (switchBack ? from || activate : !from || (!activate && (!suffix || !filesTo))) {
+    throw usage('Give --from PATH --activate, or --from PATH, --suffix NAME and --files-to DIR, or --switch-back alone.');
+  }
+  if (switchBack) {
+    const back = await whileStopped(ctx, 'restore', () => call(ctx, ['restore', '--switch-back', ...(original ? ['--original'] : [])]));
+    write(ctx.json ? JSON.stringify(back, null, 2) : `PADOS uses again what it used before. ${back.next}`);
+    return 0;
+  }
+  const work = () => call(ctx, ['restore', '--from', path.resolve(from), ...(activate ? ['--activate'] : []),
+    ...(suffix ? ['--suffix', suffix] : []), ...(filesTo ? ['--files-to', path.resolve(filesTo)] : [])]);
+  const result = activate ? await whileStopped(ctx, 'restore', work) : await work();
   write(ctx.json ? JSON.stringify(result, null, 2)
     : `Restored into ${Object.values(result.databases).join(', ')} and ${result.files_to}.\n`
-      + `${Object.entries(result.settings).map(([key, value]) => `  ${key}=${value}`).join('\n')}\n${result.next}${activationText(result.activation)}`);
+      + `${activate ? 'PADOS uses the restored copy now:\n' : ''}${Object.entries(result.settings).map(([key, value]) => `  ${key}=${value}`).join('\n')}\n${result.next}${activationText(activate ? result : undefined)}`);
   return 0;
 }
 

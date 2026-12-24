@@ -27,7 +27,8 @@ LOCATORS = (("projects", "root_path"), ("context_project_registry", "canonical_r
 FOLDERS = frozenset({"projects", "context_project_registry"})
 SETTINGS_OF_STORES = {
     "artifacts": "PADOS_ARTIFACT_ROOT", "product-objects": "PADOS_PRODUCT_OBJECT_ROOT", "projects": "PADOS_PRODUCT_WORKSPACE_ROOT",
-    "corpus-objects": "PADOS_CORPUS_RUNTIME_ARTIFACT_ROOT", "corpus-staging": "PADOS_CORPUS_APPROVED_STAGING_ROOT"}
+    "corpus-objects": "PADOS_CORPUS_RUNTIME_ARTIFACT_ROOT", "corpus-staging": "PADOS_CORPUS_APPROVED_STAGING_ROOT",
+    "extensions": "PADOS_EXTENSIONS_DIR"}
 SETTINGS_OF_LANES = {"operational": ("PADOS_DB_NAME", "PADOS_OPERATIONAL_DATABASE_NAME"), "corpus": ("PADOS_CORPUS_DATABASE_NAME",),
                      "proof": ("PADOS_PRODUCT_DATABASE_NAME",)}
 

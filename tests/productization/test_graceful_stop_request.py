@@ -72,3 +72,18 @@ def test_a_stale_request_for_another_instance_is_left_alone_and_ignored(tmp_path
     path.write_text("instance-a", encoding="utf-8")  # the launcher overwrites it with this instance's request
     watcher.join(timeout=2)
     assert server.should_exit is True and not path.exists()
+
+
+def test_the_server_proves_which_instance_it_is_and_never_tells_the_id() -> None:
+    import hmac
+
+    from fastapi.testclient import TestClient
+
+    from pados.install.serve import MAX_CHALLENGE, create_app
+
+    client = TestClient(create_app("the-instance-id"))
+    answer = client.get("/health/instance", params={"challenge": "abc"})
+    assert answer.json() == {"proof": hmac.new(b"the-instance-id", b"abc", "sha256").hexdigest()}
+    assert "the-instance-id" not in answer.text
+    assert client.get("/health/instance", params={"challenge": "x" * (MAX_CHALLENGE + 1)}).status_code == 422
+    assert TestClient(create_app()).get("/health/instance", params={"challenge": "abc"}).status_code == 404

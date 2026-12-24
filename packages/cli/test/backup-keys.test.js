@@ -32,4 +32,6 @@ test('restore --activate says what changed, and what a person still has to do', 
     checklist: [{ step: 'PAIRING', text: 'Pair each browser.', command: 'pados device pair' }] });
   assert.match(text, /before-x/);
   assert.match(text, /1\. Pair each browser\. \[pados device pair\]/);
+  const plain = activationText({ status: 'ACTIVATED', before: {}, checklist: [{ step: 'START', text: 'Start PADOS.', command: '' }] });
+  assert.equal(plain, '\nStill to do here:\n  1. Start PADOS.');
 });

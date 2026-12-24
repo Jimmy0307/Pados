@@ -1,0 +1,51 @@
+{
+  "schema": "pados.installer.components.v1",
+  "note": "Every third-party part of the Windows installer. The build downloads exactly these files and refuses any other SHA-256. None of them is stored in git.",
+  "components": {
+    "postgresql": {
+      "version": "18.7",
+      "url": "https://get.enterprisedb.com/postgresql/postgresql-18.7-2-windows-x64-binaries.zip",
+      "sha256": "74f3740a2e7844118857f297c2067d226f8f2b0652de96022ce54bb27cd60a79",
+      "sha256_origin": "computed on 2026-12-24 from the file served over HTTPS; EnterpriseDB publishes no digest. Its programs carry an Authenticode signature of EnterpriseDB Corporation, which the build checks.",
+      "origin": "EnterpriseDB, the Windows distribution that postgresql.org links to",
+      "license": "PostgreSQL",
+      "homepage": "https://www.postgresql.org/"
+    },
+    "pgvector": {
+      "version": "0.8.7",
+      "url": "https://codeload.github.com/pgvector/pgvector/tar.gz/f37c13f68b57d2c3472b2214fbcff699d6d34876",
+      "sha256": "83d673c3b287cddbf3879f86215f043f2c2b56c69d37b2a77504910db1ed6e56",
+      "sha256_origin": "computed on 2026-12-24; the address names the commit of tag v0.8.7",
+      "origin": "source of the pgvector project, compiled by the build with Microsoft Visual C++",
+      "license": "PostgreSQL",
+      "homepage": "https://github.com/pgvector/pgvector"
+    },
+    "vcruntime": {
+      "version": "14.44.35211",
+      "url": "https://api.anaconda.org/download/conda-forge/vc14_runtime/14.44.35211/win-64/vc14_runtime-14.44.35211-hb23f87c_46.conda",
+      "sha256": "b30991eb5d5142bb97f062f9d56b737f4b0d024b0623c5ae117ca985943ba0ef",
+      "sha256_origin": "published by conda-forge",
+      "origin": "Microsoft Visual C++ runtime, as conda-forge redistributes it",
+      "license": "LicenseRef-MicrosoftVisualCpp2015-2022Runtime",
+      "homepage": "https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist"
+    },
+    "node": {
+      "version": "24.24.0",
+      "url": "https://nodejs.org/dist/v24.24.0/node-v24.24.0-win-x64.zip",
+      "sha256": "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc",
+      "sha256_origin": "published by nodejs.org (SHASUMS256.txt)",
+      "origin": "nodejs.org; only node.exe and its license are used",
+      "license": "MIT",
+      "homepage": "https://nodejs.org/"
+    },
+    "nsis": {
+      "version": "3.12",
+      "url": "https://api.anaconda.org/download/conda-forge/nsis/3.12/win-64/nsis-3.12-h2be35fd_0.conda",
+      "sha256": "684368e0fb956c5541c53cebffd32d5456fe28dba6466f6826b2d80a40d4b582",
+      "sha256_origin": "published by conda-forge",
+      "origin": "NSIS as conda-forge packages it; its small start program is part of every installer it makes",
+      "license": "Zlib",
+      "homepage": "https://nsis.sourceforge.io/"
+    }
+  }
+}

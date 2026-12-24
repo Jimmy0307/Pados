@@ -33,6 +33,28 @@ def disk_code(error: OSError, otherwise: str) -> str:
     return "DISK_FULL" if full else otherwise
 
 
+def _own_programs() -> str | None:
+    """The programs of the private PostgreSQL, when this installation has one; otherwise those on ``PATH``."""
+    from pados.install import local_postgres
+
+    if os.environ.get(local_postgres.MANAGED_KEY, "").casefold() != "true":
+        return None
+    try:
+        return str(local_postgres.component().bin)
+    except local_postgres.PostgresError:
+        return None
+
+
+def readable(path: Path) -> str:
+    """The path of a file for these programs, which on Windows know only the characters of the system's code page."""
+    from pados.install import local_postgres
+
+    try:
+        return local_postgres.usable_path(path)
+    except local_postgres.PostgresError:
+        raise BackupError("BACKUP_PATH_NOT_SUPPORTED") from None
+
+
 @dataclass(frozen=True)
 class Tools:
     """The PostgreSQL client programs; their major version must not be older than the server's."""
@@ -41,7 +63,7 @@ class Tools:
 
     def path(self, name: str) -> str:
         # The operator named the folder, so a relative one or the current one counts too.
-        found = find_program(name, path=str(Path(self.directory).absolute()) if self.directory else None)
+        found = find_program(name, path=str(Path(self.directory).absolute()) if self.directory else _own_programs())
         if found is None:
             raise BackupError("POSTGRES_CLIENT_TOOLS_NOT_FOUND")
         return found

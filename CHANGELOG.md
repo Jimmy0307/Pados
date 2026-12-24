@@ -13,6 +13,60 @@
 - New setting `PADOS_LANGUAGE_SERVERS`. See `docs/packs/language_servers/LANGUAGE_SERVERS.md`.
 - **Fixed:** a file or folder without rights that a project check left behind no longer stops every later check of the project, also when it was closed
   with an access list of Windows. What cannot be removed at all stays without stopping new work, up to 8 folders.
+- **Fixed:** deleting the data at an uninstallation also removes the drafts, the working copies and the copy of Python of the development
+  factory (`factory-drafts`, `factory-work`, `factory-toolchains`), and the copies of language servers. The first three stayed before.
+
+### Windows setup program (0.1.0-alpha.2)
+
+- **New:** a setup program and a portable ZIP for Windows. They need no administrator rights, Node.js, Python or PostgreSQL. PADOS
+  brings a private PostgreSQL 18 with pgvector that only this computer can reach. The first start sets everything up and pairs the
+  browser without a code to copy. Not signed: check the SHA-256. Guide: `docs/install/WINDOWS_INSTALLER.md` (also in Chinese).
+- **Changed:** `pados update` makes and checks a backup before a migration, starts the new version once, and goes back by itself if
+  something fails. It compares the content of the two versions, so another build with the same version number is no longer called up
+  to date. An older package is refused. `--rollback --with-backup` also takes the databases back.
+- `pados restore --from BACKUP --activate` uses the restored copy at once; `--switch-back` returns to what was used before.
+- The password of the private database and the control token are in the Windows Credential Manager, not in a file:
+  `pados secret rotate database | control-token`. Existing installations are unchanged. The uninstaller deletes them, and the keys saved with
+  `pados provider-key`, together with the data, and keeps them when the data is kept. Deleting the data also removes the records of the development factory, of
+  the checks of projects and of exclusive inference. Files that PADOS did not make, and models, stay and are named; the uninstaller then returns 3.
+- The Start menu entry opens PADOS at `http://localhost:<port>`, where a security key can be used, when no other program holds that name.
+- A PostgreSQL server without pgvector is reported as `PGVECTOR_MISSING` with instructions.
+- A version that was given out cannot be built again (`packages/released-versions.json`).
+- **Interrupted updates.** An update that is killed or loses power is taken back at the next start, from the backup it made. Commands that
+  start, stop, update or restore wait for each other or refuse with `PADOS_BUSY`. A missing database is reported and never replaced by an
+  empty one. Deleting the data removes only what PADOS made, in a folder that
+  PADOS made, and not data that another installation uses. `pados restore --switch-back --original` returns to the data before the first
+  restore.
+- **Damaged program files.** `PADOS.exe` and `pados-run.exe` compare every program file with a list before Python or Node.js starts. A
+  missing or changed file is named in a PADOS message (or gives exit code 40 without a window); Windows' own error window no longer
+  appears and nothing waits for a click. Before this, a damaged file could stop the setup and the uninstaller behind such a window.
+- **PADOS that ran as administrator.** Private folders (the database, backups, staging, ledgers) now give the account itself a right.
+  Python made them for the administrators only when PADOS ran as administrator, so the private database could not be made in such a folder,
+  and a later normal start could not open them. Folders of an earlier run are named with `FOLDER_OF_ADMINISTRATORS`,
+  and one start of PADOS as administrator (Start menu or `pados up`) repairs them. A failure of the private PostgreSQL now says what
+  PostgreSQL said.
+- The setup copies a new version into a folder of its own, checks each file and only then replaces the program. A second setup on the same
+  folder is refused, and so are folders with too long a path, before anything is copied.
+- A damaged PADOS that is still running can be stopped from the Start menu and the terminal, and the setup and the uninstaller stop it by
+  themselves, but not while an update, a backup or a restore is at work. The database is shut down in order. A setup that was killed while
+  it replaced the program is undone at the next start, also when a part of it still works on.
+- The setup refuses a folder whose name the database cannot read on this Windows, before it changes anything.
+- A backup without encryption, and so the backup inside `pados update`, also works in a folder whose name has letters outside the code page
+  of Windows. `pg_dump` could not open its file there.
+- The uninstaller of a second installation that shares its data with another one stops PADOS first, instead of refusing, and says so.
+- After an interrupted setup whose exchange cannot be taken back, `check` names the damage and `stop` works, instead of "a setup is at work".
+- `pados key reset` also revokes keys that were written into `remote.json`, and says so when that file cannot be read.
+  A damaged `remote.json` of any shape no longer stops the command.
+- `install.txt` that was cut short no longer makes PADOS start with another data folder. Every refusal of the setup is in its log.
+- The uninstaller says when a part of the program could not be deleted (exit code 2) and can be repeated. This is now also true for its
+  single files (`install.txt`, `uninstall.exe`, the start log) and the entry for the start of Windows, which could stay without a word.
+- The uninstaller no longer says that the data is not affected, or was kept, after it deleted the data. It also says when only a part of the
+  data could be deleted, or when the data folder cannot be reached. It removes the entry for the start of Windows last, and only when this entry starts this program.
+- The command line checks the copy of the program in the data folder before each command and makes a damaged one again.
+- The Windows package now has `msvcp140.dll`, which one Python module and the optional search engine need. The build refuses a package that
+  needs a DLL that not every Windows 10 and 11 has. Report: `docs/audits/P0_WINDOWS_RUNTIME_IMAGE_2026-12-24.md`.
+- Backups also hold the settings of MCP servers, MCP clients and skills. Tokens are not in them, only their digests.
+- The private database password is never given to another program that took the port of the database.
 
 ### Small gaps closed
 
@@ -25,9 +79,18 @@
   as somebody else's, cut to a size and cleaned of invisible characters; the task's placeholder must be replaced, and a
   person approves the plan as before. The approval, each decision, the pull request's confirmation and the run say that the plan came from an issue.
   Tested with a stand-in for `gh`, not against GitHub (NOT_LIVE_VALIDATED).
+- `pados factory pr`: when `git` ends or reaches its time limit, everything that it started (a credential helper, a transport) ends, too. Before,
+  such a program could hold the command until it ended by itself, or go on alone.
 - The security documents say what is true now: https to other computers is required, and pinned for devices
   added with a join code (`pados node list` names the others), an old check is not shown as online, and
   Windows Hello is a key that accepts results but not a way to sign in.
+
+### Work on another device while the database is away
+
+- **Fixed:** when the database of PADOS did not answer for a moment while a device worked, the step failed with a code that says nothing (`e3q8`), and
+  the job went on alone on the device. PADOS now asks again, as long as it waits for a lost device. Until the permission can be read,
+  nothing is sent and no answer is taken. When the database stays away, the step fails with
+  `DATABASE_UNAVAILABLE` and the job is ended on the device, later if the device can not be reached at that moment.
 
 ### Drawings (DXF)
 

@@ -27,12 +27,17 @@ def _wheel(row: Mapping[str, str], licenses: Mapping[str, str]) -> Component:
 
 
 def runtime_sbom(package: Mapping[str, Any], python: Mapping[str, str], installed: Sequence[Mapping[str, str]],
-                 licenses: Mapping[str, str], *, web: bool, timestamp: str) -> dict[str, Any]:
+                 licenses: Mapping[str, str], *, web: bool, timestamp: str,
+                 cpp: Mapping[str, Any] | None = None) -> dict[str, Any]:
     root_ref = npm_purl(package["name"], package["version"])
     cpython = Component(ecosystem="generic", name="cpython", version=python["version"], license="PSF-2.0", scope="required",
                         purl=f"pkg:generic/cpython@{python['version']}", bom_ref=f"pkg:generic/cpython@{python['version']}",
                         hashes=(("SHA-256", python["sha256"]),), properties=(("pados:distribution", python["distribution"]),))
     components = [cpython, *(_wheel(row, licenses) for row in installed)]
+    if cpp:
+        name = f"pkg:generic/vcruntime@{cpp['version']}"
+        components.append(Component(ecosystem="generic", name="vcruntime", version=str(cpp["version"]), purl=name, bom_ref=name,
+                                    license=str(cpp["license"]), hashes=(("SHA-256", str(cpp["sha256"])),), scope="required"))
     if web:
         lock = json.loads((ROOT / "web" / "package-lock.json").read_text(encoding="utf-8"))
         components += [item for item in npm_components(lock)[0] if item.scope == "required"]

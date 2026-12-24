@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-PRODUCT_VERSION = "0.1.0a1"
+PRODUCT_VERSION = "0.1.0a2"
 RELEASE_CHANNEL = "alpha"
 
 

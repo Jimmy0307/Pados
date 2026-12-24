@@ -9,10 +9,13 @@ do is sign with a key that counts, and therefore ``confirm`` gives only the firs
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
 from typing import Annotated, NoReturn
 
 import typer
 
+from pados.acceptance_keys.by_hand import revoked_records
 from pados.acceptance_keys.origins import own_origin
 from pados.acceptance_keys.registry import KeyRecord, KeyRegistry, KeyStatus
 from pados.acceptance_keys.service import KeyService
@@ -20,6 +23,7 @@ from pados.config import get_settings
 from pados.identity.audit import IdentityAudit
 from pados.identity.errors import KEY_NEEDS_ACTIVE_KEY, IdentityError
 from pados.identity.person import NotConfirmed, confirmed
+from pados.remote.config import RemoteConfig
 
 key_app = typer.Typer(no_args_is_help=True, help="Security keys (Windows Hello, a passkey, a USB key) that accept results.")
 RESET_WORD = "RESET"
@@ -122,13 +126,40 @@ def key_revoke(key_id: KeyId) -> None:
     typer.echo("Revoked. To use the same device again, register it as a new key.")
 
 
+def _kind(error: Exception) -> str:
+    """The code of the error or its class. Never its text, which can hold a part of the file."""
+    text = str(error)
+    return text if isinstance(error, ValueError) and re.fullmatch(r"[A-Z][A-Z0-9_]+", text) else type(error).__name__
+
+
+def _by_hand(service: KeyService, path: Path) -> tuple[tuple[KeyRecord, ...] | None, str]:
+    """The keys in ``remote.json`` as revoked records, or ``None`` and what to do. Whatever is wrong with that file, the reset goes on."""
+    try:
+        config = RemoteConfig.load(str(path))  # as the Remote console does
+    except Exception as error:
+        return None, (f"Its error: {_kind(error)}. The Remote console does not start with this file. Repair it, then run this command "
+                      "again before you use the console.")
+    try:
+        return revoked_records(config, service.registry.clock()), ""
+    except Exception as error:
+        return None, (f"Its error: {_kind(error)}. The Remote console can start with this file, so those keys still count there. Take "
+                      "presence_credentials out of it now.")
+
+
 @key_app.command("reset")
 def key_reset() -> None:
     """Revoke every key, after all were lost or the key file was damaged. Then register a first key again."""
-    service = _service()
+    service, path = _service(), get_settings().remote_config
+    by_hand, advice = _by_hand(service, Path(path)) if path else ((), "")
+    if by_hand is None:
+        typer.echo(f"Attention: the keys in {path} (presence_credentials) cannot be read. They are not revoked by this command. {advice}")
     try:
-        confirmed(f"Every key is revoked for good, also those of the Remote console. Type {RESET_WORD} to continue: ", RESET_WORD)
-        service.reset()
+        confirmed(f"Every other key is revoked for good. Type {RESET_WORD} to continue: " if by_hand is None else
+                  f"Every key is revoked for good, also those of the Remote console. Type {RESET_WORD} to continue: ", RESET_WORD)
+        service.reset(by_hand or ())
     except (IdentityError, NotConfirmed) as exc:
         _fail(exc.code)
+    if by_hand is None:
+        typer.echo(f"Done, except for keys in {path}. {advice}")
+        return
     typer.echo("Done. No key counts now. Register a key in the Control Center and confirm it here.")

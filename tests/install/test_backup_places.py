@@ -6,8 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from pados.install import backup_encrypted, backup_places, backup_targets
+from pados.config import Settings
+from pados.enterprise.classification import DataClassification
+from pados.install import backup, backup_encrypted, backup_places, backup_targets
 from pados.install.backup_errors import BackupError
+from pados.mcp_server.clients import ClientStore
 
 WINDOWS = {"was": "C:\\Users\\a\\PADOS\\data\\workspace", "store": "projects", "folder": "."}
 LINUX = {"was": "/home/a/pados/data/artifacts", "store": "artifacts", "folder": "."}
@@ -98,3 +101,16 @@ def test_a_file_system_without_hard_links_also_never_replaces_a_backup(tmp_path:
     with pytest.raises(FileExistsError):
         backup_encrypted._publish(partial, target)
     assert target.read_bytes() == b"new"
+
+
+def test_mcp_and_skill_settings_are_saved_without_a_token_and_used_after_a_restore(tmp_path: Path) -> None:
+    folder = tmp_path / "extensions"
+    settings = Settings(_env_file=None, PADOS_EXTENSIONS_DIR=str(folder), PADOS_ARTIFACT_ROOT=str(tmp_path / "artifacts"))  # type: ignore[call-arg]
+    assert "extensions" not in backup.stores_of(settings)[1]  # nothing was set up, so nothing is missing
+    _, token = ClientStore(folder).add("codex", project_ids=("325f8168-efec-4818-99ac-b00a03d6accd",), days=30, max_classification=DataClassification.INTERNAL)
+    kept, _ = backup.stores_of(settings)
+    saved = dict(backup.saved_files(settings, {"extensions": kept["extensions"]}, {}))
+    assert "files/extensions/mcp-clients.json" in saved
+    assert all(token.split("_", 2)[2].encode() not in path.read_bytes() for path in saved.values())
+    places = {"places": backup_places.places_of(backup.candidates_of(settings), kept)}
+    assert backup_places.settings_for({}, places, tmp_path / "new")["PADOS_EXTENSIONS_DIR"] == str(tmp_path / "new" / "extensions")

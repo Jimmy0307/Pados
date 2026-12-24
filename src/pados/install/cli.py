@@ -7,6 +7,7 @@ and exit 2; tracebacks appear only with ``--debug`` or ``PADOS_DEBUG=1``.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import sys
@@ -20,8 +21,8 @@ from pados.install.home import HomeError, ensure_layout, resolve_home, storage_p
 EXIT_BLOCKED = 1
 EXIT_ERROR = 2
 # Mirrored by packages/cli/lib/commands/core.js. The rest of Core's command line needs a checkout or has its own command.
-CORE_GROUPS = ("context", "device", "exclusive", "external", "factory", "key", "loop", "machine", "mcp", "memory", "model",
-               "node", "project", "remote", "runtime", "skill", "worker")
+CORE_GROUPS = ("context", "device", "exclusive", "external", "factory", "key", "knowledge", "loop", "machine", "mcp", "memory",
+               "model", "node", "project", "remote", "runtime", "secret", "skill", "worker")
 
 
 class InstallCommandError(RuntimeError):
@@ -69,9 +70,23 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def cmd_migrate(args: argparse.Namespace) -> int:
+    from pados.install import data_work, database
+    from pados.install.backup_errors import BackupError
+
+    home, settings = _bootstrapped(args)
+    if args.check:
+        return _migrate(args, settings)
+    try:
+        with data_work.changing(home):
+            data_work.settle(settings, [lane.database for lane in database.managed_lanes(settings)])
+            return _migrate(args, settings)
+    except BackupError as exc:
+        raise InstallCommandError(exc.code, "Another PADOS command works on the databases.") from None
+
+
+def _migrate(args: argparse.Namespace, settings: Any) -> int:
     from pados.install import database
 
-    _, settings = _bootstrapped(args)
     created: list[str] = []
     if args.create_databases:
         before = database.check(settings)
@@ -102,9 +117,20 @@ def cmd_storage_profile(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_private_folders(args: argparse.Namespace) -> int:
+    """Before a setup or an update goes on: folders that a run with administrator rights left without a right of the account."""
+    from pados.identity.private_folders import FolderOfAdministrators
+    from pados.install.desktop_data import open_folders
+
+    closed = open_folders(_home(args.home))
+    if closed:
+        raise InstallCommandError(FolderOfAdministrators.code, "This account cannot open: " + ", ".join(map(str, closed[:5])))
+    _emit({"ok": True})
+    return 0
+
+
 def cmd_validate_config(args: argparse.Namespace) -> int:
     from pados.install.doctor import check_configuration
-
     from pados.install.envfile import ConfigFileError, bootstrap
 
     home = _home(args.home)
@@ -142,13 +168,45 @@ def cmd_backup(args: argparse.Namespace) -> int:
 
 
 def cmd_restore(args: argparse.Namespace) -> int:
-    from pados.install import backup_cli
+    from pados.install import backup_cli, data_work
 
     try:
-        _emit({"ok": True, **backup_cli.run_restore(args, _backup_settings)})
+        with contextlib.nullcontext() if args.from_environment else data_work.changing(_home(args.home)):
+            _emit({"ok": True, **backup_cli.run_restore(args, _backup_settings)})
         return 0
     except backup_cli.BackupError as exc:
         raise InstallCommandError(exc.code, backup_cli.message(exc.code, backup_cli.RESTORE_FAILED)) from None
+
+
+def cmd_update_data(args: argparse.Namespace) -> int:
+    from pados.install import data_work, database, update_safety
+    from pados.install.backup_errors import BackupError
+
+    home, settings = _bootstrapped(args)
+    try:
+        with data_work.changing(home):
+            data_work.settle(settings, [lane.database for lane in database.managed_lanes(settings)])
+            if args.action == "save":
+                result = update_safety.save(settings, home, args.version)
+            elif args.action == "undo":
+                result = update_safety.undo(settings, home, Path(args.backup))
+            else:
+                result = update_safety.recover(settings, home, Path(args.backup) if args.backup else None)
+        _emit({"ok": True, **result})
+        return 0
+    except BackupError as exc:
+        raise InstallCommandError(exc.code, "This step was not finished. It can be repeated.") from None
+
+
+def cmd_control_token(args: argparse.Namespace) -> int:
+    from pados.enterprise.key_store import KeyStoreError
+    from pados.install import control_token
+
+    try:
+        _emit({"ok": True, "store": control_token.rotate(_bootstrapped(args)[0])})
+        return 0
+    except KeyStoreError as exc:
+        raise InstallCommandError(exc.code, "The control token could not be stored.") from None
 
 
 def cmd_storage(args: argparse.Namespace) -> int:
@@ -167,6 +225,16 @@ def cmd_storage(args: argparse.Namespace) -> int:
         raise InstallCommandError(exc.code, "Nothing was deleted; see docs/operations/OPERATIONS_GUIDE.md.") from None
     _emit({"ok": True, **result})
     return 0
+
+
+def cmd_postgres(args: argparse.Namespace) -> int:
+    from pados.install import postgres_cli
+
+    try:
+        _emit({"ok": True, **postgres_cli.run(args.action, _home(args.home), args.user)})
+        return 0
+    except (postgres_cli.PostgresError, postgres_cli.KeyStoreError) as exc:
+        raise InstallCommandError(exc.code, postgres_cli.message(exc)) from None
 
 
 def cmd_version(args: argparse.Namespace) -> int:
@@ -217,9 +285,18 @@ def build_parser() -> argparse.ArgumentParser:
     storage.add_argument("--mode", required=True)
     storage.add_argument("--min-free-bytes", type=int, default=None)
     command("validate-config", cmd_validate_config)
+    command("private-folders", cmd_private_folders)
     serve = command("serve", cmd_serve)
     serve.add_argument("--instance-id", required=True)
     command("version", cmd_version)
+    server = command("postgres", cmd_postgres)
+    server.add_argument("action", choices=("create", "start", "stop", "status"))
+    server.add_argument("--user", type=int, default=None, help="start, stop: the process id that needs the server meanwhile")
+    command("control-token", cmd_control_token)
+    data = command("update-data", cmd_update_data)
+    data.add_argument("action", choices=("save", "undo", "recover"))
+    data.add_argument("--version", default="unknown", help="save: the version in use until now")
+    data.add_argument("--backup", default="", help="undo, recover: the backup that save made")
     space = command("storage", cmd_storage)
     space.add_argument("action", choices=("cleanup", "move-backup"))
     space.add_argument("--name", default="")

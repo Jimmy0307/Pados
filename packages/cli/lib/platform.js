@@ -13,6 +13,8 @@ const RUNTIME_PACKAGES = Object.freeze({
 });
 
 const CLI_ROOT = path.resolve(__dirname, '..');
+// The Windows installer and the portable ZIP have no node_modules: cli/ and package/ lie next to each other.
+const BESIDE_CLI = path.resolve(CLI_ROOT, '..', 'package');
 
 function platformKey(platform = process.platform, arch = process.arch) {
   return `${platform}-${arch}`;
@@ -41,12 +43,14 @@ function readJson(file) {
 // Returns { name, version, dir, runtimeDir, manifest } or throws a PadosError.
 function resolveRuntimePackage({
   cliVersion = cliPackage().version, platform = process.platform, arch = process.arch,
-  env = process.env, resolve = require.resolve, searchFrom = [CLI_ROOT],
+  env = process.env, resolve = require.resolve, searchFrom = [CLI_ROOT], beside = BESIDE_CLI,
 } = {}) {
   const wanted = runtimePackageFor(platform, arch);
   let dir;
   if (env.PADOS_RUNTIME_PACKAGE_DIR) {
     dir = path.resolve(env.PADOS_RUNTIME_PACKAGE_DIR); // offline bundle / extracted tarball
+  } else if (fs.existsSync(path.join(beside, 'package.json'))) {
+    dir = beside;
   } else {
     try {
       dir = path.dirname(resolve(`${wanted.name}/package.json`, { paths: searchFrom }));

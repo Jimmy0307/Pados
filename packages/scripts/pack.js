@@ -109,6 +109,14 @@ function npmPack(stage, out) {
   return { filename: info.filename, size: info.size, unpackedSize: info.unpackedSize, entryCount: info.entryCount, integrity: info.integrity, sha256 };
 }
 
+// A version that somebody has is never built again: "the same version" must always mean the same content.
+function assertUnreleased(version, file = path.join(PACKAGES_DIR, 'released-versions.json')) {
+  if (JSON.parse(fs.readFileSync(file, 'utf8')).versions.includes(version)) {
+    throw new Error(`VERSION_ALREADY_RELEASED ${version}: raise it (docs/product/VERSIONING_POLICY.md)`);
+  }
+  return version;
+}
+
 function main() {
   const out = path.resolve(option('out', path.join(ROOT, 'dist-npm')));
   const version = option('set-version', undefined);
@@ -116,6 +124,7 @@ function main() {
   fs.mkdirSync(out, { recursive: true });
   const stageRoot = fs.mkdtempSync(path.join(out, '.stage-'));
   const license = rootLicense();
+  assertUnreleased(version || JSON.parse(fs.readFileSync(path.join(PACKAGES_DIR, 'cli', 'package.json'), 'utf8')).version);
   const report = { created_at: new Date().toISOString(), version_override: version || null, root_license: license, packages: [] };
   try {
     for (const name of names) {
@@ -138,4 +147,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { checkBuildPaths };
+module.exports = { assertUnreleased, checkBuildPaths };

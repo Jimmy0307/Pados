@@ -2,12 +2,18 @@
 // pados doctor / up / down / status: thin launchers over the PADOS runtime's own checks and Core's API.
 
 const fs = require('node:fs');
+const path = require('node:path');
 const { PadosError } = require('../errors');
 const { layout } = require('../home');
+const { stopDatabase, startDatabase, withDatabase } = require('../database');
 const { activeRuntime, runPython, tail } = require('../runtime');
+const { databaseCode } = require('../database-codes');
 const { effectiveEndpoint } = require('../config');
 const { renderDoctor, write } = require('../output');
+const { withLifecycle } = require('../lifecycle-lock');
+const recovery = require('../recovery');
 const services = require('../services');
+const { stopServers } = require('../server-signal');
 
 const LANE_BLOCKERS = [
   ['UNREACHABLE', 'DATABASE_UNREACHABLE'], ['AUTHENTICATION_FAILED', 'DATABASE_AUTHENTICATION_FAILED'],
@@ -26,6 +32,16 @@ function doctorBlockedWithoutRuntime(home, error) {
   };
 }
 
+async function doctorReport(ctx, runtime, args) {
+  try {
+    return await withDatabase(ctx, runtime, () => runPython(runtime, ctx.home, args, { env: ctx.env }).json);
+  } catch (error) {
+    if (!(error instanceof PadosError) || !['PRIVATE_DATABASE_FAILED', 'UPDATE_NOT_FINISHED'].includes(error.code)) throw error;
+    const report = doctorBlockedWithoutRuntime(ctx.home, error);
+    return { ...report, areas: report.areas.map((area) => ({ ...area, area: 'database' })) };
+  }
+}
+
 async function doctor(ctx) {
   let report;
   let runtime = null;
@@ -37,7 +53,7 @@ async function doctor(ctx) {
   }
   if (runtime) {
     const args = ['doctor', ...(ctx.flags.noDevice ? ['--no-device'] : [])];
-    report = runPython(runtime, ctx.home, args, { env: ctx.env }).json;
+    report = await doctorReport(ctx, runtime, args);
     if (report.ok === false) report = doctorBlockedWithoutRuntime(ctx.home, new PadosError(report.code || 'RUNTIME_COMMAND_FAILED'));
     const state = services.readState(ctx.home);
     report.services = state ? { api: { pid: state.pid, owned_and_running: services.isOwned(state), endpoint: state.endpoint } } : { api: null };
@@ -47,7 +63,7 @@ async function doctor(ctx) {
 }
 
 function laneBlocker(check) {
-  if (check.error) return new PadosError(check.error === 'DATABASE_DRIVER_UNAVAILABLE' ? check.error : 'DATABASE_TARGET_REFUSED', { details: check });
+  if (check.error) return new PadosError(databaseCode(check.error), { details: check });
   const states = new Set((check.lanes || []).map((lane) => lane.state));
   for (const [state, code] of LANE_BLOCKERS) if (states.has(state)) return new PadosError(code, { details: check });
   return null;
@@ -55,16 +71,49 @@ function laneBlocker(check) {
 
 async function up(ctx) {
   requireInitialized(ctx.home);
+  return withLifecycle(ctx, 'up', () => start(ctx));
+}
+
+function report(ctx, result, lines) {
+  write(ctx.json ? JSON.stringify(result, null, 2) : lines.join('\n'));
+  return 0;
+}
+
+async function start(ctx) {
+  const recovered = await recovery.recover(ctx);
+  if (recovered === 'NO_BACKUP') {
+    throw new PadosError('UPDATE_NOT_UNDONE', { cause: 'An update without a backup was interrupted.', action: 'pados update --migrate (it continues), or restore your own backup' });
+  }
   const runtime = activeRuntime(ctx.home, ctx.env);
   const endpoint = effectiveEndpoint(ctx.home, ctx.env);
   const existing = services.readState(ctx.home);
+  startDatabase(ctx, runtime);
   if (existing && services.isOwned(existing)) {
+    if (!(await services.isInstance(existing))) throw new PadosError('API_NOT_ANSWERING');
     const health = await services.getJson(`${existing.endpoint}/health`);
-    const result = { status: 'ALREADY_RUNNING', pid: existing.pid, endpoint: existing.endpoint, health: health.json };
-    write(ctx.json ? JSON.stringify(result, null, 2) : `PADOS is already running (pid ${existing.pid}). UI: ${services.personUrl(ctx.home, existing)}`);
-    return 0;
+    const ui = services.personUrl(ctx.home, existing);
+    return report(ctx, { status: 'ALREADY_RUNNING', pid: existing.pid, endpoint: existing.endpoint, ui, health: health.json },
+      [`PADOS is already running (pid ${existing.pid}). UI: ${ui}`]);
   }
   if (existing) services.clearState(ctx.home);
+  let state;
+  try {
+    state = await startChecked(ctx, runtime, endpoint);
+  } catch (error) {
+    stopDatabase(ctx, runtime);
+    throw error;
+  }
+  fs.rmSync(path.join(layout(ctx.home).state, 'setup-unfinished'), { force: true }); // from now on a missing database is an error
+  const result = { status: 'RUNNING', pid: state.pid, endpoint: state.endpoint, ui: services.personUrl(ctx.home, state),
+    api_docs: `${state.endpoint}/docs`, runtime_version: state.runtime_version, logs: state.logs, recovered };
+  return report(ctx, result, [
+    ...(recovered ? ['An update had been interrupted. PADOS put your data back as it was before that update.'] : []),
+    `PADOS is running (pid ${state.pid}, runtime ${state.runtime_version}).`, `UI:  ${result.ui}`, `API: ${result.api_docs}`,
+    'Stop with: pados down']);
+}
+
+// Checks the databases and the port, starts the API and waits until it is healthy. A failed start leaves nothing running.
+async function startChecked(ctx, runtime, endpoint) {
   const check = runPython(runtime, ctx.home, ['migrate', '--check'], { env: ctx.env }).json;
   if (check.ok === false) throw new PadosError(check.code === 'CONFIG_MISSING' ? 'NOT_INITIALIZED' : 'CONFIG_INVALID', { details: check });
   const blocker = laneBlocker(check);
@@ -81,33 +130,45 @@ async function up(ctx) {
     services.clearState(ctx.home);
     throw new PadosError(waited.exited ? 'START_FAILED' : 'HEALTH_TIMEOUT', { details: { log: state.logs.stderr, stderr_tail: stderr } });
   }
-  const result = { status: 'RUNNING', pid: state.pid, endpoint: state.endpoint, ui: services.personUrl(ctx.home, state),
-    api_docs: `${state.endpoint}/docs`, runtime_version: state.runtime_version, logs: state.logs };
-  if (ctx.json) write(JSON.stringify(result, null, 2));
-  else {
-    write(`PADOS is running (pid ${state.pid}, runtime ${state.runtime_version}).`);
-    write(`UI:  ${result.ui}`);
-    write(`API: ${result.api_docs}`);
-    write('Stop with: pados down');
-  }
-  return 0;
+  return state;
 }
 
+// The database stops last, and also when the API had ended by itself.
+async function stopOwnDatabase(ctx) {
+  let runtime;
+  try {
+    runtime = activeRuntime(ctx.home, ctx.env);
+  } catch {
+    // Missing or damaged: the server can run all the same, and nobody else would stop it.
+    const answer = await stopServers(ctx.home);
+    if (answer === 'STILL_RUNNING') throw new PadosError('DATABASE_NOT_STOPPED');
+    return answer;
+  }
+  return stopDatabase(ctx, runtime).status || null;
+}
+
+const DATABASE_IN_USE = 'The database still serves another PADOS command and stops when that has finished.';
+
 async function down(ctx) {
+  return withLifecycle(ctx, 'down', () => stop(ctx));
+}
+
+async function stop(ctx) {
   let result;
   try {
     result = await services.stopApi(ctx.home);
   } catch (error) {
     if (error instanceof PadosError && error.code === 'NOT_RUNNING') {
-      write(ctx.json ? JSON.stringify({ status: 'NOT_RUNNING' }) : 'PADOS is not running (nothing to stop).');
-      return 0;
+      const database = await stopOwnDatabase(ctx);
+      return report(ctx, { status: 'NOT_RUNNING', database },
+        ['PADOS is not running (nothing to stop).', ...(database === 'IN_USE' ? [DATABASE_IN_USE] : [])]);
     }
     throw error;
   }
-  const status = result.stale ? 'STALE_RECORD_CLEARED' : 'STOPPED';
-  write(ctx.json ? JSON.stringify({ status, ...result }, null, 2)
-    : (result.stale ? `No PADOS process was running (stale record for pid ${result.pid} cleared).` : `PADOS stopped (pid ${result.pid}).`));
-  return 0;
+  const database = await stopOwnDatabase(ctx);
+  return report(ctx, { status: result.stale ? 'STALE_RECORD_CLEARED' : 'STOPPED', ...result, database }, [
+    result.stale ? `No PADOS process was running (stale record for pid ${result.pid} cleared).` : `PADOS stopped (pid ${result.pid}).`,
+    ...(database === 'IN_USE' ? [DATABASE_IN_USE] : [])]);
 }
 
 async function status(ctx) {
@@ -121,6 +182,7 @@ async function status(ctx) {
     result.started_at = state.started_at;
   }
   if (owned) {
+    result.ui = services.personUrl(ctx.home, state);
     const health = await services.getJson(`${state.endpoint}/health`);
     const ready = await services.getJson(`${state.endpoint}/ready`);
     result.health = health.json;
@@ -133,9 +195,9 @@ async function status(ctx) {
     const readiness = result.ready.http_status === 200 ? 'ready' : 'not fully ready (see pados doctor)';
     write(`PADOS is running (pid ${state.pid}) at ${state.endpoint}`);
     write(`Health: ${result.health ? result.health.status : 'unreachable'}; database: ${db}; readiness: ${readiness}`);
-    write(`UI: ${services.personUrl(ctx.home, state)}`);
+    write(`UI: ${result.ui}`);
   }
   return owned ? 0 : 3;
 }
 
-module.exports = { doctor, up, down, status, laneBlocker, requireInitialized };
+module.exports = { doctor, up, down, status, laneBlocker, requireInitialized, startChecked };

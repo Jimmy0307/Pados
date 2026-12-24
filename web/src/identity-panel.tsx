@@ -11,6 +11,7 @@ import { useT } from "./i18n";
 import { message, say, type Message } from "./i18n/message";
 import { RichText, useFormatDate } from "./i18n/page-locale";
 import { PairingCodeForm } from "./pairing-code-form";
+import { takePairingCode } from "./pairing-link";
 import { SecurityKeysPanel } from "./security-keys";
 import { SsoPanel } from "./sso-panel";
 import {
@@ -51,6 +52,8 @@ export function useIdentity(): Identity {
   const current = useRef<IdentityView>(view);
   const sequence = useRef(0);
   const mounted = useRef(true);
+  // Only when the Start menu entry opened this page. Taken before the first effect: the router then writes its own address.
+  const [code] = useState(() => takePairingCode());
 
   const apply = useCallback((next: IdentityView) => { current.current = next; setView(next); }, []);
 
@@ -66,12 +69,6 @@ export function useIdentity(): Identity {
     if (explicit !== undefined) setNotice(explicit);
     else if (ended) setNotice(ended);
   }, [apply]);
-
-  useEffect(() => {
-    mounted.current = true;
-    void refresh();  // restores a paired session on every load of the page
-    return () => { mounted.current = false; };
-  }, [refresh]);
 
   const pair = useCallback(async (code: string, label: string): Promise<Message | null> => {
     try {
@@ -90,6 +87,16 @@ export function useIdentity(): Identity {
       return failure;
     }
   }, [apply, refresh]);
+
+  useEffect(() => {
+    mounted.current = true;
+    void refresh().then(async () => {  // restores a paired session on every load of the page
+      if (!code || !mounted.current || current.current.phase !== "unpaired") return;
+      const failure = await pair(code, "");
+      if (failure && mounted.current) setNotice(failure);
+    });
+    return () => { mounted.current = false; };
+  }, [code, refresh, pair]);
 
   const logout = useCallback(async (): Promise<Message | null> => {
     const active = current.current;

@@ -4,6 +4,7 @@
 const { parseArgs } = require('./args');
 const { PadosError, debugEnabled, formatFailure } = require('./errors');
 const { resolveHome } = require('./home');
+const { withInstallation } = require('./installation');
 const init = require('./commands/init');
 const lifecycle = require('./commands/lifecycle');
 const update = require('./commands/update');
@@ -21,18 +22,21 @@ Usage: pados <command> [options]
              --db-host H --db-port P --db-user U --db-name N --db-password-ref secretref://env/NAME
              --db-passfile PATH  --create-databases  --skip-database  --api-port P  --reconfigure
              --browser-pairing  let a paired browser work without the control token (pados device pair)
+             --managed-database  use the private PostgreSQL that the PADOS installer brings
   doctor     PASS / WARNING / BLOCKED per area (--json, --no-device)
   up         start PADOS in the background and wait for health (--timeout SECONDS)
   down       stop the PADOS processes this CLI started
   status     show service state and health
-  update     activate the runtime shipped with this CLI (--rollback, --no-migrate; a forward database
-             migration needs --migrate / --yes or an interactive yes: back up first)
+  update     activate the runtime shipped with this CLI; a forward database migration needs --migrate / --yes or an
+             interactive yes, makes a checked backup first (--without-backup: none) and goes back by itself on failure
+             --rollback  go back to the version before; --with-backup also takes the databases back
   backup     --to DIR  save the databases, stored files and project folders (--verify PATH checks a backup)
              --to FILE --encrypt  one file that only your passphrase opens; --recovery-key adds a second key, shown once
              --without-projects leaves the project folders out
              --change-passphrase FILE  give an encrypted backup another passphrase
   restore    --from PATH --suffix NAME --files-to DIR  into new databases and a new directory
-             --activate  then use them here: changes config/pados.env, keeps the old file and lists what is left to do
+             --from PATH --activate  also use the restored copy from now on; what was used before is kept, and what is left to do is listed
+             --switch-back  use again what was used before --activate; with --original what was used before the first one
              both: --pg-bin DIR when pg_dump / pg_restore are not on PATH; the passphrase is asked for at the terminal
              or read from --passphrase-file FILE / --passphrase-fd N; --use-recovery-key [--recovery-key-file FILE]
   version    show CLI, runtime and PADOS versions
@@ -44,8 +48,10 @@ Commands of PADOS itself (each explains itself with --help):
   device     pair this computer's browser, list and revoke paired devices
   key        security keys (Windows Hello, passkey, USB key) that accept results: confirm, list, revoke
   remote     open PADOS from another device of yours: init, serve, status
+  knowledge  import-folder: bring the documents of a folder into a project; again only what is new or changed
   model      measure, register and authorize local AI models        runtime    model servers that PADOS starts and stops
   exclusive  run one large local model alone                         node       the local compute node
+  secret     the database password and the control token in the key store of the operating system: set, rotate, show-control-token
   mcp        let Claude Code, Codex or an IDE ask PADOS, and use the tools of MCP servers with approval
   skill      review instructions that a plan may choose         external   turn on REA or OpenMAIC
   project | memory | context | loop | worker | factory | machine     projects, records and unattended work
@@ -82,7 +88,8 @@ function devOverrideWarnings(env = process.env) {
     .map((key) => `WARNING: ${key} is set (development-only override; see docs/install/TROUBLESHOOTING.md). Unset it for normal use.`);
 }
 
-async function main(argv = process.argv.slice(2), env = process.env) {
+async function main(argv = process.argv.slice(2), environment = process.env) {
+  const env = withInstallation(environment);
   for (const warning of devOverrideWarnings(env)) process.stderr.write(`${warning}\n`);
   const [name, ...rest] = argv;
   if (!name || name === 'help' || name === '--help' || name === '-h') {
