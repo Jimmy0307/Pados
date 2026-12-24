@@ -6,6 +6,8 @@ own installation is out of the question. The factory therefore keeps a merged, r
 plus the environment's packages. ``.pth`` files are left out: an editable install would point back at the real
 repository. The size and hash of every copied file are kept beside the copy and compared before each run: a damaged
 program or library is copied again instead of being started. On Linux the original directories are mounted read-only at the same paths.
+
+Neither the interpreter nor anything else of the project is started for this (``interpreter.py``).
 """
 from __future__ import annotations
 
@@ -14,16 +16,14 @@ import json
 import os
 import shutil
 import stat
-import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from pados.dev_factory.plan import FactoryError
 from pados.dev_factory.sandbox.base import Toolchain
+from pados.dev_factory.sandbox.interpreter import leads_to_another_computer, locate
 
-_ASK = ("import json,sys,sysconfig;print(json.dumps([sys.base_prefix,sys.prefix,sysconfig.get_path('purelib'),"
-        "sysconfig.get_path('platlib')]))")
 _ALL_CONTAINERS = "S-1-15-2-1"
 # Since Python 3.12.4, mkdir(mode=0o700) on Windows writes an access list naming only the user account, which would lock
 # the container out of its own temporary directories. Inside the container the directory is private anyway.
@@ -38,23 +38,23 @@ _SKIP_BASE = ("site-packages", "__pycache__", "test", "tests", "idlelib", "turtl
 _REPARSE_POINT = 0x400  # symbolic links, junctions and the like
 
 
-def _inspect(python: str) -> tuple[Path, Path, tuple[Path, ...]]:
-    try:
-        done = subprocess.run([python, "-I", "-c", _ASK], capture_output=True, text=True, timeout=60, check=True)
-        base, prefix, pure, plat = (Path(item) for item in json.loads(done.stdout))
-    except (OSError, subprocess.SubprocessError, ValueError):
-        raise FactoryError("PLAN_PYTHON_UNUSABLE") from None
-    return base, prefix, tuple(dict.fromkeys((pure, plat)))
+def _facts(path: Path) -> os.stat_result:
+    """Of the file behind a link, but never of one on another computer."""
+    if leads_to_another_computer(path):
+        raise FactoryError("PLAN_PYTHON_LINKS_OUTSIDE")
+    return os.stat(path)
 
 
-def _key(base: Path, packages: tuple[Path, ...]) -> str:
-    """Changes when the interpreter or any installed file changes."""
-    digest = hashlib.sha256(f"{_FORMAT}|{base}|{(base / 'python.exe').stat().st_mtime_ns}".encode())
-    for root in packages:
+def _key(base: Path, prefix: Path, packages: tuple[Path, ...]) -> str:
+    """Changes when the interpreter, the environment or any installed file or tool changes."""
+    digest = hashlib.sha256(f"{_FORMAT}|{base}|{prefix}|{(base / 'python.exe').stat().st_mtime_ns}".encode())
+    for root in (*packages, prefix / "Scripts"):
+        if leads_to_another_computer(root):
+            raise FactoryError("PLAN_PYTHON_LINKS_OUTSIDE")
         for folder, names, files in os.walk(root):
             names[:] = sorted(name for name in names if name != "__pycache__")
             for name in sorted(files):
-                facts = os.stat(os.path.join(folder, name))
+                facts = _facts(Path(folder) / name)
                 digest.update(f"{folder}|{name}|{facts.st_size}|{facts.st_mtime_ns}\n".encode())
     return digest.hexdigest()[:24]
 
@@ -77,6 +77,8 @@ def _inside(roots: tuple[Path, ...], *patterns: str) -> Callable[[str, list[str]
 def _refuse_way_out(path: Path, allowed: tuple[Path, ...]) -> None:
     facts = os.lstat(path)
     if stat.S_ISLNK(facts.st_mode) or getattr(facts, "st_file_attributes", 0) & _REPARSE_POINT:
+        if leads_to_another_computer(path):
+            raise FactoryError("PLAN_PYTHON_LINKS_OUTSIDE")
         target = path.resolve()
         if not any(target.is_relative_to(root) for root in allowed):
             raise FactoryError("PLAN_PYTHON_LINKS_OUTSIDE")
@@ -85,8 +87,10 @@ def _refuse_way_out(path: Path, allowed: tuple[Path, ...]) -> None:
 def _copy(base: Path, prefix: Path, packages: tuple[Path, ...], target: Path) -> None:
     from pados.dev_factory.sandbox.windows import admit
 
-    roots = (base, prefix, *packages)
+    roots = (base, prefix)
     allowed = tuple(root.resolve() for root in roots)
+    if not all(any(item.resolve().is_relative_to(root) for root in allowed) for item in packages):
+        raise FactoryError("PLAN_PYTHON_LINKS_OUTSIDE")
     target.mkdir(parents=True)
     admit(target, _ALL_CONTAINERS, write=False)
     for item in base.iterdir():
@@ -99,7 +103,7 @@ def _copy(base: Path, prefix: Path, packages: tuple[Path, ...], target: Path) ->
     for root in packages:
         shutil.copytree(root, target / "Lib" / "site-packages", dirs_exist_ok=True, copy_function=shutil.copyfile,
                         ignore=_inside(roots, "__pycache__", "*.pth", "__editable__*"))
-    if (prefix / "Scripts").is_dir():  # native tools; launchers that name the original interpreter do not work inside
+    if os.path.lexists(prefix / "Scripts"):  # native tools; launchers that name the original interpreter do not work inside
         _refuse_way_out(prefix / "Scripts", allowed)
         shutil.copytree(prefix / "Scripts", target / "Scripts", ignore=_inside(roots), copy_function=shutil.copyfile)
     (target / "Lib" / "sitecustomize.py").write_text(_SITE, encoding="utf-8")
@@ -138,15 +142,15 @@ def _put_aside(target: Path) -> None:
     shutil.rmtree(aside, ignore_errors=True)
 
 
-def prepare(python: str, cache: Path) -> Toolchain:
-    base, prefix, packages = _inspect(python)
+def prepare(python: str, cache: Path, *, project: Sequence[Path]) -> Toolchain:
+    """``project``: the folders whose content the project controls. An interpreter from there is refused."""
+    found = locate(python, project)
+    base, prefix, packages = found.base, found.prefix, found.packages
     if any(Path.home().resolve().is_relative_to(root.resolve()) for root in (prefix, base)):
         raise FactoryError("PLAN_PYTHON_EXPOSES_USER_FILES")  # its whole directory is mounted into the sandbox
     if sys.platform != "win32":
-        return Toolchain(python, tuple(dict.fromkeys((prefix, base))))
-    if (base / "Lib" / "site-packages") in packages:  # not a virtual environment: only its own packages exist
-        packages = (base / "Lib" / "site-packages",)
-    target = cache / _key(base, packages)
+        return Toolchain(python, tuple(dict.fromkeys((prefix, base, base.resolve()))), str(found.program))
+    target = cache / _key(base, prefix, packages)
     if target.is_dir() and not _sound(target):
         _put_aside(target)
     if not target.is_dir():
@@ -161,4 +165,4 @@ def prepare(python: str, cache: Path) -> Toolchain:
         except OSError:
             if not target.is_dir():
                 raise FactoryError("TOOLCHAIN_NOT_PREPARED") from None
-    return Toolchain(str(target / "python.exe"), (target,))
+    return Toolchain(str(target / "python.exe"), (target,), str(target / "python.exe"))

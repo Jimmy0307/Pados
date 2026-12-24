@@ -16,21 +16,21 @@ from sqlalchemy import create_engine
 
 from pados.config import Settings, get_settings
 from pados.connectivity.storage import StoreLockTimeout, store_lock
+from pados.enterprise.key_store import DATABASE, InstallationSecrets
 from pados.install import (
     activation,
     backup,
     backup_targets,
     config_edit,
-    credentials,
     data_work,
     database,
     local_postgres,
     update_safety,
 )
 from pados.install.backup_errors import BackupError
-from pados.install.credentials import FileStore
 from pados.install.home import config_file, ensure_layout
 from pados.install.local_postgres import Cluster, Component
+from tests.install.memory_keys import in_memory
 
 BUILT = Path(__file__).resolve().parents[2] / "packages" / "installer" / "build" / "postgres"
 pytestmark = pytest.mark.skipif(os.name != "nt" or not (BUILT / "component.json").is_file(),
@@ -40,22 +40,22 @@ KNOWN = "An older project"
 
 
 @pytest.fixture(scope="module")
-def server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[Cluster, FileStore, int]]:
+def server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[Cluster, InstallationSecrets, int]]:
     home = tmp_path_factory.mktemp("update")
     ensure_layout(home)
-    cluster, store = Cluster(home, Component(BUILT)), credentials.file_store(home)
+    cluster, store = Cluster(home, Component(BUILT)), in_memory(home)
     cluster.create(store, local_postgres.free_port())
     yield cluster, store, cluster.start(0)
     cluster.stop()
 
 
 @pytest.fixture
-def old(server: tuple[Cluster, FileStore, int], request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[Settings]:
+def old(server: tuple[Cluster, InstallationSecrets, int], request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[Settings]:
     """A filled installation at older revisions, whose proof database does not have a schema yet."""
     cluster, store, port = server
     name = f"pados_t{abs(hash(request.node.name)) % 10**8}"
     values = {"PADOS_HOME": str(cluster.home), "PADOS_CONFIG_FILE": str(config_file(cluster.home)), "PADOS_DB_HOST": "127.0.0.1",
-              "PADOS_DB_PORT": str(port), "PADOS_DB_USER": "pados", "PADOS_DB_PASSWORD": store.get(credentials.DATABASE) or "",
+              "PADOS_DB_PORT": str(port), "PADOS_DB_USER": "pados", "PADOS_DB_PASSWORD": store.get(DATABASE) or "",
               "PADOS_DB_NAME": name, "PADOS_OPERATIONAL_DATABASE_NAME": name, "PADOS_CORPUS_DATABASE_NAME": f"{name}_corpus",
               "PADOS_PRODUCT_DATABASE_NAME": f"{name}_proof", "PADOS_ARTIFACT_ROOT": str(cluster.home / "data" / "artifacts"),
               "PADOS_PRODUCT_WORKSPACE_ROOT": "", "PADOS_PRODUCT_OBJECT_ROOT": "", "PADOS_API_PORT": str(local_postgres.free_port()),

@@ -246,6 +246,7 @@ def test_projects_that_were_not_reached_in_time_are_named(desk: Desk, ask: Any, 
 # --- routes -----------------------------------------------------------------------------------------------------------
 def test_the_routes(desk: Desk, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PADOS_HOME", str(tmp_path))
+    monkeypatch.setenv("PADOS_CONFIG_FILE", str(tmp_path / "pados.env"))
     app = FastAPI()
 
     @contextmanager

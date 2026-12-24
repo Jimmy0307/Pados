@@ -15,10 +15,9 @@ authority. Core is not expanded further.
 
 Capabilities become governed, replaceable, measurable extensions around the frozen authority layer.
 
-- Capability Pack V1 (schema `pados.capability.pack.v1`): a versioned packaging and registration convention over the
-  existing Capability Fabric, not a new authority
-  (`docs/superpowers/specs/2026-10-31-capability-pack-v1-design.md`)
-- Structured Problem Solving reference pack, with 8D as the first profile
+- Kinds of work: how a pack offers an ability (`docs/product/WORK_KINDS.md`). They replaced the Capability Pack V1 format,
+  which stays in the code for its tests only (`docs/architecture/UNREACHED_MODULES.md`)
+- Structured problem solving reports: 8D and A3
 - Research campaigns with the user's own documents (`docs/product/SCHEDULES_AND_RESEARCH.md`). Not included: an external AI
   Scientist runtime (draft PR #17, not validated) and running experiment code, which needs its own sandbox and approval
 
@@ -87,7 +86,7 @@ supervised, non-sensitive use only (`docs/releases/PADOS_RC2_LOCAL_DOGFOOD_V1/DO
 - Embedding and reranker capabilities: EXPERIMENTAL in PR #24. Pinned local FastEmbed/ONNX models are
   live-validated on Windows and VMware Linux on a synthetic corpus. Rerank stays SHADOW. Next: subprocess
   isolation (DI-1), an embedding cache when measured need appears (DI-3), and a real-corpus evaluation (DI-7).
-- Capability Packs (Pack V1 is the current phase; see above) and deterministic algorithm integrations
+- More kinds of work (see above) and deterministic algorithm integrations
 - Governed Skills and MCP: registration, review and authorization are in place (`docs/capability/MCP_SKILLS_AND_RUNTIMES.md`).
   Next: MCP calls and skills as steps of a longer plan, network isolation of MCP servers, inbound HTTP.
 - Office and engineering adapters, including CAD capability evaluation

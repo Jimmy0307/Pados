@@ -109,7 +109,7 @@ def _never(_host: str, _port: int) -> Callable[[str], bytes]:
 
 
 def _settings(**values: Any) -> SimpleNamespace:
-    base = {"chat_provider": "", "fast_provider": "", "executor_provider": "", "embed_provider": "mock",
+    base = {"chat_provider": "", "fast_provider": "", "executor_provider": "",
             "ollama_base_url": "http://127.0.0.1:11434"}
     return SimpleNamespace(**{**base, **values})
 
@@ -246,7 +246,7 @@ def _app_settings(tmp_path: Path, **values: Any) -> SimpleNamespace:
             "remote_config": "", "compute_nodes_config": "", "connectivity_config": "", "storage_policy_path": "",
             "db_name": "pados_ops", "operational_database_name": "", "corpus_database_name": "",
             "product_database_name": "", "chat_provider": "", "fast_provider": "", "executor_provider": "",
-            "embed_provider": "mock", "ollama_base_url": "http://127.0.0.1:11434"}
+            "ollama_base_url": "http://127.0.0.1:11434"}
     return SimpleNamespace(**{**base, **values})
 
 

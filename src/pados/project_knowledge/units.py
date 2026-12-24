@@ -1,15 +1,17 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """A unit: a piece of a document that a person can find again in the original file.
 
-``anchor`` is structured data for one of six kinds: ``page`` (PDF, OCR), ``lines`` (text, Markdown, HTML source),
+``anchor`` is structured data for one of seven kinds: ``page`` (PDF, OCR), ``lines`` (text, Markdown, HTML source),
 ``blocks`` (Word paragraphs and tables), ``slide`` (PowerPoint; ``part`` is ``notes`` for the speaker
-notes), ``cells`` (spreadsheet or CSV range) and ``json`` (path). ``anchor_label`` turns it into the short text shown next to a quotation.
+notes), ``cells`` (spreadsheet or CSV range), ``json`` (path) and ``drawing`` (``part``; for ``texts`` the place, layer and handles). ``anchor_label`` turns it into the short text shown next to a quotation.
 """
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any
+
+from pados.work_kinds.contract import drawing_label
 
 UNIT_CHARS = 1500  # below the 1800-character chunk size, so an ordinary unit is one chunk with one exact anchor
 
@@ -21,7 +23,7 @@ class Unit:
     section: str | None = None
     # What a tool needs to read the part exactly as it is in the file, because ``text`` is made for people and search.
     # ``cells``: ``pados.work_kinds.cells.cells_source``. ``lines`` of text and Markdown: how many empty lines stand before
-    # ``text``. None: the format has nothing of the kind, or the document is too long for a tool.
+    # ``text``. ``drawing``: ``pados.work_kinds.records``. None: the format has nothing of the kind, or the document is too long for a tool.
     source: Any = None
 
 
@@ -61,6 +63,8 @@ def anchor_label(anchor: dict[str, Any]) -> str:
         return f"{sheet}{first}" if last in ("", first) else f"{sheet}{first}:{last}"
     if kind == "json":
         return str(anchor["path"])
+    if kind == "drawing":
+        return drawing_label(anchor)
     first, last = (("line_start", "line_end") if kind == "lines" else ("block_start", "block_end"))
     start, end = anchor[first], anchor[last]
     name = "L" if kind == "lines" else "block "

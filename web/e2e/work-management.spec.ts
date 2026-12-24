@@ -23,7 +23,7 @@ const factory = { kind: "FACTORY", id: "20261223-0a1b2c3d", status: "WAITING_FOR
 const decisions = [
   { id: `approval:${approvalId}`, kind: "PLAN", where: "CONTROL_CENTER", project_id: projectId, project_name: "示範專案", goal_id: goalId, approval_id: approvalId, version: 1, title: "整理使用手冊的計畫", evidence: { steps: [{ sequence: 1, task_id: "t", title: "檢查首頁", work_kind: "CHECK_LINKS" }], left_out: [], request_text: "整理使用手冊" } },
   { id: "approval:r", kind: "RESULT", where: "SECURITY_KEY", project_id: projectId, project_name: "示範專案", goal_id: null, approval_id: "r", title: "結果待接受", evidence: { verification_status: "PASSED" } },
-  { id: "factory:x", kind: "FACTORY", where: "TERMINAL", project_id: null, project_name: "repo", goal_id: null, approval_id: null, title: "Go on?", commands: factory.decisions[0].commands, evidence: { task_id: "t1" } },
+  { id: "factory:x", kind: "FACTORY", where: "TERMINAL", project_id: null, project_name: "repo", goal_id: null, approval_id: null, title: "Go on?", commands: factory.decisions[0].commands, evidence: { task_id: "t1", started_from: "ISSUE" } },
 ];
 const setting = (key: string, value: unknown, change: Row = {}): Row => ({ key, value, source: "DEFAULT", editable: false, after_restart: null, minimum: null, maximum: null, choices: null, ...change });
 
@@ -184,6 +184,8 @@ test("each decision leads to the place that may make it", async ({ page }) => {
   await expect(item("SECURITY_KEY").getByRole("button", { name: /接受|拒絕/ })).toHaveCount(0);
   await expect(item("TERMINAL")).toContainText("pados factory decide 20261223-0a1b2c3d abc RETRY");
   await expect(item("TERMINAL").getByRole("button")).toHaveCount(0);
+  await expect(item("TERMINAL").getByTestId("decision-origin")).toContainText("GitHub issue");
+  await expect(page.getByTestId("decision-origin")).toHaveCount(1);  // only the one whose plan came from an issue
   page.once("dialog", (dialog) => void dialog.dismiss());
   await item("CONTROL_CENTER").getByRole("button", { name: "核准", exact: true }).click();
   expect(backend.sent).toHaveLength(0);

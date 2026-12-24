@@ -352,8 +352,8 @@ run from the program folder or from the runtime in the data folder (not while an
 `guard.ps1` looks whether anything still runs there or with the data, and the setup goes on only if nothing does. Outside the user profile it also checks the owners and rights of all folders above. The uninstaller deletes only what the setup made, and data only on request. Neither the setup nor
 the programs are signed by PADOS. Signing needs a certificate of the owner and is not part of the build.
 
-**Credentials** (`pados.install.credentials`). Windows Credential Manager, or libsecret, or an owner-only file. Entries belong to one
-PADOS_HOME. The configuration refers to them as `secretref://os/<name>`. Environment variables come first, except for the password
+**Passwords and keys** (`pados.enterprise.key_store`, [OS_KEY_STORE.md](../security/OS_KEY_STORE.md)). Windows Credential Manager, or the
+Secret Service of a Linux desktop. Entries belong to one PADOS_HOME. The configuration refers to the password as `secretref://os/database`. Environment variables come first, except for the password
 of the private database.
 
 **Folder names.** Everything uses UTF-16 paths except PostgreSQL, which reads them in the code page of Windows. `usable_path`

@@ -1,4 +1,3 @@
-import shutil
 
 import pytest
 from pytest import MonkeyPatch
@@ -35,7 +34,7 @@ def test_native_doctor_does_not_require_docker(monkeypatch: MonkeyPatch) -> None
     _isolated_doctor_env(monkeypatch)
     get_settings.cache_clear()
     monkeypatch.setenv("PADOS_RUNTIME_MODE", "native")
-    monkeypatch.setattr(shutil, "which", lambda command: None)
+    monkeypatch.setattr(cli_main, "find_program", lambda command: None)
     monkeypatch.setattr(cli_main, "check_database", lambda settings: {"status": "ok", "pgvector": "true"})
     monkeypatch.setattr(cli_main, "_check_migrations", lambda settings: {"status": "ok"})
 
@@ -51,7 +50,7 @@ def test_docker_doctor_requires_docker_when_docker_mode(monkeypatch: MonkeyPatch
     _isolated_doctor_env(monkeypatch)
     get_settings.cache_clear()
     monkeypatch.setenv("PADOS_RUNTIME_MODE", "docker")
-    monkeypatch.setattr(shutil, "which", lambda command: None)
+    monkeypatch.setattr(cli_main, "find_program", lambda command: None)
     monkeypatch.setattr(cli_main, "check_database", lambda settings: {"status": "ok", "pgvector": "true"})
     monkeypatch.setattr(cli_main, "_check_migrations", lambda settings: {"status": "ok"})
 
@@ -67,7 +66,7 @@ def test_doctor_fails_when_pgvector_missing(monkeypatch: MonkeyPatch) -> None:
     _isolated_doctor_env(monkeypatch)
     get_settings.cache_clear()
     monkeypatch.setenv("PADOS_RUNTIME_MODE", "native")
-    monkeypatch.setattr(shutil, "which", lambda command: None)
+    monkeypatch.setattr(cli_main, "find_program", lambda command: None)
     monkeypatch.setattr(cli_main, "check_database", lambda settings: {"status": "ok", "pgvector": "false"})
     monkeypatch.setattr(cli_main, "_check_migrations", lambda settings: {"status": "ok"})
 

@@ -80,13 +80,6 @@ def _update_backups(root: Path) -> Path:
     return root / update_safety.FOLDER
 
 
-def _credential_files(root: Path) -> Path:
-    from pados.install import credentials
-
-    credentials.file_store(root).set(credentials.DATABASE, "synthetic-value")
-    return root / "config" / "credentials"
-
-
 def _release(root: Path) -> Path:
     from pados.release.staging import stage_release
 
@@ -146,7 +139,7 @@ def _temporary(root: Path) -> Path:
 
 
 PLACES: tuple[Callable[[Path], Path], ...] = (
-    _backup_target, _backup_set, _update_backups, _credential_files, _release, _durable, _knowledge, _remote_ledger, _remote_document, _agent_keys, _temporary)
+    _backup_target, _backup_set, _update_backups, _release, _durable, _knowledge, _remote_ledger, _remote_document, _agent_keys, _temporary)
 
 
 @WINDOWS_ONLY
@@ -259,7 +252,8 @@ def test_no_other_code_makes_a_folder_with_mode_0700() -> None:
 def test_a_new_use_of_a_temporary_folder_is_looked_at() -> None:
     """``tempfile`` makes folders with mode 0700. That is right only for what the same run removes again."""
     removed_by_the_same_run = {
-        "dev_factory/agents.py", "dev_factory/cli.py", "dev_factory/pull_request.py", "dev_factory/sandbox/linux.py",
+        "dev_factory/agents.py", "dev_factory/cli.py", "dev_factory/github_issue.py", "dev_factory/project_checks/sandboxed.py",
+        "dev_factory/pull_request.py", "dev_factory/sandbox/linux.py",
         "dev_factory/sandbox/windows.py", "factory_desk/plans.py", "identity/private_folders.py", "install/backup_targets.py",
         "mcp_gateway/containment.py", "packs/document_intelligence/materialize.py", "product_loop/codex_provider.py",
         "release/package.py", "sandbox/adapter.py"}

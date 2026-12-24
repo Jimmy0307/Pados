@@ -105,13 +105,16 @@ The password of the private database, the control token and the keys that you st
 account. A program that runs under your account can read them, as with every program that uses this store.
 
 ```
-pados secret set OPENAI_API_KEY       asks for the value; it is not shown
-pados secret list                     names only
-pados secret rotate database          a new password for the private database
-pados secret remove OPENAI_API_KEY
+pados provider-key set OPENAI_API_KEY --for https://api.openai.com    asks for the key twice; it is not shown
+pados provider-key list                                               names, addresses and times only
+pados provider-key delete OPENAI_API_KEY
+pados secret rotate database                                          a new password for the private database
+pados secret rotate control-token                                     a new control token
 ```
 
-An environment variable with the same name still comes first.
+A key goes only to the address you saved it for. An environment variable with the same name still comes first. The keys belong to this
+installation: they go when you uninstall PADOS and choose to delete the data, and stay when you keep the data. More:
+[OS_KEY_STORE.md](../security/OS_KEY_STORE.md).
 
 ## Approve results with this computer's Windows Hello
 

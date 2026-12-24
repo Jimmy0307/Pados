@@ -11,7 +11,8 @@ digest with the recorded one.
   4. a data summary of the CSV gives statistics and charts without any script
   5. the Markdown document becomes Word, slides and Excel; with ``--office`` LibreOffice (soffice) opens all three
   6. exact quotes from both documents
-  7. with ``--playwright``: web/e2e/kinds-live.spec.ts does the summary and the Word file by hand in a browser
+  7. two versions of a DXF drawing (Big5 texts): found by the search, reported, compared and quoted; a DWG is refused
+  8. with ``--playwright``: web/e2e/kinds-live.spec.ts does the summary, the Word file and a drawing by hand in a browser
 
 Evidence: ``<out>/KINDS_E2E_RESULT.json`` and the files in ``<out>/files``. Exit 0 only when no step FAILED. Loopback only.
 """
@@ -23,6 +24,7 @@ import csv
 import hashlib
 import http.client
 import io
+import itertools
 import json
 import os
 import re
@@ -72,6 +74,35 @@ NOTES = ('<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/200
          'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:nvSpPr><p:nvPr>'
          '<p:ph type="body"/></p:nvPr></p:nvSpPr><p:txBody><a:p><a:r><a:t>Mention the kestrelnote budget.</a:t></a:r></a:p>'
          "</p:txBody></p:sp></p:spTree></p:cSld></p:notes>")
+
+
+def drawing(title: str, override: str, bolts: int) -> bytes:
+    """A plate with bolts, a title block, one dimension with an overridden text and a 3D solid, as AutoCAD 2000 with Big5."""
+    def entity(kind: str, handle: str, layer: str, *tags: tuple[int, object]) -> list[tuple[int, object]]:
+        return [(0, kind), (5, handle), (8, layer), *tags]
+
+    def at(x: float, y: float, code: int = 10) -> list[tuple[int, object]]:
+        return [(code, x), (code + 10, y), (code + 20, 0)]
+
+    def attribute(handle: str, tag: str, value: str) -> list[tuple[int, object]]:
+        return entity("ATTRIB", handle, "TITLE", *at(60, -30), (40, 3), (1, value), (2, tag), (70, 0))
+
+    corners = [(0, 0), (120, 0), (120, 60), (0, 60), (0, 0)]
+    rows: list[tuple[int, object]] = [
+        (0, "SECTION"), (2, "HEADER"), (9, "$ACADVER"), (1, "AC1015"), (9, "$DWGCODEPAGE"), (3, "ANSI_950"), (9, "$INSUNITS"), (70, 4), (0, "ENDSEC"),
+        (0, "SECTION"), (2, "BLOCKS"), (0, "BLOCK"), (8, "0"), (2, "BOLT_M8"), (70, 0), *at(0, 0), *entity("CIRCLE", "20", "0", *at(0, 0), (40, 4)),
+        (0, "ENDBLK"), (0, "BLOCK"), (8, "0"), (2, "TITLE"), (70, 0), *at(0, 0), (0, "ENDBLK"), (0, "ENDSEC"), (0, "SECTION"), (2, "ENTITIES")]
+    for number, (start, end) in enumerate(itertools.pairwise(corners)):
+        rows += entity("LINE", f"A{number}", "OUTLINE", *at(*start), *at(*end, 11))
+    for number in range(bolts):
+        rows += entity("INSERT", f"B{number}", "PARTS", (2, "BOLT_M8"), *at(15 + 30 * number, 30))
+    # What another state of a dynamic block leaves in the file: a bolt that is switched off, and is no part.
+    rows += entity("INSERT", "BF", "PARTS", (60, 1), (2, "BOLT_M8"), *at(900, 900))
+    rows += [*entity("INSERT", "C0", "TITLE", (66, 1), (2, "TITLE"), *at(60, -30)), *attribute("C1", "DRAWING_NO", "P-100"),
+             *attribute("C2", "圖名", title), (0, "SEQEND"), *entity("TEXT", "D0", "NOTES", *at(0, -12), (40, 4), (1, "未注公差 %%p0.1 heronword")),
+             *entity("DIMENSION", "E0", "DIM", *at(0, 70), *at(0, 60, 13), *at(120, 60, 14), (70, 32), (42, 120.0), (1, override)),
+             *entity("3DSOLID", "F0", "OUTLINE", (70, 1)), (0, "ENDSEC"), (0, "EOF")]
+    return "".join(f"{code:3}\r\n{value}\r\n" for code, value in rows).encode("cp950")
 
 
 def deck() -> bytes:
@@ -271,21 +302,55 @@ def closing(run: dogfood.Run, runner: Runner) -> None:
                closed=closed[0], files=sorted(kept), submit_refused=submitted, next_run=end)
 
 
+def drawings(run: dogfood.Run, runner: Runner) -> None:
+    outcome = runner.upload("plate.dxf", drawing("底板", "120 H7", 4))
+    second = runner.source.finished(runner.source.upload("plate.dxf", drawing("底板 B", "121 H7", 3), document_id=runner.documents["plate.dxf"]))
+    hits = runner.source.search("heronword")["results"]
+    refused = {name: runner.source.finished(runner.source.upload(name, b"AC1032\0\0")).get("error_code") for name in ("a.dwg", "a.step", "b.dxf")}
+    run.record("drawings_are_imported_found_and_dwg_is_refused", outcome == "SUCCEEDED" and second.get("outcome") == "NEW_VERSION"
+               and [hit["anchor_label"] for hit in hits][:1] == ["model space, layer NOTES, handle D0"]
+               and list(refused.values()) == ["KNOWLEDGE_DWG_NOT_READ", "KNOWLEDGE_STEP_NOT_READ", "KNOWLEDGE_DWG_NOT_READ"],
+               imported=outcome, second=second.get("outcome"), warnings=second.get("warnings"), found_at=[hit["anchor_label"] for hit in hits], refused=refused)
+    old = runner.ref("plate.dxf")
+    new = [{**old[0], "version": 2}]
+    gate, status, files = runner.make("DRAWING_REPORT", {"drawing": old, "language": "zh"})
+    report, picture = files.get("report.md", b"").decode("utf-8"), files.get("preview.svg", b"")
+    parts = list(csv.DictReader(io.StringIO(files.get("parts.csv", b"").decode("utf-8-sig"), newline="")))
+    result = json.loads(files.get("result.json", b"{}"))
+    run.record("a_drawing_report_with_parts_and_preview", gate and status == "COMPLETED" and len(files) == 6
+               and all(words in report for words in ("底板", "120 H7", "公釐", "3DSOLID", "設為隱藏的物件", hashlib.sha256(drawing("底板", "120 H7", 4)).hexdigest()))
+               and {row["block"]: row["quantity_model_space"] for row in parts} == {"BOLT_M8": "4", "TITLE": "1"}
+               and result["extents"]["calculated"][:3] == [0, -30, 120] and not re.search(rb"<script|href|\son\w+=", picture),
+               status=status, files=sorted(files), parts=parts, extents=result.get("extents"))
+    gate, status, files = runner.make("DRAWING_COMPARE", {"before": old, "after": new, "language": "en"})
+    changes = json.loads(files.get("result.json", b"{}")).get("changes", {})
+    run.record("two_versions_of_a_drawing_are_compared", gate and status == "COMPLETED"
+               and {name: len(rows) for name, rows in changes.items() if rows} == {"layers": 1, "texts": 1, "dimensions": 1, "blocks": 1, "parts": 3, "types": 1}
+               and "No difference in these fields." in files["comparison.md"].decode("utf-8"),
+               status=status, files=sorted(files), changes=changes)
+    gate, status, files = runner.make("QUOTE_REPORT", {"documents": old, "terms": "未注公差", "language": "zh"})
+    run.record("the_text_of_a_drawing_is_quoted_with_its_place", gate and status == "COMPLETED"
+               and "model space, layer NOTES, handle D0" in files.get("quotes.md", b"").decode("utf-8"), status=status, files=sorted(files))
+
+
 def playwright(ctx: identity.Context, args: argparse.Namespace, project_name: str) -> None:
     evidence = args.evidence.resolve()
     evidence.mkdir(parents=True, exist_ok=True)
+    by_hand = [ctx.run.out / name for name in ("底座.dxf", "底座-2.dxf")]
+    for path, made in zip(by_hand, (drawing("底座", "120 G6", 3), drawing("底座 C", "120 G6", 2)), strict=True):
+        path.write_bytes(made)
     env = {k: v for k, v in os.environ.items() if not k.startswith("PADOS_")}
     env.update({"PADOS_WEB_PORT": str(args.web_port), "PADOS_WEB_BACKEND_URL": f"http://127.0.0.1:{ctx.api_port}",
                 "PADOS_E2E_KINDS_LIVE": "1", "PADOS_E2E_PYTHON": sys.executable,
                 "PADOS_E2E_API_URL": f"http://127.0.0.1:{ctx.api_port}",
                 "PADOS_E2E_TOKEN_FILE": str(ctx.root / "runtime" / "local" / "control.token"),
-                "PADOS_E2E_PROJECT_NAME": project_name, "PADOS_E2E_EVIDENCE_DIR": str(evidence), "PYTHONUTF8": "1"})
+                "PADOS_E2E_PROJECT_NAME": project_name, "PADOS_E2E_DRAWINGS": os.pathsep.join(map(str, by_hand)), "PADOS_E2E_EVIDENCE_DIR": str(evidence), "PYTHONUTF8": "1"})
     result = subprocess.run(["npx", "playwright", "test", SPEC, "--reporter=list", "--workers=1", "--output",
                              str(ctx.run.out / "playwright")], cwd=work_e2e.REPO / "web", env=env, capture_output=True, text=True,
                             encoding="utf-8", errors="replace", timeout=900, shell=os.name == "nt")
     (ctx.run.out / "playwright.log").write_text(f"exit={result.returncode}\n{result.stdout}\n{result.stderr}", encoding="utf-8")
     summary_lines = [line.strip() for line in result.stdout.splitlines() if re.search(r"\d+ (passed|failed|skipped)", line)]
-    ctx.run.record("playwright_kinds", result.returncode == 0 and any("1 passed" in line for line in summary_lines),
+    ctx.run.record("playwright_kinds", result.returncode == 0 and any("2 passed" in line for line in summary_lines),
                    exit=result.returncode, summary=summary_lines)
 
 
@@ -309,6 +374,7 @@ def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[s
         quotes(run, runner)
         exact_cells(run, runner)
         merged_cells(run, runner)
+        drawings(run, runner)
         closing(run, runner)
         if args.playwright:
             playwright(ctx, args, name)

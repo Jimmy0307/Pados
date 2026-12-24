@@ -20,6 +20,7 @@ from pados.exclusive_inference import control, inventory, session
 from pados.exclusive_inference.config import ExclusiveConfig, ExclusiveError, load_config
 from pados.exclusive_inference.control import StateStore
 from pados.exclusive_inference.inventory import ProcessFact, protection
+from pados.runtime_plane.process_start import process_start
 
 INTERPRETER = getattr(sys, "_base_executable", None) or sys.executable
 FAKE_SERVER = """
@@ -48,7 +49,7 @@ HTTPServer(("127.0.0.1", port), Handler).serve_forever()
 
 
 def _fact(process: psutil.Process, **change: Any) -> ProcessFact:
-    fact = ProcessFact(process.pid, process.create_time(), process.name(), process.exe(), 10, False, False, None)
+    fact = ProcessFact(process.pid, process_start(process), process.name(), process.exe(), 10, False, False, None)
     return replace(fact, **change)
 
 
@@ -76,7 +77,7 @@ def config(tmp_path: Path) -> ExclusiveConfig:
 
 
 def _open(config: ExclusiveConfig, store: StateStore, tmp_path: Path, mode: str = "ok",
-          **served: Any) -> session.ExclusiveSession:
+          claim: Any = None, **served: Any) -> session.ExclusiveSession:
     script = tmp_path / "fake_server.py"
     script.write_text(FAKE_SERVER, encoding="utf-8")
 
@@ -85,7 +86,8 @@ def _open(config: ExclusiveConfig, store: StateStore, tmp_path: Path, mode: str 
                                  served.get("model", config.runtime.model), str(served.get("context", 2048)), mode],
                                 **options)
 
-    return session.ExclusiveSession(config, store, approved_plan_id=session.plan(config, store).plan_id, spawn=spawn)
+    return session.ExclusiveSession(config, store, approved_plan_id=session.plan(config, store).plan_id, spawn=spawn,
+                                    claim=claim or (lambda begin: begin()))
 
 
 def _permit(monkeypatch: pytest.MonkeyPatch, *facts: ProcessFact) -> None:
@@ -104,10 +106,29 @@ def test_a_session_pauses_measures_and_puts_everything_back(
         server = psutil.Process(recorded.server_pid)
         measured = session.measure(running)
         assert measured["ok"] is True and measured["generated_tokens_per_second"] == 12.5
-    assert worker.status() != psutil.STATUS_STOPPED and not server.is_running()
+    assert _runs_again(worker) and not server.is_running()
     assert store.load() is None and opened.receipt["restored"] is True
     receipts = list(store.directory.glob("receipt-*.json"))
     assert json.loads(receipts[0].read_text(encoding="utf-8"))["paused"][0]["outcome"] == "RESUMED"
+
+
+def _runs_again(process: psutil.Process) -> bool:
+    """A signal is delivered when the process is next scheduled, so its state can lag behind for a moment."""
+    until = time.monotonic() + 5
+    while process.status() == psutil.STATUS_STOPPED:
+        if time.monotonic() > until:
+            return False
+        time.sleep(0.01)
+    return True
+
+
+def test_a_pause_that_has_not_shown_yet_is_still_taken_back(worker: psutil.Process, monkeypatch: pytest.MonkeyPatch) -> None:
+    item = control._pause(control.Paused(worker.pid, process_start(worker), worker.name(), worker.exe(), "INTENDED"))
+    assert item.outcome == "PAUSED"
+    with monkeypatch.context() as early:  # the state the system still reports right after the pause
+        early.setattr(psutil.Process, "status", lambda _self: psutil.STATUS_RUNNING)
+        assert control._resume(item).outcome == "RESUMED"
+    assert _runs_again(worker)
 
 
 @pytest.mark.parametrize(("mode", "served", "code"), [
@@ -123,7 +144,7 @@ def test_every_failed_start_still_restores(config: ExclusiveConfig, worker: psut
     opened = _open(config, store, tmp_path, mode, **served)
     with pytest.raises(ExclusiveError, match=f"^{code}$"), opened:
         raise AssertionError("never ready")
-    assert worker.status() != psutil.STATUS_STOPPED and store.load() is None
+    assert _runs_again(worker) and store.load() is None
     assert opened.receipt["failure"] == code and opened.receipt["restored"] is True
 
 
@@ -133,7 +154,7 @@ def test_an_error_inside_the_session_restores(config: ExclusiveConfig, worker: p
     _permit(monkeypatch, _fact(worker))
     with pytest.raises(KeyboardInterrupt), _open(config, store, tmp_path):
         raise KeyboardInterrupt
-    assert worker.status() != psutil.STATUS_STOPPED and store.load() is None
+    assert _runs_again(worker) and store.load() is None
 
 
 def test_too_little_memory_never_starts_the_model(config: ExclusiveConfig, tmp_path: Path) -> None:
@@ -152,7 +173,7 @@ def test_a_model_that_does_not_fit_is_refused_and_everything_resumes(
     opened = _open(config.model_copy(update={"ram_margin_mib": 1_000_000}), store, tmp_path)
     with pytest.raises(ExclusiveError, match="^MODEL_DOES_NOT_FIT$"), opened:
         raise AssertionError("never started")
-    assert worker.status() != psutil.STATUS_STOPPED and opened.receipt["server"] == "NOT_STARTED"
+    assert _runs_again(worker) and opened.receipt["server"] == "NOT_STARTED"
     assert opened.receipt["memory_estimate"]["fits"] is False and opened.receipt["restored"] is True
 
 
@@ -165,7 +186,7 @@ def test_a_crashed_session_is_restored_from_its_record(worker: psutil.Process, t
         session.recover(store)  # its owner (this process) is alive
     store.save(replace(state, owner_created=1.0))  # the owner died; its pid belongs to someone else now
     assert session.recover(store)["status"] == "RESTORED"
-    assert worker.status() != psutil.STATUS_STOPPED and store.load() is None
+    assert _runs_again(worker) and store.load() is None
 
 
 def test_a_crash_between_intent_and_pause_is_recoverable(worker: psutil.Process, tmp_path: Path) -> None:
@@ -180,9 +201,9 @@ def test_a_crash_between_intent_and_pause_is_recoverable(worker: psutil.Process,
 
 def test_a_reused_pid_is_never_touched(worker: psutil.Process, tmp_path: Path) -> None:
     store = StateStore(tmp_path / "state")
-    state = control.pause_all(store, store.begin(), [_fact(worker, created=worker.create_time() - 60)])
+    state = control.pause_all(store, store.begin(), [_fact(worker, created=process_start(worker) - 60)])
     assert state.paused[0].outcome == "GONE" and worker.status() != psutil.STATUS_STOPPED
-    stopped = control.stop_server(replace(state, server_pid=worker.pid, server_created=worker.create_time() - 60))
+    stopped = control.stop_server(replace(state, server_pid=worker.pid, server_created=process_start(worker) - 60))
     assert stopped == "ALREADY_GONE" and worker.is_running()
 
 
@@ -290,7 +311,7 @@ def test_an_interruption_while_pausing_resumes_what_was_already_paused(
     monkeypatch.setattr(control, "_pause", interrupted)
     with pytest.raises(KeyboardInterrupt), _open(config, store, tmp_path):
         raise AssertionError("never started")
-    assert worker.status() != psutil.STATUS_STOPPED and store.load() is None
+    assert _runs_again(worker) and store.load() is None
 
 
 def test_a_server_whose_pid_was_never_recorded_is_still_ended(
@@ -337,7 +358,7 @@ def test_a_second_interrupt_while_stopping_still_resumes(
     monkeypatch.setattr(control, "stop_server", interrupted)
     with pytest.raises(KeyboardInterrupt):
         control.restore(store, state)
-    assert worker.status() != psutil.STATUS_STOPPED and store.load() is not None
+    assert _runs_again(worker) and store.load() is not None
 
 
 def test_a_forced_restore_is_not_undone_by_the_old_session(config: ExclusiveConfig, tmp_path: Path) -> None:
@@ -372,3 +393,41 @@ def test_the_server_dies_with_a_killed_session() -> None:
 def test_more_names_are_protected(name: str) -> None:
     facts = {"pid": 900, "name": name, "exe": f"C:\\Apps\\{name}", "username": "me", "create_time": 1.0}
     assert protection(facts, family=frozenset(), user="me", environment={}) == "PROTECTED_PROGRAM"
+
+
+def test_a_session_is_refused_while_a_measurement_runs_and_changes_nothing(
+        config: ExclusiveConfig, worker: psutil.Process, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from pados.runtime_plane import capacity
+    from pados.runtime_plane.reservations import Demand
+
+    settings: Any = SimpleNamespace(providers_setup_path=str(tmp_path / "providers.json"), local_llm_concurrency=1,
+                                    model_queue_length=8, model_queue_wait_seconds=1)
+    store = StateStore(tmp_path / "state")
+    monkeypatch.setattr(capacity, "session_store", lambda: store)
+    _permit(monkeypatch, _fact(worker))
+    book = capacity.reservation_book(settings)
+    opened = _open(config, store, tmp_path, claim=capacity.session_claim(settings))
+    with book.reserve(Demand("ollama-local", "m", "MEASUREMENT", 60.0, exclusive=True)):
+        assert capacity.session_obstacle(settings) == "MEASUREMENT_HOLDS_GPU"
+        with pytest.raises(ExclusiveError, match="^MEASUREMENT_HOLDS_GPU$"), opened:
+            raise AssertionError("never starts")
+        assert store.load() is None and worker.status() != psutil.STATUS_STOPPED and len(book.snapshot()) == 1
+        assert session.plan(config, store, obstacle="MEASUREMENT_HOLDS_GPU").refusals == ("MEASUREMENT_HOLDS_GPU",)
+    assert capacity.session_obstacle(settings) is None
+    with opened:  # the measurement ended
+        assert capacity.exclusive_session_active()
+    book.path.write_text("{", encoding="utf-8")  # nobody knows what runs: refused, and not called a measurement
+    assert capacity.session_obstacle(settings) == "RESERVATION_STORE_UNREADABLE"
+    with pytest.raises(ExclusiveError, match="^RESERVATION_STORE_UNREADABLE$"):
+        capacity.session_claim(settings)(store.begin)
+    assert store.load() is None
+
+
+def test_the_terminal_says_in_both_languages_why_it_waits_for_a_measurement(capsys: pytest.CaptureFixture[str]) -> None:
+    from pados.exclusive_inference import cli
+
+    assert cli._refuse(ExclusiveError("MEASUREMENT_HOLDS_GPU")).exit_code == 1
+    said = capsys.readouterr().err
+    assert "REFUSED MEASUREMENT_HOLDS_GPU" in said and "is being measured" in said and "正在量測" in said

@@ -13,6 +13,7 @@ import psutil  # type: ignore[import-untyped]
 from pados.exclusive_inference.config import program_key, protected_name
 from pados.local_intelligence.benchmark import gpu_compute_apps
 from pados.local_intelligence.probes import CommandNotFound, CommandTimedOut, run_command
+from pados.runtime_plane.process_start import start_or_none
 
 AI_RUNTIMES = frozenset({"ollama.exe", "ollama", "ollama_llama_server.exe", "ollama app.exe", "llama-server.exe",
                          "llama-server", "lm studio.exe", "koboldcpp.exe", "vllm", "text-generation-server"})
@@ -113,8 +114,8 @@ def processes() -> tuple[ProcessFact, ...]:
     except psutil.Error:
         user = None  # then every process counts as another account's
     found = []
-    for process in psutil.process_iter(["pid", "name", "exe", "username", "create_time", "memory_info"]):
-        facts = process.info
+    for process in psutil.process_iter(["pid", "name", "exe", "username", "memory_info"]):
+        facts = {**process.info, "create_time": start_or_none(process)}
         name, memory = str(facts.get("name") or ""), facts.get("memory_info")
         found.append(ProcessFact(
             pid=int(facts["pid"]), created=float(facts.get("create_time") or 0.0), name=name,

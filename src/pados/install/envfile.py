@@ -9,7 +9,7 @@ Credentials are never stored in the file. The database password is named by a Se
 (``PADOS_DB_PASSWORD_REF``):
 
 * ``secretref://env/<NAME>``: the value of environment variable ``NAME`` at launch time (memory only);
-* ``secretref://os/database``: the operating system's credential store of this account (``pados.install.credentials``);
+* ``secretref://os/database``: the operating system's key store of this account (``pados.enterprise.key_store``);
 * ``secretref://libpq/passfile``: libpq resolves it from ``PGPASSFILE`` / the default passfile, or the server
   uses trust/peer authentication. ``PADOS_DB_PASSFILE`` (a path, not a secret) may name the passfile.
 """
@@ -131,11 +131,11 @@ def _resolve_password(environ: MutableMapping[str, str]) -> None:
 
 def _stored_password(environ: Mapping[str, str]) -> str:
     """Empty when it is not there: the server then refuses, and ``pados doctor`` says so."""
-    from pados.install.credentials import DATABASE, CredentialError, store_for
+    from pados.enterprise.key_store import DATABASE, InstallationSecrets, KeyStoreError
 
     try:
-        return store_for(Path(environ["PADOS_HOME"])).get(DATABASE) or ""
-    except (CredentialError, KeyError):
+        return InstallationSecrets(Path(environ["PADOS_HOME"])).get(DATABASE) or ""
+    except (KeyStoreError, KeyError):
         return ""
 
 

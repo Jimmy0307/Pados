@@ -164,7 +164,7 @@ fixed reason word:
 | `OIDC_STATE_INVALID` | The sign-in took more than 10 minutes, was finished in another browser, or was replayed |
 | `OIDC_PROVIDER_ERROR` | The provider refused (consent denied, wrong redirect URI or client credential) |
 | `OIDC_PROVIDER_UNAVAILABLE` | Discovery or the JWKS could not be fetched, or the discovery issuer did not match |
-| `OIDC_CLIENT_CREDENTIAL_UNAVAILABLE` | The `client_secret_env` variable is not set for `pados serve` |
+| `OIDC_CLIENT_CREDENTIAL_UNAVAILABLE` | The `client_secret_env` variable is not set for `pados serve`, and no key is saved under its name for exactly this issuer (`pados provider-key set NAME --issuer ISSUER`, see [OS_KEY_STORE.md](../security/OS_KEY_STORE.md)) |
 | `OIDC_TOKEN_INVALID` | The ID token failed a check (issuer, audience, time, nonce, signature, tenant) |
 | `SSO_IDENTITY_NOT_BOUND` | No actor binding for this `(issuer, subject)` |
 

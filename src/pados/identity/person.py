@@ -29,6 +29,10 @@ def _at_terminal() -> bool:
         return False
 
 
+def at_terminal() -> bool:
+    return _at_terminal()
+
+
 def _typed(prompt: str) -> str:
     if sys.platform == "win32":
         return windows_account.read_console_line(prompt, MAX_TYPED)

@@ -198,13 +198,13 @@ def cmd_update_data(args: argparse.Namespace) -> int:
 
 
 def cmd_control_token(args: argparse.Namespace) -> int:
+    from pados.enterprise.key_store import KeyStoreError
     from pados.install import control_token
-    from pados.install.credentials import CredentialError
 
     try:
         _emit({"ok": True, "store": control_token.rotate(_bootstrapped(args)[0])})
         return 0
-    except CredentialError as exc:
+    except KeyStoreError as exc:
         raise InstallCommandError(exc.code, "The control token could not be stored.") from None
 
 
@@ -232,7 +232,7 @@ def cmd_postgres(args: argparse.Namespace) -> int:
     try:
         _emit({"ok": True, **postgres_cli.run(args.action, _home(args.home), args.user)})
         return 0
-    except (postgres_cli.PostgresError, postgres_cli.CredentialError) as exc:
+    except (postgres_cli.PostgresError, postgres_cli.KeyStoreError) as exc:
         raise InstallCommandError(exc.code, postgres_cli.message(exc)) from None
 
 

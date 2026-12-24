@@ -8,6 +8,7 @@ Evidence is `file:line` on branch `agent/security-hardening-v1`, base `973957e`;
   `runtime/artifacts/reports/security-hardening-v1/logs/hardening_tests_before_fixes.log`.
 - **REQUIRED_FOR_\<agent\>**: a control the named workstream must deliver. The acceptance test is the
   check the integrator runs after merging.
+- **NOT_IN_USE**: the control and its test exist, but no part of PADOS that runs reaches the module.
 - **ACCEPTED_RISK**: residual risk accepted for this release, with the rationale.
 
 Test file abbreviations (all under `tests/security/`): **R** `test_hardening_remote.py`, **S**
@@ -62,8 +63,8 @@ Test file abbreviations (all under `tests/security/`): **R** `test_hardening_rem
 | SH-N07 | Credential echo into evidence; probe DoS | Bounded, credential-free error codes; bounded log reason | `compute_node/registry.py:172-179`, `compute_node/registry.py:284-287` | N::test_node_error_detail_cannot_plant_credentials_or_break_probes, N::test_long_node_health_reason_does_not_crash_probe_or_routing | FIXED (F-24) |
 | SH-N08 | Credential in probe files or receipts | Receipts carry `credential_ref` only; probe evidence has no secret | `compute_node/receipts.py:36`, `compute_node/registry.py:224-233` | N::test_probe_evidence_and_receipts_carry_refs_not_credentials | VERIFIED |
 | SH-N09 | Plaintext node credential in config | SecretRef required; `extra="forbid"` | `compute_node/config.py:38-42`, `compute_node/config.py:86-91` | N::test_node_config_refuses_plaintext_credentials | VERIFIED |
-| SH-N10 | Sniffed Bearer defeats HMAC identity; descriptor not MAC-bound | Separate HKDF keys for sign-in and proof, versioned, no fallback. Missing: a MAC over the response body, https for non-loopback | `compute_node/identity.py:67` | tests/security/test_node_key_separation.py | PARTIAL (F-04 fixed; descriptor MAC open) |
-| SH-N11 | Stale node shown with its last `state` | Projection and clients render `stale: true` as UNKNOWN, never ONLINE | `compute_node/visibility.py:34` | Acceptance: Mission Control renders a stale ONLINE probe as UNKNOWN | REQUIRED_FOR_CONNECTIVITY |
+| SH-N10 | Sniffed Bearer defeats HMAC identity; descriptor not MAC-bound | Separate HKDF keys for sign-in and proof, versioned, no fallback. Between PADOS and the node, off loopback only https: a node does not start without a certificate, and PADOS sends nothing to it over plain http. Devices added with a join code are pinned to the certificate that the code names. A registration written by hand without `tls_certificate` accepts any certificate that the authorities of this computer's system vouch for; `pados node list` names it `NOT_PINNED` (checked 2026-12-24). Missing: a MAC over the response body, so on loopback http, on an unpinned connection, or behind a certificate key that was copied, the descriptor is not bound to the proof. Not covered: the way from a node to its own model server. A server on another computer of the local network may be plain http (`compute_node/config.py:39`), and then prompts and answers can be read there | `compute_node/identity.py:67`, `compute_node/config.py:209`, `compute_node/transport.py:114`, `compute_node/transport.py:124` | tests/security/test_node_key_separation.py; tests/compute_node/test_node_enrolment.py::test_plain_http_is_for_this_computer_only, ::test_a_listener_beyond_this_computer_needs_tls_and_a_named_private_address, ::test_another_certificate_at_the_address_is_refused_before_the_credential, ::test_the_list_names_a_device_without_a_pinned_certificate | PARTIAL (F-04 and https fixed; descriptor MAC open) |
+| SH-N11 | Stale node shown with its last `state` | The projection itself gives the state UNKNOWN when the last check is too old, with no load and no model called available; the overview and the Remote console show that. The Devices page and `pados node list` call it STALE | `compute_node/visibility.py:59`, `web/src/status-label.tsx` | N::test_old_probe_is_flagged_stale, N::test_an_old_probe_makes_no_statement_about_models_load_or_the_reason; web/src/compute-nodes-panel.test.ts; web/src/remote-console.test.ts | FIXED (2026-12-24) |
 | SH-N12 | Link-local metadata endpoint registered | Operator-authored registry; fixed path `/capabilities` | `compute_node/config.py:104` | — | ACCEPTED_RISK (F-17) |
 
 ## Sandbox Fabric
@@ -80,12 +81,17 @@ Test file abbreviations (all under `tests/security/`): **R** `test_hardening_rem
 
 ## Enterprise retrieval, secrets, observability
 
+SH-E01 to SH-E04 are controls of `pados.enterprise.pipeline`. No page, command, route or worker of PADOS calls that module (see
+[UNREACHED_MODULES.md](../architecture/UNREACHED_MODULES.md)), so they protect nothing in an installation today. The search that
+PADOS does use (`pados.project_knowledge`) reads only entries of the asked project: a removed document has no entry any more. It
+has no revocation of what was derived earlier, such as reports, chat answers, memories or exported notes.
+
 | ID | Threat | Control | Evidence | Test | Status |
 |---|---|---|---|---|---|
-| SH-E01 | Retrieval ACL bypass | Two-stage scope + presentation filter; RESTRICTED needs an explicit principal or role | `enterprise/authorization.py:124-130`, `enterprise/authorization.py:155-179` | E::test_source_acl_role_and_restricted_default_deny | VERIFIED |
-| SH-E02 | Request rebinding to another project/tenant/principal | Request must equal the access context; capability bound to the project | `enterprise/pipeline.py:162-165`, `enterprise/authorization.py:78-79` | E::test_principal_cannot_rebind_request_to_another_project_tenant_or_identity | VERIFIED |
-| SH-E03 | Revoked lineage still retrievable | Revocation mask on source and descendants; re-ingested identical content stays revoked | `enterprise/pipeline.py:166-167`, `enterprise/lineage.py:193-203` | E::test_revoked_source_is_excluded_and_stays_excluded_after_reingest | VERIFIED |
-| SH-E04 | Revoked text leaks through generated output | Leak-guard texts include revoked sources | `enterprise/pipeline.py:228-235` | E::test_revoked_text_is_part_of_the_output_leak_guard, E::test_restricted_text_cannot_be_copied_into_generated_output | FIXED (F-28) |
+| SH-E01 | Retrieval ACL bypass | Two-stage scope + presentation filter; RESTRICTED needs an explicit principal or role | `enterprise/authorization.py:124-130`, `enterprise/authorization.py:155-179` | E::test_source_acl_role_and_restricted_default_deny | VERIFIED in the module; **NOT_IN_USE** |
+| SH-E02 | Request rebinding to another project/tenant/principal | Request must equal the access context; capability bound to the project | `enterprise/pipeline.py:162-165`, `enterprise/authorization.py:78-79` | E::test_principal_cannot_rebind_request_to_another_project_tenant_or_identity | VERIFIED in the module; **NOT_IN_USE** |
+| SH-E03 | Revoked lineage still retrievable | Revocation mask on source and descendants; re-ingested identical content stays revoked | `enterprise/pipeline.py:166-167`, `enterprise/lineage.py:193-203` | E::test_revoked_source_is_excluded_and_stays_excluded_after_reingest | VERIFIED in the module; **NOT_IN_USE** |
+| SH-E04 | Revoked text leaks through generated output | Leak-guard texts include revoked sources | `enterprise/pipeline.py:228-235` | E::test_revoked_text_is_part_of_the_output_leak_guard, E::test_restricted_text_cannot_be_copied_into_generated_output | FIXED (F-28) in the module; **NOT_IN_USE** |
 | SH-E05 | SecretValue rendering / redaction | Non-rendering value; redact resolved and credential-shaped material | `enterprise/secrets.py:35-49`, `enterprise/secrets.py:93-99` | E::test_secret_value_never_renders_and_redaction_removes_resolved_material | VERIFIED |
 | SH-E06 | Unauthorized SecretRef resolution | Authorized-ref subset; strict ref syntax; cleared after scope | `enterprise/secrets.py:75-90`, `execution/authorization.py:84-89` | E::test_secret_boundary_resolves_only_authorized_references | VERIFIED |
 | SH-E07 | Content or credentials in logs | Attribute allowlist, length and scalar checks | `enterprise/observability.py:41-58` | E::test_observability_cannot_carry_content_or_credentials | VERIFIED |

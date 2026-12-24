@@ -11,13 +11,15 @@ from pathlib import Path
 
 import psutil  # type: ignore[import-untyped]  # declared runtime dependency; no stubs are pinned
 
+from pados.runtime_plane.process_start import process_start
+
 FOLDER = Path("state") / "postgres-users"
 _NAME = re.compile(r"(\d+)-(\d+)")
 
 
 def _mark(pid: int) -> str | None:
     try:
-        return f"{pid}-{int(psutil.Process(pid).create_time() * 1000)}"
+        return f"{pid}-{int(process_start(psutil.Process(pid)) * 1000)}"
     except psutil.Error:
         return None
 

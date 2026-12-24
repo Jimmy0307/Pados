@@ -18,7 +18,9 @@ const computeNodes = {
     last_execution: { run_id: "9b7c1a52-0000-4000-8000-00000000abcd", model_id: "m", status: "SUCCEEDED", finished_at: "x" },
     execution_class: "LOCAL" },
   { node_id: "lcn-ffffffffffffffffffff", node_name: "offline-node", state: "OFFLINE", stale: false, authorized: true,
-    capabilities: [], models: [], execution_class: "LOCAL", reason: "NODE_OFFLINE" }],
+    capabilities: [], models: [], execution_class: "LOCAL", reason: "NODE_OFFLINE" },
+  { node_id: "lcn-eeeeeeeeeeeeeeeeeeee", node_name: "old-check-node", state: "ONLINE", stale: true, authorized: true,
+    capabilities: [], models: [], execution_class: "LOCAL", reason: "PROBE_STALE" }],
 };
 
 async function open(page: Page, withNodes: boolean) {
@@ -41,6 +43,10 @@ test("Mission Control shows registered nodes, state, platform, models, load, las
   await expect(card.getByText(/上次執行 9b7c1a52/)).toBeVisible();
   await expect(card.locator('[data-code="OFFLINE"]')).toHaveText("離線");
   await expect(card.locator('[data-code="NODE_OFFLINE"]')).toHaveText("這台電腦沒有回應");
+  // The third node was online at a check that is too old by now: the panel does not say that it is online.
+  await expect(card.locator('[data-code="ONLINE"]')).toHaveCount(1);
+  await expect(card.locator('[data-code="UNKNOWN"]')).toHaveText("未知");
+  await expect(card.locator('[data-code="PROBE_STALE"]')).toHaveText("上次檢查已太久，無法得知這台電腦現在的狀態");
 });
 
 test("without registered nodes Mission Control is unchanged", async ({ page }) => {

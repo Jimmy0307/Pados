@@ -85,7 +85,7 @@ The Windows setup program brings its own PostgreSQL. It runs only while PADOS ru
 | `POSTGRES_PATH_NOT_SUPPORTED` | PostgreSQL cannot read the characters of this folder name; choose another `PADOS_HOME` |
 | `POSTGRES_OTHER_VERSION_PRESENT` | the data was made by another major version of PostgreSQL; use the PADOS version that made it, make a backup there, and restore it |
 
-If its password is lost from the credential store, PADOS makes a new one at the next start.
+If its password is lost from the key store of the system, PADOS makes a new one at the next start.
 
 ## Windows notes
 

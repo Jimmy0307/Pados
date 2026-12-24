@@ -3,8 +3,8 @@
 
 SESSION SCOPES (``src/pados/identity/scopes.py``): a paired browser may read all of it. Entering or removing a price
 changes what every later cost says, and starting a server runs a program, so those stay with the control token, and so
-does stopping one: a browser that could stop a server could not start it again. Measuring and authorizing have no route
-at all; the model list carries the exact command for the terminal.
+does stopping one: a browser that could stop a server could not start it again. Measuring, registering and revoking are
+in ``pados.model_measurements``. Authorizing has no route at all; the model list carries the exact command for the terminal.
 """
 # No ``from __future__ import annotations``: FastAPI must see the route annotations built from the local
 # ``control_auth`` dependency at definition time.
@@ -23,6 +23,8 @@ from pados.control.product_errors import ProductControlError, require_uuid
 from pados.exclusive_inference import inventory
 from pados.logging_config import get_logger
 from pados.model_downloads.routes import register_download_routes
+from pados.model_measurements.routes import register_measurement_routes
+from pados.model_measurements.service import ModelMeasurements
 from pados.providers.diagnostics import ProviderDiagnostics
 from pados.providers.setup import NATIVE_KIND, SetupError
 from pados.runtime_plane import usage
@@ -70,6 +72,8 @@ def register_runtime_plane_routes(app: FastAPI, settings: Settings, *, control_a
     diagnostics.spending = guard  # a chat probe of a gateway is a paid call as well
     register_owner_routes(app, settings, control_auth=control_auth, guard=guard, diagnostics=diagnostics)
     register_download_routes(app, settings, control_auth=control_auth)
+    measurements = ModelMeasurements(settings, lambda: model_rows(settings, diagnostics.overview()["providers"]))
+    register_measurement_routes(app, measurements, control_auth=control_auth)
 
     sight = VisionBook(settings)
 

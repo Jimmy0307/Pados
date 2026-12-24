@@ -23,7 +23,8 @@ from typing import Any, NamedTuple
 import psutil  # type: ignore[import-untyped]
 
 from pados.connectivity.storage import StoreLockTimeout, store_lock
-from pados.install import control_token, credentials, desktop_data, desktop_texts, home_marker, local_postgres
+from pados.enterprise.key_store import KeyStoreError
+from pados.install import control_token, desktop_data, desktop_texts, home_marker, local_postgres
 from pados.install.config_edit import update_config
 from pados.install.desktop_page import ProgressPage
 from pados.install.envfile import ConfigFileError, read_config
@@ -277,7 +278,7 @@ def cmd_open(program: Program, options: argparse.Namespace) -> dict[str, Any]:
         try:
             address, problem = bring_up(program, home, page.step, ask)
             page.finish(page_address(address, home), problem)
-        except (DesktopError, ConfigFileError, credentials.CredentialError, ValueError, OSError) as error:
+        except (DesktopError, ConfigFileError, KeyStoreError, ValueError, OSError) as error:
             code = getattr(error, "code", type(error).__name__)
             page.fail(str(code), getattr(error, "detail", ""), str(home / "logs"))
             return {"status": "FAILED", "code": str(code)}
@@ -333,7 +334,7 @@ def cmd_delete_data(program: Program, options: argparse.Namespace) -> dict[str, 
     if not desktop_data.reachable(home):
         return {"status": "NOT_REACHABLE", "home": str(home)}
     if not home.exists() or (home.is_dir() and not any(home.iterdir())):
-        desktop_data.forget_credentials(home)  # they are not in the folder
+        desktop_data.forget_keys(home)  # they are not in the folder
         return {"status": "DELETED", "left": []}
     marked = home_marker.read(home) is not None
     others = _still_used(program, home) if marked else []
@@ -368,7 +369,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     options = parser.parse_args(argv)
     try:
         result = COMMANDS[options.command](this_program(), options)
-    except (DesktopError, ConfigFileError, credentials.CredentialError, LifecycleBusy, ValueError, OSError) as error:
+    except (DesktopError, ConfigFileError, KeyStoreError, LifecycleBusy, ValueError, OSError) as error:
         result = {"status": "FAILED", "code": str(getattr(error, "code", type(error).__name__)), "detail": getattr(error, "detail", "")}
     if options.json:
         sys.stdout.write(json.dumps(result, sort_keys=True) + "\n")

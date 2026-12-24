@@ -248,6 +248,12 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     ("POST", "/control/model-downloads/offer"): _NO_WRITE,  # asks the publisher
     ("POST", "/control/model-downloads"): _STATE,  # one at a time; the same start continues the same download
     ("POST", "/control/model-downloads/{download_id}/cancel"): _STATE,
+    ("POST", "/control/model-measurements"): _STATE,  # one at a time, and only while nothing else uses the GPU
+    ("POST", "/control/model-measurements/cancel"): _STATE,
+    ("POST", "/control/model-measurements/register"): _STATE,  # the same measurement again changes nothing
+    ("POST", "/control/models/revoke"): _STATE,  # only removes rights
+    ("POST", "/control/embedding-model/install"): _STATE,  # one at a time; it goes on where it stopped
+    ("POST", "/control/embedding-model/cancel"): _STATE,
     ("POST", "/control/chat/picture-check"): _RECONCILE,  # each check asks the model again
     ("POST", "/control/chat/messages/{message_id}/cancel"): _STATE,
     ("POST", "/control/chat/messages/{message_id}/retry"): _KEY,

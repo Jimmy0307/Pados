@@ -17,6 +17,7 @@ These are commands of the Python `pados` program (`.venv\Scripts\pados.exe` in a
 `plan_id` you reviewed. It covers the configuration and the set of programs, so a changed plan needs a new review.
 `--probe-only` measures one generation and restores; `--evaluate FILE` also runs the 22 fixed quality tasks.
 Without `--config` the commands read `<PADOS_HOME>/exclusive-inference/config.json`, the file that the web page checks.
+PADOS started from its source uses `runtime/local/exclusive-inference/` of its own folder instead of `<PADOS_HOME>/exclusive-inference/`.
 
 ```json
 {
@@ -43,6 +44,9 @@ A split model is named by its first part. All parts must be there, in one folder
 The plan estimates the memory the model needs outside the GPU and refuses with `MODEL_DOES_NOT_FIT` when that plus
 `ram_margin_mib` is not available. `accept_paging: true` accepts a model that Windows must read from disk again and
 again; the machine can then become very slow for everybody.
+
+A session does not start while a model is being measured (`MEASUREMENT_HOLDS_GPU`): the measurement holds the GPU alone and is
+not stopped. Wait, or cancel it on the **Models** page. A measurement whose program crashed does not count.
 
 ## Use the model while the session runs
 

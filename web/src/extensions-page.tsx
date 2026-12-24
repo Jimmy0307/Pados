@@ -105,7 +105,7 @@ function StepView({ item, onOpenApproval }: { item: McpStep } & OpenApproval): R
 function SkillView({ item }: { item: Skill }): ReactElement {
   const t = useT();
   return <Entry name={`${item.name} ${item.version}`}>
-    <p>{item.purpose}</p>
+    <p><ServerText value={item.purpose} /></p>
     <ul className="res-list">
       {item.projects.length === 0 && <State value="NOT_ENABLED" />}
       {item.projects.map((project) => <li key={project.project_id}><StateLabel value={project.state} /><code>{project.project_id}</code></li>)}

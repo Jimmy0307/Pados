@@ -44,7 +44,7 @@ from pados.compute_node.manifest import NodeCapability
 from pados.compute_node.registry import NodeRegistration, NodeRegistry
 from pados.config import Settings
 from pados.enterprise.classification import DataClassification
-from pados.enterprise.secrets import environment_secret_present
+from pados.enterprise.key_store import key_present
 from pados.exclusive_inference.live import running_model
 from pados.local_intelligence.benchmark import normalize_digest
 from pados.local_intelligence.catalog_store import CatalogStoreError, ModelCatalogStore
@@ -168,8 +168,8 @@ def session_provider(settings: Settings) -> ProviderSettings | None:
                             projector=served.projector)
 
 
-def env_present(name: str | None) -> bool | None:
-    return None if name is None else environment_secret_present(name)
+def env_present(name: str | None, address: str | None) -> bool | None:
+    return None if name is None else key_present(name, address or "")
 
 
 class ProviderDiagnostics:
@@ -272,7 +272,7 @@ class ProviderDiagnostics:
             "source": source, "enabled": item.enabled, "settings": settings,
             # A direct call goes to this computer only (runtime_plane.plan); another computer has to be a device.
             "callable": item.kind == GATEWAY_KIND or loopback_endpoint(item.endpoint or "") is not None,
-            "auth_env": item.auth_env, "auth_env_present": env_present(item.auth_env),
+            "auth_env": item.auth_env, "auth_env_present": env_present(item.auth_env, item.endpoint),
             # a disabled provider is shown as disabled, whatever an earlier diagnostics run observed
             "reachability": {"state": "DISABLED", "code": "PROVIDER_DISABLED",
                              "explanation": LOCAL_EXPLANATIONS["PROVIDER_DISABLED"]} if not item.enabled
@@ -294,7 +294,7 @@ class ProviderDiagnostics:
             return {"contract": "INVALID", "code": str(exc)}
         env = contract.auth.auth_ref.removeprefix("secretref://env/") if contract.auth.auth_ref else None
         return {"contract": "OK", "base_url": record_endpoint(contract.base_url), "auth_scheme": contract.auth.scheme,
-                "auth_env": env, "auth_env_present": env_present(env),
+                "auth_env": env, "auth_env_present": env_present(env, contract.base_url),
                 "contract_max_classification": contract.policy.max_classification.value,
                 "contract_execution_enabled": contract.policy.execution_enabled,
                 "idempotency_honoured": contract.idempotency.honoured,

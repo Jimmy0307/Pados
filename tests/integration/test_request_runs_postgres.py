@@ -7,6 +7,8 @@ Uses the D1 fixture (PADOS_RC2_APPROVAL_BINDING_TEST_DATABASE_URL); every test i
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -24,11 +26,14 @@ from pados.enterprise.classification import DataClassification
 from pados.loop import service as loop_service
 from pados.work_kinds import inputs
 from pados.work_kinds.pictures import ProjectPictures
-from pados.work_management import achievement, goals, outputs, recovery, request_runs, run_close, runs, tasks
+from pados.work_kinds.project_checks import RegisteredChecks, check_of
+from pados.work_management import achievement, goals, outputs, plans, recovery, request_runs, run_close, runs, tasks
 from pados.work_management.achievement import GoalAchieve
 from pados.work_management.common import WorkRefused, load_goal
 from pados.work_management.goals import GoalCreate
+from pados.work_management.plans import PlanSubmit
 from pados.work_management.request_runs import WorkAsk
+from pados.work_management.tasks import TaskCreate
 from tests.integration.test_rc2_approval_binding_postgres import session  # noqa: F401
 from tests.integration.test_work_management_postgres import Desk, _set_steps, desk, refused  # noqa: F401
 from pados.worker.service import record_job_event
@@ -389,3 +394,72 @@ def test_only_a_waiting_run_with_files_can_be_closed_this_way(asker: Asker) -> N
     loop_service.cancel_loop(asker.session, loop_id)
     refused("RUN_IS_NOT_WAITING", lambda: run_close.close_seen(asker.session, loop_id))
     refused("RUN_IS_UNKNOWN", lambda: run_close.close_seen(asker.session, str(uuid4())))
+
+
+# --- the commit of a project check ------------------------------------------------------------------------------------
+@dataclass
+class Checked:
+    """A project with a Git repository and one registered check. Nothing runs here."""
+
+    asker: Asker
+    root: Path
+    checks: RegisteredChecks
+
+    def git(self, *arguments: str) -> str:
+        done = subprocess.run(["git", "-c", "user.name=T", "-c", "user.email=t@example.invalid", *arguments], cwd=self.root,
+                              capture_output=True, text=True, check=True)
+        return done.stdout.strip()
+
+    def commit(self, name: str) -> str:
+        (self.root / name).write_text("x\n", encoding="utf-8")
+        self.git("add", "--all")
+        self.git("commit", "--quiet", "-m", name)
+        return self.git("rev-parse", "HEAD")
+
+    def binder(self) -> Any:
+        return request_runs.binder(self.asker.desk.project_id, level=lambda: DataClassification.INTERNAL, reader=Reader(), checks=self.checks)
+
+
+@pytest.fixture
+def checked(asker: Asker, tmp_path: Path) -> Checked:
+    root = tmp_path / "checked"
+    root.mkdir()
+    asker.session.execute(text("UPDATE projects SET root_path = :root WHERE id = CAST(:id AS uuid)"),
+                          {"root": str(root), "id": asker.desk.project_id})
+    made = Checked(asker, root, RegisteredChecks(tmp_path / "checks.json", tmp_path / "area"))
+    made.checks.store.put(asker.desk.project_id, check_of(name="tests", argv=("{python}", "-m", "pytest"), python=str(Path(sys.executable).resolve())))
+    made.git("init", "--quiet")
+    return made
+
+
+def test_the_approval_of_a_check_names_the_commit_and_an_old_commit_is_not_asked_for_again(checked: Checked) -> None:
+    asker, now = checked.asker, checked.commit("one")
+    payload = WorkAsk(title="Tests", work_kind="PROJECT_CHECK", inputs={"check": "tests", "language": "en"}, idempotency_key="c-1")
+    run = request_runs.ask(asker.session, asker.desk.project_id, payload, scope_version=0, model_ready=False, bind=checked.binder())
+    assert now in run["approval"]["proposal_summary"] and any(now in line for line in run["step"]["input_lines"])
+    body = str(control_service.get_work_request(asker.session, run["id"])["body"])
+    step = inputs.frozen_step(body, 1)
+    assert step is not None and step["values"][inputs.REGISTERED]["check"]["commit"] == now
+    checked.commit("two")
+    asker.expire(run)
+    refused("PROJECT_CHECK_CHANGED", lambda: request_runs.propose(asker.session, run["id"]))
+
+
+def test_a_plan_with_a_check_is_bound_to_the_commit_it_was_read_with(checked: Checked) -> None:
+    desk = checked.asker.desk
+    tasks.create_task(desk.session, desk.project_id, desk.goal_id, TaskCreate(
+        title="Tests", work_kind="PROJECT_CHECK", work_inputs={"check": "tests", "language": "en"}, idempotency_key="t-1"), checked.binder())
+    desk.confirm()
+    without = desk.preview()
+    assert not without["can_submit"] and without["refusal"] and without["steps"]  # a repository without a commit
+    first = checked.commit("one")
+    read = desk.preview()
+    assert read["can_submit"] and first in read["text"]
+    second = checked.commit("two")
+    refused("PLAN_CHANGED_SINCE_READ", lambda: plans.submit(desk.session, desk.project_id, desk.goal_id, PlanSubmit(
+        expected_digest=read["digest"], idempotency_key="p-0"), scope_version=0, model_ready=False))
+    view = desk.plan(desk.submit())
+    assert second in view["text"] and first not in view["text"]
+    assert second in str(control_service.get_approval(desk.session, view["approval"]["id"])["proposal_summary"])
+    checked.commit("three")
+    assert desk.preview()["differs_from_plan"] is True

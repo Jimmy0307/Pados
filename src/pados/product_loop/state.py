@@ -15,7 +15,7 @@ the same observable contract.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Protocol
@@ -27,6 +27,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from pados.execution.semantic_context import CONTEXT_MEMORIES, ContextResolutionError, resolve_database_semantic_context
+from pados.memory.related import NOTHING, Related
 from pados.memory.task_query import fitting_memory_ids
 from pados.product_loop import read_model
 from pados.product_loop.authorization import (
@@ -137,8 +138,11 @@ class P6_19BStateGateway:
     """Database-backed gateway over the proof service and its object store."""
 
     def __init__(
-        self, proof_service: StateProofService, operational_engine: Engine | None = None
+        self, proof_service: StateProofService, operational_engine: Engine | None = None, *,
+        related: Callable[[str, str], Related] | None = None,
     ) -> None:
+        """``related`` finds memories by meaning (project, goal); without it they are found by their words."""
+        self._related = related
         self.proof_service = proof_service
         self.operational_engine = operational_engine
 
@@ -158,16 +162,18 @@ class P6_19BStateGateway:
 
     def resolve_project_context(self, project_id: str, *, query: str = "") -> dict[str, Any]:
         """The project's state; with ``query`` (the goal of the work) the memories that fit it come first."""
+        related = self._related(project_id, query) if query and self._related else NOTHING  # before a transaction
         with self.proof_service._session() as proof_session:
             if self.operational_engine is None:
-                return self._context(proof_session, proof_session, project_id, query)
+                return self._context(proof_session, proof_session, project_id, query, related)
             with Session(self.operational_engine) as operational_session:
-                return self._context(operational_session, proof_session, project_id, query)
+                return self._context(operational_session, proof_session, project_id, query, related)
 
     @staticmethod
-    def _context(session: Session, proof_session: Session, project_id: str, query: str) -> dict[str, Any]:
+    def _context(session: Session, proof_session: Session, project_id: str, query: str,
+                 related: Related) -> dict[str, Any]:
         try:
-            fitting = fitting_memory_ids(session, project_id, query, CONTEXT_MEMORIES) if query else []
+            fitting = fitting_memory_ids(session, project_id, query, CONTEXT_MEMORIES, related) if query else []
         except SQLAlchemyError as exc:
             raise ContextResolutionError(f"SEMANTIC_CONTEXT_UNAVAILABLE:{type(exc).__name__}") from exc
         return resolve_database_semantic_context(

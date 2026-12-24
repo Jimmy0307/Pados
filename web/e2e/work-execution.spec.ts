@@ -47,7 +47,7 @@ class Server {
       [`/control/projects/${projectId}/documents`]: { documents: [], writable: true, truncated: false }, [`/control/projects/${projectId}/context-summary`]: { context: { memory_counts: [] } },
       [`/control/projects/${projectId}/messages`]: { messages: [] }, [`/control/projects/${projectId}/goals`]: { goals: [(this.goalPage().goal)] }, [`/control/projects/${projectId}/goals/${goalId}`]: this.goalPage(),
       "/control/runs": { loops: this.runs, jobs: [], truncated: false, silent_after_seconds: 600 }, "/control/factory-runs": { runs: [], truncated: false },
-      [`/control/loops/${loopId}/memories`]: { project_id: projectId, used: [{ step: "8D", iteration: 1, memories: [{ title: "連結規則", memory_id: "m-1" }] }],
+      [`/control/loops/${loopId}/memories`]: { project_id: projectId, used: [{ step: "8D", iteration: 1, search: { mode: "KEYWORD", reason: "MODEL_DIR_MISSING" }, memories: [{ title: "連結規則", memory_id: "m-1", by: "WORDS" }] }],
         offered: { memory_id: "m-2", title: "已接受：8D", content_summary: "8D 報告完成", evidence_ref: `task-loop:${loopId}`, result_ref: null, authority_state: "CANDIDATE" } },
       "/control/recovery": { truncated: false, recent_days: 14, items: this.recovery }, "/control/decisions": { items: [], truncated: false },
     };
@@ -114,6 +114,7 @@ test("a request is opened from its project, approved and started; the page then 
   await page.getByTestId("run-output").getByRole("button", { name: "檢視 8d-report.md" }).click();
   await expect(page.getByTestId("file-viewer").getByTestId("markdown-preview")).toContainText("D1 團隊");
   await expect(page.getByTestId("run-memories")).toContainText("連結規則");
+  await expect(page.getByTestId("run-memory-way")).toHaveText("只依文字尋找記憶。 尚未安裝模型。");
   const offer = page.getByTestId("memory-offer");  // a candidate with its evidence, and a way to the page that decides
   await expect(offer).toContainText(`task-loop:${loopId}`);
   await expect(offer.getByRole("link")).toHaveAttribute("href", `#/memory?project=${projectId}`);
@@ -183,6 +184,28 @@ test("a pasted table and a number go to the server, and a refusal names the cell
   await expect(page.getByTestId("refusal-detail")).toHaveText("B3");
   expect(server.writes[0].postDataJSON()).toMatchObject({ work_kind: "FCM_SIMULATION", inputs: { rounds: "50", table: "\tA\tB\nA\t0\t0.5\nB\t\t0" } });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("two versions of one document are compared; only versions that are still there are offered", async ({ page }) => {
+  const server = new Server();
+  const version = (ordinal: number, format = "DXF") => ({ id: `v${ordinal}`, ordinal, format, text_status: "READY" });
+  const plate = { id: "d-1", title: "底板", version_count: 3, latest_version: version(4) };
+  await open(page, server, "工作需求 → 執行");
+  await page.route("**/knowledge/documents?*", (route) => route.fulfill({ json: { documents: [plate], total: 1 } }));
+  await page.route("**/knowledge/documents/d-1", (route) => route.fulfill({ json: { document: { ...plate, versions: [version(4), version(3, "PDF"), version(1)] } } }));
+  await page.locator("select[name=project]").selectOption(projectId);
+  await page.locator("select[name=work-kind]").selectOption("DRAWING_COMPARE");
+  for (const name of ["before", "after"]) await page.getByTestId(`input-${name}`).getByRole("checkbox").check();
+  const before = page.getByTestId("input-before").getByRole("combobox", { name: "「底板」的版本" });
+  await expect(before.getByRole("option")).toHaveText(["第 4 版", "第 1 版"]);
+  await before.selectOption("1");
+  await expect(page.getByTestId("input-before")).toContainText("已有較新的第 4 版");
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.getByLabel("標題", { exact: true }).fill("比較底板");
+  await page.getByRole("button", { name: "產生計畫", exact: true }).click();
+  await expect.poll(() => server.writes.length).toBe(1);
+  expect(server.writes[0].postDataJSON()).toMatchObject({ inputs: { before: [{ document_id: "d-1", version: 1 }], after: [{ document_id: "d-1", version: 4 }] } });
 });
 
 test("an open page steps the run only when the server says that it does not", async ({ page }) => {

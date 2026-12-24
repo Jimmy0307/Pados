@@ -123,10 +123,10 @@ def _plan(root: Path, folder: Path, python: str) -> Path:
 def _agent(evidence: Evidence, real_review: bool) -> Callable[..., agents.AgentResult]:
     real = agents.call
 
-    def call(agent: Any, prompt: str, *, timeout: int) -> agents.AgentResult:
+    def call(agent: Any, prompt: str, *, timeout: int, **where: Any) -> agents.AgentResult:
         simulated = agent == "CODEX" and not real_review
         done = (agents.AgentResult(True, json.dumps({"verdict": "PASS", "findings": []})) if simulated
-                else real(agent, prompt, timeout=timeout))
+                else real(agent, prompt, timeout=timeout, **where))
         evidence.calls.append({"agent": agent, "live": not simulated, "ok": done.ok, "failure": done.failure,
                                "characters_sent": len(prompt), "characters_answered": len(done.answer)})
         return done
@@ -146,7 +146,7 @@ def _base_python() -> str:
 @contextmanager
 def _surroundings(folder: Path, evidence: Evidence, real_review: bool) -> Iterator[None]:
     programs = _stand_in_for_github(folder)
-    environment = {"PADOS_HOME": str(folder / "home"), "PATH": os.pathsep.join([str(programs), os.environ["PATH"]])}
+    environment = {"PADOS_HOME": str(folder / "home"), "PADOS_CONFIG_FILE": str(folder / "home" / "pados.env"), "PATH": os.pathsep.join([str(programs), os.environ["PATH"]])}
     with (patch.dict(os.environ, environment), patch.object(agents, "call", _agent(evidence, real_review)),
           patch.object(person, "_at_terminal", lambda: True), patch.object(person, "_typed", _typed),
           patch.object(person, "_account", lambda: "synthetic-e2e-script"),
@@ -160,7 +160,10 @@ def _pados(*arguments: str) -> Result:
 
 def _code(result: Result) -> str | None:
     found = re.search(r"REFUSED ([A-Z_]+)", result.output)
-    return found[1] if found else None
+    if found:
+        return found[1]
+    broken = result.exception  # a command that broke off says so, too
+    return None if broken is None or isinstance(broken, SystemExit) else f"BROKE_OFF_{type(broken).__name__}"
 
 
 @contextmanager

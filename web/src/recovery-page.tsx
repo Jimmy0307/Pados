@@ -10,6 +10,7 @@ import { RunActions } from "./run-actions";
 import { recoveryItems } from "./work-api";
 import type { RecoveryItem } from "./work-types";
 import { codeText, PageTitle, WorkFailed, type Access } from "./work-ui";
+import { ServerText } from "./status-label";
 
 const CHIP: Readonly<Record<RecoveryItem["severity"], string>> = { FAILED: "failed", BLOCKED: "blocked", STALE: "blocked", UNKNOWN: "unknown" };
 
@@ -57,7 +58,7 @@ function RecoveryCard({ item, auth, onSessionLost, onOpenRun, onOpenGoal, onNewR
     <p><span className={`work-chip work-chip-${CHIP[item.severity]}`}>{t(`recovery.severity.${item.severity}`)}</span> <small className="control-muted">{[item.project_name, date(item.last_activity_at ?? undefined)].filter(Boolean).join(" · ")}</small></p>
     <dl className="work-facts"><div><dt>{t("monitor.cause")}</dt><dd>{codeText(t, "cause", item.code)} <code>{item.code}</code></dd></div>
       {item.step && <div><dt>{t("monitor.step")}</dt><dd>{item.step.sequence}. {item.step.title}</dd></div>}
-      {item.reason && <div><dt>{t("fact.reason")}</dt><dd>{item.reason}</dd></div>}
+      {item.reason && <div><dt>{t("fact.reason")}</dt><dd><ServerText value={item.reason} /></dd></div>}
       <div><dt>{t("map.next")}</dt><dd>{codeText(t, "recovery.advice", item.advice)}</dd></div></dl>
     {item.command && <p><code className="work-command">{item.command}</code></p>}
     <RunActions id={item.id} actions={item.actions} auth={auth} onDone={onDone} onSessionLost={onSessionLost} />

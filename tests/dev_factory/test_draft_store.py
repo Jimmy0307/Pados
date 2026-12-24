@@ -107,3 +107,32 @@ def test_a_damaged_draft_is_listed_and_not_hidden(store: DraftStore, draft: Draf
         store.create("p1", draft.plan, written_by="PERSON")
     store.delete(draft.draft_id, 1)
     assert store.all() == ["0123456789ab"]
+
+
+def _written_by(store: DraftStore, draft: Draft, **change: Any) -> None:
+    path = store.folder / f"{draft.draft_id}.json"
+    document = {**json.loads(path.read_text(encoding="utf-8")), **change}
+    path.write_text(json.dumps({key: value for key, value in document.items() if value != "GONE"}), encoding="utf-8")
+
+
+@pytest.mark.parametrize("value", ["GONE", "", "issue", "SOMEONE", None, 1, ["ISSUE"], {}])
+def test_a_draft_without_a_known_origin_is_unreadable(store: DraftStore, draft: Draft, value: Any) -> None:
+    _written_by(store, draft, written_by=value)
+    with pytest.raises(FactoryError, match="^DRAFT_UNREADABLE$"):
+        store.read(draft.draft_id)
+    assert store.all() == [draft.draft_id]
+
+
+def test_a_draft_of_the_first_version_still_loads(store: DraftStore, draft: Draft) -> None:
+    """The first version wrote exactly these fields, the origin among them; it knew PERSON and MODEL."""
+    first = {"schema": "pados.dev-factory.draft.v1", "draft_id": draft.draft_id, "project_id": "p1", "plan": draft.plan, "status": "DRAFT",
+             "revision": 1, "written_by": "MODEL", "model": "small-model", "created_at": draft.created_at, "changed_at": draft.changed_at,
+             "run_id": None}
+    (store.folder / f"{draft.draft_id}.json").write_text(json.dumps(first), encoding="utf-8")
+    assert store.read(draft.draft_id).written_by == "MODEL"
+
+
+def test_a_draft_can_not_be_made_with_an_unknown_origin(store: DraftStore, draft: Draft) -> None:
+    with pytest.raises(FactoryError, match="^DRAFT_UNREADABLE$"):
+        store.create("p1", draft.plan, written_by="SOMEONE")
+    assert store.all() == [draft]

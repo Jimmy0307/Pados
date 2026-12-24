@@ -22,6 +22,7 @@ from pados.execution.windows_job import ContainmentError, EndsWithParent
 from pados.exclusive_inference import control, inventory, model_files
 from pados.exclusive_inference.config import ExclusiveConfig, ExclusiveError, program_key
 from pados.operability.logfiles import LogPolicy, SegmentWriter, pump
+from pados.runtime_plane.process_start import process_start
 
 _CREATE_SUSPENDED = 0x4
 _LOG_BYTES, _LOG_FILES = 10 * 1024 * 1024, 5  # of the model runtime, over all sessions
@@ -52,13 +53,16 @@ class Plan:
 
 
 def plan(config: ExclusiveConfig, store: control.StateStore,
-         facts: tuple[inventory.ProcessFact, ...] | None = None) -> Plan:
-    """Read only. ``plan_id`` binds the configuration and the exact set of programs that would be paused."""
+         facts: tuple[inventory.ProcessFact, ...] | None = None, *, obstacle: str | None = None) -> Plan:
+    """Read only. ``plan_id`` binds the configuration and the exact set of programs that would be paused. ``obstacle``: the
+    code of what else holds the machine, such as a measurement; the start itself checks that again (``claim``)."""
     found = inventory.processes() if facts is None else facts
     targets = inventory.permitted(found, config.suspend)
     refusals = []
     if store.path.exists():
         refusals.append("EXCLUSIVE_SESSION_ACTIVE")
+    if obstacle:
+        refusals.append(obstacle)
     if not Path(config.runtime.executable).is_file():
         refusals.append("RUNTIME_NOT_FOUND")
     now, memory = inventory.resources(), None
@@ -127,12 +131,14 @@ class RunningModel:
 
 
 class ExclusiveSession:
-    """Context manager: entering pauses and starts, leaving always stops and resumes."""
+    """Context manager: entering pauses and starts, leaving always stops and resumes. ``claim`` records the session with
+    the function it is given, or refuses while a measurement holds the GPU (``runtime_plane.capacity.session_claim``)."""
 
     def __init__(self, config: ExclusiveConfig, store: control.StateStore, *, approved_plan_id: str,
+                 claim: Callable[[Callable[[], control.SessionState]], control.SessionState],
                  spawn: Callable[..., subprocess.Popen[bytes]] = subprocess.Popen) -> None:
         self.config, self.store, self.approved = config, store, approved_plan_id
-        self._spawn = spawn
+        self._spawn, self._claim = spawn, claim
         self._sampler = _Sampler()
         self.receipt: dict[str, Any] = {}
         self._state: control.SessionState | None = None
@@ -147,7 +153,7 @@ class ExclusiveSession:
             raise ExclusiveError("PLAN_NOT_APPROVED")  # the programs or the configuration changed since the review
         self.receipt = {"schema": RECEIPT_SCHEMA, "plan_id": planned.plan_id, "started_at": datetime.now(UTC).isoformat(),
                         "model": Path(self.config.runtime.model).name, "before": planned.before.as_dict()}
-        self._state = self.store.begin()
+        self._state = self._claim(self.store.begin)
         try:
             self._state = control.pause_all(self.store, self._state, planned.pause)
             self.receipt["ollama_unloaded"] = _unload_ollama(self.config)
@@ -204,7 +210,7 @@ class ExclusiveSession:
         if self._server.stdout is not None:  # bounded, redacted: the runtime decides how much it prints
             pump(self._server.stdout, SegmentWriter("model", LogPolicy(self.store.directory, _LOG_BYTES, _LOG_FILES)))
         self._state = self.store.save(replace(
-            self._state, server_pid=self._server.pid, server_created=psutil.Process(self._server.pid).create_time()))
+            self._state, server_pid=self._server.pid, server_created=process_start(psutil.Process(self._server.pid))))
         while not backend.health():
             if self._server.poll() is not None:
                 raise ExclusiveError("RUNTIME_EXITED_BEFORE_READY")

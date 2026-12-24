@@ -12,7 +12,7 @@ from pados.compute_node.gateway_contract import ContractError, load_gateway_cont
 from pados.compute_node.line_stream import CancelToken
 from pados.config import Settings, get_settings
 from pados.enterprise.classification import DataClassification
-from pados.enterprise.secrets import EnvironmentSecretResolver
+from pados.enterprise.key_store import ProviderKeyResolver
 from pados.identity.person import confirmed
 from pados.local_intelligence.benchmark import BenchmarkRefused
 from pados.local_intelligence.measurement import UNKNOWN_LICENSE, MeasurementTarget, directory_name, measure
@@ -43,7 +43,7 @@ def provider_entry(settings: Settings, provider_id: str) -> ProviderSettings:
 def measurement_target(item: ProviderSettings, model: str, models_dir: Path | None) -> MeasurementTarget:
     if item.endpoint is None:
         raise ModelCommandError("GATEWAY_CANNOT_BE_MEASURED")
-    credential = EnvironmentSecretResolver().resolve(item.auth_ref) if item.auth_ref else None
+    credential = ProviderKeyResolver(item.endpoint).resolve(item.auth_ref) if item.auth_ref else None
     if item.auth_ref and credential is None:
         raise ModelCommandError("PROVIDER_KEY_NOT_SET")
     endpoint = RuntimeEndpoint(runtime_id="measured-runtime", runtime_type=item.kind, endpoint=item.endpoint,

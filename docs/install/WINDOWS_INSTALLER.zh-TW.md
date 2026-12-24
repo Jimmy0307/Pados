@@ -94,13 +94,15 @@ pados restore --switch-back
 並以您的帳號加密。以您的帳號執行的程式都能讀取，這和其他使用認證管理員的程式一樣。
 
 ```
-pados secret set OPENAI_API_KEY       會詢問內容，不會顯示
-pados secret list                     只列出名稱
-pados secret rotate database          更換私有資料庫的密碼
-pados secret remove OPENAI_API_KEY
+pados provider-key set OPENAI_API_KEY --for https://api.openai.com    輸入兩次金鑰，畫面不顯示
+pados provider-key list                                               只列出名稱、網址與時間
+pados provider-key delete OPENAI_API_KEY
+pados secret rotate database                                          更換私有資料庫的密碼
+pados secret rotate control-token                                     更換控制權杖
 ```
 
-如果有相同名稱的環境變數，仍以環境變數優先。
+金鑰只會送到您儲存時指定的網址。如果有相同名稱的環境變數，仍以環境變數優先。這些金鑰屬於這份安裝：
+解除安裝並選擇刪除資料時會一起刪除，保留資料時也會保留。詳細說明：[OS_KEY_STORE.md](../security/OS_KEY_STORE.md)。
 
 ## 用這部電腦的 Windows Hello 核准結果
 

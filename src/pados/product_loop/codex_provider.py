@@ -7,10 +7,9 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -21,6 +20,7 @@ from pados.execution.handoff import task_envelope
 from pados.execution.receipts import execution_receipt
 from pados.execution.safe_fs import split_relative, workspace_fs
 from pados.identity.private_folders import make_private_folder
+from pados.operability.host_program import find_program, host_environment, lies_in
 from pados.product_loop.provider_selection import select_product_loop_provider
 from pados.product_loop.schemas import (
     FailureClass,
@@ -116,11 +116,13 @@ class CodexCliMaker:
                 make_private_folder(workspace)
                 self._seed_allowlisted_files(root, workspace, expected)
                 argv = self._argv(workspace)
+                if Path(argv[0]).is_absolute() and lies_in(Path(argv[0]), (root,)):  # a program of the project, outside any sandbox
+                    raise PermissionError(f"{self.code}_EXECUTABLE_LIES_IN_THE_PROJECT")
                 result = await asyncio.to_thread(
                     self.runner,
                     argv,
                     cwd=workspace,
-                    env=self._environment(),
+                    env=self._environment((root,)),
                     input=prompt,
                     capture_output=True,
                     text=True,
@@ -233,7 +235,7 @@ class CodexCliMaker:
 
     @staticmethod
     def _find_executable() -> str | None:
-        return shutil.which("codex")
+        return find_program("codex")
 
     def _argv(self, workspace: Path) -> list[str]:
         executable = self.executable_resolver()
@@ -253,14 +255,15 @@ class CodexCliMaker:
         ]
 
     @staticmethod
-    def _environment() -> dict[str, str]:
+    def _environment(project: Sequence[Path] = ()) -> dict[str, str]:
+        """A fixed list of variables. The PATH names no folder of the project and none that depends on the current one."""
         allowed = _SAFE_PROVIDER_ENV | (_SAFE_WINDOWS_PROVIDER_ENV if os.name == "nt" else set())
-        return {
+        return host_environment({
             key: value for key, value in os.environ.items()
             if key.upper() in allowed and not any(
                 word in key.upper() for word in ("PASSWORD", "TOKEN", "SECRET", "KEY", "COOKIE")
             )
-        }
+        }, project)
 
     @staticmethod
     def _prompt(contract: WorkContract, envelope: Mapping[str, Any]) -> str:

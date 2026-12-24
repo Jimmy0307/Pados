@@ -17,10 +17,11 @@ import psutil
 import psycopg
 import pytest
 
-from pados.install import credentials, envfile, local_postgres, postgres_cli, postgres_users
-from pados.install.credentials import FileStore
+from pados.enterprise.key_store import DATABASE, InstallationSecrets
+from pados.install import envfile, local_postgres, postgres_cli, postgres_users
 from pados.install.home import config_file, ensure_layout
 from pados.install.local_postgres import Cluster, Component, PostgresError
+from tests.install.memory_keys import in_memory
 
 BUILT = Path(__file__).resolve().parents[2] / "packages" / "installer" / "build" / "postgres"
 needs_component = pytest.mark.skipif(os.name != "nt" or not (BUILT / "component.json").is_file(),
@@ -72,7 +73,7 @@ def test_data_of_another_major_version_is_never_overwritten(tmp_path: Path) -> N
         major = "18"  # type: ignore[assignment]
 
     with pytest.raises(PostgresError, match="POSTGRES_OTHER_VERSION_PRESENT"):
-        Cluster(tmp_path, Newer(tmp_path)).create(credentials.file_store(tmp_path), 0)
+        Cluster(tmp_path, Newer(tmp_path)).create(in_memory(tmp_path), 0)
     assert [path.name for path in older.parent.iterdir()] == ["17"]
 
 
@@ -118,8 +119,8 @@ class CleartextServer:
 
 
 def test_a_program_on_the_port_never_gets_the_password(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    server, store = CleartextServer(), credentials.file_store(tmp_path)
-    store.set(credentials.DATABASE, "SYNTHETIC-DB-PASSWORD")
+    server, store = CleartextServer(), in_memory(tmp_path)
+    store.set(DATABASE, "SYNTHETIC-DB-PASSWORD")
     with pytest.raises(PostgresError, match="POSTGRES_NOT_ANSWERING"):  # not "wrong password", which would renew it
         Cluster(tmp_path, Component(tmp_path)).accepts(server.port, "SYNTHETIC-DB-PASSWORD")
     with pytest.raises((PostgresError, psycopg.Error)):
@@ -158,20 +159,20 @@ def test_a_server_in_use_is_not_stopped(tmp_path: Path) -> None:
 
 
 @pytest.fixture(scope="module", params=["plain", "with space 使用者"])
-def made(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[Cluster, FileStore]]:
+def made(request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[Cluster, InstallationSecrets]]:
     folder = tmp_path_factory.mktemp("pg") / str(request.param)
     home, programs = folder, BUILT
     if request.param != "plain":  # the setup puts both below the user's profile, whose name can have any characters
         programs = Path(shutil.copytree(BUILT, folder / "Programs" / "postgres"))
         home = folder / "home"
-    cluster, store = Cluster(home, Component(programs)), credentials.file_store(home)
+    cluster, store = Cluster(home, Component(programs)), in_memory(home)
     cluster.create(store, local_postgres.free_port())
     yield cluster, store
     cluster.stop()
 
 
-def _connect(cluster: Cluster, store: FileStore, port: int, **other: str) -> psycopg.Connection[tuple[object, ...]]:
-    password = store.get(credentials.DATABASE)
+def _connect(cluster: Cluster, store: InstallationSecrets, port: int, **other: str) -> psycopg.Connection[tuple[object, ...]]:
+    password = store.get(DATABASE)
     options = {"host": "127.0.0.1", "user": "pados", "password": password or "", "dbname": "postgres"} | other
     return psycopg.connect(port=port, autocommit=True, connect_timeout=5, **options)  # type: ignore[arg-type]
 
@@ -182,7 +183,7 @@ def test_the_component_is_the_one_that_was_built() -> None:
 
 
 @needs_component
-def test_only_the_role_of_pados_gets_in_and_it_is_no_superuser(made: tuple[Cluster, FileStore]) -> None:
+def test_only_the_role_of_pados_gets_in_and_it_is_no_superuser(made: tuple[Cluster, InstallationSecrets]) -> None:
     cluster, store = made
     port = cluster.start(0)
     with _connect(cluster, store, port) as connection:
@@ -207,7 +208,7 @@ def test_only_the_role_of_pados_gets_in_and_it_is_no_superuser(made: tuple[Clust
 
 @needs_component
 def test_what_a_killed_setup_left_is_cleaned_up(tmp_path: Path) -> None:
-    cluster, store = Cluster(tmp_path, Component(BUILT)), credentials.file_store(tmp_path)
+    cluster, store = Cluster(tmp_path, Component(BUILT)), in_memory(tmp_path)
     left = tmp_path / "data" / "postgres"
     (left / "new-0123abcd" / "base").mkdir(parents=True)
     (left / "new-0123abcd.key").write_text("first password", encoding="ascii")
@@ -228,7 +229,7 @@ def test_the_database_does_not_need_rights_from_the_folder_above(tmp_path: Path)
     icacls = Path(os.environ["SYSTEMROOT"]) / "System32" / "icacls.exe"
     subprocess.run([str(icacls), str(parent), "/inheritance:r", "/grant:r", f"*{current_user_sid()}:F", "*S-1-5-32-544:(OI)(CI)F"],
                    capture_output=True, check=True)
-    cluster, store = Cluster(tmp_path, Component(BUILT)), credentials.file_store(tmp_path)
+    cluster, store = Cluster(tmp_path, Component(BUILT)), in_memory(tmp_path)
     cluster.create(store, local_postgres.free_port())
     try:
         with _connect(cluster, store, cluster.start(0)) as connection:
@@ -246,7 +247,7 @@ def test_an_elevated_setup_can_make_the_database(tmp_path: Path) -> None:
         pytest.skip("needs a process with administrator rights; the hosted Windows runner has them")
     home = tmp_path / "home"
     home.mkdir(mode=0o700)
-    cluster, store = Cluster(home, Component(BUILT)), credentials.file_store(home)
+    cluster, store = Cluster(home, Component(BUILT)), in_memory(home)
     cluster.create(store, local_postgres.free_port())
     try:
         with _connect(cluster, store, cluster.start(0)) as connection:
@@ -256,7 +257,7 @@ def test_an_elevated_setup_can_make_the_database(tmp_path: Path) -> None:
 
 
 @needs_component
-def test_stop_start_and_a_port_that_was_taken(made: tuple[Cluster, FileStore]) -> None:
+def test_stop_start_and_a_port_that_was_taken(made: tuple[Cluster, InstallationSecrets]) -> None:
     cluster, store = made
     port = cluster.start(0)
     assert cluster.start(port) == port  # already running
@@ -270,7 +271,7 @@ def test_stop_start_and_a_port_that_was_taken(made: tuple[Cluster, FileStore]) -
 
 
 @needs_component
-def test_data_survives_a_crash(made: tuple[Cluster, FileStore]) -> None:
+def test_data_survives_a_crash(made: tuple[Cluster, InstallationSecrets]) -> None:
     cluster, store = made
     port = cluster.start(0)
     with _connect(cluster, store, port) as connection:
@@ -292,20 +293,20 @@ def test_data_survives_a_crash(made: tuple[Cluster, FileStore]) -> None:
 
 
 @needs_component
-def test_a_rotated_and_a_lost_password(made: tuple[Cluster, FileStore]) -> None:
+def test_a_rotated_and_a_lost_password(made: tuple[Cluster, InstallationSecrets]) -> None:
     cluster, store = made
     port = cluster.start(0)
-    first = store.get(credentials.DATABASE) or ""
+    first = store.get(DATABASE) or ""
     cluster.rotate_password(store, port, first)
-    second = store.get(credentials.DATABASE) or ""
+    second = store.get(DATABASE) or ""
     assert not cluster.accepts(port, first) and cluster.accepts(port, second)
     with pytest.raises(PostgresError, match="POSTGRES_RUNNING"):
         cluster.reset_password(store)
     cluster.stop()
-    store.remove(credentials.DATABASE)
+    store.remove(DATABASE)
     cluster.reset_password(store)
     port = cluster.start(port)
-    third = store.get(credentials.DATABASE) or ""
+    third = store.get(DATABASE) or ""
     assert cluster.accepts(port, third) and not cluster.accepts(port, second)
     texts = b"".join(path.read_bytes() for folder in (cluster.home / "logs", cluster.data / "log")
                      for path in folder.glob("*"))
@@ -313,7 +314,7 @@ def test_a_rotated_and_a_lost_password(made: tuple[Cluster, FileStore]) -> None:
 
 
 @needs_component
-def test_every_database_is_utf8_with_vectors_wherever_the_programs_lie(made: tuple[Cluster, FileStore]) -> None:
+def test_every_database_is_utf8_with_vectors_wherever_the_programs_lie(made: tuple[Cluster, InstallationSecrets]) -> None:
     cluster, store = made
     port = cluster.start(0)
     with _connect(cluster, store, port) as connection:

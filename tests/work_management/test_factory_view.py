@@ -10,6 +10,7 @@ import pytest
 
 from pados.dev_factory.journal import STATE_SCHEMA, Journal
 from pados.work_management.common import WorkRefused
+from pados.work_management.decisions import _factory
 from pados.work_management.factory_view import factory_run, list_factory_runs
 
 RUN = "20261223-0a1b2c3d"
@@ -86,3 +87,12 @@ def test_an_unknown_or_crafted_run_id_is_not_found(tmp_path: Path, name: str) ->
 
 def test_no_factory_folder_is_an_empty_list(tmp_path: Path) -> None:
     assert list_factory_runs(None)["runs"] == [] and list_factory_runs(tmp_path / "none")["runs"] == []
+
+
+@pytest.mark.parametrize(("change", "origin"), [({"started_from": "ISSUE"}, "ISSUE"), ({"started_from": None}, None), ({}, None),
+                                                ({"started_from": "something"}, None)])
+def test_a_decision_says_when_its_plan_came_from_an_issue(tmp_path: Path, change: dict[str, Any], origin: str | None) -> None:
+    made(tmp_path, **change)
+    assert list_factory_runs(tmp_path)["runs"][0]["started_from"] == origin
+    [item] = _factory(tmp_path)
+    assert item["evidence"]["started_from"] == origin and item["where"] == "TERMINAL"

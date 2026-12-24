@@ -7,6 +7,7 @@ import pytest
 from pados.capability.pack import CapabilityPackManifest, CheckerSpec, FailureCodeSpec
 from pados.capability.pack_operability import adapter_health, check, profile
 from pados.packs.document_intelligence import deterministic_stages as document_intelligence
+from pados.packs.drawings import pack as drawings
 from pados.packs.files import pack as files
 from pados.packs.problem_solving import pack as problem_solving
 from pados.packs.reference import pack as reference
@@ -15,6 +16,7 @@ from pados.packs.reference import pack as reference
 PACKS: dict[str, CapabilityPackManifest] = {
     "reference": reference.MANIFEST,
     "files": files.MANIFEST,
+    "drawings": drawings.MANIFEST,
     "problem_solving": problem_solving.MANIFEST,
     # The model-backed manifests of this package are built per pin; tests/packs/document_intelligence checks them.
     "document_intelligence": document_intelligence.MANIFEST,

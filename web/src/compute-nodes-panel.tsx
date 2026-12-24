@@ -3,7 +3,7 @@ import type { ReactElement } from "react";
 import { shortId, type ComputeNodesVisibility } from "./api";
 import { useT } from "./i18n";
 import { useFormatDate } from "./i18n/page-locale";
-import { codeWords, ServerText, StatusLabel, statusText } from "./status-label";
+import { checkedState, codeWords, ServerText, StatusLabel, statusText } from "./status-label";
 
 /** Minimal registered-node view inside Mission Control (no fleet management). */
 export function ComputeNodesPanel({ computeNodes }: { computeNodes?: ComputeNodesVisibility }): ReactElement | null {
@@ -16,7 +16,7 @@ export function ComputeNodesPanel({ computeNodes }: { computeNodes?: ComputeNode
     {computeNodes.nodes.map((node) => <div key={node.node_id}>
       <div className="control-row">
         <strong>{node.node_name || node.node_id}</strong>
-        <StatusLabel value={node.state} />{node.stale && <> <StatusLabel value="STALE" /></>}
+        <StatusLabel value={checkedState(node)} />{node.stale && <> <StatusLabel value="STALE" /></>}
         {!node.authorized && <StatusLabel value="UNAUTHORIZED" />}
       </div>
       <div className="control-row"><span>{node.platform || "—"} {node.architecture || ""} · {codeWords(t, node.execution_class)} · {node.capabilities.join(", ") || t("nodes.noCapabilities")}</span>

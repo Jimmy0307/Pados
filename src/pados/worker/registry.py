@@ -1,14 +1,17 @@
 ﻿# SPDX-License-Identifier: AGPL-3.0-only
 from __future__ import annotations
 
-import shutil
+import os
 import subprocess
+from collections.abc import Mapping
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import httpx
 
 from pados.config import Settings
+from pados.operability.host_program import find_program, host_environment
 from pados.worker.schemas import (
     CapabilityId,
     CapabilitySpec,
@@ -100,17 +103,20 @@ def capability_registry() -> dict[CapabilityId, CapabilitySpec]:
 
 
 def _version(command: str) -> tuple[WorkerAvailability, str | None, str]:
-    executable = shutil.which(command)
+    executable = find_program(command)
     if executable is None:
         return WorkerAvailability.UNAVAILABLE, None, "executable not found"
     try:
         completed = subprocess.run(
             [executable, "--version"],
             capture_output=True,
-            text=True,
+            encoding="utf-8",
             errors="replace",
             check=False,
             timeout=5,
+            cwd=Path(executable).parent,  # not the folder PADOS was started in: that may be somebody's project
+            env=host_environment(os.environ),
+            stdin=subprocess.DEVNULL,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return WorkerAvailability.UNAVAILABLE, None, str(exc)
@@ -231,7 +237,7 @@ def discover_workers(settings: Settings, *, project_id: str | None = None) -> di
         "claude-code-runtime": WorkerSpec(
             worker_id="claude-code-runtime",
             worker_type=WorkerType.CLAUDE_CODE,
-            display_name="Claude Code Runtime Worker",
+            display_name="Claude Code",
             version=claude_version,
             availability=claude_availability,
             capabilities=[CapabilityId.READ_REPOSITORY, CapabilityId.MODIFY_MARKDOWN, CapabilityId.MODIFY_CODE],
@@ -248,7 +254,7 @@ def discover_workers(settings: Settings, *, project_id: str | None = None) -> di
         "codex-cli": WorkerSpec(
             worker_id="codex-cli",
             worker_type=WorkerType.CODEX_CLI,
-            display_name="Codex CLI Worker",
+            display_name="Codex",
             version=codex_version,
             availability=codex_availability,
             capabilities=[
@@ -269,6 +275,17 @@ def discover_workers(settings: Settings, *, project_id: str | None = None) -> di
             runs_work_requests=False,
         ),
         **device_workers(settings, project_id=project_id),
+    }
+
+
+def worker_lists(workers: Mapping[str, WorkerSpec]) -> dict[str, Any]:
+    """Who takes work requests, and apart from them the programs that only the development factory runs."""
+    return {
+        "workers": [item.model_dump(mode="json") for item in workers.values() if item.runs_work_requests],
+        "development_programs": [
+            {"worker_type": item.worker_type.value, "display_name": item.display_name, "version": item.version,
+             "availability": item.availability.value, "reason": item.reason, "used_by": "DEVELOPMENT_FACTORY"}
+            for item in workers.values() if not item.runs_work_requests],
     }
 
 

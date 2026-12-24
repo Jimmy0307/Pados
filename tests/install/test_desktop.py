@@ -14,12 +14,12 @@ from typing import Any
 
 import pytest
 
-from pados.install import control_token, credentials, desktop, desktop_data, home_marker
-from pados.install.credentials import FileStore
+from pados.install import control_token, desktop, desktop_data, home_marker
 from pados.install.desktop import DesktopError, Program
 from pados.install.desktop_page import ProgressPage
 from pados.install.envfile import read_config
 from pados.install.home import config_file, ensure_layout
+from tests.install.memory_keys import use_memory
 
 Answers = dict[str, Any]
 
@@ -50,7 +50,7 @@ def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeProgram:
     CALLS.clear()
     ANSWERS.clear()
     ANSWERS.update({"init": [{"database": {"status": "CURRENT"}}], "up": [UP]})
-    monkeypatch.setattr(credentials, "store_for", lambda home: FileStore(home))
+    use_memory(monkeypatch)
     (tmp_path / "program").mkdir()
     (tmp_path / "program" / "install.txt").write_text(f"home={tmp_path / 'home'}\n", encoding="utf-16")
     return FakeProgram(tmp_path / "program")

@@ -302,10 +302,10 @@ class Run:
 
     def _password(self) -> str:
         python = self.program / "package" / "runtime" / "python" / "python.exe"
-        code = ("import sys; from pathlib import Path; from pados.install import credentials as c; "
-                "sys.stdout.write(c.store_for(Path(sys.argv[1])).get(c.DATABASE) or '')")
+        code = ("import sys; from pathlib import Path; from pados.enterprise import key_store as k; "
+                "sys.stdout.write(k.InstallationSecrets(Path(sys.argv[1])).get(k.DATABASE) or '')")
         password = self.call([str(python), "-I", "-B", "-c", code, str(self.home)], 120).stdout.decode()
-        check(len(password) >= 24, "the password is in the credential store")
+        check(len(password) >= 24, "the password is in the key store of the system")
         return password
 
     def restart(self) -> dict[str, Any]:
@@ -364,13 +364,28 @@ class Run:
         check(len(self.browser.projects()) == 3, "the copy from before the restore was kept")
         return {"switched_back": True}
 
+    def _save_provider_key(self) -> None:
+        """As ``pados provider-key set`` does, which takes a key only from a person at a terminal."""
+        python = self.program / "package" / "runtime" / "python" / "python.exe"
+        code = ("import sys; from pathlib import Path; from pados.enterprise import key_store as k; from pados.enterprise.secrets import SecretValue; "
+                "k.KeyStore(k._backend(Path(sys.argv[1]))).save('ACCEPTANCE_API_KEY', SecretValue('synthetic-key'), 'https://api.example.com')")
+        self.call([str(python), "-I", "-B", "-c", code, str(self.home)], 120)
+
+    def _entries(self) -> int:
+        """How many entries of this installation Windows keeps."""
+        listed = subprocess.run([r"C:\Windows\System32\cmdkey.exe", "/list"], capture_output=True, check=True).stdout
+        return listed.count(f"PADOS/{self._home_id()}/".encode())
+
     def uninstall_and_return(self) -> dict[str, Any]:
+        self._save_provider_key()
+        entries = self._entries()
+        check(entries >= 3, f"the database password, the control token and a key of a model service are in Windows: {entries}")
         check(self.uninstall() == 0, "the uninstaller succeeds while PADOS runs")
         check(processes_below(self.root) == [], "nothing of PADOS runs")
         left = [path.name for path in self.program.iterdir()] if self.program.exists() else []
         check(left in ([], ["uninstall.exe"]) and not self.registered(), f"the program is gone: {left}")
         check(not (STARTUP / self.app_id).exists(), "the Start menu entries are gone")
-        check((self.home / "data" / "postgres").is_dir(), "the data is kept")
+        check((self.home / "data" / "postgres").is_dir() and self._entries() == entries, "the data is kept, and its keys")
         shutil.rmtree(self.program, ignore_errors=True)
         check(self.install("current", "/AUTOSTART=yes", f"/HOME={self.home}", f"/D={self.program}") == 0, "it is installed again")
         check((STARTUP / "Startup" / f"{self.app_id}.lnk").exists(), "it starts at sign-in when that is chosen")
@@ -390,15 +405,15 @@ class Run:
         check(not (STARTUP / "Startup" / f"{self.app_id}.lnk").exists() and not self.registered(), "no entry is left")
         check(self.backups.is_dir(), "a backup in another folder is kept")
         listed = subprocess.run([r"C:\Windows\System32\cmdkey.exe", "/list"], capture_output=True, check=True).stdout
-        check(password.encode() not in listed and self._home_id().encode() not in listed, "no credential is left")
+        check(password.encode() not in listed and self._home_id().encode() not in listed, "no key is left, also none of a model service")
         shutil.rmtree(self.program, ignore_errors=True)
         return {"credentials_left": 0}
 
     def _home_id(self) -> str:
         sys.path.insert(0, str(HERE.parents[2] / "src"))
-        from pados.install import credentials
+        from pados.enterprise import key_store
 
-        return credentials.home_id(self.home)
+        return key_store.scope_of(self.home)
 
     def portable_zip(self) -> dict[str, Any]:
         with zipfile.ZipFile(self.portable) as bundle:

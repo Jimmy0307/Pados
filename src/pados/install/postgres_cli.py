@@ -6,10 +6,10 @@ from pathlib import Path
 from typing import Any
 
 from pados.connectivity.storage import store_lock
-from pados.install import credentials, data_work, local_postgres, postgres_users
+from pados.enterprise.key_store import DATABASE, InstallationSecrets, KeyStoreError
+from pados.install import data_work, local_postgres, postgres_users
 from pados.install.backup_errors import BackupError
 from pados.install.config_edit import update_config
-from pados.install.credentials import CredentialError
 from pados.install.envfile import is_managed, read_config
 from pados.install.home import config_file, ensure_layout
 from pados.install.local_postgres import Cluster, PostgresError
@@ -34,7 +34,7 @@ _WITH_DETAIL = frozenset({"POSTGRES_NOT_CREATED", "POSTGRES_NOT_STARTED"})
 _OTHERWISE = "The database of PADOS could not be used. See logs/postgres-setup.log."
 
 
-def message(error: PostgresError | CredentialError) -> str:
+def message(error: PostgresError | KeyStoreError) -> str:
     """For the owner, with the last lines that PostgreSQL wrote. They say why, and hold no secret."""
     said = [line.strip() for line in str(getattr(error, "detail", "")).splitlines() if line.strip()]
     text = MESSAGES.get(error.code, _OTHERWISE)
@@ -48,7 +48,7 @@ def _create(home: Path) -> dict[str, Any]:
     created = not cluster.exists
     if created:
         cluster.programs.verify()
-        cluster.create(credentials.store_for(home), local_postgres.free_port())
+        cluster.create(InstallationSecrets(home), local_postgres.free_port())
     port = _start_with_password(home, cluster, 0)
     return {"status": "RUNNING", "created": created, "port": port, "user": local_postgres.ROLE,
             "password_ref": local_postgres.PASSWORD_REF}
@@ -56,9 +56,9 @@ def _create(home: Path) -> dict[str, Any]:
 
 def _start_with_password(home: Path, cluster: Cluster, port: int) -> int:
     """Start it, and renew a password that is lost or that the server does not know (another computer or account)."""
-    store = credentials.store_for(home)
+    store = InstallationSecrets(home)
     used = cluster.start(port)
-    password = store.get(credentials.DATABASE)
+    password = store.get(DATABASE)
     if password and cluster.accepts(used, password):
         return used
     cluster.stop()
@@ -108,4 +108,4 @@ def run(action: str, home: Path, user: int | None = None) -> dict[str, Any]:
                 "version": cluster.programs.manifest()["postgresql"]["version"]}
 
 
-__all__ = ["ACTIONS", "CredentialError", "PostgresError", "message", "run"]
+__all__ = ["ACTIONS", "KeyStoreError", "PostgresError", "message", "run"]

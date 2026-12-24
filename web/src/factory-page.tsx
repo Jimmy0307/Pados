@@ -2,7 +2,8 @@
 // 開發工廠 (Development factory): plan drafts and runs. One draft and one run have their own view, reached by the address.
 import { useState, type FormEvent, type ReactElement } from "react";
 import { hasControlAuth } from "./control-auth";
-import { listDrafts, writeDraft, type FactoryDraft } from "./factory-api";
+import { issueCommand, listDrafts, writeDraft, type FactoryDraft } from "./factory-api";
+import { Command } from "./command-text";
 import { DraftView } from "./factory-draft-view";
 import { RunView } from "./factory-run-view";
 import { useT } from "./i18n";
@@ -73,7 +74,8 @@ function NewPlan({ auth, onSessionLost, onTarget }: ViewProps): ReactElement {
     {action.busy && <Loading label={t("factory.new.wait")} />}
     {Boolean(action.error) && <WorkFailed error={action.error} />}
     <div className="product-actions"><button className="control-button product-primary" type="submit" disabled={off}>{t("factory.new.model")}</button>
-      <button className="control-button" type="button" disabled={off} onClick={() => write(false)}>{t("factory.new.blank")}</button></div></form></Section>;
+      <button className="control-button" type="button" disabled={off} onClick={() => write(false)}>{t("factory.new.blank")}</button></div>
+    {chosen && <div data-testid="factory-issue"><p className="control-muted">{t("factory.new.issue")}</p><Command text={issueCommand(chosen)} /></div>}</form></Section>;
 }
 
 function DraftRow({ draft, onOpen }: { draft: FactoryDraft; onOpen: () => void }): ReactElement {

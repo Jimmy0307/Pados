@@ -92,7 +92,8 @@ def _approval(row: dict[str, Any], candidates: dict[str, dict[str, Any]]) -> dic
     plan = row["task_graph"] if isinstance(row["task_graph"], dict) else {}
     return {**base, "kind": "PLAN" if row["plan_id"] else "APPROVAL", "where": "CONTROL_CENTER",
             "version": int(row["version"]), "title": str(row["request_title"] or row["proposal_summary"])[:300],
-            "evidence": {"summary": shown_summary(str(row["proposal_summary"])), "request_text": _request_text(row["request_body"]),
+            "evidence": {"summary": shown_summary(str(row["proposal_summary"])),
+                         "request_text": redact(str(plan["text"])) if plan.get("text") else _request_text(row["request_body"]),
                          "routes_work": row["subject_kind"] == "WORK_ROUTE",
                          "worker_types": subject.get("actor", {}).get("worker_types", []),
                          "operations": subject.get("operations", []), "steps": labelled(plan.get("steps", [])),
@@ -105,7 +106,7 @@ def _factory(root: Path | None) -> list[dict[str, Any]]:
              "project_id": None, "project_name": run.get("repository"), "goal_id": None, "approval_id": None,
              "created_at": run["last_activity_at"], "title": item["question"], "commands": item["commands"],
              "evidence": {"run_id": run["id"], "goal": run["goal"], "task_id": item["task_id"], "kind": item["kind"],
-                          "branch": item["branch"],
+                          "branch": item["branch"], "started_from": run["started_from"],
                           "problem": next((task["problem"] for task in run["tasks"]
                                            if task["task_id"] == item["task_id"]), None)}}
             for run in list_factory_runs(root)["runs"] for item in run["decisions"]]

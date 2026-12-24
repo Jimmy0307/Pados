@@ -5,7 +5,7 @@ import { AskFirst } from "./ask-first";
 import { Command } from "./command-text";
 import { deleteDraft, editDraft, planEdit, planForm, planReady, readDraft, renamed, submitDraft, type CheckForm, type FactoryDraft, type FactoryPlan, type PlanForm, type TaskForm } from "./factory-api";
 import type { FactoryTarget } from "./factory-page";
-import { useT } from "./i18n";
+import { useT, type Translate } from "./i18n";
 import { useRefresh } from "./monitor-page";
 import { useLoad } from "./product-load";
 import { Blocked, Completed, Loading, Section } from "./product-ui";
@@ -49,7 +49,7 @@ function Editor({ auth, onSessionLost, draft, plan, onDraft, onGone }: EditorPro
   const save = (event: FormEvent): void => { event.preventDefault(); void action.run(async () => { onDraft(await editDraft(auth, draft.id, planEdit(form, plan), revision)); }); };
   return <Section title={t("factory.draft")} testId="factory-draft-view">
     <p><StatusLine status={draft.status} /></p>
-    <p className={draft.written_by === "MODEL" ? "work-note" : "control-muted"} data-testid="factory-draft-author">{draft.written_by === "MODEL" ? t("factory.draft.byModel", { model: draft.model ?? "—" }) : t("factory.draft.byPerson")}</p>
+    <p className={draft.written_by === "PERSON" ? "control-muted" : "work-note"} data-testid="factory-draft-author">{authorText(t, draft)}</p>
     {draft.refusal && <Blocked message={`${t("factory.draft.refusal")} ${codeText(t, "error", draft.refusal)}`} />}
     {draft.command && <div className="product-waiting" data-testid="factory-approve"><p><strong>{t("factory.draft.approve")}</strong></p><Command text={draft.command} /><p className="control-muted">{t("factory.draft.approveHint")}</p></div>}
     <dl className="work-facts"><div><dt>{t("factory.draft.repository")}</dt><dd>{plan.repository}</dd></div><div><dt>{t("factory.draft.base")}</dt><dd><code>{plan.base.slice(0, 12)}</code></dd></div>
@@ -64,6 +64,11 @@ function Editor({ auth, onSessionLost, draft, plan, onDraft, onGone }: EditorPro
     <AskFirst label={t("factory.draft.delete")} question={t("factory.draft.delete.ask")} yes={t("factory.draft.delete.yes")} no={t("factory.no")} busy={action.busy}
       onConfirm={() => void action.run(async () => { await deleteDraft(auth, draft.id, revision); onGone(); })} />
   </Section>;
+}
+
+function authorText(t: Translate, draft: FactoryDraft): string {
+  if (draft.written_by === "ISSUE") return t("factory.draft.byIssue");
+  return draft.written_by === "MODEL" ? t("factory.draft.byModel", { model: draft.model ?? "—" }) : t("factory.draft.byPerson");
 }
 
 function StatusLine({ status }: { status: string }): ReactElement {

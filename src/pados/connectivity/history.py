@@ -87,6 +87,17 @@ class ConnectivityHistory:
                 self._persist(rows)
             return rows
 
+    def recognized(self) -> bool:
+        """Whether the file is a history this class wrote, or does not exist. Another file must not be rewritten."""
+        data = read_json(self.path)
+        return not self.path.exists() or (isinstance(data, dict) and data.get("kind") == DataKind.CONNECTIVITY_HISTORY.value
+                                          and isinstance(data.get("entries"), list))
+
+    def expired(self) -> int:
+        """How many rows ``prune`` would remove now. Changes nothing."""
+        rows, total = self._load()
+        return total - len(rows)
+
     def prune(self) -> int:
         """Rewrite the file without expired/malformed rows; returns how many were removed."""
         if not self.path.exists():

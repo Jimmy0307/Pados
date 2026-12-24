@@ -8,7 +8,8 @@ import re
 import shutil
 from pathlib import Path
 
-from pados.install import credentials, home_marker
+from pados.enterprise import key_store
+from pados.install import control_token, home_marker
 from pados.install.home import config_file
 
 # Folders that hold nothing but what the program can make again.
@@ -16,7 +17,7 @@ _WHOLE = ("runtime", "cache", "state")
 # What PADOS makes in the folders where the owner may keep something, too. Everything else stays.
 _MADE = {
     "config": r"pados\.env|pados\.env\.before-.+|\.pados\.env\..+\.tmp|storage-profile\.json|control\.token|remote\.json|activation\.json|"
-              r"credentials|credential-names",
+              r"key-names\.json",
     "data": r"postgres|artifacts|corpus|local|workspace|objects|remote|restored-\d{14}",
     "logs": r"postgres-setup\.log|(start|api|pados)-.+\.log",
     "backups": r"before-update-\d{14}-from-.+",
@@ -72,21 +73,24 @@ def reachable(home: Path) -> bool:
         return False
 
 
-def forget_credentials(home: Path) -> None:
-    store = credentials.store_for(home)
-    for name in store.names():
-        store.remove(name)
+def forget_keys(home: Path) -> None:
+    """The database password, the control token and the keys of model services of this installation."""
+    try:
+        key_store.delete_everything(home)
+    except key_store.KeyStoreError as error:
+        if not control_token.no_key_store(error):
+            raise
 
 
 def delete(home: Path) -> list[str]:
-    """Delete the data of this installation and its entries in the credential store: only in a folder that PADOS made
+    """Delete the data of this installation and its entries in the key store of the system: only in a folder that PADOS made
     itself, and only what PADOS makes there. Returns what stayed; the mark then stays, too."""
     if not home.exists():
         return []
     if _is_link(home) or home_marker.read(home) is None:
         raise NotAPadosHome(NotAPadosHome.code)
     config_file(home).unlink(missing_ok=True)  # first: half-deleted data is never started again
-    forget_credentials(home)
+    forget_keys(home)  # while the folder is there: it says whose they are
     for name, made in _MADE.items():
         _clear(home / name, made)
     for name in _WHOLE:
