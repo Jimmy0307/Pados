@@ -136,16 +136,28 @@ export function describeSubject(approval: ControlApproval, t: Translate): string
 }
 
 const PROMPT_SUMMARY = 300;
+const DEVICE_LINE = /^other computers allowed \(/u;
+
+/** A browser cuts a long dialog without saying so, so a long summary shows its start only. The two last lines say which other
+ * computers may get the text, and those are never left out. The review above the buttons shows all of it. */
+export function promptSummary(summary: string): string {
+  const letters = Array.from(summary);
+  if (letters.length <= PROMPT_SUMMARY) return summary;
+  const start = letters.slice(0, PROMPT_SUMMARY).join("");
+  const lines = summary.split("\n");
+  return DEVICE_LINE.test(lines.at(-1) ?? "") ? `${start}\n[…]\n${lines.slice(-2).join("\n")}` : start;
+}
 
 /** The text a person confirms before a decision is sent: what exactly is being decided. */
 export function decisionPrompt(approval: ControlApproval, verb: ApprovalVerb, auth: ControlAuth, t: Translate): string {
-  const summary = Array.from(approval.proposal_summary || "");
+  const summary = approval.proposal_summary || "";
+  const total = Array.from(summary).length;
   return [
     t(`prompt.${verb}`, { id: approval.id }),
     t("prompt.context", { project: approval.project_id, version: approval.version, subject: approval.subject_kind || t("prompt.noSubject") }),
     ...describeSubject(approval, t),
-    ...(summary.length > PROMPT_SUMMARY ? [t("prompt.partial", { shown: PROMPT_SUMMARY, total: summary.length })] : []),
-    t("prompt.summary", { summary: summary.slice(0, PROMPT_SUMMARY).join("") }),
+    ...(total > PROMPT_SUMMARY ? [t("prompt.partial", { shown: PROMPT_SUMMARY, total })] : []),
+    t("prompt.summary", { summary: promptSummary(summary) }),
     "",
     t("prompt.continue", { auth: authDescription(auth, t) }),
   ].join("\n");
@@ -246,7 +258,7 @@ function ApprovalReview({ auth, approvalId, pairingOffered = false, links, onSes
       <div><dt>{t("ctl.col.project")}</dt><dd>{approval.project_id}</dd></div>
       <div><dt>{t("review.version")}</dt><dd>{String(approval.version)}</dd></div>
       <div><dt>{t("review.authorizes")}</dt><dd>{describeSubject(approval, t).map((line) => <div key={line}>{line}</div>)}</dd></div>
-      <div><dt>{t("review.summary")}</dt><dd>{approval.proposal_summary || "—"}</dd></div>
+      <div><dt>{t("review.summary")}</dt><dd className="control-summary">{approval.proposal_summary || "—"}</dd></div>
       <div><dt>{t("review.expires")}</dt><dd>{formatDate(approval.expires_at ?? undefined)}</dd></div>
     </dl>
     {pending && <><label>{t("review.reason")}<input className="control-input" maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} /></label>

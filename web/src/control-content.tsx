@@ -5,6 +5,7 @@ import { BoardPage } from "./board-page";
 import { ChatPage } from "./chat-page";
 import { CorpusOperator } from "./corpus-operator";
 import { DecisionsPage } from "./decisions-page";
+import { DevicesPage } from "./devices-page";
 import { ExtensionsPage } from "./extensions-page";
 import { FactoryPage } from "./factory-page";
 import { GoalsPage } from "./goals-page";
@@ -107,6 +108,7 @@ export function PageContent(props: ContentProps): ReactElement {
     obsidian: () => <VaultPage {...shared} selected={route.project ?? null} onSelect={(project) => { go({ page: "obsidian", project }); }} />,
     providers: () => <ProvidersPage {...shared} />,
     models: () => <ModelsPage {...shared} />,
+    devices: () => <DevicesPage {...shared} />,
     usage: () => <UsagePage {...shared} />,
     settings: () => <SettingsPage {...shared} onPage={(next) => { go({ page: next }); }} />,
     identity: () => <><Header title={t("device.title")} detail={t("device.detail")} /><IdentityPage identity={identity} auth={access.auth} controlValue={controlValue} onControlValue={onControlValue} /></>,

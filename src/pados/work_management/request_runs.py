@@ -172,13 +172,18 @@ def _summary(step: Mapping[str, Any], room: int) -> str:
     return "\n".join(lines)[:room - len(digest)] + digest
 
 
-def _approve_request(session: Session, row: Mapping[str, Any], step: Mapping[str, Any], key: str, note: str = "") -> None:
+def _approve_request(session: Session, row: Mapping[str, Any], step: Mapping[str, Any], key: str,
+                     settings: Any, note: str = "") -> None:
+    """The text a person approves: the note of who asks, the step with its digest, the quoted words of the phone and, at
+    the very end, the lines that name other computers. Only free text is cut; no free text can be the last line."""
+    devices = launch.device_notice(session, settings, str(row["project_id"]), str(row["id"]), [step])
     draft_id = remote_drafts.draft_of(str(row["idempotency_key"]))
-    room = SUMMARY_MAX - (remote_drafts.NOTE_ROOM + 1 if draft_id else 0) - (len(note) + 1 if note else 0)
+    limit = SUMMARY_MAX - len(devices)
+    room = limit - (remote_drafts.NOTE_ROOM + 1 if draft_id else 0) - (len(note) + 1 if note else 0)
     own = "\n".join(filter(None, (note, _summary(step, room))))
-    phone = remote_drafts.note_of(_read(session, draft_id), SUMMARY_MAX - len(own) - 1) if draft_id else ""
+    phone = remote_drafts.note_of(_read(session, draft_id), limit - len(own) - 1) if draft_id else ""
     control_service.create_approval(session, {
-        "project_id": row["project_id"], "proposal_summary": "\n".join(filter(None, (own, phone))),
+        "project_id": row["project_id"], "proposal_summary": "\n".join(filter(None, (own, phone))) + devices,
         "proposal_hash": None, "idempotency_key": key, "subject": launch.subject(str(row["project_id"]), str(row["id"]), [step])})
 
 
@@ -221,8 +226,9 @@ def dismiss(session: Session, request_id: str) -> dict[str, Any]:
 
 
 def ask(session: Session, project_id: str, payload: WorkAsk, *, scope_version: int | None, model_ready: bool | frozenset[str],
-        bind: InputBinder | None, note: str = "") -> dict[str, Any]:
-    """``note``: a line for the approval that says who asks, when it is not the person at the page."""
+        bind: InputBinder | None, settings: Any = None, note: str = "", stays_here: bool = False) -> dict[str, Any]:
+    """``note``: a line for the approval that says who asks, when it is not the person at the page. ``stays_here``: the
+    approval names no other computer, so no device gets the work whatever the project's rule says."""
     kind = registry.work_kind(payload.work_kind)
     if kind is None:
         raise WorkRefused("WORK_KIND_NOT_AVAILABLE", 422)
@@ -239,20 +245,20 @@ def ask(session: Session, project_id: str, payload: WorkAsk, *, scope_version: i
         work=launch.frozen_work([step], text=text), priority=origin.priority, deadline=origin.deadline)
     row = _read(session, str(request["id"]), lock=True)
     if _latest(session, _APPROVAL, row) is None:
-        _approve_request(session, row, _runnable(row), f"work-request:{row['id']}", note)
+        _approve_request(session, row, _runnable(row), f"work-request:{row['id']}", None if stays_here else settings, note)
     return view(session, row["id"])
 
 
-def _again(session: Session, row: Mapping[str, Any], state: str) -> None:
+def _again(session: Session, row: Mapping[str, Any], state: str, settings: Any) -> None:
     """A new approval request; one that expired is closed first, so only one is ever open."""
     approval = _latest(session, _APPROVAL, row)
     if state == "APPROVAL_EXPIRED" and approval is not None:
         control_service.revoke_approval(session, approval["id"], version=int(approval["version"]),
                                         reason="expired; asked again", idempotency_key=f"asked-again:{approval['id']}")
-    _approve_request(session, row, _runnable(row), f"work-request:{row['id']}:{uuid4()}")
+    _approve_request(session, row, _runnable(row), f"work-request:{row['id']}:{uuid4()}", settings)
 
 
-def propose(session: Session, request_id: str) -> dict[str, Any]:
+def propose(session: Session, request_id: str, *, settings: Any = None) -> dict[str, Any]:
     row = _lock_current(session, request_id)
     state = str(view(session, row["id"])["state"])
     _runnable(row)
@@ -260,7 +266,7 @@ def propose(session: Session, request_id: str) -> dict[str, Any]:
         belongs = _latest(session, _CLOSED_ELSEWHERE, row)
         if belongs is not None and belongs["code"]:
             raise WorkRefused(str(belongs["code"]))
-        _again(session, row, state)
+        _again(session, row, state, settings)
     return view(session, row["id"])
 
 

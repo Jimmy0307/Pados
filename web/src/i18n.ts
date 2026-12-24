@@ -28,6 +28,7 @@ import { factoryEn, factoryZhTW } from "./i18n/factory";
 import { executionEn, executionZhTW } from "./i18n/execution";
 import { kindsEn, kindsZhTW } from "./i18n/kinds";
 import { workEn, workZhTW } from "./i18n/work";
+import { devicesEn, devicesZhTW } from "./i18n/devices";
 import { aiOptionsEn, aiOptionsZhTW } from "./i18n/ai-options";
 import { picturesEn, picturesZhTW } from "./i18n/pictures";
 import { runtimeEn, runtimeZhTW } from "./i18n/runtime";
@@ -38,16 +39,16 @@ export const DEFAULT_LOCALE: Locale = "zh-TW";
 export type Params = Record<string, string | number | readonly string[]>;
 const LIST_SEPARATOR: Record<Locale, string> = { "zh-TW": "、", en: ", " };
 
-const en = { ...productEn, ...actionsEn, ...controlEn, ...corpusEn, ...identityEn, ...integrationsEn, ...extensionsEn, ...keysEn, ...knowledgeEn, ...libraryEn, ...memoryEn, ...remoteEn, ...workEn, ...executionEn, ...kindsEn, ...operationsEn, ...runtimeEn, ...picturesEn, ...planningEn, ...aiOptionsEn, ...codesEn, ...shellEn, ...automationEn, ...factoryEn, ...everydayEn } as const;
+const en = { ...productEn, ...actionsEn, ...controlEn, ...corpusEn, ...identityEn, ...integrationsEn, ...extensionsEn, ...keysEn, ...knowledgeEn, ...libraryEn, ...memoryEn, ...remoteEn, ...workEn, ...executionEn, ...kindsEn, ...operationsEn, ...runtimeEn, ...picturesEn, ...planningEn, ...aiOptionsEn, ...codesEn, ...shellEn, ...automationEn, ...factoryEn, ...everydayEn, ...devicesEn } as const;
 
 export type MessageKey = keyof typeof en;
 
-const zhTW: Record<MessageKey, string> = { ...productZhTW, ...actionsZhTW, ...controlZhTW, ...corpusZhTW, ...identityZhTW, ...integrationsZhTW, ...extensionsZhTW, ...keysZhTW, ...knowledgeZhTW, ...libraryZhTW, ...memoryZhTW, ...remoteZhTW, ...workZhTW, ...executionZhTW, ...kindsZhTW, ...operationsZhTW, ...runtimeZhTW, ...picturesZhTW, ...planningZhTW, ...aiOptionsZhTW, ...codesZhTW, ...shellZhTW, ...automationZhTW, ...factoryZhTW, ...everydayZhTW };
+const zhTW: Record<MessageKey, string> = { ...productZhTW, ...actionsZhTW, ...controlZhTW, ...corpusZhTW, ...identityZhTW, ...integrationsZhTW, ...extensionsZhTW, ...keysZhTW, ...knowledgeZhTW, ...libraryZhTW, ...memoryZhTW, ...remoteZhTW, ...workZhTW, ...executionZhTW, ...kindsZhTW, ...operationsZhTW, ...runtimeZhTW, ...picturesZhTW, ...planningZhTW, ...aiOptionsZhTW, ...codesZhTW, ...shellZhTW, ...automationZhTW, ...factoryZhTW, ...everydayZhTW, ...devicesZhTW };
 
 const catalogues: Record<Locale, Record<MessageKey, string>> = { "zh-TW": zhTW, en };
 
 /** The catalogue modules by surface (the tests check that no key is defined twice). */
-export const CATALOGUE_MODULES = { productEn, actionsEn, controlEn, corpusEn, identityEn, integrationsEn, extensionsEn, keysEn, knowledgeEn, libraryEn, memoryEn, remoteEn, workEn, executionEn, kindsEn, operationsEn, runtimeEn, picturesEn, planningEn, aiOptionsEn, codesEn, shellEn, automationEn, factoryEn, everydayEn } as const;
+export const CATALOGUE_MODULES = { productEn, actionsEn, controlEn, corpusEn, identityEn, integrationsEn, extensionsEn, keysEn, knowledgeEn, libraryEn, memoryEn, remoteEn, workEn, executionEn, kindsEn, operationsEn, runtimeEn, picturesEn, planningEn, aiOptionsEn, codesEn, shellEn, automationEn, factoryEn, everydayEn, devicesEn } as const;
 
 export function hasMessage(key: string): key is MessageKey {
   return Object.prototype.hasOwnProperty.call(en, key);

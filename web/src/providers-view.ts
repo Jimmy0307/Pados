@@ -50,6 +50,14 @@ export function shortDigest(digest: string | null | undefined): string {
   return `sha256:${hex.slice(0, 12)}…`;
 }
 
+/** A complete http address that is not this computer: PADOS saves it and never calls it. */
+export function onAnotherComputer(endpoint: string): boolean {
+  try {
+    const url = new URL(endpoint.trim());
+    return url.protocol.startsWith("http") && Boolean(url.hostname) && !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+  } catch { return false; }
+}
+
 export type ProviderForm = {
   display_name: string; endpoint: string; contract_path: string; timeout_seconds: string; context_window: string;
   capability_requirement: "" | Requirement; project_ids: string; max_classification: Classification;

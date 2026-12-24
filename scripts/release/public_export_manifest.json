@@ -621,6 +621,34 @@
       "reason": "Synthetic secret-shaped values that the tests expect to be refused or redacted"
     },
     {
+      "path": "tests/compute_node/test_node_enrolment.py",
+      "rules": [
+        "private_ipv4"
+      ],
+      "reason": "Synthetic private-range addresses: the code under test accepts or refuses an address by its range, so a documentation range cannot stand in"
+    },
+    {
+      "path": "tests/compute_node/test_provider_routes.py",
+      "rules": [
+        "private_ipv4"
+      ],
+      "reason": "Synthetic private-range address: the test needs a model server on another computer of a private network"
+    },
+    {
+      "path": "tests/compute_node/test_shared_runtime_recipe.py",
+      "rules": [
+        "private_ipv4"
+      ],
+      "reason": "Synthetic private-range address: the test needs a model server on another computer of a private network"
+    },
+    {
+      "path": "tests/install/test_activation.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic secret-shaped value that the test expects to be refused"
+    },
+    {
       "path": "docs/capability/MCP_SKILLS_AND_RUNTIMES.md",
       "rules": [
         "local_user_path",

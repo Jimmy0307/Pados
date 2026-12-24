@@ -16,6 +16,7 @@ import {
   decideApproval,
   decisionPrompt,
   getApproval,
+  promptSummary,
   WORK_CAPABILITIES,
   workRequestFailure,
   type ControlApproval,
@@ -119,6 +120,15 @@ describe("control API actions", () => {
       expect(prompt).toContain(part);
     }
     expect(decisionPrompt({ ...approval, subject_kind: null, subject_json: null }, "reject", "", en)).toContain("cannot route work");
+  });
+
+  it("never leaves out the devices of a long summary in the confirmation", () => {
+    const devices = `The text is sent to another computer first: Second.\nother computers allowed (DEVICE_FIRST): lcn-${"0a".repeat(10)} certificate sha256 ${"0b".repeat(32)}`;
+    expect(promptSummary(`short\n${devices}`)).toBe(`short\n${devices}`);
+    const long = promptSummary(`${"a step ".repeat(500)}\n${devices}`);
+    expect(long.endsWith(devices)).toBe(true);
+    expect(long).toContain("[…]");
+    expect(long.length).toBeLessThan(1600);
   });
 
   it("says when the dialog shows only a part of the text", () => {

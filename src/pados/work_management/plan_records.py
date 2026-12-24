@@ -38,7 +38,7 @@ def plans_of(session: Session, version_ids: Sequence[str]) -> list[dict[str, Any
         return []
     found = rows(session, """
         SELECT p.*, g.version AS goal_version, a.id::text AS approval_ref, a.status AS approval_status,
-               a.version AS approval_version, a.expires_at AS approval_expires_at,
+               a.version AS approval_version, a.expires_at AS approval_expires_at, a.proposal_summary AS approval_summary,
                a.consumed_by_loop_id IS NOT NULL AS approval_used,
                (a.expires_at IS NOT NULL AND a.expires_at <= now()) AS approval_expired,
                l.id::text AS loop_id, l.status AS loop_status

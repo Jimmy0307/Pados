@@ -141,14 +141,14 @@ def _request_text(goal: GoalLineage, steps: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
-def _summary(goal: GoalLineage, found: dict[str, Any]) -> str:
+def _summary(goal: GoalLineage, found: dict[str, Any], devices: str) -> str:
     listed = "\n".join(f"{step['sequence']}. [{step['work_kind']}] {step['title']}" for step in found["steps"])
-    return (f"{_title(goal)}\n{listed[:3500]}\nEvery step only reads; a failed step runs at most once more.\n"
-            f"plan sha256 {found['digest']}")
+    return (f"{_title(goal)}\n{listed[:3500 - len(devices)]}\nEvery step only reads; a failed step runs at most once more.\n"
+            f"plan sha256 {found['digest']}{devices}")
 
 
 def submit(session: Session, project_id: str, goal_id: str, payload: PlanSubmit, *, scope_version: int | None,
-           model_ready: bool | frozenset[str]) -> dict[str, Any]:
+           model_ready: bool | frozenset[str], settings: Any = None) -> dict[str, Any]:
     goal = load_goal(session, project_id, goal_id, lock=True)
     found, plans = _read(session, goal, model_ready=model_ready)
     replay = next((plan for plan in plans if plan["idempotency_key"] == payload.idempotency_key), None)
@@ -165,11 +165,13 @@ def submit(session: Session, project_id: str, goal_id: str, payload: PlanSubmit,
         project_id=project_id, title=_title(goal), body=_request_text(goal, found["steps"]), idempotency_key=key,
         requested_capability=launch.main_capability(found["steps"])), scope_version=scope_version,
         now=datetime.now(UTC), work=launch.frozen_work(found["steps"]))
+    summary = _summary(goal, found, launch.device_notice(session, settings, project_id, str(request["id"]),
+                                                         found["steps"]))
     approval = control_service.create_approval(session, {
-        "project_id": project_id, "proposal_summary": _summary(goal, found), "proposal_hash": None,
+        "project_id": project_id, "proposal_summary": summary, "proposal_hash": None,
         "idempotency_key": key, "subject": launch.subject(project_id, str(request["id"]), found["steps"])})
     row = ProjectPlanService().create(session, ProjectPlanCreate(
-        project_goal_id=version_id, planning_horizon="BOUNDED", strategy_summary=_summary(goal, found),
+        project_goal_id=version_id, planning_horizon="BOUNDED", strategy_summary=summary,
         task_graph={"schema": SNAPSHOT_SCHEMA, "digest": found["digest"], "steps": found["steps"],
                     "left_out": found["left_out"], "request_id": str(request["id"]),
                     "approval_id": str(approval["id"])},
@@ -283,5 +285,6 @@ def plan_view(goal: GoalLineage, plan: dict[str, Any]) -> dict[str, Any]:
             "steps": [{**step, "status": plan["steps_state"].get(int(step["sequence"]))} for step in snapshot["steps"]],
             "left_out": snapshot["left_out"], "request_id": snapshot["request_id"],
             "approval": {"id": plan["approval_ref"], "status": plan["approval_status"],
-                         "version": plan["approval_version"], "expires_at": plan["approval_expires_at"]},
+                         "version": plan["approval_version"], "expires_at": plan["approval_expires_at"],
+                         "proposal_summary": plan["approval_summary"]},
             "loop_id": plan["loop_id"], "loop_status": plan["loop_status"], "result": plan["result"]}

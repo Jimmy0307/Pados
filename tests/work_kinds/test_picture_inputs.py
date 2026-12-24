@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -13,9 +14,11 @@ from pados.config import Settings
 from pados.enterprise.classification import DataClassification
 from pados.project_knowledge.errors import KnowledgeError
 from pados.work_kinds import inputs, registry
+from pados.work_kinds.contract import Runs
 from pados.work_kinds.inputs import InputRefused
 from pados.work_kinds.pictures import ProjectPictures, discard
 from pados.work_management import launch, transfer
+from pados.worker import device_jobs
 from pados.worker import service as worker
 from pados.worker.prompt import ModelWindow
 from pados.worker.schemas import CapabilityId
@@ -169,3 +172,50 @@ def test_readiness_is_said_for_each_kind() -> None:
     assert registry.model_refusal(kind(KIND), only_text) == "NO_LOCAL_MODEL_SEES_PICTURES"
     assert registry.model_refusal(kind(registry.SUMMARY), False) == "LOCAL_MODEL_NOT_READY"
     assert registry.model_refusal(kind(registry.CHECK), False) is None
+
+
+def _body(*kinds: str) -> str:
+    return json.dumps({"request_text": "t", "work": {"steps": {str(n): {"kind": one} for n, one in enumerate(kinds, 1)}}})
+
+
+@pytest.mark.parametrize(("body", "sequence", "expected"), [
+    (_body(KIND), 1, True), (_body("SUMMARIZE", KIND), 1, False), (_body("SUMMARIZE", KIND), 2, True),
+    (_body("SUMMARIZE", KIND), None, True), (_body("SUMMARIZE"), None, False), (_body("SUMMARIZE"), 7, False),
+    (_body("A_KIND_OF_NEXT_YEAR"), 1, True), ("only words", 1, False), ('{"request_text": "t"}', None, False),
+    ('{"work": {"steps": []}}', 1, True), ('{"work": 5}', 1, True), ('{"work": {"steps": {"1": {}}}}', 1, True),
+])
+def test_the_request_says_whether_a_step_works_with_pictures(body: str, sequence: int | None, expected: bool) -> None:
+    """The router keeps such a step on this computer; what can not be read counts as pictures."""
+    assert inputs.request_shows_pictures(body, sequence) is expected
+
+
+def test_the_frozen_input_is_the_second_lock_before_a_device(tmp_path: Path, project: Path) -> None:
+    job = {"status": "RUNNING", "project_id": "p", "id": "j", "worker_id": "device:lcn-" + "0" * 20}
+    folder = _job(tmp_path, project, asked(project, "plan.png")).parent
+    settings = Settings(_env_file=None)
+    for damage in (None, "{broken", "[]"):
+        if damage:
+            (folder / inputs.INPUTS_FILE).write_text(damage, encoding="utf-8")
+        with pytest.raises(device_jobs.DeviceInputRefused, match="DEVICE_TAKES_NO_PICTURES"):
+            device_jobs.device_call(settings, job, folder)
+
+
+def test_the_approval_names_a_device_only_for_steps_without_pictures(monkeypatch: pytest.MonkeyPatch) -> None:
+    said = "\nA device may get it."
+    monkeypatch.setattr(device_jobs, "notice", lambda *_args, **_values: said)
+
+    def ending(*kinds: str) -> str:
+        steps = [_step({}) | {"sequence": number, "work_kind": one} for number, one in enumerate(kinds, 1)]
+        return launch.device_notice(cast(Any, None), None, "p", "r", steps)
+
+    assert ending(KIND) == "" and ending("SUMMARIZE") == said
+    assert ending("SUMMARIZE", KIND) == "\nSteps with pictures stay on this computer. For the other model steps:" + said
+    without_model = [one.kind_id for one in registry.discover().kinds.values() if one.runs is not Runs.LOCAL_MODEL]
+    assert without_model and ending(*without_model) == ""
+
+
+def test_the_chat_knows_no_device() -> None:
+    """Chat with pictures: no module of the chat can reach the way to a device (``line_stream`` only reads a local answer). The sender refuses pictures as well."""
+    files = [path for name in ("chat", "pictures") for path in (Path(worker.__file__).parents[1] / name).rglob("*.py")]
+    assert files and not [path.name for path in files
+                              if re.search(r"compute_node(?!\.line_stream import)|device_jobs", path.read_text(encoding="utf-8"))]

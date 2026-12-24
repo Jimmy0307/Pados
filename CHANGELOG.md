@@ -255,6 +255,37 @@
 - Work requests: the web no longer builds the plan. `POST /control/projects/{id}/work-requests` does, on the server.
 - Migration `20261224_0026` (one column with a default).
 
+### Second computer
+
+- **Devices.** `pados node init`, `add`, `authorize`, `revoke`, `remove`, `list` and the page **裝置 (Devices)**: add another
+  computer without editing JSON, see its models, measured RAM/VRAM and last contact, and let it work for named projects.
+  Authorizing needs a terminal on the home computer. See `docs/local-compute/ADD_A_SECOND_COMPUTER.md`.
+- Approved model steps (**summarize**, also with project documents) can run on a device, by a rule per project that explains itself. `CONFIDENTIAL` and
+  `RESTRICTED` work stays at home. `PADOS_PRODUCT_LOOP_PROVIDER=COMPUTE_NODE` uses a device for the product loop.
+- **Lost connection:** the page says 連線中斷，等待裝置, PADOS asks again for the same request, and one result is recorded. A
+  device that was restarted reports `INTERRUPTED`; a step of a plan is then tried once more.
+  Waiting work can be cancelled, a cancelled run ends its job on the device, and a restarted server finds the job again.
+- **An approval names the devices** that the project's rule allows at that moment, each by its id and the SHA-256 of its
+  certificate. If the rule is widened afterwards, nothing is sent for that work (`DEVICE_NOT_COVERED_BY_APPROVAL`). Approvals
+  from before name no device. The product loop holds to the same: `pados node approval-line` prints the text that its approval
+  needs. That text says that the work goes to the device in any case; one that allows a device only if this computer has no
+  ready model does not cover a product run.
+- **Taking back counts at once,** also for work a device already has: revoke, remove, the rule, the approval and the levels
+  are read again before every send, while the device works, and before its answer is accepted.
+- Only the objective, the request and its documents go to a device; no facts, decisions, failures or memories. A schedule's
+  approval names the devices too; drafts of a research campaign stay on this computer.
+- **Pictures never go to a device,** whatever the rule says (`DEVICE_TAKES_NO_PICTURES`): a device gets text only and would
+  describe what it never saw. The approval of such a step names no device.
+- A device deletes an answer when it is recorded at home, and after an hour in any case. A join code that nobody used ends after an hour;
+  `pados node rotate` makes a new one and refuses the old one at once. Size, form and time of a device's answer and the connections to a device are limited.
+- The page of a plan and "Waiting for me" show the whole text of an approval; before, a plan was approved without it.
+- **Changed:** a device is reached with TLS and its own pinned certificate. Plain HTTP is refused beyond this computer, so a
+  device of an earlier version at a LAN address must be set up again with `pados node init` and `pados node add`.
+- A model server at a LAN address is now marked as not usable when it is added; it was saved without a word and never called.
+- `pados restore --activate` switches an installation to what was restored and lists what is left to do by hand; `--switch-back` undoes it.
+- `scripts/acceptance/device_acceptance.py` and `docs/operations/DEVICE_ACCEPTANCE_RUNBOOK.md` for two physical computers.
+  Not yet done with real hardware, and exo was not tested either: `NOT_LIVE_VALIDATED`.
+
 ### Installed package
 
 - **Fixed:** an installation had no proof database, so no plan could be submitted, approved or run. `pados init` now makes

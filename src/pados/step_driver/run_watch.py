@@ -19,6 +19,7 @@ from typing import Any
 from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
+from pados.compute_node.targets import refresh_devices
 from pados.db import get_engine
 from pados.logging_config import get_logger
 from pados.loop import service as loop_service
@@ -108,6 +109,7 @@ def step_loop(settings: Any, *, loop_id: str, artifact_root: Path, idempotency_k
               session_factory: SessionFactory, engine: Engine | None = None,
               stopping: threading.Event | None = None) -> dict[str, Any]:
     """The existing governed step (``loop_service.run_step``), stoppable while its command or model call runs."""
+    refresh_devices(settings)
     with _engine(settings, engine) as chosen:
         watch = RunWatch(chosen, loop_id, stopping)
         try:

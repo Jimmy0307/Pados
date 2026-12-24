@@ -83,6 +83,7 @@ export function ProviderCard({ auth, onSessionLost, provider: initial, revision,
       <div><span className="control-eyebrow">{t("providers.level.governance")}</span>
         <Tone tone={summary === "authorized" ? "ok" : summary === "none" ? "error" : "unknown"} text={t(`providers.summary.${summary}`)} testId="governance-summary" /></div>
     </div>
+    {provider.callable === false && <p className="work-note" data-testid="provider-not-callable">{t("providers.notCallable")}</p>}
     <AuthLine provider={provider} />
     {provider.gateway?.contract === "OK" && <p className="control-muted">{provider.gateway.base_url} · {t("providers.policy", {
       classification: provider.gateway.contract_max_classification || "PUBLIC",

@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import re
 import secrets
+import ssl
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -19,23 +20,27 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, ValidationInfo, field_validator, model_validator
 
+from pados.compute_node.bounded_http import AnswerRefused
 from pados.compute_node.config import private_http_url
+from pados.compute_node.credentials import NodeSecretResolver
 from pados.compute_node.identity import identity_proof, sign_in_token, verify
 from pados.compute_node.identity_providers import (
     IdentityProfile,
     SecurityProfile,
     assert_profile_allowed,
 )
+from pados.compute_node.join_window import JOIN_CODE_EXPIRED
 from pados.compute_node.manifest import ModelAvailability, NodeCapability, NodeDescriptor, NodeState
+from pados.compute_node.transport import MAX_CERTIFICATE_CHARS, TransportRefused, certificate_fingerprint, node_http
 from pados.enterprise import observability
+from pados.lifecycle.atomic_replace import replace_with_retry
 from pados.operability.context import downstream_headers
 from pados.operability.metrics import METRICS
 from pados.operability.resilience import DeadlineExceeded, RetryPolicy, capped_timeout, retry_call
 from pados.enterprise.classification import DataClassification
 from pados.enterprise.secrets import (
-    EnvironmentSecretResolver,
     SecretBoundary,
     SecretResolver,
     is_secret_ref,
@@ -54,6 +59,8 @@ class NodeRegistration(BaseModel):
 
     node_id: str = Field(pattern=r"^lcn-[a-f0-9]{20}$")
     node_name: str = Field(default="", max_length=80)
+    # Declared before ``endpoint``, whose check reads it: an overlay address needs the owner's explicit word.
+    allow_overlay: bool = False
     endpoint: str = Field(min_length=1, max_length=200)
     auth_ref: str
     authorized: bool = False
@@ -65,11 +72,23 @@ class NodeRegistration(BaseModel):
     identity_profile: IdentityProfile = IdentityProfile.HMAC_SHARED_SECRET
     # Optional link to the one machine inventory (pados.machines); registrations without it load unchanged.
     machine_id: str | None = Field(default=None, pattern=r"^mach-[a-f0-9]{20}$")
+    # The one certificate this node may present (PEM, public). Its fingerprint came with the join code.
+    tls_certificate: str | None = Field(default=None, max_length=MAX_CERTIFICATE_CHARS)
+
+    @field_validator("tls_certificate")
+    @classmethod
+    def readable_certificate(cls, value: str | None) -> str | None:
+        try:
+            if value is not None:
+                certificate_fingerprint(value)
+        except TransportRefused as exc:
+            raise ValueError(exc.code) from None
+        return value
 
     @field_validator("endpoint")
     @classmethod
-    def private_endpoint(cls, value: str) -> str:
-        validated = private_http_url(value)
+    def private_endpoint(cls, value: str, info: ValidationInfo) -> str:
+        validated = private_http_url(value, allow_overlay=bool(info.data.get("allow_overlay")))
         if validated is None:
             raise ValueError("NODE_ENDPOINT_MUST_BE_PRIVATE_WITHOUT_CREDENTIALS")
         return validated.rstrip("/")
@@ -107,6 +126,8 @@ class NodeRegistry(BaseModel):
     state_dir: Path
     probe_max_age_seconds: float = Field(default=300, gt=0, le=86_400)
     probe_timeout_seconds: float = Field(default=3.0, gt=0, le=60)
+    # How long work that a device already has is waited for, in all, while the device does not answer.
+    reattach_seconds: float = Field(default=300, ge=0, le=3600)
     nodes: tuple[NodeRegistration, ...] = ()
 
     @field_validator("schema_version")
@@ -138,15 +159,31 @@ class NodeClientError(RuntimeError):
         self.status = status
 
 
-def default_http(endpoint: str) -> httpx.Client:
-    return httpx.Client(base_url=endpoint)
+def default_http(registration: NodeRegistration) -> httpx.Client:
+    try:
+        return node_http(registration.endpoint, registration.tls_certificate)
+    except TransportRefused as exc:
+        raise NodeClientError(exc.code) from None
+
+
+CERTIFICATE_REFUSED = "NODE_CERTIFICATE_MISMATCH"
+
+
+def _certificate_refused(error: BaseException) -> bool:
+    """Whether the connection ended because the certificate was not the registered one (not because of the network)."""
+    seen: BaseException | None = error
+    while seen is not None:
+        if isinstance(seen, ssl.SSLCertVerificationError):
+            return True
+        seen = seen.__cause__ or seen.__context__
+    return False
 
 
 def _error_detail(response: httpx.Response) -> str:
     """The ``detail`` of an error body only when the body is a JSON object with a short string detail."""
     try:
         body = response.json()
-    except ValueError:
+    except (ValueError, RecursionError):
         return ""
     detail = body.get("detail") if isinstance(body, dict) else None
     return detail if isinstance(detail, str) and len(detail) <= MAX_NODE_ERROR_CODE else ""
@@ -181,6 +218,8 @@ def local_reasons(descriptor: NodeDescriptor) -> list[str]:
     return mapped
 
 
+SEND_SECONDS = 30.0  # the whole text of the work goes up in this time
+ARTIFACT_SECONDS = 60.0
 _READ_RETRY = RetryPolicy(max_attempts=2, base_delay_s=0.1, max_delay_s=0.5)
 
 
@@ -195,7 +234,7 @@ class NodeClient:
                  timeout: float = 3.0) -> None:
         self.registration = registration
         self._credential = credential
-        self._http = (http or default_http)(registration.endpoint)
+        self._http = http(registration.endpoint) if http is not None else default_http(registration)
         self._timeout = timeout
 
     def _request(self, method: str, path: str, *, json_body: dict[str, Any] | None = None,
@@ -208,16 +247,21 @@ class NodeClient:
             raise NodeClientError("NODE_DEADLINE_EXCEEDED") from None
         try:
             # OP-001: the caller's request context travels with the call; it never replaces the credential.
+            # The read limit is the limit of the whole exchange (``bounded_http``).
             response = self._http.request(method, path, json=json_body, params=params,
                                           headers={**downstream_headers(),
                                                    "authorization": f"Bearer {sign_in_token(self._credential)}"},
-                                          timeout=bounded_timeout)
+                                          timeout=httpx.Timeout(bounded_timeout,
+                                                                connect=min(self._timeout, bounded_timeout)))
+        except AnswerRefused as exc:
+            raise NodeClientError(exc.code) from None
         except httpx.TimeoutException:
             raise NodeClientError("NODE_TIMEOUT") from None
-        except httpx.HTTPError:
-            raise NodeClientError("NODE_OFFLINE") from None
+        except httpx.HTTPError as exc:
+            raise NodeClientError(CERTIFICATE_REFUSED if _certificate_refused(exc) else "NODE_OFFLINE") from None
         if response.status_code == 401:
-            raise NodeClientError("NODE_AUTHENTICATION_FAILED", 401)
+            expired = _error_detail(response) == JOIN_CODE_EXPIRED
+            raise NodeClientError(JOIN_CODE_EXPIRED if expired else "NODE_AUTHENTICATION_FAILED", 401)
         if response.status_code >= 400:
             raise NodeClientError(self._error_code(_error_detail(response)) or f"NODE_HTTP_{response.status_code}",
                                   response.status_code)
@@ -225,7 +269,7 @@ class NodeClient:
             return response
         try:
             body = response.json()
-        except ValueError:
+        except (ValueError, RecursionError):  # a deeply nested answer ends in the latter
             raise NodeClientError("NODE_SCHEMA_INVALID") from None
         if not isinstance(body, dict):  # every node endpoint answers with a JSON object
             raise NodeClientError("NODE_SCHEMA_INVALID")
@@ -255,7 +299,7 @@ class NodeClient:
         return dict(body)
 
     def execute(self, request: dict[str, Any]) -> dict[str, Any]:
-        return dict(self._request("POST", "/execute", json_body=request))
+        return dict(self._request("POST", "/execute", json_body=request, timeout=SEND_SECONDS))
 
     def job(self, job_id: str) -> dict[str, Any]:
         # OP-004: an idempotent status read; only a transient timeout or offline answer is retried, inside the
@@ -266,8 +310,16 @@ class NodeClient:
     def cancel(self, job_id: str) -> dict[str, Any]:
         return dict(self._request("POST", f"/jobs/{job_id}/cancel"))
 
+    def cancel_request(self, request_id: str) -> dict[str, Any]:
+        """Cancel by the id fixed before sending, for a job whose own id never arrived here."""
+        return dict(self._request("POST", "/requests/cancel", json_body={"request_id": request_id}))
+
+    def delete_answer(self, job_id: str) -> dict[str, Any]:
+        """The answer is recorded here: the node may delete its copy."""
+        return dict(self._request("POST", f"/jobs/{job_id}/received"))
+
     def artifact(self, artifact_id: str) -> tuple[bytes, str | None]:
-        response = self._request("GET", f"/artifacts/{artifact_id}", raw=True, timeout=30)
+        response = self._request("GET", f"/artifacts/{artifact_id}", raw=True, timeout=ARTIFACT_SECONDS)
         return bytes(response.content), response.headers.get("X-PADOS-Artifact-SHA256")
 
     def close(self) -> None:
@@ -284,7 +336,7 @@ class NodeProber:
     def __init__(self, registry: NodeRegistry, *, resolver: SecretResolver | None = None,
                  http: HttpFactory | None = None) -> None:
         self.registry = registry
-        self.boundary = SecretBoundary(resolver or EnvironmentSecretResolver())
+        self.boundary = SecretBoundary(resolver or NodeSecretResolver(registry.state_dir))
         self.http = http
 
     def client(self, registration: NodeRegistration, credential: str) -> NodeClient:
@@ -317,8 +369,10 @@ class NodeProber:
             evidence["latency_ms"] = round((time.monotonic() - started) * 1000, 3)
             if exc.code in {"NODE_OFFLINE", "NODE_TIMEOUT"}:
                 evidence.update(state=NodeState.OFFLINE.value, reasons=[exc.code])
+            elif exc.code in {CERTIFICATE_REFUSED, "NODE_TRANSPORT_NOT_ENCRYPTED"}:
+                evidence.update(state=NodeState.UNAUTHORIZED.value, reasons=[exc.code])  # nothing was sent
             else:
-                evidence.update(reachable=True, authenticated=exc.code != "NODE_AUTHENTICATION_FAILED",
+                evidence.update(reachable=True, authenticated=exc.code not in {"NODE_AUTHENTICATION_FAILED", JOIN_CODE_EXPIRED},
                                 state=NodeState.UNAUTHORIZED.value, reasons=[exc.code])
             return self._store(evidence)
         evidence.update(reachable=True, authenticated=True, identity_verified=True,
@@ -348,9 +402,10 @@ class NodeProber:
         previous = load_probe(self.registry.state_dir, evidence["node_id"])
         if "last_successful_check" not in evidence:
             evidence["last_successful_check"] = (previous or {}).get("last_successful_check")
-        tmp = directory / f".{evidence['node_id']}.json.tmp"
+        # The background check and a check the owner asks for may run at the same time.
+        tmp = directory / f".{evidence['node_id']}.{secrets.token_hex(4)}.json.tmp"
         tmp.write_text(json.dumps(evidence, indent=2, sort_keys=True), encoding="utf-8")
-        tmp.replace(directory / f"{evidence['node_id']}.json")
+        replace_with_retry(tmp, directory / f"{evidence['node_id']}.json")
         reason = (evidence["reasons"] or [None])[0]
         # Only the local code part is logged, never an identifier suffix.
         observability.emit("node.probe", node_id=evidence["node_id"], node_state=evidence["state"],

@@ -1,5 +1,7 @@
 # PADOS Local Compute Node V1
 
+To set one up, read [ADD_A_SECOND_COMPUTER.md](ADD_A_SECOND_COMPUTER.md). This page describes the parts.
+
 A Local Compute Node is a replaceable execution substrate underneath PADOS. It runs bounded jobs and returns immutable, hashed artifacts. It is **not** any of the following authorities: semantic, project, memory, audit, scheduler or provider router. PADOS remains the control plane.
 
 ```text
@@ -40,6 +42,11 @@ Node execution never equals semantic acceptance. The maker writes a node artifac
 | `provider.py` | PADOS | 6, 12, 15 | `LocalInferenceProvider` (router-backed routing, execution, independent verification), `NodeModelBinding` |
 | `receipts.py` | PADOS | 14 | `NodeExecutionReceipt`, bound to the Core ExecutionReceipt id; `ReceiptLedger` (execution evidence, not audit) |
 | `maker.py` | PADOS | 24, 26 | `LocalComputeNodeMaker` (product-loop Direct Maker); bounded batch spec `pados.compute-node.batch.v1` |
+| `node_setup.py`, `host_resources.py`, `journal.py` | node | – | `pados node init`: identity, TLS certificate, join code; measured RAM/VRAM; the journal that lets a restarted node report an outcome or `INTERRUPTED` |
+| `enrolment.py`, `device_registry.py`, `credentials.py` | PADOS | – | Add, authorize, revoke, remove; atomic registry; credentials outside it |
+| `transport.py`, `attachment.py`, `dispatch.py` | PADOS | – | Pinned TLS; a request id stored before sending; bounded waiting and reattaching |
+| `targets.py`, `chat_adapter.py`, `monitor.py`, `routes.py` | PADOS | – | Rule per project; one governed prompt on a device; one health round a minute; the page's API |
+| `product_maker.py` | PADOS | – | `PADOS_PRODUCT_LOOP_PROVIDER=COMPUTE_NODE` |
 | `status.py` | PADOS | 19 | Doctor section `compute_nodes` |
 | `visibility.py` | PADOS | 20 | Mission Control `compute_nodes` block (read-only) |
 
@@ -47,7 +54,9 @@ Node execution never equals semantic acceptance. The maker writes a node artifac
 
 - `Settings.compute_nodes_config` (`PADOS_COMPUTE_NODES_CONFIG`, default empty).
 - `pados doctor`: `compute_nodes` section plus one text line; `ok` and the exit code are unchanged.
-- `pados node serve` and `pados node probe` commands.
+- `pados node init/code/serve/probe/add/authorize/revoke/remove/list` commands.
+- `pados.worker.device_jobs`: authorized devices are candidates of the existing Worker Router (`device:<node_id>`).
+- `GET /control/devices` and the 裝置 page. Adding and authorizing have no route.
 - `mission_control()["compute_nodes"]` and the web `ComputeNodesPanel`.
 
 No Worker Router, schema, CAS, audit, memory or migration change.
@@ -64,6 +73,7 @@ RESTRICTED work routes only to a registration explicitly set to `max_classificat
 
 ## Status
 
+- **Two physical computers:** `NOT_LIVE_VALIDATED`. Tested with a second process over TLS; see `docs/operations/DEVICE_ACCEPTANCE_RUNBOOK.md`.
 - **Local Compute Node V1:** see `runtime/artifacts/reports/local-compute-node-v1/ACCEPTANCE_REPORT.md`.
 - **MLX:** `MLX_ADAPTER_CONTRACT_READY`. There is no Apple Silicon environment, so it was not live-validated.
 - **Mac mini:** `DEPLOYMENT_READY_HARDWARE_PENDING`.

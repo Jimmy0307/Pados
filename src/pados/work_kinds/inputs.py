@@ -274,6 +274,40 @@ def _payload(step: Mapping[str, Any], *, project_id: str, level: DataClassificat
             **({"pictures": pictures().stored(folder, shown, level)} if shown and pictures else {})}
 
 
+def shows_pictures(kind_id: str) -> bool:
+    """Whether a step of this kind works with pictures. An unknown kind counts as one, so it is kept here too."""
+    kind = work_kind(kind_id)
+    return kind is None or any(field.kind is FieldKind.PICTURES for field in kind.inputs)
+
+
+def request_shows_pictures(body: str, sequence: int | None) -> bool:
+    """The same for one step of a stored request, or for any of its steps when none is named. A step without typed
+    inputs is only the text of the request. What can not be read counts as pictures."""
+    try:
+        document = json.loads(body)
+    except ValueError:
+        return False  # plain text, as before typed inputs existed
+    if not isinstance(document, dict) or document.get("work") is None:
+        return False
+    try:
+        steps = document["work"]["steps"]
+        wanted = [steps.get(str(sequence))] if sequence is not None else list(steps.values())
+        return any(step is not None and shows_pictures(str(step["kind"])) for step in wanted)
+    except (AttributeError, KeyError, TypeError):
+        return True
+
+
+def job_holds_pictures(folder: Path) -> bool:
+    """Whether the frozen input of a job names pictures, whatever kind it says it is."""
+    path = folder / INPUTS_FILE
+    if not path.is_file():
+        return False
+    try:
+        return bool(json.loads(path.read_text(encoding="utf-8")).get("pictures"))
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
 def write_job_inputs(folder: Path, body: str, sequence: int, *, project_id: str, level: DataClassification,
                      reader: Callable[[], DocumentReader],
                      pictures: Callable[[], ProjectPictures] | None = None) -> Path | None:
@@ -308,6 +342,15 @@ def model_material(folder: Path, request_text: str) -> str:
         cut = f" (only the first {share} of {len(whole)} characters)" if len(whole) > share else ""
         parts.append(f"Document: {item['title']}, version {item['version']}{cut}\n{whole[:share]}")
     return "\n\n".join(parts)
+
+
+def document_ids(folder: Path) -> list[str]:
+    """The documents one job's frozen input holds the text of."""
+    path = folder / INPUTS_FILE
+    if not path.is_file():
+        return []
+    given = json.loads(path.read_text(encoding="utf-8"))
+    return sorted({str(item["document_id"]) for items in given.get("documents", {}).values() for item in items})
 
 
 def left_out(values: Mapping[str, Any]) -> list[str]:

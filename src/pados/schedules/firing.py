@@ -243,6 +243,7 @@ class Firing:
                     title=str(row["title"]), text=str(row["body"]), work_kind=str(row["work_kind"]),
                     inputs=_choice(row, version), idempotency_key=f"schedule:{row['id']}:{moment}"),
                     scope_version=ready.scope_version, model_ready=ready.model, bind=self._binder(row, version),
+                    settings=self.settings,
                     note=f"Asked by a schedule ({row['title']}). It starts by itself once you approve it.")
                 request_id = str(made["id"])
         except _CLOSED as exc:

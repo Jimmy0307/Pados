@@ -71,6 +71,6 @@ def register_research_routes(app: FastAPI, settings: Any, *, control_auth: Any, 
             version = scope_authority.read_current_scope_version(settings, project)  # another database
             with session_scope(settings) as session:
                 return {"run": service.ask_step(session, project, str(goal_id), payload, scope_version=version,
-                                                model_ready=ready, bind=binder(project))}
+                                                model_ready=ready, bind=binder(project), settings=settings)}
 
         return run(_ask)

@@ -21,7 +21,7 @@ from pados.research_campaigns import service
 from pados.research_campaigns.rules import COMPARE, FIND, REPORT
 from pados.research_campaigns.service import CampaignCreate, CampaignEdit, StepAsk
 from pados.work_kinds.registry import SUMMARY
-from pados.work_management import goals, request_runs
+from pados.work_management import goals, launch, request_runs
 from pados.work_management.common import load_goal
 from tests.integration.test_rc2_approval_binding_postgres import session  # noqa: F401
 from tests.integration.test_work_management_postgres import Desk, desk, refused  # noqa: F401
@@ -173,3 +173,18 @@ def test_an_ordinary_goal_is_no_campaign(desk: Desk) -> None:
     assert load_goal(desk.session, desk.project_id, desk.goal_id)
     assert desk.session.execute(text("SELECT count(*) FROM project_goal_events WHERE event_type = 'RESEARCH_STEP_ASKED' "
                                      "AND project_id = CAST(:p AS uuid)"), {"p": desk.project_id}).scalar_one() == 0
+
+
+def test_a_draft_with_quotes_is_never_offered_to_another_computer(
+        researcher: Researcher, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The level of the quoted documents is not known from the text, so no device may be named in the approval."""
+    def notice(_session: object, settings: object, *_rest: object) -> str:
+        return "" if settings is None else "\na device line"
+
+    monkeypatch.setattr(launch, "device_notice", notice)
+    researcher.create()
+    researcher.confirm()
+    researcher.edit(evidence=[QUOTE])
+    run = researcher.step(SUMMARY, ready=True)
+    assert "compost beds were wetter" in run["text"]
+    assert "a device line" not in run["approval"]["proposal_summary"]

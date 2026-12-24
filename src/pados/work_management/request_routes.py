@@ -79,7 +79,8 @@ def register_request_routes(app: FastAPI, settings: Any, *, control_auth: Any, s
             version = scope_authority.read_current_scope_version(settings, project)
             with session_scope(settings) as session:
                 return {"run": request_runs.ask(session, project, payload, scope_version=version, model_ready=ready,
-                                                bind=input_binder(project, session_scope, settings, knowledge))}
+                                                bind=input_binder(project, session_scope, settings, knowledge),
+                                                settings=settings)}
 
         return run(_ask)
 
@@ -97,7 +98,7 @@ def register_request_routes(app: FastAPI, settings: Any, *, control_auth: Any, s
     @app.post(REQUEST + "/plan")
     def work_request_plan(request_id: UUID, _: ControlAuth) -> object:
         """Asks for a new approval when the last one is no longer in force. It approves nothing."""
-        return _on(request_id, request_runs.propose)
+        return _on(request_id, lambda session, wanted: request_runs.propose(session, wanted, settings=settings))
 
     @app.post(REQUEST + "/start")
     def work_request_start(request_id: UUID, _: ControlAuth) -> object:
