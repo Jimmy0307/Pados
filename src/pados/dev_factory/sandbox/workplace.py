@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
@@ -21,10 +22,11 @@ from pados.connectivity.storage import store_lock
 
 REMOVE_SECONDS = 30.0  # for all of an area together; a program that still runs could otherwise keep PADOS busy for ever
 LEFT_MAX = 8
-LEFTOVER_HELP = (  # not icacls /T: it follows a junction and changes the access of what is behind it
-    "PADOS tries again each time, so first restart the computer. If they stay, a program closed them on purpose: do not use it again. Remove them "
-    + ('in a terminal opened as administrator: takeown /F "FOLDER" /R /SKIPSL /D Y and then rd /s /q "FOLDER"' if sys.platform == "win32"
-       else "with: chmod -R u+rwX FOLDER and then rm -rf FOLDER"))
+LEFTOVER_HELP = (  # not icacls /T, which goes through a junction, and not rd, which ends with an error when folders lie very deep
+    "PADOS removes a part each time, so restart the computer and try again some times. If they stay, a program closed them on purpose: do not use "
+    "it again. "
+    + ('Open them in a terminal opened as administrator: takeown /F "FOLDER" /R /SKIPSL /D Y. Then try again, and PADOS removes them.'
+       if sys.platform == "win32" else "Remove them with: chmod -R u+rwX FOLDER and then rm -rf FOLDER"))
 _OWN = re.compile(r"work(?:-[0-9a-f]+)?")  # "work" alone is the name older versions used
 
 
@@ -52,16 +54,28 @@ def remove_tree(folder: Path, *, seconds: float = REMOVE_SECONDS) -> None:
         shutil.rmtree(path)
 
 
+@contextmanager
+def temporary_folder(parent: Path) -> Iterator[Path]:
+    """A folder below ``parent``, which only PADOS writes to. Removed afterwards as far as the time allows; the rest goes with the
+    working folder."""
+    folder = Path(tempfile.mkdtemp(prefix="check-", dir=parent))
+    try:
+        yield folder
+    finally:
+        with suppress(OSError):
+            remove_tree(folder)
+
+
 def _clear(area: Path) -> None:
     """What can not be removed stays where it is: every run has a folder with a new name, so it is in nobody's way. The next run
     tries again. Only many of them stop the work, because each may be large."""
     until, left = time.monotonic() + REMOVE_SECONDS, list[Path]()
-    for entry in sorted(area.iterdir()):
-        if _OWN.fullmatch(entry.name):
-            try:
-                remove_tree(entry, seconds=until - time.monotonic())
-            except OSError:
-                left.append(entry)
+    found = [entry for entry in sorted(area.iterdir()) if _OWN.fullmatch(entry.name)]
+    for number, entry in enumerate(found):
+        try:  # an equal share of the time that is left, so that a large one does not keep the others
+            remove_tree(entry, seconds=(until - time.monotonic()) / (len(found) - number))
+        except OSError:
+            left.append(entry)
     if len(left) > LEFT_MAX:
         raise LeftoverStays(Path(os.path.abspath(left[0])))
 

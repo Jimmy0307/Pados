@@ -14,13 +14,13 @@ import ctypes
 import os
 import subprocess
 import sys
-import tempfile
 import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from pados.dev_factory.sandbox.base import Limits, SandboxResult, SandboxUnavailable, Toolchain, disk_low, tail
+from pados.dev_factory.sandbox.workplace import temporary_folder
 from pados.execution.windows_job import _EXTENDED_LIMIT, _TICKS_PER_SECOND, _ExtendedLimit, _kernel32, _library
 from pados.operability.stop_signal import stop_reason
 
@@ -250,9 +250,8 @@ def run(name: str, argv: list[str], tree: Path, toolchain: Toolchain, scratch: P
     register(name)
     api, job = _api(), _Job(limits)
     try:
-        with (_ContainerSid(name) as sid, tempfile.TemporaryDirectory(prefix="check-", dir=scratch, ignore_cleanup_errors=True)
-              as folder):
-            temporary, log = Path(folder) / "tmp", Path(folder) / "output.log"
+        with _ContainerSid(name) as sid, temporary_folder(scratch) as folder:
+            temporary, log = folder / "tmp", folder / "output.log"
             temporary.mkdir()
             admit(temporary, sid.text())
             with log.open("wb") as out, open(os.devnull, "rb") as nothing:

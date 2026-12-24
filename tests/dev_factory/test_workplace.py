@@ -99,6 +99,63 @@ def test_folders_too_deep_for_a_path_or_for_recursion_are_removed(tmp_path: Path
     assert not top.exists()
 
 
+def _deep(top: Path, levels: int) -> None:
+    """Pieces of 500 folders, each hung below the next. A program in the sandbox can do the same."""
+    long, last = "\\\\?\\" if sys.platform == "win32" else "", ""
+    pieces = top.parent / f"{top.name}-pieces"
+    pieces.mkdir(parents=True)
+    for number in range(levels // 500):
+        here = first = f"{long}{pieces}{os.sep}{number}"
+        os.mkdir(here)
+        for _ in range(499):
+            here += f"{os.sep}d"
+            os.mkdir(here)
+        if last:
+            os.rename(last, f"{here}{os.sep}d")
+        last = first
+    os.rename(last, f"{long}{top}")
+    pieces.rmdir()
+
+
+def test_six_thousand_folders_in_each_other_are_removed(tmp_path: Path) -> None:
+    _deep(tmp_path / "work-1", 6000)
+    remove_tree(tmp_path / "work-1")
+    assert not (tmp_path / "work-1").exists()
+
+
+def test_every_try_leaves_less_and_a_deep_folder_does_not_keep_the_others(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    area = tmp_path / "area"
+    _deep(area / "work-0", 6000)  # the first by name
+    for number in range(1, 4):
+        (area / f"work-{number}").mkdir()
+        _hostile(area / f"work-{number}")
+    monkeypatch.setattr(workplace, "REMOVE_SECONDS", 0.4)
+    with working_folder(area, timeout=1) as work:
+        assert {item.name for item in area.iterdir() if item.is_dir()} <= {"work-0", work.name}
+    for _ in range(100):
+        with working_folder(area, timeout=1):
+            pass
+    assert not (area / "work-0").exists()
+
+
+def test_an_area_behind_a_link_is_cleaned_like_any_other(tmp_path: Path) -> None:
+    (tmp_path / "real").mkdir()
+    create_link_or_skip(tmp_path / "real", tmp_path / "area", directory=True)
+    with working_folder(tmp_path / "area", timeout=1) as work:
+        _hostile(work)
+    assert [item for item in (tmp_path / "real").iterdir() if item.is_dir()] == []
+
+
+def test_a_temporary_folder_of_the_sandbox_has_an_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with workplace.temporary_folder(tmp_path) as folder:
+        _hostile(folder)
+    assert not folder.exists()
+    monkeypatch.setattr(workplace, "remove_tree", _denied)
+    with workplace.temporary_folder(tmp_path) as folder:
+        pass
+    assert folder.exists()  # it goes with the working folder
+
+
 @linux
 def test_pipes_and_sockets_are_removed_without_being_opened(tmp_path: Path) -> None:
     (tmp_path / "left").mkdir()
