@@ -21,8 +21,10 @@ from pathlib import Path
 
 from pados.identity.fs_security import protected_sddl
 
-# What Python writes for mode 0o700. Only a folder with exactly this list, owned by the administrators, is repaired.
-_OF_ADMINISTRATORS = frozenset({"(A;OICI;FA;;;SY)", "(A;OICI;FA;;;BA)", "(A;OICI;FA;;;OW)"})
+# What Python writes for mode 0o700. Only a folder with exactly this list, owned by the administrators, is repaired. When the owner is set
+# later, Windows switches the entry of the owner off (IO: only for what is made inside); the account has no right then either.
+_SYSTEM_AND_ADMINISTRATORS = frozenset({"(A;OICI;FA;;;SY)", "(A;OICI;FA;;;BA)"})
+_OF_ADMINISTRATORS = frozenset(_SYSTEM_AND_ADMINISTRATORS | {f"(A;{flags};FA;;;OW)"} for flags in ("OICI", "IO", "OICIIO"))
 _DEPTH = 4
 _NOT_SEARCHED = frozenset({"runtime", "models"})  # large, and never made with a private list of their own
 
@@ -46,7 +48,7 @@ def folder_sddl(user_sid: str) -> str:
 
 def _is_of_administrators(sddl: str) -> bool:
     match = re.fullmatch(r"O:(BA|S-1-5-32-544)(?:G:.+?)?D:P(?:AI)?((?:\([^()]*\))+)", sddl)
-    return match is not None and frozenset(re.findall(r"\([^()]*\)", match.group(2))) == _OF_ADMINISTRATORS
+    return match is not None and frozenset(re.findall(r"\([^()]*\)", match.group(2))) in _OF_ADMINISTRATORS
 
 
 if sys.platform == "win32":

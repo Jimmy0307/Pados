@@ -85,7 +85,7 @@ from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 import run
 work = Path(sys.argv[2])
-one = run.Run(work, work, argparse.Namespace(folder="", setup=None, zip=None, variants=None, evidence=work / "evidence.json"))
+one = run.Run(work, work, argparse.Namespace(hosted=False, folder="", setup=None, zip=None, variants=None, evidence=work / "evidence.json"))
 one.home = work / "home"
 if sys.argv[3] == "no git":
     one.write_evidence = lambda result: 1 / 0
