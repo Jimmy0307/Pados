@@ -6,6 +6,9 @@
 
 - **Changed:** a computer whose last check is too old is shown as **Not known** on the overview and in the Remote console, no longer as
   online with an extra tag. Its load is left out and its models count as not verified. Work was never sent on the word of an old check.
+- `pados machine allow NAME` and `pados machine disallow NAME`: the permission to sign in to a registered computer, without writing
+  `machine_credential_policy.json` by hand. It shows the address, host key, account and credential reference, asks for typed words at
+  a terminal, and ends when one of them changes. `machine add`, `machine test` and `machine remove` now say what to do next.
 
 ### Checks of a project, Python outline, long plans
 
