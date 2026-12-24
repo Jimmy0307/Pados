@@ -218,13 +218,17 @@ def _run_windows(argv: Sequence[str], stdin: bytes, env: Mapping[str, str], budg
                  interpreter: bool, confined: bool) -> BoundedRun:
     """The Job Object runner; the parent applies every limit before the child's first instruction."""
     from pados.execution.app_container import boundary
+    from pados.execution.contained_program import with_repair
 
-    try:
+    def once() -> windows_job.ContainedRun:
         with boundary(argv, env, interpreter=interpreter, confined=confined) as (command, environment, launch):
-            run = windows_job.run_contained(
+            return windows_job.run_contained(
                 command, stdin=stdin, env=environment, limits=rlimit_exec.job_limits(budget.limits),
                 wall_seconds=budget.wall_seconds, max_stdout_bytes=budget.max_stdout_bytes,
                 max_stderr_bytes=budget.max_stderr_bytes, clock=_clock, launch=launch)
+
+    try:
+        run = with_repair(once) if confined else once()
     except windows_job.ContainmentError:
         raise BoundedRunError(RunFailure.ISOLATION_UNAVAILABLE) from None
     if run.failure is not None:

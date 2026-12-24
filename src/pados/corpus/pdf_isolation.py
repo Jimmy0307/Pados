@@ -334,15 +334,20 @@ def _run_windows(payload: bytes, budget: PdfParseBudget, deadline: float) -> Pdf
     """The Job Object runner, in an AppContainer without a network. The kernel applies every limit before the worker's
     first instruction."""
     from pados.execution.app_container import boundary
+    from pados.execution.contained_program import with_repair
 
     remaining = deadline - time.monotonic()  # the first run also copies the program files: not at the document's cost
-    try:
+
+    def once() -> windows_job.ContainedRun:
         with boundary(worker_command(budget), worker_environment(), interpreter=True, confined=True) as (command, env, launch):
-            run = windows_job.run_contained(
+            return windows_job.run_contained(
                 command, stdin=payload, env=env,
                 limits=windows_job.JobLimits(memory_bytes=budget.memory_bytes, cpu_seconds=budget.cpu_seconds),
                 wall_seconds=remaining, max_stdout_bytes=budget.max_output_bytes,
                 max_stderr_bytes=budget.max_output_bytes, launch=launch)
+
+    try:
+        run = with_repair(once)
     except windows_job.ContainmentError:
         return PdfParseOutcome(PDF_ISOLATION_UNAVAILABLE)
     if run.failure is windows_job.ContainedFailure.RESOURCE_LIMIT:

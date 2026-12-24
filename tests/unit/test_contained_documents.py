@@ -156,7 +156,7 @@ def small(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Pat
 def test_a_copy_holds_the_program_files_only_and_is_used_again(small: tuple[Path, Path]) -> None:
     program, cache = small
     copy = contained_program.engine(program)
-    assert sorted(item.name for item in copy.parent.iterdir()) == ["engine.exe", "one.dll"]
+    assert sorted(item.name for item in copy.parent.iterdir()) == ["engine.exe", "one.dll", contained_program._CONTENTS]
     made = copy.stat().st_ctime_ns
     assert contained_program.engine(program) == copy and copy.stat().st_ctime_ns == made
     assert [item.name for item in cache.iterdir()] == [copy.parent.name]
@@ -174,6 +174,55 @@ def test_a_damaged_copy_is_made_again_and_a_changed_program_gets_its_own(small: 
     program.write_bytes(b"a newer engine")
     newer = contained_program.engine(program)
     assert newer.parent != copy.parent and newer.read_bytes() == b"a newer engine"
+
+
+@windows
+@pytest.mark.parametrize("damage", ["same size", "file", "empty folder", "no list of contents"])
+def test_whatever_stands_in_the_place_of_a_copy_the_next_start_makes_it_again(damage: str, small: tuple[Path, Path]) -> None:
+    program, cache = small
+    copy = contained_program.engine(program)
+    if damage == "same size":
+        (copy.parent / "one.dll").write_bytes(bytes(len("one.dll")))
+    elif damage == "no list of contents":
+        (copy.parent / contained_program._CONTENTS).unlink()
+    else:
+        shutil.rmtree(copy.parent)
+        copy.parent.write_bytes(b"") if damage == "file" else copy.parent.mkdir()
+    contained_program._READY.clear()  # another start of PADOS
+    assert contained_program.engine(program) == copy and (copy.parent / "one.dll").read_bytes() == b"one.dll"
+    assert [item.name for item in cache.iterdir()] == [copy.parent.name]
+
+
+@windows
+def test_a_link_in_the_place_of_a_copy_goes_and_its_target_stays(small: tuple[Path, Path], tmp_path: Path) -> None:
+    program, _ = small
+    copy = contained_program.engine(program)
+    kept = copy.parent.rename(tmp_path / "elsewhere")
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(copy.parent), str(kept)], check=True, capture_output=True)
+    contained_program._READY.clear()
+    assert contained_program.engine(program) == copy and not copy.parent.is_junction()
+    assert sorted(item.name for item in kept.iterdir()) == ["engine.exe", "one.dll", contained_program._CONTENTS]
+
+
+@windows
+def test_a_reader_whose_program_was_damaged_while_pados_runs_starts_after_one_repair(tmp_path: Path,
+                                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(contained_program, "cache_folder", lambda: tmp_path / "cache")
+    program = contained_program.python()
+    for name in ("python.exe", f"python{sys.version_info[0]}{sys.version_info[1]}.dll", "Lib/encodings/__init__.py"):
+        place = program.parent / name
+        place.write_bytes(bytes(place.stat().st_size))
+        assert _run("import sys; sys.stdout.write('read')") == b"read", name
+
+
+@windows
+def test_a_program_that_fails_by_itself_is_not_run_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    runs: list[str] = []
+    real = app_container.register
+    monkeypatch.setattr(app_container, "register", lambda name, text: (runs.append(name), real(name, text))[1])
+    with pytest.raises(AssertionError):
+        _run("raise SystemExit(3)")
+    assert len(runs) == 1
 
 
 @windows
@@ -202,9 +251,10 @@ def test_a_pados_that_runs_from_its_source_keeps_out_of_an_installed_one() -> No
     asked = [sys.executable, "-c", code]
     told = Path(ast.literal_eval(subprocess.run(asked, env=source, capture_output=True, text=True, check=True).stdout))
     assert told.is_relative_to(SRC.parents[1]) and not told.is_relative_to(resolve_home(source))
-    installed = {**source, "PADOS_HOME": str(told.parent / "home"), "PADOS_CONFIG_FILE": str(told / "none.env")}
-    told = Path(ast.literal_eval(subprocess.run(asked, env=installed, capture_output=True, text=True, check=True).stdout))
-    assert told == Path(installed["PADOS_HOME"]) / "cache" / "contained"
+    trial = {**source, "PADOS_HOME": str(told.parent / "home")}  # alone it is enough: nothing goes into the checkout
+    for installed in (trial, {**trial, "PADOS_CONFIG_FILE": str(told / "none.env")}):
+        told = Path(ast.literal_eval(subprocess.run(asked, env=installed, capture_output=True, text=True, check=True).stdout))
+        assert told == Path(trial["PADOS_HOME"]) / "cache" / "contained"
 
 
 @windows

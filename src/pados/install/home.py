@@ -121,8 +121,11 @@ def optional_file(name: str) -> Path:
 
 
 def own_folder(name: str, environ: Mapping[str, str] | None = None) -> Path:
-    """A working folder of PADOS, such as the runs of the development factory: in the folder of the installation, or of the checkout."""
-    home = installed_home(environ)
+    """A working folder of PADOS, such as the runs of the development factory: in the folder of the installation, or of the checkout.
+    A ``PADOS_HOME`` that somebody set is meant, also without the file of an installation: a trial with a folder of its own
+    must not leave anything in the checkout."""
+    active = os.environ if environ is None else environ
+    home = resolve_home(active) if active.get("PADOS_HOME", "").strip() else installed_home(active)
     return home / name if home is not None else _checkout_folder() / name
 
 
