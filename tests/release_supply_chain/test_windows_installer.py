@@ -3,11 +3,15 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import sys
 from pathlib import Path
 from types import ModuleType
 
 import pytest
+
+from pados.config import OPERATIONAL_REVISION_DEFAULT
+from tests.release_supply_chain import windows_program
 
 ROOT = Path(__file__).resolve().parents[2]
 INSTALLER = ROOT / "packages" / "installer"
@@ -147,3 +151,18 @@ def test_the_lgpl_texts_are_the_published_ones() -> None:
                 "GPL-3.0.txt": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"}
     folder = ROOT / "packages" / "scripts" / "vendor" / "licenses"
     assert {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in folder.iterdir()} == expected
+
+
+def test_the_acceptance_can_make_an_older_and_a_broken_version_of_this_source(tmp_path: Path) -> None:
+    """Both follow the newest migration by themselves, so a new one does not stop the acceptance."""
+    variants = windows_program.module("variants")
+    app = tmp_path / "app"
+    shutil.copytree(ROOT / "migrations", app / "migrations", ignore=shutil.ignore_patterns("__pycache__"))
+    (app / "src" / "pados").mkdir(parents=True)
+    shutil.copyfile(ROOT / "src" / "pados" / "config.py", app / "src" / "pados" / "config.py")
+    head, before, path = variants.last_migration(app)
+    assert head == OPERATIONAL_REVISION_DEFAULT and path.is_file()
+    variants._older(app)
+    assert variants.last_migration(app)[0] == before and not path.exists()
+    variants._broken(app)
+    assert variants.last_migration(app)[:2] == (variants.BROKEN, before)

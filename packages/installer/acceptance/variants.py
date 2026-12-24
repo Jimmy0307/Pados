@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sys
 import tarfile
 import tempfile
@@ -16,14 +17,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import file_list  # noqa: E402
 from components import sha256_file, tree_digest  # noqa: E402
 
-HEAD, BEFORE = "20261224_0027_schedules", "20261224_0026"
+_HEAD = re.compile(r'^OPERATIONAL_REVISION_DEFAULT = "([^"]+)"$', re.MULTILINE)
 BROKEN = "20991231_9999"
 OLDER_VERSION, BROKEN_VERSION = "0.0.9-alpha.1", "0.9.0-alpha.1"
-MIGRATION = f'''"""A migration that fails, for the acceptance run."""
+MIGRATION = '''"""A migration that fails, for the acceptance run."""
 from alembic import op
 
-revision = "{BROKEN}"
-down_revision = "{HEAD}"
+revision = "%s"
+down_revision = "%s"
 branch_labels = None
 depends_on = None
 
@@ -39,26 +40,34 @@ def downgrade() -> None:
 '''
 
 
-def _new_head(app: Path, old: str, new: str) -> None:
+def last_migration(app: Path) -> tuple[str, str, Path]:
+    """The newest operational revision of the packages, the one before it, and its file."""
+    heads = _HEAD.findall((app / "src" / "pados" / "config.py").read_text(encoding="utf-8"))
+    for path in (app / "migrations" / "versions").glob("*.py"):
+        named = dict(re.findall(r'^(revision|down_revision)\b[^=\n]*= "([^"]+)"$', path.read_text(encoding="utf-8"), re.MULTILINE))
+        if [named.get("revision")] == heads and "down_revision" in named:
+            return heads[0], named["down_revision"], path
+    raise SystemExit(f"OPERATIONAL_HEAD_NOT_FOUND {heads}")
+
+
+def _new_head(app: Path, new: str) -> None:
     config = app / "src" / "pados" / "config.py"
-    text = config.read_text(encoding="utf-8")
-    line = f'OPERATIONAL_REVISION_DEFAULT = "{old}"'
-    if text.count(line) != 1:
-        raise SystemExit("OPERATIONAL_HEAD_CHANGED: adjust HEAD and BEFORE in variants.py")
-    config.write_text(text.replace(line, f'OPERATIONAL_REVISION_DEFAULT = "{new}"'), encoding="utf-8", newline="\n")
+    text = _HEAD.sub(f'OPERATIONAL_REVISION_DEFAULT = "{new}"', config.read_text(encoding="utf-8"))
+    config.write_text(text, encoding="utf-8", newline="\n")
     for compiled in (config.parent / "__pycache__").glob("config.*.pyc"):
         compiled.unlink()  # the packaged bytecode is used without a look at the source
 
 
 def _older(app: Path) -> None:
-    _new_head(app, HEAD, BEFORE)
-    for path in (app / "migrations" / "versions").glob(f"{HEAD}*.py"):
-        path.unlink()
+    _, before, path = last_migration(app)
+    _new_head(app, before)
+    path.unlink()
 
 
 def _broken(app: Path) -> None:
-    _new_head(app, HEAD, BROKEN)
-    (app / "migrations" / "versions" / f"{BROKEN}_broken.py").write_text(MIGRATION, encoding="utf-8", newline="\n")
+    head, _, _ = last_migration(app)
+    _new_head(app, BROKEN)
+    (app / "migrations" / "versions" / f"{BROKEN}_broken.py").write_text(MIGRATION % (BROKEN, head), encoding="utf-8", newline="\n")
 
 
 def _repack(source: Path, target: Path, version: str, change: Callable[[Path], None] | None) -> None:
