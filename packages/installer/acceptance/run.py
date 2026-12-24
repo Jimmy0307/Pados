@@ -38,6 +38,7 @@ import damage_cases  # noqa: E402
 import hard_cases  # noqa: E402
 import limits_and_costs  # noqa: E402
 import loaded_modules  # noqa: E402
+import same_moment  # noqa: E402
 import variants  # noqa: E402
 from error_windows import ErrorWindowGuard, run_limited  # noqa: E402
 from processes import running  # noqa: E402
@@ -162,7 +163,7 @@ class Run:
         self.portable = Path()
         self.steps: list[dict[str, Any]] = []
         self.evidence: Path = options.evidence
-        self.outside: dict[str, dict[str, str]] = {}  # what step 24 compares, before and after
+        self.outside: dict[str, dict[str, str]] = {}  # what the last step compares, before and after
         self.sizes: dict[str, int] = {}
         self.now = ""  # the step at work
 
@@ -487,6 +488,7 @@ def main() -> int:
         watch.daemon = True
         watch.start()
     steps = (("build the three versions", run.build), ("refuse a folder of somebody else", run.refuse_foreign_folder),
+             ("several setups at the same moment", lambda: same_moment.several_setups(run)),
              ("clean install", run.clean_install), ("a damaged file before the first start", lambda: damage_cases.before_first_start(run)),
              ("every native file loads, and only from PADOS and Windows", lambda: loaded_modules.of_everything(run, SYSTEM_ROOT)),
              ("first start, pairing, first project", run.first_start), ("restart", run.restart),

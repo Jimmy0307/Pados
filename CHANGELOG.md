@@ -33,6 +33,8 @@
   PostgreSQL said.
 - The setup copies a new version into a folder of its own, checks each file and only then replaces the program. A second setup on the same
   folder is refused, and so are folders with too long a path, before anything is copied.
+- Two setups that were opened at the same moment could both stop with "files are in use" and leave an entry without a program. One of them
+  installs now. A setup whose own helper program cannot start says so, with its name, before it writes anything.
 - A damaged PADOS that is still running can be stopped from the Start menu and the terminal, and the setup and the uninstaller stop it by
   themselves, but not while an update, a backup or a restore is at work. The database is shut down in order. A setup that was killed while
   it replaced the program is undone at the next start, also when a part of it still works on.

@@ -62,10 +62,12 @@ FunctionEnd
     Call un.LogLeftovers
     Push $Reason
     Call un.WriteReason
+    Call un.CloseHelper
   !else
     Call LogLeftovers
     Push $Reason
     Call WriteReason
+    Call CloseHelper
   !endif
   MessageBox MB_OK|MB_ICONSTOP "$Reason" /SD IDOK
   SetErrorLevel 2
@@ -83,10 +85,19 @@ FunctionEnd
 ; Without a window (/S) this is the only place that says why: %TEMP%\PADOS-setup.log
 Function ${UN}WriteReason
   Exch $0
-  FileOpen $9 "$TEMP\PADOS-setup.log" a
+  Push $8
+  ${For} $8 1 20  ; two setups can write at the same moment, and Windows opens it for one at a time
+    ClearErrors
+    FileOpen $9 "$TEMP\PADOS-setup.log" a
+    ${IfNot} ${Errors}
+      ${ExitFor}
+    ${EndIf}
+    Sleep 50
+  ${Next}
   FileSeek $9 0 END
   FileWriteUTF16LE /BOM $9 "${VERSION} $INSTDIR: $0$\r$\n"
   FileClose $9
+  Pop $8
   Pop $0
 FunctionEnd
 
@@ -199,10 +210,50 @@ Function ${UN}FindDataHome
   ClearErrors
 FunctionEnd
 
+; The folder for the helpers and plug-ins of this process. InitPluginsDir finds a free name with a file, deletes the file and makes the folder,
+; and takes a folder that is there meanwhile for its own. So two setups that start at the same moment could get the same folder, and the
+; first one to end deleted the helpers of the other. So PADOS setups do this one after the other: Windows opens this file for writing only
+; once at a time, and frees it when the process ends, however it ends. No plug-in may be used before, for that makes the folder, too.
+Function ${UN}MakePluginsDir
+  StrCpy $Damaged "$TEMP\PADOS-setup.turn"
+  SetFileAttributes "$Damaged" NORMAL
+  ${For} $R0 1 600
+    ClearErrors
+    FileOpen $R1 "$Damaged" w
+    ${IfNot} ${Errors}
+      ${ExitFor}
+    ${EndIf}
+    Sleep 50
+  ${Next}
+  ${If} $R0 > 600
+    !insertmacro Refuse "$(TextTurn)"
+  ${EndIf}
+  InitPluginsDir
+  FileClose $R1
+  Delete "$Damaged"
+  StrCpy $Damaged ""
+FunctionEnd
+
+; The setup of another product does not wait for its turn. If it ever got the same folder, it could not delete this one: the launcher is open
+; here until the end, so it stays, and with it the folder. The other helpers are written again before each use.
 Function ${UN}Prepare
   SetShellVarContext current
-  InitPluginsDir
+  Call ${UN}MakePluginsDir
   File "/oname=$PLUGINSDIR\PADOS.exe" "${LAUNCHER}"
+  ClearErrors
+  FileOpen $Helper "$PLUGINSDIR\PADOS.exe" r
+  ${If} ${Errors}
+    StrCpy $Damaged "$PLUGINSDIR\PADOS.exe"
+    !insertmacro Refuse "$(TextHelper)"
+  ${EndIf}
+FunctionEnd
+
+; At every end: a file that is open cannot be deleted, not even by this program.
+Function ${UN}CloseHelper
+  ${If} $Helper != ""
+    FileClose $Helper
+    StrCpy $Helper ""
+  ${EndIf}
 FunctionEnd
 
 ; $Damaged = the file that the launcher named in its report, or ""
@@ -225,6 +276,14 @@ Function ${UN}ReadReport
     Delete "$PLUGINSDIR\report.txt"
   ${EndIf}
   ClearErrors
+FunctionEnd
+
+; After a launcher that failed. Without a report it did not start, or did not end as it should: then the file is the launcher itself.
+Function ${UN}ReadFailure
+  Call ${UN}ReadReport
+  ${If} $Damaged == ""
+    StrCpy $Damaged "$PLUGINSDIR\PADOS.exe"
+  ${EndIf}
 FunctionEnd
 
 ; What a killed setup moved goes back to its place. $R9 = "0" when nothing is left to undo.
