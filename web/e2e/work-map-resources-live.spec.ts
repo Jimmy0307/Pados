@@ -104,7 +104,7 @@ test.describe("live work map and resources", () => {
     await shot(page, "03-work-map-decision-waiting");
 
     // The first check: its run was cancelled after the check waited for a human (WAIT_FOR_HUMAN).
-    const cancelled = canvas.locator("[data-kind=execution][data-node-id^='execution:loop:']", { hasText: "TaskLoop" }).filter({ has: page.locator('[data-code="CANCELLED"]') });
+    const cancelled = canvas.locator("[data-kind=execution][data-node-id^='execution:loop:']").filter({ has: page.locator('[data-code="CANCELLED"]') });
     await expect(cancelled).toHaveCount(1);
     await expect(canvas.locator("[data-kind=execution]", { has: page.locator('[data-code="WAIT_FOR_HUMAN"]') }).first()).toBeVisible();
 
@@ -112,7 +112,7 @@ test.describe("live work map and resources", () => {
     await page.getByRole("button", { name: "清單", exact: true }).click();
     const list = page.getByTestId("work-map-list");
     await expect(list).toBeVisible();
-    await expect(list.getByRole("treeitem", { selected: true })).toContainText("ResultCandidate");
+    await expect(list.getByRole("treeitem", { selected: true })).toContainText("候選結果的決定");
     await shot(page, "04-work-map-list");
     await openPage(page, "資源與儲存 (Resources)");
     await openPage(page, "工作心智圖 (Work Map)");

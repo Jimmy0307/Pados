@@ -39,7 +39,7 @@ test.describe("live operations", () => {
     await page.locator("input[name=device-label]").fill("Playwright operations");
     await page.getByRole("button", { name: "配對這個瀏覽器", exact: true }).click();
 
-    await expect(page.getByTestId("ops-health")).toContainText("operational", { timeout: 60_000 });
+    await expect(page.getByTestId("ops-health").locator('.control-row [data-code="OK"]')).toBeVisible({ timeout: 60_000 });
     await expect(page.getByTestId("ops-storage")).toContainText("維運示範");
     await expect(page.getByTestId("ops-logs")).toContainText("api");
     await expect(page.getByTestId("ops-metrics")).toContainText("/metrics");
