@@ -91,12 +91,13 @@ def test_a_set_round_trips_into_new_databases_and_a_new_directory(installation: 
 
 def test_a_set_round_trips_in_folders_that_the_code_page_cannot_name(installation: Settings, tmp_path: Path,
                                                                      monkeypatch: pytest.MonkeyPatch) -> None:
-    """No code page of Windows has Thai and Korean letters. The second restore goes through a script, as for an older server."""
+    """No code page of Windows has Thai and Korean letters. The first restore takes the way of this server, the second one
+    always the script of a server before 17."""
     folder = tmp_path / "ไทย 한글"
     folder.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(folder))
     backup.create(installation, folder / "set", tools=TOOLS)
-    for suffix, since in (("u1", 0), ("u2", 10**9)):
+    for suffix, since in (("u1", backup_targets._TRANSACTION_TIMEOUT_SINCE), ("u2", 10**9)):
         monkeypatch.setattr(backup_targets, "_TRANSACTION_TIMEOUT_SINCE", since)
         restored = backup.restore(installation, folder / "set", suffix=suffix, files_to=folder / suffix, tools=TOOLS)
         assert _sql(installation, restored["databases"]["operational"], "select body from notes") == ["memory 0"]

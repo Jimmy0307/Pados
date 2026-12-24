@@ -132,7 +132,7 @@ def test_a_file_that_is_held_at_any_step_leaves_the_version_before(versions: dic
         with (part / "version.txt" if part.is_dir() else part).open("rb"):
             assert made.run(door, "--root", str(root), "switch", NEW).returncode == 46, name
         assert _version(root) == "1.0.0", name
-        shutil.rmtree(root)
+        shutil.rmtree(root, ignore_errors=True)  # only to save room: a virus scanner can hold a file for a moment
 
 
 def test_the_new_version_is_checked_in_its_place(versions: dict[str, Path], tmp_path: Path) -> None:
