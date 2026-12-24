@@ -259,6 +259,28 @@ def test_pados_is_stopped_also_when_somebody_holds_the_lock(versions: dict[str, 
         running.wait()
 
 
+def test_an_exchange_that_cannot_be_taken_back_is_damage_and_pados_can_be_stopped(versions: dict[str, Path], tmp_path: Path) -> None:
+    """No setup works any more. "A setup is at work" would be said for ever, and PADOS could not be stopped."""
+    root = _prepare(versions, tmp_path / "program", leftovers=False)
+    node = root / "node" / "node.exe"
+    shutil.copyfile(made.WINDOWS / "System32" / "PING.EXE", node)
+    (root / "setup.pending").write_text(f"pados-switch 1\n{NEW}\n+package\nend\n", encoding="ascii")
+    os.replace(root / "package", root / "package.old")
+    running = subprocess.Popen([str(node), "-n", "600", "127.0.0.1"], stdout=subprocess.DEVNULL)
+    try:
+        with (root / "package.old" / "version.txt").open("rb"):
+            check = made.run(root / "pados-run.exe", "check", "--json", seconds=120)
+            assert check.returncode == 40 and json.loads(check.stdout)["code"] != "SETUP_IS_AT_WORK", check.stdout
+            stop = made.run(root / "pados-run.exe", "stop", seconds=120)
+        assert stop.returncode != 43 and running.poll() is not None, stop.stderr
+        assert (root / "setup.pending").exists(), "the next start or setup takes it back"
+    finally:
+        running.kill()
+        running.wait()
+    shutil.copyfile(versions["1.0.0"] / "node" / "node.exe", node) if (versions["1.0.0"] / "node" / "node.exe").exists() else node.unlink()
+    assert _version(root) == "1.0.0" and not (root / "setup.pending").exists()
+
+
 def test_a_start_that_saw_a_setup_come_and_go_reports_no_damage(versions: dict[str, Path], tmp_path: Path,
                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
     """The setup began when the start already compared the files, and was ended in the middle of its work."""

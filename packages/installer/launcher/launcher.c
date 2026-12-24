@@ -419,7 +419,9 @@ static BOOL look(const Options *options, Finding *found, int *code) {
         Way way = setup_works(options) ? SETUP_WORKS : finish_interrupted(options);
         if (way == CLEAR) {
             *found = examine(options);
-            if (found->problem == SOUND || (round > 1 && !setup_works(options) && !switch_waits(options->root)) || options->named_root) return TRUE;
+            /* An exchange that nobody can take back (a file of it is held) is damage as well, when no setup is at work after all rounds. */
+            BOOL settled = round == MOST_ROUNDS || !switch_waits(options->root);
+            if (found->problem == SOUND || (round > 1 && !setup_works(options) && settled) || options->named_root) return TRUE;
             if (round < MOST_ROUNDS) continue;
             way = SETUP_WORKS;
         }
