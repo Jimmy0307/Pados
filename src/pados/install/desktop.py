@@ -40,7 +40,7 @@ _STOP_SECONDS = 30.0
 _NEVER_FINISHED = frozenset({"DATABASE_MISSING", "MIGRATIONS_PENDING"})
 # 1 stays for a program that could not run at all: the uninstaller must tell the two apart (packages/installer/pados.nsi).
 _LAUNCHER_EVENT, _EVENT_MODIFY_STATE = "PADOS_LAUNCHER_EVENT", 0x0002
-EXIT_CODES = {"KEPT": 3, "FAILED": 4}
+EXIT_CODES = {"KEPT": 3, "FAILED": 4, "NOT_REACHABLE": 5}
 Step = Callable[[str], None]
 
 
@@ -330,7 +330,10 @@ def cmd_delete_data(program: Program, options: argparse.Namespace) -> dict[str, 
     if not options.yes:
         raise DesktopError("CONSENT_REQUIRED")
     home = program.home()
+    if not desktop_data.reachable(home):
+        return {"status": "NOT_REACHABLE", "home": str(home)}
     if not home.exists() or (home.is_dir() and not any(home.iterdir())):
+        desktop_data.forget_credentials(home)  # they are not in the folder
         return {"status": "DELETED", "left": []}
     marked = home_marker.read(home) is not None
     others = _still_used(program, home) if marked else []

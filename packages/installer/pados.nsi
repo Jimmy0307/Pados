@@ -602,6 +602,7 @@ Section "Uninstall"
   Call un.FindStart
   ClearErrors
   ${If} $DeleteData = 1
+    Call un.NoteBefore
     ExecWait '${LAUNCH} delete-data --yes --quiet' $R9
   ${Else}
     ExecWait '${LAUNCH} stop --quiet' $R9

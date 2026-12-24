@@ -64,6 +64,20 @@ def _clear(folder: Path, made: str) -> None:
         folder.rmdir()
 
 
+def reachable(home: Path) -> bool:
+    """False: nobody can say whether the data is there. Its disk or share is missing, or the folder above it, or what a link points to."""
+    try:
+        return home.exists() or (not os.path.lexists(home) and home.parent.is_dir())
+    except OSError:
+        return False
+
+
+def forget_credentials(home: Path) -> None:
+    store = credentials.store_for(home)
+    for name in store.names():
+        store.remove(name)
+
+
 def delete(home: Path) -> list[str]:
     """Delete the data of this installation and its entries in the credential store: only in a folder that PADOS made
     itself, and only what PADOS makes there. Returns what stayed; the mark then stays, too."""
@@ -72,9 +86,7 @@ def delete(home: Path) -> list[str]:
     if _is_link(home) or home_marker.read(home) is None:
         raise NotAPadosHome(NotAPadosHome.code)
     config_file(home).unlink(missing_ok=True)  # first: half-deleted data is never started again
-    store = credentials.store_for(home)
-    for name in store.names():
-        store.remove(name)
+    forget_credentials(home)
     for name, made in _MADE.items():
         _clear(home / name, made)
     for name in _WHOLE:

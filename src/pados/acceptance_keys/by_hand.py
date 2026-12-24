@@ -7,15 +7,13 @@ from __future__ import annotations
 
 import hashlib
 from datetime import datetime
-from pathlib import Path
 
 from pados.acceptance_keys.registry import KeyRecord, KeyStatus
 from pados.remote.config import RemoteConfig
 
 
-def revoked_records(path: Path, now: datetime) -> tuple[KeyRecord, ...]:
-    """Every key of the file as a record that revokes it. Any error: it cannot be read; a damaged file has many shapes."""
-    config = RemoteConfig.load(str(path))
+def revoked_records(config: RemoteConfig, now: datetime) -> tuple[KeyRecord, ...]:
+    """Every key of the file as a record that revokes it. Any error: a damaged file has many shapes."""
     return tuple(KeyRecord(
         key_id=f"key_{hashlib.sha256(item.credential_id.encode()).hexdigest()[:16]}", actor_id=actor.actor_id,
         rp_id=config.presence_rp_id or "remote.json", credential_id=item.credential_id, algorithm=item.algorithm,

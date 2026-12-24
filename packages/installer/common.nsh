@@ -105,6 +105,34 @@ Function ${UN}SayLeftovers
   ${EndIf}
 FunctionEnd
 
+; What guard.ps1 wrote into its file replaces what it printed: the console has not every character, a folder name can have.
+Function ${UN}ReadGuardSaid
+  Push $R1
+  Push $R2
+  Push $R3
+  StrCpy $R3 ""
+  ClearErrors
+  FileOpen $R1 "$PLUGINSDIR\guard-said.txt" r
+  ${IfNot} ${Errors}
+    ${Do}
+      ClearErrors
+      FileReadUTF16LE $R1 $R2
+      ${If} ${Errors}
+        ${ExitDo}
+      ${EndIf}
+      StrCpy $R3 "$R3$R2"
+    ${Loop}
+    FileClose $R1
+  ${EndIf}
+  ${If} $R3 != ""
+    StrCpy $GuardSaid $R3
+  ${EndIf}
+  ClearErrors
+  Pop $R3
+  Pop $R2
+  Pop $R1
+FunctionEnd
+
 ; The question ("running" or "exposed", see guard.ps1) on the stack -> $R0 = "0" nothing found, "10" found, else no answer
 Function ${UN}Guard
   Pop $R0
@@ -114,9 +142,12 @@ Function ${UN}Guard
   System::Call 'kernel32::SetEnvironmentVariableW(w "PADOS_SETUP_PROGRAM", w "$INSTDIR")'
   System::Call 'kernel32::SetEnvironmentVariableW(w "PADOS_SETUP_DATA", w "$DataHome")'
   System::Call 'kernel32::SetEnvironmentVariableW(w "PADOS_SETUP_GUARD", w "$PLUGINSDIR\guard.ps1")'
+  System::Call 'kernel32::SetEnvironmentVariableW(w "PADOS_SETUP_SAID", w "$PLUGINSDIR\guard-said.txt")'
+  Delete "$PLUGINSDIR\guard-said.txt"
   nsExec::ExecToStack /TIMEOUT=300000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "& ([scriptblock]::Create([IO.File]::ReadAllText($$env:PADOS_SETUP_GUARD)))"'
   Pop $R0
   Pop $GuardSaid
+  Call ${UN}ReadGuardSaid
   ${If} $R0 != "0"
     DetailPrint "$GuardSaid"
     Push "guard.ps1 answered $R0 (PADOS answered $R9): $GuardSaid"

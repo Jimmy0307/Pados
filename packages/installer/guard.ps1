@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Two questions that the setup program and the uninstaller cannot answer themselves. pados.nsi gives the values in the
 # environment and reads the exit code: 0 = nothing found, 10 = found (the output says what), anything else = no answer.
-# This file only looks; it changes nothing and ends no process.
+# This file only looks; it changes nothing and ends no process. What it found also goes, as
+# UTF-16, into the file that PADOS_SETUP_SAID names: what a program prints is in the code page of the console, which has not every character.
 $ErrorActionPreference = 'Stop'
 
 function Full([string]$path) { [IO.Path]::GetFullPath($path).TrimEnd('\') }
@@ -67,6 +68,13 @@ function Exposed {
     }
 }
 
+function Say([string[]]$lines) {
+    $lines
+    if ($env:PADOS_SETUP_SAID) {
+        try { [IO.File]::WriteAllText($env:PADOS_SETUP_SAID, ($lines -join "`r`n") + "`r`n", (New-Object Text.UnicodeEncoding $false, $false)) } catch { }
+    }
+}
+
 try {
     $found = @()
     if ($env:PADOS_SETUP_DO -eq 'exposed') { $found = @(Exposed) }
@@ -77,9 +85,9 @@ try {
             Start-Sleep -Seconds 1
         }
     }
-    if ($found) { $found | Select-Object -First 5; exit 10 }
+    if ($found) { Say @($found | Select-Object -First 5); exit 10 }
     exit 0
 } catch {
-    $_.Exception.Message
+    Say @($_.Exception.Message)
     exit 20
 }

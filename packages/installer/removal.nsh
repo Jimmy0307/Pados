@@ -23,17 +23,53 @@ Function un.HomeInR1
   ${EndIf}
 FunctionEnd
 
+; $R1 = "part", "all" or "" (no value), in the entry of the list of programs: the program that could tell it goes next. Only in the entry of this
+; very folder. It is on the disk when this returns.
+Function un.WriteDataState
+  ReadRegStr $R0 HKCU "${UNINSTALL_KEY}\$AppId" "InstallLocation"
+  ${If} $R0 == $INSTDIR
+    ${If} $R1 == ""
+      DeleteRegValue HKCU "${UNINSTALL_KEY}\$AppId" "DataDeleted"
+    ${Else}
+      WriteRegStr HKCU "${UNINSTALL_KEY}\$AppId" "DataDeleted" $R1
+    ${EndIf}
+    System::Call 'advapi32::RegFlushKey(p 0x80000001) i .R0'  ; HKEY_CURRENT_USER
+  ${EndIf}
+  ClearErrors
+FunctionEnd
+
 ; PADOS deletes config\pados.env before anything else of the data, and does not start with the data without it. So this file says whether
 ; a deletion has begun, also when it was killed. $DataState = "all" or "part" was deleted, by this or by an earlier uninstallation, or "".
-; It is kept in the entry of the list of programs, for the program that could tell it goes next.
+; $HadData = "yes", "begun" (a first setup that did not finish) or "no".
 Function un.ReadDataState
   Call un.HomeInR1
   StrCpy $DataState ""
-  StrCpy $HadData "yes"
-  ${IfNot} ${FileExists} "$R1\config\pados.env"
-    StrCpy $HadData "no"
+  StrCpy $HadData "no"
+  ReadRegStr $R0 HKCU "${UNINSTALL_KEY}\$AppId" "InstallLocation"
+  ${If} $R0 == $INSTDIR
     ReadRegStr $DataState HKCU "${UNINSTALL_KEY}\$AppId" "DataDeleted"
-    ClearErrors
+  ${EndIf}
+  ${If} ${FileExists} "$R1\config\pados.env"
+    StrCpy $HadData "yes"
+    ${If} $DataState != ""  ; there is data again
+      StrCpy $DataState ""
+      StrCpy $R1 ""
+      Call un.WriteDataState
+    ${EndIf}
+  ${ElseIf} $DataState != ""
+    StrCpy $HadData "yes"
+  ${ElseIf} ${FileExists} "$R1\pados-home.json"
+    StrCpy $HadData "begun"
+  ${EndIf}
+  ClearErrors
+FunctionEnd
+
+; Before delete-data: whoever comes after a run that ended in the middle finds "part". Nobody reads it while pados.env is there.
+Function un.NoteBefore
+  ${If} $HadData == "yes"
+  ${AndIf} $DataState == ""
+    StrCpy $R1 "part"
+    Call un.WriteDataState
   ${EndIf}
 FunctionEnd
 
@@ -41,19 +77,38 @@ FunctionEnd
 Function un.NoteDeletion
   Call un.HomeInR1
   ${If} ${FileExists} "$R1\config\pados.env"
+    StrCpy $R1 ""
+    Call un.WriteDataState
     Return
   ${EndIf}
   ${If} $R9 == "0"
+  ${AndIf} $HadData != "no"
     StrCpy $DataState "all"
   ${ElseIf} $HadData == "yes"
+  ${AndIf} $DataState == ""
     StrCpy $DataState "part"
   ${EndIf}
-  ReadRegStr $R0 HKCU "${UNINSTALL_KEY}\$AppId" "InstallLocation"
-  ${If} $R0 == $INSTDIR
-  ${AndIf} $DataState != ""
-    WriteRegStr HKCU "${UNINSTALL_KEY}\$AppId" "DataDeleted" $DataState
+  ${If} $DataState != ""
+    StrCpy $R1 $DataState
+    Call un.WriteDataState
   ${EndIf}
-  ClearErrors
+FunctionEnd
+
+; $DataSays = what is true about the data when nothing more is deleted. Changes $R1: the data folder.
+Function un.SayData
+  Call un.HomeInR1
+  StrCpy $DataSays "$(TextDataSafe)"
+  ${If} $DataState == "all"
+    StrCpy $DataSays "$(TextDataGone)"
+  ${ElseIf} $DataState == "part"
+    ${If} ${FileExists} "$R1\*.*"
+      StrCpy $DataSays "$(TextDataRest)"
+    ${Else}
+      StrCpy $DataSays "$(TextDataRestAway)"
+    ${EndIf}
+  ${ElseIf} $HadData == "no"
+    StrCpy $DataSays "$(TextDataNothing)"
+  ${EndIf}
 FunctionEnd
 
 ; PADOS could not be stopped, or not all of its data could be deleted: the program stays, so that it can be tried again.
@@ -74,6 +129,7 @@ Function un.CheckStopped
   ${If} $Answer == "unknown"
   ${AndIf} $R9 != "0"
   ${AndIf} $R9 != "3"
+  ${AndIf} $R9 != "5"
     StrCpy $Answer "yes"
   ${EndIf}
   ${If} $Answer == "yes"
@@ -81,37 +137,54 @@ Function un.CheckStopped
   ${EndIf}
   Call un.HomeInR1
   ${If} $DataState == "part"
-    ${If} $DeleteData = 1
-      ${If} $R9 != "40"  ; not damaged: it can try again
-        Call un.RefuseStopped
-      ${EndIf}
-      StrCpy $Kept "yes"
-    ${EndIf}
-    !insertmacro Tell "$(TextDataRest)" MB_ICONEXCLAMATION
+    Call un.CheckPart
     Return
   ${EndIf}
   ${If} $DeleteData = 0
   ${OrIf} $DataState == "all"
     Return
   ${EndIf}
-  ${If} $R9 == "3"
+  ${GetParent} "$R1" $R2
+  ${If} $R9 == "5"  ; PADOS could not reach the folder. A damaged PADOS did not look
+  ${OrIfNot} ${FileExists} "$R2\*.*"
+    StrCpy $Kept "yes"
+    !insertmacro Tell "$(TextDataAway)" MB_ICONEXCLAMATION
+  ${ElseIfNot} ${FileExists} "$R1\*.*"
+    ${If} $R9 != "0"  ; a program that is half gone did not look, also not for the passwords and keys that Windows keeps
+      StrCpy $Kept "yes"
+    ${EndIf}
+    !insertmacro Tell "$(TextDataNotFound)" MB_ICONINFORMATION
+  ${ElseIf} $R9 == "3"
     StrCpy $Kept "yes"
     !insertmacro Tell "$(TextDataShared)" MB_ICONINFORMATION
-  ${ElseIf} ${FileExists} "$R1\*.*"
+  ${ElseIf} $R9 != "0"
+  ${OrIf} ${FileExists} "$R1\config\pados.env"
     StrCpy $Kept "yes"  ; a damaged program deletes nothing
     !insertmacro Tell "$(TextDataKept)" MB_ICONEXCLAMATION
   ${EndIf}
 FunctionEnd
 
+; A part of the data was deleted, now or before. Another try can help, except when PADOS is damaged (40), may not delete the rest (3) or
+; cannot reach it (5): then the program goes, or nobody could ever remove it with this choice.
+Function un.CheckPart
+  ${If} $DeleteData = 1
+    ${If} $R9 != "40"
+    ${AndIf} $R9 != "3"
+    ${AndIf} $R9 != "5"
+      Call un.RefuseStopped
+    ${EndIf}
+    ${If} ${FileExists} "$R1\*.*"
+    ${OrIf} $R9 == "5"
+      StrCpy $Kept "yes"
+    ${EndIf}
+  ${EndIf}
+  Call un.SayData
+  !insertmacro Tell "$DataSays" MB_ICONEXCLAMATION
+FunctionEnd
+
 ; A part of the program stays: $Damaged. Not one word about the data that is not true.
 Function un.RefuseLeft
-  Call un.HomeInR1
-  StrCpy $DataSays "$(TextDataSafe)"
-  ${If} $DataState == "all"
-    StrCpy $DataSays "$(TextDataGone)"
-  ${ElseIf} $DataState == "part"
-    StrCpy $DataSays "$(TextDataRest)"
-  ${EndIf}
+  Call un.SayData
   ${If} ${FileExists} "$INSTDIR\$Damaged\*.*"
   ${AndIf} $Damaged != "node"
   ${AndIf} $Damaged != "cli"
@@ -123,13 +196,14 @@ Function un.RefuseLeft
 FunctionEnd
 
 ; Below a folder "Startup" the user can have an entry with this name that starts something else: it stays. $OwnStart = "yes": it starts this
-; very program. IShellLinkW::GetPath, through IPersistFile::Load.
+; very program, "unknown": it could not be read. IShellLinkW::GetPath, through IPersistFile::Load.
 Function un.FindStart
   StrCpy $OwnStart "no"
   StrCpy $3 ""
   ${IfNot} ${FileExists} "$SMSTARTUP\$AppId.lnk"
     Return
   ${EndIf}
+  StrCpy $OwnStart "unknown"
   System::Call 'ole32::CoCreateInstance(g "{00021401-0000-0000-C000-000000000046}", p 0, i 1, g "{000214F9-0000-0000-C000-000000000046}", *p .r1) i .r0'
   ${If} $0 = 0
     System::Call '$1->0(g "{0000010b-0000-0000-C000-000000000046}", *p .r2) i .r0'
@@ -142,6 +216,10 @@ Function un.FindStart
     ${EndIf}
     System::Call '$1->2()'
   ${EndIf}
+  ${If} $3 == ""
+    Return
+  ${EndIf}
+  StrCpy $OwnStart "no"
   StrCpy $4 "$INSTDIR\PADOS.exe"
   System::Call 'kernel32::GetLongPathNameW(w r3, w .r5, i ${NSIS_MAX_STRLEN}) i .r0'  ; one of the two can be written with short names
   ${If} $0 <> 0
@@ -158,6 +236,9 @@ FunctionEnd
 
 ; Only when everything else is gone. $Damaged = the entry when it stays.
 Function un.RemoveStart
+  ${If} $OwnStart == "unknown"
+    !insertmacro Tell "$(TextStartStays)" MB_ICONINFORMATION
+  ${EndIf}
   ${If} $OwnStart != "yes"
     Return
   ${EndIf}
