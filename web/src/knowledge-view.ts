@@ -11,11 +11,15 @@ export function acceptList(formats: KnowledgeFormat[]): string {
   return formats.flatMap((format) => format.extensions).join(",");
 }
 
+/** Drawings that are well known and not read: the message says what to do instead of only "not accepted". */
+const NOT_READ: readonly [string, MessageKey][] = [[".dwg", "error.KNOWLEDGE_DWG_NOT_READ"], [".dwt", "error.KNOWLEDGE_DWG_NOT_READ"],
+  [".step", "error.KNOWLEDGE_STEP_NOT_READ"], [".stp", "error.KNOWLEDGE_STEP_NOT_READ"]];
+
 /** The same rule as the server's, so a file that cannot be accepted is not sent at all. ``null`` means: send it. */
 export function refusedFile(file: { name: string; size: number }, formats: KnowledgeFormat[]): MessageKey | null {
   const name = file.name.toLowerCase();
   const format = formats.find((item) => item.extensions.some((extension) => name.endsWith(extension)));
-  if (!format) return "error.KNOWLEDGE_FORMAT_UNSUPPORTED";
+  if (!format) return NOT_READ.find(([extension]) => name.endsWith(extension))?.[1] ?? "error.KNOWLEDGE_FORMAT_UNSUPPORTED";
   if (file.size === 0) return "error.KNOWLEDGE_FILE_EMPTY";
   return file.size > format.max_bytes ? "error.KNOWLEDGE_FILE_TOO_LARGE" : null;
 }
