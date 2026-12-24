@@ -31,6 +31,7 @@ const CATALOG = Object.freeze({
   PGVECTOR_MISSING: ['This PostgreSQL server does not have the pgvector extension.', "install pgvector for the server's major version (https://github.com/pgvector/pgvector#installation), or use the PADOS installer, which brings its own PostgreSQL; then: pados doctor"],
   PGVECTOR_NOT_ENABLED: ['pgvector is installed, but this database role may not add it.', 'let an administrator of the server run in each PADOS database: CREATE EXTENSION vector; then: pados doctor'],
   PRIVATE_DATABASE_FAILED: ['The private database of PADOS could not be used.', 'read the code in the message; docs/install/TROUBLESHOOTING.md'],
+  DATABASE_NOT_STOPPED: ['The private database of PADOS still runs.', 'try again: pados down. If it stays, restart the computer before you repair or remove PADOS'],
   DOWNGRADE_REFUSED: ['This PADOS is older than the one that is installed. Nothing was changed.', 'install the newer version, or go back on purpose: pados update --rollback'],
   UPDATE_ROLLED_BACK: ['The update did not work, so PADOS went back to the version and the data it had before.', 'start it as usual: pados up. Please report the code in the message'],
   UPDATE_NOT_UNDONE: ['The update did not work and the databases could not be put back automatically.', 'do not delete anything; docs/install/TROUBLESHOOTING.md (update) shows how to restore the backup named in the message'],

@@ -39,6 +39,7 @@ _OTHER_START_SECONDS = 900.0
 _STOP_SECONDS = 30.0
 _NEVER_FINISHED = frozenset({"DATABASE_MISSING", "MIGRATIONS_PENDING"})
 # 1 stays for a program that could not run at all: the uninstaller must tell the two apart (packages/installer/pados.nsi).
+_LAUNCHER_EVENT, _EVENT_MODIFY_STATE = "PADOS_LAUNCHER_EVENT", 0x0002
 EXIT_CODES = {"KEPT": 3, "FAILED": 4}
 Step = Callable[[str], None]
 
@@ -73,7 +74,7 @@ class Program:
 
     def environment(self, home: Path) -> dict[str, str]:
         """Without settings for developers and without options that would change what Node or Python load."""
-        dropped = ("PADOS_CLI_DEV", "PADOS_RUNTIME_PACKAGE_DIR", "NODE_", "PYTHON")
+        dropped = ("PADOS_CLI_DEV", _LAUNCHER_EVENT, "PADOS_RUNTIME_PACKAGE_DIR", "NODE_", "PYTHON")
         kept = {key: value for key, value in os.environ.items() if not key.upper().startswith(dropped)}
         return {**kept, "PADOS_HOME": str(home)}
 
@@ -230,9 +231,26 @@ def bring_up(program: Program, home: Path, step: Step, ask: Callable[[str], bool
             home_marker.register(home, program.root)
             step("start")
             address, repaired = start(program, home, ask)
+            _tell_launcher_that_it_runs()
             return address, problem or repaired
     except StoreLockTimeout:
         raise DesktopError("ANOTHER_START_RUNS") from None
+
+
+def _tell_launcher_that_it_runs() -> None:
+    """From now on the time limit of PADOS.exe ends only this program, which can wait for a person, and not the healthy server
+    (packages/installer/launcher/launcher.c)."""
+    name = os.environ.get(_LAUNCHER_EVENT)
+    if os.name != "nt" or not name:
+        return
+    import ctypes
+
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.OpenEventW.restype = ctypes.c_void_p
+    event = kernel32.OpenEventW(_EVENT_MODIFY_STATE, False, name)
+    if event:
+        kernel32.SetEvent(ctypes.c_void_p(event))
+        kernel32.CloseHandle(ctypes.c_void_p(event))
 
 
 def cmd_open(program: Program, options: argparse.Namespace) -> dict[str, Any]:

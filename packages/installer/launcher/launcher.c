@@ -6,16 +6,19 @@
  *   pados-run.exe  the same for a console (python.exe)
  *
  *   [--root FOLDER] [--limit SECONDS] [--report FILE] COMMAND ...
- *     check                                   only the check
+ *     check [--flush]                         only the check
+ *     switch new-xxxxxxxx | undo | links      for the setup program (switch.c, links.c), which holds the lock
  *     open | start | status | stop | delete-data [...]    python -m pados.install.desktop
  *     cli ...                                 the command line (node cli\bin\pados.js); runs as long as it needs
  *   --quiet: no window. --json: the reason as JSON on the standard output.
  *
  * Exit codes: those of the program, or: 40 damaged, 41 could not run or crashed, 42 took too long, 43 a setup is at work,
- * 44 path too long, 45 wrong use. Children get no window from Windows for a fault: they inherit the error mode, which
+ * 44 path too long, 45 wrong use, 46 not switched (the version before is whole), 47 half switched, 48 could not stop.
+ * stop, delete-data and "cli down" stop PADOS also when a file is damaged (halt.c); the exit code still says damaged. Children get no window from Windows for a fault: they inherit the error mode, which
  * CREATE_DEFAULT_ERROR_MODE (used by Exec and ExecWait of NSIS) would take away. */
 #include "check.h"
 
+#include <bcrypt.h>
 #include <shellapi.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,10 +27,13 @@
 
 #include "texts.h"
 
-enum { DAMAGED = 40, NOT_STARTED = 41, TIMED_OUT = 42, SETUP_RUNS = 43, TOO_LONG = 44, USAGE = 45 };
+#define MOST_MEMBERS 512 /* PADOS with its database has about 25 processes */
+#define END_SECONDS 30
+enum { DAMAGED = 40, NOT_STARTED = 41, TIMED_OUT = 42, SETUP_RUNS = 43, TOO_LONG = 44, USAGE = 45, KEPT_OLD = 46, HALF_DONE = 47, NOT_STOPPED = 48 };
 #define LINE_MAX_CHARS 32768
 #define LOG_LIMIT (256 * 1024)
 #define HOUR 3600u
+#define UP_EVENT L"PADOS_LAUNCHER_EVENT" /* its name, for pados.install.desktop */
 
 typedef struct {
     const wchar_t *name;
@@ -41,7 +47,8 @@ typedef struct {
     wchar_t root[MAX_PATH];
     const wchar_t *command, *report, *rest; /* rest: the command line behind the command, untouched */
     DWORD limit;
-    BOOL quiet, json, named_root, cli;
+    BOOL quiet, json, flush, named_root, cli, down, folders;
+    const wchar_t *folder; /* of switch */
 } Options;
 
 static wchar_t child_line[LINE_MAX_CHARS];
@@ -140,12 +147,17 @@ static int fail(const Options *options, int exit_code, const char *code, Said te
     return exit_code;
 }
 
+/* Stopping must be possible for a person with a damaged program: else it could be neither repaired nor removed. */
 static int refuse(const Options *options, const Finding *found) {
-    Said problem = SAY_PROBLEM[found->problem];
+    Said problem = SAY_PROBLEM[found->problem], text = SAY_DAMAGED;
+    if (options->down) {
+        if (!halt_program(options->root)) return fail(options, NOT_STOPPED, "NOT_STOPPED", SAY_NOT_STOPPED, found->file, L"");
+        text = SAY_DAMAGED_STOPPED;
+    }
     if (found->problem == PATH_TOO_LONG) return fail(options, TOO_LONG, "PATH_TOO_LONG", SAY_LONG, found->file, L"");
     if (found->problem == WINDOWS_PART_MISSING)
         return fail(options, DAMAGED, problem_name(found->problem), SAY_WINDOWS, found->file, L"");
-    return fail(options, DAMAGED, problem_name(found->problem), SAY_DAMAGED, found->file, chinese() ? problem.chinese : problem.english);
+    return fail(options, DAMAGED, problem_name(found->problem), text, found->file, chinese() ? problem.chinese : problem.english);
 }
 
 /* ---- the command line ---------------------------------------------------------------------------------------------- */
@@ -184,6 +196,9 @@ static BOOL is_option(const wchar_t *text) {
 
 static BOOL read_command(Options *options) {
     options->cli = wcscmp(options->command, L"cli") == 0;
+    options->folders = wcscmp(options->command, L"switch") == 0 || wcscmp(options->command, L"undo") == 0 || wcscmp(options->command, L"links") == 0;
+    options->down |= wcscmp(options->command, L"stop") == 0 || wcscmp(options->command, L"delete-data") == 0;
+    if (options->folders) return options->named_root && (options->folder != NULL) == (wcscmp(options->command, L"switch") == 0);
     if (options->cli || wcscmp(options->command, L"check") == 0) return TRUE;
     for (size_t i = 0; i < ARRAYSIZE(COMMANDS); i++)
         if (wcscmp(options->command, COMMANDS[i].name) == 0) {
@@ -210,6 +225,11 @@ static BOOL read_options(Options *options) {
     for (int i = at + 1; i < count; i++) {
         options->quiet |= wcscmp(words[i], L"--quiet") == 0;
         options->json |= wcscmp(words[i], L"--json") == 0;
+        options->flush |= wcscmp(words[i], L"--flush") == 0;
+    }
+    if (at + 1 < count) {
+        options->down = wcscmp(options->command, L"cli") == 0 && wcscmp(words[at + 1], L"down") == 0;
+        if (wcsncmp(words[at + 1], L"--", 2) != 0) options->folder = words[at + 1];
     }
     return read_command(options);
 }
@@ -252,12 +272,47 @@ static int not_started(const Options *options, DWORD error) {
     return fail(options, NOT_STARTED, "PROGRAM_NOT_STARTED", SAY_NOT_STARTED, number, L"");
 }
 
+/* The members of the job, each held by a handle. From here on the job takes no new one. */
+static int hold_members(HANDLE job, HANDLE *members) {
+    static BYTE room[sizeof(JOBOBJECT_BASIC_PROCESS_ID_LIST) + MOST_MEMBERS * sizeof(ULONG_PTR)];
+    JOBOBJECT_BASIC_PROCESS_ID_LIST *list = (JOBOBJECT_BASIC_PROCESS_ID_LIST *)room;
+    JOBOBJECT_BASIC_LIMIT_INFORMATION closed = {0};
+    int count = 0;
+    closed.LimitFlags = JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+    closed.ActiveProcessLimit = 1;
+    SetInformationJobObject(job, JobObjectBasicLimitInformation, &closed, sizeof closed);
+    if (!QueryInformationJobObject(job, JobObjectBasicProcessIdList, list, sizeof room, NULL) && GetLastError() != ERROR_MORE_DATA) return 0;
+    for (DWORD i = 0; i < list->NumberOfProcessIdsInList && count < MOST_MEMBERS; i++) {
+        BOOL inside = FALSE;
+        HANDLE one = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)list->ProcessIdList[i]);
+        if (one && IsProcessInJob(one, job, &inside) && inside) members[count++] = one; /* not another one that got the number meanwhile */
+        else if (one) CloseHandle(one);
+    }
+    return count;
+}
+
+/* TerminateJobObject only asks for the end, and the job counts a process as gone before Windows has taken it away. So the end is
+ * awaited on the processes themselves: whoever reads "timed out" may rely on it that nothing of this start runs any more. */
+static void end_job(HANDLE job) {
+    static HANDLE members[MOST_MEMBERS];
+    int count = hold_members(job, members);
+    ULONGLONG until = GetTickCount64() + END_SECONDS * 1000;
+    TerminateJobObject(job, TIMED_OUT);
+    for (int i = 0; i < count; i++) {
+        ULONGLONG now = GetTickCount64();
+        WaitForSingleObject(members[i], now < until ? (DWORD)(until - now) : 0);
+        CloseHandle(members[i]);
+    }
+}
+
 /* The job holds exactly what the child starts. It ends nothing by itself: the server outlives this program on purpose. */
-static int wait_for(const Options *options, const PROCESS_INFORMATION *child, HANDLE job) {
+static int wait_for(const Options *options, const PROCESS_INFORMATION *child, HANDLE job, HANDLE up) {
     DWORD code = 0, limit = options->cli ? INFINITE : min(options->limit, 24 * HOUR) * 1000;
     if (WaitForSingleObject(child->hProcess, limit) == WAIT_TIMEOUT) {
         wchar_t number[32];
-        TerminateJobObject(job, TIMED_OUT);
+        /* The server runs and is healthy: then only the program that hangs (a page, a question) is ended, not the server. */
+        if (up && WaitForSingleObject(up, 0) == WAIT_OBJECT_0) TerminateProcess(child->hProcess, TIMED_OUT);
+        else end_job(job);
         WaitForSingleObject(child->hProcess, 10000);
         StringCchPrintfW(number, 32, L"%lu", limit / 1000);
         return fail(options, TIMED_OUT, "PROGRAM_TIMED_OUT", SAY_TIMED_OUT, number, L"");
@@ -266,10 +321,19 @@ static int wait_for(const Options *options, const PROCESS_INFORMATION *child, HA
     return code >= 0xC0000000 && code != STATUS_CONTROL_C_EXIT ? not_started(options, code) : (int)code;
 }
 
+/* pados.install.desktop sets it when the server is healthy. The name is only known to what this program starts. */
+static HANDLE make_up_event(void) {
+    wchar_t name[64];
+    GUID id;
+    if (BCryptGenRandom(NULL, (PUCHAR)&id, sizeof id, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) return NULL;
+    StringCchPrintfW(name, ARRAYSIZE(name), L"Local\\PADOS-up-%08lx%08lx", id.Data1, *(unsigned long *)id.Data4);
+    return SetEnvironmentVariableW(UP_EVENT, name) ? CreateEventW(NULL, TRUE, FALSE, name) : NULL;
+}
+
 static int run(const Options *options) {
     wchar_t program[MAX_PATH];
     PROCESS_INFORMATION child = {0};
-    HANDLE job = options->cli ? NULL : CreateJobObjectW(NULL, NULL);
+    HANDLE job = options->cli ? NULL : CreateJobObjectW(NULL, NULL), up = options->cli ? NULL : make_up_event();
     if (!write_line(options, program)) return not_started(options, ERROR_FILENAME_EXCED_RANGE);
     SetConsoleCtrlHandler(leave_it_to_the_child, TRUE);
     if (!create(options, program, &child)) return not_started(options, GetLastError());
@@ -280,9 +344,11 @@ static int run(const Options *options) {
     }
     ResumeThread(child.hThread);
     CloseHandle(child.hThread);
-    int code = wait_for(options, &child, job);
+    int code = wait_for(options, &child, job, up);
     CloseHandle(child.hProcess);
     if (job) CloseHandle(job);
+    if (up) CloseHandle(up);
+    if (code == NOT_STARTED && options->down) halt_program(options->root); /* nothing else could stop it */
     return code;
 }
 
@@ -296,13 +362,40 @@ static BOOL setup_works(const Options *options) {
     return FALSE;
 }
 
+/* What a killed setup left. The setup does this itself; a person who starts PADOS first gets the version before. */
+static BOOL finish_interrupted(const Options *options) {
+    wchar_t path[MAX_PATH], name[TEXT_MAX];
+    if (options->named_root || !switch_waits(options->root)) return TRUE;
+    if (FAILED(StringCchPrintfW(path, MAX_PATH, L"%s\\setup.lock", options->root))) return FALSE;
+    HANDLE lock = CreateFileW(path, GENERIC_WRITE, 0, NULL, OPEN_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (lock == INVALID_HANDLE_VALUE) return FALSE;
+    undo_switch(options->root, name); /* the check says whether it is whole */
+    CloseHandle(lock);
+    return TRUE;
+}
+
+static int change_folders(const Options *options) {
+    static wchar_t name[TEXT_MAX];
+    Switched result = SWITCHED;
+    if (wcscmp(options->command, L"switch") == 0) result = make_switch(options->root, options->folder, name);
+    else if (!(wcscmp(options->command, L"undo") == 0 ? undo_switch(options->root, name) : remove_links(options->root, name)))
+        result = HALF_SWITCHED;
+    if (result == SWITCHED) return 0;
+    const char *code = result == NOT_SWITCHED ? "NOT_SWITCHED" : "NOT_FINISHED";
+    write_log(options, code, name);
+    write_report(options, code, name);
+    return result == NOT_SWITCHED ? KEPT_OLD : HALF_DONE;
+}
+
 static int launch(void) {
     static Options options;
     static Finding found;
+    SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32); /* before anything loads another DLL */
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
     if (!read_options(&options)) return USAGE;
-    if (setup_works(&options)) return fail(&options, SETUP_RUNS, "SETUP_IS_AT_WORK", SAY_BUSY, L"", L"");
-    found = check_program(options.root);
+    if (options.folders) return change_folders(&options);
+    if (setup_works(&options) || !finish_interrupted(&options)) return fail(&options, SETUP_RUNS, "SETUP_IS_AT_WORK", SAY_BUSY, L"", L"");
+    found = check_program(options.root, options.flush);
     if (found.problem != SOUND) return refuse(&options, &found);
     return wcscmp(options.command, L"check") == 0 ? 0 : run(&options);
 }

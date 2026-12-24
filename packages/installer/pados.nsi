@@ -7,11 +7,12 @@
 ; Silent use:  setup.exe /S [/APPID=name] [/HOME=folder] [/AUTOSTART=yes|no] [/D=folder]      (/D last, without quotes)
 ;              uninstall.exe /S [/DELETEDATA=yes]
 ; Exit codes:  0 done, 1 cancelled, 2 refused or failed (the earlier version is still there),
+;              (uninstall: also when a part of the program could not be deleted; it can be tried again)
 ;              3 (uninstall) the program is gone, and the data was kept although its deletion was asked for
 ;
 ; The new version is copied to a folder of its own (new-BUILD) and every file of it is compared with pados-files.txt. Only then
-; the folders change places. setup.pending exists from the first change until the last: what a killed setup left is then undone
-; by the next one (FinishInterrupted), before anything else is moved. Mixed or half-copied files never start, because every
+; the folders change places (launcher/switch.c). setup.pending exists from the first change until the last: what a killed setup left
+; is then undone by the next setup or the next start of PADOS. Mixed or half-copied files never start, because every
 ; start compares the files with the list (launcher/launcher.c). setup.lock is held open, so that a second setup is refused.
 ;
 ; ExecWait is only for the launcher that this setup brings: it cannot be damaged, has a limit for every step and lets no window
@@ -54,11 +55,11 @@ Var DataHome
 Var Autostart
 Var Checkbox
 Var DeleteData
-Var Moved
 Var Answer
 Var Kept
 Var Lock
 Var Damaged
+Var Leftovers
 
 !define MUI_ICON "${ICON}"
 !define MUI_UNICON "${ICON}"
@@ -84,6 +85,8 @@ UninstPage custom un.DataPage un.DataLeave
 !include "${TEXTS}"
 !include "${FILES}"
 !include "${STRAYS}"
+!insertmacro LookForLeftovers ""
+!insertmacro LookForLeftovers "un."
 
 ; ---- values that come from the command line or from install.txt ------------------------------------------------------
 
@@ -150,14 +153,30 @@ Function ${UN}ReadRecord
   ClearErrors
 FunctionEnd
 !macroend
+!macro DeleteFile NAME
+  Delete "$INSTDIR\${NAME}"
+!macroend
+
+!macro DeleteOldFile NAME
+  Delete "$INSTDIR\${NAME}.old"
+!macroend
+
+!macro NameLeft NAME
+  ${If} ${FileExists} "$INSTDIR\${NAME}"
+    StrCpy $Damaged "${NAME}"
+  ${EndIf}
+!macroend
+
 !insertmacro ReadRecord ""
 !insertmacro ReadRecord "un."
 
 !macro Refuse TEXT
   Push "${TEXT}"
   !ifdef __UNINSTALL__
+    Call un.LogLeftovers
     Call un.WriteReason
   !else
+    Call LogLeftovers
     Call WriteReason
   !endif
   MessageBox MB_OK|MB_ICONSTOP "${TEXT}" /SD IDOK
@@ -174,6 +193,21 @@ Function ${UN}WriteReason
   FileWriteUTF16LE /BOM $9 "${VERSION} $INSTDIR: $0$\r$\n"
   FileClose $9
   Pop $0
+FunctionEnd
+
+Function ${UN}LogLeftovers
+  Call ${UN}LookForLeftovers
+  ${If} $Leftovers != ""
+    Push "$(TextLeftovers)"
+    Call ${UN}WriteReason
+  ${EndIf}
+FunctionEnd
+
+Function ${UN}SayLeftovers
+  Call ${UN}LogLeftovers
+  ${If} $Leftovers != ""
+    MessageBox MB_OK|MB_ICONINFORMATION "$(TextLeftovers)" /SD IDOK
+  ${EndIf}
 FunctionEnd
 
 ; The question ("running" or "exposed", see guard.ps1) on the stack -> $R0 = "0" nothing found, "10" found, else no answer
@@ -241,6 +275,24 @@ Function ${UN}ReadReport
     Delete "$PLUGINSDIR\report.txt"
   ${EndIf}
   ClearErrors
+FunctionEnd
+
+; What a killed setup moved goes back to its place. $R9 = "0" when nothing is left to undo.
+Function ${UN}Undo
+  ClearErrors
+  ExecWait '${LAUNCH} undo' $R9
+  ${If} ${Errors}
+    StrCpy $R9 "missing"
+  ${EndIf}
+FunctionEnd
+
+; The deletion of a folder goes through a junction in it, too: so there must be none. $R9 = "0" when there is none any more.
+Function ${UN}RemoveLinks
+  ClearErrors
+  ExecWait '${LAUNCH} links' $R9
+  ${If} ${Errors}
+    StrCpy $R9 "missing"
+  ${EndIf}
 FunctionEnd
 
 ; Two programs must not change the same folder. The file is open for this process alone and goes away with it, also when the
@@ -396,16 +448,17 @@ Function CheckFolder
   ${EndIf}
   Call LookForForeignFiles
   ${If} $R0 != ""
-    !insertmacro Refuse "$(TextFolder)"
+    !insertmacro Refuse "$(TextFolder) ($R0)"
   ${EndIf}
 FunctionEnd
 
-; The program stops itself. When it cannot even run (a damaged or half-copied installation), it is enough that nothing runs.
+; The program stops itself; when a file of it is damaged, the launcher of this setup stops it (launcher/halt.c).
 Function StopRunning
   ${Do}
     DetailPrint "$(TextStopping)"
     StrCpy $R9 "missing"
-    ${If} ${FileExists} "$INSTDIR\package\runtime\python\pythonw.exe"
+    ${If} ${FileExists} "$INSTDIR\package\*.*"
+    ${OrIf} ${FileExists} "$INSTDIR\postgres\*.*"
       ClearErrors
       ExecWait '${LAUNCH} stop --quiet' $R9
       ${If} ${Errors}
@@ -450,9 +503,7 @@ Function ProtectFolder
   ${EndIf}
 FunctionEnd
 
-!include "${MOVES}"
-
-; A setup that was killed left complete old folders beside incomplete new ones. After this the version before works again.
+; A setup that was killed left some folders of the version before beside some of the new one. After this the version before works again.
 Function FinishInterrupted
   ${IfNot} ${FileExists} "$INSTDIR\setup.pending"
     Return
@@ -461,21 +512,20 @@ Function FinishInterrupted
   ${If} $Answer != "no"
     !insertmacro Refuse "$(TextNotStopped)"
   ${EndIf}
-  Call MoveAllBack
-  ${If} $Moved == "stuck"
+  Call Undo
+  ${If} $R9 != "0"
     !insertmacro Refuse "$(TextInUse)"
   ${EndIf}
 FunctionEnd
 
-; On the disk before the first folder is moved.
-Function WritePending
+; launcher/switch.c moves the folders, checks every file once more in its place, and undoes all of it when one step fails.
+Function Switch
   ClearErrors
-  FileOpen $R2 "$INSTDIR\setup.pending" w
-  FileWrite $R2 "${VERSION}$\r$\n"
-  System::Call 'kernel32::FlushFileBuffers(p $R2)'
-  FileClose $R2
+  ExecWait '${LAUNCH} switch new-${BUILD}' $R9
   ${If} ${Errors}
-    !insertmacro Refuse "$(TextNotCopied)"
+  ${OrIf} $R9 != "0"
+    Call ReadReport
+    !insertmacro Refuse "$(TextInUse) ($Damaged)"
   ${EndIf}
 FunctionEnd
 
@@ -488,15 +538,6 @@ Function WriteRecord
   ${EndIf}
   FileClose $R2
 FunctionEnd
-
-; Only the entries that WriteShortcuts makes, in both languages; the folder may have some that the user made.
-!macro DeleteShortcut NAME
-  Delete "$SMPROGRAMS\$AppId\${NAME}.lnk"
-!macroend
-!macro DeleteShortcuts
-  !insertmacro DeleteShortcut "PADOS"
-  !insertmacro BothLanguages DeleteShortcut
-!macroend
 
 Function WriteShortcuts
   StrCpy $R6 "$INSTDIR\PADOS.exe"
@@ -546,7 +587,7 @@ FunctionEnd
 Function CheckNew
   DetailPrint "$(TextChecking)"
   ClearErrors
-  ExecWait '"$PLUGINSDIR\PADOS.exe" --root "${NEW}" --report "$PLUGINSDIR\report.txt" check --quiet' $R9
+  ExecWait '"$PLUGINSDIR\PADOS.exe" --root "${NEW}" --report "$PLUGINSDIR\report.txt" check --flush --quiet' $R9
   ${If} ${Errors}
   ${OrIf} $R9 != "0"
     Call ReadReport
@@ -573,22 +614,7 @@ Section "PADOS"
     !insertmacro Refuse "$(TextNotCopied)"
   ${EndIf}
   Call CheckNew
-  Call WritePending
-  StrCpy $Moved ""
-  !insertmacro MoveAside "node"
-  !insertmacro MoveAside "cli"
-  !insertmacro MoveAside "package"
-  !insertmacro MoveAside "postgres"
-  !insertmacro EachFile FileAside
-  !insertmacro MoveIn "node"
-  !insertmacro MoveIn "cli"
-  !insertmacro MoveIn "package"
-  !insertmacro MoveIn "postgres"
-  !insertmacro EachFile MoveIn
-  ${If} $Moved == "failed"
-    Call MoveAllBack
-    !insertmacro Refuse "$(TextInUse)"
-  ${EndIf}
+  Call Switch  ; setup.pending exists from here on: a setup that ends now is undone by the next start
   RMDir "${NEW}"
   ${For} $R0 1 20  ; a virus scanner can still read the one that WriteFirst wrote
     ClearErrors
@@ -604,18 +630,21 @@ Section "PADOS"
   ${EndIf}
   Call WriteRecord
   ${If} ${Errors}
-    Call MoveAllBack
+    Call Undo
     !insertmacro Refuse "$(TextNotCopied)"
   ${EndIf}
   Delete "$INSTDIR\setup.pending"  ; from here on the new version counts, and what is left of the old one is waste
+  Call RemoveLinks
+  ${If} $R9 == "0"
   RMDir /r "$INSTDIR\node.old"
   RMDir /r "$INSTDIR\cli.old"
   RMDir /r "$INSTDIR\package.old"
   RMDir /r "$INSTDIR\postgres.old"
+  ${EndIf}
   !insertmacro EachFile DeleteOldFile
-  Call SetStraysAside
   Call WriteShortcuts
   Call WriteUninstallEntry
+  Call SayLeftovers
   Call UnlockFolder  ; the last page can start PADOS
   SetErrorLevel 0
 SectionEnd
@@ -716,17 +745,40 @@ Section "Uninstall"
   ${EndIf}
   Call un.ReadReport
   Call un.CheckStopped
-  Call un.MoveAllBack  ; what a killed setup left lies under the usual names again
+  Call un.Undo  ; what a killed setup left lies under the usual names again
+  Call un.RemoveLinks
+  ${If} $R9 != "0"
+    Call un.ReadReport
+    !insertmacro Refuse "$(TextLeft)"
+  ${EndIf}
+  ${For} $R8 1 20  ; a virus scanner can hold a file for a moment
   ; Only the folders and files that the setup makes; anything else in the folder stays.
   RMDir /r "$INSTDIR\node"
   RMDir /r "$INSTDIR\cli"
   RMDir /r "$INSTDIR\package"
   RMDir /r "$INSTDIR\postgres"
   !insertmacro EachFile DeleteFile
+  !insertmacro EachFile DeleteOldFile
+  !insertmacro DeleteShortcuts
+    StrCpy $Damaged ""
+    !insertmacro NameLeft "node"
+    !insertmacro NameLeft "cli"
+    !insertmacro NameLeft "package"
+    !insertmacro NameLeft "postgres"
+    !insertmacro EachFile NameLeft
+    !insertmacro NameLeftShortcuts
+    ${If} $Damaged == ""
+      ${ExitFor}
+    ${EndIf}
+    Sleep 500
+  ${Next}
+  ${If} $Damaged != ""  ; the entry in the list of programs and the uninstaller stay, so that it can be tried again
+    !insertmacro Refuse "$(TextLeft)"
+  ${EndIf}
   Delete "$INSTDIR\pados-start.log"
   Delete "$INSTDIR\install.txt"
-  !insertmacro DeleteShortcuts
   Delete "$INSTDIR\uninstall.exe"
+  Call un.SayLeftovers
   Call un.UnlockFolder
   RMDir "$INSTDIR"
   RMDir "$SMPROGRAMS\$AppId"

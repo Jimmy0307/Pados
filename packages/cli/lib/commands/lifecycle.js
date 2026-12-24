@@ -13,6 +13,7 @@ const { renderDoctor, write } = require('../output');
 const { withLifecycle } = require('../lifecycle-lock');
 const recovery = require('../recovery');
 const services = require('../services');
+const { stopServers } = require('../server-signal');
 
 const LANE_BLOCKERS = [
   ['UNREACHABLE', 'DATABASE_UNREACHABLE'], ['AUTHENTICATION_FAILED', 'DATABASE_AUTHENTICATION_FAILED'],
@@ -132,12 +133,15 @@ async function startChecked(ctx, runtime, endpoint) {
 }
 
 // The database stops last, and also when the API had ended by itself.
-function stopOwnDatabase(ctx) {
+async function stopOwnDatabase(ctx) {
   let runtime;
   try {
     runtime = activeRuntime(ctx.home, ctx.env);
   } catch {
-    return null; // no runtime: nothing of ours can be running
+    // Missing or damaged: the server can run all the same, and nobody else would stop it.
+    const answer = await stopServers(ctx.home);
+    if (answer === 'STILL_RUNNING') throw new PadosError('DATABASE_NOT_STOPPED');
+    return answer;
   }
   return stopDatabase(ctx, runtime).status || null;
 }
@@ -154,13 +158,13 @@ async function stop(ctx) {
     result = await services.stopApi(ctx.home);
   } catch (error) {
     if (error instanceof PadosError && error.code === 'NOT_RUNNING') {
-      const database = stopOwnDatabase(ctx);
+      const database = await stopOwnDatabase(ctx);
       return report(ctx, { status: 'NOT_RUNNING', database },
         ['PADOS is not running (nothing to stop).', ...(database === 'IN_USE' ? [DATABASE_IN_USE] : [])]);
     }
     throw error;
   }
-  const database = stopOwnDatabase(ctx);
+  const database = await stopOwnDatabase(ctx);
   return report(ctx, { status: result.stale ? 'STALE_RECORD_CLEARED' : 'STOPPED', ...result, database }, [
     result.stale ? `No PADOS process was running (stale record for pid ${result.pid} cleared).` : `PADOS stopped (pid ${result.pid}).`,
     ...(database === 'IN_USE' ? [DATABASE_IN_USE] : [])]);

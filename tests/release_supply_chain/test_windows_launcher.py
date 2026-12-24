@@ -3,6 +3,7 @@
 Windows, and end what does not end by itself. ``guard`` watches the windows and the System log during every test."""
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import re
@@ -10,6 +11,7 @@ import shutil
 import subprocess
 import time
 from collections.abc import Callable, Iterator
+from ctypes import wintypes
 from pathlib import Path
 
 import psutil
@@ -113,7 +115,7 @@ def test_the_exit_codes_of_the_door_are_its_own() -> None:
     command_line = {int(number) for path in (made.ROOT / "packages" / "cli").glob("[bl]i[nb]/**/*.js")
                     for number in re.findall(r"exitCode(?: =|:) (\d+)|process\.exit\((\d+)\)", path.read_text(encoding="utf-8"))
                     for number in number if number}
-    assert door == {40, 41, 42, 43, 44, 45} and command_line == {1, 2}
+    assert door == {40, 41, 42, 43, 44, 45, 46, 47, 48} and command_line == {1, 2}
     assert not door & (command_line | set(desktop.EXIT_CODES.values()) | {0, 1, 2, 120})  # 1, 2 and 120: Python itself
 
 
@@ -166,6 +168,30 @@ def test_a_program_that_hangs_is_ended_with_everything_it_started_and_nothing_el
     finally:
         other.kill()
         other.wait()
+
+
+def _end_of_a_grandchild(program: Path) -> tuple[bool, int]:
+    """Was it gone when the start program came back, and with which exit code? A handle taken before its end knows both."""
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    running = subprocess.Popen([str(program / "pados-run.exe"), "--limit", "6", "stop"], stdout=subprocess.PIPE,
+                               env={**made.CLEAN, "STAND_IN": "slow family"})
+    assert running.stdout is not None
+    grandchild = wintypes.HANDLE(kernel32.OpenProcess(0x101000, False, int(running.stdout.readline())))  # SYNCHRONIZE, LIMITED_INFORMATION
+    assert running.wait(60) == 42
+    gone = kernel32.WaitForSingleObject(grandchild, 0) == 0
+    assert kernel32.WaitForSingleObject(grandchild, 30_000) == 0
+    code = wintypes.DWORD()
+    kernel32.GetExitCodeProcess(grandchild, ctypes.byref(code))
+    kernel32.CloseHandle(grandchild)
+    running.stdout.close()
+    return gone, code.value
+
+
+def test_the_limit_ends_the_whole_job_before_it_is_reported(program: Path) -> None:
+    """42 is the code with which the job ends its members: so the grandchild was in the job, and nothing else ended it. The start
+    program once came back when only its own child was gone, while Windows still ended the others."""
+    assert [_end_of_a_grandchild(program) for _ in range(3)] == [(True, 42)] * 3
 
 
 def test_a_child_that_goes_on_after_its_parent_is_left_alone(program: Path) -> None:

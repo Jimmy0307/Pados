@@ -7,10 +7,10 @@
 
 __declspec(dllimport) int part(void);
 
-static void start_grandchild(const char *program) {
+static void start_grandchild(const char *program, const char *does) {
     STARTUPINFOA start = {sizeof start};
     PROCESS_INFORMATION made;
-    SetEnvironmentVariableA("STAND_IN", "hang");
+    SetEnvironmentVariableA("STAND_IN", does);
     if (CreateProcessA(program, NULL, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &start, &made)) printf("%lu\n", made.dwProcessId);
 }
 
@@ -18,11 +18,28 @@ int main(int count, char **words) {
     char does[64] = "";
     GetEnvironmentVariableA("STAND_IN", does, sizeof does);
     if (strcmp(does, "crash") == 0) RaiseException(0xC0000005, EXCEPTION_NONCONTINUABLE, 0, NULL);
-    if (strcmp(does, "family") == 0) {
+    if (strcmp(does, "slow end") == 0) { /* Windows needs a moment to take back this much memory when the program is ended */
+        const size_t size = (size_t)1 << 30;
+        char *memory = VirtualAlloc(NULL, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        if (memory) memset(memory, 1, size);
+        strcpy_s(does, sizeof does, "hang");
+    }
+    if (strcmp(does, "family") == 0 || strcmp(does, "slow family") == 0) {
+        const char *grandchild = strcmp(does, "family") == 0 ? "hang" : "slow end";
         char program[MAX_PATH];
         GetModuleFileNameA(NULL, program, MAX_PATH);
-        start_grandchild(program);
+        start_grandchild(program, grandchild);
         fflush(stdout);
+        strcpy_s(does, sizeof does, "hang");
+    }
+    if (strcmp(does, "server") == 0) { /* the server is up, and then this program waits for a person */
+        char program[MAX_PATH], name[64] = "";
+        HANDLE up;
+        GetModuleFileNameA(NULL, program, MAX_PATH);
+        start_grandchild(program, "hang");
+        fflush(stdout);
+        GetEnvironmentVariableA("PADOS_LAUNCHER_EVENT", name, sizeof name);
+        if ((up = OpenEventA(EVENT_MODIFY_STATE, FALSE, name)) != NULL) SetEvent(up);
         strcpy_s(does, sizeof does, "hang");
     }
     if (strcmp(does, "hang") == 0) Sleep(INFINITE);

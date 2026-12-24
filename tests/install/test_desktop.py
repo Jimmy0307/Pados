@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import threading
 import urllib.error
 import urllib.request
@@ -208,3 +209,22 @@ def test_a_folder_that_is_not_a_pados_home_is_not_deleted(tmp_path: Path) -> Non
 def test_delete_needs_a_clear_yes(program: FakeProgram) -> None:
     with pytest.raises(DesktopError, match="CONSENT_REQUIRED"):
         desktop.cmd_delete_data(program, argparse.Namespace(yes=False))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the start program exists on Windows only")
+def test_the_start_program_is_told_that_the_server_runs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import ctypes
+
+    kernel32, name = ctypes.WinDLL("kernel32"), f"Local\\pados-test-{os.getpid()}"
+    kernel32.CreateEventW.restype = ctypes.c_void_p
+    event = ctypes.c_void_p(kernel32.CreateEventW(None, True, False, name))
+    monkeypatch.setenv("PADOS_LAUNCHER_EVENT", name)
+    try:
+        assert kernel32.WaitForSingleObject(event, 0) == 258  # not signalled
+        desktop._tell_launcher_that_it_runs()
+        assert kernel32.WaitForSingleObject(event, 0) == 0
+        assert "PADOS_LAUNCHER_EVENT" not in Program(tmp_path).environment(tmp_path), "no other program may say so"
+    finally:
+        kernel32.CloseHandle(event)
+    monkeypatch.setenv("PADOS_LAUNCHER_EVENT", name + "-gone")
+    desktop._tell_launcher_that_it_runs()  # an older or missing start program is no error

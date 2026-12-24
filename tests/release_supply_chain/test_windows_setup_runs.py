@@ -18,7 +18,7 @@ from tests.release_supply_chain import windows_program
 ROOT = Path(__file__).resolve().parents[2]
 INSTALLER = ROOT / "packages" / "installer"
 pytestmark = pytest.mark.skipif(sys.platform != "win32" or not list((INSTALLER / "cache").glob("nsis-*.conda")),
-                                reason="needs Windows and the pinned NSIS (packages/installer/build_installer.py fetches it)")
+                                reason="needs Windows and the pinned NSIS (python packages/installer/build_installer.py --fetch)")
 FOLDERS = ("node", "cli", "package", "postgres")
 SYSTEM = Path(os.environ.get("SystemRoot", "C:/Windows")) / "System32"
 
@@ -63,16 +63,18 @@ class Installation:
 
     def install(self, version: str, folder: Path | None = None) -> int:
         line = f'"{self.setups[version]}" /S /APPID={self.app} /HOME={self.home} /D={folder or self.program}'
-        return subprocess.run(line, timeout=300, check=False, env={**os.environ, "TEMP": str(self.log.parent), "TMP": str(self.log.parent)}
-                              ).returncode
+        return subprocess.run(line, timeout=300, check=False, env=self.environment()).returncode
 
-    def reason(self) -> str:
+    def reason(self, lines: int = 1) -> str:
         """Why the last setup refused; it writes this also without a window."""
-        return self.log.read_text(encoding="utf-16").splitlines()[-1] if self.log.is_file() else ""
+        return "\n".join(self.log.read_text(encoding="utf-16").splitlines()[-lines:]) if self.log.is_file() else ""
 
     def uninstall(self, *options: str) -> int:
         line = f'"{self.program}\\uninstall.exe" /S {" ".join(options)} _?={self.program}'
-        return subprocess.run(line, timeout=300, check=False).returncode
+        return subprocess.run(line, timeout=300, check=False, env=self.environment()).returncode
+
+    def environment(self) -> dict[str, str]:
+        return {**os.environ, "TEMP": str(self.log.parent), "TMP": str(self.log.parent)}
 
     def versions(self) -> set[str]:
         return {(self.program / name / "version.txt").read_text(encoding="ascii") for name in FOLDERS}

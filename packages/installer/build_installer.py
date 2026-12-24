@@ -217,7 +217,7 @@ def write_setup(stage: Path, target: Path, version: str, work: Path, *, fast: bo
     build = sha256_file(stage / file_list.NAME)[:8]
     values = {"STAGE": stage, "OUT": target, "VERSION": version, "VERSION4": windows_version(version), "ICON": stage / "pados.ico",
               "TEXTS": HERE / "texts.nsh", "FILES": files, "STRAYS": HERE / "strays.nsh",
-              "MOVES": HERE / "moves.nsh", "GUARD": HERE / "guard.ps1", "LAUNCHER": stage / "PADOS.exe",
+              "GUARD": HERE / "guard.ps1", "LAUNCHER": stage / "PADOS.exe",
               "BUILD": build, "PROGRAM_MAX": file_list.longest_folder(stage) - len(f"\\new-{build}"), "HOME_MAX": home_limit(stage, version)}
     command = [str(program), "/NOCONFIG", "/V2", "/WX", "/INPUTCHARSET", "UTF8", *(["/DFAST"] if fast else []),
                *(f"/D{key}={value}" for key, value in values.items()),
@@ -273,9 +273,15 @@ def build(packages: Path, out: Path) -> dict[str, Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--packages", type=Path, required=True, help="folder with the .tgz files of pack.js")
+    parser.add_argument("--packages", type=Path, help="folder with the .tgz files of pack.js")
+    parser.add_argument("--fetch", action="store_true", help="only fetch the pinned NSIS, which the tests of the setup need")
     parser.add_argument("--out", type=Path, default=ROOT / "dist-installer")
     options = parser.parse_args()
+    if options.fetch:
+        sys.stdout.write(f"{fetch('nsis')}\n")
+        return 0
+    if options.packages is None:
+        parser.error("--packages is required")
     sys.stdout.write(json.dumps(build(options.packages.resolve(), options.out.resolve())["files"], indent=2) + "\n")
     return 0
 

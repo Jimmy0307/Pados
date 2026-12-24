@@ -1,7 +1,8 @@
 'use strict';
 // Is an installed runtime still what the build made? Compared before Python starts from it, once for each command.
 // Other files that are not in the manifest are not judged: earlier versions let owners put files beside the program. A program or
-// library is: Windows loads a DLL beside python.exe before its own.
+// library is: Windows loads a DLL beside python.exe before its own. So is a script in the folders of Python itself, which runs a .pth
+// or a sitecustomize.py there at every start (with -B it writes no .pyc there).
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -48,7 +49,7 @@ function strayProgram(root, below, known) {
     if (entry.isDirectory()) {
       const found = strayProgram(root, name, known);
       if (found) return found;
-    } else if (/\.(exe|dll|pyd|node)$/i.test(name) && !known.has(name.toLowerCase())) {
+    } else if ((/\.(exe|dll|pyd|node)$/i.test(name) || /^python\/.*\.(py|pyc|pth|_pth)$/i.test(name)) && !known.has(name.toLowerCase())) {
       return name;
     }
   }

@@ -16,6 +16,7 @@
 #define CHUNK (1u << 20)
 #define MAX_THREADS 8
 #define HASH_TEXT 64
+#define CHECK_SECONDS 600u /* a disk that does not answer must not keep a person waiting without an end */
 
 typedef struct {
     const char *hash, *path;
@@ -27,7 +28,9 @@ typedef struct {
     const wchar_t *root;
     Entry *entries;
     LONG count;
+    BOOL flush;
     volatile LONG next, damaged; /* damaged = the lowest index with a problem */
+    BOOL abandoned;
     CRITICAL_SECTION lock;
     Finding finding;
 } Work;
@@ -57,8 +60,8 @@ static BOOL hash_bytes(const char *data, DWORD size, char *text) {
     return good;
 }
 
-static HANDLE open_file(const wchar_t *path) {
-    return CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+static HANDLE open_file(const wchar_t *path, BOOL write) {
+    return CreateFileW(path, write ? GENERIC_READ | GENERIC_WRITE : GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
 }
 
 static BOOL hash_file(HANDLE file, unsigned char *buffer, char *text) {
@@ -95,18 +98,19 @@ static Problem compare(HANDLE file, const Entry *entry, unsigned char *buffer) {
     return memcmp(text, entry->hash, HASH_TEXT) == 0 ? SOUND : FILE_CONTENT;
 }
 
-static Problem check_entry(const wchar_t *root, const Entry *entry, unsigned char *buffer, wchar_t *name) {
+static Problem check_entry(const Work *work, const Entry *entry, unsigned char *buffer, wchar_t *name) {
     wchar_t path[MAX_PATH];
     if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, entry->path, -1, name, TEXT_MAX)) return LIST_DAMAGED;
     for (wchar_t *at = name; *at; at++)
         if (*at == L'/') *at = L'\\';
-    if (FAILED(StringCchPrintfW(path, MAX_PATH, L"%s\\%s", root, name))) return PATH_TOO_LONG;
-    HANDLE file = open_file(path);
+    if (FAILED(StringCchPrintfW(path, MAX_PATH, L"%s\\%s", work->root, name))) return PATH_TOO_LONG;
+    HANDLE file = open_file(path, work->flush);
     if (file == INVALID_HANDLE_VALUE) {
         DWORD error = GetLastError();
         return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? FILE_MISSING : FILE_UNREADABLE;
     }
     Problem problem = compare(file, entry, buffer);
+    if (problem == SOUND && work->flush && !FlushFileBuffers(file)) problem = FILE_UNREADABLE;
     CloseHandle(file);
     return problem;
 }
@@ -127,14 +131,15 @@ static DWORD WINAPI check_some(void *argument) {
     wchar_t name[TEXT_MAX];
     if (!buffer) return 1;
     for (LONG index; (index = InterlockedIncrement(&work->next) - 1) < work->damaged && index < work->count;) {
-        Problem problem = check_entry(work->root, &work->entries[index], buffer, name);
+        Problem problem = check_entry(work, &work->entries[index], buffer, name);
         if (problem != SOUND) report(work, index, problem, name);
     }
     free(buffer);
     return 0;
 }
 
-/* FALSE when not every thread did its part: a check that did not happen is no check. */
+/* FALSE when not every thread did its part: a check that did not happen is no check. At the limit the threads still run and use
+ * the memory of the work, so the caller ends the process without freeing it. */
 static BOOL run_threads(Work *work) {
     HANDLE threads[MAX_THREADS];
     SYSTEM_INFO system;
@@ -143,7 +148,11 @@ static BOOL run_threads(Work *work) {
     BOOL good = TRUE;
     while (made < wanted && (threads[made] = CreateThread(NULL, 0, check_some, work, 0, NULL)) != NULL) made++;
     if (made == 0) return check_some(work) == 0;
-    WaitForMultipleObjects(made, threads, TRUE, INFINITE); /* they only read files of this program */
+    if (WaitForMultipleObjects(made, threads, TRUE, CHECK_SECONDS * 1000) == WAIT_TIMEOUT) {
+        StringCchCopyW(work->finding.file, TEXT_MAX, work->root);
+        work->abandoned = TRUE;
+        return FALSE;
+    }
     for (DWORD i = 0; i < made; i++) {
         good = GetExitCodeThread(threads[i], &code) && code == 0 && good;
         CloseHandle(threads[i]);
@@ -154,7 +163,7 @@ static BOOL run_threads(Work *work) {
 static char *read_list(const wchar_t *root, DWORD *size) {
     wchar_t path[MAX_PATH];
     if (FAILED(StringCchPrintfW(path, MAX_PATH, L"%s\\%s", root, LIST_NAME))) return NULL;
-    HANDLE file = open_file(path);
+    HANDLE file = open_file(path, FALSE);
     LARGE_INTEGER length = {0};
     char *text = NULL;
     if (file == INVALID_HANDLE_VALUE) return NULL;
@@ -230,16 +239,18 @@ static void check_strays(Work *work) {
         return;
     }
     for (LONG i = 0; i < work->count; i++)
-        if (work->entries[i].native) names[count++] = work->entries[i].path;
+        names[count++] = work->entries[i].path;
     work->finding = find_stray(work->root, names, count);
     free((void *)names);
 }
 
-Finding check_program(const wchar_t *root) {
-    Work work = {0};
+Finding check_program(const wchar_t *root, BOOL flush) {
+    static Work work;
+    ZeroMemory(&work, sizeof work);
     DWORD size = 0;
     char *text = read_list(root, &size);
     work.root = root;
+    work.flush = flush;
     if (!text || !list_is_whole(text, size) || !read_entries(text, &work)) {
         work.finding.problem = LIST_DAMAGED;
         StringCchCopyW(work.finding.file, TEXT_MAX, LIST_NAME);
@@ -247,6 +258,7 @@ Finding check_program(const wchar_t *root) {
         work.damaged = LONG_MAX;
         InitializeCriticalSection(&work.lock);
         if (!run_threads(&work) && work.finding.problem == SOUND) work.finding.problem = FILE_UNREADABLE;
+        if (work.abandoned) return work.finding;
         DeleteCriticalSection(&work.lock);
         if (work.finding.problem == SOUND) check_strays(&work);
     }

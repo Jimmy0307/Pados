@@ -43,16 +43,20 @@ def test_a_changed_download_ends_the_build(builder: ModuleType, tmp_path: Path) 
 
 
 def test_the_setup_stays_inside_the_account_and_its_own_folders(builder: ModuleType) -> None:
-    script = "".join((INSTALLER / name).read_text(encoding="utf-8") for name in ("moves.nsh", "strays.nsh", "pados.nsi"))
+    script = "".join((INSTALLER / name).read_text(encoding="utf-8") for name in ("strays.nsh", "pados.nsi"))
     assert "RequestExecutionLevel user" in script and "SetShellVarContext current" in script
     assert "HKLM" not in script and "SetShellVarContext all" not in script and "CurrentVersion\\Run" not in script
     assert not re.search(r"(?i)\b(sc|net)\.exe|EnVar|HKCU \"Environment", script)
     assert 'RMDir /r "$INSTDIR"' not in script  # only the folders that the setup made
     uninstall = script.split('Section "Uninstall"')[1]
     assert set(re.findall(r'RMDir /r "\$INSTDIR\\(\w+)"', uninstall)) == set(builder.FOLDERS)
-    for name in builder.FOLDERS:
-        for macro in ("MoveAside", "MoveBack"):
-            assert f'!insertmacro {macro} "{name}"' in script, (macro, name)
+    switch = (INSTALLER / "launcher" / "switch.c").read_text(encoding="utf-8")  # it moves exactly these folders, forth and back
+    moved = re.findall(r"folders\[\] = \{(.+)\};", switch)
+    assert len(moved) == 1 and tuple(re.findall(r'L"(\w+)"', moved[0])) == builder.FOLDERS
+    assert re.findall(r"RemoveDirectory\w*\(.*", switch) == ["RemoveDirectoryW(folder); /* only when it is empty */"]
+    assert "FO_DELETE" not in switch
+    assert re.findall(r"DeleteFileW\((\w+)\)", switch) == ["old", "path"]  # the second name of a file that stays, and setup.pending
+    assert "same_file(old, place)) return DeleteFileW(old)" in switch
 
 
 def test_a_folder_that_another_account_may_own_is_refused_before_anything_in_it_runs() -> None:
