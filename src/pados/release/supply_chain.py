@@ -321,7 +321,8 @@ def deterministic_tar_gz(source_dir: Path, *, prefix: str, mtime: int) -> bytes:
 
 
 def _git(project_root: Path, *args: str) -> str:
-    completed = subprocess.run(["git", *args], cwd=project_root, capture_output=True, text=True, check=False)
+    completed = subprocess.run(["git", *args], cwd=project_root, capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", check=False)
     if completed.returncode != 0:
         raise SupplyChainError("GIT_READ_FAILED", " ".join(args[:2]))
     return completed.stdout.strip()

@@ -169,7 +169,7 @@ test.describe("live web work loop", () => {
     await expect(problem).toHaveCount(0);
 
     await go(page, "專案 Projects");
-    await page.getByTestId("project-list").getByRole("button", { name: project }).click();
+    await page.getByTestId("project-list").getByRole("button", { name: project, exact: true }).click();
     await page.getByTestId("project-documents").getByRole("button", { name: "編輯 guide.md" }).click();
     await expect(page.locator("textarea[name=document-content]")).toHaveValue(BROKEN);
     await page.locator("textarea[name=document-content]").fill(FIXED);
@@ -179,7 +179,7 @@ test.describe("live web work loop", () => {
     await openGoal(page);
     await expect(task(page, "通知同事")).toHaveAttribute("data-state", "READY");
     await expect(task(page, "檢查所有連結")).toHaveAttribute("data-state", "FAILED");  // it ran, and it found the broken link
-    await page.getByRole("button", { name: /^提出(計畫|新的修訂)$/ }).click();
+    await page.getByRole("button", { name: /^(提出(計畫|新的修訂)|用剩下的工作建立新計畫)$/ }).click();
     await page.getByTestId("plan-current").getByRole("button", { name: "核准", exact: true }).click();
     await page.getByRole("button", { name: "開始執行", exact: true }).click();
     await page.getByTestId("plan-current").getByRole("button", { name: "開啟這次執行" }).click();

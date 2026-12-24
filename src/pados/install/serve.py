@@ -147,6 +147,8 @@ def loopback_sockets(host: str, port: int) -> list[socket.socket] | None:
         else:
             first.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         first.bind(("127.0.0.1", port))
+        if sys.platform != "win32":
+            first.listen(128)  # a bound address that nobody listens at can be taken by a second program there
     except OSError:
         first.close()
         return None

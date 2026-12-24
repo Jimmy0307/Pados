@@ -216,7 +216,7 @@ def main(
 
 def _run(command: list[str]) -> tuple[int, str]:
     try:
-        completed = subprocess.run(command, capture_output=True, text=True, check=False, timeout=10)
+        completed = subprocess.run(command, capture_output=True, text=True, errors="replace", check=False, timeout=10)
         output = (completed.stdout + completed.stderr).strip()
         return completed.returncode, output
     except subprocess.TimeoutExpired as exc:

@@ -102,7 +102,7 @@ test("live: a task from the phone is completed, approved, run and accepted; a st
   await desk.getByRole("button", { name: "核准", exact: true }).click();
   await expect(desk.getByTestId("loop-status").locator("[data-code]")).toHaveAttribute("data-code", "COMPLETED", { timeout: 90_000 });
   await desk.getByRole("button", { name: "提交候選結果" }).click();
-  await expect(desk.getByText("等待您以 WebAuthn step-up 做出決策").first()).toBeVisible({ timeout: 30_000 });
+  await expect(desk.getByTestId("candidate-waiting")).toBeVisible({ timeout: 30_000 });
 
   await again(phone);
   await expect(phone.locator(".rc-map-task")).toContainText("結果等待您決定");

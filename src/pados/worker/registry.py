@@ -108,6 +108,7 @@ def _version(command: str) -> tuple[WorkerAvailability, str | None, str]:
             [executable, "--version"],
             capture_output=True,
             text=True,
+            errors="replace",
             check=False,
             timeout=5,
         )

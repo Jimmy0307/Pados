@@ -308,6 +308,7 @@ def test_only_a_server_that_listens_on_the_ipv6_loopback_owns_the_name() -> None
         port = ours.getsockname()[1]
         assert not localhost_is_ours(port)
         with socket.socket(socket.AF_INET6) as foreign:
+            foreign.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)  # the default on Windows, possible everywhere
             foreign.bind(("::", port))
             foreign.listen(1)
             assert not localhost_is_ours(port)
