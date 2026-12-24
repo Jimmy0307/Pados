@@ -2,6 +2,7 @@
 """The working folder of a sandboxed program, and taking away what a hostile one leaves in it."""
 from __future__ import annotations
 
+import ctypes
 import os
 import stat
 import subprocess
@@ -154,6 +155,54 @@ def test_a_temporary_folder_of_the_sandbox_has_an_end(tmp_path: Path, monkeypatc
     with workplace.temporary_folder(tmp_path) as folder:
         pass
     assert folder.exists()  # it goes with the working folder
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="files that are open while they are deleted")
+def test_a_file_that_waits_for_another_program_is_tried_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Deleted in the old way while a program has it open, it keeps its name and can not be opened any more."""
+    from pados.dev_factory.sandbox import remove_windows as on_windows
+
+    (tmp_path / "left").mkdir()
+    for name in ("open", "other"):
+        (tmp_path / "left" / name).write_text("x", encoding="utf-8")
+    place = f"\\??\\{tmp_path / 'left' / 'open'}".encode("utf-16-le")
+    tries: list[bytes] = []
+    real = on_windows._Removal._remove
+
+    def _counted(self: Any, name: bytes, below: int, depth: int) -> None:
+        tries.append(name)
+        real(self, name, below, depth)
+
+    monkeypatch.setattr(on_windows._Removal, "_remove", _counted)
+    with on_windows._handle(place, None, on_windows._DELETE | on_windows._READ_ATTRIBUTES) as held:
+        with on_windows._handle(b"", held, on_windows._DELETE) as second:
+            how = ctypes.c_int(1)
+            assert on_windows._api().SetFileInformationByHandle(second, 4, ctypes.byref(how), 1)
+        with pytest.raises(OSError, match="NT_C0000056"):
+            remove_tree(tmp_path / "left", seconds=5)
+        assert len(tries) == 2 and [item.name for item in (tmp_path / "left").iterdir()] == ["open"]
+    remove_tree(tmp_path / "left")
+    assert not (tmp_path / "left").exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="access lists of Windows")
+def test_the_refusal_is_the_problem_that_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A folder closed against its owner is not only "not empty"."""
+    from pados.dev_factory.sandbox import remove_windows as on_windows
+
+    (tmp_path / "left" / "closed").mkdir(parents=True)
+    (tmp_path / "left" / "closed" / "x").write_text("x", encoding="utf-8")
+    real, entered = on_windows._entered, list[int]()
+
+    def _closed(handle: int) -> Any:
+        entered.append(handle)
+        if len(entered) == 2:  # the first is the folder itself
+            raise PermissionError("refused")
+        return real(handle)
+
+    monkeypatch.setattr(on_windows, "_entered", _closed)
+    with pytest.raises(PermissionError, match="refused"):
+        remove_tree(tmp_path / "left")
 
 
 @linux

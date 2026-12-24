@@ -262,8 +262,11 @@ def run(name: str, argv: list[str], tree: Path, toolchain: Toolchain, scratch: P
                 try:
                     return _finish(api, job, made, log, timeout)
                 finally:
-                    api.CloseHandle(made.thread)
-                    api.CloseHandle(made.process)
+                    try:
+                        job.end()  # also after an exception: nothing may run while its folder is removed
+                    finally:
+                        api.CloseHandle(made.thread)
+                        api.CloseHandle(made.process)
     finally:
         job.close()
 

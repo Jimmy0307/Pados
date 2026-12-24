@@ -17,7 +17,7 @@ import os
 import struct
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from functools import cache
 from typing import Any
 from uuid import uuid4
@@ -29,7 +29,7 @@ _DELETE, _WRITE_DAC, _SYNCHRONIZE = 0x10000, 0x40000, 0x100000
 _LIST, _TRAVERSE, _DELETE_CHILD, _READ_ATTRIBUTES = 0x1, 0x20, 0x40, 0x80
 _SHARE_ALL, _OPEN = 7, 1
 _AS_ITSELF, _FOR_BACKUP, _WAITS = 0x200000, 0x4000, 0x20
-_GONE = {0xC0000034, 0xC000003A, 0xC0000056}  # no such name, no such path, is being deleted
+_GONE = {0xC0000034, 0xC000003A}  # no such name, no such path. Not 0xC0000056: deleted, but still there while a program has it open
 _DENIED = 0xC0000022
 _KIND, _ENTRIES, _FIRST_ENTRIES, _DISPOSITION = 9, 14, 15, 21
 _REMOVE_NOW = 0x1 | 0x2 | 0x10  # delete, the name goes at once, also when read-only
@@ -218,10 +218,17 @@ class _Removal:
             if depth == NEAR:
                 _move(handle, self.top)
                 return
+            refused: OSError | None = None
             if _is_folder(handle):
-                with suppress(PermissionError), _entered(handle) as here:  # closed even for its owner: nothing can be done
-                    self._each(here, lambda inner: self._remove(inner, here, depth + 1))
-            _delete(handle)
+                try:
+                    with _entered(handle) as here:
+                        self._each(here, lambda inner: self._remove(inner, here, depth + 1))
+                except PermissionError as exc:  # closed even for its owner
+                    refused = exc
+            try:
+                _delete(handle)
+            except OSError as exc:
+                raise refused or exc from None
 
     def run(self) -> None:
         self._each(self.top, lambda name: self._remove(name, self.top, 0))

@@ -22,7 +22,7 @@ import pytest
 from factory_support import Agents, edit, factory, git, make_repository, plan, task
 
 from pados.dev_factory.plan import FactoryError
-from pados.dev_factory.sandbox import Limits, Sandbox, SandboxResult, SandboxUnavailable, Toolchain
+from pados.dev_factory.sandbox import Limits, Sandbox, SandboxResult, SandboxUnavailable, Toolchain, windows, workplace
 from pados.dev_factory.sandbox.linux import scope_members
 from pados.dev_factory.sandbox.toolchain import prepare
 
@@ -291,6 +291,34 @@ def test_second_3_the_kernel_interface_is_filtered(sandbox: Sandbox, tmp_path: P
     assert done["unix"] == done["inet"] == "open" and done["thread"] is True
     assert done["vsock"] == done["alg"] == done["tipc"] == 1  # EPERM
     assert done["unshare"] == done["mount"] == done["io_uring"] == [-1, 1]
+
+
+@pytest.mark.skipif(not WINDOWS, reason="on Linux the temporary folder is no folder of the disk")
+def test_nothing_runs_any_more_when_its_temporary_folder_is_removed(sandbox: Sandbox, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Also when waiting ends with an exception, as with Ctrl+C."""
+    jobs: list[windows._Job] = []
+    seen: list[int] = []
+    make, remove, asked = windows._Job.__init__, workplace.remove_tree, iter(range(1000))
+
+    def _made(job: windows._Job, limits: Limits) -> None:
+        make(job, limits)
+        jobs.append(job)
+
+    def _removed(folder: Path, **options: float) -> None:
+        seen.append(jobs[-1].active())
+        remove(folder, **options)
+
+    def _interrupted() -> str | None:
+        if next(asked) == 3:
+            raise KeyboardInterrupt
+        return None
+
+    monkeypatch.setattr(windows._Job, "__init__", _made)
+    monkeypatch.setattr(workplace, "remove_tree", _removed)
+    monkeypatch.setattr(windows, "stop_reason", _interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        _inside(sandbox, tmp_path, "import time; time.sleep(60)")
+    assert seen == [0]
 
 
 @pytest.mark.skipif(not WINDOWS, reason="how Windows finds a program")
