@@ -88,7 +88,7 @@ Markdown file. `tables.read_document` and `Passage.source` give exactly these, w
 the names of the sheets and the places. A version that the project imported with an earlier parser (`PARSER_VERSION`) is refused with
 `WORK_DOCUMENT_IMPORT_AGAIN`: importing the same file again adds what is missing, or a new version when the text is read
 differently now.
-Of a drawing the record that its reader made is stored in the same way (`Passage.source` of the first passage).
+Of a drawing the record that its reader made is stored in the same way (`Passage.source` of the first passage). A reader that stores another record needs a new `PARSER_VERSION`.
 A table is never rebuilt from the text. Numbers follow one rule (`pados.work_kinds.cells`), which `number_rule` puts in a report:
 
 | Written | Read as |
