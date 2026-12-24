@@ -106,7 +106,7 @@ def _factory(root: Path | None) -> list[dict[str, Any]]:
              "project_id": None, "project_name": run.get("repository"), "goal_id": None, "approval_id": None,
              "created_at": run["last_activity_at"], "title": item["question"], "commands": item["commands"],
              "evidence": {"run_id": run["id"], "goal": run["goal"], "task_id": item["task_id"], "kind": item["kind"],
-                          "branch": item["branch"],
+                          "branch": item["branch"], "started_from": run["started_from"],
                           "problem": next((task["problem"] for task in run["tasks"]
                                            if task["task_id"] == item["task_id"]), None)}}
             for run in list_factory_runs(root)["runs"] for item in run["decisions"]]

@@ -9,7 +9,12 @@ owner-only policy file the operator writes::
      "machines": {"mach-...": {"username": "<account>",
                                "allowed_auth_refs": ["secretref://...", "ssh-agent://default"],
                                "allowed_agent_key_fingerprints": ["SHA256:..."],
-                               "agent_public_keys": ["ssh-ed25519 AAAA..."]}}}
+                               "agent_public_keys": ["ssh-ed25519 AAAA..."],
+                               "host": "<address>", "port": 22, "host_key_fingerprint": "SHA256:..."}}}
+
+``pados machine allow`` (``pados.machines.access``) writes such a rule after a person confirmed it. It always names the
+machine with the last three fields; then the rule applies only while address, port and host key are those. A rule that
+was written by hand may leave all three out, never one of them.
 
 A reference is resolved only if the policy allows it for that ``machine_id``
 *and* login ``username``. ssh-agent use additionally requires pinned agent
@@ -37,7 +42,8 @@ from pados.machines.profile import AUTH_REF_PATTERN, USERNAME_PATTERN, AuthMetho
 CREDENTIAL_POLICY_SCHEMA = "pados.machines.credential-policy.v1"
 CREDENTIAL_POLICY_NAME = "machine_credential_policy.json"
 _POLICY_KEYS = frozenset({"schema_version", "machines"})
-_RULE_KEYS = frozenset({"username", "allowed_auth_refs", "allowed_agent_key_fingerprints", "agent_public_keys"})
+_RULE_KEYS = frozenset({"username", "allowed_auth_refs", "allowed_agent_key_fingerprints", "agent_public_keys",
+                        "host", "port", "host_key_fingerprint"})
 
 
 class MachineCredentialRule(BaseModel):
@@ -47,6 +53,9 @@ class MachineCredentialRule(BaseModel):
     allowed_auth_refs: tuple[str, ...] = Field(default=(), max_length=16)
     allowed_agent_key_fingerprints: tuple[str, ...] = Field(default=(), max_length=16)
     agent_public_keys: tuple[str, ...] = Field(default=(), max_length=16)
+    host: str | None = Field(default=None, min_length=1, max_length=253)
+    port: int | None = Field(default=None, ge=1, le=65535)
+    host_key_fingerprint: str | None = Field(default=None, pattern=FINGERPRINT_PATTERN)
 
     @field_validator("allowed_auth_refs")
     @classmethod
@@ -72,7 +81,17 @@ class MachineCredentialRule(BaseModel):
         allowed = set(self.allowed_agent_key_fingerprints)
         if any(agent_key_fingerprint(key) not in allowed for key in self.agent_public_keys):
             raise MachineError("CREDENTIAL_POLICY_AGENT_KEY_NOT_ALLOWED")
+        if len({item is None for item in self._machine}) != 1:  # half a binding looks like a limit and is none
+            raise MachineError("CREDENTIAL_POLICY_INVALID")
         return self
+
+    @property
+    def _machine(self) -> tuple[str | None, int | None, str | None]:
+        return self.host, self.port, self.host_key_fingerprint
+
+    def names(self, profile: MachineProfile) -> bool:
+        """Whether the machine is still the one the rule was made for; a rule that names none leaves that open."""
+        return self.host is None or self._machine == (profile.host, profile.port, profile.host_key_fingerprint)
 
 
 def agent_key_fingerprint(public_key: str) -> str:
@@ -103,7 +122,10 @@ class CredentialPolicy(BaseModel):
     @classmethod
     def load(cls, path: str | Path, *, root: str | Path | None = None) -> CredentialPolicy:
         """Load the owner-only policy; with ``root`` every ancestor up to it is checked too."""
-        data = read_owner_only_json(Path(path), "CREDENTIAL_POLICY", Path(root) if root is not None else None)
+        return cls.parse(read_owner_only_json(Path(path), "CREDENTIAL_POLICY", Path(root) if root is not None else None))
+
+    @classmethod
+    def parse(cls, data: object) -> CredentialPolicy:
         code: str | None = None
         try:
             if not isinstance(data, dict) or not isinstance(data.get("machines"), dict):
@@ -125,6 +147,8 @@ class CredentialPolicy(BaseModel):
         rule = self.machines.get(profile.machine_id)
         if rule is None:
             raise MachineError("CREDENTIAL_POLICY_NO_RULE", machine_id=profile.machine_id)
+        if not rule.names(profile):
+            raise MachineError("CREDENTIAL_POLICY_MACHINE_CHANGED", machine_id=profile.machine_id)
         if rule.username != profile.username:
             raise MachineError("CREDENTIAL_POLICY_USERNAME_MISMATCH", machine_id=profile.machine_id)
         if profile.auth_ref not in rule.allowed_auth_refs:

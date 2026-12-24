@@ -8,16 +8,19 @@ import json
 import os
 import shutil
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import psutil  # type: ignore[import-untyped]
 import pytest
 from factory_support import Agents, NoBoundary, edit, git, make_repository, plan, task
 from typer.testing import CliRunner
 
 from pados.config import Settings
 from pados.dev_factory import cli, control, project_level, pull_request
+from pados.dev_factory.journal import FROM_ISSUE
 from pados.dev_factory.plan import FactoryError
 from pados.dev_factory.project_level import Project
 from pados.dev_factory.runner import Factory
@@ -156,6 +159,79 @@ def test_it_needs_a_person_and_the_right_words(hub: Hub, typing: Callable[..., N
     refused("A_PERSON_AT_A_TERMINAL_IS_REQUIRED", hub)
     typing("yes")
     refused("CONFIRMATION_MISMATCH", hub)
+
+
+def test_an_answer_of_github_has_a_limit(hub: Hub, typing: Callable[..., None], monkeypatch: pytest.MonkeyPatch) -> None:
+    hub.run()
+    typing()
+    hub.say("repo view", "ENDLESS")
+    refused("GITHUB_ANSWER_TOO_LARGE", hub)  # nothing was pushed
+    hub.about()
+    hub.say("pr list", "ENDLESS")  # asked after the push; the next attempt goes on from there
+    assert "REFUSED GITHUB_ANSWER_TOO_LARGE" in ask().output and not [item for item in hub.calls() if item["arguments"][:2] == ["pr", "create"]]
+
+
+def _child_is_gone(hub: Hub) -> bool:
+    child, deadline = int((hub.programs / "child.pid").read_text(encoding="utf-8")), time.monotonic() + 5
+    while psutil.pid_exists(child) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return not psutil.pid_exists(child)
+
+
+@pytest.mark.parametrize("answer", ["SILENT", {"nameWithOwner": "acme/tool"}])
+def test_a_child_of_gh_that_keeps_its_output_open_does_not_outlive_the_call(hub: Hub, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, answer: Any) -> None:
+    """The program itself is late, or it has answered and is gone. Without a limit each case takes the 25 seconds of the stand-in."""
+    monkeypatch.setattr(pull_request, "ANSWER_SECONDS", 5)
+    hub.say("child", "STAYS")
+    hub.say("repo view", answer)
+    github, began = pull_request.GitHub(tmp_path), time.monotonic()
+    if answer == "SILENT":
+        with pytest.raises(FactoryError, match="^TOO_LATE$"):
+            github.call("repo", "view", code="TOO_LATE")
+    else:
+        assert json.loads(github.call("repo", "view", code="TOO_LATE")) == answer
+    assert time.monotonic() - began < 20 and _child_is_gone(hub)
+
+
+def test_a_gh_that_can_not_start_gives_the_code_of_the_call(hub: Hub, tmp_path: Path) -> None:
+    github = pull_request.GitHub(tmp_path)
+    github.program = str(tmp_path / "gone.exe")
+    with pytest.raises(FactoryError, match="^GITHUB_REPOSITORY_UNAVAILABLE$"):
+        github.about("acme/tool")
+
+
+def _started_from_an_issue(made: Factory) -> None:
+    made.journal.save({**made.journal.state(), "started_from": "ISSUE"})
+
+
+@pytest.fixture
+def said(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """What the terminal was given, in order. A test adds the moment when the person is asked."""
+    lines: list[str] = []
+    monkeypatch.setattr(cli, "say", lines.append)
+    return lines
+
+
+@pytest.mark.parametrize("from_issue", [True, False])
+def test_the_confirmation_says_that_the_plan_came_from_an_issue(hub: Hub, typing: Callable[..., None], said: list[str], from_issue: bool) -> None:
+    made = hub.run()
+    if from_issue:
+        _started_from_an_issue(made)
+    typing(before=lambda: said.append("ASKED"))
+    assert ask().exit_code == 0
+    assert (said[said.index("ASKED") - 1] == FROM_ISSUE) is from_issue
+
+
+@pytest.mark.parametrize("from_issue", [True, False])
+def test_a_decision_says_that_the_plan_came_from_an_issue(hub: Hub, typing: Callable[..., None], said: list[str], from_issue: bool) -> None:
+    made = hub.run(tasks=[task("one", "a.py", risk="HIGH")])
+    [open_one] = made.summary()["decisions"]
+    if from_issue:
+        _started_from_an_issue(made)
+    typing(before=lambda: said.append("ASKED"))
+    result = CLI.invoke(cli.factory_app, ["decide", RUN, open_one["decision_id"], "ACCEPT"])
+    assert result.exit_code == 0, result.output
+    assert (said[said.index("ASKED") - 1] == FROM_ISSUE) is from_issue
 
 
 def test_a_run_discarded_while_the_person_reads_is_not_pushed(hub: Hub, typing: Callable[..., None]) -> None:

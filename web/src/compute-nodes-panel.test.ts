@@ -39,12 +39,21 @@ describe("Compute nodes panel", () => {
     expect(html).toContain("ollama/local-model@abc123def456 (Available)");
     expect(html).toContain("load 0/1 running, 0 queued");
     expect(html).toContain("last execution run 12345678…789abc · Succeeded");
-    expect(html).toContain('data-code="OFFLINE" title="OFFLINE">Offline</span>');
+    expect(html).toContain('data-code="UNKNOWN" title="UNKNOWN">Not known</span>');
+    expect(html).not.toContain('data-code="OFFLINE"'); // the last check is old: neither online nor offline is known
     expect(html).toContain('data-code="STALE" title="STALE">Out of date</span>');
     expect(html).toContain('title="NODE_OFFLINE">This computer does not answer</span>');
     const localized = renderToStaticMarkup(createElement(ComputeNodesPanel, { computeNodes }));
-    expect(localized).toContain(">離線</span>");
+    expect(localized).toContain(">未知</span>");
     expect(localized).toContain("負載 執行中 0/1，排隊中 0");
     expect(localized).toContain("必須通過驗證與 CAS 才會被接受");
+  });
+
+  it("never shows a node online whose last check is old, whatever the server sent", () => {
+    const old = { ...computeNodes, nodes: [{ ...computeNodes.nodes[0], stale: true, reason: "PROBE_STALE" }] };
+    const html = renderEn(createElement(ComputeNodesPanel, { computeNodes: old }));
+    expect(html).not.toContain("ONLINE");
+    expect(html).toContain('data-code="UNKNOWN"');
+    expect(html).toContain("The last check is too old to say what this computer does now");
   });
 });

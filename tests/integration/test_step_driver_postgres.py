@@ -20,11 +20,16 @@ from sqlalchemy import Engine, create_engine, text
 
 from pados.control import service as control_service
 from pados.loop import service as loop_service
+from pados.memory_desk.indexer import MemoryIndexer
+from pados.memory_desk.work import WorkMemories
 from pados.step_driver import driver as driver_module
 from pados.step_driver.driver import StepDriver
 from pados.step_driver.run_watch import cancel_run, step_loop
+from pados.work_management import run_memories
 from pados.worker import command as command_module
 from pados.worker import service as worker_service
+from tests.integration.test_memory_desk_postgres import Related
+from tests.integration.test_memory_search_postgres import remember
 from tests.integration.test_rc2_loop_model_handoff_postgres import _install_router, _seed_loop
 from tests.integration.test_sec9_model_call_outside_transaction_postgres import _scope, engine  # noqa: F401
 
@@ -128,6 +133,33 @@ def test_a_started_run_finishes_without_a_page(bench: Bench) -> None:
     until(lambda: bench.status() == "COMPLETED")
     assert (bench.iterations(), bench.model.calls, server.state()) == (2, 1, "WORKING")
     until(lambda: server.view()["loops"] == [])
+
+
+def test_a_step_is_given_the_memory_that_means_the_same_and_the_run_says_so(bench: Bench) -> None:
+    project = bench.ids["project_id"]
+    with bench.scope() as session:
+        title = str(session.execute(text(
+            "SELECT s.title FROM task_plan_steps s JOIN task_loops l ON l.active_plan_id = s.task_plan_id "
+            "WHERE l.id = CAST(:l AS uuid) ORDER BY s.sequence DESC LIMIT 1"), {"l": bench.loop_id}).scalar_one())
+        memory = remember(session, project, "Kumquat", "Peel it.")
+
+    class Alike(Related):
+        """The title of the model step means the same as the memory. They share no word."""
+
+        groups = ((title.lower(), "kumquat"),)
+
+    model = Alike()
+    assert MemoryIndexer(bench.scope, model).look_once() is None
+    memories = WorkMemories(bench.scope, lambda: model)
+    server = StepDriver(bench.settings, bench.scope, step=memories.step, scan_seconds=QUICK,
+                        engine_factory=lambda _s: create_engine(bench.engine.url))
+    bench.drivers.append(server)
+    server.start()
+    until(lambda: bench.status() == "COMPLETED")
+    with bench.scope() as session:
+        (used,) = run_memories.of_run(session, bench.loop_id)["used"]
+    assert used["search"] == {"mode": "HYBRID", "reason": None}
+    assert used["memories"] == [{"title": "Kumquat", "memory_id": memory, "by": "MEANING"}]
 
 
 def test_two_servers_never_step_the_same_run_twice(bench: Bench) -> None:

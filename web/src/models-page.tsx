@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// 模型管理 (Models): every discovered model with its state and the one next step. Measuring, registering and authorizing
-// run at the terminal; authorizing needs a person there, and this page only shows the exact command, never a weaker way.
+// 模型管理 (Models): every discovered model with its state and the one next step. With the control token this page measures
+// and registers a model and takes an authorization away. Authorizing needs a person at the terminal: the page only shows
+// the exact command and says why, never a weaker way.
 import { useEffect, useState, type ReactElement } from "react";
 import { formatDate } from "./api";
 import { reasonKey } from "./chat-view";
@@ -9,6 +10,7 @@ import { hasControlAuth, isOperatorAuth, type ControlAuth } from "./control-auth
 import { hasMessage, useT } from "./i18n";
 import { ExclusivePanel } from "./exclusive-panel";
 import { ModelDownloads } from "./model-downloads";
+import { MeasurePanel, OtherAuthorizations, Revoke, StepActions, useMeasure, type MeasureDesk } from "./model-measure";
 import { PictureFeatures } from "./picture-features";
 import { useLoad } from "./product-load";
 import { Disabled, Empty, Failed, Loading, Section } from "./product-ui";
@@ -16,6 +18,7 @@ import { diagnoseProvider, listProviders, type RegistrationRow } from "./provide
 import { governanceKey, governanceTone, shortDigest } from "./providers-view";
 import { routeHash } from "./router";
 import { listModels, listWorkers, switchRuntime, type ModelRow, type RuntimeStatus } from "./runtime-api";
+import { workerReasonKey } from "./worker-reason";
 
 type Access = { auth: ControlAuth; onSessionLost?: (error: unknown) => void };
 const STARTING_REFRESH_MS = 2_000;
@@ -25,6 +28,7 @@ export function ModelsPage({ auth, onSessionLost }: Access): ReactElement {
   const models = useLoad(hasControlAuth(auth) ? () => listModels(auth) : null, [auth], onSessionLost);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const measure = useMeasure(auth, hasControlAuth(auth), () => void discover());
   if (!hasControlAuth(auth)) return <Disabled reason={t("auth.required")} />;
   async function discover(): Promise<void> {
     setBusy(true);
@@ -37,6 +41,7 @@ export function ModelsPage({ auth, onSessionLost }: Access): ReactElement {
     } catch (failure) { setError(failure); } finally { setBusy(false); }
   }
   const rows = models.data?.models ?? [];
+  const registrations = models.data?.authorizations.registrations ?? [];
   return <>
     <div className="control-heading"><div><span className="control-eyebrow">PADOS</span><h1>{t("models.title")}</h1><p>{t("models.detail")}</p></div>
       <button className="control-button product-primary" type="button" disabled={busy} onClick={() => void discover()}>{t(busy ? "models.discovering" : "models.discover")}</button></div>
@@ -44,7 +49,9 @@ export function ModelsPage({ auth, onSessionLost }: Access): ReactElement {
     {models.loading && !models.data && <Loading />}
     {Boolean(models.error) && <Failed error={models.error} onRetry={models.reload} />}
     {models.data && !rows.length && <Empty messageKey="models.empty" />}
-    {rows.map((row) => <ModelCard key={`${row.provider_id}${row.model}`} row={row} registrations={models.data?.authorizations.registrations ?? []} />)}
+    <MeasurePanel state={measure} />
+    {rows.map((row) => <ModelCard key={`${row.provider_id}${row.model}`} row={row} registrations={registrations} desk={measure.desk} />)}
+    <OtherAuthorizations rows={rows} registrations={registrations} desk={measure.desk} />
     {models.data && <Runtimes auth={auth} runtimes={models.data.runtimes} onChanged={models.reload} />}
     <ModelDownloads auth={auth} onDone={() => void discover()} />
     <PictureFeatures auth={auth} version={models.data} />
@@ -53,7 +60,7 @@ export function ModelsPage({ auth, onSessionLost }: Access): ReactElement {
   </>;
 }
 
-export function ModelCard({ row, registrations }: { row: ModelRow; registrations: RegistrationRow[] }): ReactElement {
+export function ModelCard({ row, registrations, desk }: { row: ModelRow; registrations: RegistrationRow[]; desk?: MeasureDesk }): ReactElement {
   const t = useT();
   const granted = registrations.filter((item) => item.authorized && row.model_ref && item.allowed_models.includes(row.model_ref));
   return <section className="control-card product-section" data-testid={`model-card-${row.model}`} aria-label={row.model}>
@@ -63,9 +70,10 @@ export function ModelCard({ row, registrations }: { row: ModelRow; registrations
     {row.identity === "OWNER_DECLARED" && <p className="provider-rule control-muted" data-testid="declared-identity">{t("models.identity.OWNER_DECLARED")}</p>}
     <div className="model-next" data-step={row.next.step}><strong>{t("models.next")}</strong><p>{t(`models.next.${row.next.step}`)}</p>
       {row.next.code && <p className="control-muted">{t(reasonKey(row.next.code))} <code>{row.next.code}</code></p>}
+      {desk && <StepActions row={row} desk={desk} />}
       {row.next.command && <Command text={row.next.command} />}</div>
     {granted.length > 0 && <details><summary>{t("models.authorized")}: {granted.flatMap((item) => item.project_ids).join(", ") || "—"}</summary>
-      <p>{t("models.revoke")}</p><Command text={`pados model revoke ${row.model_ref}`} /></details>}
+      <Revoke modelRef={row.model_ref ?? ""} desk={desk} /></details>}
     {row.checked_at && <small className="control-muted">{t("providers.lastChecked", { time: formatDate(row.checked_at) })}</small>}
   </section>;
 }
@@ -103,12 +111,13 @@ function Workers({ auth }: { auth: ControlAuth }): ReactElement {
   const t = useT();
   const workers = useLoad(() => listWorkers(auth), [auth]);
   const state = (value: string) => { const key = `models.worker.${value}`; return hasMessage(key) ? t(key) : value; };
+  const workerReason = (value: string) => { const key = workerReasonKey(value); return key && <small title={value}>{t(key)}</small>; };
   return <Section title={t("models.workers")} testId="coding-workers">
     <p className="control-muted">{t("models.workers.detail")} <a href={routeHash({ page: "factory" })}>{t("models.workers.open")}</a></p>
     {workers.loading && !workers.data && <Loading />}
     {Boolean(workers.error) && <Failed error={workers.error} onRetry={workers.reload} />}
     {(workers.data?.development_programs ?? []).map((item) => <div className="control-row product-row" key={item.worker_type}>
-      <div><strong>{item.display_name}</strong>{item.version && <small>{t("models.worker.version", { version: item.version })}</small>}<small>{item.reason}</small></div>
+      <div><strong>{item.display_name}</strong>{item.version && <small>{t("models.worker.version", { version: item.version })}</small>}{workerReason(item.reason)}</div>
       <span className={`control-status control-status-${item.availability === "AVAILABLE" ? "ok" : "unknown"}`}>{item.availability === "AVAILABLE" ? t("models.worker.forFactory") : state(item.availability)}</span></div>)}
   </Section>;
 }

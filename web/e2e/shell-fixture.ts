@@ -25,6 +25,7 @@ export async function mockShell(page: Page, { paired = true, projects = true }: 
   await page.route(/\/control\/projects(\?.*)?$/, (route) => route.fulfill({ json: { projects: list } }));
   await page.route("**/control/projects/*/goals", (route) => route.fulfill({ json: { status: "ok", goals: projects ? [goal] : [] } }));
   await page.route("**/control/models", (route) => route.fulfill({ json: { models: [], runtimes: {}, authorizations: { status: "ok", registrations: [] } } }));
+  await page.route("**/control/model-measurements", (route) => route.fulfill({ json: { measurement: null } }));
   await page.route("**/control/model-downloads", (route) => route.fulfill({ json: { downloads: [{ id: "d1", kind: "OLLAMA", name: "small-vision:1b", source: "https://registry.example", digest: "a".repeat(64), licence: "MIT",
     size_bytes: 1000, done_bytes: 400, state: "INTERRUPTED", code: "DOWNLOAD_INTERRUPTED", updated_at: "2026-12-24T00:00:00Z" }] } }));
   await page.route("**/control/picture-features", (route) => route.fulfill({ json: { features: {

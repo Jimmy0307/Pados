@@ -7,6 +7,7 @@ import { hasControlAuth } from "./control-auth";
 import { useT, type Translate } from "./i18n";
 import type { OpenItem } from "./item-links";
 import { searchAll, searchText } from "./planning-api";
+import { memoryWay } from "./memory-meaning";
 import { SEARCH_KINDS, type MemoryText, type PassageText, type SearchAnswer, type SearchHit, type SearchKind, type TextAnswer } from "./planning-types";
 import { listAllProjects } from "./product-api";
 import { useLoad } from "./product-load";
@@ -104,6 +105,7 @@ function InText({ auth, onSessionLost, words, project, visit, ceiling, onCeiling
         <ul className="product-doc-list search-passages">{answer.documents.map((hit) => <PassageRow key={hit.id} hit={hit} onOpen={() => hit.project_archived ? open.onOpenProject(hit.project_id) : open.onOpenKnowledge(hit.project_id, hit.document_id)} />)}</ul>
       </Section>
       <Section title={t("search.text.memories")} testId="search-text-memories">
+        <p className="control-muted" data-testid="search-memory-way">{memoryWay(t, answer.memory_search)}</p>
         {!answer.memories.length && <Empty messageKey="search.text.none" />}
         <ul className="product-doc-list search-passages">{answer.memories.map((hit) => <MemoryRow key={hit.id} hit={hit} onOpen={() => hit.project_archived ? open.onOpenProject(hit.project_id) : open.onOpenMemory(hit.project_id, hit.id)} />)}</ul>
       </Section></>}
@@ -131,6 +133,6 @@ function PassageRow({ hit, onOpen }: { hit: PassageText; onOpen: () => void }): 
 function MemoryRow({ hit, onOpen }: { hit: MemoryText; onOpen: () => void }): ReactElement {
   const t = useT();
   return <li><span className="today-item"><button className="link-button work-open" type="button" onClick={onOpen}>{hit.title}</button>
-    <small>{hit.project_name} · {codeText(t, "memory.state", hit.state)}{hit.freshness !== "CURRENT" && ` · ${codeText(t, "memory.fresh", hit.freshness)}`}</small> <Chip value={hit.classification} />
+    <small>{hit.project_name} · {codeText(t, "memory.state", hit.state)} · {t(`search.text.by.${hit.by}`)}{hit.freshness !== "CURRENT" && ` · ${codeText(t, "memory.fresh", hit.freshness)}`}</small> <Chip value={hit.classification} />
     <span className="search-quote">{hit.text}</span></span></li>;
 }

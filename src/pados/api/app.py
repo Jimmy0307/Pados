@@ -57,11 +57,13 @@ from pados.operability import health as health_contract
 from pados.operability.metrics import METRICS
 from pados.operability.http import install_operability
 from pados.providers.factory import chat_provider_mode
+from pados.memory_desk.indexer import memory_index_lifespan
+from pados.memory_desk.work import WorkMemories
 from pados.project_knowledge.background import knowledge_lifespan
 from pados.schedules.runner import schedules_lifespan
 from pados.step_driver.background import step_driver_lifespan
 from pados.step_driver.driver import StepDriver
-from pados.step_driver.run_watch import cancel_run, pause_run, step_loop
+from pados.step_driver.run_watch import cancel_run, pause_run, resume_run
 from pados.project_knowledge.routes import register_knowledge_routes
 from pados.providers.routes import register_provider_routes
 from pados.runtime_plane.plan import ModelPlanner
@@ -83,11 +85,13 @@ def create_app() -> FastAPI:
     from pados.worker.device_jobs import release_orphan
 
     # Background connectivity probe only when configured; unset starts nothing.
-    driver = StepDriver(settings, lambda chosen: session_scope(chosen))  # started by the lifespan, not here
+    memories = WorkMemories(lambda: session_scope(settings), lambda: app.state.pados_knowledge.embedder)
+    driver = StepDriver(settings, lambda chosen: session_scope(chosen), step=memories.step)  # started by the lifespan
     app = FastAPI(title="Personal Autonomous Development OS", version=__version__,
                   lifespan=schedules_lifespan(settings, lambda chosen: session_scope(chosen), step_driver_lifespan(
-                      driver, knowledge_lifespan(audit_lifespan(settings, device_lifespan(
-                          settings, release_orphan, connectivity_lifespan(settings.connectivity_config)))))))
+                      driver, memory_index_lifespan(settings, lambda chosen: session_scope(chosen), knowledge_lifespan(
+                          audit_lifespan(settings, device_lifespan(
+                              settings, release_orphan, connectivity_lifespan(settings.connectivity_config))))))))
     app.state.pados_step_driver = driver
 
     def control_auth(
@@ -660,7 +664,7 @@ def create_app() -> FastAPI:
 
         def _step() -> dict[str, Any]:
             # A local-model call runs after the routing transaction commits (RC2 SEC-9).
-            return step_loop(settings, loop_id=loop_id, artifact_root=artifact_root(settings),
+            return memories.step(settings, loop_id=loop_id, artifact_root=artifact_root(settings),
                              idempotency_key=payload["idempotency_key"], session_factory=session_scope)
 
         return guarded(lambda: {"status": "ok", **_step()})
@@ -671,11 +675,7 @@ def create_app() -> FastAPI:
 
     @app.post("/control/loops/{loop_id}/resume")
     def control_resume_loop(loop_id: str, _: ControlAuth) -> object:
-        def _resume() -> dict[str, Any]:
-            with session_scope(settings) as session:
-                return loop_service.resume_loop(session, loop_id)
-
-        return guarded(lambda: {"status": "ok", "loop": _resume()})
+        return guarded(lambda: {"status": "ok", "loop": resume_run(settings, loop_id, session_factory=session_scope)})
 
     @app.post("/control/loops/{loop_id}/cancel")
     def control_cancel_loop(loop_id: str, _: ControlAuth) -> object:
@@ -782,7 +782,7 @@ def create_app() -> FastAPI:
     register_external_integration_routes(app, settings, control_auth=Depends(control_auth))
     register_extension_routes(app, settings, control_auth=Depends(control_auth))
     register_graph_routes(app, settings)
-    register_product_loop_routes(app, settings)
+    register_product_loop_routes(app, settings, related=memories.find)
     mount_remote(app, settings)
     # Unified Identity & Session: /identity/v1 (IDENTITY_DISABLED unless PADOS_IDENTITY_SESSIONS_ENABLED). Phase 2
     # adds OIDC sign-in and the actor surface, whose one write delegates to the work-request entry above.

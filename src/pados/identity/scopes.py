@@ -85,6 +85,7 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/exclusive-inference/preflight",  # the check only; other programs of the computer appear as one number
     "/control/health",  # no control_auth at all (public); listed so the UI contract is complete
     "/control/integrations",  # what is configured and what is missing; names and codes only, and nothing is contacted
+    "/control/embedding-model",  # the files behind search by meaning; installing them is denied below
     "/control/jobs",
     "/control/jobs/{job_id}",
     "/control/jobs/{job_id}/artifacts",
@@ -106,6 +107,7 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/operations/summary",
     "/control/model-capacity",
     "/control/model-downloads",  # names, sizes and progress; starting one is denied below
+    "/control/model-measurements",  # how a measurement goes; starting, registering and revoking are denied below
     "/control/model-prices",
     "/control/model-usage",
     "/control/models",  # carries the commands for the terminal; measures and authorizes nothing
@@ -339,6 +341,12 @@ SESSION_DENIED: Final[Mapping[RouteKey, str]] = MappingProxyType({
     ("POST", "/control/model-downloads"): "fills this computer's disk from an address that the caller names",
     ("POST", "/control/model-downloads/offer"): "makes this computer contact an address that the caller names",
     ("POST", "/control/model-downloads/{download_id}/cancel"): "a session could not start the download again; kept with start",
+    ("POST", "/control/model-measurements"): "holds the GPU of this computer for minutes",
+    ("POST", "/control/model-measurements/cancel"): "a session could not start the measurement again; kept with start",
+    ("POST", "/control/model-measurements/register"): "decides what PADOS holds as measured, which every model call relies on",
+    ("POST", "/control/models/revoke"): "a session could not give the authorization back",
+    ("POST", "/control/embedding-model/install"): "fills this computer's disk; as strict as a model download",
+    ("POST", "/control/embedding-model/cancel"): "a session could not start the installation again; kept with install",
     ("PUT", "/control/spending-limits"): "decides how much money may be spent",
     ("DELETE", "/control/spending-limits"): "lifts a limit on spending",
     ("PUT", "/control/model-prices"): "sets what every later cost is computed from",

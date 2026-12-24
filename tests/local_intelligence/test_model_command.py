@@ -48,6 +48,18 @@ def _register(home: Path) -> None:
     assert result.exit_code == 0, result.output
 
 
+@pytest.mark.parametrize("change", [{"context_length": 1_000_000}, {"vram_mb": 1}, {"tool_use": True, "structured_output": False},
+                                    {"max_classification": "RESTRICTED"}, {"model_id": "ollama/other:1b@sha256:" + "0" * 64}])
+def test_a_description_that_the_measurement_does_not_support_is_refused(home: Path, change: dict[str, Any]) -> None:
+    path = _report(home)
+    document = json.loads(path.read_text(encoding="utf-8"))
+    assert document["catalog_description"] | change != document["catalog_description"]
+    path.write_text(json.dumps(document | {"catalog_description": document["catalog_description"] | change}), encoding="utf-8")
+    refused = _run("register", str(path), "--profile-id", PROFILE.profile_id)
+    assert refused.exit_code == 1 and "REFUSED PROFILE_REPORT_INVALID" in refused.output
+    assert not (home / "local" / "catalog.json").exists()
+
+
 def _person(monkeypatch: pytest.MonkeyPatch, typed: str) -> None:
     monkeypatch.setattr(person, "_at_terminal", lambda: True)
     monkeypatch.setattr(person, "_typed", lambda prompt: typed)

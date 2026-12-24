@@ -44,6 +44,9 @@ The plan estimates the memory the model needs outside the GPU and refuses with `
 `ram_margin_mib` is not available. `accept_paging: true` accepts a model that Windows must read from disk again and
 again; the machine can then become very slow for everybody.
 
+A session does not start while a model is being measured (`MEASUREMENT_HOLDS_GPU`): the measurement holds the GPU alone and is
+not stopped. Wait, or cancel it on the **Models** page. A measurement whose program crashed does not count.
+
 ## Use the model while the session runs
 
 The running model appears as the connection `exclusive-session` on **AI models & connections** and on **Models**. It is

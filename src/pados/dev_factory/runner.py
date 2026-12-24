@@ -19,7 +19,7 @@ from pados.config import Settings
 from pados.connectivity.storage import StoreLockTimeout, store_lock
 from pados.dev_factory import agents, control, conversation
 from pados.dev_factory.conversation import MAX_ROUNDS, Review, Shelf, Work, applied, parse, review_prompt, work_prompt
-from pados.dev_factory.journal import DONE, PENDING, REJECTED, WAITING, WORKING, Journal, with_task
+from pados.dev_factory.journal import DONE, FROM_ISSUE, ISSUE, PENDING, REJECTED, WAITING, WORKING, Journal, with_task
 from pados.dev_factory.plan import Agent, FactoryError, Plan, Task, high_risk, reviewer_of
 from pados.dev_factory.process import programs
 from pados.dev_factory.project_level import HELD, ProjectGate, Projects
@@ -88,12 +88,14 @@ class Factory:
         return Sandbox(f"pados.factory.{self.journal.directory.name}", toolchain, work / "scratch")
 
     # -- lifecycle -----------------------------------------------------------------------------------------------
-    def start(self, plan: Plan, *, approved_digest: str, approved_by: str, project_id: str | None = None) -> None:
+    def start(self, plan: Plan, *, approved_digest: str, approved_by: str, project_id: str | None = None,
+              started_from: str | None = None) -> None:
         if approved_digest != plan.digest:
             raise FactoryError("PLAN_NOT_APPROVED")
         projects = self.gate.first(plan, project_id)
         chosen_skills(plan, self.settings)
-        self.journal.create(plan, {"digest": approved_digest, "by": approved_by, "programs": programs(project_folders(Path(plan.repository)))}, projects)
+        self.journal.create(plan, {"digest": approved_digest, "by": approved_by, "programs": programs(project_folders(Path(plan.repository)))}, projects,
+                            started_from)
 
     @contextmanager
     def _active(self) -> Iterator[Plan]:
@@ -441,6 +443,7 @@ class Factory:
         pending = [item for item in state["decisions"] if item["answer"] is None]
         finished = all(status == DONE for status in statuses.values())
         discarded = control.read(self.journal.directory).wanted == control.DISCARDED
-        return {"run_id": self.journal.directory.name, "status": "DISCARDED" if discarded else "FINISHED_FOR_HUMAN_REVIEW" if finished
+        origin = {"started_from": FROM_ISSUE} if state.get("started_from") == ISSUE else {}
+        return {"run_id": self.journal.directory.name, **origin, "status": "DISCARDED" if discarded else "FINISHED_FOR_HUMAN_REVIEW" if finished
                 else "WAITING_FOR_DECISION" if pending else "STOPPED", "tasks": statuses, "decisions": pending,
                 "agent_calls": state["agent_calls"], "branch": state["branch"], "merged": False}  # there is no merge or push

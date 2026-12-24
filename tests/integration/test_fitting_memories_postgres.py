@@ -106,6 +106,7 @@ def test_a_run_shows_the_memories_its_model_was_given(desk: Desk) -> None:
         SELECT l.id, 1, l.active_plan_id, s.id, 'RUNNING', CAST(:j AS uuid), 'k' FROM task_loops l
         JOIN task_plan_steps s ON s.task_plan_id = l.active_plan_id WHERE l.id = CAST(:l AS uuid) LIMIT 1"""), {"l": loop, "j": job})
     assert run_memories.of_run(desk.session, loop)["used"] == [
-        {"step": "Check links", "iteration": 1, "memories": [{"title": "Link rule", "memory_id": memory}]}]
+        {"step": "Check links", "iteration": 1, "search": None,
+         "memories": [{"title": "Link rule", "memory_id": memory, "by": "WORDS"}]}]
     with pytest.raises(WorkRefused, match="LOOP_NOT_FOUND"):
         run_memories.of_run(desk.session, "00000000-0000-4000-8000-000000000000")

@@ -12,6 +12,21 @@
   looked at; an answer that is not finished is never shown as "nothing found".
 - New setting `PADOS_LANGUAGE_SERVERS`. See `docs/packs/language_servers/LANGUAGE_SERVERS.md`.
 
+### Small gaps closed
+
+- **Changed:** a computer whose last check is too old is shown as **Not known** on the overview and in the Remote console, no longer as
+  online with an extra tag. Its load is left out and its models count as not verified. Work was never sent on the word of an old check.
+- `pados machine allow NAME` and `pados machine disallow NAME`: the permission to sign in to a registered computer, without writing
+  `machine_credential_policy.json` by hand. It shows the address, host key, account and credential reference, asks for typed words at
+  a terminal, and ends when one of them changes. `machine add`, `machine test` and `machine remove` now say what to do next.
+- `pados factory issue NUMBER`: a plan draft of the development factory from one GitHub issue of the project. The issue's text is quoted
+  as somebody else's, cut to a size and cleaned of invisible characters; the task's placeholder must be replaced, and a
+  person approves the plan as before. The approval, each decision, the pull request's confirmation and the run say that the plan came from an issue.
+  Tested with a stand-in for `gh`, not against GitHub (NOT_LIVE_VALIDATED).
+- The security documents say what is true now: https to other computers is required, and pinned for devices
+  added with a join code (`pados node list` names the others), an old check is not shown as online, and
+  Windows Hello is a key that accepts results but not a way to sign in.
+
 ### Drawings (DXF)
 
 - **Import a DXF drawing** into a project. Its texts, attributes, overridden dimensions and the names of its layers and blocks are found by the
@@ -26,6 +41,23 @@
 - DWG and STEP are refused with a message that says what to do.
 - **Changed:** a form that asks for documents lets you choose an older version of a chosen document.
 - Not tested with files of a real CAD program. See `docs/packs/drawings/DRAWINGS_CAPABILITY_PACK_V1.md`.
+
+### Memories by meaning, and models from the page
+
+- **Memories are found by meaning in every place**, if the optional local model is installed: in the general search and among the
+  memories given to a piece of work, joined with the word search. The pages say which way was used. New and changed memories are
+  read without a button. Which memories may be used in a project, and at which level, is unchanged. The command `pados loop step`
+  still chooses by words.
+- **Install the model for search by meaning on the Knowledge page:** it shows files, sources, licences, hashes and free space, and
+  can be cancelled and continued. Control token only, like model downloads.
+- **Measure and register a local model, and take an authorization away, on the Models page.** One measurement at a time, only on a
+  free GPU, with progress and cancel. Authorizing stays a command of a person at a terminal; the page says why. If exactly this
+  model was authorized before, the page says for how many projects and asks before it registers.
+- **Changed:** `pados exclusive run` is refused with `MEASUREMENT_HOLDS_GPU` while a model is being measured. The measurement goes on.
+- **Changed:** `pados model register` refuses a report whose catalog description does not follow from its measurement.
+- The capacity list and the coding programs show words instead of the server's codes and English reasons.
+- **Changed:** at most 8 requests to resume a run may wait at the same time; the next one is refused with
+  `LOOP_CONTROL_IN_PROGRESS`.
 
 ### Checks of a project, Python outline, long plans
 

@@ -17,8 +17,9 @@ from sqlalchemy.orm import Session
 
 from pados.enterprise.classification import DataClassification
 from pados.execution.context import redact
-from pados.memory_desk import reads
+from pados.memory_desk import meaning, reads
 from pados.project_knowledge.errors import KnowledgeError
+from pados.project_knowledge.indexing import Embedder
 from pados.work_management.common import WorkRefused, rows
 from pados.work_management.links import level_of
 from pados.work_management.search import words_of
@@ -34,6 +35,14 @@ class PassageSearch(Protocol):
     def search(self, project_id: str, query: str, *, ceiling: DataClassification, limit: int) -> dict[str, Any]: ...
 
 
+@dataclass(frozen=True)
+class _Asked:
+    """The question as the local model reads it, made once and before a transaction is open."""
+
+    embedder: Embedder | None
+    memories: meaning.Meaning | None
+
+
 @dataclass
 class _Answer:
     documents: list[tuple[float, dict[str, Any]]] = field(default_factory=list)
@@ -43,6 +52,8 @@ class _Answer:
     not_reached: list[str] = field(default_factory=list)
     more: list[str] = field(default_factory=list)
     problem: str | None = None
+    read_memories: int = 0  # by the model, in the projects that were looked at
+    all_memories: int = 0
 
 
 def _projects(session: Session, project_id: str | None) -> list[dict[str, Any]]:
@@ -75,18 +86,21 @@ def _passages(knowledge: PassageSearch, project: Project, query: str, ceiling: D
         for hit in found["results"]]
 
 
-def _memories(sessions: Sessions, project: Project, query: str, into: _Answer) -> None:
+def _memories(sessions: Sessions, project: Project, query: str, asked: _Asked, into: _Answer) -> None:
     with sessions() as session:
-        found = reads.list_memories(session, str(project["id"]), reads.Filter(query=query, limit=EACH_PROJECT))
+        found = reads.list_memories(session, str(project["id"]), reads.Filter(query=query, limit=EACH_PROJECT), asked.memories)
+        state = meaning.state(session, str(project["id"]), asked.embedder, asked.memories)
+    into.read_memories += int(state["indexed"])
+    into.all_memories += int(state["total"])
     if found["total"] > EACH_PROJECT and project["name"] not in into.more:
         into.more.append(str(project["name"]))
     into.memories += [{**_of(project), "id": row["id"], "title": row["title"], "text": _short(row["text"]),
-                       "state": row["state"], "freshness": row["freshness"],
+                       "state": row["state"], "freshness": row["freshness"], "by": row["by"],
                        "classification": level_of(project["classification"]).value} for row in found["memories"]]
 
 
 def _look(sessions: Sessions, knowledge: PassageSearch | None, projects: list[dict[str, Any]], query: str,
-          ceiling: DataClassification) -> _Answer:
+          ceiling: DataClassification, asked: _Asked) -> _Answer:
     answer = _Answer(problem=None if knowledge is not None else "KNOWLEDGE_NOT_CONFIGURED")
     until = time.monotonic() + SECONDS
     for number, project in enumerate(projects):
@@ -96,7 +110,7 @@ def _look(sessions: Sessions, knowledge: PassageSearch | None, projects: list[di
         if number >= PROJECTS_MAX or time.monotonic() > until:
             answer.not_reached.append(str(project["name"]))
             continue
-        _memories(sessions, project, query, answer)
+        _memories(sessions, project, query, asked, answer)
         if knowledge is None or answer.problem is not None:
             continue
         try:
@@ -111,10 +125,15 @@ def search_text(sessions: Sessions, knowledge: PassageSearch | None, query: str,
     asked = " ".join(words_of(query))
     with sessions() as session:
         projects = _projects(session, project_id)
-    found = _look(sessions, knowledge, projects, asked, ceiling)
+    embedder: Embedder | None = getattr(knowledge, "embedder", None)
+    by_meaning = meaning.ask(embedder, asked)
+    found = _look(sessions, knowledge, projects, asked, ceiling, _Asked(embedder, by_meaning))
+    reason = by_meaning.reason if by_meaning else meaning.NO_KNOWLEDGE
     ranked = sorted(found.documents, key=lambda item: -item[0])  # equal scores stay in the order of the projects
     return {"projection": "pados.work.text-search.v1", "authority": "PROJECTION_ONLY", "query": asked, "ceiling": ceiling.value,
             "documents": [hit for _, hit in ranked], "memories": found.memories,
+            "memory_search": {"mode": "HYBRID" if reason is None and found.read_memories else "KEYWORD", "reason": reason,
+                              "indexed": found.read_memories, "total": found.all_memories},
             "withheld": {"documents": found.withheld_documents, "projects": found.withheld_projects},
             "more": found.more, "not_reached": found.not_reached,
             "unavailable": {"documents": found.problem} if found.problem else {}}

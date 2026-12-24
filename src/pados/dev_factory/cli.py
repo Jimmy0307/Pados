@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""``pados factory``: draft, show, start, approve, run, status, decide, pr.
+"""``pados factory``: draft, issue, show, start, approve, run, status, decide, pr.
 
 ``start``, ``approve``, ``decide`` and ``pr`` are a person's decisions: they need a real terminal and a typed confirmation, so neither a
 script nor an agent with piped input can give them. ``run`` needs neither and may be left alone overnight.
@@ -23,6 +23,8 @@ from pados.config import get_settings
 from pados.connectivity.storage import atomic_write_json
 from pados.dev_factory.draft import draft_plan, ollama_chat
 from pados.dev_factory.draft_store import ASKED, STARTED, DraftStore, drafts_beside
+from pados.dev_factory.github_issue import draft_from_issue
+from pados.dev_factory.journal import FROM_ISSUE, ISSUE
 from pados.dev_factory.plan import Check, FactoryError, Plan, load_plan
 from pados.dev_factory.process import programs
 from pados.dev_factory.pull_request import Offer, publish
@@ -31,6 +33,7 @@ from pados.dev_factory.shown import escaped, hide_keys
 from pados.dev_factory.tree import Repository, project_folders
 from pados.identity.person import NotConfirmed, confirmed
 from pados.install.home import resolve_home
+from pados.operability.say import say
 
 factory_app = typer.Typer(no_args_is_help=True, help="Unattended development runs over one approved plan.")
 PlanArgument = Annotated[Path, typer.Argument(help="The plan (JSON).")]
@@ -51,7 +54,7 @@ def _factory(run_id: str) -> Factory:
 def _show(document: Any) -> None:
     """Print JSON. Characters that would steer the terminal, reorder the text or stay unseen are escaped."""
     text = json.dumps(document, indent=2, ensure_ascii=False)
-    typer.echo(escaped(text))
+    say(escaped(text))
 
 
 def readable(document: Any) -> Any:
@@ -61,6 +64,12 @@ def readable(document: Any) -> Any:
     if isinstance(document, dict):
         return {key: readable(item) for key, item in document.items()}
     return [readable(item) for item in document] if isinstance(document, list | tuple) else document
+
+
+def _say_origin(started_from: object) -> None:
+    """The last words before a person types: whether the plan began as the text of a stranger."""
+    if started_from == ISSUE:
+        say(FROM_ISSUE)
 
 
 def _refuse(exc: Exception) -> typer.Exit:
@@ -110,6 +119,28 @@ def factory_draft(
         raise _refuse(exc) from None
 
 
+@factory_app.command("issue")
+def factory_issue(
+    issue: Annotated[str, typer.Argument(help="The issue's number, or its address on github.com.")],
+    project: Annotated[str | None, typer.Option("--project", help="The project id. Without it: the project of the current folder.")] = None,
+    task: Annotated[str, typer.Option("--task", help="In your own words, what should be changed.")] = "",
+    comments: Annotated[bool, typer.Option("--comments", help="Quote the comments too.")] = False,
+) -> None:
+    """Quote one GitHub issue of the project in a new plan draft. Nothing runs, and nothing is written on GitHub."""
+    try:
+        made = draft_from_issue(issue, settings=get_settings(), store=DraftStore(drafts_beside(_runs())), project_id=project,
+                                here=Path.cwd(), comments=comments, task=task)
+    except FactoryError as exc:
+        raise _refuse(exc) from None
+    say(escaped(made.quoted.goal) + "\n")
+    _show({"draft": made.draft.draft_id, "project": made.draft.project_id, "source": made.quoted.source,
+           "issue_state": made.state, "repository_is": made.visibility, "classification": made.draft.plan["classification"], "comments": made.comments,
+           "invisible_characters_removed": made.quoted.characters_removed, "characters_left_out": made.quoted.characters_cut,
+           "holds_an_html_comment": made.quoted.html_comment, "a_run_would_be_refused_now": made.refusal,
+           "trust": "Somebody else wrote the quoted lines. If you approve the plan, Codex and Claude Code read them.",
+           "next": "Open the draft on the Development factory page, say what should be changed and in which files, and ask for approval."})
+
+
 @factory_app.command("show")
 def factory_show(plan: PlanArgument) -> None:
     """Everything the plan would allow. Changes nothing."""
@@ -120,16 +151,17 @@ def factory_show(plan: PlanArgument) -> None:
         raise _refuse(exc) from None
 
 
-def _approved(loaded: Plan, project_id: str | None = None) -> tuple[str, Callable[[], None]]:
+def _approved(loaded: Plan, project_id: str | None = None, started_from: str | None = None) -> tuple[str, Callable[[], None]]:
     """Show the whole plan and take a person's approval of its digest. Returns the new run's id and what creates it."""
-    _show({**describe(loaded), "skills": chosen_skills(loaded, get_settings())})
+    _show({**({"started_from": FROM_ISSUE} if started_from == ISSUE else {}), **describe(loaded), "skills": chosen_skills(loaded, get_settings())})
+    _say_origin(started_from)  # again below the plan, which can be longer than the screen
     word = loaded.digest[:8]
     person = confirmed(f"Type {word} to approve this plan: ", word)
     run_id = f"{datetime.now(UTC):%Y%m%d}-{uuid4().hex[:8]}"
 
     def create() -> None:
         Factory(_runs() / run_id, get_settings()).start(loaded, approved_digest=loaded.digest, approved_by=person,
-                                                      project_id=project_id)
+                                                      project_id=project_id, started_from=started_from)
 
     return run_id, create
 
@@ -153,7 +185,7 @@ def factory_approve(draft_id: Annotated[str, typer.Argument(help="The draft's id
         seen = store.read(draft_id)
         if seen.status != ASKED:
             raise FactoryError("DRAFT_ALREADY_STARTED" if seen.status == STARTED else "DRAFT_NOT_SUBMITTED")
-        run_id, create = _approved(seen.parsed(), seen.project_id)
+        run_id, create = _approved(seen.parsed(), seen.project_id, seen.written_by)
         store.started(seen, run_id, create)
         _show({"run_id": run_id, "next": f"Press start on the factory page, or type: pados factory run {run_id}"})
     except (FactoryError, NotConfirmed) as exc:
@@ -184,6 +216,7 @@ def factory_pr(run_id: RunArgument) -> None:
     """Send a finished run to GitHub as a DRAFT pull request, after you confirmed it at this terminal."""
     def confirm(offer: Offer) -> str:
         _show(offer.shown())
+        _say_origin(run.journal.state().get("started_from"))
         word = f"{offer.repository} {offer.commit[:8]}"
         return confirmed(f"Type '{word}' to push this branch and open the draft: ", word)
 
@@ -207,6 +240,7 @@ def factory_decide(
         if request is None:
             raise FactoryError("DECISION_NOT_OPEN")
         _show(readable(request))
+        _say_origin(factory.journal.state().get("started_from"))
         word = f"{answer} {decision_id[:4]}"
         person = confirmed(f"Type '{word}' to record this decision: ", word)
         _show(readable(factory.decide(decision_id, answer, decided_by=person, reason=reason)))

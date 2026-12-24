@@ -40,6 +40,7 @@ from pados.control.approval_subject import (
 from pados.logging_config import get_logger
 from pados.loop import scope_authority
 from pados.memory import packet as context_packet
+from pados.memory.related import related_to
 from pados.memory.retrieval import RetrievalRequest
 from pados.memory.security import assert_memory_content, assert_no_secret
 from pados.memory.task_query import task_query
@@ -470,13 +471,16 @@ def _route_work_request(
         _refuse(session, ROUTE_HAS_NO_EXECUTOR, request_id=request_id, route=route, project_id=project_id,
                 subject_hash=subject_hash(authorization.subject))
 
+    question = task_query(route.context_query, request.get("body"))
+    related = related_to(str(request["project_id"]), question)
     context = context_packet.assemble_context_packet(
         session,
         request=RetrievalRequest(
             project_id=str(request["project_id"]),
-            query=task_query(route.context_query, request.get("body")),
+            query=question,
             purpose="worker-job",
             max_tokens=min(worker.max_context_tokens, 2400),
+            related=related.ids,
         ),
         request_id=request_id,
     )
@@ -518,7 +522,8 @@ def _route_work_request(
     ).mappings().one()
     job = dict(row)
     job_id = str(job["id"])
-    _event(session, job_id, str(job["project_id"]), "JOB_CREATED", {"request_id": request_id})
+    _event(session, job_id, str(job["project_id"]), "JOB_CREATED",
+           {"request_id": request_id, "memory_search": {"mode": related.mode, "reason": related.reason}})
     _event(session, job_id, str(job["project_id"]), "ROUTING_STARTED", {"capability": route.capability_id.value})
     _event(session, job_id, str(job["project_id"]), "WORKER_SELECTED", {"worker_id": worker.worker_id})
     handoff = build_handoff(
