@@ -106,17 +106,17 @@ def reports(run: dogfood.Run, runner: kinds.Runner) -> None:
                conflicts=record.get("conflicts"), states=[fact.get("state") for fact in record.get("facts", [])])
 
 
-def connection(ctx: identity.Context, token: str) -> None:
+def connection(ctx: identity.Context, control_value: str) -> None:
     body = {"provider_id": "other-computer", "kind": "ollama", "display_name": "Other", "enabled": True, "endpoint": "http://192.168.7.7:11434"}
-    refused = ctx.http.request("PUT", "/control/providers/other-computer", body, {"X-PADOS-Control-Token": token})
-    listed = ctx.http.request("GET", "/control/providers", None, {"X-PADOS-Control-Token": token})
+    refused = ctx.http.request("PUT", "/control/providers/other-computer", body, {"X-PADOS-Control-Token": control_value})
+    listed = ctx.http.request("GET", "/control/providers", None, {"X-PADOS-Control-Token": control_value})
     ctx.run.record("a_model_on_another_computer_is_refused_before_it_is_saved", refused.status in {400, 409, 422}
                    and "other-computer" not in listed.text, http=refused.status, reply=refused.text[:300])
 
 
 def commands(ctx: identity.Context, project_id: str) -> None:
-    token = str(ctx.root / "runtime" / "local" / "control.token")
-    remote, project = ["--token-file", token], ["--project", project_id]
+    held = str(ctx.root / "runtime" / "local" / "control.token")
+    remote, project = ["--token-file", held], ["--project", project_id]
 
     def pados(name: str, *words: str) -> tuple[int, str]:
         done = subprocess.run([sys.executable, "-m", "pados.cli.main", *words], cwd=work_e2e.REPO, env=ctx.env, capture_output=True,

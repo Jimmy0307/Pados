@@ -239,6 +239,27 @@
       "reason": "Synthetic secret-shaped value that the test expects not to be shown"
     },
     {
+      "path": "tests/local_intelligence/test_provider_diagnostics.py",
+      "rules": [
+        "private_ipv4"
+      ],
+      "reason": "Synthetic RFC1918 address that the test expects to be refused as another computer"
+    },
+    {
+      "path": "scripts/dogfood/engine_e2e.py",
+      "rules": [
+        "private_ipv4"
+      ],
+      "reason": "Synthetic RFC1918 address that the live run expects to be refused as another computer"
+    },
+    {
+      "path": "tests/enterprise/test_key_store.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic key-shaped value that the test expects to be refused as the name of a key"
+    },
+    {
       "path": "tests/exclusive_inference/test_exclusive_inference.py",
       "rules": [
         "private_ipv4"

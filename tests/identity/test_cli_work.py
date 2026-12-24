@@ -36,9 +36,9 @@ ANSWERS: dict[str, Any] = {
 
 @pytest.fixture
 def asked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
-    token = tmp_path / "control.token"
-    token.write_text("synthetic", encoding="utf-8")
-    monkeypatch.setattr(client, "_token_file", lambda _explicit: token)
+    file = tmp_path / "control.token"
+    file.write_text("synthetic", encoding="utf-8")
+    monkeypatch.setattr(client, "_token_file", lambda _explicit: file)
     seen: list[tuple[str, Any]] = []
 
     def answer(request: httpx.Request) -> httpx.Response:
