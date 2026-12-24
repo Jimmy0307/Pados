@@ -7,7 +7,6 @@ const path = require('node:path');
 const { test, beforeEach } = require('node:test');
 const { fakeRuntimePackage, tempDir } = require('./helpers');
 const runtimeModule = require('../lib/runtime');
-const lifecycle = require('../lib/commands/lifecycle');
 const services = require('../lib/services');
 const { PadosError } = require('../lib/errors');
 const { cliPackage, platformKey, runtimePackageFor } = require('../lib/platform');
@@ -19,11 +18,13 @@ let answers;
 
 // Before update.js is loaded: it takes these functions once.
 runtimeModule.runPython = (runtime, home, args) => {
+  if (args[0] === 'private-folders') return { status: 0, json: { ok: true } }; // before everything: test/private-folders.test.js
   const name = args.slice(0, 2).join(' ');
   calls.push(name);
   const list = answers[name] || answers[args[0]];
   return { json: list.length > 1 ? list.shift() : list[0] };
 };
+const lifecycle = require('../lib/commands/lifecycle'); // it loads what takes runPython once
 lifecycle.startChecked = async () => {
   calls.push('start');
   if (answers.start) throw answers.start;

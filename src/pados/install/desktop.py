@@ -15,7 +15,7 @@ import subprocess
 import sys
 import urllib.request
 import webbrowser
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -24,6 +24,7 @@ import psutil  # type: ignore[import-untyped]
 
 from pados.connectivity.storage import StoreLockTimeout, store_lock
 from pados.enterprise.key_store import KeyStoreError
+from pados.identity.private_folders import FolderOfAdministrators
 from pados.install import control_token, desktop_data, desktop_texts, home_marker, local_postgres
 from pados.install.config_edit import update_config
 from pados.install.desktop_page import ProgressPage
@@ -229,9 +230,18 @@ def page_address(address: Address, home: Path) -> str:
     return f"{address.page}#pair={code}"
 
 
+def open_folders(home: Path) -> None:
+    """Before anything uses the data: PADOS as administrator repairs folders that only administrators can open, and PADOS without
+    these rights says that they are there."""
+    closed = desktop_data.open_folders(home)
+    if closed:
+        raise DesktopError(FolderOfAdministrators.code, ", ".join(map(str, closed[:5])))
+
+
 def bring_up(program: Program, home: Path, step: Step, ask: Callable[[str], bool]) -> tuple[Address, str | None]:
     """Everything between the click and the running program: (address, code of an update that did not work)."""
     try:
+        open_folders(home)
         home_marker.claim(home)
         with store_lock(home / "state" / "desktop", timeout=_OTHER_START_SECONDS):
             problem = None
@@ -288,6 +298,7 @@ def cmd_open(program: Program, options: argparse.Namespace) -> dict[str, Any]:
 def cmd_start(program: Program, options: argparse.Namespace) -> dict[str, Any]:
     """At sign-in: no page and no question. Before the first setup, or with an update waiting, nothing is started."""
     home = program.home()
+    open_folders(home)
     if not config_file(home).is_file() or update_waits(program, home):
         return {"status": "WAITS_FOR_THE_OWNER"}
     return {"status": "RUNNING", "address": bring_up(program, home, lambda _: None, lambda _: False)[0].page}
@@ -353,6 +364,16 @@ COMMANDS: Mapping[str, Callable[[Program, argparse.Namespace], dict[str, Any]]] 
     "open": cmd_open, "start": cmd_start, "status": cmd_status, "stop": cmd_stop, "delete-data": cmd_delete_data}
 
 
+@contextlib.contextmanager
+def _named_when_closed(program: Program) -> Iterator[None]:
+    """"PermissionError" helps nobody, when a folder that only administrators can open is the reason."""
+    try:
+        yield
+    except PermissionError:
+        open_folders(program.home())
+        raise
+
+
 def _asker(options: argparse.Namespace) -> Callable[[str], bool]:
     if options.yes or options.json:
         return lambda _: bool(options.yes)
@@ -368,7 +389,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--quiet", action="store_true", help="show nothing")
     options = parser.parse_args(argv)
     try:
-        result = COMMANDS[options.command](this_program(), options)
+        program = this_program()
+        with _named_when_closed(program):
+            result = COMMANDS[options.command](program, options)
     except (DesktopError, ConfigFileError, KeyStoreError, LifecycleBusy, ValueError, OSError) as error:
         result = {"status": "FAILED", "code": str(getattr(error, "code", type(error).__name__)), "detail": getattr(error, "detail", "")}
     if options.json:

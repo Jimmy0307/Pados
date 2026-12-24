@@ -27,6 +27,13 @@ _DEPTH = 4
 _NOT_SEARCHED = frozenset({"runtime", "models"})  # large, and never made with a private list of their own
 
 
+# What the person can do. The page, `pados`, the doctor and the guides say the same: a start gives the account its right (below).
+REPAIR = ("To repair this, start PADOS once as administrator: right-click PADOS in the Start menu and choose “Run as administrator”, "
+          "or run “pados up” in a terminal that you opened as administrator. Then restart Windows and start PADOS normally.")
+REPAIR_ZH = ("修復方法：以系統管理員身分啟動 PADOS 一次。在開始功能表的 PADOS 上按右鍵，選擇「以系統管理員身分執行」，或在以系統管理員身分開啟的終端機"
+             "執行「pados up」。接著重新啟動 Windows，再以一般方式啟動 PADOS。")
+
+
 class FolderOfAdministrators(PermissionError):
     """An earlier run with administrator rights made this folder; the account alone cannot use it."""
 
@@ -195,5 +202,5 @@ def closed_folders(home: Path, *, repair: bool) -> list[Path]:
     return sorted(closed)
 
 
-__all__ = ["FolderOfAdministrators", "closed_folders", "folder_sddl", "make_private_folder", "new_private_folder",
+__all__ = ["REPAIR", "REPAIR_ZH", "FolderOfAdministrators", "closed_folders", "folder_sddl", "make_private_folder", "new_private_folder",
            "private_temporary_folder"]

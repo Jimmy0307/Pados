@@ -8,6 +8,7 @@ const path = require('node:path');
 const { PadosError } = require('./errors');
 const { call } = require('./database-calls');
 const { layout } = require('./home');
+const { openFolders } = require('./private-folders');
 const { activeRuntime, directoryOf, readCurrent, runPython, runtimeAt, versionDir, writeCurrent } = require('./runtime');
 const services = require('./services');
 
@@ -46,8 +47,20 @@ async function stopTrial(home) {
   }
 }
 
-// Call it inside the lifecycle lock. Returns what was done, or null. `NO_BACKUP`: the owner chose an update without one.
+// The version in use, or null: then the command itself says what is missing, or installs it.
+function usable(ctx) {
+  try {
+    return activeRuntime(ctx.home, ctx.env);
+  } catch (error) {
+    if (error instanceof PadosError) return null;
+    throw error;
+  }
+}
+
+// Call it inside the lifecycle lock, first of all: it also opens the folders of an earlier start as administrator. Returns what was done, or null. `NO_BACKUP`: the owner chose an update without one.
 async function recover(ctx) {
+  const active = usable(ctx);
+  if (active) openFolders(ctx, active);
   if (!interrupted(ctx.home)) return null;
   const current = readCurrent(ctx.home);
   const pending = current && current.pending;

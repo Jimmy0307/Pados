@@ -119,9 +119,10 @@ def cmd_storage_profile(args: argparse.Namespace) -> int:
 
 def cmd_private_folders(args: argparse.Namespace) -> int:
     """Before a setup or an update goes on: folders that a run with administrator rights left without a right of the account."""
-    from pados.identity.private_folders import FolderOfAdministrators, closed_folders
+    from pados.identity.private_folders import FolderOfAdministrators
+    from pados.install.desktop_data import open_folders
 
-    closed = closed_folders(_home(args.home), repair=True)
+    closed = open_folders(_home(args.home))
     if closed:
         raise InstallCommandError(FolderOfAdministrators.code, "This account cannot open: " + ", ".join(map(str, closed[:5])))
     _emit({"ok": True})

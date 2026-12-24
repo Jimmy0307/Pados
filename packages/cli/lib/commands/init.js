@@ -9,6 +9,7 @@ const readline = require('node:readline/promises');
 const { PadosError } = require('../errors');
 const { claimHome, ensureLayout, layout } = require('../home');
 const { withLifecycle } = require('../lifecycle-lock');
+const { openFolders } = require('../private-folders');
 const recovery = require('../recovery');
 const { resolveRuntimePackage } = require('../platform');
 const { activeRuntime, directoryOf, installRuntime, readCurrent, readManifest, runPython, runtimeAt, versionDir, writeCurrent } = require('../runtime');
@@ -251,8 +252,7 @@ async function install(ctx, { existing, storage, minFree, report }) {
   const runtimeResult = installPlatformRuntime(ctx, minFree);
   ensureLayout(ctx.home);
   report.runtime = { version: runtimeResult.runtime.version, newly_installed: runtimeResult.installed, bytes: runtimeResult.bytes };
-  const folders = python(ctx, runtimeResult.runtime, ['private-folders']);
-  if (folders.status !== 0 && folders.json && folders.json.code === 'FOLDER_OF_ADMINISTRATORS') throw new PadosError('FOLDER_OF_ADMINISTRATORS', { details: folders.json });
+  openFolders(ctx, runtimeResult.runtime);
   report.config = writeConfiguration(ctx, existing, runtimeResult.runtime);
   finishConfiguration(ctx, runtimeResult.runtime, report.config);
 

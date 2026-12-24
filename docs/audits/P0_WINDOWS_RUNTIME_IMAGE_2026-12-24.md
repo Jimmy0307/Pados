@@ -247,6 +247,9 @@ elevated program makes can belong to the group of administrators, and `initdb` g
 hosted runner by the coordinator, with folders of the three kinds.
 
 - `pados.identity.private_folders` makes these folders now, with a right for the SID of the account. A test refuses mode `0o700` elsewhere.
+- What an earlier elevated run left is repaired by one start of PADOS as administrator, from the Start menu or with `pados up`. A review of
+  7e65fcb found that the first version advised the setup program for this, and that nothing but `pados init` made the repair. The tests go
+  the advised way now, from the refusal to a start that works (`tests/install/test_closed_folders.py`).
 - The folder of a new cluster and its key file name the account (and SYSTEM) themselves and need nothing from the folder above.
 - `packages/cli/lib/home.js` gives the data folder to the SID, not to a name that `icacls` may not find.
 - Not shown on this computer: everything that needs an elevated process. Two tests for that run on the hosted runner only.

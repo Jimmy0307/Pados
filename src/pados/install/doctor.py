@@ -285,12 +285,12 @@ def check_measured_binding(settings: Any, providers: dict[str, Any]) -> dict[str
 
 
 def check_private_folders(home: Path) -> list[dict[str, Any]]:
-    from pados.identity.private_folders import FolderOfAdministrators, closed_folders
+    from pados.identity.private_folders import REPAIR, FolderOfAdministrators, closed_folders
 
     closed = closed_folders(home, repair=False)
     return [finding("private_folders", Level.WARNING, FolderOfAdministrators.code,
                     "PADOS ran once as administrator, and this account cannot open folders that it made then.",
-                    "run the PADOS setup program once as administrator, restart Windows, then start it normally",
+                    REPAIR,
                     folders=[str(path) for path in closed[:5]])] if closed else []
 
 

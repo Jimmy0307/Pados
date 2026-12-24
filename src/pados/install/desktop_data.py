@@ -9,6 +9,7 @@ import shutil
 from pathlib import Path
 
 from pados.enterprise import key_store
+from pados.identity.private_folders import closed_folders
 from pados.install import control_token, home_marker
 from pados.install.home import config_file
 
@@ -36,6 +37,17 @@ def ask_pages_to_end(home: Path) -> None:
     """A launcher that still shows its page would keep files of the program folder open."""
     if (home / "state").is_dir():
         stop_file(home).write_text("stop", encoding="ascii")
+
+
+def _is_ours(folder: Path, home: Path) -> bool:
+    parts = folder.relative_to(home).parts
+    return not parts or parts[0] in _WHOLE or (parts[0] in _MADE and (len(parts) == 1 or bool(re.fullmatch(_MADE[parts[0]], parts[1]))))
+
+
+def open_folders(home: Path) -> list[Path]:
+    """Gives the account its right on folders that an earlier start as administrator made, where this program may. Returns folders of
+    PADOS that stay closed. What the owner or another program put there is none of our business, and no start could open it for good."""
+    return [folder for folder in closed_folders(home, repair=True) if _is_ours(folder, home)]
 
 
 def _is_link(path: Path) -> bool:

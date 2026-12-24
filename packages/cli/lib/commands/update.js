@@ -13,6 +13,7 @@ const { withLifecycle } = require('../lifecycle-lock');
 const recovery = require('../recovery');
 const { effectiveEndpoint } = require('../config');
 const { layout } = require('../home');
+const { openFolders } = require('../private-folders');
 const { resolveRuntimePackage } = require('../platform');
 const { directoryFor, directoryOf, installRuntime, readCurrent, readManifest, runPython, runtimeAt, verifyInstalled, versionDir,
   writeCurrent } = require('../runtime');
@@ -251,6 +252,7 @@ async function update(ctx) {
   if (isCurrent(ctx, current, pkg)) return sameVersion(ctx, current);
   const directory = installBeside(ctx, current, pkg);
   const runtime = runtimeAt(versionDir(ctx.home, directory), pkg.version);
+  openFolders(ctx, runtime); // the version before can be one that did not know how
   const { record, migration, trial } = await withDatabase(ctx, runtime, () => replace(ctx, current, pkg, directory));
   const result = { status: 'UPDATED', from: current.version, to: record.version, directory, migration: migration.status, trial,
     backup: migration.backup, previous_runtime_kept: versionDir(ctx.home, directoryOf(current)), runtime_dir: layout(ctx.home).runtime };

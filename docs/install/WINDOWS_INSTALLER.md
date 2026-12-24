@@ -36,8 +36,9 @@ start it as administrator:
   then start PADOS from the Start menu.
 - If Windows asked for the name and password of **another** account, PADOS was installed for that other account, and your Start menu
   does not show it. Uninstall it there, and run the setup with a double click.
-- `FOLDER_OF_ADMINISTRATORS`: folders of an older version can be opened by administrators only. Run the setup once as administrator;
-  it gives your account its right on them. Then restart Windows and start PADOS normally.
+- `FOLDER_OF_ADMINISTRATORS`: folders of an older version can be opened by administrators only.
+  To repair this, start PADOS once as administrator: right-click PADOS in the Start menu and choose “Run as administrator”, or run “pados up” in a terminal that you opened as administrator. Then restart Windows and start PADOS normally.
+  That start gives your account its right on the folders; the setup program alone does not.
 
 ## First start
 

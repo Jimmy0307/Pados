@@ -19,6 +19,7 @@ let calls;
 let answers;
 
 runtimeModule.runPython = (runtime, home, args) => {
+  if (args[0] === 'private-folders') return { status: 0, json: { ok: true } }; // before everything: test/private-folders.test.js
   const name = args.slice(0, 2).join(' ');
   calls.push(name);
   const answer = answers[name] || answers[args[0]];

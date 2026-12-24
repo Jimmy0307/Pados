@@ -27,8 +27,9 @@
   appears and nothing waits for a click. Before this, a damaged file could stop the setup and the uninstaller behind such a window.
 - **PADOS that ran as administrator.** Private folders (the database, backups, staging, ledgers) now give the account itself a right.
   Python made them for the administrators only when PADOS ran as administrator, so the private database could not be made in such a folder,
-  and a later normal start could not open them. Folders of an earlier run are repaired, or named with `FOLDER_OF_ADMINISTRATORS`. A failure
-  of the private PostgreSQL now says what PostgreSQL said.
+  and a later normal start could not open them. Folders of an earlier run are named with `FOLDER_OF_ADMINISTRATORS`,
+  and one start of PADOS as administrator (Start menu or `pados up`) repairs them. A failure of the private PostgreSQL now says what
+  PostgreSQL said.
 - The setup copies a new version into a folder of its own, checks each file and only then replaces the program. A second setup on the same
   folder is refused, and so are folders with too long a path, before anything is copied.
 - A damaged PADOS that is still running can be stopped from the Start menu and the terminal, and the setup and the uninstaller stop it by
