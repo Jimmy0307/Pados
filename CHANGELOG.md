@@ -13,6 +13,7 @@
 - New setting `PADOS_LANGUAGE_SERVERS`. See `docs/packs/language_servers/LANGUAGE_SERVERS.md`.
 - **Fixed:** a file or folder without rights that a project check left behind no longer stops every later check of the project, also when it was closed
   with an access list of Windows. What cannot be removed at all stays without stopping new work, up to 8 folders.
+- **Fixed:** an installed PADOS refused `pados provider-key` as an unknown command, although the guides name it.
 - **Fixed:** deleting the data at an uninstallation also removes the drafts, the working copies and the copy of Python of the development
   factory (`factory-drafts`, `factory-work`, `factory-toolchains`), and the copies of language servers. The first three stayed before.
 
