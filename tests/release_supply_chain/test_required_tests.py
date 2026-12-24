@@ -32,6 +32,8 @@ def test_the_windows_job_has_the_tools_before_the_tests_and_counts_them() -> Non
     tests = re.findall(r"INSTALLER_TESTS: >-\n((?: +tests/\S+\n)+)", job)[0].split()
     windows = {f"tests/release_supply_chain/{path.name}" for path in Path(__file__).parent.glob("test_windows_*.py")}
     assert windows <= set(tests) and all((ROOT / name).is_file() for name in tests)
+    left_out = re.findall(r"--(?:ignore|deselect)\S*?=(\S+)", job)
+    assert left_out and set(left_out) <= set(tests), "what an earlier step leaves out must run here"
     evidence = job.index("name: Keep the evidence of the acceptance")
     assert "if: always()" in job[evidence:evidence + 200]
     logs = job.index("name: Keep the logs of a failed acceptance")

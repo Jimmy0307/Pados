@@ -4,9 +4,12 @@ such a process, and packaging.yml fails there when one of these tests is skipped
 from __future__ import annotations
 
 import re
+import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -25,10 +28,25 @@ __all__ = ["program"]  # a fixture of the other module
 pytestmark = pytest.mark.skipif(sys.platform != "win32" or not _elevated(), reason="needs a process with administrator rights")
 
 
+def _give_to_the_group(folder: Path, *options: str) -> None:
+    subprocess.run(["icacls", str(folder), "/setowner", "*S-1-5-32-544", *options], check=True, capture_output=True)
+
+
+@pytest.fixture
+def profile() -> Iterator[Path]:
+    """A new folder with the rights of the profile, like every folder that a person or the setup makes there. The folders of pytest are
+    for the administrators alone when an administrator runs it."""
+    folder = Path(tempfile.gettempdir()).resolve() / f"pados-test 使用者 {secrets.token_hex(4)}"
+    folder.mkdir()
+    yield folder
+    shutil.rmtree(folder, ignore_errors=True)
+
+
 def _old_folder(folder: Path) -> Path:
     """What Python makes for mode 0700. Windows can be set up so that the account owns it; then the group is named here."""
     folder.mkdir(mode=0o700)
-    subprocess.run(["icacls", str(folder), "/setowner", "*S-1-5-32-544"], check=True, capture_output=True)
+    if not private_folders.access_list(folder).startswith("O:BA"):
+        _give_to_the_group(folder)
     assert private_folders._is_of_administrators(private_folders.access_list(folder)), private_folders.access_list(folder)
     return folder
 
@@ -42,15 +60,17 @@ def _has_the_account(folder: Path) -> bool:
     return first == second and len(first) == 3
 
 
-def test_an_elevated_run_repairs_what_an_earlier_one_left(tmp_path: Path) -> None:
+@pytest.mark.parametrize("owner", ["from the start", "set later"])
+def test_an_elevated_run_repairs_what_an_earlier_one_left(tmp_path: Path, owner: str) -> None:
     make_private_folder(tmp_path / "home")
     old = _old_folder(tmp_path / "home" / "backups")
+    if owner == "set later":
+        _give_to_the_group(old)
     assert closed_folders(tmp_path / "home", repair=True) == [] and _has_the_account(old)
 
 
 def test_a_start_of_pados_as_administrator_repairs_it(program: FakeProgram) -> None:
     home = _installed(program, "a", "a")
-    (home / "backups").rmdir()
     old = _old_folder(home / "backups")
     assert desktop.cmd_start(program, _options())["status"] == "RUNNING" and _has_the_account(old)
 
@@ -80,19 +100,18 @@ def test_an_administrator_can_make_and_use_the_database_but_not_renew_a_lost_pas
         cluster.stop()
 
 
-def test_programs_that_only_administrators_can_read_are_named_and_copied_ones_work(tmp_path: Path) -> None:
+def test_programs_that_only_administrators_can_read_are_named_and_others_work(tmp_path: Path, profile: Path) -> None:
     """PostgreSQL gives up the rights of an administrator and then reads its own programs. A folder that the setup makes gets its rights
     from the folder above, so the account can read it, whoever owns it. A folder that Python makes with mode 0700 does not."""
     closed = _old_folder(tmp_path / "closed")
-    home = tmp_path / "home"
+    home = profile / "home"
     make_private_folder(home)
     broken = Cluster(home, Component(Path(shutil.copytree(BUILT, closed / "postgres"))))
-    subprocess.run(["icacls", str(closed), "/setowner", "*S-1-5-32-544", "/T", "/Q"], check=True, capture_output=True)
+    if not private_folders.access_list(closed / "postgres" / "bin" / "initdb.exe").startswith("O:BA"):
+        _give_to_the_group(closed, "/T", "/Q")
     with pytest.raises(PostgresError, match="POSTGRES_NOT_CREATED") as failure:
         broken.create(in_memory(home), local_postgres.free_port())
     assert "initdb ended with 0x" in failure.value.detail, failure.value.detail
-    profile = tmp_path / "profile 使用者"
-    make_private_folder(profile)  # rights as in a profile: SYSTEM, the administrators and the account, for all that is made inside
     cluster, store = Cluster(home, Component(Path(shutil.copytree(BUILT, profile / "Programs" / "postgres")))), in_memory(home)
     try:
         cluster.create(store, local_postgres.free_port())

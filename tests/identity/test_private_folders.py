@@ -179,8 +179,11 @@ def test_only_the_list_of_python_with_the_administrators_as_owner_is_repaired() 
     of_python = "(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)"
     known = private_folders._is_of_administrators
     assert known(f"O:BAD:P{of_python}") and known(f"O:BAD:PAI{of_python}")
+    # The hosted Windows wrote this after the group was made the owner: the entry of the owner no longer counts for the folder itself.
+    assert known("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;IO;FA;;;OW)")
     for other in (f"O:S-1-5-21-1-2-3-1001D:P{of_python}", f"O:BAD:{of_python}", f"O:BAD:P{of_python}(A;OICI;FR;;;WD)",
-                  "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)", f"O:BAD:P{of_python}(D;;FA;;;WD)"):
+                  "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)", "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;IO;FR;;;OW)",
+                  "O:S-1-5-21-1-2-3-1001D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;IO;FA;;;OW)", f"O:BAD:P{of_python}(D;;FA;;;WD)"):
         assert not known(other), other
 
 
