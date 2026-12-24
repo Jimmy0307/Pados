@@ -2,7 +2,9 @@
 Everything is in a temporary folder, with a random name in the Start menu and in the list of programs."""
 from __future__ import annotations
 
+import contextlib
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -20,7 +22,38 @@ INSTALLER = ROOT / "packages" / "installer"
 pytestmark = pytest.mark.skipif(sys.platform != "win32" or not list((INSTALLER / "cache").glob("nsis-*.conda")),
                                 reason="needs Windows and the pinned NSIS (python packages/installer/build_installer.py --fetch)")
 FOLDERS = ("node", "cli", "package", "postgres")
+UNINSTALL = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
+PROGRAMS = Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
 SYSTEM = Path(os.environ.get("SystemRoot", "C:/Windows")) / "System32"
+
+
+def _remove_entries(app: str) -> None:
+    """The entry in the list of programs, in the Start menu and for the start of Windows of exactly this test installation."""
+    import winreg
+
+    assert re.fullmatch(r"PADOS-test-[0-9a-f]{8}", app)
+    with contextlib.suppress(FileNotFoundError):
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, rf"{UNINSTALL}\{app}")
+    (PROGRAMS / "Startup" / f"{app}.lnk").unlink(missing_ok=True)
+    if (PROGRAMS / app).is_dir():
+        for path in (PROGRAMS / app).glob("*.lnk"):
+            path.unlink()
+        (PROGRAMS / app).rmdir()
+
+
+def _remove_entries_without_a_program() -> None:
+    """Of a test run that was killed: pytest has deleted its folder since. An entry whose folder is there can belong to a run that works."""
+    import winreg
+
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, UNINSTALL) as entries:
+        names = [winreg.EnumKey(entries, number) for number in range(winreg.QueryInfoKey(entries)[0])]
+    for name in names:
+        if not re.fullmatch(r"PADOS-test-[0-9a-f]{8}", name):
+            continue
+        with contextlib.suppress(FileNotFoundError), winreg.OpenKey(winreg.HKEY_CURRENT_USER, rf"{UNINSTALL}\{name}") as entry:
+            if Path(winreg.QueryValueEx(entry, "InstallLocation")[0]).exists():
+                continue
+        _remove_entries(name)
 
 
 @pytest.fixture(scope="module")
@@ -32,6 +65,7 @@ def setups(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
         import file_list
     finally:
         sys.path.remove(str(INSTALLER))
+    _remove_entries_without_a_program()
     work, made = tmp_path_factory.mktemp("setup"), {}
     for version in ("1.0.0", "2.0.0", "3.0.0"):
         stage = work / version / "stage"
@@ -59,7 +93,8 @@ class Installation:
         self.program, self.home = root / "program", root / "home"
         self.log = root / "temporary" / "PADOS-setup.log"
         self.log.parent.mkdir()
-        self.menu = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / self.app
+        self.menu = PROGRAMS / self.app
+        self.autostart = PROGRAMS / "Startup" / f"{self.app}.lnk"
 
     def install(self, version: str, folder: Path | None = None) -> int:
         line = f'"{self.setups[version]}" /S /APPID={self.app} /HOME={self.home} /D={folder or self.program}'
@@ -72,6 +107,19 @@ class Installation:
     def uninstall(self, *options: str) -> int:
         line = f'"{self.program}\\uninstall.exe" /S {" ".join(options)} _?={self.program}'
         return subprocess.run(line, timeout=300, check=False, env=self.environment()).returncode
+
+    def uninstall_as_windows_does(self, *options: str) -> int:
+        """From a copy, as the uninstaller starts itself: then it can also delete its own file. Here somebody waits for its answer."""
+        copy = self.log.parent / "Un.exe"
+        shutil.copyfile(self.program / "uninstall.exe", copy)
+        line = f'"{copy}" /S {" ".join(options)} _?={self.program}'
+        return subprocess.run(line, timeout=300, check=False, env=self.environment()).returncode
+
+    def forget(self) -> None:
+        """After a test that failed, too: no entry of it stays in the account."""
+        if (self.program / "uninstall.exe").is_file():
+            self.uninstall()
+        _remove_entries(self.app)
 
     def environment(self) -> dict[str, str]:
         return {**os.environ, "TEMP": str(self.log.parent), "TMP": str(self.log.parent)}
@@ -99,9 +147,10 @@ def guard(tmp_path: Path) -> Iterator[None]:
 @pytest.fixture
 def made(setups: dict[str, Path], tmp_path: Path) -> Iterator[Installation]:
     installation = Installation(setups, tmp_path)
-    yield installation
-    if (installation.program / "uninstall.exe").is_file():
-        installation.uninstall()
+    try:
+        yield installation
+    finally:
+        installation.forget()
 
 
 def test_a_damaged_installation_is_repaired_and_uninstalled(made: Installation) -> None:

@@ -186,6 +186,16 @@ now uses a command that does, and a normal start.
 | Three tests of the time limit got no answer from the stand-in program | Not the speed of the computer. The stand-in asked for its own path in the code page of Windows. The hosted Windows has a Western one, which does not know the Chinese name of the test folder, so its child was never started. A name outside the code page gives the same failure here with a limit of 2 and of 20 seconds | The stand-in uses UTF-16. The test folders have a name that no code page knows as a whole. The limit in these tests grows until the stand-in has answered |
 | Two tests of a program that may not be ended: it was ended | Probably the privilege `SeDebugPrivilege`, which is on in every program of an administrator account without UAC. With it Windows opens every program. The account here does not have it, so this is not proved | The test starts PADOS without this privilege on every computer |
 
+**The run of c41d1d6** proved these five tests on the hosted Windows and found one more error, in PADOS: the uninstaller answered 0 while
+`install.txt` stayed. Another program held the file for two seconds. The folders and the files of the program were deleted in a loop that
+waits and checks, but `install.txt`, `install.txt.new`, `pados-start.log`, `uninstall.exe` and the entry for the start of Windows were
+deleted once, after it, and nobody looked at the result. On the computer here the file was probably free again by then. Now all of them are
+waited for and checked. `install.txt` and `uninstall.exe` go together or not at all, because `uninstall.exe` does not start without the
+record. When a file stays, the message and the log name it, the answer is 2, the entry in the list of programs stays, and a second start
+finishes. Two files need no second start: `setup.lock` belongs to the running uninstaller and goes with it, and `uninstall.exe` stays when
+a script starts it with `_?=`, for a program cannot delete its own file. The tests hold each file until everything else is gone, so they do
+not depend on the speed of a computer; with the uninstaller before, they fail here, too.
+
 The start programs have UTF-16 paths everywhere. PostgreSQL does not: it reads its paths in the code page. PADOS gives it the short name of
 such a folder, but not every disk makes short names. The setup now asks this before it writes anything (`launcher/names.c`) and refuses
 such a folder in words. Trials in a folder with Thai and Korean letters also showed that PostgreSQL is then listed by its short path. The

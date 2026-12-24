@@ -7,7 +7,8 @@
 ; Silent use:  setup.exe /S [/APPID=name] [/HOME=folder] [/AUTOSTART=yes|no] [/D=folder]      (/D last, without quotes)
 ;              uninstall.exe /S [/DELETEDATA=yes]
 ; Exit codes:  0 done, 1 cancelled, 2 refused or failed (the earlier version is still there),
-;              (uninstall: also when a part of the program could not be deleted; it can be tried again)
+;              (uninstall: also when a part of the program could not be deleted; the message names it, and it can be tried again.
+;              With _?=folder, which waits for the end, uninstall.exe itself stays: a program cannot delete its own file)
 ;              3 (uninstall) the program is gone, and the data was kept although its deletion was asked for
 ;
 ; The new version is copied to a folder of its own (new-BUILD) and every file of it is compared with pados-files.txt. Only then
@@ -621,6 +622,59 @@ Function un.CheckStopped
   ${EndIf}
 FunctionEnd
 
+; install.txt and uninstall.exe go together or not at all: without the first the second does not start again. install.txt is open here, so
+; nobody else can hold it, and it is marked: Windows deletes it when it is closed. $Damaged = the file that stays, or "".
+Function un.RemoveLast
+  StrCpy $Damaged "install.txt"
+  SetFileAttributes "$INSTDIR\install.txt" NORMAL
+  ${For} $R8 1 20
+    System::Call 'kernel32::CreateFileW(w "$INSTDIR\install.txt", i 0x10000, i 1, p 0, i 3, i 0x200000, p 0) p .r9'  ; DELETE
+    ${If} $9 != -1
+      ${ExitFor}
+    ${EndIf}
+    Sleep 500
+  ${Next}
+  ${If} $9 = -1
+    Return
+  ${EndIf}
+  System::Call 'kernel32::SetFileInformationByHandle(p r9, i 4, *i 1, i 4) i .R0'  ; FileDispositionInfo
+  ${If} $R0 != 0
+    StrCpy $Damaged ""
+    ${If} $EXEFILE != "uninstall.exe"  ; Windows started a copy of it. Started with _?= it runs from its own file, which must stay
+      Call un.RemoveUninstaller
+    ${EndIf}
+    ${If} $Damaged != ""
+      System::Call 'kernel32::SetFileInformationByHandle(p r9, i 4, *i 0, i 4)'
+    ${EndIf}
+  ${EndIf}
+  System::Call 'kernel32::CloseHandle(p r9)'
+FunctionEnd
+
+Function un.RemoveUninstaller
+  ${For} $R8 1 20
+    StrCpy $Damaged ""
+    Delete "$INSTDIR\uninstall.exe"
+    !insertmacro NameLeft "uninstall.exe"
+    ${If} $Damaged == ""
+      ${ExitFor}
+    ${EndIf}
+    Sleep 500
+  ${Next}
+FunctionEnd
+
+; What goes with its last handle can stay for a moment, when another program looks at it. $Damaged = the file that stays, or "".
+Function un.WaitForLast
+  ${For} $R8 1 20
+    StrCpy $Damaged ""
+    !insertmacro NameLeft "install.txt"
+    !insertmacro NameLeft "setup.lock"
+    ${If} $Damaged == ""
+      ${ExitFor}
+    ${EndIf}
+    Sleep 500
+  ${Next}
+FunctionEnd
+
 Section "Uninstall"
   Call un.LockFolder
   ${If} $Lock = -1
@@ -653,6 +707,10 @@ Section "Uninstall"
   !insertmacro EachFile DeleteFile
   !insertmacro EachFile DeleteOldFile
   !insertmacro DeleteShortcuts
+  Delete "$SMSTARTUP\$AppId.lnk"
+  Delete "$INSTDIR\pados-start.log"
+  Delete "$INSTDIR\install.txt.new"
+  Delete "$INSTDIR\setup.switch"
     StrCpy $Damaged ""
     !insertmacro NameLeft "node"
     !insertmacro NameLeft "cli"
@@ -660,24 +718,32 @@ Section "Uninstall"
     !insertmacro NameLeft "postgres"
     !insertmacro EachFile NameLeft
     !insertmacro NameLeftShortcuts
+    !insertmacro NameLeft "pados-start.log"
+    !insertmacro NameLeft "install.txt.new"
+    !insertmacro NameLeft "setup.switch"
+    ${If} ${FileExists} "$SMSTARTUP\$AppId.lnk"
+      StrCpy $Damaged "$SMSTARTUP\$AppId.lnk"
+    ${EndIf}
     ${If} $Damaged == ""
       ${ExitFor}
     ${EndIf}
     Sleep 500
   ${Next}
+  ${If} $Damaged == ""
+    Call un.RemoveLast
+  ${EndIf}
   ${If} $Damaged != ""  ; the entry in the list of programs and the uninstaller stay, so that it can be tried again
     !insertmacro Refuse "$(TextLeft)"
   ${EndIf}
-  Delete "$INSTDIR\pados-start.log"
-  Delete "$INSTDIR\install.txt"
-  Delete "$INSTDIR\install.txt.new"
-  Delete "$INSTDIR\uninstall.exe"
   Call un.SayLeftovers
   Call un.UnlockFolder
+  Call un.WaitForLast
   RMDir "$INSTDIR"
   RMDir "$SMPROGRAMS\$AppId"
-  Delete "$SMSTARTUP\$AppId.lnk"
   DeleteRegKey HKCU "${UNINSTALL_KEY}\$AppId"
+  ${If} $Damaged != ""
+    !insertmacro Refuse "$(TextStays)"
+  ${EndIf}
   SetErrorLevel 0
   ${If} $Kept == "yes"
     SetErrorLevel 3

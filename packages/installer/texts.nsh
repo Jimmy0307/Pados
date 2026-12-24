@@ -73,6 +73,8 @@ LangString TextInUse ${LANG_ENGLISH} "Files of PADOS are in use, so the setup di
 LangString TextInUse ${LANG_TRADCHINESE} "PADOS 的檔案正在使用中，因此安裝沒有繼續。請關閉 PADOS 終端機後再試一次。"
 LangString TextLeft ${LANG_ENGLISH} "A part of PADOS could not be deleted, because another program uses it: $Damaged$\r$\n$\r$\nYour data is not affected. Close the other program or restart the computer, then uninstall PADOS again."
 LangString TextLeft ${LANG_TRADCHINESE} "PADOS 的一部分無法刪除，因為另一個程式正在使用：$Damaged$\r$\n$\r$\n您的資料沒有受到影響。請關閉該程式或重新開機，再解除安裝 PADOS 一次。"
+LangString TextStays ${LANG_ENGLISH} "PADOS is removed. Only this file could not be deleted, because another program uses it: $INSTDIR\$Damaged$\r$\n$\r$\nNothing needs it any more. You may delete it by hand."
+LangString TextStays ${LANG_TRADCHINESE} "PADOS 已移除，只有這個檔案無法刪除，因為另一個程式正在使用：$INSTDIR\$Damaged$\r$\n$\r$\n已經沒有程式需要它，您可以自行刪除。"
 LangString TextNotRemoved ${LANG_ENGLISH} "PADOS is busy or could not be stopped, or its data could not be deleted completely, so the program was not removed. Wait a moment or restart the computer, then try again."
 LangString TextNotRemoved ${LANG_TRADCHINESE} "PADOS 正在忙碌或無法停止，或它的資料無法完全刪除，因此沒有移除程式。請稍候或重新開機後再試一次。"
 LangString TextNotProtected ${LANG_ENGLISH} "Other accounts of this computer could change the folder $INSTDIR or a folder above it, or this could not be checked. Choose a folder in your user profile, or a new folder directly on a disk of this computer."

@@ -13,6 +13,7 @@ import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from typing import BinaryIO
 
 import psutil
 import pytest
@@ -67,13 +68,48 @@ def test_a_setup_that_is_killed_while_it_switches_leaves_a_version_that_starts(o
     assert one.install("2.0.0") == 0 and one.versions() == {"2.0.0"}
 
 
-@pytest.mark.parametrize("name", ["pados.ico", "node/version.txt", "install.txt"])
+SINGLE = ["pados.ico", "pados-files.txt", "pados-start.log", "install.txt", "install.txt.new", "uninstall.exe"]
+
+
+def _hold(one: Installation, name: str) -> BinaryIO:
+    if not (one.program / name).exists():
+        (one.program / name).touch()
+    return (one.program / name).open("rb")
+
+
+@pytest.mark.parametrize("name", ["node/version.txt", *SINGLE])
 def test_a_file_that_is_held_for_a_moment_does_not_stay_after_an_uninstallation(one: Installation, name: str) -> None:
-    waiting = _release_later(one.program / name, 2)
-    assert one.uninstall() == 0, one.reason()
+    """Held until everything else is gone and two seconds more, so that the speed of the computer does not matter."""
+    handle, others = _hold(one, name), [one.program / part for part in ("package", "cli", "postgres")]
+
+    def release() -> None:
+        ends = time.monotonic() + 120
+        while any(path.exists() for path in others) and time.monotonic() < ends:
+            time.sleep(0.05)
+        time.sleep(2)
+        handle.close()
+
+    waiting = threading.Thread(target=release)
+    waiting.start()
+    code = one.uninstall_as_windows_does()
     waiting.join()
-    assert not one.program.exists() or [path.name for path in one.program.iterdir()] == ["uninstall.exe"]
+    assert code == 0 and not one.program.exists() and not one.registered(), one.reason()
     assert one.install("2.0.0") == 0, one.reason()
+
+
+@pytest.mark.parametrize("name", SINGLE)
+def test_a_single_file_that_stays_is_named_and_a_second_start_finishes(one: Installation, name: str) -> None:
+    with _hold(one, name):
+        assert one.uninstall_as_windows_does() == 2 and re.search(f"[:：] ?{re.escape(name)}$", one.reason(3), re.MULTILINE), one.reason(3)
+        assert one.registered() and (one.program / "uninstall.exe").is_file() and (one.program / "install.txt").stat().st_size
+    assert one.uninstall_as_windows_does() == 0 and not one.program.exists() and not one.registered(), one.reason()
+
+
+def test_an_entry_for_the_start_of_windows_that_is_held_is_named(one: Installation) -> None:
+    one.autostart.write_bytes(b"x")
+    with one.autostart.open("rb"):
+        assert one.uninstall() == 2 and one.autostart.name in one.reason(3) and one.registered()
+    assert one.uninstall() == 0 and not one.autostart.exists()
 
 
 def test_an_entry_of_the_start_menu_that_is_held_for_a_moment_goes_too(one: Installation) -> None:
