@@ -50,7 +50,7 @@ def test_a_book_that_can_be_read_is_never_touched(tmp_path: Path) -> None:
 def test_what_counts_as_pados() -> None:
     assert is_pados(["python", "-m", "pados", "serve"]) and is_pados(["python", "-m", "pados.worker.main"])
     assert is_pados([r"C:\x\Scripts\pados.exe", "serve"]) and is_pados(["uvicorn", "pados.api.app:create_app"])
-    assert not is_pados(["postgres", "-D", "/home/x/pados/data"]) and not is_pados(["code", "/src/pados/readme.md"])
+    assert not is_pados(["postgres", "-D", "/srv/pados/data"]) and not is_pados(["code", "/src/pados/readme.md"])
 
 
 def test_a_running_process_of_pados_is_seen_and_this_command_is_not() -> None:

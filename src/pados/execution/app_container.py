@@ -226,8 +226,8 @@ def _launch(sid: ContainerSid, argv: Sequence[str], env: Mapping[str, str]) -> C
     api.CloseHandle(made.thread)
     child = ContainedProcess(api, made, ours)
     try:
-        with _Token(made.process, _TOKEN_QUERY) as token:  # what the kernel says, not what was asked for
-            if token.contained():
+        with _Token(made.process, _TOKEN_QUERY) as identity:  # what the kernel says, not what was asked for
+            if identity.contained():
                 return child
         raise ContainmentError(CONTAINER_UNAVAILABLE)
     except ContainmentError:

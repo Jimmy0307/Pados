@@ -59,12 +59,12 @@ def _run(code: str, stdin: bytes = b"", *, confined: bool = True, env: dict[str,
 
 
 def _tried(folder: Path, *, confined: bool) -> dict[str, Any]:
-    secret = folder / "private.txt"
-    secret.write_text("synthetic", encoding="utf-8")
+    private = folder / "private.txt"
+    private.write_text("synthetic", encoding="utf-8")
     with closing(socket.create_server(("127.0.0.1", 0))) as listener, \
             closing(socket.socket(socket.AF_INET, socket.SOCK_DGRAM)) as receiver:
         receiver.bind(("127.0.0.1", 0))
-        asked = json.dumps([listener.getsockname()[1], receiver.getsockname()[1], str(secret), str(folder)]).encode()
+        asked = json.dumps([listener.getsockname()[1], receiver.getsockname()[1], str(private), str(folder)]).encode()
         told = dict(json.loads(_run(TRIES, asked, confined=confined)))
         receiver.settimeout(0.5)
         try:
