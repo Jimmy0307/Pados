@@ -46,6 +46,10 @@
 - **Changed:** `pados exclusive run` is refused with `MEASUREMENT_HOLDS_GPU` while a model is being measured. The measurement goes on.
 - **Fixed (Linux and macOS):** a program that Exclusive Inference Mode had paused could stay paused, although the receipt said `RESUMED`, when
   the session ended at once: the pause had not taken effect yet when PADOS looked. It is now always told to go on.
+- **Fixed (Linux):** PADOS knew a program again by its creation time, which Linux works out anew whenever the computer's clock is corrected. The
+  same program was then taken for one that had ended: a paused program stayed paused, a model server was not stopped, a place in the
+  queue for the GPU was given away. PADOS now uses a number that does not change. End an exclusive session and stop the model servers that
+  PADOS started before you update on Linux: the new version does not know the programs of the old one again.
 - **Changed:** `pados model register` refuses a report whose catalog description does not follow from its measurement.
 - The capacity list and the coding programs show words instead of the server's codes and English reasons.
 - **Changed:** at most 8 requests to resume a run may wait at the same time; the next one is refused with

@@ -19,6 +19,7 @@ import psutil  # type: ignore[import-untyped]
 from pados.connectivity.storage import atomic_write_json, read_json
 from pados.exclusive_inference.config import ExclusiveError, program_key
 from pados.exclusive_inference.inventory import ProcessFact
+from pados.runtime_plane.process_start import process_start, same_process
 
 STATE_SCHEMA = "pados.exclusive-inference.state.v1"
 STATE_FILE = "active.json"
@@ -106,7 +107,7 @@ class StateStore:
         """Claim the machine; a session that is still recorded must be restored first."""
         self.directory.mkdir(parents=True, exist_ok=True)
         me = psutil.Process()
-        state = SessionState(str(uuid4()), datetime.now(UTC).isoformat(), me.pid, me.create_time())
+        state = SessionState(str(uuid4()), datetime.now(UTC).isoformat(), me.pid, process_start(me))
         claim = self.directory / f".claim-{state.session_id}.json"
         atomic_write_json(claim, state.as_dict())
         try:
@@ -131,15 +132,11 @@ class StateStore:
 
 
 def _same(pid: int, created: float) -> psutil.Process | None:
-    """The live process with this pid AND creation time; None only when it is certainly gone.
+    """The live process with this pid AND start; None only when it is certainly gone.
 
     Any other ``psutil.Error`` (such as access denied) is raised: "cannot tell" is never treated as "gone".
     """
-    try:
-        process = psutil.Process(pid)
-        return process if abs(process.create_time() - created) <= 0.01 else None
-    except psutil.NoSuchProcess:
-        return None
+    return same_process(pid, created)
 
 
 def owner_alive(state: SessionState) -> bool:
