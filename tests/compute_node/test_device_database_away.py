@@ -160,7 +160,7 @@ def test_time_without_the_device_and_without_the_records_counts_once(monkeypatch
 
 @pytest.mark.parametrize(("error", "away"), [
     (_error(), True), (_error("57P01"), True), (_error("08006"), True), (_error("53300"), True),
-    (_error("57014"), False), (_error("55P03"), False), (_error("53100"), False), (_error("28P01"), False),
+    (_error("57014"), False), (_error("55P03"), False), (_error("53100"), False),
     (DataError("SELECT 1", {}, _Server("22P02")), False), (OSError("away"), False)])
 def test_only_a_database_that_can_not_be_reached_is_away(error: Exception, away: bool) -> None:
     assert database_is_away(error) is away

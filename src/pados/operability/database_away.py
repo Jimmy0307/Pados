@@ -11,7 +11,8 @@ _CONNECTION_CLASS = "08"
 
 
 def database_is_away(exc: BaseException) -> bool:
-    """False for an error of a server that did answer: a limit of time, a lock, a full disk, a wrong password."""
+    """False for an error of a server that did answer a question: a limit of time, a lock, a full disk. While connecting, the
+    driver gives no code, so a refused password or a missing database counts as away, too; the caller's limit ends that."""
     if not isinstance(exc, DBAPIError):
         return False
     if exc.connection_invalidated:
