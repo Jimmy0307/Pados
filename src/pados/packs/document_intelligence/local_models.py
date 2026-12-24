@@ -247,6 +247,11 @@ class _PinnedEngine:
             discard(self._copy)
             self._copy = None
 
+    def unload(self) -> None:
+        """``close`` when nothing is being computed: it waits for its turn. The next call loads again."""
+        with self._lock:
+            self.close()
+
     def _batches(self, texts: list[str]) -> list[list[str]]:
         size = self.pin.max_batch
         return [texts[index:index + size] for index in range(0, len(texts), size)]

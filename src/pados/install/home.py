@@ -100,6 +100,16 @@ def installed_home(environ: Mapping[str, str] | None = None) -> Path | None:
     return resolve_home(active) if active.get("PADOS_CONFIG_FILE", "").strip() else None
 
 
+def trial_home(environ: Mapping[str, str] | None = None) -> Path | None:
+    """The folder that somebody named with ``PADOS_HOME`` alone and that is no installation: a trial of a checkout, which must
+    not leave its copies of programs in the checkout. None when it is an installation: a checkout stays out of that."""
+    active = os.environ if environ is None else environ
+    if not active.get("PADOS_HOME", "").strip():
+        return None
+    home = resolve_home(active)
+    return None if config_file(home).is_file() else home
+
+
 def checkout_root() -> Path:
     """The folder of the source this process runs from; the current folder when the package is not in a checkout."""
     root = Path(__file__).resolve().parents[3]

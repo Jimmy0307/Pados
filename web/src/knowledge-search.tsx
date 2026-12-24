@@ -6,7 +6,7 @@ import { useT } from "./i18n";
 import { useAction } from "./knowledge-action";
 import { getEvidence, searchKnowledge, type Evidence, type Hit, type KnowledgeAccess, type KnowledgeStatus, type SearchAnswer } from "./knowledge-api";
 import { LevelSelect } from "./knowledge-import";
-import { allowedLevels, quoteParts } from "./knowledge-view";
+import { allowedLevels, labelled, quoteParts } from "./knowledge-view";
 import { KeptOriginal, LocalOriginal } from "./local-original";
 import { useLoad } from "./product-load";
 import { Chip, Empty, Failed, Loading, Section } from "./product-ui";
@@ -30,7 +30,7 @@ export function KnowledgeSearch({ access, status, picked, onPick }: Props): Reac
     {action.busy && <Loading />}
     {Boolean(action.error) && <Failed error={action.error} onRetry={submit} />}
     {answer && !action.busy && <div aria-live="polite">
-      <p className="control-muted">{answer.mode === "HYBRID" ? t("knowledge.search.hybrid") : t("knowledge.search.keyword", { reason: answer.semantic_unavailable ?? "NOT_INDEXED" })}
+      <p className="control-muted">{answer.mode === "HYBRID" ? t("knowledge.search.hybrid") : t("knowledge.search.keyword", { reason: labelled("knowledge.meaning.state", answer.semantic_unavailable ?? "NOT_INDEXED", t) })}
         {answer.withheld_documents > 0 && <> {t("knowledge.search.withheld", { count: answer.withheld_documents, level: answer.ceiling })}</>}
         {answer.candidates_truncated && <> {t("knowledge.search.truncated")}</>}
         {answer.question_limited && <> {t("knowledge.search.limited")}</>}</p>

@@ -4,6 +4,8 @@ from __future__ import annotations
 import hashlib
 import os
 import subprocess
+import sys
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 import pytest
@@ -54,6 +56,39 @@ def own_checkout(_checkout_of_the_tests: Path, monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setenv("PADOS_HOME", str(_checkout_of_the_tests / "installed"))
     monkeypatch.setattr(home, "checkout_root", lambda: _checkout_of_the_tests)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def program_copies_of_the_tests(_checkout_of_the_tests: Path) -> Iterator[None]:
+    """The readable program copies of contained workers (Windows) are made once for all tests, whatever settings a test makes."""
+    from pados.execution import contained_program
+
+    inside = Path("runtime", "local", "cache", "contained")
+    before = set((ROOT / inside).glob("*"))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(contained_program, "cache_folder", lambda: _checkout_of_the_tests / inside)
+        yield
+    assert set((ROOT / inside).glob("*")) <= before, "a process that a test started had no PADOS_HOME and copied programs into the checkout"
+
+
+@pytest.fixture(scope="session", autouse=True)
+def no_real_home(_checkout_of_the_tests: Path) -> Iterator[None]:
+    """A test that would use the PADOS folder of the person who runs it fails, also when it took ``PADOS_HOME`` away."""
+    from pados.install import home
+
+    real = home.default_home(sys.platform, {**os.environ, "PADOS_HOME": ""}, str(Path.home()))
+    asked = home.default_home
+
+    def guarded(platform: str, environ: Mapping[str, str], user_home: str) -> str:
+        found = asked(platform, environ, user_home)
+        if environ is os.environ and found == real:
+            pytest.fail(f"this test would use the real PADOS folder {found}; set PADOS_HOME to a folder of the test")
+        return found
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(home, "default_home", guarded)
+        patch.setenv("PADOS_HOME", str(_checkout_of_the_tests / "installed"))  # for what is made before the first test
+        yield
 
 
 @pytest.fixture(scope="session", autouse=True)

@@ -119,7 +119,8 @@ It is an optional extra: `pip install "pados[document-intelligence]"`.
   CONFIDENTIAL; the deterministic stages allow RESTRICTED.
 - **In-process third-party runtime (residual DI-1).** ONNX Runtime parses the pinned model file inside the PADOS
   process. Mitigations: in-tree pack code; the model bytes are pinned and verified before load; CPU provider only;
-  no network. A `LOCAL_SUBPROCESS` worker would isolate a runtime crash or a malicious model file, and it would
+  no network. The product's search by meaning runs in the worker since 2026-12-24; for the engines of this pack, a
+  `LOCAL_SUBPROCESS` worker would isolate a runtime crash or a malicious model file, and it would
   also enforce a real kill and the pin's `max_ram_mb`, which is declared but not enforced in-process. Deciding
   that is an owner decision (see register).
 - **Hash-then-load window (residual DI-2).** The engine reopens the files by path after they are hashed. Keep the

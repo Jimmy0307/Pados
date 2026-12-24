@@ -8,9 +8,13 @@ swap, processes and processor share are bounded by the cgroup for the whole tree
 back before the check starts. Total CPU time is therefore bounded by the share times the wall-clock limit.
 
 A system-call filter (``syscalls.py``) closes what namespaces leave open.
+
+PADOS ends a check at its time limit. When PADOS itself is killed, the kernel ends the check with it (parent-death signal of
+``unshare``, whose end ends process 1 of the namespace), and in any case systemd ends the scope a little after the limit.
 """
 from __future__ import annotations
 
+import math
 import os
 import signal
 import subprocess
@@ -26,6 +30,7 @@ from pados.operability.stop_signal import stop_reason
 
 CPU_SHARE_PERCENT = 400
 SCOPE_SECONDS = 20.0
+END_SECONDS = 10.0  # what PADOS itself needs to end a check; after that systemd does it
 SETUP_FAILED = 121  # distinct from the check's own codes because READY is only printed once the check is about to start
 _READY = b"PADOS-SANDBOX-READY\n"
 _TOOLS = ("systemd-run", "unshare", "setpriv", "prlimit", "mount", "umount", "pivot_root", "awk", "sh")
@@ -81,11 +86,15 @@ def _outside(root: Path) -> bool:
     return not any(root.is_relative_to(item) for item in _SYSTEM)
 
 
-def _command(unit: str, argv: list[str], tree: Path, new_root: Path, toolchain: Toolchain, limits: Limits) -> list[str]:
+def _command(unit: str, argv: list[str], tree: Path, new_root: Path, toolchain: Toolchain, limits: Limits,
+             timeout: float = 0.0) -> list[str]:
     visible = [*_SYSTEM, *_ETC, *(str(root) for root in toolchain.roots if _outside(root))]
     return ["systemd-run", "--user", "--scope", "--quiet", "--collect", f"--unit={unit}",
             "-p", f"MemoryMax={limits.memory_bytes}", "-p", "MemorySwapMax=0", "-p", f"TasksMax={limits.processes}",
-            "-p", f"CPUQuota={CPU_SHARE_PERCENT}%", "--", "unshare", "--user", "--map-root-user", "--mount", "--pid",
+            "-p", f"CPUQuota={CPU_SHARE_PERCENT}%",
+            # SIGKILL at once: process 1 of a namespace ignores the SIGTERM with which systemd would begin
+            "-p", f"RuntimeMaxSec={math.ceil(SCOPE_SECONDS + timeout + END_SECONDS)}", "-p", "KillSignal=SIGKILL",
+            "--", "setpriv", "--pdeathsig", "KILL", "unshare", "--user", "--map-root-user", "--mount", "--pid",
             "--net", "--ipc", "--uts", "--fork", "--kill-child", "sh", "-c", _SETUP, "sandbox", str(new_root),
             str(tree), str(limits.memory_bytes), str(limits.processes), *visible, "--", toolchain.launcher, "-I", "-S", "-c", LAUNCHER, *argv]
 
@@ -164,7 +173,7 @@ def run(name: str, argv: list[str], tree: Path, toolchain: Toolchain, scratch: P
         new_root, log = Path(folder) / "root", Path(folder) / "output.log"
         new_root.mkdir()
         with log.open("wb") as out:
-            process = subprocess.Popen(_command(unit, argv, tree.resolve(), new_root.resolve(), toolchain, limits), stdout=out,
+            process = subprocess.Popen(_command(unit, argv, tree.resolve(), new_root.resolve(), toolchain, limits, timeout), stdout=out,
                                        stderr=out, stdin=subprocess.PIPE, env=_environment(toolchain, limits),
                                        start_new_session=True, close_fds=True)
         members, stopped = None, None

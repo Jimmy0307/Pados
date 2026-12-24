@@ -119,6 +119,11 @@
 - **Measure and register a local model, and take an authorization away, on the Models page.** One measurement at a time, only on a
   free GPU, with progress and cancel. Authorizing stays a command of a person at a terminal; the page says why. If exactly this
   model was authorized before, the page says for how many projects and asks before it registers.
+- `pados model reset-work-list` sets a damaged list of running model work aside, once PADOS is stopped. Until then the refusal names
+  the file and this command.
+- Registering a model that was authorized before is refused when that authorization changed after the page asked, also when it is
+  for as many projects as before.
+- One memory that the local model cannot read no longer keeps the older ones of its project from being found by meaning.
 - **Changed:** `pados exclusive run` is refused with `MEASUREMENT_HOLDS_GPU` while a model is being measured. The measurement goes on.
 - **Fixed (Linux and macOS):** a program that Exclusive Inference Mode had paused could stay paused, although the receipt said `RESUMED`, when
   the session ended at once: the pause had not taken effect yet when PADOS looked. It is now always told to go on.
@@ -130,6 +135,21 @@
 - The capacity list and the coding programs show words instead of the server's codes and English reasons.
 - **Changed:** at most 8 requests to resume a run may wait at the same time; the next one is refused with
   `LOOP_CONTROL_IN_PROGRESS`.
+
+### Documents and the search model in processes of their own
+
+- **Windows: documents are read without a network and without access to your files.** The readers of all formats, the page
+  renderer and Tesseract run in an AppContainer. Without it nothing is read, and the import says so. The first import after an
+  installation takes some seconds longer, because PADOS copies its program files to `cache/contained`. A damaged copy is made again.
+  The readers, and the checks of the development factory, see neither your screen nor your windows or clipboard. They can still read the
+  environment variables of your account and settings of programs in the registry: keep no access key there.
+- **The model of search by meaning runs in a process of its own.** A crash, a hang or too much memory no longer touches the server;
+  search then uses words and the page says why. A text that ends it again and again is left out, and the import says so. The process ends after five minutes without a search and gives back about 1 GB.
+  The vectors are the same, so nothing has to be indexed again.
+- **Linux: nothing goes on without PADOS.** A check in the sandbox, a document reader or Tesseract used to run on when PADOS was
+  killed from outside. Now it ends with PADOS, and systemd ends a check soon after its time limit in any case.
+- Tesseract reads JPEG pictures on Windows. Before, each of them was refused with `OCR_FAILED`.
+- Tesseract works on Windows when PADOS or its languages lie in a folder with a Chinese name.
 
 ### Checks of a project, Python outline, long plans
 

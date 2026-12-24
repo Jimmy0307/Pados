@@ -15,6 +15,7 @@ Never call ``apply_worker_limits`` in the test process: it would confine pytest 
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import socket
 import sys
@@ -104,6 +105,9 @@ def test_the_seccomp_program_checks_the_arch_first_and_allows_by_default(machine
     foreign = (101, 310, 311) if machine == "x86_64" else (117, 270, 271)  # ptrace, process_vm_readv/writev
     for nr in (*foreign, 434, 438):  # and pidfd_open / pidfd_getfd: no reaching another process's sockets
         assert rows[rows.index((0x15, 0, 1, nr)) + 1] == (0x06, 0, 0, 0x00050000 | 1)  # EPERM
+    clone = 56 if machine == "x86_64" else 220
+    assert rows[-5:-1] == [(0x15, 0, 3, clone), (0x20, 0, 0, 16), (0x45, 1, 0, 0x10000), (0x06, 0, 0, 0x00050000 | 1)]
+    assert rows[rows.index((0x15, 0, 1, 435)) + 1] == (0x06, 0, 0, 0x00050000 | errno.ENOSYS)  # clone3 hides its flags: ENOSYS
 
 
 CONHOST = r"C:\Windows\System32\conhost.exe"
@@ -286,7 +290,7 @@ def test_the_worker_network_guarantees(tmp_path: Path, listener: int, monkeypatc
     assert seen["connect"] == seen["resolve"] == "REFUSED_IN_PROCESS"  # in-process refusal, every platform
     if os_isolation and LINUX:
         assert seen["raw_connect"] == "REFUSED_BY_OS:EACCES"  # seccomp: socket() itself fails, native code too
-        assert seen["spawn"] == "CHILD_SOCKET_REFUSED"  # a child inherits the filter
+        assert seen["spawn"] == "REFUSED_BY_OS:EPERM"  # seccomp: a thread may start, a process may not
     elif os_isolation and WINDOWS:
         assert seen["raw_connect"] == "ALLOWED"  # RESIDUAL: no OS network isolation on Windows (owner decision)
         assert seen["spawn"] == "REFUSED_BY_OS:WINERROR_1816"  # sealed job: ERROR_NOT_ENOUGH_QUOTA, no new process
@@ -319,5 +323,5 @@ def test_a_reaped_worker_is_never_signalled_by_pid_or_group(monkeypatch: pytest.
 
     monkeypatch.setattr(psutil, "Process", forbidden)
     monkeypatch.setattr(os_module, "killpg", forbidden, raising=False)
-    model_worker._kill(finished)  # returns quietly: nothing signalled, streams closed
-    assert finished.stdin is not None and finished.stdin.closed
+    model_worker._kill(finished)  # returns quietly: nothing signalled
+    finished.communicate()

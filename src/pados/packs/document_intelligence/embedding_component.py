@@ -44,6 +44,7 @@ from pados.release.sbom import Component, SbomInputs, build_cyclonedx, pypi_purl
 PYTHON: Final = (3, 12)  # the engine's wheels are built for exactly this interpreter
 SPARE_BYTES: Final = 256 * 1024 * 1024
 SBOM: Final = "embedding.sbom.cdx.json"
+REFUSED_TEXTS: Final = "texts-that-end-the-model.json"  # written by ``pados.packs.knowledge.refused_texts``
 _DOWNLOADS: Final = ".downloads"
 _TRASH: Final = ".removed-"
 _NEW: Final = ".new-"
@@ -169,8 +170,8 @@ class EmbeddingComponent:
 
     # -- state ----------------------------------------------------------------------------------------------------
     def _verified_engine(self) -> str | None:
-        """Hashing the engine takes a moment, so the answer is kept while the folder is the same one. ``activate``
-        verifies once more, right before the first import."""
+        """Hashing the engine takes a moment, so the answer is kept while the folder is the same one. The worker
+        verifies once more, right before its first import."""
         try:
             info = self.engine_folder.lstat()
         except OSError:
@@ -197,9 +198,7 @@ class EmbeddingComponent:
         return self._checked_model[1]
 
     def engine_unavailable(self) -> str | None:
-        if engine_bundle.active(self.engine_folder) and self.engine_folder.is_dir():
-            return None
-        if not engine_bundle.active(self.engine_folder) and engine_bundle.installed_elsewhere():
+        if engine_bundle.installed_elsewhere():
             return None
         if self._engine is None:
             return "ENGINE_PLATFORM_UNSUPPORTED"
@@ -208,12 +207,14 @@ class EmbeddingComponent:
             return "ENGINE_NEEDS_VC_RUNTIME"
         return reason
 
-    def activate(self) -> None:
-        """Make the engine importable in this process."""
-        if not engine_bundle.installed_elsewhere():
-            if self._engine is None:
-                raise EngineError("ENGINE_PLATFORM_UNSUPPORTED")
-            engine_bundle.activate(self.engine_folder, self._engine.tree_sha256)
+    def bundle(self) -> tuple[Path, str] | None:
+        """The engine's folder and the digest it must have, for the worker that loads it; ``None`` when the
+        environment provides the engine. This process never loads it."""
+        if engine_bundle.installed_elsewhere():
+            return None
+        if self._engine is None:
+            raise EngineError("ENGINE_PLATFORM_UNSUPPORTED")
+        return self.engine_folder, self._engine.tree_sha256
 
     def _wanted(self) -> tuple[list[PinnedFile], list[PinnedFile]]:
         """(engine files, model files) that are not installed yet."""
@@ -348,7 +349,8 @@ class EmbeddingComponent:
                     if folder.is_symlink() or folder.exists():
                         self._discard(folder)
                 self._sweep()
-                (self.root / SBOM).unlink(missing_ok=True)
+                for name in (SBOM, REFUSED_TEXTS):
+                    (self.root / name).unlink(missing_ok=True)
         except DownloadError as exc:
             raise ToolError(exc.code) from None
         except StoreLockTimeout:

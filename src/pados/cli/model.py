@@ -29,6 +29,7 @@ from pados.compute_node.identity_providers import SecurityProfile
 from pados.compute_node.manifest import NodeCapability
 from pados.compute_node.registry import LOCAL_MODEL_AUTH_REF, NodeRegistration, NodeRegistry
 from pados.config import Settings, get_settings
+from pados.connectivity.storage import StoreLockTimeout
 from pados.enterprise.classification import DataClassification
 from pados.exclusive_inference.live import running_model
 from pados.identity.person import NotConfirmed, confirmed
@@ -37,6 +38,8 @@ from pados.local_intelligence.declared_identity import OWNER_DECLARED, identity_
 from pados.providers.setup import NATIVE_KIND, ProvidersSetupStore, SetupError
 from pados.resources.capability_profile import ModelCapabilityProfile
 from pados.resources.models import ModelCatalog, ModelRuntimeProfile, profile_from_capability
+from pados.runtime_plane.book_repair import MEANINGS, reset
+from pados.runtime_plane.reservations import ReservationRefused
 
 model_app = typer.Typer(no_args_is_help=True, help="Local AI models: register a measurement, authorize, revoke.")
 model_app.add_typer(embedding_app, name="embedding")
@@ -254,6 +257,17 @@ def model_authorize(
                "add_to_env": _missing_settings(settings, profile.artifact.artifact_ref),
                "next": "Restart PADOS (pados down, pados up; in a checkout: pados serve)."})
     except _ERRORS as exc:
+        raise _refuse(exc) from None
+
+
+@model_app.command("reset-work-list")
+def model_reset_work_list() -> None:
+    """Set a damaged list of running model work aside. Needs PADOS to be stopped, and changes nothing otherwise."""
+    try:
+        _show({"set_aside": str(reset(get_settings())), "next": "Start PADOS again."})
+    except (ReservationRefused, StoreLockTimeout) as exc:
+        for line in MEANINGS.get(exc.code, ()):
+            typer.echo(line, err=True)
         raise _refuse(exc) from None
 
 

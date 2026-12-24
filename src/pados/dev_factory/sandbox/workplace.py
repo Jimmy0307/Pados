@@ -11,7 +11,6 @@ import os
 import re
 import shutil
 import sys
-import tempfile
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
@@ -19,6 +18,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from pados.connectivity.storage import store_lock
+from pados.identity.private_folders import new_private_folder
 
 REMOVE_SECONDS = 30.0  # for all of an area together; a program that still runs could otherwise keep PADOS busy for ever
 LEFT_MAX = 8
@@ -58,7 +58,7 @@ def remove_tree(folder: Path, *, seconds: float = REMOVE_SECONDS) -> None:
 def temporary_folder(parent: Path) -> Iterator[Path]:
     """A folder below ``parent``, which only PADOS writes to. Removed afterwards as far as the time allows; the rest goes with the
     working folder."""
-    folder = Path(tempfile.mkdtemp(prefix="check-", dir=parent))
+    folder = new_private_folder("check-", parent)  # it can stay after a kill, and a later start as another kind of user must remove it
     try:
         yield folder
     finally:

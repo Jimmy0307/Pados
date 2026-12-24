@@ -87,7 +87,10 @@ def materialize_verified(pin: ModelPin, source: Path, *, parent: Path | None = N
 def discard(directory: Path) -> None:
     """Remove a materialized copy (read-only files included); never raises."""
     def writable(function: object, path: str, _info: object) -> None:
-        os.chmod(path, stat.S_IWUSR | stat.S_IRUSR)
-        os.unlink(path)
+        try:
+            os.chmod(path, stat.S_IWUSR | stat.S_IRUSR)
+            os.unlink(path)
+        except OSError:  # already gone, or still in use
+            pass
 
     shutil.rmtree(directory, onerror=writable)  # noqa: S112 - best effort cleanup of our own temp copy

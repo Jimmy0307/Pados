@@ -27,8 +27,8 @@ a cap (no ``capture_output``, no ``communicate``) and no thread, timer or schedu
   before its first instruction. The PADOS interpreter is started as that one process and confirms its
   own containment before it reads anything; an engine binary is validated by ``executable_refusal``
   right before the spawn. An elevated process launches nothing. Where any of this cannot be
-  established, the runner fails closed with ``ISOLATION_UNAVAILABLE``. Threads, handles and reads are
-  not limited there (see that module for the exact differences).
+  established, the runner fails closed with ``ISOLATION_UNAVAILABLE``. Threads and handles are not limited there (see
+  that module for the exact differences). With ``confined`` the child also runs in an AppContainer.
 
 A worker module is launched as ``sys.executable -I -B -m <module> <limits>``; the caller names its own module and
 validates what it answers. Every failure is a closed ``RunFailure``; no child stderr or exception text is ever
@@ -44,6 +44,7 @@ import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 
 from pados.execution import rlimit_exec, windows_job
 from pados.execution.rlimit_exec import (
@@ -165,7 +166,7 @@ def limits_token(budget: ProcessBudget) -> str:
 
 
 def run_bounded(argv: Sequence[str], *, stdin: bytes, env: Mapping[str, str], budget: ProcessBudget,
-                self_limiting: bool = False) -> BoundedRun:
+                self_limiting: bool = False, confined: bool = False) -> BoundedRun:
     """Run ``argv`` (never through a shell) under ``budget``; raise ``BoundedRunError`` on any overrun.
 
     ``argv[0]`` must be an absolute path. Unless ``self_limiting`` (the program is the PADOS
@@ -173,6 +174,10 @@ def run_bounded(argv: Sequence[str], *, stdin: bytes, env: Mapping[str, str], bu
     binding workers do), the command is wrapped in the ``rlimit_exec`` launcher, and ``argv[0]`` must
     pass ``executable_refusal``. Refused before anything is spawned: a privileged process, an invalid
     exec target.
+
+    ``confined``: for everything that reads a document. On Windows the child also runs in an AppContainer of its own: no
+    network, and of the user's files only what it gets on stdin. Another program than the interpreter must then lie in a
+    copy of ``contained_program``. Without a container nothing runs. Linux has no such boundary here, and nothing changes.
     """
     if not argv or not os.path.isabs(argv[0]) or len(stdin) > budget.max_input_bytes + MAX_HEADER_BYTES:
         raise BoundedRunError(RunFailure.START_FAILED)
@@ -184,7 +189,7 @@ def run_bounded(argv: Sequence[str], *, stdin: bytes, env: Mapping[str, str], bu
             or (not self_limiting and rlimit_exec.executable_refusal(argv[0]) is not None)):
         raise BoundedRunError(RunFailure.EXECUTABLE_INVALID)
     if sys.platform == "win32":
-        run = _run_windows(argv, stdin, env, budget, interpreter=self_limiting)
+        run = _run_windows(argv, stdin, env, budget, interpreter=self_limiting, confined=confined)
     else:
         run = _run(list(argv) if self_limiting else launcher_argv(budget.limits, argv), stdin, dict(env), budget)
     if run.returncode == EXIT_LIMITS_REFUSED:
@@ -196,14 +201,36 @@ def run_bounded(argv: Sequence[str], *, stdin: bytes, env: Mapping[str, str], bu
     return run
 
 
+def readable_engine(executable: Path, folder: Path, names: Sequence[str], folders: Sequence[str]) -> tuple[Path, Path]:
+    """Windows: the copies of an engine and of the named files and folders of its data that a ``confined`` child can read.
+    They lie side by side."""
+    from pados.execution import contained_program
+
+    if rlimit_exec.executable_refusal(str(executable)) is not None:
+        raise BoundedRunError(RunFailure.EXECUTABLE_INVALID)
+    try:
+        return contained_program.engine(executable), contained_program.data(folder, names, folders)
+    except windows_job.ContainmentError:
+        raise BoundedRunError(RunFailure.ISOLATION_UNAVAILABLE) from None
+
+
 def _run_windows(argv: Sequence[str], stdin: bytes, env: Mapping[str, str], budget: ProcessBudget, *,
-                 interpreter: bool) -> BoundedRun:
+                 interpreter: bool, confined: bool) -> BoundedRun:
     """The Job Object runner; the parent applies every limit before the child's first instruction."""
-    command, environment = windows_job.interpreter_command(argv, env) if interpreter else (list(argv), dict(env))
-    run = windows_job.run_contained(
-        command, stdin=stdin, env=environment, limits=rlimit_exec.job_limits(budget.limits),
-        wall_seconds=budget.wall_seconds, max_stdout_bytes=budget.max_stdout_bytes,
-        max_stderr_bytes=budget.max_stderr_bytes, clock=_clock)
+    from pados.execution.app_container import boundary
+    from pados.execution.contained_program import with_repair
+
+    def once() -> windows_job.ContainedRun:
+        with boundary(argv, env, interpreter=interpreter, confined=confined) as (command, environment, launch):
+            return windows_job.run_contained(
+                command, stdin=stdin, env=environment, limits=rlimit_exec.job_limits(budget.limits),
+                wall_seconds=budget.wall_seconds, max_stdout_bytes=budget.max_stdout_bytes,
+                max_stderr_bytes=budget.max_stderr_bytes, clock=_clock, launch=launch)
+
+    try:
+        run = with_repair(once) if confined else once()
+    except windows_job.ContainmentError:
+        raise BoundedRunError(RunFailure.ISOLATION_UNAVAILABLE) from None
     if run.failure is not None:
         raise BoundedRunError(RunFailure(run.failure.value))
     return BoundedRun(run.returncode if run.returncode is not None else 1, run.stdout, run.stderr_bytes)

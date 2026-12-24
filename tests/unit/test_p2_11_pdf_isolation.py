@@ -21,7 +21,7 @@ import psutil
 import pytest
 from pypdf import PdfReader, PdfWriter
 
-from pados.execution import windows_job
+from pados.execution import app_container, windows_job
 from pados.corpus import pdf_isolation
 from pados.corpus import pdf as corpus_pdf
 from pados.corpus._pdf_parse_worker import WORKER_CODES
@@ -306,7 +306,7 @@ def test_unreadable_path_is_a_closed_code(tmp_path: Path) -> None:
 
 def test_worker_that_cannot_start_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
     if sys.platform == "win32":
-        monkeypatch.setattr(windows_job, "_spawn", lambda _argv, _env: None)
+        monkeypatch.setattr(app_container, "_launch", lambda *_: None)
     else:
         monkeypatch.setattr(pdf_isolation, "_start", lambda _budget: None)
     _assert_closed_failure(parse_pdf_bytes(text_pdf(["x"])), "PDF_ISOLATION_UNAVAILABLE")
@@ -319,6 +319,7 @@ def test_an_elevated_process_parses_nothing(monkeypatch: pytest.MonkeyPatch) -> 
 
     monkeypatch.setattr(windows_job, "elevated", lambda: True)
     monkeypatch.setattr(windows_job, "_spawn", never)
+    monkeypatch.setattr(app_container, "_launch", never)
     _assert_closed_failure(parse_pdf_bytes(text_pdf(["x"])), "PDF_ISOLATION_UNAVAILABLE")
 
 

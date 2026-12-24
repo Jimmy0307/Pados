@@ -17,8 +17,8 @@ PADOS interpreter verifies its own containment first (``self_contained``) and ex
 
 Differences from the POSIX runner, stated rather than hidden: threads and handles are not counted; kernel-mode
 CPU time is bounded only by the wall-clock deadline; a Low-integrity process can still READ what the user can
-read, can write to Low-labelled locations (``AppData\\LocalLow``) and has network access. Network isolation
-remains OWNER-NET.
+read, can write to Low-labelled locations (``AppData\\LocalLow``) and has network access. Document workers and Tesseract
+therefore start in an AppContainer as well (``app_container.one_run``), which takes all three away.
 
 Standard library only: the contained child imports this module before it parses anything.
 """
@@ -33,7 +33,10 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import IO, Any, Final
+from pathlib import Path
+from typing import IO, Any, Final, Protocol
+
+from pados.execution.write_limit import CHECK_SECONDS, wrote_too_much
 
 CREATE_SUSPENDED: Final = 0x00000004
 DETACHED_PROCESS: Final = 0x00000008  # no console, so no conhost.exe beside the child
@@ -46,10 +49,12 @@ _JOB_TIME, _ACTIVE_PROCESS, _JOB_MEMORY = 0x4, 0x8, 0x200
 _DIE_ON_UNHANDLED_EXCEPTION, _BREAKAWAY_OK, _SILENT_BREAKAWAY_OK, _KILL_ON_JOB_CLOSE = 0x400, 0x800, 0x1000, 0x2000
 _REQUIRED_FLAGS: Final = (_JOB_TIME | _ACTIVE_PROCESS | _JOB_MEMORY | _DIE_ON_UNHANDLED_EXCEPTION
                           | _KILL_ON_JOB_CLOSE)
-_EXTENDED_LIMIT: Final = 9
+_ACCOUNTING_AND_IO, _EXTENDED_LIMIT, _UI_LIMITS = 8, 9, 4
+# No clipboard, no handle of another program's windows, no change of the desktop, the display or the settings, no sign-out.
+_UI_ALL: Final = 0xFF
 _PROCESS_TERMINATE, _PROCESS_SET_QUOTA, _PROCESS_QUERY = 0x0001, 0x0100, 0x0400
 _TOKEN_QUERY, _TOKEN_ADJUST_DEFAULT = 0x0008, 0x0080
-_TOKEN_ELEVATION, _TOKEN_INTEGRITY_LEVEL = 20, 25
+_TOKEN_ELEVATION, _TOKEN_INTEGRITY_LEVEL, _TOKEN_IS_APP_CONTAINER = 20, 25, 29
 _SE_GROUP_INTEGRITY: Final = 0x20
 _TICKS_PER_SECOND: Final = 10_000_000
 _CHUNK: Final = 64 * 1024
@@ -112,6 +117,13 @@ class _ExtendedLimit(ctypes.Structure):
                 ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
 
 
+class _AccountingAndIo(ctypes.Structure):
+    """JOBOBJECT_BASIC_AND_IO_ACCOUNTING_INFORMATION."""
+
+    _fields_ = [("Times", ctypes.c_int64 * 4), ("Counts", ctypes.c_uint32 * 4), ("Operations", ctypes.c_uint64 * 3),
+                ("Read", ctypes.c_uint64), ("Written", ctypes.c_uint64), ("Other", ctypes.c_uint64)]
+
+
 class _SidAndAttributes(ctypes.Structure):
     _fields_ = [("Sid", ctypes.c_void_p), ("Attributes", ctypes.c_uint32)]
 
@@ -121,6 +133,29 @@ class _IntegritySid(ctypes.Structure):
 
     _fields_ = [("Revision", ctypes.c_uint8), ("SubAuthorityCount", ctypes.c_uint8),
                 ("Authority", ctypes.c_uint8 * 6), ("SubAuthority", ctypes.c_uint32)]
+
+
+class ContainedChild(Protocol):
+    """What the runner needs of a started, still suspended process (``subprocess.Popen`` has it)."""
+
+    pid: int
+    returncode: int | None
+    stdin: IO[bytes] | None
+    stdout: IO[bytes] | None
+    stderr: IO[bytes] | None
+
+    def kill(self) -> None: ...
+
+    def wait(self, timeout: float | None = None) -> int: ...
+
+
+@dataclass(frozen=True)
+class Launch:
+    """How to start a process, suspended and already in the given job, in a stronger boundary than this module's own, and
+    the only folder that it may write to."""
+
+    start: Callable[[Sequence[str], Mapping[str, str], int], ContainedChild | None]
+    folder: Path | None = None
 
 
 def _library(name: str) -> Any:
@@ -140,6 +175,7 @@ def _kernel32() -> Any:
         "AssignProcessToJobObject": (flag, [handle, handle]),
         "TerminateJobObject": (flag, [handle, dword]),
         "OpenProcess": (handle, [dword, flag, dword]),
+        "IsProcessInJob": (flag, [handle, handle, pointer]),
         "GetCurrentProcess": (handle, []),
         "CloseHandle": (flag, [handle]),
     }
@@ -202,6 +238,10 @@ class _Token:
     def elevated(self) -> bool:
         return bool(ctypes.c_uint32.from_buffer(self._read(_TOKEN_ELEVATION)).value)
 
+    def contained(self) -> bool:
+        """Whether it is the token of an AppContainer."""
+        return bool(ctypes.c_uint32.from_buffer(self._read(_TOKEN_IS_APP_CONTAINER)).value)
+
     def integrity(self) -> int:
         buffer = self._read(_TOKEN_INTEGRITY_LEVEL)
         label = _SidAndAttributes.from_buffer(buffer)
@@ -234,19 +274,31 @@ class ContainmentJob:
             if not self._kernel32.SetInformationJobObject(self._handle, _EXTENDED_LIMIT, ctypes.byref(info),
                                                           ctypes.sizeof(info)):
                 raise ContainmentError("JOB_LIMITS_REFUSED")
+            screen = ctypes.c_uint32(_UI_ALL)
+            if not self._kernel32.SetInformationJobObject(self._handle, _UI_LIMITS, ctypes.byref(screen), ctypes.sizeof(screen)):
+                raise ContainmentError("JOB_LIMITS_REFUSED")
             if not _holds(_query_limits(self._kernel32, self._handle), limits):
                 raise ContainmentError("JOB_LIMITS_NOT_APPLIED")
         except ContainmentError:
             self.close()
             raise
 
+    @property
+    def handle(self) -> int:
+        if not self._handle:
+            raise ContainmentError("JOB_CREATE_FAILED")
+        return self._handle
+
     def contain(self, pid: int) -> None:
-        """Put the suspended ``pid`` into the job and lower its token to Low integrity."""
+        """Put the suspended ``pid`` into the job, unless it was started in it, and lower its token to Low integrity."""
         process = self._kernel32.OpenProcess(_PROCESS_SET_QUOTA | _PROCESS_TERMINATE | _PROCESS_QUERY, 0, pid)
         if not process:
             raise ContainmentError("PROCESS_OPEN_FAILED")
         try:
-            if not self._kernel32.AssignProcessToJobObject(self._handle, process):
+            member = ctypes.c_int()
+            if not self._kernel32.IsProcessInJob(process, self._handle, ctypes.byref(member)):
+                raise ContainmentError("JOB_ASSIGN_FAILED")
+            if not member.value and not self._kernel32.AssignProcessToJobObject(self._handle, process):
                 raise ContainmentError("JOB_ASSIGN_FAILED")
             with _Token(process, _TOKEN_QUERY | _TOKEN_ADJUST_DEFAULT) as own:
                 own.lower_integrity(LOW_INTEGRITY_RID)
@@ -255,6 +307,13 @@ class ContainmentJob:
 
     def peak_memory(self) -> int:
         return int(_query_limits(self._kernel32, self._handle).PeakJobMemoryUsed)
+
+    def written(self) -> int:
+        """The bytes its processes wrote so far, pipes included."""
+        info = _AccountingAndIo()
+        if not self._kernel32.QueryInformationJobObject(self._handle, _ACCOUNTING_AND_IO, ctypes.byref(info), ctypes.sizeof(info), None):
+            raise ContainmentError("JOB_QUERY_FAILED")
+        return int(info.Written)
 
     def terminate(self) -> None:
         if self._handle:
@@ -332,7 +391,7 @@ def _system_environment(env: Mapping[str, str]) -> dict[str, str]:
     return {**env, "SYSTEMROOT": root} if root and "SYSTEMROOT" not in env else dict(env)
 
 
-def _spawn(argv: Sequence[str], env: Mapping[str, str]) -> subprocess.Popen[bytes] | None:
+def _spawn(argv: Sequence[str], env: Mapping[str, str]) -> ContainedChild | None:
     try:
         return subprocess.Popen(list(argv), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 shell=False, env=_system_environment(env), close_fds=True,
@@ -357,7 +416,7 @@ class _Streams:
     Windows pipes cannot be polled with ``selectors``. Every thread ends when the child does: the child is the
     only other holder of the pipe ends, and it is killed on every overrun."""
 
-    def __init__(self, proc: subprocess.Popen[bytes], stdin: bytes, max_stdout: int, max_stderr: int) -> None:
+    def __init__(self, proc: ContainedChild, stdin: bytes, max_stdout: int, max_stderr: int) -> None:
         assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
         self.stdout = bytearray()
         self.stderr_bytes = 0
@@ -409,15 +468,18 @@ class _Streams:
             self.overrun = self.overrun or overrun
             self._changed.notify_all()
 
-    def wait(self, remaining: Callable[[], float]) -> ContainedFailure | None:
-        """Until both outputs ended, one overran, or the deadline passed."""
-        with self._changed:
-            while self._draining and self.overrun is None:
+    def wait(self, remaining: Callable[[], float], overrun: Callable[[], bool]) -> ContainedFailure | None:
+        """Until both outputs ended, one overran, the program wrote too much elsewhere, or the deadline passed."""
+        while True:
+            with self._changed:
+                if not self._draining or self.overrun is not None:
+                    return self.overrun
                 left = remaining()
                 if left <= 0:
                     return ContainedFailure.TIMEOUT
-                self._changed.wait(left)
-            return self.overrun
+                self._changed.wait(min(left, CHECK_SECONDS))
+            if overrun():
+                return ContainedFailure.STDOUT_LIMIT
 
     def close(self) -> None:
         for stream, thread in self._pairs:
@@ -431,8 +493,10 @@ class _Streams:
 
 def run_contained(argv: Sequence[str], *, stdin: bytes, env: Mapping[str, str], limits: JobLimits,
                   wall_seconds: float, max_stdout_bytes: int, max_stderr_bytes: int,
-                  clock: Callable[[], float] = time.monotonic) -> ContainedRun:
+                  clock: Callable[[], float] = time.monotonic, launch: Launch | None = None) -> ContainedRun:
     """Run ``argv`` (absolute program, never a shell) contained; every bound yields a closed failure.
+
+    ``launch`` starts the process in a stronger boundary than this module's own (``app_container.one_run``).
 
     The deadline starts before the job and the process are created, so startup counts against it."""
     deadline = clock() + wall_seconds
@@ -443,15 +507,18 @@ def run_contained(argv: Sequence[str], *, stdin: bytes, env: Mapping[str, str], 
     except ContainmentError:
         return ContainedRun(ContainedFailure.ISOLATION_UNAVAILABLE, None, b"", 0)
     try:
-        proc = _spawn(argv, env)
+        proc = launch.start(argv, env, job.handle) if launch else _spawn(argv, env)
         if proc is None:
             return ContainedRun(ContainedFailure.START_FAILED, None, b"", 0)
-        return _supervise(proc, job, stdin, lambda: deadline - clock(), max_stdout_bytes, max_stderr_bytes)
+        return _supervise(proc, job, stdin, lambda: deadline - clock(), max_stdout_bytes, max_stderr_bytes,
+                          launch.folder if launch else None)
+    except ContainmentError:  # from ``launch``: nothing ran
+        return ContainedRun(ContainedFailure.ISOLATION_UNAVAILABLE, None, b"", 0)
     finally:
         job.close()
 
 
-def _abandon(proc: subprocess.Popen[bytes], failure: ContainedFailure) -> ContainedRun:
+def _abandon(proc: ContainedChild, failure: ContainedFailure) -> ContainedRun:
     """End a child that never ran (still suspended) and release its pipes."""
     proc.kill()
     try:
@@ -464,8 +531,8 @@ def _abandon(proc: subprocess.Popen[bytes], failure: ContainedFailure) -> Contai
     return ContainedRun(failure, None, b"", 0)
 
 
-def _supervise(proc: subprocess.Popen[bytes], job: ContainmentJob, stdin: bytes, remaining: Callable[[], float],
-               max_stdout: int, max_stderr: int) -> ContainedRun:
+def _supervise(proc: ContainedChild, job: ContainmentJob, stdin: bytes, remaining: Callable[[], float],
+               max_stdout: int, max_stderr: int, folder: Path | None) -> ContainedRun:
     try:
         job.contain(proc.pid)
         if remaining() <= 0:
@@ -479,7 +546,7 @@ def _supervise(proc: subprocess.Popen[bytes], job: ContainmentJob, stdin: bytes,
     streams = _Streams(proc, stdin, max_stdout, max_stderr)
     failure: ContainedFailure | None = None
     try:
-        failure = streams.wait(remaining)
+        failure = streams.wait(remaining, lambda: wrote_too_much(job.written() - len(streams.stdout) - streams.stderr_bytes, folder))
         if failure is None:
             try:
                 proc.wait(timeout=max(0.0, remaining()))

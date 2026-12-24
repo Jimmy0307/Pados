@@ -1,0 +1,122 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""The person's screen, windows and clipboard, and the disk, as a taken-over worker would try them on Windows.
+
+The tries tell only yes or no. What is on the screen or in the clipboard of the person is never read out."""
+from __future__ import annotations
+
+import ctypes
+import json
+import runpy
+import subprocess
+import sys
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+from pados.execution import app_container, container_leftovers, windows_job
+from pados.execution.bounded_process import MIB, BoundedRunError, ProcessBudget, RunFailure, limits_token, run_bounded
+
+pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows AppContainer")
+BUDGET = ProcessBudget(wall_seconds=60.0, cpu_seconds=30, memory_bytes=512 * MIB)
+TRIES = str(runpy.run_path(str(Path(__file__).with_name("screen_tries.py")))["TRIES"])
+
+
+def _run(code: str) -> bytes:
+    done = run_bounded([sys.executable, "-I", "-B", "-c", code, limits_token(BUDGET)], stdin=b"", env={}, budget=BUDGET,
+                       self_limiting=True, confined=True)
+    assert done.returncode == 0, done
+    return done.stdout
+
+
+def test_a_worker_sees_no_screen_no_window_and_no_clipboard_and_finds_no_way_back() -> None:
+    assert [name for name, reached in json.loads(_run(TRIES)).items() if reached] == []
+
+
+def test_a_program_that_windows_can_not_load_shows_no_window() -> None:
+    """A window on a desktop that nobody sees would hold the run until its time is over."""
+    assert int(_run("import ctypes; print(ctypes.windll.kernel32.GetErrorMode())")) & 0x8003 == 0x8003
+
+
+def test_the_same_tries_succeed_outside() -> None:
+    """Otherwise the test above would prove nothing. A computer without a person at it shows no screen to compare with."""
+    found = json.loads(subprocess.run([sys.executable, "-c", TRIES], capture_output=True, check=True).stdout)
+    if not found["screen"]:
+        pytest.skip("nobody is signed in at a screen")
+    assert found["display"] and found["default desktop"] and found["station"]
+
+
+@pytest.mark.parametrize("way", ["written", "mapped", "odd name", "closed folder", "many"])
+def test_a_worker_can_not_fill_the_disk(way: str) -> None:
+    code = f"""
+import mmap, os, time
+folder = os.path.join(os.environ["LOCALAPPDATA"], "Temp") if os.path.isdir(os.path.join(os.environ["LOCALAPPDATA"], "Temp")) else os.environ["LOCALAPPDATA"]
+way = {way!r}
+if way == "written":
+    with open(os.path.join(folder, "x"), "wb", 0) as out:
+        for _ in range(600): out.write(bytes({MIB}))
+elif way == "mapped":
+    with open(os.path.join(folder, "x"), "w+b") as out: mmap.mmap(out.fileno(), 600 * {MIB})[-1] = 1
+elif way == "odd name":  # a usual path can not name it
+    with open("\\\\\\\\?\\\\" + os.path.join(folder, "x."), "w+b") as out: mmap.mmap(out.fileno(), 600 * {MIB})[-1] = 1
+elif way == "closed folder":
+    import ctypes
+    closed = os.path.join(folder, "closed"); os.mkdir(closed)
+    out = open(os.path.join(closed, "x"), "w+b")
+    nobody = (ctypes.c_ubyte * 8)(2, 0, 8, 0, 0, 0, 0, 0)  # an access list without an entry
+    assert not ctypes.WinDLL("advapi32").SetNamedSecurityInfoW(ctypes.c_wchar_p(closed), 1, ctypes.c_uint32(0x80000004), None, None, nobody, None)
+    mmap.mmap(out.fileno(), 600 * {MIB})[-1] = 1
+else:
+    for number in range(3000): open(os.path.join(folder, str(number)), "w").close()
+time.sleep(20)
+"""
+    with pytest.raises(BoundedRunError) as told:
+        _run(code)
+    assert told.value.reason is RunFailure.STDOUT_LIMIT
+
+
+def test_a_worker_may_write_what_a_picture_needs() -> None:
+    code = f"import os; open(os.path.join(os.environ['LOCALAPPDATA'], 'x'), 'wb').write(bytes(60 * {MIB})); print('ok', end='')"
+    assert _run(code) == b"ok"
+
+
+def test_what_a_killed_pados_left_of_a_document_goes_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    killed, running = (f"pados.document.{uuid4().hex[:16]}" for _ in range(2))
+    for name in (killed, running):
+        app_container.register(name, "PADOS test")
+    try:
+        with container_leftovers.held(running):
+            app_container._CLEARED.clear()
+            app_container.clear_leftovers()  # what a start of the server does
+            left = container_leftovers.registered()
+            assert killed not in left and running in left
+    finally:
+        for name in (killed, running):
+            app_container.unregister(name)
+
+
+def test_a_run_marks_its_container(monkeypatch: pytest.MonkeyPatch) -> None:
+    marked: list[bool] = []
+    real = app_container.register
+    monkeypatch.setattr(app_container, "register",
+                        lambda name, text: (marked.append(container_leftovers.in_use(name)), real(name, text))[1])
+    _run("pass")
+    assert marked == [True]
+
+
+def test_a_worker_is_in_its_job_from_its_creation(monkeypatch: pytest.MonkeyPatch) -> None:
+    """So nothing is left when PADOS is killed between the two."""
+    seen: list[int] = []
+    real = windows_job.ContainmentJob.contain
+
+    def contain(job: windows_job.ContainmentJob, pid: int) -> None:
+        kernel, member = windows_job._kernel32(), ctypes.c_int()
+        process = kernel.OpenProcess(0x400, 0, pid)
+        kernel.IsProcessInJob(process, job.handle, ctypes.byref(member))
+        kernel.CloseHandle(process)
+        seen.append(member.value)
+        real(job, pid)
+
+    monkeypatch.setattr(windows_job.ContainmentJob, "contain", contain)
+    _run("pass")
+    assert seen == [1]

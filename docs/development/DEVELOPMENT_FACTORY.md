@@ -179,7 +179,7 @@ continues from the last checkpoint.
 | Agent → computer | All tools switched off; empty start directory; fixed list of environment variables | Codex's tool list is read from a real request to a local recorder before each run; Claude Code's from its start event on every call. An answer during which a tool was used stops the run |
 | Agent → repository | Only text answers; paths are validated for every system, `.git` in any spelling is refused | `safe_path`, `Repository.candidate` |
 | Git → host | No hooks, file-system monitor, filters, text conversion, external diff, or user and system configuration | Regression tests plant all of them |
-| Check → files and network | Windows: AppContainer without capabilities. Linux: user, mount, PID, network, IPC and UTS namespaces with a new root, and a system-call filter | `Sandbox.verify` tries to read the real repository and the run's records, to write beside its tree, to connect, and to see the environment. The run refuses to start if anything succeeds |
+| Check → files and network | Windows: AppContainer without capabilities, on a window station without the person's screen, windows or clipboard. Linux: user, mount, PID, network, IPC and UTS namespaces with a new root, and a system-call filter | `Sandbox.verify` tries to read the real repository and the run's records, to write beside its tree, to connect, and to see the environment. The run refuses to start if anything succeeds |
 | Check → resources | Windows: Job Object. Linux: systemd scope (cgroup v2) | Memory, processes and processor share for the whole tree; every process ends with the check |
 | Export = candidate | Each file is hashed again from the disk and compared with the tree; extra, missing, linked or changed files are refused | Tree id and SHA-256 manifest are in the evidence of every check and review |
 
@@ -194,6 +194,9 @@ separate mechanism with its own test.
   switched-off tools and checks that they do; it does not confine the programs.
 - Checks have no network, so they cannot install packages. The Python environment is copied once per interpreter and
   must already contain what they need.
+- On Windows a check can read the user's part of the registry: the environment variables of the account and settings of
+  programs. Windows opens them to every container. A check has no network, but its output goes to the agents when it fails.
+  Keep no access key in an environment variable of the account.
 - The sandboxes share the operating system's kernel; a kernel vulnerability is outside their protection.
 - Linux needs a systemd user session and unprivileged user namespaces. Without them the run refuses to start.
 - A reviewer model can miss a defect. The review is evidence for the person who reads the branch, not acceptance.
