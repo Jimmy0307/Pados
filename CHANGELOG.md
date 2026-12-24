@@ -10,8 +10,11 @@
 - Original files can be kept for each project (off by default). A quotation then opens at its place in the PDF or text. Kept
   files are in the backup and on the storage page, respect the storage budget, and go with the last version that needs them.
 - Review dates with a "Needs review" filter, search by title, and removal of old versions that nothing refers to, after a preview.
+  The search for references is repeated under locks; a change since the preview removes nothing.
+- A changed file never ignores a stricter level that was chosen for the import: a person raises the document or keeps its level.
 - The old corpus page leads to Knowledge. Documents that belong to no project can be added to one, with a level you choose.
-- **Memory** page: search by meaning with the installed local model, joined with the word search.
+- **Memory** page: search by meaning with the installed local model, joined with the word search. A vector goes when the text
+  of its memory changes or the memory is deleted.
 - Relationships: both documents are found by title instead of from the first 100. The Obsidian export has a project map
   (`Project map.canvas`, JSON Canvas 1.0).
 - Migrations `20261224_library_corpus` (corpus) and `20261224_library_memory` (operational), both additive. **The corpus

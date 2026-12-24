@@ -144,8 +144,8 @@ NOT_LIVE_VALIDATED.**
 - **Reindex** (one document or the project) adds only the missing embeddings. Running it again changes nothing, and a
   stopped run goes on where it was. A search during a long run waits for a few passages, not for the run.
 - An import has at most three automatic attempts for passing problems. After that, the page shows the reason and
-  **Retry** if a new attempt can help. A job that stopped with the server becomes `KNOWLEDGE_INTERRUPTED` after three
-  minutes. A project has at most 20 open jobs.
+  **Retry** if a new attempt can help. A job whose program ended (the server, or the command below)
+  becomes `KNOWLEDGE_INTERRUPTED` after three minutes; a job that only waits is kept alive by its program. A project has at most 20 open jobs.
 - PADOS works on a private copy, which it deletes when the job ends or can no longer be retried. Your own file is never
   changed or deleted.
 
@@ -168,15 +168,21 @@ digests with this project and shows a list before anything is sent:
 - Every file has its own result. If the connection is lost, choose **Continue**. If the page was closed, choose the folder again.
 - A folder is remembered by its name, for each project. Two different folders with one name need two names: change the name
   in the preview.
-- The level applies to new documents. A changed file keeps the level of its document.
+- The level applies to new documents. A changed file keeps the level of its document. If you choose a level that is stricter
+  than such a document has, the page names those files and asks: raise the documents (with all their versions), or keep their
+  level. Nothing is sent before you decide.
 
 At a terminal, for a path that you type (it asks after the preview; `--yes` does not ask, `--json` prints one object):
 
 ```
 pados knowledge import-folder <path> --project <project id> [--name NAME] [--level INTERNAL]
+    [--lower-documents refuse|keep|raise]
 ```
 
-It does not follow links. A folder that was imported on the page under the same name is recognised.
+It does not follow links or junctions. A folder that was imported on the page under the same name is recognised.
+`--lower-documents` is the same decision as on the page; without it such a file is refused
+(`KNOWLEDGE_CLASSIFICATION_CONFLICT`). A file that changes between the preview and its import is refused too
+(`KNOWLEDGE_FILE_CHANGED`); run the command again. The command and the server can work at the same time.
 
 ## Original files
 
@@ -204,6 +210,15 @@ are already there.
   memory. PADOS searches all text of its own databases, the stored results and the evidence of jobs for the evidence ids, the
   file digest and the document with its version number. If that search fails or takes longer than a minute, nothing is removed (`KNOWLEDGE_REFERENCES_UNKNOWN`).
   A mention that exists only outside PADOS, for example in a file you exported, is not found.
+  - The file digest counts only in records and files of this project. Another project that holds the same file is not shown
+    here, and it loses nothing: its versions, text and kept files stay until its own last reference goes. A digest in a
+    record that belongs to no project, such as the audit log, does not keep a version either.
+  - PADOS searches again when the versions are locked. If anything changed since the preview, nothing is removed
+    (`KNOWLEDGE_PREVIEW_STALE`). If an import holds the same content for more than 15 seconds, it answers
+    `KNOWLEDGE_DOCUMENT_BUSY`.
+  - One gap stays: answers and results are in another database than the documents, and in files. A reference that is written
+    in the short time after the second search and before the removal is stored can then name a version that is gone. To
+    exclude this, remove old versions while no chat or task runs.
 
 ## The older import page
 
@@ -238,6 +253,8 @@ their staged copy under the artifact root.
 | `KNOWLEDGE_FORMAT_UNSUPPORTED`, `KNOWLEDGE_CONTENT_MISMATCH` | Save the file in a supported format, with the right extension |
 | `KNOWLEDGE_FILE_TOO_LARGE`, `KNOWLEDGE_EXPANSION_LIMIT` | Split the file |
 | `KNOWLEDGE_FILE_MALFORMED`, `KNOWLEDGE_XML_REFUSED`, `KNOWLEDGE_ENCODING_UNSUPPORTED` | Open it in its program and save it again |
+| `KNOWLEDGE_FILE_CHANGED` | The file is not the one of the preview any more: compare the folder again |
+| `KNOWLEDGE_CLASSIFICATION_CONFLICT` | Raise the level of the document first, or import with the document's level |
 | `KNOWLEDGE_FOLDER_TOO_LARGE`, `KNOWLEDGE_FOLDER_NAME_INVALID` | Choose a folder inside it, or another name |
 | `KNOWLEDGE_ORIGINAL_NOT_KEPT` | See "Original files" |
 | `KNOWLEDGE_NO_TEXT`, `KNOWLEDGE_PDF_ENCRYPTED` | Use a file with text, or remove the encryption |
