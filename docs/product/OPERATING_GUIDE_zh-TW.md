@@ -19,8 +19,8 @@ FINAL VALIDATION 一節。
 讓 `PADOS-First-Dogfood` 使用 AI 還缺哪些步驟：[DOGFOOD_AI_ENABLEMENT_zh-TW.md](DOGFOOD_AI_ENABLEMENT_zh-TW.md)。
 
 整體狀態：**production NOT_READY**。這是本機、單人、受監督的工具，不是多人或對外服務。
-Microsoft Entra ID / Google 單一登入與企業 AI 閘道都是 **NOT_LIVE_VALIDATED**；Windows Hello 與 Windows SID 綁定是
-**NOT_IMPLEMENTED**。
+Microsoft Entra ID / Google 單一登入與企業 AI 閘道都是 **NOT_LIVE_VALIDATED**。Windows Hello 可以當作接受結果的安全金鑰，但不能用來登入；
+用 Windows Hello 登入與 Windows SID 綁定是 **NOT_IMPLEMENTED**。
 
 三條不變的規則，貫穿整本手冊：
 
@@ -137,7 +137,8 @@ token 只用於那一次要求，不會保留。配對碼只適用於這台電�
 
 單一登入（SSO，Entra ID／Google）：只有在設定了 `PADOS_IDENTITY_OIDC_CONFIG` 時，**This browser & devices** 才會出現
 **單一登入 (SSO)** 區塊。它從未對真實租戶驗證過（**NOT_LIVE_VALIDATED**），請勿用於正式環境；設定方式見
-[../identity/OIDC_SETUP.md](../identity/OIDC_SETUP.md)。Windows Hello 與 Windows SID 綁定：**NOT_IMPLEMENTED**。
+[../identity/OIDC_SETUP.md](../identity/OIDC_SETUP.md)。用 Windows Hello 登入與 Windows SID 綁定：**NOT_IMPLEMENTED**
+（Windows Hello 可以當作接受結果的安全金鑰）。
 
 ---
 

@@ -12,6 +12,8 @@
 - `pados factory issue NUMBER`: a plan draft of the development factory from one GitHub issue of the project. The issue's text is quoted
   as somebody else's, cut to a size and cleaned of invisible characters; a person writes the task and approves the plan as before.
   Tested with a stand-in for `gh`, not against GitHub (NOT_LIVE_VALIDATED).
+- The security documents say what is true now: https to other computers is required and pinned, an old check is not shown as online, and
+  Windows Hello is a key that accepts results but not a way to sign in.
 
 ### Checks of a project, Python outline, long plans
 
