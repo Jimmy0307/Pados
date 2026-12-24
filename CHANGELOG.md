@@ -19,6 +19,12 @@
   added with a join code (`pados node list` names the others), an old check is not shown as online, and
   Windows Hello is a key that accepts results but not a way to sign in.
 
+### Work on another device while the database is away
+
+- **Fixed:** when the database of PADOS did not answer for a moment while a device worked, the step failed with a code that says nothing (`e3q8`), and
+  the job went on alone on the device. PADOS now asks again, as long as it waits for a lost device. Until the permission can be read,
+  nothing is sent and no answer is taken. When the database stays away, the job is ended on the device and the step fails with `DATABASE_UNAVAILABLE`.
+
 ### Drawings (DXF)
 
 - **Import a DXF drawing** into a project. Its texts, attributes, overridden dimensions and the names of its layers and blocks are found by the

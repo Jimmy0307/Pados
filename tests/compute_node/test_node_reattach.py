@@ -9,8 +9,9 @@ import httpx
 import pytest
 from node_support import DEV_MODEL_ID, ENDPOINT, PROJECT, Node, auth, make_node, node_config, resolver
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import OperationalError
 
-from pados.compute_node.attachment import CANCELLED
+from pados.compute_node.attachment import CANCELLED, RECORDS_AWAY
 from pados.compute_node.backends import DeterministicBackend
 from pados.compute_node.dispatch import DispatchState, DispatchStore, TrackedDispatch, new_dispatch, stable_request_id
 from pados.compute_node.failures import NodeExecutionError
@@ -46,9 +47,10 @@ class FlakyClient:
 
 
 def _execute(node: Node, tmp_path: Path, cut: Callable[[str, str], str | None], *, reattach: float = 5.0,
-             **options: Any) -> NodeExecution:
+             allowed: Callable[..., object] = lambda *_: None, **options: Any) -> NodeExecution:
     provider = LocalInferenceProvider(node.registry(tmp_path), resolver=resolver(), poll_interval=0.01,
-                                      http=lambda _: FlakyClient(node, cut), reattach_seconds=reattach)
+                                      http=lambda _: FlakyClient(node, cut), reattach_seconds=reattach,
+                                      allowed=allowed)
     route = provider.route(RouteIntent(NodeCapability.LOCAL_INFERENCE, DataClassification.INTERNAL, PROJECT))
     return provider.execute(route, run_id="r", work_package_id="w", inputs=REQUEST["inputs"], output_path="out.txt",
                             allowed_paths=("out.txt",), timeout_seconds=5, **options)
@@ -164,3 +166,63 @@ def test_a_stranger_is_refused_before_the_body_is_read(node: Node) -> None:
     assert node.client.get("/openapi.json", headers=auth()).status_code == 404
     big = {**auth(), "content-length": str(64 * 1024 * 1024)}
     assert node.client.post("/execute", content=b"{}", headers=big).status_code == 413
+
+
+class _Away:
+    """The answer of the database here: it is away for the first ``times`` questions after ``quiet`` good ones."""
+
+    def __init__(self, times: int, *, quiet: int = 2) -> None:
+        self.left, self.quiet, self.asked = times, quiet, 0
+
+    def __call__(self, *_: object) -> bool:
+        self.asked += 1
+        if self.asked > self.quiet and self.left > 0:
+            self.left -= 1
+            raise OperationalError("SELECT 1", {}, Exception("connection refused"))
+        return False
+
+
+def _holding(tmp_path: Path, held: _Held) -> Node:
+    runtime = NodeRuntime(node_config(tmp_path), resolver=resolver(), backends={"deterministic": held})
+    return Node(runtime, TestClient(create_node_app(runtime), base_url=ENDPOINT))
+
+
+def _watched(tmp_path: Path, node: Node, cancelled: Callable[[], bool]) -> TrackedDispatch:
+    item = new_dispatch(work_id="j", request_id="work:1", node_id=node.node_id, node_name="n", model_id=DEV_MODEL_ID,
+                        project_id=PROJECT)
+    return TrackedDispatch(DispatchStore(tmp_path / "pados-state"), item, cancelled=cancelled)
+
+
+@pytest.mark.parametrize("asks", ["permission", "cancellation"])
+def test_the_database_is_away_for_a_moment_and_the_job_goes_on(tmp_path: Path, asks: str) -> None:
+    held, away = _Held(), _Away(3, quiet=0 if asks == "cancellation" else 2)
+    node = _holding(tmp_path, held)
+    threading.Timer(0.3, held.release.set).start()
+    options: dict[str, Any] = {"allowed": away} if asks == "permission" else {"watch": _watched(tmp_path, node, away)}
+    execution = _execute(node, tmp_path, lambda *_: None, request_id="work:1", **options)
+    assert execution.artifact_bytes and away.left == 0 and len(node.runtime.jobs._jobs) == 1
+    node.runtime.jobs.shutdown()
+
+
+def test_nothing_is_sent_while_the_permission_can_not_be_read(node: Node, tmp_path: Path) -> None:
+    sent: list[str] = []
+
+    def wire(method: str, path: str) -> None:
+        if path == "/execute":
+            sent.append(method)
+
+    with pytest.raises(NodeExecutionError, match=RECORDS_AWAY):
+        _execute(node, tmp_path, wire, reattach=0.2, request_id="work:1", allowed=_Away(10_000, quiet=0))
+    assert sent == [] and not node.runtime.jobs._jobs
+
+
+def test_a_database_that_stays_away_ends_the_job_on_the_device(tmp_path: Path) -> None:
+    held = _Held()
+    node = _holding(tmp_path, held)
+    with pytest.raises(NodeExecutionError) as failed:
+        _execute(node, tmp_path, lambda *_: None, reattach=0.2, request_id="work:1", allowed=_Away(10_000))
+    assert failed.value.code == RECORDS_AWAY and failed.value.retryable
+    job, = node.runtime.jobs._jobs.values()
+    held.release.set()
+    node.runtime.jobs.shutdown()
+    assert job.state == "CANCELLED"

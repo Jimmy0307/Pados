@@ -44,7 +44,7 @@ from pados.memory.related import related_to
 from pados.memory.retrieval import RetrievalRequest
 from pados.memory.security import assert_memory_content, assert_no_secret
 from pados.memory.task_query import task_query
-from pados.operability.context import operation_scope, trace_fields
+from pados.operability.context import failure_code, operation_scope, trace_fields
 from pados.operability.metrics import METRICS
 from pados.operability.resilience import DeadlineExceeded, capped_timeout
 from pados.operability.stop_signal import POLL_SECONDS, StepStopped, is_watched, raise_if_stopped
@@ -975,7 +975,7 @@ def _execute_model_if_requested(
         )
     except Exception as exc:  # noqa: BLE001 - persist a bounded failure instead of propagating
         failed = dict(job)
-        code = str(getattr(exc, "code", "MODEL_EXECUTOR_FAILED"))
+        code = failure_code(exc, "MODEL_EXECUTOR_FAILED")
         failed.update(
             status="FAILED",
             error_code=code,
@@ -1047,7 +1047,7 @@ def _plan_model_call(
     except Exception as exc:  # noqa: BLE001 - model execution never aborts the loop transaction
         return {
             "status": "FAILED",
-            "error_code": str(getattr(exc, "code", "MODEL_PROVIDER_INITIALIZATION_FAILED")),
+            "error_code": failure_code(exc, "MODEL_PROVIDER_INITIALIZATION_FAILED"),
             "validation_status": "FAILED",
             "usage_metadata": {"measured_execution": None},
             "result_summary": "Measured provider initialization failed.",
@@ -1099,7 +1099,7 @@ def _call_model(call: _ModelCall, *, job: Mapping[str, Any], handoff_path: Path,
                 "usage_metadata": {"measured_execution": getattr(provider, "last_evidence", None)},
                 "result_summary": "Measured model call refused during execution."}
     except Exception as exc:  # noqa: BLE001 - provider errors become terminal job evidence
-        return {"status": "FAILED", "error_code": str(getattr(exc, "code", "MODEL_PROVIDER_FAILED")),
+        return {"status": "FAILED", "error_code": failure_code(exc, "MODEL_PROVIDER_FAILED"),
                 "validation_status": "FAILED",
                 "usage_metadata": {"measured_execution": getattr(provider, "last_evidence", None)},
                 "result_summary": "Measured model call failed."}

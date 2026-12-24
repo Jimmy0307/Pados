@@ -6,14 +6,18 @@ a lost connection the same request is simply asked again: sending it twice canno
 for a node that stopped answering is bounded for the whole job (``reattach_seconds``).
 
 Before each call to the node ``allowed`` is asked whether the node may still have the work. When it may not, the job is
-ended there and nothing more is sent.
+ended there and nothing more is sent. While our own records can not be read, nothing is sent and no answer is taken: the
+question is asked again, within the same bound as a lost connection, and then the job is ended on the node.
 """
 from __future__ import annotations
 
+import contextlib
 import re
 import time
 from collections.abc import Callable
 from typing import Any, Protocol
+
+from sqlalchemy.exc import InterfaceError, OperationalError
 
 from pados.compute_node.failures import NodeExecutionError, NotAllowed, failure_evidence
 from pados.compute_node.job_record import checked_record
@@ -23,6 +27,7 @@ OPEN_STATES = frozenset({"QUEUED", "RUNNING"})
 CONNECTION_LOST = frozenset({"NODE_OFFLINE", "NODE_TIMEOUT"})
 MAX_RETRY_PAUSE_SECONDS = 2.0
 CANCELLED = "JOB_CANCELLED_BY_OWNER"
+RECORDS_AWAY = "DATABASE_UNAVAILABLE"  # our own records can not be read: neither the permission nor a cancellation is known
 
 
 _JOB_ID = re.compile(r"[A-Za-z0-9-]{1,80}")
@@ -88,9 +93,7 @@ class JobAttachment:
         job_id = self._job_id = _identifier(record.get("job_id"), _JOB_ID)
         self._watch.running(record)
         while record.get("state") in OPEN_STATES:
-            if self._watch.cancel_requested():
-                self.stop()
-                raise NodeExecutionError(CANCELLED, failure=failure_evidence(self._request, record, "CANCELLED", CANCELLED))
+            self._stop_if_cancelled(record)
             if time.monotonic() > self._deadline:
                 self.stop()
                 raise NodeExecutionError("JOB_TIMED_OUT", retryable=True, failure=failure_evidence(
@@ -131,11 +134,46 @@ class JobAttachment:
     def check(self, record: dict[str, Any] | None) -> None:
         """Raises ``NotAllowed`` after ending the job on the node, when it may no longer have this work."""
         try:
-            self._allowed()
+            self._read(self._allowed, record)
         except NotAllowed as exc:
             self.stop()
             raise NotAllowed(exc.code, failure=failure_evidence(
                 self._request, record, "PERMISSION_WITHDRAWN", exc.code)) from None
+
+    def _stop_if_cancelled(self, record: dict[str, Any] | None) -> None:
+        if self._read(self._watch.cancel_requested, record):
+            self.stop()
+            raise NodeExecutionError(CANCELLED, failure=failure_evidence(self._request, record, "CANCELLED", CANCELLED))
+
+    def _read[T](self, ask: Callable[[], T], record: dict[str, Any] | None) -> T:
+        """The answer of our own records, also when the database is away for a moment."""
+        lost_at: float | None = None
+        pause = max(self._poll, 0.05)
+        while True:
+            try:
+                answer = ask()
+            except (OperationalError, InterfaceError):
+                now = time.monotonic()
+                lost_at = now if lost_at is None else lost_at
+                if self._waited + now - lost_at >= self._reattach:
+                    self.stop()
+                    raise NodeExecutionError(RECORDS_AWAY, retryable=True, failure=failure_evidence(
+                        self._request, record, RECORDS_AWAY, RECORDS_AWAY)) from None
+                with contextlib.suppress(OperationalError, InterfaceError):
+                    if self._watch.cancel_requested():  # the end of this server is known without the database
+                        self.stop()
+                        raise NodeExecutionError(CANCELLED, failure=failure_evidence(
+                            self._request, record, "CANCELLED", CANCELLED)) from None
+                time.sleep(pause)
+                pause = min(pause * 2, MAX_RETRY_PAUSE_SECONDS)
+                continue
+            if lost_at is not None:
+                self._add_wait(time.monotonic() - lost_at)
+            return answer
+
+    def _add_wait(self, gap: float) -> None:
+        self._waited += gap
+        self._deadline += gap  # time without a connection is not running time
 
     def _answered[T](self, call: Callable[[], T], record: dict[str, Any] | None) -> T:
         lost_at: float | None = None
@@ -150,16 +188,14 @@ class JobAttachment:
                 if exc.code not in CONNECTION_LOST or self._waited + now - lost_at >= self._reattach:
                     raise self._refused(exc, record) from None
                 self._watch.waiting_for_device(exc.code)
-                if self._watch.cancel_requested():
+                if self._read(self._watch.cancel_requested, record):
                     raise NodeExecutionError(CANCELLED, failure=failure_evidence(
                         self._request, record, "CANCELLED", CANCELLED)) from None
                 time.sleep(pause)
                 pause = min(pause * 2, MAX_RETRY_PAUSE_SECONDS)
                 continue
             if lost_at is not None:
-                gap = time.monotonic() - lost_at
-                self._waited += gap
-                self._deadline += gap  # time without a connection is not running time
+                self._add_wait(time.monotonic() - lost_at)
                 if isinstance(answer, dict):
                     self._watch.running(answer)
             return answer

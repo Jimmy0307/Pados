@@ -24,6 +24,7 @@ from dataclasses import dataclass, replace
 from uuid import uuid4
 
 import structlog
+from sqlalchemy.exc import InterfaceError, OperationalError, SQLAlchemyError
 
 REQUEST_ID_HEADER = "X-Request-ID"
 CORRELATION_ID_HEADER = "X-Correlation-ID"
@@ -145,6 +146,14 @@ def operation_scope(component: str, *, project_id: str | None = None, run_id: st
     scoped = replace(current, component=component, span_id=new_span_id() if current.trace_id else None).scoped(project_id=project_id, run_id=run_id, job_id=job_id)
     with bind_context(scoped) as bound:
         yield bound
+
+
+def failure_code(exc: BaseException, default: str) -> str:
+    """The code of a failure that a person may see. An exception of SQLAlchemy has a ``code``, too, which names a page of
+    its manual (``e3q8``) and says nothing here."""
+    if isinstance(exc, (OperationalError, InterfaceError)):
+        return "DATABASE_UNAVAILABLE"
+    return default if isinstance(exc, SQLAlchemyError) else str(getattr(exc, "code", default))
 
 
 def error_code_of(exc: BaseException) -> str:
