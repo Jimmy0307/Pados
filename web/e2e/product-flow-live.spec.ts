@@ -62,12 +62,13 @@ test.describe("live product work loop", () => {
     });
 
     // Pair this browser (the session is the only credential from here on).
-    const navigations: string[] = [];
-    page.on("framenavigated", (frame) => { if (frame === page.mainFrame()) navigations.push(frame.url()); });
+    // A page of the Control Center changes the address after "#"; only a new document would be a reload.
+    let documents = 0;
+    page.on("domcontentloaded", () => { documents += 1; });
     await page.goto("/operator.html");
     await page.getByRole("button", { name: "Control Center" }).click();
     await pairBrowser(page, "Playwright product flow");
-    expect(navigations, "the page was reloaded or navigated while pairing").toHaveLength(1);
+    expect(documents, "the page was reloaded or navigated while pairing").toBe(1);
 
     // 建立專案: a name and a description, no path, no id.
     await expect(page.getByTestId("project-list")).toBeVisible();
@@ -91,7 +92,7 @@ test.describe("live product work loop", () => {
     // 要求檢查 → 檢視計畫 (deterministic, no AI) → 核准 → the TaskLoop runs.
     await runCheck(page);
     await expect(page.getByTestId("work-plan")).toContainText("markdown_reference_check");
-    await expect(page.getByTestId("work-plan")).toContainText("LOW");
+    await expect(page.getByTestId("work-plan").locator('[data-code="LOW"]')).toBeVisible();
     await shot(page, "03-plan-review");
     await page.getByRole("button", { name: "核准", exact: true }).click();
     await expect(page.getByTestId("loop-status").locator('[data-code="WAITING_HUMAN"]').first()).toBeVisible({ timeout: 120_000 });
@@ -99,7 +100,7 @@ test.describe("live product work loop", () => {
     // Evidence: the verified stderr report names the broken link; the unfinished loop cannot be submitted.
     await expect(page.getByTestId("broken-links")).toContainText("guide.md → missing-install.md");
     await expect(page.getByTestId("work-result")).toContainText("檢查發現問題");
-    await expect(page.getByTestId("work-result")).toContainText("只有已完成的 TaskLoop 才能提交");
+    await expect(page.getByTestId("work-result")).toContainText("只有已完成的執行才能提交");
     await shot(page, "04-evidence-broken-link");
     await page.getByRole("button", { name: "取消", exact: true }).click();
     await expect(page.getByTestId("loop-status").locator('[data-code="CANCELLED"]').first()).toBeVisible();
@@ -121,7 +122,7 @@ test.describe("live product work loop", () => {
     await page.getByRole("button", { name: "提交候選結果" }).click();
     const waiting = page.getByTestId("candidate-waiting");
     await expect(waiting).toContainText("等待您用安全金鑰做出決定");
-    await expect(waiting).toContainText("驗證 PASSED");
+    await expect(waiting).toContainText("驗證 通過");
     await expect(waiting.getByTestId("key-blocked")).toBeVisible();
     await expect(page.getByText("已用您的安全金鑰接受")).toHaveCount(0);
     await shot(page, "06-candidate-waiting-for-step-up");

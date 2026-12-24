@@ -125,7 +125,9 @@ def test_a_day_on_which_two_projects_are_due_is_named_and_one_project_alone_is_n
     assert of_day() == []
     schedule_goal(other.session, other.project_id, other.goal_id, GoalSchedule(due_date=day, expected_revision=0))
     (found,) = of_day()
-    assert [item["title"] for item in found["items"]] == ["Goal of Second", "A", "B"]
+    by_project = {desk.project_id: ["A", "B"], other.project_id: ["Goal of Second"]}
+    order = [str(row["id"]) for row in portfolio.active_projects(desk.session) if str(row["id"]) in by_project]  # by name: the
+    assert [item["title"] for item in found["items"]] == [title for one in order for title in by_project[one]]  # server's collation
     report(desk, first), report(desk, second)
     assert of_day() == []
 

@@ -325,7 +325,10 @@ def _payload(step: Mapping[str, Any], *, project_id: str, level: DataClassificat
         loaded: list[dict[str, Any]] = []
         for item in chosen:
             found = _load(reader, project_id, level, item)
-            if any(found[key] != item.get(key) for key in _fixed(field, found) if key.endswith("sha256")):
+            differs = [key for key in _fixed(field, found) if key.endswith("sha256") and found[key] != item.get(key)]
+            if differs == ["source_sha256"] and found["source_sha256"] is None:
+                raise InputRefused("WORK_DOCUMENT_IMPORT_AGAIN", str(found["title"]))  # an earlier reader stored it; nobody changed it
+            if differs:
                 raise InputRefused("WORK_DOCUMENT_CHANGED")
             exact = found["format"] in field.exact
             passages = [{**unit, "source": unit["source"] if exact else None} for unit in found["units"]]

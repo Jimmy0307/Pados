@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 
 import pytest
@@ -202,6 +203,47 @@ def test_the_audit_tells_the_winner_and_every_loser_apart(desk: Desk, monkeypatc
     assert decided(desk) == [("SUCCEEDED", None, "owner/APPROVE/candidate:one"),
                              ("REFUSED", "RESULT_NOT_WAITING", "owner/REJECT/candidate:two"),
                              ("REFUSED", "RESULT_NOT_WAITING", "owner/REJECT/candidate:one")]
+
+
+def _stale(_ports: FakePorts) -> Callable[..., Awaitable[dict[str, str]]]:
+    async def commit(**_values: object) -> dict[str, str]:
+        return {"status": "STALE_CANDIDATE"}
+    return commit
+
+
+def _refused(_ports: FakePorts) -> Callable[..., Awaitable[None]]:
+    async def record(_binding: object) -> None:
+        raise ValueError("synthetic: decided by somebody else")
+    return record
+
+
+@pytest.mark.parametrize(("port", "ending", "action"), [("commit", _stale, "APPROVE"), ("decide", _refused, "REJECT")])
+def test_a_decision_that_was_not_stored_is_no_success(
+        desk: Desk, monkeypatch: pytest.MonkeyPatch, port: str, ending: object, action: str) -> None:
+    """Two people decided at the same moment: the slower one is told so, on the page and in the audit."""
+    desk.confirmed()
+    monkeypatch.setattr(FakePorts, port, ending)
+    issued = desk.challenge(action=action).json()
+    lost = desk.decide(issued, desk.key.assertion(issued["public_key"]), action=action)
+    assert lost.status_code == 409 and code(lost) == "DECISION_NOT_STORED"
+    assert decided(desk) == [("REFUSED", "DECISION_NOT_STORED", f"owner/{action}/candidate:one")]
+
+
+def test_a_project_that_moved_on_during_the_decision_is_no_success(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    desk.confirmed()
+    current = FakePorts.current_decision
+    issued = desk.challenge().json()
+    consume = StepUpService.consume
+
+    def moved(self: StepUpService, *values: object) -> object:
+        spent = consume(self, *values)  # type: ignore[arg-type]
+        desk.ports.scope += 1
+        return spent
+
+    monkeypatch.setattr(StepUpService, "consume", moved)
+    lost = desk.decide(issued, desk.key.assertion(issued["public_key"]))
+    assert lost.status_code == 409 and code(lost) == "APPROVAL_SCOPE_VERSION_STALE"
+    assert current(desk.ports, CANDIDATE) is not None and desk.ports.committed == []
 
 
 def test_the_audit_says_when_nobody_knows_how_a_decision_ended(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:

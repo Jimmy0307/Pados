@@ -66,12 +66,21 @@ def markdown_table(header: Sequence[object], rows: Iterable[Sequence[object]]) -
 _PARTS = {"macros": ("巨集", "macros"), "embedded_objects": ("內嵌物件", "embedded objects"), "media": ("圖片與影音", "pictures and media"),
           "charts": ("圖表", "charts"), "comments": ("註解", "comments"), "headers_footers": ("頁首與頁尾", "headers and footers"),
           "footnotes": ("註腳", "footnotes"), "speaker_notes": ("備忘稿", "speaker notes"), "diagrams": ("SmartArt 圖", "diagrams"),
-          "external_links": ("外部連結", "external links"), "pivot_tables": ("樞紐分析表", "pivot tables")}
+          "external_links": ("外部連結", "external links"), "pivot_tables": ("樞紐分析表", "pivot tables"),
+          "solids": ("3D 實體與曲面", "3D solids and surfaces"), "proxy_objects": ("其他程式的代理物件", "proxy objects of other programs"),
+          "external_references": ("外部參考圖檔", "external reference drawings"), "other_objects": ("其他類型的物件", "objects of other types")}
 _SAID = {"TEXT_FROM_OCR": ("文字由 OCR 辨識，可能有誤", "the text was recognized by OCR and can contain errors"),
          "FORMULAS_NOT_EVALUATED": ("公式未重新計算，使用上次儲存的值", "formulas were not calculated again; their values are as last saved"),
          "HIDDEN_SHEET_INCLUDED": ("包含隱藏的工作表", "hidden sheets are included"),
+         "DRAWING_END_MISSING": ("圖檔沒有結尾標記，可能不完整", "the drawing has no end mark and may be cut off"),
          "HIDDEN_SLIDE_INCLUDED": ("包含隱藏的投影片", "hidden slides are included")}
-_COUNTED = {"PAGES_WITHOUT_TEXT": ("{n} 頁沒有可讀的文字", "{n} pages without readable text"),
+_COUNTED = {"DRAWING_TEXT_DAMAGED": ("{n} 個文字含有無法解讀的字元（標示為 �）", "{n} texts with characters that could not be read (shown as �)"),
+            "DRAWING_TEXT_CUT": ("{n} 個過長的文字被截短", "{n} texts were too long and are cut"),
+            "DRAWING_CODE_PAGE_DOUBTFUL": ("文字編碼可能標示錯誤，內容也符合：{n}", "the stated code page may be wrong; the texts also fit: {n}"),
+            "DRAWING_COORDINATES_NOT_USABLE": ("{n} 個圖形的座標不是可用的數字", "{n} shapes have coordinates that are no usable numbers"),
+            "DRAWING_HIDDEN_OBJECTS": ("{n} 個在圖面中設為隱藏的物件沒有列入", "{n} objects that the drawing hides are left out"),
+            "DRAWING_UNSEEN_SIGNS": ("{n} 處文字含有看不見的控制字元，以 [U+…] 標示", "{n} texts with invisible signs, shown as [U+…]"),
+            "PAGES_WITHOUT_TEXT": ("{n} 頁沒有可讀的文字", "{n} pages without readable text"),
             "MERGED_CELLS_FOUND": ("檔案有 {n} 處合併儲存格，值只在每處的第一格",
                                    "{n} merged areas in the file; the value is only in the first cell of each"),
             "HIDDEN_ROWS_INCLUDED": ("包含 {n} 個隱藏的列（整份檔案）", "{n} hidden rows are included (in the whole file)"),

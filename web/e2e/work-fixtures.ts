@@ -12,6 +12,7 @@ export const kinds = [
   kind("CHECK_LINKS", "檢查 Markdown 連結", "Check Markdown links", "LINK_CHECK"),
   kind("SUMMARIZE", "摘要文字或文件", "Summarize text or documents", "LOCAL_MODEL", [], "LOCAL_MODEL_NOT_READY"),
   kind("SPREADSHEET_TO_CSV", "試算表轉 CSV", "Spreadsheet to CSV", "TOOL", [field("document", "DOCUMENTS", "文件", "Document", { formats: ["XLSX", "CSV"] })]),
+  kind("DRAWING_COMPARE", "比較 DXF 圖面的兩個版本", "Compare two versions of a DXF drawing", "TOOL", [field("before", "DOCUMENTS", "之前的版本", "Version before", { formats: ["DXF"] }), field("after", "DOCUMENTS", "之後的版本", "Version after", { formats: ["DXF"] })]),
   kind("FCM_SIMULATION", "模糊認知圖", "Fuzzy cognitive map", "TOOL", [field("table", "TEXT", "表格", "Table", { maximum: 12_000, required: false }), field("rounds", "NUMBER", "次數", "Rounds", { minimum: 1, maximum: 1000 })]),
   kind("EIGHT_D_REPORT", "8D 報告", "8D report", "TOOL", [
     field("facts", "TABLE", "事實", "Facts", { maximum: 60, columns: [
