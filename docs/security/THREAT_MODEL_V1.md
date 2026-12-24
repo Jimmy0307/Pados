@@ -329,7 +329,7 @@ of the development factory, moved to `pados.execution.app_container`.
 | write to the user's files or to its own program | the same; the program copies are read-only for containers | same |
 | start a program | one process in the Job Object | same |
 | see the screen, the windows or the clipboard | a window station of its own without a screen, whose clipboard is empty, and the limits of the Job Object; the station of the person refuses it (2026-12-25) | `tests/unit/test_contained_screen.py`, with a control |
-| fill the disk | the run ends above 256 MB of written data or 2000 files, checked four times a second (2026-12-25) | same |
+| fill the disk | the run ends above 256 MB or 2000 files, checked four times a second: the bytes that the job wrote, and the size of everything in the folder of the container with every stream of its files and folders, also while they are open and mapped. What can not be measured counts as too big. Behind that it ends when less than 1 GB of the disk is free and more than 256 MB went during the run. The registry branch of a container was not measured (2026-12-25) | `tests/unit/test_contained_screen.py` |
 | leave something for the next document | each run has a container of its own, deleted with its folder; what a killed PADOS left goes at its next start | same |
 
 - A container cannot read a Python or Tesseract in a user profile. PADOS copies the program files once to `cache/contained` in

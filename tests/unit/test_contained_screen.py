@@ -15,6 +15,7 @@ from uuid import uuid4
 import pytest
 
 from pados.execution import app_container, container_leftovers, windows_job
+from pados.execution import write_limit
 from pados.execution.bounded_process import MIB, BoundedRunError, ProcessBudget, RunFailure, limits_token, run_bounded
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows AppContainer")
@@ -46,7 +47,8 @@ def test_the_same_tries_succeed_outside() -> None:
     assert found["display"] and found["default desktop"] and found["station"]
 
 
-@pytest.mark.parametrize("way", ["written", "mapped", "odd name", "closed folder", "many"])
+@pytest.mark.parametrize("way", ["written", "mapped", "odd name", "closed folder", "many", "stream of a file", "stream of a folder",
+                                 "stream of the root", "deleted while open"])
 def test_a_worker_can_not_fill_the_disk(way: str) -> None:
     code = f"""
 import mmap, os, time
@@ -59,6 +61,17 @@ elif way == "mapped":
     with open(os.path.join(folder, "x"), "w+b") as out: mmap.mmap(out.fileno(), 600 * {MIB})[-1] = 1
 elif way == "odd name":  # a usual path can not name it
     with open("\\\\\\\\?\\\\" + os.path.join(folder, "x."), "w+b") as out: mmap.mmap(out.fileno(), 600 * {MIB})[-1] = 1
+elif way.startswith("stream"):
+    if way == "stream of a file": open(os.path.join(folder, "x"), "w").close()
+    if way == "stream of a folder": os.mkdir(os.path.join(folder, "inside"))
+    named = {{"stream of a file": os.path.join(folder, "x"), "stream of a folder": os.path.join(folder, "inside"), "stream of the root": os.environ["LOCALAPPDATA"]}}[way]
+    out = open(named + ":s", "w+b"); held = mmap.mmap(out.fileno(), 600 * {MIB}); held[-1] = 1  # open and mapped until the end
+elif way == "deleted while open":
+    import ctypes, msvcrt
+    kernel = ctypes.WinDLL("kernel32"); kernel.CreateFileW.restype = ctypes.c_void_p
+    handle = kernel.CreateFileW(os.path.join(folder, "x"), ctypes.c_uint32(0xC0010000), 7, None, 2, 0x80, None)
+    assert kernel.SetFileInformationByHandle(ctypes.c_void_p(handle), 21, ctypes.byref(ctypes.c_uint32(3)), 4)  # the name goes at once
+    held = mmap.mmap(msvcrt.open_osfhandle(handle, os.O_BINARY | os.O_RDWR), 600 * {MIB}); held[-1] = 1
 elif way == "closed folder":
     import ctypes
     closed = os.path.join(folder, "closed"); os.mkdir(closed)
@@ -73,6 +86,15 @@ time.sleep(20)
     with pytest.raises(BoundedRunError) as told:
         _run(code)
     assert told.value.reason is RunFailure.STDOUT_LIMIT
+
+
+def test_a_disk_that_gets_full_ends_a_run_but_not_one_that_other_programs_fill(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Behind the sizes: whatever a run finds that no size shows."""
+    before, limit = 5 * write_limit.MIN_FREE, write_limit.MAX_WRITTEN
+    for start, free, ends in ((before, before - 2 * limit, False), (before, write_limit.MIN_FREE - 1, True),
+                              (write_limit.MIN_FREE, write_limit.MIN_FREE - limit, False)):  # little was free before, too
+        monkeypatch.setattr(write_limit, "free_space", lambda _folder, free=free: free)
+        assert write_limit.wrote_too_much(0, tmp_path, start) is ends
 
 
 def test_a_worker_may_write_what_a_picture_needs() -> None:
