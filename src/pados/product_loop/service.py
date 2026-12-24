@@ -217,7 +217,7 @@ class ProductLoopService:
         project_context_resolver = getattr(self.state_gateway, "resolve_project_context", None)
         if callable(project_context_resolver):
             try:
-                semantic = project_context_resolver(request.scope_id)
+                semantic = project_context_resolver(request.scope_id, query=request.goal)
             except ValueError as exc:
                 raise ProductAuthorizationError("SEMANTIC_CONTEXT_UNAVAILABLE") from exc
             registered_root = semantic.get("project", {}).get("root_path")

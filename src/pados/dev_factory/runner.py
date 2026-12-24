@@ -16,22 +16,28 @@ from uuid import uuid4
 
 from pados.config import Settings
 from pados.connectivity.storage import StoreLockTimeout, store_lock
-from pados.dev_factory import agents, conversation
+from pados.dev_factory import agents, control, conversation
 from pados.dev_factory.conversation import MAX_ROUNDS, Review, Shelf, Work, applied, parse, review_prompt, work_prompt
 from pados.dev_factory.journal import DONE, PENDING, REJECTED, WAITING, WORKING, Journal, with_task
 from pados.dev_factory.plan import Agent, FactoryError, Plan, Task, high_risk, reviewer_of
 from pados.dev_factory.process import programs
+from pados.dev_factory.project_level import HELD, ProjectGate, Projects
 from pados.dev_factory.sandbox import Limits, Sandbox, SandboxResult, Toolchain
 from pados.dev_factory.sandbox.toolchain import prepare
+from pados.dev_factory.shown import hide_keys, without_places
 from pados.dev_factory.tree import MAX_DIFF_CHARS, Export, Repository, outside, secret_shaped
-from pados.enterprise.classification import DataClassification, parse_classification
-from pados.execution.context import redact
 from pados.extensions.store import ExtensionError
+from pados.operability.stop_signal import StepStopped, StopCheck, raise_if_stopped, watching
 from pados.skills.store import SkillStore
 
 AgentCall = Callable[..., agents.AgentResult]
 OPTIONS = {"HIGH_RISK_RESULT": ("ACCEPT", "RETRY", "REJECT"), "ATTEMPTS_EXHAUSTED": ("RETRY", "REJECT"),
            "RESULT_NO_LONGER_APPLIES": ("RETRY", "REJECT")}
+
+
+def _never() -> str | None:
+    """A proof of a boundary is never cut short: a stopped one would look like a boundary that did not hold."""
+    return None
 
 
 class CheckSandbox(Protocol):
@@ -56,13 +62,6 @@ class _Rejected(Exception):
         self.problem, self.change = problem, change
 
 
-def egress_allowed(plan: Plan, settings: Settings) -> None:
-    """Both agents are cloud services and may ask for any file: the repository's classification decides."""
-    ceiling = parse_classification(settings.product_loop_cloud_max_classification or "PUBLIC")
-    if ceiling is DataClassification.RESTRICTED or not ceiling.permits(plan.classification):
-        raise FactoryError("CLOUD_EGRESS_CLASSIFICATION_REFUSED")
-
-
 def chosen_skills(plan: Plan, settings: Settings) -> list[dict[str, str]]:
     """The texts the plan names, each still enabled for its project with exactly this digest."""
     if not plan.skills:
@@ -77,8 +76,9 @@ def chosen_skills(plan: Plan, settings: Settings) -> list[dict[str, str]]:
 
 class Factory:
     def __init__(self, directory: Path, settings: Settings, *, agent: AgentCall | None = None,
-                 sandbox: Callable[[Plan, Path], CheckSandbox] | None = None) -> None:
+                 sandbox: Callable[[Plan, Path], CheckSandbox] | None = None, projects: Projects | None = None) -> None:
         self.journal, self.settings = Journal(directory), settings
+        self.gate = ProjectGate(self.journal, settings, projects)
         self._agent, self._sandbox_for = agent, sandbox or self._system_sandbox
         self._work = directory.parent.parent / "factory-work" / directory.name  # apart from the run's records
 
@@ -87,12 +87,12 @@ class Factory:
         return Sandbox(f"pados.factory.{self.journal.directory.name}", toolchain, work / "scratch")
 
     # -- lifecycle -----------------------------------------------------------------------------------------------
-    def start(self, plan: Plan, *, approved_digest: str, approved_by: str) -> None:
+    def start(self, plan: Plan, *, approved_digest: str, approved_by: str, project_id: str | None = None) -> None:
         if approved_digest != plan.digest:
             raise FactoryError("PLAN_NOT_APPROVED")
-        egress_allowed(plan, self.settings)
+        projects = self.gate.first(plan, project_id)
         chosen_skills(plan, self.settings)
-        self.journal.create(plan, {"digest": approved_digest, "by": approved_by, "programs": programs()})
+        self.journal.create(plan, {"digest": approved_digest, "by": approved_by, "programs": programs()}, projects)
 
     @contextmanager
     def _active(self) -> Iterator[Plan]:
@@ -100,6 +100,7 @@ class Factory:
         try:
             with store_lock(self.journal.lock, timeout=1.0):
                 plan = self.journal.plan()
+                control.refuse_discarded(self.journal.directory)
                 approved = self.journal.state()["approval"].get("programs")
                 if approved is not None and approved != programs():
                     raise FactoryError("PROGRAM_NOT_THE_APPROVED_ONE")
@@ -113,31 +114,47 @@ class Factory:
         with self._sandbox_for(plan, self._work) as sandbox:
             targets = [repository.git_dir / "HEAD", repository.git_dir / "config", self.journal.directory / "state.json",
                        Path.home() / ".gitconfig"]
-            sandbox.verify([item for item in targets if item.is_file()])
+            with watching(_never):
+                sandbox.verify([item for item in targets if item.is_file()])
             self.journal.event("SANDBOX_VERIFIED")
             yield sandbox
 
-    def advance(self) -> dict[str, Any]:
-        """Work until every task is finished or waits for a person."""
-        with self._active() as plan:
-            egress_allowed(plan, self.settings)
-            chosen_skills(plan, self.settings)
-            repository = self._repository(plan)
-            self._recover(plan)
-            if self._next(plan) is None:
-                return self.summary()
-            self._inspect_agents()
-            with self._checking(plan, repository) as sandbox:
-                try:
-                    while (task := self._next(plan)) is not None:
-                        self._attempt(plan, task, repository, sandbox)
-                except _BudgetSpent:
-                    self.journal.event("AGENT_BUDGET_SPENT")
+    def advance(self, *, also: StopCheck | None = None, wished: bool = False) -> dict[str, Any]:
+        """Work until every task is finished, waits for a person, or a person asks the run to stop. ``also`` is another
+        reason to stop, such as the server that started this process going down. ``wished``: a person asked for this work
+        on the page, so a stop asked before this process was ready counts too."""
+        with self._active() as plan, watching(control.stop_check(self.journal.directory, also=also, earlier=wished)):
+            try:
+                return self._work_on(plan)
+            except StepStopped as exc:
+                self.journal.event("RUN_STOPPED", detail=exc.code)
+                return {**self.summary(), "stopped_by": exc.code}
+            except FactoryError as exc:
+                if exc.code in HELD and self.journal.events()[-1]["detail"] != exc.code:  # said once, however often it is tried
+                    self.journal.event("PROJECT_HELD", detail=exc.code)
+                raise
+
+    def _work_on(self, plan: Plan) -> dict[str, Any]:
+        self.gate.level(plan)
+        chosen_skills(plan, self.settings)
+        repository = self._repository(plan)
+        self._recover(plan)
+        if self._next(plan) is None:
             return self.summary()
+        raise_if_stopped()
+        self._inspect_agents()
+        with self._checking(plan, repository) as sandbox:
+            try:
+                while (task := self._next(plan)) is not None:
+                    self._attempt(plan, task, repository, sandbox)
+            except _BudgetSpent:
+                self.journal.event("AGENT_BUDGET_SPENT")
+        return self.summary()
 
     def _inspect_agents(self) -> None:
         if self._agent is None:
-            agents.inspect_codex()
+            with watching(_never):
+                agents.inspect_codex()
             self.journal.event("AGENTS_HAVE_NO_TOOLS", detail=f"{agents.installed('CODEX')}; {agents.installed('CLAUDE_CODE')}")
 
     def _repository(self, plan: Plan) -> Repository:
@@ -185,8 +202,12 @@ class Factory:
         except _Rejected as exc:
             self._failed(plan, task, number, exc.problem, exc.change)
             return
-        except _BudgetSpent:
+        except (_BudgetSpent, StepStopped):  # neither says anything about the change
             self.journal.save(with_task(self.journal.state(), task.task_id, status=PENDING, attempts=number - 1))
+            raise
+        except FactoryError as exc:
+            if exc.code in {*HELD, "RUN_DISCARDED"}:  # nothing was sent, so the attempt does not count
+                self.journal.save(with_task(self.journal.state(), task.task_id, status=PENDING, attempts=number - 1))
             raise
         commit = repository.commit(tree, checkpoint, self._message(task))
         if high_risk(task):
@@ -198,7 +219,8 @@ class Factory:
             self._accept(task, repository, commit)
 
     def _message(self, task: Task) -> str:
-        return (f"{task.task_id}: {task.objective.splitlines()[0][:100]}\n\n"
+        """No text of the plan: a commit on GitHub would notify a named person or close an issue."""
+        return (f"{task.task_id}: change by the development factory\n\n"
                 f"Worker: {task.worker}. Reviewer: {reviewer_of(task)}. Run: {self.journal.directory.name}.\n")
 
     def _produce(self, plan: Plan, task: Task, repository: Repository, sandbox: CheckSandbox, base: str, name: str) -> str:
@@ -246,7 +268,7 @@ class Factory:
             if work.edits:
                 return work.edits
             if work.cannot or not (work.read or work.search):
-                raise _Rejected("The worker changed nothing. It said: " + redact(work.cannot or "nothing")[:1500])
+                raise _Rejected("The worker changed nothing. It said: " + hide_keys(work.cannot or "nothing")[:1500])
             shelf.supply(work.read, work.search)
         raise _Rejected("The worker kept asking for files and proposed nothing.")
 
@@ -274,8 +296,9 @@ class Factory:
             with self._exported(repository, tree, sandbox.prepare_tree) as export:
                 done = sandbox.run(argv, export.directory, limits=Limits(memory_bytes=plan.check_memory_mib * 1024**2),
                                    timeout=timeout)
+                raise_if_stopped()
                 unchanged = repository.unchanged(tree, export.directory)
-            output = redact(done.output.decode("utf-8", "replace"))
+            output = hide_keys(without_places(done.output.decode("utf-8", "replace"), {self._work.parent.parent: "<pados>", Path.home(): "<home>"}))
             self.journal.evidence(f"{name}-check-{position}", {
                 "check": check, "argv": argv, "tree": tree, "export_sha256": export.manifest, "exit_code": done.exit_code,
                 "sources_unchanged": unchanged, "stopped": done.stopped, "processes_ended": done.processes_ended, "output": output[-20_000:]})
@@ -311,11 +334,17 @@ class Factory:
                 f"- {item.file}: {item.problem}" for item in review.blocking), diff)
 
     def _call(self, plan: Plan, agent: Agent, prompt: str) -> agents.AgentResult:
-        state = self.journal.state()
-        if state["agent_calls"] >= plan.max_agent_calls:
+        """The only way to a worker or a reviewer. The project is read last, right before the prompt leaves."""
+        if self.journal.state()["agent_calls"] >= plan.max_agent_calls:
             raise _BudgetSpent
+        raise_if_stopped()
+        self.gate.level(plan)
+        control.refuse_discarded(self.journal.directory)  # a person may have discarded it while the project was read
+        state = self.journal.state()
         self.journal.save({**state, "agent_calls": state["agent_calls"] + 1})
-        return (self._agent or agents.call)(agent, prompt, timeout=plan.agent_timeout_seconds)
+        done = (self._agent or agents.call)(agent, prompt, timeout=plan.agent_timeout_seconds)
+        raise_if_stopped()  # an answer that was cut off is no answer
+        return done
 
     # -- outcomes ----------------------------------------------------------------------------------------------
     def _accept(self, task: Task, repository: Repository, commit: str, **state_change: Any) -> None:
@@ -343,27 +372,34 @@ class Factory:
 
     def decide(self, decision_id: str, answer: str, *, decided_by: str, reason: str) -> dict[str, Any]:
         """Record a person's answer together with its effect. Only the operator command calls this, after a typed
-        confirmation. If it is interrupted, the request is still open."""
-        with self._active() as plan:
-            state = self.journal.state()
-            request = next((item for item in state["decisions"] if item["decision_id"] == decision_id), None)
-            if request is None or request["answer"] is not None:
-                raise FactoryError("DECISION_NOT_OPEN")
-            if answer not in request["options"]:
-                raise FactoryError("DECISION_OPTION_INVALID")
-            task = next(item for item in plan.tasks if item.task_id == request["task_id"])
-            answered = {**request, "answer": answer, "decided_by": decided_by, "reason": reason[:1000]}
-            state = {**state, "decisions": [answered if item is request else item for item in state["decisions"]]}
-            item = state["tasks"][task.task_id]
-            if answer == "ACCEPT":
-                self._take(plan, task, state, str(request["commit"]), str(request["tree"]))
-            elif answer == "RETRY":
-                note = f"A person asked for another attempt: {reason}" if reason else item["problem"]
-                self.journal.save(with_task(state, task.task_id, status=PENDING, attempts_before_retry=item["attempts"], problem=note))
-            else:
-                self.journal.save(with_task(state, task.task_id, status=REJECTED))
-            self.journal.event("DECISION_RECORDED", task_id=task.task_id, detail=f"{decision_id} {answer} {decided_by}")
-            return self.summary()
+        confirmation. If it is interrupted, also by a stop or a discard on the page, the request is still open."""
+        with self._active() as plan, watching(control.stop_check(self.journal.directory)):
+            try:
+                return self._decided(plan, decision_id, answer, decided_by, reason)
+            except StepStopped as exc:
+                control.refuse_discarded(self.journal.directory)
+                raise FactoryError(exc.code) from None
+
+    def _decided(self, plan: Plan, decision_id: str, answer: str, decided_by: str, reason: str) -> dict[str, Any]:
+        state = self.journal.state()
+        request = next((item for item in state["decisions"] if item["decision_id"] == decision_id), None)
+        if request is None or request["answer"] is not None:
+            raise FactoryError("DECISION_NOT_OPEN")
+        if answer not in request["options"]:
+            raise FactoryError("DECISION_OPTION_INVALID")
+        task = next(item for item in plan.tasks if item.task_id == request["task_id"])
+        answered = {**request, "answer": answer, "decided_by": decided_by, "reason": reason[:1000]}
+        state = {**state, "decisions": [answered if item is request else item for item in state["decisions"]]}
+        item = state["tasks"][task.task_id]
+        if answer == "ACCEPT":
+            self._take(plan, task, state, str(request["commit"]), str(request["tree"]))
+        elif answer == "RETRY":
+            note = f"A person asked for another attempt: {reason}" if reason else item["problem"]
+            self.journal.save(with_task(state, task.task_id, status=PENDING, attempts_before_retry=item["attempts"], problem=note))
+        else:
+            self.journal.save(with_task(state, task.task_id, status=REJECTED))
+        self.journal.event("DECISION_RECORDED", task_id=task.task_id, detail=f"{decision_id} {answer} {decided_by}")
+        return self.summary()
 
     def _take(self, plan: Plan, task: Task, state: dict[str, Any], commit: str, reviewed: str) -> None:
         """Put an accepted change on the newest checkpoint. If that gives a tree nobody has seen, it must pass its checks
@@ -385,10 +421,13 @@ class Factory:
                 problem = f"The accepted change does not hold on the newer branch: {exc.problem[:1000]}\nDo it again?"
             except _BudgetSpent:
                 raise FactoryError("AGENT_BUDGET_SPENT") from None
-            state = {**state, "agent_calls": self.journal.state()["agent_calls"]}
+            now = self.journal.state()
+            state = {**state, "agent_calls": now["agent_calls"], "projects": now.get("projects", {})}
         if problem or tree is None:
             self._ask(task, "RESULT_NO_LONGER_APPLIES", str(problem), state=state)
             return
+        raise_if_stopped()
+        control.refuse_discarded(self.journal.directory)
         self._accept(task, repository, repository.commit(tree, state["checkpoint"], self._message(task)),
                      decisions=state["decisions"])
 
@@ -398,6 +437,7 @@ class Factory:
         statuses = {name: item["status"] for name, item in state["tasks"].items()}
         pending = [item for item in state["decisions"] if item["answer"] is None]
         finished = all(status == DONE for status in statuses.values())
-        return {"run_id": self.journal.directory.name, "status": "FINISHED_FOR_HUMAN_REVIEW" if finished
+        discarded = control.read(self.journal.directory).wanted == control.DISCARDED
+        return {"run_id": self.journal.directory.name, "status": "DISCARDED" if discarded else "FINISHED_FOR_HUMAN_REVIEW" if finished
                 else "WAITING_FOR_DECISION" if pending else "STOPPED", "tasks": statuses, "decisions": pending,
                 "agent_calls": state["agent_calls"], "branch": state["branch"], "merged": False}  # there is no merge or push

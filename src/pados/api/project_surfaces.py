@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import FastAPI
 
 from pados.config import Settings
+from pados.factory_desk.routes import register_factory_routes
 from pados.memory_desk.routes import register_memory_routes
 from pados.research_campaigns.routes import register_research_routes
 from pados.schedules.routes import register_schedule_routes
@@ -24,5 +25,7 @@ def register_project_surfaces(app: FastAPI, settings: Settings, *, control_auth:
     # Work that a person wants asked again at a time or for a new document version, and research campaigns.
     register_schedule_routes(app, settings, control_auth=control_auth, session_scope=session_scope, knowledge=knowledge)
     register_research_routes(app, settings, control_auth=control_auth, session_scope=session_scope, knowledge=knowledge)
+    # The development factory: plan drafts and runs. Approving and deciding stay at a terminal.
+    register_factory_routes(app, settings, control_auth=control_auth, session_scope=session_scope)
     register_memory_routes(app, settings, control_auth=control_auth, session_scope=session_scope)
     register_vault_routes(app, settings, control_auth=control_auth, session_scope=session_scope, knowledge=knowledge)
