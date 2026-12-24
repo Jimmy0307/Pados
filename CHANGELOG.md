@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+### Finding the way back, search in texts, whole projects
+
+- The open conversation, memory record and search are in the page address: reload, back and a link on the same computer bring
+  them back. The address holds ids and the words of a search that was run, never text of a conversation, memory or document.
+- Search also finds passages inside knowledge documents and memory records, project by project, up to a level that you choose.
+  It says what it left out. A result opens the item itself.
+- After an approval the page leads to where the work starts. A proposed project decision is answered on the Memory page
+  instead of at a terminal. Factory entries open their run.
+- **Today** shows a summary from counted facts (no AI), every project with its progress, projects without any record for 14
+  days, date conflicts between projects, and keeps the order that you set. The project pages show the progress of a project.
+- After a failed run the goal offers a new plan from what is left. It needs its own approval.
+- Work map: the advice "approve", "start" and "make a plan" has a button, evidence opens, and the list works with arrow keys.
+- **Changed:** "New work request" and "Work request → run" are one page; old addresses still work. Records of the older
+  project-goal engine that nothing can answer no longer count as decisions that wait for you.
+
+### Pictures and model downloads
+
+- **Pictures in AI Chat**, from this computer or from the project folder, for models that are known to see them: the runtime says
+  so, or the model named the digits of a picture made for the check. Place, camera and author are removed before a picture is
+  stored. A photograph that is stored on its side is drawn upright first, so the model gets the pixels you see. A cloud model gets
+  a picture as it gets text: by an approved offer, or because you chose that model yourself.
+- **Describe or read pictures with a local model**: a new kind of work request. The approval names each file and is bound to its SHA-256.
+  It makes a draft, never a result to accept. A schedule can ask for it too.
+- **`pados model pull`** and the Models page download a model from Ollama's registry, or a GGUF file from an https address with a
+  SHA-256. Size, licence and disk space come first; a download can be cancelled and resumed. Starting one needs a person at the
+  terminal or the control token. A downloaded model is not measured and not authorized.
+- **Pictures made by a model**, with a server on this computer that speaks the OpenAI images endpoint. Off until you add one.
+  Tested with a simulated server only.
+- `pados runtime configure --projector` starts llama.cpp with a projector file, and counts its memory. The file is part of the
+  model's digest: another projector needs a new measurement and authorization.
+- The Models page says which of these work on this computer and why the others do not.
+- **Fixed:** no model that a newer Ollama (seen with 0.40) had downloaded could be measured (`LOCAL_MANIFEST_DIGEST_MISMATCH`).
+  That version keeps the publisher's manifest in another folder.
+- Migration `20261224_0028_pictures` (one new table).
+
 ### Development factory, suggested tasks and memories in work
 
 - New page **Development factory**: write a plan from words with the local model or by hand, edit it, ask for approval; follow a
@@ -31,6 +66,35 @@
   used any more:** install the new model and choose Reindex. The Knowledge page offers it. No database migration.
 - A model that fails during a search no longer ends it with an error; the search goes on by keyword and says why. A search
   no longer waits for a whole import that is being indexed.
+
+### Analysis, charts and Office files
+
+- New kinds of work, each with approval and real files: **DEMATEL**, **DRSA** decision rules, **fuzzy cognitive map**, **data
+  summary with charts**, **quotes from documents**, and text or tables as **Word, PowerPoint and Excel** files. A table is an
+  imported Excel or CSV document, or pasted from a spreadsheet. A missing or unreadable value is named by its cell, for a
+  pasted table before the approval; nothing is filled in. No PDF: see `docs/product/WORK_KINDS.md`.
+- **PowerPoint import** into the project knowledge, with the slide number as the place and speaker notes labelled.
+- Files of a run open in the file viewer: reports, tables and charts. Office files can be saved.
+- **Fixed:** an imported CSV with empty cells was refused or read as uncertain when it was turned into a table.
+- **Fixed:** starting work while another run of the project was unfinished gave an internal error. It says now that the
+  other run must be finished or cancelled first.
+- **Tables are read exactly.** An import now also keeps the cells of Excel and CSV files and the lines of text and Markdown,
+  next to the search text. Import a file from before this version once more before you use it for a table or an Office file;
+  PADOS asks for it. `0,5` is not a number, and a `1,234` that can be read in two ways is refused with its cell.
+- A run that made files but has a remark can be closed as seen. Its files stay, it does not count as completed, and the next run
+  of the project can start.
+- **What separates the cells** of a CSV file or a pasted table is no longer guessed. When it is not certain PADOS asks, and the
+  report names the sign. Reports also say that formula values are as last saved, and how many hidden rows and columns they include.
+- **Fixed:** the 0 that some programs write for a formula they never calculated was taken for its value. Such a file is now
+  refused with the cell. Files that an earlier PADOS imported have to be imported once more before tools can use them.
+- **Fixed:** merged cells in an Excel table were counted as empty cells, so groups and rules came out wrong. Such a table is now
+  refused with the place; a merged title above the table is left out and named. A length of time (`[h]:mm`) was read as a number
+  of days; it is now shown as `36:00:00` and is no number. A lone `1.234` in a file with semicolons is refused as ambiguous.
+  **Files imported before have to be imported once more** before tools can use them.
+- **Fixed:** a fuzzy cognitive map that settles in ever smaller swings was called a cycle, and one that starts to move very slowly
+  was called converged (method version 5).
+- `markdown-it-py` (MIT, already installed through another package) is now a direct dependency.
+
 ### Schedules and research
 
 - **Schedules** page: ask for the same work again at a time (once, daily, weekly, with a time zone) or when a document gets a
@@ -40,8 +104,6 @@
 - **Research** page: a question with hypotheses, exact document versions, a step budget and stop rules. Four work kinds find
   passages, check quotes word for word, compare hypotheses and write a report. A citation without a checked source never
   reaches the report. Experiments are not run. See `docs/product/SCHEDULES_AND_RESEARCH.md`.
-- **Changed:** starting a request while another run of the project is unfinished answers `PROJECT_HAS_ACTIVE_RUN` (409)
-  instead of an internal error.
 
 ### Memory and Obsidian
 
@@ -150,6 +212,8 @@
   are read again before every send, while the device works, and before its answer is accepted.
 - Only the objective, the request and its documents go to a device; no facts, decisions, failures or memories. A schedule's
   approval names the devices too; drafts of a research campaign stay on this computer.
+- **Pictures never go to a device,** whatever the rule says (`DEVICE_TAKES_NO_PICTURES`): a device gets text only and would
+  describe what it never saw. The approval of such a step names no device.
 - A device deletes an answer when it is recorded at home, and after an hour in any case. A join code that nobody used ends after an hour;
   `pados node rotate` makes a new one and refuses the old one at once. Size, form and time of a device's answer and the connections to a device are limited.
 - The page of a plan and "Waiting for me" show the whole text of an approval; before, a plan was approved without it.

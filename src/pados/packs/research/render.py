@@ -61,10 +61,12 @@ def gaps(found: Comparison, words: Words) -> list[str]:
     return _part(words, "gaps", [f"- {gap.about}: {words[gap.code.value]}" for gap in found.gaps])
 
 
-def sources(dossier: Dossier, words: Words) -> list[str]:
+def sources(dossier: Dossier, words: Words, notes: Sequence[Sequence[str]]) -> list[str]:
+    """``notes``: for each document, what its import warned of, in words."""
     return _part(words, "sources", [
         f"- D{number}: {escaped(item.title)} ({escaped(item.file_name)}), {words['version']} {item.version}, "
-        f"SHA-256 `{item.sha256}`" for number, item in enumerate(dossier.documents, start=1)])
+        f"SHA-256 `{item.sha256}`" + "".join(f"; {note}" for note in said)
+        for number, (item, said) in enumerate(zip(dossier.documents, notes, strict=True), start=1)])
 
 
 def discussion(sentences: Sequence[Sentence], origin: str, words: Words) -> list[str]:

@@ -5,9 +5,11 @@
 
 * CONTROL_CENTER  a work approval; the existing approve, revise and reject routes
 * REMOTE_CONSOLE  a verified result; only a fresh WebAuthn step-up decides it, the control API refuses
-* TERMINAL        a factory Decision Request or a proposed project decision; a person answers at a terminal (``commands``)
+* MEMORY_PAGE     a proposed project decision; the memory page answers it with the control token (``memory_id``)
+* TERMINAL        a factory Decision Request; a person answers at a terminal (``commands``)
 * RECOVERY        a run that stopped and needs a direction (recovery page)
-* NO_PAGE         a gate of the project-goal engine. No product flow opens one; if one exists it is shown, not hidden
+* NO_PAGE         a gate of the project-goal engine (``ProjectControllerService``), which no page, route or command starts and
+                  whose gates nothing answers. If one exists it is shown as a record, and not counted as a decision for the person
 """
 from __future__ import annotations
 
@@ -53,7 +55,8 @@ _GATES = """
 # The ledger only grows: a proposal is answered by a later decision that supersedes it.
 _PROPOSALS = """
     SELECT d.id::text AS id, d.project_id::text AS project_id, p.name AS project_name, d.question, d.decision,
-           d.rationale, d.created_at
+           d.rationale, d.created_at, (SELECT m.id::text FROM memory_records m WHERE m.project_id = d.project_id
+             AND m.source_uri = 'decision:' || d.id::text ORDER BY m.created_at DESC, m.id LIMIT 1) AS memory_id
     FROM memory_decisions d JOIN projects p ON p.id = d.project_id
     WHERE d.status = 'PROPOSED' AND (CAST(:project AS uuid) IS NULL OR d.project_id = CAST(:project AS uuid))
       AND NOT EXISTS (SELECT 1 FROM memory_decisions later WHERE later.supersedes_decision_id = d.id)
@@ -114,10 +117,13 @@ def _recovery(item: dict[str, Any]) -> dict[str, Any]:
 
 def _proposal(row: dict[str, Any]) -> dict[str, Any]:
     command = f"pados memory decision-answer --decision-id {row['id']} --rationale \"...\""
-    return {"id": f"proposal:{row['id']}", "kind": "PROJECT", "where": "TERMINAL", "project_id": row["project_id"],
+    # Every way to write a proposal also writes its memory record; the command is only for a record that lost it.
+    where = {"where": "MEMORY_PAGE", "memory_id": row["memory_id"]} if row["memory_id"] else {
+        "where": "TERMINAL", "commands": [f"{command} --approve", f"{command} --reject"]}
+    return {"id": f"proposal:{row['id']}", "kind": "PROJECT", **where, "project_id": row["project_id"],
             "project_name": row["project_name"], "goal_id": None, "approval_id": None, "created_at": row["created_at"],
-            "title": redact(str(row["question"]))[:500], "commands": [f"{command} --approve", f"{command} --reject"],
-            "evidence": {"detail": redact(str(row["decision"]))[:2000], "reason": redact(str(row["rationale"]))[:2000]}}
+            "title": redact(str(row["question"]))[:500],
+            "evidence": {"proposal": redact(str(row["decision"]))[:2000], "reason": redact(str(row["rationale"]))[:2000]}}
 
 
 def decision_queue(session: Session, factory: Path | None, project_id: str | None = None) -> dict[str, Any]:

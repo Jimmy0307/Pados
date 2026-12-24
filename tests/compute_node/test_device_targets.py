@@ -13,6 +13,7 @@ from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
 from pados.compute_node.approval_notice import (
+    NO_PICTURES,
     NOT_COVERED,
     ApprovedDevices,
     TargetMode,
@@ -23,7 +24,10 @@ from pados.compute_node.chat_adapter import DeviceCallFailed, DeviceWork
 from pados.compute_node.device_registry import load_registry, registry_path
 from pados.compute_node.dispatch import DispatchState, DispatchStore, new_dispatch
 from pados.compute_node.enrolment import add_device, authorize_device, available_models, revoke_device
+from pados.compute_node.failures import NotAllowed
+from pados.compute_node.manifest import NodeCapability
 from pados.compute_node.monitor import DeviceMonitor, deliver_cancellations, run_round
+from pados.compute_node.provider import LocalInferenceProvider, RouteIntent
 from pados.compute_node.registry import load_probe
 from pados.compute_node.routes import register_device_routes
 from pados.compute_node.targets import (
@@ -38,6 +42,7 @@ from pados.config import Settings
 from pados.enterprise.classification import DataClassification
 from pados.operability.stop_signal import RUN_CANCELLED, SERVER_STOPPING, StepStopped, watching
 from pados.product_loop.provider_selection import select_product_loop_provider
+from pados.worker import device_jobs
 from pados.worker.registry import _local_model_spec, _ollama_unavailable
 from pados.worker.router import select_worker
 from pados.worker.schemas import CapabilityId, RiskLevel, WorkerAvailability, WorkerSpec
@@ -67,12 +72,12 @@ def _workers(ready: bool) -> dict[str, WorkerSpec]:
 
 
 def _chosen(settings: Settings, *, local: bool, level: DataClassification = INTERNAL,
-            project: str = PROJECT_A, summary: str | None = None) -> tuple[str | None, str]:
+            project: str = PROJECT_A, summary: str | None = None, pictures: bool = False) -> tuple[str | None, str]:
     """``summary``: the approval's words; None stands for one that was asked for under the present rule."""
     if summary is None:
         summary = "x" + approval_notice(settings, project_id=project, request_id=REQUEST, classification=level)
     found = arrange(_workers(local), settings, project_id=project, request_id=REQUEST, classification=level,
-                    approved=approved_devices(summary))
+                    approved=approved_devices(summary), pictures=pictures)
     decision = select_worker(found.workers, capability_id=CapabilityId.SUMMARIZE, risk_level=RiskLevel.LOW)
     return decision.selected_worker_id, found.explanation
 
@@ -94,6 +99,41 @@ def test_the_rule_decides_and_says_why(device: Device, settings: Settings) -> No
         assert chosen == without and rule.mode.value in why
     _rules(settings).set("requests", REQUEST, TargetRule(TargetMode.LOCAL_ONLY))  # one piece of work beats the project
     assert _chosen(settings, local=True)[0] == here
+
+
+@pytest.mark.parametrize("mode", list(TargetMode))
+def test_work_with_pictures_never_goes_to_a_device(device: Device, settings: Settings, mode: TargetMode) -> None:
+    """The approval names the device and the device may do the work. Only the pictures keep it here."""
+    only = mode is TargetMode.DEVICE_ONLY
+    _rules(settings).set("projects", PROJECT_A, TargetRule(mode, device.code.node_id if only else None))
+    for local in (True, False):
+        chosen, why = _chosen(settings, local=local, pictures=True)
+        assert chosen == ("ollama-local" if local and not only else None)
+        assert NO_PICTURES in why or mode is TargetMode.LOCAL_ONLY or (local and mode is TargetMode.LOCAL_FIRST)
+    summary = "x" + approval_notice(settings, project_id=PROJECT_A, request_id=REQUEST, classification=INTERNAL)
+    found = arrange(_workers(True), settings, project_id=PROJECT_A, request_id=REQUEST, classification=INTERNAL,
+                    approved=approved_devices(summary), pictures=True)
+    assert not any(key.startswith("device:") and spec.availability is WorkerAvailability.AVAILABLE
+                   for key, spec in found.workers.items())
+    decision = select_worker(found.workers, capability_id=CapabilityId.SUMMARIZE, risk_level=RiskLevel.LOW)
+    assert device_jobs.refusal(decision) == (NO_PICTURES if only else None)
+
+
+@pytest.mark.parametrize("item", [
+    {"messages": [{"role": "user", "content": "What is it?"}], "pictures": ["aGk="]},
+    {"messages": [{"role": "user", "content": "What is it?", "images": ["aGk="]}]},
+    {"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:x"}}]}]},
+])
+def test_the_sender_itself_refuses_pictures(device: Device, settings: Settings, item: dict[str, Any]) -> None:
+    """Whoever builds the input (a run, a product batch): nothing is sent and nothing is written down as sent."""
+    registry = load_registry(registry_path(settings))
+    provider, before = LocalInferenceProvider(registry), device.runtime.jobs.load()
+    with pytest.raises(NotAllowed) as refused:
+        provider.execute(provider.route(RouteIntent(NodeCapability.LOCAL_INFERENCE, INTERNAL, PROJECT_A)), run_id="r",
+                         work_package_id="w", inputs=[item], output_path="a.txt", allowed_paths=("a.txt",), timeout_seconds=10)
+    assert refused.value.code == NO_PICTURES
+    assert device.runtime.jobs.load().model_dump() == before.model_dump() and not device.runtime.jobs._jobs
+    assert not DispatchStore(registry.state_dir).recent()
 
 
 def test_a_device_is_never_offered_beyond_its_authorization(device: Device, settings: Settings) -> None:

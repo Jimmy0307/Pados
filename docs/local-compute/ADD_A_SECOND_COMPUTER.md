@@ -67,6 +67,12 @@ place, offers a model that you allowed, and the data class of the work is not ab
 research campaign also stays on this computer: it holds quotes, and a quote does not say how strict its document is. Among several devices the least busy one is taken, then
 the order of their ids.
 
+**Pictures never go to a device.** A device gets text only, so its model would describe a picture that it never saw. A step
+with pictures runs only on this computer, whatever the rule says. With "Only this device", or when no model here can see
+pictures, it stops with `DEVICE_TAKES_NO_PICTURES`; nothing is sent. The approval of such a step names no device, and in a plan
+that also has text steps it says that the pictures stay here. The chat does not use devices, and kinds of work that run
+without a model (reports, decision analysis, data summaries, Office files) always run on this computer.
+
 **What is sent.** The objective of that one step (the title of the request, when it was routed directly through the API), the text of your request and the text of the documents that belong to it.
 Not the facts, decisions, failures and memories that a model on this computer gets as context, no database and no project folder.
 

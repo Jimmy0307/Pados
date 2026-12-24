@@ -67,6 +67,7 @@ class RuntimeSelection:
     provider_id: str = "ollama-local"
     auth_ref: str | None = None
     per_provider: int = 1  # the owner's limit of calls at the same time
+    projector: str | None = None  # the model's file for pictures; part of its digest
 
 
 def selection_of(item: ProviderSettings, model: str, *, timeout_seconds: int,
@@ -76,7 +77,8 @@ def selection_of(item: ProviderSettings, model: str, *, timeout_seconds: int,
         raise refuse(PROVIDER_NOT_LOCAL, (item.provider_id,))
     return RuntimeSelection(item.kind, model, item.endpoint, timeout_seconds, artifact_root=item.identity_root,
                             declared_context=item.context_window, model_ref=model_ref, provider_id=item.provider_id,
-                            auth_ref=item.auth_ref, per_provider=item.limits.max_concurrent_calls)
+                            auth_ref=item.auth_ref, per_provider=item.limits.max_concurrent_calls,
+                            projector=item.identity_projector)
 
 
 def default_selection(settings: Settings, setup: ProvidersSetup) -> RuntimeSelection:
@@ -101,7 +103,8 @@ def default_selection(settings: Settings, setup: ProvidersSetup) -> RuntimeSelec
 def live_state(selection: RuntimeSelection) -> LiveLocalState:
     """One shared observer per endpoint (it re-observes on its own bounded refresh interval)."""
     endpoints = (RuntimeEndpoint(runtime_id="selected-runtime", runtime_type=selection.family,
-                                 endpoint=selection.endpoint, artifact_root=selection.artifact_root),)
+                                 endpoint=selection.endpoint, artifact_root=selection.artifact_root,
+                                 projector=selection.projector),)
     key = (*(item.model_dump_json() for item in endpoints), str(selection.declared_context))
     with _LIVE_LOCK:
         if key not in _LIVE_STATES:

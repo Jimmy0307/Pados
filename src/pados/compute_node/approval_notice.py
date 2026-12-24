@@ -18,6 +18,7 @@ from pados.compute_node.transport import certificate_fingerprint
 from pados.execution.context import REDACTED_MARKER, redact
 
 NOT_COVERED = "DEVICE_NOT_COVERED_BY_APPROVAL"
+NO_PICTURES = "DEVICE_TAKES_NO_PICTURES"  # a device gets text only: its model would describe what it never saw
 MAX_NAMED = 10
 
 

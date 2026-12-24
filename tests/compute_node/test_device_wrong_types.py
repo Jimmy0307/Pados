@@ -19,7 +19,7 @@ from pados.product_loop.device_approval import ApprovalNow
 Home = tuple[Settings, Device]
 WRONG: list[dict[str, Any]] = [
     {"state": []}, {"state": None}, {"runtime": [1]}, {"artifacts": [5]}, {"artifacts": {"0": {}}}, {"artifacts": 7},
-    {"artifacts": [{"path": "answer.txt"}]}, {"error_code": {"a": 1}, "state": "FAILED"}, {"error_detail": [1], "state": "FAILED"},
+    {"artifacts": [{"path": "answer.txt"}]}, {"artifacts": [{"path": "answer.txt", "sha256": "0" * 64, "size_bytes": 1}]}, {"error_code": {"a": 1}, "state": "FAILED"}, {"error_detail": [1], "state": "FAILED"},
     {"started_at": 5}, {"finished_at": ["x"]}, {"input_items": "many"}, {"queue_delay_ms": "soon"}, {"inference_ms": {}},
     {"job_id": 5}, {"node_runtime_version": []}, {"execution": [1]}]
 

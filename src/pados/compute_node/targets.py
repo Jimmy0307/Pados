@@ -23,7 +23,13 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from pados.compute_node.approval_notice import NOT_COVERED, ApprovedDevices, TargetMode, notice
+from pados.compute_node.approval_notice import (
+    NO_PICTURES,
+    NOT_COVERED,
+    ApprovedDevices,
+    TargetMode,
+    notice,
+)
 from pados.compute_node.device_registry import devices, load_registry, registry_path
 from pados.compute_node.manifest import ModelAvailability, NodeCapability, NodeDescriptor, NodeState
 from pados.compute_node.parallel import each_apart
@@ -192,6 +198,11 @@ def _covered(workers: Mapping[str, WorkerSpec], registry: NodeRegistry, approved
             for key, spec in workers.items()}
 
 
+def _refused(workers: Mapping[str, WorkerSpec], reason: str) -> dict[str, WorkerSpec]:
+    return {key: spec.model_copy(update={"availability": WorkerAvailability.UNAVAILABLE, "reason": reason})
+            for key, spec in workers.items()}
+
+
 def refresh_devices(settings: object) -> None:
     """Ask the authorized devices whose last answer is old, all at the same time.
 
@@ -224,9 +235,9 @@ def routed_mode(explanation: str) -> TargetMode | None:
 
 
 def arrange(workers: Mapping[str, WorkerSpec], settings: Settings, *, project_id: str, request_id: str,
-            classification: DataClassification, approved: ApprovedDevices) -> Arranged:
+            classification: DataClassification, approved: ApprovedDevices, pictures: bool) -> Arranged:
     """The candidates for one piece of work in the order of the owner's rule, as far as its approval covers them.
-    Without devices nothing changes."""
+    Without devices nothing changes. Work with ``pictures`` never goes to a device, whatever the rule says."""
     others = {key: spec for key, spec in workers.items() if not key.startswith(DEVICE_WORKER)}
     registry = _registry(settings)
     if registry is None or not devices(registry):
@@ -236,8 +247,8 @@ def arrange(workers: Mapping[str, WorkerSpec], settings: Settings, *, project_id
     local_ready = any(spec.availability is WorkerAvailability.AVAILABLE for spec in local.values())
     if mode is TargetMode.LOCAL_ONLY or (mode is TargetMode.LOCAL_FIRST and local_ready):
         return Arranged(others, f"Rule {mode.value}: {_WHY[mode]}.")
-    found = _covered(device_workers(settings, project_id=project_id, request_id=request_id,
-                                    classification=classification), registry, approved, local_ready)
+    known = device_workers(settings, project_id=project_id, request_id=request_id, classification=classification)
+    found = _refused(known, NO_PICTURES) if pictures else _covered(known, registry, approved, local_ready)
     rest = {key: spec for key, spec in others.items() if key not in local}
     if mode is TargetMode.DEVICE_ONLY:
         ordered = {**rest, **found}

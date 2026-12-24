@@ -23,9 +23,11 @@ from pados.compute_node.backends import (
     Messages,
     llama_cpp_chat_body,
     ollama_chat_body,
+    pictures_of,
 )
 from pados.compute_node.line_stream import CancelToken, post_lines
 from pados.enterprise.secrets import SecretValue
+from pados.pictures.contract import Picture
 from pados.resources.capability_profile import ExecutionConfig, ReasoningMode
 
 STREAMING_FAMILIES = frozenset({"ollama", LLAMA_CPP_NATIVE, "llama_cpp", "openai_compatible", "mlx_openai_compatible"})
@@ -42,10 +44,12 @@ class StreamRequest:
     timeout_seconds: float
     credential: SecretValue | None = None
     artifact_root: str | None = None
+    projector: str | None = None  # the file for pictures that belongs to the pinned digest
     pinned_digest: str | None = None
     declared_context: int | None = None
     tools: tuple[dict[str, Any], ...] = ()
     schema: dict[str, Any] | None = None
+    pictures: tuple[Picture, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -161,7 +165,7 @@ def _fold_openai(lines: Iterator[bytes], fold: _Fold) -> bool:
 def _openai_body(request: StreamRequest) -> dict[str, Any]:
     """A generic server gets only standard fields; the reasoning switch is specific to llama.cpp."""
     body = llama_cpp_chat_body(request.model, request.messages, max_output_tokens=request.execution.max_output_tokens,
-                               execution=request.execution, schema=request.schema)
+                               execution=request.execution, schema=request.schema, pictures=request.pictures)
     if request.family != LLAMA_CPP_NATIVE:
         body = {key: value for key, value in body.items() if key != "chat_template_kwargs"}
     body = {**body, "stream": True, "stream_options": {"include_usage": True}}
@@ -170,7 +174,7 @@ def _openai_body(request: StreamRequest) -> dict[str, Any]:
 
 def _native_check(request: StreamRequest) -> Callable[[], object]:
     backend = LlamaCppServerBackend("pados-stream", request.endpoint, artifact_root=request.artifact_root,
-                                    pinned_digests={request.model: request.pinned_digest})
+                                    projector=request.projector, pinned_digests={request.model: request.pinned_digest})
     return lambda: backend.verify_served(request.model, request.execution)
 
 
@@ -190,12 +194,13 @@ def stream_chat(request: StreamRequest, *, cancel: CancelToken, on_text: OnText,
     if request.family not in STREAMING_FAMILIES:
         raise BackendError("STREAMING_UNSUPPORTED")
     basis = _context_basis(request)
+    pictures_of({"pictures": request.pictures})  # raises for one that was not prepared
     check = _native_check(request) if request.family == LLAMA_CPP_NATIVE else None
     served = check() if check is not None else None
     fold = _Fold(on_text)
     if request.family == "ollama":
         body = {**ollama_chat_body(request.model, request.messages, max_output_tokens=request.execution.max_output_tokens,
-                                   execution=request.execution, schema=request.schema), "stream": True}
+                                   execution=request.execution, schema=request.schema, pictures=request.pictures), "stream": True}
         body = {**body, "tools": list(request.tools)} if request.tools else body
         path, reader = "/api/chat", _fold_ollama
     else:

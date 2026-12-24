@@ -72,6 +72,7 @@ from pados.worker.schemas import (
 LOGGER = logging.getLogger("pados.worker.service")
 _LOG = get_logger("pados.worker")
 NON_TERMINAL_JOB_STATUSES = frozenset({"ROUTED", "QUEUED", "RUNNING", "VALIDATING"})
+_JOB_ENDED = frozenset({"JOB_SUCCEEDED", "JOB_FAILED", "JOB_BLOCKED", "JOB_TIMED_OUT", "JOB_CANCELLED"})
 # RC2 EXEC-1: a selected worker this process cannot execute for the route is refused, never left ROUTED.
 ROUTE_HAS_NO_EXECUTOR = "ROUTE_HAS_NO_EXECUTOR"
 
@@ -94,6 +95,8 @@ def _event(session: Session, job_id: str, project_id: str, event_type: str, payl
             "payload_json": json.dumps(payload, sort_keys=True),
         },
     )
+    if event_type in _JOB_ENDED:
+        step_inputs.forget_pictures(session, job_id)
 
 
 def record_job_event(
@@ -439,7 +442,8 @@ def _route_work_request(
     request = authorization.request
     project_id = str(request["project_id"])
     arranged = device_jobs.candidates(session, discover_workers(settings, project_id=project_id), settings,
-                                      project_id=project_id, request_id=request_id, approval_id=route.approval_id)
+                                      project_id=project_id, request_id=request_id, approval_id=route.approval_id,
+                                      body=str(request.get("body") or ""), sequence=route.step_sequence)
     workers = arranged.workers
     # Only worker types the approval names are candidates; an unapproved (cloud) worker never is.
     decision = select_worker(
@@ -795,8 +799,10 @@ def _model_prompt(handoff_path: Path, job: Mapping[str, Any], window: ModelWindo
         "recent_failures": handoff.get("recent_failures", []),
         "constraints": handoff.get("constraints", []),
     }
+    pictures = step_inputs.step_pictures(handoff_path)
     prompt = build_model_prompt(objective=objective, context=context, request_text=request_text,
-                                window=window or ModelWindow())
+                                window=step_inputs.room_beside(window or ModelWindow(), pictures),
+                                pictures=bool(pictures))
     assert_no_secret(prompt.text, field_name="worker_model_prompt")
     return prompt
 
@@ -1002,7 +1008,7 @@ class _ModelCall:
 
 
 def _plan_model_call(
-    job: Mapping[str, Any], *, settings: Any, timeout_seconds: int, folder: Path
+    job: Mapping[str, Any], *, settings: Any, timeout_seconds: int, handoff_path: Path
 ) -> _ModelCall | dict[str, Any]:
     """Resolve the measured provider for a model job: a call to make, or the terminal result to persist."""
     intent = _execution_intent_for_capability(str(job["capability_id"]))
@@ -1019,9 +1025,11 @@ def _plan_model_call(
     timeout = min(int(job["timeout_seconds"]), int(settings.local_inference_timeout_seconds), timeout_seconds)
     try:
         if device_jobs.is_device_job(job):
-            device, timeout = device_jobs.device_call(settings, job, folder)
+            device, timeout = device_jobs.device_call(settings, job, handoff_path.parent)
             return _ModelCall(provider=device, intent=intent, timeout=timeout)
-        provider = build_chat_provider(settings, intent=intent, project_id=str(job["project_id"]))
+        project_id, shown = str(job["project_id"]), step_inputs.step_pictures(handoff_path)
+        provider = build_chat_provider(settings, intent=intent, project_id=project_id, pictures=shown) if shown \
+            else build_chat_provider(settings, intent=intent, project_id=project_id)
     except ExecutionBindingRefused as exc:
         return {
             "status": "BLOCKED",
@@ -1104,7 +1112,7 @@ def _execute_model_once(
     """Run one measured local-model call inside the caller's transaction and persist its bounded result."""
     if job.get("worker_type") != WorkerType.OLLAMA.value:
         return job
-    planned = _plan_model_call(job, settings=settings, timeout_seconds=timeout_seconds, folder=handoff_path.parent)
+    planned = _plan_model_call(job, settings=settings, timeout_seconds=timeout_seconds, handoff_path=handoff_path)
     if isinstance(planned, dict):
         return _finish_model_job(session, job=job, **planned)
     _event(session, str(job["id"]), str(job["project_id"]), "JOB_STARTED", {"intent": planned.intent.value})
@@ -1175,7 +1183,7 @@ def _execute_routed_model_job(settings: Any, job_id: str, *, session_factory: An
         _event(session, job_id, str(job["project_id"]), "JOB_STARTED", {"deferred": True})
     handoff_path = Path(str(handoff))
     planned = _plan_model_call(job, settings=settings, timeout_seconds=int(job["timeout_seconds"]),
-                               folder=handoff_path.parent)
+                               handoff_path=handoff_path)
     try:
         outcome = planned if isinstance(planned, dict) else _call_model(
             planned, job=job, handoff_path=handoff_path, artifact_dir=handoff_path.parent

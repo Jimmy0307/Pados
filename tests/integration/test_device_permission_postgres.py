@@ -21,14 +21,22 @@ from pados.compute_node.enrolment import remove_device, revoke_device
 from pados.compute_node.monitor import run_round
 from pados.compute_node.registry import NodeProber
 from pados.compute_node.targets import RuleStore, TargetRule
+from pados.control import service as control_service
 from pados.db import get_engine, session_scope
+from pados.enterprise.classification import DataClassification
+from pados.loop import service as loop_service
 from pados.product_loop.device_approval import approval_reader
+from pados.research_campaigns import service as campaigns
 from pados.schedules import store
 from pados.schedules.firing import Firing
-from pados.work_management import request_runs
+from pados.work_kinds.pictures import ProjectPictures
+from pados.work_management import goals, request_runs
 from pados.worker.device_jobs import release_orphan
 from tests.integration.device_live_support import wait_for
 from tests.integration.test_device_live_postgres import Home, home  # noqa: F401 - the fixture
+from tests.integration.test_request_runs_postgres import NoLevels
+from tests.pictures.picture_samples import png
+from tests.work_kinds.test_work_kinds import Reader
 
 Change = Callable[[Home], None]
 
@@ -205,3 +213,52 @@ def test_the_approval_of_scheduled_work_names_the_device_too(home: Home) -> None
     assert said.startswith("Asked by a schedule (ttt") and len(said) <= 4000
     code = home.second.code
     assert approved_devices(said).names == {f"{code.node_id} certificate sha256 {code.fingerprint}"}
+
+
+@pytest.mark.parametrize("mode", [TargetMode.DEVICE_FIRST, TargetMode.DEVICE_ONLY, TargetMode.LOCAL_FIRST])
+def test_a_step_with_pictures_is_never_sent_to_the_device(home: Home, mode: TargetMode) -> None:  # noqa: F811
+    """No model is ready here and the device may do everything else: the step is refused, not described unseen."""
+    folder, only = home.folder / "project", home.second.code.node_id if mode is TargetMode.DEVICE_ONLY else None
+    (folder / "sign.png").write_bytes(png())
+    RuleStore(load_registry(registry_path(home.settings)).state_dir).set("projects", home.project_id, TargetRule(mode, only))
+    bind = request_runs.binder(home.project_id, level=lambda: DataClassification.INTERNAL, reader=Reader(),
+                               pictures=lambda: ProjectPictures(home.settings, home.project_id, folder, NoLevels()))
+    with session_scope(home.settings) as session:
+        run = request_runs.ask(session, home.project_id, request_runs.WorkAsk(
+            title="What does the sign say?", work_kind="DESCRIBE_PICTURE", inputs={"pictures": [{"path": "sign.png"}]},
+            idempotency_key=str(uuid4())), scope_version=0, model_ready=True, bind=bind, settings=home.settings)
+        approval = run["approval"]
+        assert not approved_devices(approval["proposal_summary"]).names
+        assert not any(word in approval["proposal_summary"] for word in (home.second.code.node_id, "other computer", "device"))
+        control_service.decide_approval(session, approval["id"], version=approval["version"], status="APPROVED",
+                                        reason="", idempotency_key=str(uuid4()))
+    with session_scope(home.settings) as session:
+        loop_service.cancel_loop(session, home.loop_id)  # the prepared summary: one run at a time in a project
+    with session_scope(home.settings) as session:
+        home.loop_id = str(request_runs.start(session, run["id"], settings=home.settings)["loop_id"])
+    with pytest.raises(PermissionError, match="DEVICE_TAKES_NO_PICTURES"):
+        home.step()
+    assert not home.jobs() and home.sent() is None and home.model.calls == 0
+
+
+def test_a_draft_of_a_research_campaign_names_no_device(home: Home) -> None:  # noqa: F811
+    """The settings are given, and the same rule names the device for ordinary work (the test above)."""
+    bind = request_runs.binder(home.project_id, level=lambda: DataClassification.INTERNAL, reader=Reader())
+    quote = {"hypothesis": "H1", "document": "D1", "quote": "beds were wetter", "stance": "FOR", "passage": "", "note": ""}
+    with session_scope(home.settings) as session:
+        goal = campaigns.create(session, home.project_id, campaigns.CampaignCreate(
+            question="Does compost keep soil moist?", criteria=["Own trials only"],
+            hypotheses=[{"key": "H1", "statement": "It does", "terms": "compost"}],
+            documents=[{"document_id": "a", "version": 2}], budget_steps="5", enough_quotes="1", language="en",
+            idempotency_key="c"), bind)
+        now = campaigns.view(session, home.project_id, goal, model_ready=True)
+        goals.confirm_goal(session, home.project_id, goal, now["content_hash"])
+        given = {key: value for key, value in now["dossier"].items() if key != "documents"}
+        campaigns.edit(session, home.project_id, goal, campaigns.CampaignEdit(**{
+            **given, "documents": [{"document_id": "a", "version": 2}], "evidence": [quote],
+            "expected_revision": now["revision"]}), bind)
+        revision = campaigns.view(session, home.project_id, goal, model_ready=True)["revision"]
+        run = campaigns.ask_step(session, home.project_id, goal, campaigns.StepAsk(
+            kind="SUMMARIZE", expected_revision=revision, idempotency_key="s"), scope_version=0, model_ready=True,
+            bind=bind, settings=home.settings)
+    assert not approved_devices(run["approval"]["proposal_summary"]).names

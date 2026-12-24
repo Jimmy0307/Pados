@@ -63,10 +63,11 @@ def runtime_configure(
     gpu_layers: Annotated[str, typer.Option("--gpu-layers", help="A number, 'auto' or 'all'.")] = "auto",
     cpu_moe_layers: Annotated[int | None, typer.Option("--cpu-moe-layers")] = None,
     threads: Annotated[int | None, typer.Option("--threads")] = None,
+    projector: Annotated[Path | None, typer.Option("--projector", help="The model's mmproj GGUF file. With it the model can see pictures.")] = None,
 ) -> None:
     """Let PADOS start this server for a provider. Starts nothing now."""
     layers: int | Literal["auto", "all"] | str = int(gpu_layers) if gpu_layers.isdigit() else gpu_layers
-    launch = {"executable": str(executable), "model": str(model), "context_tokens": context, "gpu_layers": layers,
+    launch = {"executable": str(executable), "model": str(model), "projector": str(projector) if projector else None, "context_tokens": context, "gpu_layers": layers,
               "cpu_moe_layers": cpu_moe_layers, "threads": threads}
     store = ProvidersSetupStore(get_settings().providers_setup_path)
     try:
@@ -74,6 +75,8 @@ def runtime_configure(
         configure_launch(current, provider_id, port, launch)  # refuse before asking
         if not executable.is_file():
             raise LifecycleError("RUNTIME_NOT_FOUND")
+        if projector is not None and not projector.is_file():
+            raise LifecycleError("PROJECTOR_NOT_FOUND")
         parts = model_parts(model)
         _show({"provider": provider_id, "launch": launch, "port": port, "model_files": len(parts)})
         confirmed(f"Type {provider_id} to let PADOS start this program: ", provider_id)

@@ -16,6 +16,7 @@ from pados.compute_node.failures import NodeExecutionError
 class _Artifact(BaseModel):
     model_config = ConfigDict(strict=True, frozen=True)
 
+    artifact_id: str
     path: str
     sha256: str
     size_bytes: int

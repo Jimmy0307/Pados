@@ -15,7 +15,7 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from pados.compute_node.approval_notice import NOT_COVERED, TargetMode, approved_devices
+from pados.compute_node.approval_notice import NO_PICTURES, NOT_COVERED, TargetMode, approved_devices
 from pados.compute_node.chat_adapter import DeviceChatProvider, DeviceWork
 from pados.compute_node.device_registry import load_registry, registry_path
 from pados.compute_node.dispatch import (
@@ -37,7 +37,7 @@ from pados.control.approval_subject import APPROVAL_EXPIRED, APPROVAL_NOT_APPROV
 from pados.corpus.associations import project_classification
 from pados.enterprise.classification import DataClassification
 from pados.logging_config import get_logger
-from pados.work_kinds.inputs import document_ids
+from pados.work_kinds.inputs import document_ids, job_holds_pictures, request_shows_pictures
 from pados.worker.router import RoutingDecision
 from pados.worker.schemas import WorkerSpec
 from pados.worker.step_inputs import knowledge_reader
@@ -48,22 +48,25 @@ _CONNECTION_MARGIN_SECONDS = 30  # the checks before and after the run
 
 
 def candidates(session: Session, workers: Mapping[str, WorkerSpec], settings: Any, *, project_id: str,
-               request_id: str, approval_id: str) -> Arranged:
+               request_id: str, approval_id: str, body: str, sequence: int | None) -> Arranged:
     """The project's own recorded level decides whether a device may see the work; an unknown one is the strictest.
-    A document of the work is never above that level (``work_kinds.inputs``). Only devices the approval names count."""
+    A document of the work is never above that level (``work_kinds.inputs``). Only devices the approval names count.
+    ``body`` and ``sequence``: the stored request and its step, which say whether pictures belong to it."""
     if not isinstance(settings, Settings):
         return Arranged(dict(workers), "")
     summary = session.execute(text("SELECT proposal_summary FROM control_approvals WHERE id = CAST(:id AS uuid)"),
                               {"id": approval_id}).scalar_one_or_none()
     return arrange(workers, settings, project_id=project_id, request_id=request_id,
                    classification=project_classification(session, UUID(project_id)),
-                   approved=approved_devices(str(summary or "")))
+                   approved=approved_devices(str(summary or "")), pictures=request_shows_pictures(body, sequence))
 
 
 def refusal(decision: RoutingDecision) -> str | None:
-    """The code when a device could have done the work and only the approval does not cover it."""
-    uncovered = any(item["capability_fit"] and item["reason"] == NOT_COVERED for item in decision.considered)
-    return NOT_COVERED if decision.selected_worker_id is None and uncovered else None
+    """The code when no worker is left and a device is out only because of the approval or of pictures."""
+    if decision.selected_worker_id is not None:
+        return None
+    reasons = {item["reason"] for item in decision.considered if item["capability_fit"]}
+    return next((code for code in (NO_PICTURES, NOT_COVERED) if code in reasons), None)
 
 
 def notice(session: Session, settings: Any, *, project_id: str, request_id: str) -> str:
@@ -157,6 +160,8 @@ def device_call(settings: Settings, job: Mapping[str, Any], folder: Path) -> tup
     Only for a job claimed in its own short transaction (RUNNING): the call may wait long for a lost device."""
     if str(job["status"]) != "RUNNING":
         raise DeviceInputRefused("DEVICE_JOB_NOT_CLAIMED")
+    if job_holds_pictures(folder):  # the router already keeps such a step here
+        raise DeviceInputRefused(NO_PICTURES)
     project_id = str(job["project_id"])
     level = _level(settings, project_id, folder)
     extra = extra_seconds(settings, str(job["worker_id"]))

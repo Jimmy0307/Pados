@@ -47,7 +47,7 @@ from pados.packs.files.code import read_diff, read_python
 from pados.packs.files.errors import CODES, ReadError
 from pados.packs.files.office import read_office
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 MAX_INPUT_BYTES = 64 * 1024 * 1024
 MAX_OUTPUT_BYTES = 32 * 1024 * 1024
 _LICENSE = LicenseInfo(spdx="AGPL-3.0-only")

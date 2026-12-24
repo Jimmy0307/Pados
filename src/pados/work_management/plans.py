@@ -31,7 +31,6 @@ from pados.project_goal import repository
 from pados.project_goal.schemas import ProjectPlanCreate
 from pados.project_goal.service import ProjectGoalService, ProjectPlanService
 from pados.work_kinds import registry
-from pados.work_kinds.contract import Runs
 from pados.work_management import launch
 from pados.work_management.common import GoalLineage, WorkRefused, load_goal, record, require_open, rows
 from pados.work_management.graph import leaf_dependencies, waiting_outside, work_order
@@ -48,21 +47,21 @@ class PlanSubmit(BaseModel):
     idempotency_key: str = Field(min_length=1, max_length=100)
 
 
-def _why_left_out(task: dict[str, Any], missing: list[str], model_ready: bool, held: bool) -> str | None:
+def _why_left_out(task: dict[str, Any], missing: list[str], model_ready: bool | frozenset[str], held: bool) -> str | None:
     if task["work_kind"] is None:
         return "DONE_BY_A_PERSON"
     kind = registry.work_kind(str(task["work_kind"]))
     if kind is None:
         return "WORK_KIND_NOT_AVAILABLE"
-    if kind.runs is Runs.LOCAL_MODEL and not model_ready:
-        return "LOCAL_MODEL_NOT_READY"
+    if (refusal := registry.model_refusal(kind, model_ready)) is not None:
+        return refusal
     if held:
         return "WAITS_FOR_ANOTHER_GOAL"
     return "WAITS_FOR_A_TASK_LEFT_OUT" if missing else None
 
 
 def build_preview(goal: GoalLineage, tasks: list[dict[str, Any]], edges: list[tuple[str, str]],
-                  plans: list[dict[str, Any]], *, model_ready: bool,
+                  plans: list[dict[str, Any]], *, model_ready: bool | frozenset[str],
                   outside: Mapping[str, tuple[str, ...]] | None = None) -> dict[str, Any]:
     graph = build_graph(tasks, edges, outside)
     states = task_states(tasks, graph, run_marks(tasks, plans))
@@ -90,7 +89,7 @@ def build_preview(goal: GoalLineage, tasks: list[dict[str, Any]], edges: list[tu
     return {"steps": steps, "left_out": left_out, "digest": digest}
 
 
-def _read(session: Session, goal: GoalLineage, *, model_ready: bool) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def _read(session: Session, goal: GoalLineage, *, model_ready: bool | frozenset[str]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     plans = goal_plans(session, goal)
     tasks = load_tasks(session, goal)
     return build_preview(goal, tasks, load_dependencies(session, goal), plans, model_ready=model_ready,
@@ -116,7 +115,7 @@ def _blocker(goal: GoalLineage, found: dict[str, Any], plans: list[dict[str, Any
     return None
 
 
-def preview(session: Session, project_id: str, goal_id: str, *, model_ready: bool) -> dict[str, Any]:
+def preview(session: Session, project_id: str, goal_id: str, *, model_ready: bool | frozenset[str]) -> dict[str, Any]:
     goal = load_goal(session, project_id, goal_id)
     found, plans = _read(session, goal, model_ready=model_ready)
     blocked = _blocker(goal, found, plans)
@@ -149,7 +148,7 @@ def _summary(goal: GoalLineage, found: dict[str, Any], devices: str) -> str:
 
 
 def submit(session: Session, project_id: str, goal_id: str, payload: PlanSubmit, *, scope_version: int | None,
-           model_ready: bool, settings: Any = None) -> dict[str, Any]:
+           model_ready: bool | frozenset[str], settings: Any = None) -> dict[str, Any]:
     goal = load_goal(session, project_id, goal_id, lock=True)
     found, plans = _read(session, goal, model_ready=model_ready)
     replay = next((plan for plan in plans if plan["idempotency_key"] == payload.idempotency_key), None)

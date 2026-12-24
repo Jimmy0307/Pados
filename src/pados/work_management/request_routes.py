@@ -7,6 +7,7 @@ same authority as the request, approval and loop routes it already has) and read
 # No ``from __future__ import annotations``: FastAPI must see the annotations built from the local ``control_auth``.
 from collections.abc import Callable
 from contextlib import AbstractContextManager
+from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -16,13 +17,14 @@ from sqlalchemy.orm import Session
 
 from pados.config import artifact_root
 from pados.enterprise.classification import DataClassification, parse_classification
+from pados.file_response import file_response
 from pados.loop import scope_authority
 from pados.project_knowledge.service import KnowledgeService
 from pados.work_kinds import registry
-from pados.work_kinds.contract import Runs
-from pados.work_management import outputs, request_runs, run_memories
+from pados.work_kinds.pictures import ProjectPictures
+from pados.work_management import outputs, request_runs, run_close, run_memories
 from pados.work_management.common import WorkRefused
-from pados.work_management.http import model_ready, run
+from pados.work_management.http import models_ready, run
 from pados.work_management.tasks import InputBinder
 
 SessionFactory = Callable[[Any], AbstractContextManager[Session]]
@@ -43,15 +45,20 @@ def input_binder(project_id: str, session_scope: SessionFactory, settings: Any,
             raise WorkRefused("PROJECT_NOT_FOUND", 404)
         return parse_classification(found)
 
-    return request_runs.binder(project_id, level=level, reader=knowledge)
+    def pictures() -> ProjectPictures:
+        with session_scope(settings) as session:
+            root = session.execute(text("SELECT root_path FROM projects WHERE id = CAST(:id AS uuid)"),
+                                   {"id": project_id}).scalar_one()
+        return ProjectPictures(settings, project_id, Path(str(root)), knowledge)
+
+    return request_runs.binder(project_id, level=level, reader=knowledge, pictures=pictures)
 
 
 def _kinds(settings: Any, project_id: str | None) -> dict[str, Any]:
     """Every kind with the form it needs. ``refusal`` says why one can not run for this project now."""
-    ready = model_ready(settings, project_id) if project_id else None
+    ready = (models_ready(settings, project_id, registry.model_kinds()) if project_id else None) or False
     found = registry.discover()
-    return {"kinds": [{**registry.kind_view(kind),
-                       "refusal": "LOCAL_MODEL_NOT_READY" if kind.runs is Runs.LOCAL_MODEL and not ready else None}
+    return {"kinds": [{**registry.kind_view(kind), "refusal": registry.model_refusal(kind, ready)}
                       for kind in found.kinds.values()], "problems": list(found.problems)}
 
 
@@ -67,7 +74,7 @@ def register_request_routes(app: FastAPI, settings: Any, *, control_auth: Any, s
     def work_request_ask(project_id: UUID, payload: request_runs.WorkAsk, _: ControlAuth) -> object:
         def _ask() -> dict[str, Any]:
             project = str(project_id)
-            ready = payload.work_kind == registry.SUMMARY and model_ready(settings, project)
+            ready = models_ready(settings, project, [payload.work_kind]) or False
             # Read before the transaction, as for a goal plan: it is another database.
             version = scope_authority.read_current_scope_version(settings, project)
             with session_scope(settings) as session:
@@ -97,6 +104,15 @@ def register_request_routes(app: FastAPI, settings: Any, *, control_auth: Any, s
     def work_request_start(request_id: UUID, _: ControlAuth) -> object:
         return _on(request_id, lambda session, wanted: request_runs.start(session, wanted, settings=settings))
 
+    @app.post("/control/loops/{loop_id}/close")
+    def work_run_close(loop_id: UUID, _: ControlAuth) -> object:
+        """Ends a waiting run that made files. The person has seen what is missing; it is not a success."""
+        def _close() -> dict[str, Any]:
+            with session_scope(settings) as session:
+                return {"loop": run_close.close_seen(session, str(loop_id))}
+
+        return run(_close)
+
     @app.get("/control/loops/{loop_id}/memories")
     def work_run_memories(loop_id: UUID, _: ControlAuth) -> object:
         def _read() -> dict[str, Any]:
@@ -120,6 +136,4 @@ def register_request_routes(app: FastAPI, settings: Any, *, control_auth: Any, s
                 return {"file": outputs.read_output(session, artifact_root(settings), str(job_id), name)}
 
         found: outputs.OutputContent = run(_read)["file"]
-        return Response(found.data, media_type=found.media_type, headers={
-            "Content-Disposition": f'attachment; filename="{found.name}"', "X-Content-Type-Options": "nosniff",
-            "Cache-Control": "no-store", "X-PADOS-SHA256": found.sha256})
+        return file_response(found.name, found.media_type, found.sha256, found.data)

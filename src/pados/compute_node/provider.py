@@ -46,7 +46,9 @@ from typing import Any
 
 from pados.compute_node.attachment import JobAttachment, JobWatch
 from pados.compute_node.credentials import NodeSecretResolver
+from pados.compute_node.approval_notice import NO_PICTURES
 from pados.compute_node.failures import NodeExecutionError as NodeExecutionError
+from pados.compute_node.failures import NotAllowed
 from pados.compute_node.failures import bounded_code, failure_evidence as _failure
 from pados.compute_node.identity import record_mac, verify
 from pados.compute_node.manifest import (
@@ -363,6 +365,8 @@ class LocalInferenceProvider:
         however often it is sent: after a lost connection or a restart here the same id gets the same job back."""
         if output_path not in allowed_paths:
             raise NodeExecutionError("ARTIFACT_PATH_UNAUTHORIZED")
+        if any(_more_than_text(item) for item in inputs):
+            raise NotAllowed(NO_PICTURES)
         self._revalidate(route, "EXECUTION_GATE_REFUSED")  # before anything is submitted to the node
         execution: ExecutionConfig | None = None
         if self.measured is not None:  # the bound measured configuration, or nothing runs
@@ -454,6 +458,14 @@ class LocalInferenceProvider:
             raise NodeExecutionError("ARTIFACT_UNEXPECTED")
         if artifacts[0].get("path") != request["output_path"]:
             raise NodeExecutionError("ARTIFACT_PATH_UNAUTHORIZED")
+
+
+def _more_than_text(item: dict[str, Any]) -> bool:
+    """Pictures in any of the forms a model server takes: beside the messages, in one, or as parts of its content."""
+    messages = item.get("messages")
+    found = [item, *(messages if isinstance(messages, list) else [])]
+    return any(isinstance(one, dict) and (one.get("pictures") or one.get("images")
+                                          or isinstance(one.get("content"), (list, dict))) for one in found)
 
 
 def _registration_gate(registration: NodeRegistration, intent: RouteIntent) -> str | None:

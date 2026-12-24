@@ -36,7 +36,7 @@ from pados.loop import scope_authority
 from pados.loop import service as loop_service
 from pados.step_driver.driver import StepDriver
 from pados.step_driver.run_watch import cancel_run
-from pados.work_management.routes import model_ready
+from pados.work_management.http import model_ready
 from pados.worker.device_jobs import release_orphan
 from tests.integration.device_live_support import (
     ModelStandIn,

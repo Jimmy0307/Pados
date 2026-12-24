@@ -18,6 +18,8 @@ def test_the_actions_per_state() -> None:
     assert names("RUNNING", stale=True) == ["reconcile", "pause", "cancel"]
     assert names("BLOCKED") == ["cancel"]
     assert names("FAILED_RECOVERABLE", code="STEP_VALIDATION_FAILED") == ["resume", "cancel"]
+    assert names("WAITING_HUMAN", code="KIND_PARTIAL", files=True) == ["close", "resume", "cancel"]
+    assert names("PAUSED", files=True) == ["resume", "cancel"]
     assert all(names(status) == [] for status in TERMINAL)
 
 
@@ -28,6 +30,7 @@ def test_resume_is_not_offered_when_it_can_only_stop_again(code: str) -> None:
 
 def test_the_stated_authority_is_the_one_of_the_route() -> None:
     offered = [item for status in ("READY", "RUNNING", "PAUSED") for item in loop_actions("{loop_id}", status)]
+    offered += loop_actions("{loop_id}", "WAITING_HUMAN", files=True)
     offered += [item for item in loop_actions("{loop_id}", "RUNNING", stale=True)]
     offered += job_actions("{job_id}", "RUNNING")
     for item in offered:

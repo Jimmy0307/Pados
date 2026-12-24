@@ -33,7 +33,7 @@ async function openCenter(page: Page, backend: Backend, extra: (page: Page) => P
     if (path === "/control/chat/conversations" && request.method() === "POST") return route.fulfill({ json: { conversation: { id: "c1", project_id: projectId, title: "Who owns the plan?" } } });
     if (path === "/control/chat/conversations") return route.fulfill({ json: { conversations: backend.asked ? [{ id: "c1", project_id: projectId, title: "Who owns the plan?" }] : [] } });
     if (path === "/control/chat/conversations/c1/messages") { backend.asked = true; return route.fulfill({ json: { message: answer } }); }
-    if (path === "/control/chat/conversations/c1") return route.fulfill({ json: { conversation: { id: "c1" }, messages: [question, backend.final ?? answer] } });
+    if (path === "/control/chat/conversations/c1") return route.fulfill({ json: { conversation: { id: "c1", project_id: projectId }, messages: [question, backend.final ?? answer] } });
     if (path.endsWith("/stream")) return backend.stream(route, ++streams);
     if (path.endsWith("/cancel")) return route.fulfill({ json: { message: answer } });
     return route.fulfill({ json: {} });
@@ -102,7 +102,7 @@ test("stop is sent to the server, and the partial text stays with its true state
 test("a refused first question keeps its text and says why", async ({ page }) => {
   await openCenter(page, quiet(), async (target) => {
     await target.route("**/control/chat/conversations/c1/messages", (route) => route.fulfill({ status: 422, json: { detail: "CHAT_KEY_LIKE_TEXT", error: { code: "CHAT_KEY_LIKE_TEXT", retryable: false } } }));
-    await target.route("**/control/chat/conversations/c1", (route) => route.fulfill({ json: { conversation: { id: "c1" }, messages: [] } }));
+    await target.route("**/control/chat/conversations/c1", (route) => route.fulfill({ json: { conversation: { id: "c1", project_id: projectId }, messages: [] } }));
   });
   const loaded = page.waitForResponse((response) => response.url().endsWith("/control/chat/conversations/c1"));
   await ask(page);
@@ -255,7 +255,7 @@ test("an answer that starts late does not take the person back from another conv
   const other = { ...question, id: "q2", conversation_id: "c2", content: "What is the budget?" };
   await openCenter(page, quiet(), async (target) => {
     await target.route("**/control/chat/conversations?*", (route) => route.fulfill({ json: { conversations: [{ id: "c2", project_id: projectId, title: "Budget" }] } }));
-    await target.route("**/control/chat/conversations/c2", (route) => route.fulfill({ json: { conversation: { id: "c2" }, messages: [other] } }));
+    await target.route("**/control/chat/conversations/c2", (route) => route.fulfill({ json: { conversation: { id: "c2", project_id: projectId }, messages: [other] } }));
     await target.route("**/control/chat/conversations/c1/messages", async (route) => { await held; await route.fulfill({ json: { message: answer } }); });
   });
   await ask(page);
@@ -269,6 +269,20 @@ test("an answer that starts late does not take the person back from another conv
   await expect(page.getByTestId("chat-thread")).toContainText("What is the budget?");
 });
 
+test("the open conversation is in the address: reload and back bring it again", async ({ page }) => {
+  await openCenter(page, { writes: [], asked: true, final: done, stream: (route) => sse(route, "") });
+  await ask(page);
+  await expect(page.getByTestId("answer-a1")).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`#/chat\\?project=${projectId}&conversation=c1$`));
+  await page.reload();
+  await useToken(page);
+  await expect(page.getByTestId("answer-a1")).toContainText("Lin owns it");
+  await page.getByRole("button", { name: "新對話" }).click();
+  await expect(page.getByTestId("answer-a1")).toHaveCount(0);
+  await page.goBack();
+  await expect(page.getByTestId("answer-a1")).toBeVisible();
+});
+
 test("the conversation of a refused first question is used for the next one", async ({ page }) => {
   const backend = quiet();
   let refuse = true;
@@ -277,7 +291,7 @@ test("the conversation of a refused first question is used for the next one", as
       if (!refuse) return route.fallback();
       return route.fulfill({ status: 422, json: { detail: "CHAT_KEY_LIKE_TEXT", error: { code: "CHAT_KEY_LIKE_TEXT", retryable: false } } });
     });
-    await target.route("**/control/chat/conversations/c1", (route) => backend.asked ? route.fallback() : route.fulfill({ json: { conversation: { id: "c1" }, messages: [] } }));
+    await target.route("**/control/chat/conversations/c1", (route) => backend.asked ? route.fallback() : route.fulfill({ json: { conversation: { id: "c1", project_id: projectId }, messages: [] } }));
   });
   await ask(page);
   await expect(page.getByTestId("chat-thread").getByRole("alert")).toBeVisible();
