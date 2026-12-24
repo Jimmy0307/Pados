@@ -98,6 +98,9 @@ def test_a_draft_is_completed_once_and_an_exact_repeat_gets_the_same_request(ask
     assert _complete(asker, draft)["id"] == run["id"]
     refused("DRAFT_ALREADY_CONTINUED", lambda: _complete(asker, draft, key="c-2"))
     asker.decide(run, "REJECTED")  # "revise": the refused request makes room for a corrected one
+    # One test is one transaction, so now() stands still; for a person the first request is older.
+    asker.session.execute(text("UPDATE control_work_requests SET created_at = created_at - interval '1 minute' "
+                               "WHERE id = CAST(:id AS uuid)"), {"id": run["id"]})
     again = _complete(asker, draft, key="c-2", title="Check the guide again")
     assert again["id"] != run["id"]
     assert request_runs.view(asker.session, draft)["remote"]["continued_by"] == again["id"]
@@ -138,12 +141,12 @@ def test_words_that_only_look_like_a_draft_are_not_one(asker: Asker) -> None:
 
 
 def test_a_key_in_the_sent_words_is_not_shown(asker: Asker) -> None:
-    secret = "sk-" + "a1B2" * 10
+    shaped = "sk-" + "a1B2" * 10
     draft = _sent(asker.session, asker.desk.project_id)  # the capture refuses such words today; an old row may hold them
     asker.session.execute(text("UPDATE control_work_requests SET title = :s, body = replace(body, 'Please', :s) "
-                               "WHERE id = CAST(:i AS uuid)"), {"s": secret, "i": draft})
+                               "WHERE id = CAST(:i AS uuid)"), {"s": shaped, "i": draft})
     (item,) = _drafts(asker)
-    assert item["request_id"] == draft and secret not in json.dumps(item, default=str)
+    assert item["request_id"] == draft and shaped not in json.dumps(item, default=str)
 
 
 @pytest.mark.parametrize("bad", ["no-uuid", "' OR 1=1 --"])
