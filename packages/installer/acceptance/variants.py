@@ -3,7 +3,6 @@
 and a newer one, whose migration fails. Both are made from the real packages; they are test material, never a release."""
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import sys
@@ -105,12 +104,9 @@ def make(packages: Path, out: Path, name: str) -> Path:
     return out
 
 
-def fingerprint(folder: Path) -> str:
-    """Names, sizes and times below ``folder``: shows that a test did not touch it. Reads no content."""
+def entries(label: str, folder: Path) -> dict[str, str]:
+    """Names, sizes and times below ``folder``, each by its name: shows that a test did not touch it, or what changed. Reads no content."""
     if not folder.is_dir():
-        return "ABSENT"
-    index = hashlib.sha256()
-    for path in sorted(folder.iterdir()):
-        status = path.stat()
-        index.update(f"{path.name}\0{status.st_size}\0{status.st_mtime_ns}\n".encode())
-    return index.hexdigest()
+        return {label: "ABSENT"}
+    found = {f"{label}/{path.name}": path.stat() for path in folder.iterdir()}
+    return {label: "THERE", **{name: f"{status.st_size}|{status.st_mtime_ns}" for name, status in found.items()}}

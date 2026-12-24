@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import faulthandler
+import hashlib
 import http.client
 import itertools
 import json
@@ -74,9 +75,15 @@ def machine_state() -> dict[str, str]:
             path = str(winreg.QueryValueEx(key, "Path")[0])
         except FileNotFoundError:
             path = ""
-    return {"postgresql_services": services, "user_path": variants.hashlib.sha256(path.encode()).hexdigest(),
-            "own_home": variants.fingerprint(Path(os.environ["LOCALAPPDATA"]) / "PADOS"),
-            "own_program": variants.fingerprint(Path(os.environ["LOCALAPPDATA"]) / "Programs" / "PADOS")}
+    return {"postgresql_services": services, "user_path": hashlib.sha256(path.encode()).hexdigest(),
+            **variants.entries("own_home", Path(os.environ["LOCALAPPDATA"]) / "PADOS"),
+            **variants.entries("own_program", Path(os.environ["LOCALAPPDATA"]) / "Programs" / "PADOS")}
+
+
+def unchanged(before: dict[str, str], after: dict[str, str]) -> None:
+    """Tests of somebody else can write there, too: so the failure names what changed."""
+    changed = sorted(name for name in before.keys() | after.keys() if before.get(name) != after.get(name))
+    check(not changed, f"changed, by this run or by another program: {', '.join(changed)}")
 
 
 def processes_below(folder: Path) -> list[str]:
@@ -154,6 +161,7 @@ class Run:
         self.portable = Path()
         self.steps: list[dict[str, Any]] = []
         self.evidence: Path = options.evidence
+        self.outside: dict[str, dict[str, str]] = {}  # what step 24 compares, before and after
         self.sizes: dict[str, int] = {}
         self.now = ""  # the step at work
 
@@ -215,11 +223,16 @@ class Run:
         sys.stdout.write(f"passed ({self.steps[-1]['seconds']} s)\n")
         self.write_evidence("NOT_FINISHED")  # so that a run that is ended from outside leaves it, too
 
+    def outside_unchanged(self) -> None:
+        self.outside["after"] = machine_state()
+        unchanged(self.outside["before"], self.outside["after"])
+
     def write_evidence(self, result: str) -> None:
         document = {"schema": "pados.installer.acceptance.v1", "result": result,
                     "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "windows": sys.getwindowsversion().build,
                     "source": build_installer._commit(), "steps": self.steps,
-                    "error_windows_of_other_programs": [popup.caption for popup in self.guard.of_others]}
+                    "error_windows_of_other_programs": [popup.caption for popup in self.guard.of_others],
+                    "outside": self.outside}
         self.evidence.parent.mkdir(parents=True, exist_ok=True)
         self.evidence.write_text(json.dumps(document, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
 
@@ -238,12 +251,28 @@ class Run:
         return {"setup": {"file": setup.name, "bytes": setup.stat().st_size, "sha256": build_installer.sha256_file(setup)},
                 "zip": {"file": portable.name, "bytes": portable.stat().st_size, "sha256": build_installer.sha256_file(portable)}}
 
-    def refuse_foreign_folder(self) -> None:
+    def refuse_foreign_folder(self) -> dict[str, Any]:
         self.program.mkdir(parents=True)
         (self.program / "letter.txt").write_text("not PADOS", encoding="ascii")
         check(self.install("older", f"/D={self.program}") == 2, "a folder with other files is refused")
         check([path.name for path in self.program.iterdir()] == ["letter.txt"] and not self.registered(), "nothing was written")
         shutil.rmtree(self.program)
+        return {"a folder that other accounts can change": self.refuse_open_folder()}
+
+    def refuse_open_folder(self) -> str:
+        """Outside the profile a folder that every account of the computer can change is refused, before anything is written."""
+        open_to_all = Path(os.environ["PUBLIC"]) / self.app_id
+        try:
+            open_to_all.mkdir()
+        except OSError as error:
+            return f"not tried: {type(error).__name__}"
+        try:
+            check(self.install("older", f"/D={open_to_all / 'PADOS'}") == 2, "a folder that others can change is refused")
+            check(not any(open_to_all.iterdir()) and not self.registered(), "nothing was written there")
+        finally:
+            with contextlib.suppress(OSError):  # only when it is empty
+                open_to_all.rmdir()
+        return "refused"
 
     def clean_install(self) -> dict[str, Any]:
         check(self.install("older", f"/HOME={self.home}", f"/D={self.program}") == 0, "the setup succeeds")
@@ -434,7 +463,7 @@ def main() -> int:
         raise SystemExit("WORK_FOLDER_NOT_EMPTY")
     run = Run(work, options.packages.resolve(), options)
     run.root.mkdir()
-    before, result = machine_state(), "FAILED"
+    run.outside["before"], result = machine_state(), "FAILED"
     if options.limit:
         watch = threading.Timer(options.limit * 60, run.end_at_the_limit, [options.limit])
         watch.daemon = True
@@ -461,7 +490,7 @@ def main() -> int:
         with run.guard:
             for name, action in steps:
                 run.step(name, action)
-        run.step("the rest of the computer is unchanged", lambda: check(machine_state() == before, "machine state changed"))
+        run.step("the rest of the computer is unchanged", run.outside_unchanged)
         result = "PASSED"
     except (AcceptanceFailed, OSError, subprocess.SubprocessError, ValueError, KeyError, SystemExit) as error:
         sys.stdout.write(f"{error}\n")

@@ -167,10 +167,9 @@ jobs:
         run: python packages/installer/build_installer.py --packages dist-npm --out dist-installer
       - name: Installer acceptance (install, pair, upgrade, failed and killed upgrade, damage, backup, restore, uninstall)
         timeout-minutes: 90
-        shell: bash
-        run: |
-          python packages/installer/acceptance/run.py --packages dist-npm --work "$RUNNER_TEMP/installer-acceptance" --limit 80 \
-            --evidence dist-installer/acceptance-evidence.json --setup dist-installer/PADOS-Setup-*-x64.exe --zip dist-installer/PADOS-*-windows-x64.zip
+        shell: pwsh
+        # As a new account without administrator rights, in its profile: where and how a person installs.
+        run: ./packages/installer/acceptance/hosted_as_standard_account.ps1
       # Also, and above all, after a failure.
       - name: Keep the evidence of the acceptance
         if: always()
@@ -187,7 +186,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: windows-installer-failure-logs
-          path: ${{ runner.temp }}/installer-acceptance/logs of the failure/
+          path: ${{ runner.temp }}/standard-account/
           if-no-files-found: ignore
           retention-days: 30
       - name: Keep the setup program for inspection (release candidate input, not a release)
