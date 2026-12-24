@@ -4,13 +4,15 @@
 WebAuthn accepts no IP address as a relying party, so the pages at ``http://127.0.0.1:<port>`` keep working but cannot
 use a key. A browser asks ``[::1]`` first for ``localhost``: a foreign program that listens there on our port would be
 served as the Control Center's own origin. ``pados.install.serve`` therefore takes that address as well, and nothing
-here is given out while somebody else holds it.
+here is given out while somebody else holds it. Whose name it is, is decided once for the life of the process: a page
+that a foreign program served may still be open after that program ended.
 """
 from __future__ import annotations
 
 import errno
 import socket
 import sys
+import threading
 from typing import Final
 from urllib.parse import urlsplit
 
@@ -18,7 +20,9 @@ from pados.config import Settings
 from pados.remote.presence import WebAuthnPresenceVerifier
 
 RP_ID: Final = "localhost"
-_OURS: set[int] = set()
+_OURS: dict[int, bool] = {}  # decided once for each port
+_KEPT: list[socket.socket] = []  # bound, never listening: a browser goes on to 127.0.0.1
+_LOCK = threading.Lock()
 
 
 def own_origin(settings: Settings) -> str:
@@ -35,37 +39,45 @@ def local_verifier(settings: Settings) -> WebAuthnPresenceVerifier:
     return WebAuthnPresenceVerifier(rp_id=RP_ID, origins=key_origins(settings))
 
 
-def _listener(port: int) -> socket.socket:
+def _bound(port: int, *, serving: bool) -> socket.socket:
     listener = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
     try:
         if sys.platform == "win32":
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        else:
+        elif serving:  # a socket that does not listen would share the address with this option
             listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
         listener.bind(("::1", port))
-        listener.listen(128)
+        if serving:
+            listener.listen(128)
     except BaseException:
         listener.close()
         raise
     return listener
 
 
-def take_ipv6_loopback(port: int) -> socket.socket | None:
-    """``[::1]:port`` for this server, or ``None``: no IPv6 on this computer, or another program is there."""
+def _decided(port: int, *, serving: bool) -> socket.socket | None:
     try:
-        listener = _listener(port)
-    except OSError:
+        listener = _bound(port, serving=serving)
+    except OSError as exc:
+        # Taken by another program, or there is no IPv6 loopback on this computer that anybody could take.
+        _OURS[port] = exc.errno not in {errno.EADDRINUSE, errno.EACCES}
         return None
-    _OURS.add(port)
+    _OURS[port] = True
     return listener
 
 
+def take_ipv6_loopback(port: int) -> socket.socket | None:
+    """``[::1]:port`` for a server that starts now, or ``None``: no IPv6 on this computer, or another program is there."""
+    with _LOCK:
+        return _decided(port, serving=True)
+
+
 def localhost_is_ours(port: int) -> bool:
-    if port in _OURS:
-        return True
-    try:
-        _listener(port).close()
-    except OSError as exc:
-        return exc.errno not in {errno.EADDRINUSE, errno.EACCES}  # anything else: there is no IPv6 loopback to take
-    return True
+    """As decided at the start; a server that was started without ``take_ipv6_loopback`` decides at the first question."""
+    with _LOCK:
+        if port not in _OURS:
+            kept = _decided(port, serving=False)
+            if kept is not None:
+                _KEPT.append(kept)
+        return _OURS[port]

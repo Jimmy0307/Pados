@@ -13,12 +13,14 @@ import time
 from pathlib import Path
 from typing import Any
 
-from pados.acceptance_keys.origins import take_ipv6_loopback
+from pados.acceptance_keys.origins import localhost_is_ours, take_ipv6_loopback
 from pados.install.database import app_root
 
 UI_MOUNT = "/ui"
 # Written by the launcher (`pados down`) with the instance id; the matching server shuts down gracefully (RC2 UX-2).
 STOP_FILE = Path("state") / "api.stop"
+# Read by the launcher: whether the name localhost leads to this very server, so that it sends nobody elsewhere.
+LOCALHOST_FILE = Path("state") / "api.localhost"
 
 
 def ui_directory(root: Path | None = None) -> Path | None:
@@ -27,14 +29,13 @@ def ui_directory(root: Path | None = None) -> Path | None:
 
 
 def create_app() -> Any:
-    from fastapi.staticfiles import StaticFiles
-
     from pados.api.app import create_app as create_core_app
+    from pados.install.ui_files import UiFiles
 
     application = create_core_app()
     ui = ui_directory()
     if ui is not None:
-        application.mount(UI_MOUNT, StaticFiles(directory=ui, html=True), name="pados-ui")
+        application.mount(UI_MOUNT, UiFiles(directory=ui, html=True), name="pados-ui")
     return application
 
 
@@ -103,8 +104,17 @@ def _serve(settings: Any, instance_id: str, home: Path | None) -> None:
                                            log_level="info"))
     if home is not None:
         start_stop_watcher(server, home, instance_id, process_started_at=psutil.Process().create_time())
+    sockets = loopback_sockets(settings.api_host, settings.api_port)
+    if home is not None and sockets is not None:
+        record_localhost(home, instance_id, settings.api_port)
     # uvicorn skips its main loop if the request arrives during startup, and still shuts down cleanly
-    server.run(sockets=loopback_sockets(settings.api_host, settings.api_port))
+    server.run(sockets=sockets)
+
+
+def record_localhost(home: Path, instance_id: str, port: int) -> None:
+    path = home / LOCALHOST_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"{instance_id} {'ours' if localhost_is_ours(port) else 'taken'}", encoding="utf-8")
 
 
 def loopback_sockets(host: str, port: int) -> list[socket.socket] | None:

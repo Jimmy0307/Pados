@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import threading
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -80,12 +82,51 @@ def test_only_the_browser_that_made_a_key_shows_how_to_confirm_it(desk: Desk) ->
     assert key["registered_here"] is False and "check_code" not in key and "confirm_command" not in key
 
 
-def test_a_second_registration_replaces_the_waiting_one_of_the_same_browser(desk: Desk) -> None:
+def test_a_second_registration_never_replaces_the_waiting_one(desk: Desk) -> None:
     first = desk.register().json()["key"]
     second = desk.register(SoftwareAuthenticator(origin=LOCALHOST)).json()["key"]
-    assert [item["key_id"] for item in shown(desk)] == [second["key_id"]]
-    with pytest.raises(IdentityError, match="KEY_NOT_FOUND"):
-        desk.service.waiting(first["key_id"])
+    assert {item["key_id"] for item in shown(desk)} == {first["key_id"], second["key_id"]}
+    assert desk.service.waiting(first["key_id"]).check_code == first["check_code"]
+
+
+def test_only_the_answer_of_the_registration_has_the_code(desk: Desk) -> None:
+    key_id = desk.register().json()["key"]["key_id"]
+    renamed = desk.post(f"keys/{key_id}/rename", {"label": "Desk"}).json()["key"]
+    for item in (*shown(desk), renamed):
+        assert item["key_id"] == key_id and "check_code" not in item and "confirm_command" not in item
+
+
+def test_a_stolen_cookie_neither_swaps_nor_reads_the_waiting_key(desk: Desk) -> None:
+    mine = desk.register().json()["key"]
+    thief = desk.harness.client("http://localhost:8088")
+    thief.cookies.set("pados_session", str(desk.client.cookies.get("pados_session")))
+    csrf = thief.get("/identity/v1/session").json()["csrf_token"]  # the cookie alone is enough for an ordinary session
+    other = replace(desk, client=thief, csrf=csrf, key=SoftwareAuthenticator(origin=LOCALHOST))
+    planted = other.register(label="Laptop").json()["key"]
+    page = shown(desk)
+    assert {item["key_id"] for item in page} == {mine["key_id"], planted["key_id"]}
+    assert not any(planted["check_code"] in str(item) or mine["check_code"] in str(item) for item in page)
+
+
+def test_the_number_of_waiting_keys_is_limited_and_none_is_lost(desk: Desk) -> None:
+    made = [desk.register(SoftwareAuthenticator(origin=LOCALHOST)).json()["key"]["key_id"] for _ in range(5)]
+    assert code(desk.register()) == "KEY_TOO_MANY_WAITING"
+    assert {item["key_id"] for item in shown(desk)} == set(made)
+
+
+def test_the_terminal_shows_who_acts_and_every_waiting_key(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pados.acceptance_keys import cli
+
+    monkeypatch.setattr(cli, "_service", lambda: desk.service)
+    monkeypatch.setattr(person, "_at_terminal", lambda: True)
+    monkeypatch.setattr(person, "_typed", lambda _prompt: "no")
+    first = desk.register(label="First").json()["key"]
+    desk.harness.clock.advance(60)
+    second = desk.register(SoftwareAuthenticator(origin=LOCALHOST), label="Second").json()["key"]
+    output = CliRunner().invoke(app, ["key", "confirm", first["key_id"]]).output
+    assert "Acts as:" in output and OWNER in output and "2 keys wait" in output
+    for item in (first, second):
+        assert item["key_id"] in output and item["registered_at"][:19] in output and item["check_code"] not in output
 
 
 def test_a_key_changed_between_display_and_confirmation_is_not_confirmed(desk: Desk) -> None:
@@ -205,6 +246,39 @@ def test_no_ninth_key(desk: Desk) -> None:
     for _ in range(8):
         desk.confirmed(SoftwareAuthenticator(origin=LOCALHOST))
     assert code(desk.post("keys/registration-options")) == "KEY_LIMIT"
+
+
+def test_the_file_can_be_replaced_while_somebody_reads_it(desk: Desk) -> None:
+    key_id = desk.register().json()["key"]["key_id"]
+    reader = open(desk.service.registry.path, "rb")
+    timer = threading.Timer(0.2, reader.close)
+    timer.start()
+    try:
+        desk.service.confirm(desk.service.waiting(key_id), "tester")
+    finally:
+        timer.join()
+        reader.close()
+    assert [item["status"] for item in shown(desk)] == ["ACTIVE"]
+
+
+def test_a_deleted_key_file_is_no_empty_list(desk: Desk) -> None:
+    desk.confirmed()
+    desk.service.registry.path.unlink()
+    assert code(desk.client.get("/identity/v1/keys")) == "KEY_REGISTRY_TAMPERED"
+
+
+def test_reset_revokes_every_key_and_remembers_it(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pados.acceptance_keys import cli
+
+    monkeypatch.setattr(cli, "_service", lambda: desk.service)
+    monkeypatch.setattr(person, "_at_terminal", lambda: True)
+    monkeypatch.setattr(person, "_typed", lambda _prompt: "RESET")
+    desk.confirmed()
+    desk.register(SoftwareAuthenticator(origin=LOCALHOST))
+    assert CliRunner().invoke(app, ["key", "reset"]).exit_code == 0
+    assert [item["status"] for item in shown(desk)] == ["REVOKED"]
+    assert events(desk)[-1] == ("KEY_REVOKED", "SUCCEEDED", "REGISTRY_RESET")
+    assert code(desk.register()) == "KEY_WAS_REVOKED"
 
 
 def test_the_file_is_private_and_holds_no_check_code(desk: Desk, tmp_path: Path) -> None:

@@ -11,6 +11,7 @@ const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { PadosError } = require('./errors');
 const { layout } = require('./home');
+const { pageUrl } = require('./config');
 const { childEnv, pythonArgs, workingDirectory } = require('./runtime');
 
 function readState(home) {
@@ -70,13 +71,12 @@ function portIsFree(host, port) {
   });
 }
 
-// False only when another program answers for this port under the name localhost: browsers ask [::1] first for it.
-function localhostIsFree(port) {
-  return new Promise((resolve) => {
-    const server = net.createServer();
-    server.once('error', (error) => resolve(!['EADDRINUSE', 'EACCES'].includes(error.code)));
-    server.listen({ host: '::1', port, exclusive: true }, () => server.close(() => resolve(true)));
-  });
+// The address for a person: a security key works only under the name localhost, and that name is given only while the
+// running server itself holds it (it records that at its start).
+function personUrl(home, state) {
+  let recorded = '';
+  try { recorded = fs.readFileSync(path.join(layout(home).state, 'api.localhost'), 'utf8').trim(); } catch { recorded = ''; }
+  return recorded === `${state.instance_id} ours` ? pageUrl(state.endpoint) : `${state.endpoint}/ui/operator.html`;
 }
 
 function getJson(url, timeoutMs = 3000) {
@@ -216,6 +216,6 @@ async function stopApi(home, { lookup = commandLineOf } = {}) {
 module.exports = {
   dropOldStartLogs,
   stopProcess,
-  readState, writeState, clearState, commandLineOf, isOwned, portIsFree, localhostIsFree, getJson, startApi, waitHealthy,
+  readState, writeState, clearState, commandLineOf, isOwned, portIsFree, personUrl, getJson, startApi, waitHealthy,
   stopApi, isAlive, sleep,
 };

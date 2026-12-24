@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import secrets
 import socket
+from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
@@ -64,6 +66,16 @@ def test_the_remote_console_reads_the_shared_keys_at_once(tmp_path: Path) -> Non
     assert ids(actors) == {by_hand.descriptor()["credential_id"]}
 
 
+def test_keys_of_localhost_count_only_in_the_listener_that_holds_the_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pados.acceptance_keys import actors
+    from pados.remote.deployment import ListenerAttestation
+
+    assert actors.shared_name("localhost") is None  # the Control Center: another program may sit on the listener's port
+    assert actors.shared_name("home.example") == "home.example"
+    monkeypatch.setattr(actors, "listener_attestation", lambda: ListenerAttestation("127.0.0.1", 8089))
+    assert actors.shared_name("localhost") == "localhost"
+
+
 def test_a_key_revoked_here_does_not_come_back_through_the_configuration(tmp_path: Path) -> None:
     service, key = key_service(tmp_path / "id"), SoftwareAuthenticator()
     key_id = hold(service, key)
@@ -94,7 +106,7 @@ def test_registering_in_the_remote_console_also_waits_for_the_terminal(tmp_path:
         "registration": SoftwareAuthenticator().registration(options), "challenge": options["challenge"], "label": "Phone"})
     assert made.status_code == 200, made.text
     key = made.json()["key"]
-    assert key["status"] == "PENDING" and key["confirm_command"] == f"pados key confirm {key['key_id']}"
+    assert key["status"] == "PENDING" and len(key["check_code"]) == 9 and key["confirm_command"] == f"pados key confirm {key['key_id']}"
     assert service.waiting(key["key_id"]).registered_from == "REMOTE:owner"
 
 
@@ -120,9 +132,10 @@ def test_a_proof_of_a_key_that_was_revoked_since_is_not_spent(tmp_path: Path) ->
 # --- where it may listen -------------------------------------------------------------------------------------------
 
 def test_only_this_computer_by_default() -> None:
-    place = place_for("127.0.0.1", 8089, None, 8088)
+    place = place_for("127.0.0.1", 8089, None)
     assert (place.address, place.rp_id) == ("127.0.0.1", "localhost")
-    assert place.origins == ("http://localhost:8089", "http://localhost:8088")
+    # Only its own port: whoever sits on the port of a stopped Control Center must not be a place for keys.
+    assert place.origins == ("http://localhost:8089",)
 
 
 @pytest.mark.parametrize(("address", "origin", "refusal"), [
@@ -135,11 +148,11 @@ def test_only_this_computer_by_default() -> None:
     ("127.0.0.1", "https://a.example:99999", "ORIGIN_INVALID"), ("127.0.0.1", "ftp://a.example", "ORIGIN_INVALID")])
 def test_unsafe_places_are_refused(address: str, origin: str | None, refusal: str) -> None:
     with pytest.raises(RemoteSetupError, match=f"^{refusal}$"):
-        place_for(address, 8089, origin, 8088)
+        place_for(address, 8089, origin)
 
 
 def test_a_private_address_behind_https() -> None:
-    place = place_for("100.64.0.10", 9000, "https://Home.example:8443", 8088)
+    place = place_for("100.64.0.10", 9000, "https://Home.example:8443")
     assert (place.address, place.port, place.origins, place.rp_id) == (
         "100.64.0.10", 9000, ("https://home.example:8443",), "home.example")
 
@@ -154,6 +167,18 @@ def owned(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
     monkeypatch.setattr(person, "_at_terminal", lambda: True)
     monkeypatch.setattr(person, "_typed", lambda _prompt: "yes")
     return settings
+
+
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+
+
+def serve_config() -> str:
+    from pados import config
+
+    return str(config.get_settings().remote_config)
 
 
 def run(*words: str) -> tuple[int, str]:
@@ -263,7 +288,139 @@ def test_a_foreign_listener_on_the_ipv6_loopback_is_noticed() -> None:
         foreign.listen(1)
         port = foreign.getsockname()[1]
         assert take_ipv6_loopback(port) is None and not localhost_is_ours(port)
+    # A page that it served while it was there may still be open, so the name stays foreign until a restart.
+    assert not localhost_is_ours(port)
+
+
+@pytest.mark.skipif(not socket.has_ipv6, reason="no IPv6 on this computer")
+def test_a_server_that_was_started_otherwise_keeps_the_name_from_the_first_look() -> None:
+    from pados.acceptance_keys.origins import localhost_is_ours
+
+    port = free_port()
     assert localhost_is_ours(port)
+    with socket.socket(socket.AF_INET6) as foreign, pytest.raises(OSError):
+        foreign.bind(("::1", port))
+        foreign.listen(1)
+    assert localhost_is_ours(port)
+
+
+@pytest.mark.skipif(not socket.has_ipv6, reason="no IPv6 on this computer")
+def test_the_start_records_whose_name_localhost_is(tmp_path: Path) -> None:
+    from pados.install import serve
+
+    port = free_port()
+    with socket.socket(socket.AF_INET6) as foreign:
+        foreign.bind(("::1", port))
+        foreign.listen(1)
+        sockets = serve.loopback_sockets("127.0.0.1", port)
+        assert sockets is not None
+        serve.record_localhost(tmp_path, "instance-a", port)
+        for item in sockets:
+            item.close()
+    assert (tmp_path / serve.LOCALHOST_FILE).read_text(encoding="utf-8") == "instance-a taken"
+
+
+class Served:
+    """Stands for uvicorn: keeps where it was asked to serve, and what was held while it ran."""
+
+    def __init__(self) -> None:
+        self.addresses: set[str] = set()
+        self.app: Any = None
+
+    def __call__(self, app: Any) -> Served:
+        self.app = app
+        return self
+
+    def run(self, sockets: list[socket.socket]) -> None:
+        self.addresses = {str(item.getsockname()[0]) for item in sockets}
+        port = sockets[0].getsockname()[1]
+        for address, family in (("127.0.0.1", socket.AF_INET), ("::1", socket.AF_INET6)):
+            if address in self.addresses:
+                with socket.socket(family) as foreign, pytest.raises(OSError):
+                    foreign.bind((address, port))
+
+
+@pytest.fixture
+def ready(owned: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> int:
+    """A configuration for this computer on a free port."""
+    port = free_port()
+    assert run("init", "--port", str(port))[0] == 0
+    settings = owned.model_copy(update={"remote_config": str(tmp_path / "local" / "remote" / "remote.json"),
+                                        "log_dir": str(tmp_path / "logs")})
+    monkeypatch.setattr("pados.config.get_settings", lambda: settings)
+    return port
+
+
+@pytest.mark.skipif(not socket.has_ipv6, reason="no IPv6 on this computer")
+def test_the_listener_holds_the_whole_name_localhost(ready: int) -> None:
+    from pados.remote import serve
+
+    served = Served()
+    assert serve.serve(port=ready, app_factory=FastAPI, server_factory=served) == 0
+    assert served.addresses == {"127.0.0.1", "::1"}
+
+
+@pytest.mark.skipif(not socket.has_ipv6, reason="no IPv6 on this computer")
+def test_the_listener_does_not_start_beside_a_program_at_localhost(ready: int) -> None:
+    from pados.remote import serve
+
+    with socket.socket(socket.AF_INET6) as foreign:
+        foreign.bind(("::1", ready))
+        foreign.listen(1)
+        with pytest.raises(serve.LaunchRefused, match="REMOTE_LOCALHOST_NAME_TAKEN"):
+            serve.serve(port=ready, app_factory=FastAPI, server_factory=Served())
+    with socket.socket() as again:  # nothing is left behind
+        again.bind(("127.0.0.1", ready))
+
+
+def test_the_listener_stays_on_the_port_that_the_keys_name(ready: int) -> None:
+    from pados.remote import serve
+
+    with pytest.raises(serve.LaunchRefused, match="REMOTE_PORT_DIFFERS"):
+        serve.serve(port=free_port(), app_factory=FastAPI, server_factory=Served())
+
+
+def test_a_private_address_behind_https_gives_nothing_over_plain_http() -> None:
+    from pados.remote.serve import HttpsOnly
+
+    site = FastAPI()
+
+    @site.get("/ui/remote.html")
+    def page() -> str:
+        return "page"
+
+    behind = TestClient(HttpsOnly(site, "https://home.example"), base_url="http://100.64.0.10:8089")
+    refused = behind.get("/ui/remote.html")
+    assert refused.status_code == 403 and "https://home.example" in refused.text and "page" not in refused.text
+    assert behind.get("/ui/remote.html", headers={"X-Forwarded-Proto": "http"}).status_code == 403
+    assert behind.get("/ui/remote.html", headers={"X-Forwarded-Proto": "https"}).status_code == 200
+
+
+def test_the_listener_guards_a_private_address_behind_https(ready: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pados.remote import serve
+    from pados.remote.config import RemoteConfig
+
+    place = place_for("100.64.0.10", ready, "https://home.example")
+    config = replace(RemoteConfig.load(str(serve_config())), bind_host=place.address,
+                     presence_rp_id=place.rp_id, presence_origins=place.origins)
+    monkeypatch.setattr(RemoteConfig, "load", lambda _path: config)
+    monkeypatch.setattr(serve, "bind_listener", lambda _host, port: socket.create_server(("127.0.0.1", port)))
+    monkeypatch.setattr(serve, "attest_listener", lambda *_a, **_k: None)
+    served = Served()
+    serve.serve(port=ready, app_factory=FastAPI, server_factory=served)
+    assert isinstance(served.app, serve.HttpsOnly)
+
+
+def test_no_other_page_may_frame_the_pages(tmp_path: Path) -> None:
+    from pados.install.ui_files import ConsoleFiles, UiFiles
+
+    (tmp_path / "remote.html").write_text("x", encoding="utf-8")
+    for files in (UiFiles, ConsoleFiles):
+        site = FastAPI()
+        site.mount("/ui", files(directory=tmp_path, html=True))
+        answer = TestClient(site).get("/ui/remote.html")
+        assert answer.headers["X-Frame-Options"] == "DENY"
+        assert answer.headers["Content-Security-Policy"] == "frame-ancestors 'none'"
 
 
 def test_keys_belong_to_the_own_port_unless_the_owner_names_another(monkeypatch: pytest.MonkeyPatch) -> None:

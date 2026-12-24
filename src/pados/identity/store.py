@@ -20,8 +20,10 @@ import json
 import os
 import re
 import secrets
+import sys
 import tempfile
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
@@ -43,6 +45,8 @@ DEVICE_ID_PATTERN = r"^dev_[0-9a-f]{16}$"
 _HASH = re.compile(r"^[0-9a-f]{64}$")
 # One process-wide lock: the store is a single document, so every read-modify-write is serialised.
 _LOCK = threading.RLock()
+_REPLACE_ATTEMPTS = 20
+_REPLACE_PAUSE_SECONDS = 0.05
 _PHASE_TWO_MAPS = ("actor_sessions", "oidc_states")
 
 DeviceId = Annotated[str, StringConstraints(pattern=DEVICE_ID_PATTERN)]
@@ -140,6 +144,19 @@ def _validated(state: StoreState) -> StoreState:
     return state
 
 
+def _replace(staged: str, path: Path) -> None:
+    """Windows refuses to replace a file while another process reads it, which takes a moment only."""
+    for _attempt in range(_REPLACE_ATTEMPTS - 1):
+        try:
+            os.replace(staged, path)
+            return
+        except PermissionError:
+            if sys.platform != "win32":
+                raise
+            time.sleep(_REPLACE_PAUSE_SECONDS)
+    os.replace(staged, path)
+
+
 def replace_private_bytes(path: Path, data: bytes) -> None:
     """Atomically replace ``path`` with ``data``, owner-only from its first byte (``mkstemp`` is mode 0600)."""
     fd, staged = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
@@ -148,7 +165,7 @@ def replace_private_bytes(path: Path, data: bytes) -> None:
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(staged, path)
+        _replace(staged, path)
     except BaseException:
         Path(staged).unlink(missing_ok=True)
         raise

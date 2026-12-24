@@ -18,7 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from pados import __version__
-from pados.acceptance_keys.actors import ActorsWithKeys
+from pados.acceptance_keys.actors import ActorsWithKeys, shared_name
 from pados.acceptance_keys.registry import KeyRegistry
 from pados.acceptance_keys.service import KeyService
 from pados.config import Settings, get_settings, lane_settings
@@ -116,7 +116,8 @@ def build_remote_components(
             return None
 
     service = RemoteOperationsService(
-        registry=ActorsWithKeys(config.registry, KeyRegistry.at(settings.identity_store_dir), config.presence_rp_id),
+        registry=ActorsWithKeys(config.registry, KeyRegistry.at(settings.identity_store_dir),
+                                shared_name(config.presence_rp_id)),
         reconstructor=RemoteContextReconstructor(
             semantic_source=semantic, workspace_resolver=config.workspace_for
         ),

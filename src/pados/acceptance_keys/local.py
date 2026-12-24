@@ -123,6 +123,10 @@ class LocalAcceptance:
         session = RemoteSession(actor=owner, session_id=self._session_id(base, holder), server_bound=True)
         return replace(base, registry=RemoteActorRegistry((owner,))), session, decision
 
+    def last_sign_count(self, credential_id: str) -> int:
+        """The highest counter that a decision recorded for this key."""
+        return self._step_up(self._base()).store.last_sign_count(credential_id)
+
     def challenge(self, holder: str, candidate_id: str, digest: str, action: str) -> dict[str, Any]:
         service, session, decision = self._prepared(holder, candidate_id, digest)
         return service.issue_step_up(session, decision.approval_ref, action)
@@ -133,6 +137,8 @@ class LocalAcceptance:
         service, session, decision = self._prepared(holder, candidate_id, digest)
         proof = service.verify_step_up(session, decision.approval_ref, challenge_id, assertion)
         verified()
+        # Again from the registry and the current result: a key that was revoked in this moment does not count.
+        service, session, decision = self._prepared(holder, candidate_id, digest)
         result = asyncio.run(service.submit(session, {
             "intent_id": f"control-center:{challenge_id}", "intent_type": action, "project_id": decision.scope_id,
             "target_run_id": decision.run_id, "approval_ref": decision.approval_ref, "step_up_proof": proof["proof_ref"]}))

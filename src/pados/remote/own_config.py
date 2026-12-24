@@ -85,7 +85,7 @@ def _checked_origin(origin: str) -> tuple[str, str]:
     return f"{parts.scheme}://{parts.netloc.lower()}", host
 
 
-def place_for(address: str, port: int, origin: str | None, api_port: int) -> Place:
+def place_for(address: str, port: int, origin: str | None) -> Place:
     """Where the console listens and under which name it is opened, or the reason why that is not safe."""
     try:
         literal = str(ipaddress.ip_address(address))
@@ -97,8 +97,8 @@ def place_for(address: str, port: int, origin: str | None, api_port: int) -> Pla
     if origin is None:
         if category != "LOOPBACK":
             raise RemoteSetupError("HTTPS_ORIGIN_REQUIRED")
-        # The Control Center's own server offers the console as well, so both ports of this computer are named.
-        return Place(literal, port, (f"http://localhost:{port}", f"http://localhost:{api_port}"), "localhost")
+        # Only the port that this listener holds itself; another one may belong to any program when its server is off.
+        return Place(literal, port, (f"http://localhost:{port}",), "localhost")
     checked, host = _checked_origin(origin)
     if category != "LOOPBACK" and not checked.startswith("https://"):
         raise RemoteSetupError("HTTPS_ORIGIN_REQUIRED")

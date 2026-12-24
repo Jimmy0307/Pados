@@ -3,11 +3,13 @@
 """A result accepted in the Control Center with a registered key, on both PostgreSQL lanes. SOFTWARE authenticator."""
 from __future__ import annotations
 
+import copy
 import json
 import secrets
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 from typing import Any
 
 import pytest
@@ -44,23 +46,42 @@ class Page:
         app = FastAPI()
         mount_identity(app, self.settings)
         mount_acceptance_keys(app, self.settings)
-        self.app, self.key = app, SoftwareAuthenticator(origin=ORIGIN)
-        self.client = TestClient(app, base_url=ORIGIN, client=("127.0.0.1", 50000))
-        identity = app.state.pados_identity
+        self.app = app
+        self.keys = KeyService(KeyRegistry(IdentityStore(directory)), IdentityAudit(directory))
+        self.pair()
+
+    def pair(self) -> None:
+        self.key = SoftwareAuthenticator(origin=ORIGIN)
+        self.client = TestClient(self.app, base_url=ORIGIN, client=("127.0.0.1", 50000))
+        identity = self.app.state.pados_identity
         code = identity.mint_pairing_code("Test").code
         paired = self.client.post("/identity/v1/pair", headers={"Origin": ORIGIN}, json={"pairing_code": code, "device_label": "Test"})
         assert paired.status_code == 200, paired.text
         self.headers = {"Origin": ORIGIN, "X-PADOS-CSRF": paired.json()["csrf_token"]}
-        self.keys = KeyService(KeyRegistry(IdentityStore(directory)), IdentityAudit(directory))
+
+    def second(self) -> Page:
+        """Another browser with its own session and its own key, which the first key approves."""
+        other = copy.copy(self)
+        other.pair()
+        made = other.offer()
+        path = f"keys/{made['key_id']}/approval"
+        issued = self.post(f"{path}/challenge", {"check_code": made["check_code"]}).json()
+        done = self.post(path, {"check_code": made["check_code"], "challenge_id": issued["challenge_id"],
+                                "assertion": self.key.assertion(issued["public_key"])})
+        assert done.status_code == 200, done.text
+        return other
 
     def post(self, path: str, body: dict[str, Any] | None = None) -> Any:
         return self.client.post(f"/identity/v1/{path}", headers=self.headers, json=body)
 
-    def register(self) -> None:
+    def offer(self) -> dict[str, Any]:
         options = self.post("keys/registration-options").json()["public_key"]
         made = self.post("keys", {"registration": self.key.registration(options), "challenge": options["challenge"], "label": "Test"})
         assert made.status_code == 200, made.text
-        self.keys.confirm(self.keys.waiting(made.json()["key"]["key_id"]), "tester")
+        return dict(made.json()["key"])
+
+    def register(self) -> None:
+        self.keys.confirm(self.keys.waiting(self.offer()["key_id"]), "tester")
 
     def signed(self, candidate: str, digest: str, action: str = "APPROVE") -> dict[str, Any]:
         issued = self.post(f"results/{candidate}/challenge", {"action": action, "candidate_digest": digest})
@@ -74,7 +95,7 @@ class Page:
 
 @pytest.fixture
 def page(live: Live, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Page]:
-    monkeypatch.setattr(origins, "_OURS", {8088})
+    monkeypatch.setattr(origins, "_OURS", {8088: True})
     yield Page(live, tmp_path / "identity")
 
 
@@ -124,6 +145,31 @@ def test_two_tabs_at_the_same_moment_give_one_decision(live: Live, page: Page, m
         answers = list(pool.map(lambda body: page.decide(candidate, body), bodies))
     assert sorted(answer.status_code == 200 for answer in answers) == [False, True], [a.text for a in answers]
     assert len(_decisions(live, candidate)) == 1
+
+
+def test_two_people_at_the_same_moment_give_one_decision(live: Live, page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One approves and one rejects, each with an own session and an own key; both proofs are good."""
+    candidate, digest = _waiting(live, monkeypatch)
+    page.register()
+    other = page.second()
+    both = ((page, page.signed(candidate, digest)), (other, other.signed(candidate, digest, "REJECT")))
+    together = Barrier(2)
+
+    def decide(item: tuple[Page, dict[str, Any]]) -> Any:
+        together.wait(timeout=30)
+        return item[0].decide(candidate, item[1])
+
+    with ThreadPoolExecutor(2) as pool:
+        answers = list(pool.map(decide, both))
+    won = [body["action"] for (_who, body), answer in zip(both, answers, strict=True) if answer.status_code == 200]
+    decided, = _decisions(live, candidate)
+    assert won == [decided["decision"]], [answer.text for answer in answers]
+    lost = next(answer for answer in answers if answer.status_code != 200)
+    assert lost.status_code in {403, 409}, lost.text
+    with Session(live.op_engine) as session:
+        proposed = session.execute(text("SELECT count(*) FROM memory_records WHERE project_id = CAST(:p AS uuid) "
+                                        "AND source_type = 'accepted_result'"), {"p": live.project_id}).scalar_one()
+    assert proposed == (1 if won == ["APPROVE"] else 0)
 
 
 def test_a_restart_ends_an_open_ceremony_and_a_new_one_works(live: Live, page: Page, monkeypatch: pytest.MonkeyPatch) -> None:

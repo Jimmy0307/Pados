@@ -56,9 +56,9 @@ async function chooseStorage(flags, interactive) {
   return mode;
 }
 
-// Asked only where a person can answer; without a terminal the option --browser-pairing decides, as before.
+// Asked only where a person can answer; without a terminal and with --yes, the option --browser-pairing decides: off when it is not given.
 async function choosePairing(ctx, writes, question = ask) {
-  if (!writes || !ctx.interactive || ctx.flags.browserPairing) return ctx.flags.browserPairing;
+  if (!writes || !ctx.interactive || ctx.flags.yes || ctx.flags.browserPairing) return ctx.flags.browserPairing;
   write('Browser pairing: you type a one-time code once, and then this browser can work with PADOS and accept results');
   write('with Windows Hello or a security key. Without it, every change needs the control token. Only this computer can pair.');
   const answer = await question('Turn browser pairing on? [Y/n] ', 'y');

@@ -10,7 +10,7 @@ const goal = { id: "g1", root_id: "g1", project_id: projectId, version: 1, statu
 const health = { alive: true, configured: true, usable: true, ready: true, degraded: false, blocked: false, state: "ready", checks: [] };
 
 /** The server's answer about security keys; ``origin`` is where they can be used. */
-export const keyList = (keys: readonly object[] = []): object => ({ keys, origin: `http://localhost:${Number(process.env.PADOS_WEB_PORT || 5173)}`, rp_id: "localhost", localhost_ours: true });
+export const keyList = (keys: readonly object[] = [], more: object = {}): object => ({ keys, elsewhere: [], confirm_with: "TERMINAL", origin: `http://localhost:${Number(process.env.PADOS_WEB_PORT || 5173)}`, rp_id: "localhost", localhost_ours: true, ...more });
 
 export type ShellOptions = { paired?: boolean; projects?: boolean };
 

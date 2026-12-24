@@ -7,6 +7,7 @@ from dataclasses import replace
 import pytest
 
 from pados.acceptance_keys.service import OWNER
+from pados.remote.step_up import StepUpService
 from tests.acceptance_keys.key_support import CANDIDATE, DIGEST, LOCALHOST, PROJECT, Desk, second_browser, waiting
 from tests.acceptance_keys.test_keys import code
 from tests.remote.presence_support import SoftwareAuthenticator
@@ -123,6 +124,21 @@ def test_a_key_revoked_while_the_prompt_is_open_does_not_count(desk: Desk) -> No
     desk.service.revoke(OWNER, key_id, at_terminal=True)
     refused = desk.decide(issued, desk.key.assertion(issued["public_key"]))
     assert code(refused) == "APPROVAL_PRESENCE_CREDENTIAL_NOT_REGISTERED"
+
+
+def test_a_key_revoked_between_the_check_and_the_decision_does_not_count(
+        desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    key_id = desk.confirmed()
+    checked = StepUpService.verify_presence
+
+    def then_revoked(self: StepUpService, **values: object) -> dict[str, object]:
+        proof = checked(self, **values)  # type: ignore[arg-type]
+        desk.service.revoke(OWNER, key_id, at_terminal=True)
+        return proof
+
+    monkeypatch.setattr(StepUpService, "verify_presence", then_revoked)
+    refused = desk.accept()
+    assert refused.status_code == 403 and code(refused) == "APPROVAL_PROOF_KEY_REVOKED" and desk.ports.recorded == []
 
 
 def test_a_counter_that_goes_back_is_a_copied_key(desk: Desk) -> None:

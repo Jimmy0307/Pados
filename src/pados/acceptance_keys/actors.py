@@ -8,9 +8,20 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from pados.acceptance_keys.origins import RP_ID
 from pados.acceptance_keys.registry import KeyRegistry
 from pados.identity.errors import IdentityError
 from pados.remote.auth import RemoteActor, RemoteActorRegistry, RemoteSession
+from pados.remote.deployment import listener_attestation
+
+
+def shared_name(rp_id: str | None) -> str | None:
+    """The host name whose registered keys count for remote actors in this process.
+
+    Keys of ``localhost`` count only in the listener of ``pados remote serve``, which holds that name on its port. The
+    Control Center mounts the same routes but does not hold the listener's port, and has its own path for decisions.
+    """
+    return None if rp_id == RP_ID and listener_attestation() is None else rp_id
 
 
 class ActorsWithKeys(RemoteActorRegistry):

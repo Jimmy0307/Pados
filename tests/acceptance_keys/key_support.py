@@ -79,6 +79,7 @@ class Desk:
     csrf: str
     ports: FakePorts
     key: SoftwareAuthenticator
+    confirmed_keys: list[SoftwareAuthenticator] = field(default_factory=list)  # shared by all browsers of the desk
 
     @property
     def service(self) -> KeyService:
@@ -100,11 +101,32 @@ class Desk:
                                   "challenge": public_key["challenge"], "label": label})
 
     def confirmed(self, key: SoftwareAuthenticator | None = None) -> str:
-        made = self.register(key)
-        assert made.status_code == 200, made.text
-        key_id = str(made.json()["key"]["key_id"])
-        self.service.confirm(self.service.waiting(key_id), "tester")
-        return key_id
+        """The first key at the terminal; every further one with a key that counts already."""
+        response = self.register(key)
+        assert response.status_code == 200, response.text
+        made = response.json()["key"]
+        signer = self.signer()
+        if signer is None:
+            self.service.confirm(self.service.waiting(made["key_id"]), "tester")
+        else:
+            done = self.approve(made["key_id"], made["check_code"], signer)
+            assert done.status_code == 200, done.text
+        self.confirmed_keys.append(key or self.key)
+        return str(made["key_id"])
+
+    def signer(self) -> SoftwareAuthenticator | None:
+        active = {item.credential_id for item in self.service.registry.active("owner", "localhost")}
+        return next((item for item in self.confirmed_keys if item.descriptor()["credential_id"] in active), None)
+
+    def approval(self, key_id: str, check_code: str) -> httpx.Response:
+        return self.post(f"keys/{key_id}/approval/challenge", {"check_code": check_code})
+
+    def approve(self, key_id: str, check_code: str, signer: SoftwareAuthenticator, **changed: Any) -> httpx.Response:
+        issued = self.approval(key_id, check_code)
+        assert issued.status_code == 200, issued.text
+        return self.post(f"keys/{key_id}/approval", {
+            "check_code": check_code, "challenge_id": issued.json()["challenge_id"],
+            "assertion": signer.assertion(issued.json()["public_key"], **changed)})
 
     def challenge(self, candidate: str = CANDIDATE, digest: str = DIGEST, action: str = "APPROVE") -> httpx.Response:
         return self.post(f"results/{candidate}/challenge", {"action": action, "candidate_digest": digest})

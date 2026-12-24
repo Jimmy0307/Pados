@@ -57,7 +57,7 @@ def remote_init(
     settings = get_settings()
     path = _config_path(settings)
     try:
-        place = own_config.place_for(address, port, origin, settings.api_port)
+        place = own_config.place_for(address, port, origin)
         projects = _chosen(settings, project)
         before = own_config.read_document(path) if path.is_file() else None
         typer.echo(f"Listens on:  {place.address} port {place.port}")
@@ -81,7 +81,7 @@ def remote_init(
 @remote_app.command("serve")
 def remote_serve(port: Annotated[int | None, typer.Option("--port", min=1, max=65535)] = None) -> None:
     """Run the listener in this window until you press Ctrl+C."""
-    from pados.remote.serve import LaunchRefused, serve
+    from pados.remote.serve import REFUSED, LaunchRefused, serve
 
     settings = get_settings()
     if not settings.remote_config:
@@ -91,7 +91,7 @@ def remote_serve(port: Annotated[int | None, typer.Option("--port", min=1, max=6
         typer.echo(f"Remote console: listening on {config.bind_host} port {port or config.port}. Ctrl+C stops it.")
         serve(port=port or config.port, app_factory=console_app)
     except LaunchRefused as exc:
-        _fail(exc.code)
+        _fail(f"{exc.code}: {REFUSED[exc.code]}" if exc.code in REFUSED else exc.code)
     except (ValueError, TypeError, KeyError):
         _fail("REMOTE_CONFIG_INVALID")
     except OSError:
@@ -100,19 +100,9 @@ def remote_serve(port: Annotated[int | None, typer.Option("--port", min=1, max=6
 
 def console_app() -> Any:
     """``/remote/v1`` and the files of the Remote console. The Control Center's own pages are not offered here."""
-    from starlette.exceptions import HTTPException
-    from starlette.responses import Response
-    from starlette.staticfiles import StaticFiles
-    from starlette.types import Scope
-
     from pados.install.serve import UI_MOUNT, ui_directory
+    from pados.install.ui_files import ConsoleFiles
     from pados.remote.app import create_remote_app
-
-    class ConsoleFiles(StaticFiles):
-        async def get_response(self, path: str, scope: Scope) -> Response:
-            if ".htm" in path.lower() and path != "remote.html":
-                raise HTTPException(status_code=404)
-            return await super().get_response(path, scope)
 
     app = create_remote_app()
     ui = ui_directory()
@@ -129,7 +119,8 @@ def _answers(host: str, port: int) -> bool:
     try:
         with socket.create_connection((host, port), timeout=1.0):
             pass
-        reply = httpx.get(f"http://{name}:{port}/remote/v1/health", timeout=3.0, trust_env=False)
+        reply = httpx.get(f"http://{name}:{port}/remote/v1/health", timeout=3.0, trust_env=False,
+                          headers={"X-Forwarded-Proto": "https"})  # what HttpsOnly wants; nothing secret is sent
         return reply.status_code in {401, 429, 503}
     except (OSError, httpx.HTTPError):
         return False

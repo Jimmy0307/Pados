@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The person's security keys and the decision about a result, both on this computer (/identity/v1). Only a paired
-// browser can call these; the server checks every answer of the key, and a new key counts only after its confirmation at
-// a terminal. Nothing here is kept in browser storage.
+// browser can call these; the server checks every answer of the key. A new key counts only after a terminal of this
+// computer (the first one) or a key that counts already (every other one) let it. Nothing here is kept in browser storage.
 import { authorizedInit, isSessionAuth, type ControlAuth } from "./control-auth";
 import { HttpError, requestJson } from "./http";
 import { IDENTITY_LOCAL_ONLY, IDENTITY_PATH } from "./identity";
@@ -11,10 +11,16 @@ import { base64UrlToBytes, browserAuthenticator, bytesToBase64Url, RemoteApiErro
 export type KeyStatus = "PENDING" | "ACTIVE" | "REVOKED";
 export type SecurityKey = {
   key_id: string; label: string; status: KeyStatus; synced: boolean; registered_at: string; confirmed_at: string | null; revoked_at: string | null;
-  /** Only for a key that waits; the last two only in the browser that made it. */
-  registered_here?: boolean; expires_at?: string; check_code?: string; confirm_command?: string;
+  /** Only for a key that waits. */
+  registered_here?: boolean; expires_at?: string;
 };
-export type KeyList = { keys: SecurityKey[]; origin: string; rp_id: string; localhost_ours: boolean };
+/** The answer to a registration: the only place that ever has the code. The page keeps it in memory. */
+export type NewKey = SecurityKey & { check_code: string; confirm_command?: string };
+/** A key that waits for another address or person (the Remote console). */
+export type KeyElsewhere = SecurityKey & { actor_id: string; used_at: string };
+/** What lets a waiting key count: the terminal, a key that counts already, or first a reset at the terminal. */
+export type ConfirmWith = "TERMINAL" | "KEY" | "RESET";
+export type KeyList = { keys: SecurityKey[]; elsewhere: KeyElsewhere[]; confirm_with: ConfirmWith; origin: string; rp_id: string; localhost_ours: boolean };
 export type ResultAction = "APPROVE" | "REJECT";
 export type ResultOutcome = { outcome: string; candidate_id: string; candidate_digest: string };
 export type RegistrationOptions = {
@@ -63,11 +69,21 @@ export async function browserRegistration(options: RegistrationOptions): Promise
   return { client_data_json: bytesToBase64Url(response.clientDataJSON), attestation_object: bytesToBase64Url(response.attestationObject) };
 }
 
-/** Make a key with Windows Hello, a passkey or a USB key. It is PENDING until the person confirms it at a terminal. */
-export async function registerKey(auth: ControlAuth, label: string, make: (options: RegistrationOptions) => Promise<Registration> = browserRegistration, f?: Fetcher): Promise<SecurityKey> {
+/** Make a key with Windows Hello, a passkey or a USB key. It is PENDING and gives nothing yet. */
+export async function registerKey(auth: ControlAuth, label: string, make: (options: RegistrationOptions) => Promise<Registration> = browserRegistration, f?: Fetcher): Promise<NewKey> {
   const { public_key: options } = await call<{ public_key: RegistrationOptions }>(auth, "/keys/registration-options", {}, f);
   const registration = await make(options).catch((error: unknown) => { throw keyFailure(error); });
-  return (await call<{ key: SecurityKey }>(auth, "/keys", { registration, challenge: options.challenge, label }, f)).key;
+  return (await call<{ key: NewKey }>(auth, "/keys", { registration, challenge: options.challenge, label }, f)).key;
+}
+
+/** Let a waiting key count, by signing for exactly this key with one that counts already. */
+export async function approveKey(auth: ControlAuth, id: string, checkCode: string,
+  sign: (options: StepUpChallenge["public_key"]) => Promise<PresenceAssertion> = browserAuthenticator, f?: Fetcher): Promise<SecurityKey> {
+  const path = `/keys/${encodeURIComponent(id)}/approval`;
+  const issued = await call<{ challenge_id: string; key_id: string; public_key: StepUpChallenge["public_key"] }>(auth, `${path}/challenge`, { check_code: checkCode }, f);
+  if (issued.key_id !== id) throw keyError("KEY_CHALLENGE_INVALID");
+  const assertion = await sign(issued.public_key).catch((error: unknown) => { throw keyFailure(error); });
+  return (await call<{ key: SecurityKey }>(auth, path, { check_code: checkCode, challenge_id: issued.challenge_id, assertion }, f)).key;
 }
 
 /** Decide about exactly the result that the page shows: the server refuses when it is another one by now. */

@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """``/identity/v1/keys`` and ``/identity/v1/results``: only for a paired browser session, never for the control token.
 
-There is no route that confirms a key: that is ``pados key confirm`` at a terminal. Whatever starts or ends a WebAuthn
+No session makes a key count by itself: the first key needs ``pados key confirm`` at a terminal, and every other one an
+assertion of a key that counts already (``approval``). Whatever starts or ends a WebAuthn
 ceremony must come from the exact ``http://localhost:<port>`` origin that the keys belong to.
 """
 from __future__ import annotations
@@ -13,6 +14,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from pados.acceptance_keys.approval import KeyApproval
 from pados.acceptance_keys.local import LocalAcceptance
 from pados.acceptance_keys.origins import RP_ID, key_origins, local_verifier, localhost_is_ours, own_origin
 from pados.acceptance_keys.registry import KeyRegistry
@@ -62,6 +64,15 @@ class Assertion(_Body):
     user_handle: _Encoded | None = None
 
 
+class KeyCode(_Body):
+    check_code: Annotated[str, Field(min_length=1, max_length=20)]
+
+
+class ApproveKey(KeyCode):
+    challenge_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+    assertion: Assertion
+
+
 class ResultDecision(ResultChallenge):
     challenge_id: Annotated[str, Field(pattern=r"^[0-9a-f-]{36}$")]
     assertion: Assertion
@@ -95,6 +106,13 @@ def mount_acceptance_keys(app: FastAPI, settings: Settings, *, acceptance: Local
         app.state.pados_local_acceptance = known
         return known
 
+    def approval(service: IdentityService) -> KeyApproval:
+        known = getattr(app.state, "pados_key_approval", None)
+        if not isinstance(known, KeyApproval):
+            known = app.state.pados_key_approval = KeyApproval(
+                local_verifier(settings), lambda credential: results(service).last_sign_count(credential))
+        return known
+
     def session(request: Request) -> tuple[IdentityService, ActiveSession]:
         service = identity(request)
         return service, identity_http.authorize_session(settings, request, service)
@@ -111,7 +129,9 @@ def mount_acceptance_keys(app: FastAPI, settings: Settings, *, acceptance: Local
     def list_keys(request: Request) -> JSONResponse:
         service, active = session(request)
         listed = _call(lambda: keys(service).listing(OWNER, RP_ID, active.device.device_id))
-        return identity_http.json_no_store({"keys": listed, "origin": own_origin(settings), "rp_id": RP_ID,
+        elsewhere = _call(lambda: keys(service).elsewhere(OWNER, RP_ID))
+        return identity_http.json_no_store({"keys": listed, "elsewhere": elsewhere, "confirm_with": _call(
+            lambda: keys(service).confirm_with(OWNER, RP_ID)), "origin": own_origin(settings), "rp_id": RP_ID,
                                             "localhost_ours": localhost_is_ours(settings.api_port)})
 
     @app.post(f"{PREFIX}/keys/registration-options")
@@ -144,6 +164,7 @@ def mount_acceptance_keys(app: FastAPI, settings: Settings, *, acceptance: Local
         try:
             return action()
         except IdentityError as exc:
+            service.audit.refused(AuditEvent(kind, reason=exc.code, actor_id=OWNER, session_ref=session_ref(active.key)))
             identity_http.refuse(exc.code)
         except (StepUpError, RemoteIntentError) as exc:
             service.audit.refused(AuditEvent(kind, reason=exc.code, actor_id=OWNER, session_ref=session_ref(active.key)))
@@ -152,6 +173,19 @@ def mount_acceptance_keys(app: FastAPI, settings: Settings, *, acceptance: Local
 
     def noted(kind: EventType, service: IdentityService, active: ActiveSession) -> None:
         service.audit.granted(AuditEvent(kind, actor_id=OWNER, session_ref=session_ref(active.key)))
+
+    @app.post(f"{PREFIX}/keys/{{key_id}}/approval/challenge")
+    def approval_challenge(key_id: str, request: Request, payload: KeyCode) -> JSONResponse:
+        service, active = ceremony(request)
+        return identity_http.json_no_store(governed(EventType.KEY_CONFIRMED, service, active, lambda: approval(
+            service).challenge(keys(service), active.key, key_id, payload.check_code)))
+
+    @app.post(f"{PREFIX}/keys/{{key_id}}/approval")
+    def approve_key(key_id: str, request: Request, payload: ApproveKey) -> JSONResponse:
+        service, active = ceremony(request)
+        return identity_http.json_no_store({"key": governed(EventType.KEY_CONFIRMED, service, active, lambda: approval(
+            service).approve(keys(service), active.key, key_id, payload.check_code, payload.challenge_id,
+                             payload.assertion.model_dump(exclude_none=True)))})
 
     @app.post(f"{PREFIX}/results/{{candidate_id}}/challenge")
     def result_challenge(candidate_id: str, request: Request, payload: ResultChallenge) -> JSONResponse:

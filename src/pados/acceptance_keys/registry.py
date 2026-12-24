@@ -37,6 +37,7 @@ from pados.logging_config import get_logger
 from pados.remote.presence import PresenceCredential, parse_presence_credential
 
 REGISTRY_FILE = "acceptance-keys.json"
+_MADE_FILE = ".acceptance-keys.made"  # there were keys here: a missing key file is then no empty list
 _LOCK_FILE = ".acceptance-keys.lock"
 _SCHEMA: Final = "pados.identity.acceptance-keys.v1"
 _MAX_BYTES = 1024 * 1024
@@ -79,6 +80,10 @@ class KeyRecord(BaseModel):
         code = base64.b32encode(hashlib.sha256(named.encode()).digest()).decode("ascii")[:8]
         return f"{code[:4]}-{code[4:]}"
 
+    def has_code(self, typed: str) -> bool:
+        plain = "".join(char for char in typed.upper() if char.isalnum())
+        return hmac.compare_digest(plain.encode("utf-8"), self.check_code.replace("-", "").encode("ascii"))
+
     def expired(self, now: datetime) -> bool:
         return self.status is KeyStatus.PENDING and self.registered_at + PENDING_TTL <= now
 
@@ -104,6 +109,7 @@ class KeyRegistry:
     def __init__(self, store: IdentityStore, *, clock: Callable[[], datetime] = utc_now) -> None:
         self.store, self.clock = store, clock
         self.path = store.directory / REGISTRY_FILE
+        self._made = store.directory / _MADE_FILE
 
     @classmethod
     def at(cls, directory: str | Path, *, clock: Callable[[], datetime] = utc_now) -> KeyRegistry:
@@ -121,12 +127,12 @@ class KeyRegistry:
 
     def _read(self) -> tuple[KeyRecord, ...]:
         if not os.path.lexists(self.path):
-            return ()
+            return self._missing()
         self._check_protection()
         try:
             raw = self.path.read_bytes()
         except FileNotFoundError:
-            return ()
+            return self._missing()
         except OSError as exc:
             raise _refused(KEY_REGISTRY_UNAVAILABLE, "unreadable") from exc
         try:
@@ -140,6 +146,12 @@ class KeyRegistry:
         if not hmac.compare_digest(document.seal, self._seal(document.keys)):
             raise _refused(KEY_REGISTRY_TAMPERED, "seal_mismatch")
         return document.keys
+
+    def _missing(self) -> tuple[KeyRecord, ...]:
+        """No key was ever stored, or somebody deleted the file and with it the revocations: then nothing counts."""
+        if os.path.lexists(self._made):
+            raise _refused(KEY_REGISTRY_TAMPERED, "missing_document")
+        return ()
 
     def _check_protection(self) -> None:
         try:
@@ -157,6 +169,8 @@ class KeyRegistry:
                                     "keys": [item.model_dump(mode="json") for item in keys]}
         try:
             replace_private_bytes(self.path, json.dumps(document, sort_keys=True, indent=1).encode("utf-8"))
+            if not os.path.lexists(self._made):
+                replace_private_bytes(self._made, b"")
         except OSError as exc:
             raise _refused(KEY_REGISTRY_UNAVAILABLE, "unwritable") from exc
 

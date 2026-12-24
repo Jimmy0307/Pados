@@ -2,7 +2,7 @@
 // The page's side of the security keys: what it sends, what it refuses, and what it says when a key cannot be used.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HttpError } from "./http";
-import { decideResult, decisionBlock, keyFailure, listKeys, localhostHref, registerKey, type Browser, type KeyList, type KeyStatus } from "./keys-api";
+import { approveKey, decideResult, decisionBlock, keyFailure, listKeys, localhostHref, registerKey, type Browser, type KeyList, type KeyStatus } from "./keys-api";
 import { RemoteApiError } from "./remote-api";
 
 beforeEach(() => { vi.stubGlobal("location", { hostname: "localhost" }); });
@@ -64,6 +64,23 @@ describe("a decision with a key", () => {
   });
 });
 
+describe("letting a key count with another one", () => {
+  const at = "/identity/v1/keys/key_1/approval";
+
+  it("signs for exactly this key and names its code twice", async () => {
+    const { fetcher, calls } = server({ [`${at}/challenge`]: { challenge_id: "ch", key_id: "key_1", public_key: { challenge: "AA" } }, [at]: { key: { key_id: "key_1", status: "ACTIVE" } } });
+    expect(await approveKey(session, "key_1", "ABCD-2345", async () => assertion, fetcher)).toMatchObject({ status: "ACTIVE" });
+    expect(calls.map((call) => call.body)).toEqual([{ check_code: "ABCD-2345" }, { check_code: "ABCD-2345", challenge_id: "ch", assertion }]);
+  });
+
+  it("does not ask the key about another one", async () => {
+    const { fetcher } = server({ [`${at}/challenge`]: { challenge_id: "ch", key_id: "key_2", public_key: { challenge: "AA" } } });
+    const sign = vi.fn();
+    expect(code(await approveKey(session, "key_1", "ABCD-2345", sign, fetcher).catch((error: unknown) => error))).toBe("KEY_CHALLENGE_INVALID");
+    expect(sign).not.toHaveBeenCalled();
+  });
+});
+
 describe("registering a key", () => {
   it("answers the challenge of the server and returns the waiting key", async () => {
     const { fetcher, calls } = server({ "/identity/v1/keys/registration-options": { public_key: { challenge: "CC" } }, "/identity/v1/keys": { key: { key_id: "key_1", status: "PENDING" } } });
@@ -81,7 +98,7 @@ describe("registering a key", () => {
 });
 
 describe("what is missing before a key can be used", () => {
-  const list = (...states: KeyStatus[]): KeyList => ({ origin: "http://localhost:8088", rp_id: "localhost", localhost_ours: true,
+  const list = (...states: KeyStatus[]): KeyList => ({ origin: "http://localhost:8088", rp_id: "localhost", localhost_ours: true, elsewhere: [], confirm_with: "TERMINAL",
     keys: states.map((status, index) => ({ key_id: String(index), label: "k", status, synced: false, registered_at: "", confirmed_at: null, revoked_at: null })) });
   const browser: Browser = { origin: "http://localhost:8088", hostname: "localhost", webauthn: true };
 

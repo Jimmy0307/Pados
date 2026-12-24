@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The person's security keys on "This browser & devices": register, confirm at a terminal, rename, revoke. A key that
-// waits shows the exact command and the code to type; this page can never confirm one by itself.
+// The person's security keys on "This browser & devices": register, let a new key count, rename, revoke. The first key is
+// confirmed at a terminal, every other one with a key that counts already; this page can do neither by itself. The code of
+// a new key is only in the memory of the page that made it, so a key that somebody else added is noticed.
 import { useEffect, useState, type FormEvent, type ReactElement } from "react";
 import { isSessionAuth } from "./control-auth";
 import { useT } from "./i18n";
 import { useFormatDate } from "./i18n/page-locale";
-import { listKeys, placeBlock, registerKey, renameKey, revokeKey, thisBrowser, type SecurityKey } from "./keys-api";
+import { approveKey, listKeys, placeBlock, registerKey, renameKey, revokeKey, thisBrowser, type ConfirmWith, type NewKey, type SecurityKey } from "./keys-api";
+import { KeyConfirmation, KeysElsewhere } from "./key-confirmation";
 import { useLoad } from "./product-load";
 import { Loading } from "./product-ui";
 import { KeyBlocked } from "./result-decision";
@@ -20,7 +22,9 @@ export function SecurityKeysPanel({ auth, onSessionLost }: Access): ReactElement
   const paired = isSessionAuth(auth);
   const list = useLoad(paired ? () => listKeys(auth) : null, [auth, paired], onSessionLost);
   const action = useAction(onSessionLost);
-  const waiting = list.data?.keys.some((key) => key.status === "PENDING") ?? false;
+  const [made, setMade] = useState<Record<string, NewKey>>({});
+  const pending = list.data?.keys.filter((key) => key.status === "PENDING") ?? [];
+  const waiting = pending.length + (list.data?.elsewhere.length ?? 0) > 0;
   const { reload } = list;
   useEffect(() => {
     if (!waiting) return undefined;
@@ -28,17 +32,24 @@ export function SecurityKeysPanel({ auth, onSessionLost }: Access): ReactElement
     return () => window.clearInterval(timer);
   }, [waiting, reload]);
   const change = (work: () => Promise<unknown>): Promise<boolean> => action.run(async () => { await work(); }).then((done) => { reload(); return done; });
+  const register = (label: string): Promise<boolean> => change(async () => { const key = await registerKey(auth, label); setMade((known) => ({ ...known, [key.key_id]: key })); });
+  const approve = (id: string, label: string, code: string): void => {
+    if (window.confirm(t("keys.approve.ask", { label }))) void change(() => approveKey(auth, id, code));
+  };
   const block = list.data || !paired ? placeBlock(paired ? list.data : null, thisBrowser()) : null;
   return <section className="control-card" aria-labelledby="keys-title" data-testid="security-keys"><h2 id="keys-title">{t("keys.title")}</h2>
-    <p className="control-muted">{t("keys.help")}</p>
+    <p className="control-muted">{t("keys.help")} {t("keys.limit")}</p>
     {Boolean(list.error) && <WorkFailed error={list.error} onRetry={reload} />}
     {paired && !list.data && !list.error && <Loading />}
     {block && <KeyBlocked block={block} list={list.data} />}
     {Boolean(action.error) && <WorkFailed error={action.error} />}
     {list.data?.keys.length === 0 && <p>{t("keys.none")}</p>}
-    {list.data?.keys.map((key) => <KeyRow key={key.key_id} item={key} action={action}
+    {pending.length > 1 && <p className="work-note" role="alert" data-testid="keys-many-waiting">{t("keys.waiting.many", { count: String(pending.length) })}</p>}
+    {list.data?.keys.map((key) => <KeyRow key={key.key_id} item={key} action={action} made={made[key.key_id]} confirmWith={list.data?.confirm_with ?? "TERMINAL"}
+      onApprove={(code) => approve(key.key_id, key.label, code)}
       onRename={(label) => change(() => renameKey(auth, key.key_id, label))} onRevoke={() => void change(() => revokeKey(auth, key.key_id))} />)}
-    {list.data && !block && <RegisterForm action={action} onRegister={(label) => change(() => registerKey(auth, label))} />}
+    {list.data && !block && <RegisterForm action={action} onRegister={register} />}
+    {list.data && !block && <KeysElsewhere keys={list.data.elsewhere} confirmWith={list.data.confirm_with} busy={action.busy} onApprove={approve} />}
   </section>;
 }
 
@@ -53,9 +64,9 @@ function RegisterForm({ action, onRegister }: { action: Action; onRegister: (lab
   </form>;
 }
 
-type KeyRowProps = { item: SecurityKey; action: Action; onRename: (label: string) => Promise<boolean>; onRevoke: () => void };
+type KeyRowProps = { item: SecurityKey; made?: NewKey; confirmWith: ConfirmWith; action: Action; onApprove: (code: string) => void; onRename: (label: string) => Promise<boolean>; onRevoke: () => void };
 
-function KeyRow({ item, action, onRename, onRevoke }: KeyRowProps): ReactElement {
+function KeyRow({ item, made, confirmWith, action, onApprove, onRename, onRevoke }: KeyRowProps): ReactElement {
   const t = useT();
   const date = useFormatDate();
   const [draft, setDraft] = useState<string | null>(null);
@@ -66,7 +77,7 @@ function KeyRow({ item, action, onRename, onRevoke }: KeyRowProps): ReactElement
     <h3>{item.label}</h3>
     <p><span className={`work-chip work-chip-${tone}`}>{t(`keys.status.${item.status}`)}</span> <small className="control-muted">{t("keys.registeredAt", { time: date(item.registered_at) })}
       {item.revoked_at ? ` · ${t("keys.revokedAt", { time: date(item.revoked_at) })}` : ""}{item.synced ? ` · ${t("keys.synced")}` : ""}</small></p>
-    {item.status === "PENDING" && <Confirmation item={item} />}
+    {item.status === "PENDING" && <KeyConfirmation item={item} made={made} confirmWith={confirmWith} busy={action.busy} onApprove={onApprove} />}
     {draft !== null && <form className="product-actions key-form" onSubmit={save}><label className="work-field">{t("keys.label")}<input className="control-input" name="key-rename" maxLength={LABEL_MAX} required
       value={draft} onChange={(event) => setDraft(event.target.value)} /></label>
       <button className="control-button product-primary" type="submit" disabled={action.busy}>{t("keys.save")}</button>
@@ -75,15 +86,4 @@ function KeyRow({ item, action, onRename, onRevoke }: KeyRowProps): ReactElement
       <button className="control-button" type="button" disabled={action.busy} onClick={() => setDraft(item.label)}>{t("keys.rename")}</button>
       <button className="control-button" type="button" disabled={action.busy} onClick={revoke}>{t(item.status === "PENDING" ? "keys.drop" : "keys.revoke")}</button></div>}
   </article>;
-}
-
-/** Only the browser that made the key knows its code; another one says where to look. */
-function Confirmation({ item }: { item: SecurityKey }): ReactElement {
-  const t = useT();
-  const date = useFormatDate();
-  if (!item.confirm_command || !item.check_code) return <p className="work-note">{t("keys.confirm.elsewhere")}</p>;
-  return <div className="work-note" data-testid="key-confirmation"><p>{t("keys.confirm.help")}</p>
-    <ol><li>{t("keys.confirm.command")} <code className="work-command" data-testid="key-command">{item.confirm_command}</code></li>
-      <li>{t("keys.confirm.code")} <code className="work-command" data-testid="key-code">{item.check_code}</code></li></ol>
-    <p className="control-muted">{t("keys.confirm.warning")} {t("keys.confirm.until", { time: date(item.expires_at) })}</p></div>;
 }

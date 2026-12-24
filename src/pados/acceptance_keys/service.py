@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Register, confirm, rename and revoke security keys. Every change is in the identity audit before it is given.
 
-A browser session can create a key, but the key counts only after ``confirm`` at a terminal of this computer: no route
-calls it. A session may take a key away, except the last one, so that a stolen session cannot lock the owner out.
+A browser session can create a key, but that key gives nothing by itself. The first one counts after ``confirm`` at a
+terminal of this computer: no route calls it. Once a key counts, another one counts only after ``approved``: an assertion
+of a key that counts already. A session may take a key away, except the last one, so that a stolen session cannot lock
+the owner out.
 """
 from __future__ import annotations
 
@@ -18,9 +20,11 @@ from pados.identity.errors import (
     KEY_LABEL_REQUIRED,
     KEY_LAST_ACTIVE,
     KEY_LIMIT,
+    KEY_NEEDS_ACTIVE_KEY,
     KEY_NOT_FOUND,
     KEY_NOT_PENDING,
     KEY_REGISTRATION_REFUSED,
+    KEY_TOO_MANY_WAITING,
     KEY_WAS_REVOKED,
     IdentityError,
 )
@@ -30,6 +34,7 @@ from pados.remote.presence import PresenceError, WebAuthnPresenceVerifier, b64ur
 from pados.remote.step_up import InMemoryStepUpStore, StepUpError, StepUpService
 
 OWNER: Final = "owner"  # one owner per installation; `pados remote init` uses the same name, so one key serves both
+MAX_WAITING = 5
 MAX_ACTIVE = 8  # as many as one remote actor may have (pados.remote.auth)
 DEFAULT_LABEL = "Security key"
 _ALGORITHMS = {-7: "ES256", -257: "RS256"}
@@ -48,6 +53,7 @@ def _event(kind: EventType, key: KeyRecord, *, reason: str | None = None, surfac
 
 
 def _view(key: KeyRecord, place: str | None) -> dict[str, Any]:
+    """Never the check code: whoever has a copy of the session cookie reads this too (``KeyService.hold`` gives it once)."""
     def iso(value: datetime | None) -> str | None:
         return value.isoformat() if value else None
 
@@ -57,11 +63,8 @@ def _view(key: KeyRecord, place: str | None) -> dict[str, Any]:
     if key.status is KeyStatus.ACTIVE:
         shown["revoke_command"] = revoke_command(key.key_id)
     if key.status is KeyStatus.PENDING:
-        # Only the browser that made a key shows how to confirm it: nobody is led to confirm the key of another browser.
-        mine = place is not None and key.registered_from == place
-        shown |= {"registered_here": mine, "expires_at": iso(key.registered_at + PENDING_TTL)}
-        if mine:
-            shown |= {"check_code": key.check_code, "confirm_command": confirm_command(key.key_id)}
+        shown |= {"registered_here": place is not None and key.registered_from == place,
+                  "expires_at": iso(key.registered_at + PENDING_TTL)}
     return shown
 
 
@@ -86,6 +89,19 @@ class KeyService:
     def listing(self, actor_id: str, rp_id: str, place: str | None) -> list[dict[str, Any]]:
         mine = [item for item in self.registry.load() if item.actor_id == actor_id and item.rp_id == rp_id]
         return [_view(item, place) for item in sorted(mine, key=lambda item: item.registered_at, reverse=True)]
+
+    def elsewhere(self, actor_id: str, rp_id: str) -> list[dict[str, Any]]:
+        """Waiting keys for another address or actor (the Remote console): the Control Center can approve them too."""
+        return [{**_view(item, None), "actor_id": item.actor_id, "used_at": item.rp_id} for item in self.registry.load()
+                if item.status is KeyStatus.PENDING and (item.actor_id, item.rp_id) != (actor_id, rp_id)]
+
+    def confirm_with(self, actor_id: str, rp_id: str) -> str:
+        """What lets a waiting key count now: ``TERMINAL``, ``KEY`` (one of these keys), or ``RESET`` first, because the
+        only keys that count belong to another address."""
+        active = [item for item in self.registry.load() if item.status is KeyStatus.ACTIVE]
+        if not active:
+            return "TERMINAL"
+        return "KEY" if any((item.actor_id, item.rp_id) == (actor_id, rp_id) for item in active) else "RESET"
 
     def options(self, verifier: WebAuthnPresenceVerifier, *, actor_id: str, holder: str) -> dict[str, Any]:
         """``holder``: the session that asks. Only it can answer, once, within the lifetime of the challenge."""
@@ -112,7 +128,10 @@ class KeyService:
         return self.hold(made, rp_id=verifier.rp_id, actor_id=actor_id, place=place, surface=surface)
 
     def hold(self, made: Mapping[str, Any], *, rp_id: str, actor_id: str, place: str, surface: str) -> dict[str, Any]:
-        """Store a public key that this process has just verified (``enrollment_descriptor``) as PENDING."""
+        """Store a public key that this process has just verified (``enrollment_descriptor``) as PENDING.
+
+        Only this answer has the check code. Nothing that waits is replaced: a second registration, for example with a
+        stolen session, stands beside the first one and is seen."""
         key = KeyRecord(key_id=f"key_{secrets.token_hex(8)}", actor_id=actor_id, rp_id=rp_id,
                         credential_id=made["credential_id"], algorithm=made["algorithm"],
                         public_key_cose=made["public_key_cose"], label=sanitize_label(made["label"]) or DEFAULT_LABEL,
@@ -121,11 +140,13 @@ class KeyService:
             same = next((item for item in keys if item.credential_id == key.credential_id), None)
             if same is not None:
                 raise self._refusal(KEY_WAS_REVOKED if same.status is KeyStatus.REVOKED else KEY_ALREADY_REGISTERED, surface)
-            # One waiting key for each place: the newest one. So nobody can fill the list or hide a key among many.
-            kept = tuple(item for item in keys if item.status is not KeyStatus.PENDING or item.registered_from != place)
+            if sum(item.status is KeyStatus.PENDING for item in keys) >= MAX_WAITING:
+                raise self._refusal(KEY_TOO_MANY_WAITING, surface)
+            first = not any(item.status is KeyStatus.ACTIVE for item in keys)
             with self.audit.granting(_event(EventType.KEY_REGISTERED, key, surface=surface)):
-                self.registry.save((*kept, key))
-        return _view(key, place)
+                self.registry.save((*keys, key))
+        return {**_view(key, place), "check_code": key.check_code,
+                **({"confirm_command": confirm_command(key.key_id)} if first else {})}
 
     def _refusal(self, code: str, surface: str) -> IdentityError:
         self.audit.refused(AuditEvent(EventType.KEY_REGISTERED, reason=code, surface=surface))
@@ -161,6 +182,28 @@ class KeyService:
         self.audit.ended(_event(EventType.KEY_REVOKED, key, reason=reason))
         return new
 
+    def approved(self, shown: KeyRecord, signer: str) -> dict[str, Any]:
+        """Only for ``KeyApproval``, after the key ``signer`` (a credential id) signed for exactly ``shown``."""
+        return _view(self._activated(shown, by=None, signer=signer), None)
+
+    def _activated(self, shown: KeyRecord, *, by: str | None, signer: str | None) -> KeyRecord:
+        with self.registry.changing() as keys:
+            key = _find(keys, shown.key_id)
+            if key != shown or key.status is not KeyStatus.PENDING:
+                raise IdentityError(KEY_NOT_PENDING)
+            active = [item for item in keys if item.status is KeyStatus.ACTIVE]
+            signing = next((item for item in active if signer is not None and item.credential_id == signer), None)
+            if signing is None and (active or by is None):  # the terminal gives the first key only
+                raise IdentityError(KEY_NEEDS_ACTIVE_KEY)
+            if sum(item.actor_id == key.actor_id for item in active) >= MAX_ACTIVE:
+                raise IdentityError(KEY_LIMIT)
+            new = key.model_copy(update={"status": KeyStatus.ACTIVE, "confirmed_at": self.registry.clock(),
+                                         "confirmed_by": signing.key_id if signing else (by or "")[:128]})
+            reason = "BY_ACTIVE_KEY" if signing else "AT_TERMINAL"
+            with self.audit.granting(_event(EventType.KEY_CONFIRMED, new, reason=reason)):
+                self.registry.save(_replaced(keys, new))
+        return new
+
     # --- the terminal's side --------------------------------------------------------------------------------------
     def waiting(self, key_id: str) -> KeyRecord:
         key = _find(self.registry.load(), key_id)
@@ -168,16 +211,23 @@ class KeyService:
             raise IdentityError(KEY_NOT_PENDING)
         return key
 
+    def all_waiting(self) -> tuple[KeyRecord, ...]:
+        return tuple(item for item in self.registry.load() if item.status is KeyStatus.PENDING)
+
     def confirm(self, shown: KeyRecord, login: str) -> KeyRecord:
         """Only for the terminal command, after the person typed the check code of exactly ``shown``."""
-        with self.registry.changing() as keys:
-            key = _find(keys, shown.key_id)
-            if key != shown or key.status is not KeyStatus.PENDING:
-                raise IdentityError(KEY_NOT_PENDING)
-            if sum(item.status is KeyStatus.ACTIVE and item.actor_id == key.actor_id for item in keys) >= MAX_ACTIVE:
-                raise IdentityError(KEY_LIMIT)
-            new = key.model_copy(update={"status": KeyStatus.ACTIVE, "confirmed_at": self.registry.clock(),
-                                         "confirmed_by": login[:128]})
-            with self.audit.granting(_event(EventType.KEY_CONFIRMED, new, reason="AT_TERMINAL")):
-                self.registry.save(_replaced(keys, new))
-        return new
+        return self._activated(shown, by=login, signer=None)
+
+    def reset(self) -> None:
+        """Only for the terminal command: no key counts afterwards. Known keys stay on record as revoked."""
+        with self.registry.replacing():
+            try:
+                keys = self.registry.load()
+            except IdentityError:
+                keys = ()  # damaged, deleted or open to others: nothing in it can be trusted
+            now = self.registry.clock()
+            kept = tuple(item if item.status is KeyStatus.REVOKED else
+                         item.model_copy(update={"status": KeyStatus.REVOKED, "revoked_at": now})
+                         for item in keys if item.status is not KeyStatus.PENDING)
+            with self.audit.granting(AuditEvent(EventType.KEY_REVOKED, reason="REGISTRY_RESET", actor_id=OWNER)):
+                self.registry.save(kept)
