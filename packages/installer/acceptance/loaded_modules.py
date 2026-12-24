@@ -10,6 +10,7 @@ from typing import Any
 
 import psutil
 from native_files import NATIVE, read_native
+from processes import running
 
 # Programs install these into System32; a new Windows has none of them. (msvcp_win.dll and msvcp110_win.dll are parts of Windows.)
 REDISTRIBUTABLE = re.compile(r"(?!.*_win\.dll)(msvcp1|vcruntime1|concrt1|vcomp1|vccorlib1|mfc1|python\d)")
@@ -53,8 +54,7 @@ def _pushed_in(path: str, needed: frozenset[str], roots: tuple[Path, ...]) -> bo
     none that PADOS asks for, and programs that are not PADOS have it, too. It is reported, not hidden."""
     if Path(path).name.lower() in needed:
         return False
-    for process in psutil.process_iter(["exe"]):
-        exe = process.info["exe"]
+    for process, _, exe in running():
         if not exe or any(Path(exe).is_relative_to(root) for root in roots):
             continue
         with contextlib.suppress(psutil.Error, OSError):
@@ -90,14 +90,14 @@ def judge(loaded: list[str], roots: tuple[Path, ...], windows: Path, needed: fro
 
 def of_running(run: Any, windows: Path) -> dict[str, Any]:
     roots, found, needed = (run.program, run.home), {}, needed_names(run.program)
-    for process in psutil.process_iter(["exe", "name"]):
-        if run.app_id.casefold() not in (process.info["exe"] or "").casefold():
+    for process, program, path in running():
+        if run.app_id.casefold() not in path.casefold():
             continue
         try:
             loaded = [item.path for item in process.memory_maps()]
         except psutil.Error:
             continue  # it ended in this moment
-        found[process.info["name"]] = judge([process.info["exe"], *loaded], roots, windows, needed)
+        found[program] = judge([path, *loaded], roots, windows, needed)
     if not {"python.exe", "postgres.exe"} <= set(found):
         raise ForeignModule(f"not all of PADOS runs: {sorted(found)}")
     return found

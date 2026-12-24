@@ -7,17 +7,11 @@ import time
 from pathlib import Path
 from typing import Any
 
-import psutil
 from damage_cases import check
 from exclusive_file import forget
+from processes import names_below
 
 TIMED_OUT = 42
-
-
-def _running_from(run: Any) -> list[str]:
-    places = (str(run.program).casefold(), str(run.home).casefold())
-    return sorted(process.info["name"] for process in psutil.process_iter(["exe", "name"])
-                  if (process.info["exe"] or "").casefold().startswith(places))
 
 
 def _end_a_start(run: Any, seconds: int) -> dict[str, Any] | None:
@@ -28,7 +22,7 @@ def _end_a_start(run: Any, seconds: int) -> dict[str, Any] | None:
         return None
     check(json.loads(done.stdout)["code"] == "PROGRAM_TIMED_OUT", f"the reason after {seconds} s: {done.stdout[-300:]!r}")
     had_started = any((run.home / "data" / "postgres").glob("*/postmaster.pid"))
-    return {"seconds": seconds, "database_had_started": had_started, "still_running": _running_from(run)}
+    return {"seconds": seconds, "database_had_started": had_started, "still_running": names_below(str(run.program), str(run.home))}
 
 
 def ended_at_the_limit(run: Any) -> dict[str, Any]:

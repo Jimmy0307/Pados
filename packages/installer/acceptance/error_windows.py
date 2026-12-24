@@ -21,6 +21,7 @@ from types import TracebackType
 
 import psutil
 from popup_events import PROGRAMS, Popup, Started, is_ours, popups
+from processes import running
 
 _DIALOG = "#32770"
 _WINDOWS_EVERY, _LOG_EVERY, _PROGRAMS_EVERY = 0.2, 3.0, 0.4
@@ -85,8 +86,8 @@ class ErrorWindowGuard:
     def own(self) -> dict[int, psutil.Process]:
         """What this test started: the children of this process, and what runs from the folder of the test."""
         family = {child.pid: child for child in psutil.Process().children(recursive=True)}
-        for process in psutil.process_iter(["exe"]):
-            if self.marker in (process.info["exe"] or "").casefold():
+        for process, _, path in running():
+            if self.marker in path.casefold():
                 family[process.pid] = process
         return family
 

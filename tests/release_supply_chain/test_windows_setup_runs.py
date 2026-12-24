@@ -277,3 +277,11 @@ def test_folders_that_work_and_the_one_that_is_refused(made: Installation, name:
 def test_a_data_folder_with_too_long_a_path_is_refused_before_anything_is_copied(made: Installation) -> None:
     made.home = made.home.parent / ("h" * 230)
     assert made.install("1.0.0") == 2 and not made.program.exists() and not made.registered()
+    assert made.reason().endswith("h" * 230), "the path that is too long, not the size of a leftover"
+
+
+def test_the_reason_names_the_long_path_also_when_there_are_leftovers(made: Installation) -> None:
+    assert made.install("1.0.0") == 0 and made.uninstall() == 0
+    (made.program / "old-0a1b2c3d" / "package").mkdir(parents=True)
+    made.home = made.home.parent / ("h" * 230)
+    assert made.install("1.0.0") == 2 and made.reason().endswith("h" * 230), made.reason(5)

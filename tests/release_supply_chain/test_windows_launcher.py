@@ -104,6 +104,7 @@ def test_files_that_the_setup_makes_and_folders_that_nothing_uses_do_not_count(p
     for name in ("uninstall.exe", "pados-start.log", "install.txt", "package/notes.txt", "new-0a1b2c3d/x.dll", "package.old/x.dll"):
         (program / name).parent.mkdir(exist_ok=True)
         (program / name).write_bytes(b"x")
+    (program / "install.txt").write_text("version=1\r\ncomplete=yes\r\n", encoding="utf-16")
     assert made.run(program / "pados-run.exe", "check").returncode == 0
 
 

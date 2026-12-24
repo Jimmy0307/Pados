@@ -19,6 +19,8 @@ Function LookForForeignFiles
     ${OrIf} $R2 == "cli.old"
     ${OrIf} $R2 == "package.old"
     ${OrIf} $R2 == "postgres.old"
+    ${OrIf} $R2 == "install.txt.new"
+    ${OrIf} $R2 == "setup.switch"
     ${OrIf} $R2 == "setup.lock"  ; it goes when the last program that looks at it closes it, for example a virus scanner
       StrCpy $R3 "ours"
     ${ElseIf} $R3 == "new-"

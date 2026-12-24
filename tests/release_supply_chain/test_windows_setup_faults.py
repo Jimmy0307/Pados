@@ -3,6 +3,8 @@
 PADOS that still runs."""
 from __future__ import annotations
 
+import contextlib
+import os
 import re
 import shutil
 import subprocess
@@ -54,7 +56,8 @@ def test_a_setup_that_is_killed_while_it_switches_leaves_a_version_that_starts(o
         while running.poll() is None and not (one.program / "setup.pending").exists():
             time.sleep(0.0005)
         for process in (*psutil.Process(running.pid).children(recursive=True), running) if running.poll() is None else ():
-            process.kill()
+            with contextlib.suppress(psutil.NoSuchProcess, ProcessLookupError):  # it was just finished
+                process.kill()
         running.wait()
         assert windows_program.run(one.program / "PADOS.exe", "check", "--quiet").returncode == 0
         assert one.versions() in ({"1.0.0"}, {"2.0.0"}) and _sound(one.program)
@@ -152,3 +155,144 @@ def test_folders_of_earlier_setups_are_named_never_used_and_never_deleted(one: I
         else:
             assert _sound(one.program) and one.versions() == {("2.0.0", "", "1.0.0")[step]}
     assert (one.home.parent / "letters.old" / "package" / "python.exe").is_file()
+
+
+def _setup_line(one: Installation, version: str) -> str:
+    return f'"{one.setups[version]}" /S /APPID={one.app} /HOME={one.home} /D={one.program}'
+
+
+def _when_it_moves(one: Installation, running: subprocess.Popen[bytes]) -> None:
+    while running.poll() is None and not (one.program / "setup.pending").exists():
+        time.sleep(0.0005)
+    assert running.poll() is None
+
+
+@pytest.mark.parametrize("held", ["package", "postgres"])
+def test_when_only_the_setup_is_killed_its_child_a_start_and_a_second_setup_never_mix(one: Installation, held: str) -> None:
+    file = (one.program / held / "version.txt").open("rb")  # the move waits here for some seconds
+    running = subprocess.Popen(_setup_line(one, "2.0.0"), env=one.environment())
+    try:
+        _when_it_moves(one, running)
+        moving = psutil.Process(running.pid).children(recursive=True)
+        running.kill()  # and nothing else
+        running.wait()
+        assert [process for process in moving if process.is_running()], "the move goes on"
+        starts = [subprocess.Popen([str(one.program / "PADOS.exe"), "check", "--quiet"], env=windows_program.CLEAN) for _ in range(2)]
+        second = subprocess.Popen(_setup_line(one, "2.0.0"), env=one.environment())
+        time.sleep(2)
+    finally:
+        file.close()
+    codes, code = [start.wait(180) for start in starts], second.wait(180)
+    assert set(codes) <= {0, 43} and code in {0, 2} and (code == 0 or one.reason()), (codes, code, one.reason())
+    psutil.wait_procs(moving, 120)
+    assert _sound(one.program) and one.versions() == ({"2.0.0"} if code == 0 else {"1.0.0"})
+    assert one.install("2.0.0") == 0 and one.versions() == {"2.0.0"} and _sound(one.program)
+    assert not (one.program / "setup.pending").exists() and not (one.program / "setup.switch").exists()
+
+
+def test_a_pending_note_that_cannot_be_deleted_ends_the_setup_with_the_version_before(one: Installation) -> None:
+    """Else the setup says that all is well, and the next start undoes it."""
+    running = subprocess.Popen(_setup_line(one, "2.0.0"), env=one.environment())
+    _when_it_moves(one, running)
+    while True:
+        try:
+            handle = (one.program / "setup.pending").open("rb")  # Windows deletes no file that is open like this
+            break
+        except PermissionError:
+            continue  # it is just being written
+    try:
+        assert running.wait(180) == 2 and "setup.pending" in one.reason()
+    finally:
+        handle.close()
+    assert _sound(one.program) and one.versions() == {"1.0.0"}
+    assert one.install("2.0.0") == 0 and one.versions() == {"2.0.0"}
+
+
+def _with_guard(one: Installation, folder: Path, script: str) -> Path:
+    """Setup 2.0.0 with another guard.ps1."""
+    builder = windows_program.module("build_installer")
+    here = folder / "installer"
+    here.mkdir()
+    for path in builder.HERE.glob("*.ns[ih]"):
+        shutil.copyfile(path, here / path.name)
+    (here / "guard.ps1").write_text(script, encoding="utf-8")
+    stage = one.setups["2.0.0"].parent / "2.0.0" / "stage"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(builder, "HERE", here)
+        builder.write_setup(stage, folder / "with-guard.exe", "2.0.0", folder / "work", fast=True)
+    return folder / "with-guard.exe"
+
+
+def test_when_windows_gives_no_answer_it_is_asked_again_and_a_refusal_says_why(made: Installation, tmp_path: Path) -> None:
+    """After an uninstallation nothing is there that could answer for PADOS itself: the refusal that was seen once without a reason."""
+    assert made.install("1.0.0") == 0 and made.uninstall() == 0
+    (tmp_path / "work").mkdir()
+    made.setups = {**made.setups, "none": _with_guard(made, tmp_path, "'made-up fault of WMI'; exit 20")}
+    assert made.install("none") == 2
+    said = made.reason(9)
+    assert said.count("made-up fault of WMI") == 2 and "guard.ps1 answered 20" in said and "guard.ps1" not in made.reason()
+    (tmp_path / "again" / "work").mkdir(parents=True)
+    once = "$f = Join-Path $env:TEMP 'asked'; if (Test-Path $f) { exit 0 }; New-Item $f | Out-Null; 'made-up fault of WMI'; exit 20"
+    made.setups = {**made.setups, "once": _with_guard(made, tmp_path / "again", once)}
+    assert made.install("once") == 0, made.reason(9)
+
+
+def test_a_process_that_cannot_be_read_does_not_end_the_guard(tmp_path: Path) -> None:
+    script = (windows_program.INSTALLER / "guard.ps1").read_text(encoding="utf-8")
+    strange = """
+function Get-CimInstance { foreach ($path in 'C:\\bad|<name>', 'relative', $null, '\\\\?\\C:\\made-up\\a.exe', $env:TEST_LAST) {
+    [pscustomobject]@{ ProcessId = 99999999; Name = 'node.exe'; ExecutablePath = $path; CommandLine = $null } } }
+"""
+    lock = tmp_path / "data" / "data" / "postgres" / "18"
+    lock.mkdir(parents=True)
+    (lock / "postmaster.pid").touch()  # a server that has just begun
+    shell = SYSTEM / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    for last, expected in ((r"C:\elsewhere\node.exe", 0), (str(tmp_path / "program" / "node.exe"), 10)):
+        done = subprocess.run([str(shell), "-NoProfile", "-NonInteractive", "-Command", strange + script], capture_output=True, timeout=120, check=False,
+                              env={**os.environ, "PADOS_SETUP_DO": "running", "PADOS_SETUP_PROGRAM": str(tmp_path / "program"),
+                                   "PADOS_SETUP_DATA": str(tmp_path / "data"), "TEST_LAST": last})
+        assert done.returncode == expected, done.stdout
+
+
+def test_an_unfinished_copy_with_a_junction_is_not_written_through(one: Installation, tmp_path: Path) -> None:
+    builder = windows_program.module("build_installer")
+    stage = one.setups["2.0.0"].parent / "2.0.0" / "stage"
+    person, copy = tmp_path / "person", one.program / f"new-{builder.sha256_file(stage / 'pados-files.txt')[:8]}"
+    for whole in (False, True):
+        shutil.rmtree(person, ignore_errors=True)
+        person.mkdir()
+        (person / "version.txt").write_text("mine", encoding="ascii")
+        place = copy if whole else copy / "node"
+        place.parent.mkdir(exist_ok=True)
+        subprocess.run([str(SYSTEM / "cmd.exe"), "/c", "mklink", "/J", str(place), str(person)], check=True, capture_output=True)
+        assert one.install("2.0.0") == 0, one.reason()
+        assert [path.name for path in person.iterdir()] == ["version.txt"] and (person / "version.txt").read_text(encoding="ascii") == "mine"
+        assert _sound(one.program) and one.versions() == {"2.0.0"}
+
+
+@pytest.mark.parametrize("text", ["", "version=1\r\nappid=x\r\nhome=C:\\Us"], ids=["empty", "cut"])
+def test_a_record_that_was_cut_names_no_data_folder(one: Installation, text: str) -> None:
+    record, starting = one.program / "install.txt", [str(one.program / "PADOS.exe"), "check", "--quiet"]
+    assert record.read_text(encoding="utf-16").splitlines()[-1] == "complete=yes" and not (one.program / "install.txt.new").exists()
+    record.write_text(text, encoding="utf-16")
+    assert subprocess.run(starting, env=windows_program.CLEAN, check=False).returncode == 40 and one.uninstall() == 2
+    line = f'"{one.setups["2.0.0"]}" /S /APPID={one.app} /D={one.program}'  # nobody names the data folder; the registry has it
+    assert subprocess.run(line, timeout=300, check=False, env=one.environment()).returncode == 0, one.reason()
+    assert f"home={one.home}" in record.read_text(encoding="utf-16").splitlines() and _sound(one.program)
+
+
+def test_the_data_folder_of_another_installation_is_kept_or_the_setup_refuses(one: Installation) -> None:
+    """The person chooses the folder of an installation that another entry of the list of programs belongs to."""
+    other = f"{one.app}-2"
+    line = f'"{one.setups["2.0.0"]}" /S /APPID={other} /D={one.program}'
+    (one.program / "install.txt").write_text("version=1\r\n", encoding="utf-16")
+    assert subprocess.run(line, timeout=300, check=False, env=one.environment()).returncode == 2 and "/HOME=" in one.reason()
+    assert one.versions() == {"1.0.0"} and one.install("1.0.0") == 0
+
+
+def test_the_setup_repairs_an_installation_whose_start_program_is_away(one: Installation) -> None:
+    """A kill between two names on a disk without hard links."""
+    (one.program / "PADOS.exe").rename(one.program / "PADOS.exe.old")
+    (one.program / "setup.pending").write_text("pados-switch 1\nnew-0a1b2c3d\n+PADOS.exe\nend\n", encoding="ascii")
+    assert one.install("2.0.0") == 0, one.reason()
+    assert _sound(one.program) and one.versions() == {"2.0.0"} and not (one.program / "PADOS.exe.old").exists()

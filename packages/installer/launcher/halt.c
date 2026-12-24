@@ -8,9 +8,12 @@
 #include <string.h>
 #include <strsafe.h>
 #include <tlhelp32.h>
+#include <winternl.h>
 
 #define MOST 256
 #define FAST 2      /* SIGINT: ends the connections, writes everything, stops */
+#define BUSY_SECONDS 30
+#define PROCESS_NAME_OF_ID 88 /* SystemProcessIdInformation */
 #define IMMEDIATE 3 /* SIGQUIT: stops at once; the next start replays the journal */
 
 typedef struct {
@@ -20,47 +23,17 @@ typedef struct {
 } Member;
 
 typedef struct {
-    wchar_t root[MAX_PATH], home[MAX_PATH]; /* both with '\' at the end */
+    HANDLE id; /* in */
+    UNICODE_STRING name;
+} ProcessName; /* SystemProcessIdInformation */
+
+typedef struct {
+    wchar_t root[MAX_PATH], home[MAX_PATH];               /* both with '\' at the end */
+    wchar_t root_device[MAX_PATH], home_device[MAX_PATH]; /* the same as \Device\HarddiskVolume... */
+    wchar_t *left;                                        /* TEXT_MAX: programs of ours that this account may not end */
     Member members[MOST];
     int count;
 } Family;
-
-/* ---- the data folder ------------------------------------------------------------------------------------------------- */
-
-static BOOL as_folder(const wchar_t *text, wchar_t *folder) {
-    wchar_t full[MAX_PATH];
-    DWORD length = GetFullPathNameW(text, MAX_PATH, full, NULL);
-    if (length == 0 || length >= MAX_PATH) return FALSE;
-    length = GetLongPathNameW(full, folder, MAX_PATH);
-    if (length == 0 || length >= MAX_PATH - 1) return FALSE;
-    return folder[length - 1] == L'\\' || SUCCEEDED(StringCchCatW(folder, MAX_PATH, L"\\"));
-}
-
-/* home=... in install.txt (UTF-16), else PADOS_HOME, else %LOCALAPPDATA%\PADOS: as pados.install.desktop does. */
-static BOOL recorded_home(const wchar_t *root, wchar_t *home) {
-    static wchar_t text[4096];
-    wchar_t path[MAX_PATH];
-    DWORD size = 0;
-    StringCchPrintfW(path, MAX_PATH, L"%sinstall.txt", root);
-    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
-    if (file == INVALID_HANDLE_VALUE) return FALSE;
-    if (!ReadFile(file, text, sizeof text - sizeof *text, &size, NULL)) size = 0;
-    CloseHandle(file);
-    text[size / sizeof *text] = 0;
-    wchar_t *next = NULL;
-    for (wchar_t *line = wcstok_s(text, L"\xFEFF\r\n", &next); line; line = wcstok_s(NULL, L"\xFEFF\r\n", &next))
-        if (wcsncmp(line, L"home=", 5) == 0 && line[5]) return as_folder(line + 5, home);
-    return FALSE;
-}
-
-static BOOL find_home(const wchar_t *root, wchar_t *home) {
-    wchar_t value[MAX_PATH], path[MAX_PATH];
-    if (recorded_home(root, home)) return TRUE;
-    DWORD length = GetEnvironmentVariableW(L"PADOS_HOME", value, MAX_PATH);
-    if (length > 0 && length < MAX_PATH) return as_folder(value, home);
-    length = GetEnvironmentVariableW(L"LOCALAPPDATA", value, MAX_PATH);
-    return length > 0 && length < MAX_PATH && SUCCEEDED(StringCchPrintfW(path, MAX_PATH, L"%s\\PADOS", value)) && as_folder(path, home);
-}
 
 /* ---- the programs ----------------------------------------------------------------------------------------------------- */
 
@@ -82,9 +55,34 @@ static void let_go(Family *family) {
     family->count = 0;
 }
 
+static void name_left(Family *family, const wchar_t *name, DWORD id) {
+    wchar_t one[MAX_PATH + 16];
+    StringCchPrintfW(one, ARRAYSIZE(one), L"%s%s (%lu)", *family->left ? L", " : L"", name, id);
+    StringCchCatW(family->left, TEXT_MAX, one);
+}
+
+static void device_folder(const wchar_t *folder, wchar_t *device) {
+    *device = 0;
+    HANDLE file = CreateFileW(folder, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (file == INVALID_HANDLE_VALUE) return;
+    DWORD length = GetFinalPathNameByHandleW(file, device, MAX_PATH, VOLUME_NAME_NT);
+    CloseHandle(file);
+    if (length == 0 || length >= MAX_PATH || FAILED(StringCchCatW(device, MAX_PATH, L"\\"))) *device = 0;
+}
+
+/* A program with other rights (started as administrator, or by another account) cannot be opened, but Windows tells its path. */
+static BOOL is_ours_by_name(const Family *family, DWORD id) {
+    static wchar_t path[2 * MAX_PATH];
+    ProcessName ask = {ULongToHandle(id), {0, sizeof path - sizeof *path, path}};
+    if (NtQuerySystemInformation((SYSTEM_INFORMATION_CLASS)PROCESS_NAME_OF_ID, &ask, sizeof ask, NULL) < 0) return FALSE;
+    path[ask.name.Length / sizeof *path] = 0;
+    return is_below(path, family->root_device, L"") || is_below(path, family->home_device, L"runtime\\");
+}
+
 static BOOL look(Family *family) {
     PROCESSENTRY32W entry = {sizeof entry};
     let_go(family);
+    *family->left = 0;
     HANDLE all = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (all == INVALID_HANDLE_VALUE) return FALSE;
     for (BOOL more = Process32FirstW(all, &entry); more && family->count < MOST; more = Process32NextW(all, &entry)) {
@@ -92,7 +90,10 @@ static BOOL look(Family *family) {
         DWORD length = MAX_PATH;
         if (entry.th32ProcessID == GetCurrentProcessId() || !has_our_name(entry.szExeFile)) continue;
         HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE, FALSE, entry.th32ProcessID);
-        if (!process) continue; /* of another account */
+        if (!process) {
+            if (is_ours_by_name(family, entry.th32ProcessID)) name_left(family, entry.szExeFile, entry.th32ProcessID);
+            continue;
+        }
         if (QueryFullProcessImageNameW(process, 0, path, &length)) {
             if (!GetLongPathNameW(path, full, MAX_PATH)) StringCchCopyW(full, MAX_PATH, path);
             if (is_below(full, family->root, L"") || is_below(full, family->home, L"runtime\\")) {
@@ -188,15 +189,51 @@ static BOOL stop_databases(Family *family, BYTE signal, DWORD seconds) {
     return count_of(family, TRUE) == 0;
 }
 
-BOOL halt_program(const wchar_t *root) {
+/* ---- the lock of an update, a backup or a restore ---------------------------------------------------------------------- */
+
+/* The named pipe of packages/cli/lib/lifecycle-lock.js: whoever has made it is at work, and no command begins while we have it.
+ * FALSE: another one still has it. Without a usable id no command can have taken it. */
+static BOOL lock_commands(const Family *family, HANDLE *lock) {
+    wchar_t path[MAX_PATH], pipe[64];
+    char id[33] = "";
+    DWORD size = 0;
+    *lock = INVALID_HANDLE_VALUE;
+    if (!*family->home || FAILED(StringCchPrintfW(path, MAX_PATH, L"%sstate\\lifecycle.id", family->home))) return TRUE;
+    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (file == INVALID_HANDLE_VALUE) return TRUE;
+    if (!ReadFile(file, id, 32, &size, NULL)) size = 0;
+    CloseHandle(file);
+    if (size != 32 || strspn(id, "0123456789abcdef") != 32) return TRUE;
+    StringCchPrintfW(pipe, ARRAYSIZE(pipe), L"\\\\.\\pipe\\pados-%S", id);
+    for (ULONGLONG end = GetTickCount64() + BUSY_SECONDS * 1000;; Sleep(250)) {
+        *lock = CreateNamedPipeW(pipe, PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_REJECT_REMOTE_CLIENTS, 1, 0, 0, 0, NULL);
+        if (*lock != INVALID_HANDLE_VALUE) return TRUE;
+        if (GetTickCount64() > end) return FALSE;
+    }
+}
+
+static Halt halt_family(Family *family) {
+    if (!look(family)) return HALT_LEFT;
+    ask_server(family);
+    end_programs(family);
+    BOOL good = stop_databases(family, FAST, 60) || stop_databases(family, IMMEDIATE, 30);
+    if (!look(family)) return HALT_LEFT;
+    for (int i = 0; i < family->count; i++) name_left(family, family->members[i].database ? L"postgres.exe" : L"PADOS", family->members[i].id);
+    return good && !*family->left ? HALTED : HALT_LEFT;
+}
+
+Halt halt_program(const wchar_t *root, wchar_t *left) {
     static Family family;
-    if (!as_folder(root, family.root)) return FALSE;
-    if (!find_home(family.root, family.home)) family.home[0] = 0;
-    if (!look(&family)) return FALSE;
-    ask_server(&family);
-    end_programs(&family);
-    BOOL good = stop_databases(&family, FAST, 60) || stop_databases(&family, IMMEDIATE, 30);
-    good = look(&family) && family.count == 0 && good;
+    HANDLE lock;
+    *left = 0;
+    family.left = left;
+    if (!as_folder(root, family.root)) return HALT_LEFT;
+    if (!find_home(root, family.home)) family.home[0] = 0;
+    device_folder(family.root, family.root_device);
+    device_folder(family.home, family.home_device);
+    if (!lock_commands(&family, &lock)) return HALT_BUSY;
+    Halt result = halt_family(&family);
     let_go(&family);
-    return good;
+    if (lock != INVALID_HANDLE_VALUE) CloseHandle(lock);
+    return result;
 }

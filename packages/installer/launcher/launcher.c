@@ -7,14 +7,15 @@
  *
  *   [--root FOLDER] [--limit SECONDS] [--report FILE] COMMAND ...
  *     check [--flush]                         only the check
- *     switch new-xxxxxxxx | undo | links      for the setup program (switch.c, links.c), which holds the lock
+ *     switch new-xxxxxxxx | undo | links [new-xxxxxxxx]      for the setup program (switch.c, links.c), which holds setup.lock
  *     open | start | status | stop | delete-data [...]    python -m pados.install.desktop
  *     cli ...                                 the command line (node cli\bin\pados.js); runs as long as it needs
  *   --quiet: no window. --json: the reason as JSON on the standard output.
  *
  * Exit codes: those of the program, or: 40 damaged, 41 could not run or crashed, 42 took too long, 43 a setup is at work,
  * 44 path too long, 45 wrong use, 46 not switched (the version before is whole), 47 half switched, 48 could not stop.
- * stop, delete-data and "cli down" stop PADOS also when a file is damaged (halt.c); the exit code still says damaged. Children get no window from Windows for a fault: they inherit the error mode, which
+ * stop, delete-data and "cli down" stop PADOS also when a file is damaged (halt.c); the exit code still says damaged. While an update, a
+ * backup or a restore is at work they do nothing and answer as an undamaged PADOS does: 4, or 1 for "cli down". Children get no window from Windows for a fault: they inherit the error mode, which
  * CREATE_DEFAULT_ERROR_MODE (used by Exec and ExecWait of NSIS) would take away. */
 #include "check.h"
 
@@ -30,6 +31,7 @@
 #define MOST_MEMBERS 512 /* PADOS with its database has about 25 processes */
 #define END_SECONDS 30
 enum { DAMAGED = 40, NOT_STARTED = 41, TIMED_OUT = 42, SETUP_RUNS = 43, TOO_LONG = 44, USAGE = 45, KEPT_OLD = 46, HALF_DONE = 47, NOT_STOPPED = 48 };
+enum { CLI_FAILED = 1, STEP_FAILED = 4 }; /* what an undamaged PADOS answers when another command is at work */
 #define LINE_MAX_CHARS 32768
 #define LOG_LIMIT (256 * 1024)
 #define HOUR 3600u
@@ -151,7 +153,13 @@ static int fail(const Options *options, int exit_code, const char *code, Said te
 static int refuse(const Options *options, const Finding *found) {
     Said problem = SAY_PROBLEM[found->problem], text = SAY_DAMAGED;
     if (options->down) {
-        if (!halt_program(options->root)) return fail(options, NOT_STOPPED, "NOT_STOPPED", SAY_NOT_STOPPED, found->file, L"");
+        static wchar_t left[TEXT_MAX];
+        Halt result = halt_program(options->root, left);
+        if (result == HALT_BUSY) return fail(options, options->cli ? CLI_FAILED : STEP_FAILED, "PADOS_BUSY", SAY_AT_WORK, found->file, L"");
+        if (result == HALT_LEFT) {
+            write_log(options, "STILL_RUNNING", left);
+            return fail(options, NOT_STOPPED, "NOT_STOPPED", SAY_NOT_STOPPED, found->file, *left ? left : L"-");
+        }
         text = SAY_DAMAGED_STOPPED;
     }
     if (found->problem == PATH_TOO_LONG) return fail(options, TOO_LONG, "PATH_TOO_LONG", SAY_LONG, found->file, L"");
@@ -198,6 +206,7 @@ static BOOL read_command(Options *options) {
     options->cli = wcscmp(options->command, L"cli") == 0;
     options->folders = wcscmp(options->command, L"switch") == 0 || wcscmp(options->command, L"undo") == 0 || wcscmp(options->command, L"links") == 0;
     options->down |= wcscmp(options->command, L"stop") == 0 || wcscmp(options->command, L"delete-data") == 0;
+    if (wcscmp(options->command, L"links") == 0) return options->named_root;
     if (options->folders) return options->named_root && (options->folder != NULL) == (wcscmp(options->command, L"switch") == 0);
     if (options->cli || wcscmp(options->command, L"check") == 0) return TRUE;
     for (size_t i = 0; i < ARRAYSIZE(COMMANDS); i++)
@@ -227,10 +236,9 @@ static BOOL read_options(Options *options) {
         options->json |= wcscmp(words[i], L"--json") == 0;
         options->flush |= wcscmp(words[i], L"--flush") == 0;
     }
-    if (at + 1 < count) {
-        options->down = wcscmp(options->command, L"cli") == 0 && wcscmp(words[at + 1], L"down") == 0;
-        if (wcsncmp(words[at + 1], L"--", 2) != 0) options->folder = words[at + 1];
-    }
+    if (at + 1 < count && wcsncmp(words[at + 1], L"--", 2) != 0) options->folder = words[at + 1];
+    for (at++; at < count && wcsncmp(words[at], L"--", 2) == 0;) at++; /* "pados --json down" */
+    options->down = at < count && wcscmp(options->command, L"cli") == 0 && wcscmp(words[at], L"down") == 0;
     return read_command(options);
 }
 
@@ -330,6 +338,12 @@ static HANDLE make_up_event(void) {
     return SetEnvironmentVariableW(UP_EVENT, name) ? CreateEventW(NULL, TRUE, FALSE, name) : NULL;
 }
 
+static void halt_unstarted(const Options *options) {
+    static wchar_t left[TEXT_MAX];
+    Halt result = halt_program(options->root, left);
+    if (result != HALTED) write_log(options, result == HALT_BUSY ? "PADOS_BUSY" : "STILL_RUNNING", left);
+}
+
 static int run(const Options *options) {
     wchar_t program[MAX_PATH];
     PROCESS_INFORMATION child = {0};
@@ -348,7 +362,7 @@ static int run(const Options *options) {
     CloseHandle(child.hProcess);
     if (job) CloseHandle(job);
     if (up) CloseHandle(up);
-    if (code == NOT_STARTED && options->down) halt_program(options->root); /* nothing else could stop it */
+    if (code == NOT_STARTED && options->down) halt_unstarted(options); /* nothing else could stop it */
     return code;
 }
 
@@ -362,24 +376,39 @@ static BOOL setup_works(const Options *options) {
     return FALSE;
 }
 
-/* What a killed setup left. The setup does this itself; a person who starts PADOS first gets the version before. */
+/* What a killed setup left. The setup does this itself; a person who starts PADOS first gets the version before. The child of the killed
+ * setup may still move folders: then this waits for it, and refuses when it takes too long. */
 static BOOL finish_interrupted(const Options *options) {
     wchar_t path[MAX_PATH], name[TEXT_MAX];
-    if (options->named_root || !switch_waits(options->root)) return TRUE;
+    if (options->named_root || (!switch_waits(options->root) && !folders_locked(options->root))) return TRUE;
     if (FAILED(StringCchPrintfW(path, MAX_PATH, L"%s\\setup.lock", options->root))) return FALSE;
+    HANDLE folders = lock_folders(options->root);
+    if (folders == INVALID_HANDLE_VALUE) return FALSE;
     HANDLE lock = CreateFileW(path, GENERIC_WRITE, 0, NULL, OPEN_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, NULL);
-    if (lock == INVALID_HANDLE_VALUE) return FALSE;
-    undo_switch(options->root, name); /* the check says whether it is whole */
-    CloseHandle(lock);
-    return TRUE;
+    if (lock != INVALID_HANDLE_VALUE) {
+        undo_switch(options->root, name); /* the check says whether it is whole */
+        CloseHandle(lock);
+    }
+    CloseHandle(folders);
+    return lock != INVALID_HANDLE_VALUE;
+}
+
+static Switched change(const Options *options, wchar_t *name) {
+    if (wcscmp(options->command, L"switch") == 0) return make_switch(options->root, options->folder, name);
+    BOOL good = wcscmp(options->command, L"undo") == 0 ? undo_switch(options->root, name) : remove_links(options->root, options->folder, name);
+    return good ? SWITCHED : HALF_SWITCHED;
 }
 
 static int change_folders(const Options *options) {
     static wchar_t name[TEXT_MAX];
-    Switched result = SWITCHED;
-    if (wcscmp(options->command, L"switch") == 0) result = make_switch(options->root, options->folder, name);
-    else if (!(wcscmp(options->command, L"undo") == 0 ? undo_switch(options->root, name) : remove_links(options->root, name)))
-        result = HALF_SWITCHED;
+    HANDLE lock = lock_folders(options->root);
+    BOOL allowed = lock != INVALID_HANDLE_VALUE && caller_lives();
+    Switched result = allowed ? change(options, name) : NOT_SWITCHED;
+    if (lock != INVALID_HANDLE_VALUE) CloseHandle(lock);
+    if (!allowed) {
+        write_report(options, "SETUP_IS_AT_WORK", L"setup.switch");
+        return SETUP_RUNS;
+    }
     if (result == SWITCHED) return 0;
     const char *code = result == NOT_SWITCHED ? "NOT_SWITCHED" : "NOT_FINISHED";
     write_log(options, code, name);
@@ -396,6 +425,9 @@ static int launch(void) {
     if (options.folders) return change_folders(&options);
     if (setup_works(&options) || !finish_interrupted(&options)) return fail(&options, SETUP_RUNS, "SETUP_IS_AT_WORK", SAY_BUSY, L"", L"");
     found = check_program(options.root, options.flush);
+    if (found.problem == SOUND && (found.problem = check_record(options.root)) != SOUND) StringCchCopyW(found.file, TEXT_MAX, L"install.txt");
+    if (found.problem != SOUND && setup_works(&options)) /* it began meanwhile */
+        return fail(&options, SETUP_RUNS, "SETUP_IS_AT_WORK", SAY_BUSY, L"", L"");
     if (found.problem != SOUND) return refuse(&options, &found);
     return wcscmp(options.command, L"check") == 0 ? 0 : run(&options);
 }

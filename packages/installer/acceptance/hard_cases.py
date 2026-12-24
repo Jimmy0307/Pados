@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import psutil
+from processes import names_below
 
 BEFORE = ["Before the upgrade"]
 _PATIENCE = 600.0
@@ -135,8 +136,7 @@ def _truncate(path: Path, size: int = 1000) -> None:
 
 def _shut_down_in_order(run: Any, text: str) -> None:
     """Nothing runs any more, and the database took leave: a clean end leaves no lock file and no work for the next start."""
-    running = [process.info["name"] for process in psutil.process_iter(["exe", "name"])
-               if (process.info["exe"] or "").casefold().startswith((str(run.program).casefold(), str(run.home).casefold()))]
+    running = names_below(str(run.program), str(run.home))
     check(running == [], f"{text}: nothing runs any more: {running}")
     check(not list((run.home / "data" / "postgres").glob("*/postmaster.pid")), f"{text}: the database was shut down in order")
 

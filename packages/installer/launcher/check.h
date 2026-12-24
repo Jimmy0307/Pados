@@ -24,8 +24,18 @@ typedef enum { SWITCHED = 0, NOT_SWITCHED, HALF_SWITCHED } Switched; /* NOT: the
 Switched make_switch(const wchar_t *root, const wchar_t *folder, wchar_t *name);
 BOOL undo_switch(const wchar_t *root, wchar_t *name); /* also when there is nothing to undo */
 BOOL switch_waits(const wchar_t *root);               /* was one interrupted? */
-/* links.c: no junction or link in the folders of PADOS any more, so that deleting them deletes nothing else. */
-BOOL remove_links(const wchar_t *root, wchar_t *name);
-/* halt.c: TRUE when nothing of this installation runs any more. */
-BOOL halt_program(const wchar_t *root);
+/* links.c: no junction or link in the folders of PADOS any more, so that deleting them deletes nothing else; or only in the folder
+ * that is given, so that writing into it writes nowhere else. */
+BOOL remove_links(const wchar_t *root, const wchar_t *folder, wchar_t *name);
+/* locks.c: only one process at a time moves folders. INVALID_HANDLE_VALUE: another one still does. */
+HANDLE lock_folders(const wchar_t *root);
+BOOL folders_locked(const wchar_t *root); /* or the computer was switched off meanwhile */
+BOOL caller_lives(void);                  /* is the setup still there that started this program? */
+/* record.c: install.txt. Folders end with a backslash. */
+BOOL as_folder(const wchar_t *text, wchar_t *folder);
+Problem check_record(const wchar_t *root); /* SOUND, or no data folder is known for sure */
+BOOL find_home(const wchar_t *root, wchar_t *home);
+/* halt.c. left (TEXT_MAX) = what still runs. */
+typedef enum { HALTED = 0, HALT_BUSY, HALT_LEFT } Halt; /* BUSY: another command (an update, a backup) is at work; nothing was done */
+Halt halt_program(const wchar_t *root, wchar_t *left);
 const char *problem_name(Problem problem);

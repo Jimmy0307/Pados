@@ -12,12 +12,15 @@ function Running {
     $server = @()
     if ($env:PADOS_SETUP_DATA) {
         $lock = Join-Path (Full $env:PADOS_SETUP_DATA) 'data\postgres\*\postmaster.pid'
-        $server = @(Get-ChildItem -Path $lock -ErrorAction SilentlyContinue | ForEach-Object { [int](Get-Content -LiteralPath $_.FullName -TotalCount 1) })
+        # A server that starts or stops at this moment leaves the file empty, or takes it away before it is read.
+        $server = @(Get-ChildItem -Path $lock -ErrorAction SilentlyContinue | ForEach-Object {
+                (Get-Content -LiteralPath $_.FullName -TotalCount 1 -ErrorAction SilentlyContinue) -as [int] } | Where-Object { $_ })
     }
     $names = 'node.exe', 'python.exe', 'pythonw.exe', 'postgres.exe', 'pg_ctl.exe', 'pg_dump.exe', 'pg_restore.exe'
     foreach ($process in Get-CimInstance Win32_Process) {
         if ($process.ProcessId -eq $PID -or $process.Name -eq 'uninstall.exe') { continue }
-        $program = if ($process.ExecutablePath) { Full $process.ExecutablePath } else { '' }
+        # A path that Windows cannot read as one belongs to another program, and is no reason to give no answer at all.
+        $program = if ($process.ExecutablePath) { try { Full $process.ExecutablePath } catch { [string]$process.ExecutablePath } } else { '' }
         $line = ([string]$process.CommandLine).Replace('/', '\') + '\'
         $ours = $process.Name -eq 'postgres.exe' -and $server -contains [int]$process.ProcessId
         foreach ($folder in $folders) {

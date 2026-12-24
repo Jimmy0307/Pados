@@ -30,7 +30,7 @@ def stage(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def program(stage: Path, tmp_path: Path) -> Path:
     root = Path(shutil.copytree(stage, tmp_path / "程式 folder"))
     (tmp_path / "資料 home" / "state").mkdir(parents=True)
-    (root / "install.txt").write_text(f"version=1\r\nhome={tmp_path / '資料 home'}\r\n", encoding="utf-16")
+    (root / "install.txt").write_text(f"version=1\r\nhome={tmp_path / '資料 home'}\r\ncomplete=yes\r\n", encoding="utf-16")
     return root
 
 
@@ -68,12 +68,13 @@ def test_what_belongs_to_a_damaged_installation_is_ended_and_nothing_else(progra
             process.wait()
 
 
-@pytest.mark.parametrize("words", [("PADOS.exe", "stop", "--quiet"), ("pados-run.exe", "cli", "down"), ("PADOS.exe", "delete-data", "--yes", "--quiet")])
+@pytest.mark.parametrize("words", [("PADOS.exe", "stop", "--quiet"), ("pados-run.exe", "cli", "down"),
+                                   ("pados-run.exe", "cli", "--json", "down"), ("PADOS.exe", "delete-data", "--yes", "--quiet")])
 def test_each_way_to_stop_works_and_no_other_command_stops(program: Path, words: tuple[str, ...]) -> None:
     running = _hanging(program / "node" / "node.exe")
     try:
         (program / "LICENSE").write_text("changed", encoding="ascii")
-        for other in (("cli", "status"), ("status",), ("start", "--quiet"), ("cli", "backup", "down")):
+        for other in (("cli", "status"), ("status",), ("start", "--quiet"), ("cli", "backup", "down"), ("cli", "--json", "backup", "down")):
             assert made.run(program / "pados-run.exe", *other).returncode == 40 and running.poll() is None, other
         assert made.run(program / words[0], *words[1:]).returncode == 40 and running.poll() is not None
     finally:
@@ -157,3 +158,105 @@ def test_a_script_that_is_not_of_pados_starts_nothing(program: Path, name: str) 
     (program / name).write_text("", encoding="ascii")
     assert json.loads(made.run(program / "pados-run.exe", "status", "--json").stdout)["code"] == "FILE_NOT_OF_PADOS"
     assert os.path.exists(program / name)
+
+
+def _takes(home: Path) -> str:
+    """The id of the lock that packages/cli/lib/lifecycle-lock.js takes for every command that starts, stops, updates or restores."""
+    (home / "state" / "lifecycle.id").write_text("0123456789abcdef" * 2, encoding="ascii")
+    return "0123456789abcdef" * 2
+
+
+def test_an_update_or_backup_at_work_is_not_ended(program: Path, tmp_path: Path) -> None:
+    from pados.install.lifecycle_lock import _take
+
+    home = tmp_path / "資料 home"
+    release, running = _take(_takes(home)), _hanging(program / "node" / "node.exe")
+    assert release is not None
+    try:
+        (program / "LICENSE").write_text("changed", encoding="ascii")
+        lines = [["PADOS.exe", "stop", "--quiet"], ["pados-run.exe", "stop", "--json"], ["pados-run.exe", "cli", "down"]]
+        stopping = [subprocess.Popen([str(program / name), *words], env=made.CLEAN, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                    for name, *words in lines]
+        said = [process.communicate(timeout=90)[0] for process in stopping]
+        assert [process.returncode for process in stopping] == [4, 4, 1] and running.poll() is None
+        assert json.loads(said[1])["code"] == "PADOS_BUSY"
+        release()
+        assert made.run(program / "pados-run.exe", "stop").returncode == 40 and running.poll() is not None
+    finally:
+        running.kill()
+        running.wait()
+
+
+def test_no_command_begins_while_a_damaged_program_is_stopped(program: Path, tmp_path: Path) -> None:
+    from pados.install.lifecycle_lock import _take
+
+    home = tmp_path / "資料 home"
+    name, server = _takes(home), _hanging(_server(program, home))
+    (home / "state" / "services.json").write_text(json.dumps({"pid": server.pid, "instance_id": "x"}), encoding="utf-8")
+    (program / "LICENSE").write_text("changed", encoding="ascii")
+    stopping = subprocess.Popen([str(program / "pados-run.exe"), "stop"], env=made.CLEAN, stderr=subprocess.DEVNULL)
+    try:
+        while not (home / "state" / "api.stop").exists() and stopping.poll() is None:
+            time.sleep(0.02)
+        assert stopping.poll() is None and _take(name) is None
+        server.kill()
+        assert stopping.wait(60) == 40
+        release = _take(name)
+        assert release is not None
+        release()
+    finally:
+        server.kill()
+        server.wait()
+
+
+def _close_to_others(process: subprocess.Popen[bytes]) -> None:
+    """As a program with administrator rights is for this account: it cannot be opened."""
+    import ctypes
+
+    security = ctypes.c_void_p()
+    api, kernel = ctypes.WinDLL("advapi32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.SetKernelObjectSecurity = api.SetKernelObjectSecurity
+    assert api.ConvertStringSecurityDescriptorToSecurityDescriptorW("D:(D;;0x1fffff;;;WD)", 1, ctypes.byref(security), None)
+    assert api.SetKernelObjectSecurity(ctypes.c_void_p(int(process._handle)), 4, security)  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("place", ["program", "runtime"])
+def test_a_program_that_cannot_be_ended_is_named(program: Path, tmp_path: Path, place: str) -> None:
+    path = program / "node" / "node.exe" if place == "program" else _server(program, tmp_path / "資料 home")
+    foreign = tmp_path / "another" / "node.exe"
+    shutil.copytree(program / "node", foreign.parent)
+    running, other = _hanging(path), _hanging(foreign)
+    try:
+        for process in (running, other):
+            _close_to_others(process)
+        (program / "LICENSE").write_text("changed", encoding="ascii")
+        done = made.run(program / "pados-run.exe", "stop")
+        said = done.stderr.decode("utf-8")
+        assert done.returncode == 48 and f"{path.name} ({running.pid})" in said and str(other.pid) not in said
+        assert f"({running.pid})" in (program / "pados-start.log").read_text(encoding="utf-8")
+        assert running.poll() is None
+    finally:
+        for process in (running, other):
+            process.kill()
+            process.wait()
+
+
+@pytest.mark.parametrize("text", ["", "version=1\r\n", "version=1\r\nhome=C:\\made-up\r\n", None], ids=["empty", "cut", "no end", "missing"])
+def test_without_a_complete_record_nothing_starts_with_the_usual_data_folder(program: Path, tmp_path: Path, text: str | None) -> None:
+    usual = tmp_path / "local"
+    (usual / "PADOS").mkdir(parents=True)
+    server = _hanging(_server(program, usual / "PADOS"))
+    (program / "uninstall.exe").touch()
+    try:
+        assert made.run(program / "pados-run.exe", "start", LOCALAPPDATA=str(usual)).returncode == 7
+        if text is None:
+            (program / "install.txt").unlink()
+        else:
+            (program / "install.txt").write_text(text, encoding="utf-16")
+        for words in (("pados-run.exe", "start"), ("PADOS.exe", "open", "--quiet"), ("pados-run.exe", "cli", "up"), ("pados-run.exe", "stop")):
+            assert made.run(program / words[0], *words[1:], LOCALAPPDATA=str(usual)).returncode == 40, words
+        assert server.poll() is None, "it may be that of another installation"
+        assert "install.txt" in (program / "pados-start.log").read_text(encoding="utf-8")
+    finally:
+        server.kill()
+        server.wait()

@@ -28,7 +28,7 @@ COMPILE = ("/nologo", "/utf-8", "/O2", "/W4", "/WX", "/MT", "/GS", "/guard:cf", 
            "/D_WIN32_WINNT=0x0A00")
 LINK = ("/NOLOGO", "/WX", "/DYNAMICBASE", "/HIGHENTROPYVA", "/NXCOMPAT", "/GUARD:CF", "/CETCOMPAT", "/DEPENDENTLOADFLAG:0x800",
         "/MANIFEST:EMBED", "/MANIFESTUAC:level='asInvoker' uiAccess='false'")
-LIBRARIES = ("kernel32.lib", "user32.lib", "shell32.lib", "bcrypt.lib")
+LIBRARIES = ("kernel32.lib", "user32.lib", "shell32.lib", "bcrypt.lib", "advapi32.lib", "ntdll.lib")
 RESOURCE = '1 ICON "pados.ico"\n'
 
 
@@ -59,7 +59,7 @@ def build(output: Path = OUTPUT) -> Path:
         made = Path(folder) / "made"
         made.mkdir()
         for name, (subsystem, defines) in PROGRAMS.items():
-            _run(["cl.exe", *COMPILE, *defines, "launcher.c", "check.c", "strays.c", "switch.c", "links.c", "halt.c", "pados.res", f"/Fe:{name}", "/link", *LINK,
+            _run(["cl.exe", *COMPILE, *defines, *sorted(path.name for path in SOURCE.glob("*.c")), "pados.res", f"/Fe:{name}", "/link", *LINK,
                   f"/SUBSYSTEM:{subsystem}", *LIBRARIES], work, environment)
             shutil.copyfile(work / name, made / name)
         shutil.rmtree(output, ignore_errors=True)

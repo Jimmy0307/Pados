@@ -43,7 +43,7 @@ def test_a_changed_download_ends_the_build(builder: ModuleType, tmp_path: Path) 
 
 
 def test_the_setup_stays_inside_the_account_and_its_own_folders(builder: ModuleType) -> None:
-    script = "".join((INSTALLER / name).read_text(encoding="utf-8") for name in ("strays.nsh", "pados.nsi"))
+    script = "".join((INSTALLER / name).read_text(encoding="utf-8") for name in ("strays.nsh", "common.nsh", "pados.nsi"))
     assert "RequestExecutionLevel user" in script and "SetShellVarContext current" in script
     assert "HKLM" not in script and "SetShellVarContext all" not in script and "CurrentVersion\\Run" not in script
     assert not re.search(r"(?i)\b(sc|net)\.exe|EnVar|HKCU \"Environment", script)
@@ -72,11 +72,30 @@ def test_every_text_exists_in_both_languages() -> None:
     texts = (INSTALLER / "texts.nsh").read_text(encoding="utf-8-sig")
     found = re.findall(r"^LangString (\w+) \$\{LANG_(ENGLISH|TRADCHINESE)\} \"(.+)\"$", texts, re.MULTILINE)
     english, chinese = ({name for name, language, _ in found if language == wanted} for wanted in ("ENGLISH", "TRADCHINESE"))
-    script = (INSTALLER / "pados.nsi").read_text(encoding="utf-8")
+    script = "".join((INSTALLER / name).read_text(encoding="utf-8") for name in ("strays.nsh", "common.nsh", "pados.nsi"))
     assert "pados.cmd" not in "".join(line for line in script.splitlines() if "Exec" in line) and " cli" not in "".join(
         line for line in script.splitlines() if "ExecWait" in line)  # only commands that have a limit of their own (launcher.c)
-    used = set(re.findall(r"\$\((Text\w+)\)", (INSTALLER / "pados.nsi").read_text(encoding="utf-8")))
+    used = set(re.findall(r"\$\((Text\w+)\)", script))
     assert english == chinese == used
+
+
+def test_no_way_out_of_the_setup_is_silent() -> None:
+    """A silent run has only its exit code and the log: each Quit and Abort comes after a line of the log, or is no way out."""
+    inside = {name: re.findall(r"(?ms)^(?:Function|Section|!macro) (.+?)$(.*?)^(?:FunctionEnd|SectionEnd|!macroend)$",
+                               (INSTALLER / name).read_text(encoding="utf-8")) for name in ("strays.nsh", "common.nsh", "pados.nsi")}
+    ways = {}
+    for parts in inside.values():
+        for name, body in parts:
+            lines = [re.sub(r"\s*(;.*)?$", "", line).strip() for line in body.splitlines()]
+            for at, line in enumerate(lines):
+                if re.match(r"(?i)(quit|abort)\b", line):
+                    ways[name] = any(re.fullmatch(r"Call (un\.)?WriteReason", earlier) for earlier in lines[max(0, at - 5):at])
+    assert ways == {"Refuse TEXT": True, "StopRunning": True, "un.DataLeave": False}  # the last one only stays on its page
+    refuse = dict(inside["common.nsh"])["Refuse TEXT"]  # the window shows what was made before the other functions ran
+    assert refuse.count("${TEXT}") == 1 and refuse.index("${TEXT}") < refuse.index("Call") and 'MB_ICONSTOP "$Reason"' in refuse
+    outside = "".join((INSTALLER / name).read_text(encoding="utf-8") for name in inside)
+    assert len(re.findall(r"(?im)^\s*(?:quit|abort)\b", outside)) == len(ways)
+    assert len(re.findall(r"(?m)^\s*SetErrorLevel 2$", outside)) == 2
 
 
 def test_the_small_programs_name_everything_by_its_full_path(builder: ModuleType) -> None:

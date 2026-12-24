@@ -14,10 +14,14 @@ static const Said SAY_DAMAGED_STOPPED = {
     L"PADOS is stopped now. A file of the program is damaged, so PADOS cannot start again until it is repaired.\n\nFile: %1\nProblem: %2\n\n"
     L"Your data is not affected. To repair PADOS, run its setup program again. With the portable version, unpack the ZIP into a new folder.",
     L"PADOS 已停止。程式檔案已損壞，修復之前無法再啟動。\n\n檔案：%1\n問題：%2\n\n您的資料沒有受到影響。修復方式：重新執行 PADOS 安裝程式；免安裝版請把 ZIP 解壓縮到新的資料夾。"};
+static const Said SAY_AT_WORK = {
+    L"PADOS is at work with an update, a backup or another command, so it was not stopped. Nothing was done.\n\nWait until it has finished, "
+    L"then try again. A file of the program is damaged (%1): run the PADOS setup program after that to repair it.",
+    L"PADOS 正在執行更新、備份或其他指令，因此沒有停止，也沒有做任何更改。\n\n請等它完成後再試一次。程式檔案已損壞（%1），之後請重新執行 PADOS 安裝程式來修復。"};
 static const Said SAY_NOT_STOPPED = {
-    L"A file of PADOS is damaged (%1), and PADOS could not be stopped completely.\n\nRestart the computer without starting PADOS, then run the "
+    L"A file of PADOS is damaged (%1), and PADOS could not be stopped completely.\n\nStill running: %2\n\nRestart the computer without starting PADOS, then run the "
     L"PADOS setup program again to repair it. Your data is not affected.",
-    L"PADOS 的檔案已損壞（%1），而且無法完全停止。\n\n請重新啟動電腦（不要啟動 PADOS），再重新執行 PADOS 安裝程式來修復。您的資料沒有受到影響。"};
+    L"PADOS 的檔案已損壞（%1），而且無法完全停止。\n\n仍在執行：%2\n\n請重新啟動電腦（不要啟動 PADOS），再重新執行 PADOS 安裝程式來修復。您的資料沒有受到影響。"};
 static const Said SAY_WINDOWS = {
     L"PADOS did not start, because this Windows does not have a part that it needs.\n\nPart: %1\n\nInstall the Windows updates, then try again.",
     L"PADOS 沒有啟動，因為這部電腦的 Windows 缺少必要的元件。\n\n元件：%1\n\n請先安裝 Windows 更新，再試一次。"};

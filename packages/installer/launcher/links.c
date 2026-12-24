@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* RMDir /r of the setup goes into a junction and deletes the files of its target. So before it, junctions and symbolic links in the
- * folders of PADOS are taken away themselves; what they point to is not touched. */
+ * folders of PADOS are taken away themselves; what they point to is not touched. The same before the setup unpacks into a folder that an
+ * earlier setup left: File /r would write through a junction in it. */
 #include "check.h"
 
 #include <string.h>
@@ -49,18 +50,22 @@ static BOOL look(const wchar_t *pattern, const wchar_t *folder, wchar_t *name) {
     return good;
 }
 
-BOOL remove_links(const wchar_t *root, wchar_t *name) {
+static BOOL clear(const wchar_t *root, const wchar_t *folder, wchar_t *name) {
+    wchar_t path[MAX_PATH], inner[MAX_PATH];
+    WIN32_FIND_DATAW found;
+    StringCchCopyW(name, TEXT_MAX, folder);
+    if (FAILED(StringCchPrintfW(path, MAX_PATH, L"%s\\%s", root, folder)) || FAILED(StringCchPrintfW(inner, MAX_PATH, L"%s\\*", path)))
+        return FALSE;
+    HANDLE search = FindFirstFileW(path, &found);
+    if (search == INVALID_HANDLE_VALUE) return TRUE;
+    FindClose(search);
+    return is_link(&found) ? take_away(path, &found) : look(inner, path, name);
+}
+
+BOOL remove_links(const wchar_t *root, const wchar_t *folder, wchar_t *name) {
     static const wchar_t *const folders[] = {L"node", L"cli", L"package", L"postgres", L"node.old", L"cli.old", L"package.old", L"postgres.old"};
-    for (size_t i = 0; i < ARRAYSIZE(folders); i++) {
-        wchar_t path[MAX_PATH], inner[MAX_PATH];
-        WIN32_FIND_DATAW found;
-        if (FAILED(StringCchPrintfW(path, MAX_PATH, L"%s\\%s", root, folders[i])) || FAILED(StringCchPrintfW(inner, MAX_PATH, L"%s\\*", path)))
-            return FALSE;
-        HANDLE search = FindFirstFileW(path, &found);
-        if (search == INVALID_HANDLE_VALUE) continue;
-        FindClose(search);
-        StringCchCopyW(name, TEXT_MAX, folders[i]);
-        if (is_link(&found) ? !take_away(path, &found) : !look(inner, path, name)) return FALSE;
-    }
+    if (folder) return clear(root, folder, name);
+    for (size_t i = 0; i < ARRAYSIZE(folders); i++)
+        if (!clear(root, folders[i], name)) return FALSE;
     return TRUE;
 }

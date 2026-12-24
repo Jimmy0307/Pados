@@ -6,6 +6,8 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -173,3 +175,82 @@ def test_a_list_of_names_that_leads_out_of_the_folder_moves_nothing(versions: di
     (root / "setup.pending").write_text(f"pados-switch 1\n{NEW}\n+..\\outside\nend\n", encoding="ascii")
     assert made.run(versions["1.0.0"] / "pados-run.exe", "--root", str(root), "undo").returncode == 0
     assert outside.is_dir() and not (tmp_path / "outside").exists() and _version(root) == "1.0.0"
+
+
+def _waits_for(path: Path) -> None:
+    for _ in range(400):
+        if path.exists():
+            return
+        time.sleep(0.05)
+    raise AssertionError(path)
+
+
+@pytest.mark.parametrize("held", ["package", "postgres"])
+def test_a_start_waits_for_a_switch_that_outlived_its_setup(versions: dict[str, Path], tmp_path: Path, held: str) -> None:
+    """Without that it undid what the switch did at the same time: a mixture of two versions, and no setup.pending any more."""
+    root = _prepare(versions, tmp_path / "program", leftovers=False)
+    with (root / held / "version.txt").open("rb"):
+        moving = subprocess.Popen([str(versions["1.0.0"] / "pados-run.exe"), "--root", str(root), "switch", NEW], env=made.CLEAN)
+        _waits_for(root / "setup.pending")
+        starts = [subprocess.Popen([str(root / "PADOS.exe"), "check", "--quiet"], env=made.CLEAN) for _ in range(2)]
+        time.sleep(2)
+    codes = [moving.wait(120), *(start.wait(120) for start in starts)]
+    assert codes[0] == 0 and set(codes[1:]) <= {0, 43}, codes
+    assert _version(root) == "1.0.0" and not (root / "setup.pending").exists() and not (root / "setup.switch").exists()
+
+
+def test_who_does_not_get_the_folders_changes_nothing(versions: dict[str, Path], tmp_path: Path) -> None:
+    root, report = _prepare(versions, tmp_path / "program", leftovers=False), tmp_path / "report.txt"
+    (root / "setup.pending").write_text(f"pados-switch 1\n{NEW}\n+node\nend\n", encoding="ascii")
+    before = sorted(str(path) for path in root.rglob("*"))
+    door = str(versions["1.0.0"] / "pados-run.exe")
+    with made.module("exclusive_file").held(root / "setup.switch"):
+        lines = [[door, "--root", str(root), "--report", str(report), "switch", NEW], [door, "--root", str(root), "undo"],
+                 [door, "--root", str(root), "links"], [str(root / "pados-run.exe"), "check"]]
+        assert [process.wait(90) for process in [subprocess.Popen(line, env=made.CLEAN) for line in lines]] == [43] * 4
+    after = sorted(str(path) for path in root.rglob("*") if path.name not in {"setup.switch", "pados-start.log"})
+    assert after == before and "setup.switch" in report.read_text(encoding="utf-16")
+
+
+def test_a_switch_whose_setup_has_ended_does_not_begin(versions: dict[str, Path], tmp_path: Path) -> None:
+    """The next setup may have looked for it already, and may be at work."""
+    root, report = _prepare(versions, tmp_path / "program", leftovers=False), tmp_path / "report.txt"
+    line = [str(versions["1.0.0"] / "pados-run.exe"), "--root", str(root), "--report", str(report), "switch", NEW]
+    with made.module("exclusive_file").held(root / "setup.switch"):
+        subprocess.run([sys.executable, "-c", "import subprocess, sys; subprocess.Popen(sys.argv[1:]); import time; time.sleep(1)", *line], check=True)
+    _waits_for(report)
+    assert _version(root) == "1.0.0" and (root / NEW / "cli").is_dir() and not (root / "setup.pending").exists()
+
+
+def test_a_kill_on_a_disk_without_hard_links_is_repaired_by_the_setup(versions: dict[str, Path], tmp_path: Path,
+                                                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    """There (FAT32, exFAT) PADOS.exe is away for a moment. A kill then leaves nothing that the Start menu could start; the setup can."""
+    builder = made.module("build_launcher")
+    source = Path(shutil.copytree(builder.SOURCE, tmp_path / "source"))
+    code = (source / "switch.c").read_text(encoding="utf-8")
+    for old, new in (("CreateHardLinkW(aside, place, NULL)", "FALSE"), ("#define STEP() ((void)0) /* a test puts a kill here */", KILL)):
+        assert code.count(old) == 1
+        code = code.replace(old, new)
+    (source / "switch.c").write_text(code, encoding="utf-8")
+    monkeypatch.setattr(builder, "SOURCE", source)
+    door, away = builder.build(tmp_path / "door") / "pados-run.exe", 0
+    for step in range(1, 200):
+        root = _prepare(versions, tmp_path / f"at{step}", leftovers=False)
+        if made.run(door, "--root", str(root), "switch", NEW, KILL_AT=str(step)).returncode == 0:
+            break
+        away += not (root / "PADOS.exe").exists()
+        assert made.run(door, "--root", str(root), "undo").returncode == 0  # as the setup does with its own copy
+        assert _version(root) == "1.0.0", step
+        shutil.rmtree(root)
+    assert step > 15 and away == 1
+
+
+def test_a_link_in_an_unfinished_copy_goes_and_nothing_else(versions: dict[str, Path], tmp_path: Path) -> None:
+    root, person = _prepare(versions, tmp_path / "program", leftovers=False), tmp_path / "person"
+    person.mkdir()
+    (person / "keep.txt").write_text("mine", encoding="ascii")
+    places = [root / NEW / "node" / "link", root / "cli" / "link"]
+    for place in places:
+        subprocess.run([str(made.WINDOWS / "System32" / "cmd.exe"), "/c", "mklink", "/J", str(place), str(person)], check=True, capture_output=True)
+    assert made.run(versions["1.0.0"] / "pados-run.exe", "--root", str(root), "links", NEW).returncode == 0
+    assert not os.path.lexists(places[0]) and os.path.lexists(places[1]) and (person / "keep.txt").is_file()

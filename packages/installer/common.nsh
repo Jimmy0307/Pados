@@ -1,0 +1,240 @@
+; SPDX-License-Identifier: AGPL-3.0-only
+; What the setup and the uninstaller share. No way out without a reason in %TEMP%\PADOS-setup.log: also a silent run must be explainable.
+
+; $R0 = name of the value -> $R1 = value or ""
+!macro ReadRecord UN
+Function ${UN}ReadRecord
+  StrLen $R3 "$R0="
+  StrCpy $R1 ""
+  ClearErrors
+  FileOpen $R2 "$INSTDIR\install.txt" r
+  ${IfNot} ${Errors}
+    ${Do}
+      ClearErrors
+      FileReadUTF16LE $R2 $R4
+      ${If} ${Errors}
+        ${ExitDo}
+      ${EndIf}
+      StrCpy $R5 $R4 $R3
+      ${If} $R5 == "$R0="
+        StrCpy $R1 $R4 "" $R3
+        ${Do}
+          StrCpy $R5 $R1 1 -1
+          ${If} $R5 == "$\r"
+          ${OrIf} $R5 == "$\n"
+            StrCpy $R1 $R1 -1
+          ${Else}
+            ${ExitDo}
+          ${EndIf}
+        ${Loop}
+        ${ExitDo}
+      ${EndIf}
+    ${Loop}
+    FileClose $R2
+  ${EndIf}
+  ClearErrors
+FunctionEnd
+!macroend
+!macro DeleteFile NAME
+  Delete "$INSTDIR\${NAME}"
+!macroend
+
+!macro DeleteOldFile NAME
+  Delete "$INSTDIR\${NAME}.old"
+!macroend
+
+!macro NameLeft NAME
+  ${If} ${FileExists} "$INSTDIR\${NAME}"
+    StrCpy $Damaged "${NAME}"
+  ${EndIf}
+!macroend
+
+!insertmacro ReadRecord ""
+!insertmacro ReadRecord "un."
+
+!macro Refuse TEXT
+  StrCpy $Reason "${TEXT}"  ; now: the functions below use the same registers
+  !ifdef __UNINSTALL__
+    Call un.LogLeftovers
+    Push $Reason
+    Call un.WriteReason
+  !else
+    Call LogLeftovers
+    Push $Reason
+    Call WriteReason
+  !endif
+  MessageBox MB_OK|MB_ICONSTOP "$Reason" /SD IDOK
+  SetErrorLevel 2
+  Quit
+!macroend
+
+!macro Common UN
+; Without a window (/S) this is the only place that says why: %TEMP%\PADOS-setup.log
+Function ${UN}WriteReason
+  Exch $0
+  FileOpen $9 "$TEMP\PADOS-setup.log" a
+  FileSeek $9 0 END
+  FileWriteUTF16LE /BOM $9 "${VERSION} $INSTDIR: $0$\r$\n"
+  FileClose $9
+  Pop $0
+FunctionEnd
+
+Function ${UN}LogLeftovers
+  Call ${UN}LookForLeftovers
+  ${If} $Leftovers != ""
+    Push "$(TextLeftovers)"
+    Call ${UN}WriteReason
+  ${EndIf}
+FunctionEnd
+
+Function ${UN}SayLeftovers
+  Call ${UN}LogLeftovers
+  ${If} $Leftovers != ""
+    MessageBox MB_OK|MB_ICONINFORMATION "$(TextLeftovers)" /SD IDOK
+  ${EndIf}
+FunctionEnd
+
+; The question ("running" or "exposed", see guard.ps1) on the stack -> $R0 = "0" nothing found, "10" found, else no answer
+Function ${UN}Guard
+  Pop $R0
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\guard.ps1" "${GUARD}"
+  System::Call 'kernel32::SetEnvironmentVariableW(w "PADOS_SETUP_DO", w R0)'
+  System::Call 'kernel32::SetEnvironmentVariableW(w "PADOS_SETUP_PROGRAM", w "$INSTDIR")'
+  System::Call 'kernel32::SetEnvironmentVariableW(w "PADOS_SETUP_DATA", w "$DataHome")'
+  System::Call 'kernel32::SetEnvironmentVariableW(w "PADOS_SETUP_GUARD", w "$PLUGINSDIR\guard.ps1")'
+  nsExec::ExecToStack /TIMEOUT=300000 '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "& ([scriptblock]::Create([IO.File]::ReadAllText($$env:PADOS_SETUP_GUARD)))"'
+  Pop $R0
+  Pop $GuardSaid
+  ${If} $R0 != "0"
+    DetailPrint "$GuardSaid"
+    Push "guard.ps1 answered $R0 (PADOS answered $R9): $GuardSaid"
+    Call ${UN}WriteReason
+  ${EndIf}
+FunctionEnd
+
+; $Answer = "yes" a program runs from the folder or with the data, "no", or "unknown"
+Function ${UN}LookForPrograms
+  ${For} $R7 1 2  ; Windows gives no answer sometimes; then it is asked once more
+    Push "running"
+    Call ${UN}Guard
+    StrCpy $Answer "unknown"
+    ${If} $R0 == "0"
+      StrCpy $Answer "no"
+    ${ElseIf} $R0 == "10"
+      StrCpy $Answer "yes"
+    ${EndIf}
+    ${If} $Answer != "unknown"
+      ${ExitFor}
+    ${EndIf}
+  ${Next}
+FunctionEnd
+
+; Where the data is: from install.txt, or from its copy in the registry when install.txt is missing or not complete.
+; $HomeKnown = "no" when there is an install.txt and nothing says which data folder it meant.
+Function ${UN}FindDataHome
+  StrCpy $HomeKnown "yes"
+  StrCpy $DataHome ""
+  StrCpy $R0 "complete"
+  Call ${UN}ReadRecord
+  ${If} $R1 == "yes"
+    StrCpy $R0 "home"
+    Call ${UN}ReadRecord
+    StrCpy $DataHome $R1
+  ${Else}
+    ReadRegStr $R0 HKCU "${UNINSTALL_KEY}\$AppId" "InstallLocation"
+    ClearErrors
+    ${If} $R0 == $INSTDIR
+      ReadRegStr $DataHome HKCU "${UNINSTALL_KEY}\$AppId" "PadosHome"
+    ${Else}
+      SetErrors
+    ${EndIf}
+    ${If} ${Errors}
+    ${AndIf} ${FileExists} "$INSTDIR\install.txt"
+      StrCpy $HomeKnown "no"
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
+FunctionEnd
+
+Function ${UN}Prepare
+  SetShellVarContext current
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\PADOS.exe" "${LAUNCHER}"
+FunctionEnd
+
+; $Damaged = the file that the launcher named in its report, or ""
+Function ${UN}ReadReport
+  StrCpy $Damaged ""
+  ClearErrors
+  FileOpen $R2 "$PLUGINSDIR\report.txt" r
+  ${IfNot} ${Errors}
+    FileReadUTF16LE $R2 $R4  ; the code
+    FileReadUTF16LE $R2 $Damaged
+    FileClose $R2
+    ${Do}
+      StrCpy $R5 $Damaged 1 -1
+      ${If} $R5 != "$\r"
+      ${AndIf} $R5 != "$\n"
+        ${ExitDo}
+      ${EndIf}
+      StrCpy $Damaged $Damaged -1
+    ${Loop}
+    Delete "$PLUGINSDIR\report.txt"
+  ${EndIf}
+  ClearErrors
+FunctionEnd
+
+; What a killed setup moved goes back to its place. $R9 = "0" when nothing is left to undo.
+Function ${UN}Undo
+  ClearErrors
+  ExecWait '${LAUNCH} undo' $R9
+  ${If} ${Errors}
+    StrCpy $R9 "missing"
+  ${EndIf}
+FunctionEnd
+
+; The deletion of a folder goes through a junction in it, too: so there must be none. $R9 = "0" when there is none any more.
+Function ${UN}RemoveLinks
+  ClearErrors
+  ExecWait '${LAUNCH} links' $R9
+  ${If} ${Errors}
+    StrCpy $R9 "missing"
+  ${EndIf}
+FunctionEnd
+
+; Two programs must not change the same folder. The file is open for this process alone and goes away with it, also when the
+; process is killed. The child of a killed setup can still move folders; it has setup.switch open (launcher/locks.c), and nothing starts
+; before it has ended. $Lock = -1 when another one is at work.
+Function ${UN}LockFolder
+  ${For} $R0 1 10  ; a virus scanner can hold the file of a setup that has just ended
+    System::Call 'kernel32::CreateFileW(w "$INSTDIR\setup.lock", i 0x40000000, i 0, p 0, i 4, i 0x04000000, p 0) p .r9'
+    StrCpy $Lock $9
+    ${If} $Lock != -1
+      ${ExitFor}
+    ${EndIf}
+    Sleep 300
+  ${Next}
+  ${If} $Lock = -1
+    Return
+  ${EndIf}
+  ${For} $R0 1 60
+    ${IfNot} ${FileExists} "$INSTDIR\setup.switch"
+      Return
+    ${EndIf}
+    System::Call 'kernel32::CreateFileW(w "$INSTDIR\setup.switch", i 0x40000000, i 0, p 0, i 3, i 0x04200000, p 0) p .r9'
+    ${If} $9 != -1
+      System::Call 'kernel32::CloseHandle(p r9)'  ; it was left by a computer that was switched off, and goes now
+    ${EndIf}
+    Sleep 500
+  ${Next}
+  Call ${UN}UnlockFolder
+  StrCpy $Lock -1
+FunctionEnd
+
+Function ${UN}UnlockFolder
+  System::Call 'kernel32::CloseHandle(p $Lock)'
+FunctionEnd
+!macroend
+!insertmacro Common ""
+!insertmacro Common "un."
