@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import ast
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -150,7 +151,15 @@ def _own_folders() -> list[str]:
     return sorted(found)
 
 
-@pytest.mark.parametrize("name", _own_folders())
+def _folders_beside() -> list[str]:
+    """What is made next to such a folder: ``runs.parent / "factory-drafts"``."""
+    found = set()
+    for path in SOURCE.rglob("*.py"):
+        found |= set(re.findall(r"""\.parent / "(factory-[a-z-]+)\"""", path.read_text(encoding="utf-8")))
+    return sorted(found)
+
+
+@pytest.mark.parametrize("name", [*_own_folders(), *_folders_beside()])
 def test_every_folder_that_a_part_of_pados_makes_for_itself_goes_with_the_data(program: Scripted, name: str) -> None:
     """A new one is added to ``desktop_data``: else its records stay after a deletion, and nobody names it when it is closed."""
     home = _made(program.home())
@@ -163,7 +172,8 @@ def test_every_folder_that_a_part_of_pados_makes_for_itself_goes_with_the_data(p
 
 
 def test_the_folders_of_the_factory_and_the_checks_are_among_them() -> None:
-    assert {"factory", "project-checks", "exclusive-inference"} <= set(_own_folders())
+    assert {"factory", "project-checks", "language-servers", "exclusive-inference"} <= set(_own_folders())
+    assert _folders_beside() == ["factory-drafts", "factory-toolchains", "factory-work"]
 
 
 @pytest.mark.skipif(os.name != "nt", reason="a junction is a Windows link")

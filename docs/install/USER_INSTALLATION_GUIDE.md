@@ -104,7 +104,11 @@ pados model register <report file> --profile-id <id it printed>
 pados model authorize <model_ref> --project <project id>
 ```
 
-Restart PADOS afterwards. Every command explains itself: `pados model --help`, `pados device --help`.
+A language server that you installed (Pyright, basedpyright or TypeScript 7) can answer where a name is used and which problems source
+files have. Allow it at the terminal with `pados language-server allow pyright`; `list` and `remove` manage what you allowed
+([more](../packs/language_servers/LANGUAGE_SERVERS.md)).
+
+After a change of models, restart PADOS. Every command explains itself: `pados model --help`, `pados device --help`.
 
 ## Where things live
 

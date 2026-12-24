@@ -127,11 +127,24 @@ never give the first key; that is on purpose. Later keys are approved with a key
 PADOS opens at `http://localhost:<port>`, because browsers give no key to an address that is a number. If another program uses that name
 on the port, PADOS opens at `http://127.0.0.1:<port>`: everything works there, except keys.
 
+## Let PADOS ask a language server
+
+PADOS can find where a name is defined and used, and list the problems of source files, with Pyright, basedpyright or TypeScript 7. It
+brings none of them. Install one yourself (Pyright and basedpyright also need Node.js), then open the PADOS terminal:
+
+```
+pados language-server allow pyright      copies the installed server, tests the copy in the sandbox and asks you to confirm
+pados language-server list               what you allowed, with version and SHA-256
+pados language-server remove pyright
+```
+
+More: [LANGUAGE_SERVERS.md](../packs/language_servers/LANGUAGE_SERVERS.md).
+
 ## Uninstall
 
 Use **Uninstall PADOS**, or the list of installed apps in Windows. Your data stays in `%LOCALAPPDATA%\PADOS`, and a later
 installation uses it again. The uninstaller deletes your data only if you check the box for it and confirm a second question.
-It then deletes what PADOS itself makes in the data folder, including the backups of updates and the records of the development factory, and the keys and passwords that this installation saved in Windows. Your own files in that folder stay,
+It then deletes what PADOS itself makes in the data folder, including the backups of updates and the records of the development factory, of the checks of projects and of language servers, and the keys and passwords that this installation saved in Windows. Your own files in that folder stay,
 and so do backups in other folders and the folder `models`: local AI models, also the one for search by meaning. To remove that
 one, run `pados model embedding remove` before you uninstall, or delete the folder afterwards.
 

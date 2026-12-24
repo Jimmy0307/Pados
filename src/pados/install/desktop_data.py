@@ -16,8 +16,10 @@ from pados.identity.private_folders import closed_folders
 from pados.install import control_token, home_marker
 from pados.install.home import config_file
 
-# Folders that are for PADOS alone: what the program can make again, and each ``own_folder`` with the records of its work.
-_WHOLE = ("runtime", "cache", "state", "factory", "project-checks", "exclusive-inference")
+# Folders that are for PADOS alone: what the program can make again, and each ``own_folder`` with the records of its work and
+# what is made beside it.
+_WHOLE = ("runtime", "cache", "state", "factory", "factory-drafts", "factory-toolchains", "factory-work", "project-checks",
+          "language-servers", "exclusive-inference")
 # What PADOS makes in the folders where the owner may keep something, too. Everything else stays.
 _MADE = {
     "config": r"pados\.env|pados\.env\.before-.+|\.pados\.env\..+\.tmp|storage-profile\.json|control\.token|remote\.json|activation\.json|"
