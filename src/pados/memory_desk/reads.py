@@ -106,6 +106,7 @@ def list_memories(session: Session, project_id: str, chosen: Filter, by_meaning:
     project = require_uuid(project_id)
     values: dict[str, Any] = {"p": project, "state": chosen.state, "freshness": chosen.freshness,
                               "limit": chosen.limit, "offset": chosen.offset}
+    words: list[str] = []
     counts = {str(row["state"]): int(row["n"]) for row in rows(
         session, "SELECT COALESCE(a.authority_state, 'LEGACY_UNKNOWN') AS state, count(*) AS n" + _AUTHORITY
         + " GROUP BY 1", values)}
@@ -119,7 +120,10 @@ def list_memories(session: Session, project_id: str, chosen: Filter, by_meaning:
     else:
         total = int(rows(session, "SELECT count(*) AS n" + _AUTHORITY + _FILTER, values)[0]["n"])
         page = rows(session, _SELECT + _FILTER + " ORDER BY m.created_at DESC, m.id LIMIT :limit OFFSET :offset", values)
-    return {"memories": [_view(session, _fresh(session, row)) for row in page], "total": total, "counts": counts,
+    by_words = frozenset(words)
+    return {"memories": [{**_view(session, _fresh(session, row)),
+                          **({"by": "WORDS" if str(row["id"]) in by_words else "MEANING"} if chosen.query.strip() else {})}
+                         for row in page], "total": total, "counts": counts,
             "limit": chosen.limit, "offset": chosen.offset}
 
 

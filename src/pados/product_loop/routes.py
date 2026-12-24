@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
@@ -9,6 +10,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 
 from pados.config import Settings, lane_settings
 from pados.control import security as control_security
+from pados.memory.related import Related
 from pados.product_loop.authorization import (
     AUTHENTICATION_FAILED,
     PRODUCT_REQUEST_REJECTED,
@@ -39,13 +41,14 @@ def register_product_loop_routes(
     settings: Settings,
     *,
     service: ProductLoopService | None = None,
+    related: Callable[[str, str], Related] | None = None,
 ) -> None:
     # Proof-database configuration alone must not activate this separate runtime.
     if not settings.product_loop_enabled:
         return
     if service is None:
         try:
-            active_service = build_product_loop_service(settings)
+            active_service = build_product_loop_service(settings, related=related)
         except PermissionError:
             return
     else:
@@ -174,7 +177,7 @@ def _run_view(service: ProductLoopService, run_id: str, scope_id: str) -> Produc
     return build_read_view(read, scope_id=scope_id)
 
 
-def build_product_loop_service(settings: Settings) -> ProductLoopService:
+def build_product_loop_service(settings: Settings, *, related: Callable[[str, str], Related] | None = None) -> ProductLoopService:
     if not settings.product_workspace_root:
         raise PermissionError("PRODUCT_WORKSPACE_ROOT_REQUIRED")
     if not settings.product_object_root:
@@ -203,7 +206,7 @@ def build_product_loop_service(settings: Settings) -> ProductLoopService:
     from pados.connectivity.provider_gate import gate_product_loop_maker
     from pados.product_loop.device_approval import approval_reader
 
-    gateway = P6_19BStateGateway(proof_service, operational_engine)
+    gateway = P6_19BStateGateway(proof_service, operational_engine, related=related)
     # RC2 SEC-2: the cloud Maker reads each project's recorded classification before anything leaves the host.
     selected = str(settings.product_loop_provider or "").strip().upper()
     maker_type = {"CLAUDE_CODE": ClaudeCodeMaker, "COMPUTE_NODE": DeviceProductMaker}.get(selected, CodexCliMaker)

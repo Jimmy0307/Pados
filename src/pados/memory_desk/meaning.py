@@ -52,6 +52,32 @@ def _related(session: Session, project_id: str, asked: Meaning) -> list[Hit]:
     return [Hit(UUID(str(row[0])), row[1], float(row[2])) for row in rows if row[2] >= asked.minimum]
 
 
+def usable_related(session: Session, project_id: str, embedder: Embedder, vectors: Sequence[Sequence[float]],
+                   limit: int) -> list[str]:
+    """The memories a worker may be given that are nearest to one of the vectors: confirmed, verified, current, and of
+    this project alone. The memory search checks each of them again before it is used."""
+    best: dict[str, float] = {}
+    for vector in vectors:
+        found = session.execute(text(
+            "SELECT m.id::text, 1 - (e.embedding <=> CAST(:v AS vector)) AS similarity "
+            f"FROM memory_records m JOIN {_CURRENT} JOIN LATERAL (SELECT authority_state FROM memory_authority_events a "
+            "WHERE a.memory_id = m.id ORDER BY a.version DESC LIMIT 1) last "
+            "ON last.authority_state IN ('PROMOTED', 'HUMAN_CONFIRMED') WHERE m.project_id = CAST(:p AS uuid) "
+            "AND m.verification_status = 'VERIFIED' AND m.freshness_status = 'CURRENT' ORDER BY 2 DESC, m.id LIMIT :n"),
+            {"v": vector_literal(vector), "m": embedder.model, "p": project_id, "n": limit})
+        for identity, similarity in found:
+            if similarity >= embedder.minimum_similarity:
+                best[identity] = max(best.get(identity, 0.0), float(similarity))
+    return sorted(best, key=lambda identity: (-best[identity], identity))[:limit]
+
+
+def unread_projects(session: Session, model: str) -> list[str]:
+    """Projects with a memory text that this model has not read."""
+    return [str(row[0]) for row in session.execute(text(
+        f"SELECT DISTINCT m.project_id FROM memory_records m LEFT JOIN {_CURRENT} "
+        "WHERE e.memory_id IS NULL AND m.project_id IS NOT NULL"), {"m": model})]
+
+
 def joined(session: Session, project_id: str, words: Sequence[str], asked: Meaning) -> list[str]:
     """The ids of both rankings, best first. ``words`` is the order of the word search."""
     if asked.vector is None:
