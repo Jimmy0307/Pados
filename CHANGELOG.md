@@ -10,9 +10,11 @@
   `machine_credential_policy.json` by hand. It shows the address, host key, account and credential reference, asks for typed words at
   a terminal, and ends when one of them changes. `machine add`, `machine test` and `machine remove` now say what to do next.
 - `pados factory issue NUMBER`: a plan draft of the development factory from one GitHub issue of the project. The issue's text is quoted
-  as somebody else's, cut to a size and cleaned of invisible characters; a person writes the task and approves the plan as before.
+  as somebody else's, cut to a size and cleaned of invisible characters; the task's placeholder must be replaced, and a
+  person approves the plan as before. The approval and the run say that the plan came from an issue.
   Tested with a stand-in for `gh`, not against GitHub (NOT_LIVE_VALIDATED).
-- The security documents say what is true now: https to other computers is required and pinned, an old check is not shown as online, and
+- The security documents say what is true now: https to other computers is required, and pinned for devices
+  added with a join code (`pados node list` names the others), an old check is not shown as online, and
   Windows Hello is a key that accepts results but not a way to sign in.
 
 ### Checks of a project, Python outline, long plans
