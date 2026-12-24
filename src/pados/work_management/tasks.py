@@ -104,6 +104,8 @@ def bind_plain(kind: WorkKind, raw: Mapping[str, Any]) -> dict[str, Any]:
         raise WorkRefused("KNOWLEDGE_NOT_CONFIGURED", 503)
     if any(field.kind is FieldKind.PROJECT_CHECK for field in kind.inputs):
         raise WorkRefused("PROJECT_CHECK_NOT_REGISTERED")  # only a binder of the project knows its commands
+    if any(field.kind is FieldKind.LANGUAGE_SERVER for field in kind.inputs):
+        raise WorkRefused("LANGUAGE_SERVER_NOT_ALLOWED")
     return cleaned
 
 

@@ -33,7 +33,7 @@ from pados.work_management.request_routes import input_binder
 from tests.integration.test_rc2_approval_binding_postgres import _project
 from tests.integration.test_sec9_model_call_outside_transaction_postgres import _scope, engine  # noqa: F401
 
-SETTINGS = SimpleNamespace(schedules_enabled=True, project_checks_path="project-checks.json")
+SETTINGS = SimpleNamespace(schedules_enabled=True, project_checks_path="project-checks.json", language_servers_path="language-servers.json")
 NOW = datetime(2027, 1, 4, 0, 30, tzinfo=UTC)  # Monday 08:30 in Taipei
 FIRST = datetime(2027, 1, 5, 0, 0, tzinfo=UTC)
 DAY = timedelta(days=1)

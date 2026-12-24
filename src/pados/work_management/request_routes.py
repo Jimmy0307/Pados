@@ -22,6 +22,7 @@ from pados.loop import scope_authority
 from pados.project_knowledge.service import KnowledgeService
 from pados.work_kinds import registry
 from pados.work_kinds.contract import FieldKind, WorkKind
+from pados.work_kinds.language_servers import AllowedServer, language_servers
 from pados.work_kinds.pictures import ProjectPictures
 from pados.work_kinds.project_checks import CheckError, ProjectCheck, ProjectCheckStore, registered_checks
 from pados.work_management import outputs, request_runs, run_close, run_memories
@@ -66,15 +67,22 @@ def _kinds(settings: Any, project_id: str | None) -> dict[str, Any]:
         checks = ProjectCheckStore(settings.project_checks_path).of_project(project_id) if project_id else ()
     except CheckError as exc:
         checks, problems = (), [*problems, exc.code]
-    return {"kinds": [{**registry.kind_view(kind, checks), "refusal": _refusal(kind, ready, checks)}
+    try:
+        servers = language_servers(settings).allowed()
+    except CheckError as exc:
+        servers, problems = (), [*problems, exc.code]
+    return {"kinds": [{**registry.kind_view(kind, checks, servers), "refusal": _refusal(kind, ready, checks, servers)}
                       for kind in found.kinds.values()], "problems": problems}
 
 
-def _refusal(kind: WorkKind, ready: bool | frozenset[str], checks: tuple[ProjectCheck, ...]) -> str | None:
+def _refusal(kind: WorkKind, ready: bool | frozenset[str], checks: tuple[ProjectCheck, ...],
+             servers: tuple[AllowedServer, ...]) -> str | None:
     if (refusal := registry.model_refusal(kind, ready)) is not None:
         return refusal
-    needs_check = any(field.kind is FieldKind.PROJECT_CHECK for field in kind.inputs)
-    return "PROJECT_CHECKS_NONE" if needs_check and not checks else None
+    needs = {field.kind for field in kind.inputs}
+    if FieldKind.LANGUAGE_SERVER in needs and not servers:
+        return "LANGUAGE_SERVERS_NONE"
+    return "PROJECT_CHECKS_NONE" if FieldKind.PROJECT_CHECK in needs and not checks else None
 
 
 def register_request_routes(app: FastAPI, settings: Any, *, control_auth: Any, session_scope: SessionFactory,

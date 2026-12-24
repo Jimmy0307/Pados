@@ -36,6 +36,14 @@ _SKIP_BASE = ("site-packages", "__pycache__", "test", "tests", "idlelib", "turtl
 _REPARSE_POINT = 0x400  # symbolic links, junctions and the like
 
 
+def readable_inside(directory: Path) -> None:
+    """Let every sandbox read, and never write, an empty directory PADOS just created. On Linux a mount does that."""
+    if sys.platform == "win32":
+        from pados.dev_factory.sandbox.windows import admit
+
+        admit(directory, _ALL_CONTAINERS, write=False)
+
+
 def _facts(path: Path) -> os.stat_result:
     """Of the file behind a link, but never of one on another computer."""
     if leads_to_another_computer(path):
@@ -83,14 +91,12 @@ def _refuse_way_out(path: Path, allowed: tuple[Path, ...]) -> None:
 
 
 def _copy(base: Path, prefix: Path, packages: tuple[Path, ...], target: Path) -> None:
-    from pados.dev_factory.sandbox.windows import admit
-
     roots = (base, prefix)
     allowed = tuple(root.resolve() for root in roots)
     if not all(any(item.resolve().is_relative_to(root) for root in allowed) for item in packages):
         raise FactoryError("PLAN_PYTHON_LINKS_OUTSIDE")
     target.mkdir(parents=True)
-    admit(target, _ALL_CONTAINERS, write=False)
+    readable_inside(target)
     for item in base.iterdir():
         if item.is_file() and item.suffix.lower() in (".exe", ".dll"):
             _refuse_way_out(item, allowed)

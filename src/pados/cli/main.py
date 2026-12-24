@@ -35,6 +35,7 @@ from pados.cli.model import model_app
 from pados.cli.model_measure import model_measure as _model_measure  # noqa: F401 - adds commands to model_app
 from pados.cli.model_pull import model_pull as _model_pull  # noqa: F401 - adds a command to model_app
 from pados.cli.node import node_app
+from pados.cli.language_server import language_server_app
 from pados.cli.project_check import check_app
 from pados.cli.provider_key import provider_key_app
 from pados.cli.records import register_record_commands
@@ -83,6 +84,7 @@ app.add_typer(key_app, name="key")
 app.add_typer(remote_app, name="remote")
 app.add_typer(exclusive_app, name="exclusive")
 app.add_typer(factory_app, name="factory")
+app.add_typer(language_server_app, name="language-server")
 app.add_typer(model_app, name="model")
 app.add_typer(knowledge_app, name="knowledge")
 app.add_typer(runtime_app, name="runtime")

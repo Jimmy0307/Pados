@@ -33,6 +33,7 @@ from pados.work_kinds.registry import work_kind
 __all__ = ["InputRefused"]  # raised here, defined beside the pictures it is shared with
 INPUTS_FILE = "inputs.json"
 SCHEMA = "pados.work-inputs.v1"
+_ALLOWED_BY_OWNER = (FieldKind.PROJECT_CHECK, FieldKind.LANGUAGE_SERVER)
 REGISTERED = "_registered"  # beside the inputs: what a chosen name stood for when the person asked
 SHORT_TEXT = 1000  # up to here a field holds a name or a list, and outer white space means nothing
 INPUTS_MAX_CHARS = 20_000  # of one step, as stored in the request
@@ -186,8 +187,9 @@ def _bound_pictures(kind: WorkKind, values: Mapping[str, Any], level: Callable[[
     return {field.name: [source.found(str(item["path"]), permitted) for item in items] for field, items in chosen}
 
 
-def _checks_of(kind: WorkKind, values: Mapping[str, Any]) -> list[str]:
-    return [field.name for field in kind.inputs if field.kind is FieldKind.PROJECT_CHECK and field.name in values]
+def _checks_of(kind: WorkKind, values: Mapping[str, Any]) -> dict[str, FieldKind]:
+    """The fields that name something the owner allowed at the terminal."""
+    return {field.name: field.kind for field in kind.inputs if field.kind in _ALLOWED_BY_OWNER and field.name in values}
 
 
 def _registered(kind: WorkKind, values: Mapping[str, Any], project_id: str, checks: RegisteredChecks | None) -> dict[str, Any]:
@@ -198,7 +200,7 @@ def _registered(kind: WorkKind, values: Mapping[str, Any], project_id: str, chec
     if checks is None:
         raise InputRefused("PROJECT_CHECK_NOT_REGISTERED")
     try:
-        return {REGISTERED: {name: checks.bound(project_id, str(values[name])) for name in names}}
+        return {REGISTERED: {name: checks.of_kind(field).bound(project_id, str(values[name])) for name, field in names.items()}}
     except CheckError as exc:
         raise InputRefused(exc.code, exc.detail) from None
 
@@ -272,6 +274,9 @@ def summary(kind: WorkKind, values: Mapping[str, Any], *, complete: bool = False
             command = values[REGISTERED][field.name]
             lines.append(f"Commit: {command.get('commit') or 'the last one when the approval is asked for'}")
             lines.append(f"Runs in the sandbox, at most {command['timeout_seconds']} seconds: {json.dumps(command['argv'], ensure_ascii=False)}")
+        elif field.kind is FieldKind.LANGUAGE_SERVER:
+            server = values[REGISTERED][field.name]
+            lines.append(f"Runs in the sandbox, without a network: {server['label']} {server['version']} (sha256 {server['sha256'][:12]})")
         else:
             lines.append(f"{field.label.en}: {value if complete else _short(value)}")
     return lines
@@ -310,7 +315,7 @@ def _commands(kind: WorkKind, values: dict[str, Any], project_id: str, checks: C
         raise InputRefused("PROJECT_CHECK_NOT_REGISTERED")
     try:
         found = checks()
-        return {**values, **{name: found.for_step(project_id, frozen[name]) for name in names}}
+        return {**values, **{name: found.of_kind(field).for_step(project_id, frozen[name]) for name, field in names.items()}}
     except CheckError as exc:
         raise InputRefused(exc.code, exc.detail) from None
 

@@ -23,6 +23,7 @@ class FieldKind(StrEnum):
     PICTURES = "PICTURES"  # PNG or JPEG files in the folder of the project, as they are now
     NUMBER = "NUMBER"  # a plain decimal, kept as the text the person typed
     PROJECT_CHECK = "PROJECT_CHECK"  # the name of a command the owner registered for the project; the tool gets the command
+    LANGUAGE_SERVER = "LANGUAGE_SERVER"  # the name of a language server the owner allowed on this computer; the tool gets its place
 
 
 class Runs(StrEnum):
@@ -142,7 +143,7 @@ class Document:
 class ToolInput:
     title: str
     text: str
-    values: Mapping[str, Any]  # TEXT, CHOICE and NUMBER: str; TABLE: a list of {column: str}; PROJECT_CHECK: the command
+    values: Mapping[str, Any]  # TEXT, CHOICE and NUMBER: str; TABLE: a list of {column: str}; PROJECT_CHECK and LANGUAGE_SERVER: what the owner allowed
     documents: Mapping[str, tuple[Document, ...]]
 
 
