@@ -2,6 +2,7 @@
 """A PADOS that is killed from outside leaves no document worker, no engine and no check behind (Linux)."""
 from __future__ import annotations
 
+import os
 import signal
 import subprocess
 import sys
@@ -12,6 +13,8 @@ from uuid import uuid4
 
 import psutil
 import pytest
+
+from pados.execution.bounded_process import MIB, ProcessBudget, limits_token
 
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="on Windows closing the Job Object does it")
 
@@ -56,6 +59,18 @@ with Sandbox("pados.test." + mark[:12], prepare(sys.executable, folder / "tools"
     child = "import subprocess, sys, time; subprocess.Popen([sys.executable, '-I', '-c', 'import time; time.sleep(600)', sys.argv[1]], start_new_session=True); time.sleep(600)"
     sandbox.run([sandbox.toolchain.python, "-I", "-c", child, mark], tree, limits=Limits(), timeout=timeout)
 """
+
+
+def test_a_worker_whose_pados_ended_before_it_could_ask_does_not_go_on() -> None:
+    """The kernel tells only the end of a parent that still lives when the worker asks for it."""
+    from pados.corpus import _pdf_parse_worker as pdf
+
+    token = limits_token(ProcessBudget())
+    for module, given in (("pados.execution.rlimit_exec", token), ("pados.corpus._pdf_parse_worker", pdf.encode_limits(512 * MIB, 5, 64))):
+        code = f"import sys; from {module} import enter_limits; print(enter_limits(sys.argv[1:2]))"
+        said = [subprocess.run([sys.executable, "-c", code, value], capture_output=True, text=True, check=True).stdout.strip()
+                for value in (given, given.replace(f"parent={os.getpid()}", "parent=1"))]
+        assert said == ["True", "False"], module
 
 
 def _marked(mark: str, parent: int) -> list[int]:

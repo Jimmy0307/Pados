@@ -59,13 +59,13 @@ def render_page_png(pdf: bytes, page: int, *, dpi: int = DEFAULT_DPI, max_pixels
     line, _, image = run.stdout.partition(b"\n")
     try:
         reply = json.loads(line)
-    except ValueError:
+    except (ValueError, RecursionError):
         reply = None
     if not isinstance(reply, dict):
         raise CapabilityAdapterError("RASTER_FAILED")
     if reply.get("ok") is not True:
         code = reply.get("code")
-        raise CapabilityAdapterError(code if code in RASTER_CODES else "RASTER_FAILED")
+        raise CapabilityAdapterError(code if isinstance(code, str) and code in RASTER_CODES else "RASTER_FAILED")
     width, height = reply.get("width"), reply.get("height")
     if not (isinstance(width, int) and isinstance(height, int) and width > 0 and height > 0
             and image.startswith(_PNG)):

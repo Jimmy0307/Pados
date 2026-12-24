@@ -12,6 +12,7 @@ from pathlib import Path
 
 import psutil
 import pytest
+from di_support import ended
 
 from pados.packs.document_intelligence.local_models import LocalModelError
 from pados.packs.document_intelligence.model_pin import ModelFile, ModelPin, ModelRole
@@ -98,10 +99,7 @@ def test_what_nobody_asked_for_ends_the_worker_and_is_not_kept(make: Make) -> No
     backend, process = make("unasked"), psutil.Process()
     before, pid = process.memory_info().rss, backend.worker_pid
     assert pid is not None
-    until = time.monotonic() + 15
-    while psutil.pid_exists(pid) and psutil.Process(pid).status() != psutil.STATUS_ZOMBIE and time.monotonic() < until:
-        time.sleep(0.05)
-    assert time.monotonic() < until, "the worker goes on"
+    assert ended(pid, within=15), "the worker goes on"
     assert process.memory_info().rss - before < 64 * 1024 * 1024
 
 

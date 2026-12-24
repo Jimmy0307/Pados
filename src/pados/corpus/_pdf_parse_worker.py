@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import sys
 from collections.abc import Iterator, Sequence
@@ -44,7 +45,7 @@ if sys.platform != "win32":
 
 EXIT_OK, EXIT_MEMORY, EXIT_PROTOCOL, EXIT_LIMITS_REFUSED = 0, 3, 4, 117
 LIMITS_PREFIX = "pados-corpus-pdf/1:"
-_TOKEN = re.compile(r"pados-corpus-pdf/1:as=([0-9]{1,12}),cpu=([0-9]{1,4}),nofile=([0-9]{1,5})")
+_TOKEN = re.compile(r"pados-corpus-pdf/1:as=([0-9]{1,12}),cpu=([0-9]{1,4}),nofile=([0-9]{1,5}),parent=[0-9]{1,10}")
 MAX_HEADER_BYTES = 4096
 MAX_CONTENT_STREAMS = 10_000  # entries of one page's /Contents array
 
@@ -80,7 +81,7 @@ class ProtocolError(Exception):
 # --- limits (the child's first action) --------------------------------------------------------------------
 
 def encode_limits(memory_bytes: int, cpu_seconds: int, max_open_files: int) -> str:
-    return f"{LIMITS_PREFIX}as={memory_bytes},cpu={cpu_seconds},nofile={max_open_files}"
+    return f"{LIMITS_PREFIX}as={memory_bytes},cpu={cpu_seconds},nofile={max_open_files},parent={os.getpid()}"
 
 
 def parse_limits(value: str) -> tuple[int, int, int] | None:
@@ -130,7 +131,7 @@ def enter_limits(argv: Sequence[str]) -> bool:
     if len(argv) != 1:
         return False
     limits = parse_limits(argv[0])
-    return limits is not None and apply_limits(*limits) and end_with_parent()
+    return limits is not None and apply_limits(*limits) and end_with_parent(argv[0])
 
 
 # --- bounded parsing ------------------------------------------------------------------------------------

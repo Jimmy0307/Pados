@@ -81,12 +81,12 @@ def _worker_reply(item: Format, data: bytes) -> dict[str, Any]:
                              else "KNOWLEDGE_PROCESSING_FAILED")
     try:
         reply = json.loads(run.stdout.decode("ascii"))
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         raise KnowledgeError("KNOWLEDGE_PROCESSING_FAILED") from None
     if not isinstance(reply, dict):
         raise KnowledgeError("KNOWLEDGE_PROCESSING_FAILED")
     if "code" in reply:
-        raise KnowledgeError(str(reply["code"]))
+        raise KnowledgeError(reply["code"] if isinstance(reply["code"], str) else "KNOWLEDGE_PROCESSING_FAILED")
     return reply
 
 
@@ -127,9 +127,11 @@ def parser_version(media_type: str) -> str:
 
 def _document(item: Format, data: bytes) -> Extraction:
     reply = _worker_reply(item, data)
-    title = reply.get("title")
+    title, warnings = reply.get("title"), reply.get("warnings", [])
+    if not isinstance(warnings, list) or not all(isinstance(code, str) for code in warnings):
+        raise KnowledgeError("KNOWLEDGE_PROCESSING_FAILED")
     return Extraction(_units(reply.get("units")), parser_version(item.media_type), title if isinstance(title, str) else None,
-                      warnings=tuple(str(code)[:100] for code in reply.get("warnings", [])[:50]))
+                      warnings=tuple(code[:100] for code in warnings[:50]))
 
 
 def _ocr_units(pages: tuple[PageText, ...]) -> tuple[Unit, ...]:
