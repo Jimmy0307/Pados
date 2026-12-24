@@ -55,7 +55,7 @@ jobs:
     - name: Installer acceptance (install, pair, upgrade, failed and killed upgrade, damage, backup, restore, uninstall)
       timeout-minutes: 90
       shell: bash
-      run: "python packages/installer/acceptance/run.py --packages dist-npm --work \"$RUNNER_TEMP/installer-acceptance\" --limit 80 \\\n  --evidence dist-installer/acceptance-evidence.json --setup dist-installer/PADOS-Setup-*-x64.exe --zip dist-installer/PADOS-*-windows-x64.zip\n"
+      run: "python packages/installer/acceptance/run.py --packages dist-npm --work \"$(cygpath -m \"$LOCALAPPDATA\")/pados-acceptance\" --limit 80 \\\n  --evidence dist-installer/acceptance-evidence.json --setup dist-installer/PADOS-Setup-*-x64.exe --zip dist-installer/PADOS-*-windows-x64.zip\n"
     - name: Keep the evidence of the acceptance
       if: always()
       uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
