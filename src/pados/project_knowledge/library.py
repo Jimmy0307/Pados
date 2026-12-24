@@ -36,8 +36,9 @@ class Library:
 
     # -- a folder chosen again -------------------------------------------------------------------------------------------
     def plan_folder(self, project_id: str, folder: str, files: Sequence[folders.ListedFile]) -> dict[str, Any]:
-        with self._scope(project_id) as (session, project):
-            return folders.plan(session, project, folder, files)
+        project, floor = self._project(project_id)
+        with self._session() as session:
+            return folders.plan(session, project, floor, folder, files)
 
     def link_folder(self, project_id: str, folder: str, files: Sequence[folders.ListedFile]) -> int:
         with self._scope(project_id) as (session, project):
@@ -87,20 +88,23 @@ class Library:
         with self._scope(project_id) as (session, project):
             documents.set_review(session, project, documents.uuid_or_missing(document_id), review_on, actor=actor)
 
-    def _mentions(self, names: Collection[str]) -> set[str]:
-        try:
-            return self._projects.mentioned(names)
-        except (OperationalError, InterfaceError):  # the other database did not answer: nothing is known, nothing goes
-            raise KnowledgeError("KNOWLEDGE_REFERENCES_UNKNOWN") from None
+    def _mentions(self, project: UUID) -> versions.Mentions:
+        def look(names: Collection[str]) -> set[str]:
+            try:
+                return self._projects.mentioned(project, names)
+            except (OperationalError, InterfaceError):  # the other database did not answer: nothing is known, nothing goes
+                raise KnowledgeError("KNOWLEDGE_REFERENCES_UNKNOWN") from None
+
+        return look
 
     def old_versions(self, project_id: str, rule: versions.OldVersions) -> dict[str, Any]:
         with self._scope(project_id) as (session, project):
-            return versions.preview(session, project, rule, self._mentions)
+            return versions.preview(session, project, rule, self._mentions(project))
 
     def remove_old_versions(self, project_id: str, rule: versions.OldVersions, *, confirmation: str,
                             actor: str) -> dict[str, int]:
         with self._scope(project_id) as (session, project):
-            return versions.remove(session, project, rule, self._mentions, confirmation=confirmation, actor=actor)
+            return versions.remove(session, project, rule, self._mentions(project), confirmation=confirmation, actor=actor)
 
     # -- documents without a project -----------------------------------------------------------------------------------------
     def unlinked(self) -> dict[str, Any]:

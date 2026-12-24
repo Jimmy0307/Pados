@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Any
 from uuid import UUID
@@ -20,6 +20,8 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from pados.corpus.associations import lock_project
+from pados.enterprise.classification import DataClassification
+from pados.project_knowledge import documents
 from pados.project_knowledge.errors import KnowledgeError
 from pados.project_knowledge.formats import MIB, format_of, safe_file_name
 
@@ -53,10 +55,12 @@ class PlannedFile:
     same_as: str | None = None
     code: str | None = None
     removed_before: bool = False
+    classification: DataClassification | None = None  # of the document that gets a new version
 
     def view(self) -> dict[str, Any]:
         return {"path": self.path, "state": self.state.value, "same_as": self.same_as, "code": self.code,
-                "document_id": str(self.document_id) if self.document_id else None, "removed_before": self.removed_before}
+                "document_id": str(self.document_id) if self.document_id else None, "removed_before": self.removed_before,
+                "classification": self.classification.value if self.classification else None}
 
 
 @dataclass(frozen=True)
@@ -179,9 +183,19 @@ def _planned(session: Session, project: UUID, folder: str,
     return [_judge(item, known, seen) for item in listed], known
 
 
-def plan(session: Session, project: UUID, folder: str, files: Sequence[ListedFile]) -> dict[str, Any]:
+def _with_levels(session: Session, project: UUID, floor: DataClassification,
+                 planned: Sequence[PlannedFile]) -> list[PlannedFile]:
+    changed = [item.document_id for item in planned if item.state is FileState.CHANGED and item.document_id]
+    known = {key: effective(floor, level) for key, level in documents.levels(session, project, identities=changed, hashes=[])}
+    return [replace(item, classification=known.get(str(item.document_id))) if item.state is FileState.CHANGED else item
+            for item in planned]
+
+
+def plan(session: Session, project: UUID, floor: DataClassification, folder: str,
+         files: Sequence[ListedFile]) -> dict[str, Any]:
     name = clean_folder(folder)
-    planned, known = _planned(session, project, name, files)
+    compared, known = _planned(session, project, name, files)
+    planned = _with_levels(session, project, floor, compared)
     here = {unicodedata.normalize("NFC", item.path) for item in files}
     spoken = {item.document_id for item in planned if item.state is not FileState.REFUSED and item.document_id}
     counts = {state.value: sum(1 for item in planned if item.state is state) for state in FileState}
@@ -212,6 +226,18 @@ def link_known(session: Session, project: UUID, folder: str, files: Sequence[Lis
         if item.document_id:
             record(session, project, name, item.path, item.document_id)
     return len(known)
+
+
+def effective(floor: DataClassification, recorded: DataClassification) -> DataClassification:
+    return floor if floor.rank > recorded.rank else recorded
+
+
+def level_for(floor: DataClassification, recorded: DataClassification, chosen: DataClassification | None) -> DataClassification:
+    """A new version keeps the level of its document. A stricter choice is not dropped in silence, because the level
+    decides where the text may go: the person raises the document first, or sends the file with the document's level."""
+    if chosen and chosen.rank > effective(floor, recorded).rank:
+        raise KnowledgeError("KNOWLEDGE_CLASSIFICATION_CONFLICT")
+    return recorded
 
 
 def target_of(session: Session, project: UUID, folder: str, path: str) -> UUID | None:

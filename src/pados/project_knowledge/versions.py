@@ -3,19 +3,24 @@
 
 The newest version of a document always stays, and so do the ``keep`` newest ones and everything younger than the chosen
 age. A version also stays when a relationship, an answer, a work input, a result or anything else in PADOS names it
-(``references``). The confirmation is the hash of the exact list, which is computed again before anything is deleted.
+(``references``). The confirmation is the hash of the exact list. The list is computed again when every lock is held; if it
+differs, nothing is deleted. What names versions lives in other databases and in files, which no lock here covers: a
+reference that is committed after that last search, in the moment before this transaction ends, is not seen.
 """
 from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Collection
+import time
+from collections.abc import Callable, Collection, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from pados.corpus.associations import lock_content
@@ -28,6 +33,8 @@ from pados.project_knowledge.removal import purge_unused, remember_levels
 
 MAX_KEEP, MAX_AGE_DAYS = 100, 36_500
 MAX_ONE_CLEANUP = 500  # versions; the next preview offers the rest
+LOOK_AT = 2000  # old versions that one search looks for; it goes on until it finds one that nothing names
+LOCK_SECONDS = 15  # for all locks of one removal together
 Mentions = Callable[[Collection[str]], set[str]]
 _OLD = """
 SELECT m.id, m.project_document_id, a.document_id, m.document_version_id, m.ordinal, m.file_name, m.imported_at,
@@ -37,7 +44,7 @@ FROM (SELECT x.*, row_number() OVER (PARTITION BY x.project_document_id ORDER BY
 JOIN corpus_project_documents a ON a.id = m.project_document_id
 JOIN corpus_document_versions v ON v.id = m.document_version_id
 WHERE m.place > :keep AND m.imported_at < now() - make_interval(days => :days)
-ORDER BY m.imported_at, m.id LIMIT :n
+ORDER BY m.imported_at, m.id LIMIT :n OFFSET :o
 """
 
 
@@ -69,11 +76,20 @@ class _Version:
                 "file_name": base_name(self.file_name), "imported_at": iso(self.imported_at), "size_bytes": self.size}
 
 
-def _names(session: Session, version: _Version) -> set[str]:
-    spans = session.execute(text("SELECT id FROM corpus_evidence_spans WHERE document_version_id = :v"),
-                            {"v": version.stored}).scalars()
-    return {str(project_view_id(version.membership, UUID(str(span)))) for span in spans} | {
-        version.digest, pair(str(version.document), version.ordinal)}
+@dataclass(frozen=True)
+class _Sorted:
+    free: list[_Version]
+    named: list[_Version]
+    more: bool
+
+
+def _names(session: Session, versions: Sequence[_Version]) -> dict[UUID, set[str]]:
+    spans: dict[UUID, list[UUID]] = {}
+    for stored, span in session.execute(text("SELECT document_version_id, id FROM corpus_evidence_spans "
+                                             "WHERE document_version_id = ANY(:v)"), {"v": [item.stored for item in versions]}):
+        spans.setdefault(stored, []).append(UUID(str(span)))
+    return {item.membership: {str(project_view_id(item.membership, span)) for span in spans.get(item.stored, ())}
+            | {item.digest, pair(str(item.document), item.ordinal)} for item in versions}
 
 
 def _related(session: Session, project: UUID) -> set[str]:
@@ -83,16 +99,20 @@ def _related(session: Session, project: UUID) -> set[str]:
         "jsonb_array_elements(evidence) AS item WHERE project_id = :p"), {"p": project}).scalars() if row}
 
 
-def _sorted_out(session: Session, project: UUID, rule: OldVersions,
-                mentions: Mentions) -> tuple[list[_Version], list[_Version], bool]:
-    """(free, named, more than one cleanup can take)"""
-    rows = session.execute(text(_OLD), {"p": project, "keep": rule.keep, "days": rule.older_than_days,
-                                        "n": MAX_ONE_CLEANUP + 1}).all()
-    old = [_Version(*row) for row in rows[:MAX_ONE_CLEANUP]]
-    names = {item.membership: _names(session, item) for item in old}
-    taken = _related(session, project) | mentions(set().union(*names.values()))
-    free = [item for item in old if not names[item.membership] & taken]
-    return free, [item for item in old if names[item.membership] & taken], len(rows) > MAX_ONE_CLEANUP
+def _sorted_out(session: Session, project: UUID, rule: OldVersions, mentions: Mentions) -> _Sorted:
+    """The oldest versions first. Versions that stay do not hide those behind them."""
+    related, more = _related(session, project), True
+    free: list[_Version] = []
+    named: list[_Version] = []
+    while more and not free:
+        rows = session.execute(text(_OLD), {"p": project, "keep": rule.keep, "days": rule.older_than_days,
+                                            "n": LOOK_AT + 1, "o": len(named)}).all()
+        old, more = [_Version(*row) for row in rows[:LOOK_AT]], len(rows) > LOOK_AT
+        names = _names(session, old)
+        taken = related | mentions(set().union(*names.values()))
+        free = [item for item in old if not names[item.membership] & taken]
+        named += [item for item in old if names[item.membership] & taken]
+    return _Sorted(free[:MAX_ONE_CLEANUP], named, more or len(free) > MAX_ONE_CLEANUP)
 
 
 def _confirmation(project: UUID, free: list[_Version]) -> str:
@@ -100,10 +120,10 @@ def _confirmation(project: UUID, free: list[_Version]) -> str:
 
 
 def preview(session: Session, project: UUID, rule: OldVersions, mentions: Mentions) -> dict[str, Any]:
-    free, named, more = _sorted_out(session, project, rule, mentions)
-    return {"keep": rule.keep, "older_than_days": rule.older_than_days, "removes": [item.view() for item in free],
-            "kept_named": [item.view() for item in named], "more": more,
-            "confirmation": _confirmation(project, free)}
+    found = _sorted_out(session, project, rule, mentions)
+    return {"keep": rule.keep, "older_than_days": rule.older_than_days, "removes": [item.view() for item in found.free],
+            "kept_named": [item.view() for item in found.named[:MAX_ONE_CLEANUP]], "kept_named_count": len(found.named),
+            "more": found.more, "confirmation": _confirmation(project, found.free)}
 
 
 def _busy(session: Session, project: UUID, documents: Collection[UUID]) -> bool:
@@ -113,16 +133,43 @@ def _busy(session: Session, project: UUID, documents: Collection[UUID]) -> bool:
         "LIMIT 1"), {"p": project, "d": list(documents)}).first() is not None
 
 
+@contextmanager
+def _bounded_wait() -> Iterator[None]:
+    try:
+        yield
+    except OperationalError as exc:
+        if getattr(exc.orig, "sqlstate", None) == "55P03":  # lock_not_available: an import or another removal is at work
+            raise KnowledgeError("KNOWLEDGE_DOCUMENT_BUSY") from None
+        raise
+
+
+def _wait_at_most(session: Session, seconds: float) -> None:
+    if seconds <= 0:
+        raise KnowledgeError("KNOWLEDGE_DOCUMENT_BUSY")
+    session.execute(text("SELECT set_config('lock_timeout', :t, true)"), {"t": f"{max(1, int(seconds * 1000))}ms"})
+
+
+def _lock(session: Session, free: Sequence[_Version]) -> None:
+    """Contents in one order, then the versions: an import of the same bytes or a new relationship waits, or is seen."""
+    until = time.monotonic() + LOCK_SECONDS
+    for digest in sorted({item.digest for item in free}):
+        _wait_at_most(session, until - time.monotonic())
+        lock_content(session, digest)
+    _wait_at_most(session, until - time.monotonic())
+    session.execute(text("SELECT 1 FROM corpus_project_document_versions WHERE id = ANY(:m) ORDER BY id FOR UPDATE"),
+                    {"m": [item.membership for item in free]})
+    _wait_at_most(session, LOCK_SECONDS)
+
+
+@_bounded_wait()
 def remove(session: Session, project: UUID, rule: OldVersions, mentions: Mentions, *, confirmation: str,
            actor: str) -> dict[str, int]:
     """Delete exactly the confirmed versions. The document, its newest version and every named version stay."""
-    free, _, _ = _sorted_out(session, project, rule, mentions)
-    for digest in sorted({item.digest for item in free}):
-        lock_content(session, digest)
-    session.execute(text("SELECT 1 FROM corpus_project_document_versions WHERE id = ANY(:m) ORDER BY id FOR UPDATE"),
-                    {"m": [item.membership for item in free]})  # a relationship being written now is seen below
-    if confirmation != _confirmation(project, free) or _related(session, project) & set().union(
-            *(_names(session, item) for item in free)):
+    free = _sorted_out(session, project, rule, mentions).free
+    if confirmation == _confirmation(project, free):
+        _lock(session, free)
+        free = _sorted_out(session, project, rule, mentions).free  # what was written while this waited counts too
+    if confirmation != _confirmation(project, free):
         raise KnowledgeError("KNOWLEDGE_PREVIEW_STALE")
     if _busy(session, project, {item.document for item in free}):
         raise KnowledgeError("KNOWLEDGE_DOCUMENT_BUSY")

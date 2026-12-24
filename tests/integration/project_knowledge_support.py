@@ -53,9 +53,9 @@ class DatabaseProjects:
     def storage_left(self, _project: UUID) -> int | None:
         return self.left
 
-    def mentioned(self, names: Collection[str]) -> set[str]:
+    def mentioned(self, project: UUID, names: Collection[str]) -> set[str]:
         with Session(self._engine) as session:
-            return references.mentioned(session, names)
+            return references.mentioned(session, project, names).found
 
     def level(self, project: UUID) -> DataClassification:
         with self._engine.connect() as connection:

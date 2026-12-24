@@ -45,11 +45,11 @@ from pados.project_knowledge.availability import (
     configuration,
     staging_root,
 )
-from pados.project_knowledge.background import WorkerPool
+from pados.project_knowledge.background import Heartbeat, WorkerPool
 from pados.project_knowledge.errors import AUTOMATIC_RETRY, KnowledgeError
 from pados.project_knowledge.extraction import extract
 from pados.project_knowledge.formats import FORMATS, format_of, safe_file_name
-from pados.project_knowledge.publishing import NewContent, publish
+from pados.project_knowledge.publishing import FolderPlace, NewContent, publish
 from pados.project_knowledge.jobs import NewJob
 from pados.project_knowledge.library import Library
 from pados.project_knowledge.relationships import NewRelationship
@@ -60,6 +60,7 @@ _LOG = get_logger("pados.project_knowledge")
 MAX_ATTEMPTS = 3
 RETRY_SECONDS = (1.0, 3.0)
 WORKERS = 2
+HEARTBEAT_SECONDS = 30.0  # well below ``jobs.STALE_SECONDS``
 
 
 @dataclass(frozen=True)
@@ -71,6 +72,7 @@ class ImportRequest:
     target: str | None = None
     folder: str | None = None  # a file of a chosen folder: its document is looked up here, not taken from the caller
     path: str | None = None
+    sha256: str | None = None  # of the file that was looked at before; other bytes are refused
 
 
 def _effective(item: dict[str, Any], project: DataClassification) -> dict[str, Any]:
@@ -90,6 +92,7 @@ class KnowledgeService:
         self._lock = threading.Lock()
         self._active: set[UUID] = set()
         self._pool: WorkerPool | None = None
+        self._heartbeat = Heartbeat(self._beat, "pados-knowledge-heartbeat")
         self.library = Library(self._session, self._project, self._projects)
 
     # -- plumbing ---------------------------------------------------------------------------------------------------
@@ -323,7 +326,7 @@ class KnowledgeService:
                 current = DataClassification(documents.association(session, project, target)["classification"])
                 if request.classification and request.classification is not current and not folder:
                     raise KnowledgeError("KNOWLEDGE_CLASSIFICATION_CONFLICT")
-                level = current
+                level = folders.level_for(floor, current, request.classification) if folder else current
         self._projects.project_into_corpus(project)
         return project, NewJob("IMPORT", request.actor, file_name=name, title=(request.title or "").strip() or None,
                                     classification=level, target=target, folder=folder, path=path)
@@ -342,6 +345,8 @@ class KnowledgeService:
         identity, store = uuid4(), self.staging
         staged = await store.receive(identity, format_of(str(job.file_name)), stream)
         try:
+            if request.sha256 and staged.content_hash != request.sha256:
+                raise KnowledgeError("KNOWLEDGE_FILE_CHANGED")
             return await run_in_threadpool(self._enqueue, project, identity, replace(
                 job, file_size=staged.size, content_hash=staged.content_hash))
         except BaseException:
@@ -391,6 +396,15 @@ class KnowledgeService:
                 self._pool = WorkerPool(WORKERS, "pados-knowledge")
             self._active.add(identity)
             self._pool.submit(self._run, project, identity)
+        self._heartbeat.ensure(HEARTBEAT_SECONDS)
+
+    def _beat(self) -> bool:
+        """Also for jobs that only wait: another process (server or terminal) must see that this one still has them."""
+        owned = self._running()
+        if owned:
+            with self._session() as session:
+                jobs.beat(session, owned)
+        return bool(owned)
 
     def close(self) -> None:
         """Wait for every accepted job (tests)."""
@@ -473,7 +487,7 @@ class KnowledgeService:
                                           lambda done, total: self._report(identity, "EMBEDDING", done, total))
 
     def _import(self, project: UUID, identity: UUID, row: dict[str, Any]) -> None:
-        document, warnings = row["result_document_id"], []
+        document, existed, warnings = row["result_document_id"], row["target_document_id"] is not None, []
         if document is None:  # otherwise an earlier attempt stored it and only the embedding is left
             self._report(identity, "SCANNING")
             data = self.staging.read(identity, row["content_hash"])
@@ -486,18 +500,17 @@ class KnowledgeService:
             provenance = Provenance(row["file_name"], title, row["created_by"],
                                     DataClassification(row["classification"]), scanned,
                                     extraction.parser_version, tuple(extraction.warnings))
-            limit = self.library.room_for_originals(project)
+            limit, floor = self.library.room_for_originals(project), self._projects.level(project)
+            place = FolderPlace(row["source_folder"], row["source_path"], floor) if row["source_path"] else None
             with self._session() as session:
-                document = publish(session, project, NewContent(item, row["content_hash"], len(data), extraction),
-                                   provenance, row["target_document_id"])
+                document, existed = publish(session, project, NewContent(item, row["content_hash"], len(data), extraction),
+                                            provenance, row["target_document_id"], place)
                 not_kept = originals.keep(session, project, document, row["content_hash"], data, actor=row["created_by"],
                                           limit=limit)
-                if row["source_folder"] and row["source_path"]:
-                    folders.record(session, project, row["source_folder"], row["source_path"], document)
-                jobs.published(session, identity, document)
+                jobs.published(session, identity, document, document if existed else None)
             warnings = [*extraction.warnings, *([not_kept] if not_kept else [])]
         reason = self._embed(project, identity, document)
-        self._finish(identity, "NEW_VERSION" if row["target_document_id"] else "NEW_DOCUMENT",
+        self._finish(identity, "NEW_VERSION" if existed else "NEW_DOCUMENT",
                      [*warnings, *([f"EMBEDDING_UNAVAILABLE:{reason}"] if reason else [])])
         self.staging.discard(identity)
 

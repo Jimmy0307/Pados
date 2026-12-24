@@ -224,8 +224,8 @@ def test_a_version_that_a_citation_a_relationship_or_a_request_names_stays(engin
     first = hashlib.sha256(f"{digest} text 1".encode()).hexdigest()
     records = {"cites": [passage.upper()], "made_from": f"file sha256:{first}",
                "deep": [{"documents": [{"document_id": documents[asked], "version": 1}]}]}
-    _run(engine, "INSERT INTO control_sync_events(event_type, payload_json) VALUES ('test', CAST(:m AS jsonb))",
-         m=json.dumps(records))
+    _run(engine, "INSERT INTO control_sync_events(project_id, event_type, payload_json) "
+                 "VALUES (CAST(:p AS uuid), 'test', CAST(:m AS jsonb))", p=project, m=json.dumps(records))
     seen = knowledge.library.old_versions(project, OldVersions())
     assert [item["title"] for item in seen["removes"]] == [free]
     assert {item["title"] for item in seen["kept_named"]} == {cited, related, digest, asked}

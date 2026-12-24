@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -90,6 +91,48 @@ def test_a_link_out_of_the_folder_is_not_followed(tmp_path: Path, folder: Path) 
 
         _winapi.CreateJunction(str(outside), str(folder / "link"))
     assert set(command.found_files(folder)) == {"a.md", "sub/b.txt", "tool.exe"}
+
+
+def test_a_file_that_changes_after_the_preview_is_not_imported(engine: Engine, tmp_path: Path, folder: Path,
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    project, real = new_project(engine), command._blocks
+
+    async def written_meanwhile(path: Path) -> AsyncIterator[bytes]:
+        async for block in real(path):
+            yield block
+        if path.name == "a.md":
+            yield b"a line that another program appended"
+
+    options = (str(folder), "--project", project, "--yes", "--json")
+    with monkeypatch.context() as patch:
+        patch.setattr(command, "_blocks", written_meanwhile)
+        result = _command(engine, tmp_path, monkeypatch, *options)
+    assert result.exit_code == 1
+    assert {item["path"]: item["error"] for item in _json(result)["results"]} == {
+        "a.md": "KNOWLEDGE_FILE_CHANGED", "sub/b.txt": None}
+    assert _count(engine, tmp_path, project) == 1 and list((tmp_path / "staging").iterdir()) == []
+    again = _json(_command(engine, tmp_path, monkeypatch, *options))
+    assert [(item["path"], item["status"]) for item in again["results"]] == [("a.md", "SUCCEEDED")]
+
+
+@pytest.mark.parametrize(("choice", "level", "imported"), [("refuse", "INTERNAL", False), ("keep", "INTERNAL", True),
+                                                          ("raise", "RESTRICTED", True)])
+def test_a_stricter_level_for_changed_files_is_decided_by_the_person(engine: Engine, tmp_path: Path, folder: Path,
+                                                                    monkeypatch: pytest.MonkeyPatch, choice: str,
+                                                                    level: str, imported: bool) -> None:
+    project = new_project(engine)
+    options = (str(folder), "--project", project, "--yes", "--json")
+    _command(engine, tmp_path, monkeypatch, *options)
+    (folder / "a.md").write_text(f"changed {folder}", encoding="utf-8")
+    (folder / "new.md").write_text(f"new {folder}", encoding="utf-8")
+    result = _command(engine, tmp_path, monkeypatch, *options, "--level", "RESTRICTED", "--lower-documents", choice)
+    errors = {item["path"]: item["error"] for item in _json(result)["results"]}
+    assert errors == {"a.md": None if imported else "KNOWLEDGE_CLASSIFICATION_CONFLICT", "new.md": None}
+    assert result.exit_code == (0 if imported else 1)
+    found = service(engine, tmp_path).list_documents(project, archived=False, limit=10, offset=0)["documents"]
+    levels = {item["title"]: (item["classification"], item["version_count"]) for item in found}
+    assert levels["a"] == (level, 2 if imported else 1) and levels["new"] == ("RESTRICTED", 1)
+    assert levels["b"] == ("INTERNAL", 1)
 
 
 def test_what_the_older_page_imported_is_found_by_the_same_search(engine: Engine, tmp_path: Path) -> None:

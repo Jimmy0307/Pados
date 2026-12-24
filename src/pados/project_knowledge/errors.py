@@ -58,6 +58,7 @@ CODES: Final = MappingProxyType({
     "KNOWLEDGE_INTERRUPTED": (503, True),
     "KNOWLEDGE_PROCESSING_FAILED": (500, True),
     "KNOWLEDGE_CONTENT_CHANGED": (503, True),
+    "KNOWLEDGE_FILE_CHANGED": (409, False),
     # the tools of the capability packs (tools.py): retryable, because the installation can be repaired
     "KNOWLEDGE_TOOLS_NOT_INSTALLED": (503, True),
     "KNOWLEDGE_TOOLS_REFUSED": (503, True),

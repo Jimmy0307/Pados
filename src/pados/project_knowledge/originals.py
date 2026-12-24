@@ -14,7 +14,7 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from pados.corpus.associations import lock_content
+from pados.corpus.associations import lock_content, lock_project
 from pados.project_knowledge.documents import base_name, iso
 from pados.project_knowledge.errors import KnowledgeError
 from pados.project_knowledge.formats import MIB, format_of
@@ -68,6 +68,7 @@ def keep(session: Session, project: UUID, document: UUID, content_hash: str, dat
     """Keep the file of the version just stored (the content lock is held). Returns a warning when there is no room."""
     if not wanted(session, project):
         return None
+    lock_project(session, project, "originals")  # so that two imports cannot use the same room
     if usage(session, [project]).get(project, (0, 0))[1] + len(data) > limit:
         return NOT_KEPT_BUDGET
     session.execute(text("INSERT INTO corpus_originals(content_hash, size_bytes, content) VALUES (:h, :z, :c) "

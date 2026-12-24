@@ -201,12 +201,12 @@
           "migration"
         ],
         "min_passed": {
-          "d1-binding": 270,
-          "d4-handoff": 163,
+          "d1-binding": 274,
+          "d4-handoff": 179,
           "residual": 25,
           "proof-lane": 30,
           "p6-11": 7,
-          "migration": 51
+          "migration": 52
         },
         "suite_paths": {
           "d1-binding": [
@@ -243,6 +243,7 @@
             "tests/integration/test_project_knowledge_isolation_postgres.py",
             "tests/integration/test_project_library_postgres.py",
             "tests/integration/test_library_command_postgres.py",
+            "tests/integration/test_library_safety_postgres.py",
             "tests/integration/test_schedules_postgres.py"
           ],
           "residual": [

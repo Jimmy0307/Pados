@@ -21,7 +21,7 @@ from pados.project_knowledge.documents import iso
 from pados.project_knowledge.errors import CODES, KnowledgeError
 
 MAX_OPEN_JOBS = 20
-STALE_SECONDS = 180
+STALE_SECONDS = 180  # several heartbeats of the process that owns the job (``service.HEARTBEAT_SECONDS``)
 # Copies kept for waiting, running and retryable imports of the whole installation. A person frees room with "cancel".
 MAX_STAGED_BYTES = 1024 * 1024 * 1024
 
@@ -98,12 +98,19 @@ def recent(session: Session, project: UUID, *, limit: int = 50) -> list[dict[str
 
 
 def mark_interrupted(session: Session, project: UUID, active: Collection[UUID]) -> None:
-    """Open jobs that no thread of this process runs and that stopped reporting: their process ended."""
+    """Open jobs that are not of this process and whose process no longer refreshes them (``beat``): it ended."""
     session.execute(text(
         "UPDATE corpus_knowledge_jobs SET status = 'FAILED', error_code = 'KNOWLEDGE_INTERRUPTED', retryable = true, "
         "finished_at = now() WHERE project_id = :p AND status IN ('QUEUED', 'RUNNING') AND NOT id = ANY(:a) "
         "AND heartbeat_at < now() - make_interval(secs => :s)"),
         {"p": project, "a": list(active), "s": STALE_SECONDS})
+
+
+def beat(session: Session, owned: Collection[UUID]) -> None:
+    """The process that will run or runs these jobs is alive. A row that is being written just now needs no beat."""
+    session.execute(text(
+        "UPDATE corpus_knowledge_jobs SET heartbeat_at = now() WHERE id IN (SELECT id FROM corpus_knowledge_jobs "
+        "WHERE id = ANY(:o) AND status IN ('QUEUED', 'RUNNING') ORDER BY id FOR UPDATE SKIP LOCKED)"), {"o": list(owned)})
 
 
 def _advance(session: Session, identity: UUID, assignment: str, state: str, **values: Any) -> bool:
@@ -123,9 +130,11 @@ def report(session: Session, identity: UUID, stage: str, done: int = 0, total: i
         raise KnowledgeError("KNOWLEDGE_INTERRUPTED")
 
 
-def published(session: Session, identity: UUID, document: UUID) -> None:
-    """Runs in the transaction that stores the document: both are visible, or neither is."""
-    if not _advance(session, identity, "result_document_id = :d, stage = 'STORED'", "RUNNING", d=document):
+def published(session: Session, identity: UUID, document: UUID, target: UUID | None) -> None:
+    """Runs in the transaction that stores the document: both are visible, or neither is. ``target``: the document that
+    got a new version, which for a file of a folder is known only now."""
+    if not _advance(session, identity, "result_document_id = :d, target_document_id = :t, stage = 'STORED'", "RUNNING",
+                    d=document, t=target):
         raise KnowledgeError("KNOWLEDGE_INTERRUPTED")
 
 

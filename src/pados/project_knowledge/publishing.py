@@ -23,9 +23,12 @@ from pados.corpus.associations import (
     association_holding,
     canonical_for,
     lock_content,
+    lock_project,
     new_canonical_document,
 )
 from pados.corpus.ingestion import chunk_text_pages
+from pados.enterprise.classification import DataClassification
+from pados.project_knowledge import folders
 from pados.project_knowledge.documents import association
 from pados.project_knowledge.errors import KnowledgeError
 from pados.project_knowledge.extraction import Extraction
@@ -141,12 +144,33 @@ def _existing_version(session: Session, key: str, content: NewContent) -> UUID |
     return UUID(str(row[0]))
 
 
-def publish(session: Session, project: UUID, content: NewContent, provenance: Provenance,
-            target: UUID | None) -> UUID:
-    """Store the content (once), give the project its version, and return the project's document id."""
+@dataclass(frozen=True)
+class FolderPlace:
+    """Where a file of a chosen folder lies, and the level of its project now."""
+
+    folder: str
+    path: str
+    floor: DataClassification
+
+
+def _target_of(session: Session, project: UUID, place: FolderPlace, chosen: DataClassification) -> UUID | None:
+    """The document of this file now: another import of the same path may have made it since this one was accepted."""
+    lock_project(session, project, "folder")
+    target = folders.target_of(session, project, place.folder, place.path)
+    if target:
+        recorded = DataClassification(association(session, project, target)["classification"])
+        folders.level_for(place.floor, recorded, chosen)
+    return target
+
+
+def publish(session: Session, project: UUID, content: NewContent, provenance: Provenance, target: UUID | None,
+            place: FolderPlace | None = None) -> tuple[UUID, bool]:
+    """Store the content (once) and give the project its version. Returns (document, whether it existed before)."""
     lock_content(session, content.content_hash)
     if held := association_holding(session, project, content.content_hash):
         raise KnowledgeError("KNOWLEDGE_ALREADY_IN_PROJECT", document_id=str(held))
+    if place:
+        target = _target_of(session, project, place, provenance.classification)
     canonical = association(session, project, target, lock=True)["document_id"] if target else None
     key = _stored_key(session, content)
     version = _existing_version(session, key, content)
@@ -159,4 +183,6 @@ def publish(session: Session, project: UUID, content: NewContent, provenance: Pr
         version = _new_version(session, canonical, key, content)
     document = target or associate(session, project, canonical, provenance)
     add_version(session, project, document, version, provenance)
-    return document
+    if place:
+        folders.record(session, project, place.folder, place.path, document)
+    return document, target is not None

@@ -28,7 +28,7 @@ from pados.db import session_scope
 from pados.enterprise.classification import DataClassification
 from pados.install.database import Lane, LaneState, lane_status, managed_lanes
 from pados.project_knowledge.errors import KnowledgeError
-from pados.project_knowledge.references import mentioned, mentioned_in_files
+from pados.project_knowledge.references import InDatabase, is_digest, mentioned, places_in_files
 
 # state of the corpus database -> what a person should do
 NEXT_STEP = {
@@ -61,8 +61,9 @@ class ProjectAuthority(Protocol):
         """Bytes the storage policy leaves for this project's original files, or None without a budget."""
         ...
 
-    def mentioned(self, names: Collection[str]) -> set[str]:
-        """Which of these ids and digests the records outside the corpus database name (``references``)."""
+    def mentioned(self, project: UUID, names: Collection[str]) -> set[str]:
+        """Which of these ids, and of these digests in this project, the records outside the corpus database name
+        (``references``)."""
         ...
 
 
@@ -116,17 +117,21 @@ class OperationalProjects:
         with session_scope(operational_settings(configuration(self._settings), self._settings)) as session:
             return budget - project_bytes(session, self._settings, str(project))
 
-    def mentioned(self, names: Collection[str]) -> set[str]:
-        found: set[str] = set()
+    def mentioned(self, project: UUID, names: Collection[str]) -> set[str]:
+        """Files first and databases last: a result is a record only when its row is committed, after its file."""
+        roots = [artifact_root(self._settings) / "worker_jobs"]
+        if self._settings.product_object_root:
+            roots.append(Path(self._settings.product_object_root).expanduser().resolve())
+        in_files = places_in_files(roots, names)
+        records: list[InDatabase] = []
         for lane in managed_lanes(self._settings):
             if lane.name == "corpus" or lane_status(self._settings, lane).state is LaneState.DATABASE_MISSING:
                 continue
             with session_scope(lane_settings(self._settings, lane.database)) as session:
-                found |= mentioned(session, names)
-        roots = [artifact_root(self._settings) / "worker_jobs"]
-        if self._settings.product_object_root:
-            roots.append(Path(self._settings.product_object_root).expanduser().resolve())
-        return found | mentioned_in_files(roots, names)
+                records.append(mentioned(session, project, names))
+        own = {name for item in records for name in item.digests | item.jobs}
+        return {name for item in records for name in item.found} | {
+            name for name, places in in_files.items() if not is_digest(name) or places & own}
 
     def project_into_corpus(self, project: UUID) -> None:
         """The corpus database holds a read copy of the project row, which the associations refer to."""
