@@ -174,10 +174,10 @@ class Journey(continuous.Journey):
         body = {"action": "APPROVE", "candidate_digest": "0" * 64}
         route = f"/identity/v1/results/{self.candidate_id}/challenge"
         port = self.args.api_port
-        token = self.ctx.token_api
+        operator = self.ctx.token_api
         found = {
-            "control_token": token.call("POST", route, body)[0],
-            "control_token_approves_directly": self.direct_approval(token),
+            "control_token": operator.call("POST", route, body)[0],
+            "control_token_approves_directly": self.direct_approval(operator),
             "other_port": self.browser.send("POST", route, body, origin="http://localhost:9").status,
             "number_address": self.browser.send("POST", route, body, origin=f"http://127.0.0.1:{port}").code,
             "no_csrf": self.browser.send("POST", route, body, origin=f"http://localhost:{port}", csrf=None).status,
@@ -186,10 +186,10 @@ class Journey(continuous.Journey):
             "control_token": 403, "control_token_approves_directly": "RESULT_ACCEPTANCE_REQUIRES_STEP_UP", "other_port": 403,
             "number_address": "KEY_NEEDS_LOCALHOST", "no_csrf": 403, "other_content": "RESULT_CHANGED"}, **found)
 
-    def direct_approval(self, token: Any) -> str:
+    def direct_approval(self, operator: Any) -> str:
         items = self.browser.send("GET", "/control/decisions").body["items"]
         approval = next(item for item in items if item["kind"] == "RESULT")["approval_id"]
-        _, answer = token.call("POST", f"/control/approvals/{approval}/approve", {"version": 1, "reason": "x", "idempotency_key": product.key("attack")})
+        _, answer = operator.call("POST", f"/control/approvals/{approval}/approve", {"version": 1, "reason": "x", "idempotency_key": product.key("attack")})
         return str((answer.get("error") or {}).get("code") or answer.get("detail") or "").split(":")[0]
 
     def accept(self, name: str) -> None:
@@ -202,9 +202,9 @@ class Journey(continuous.Journey):
     def memory(self) -> None:
         path = f"/control/projects/{self.project_id}/memory"
         waiting = [item for item in self.browser.send("GET", path).body["memories"] if item["state"] == "CANDIDATE"]
-        token = self.ctx.token_api
+        operator = self.ctx.token_api
         session = self.browser.send("POST", f"{path}/{waiting[0]['id']}/confirm", {"version": waiting[0]["version"]}).status if waiting else 0
-        http = token.call("POST", f"{path}/{waiting[0]['id']}/confirm", {"version": waiting[0]["version"]})[0] if waiting else 0
+        http = operator.call("POST", f"{path}/{waiting[0]['id']}/confirm", {"version": waiting[0]["version"]})[0] if waiting else 0
         after = self.browser.send("GET", f"{path}/{waiting[0]['id']}").body if waiting else {}
         self.must("13_the_proposed_memory_is_confirmed", len(waiting) == 1 and session == 403 and http == 200
                   and '"HUMAN_CONFIRMED"' in json.dumps(after), by_session=session, by_control_token=http)

@@ -110,9 +110,9 @@ class KeyRegistry:
         return cls(IdentityStore(Path(directory).expanduser().resolve()), clock=clock)
 
     def _seal(self, keys: tuple[KeyRecord, ...]) -> str:
-        secret = hmac.new(self.store.server_key(), _SCHEMA.encode(), hashlib.sha256).digest()
+        sealing_key = hmac.new(self.store.server_key(), _SCHEMA.encode(), hashlib.sha256).digest()
         body = json.dumps([item.model_dump(mode="json") for item in keys], sort_keys=True, separators=(",", ":"))
-        return hmac.new(secret, body.encode(), hashlib.sha256).hexdigest()
+        return hmac.new(sealing_key, body.encode(), hashlib.sha256).hexdigest()
 
     def load(self) -> tuple[KeyRecord, ...]:
         """All records that still count: a pending one is gone after ``PENDING_TTL``."""

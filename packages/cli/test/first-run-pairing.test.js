@@ -29,7 +29,7 @@ test('nothing is asked or turned on without a terminal, for an existing configur
 
 test('the page for a person is opened at localhost', () => {
   assert.equal(pageUrl('http://127.0.0.1:8088'), 'http://localhost:8088/ui/operator.html');
-  assert.equal(pageUrl('http://192.168.0.10:8088'), 'http://192.168.0.10:8088/ui/operator.html');
+  assert.equal(pageUrl('http://100.64.0.10:8088'), 'http://100.64.0.10:8088/ui/operator.html');
 });
 
 test('another program at the name localhost is noticed', async (t) => {

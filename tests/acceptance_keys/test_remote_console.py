@@ -131,7 +131,7 @@ def test_only_this_computer_by_default() -> None:
     ("100.64.0.10", None, "HTTPS_ORIGIN_REQUIRED"), ("100.64.0.10", "http://a.example", "HTTPS_ORIGIN_REQUIRED"),
     ("100.64.0.10", "http://localhost:8089", "HTTPS_ORIGIN_REQUIRED"), ("127.0.0.1", "http://a.example", "HTTPS_ORIGIN_REQUIRED"),
     ("127.0.0.1", "http://127.0.0.1:8089", "ORIGIN_NEEDS_A_NAME"), ("100.64.0.10", "https://100.64.0.10", "ORIGIN_NEEDS_A_NAME"),
-    ("127.0.0.1", "https://a.example/path", "ORIGIN_INVALID"), ("127.0.0.1", "https://u:p@a.example", "ORIGIN_INVALID"),
+    ("127.0.0.1", "https://a.example/path", "ORIGIN_INVALID"), ("127.0.0.1", "https://u:p@example.com", "ORIGIN_INVALID"),
     ("127.0.0.1", "https://a.example:99999", "ORIGIN_INVALID"), ("127.0.0.1", "ftp://a.example", "ORIGIN_INVALID")])
 def test_unsafe_places_are_refused(address: str, origin: str | None, refusal: str) -> None:
     with pytest.raises(RemoteSetupError, match=f"^{refusal}$"):
@@ -248,7 +248,7 @@ def test_the_server_takes_both_loopback_addresses_and_nothing_else() -> None:
         assert {item.getsockname()[0] for item in sockets} <= {"127.0.0.1", "::1"}
         assert localhost_is_ours(port)
         assert loopback_sockets("127.0.0.1", port) is None  # uvicorn then reports the port in use
-        assert loopback_sockets("192.168.0.10", port) is None
+        assert loopback_sockets("100.64.0.10", port) is None
     finally:
         for item in sockets:
             item.close()
