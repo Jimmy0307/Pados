@@ -306,7 +306,7 @@ def test_unreadable_path_is_a_closed_code(tmp_path: Path) -> None:
 
 def test_worker_that_cannot_start_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
     if sys.platform == "win32":
-        monkeypatch.setattr(app_container, "_launch", lambda _sid, _argv, _env: None)
+        monkeypatch.setattr(app_container, "_launch", lambda *_: None)
     else:
         monkeypatch.setattr(pdf_isolation, "_start", lambda _budget: None)
     _assert_closed_failure(parse_pdf_bytes(text_pdf(["x"])), "PDF_ISOLATION_UNAVAILABLE")

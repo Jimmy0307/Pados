@@ -31,7 +31,7 @@ import psutil  # type: ignore[import-untyped]
 from pados.execution import container_leftovers
 from pados.execution.app_container import ALL_CONTAINERS, admit
 from pados.execution.windows_job import ContainedFailure, ContainedRun, ContainmentError
-from pados.install.home import own_folder
+from pados.install.home import own_folder, trial_home
 from pados.logging_config import get_logger
 
 NOT_PREPARED: Final = "PROGRAM_COPY_FAILED"
@@ -50,7 +50,8 @@ _READY: dict[Path, tuple[Sources, dict[str, str]]] = {}  # the copies whose cont
 
 
 def cache_folder() -> Path:
-    return own_folder("cache/contained")
+    trial = trial_home()
+    return trial / "cache" / "contained" if trial is not None else own_folder("cache/contained")
 
 
 def _files(root: Path, place: str) -> Iterator[tuple[str, Path]]:

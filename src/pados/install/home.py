@@ -99,6 +99,16 @@ def installed_home(environ: Mapping[str, str] | None = None) -> Path | None:
     return resolve_home(active) if active.get("PADOS_CONFIG_FILE", "").strip() else None
 
 
+def trial_home(environ: Mapping[str, str] | None = None) -> Path | None:
+    """The folder that somebody named with ``PADOS_HOME`` alone and that is no installation: a trial of a checkout, which must
+    not leave its copies of programs in the checkout. None when it is an installation: a checkout stays out of that."""
+    active = os.environ if environ is None else environ
+    if not active.get("PADOS_HOME", "").strip():
+        return None
+    home = resolve_home(active)
+    return None if config_file(home).is_file() else home
+
+
 def checkout_root() -> Path:
     """The folder of the source this process runs from; the current folder when the package is not in a checkout."""
     root = Path(__file__).resolve().parents[3]
@@ -121,11 +131,8 @@ def optional_file(name: str) -> Path:
 
 
 def own_folder(name: str, environ: Mapping[str, str] | None = None) -> Path:
-    """A working folder of PADOS, such as the runs of the development factory: in the folder of the installation, or of the checkout.
-    A ``PADOS_HOME`` that somebody set is meant, also without the file of an installation: a trial with a folder of its own
-    must not leave anything in the checkout."""
-    active = os.environ if environ is None else environ
-    home = resolve_home(active) if active.get("PADOS_HOME", "").strip() else installed_home(active)
+    """A working folder of PADOS, such as the runs of the development factory: in the folder of the installation, or of the checkout."""
+    home = installed_home(environ)
     return home / name if home is not None else _checkout_folder() / name
 
 

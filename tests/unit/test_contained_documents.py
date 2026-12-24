@@ -244,7 +244,7 @@ def test_a_copy_that_no_process_uses_is_removed_at_once(small: tuple[Path, Path]
     assert not used.exists() and mine.exists()
 
 
-def test_a_pados_that_runs_from_its_source_keeps_out_of_an_installed_one() -> None:
+def test_a_pados_that_runs_from_its_source_keeps_out_of_an_installed_one(tmp_path: Path) -> None:
     """In a fresh process, which no fixture reaches."""
     code = "from pados.execution.contained_program import cache_folder; print(ascii(str(cache_folder())))"
     source = {key: value for key, value in os.environ.items() if key not in {"PADOS_HOME", "PADOS_CONFIG_FILE"}}
@@ -255,6 +255,10 @@ def test_a_pados_that_runs_from_its_source_keeps_out_of_an_installed_one() -> No
     for installed in (trial, {**trial, "PADOS_CONFIG_FILE": str(told / "none.env")}):
         told = Path(ast.literal_eval(subprocess.run(asked, env=installed, capture_output=True, text=True, check=True).stdout))
         assert told == Path(trial["PADOS_HOME"]) / "cache" / "contained"
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config" / "pados.env").write_text("", encoding="utf-8")  # an installation that this source is not
+    told = Path(ast.literal_eval(subprocess.run(asked, env={**source, "PADOS_HOME": str(tmp_path)}, capture_output=True, text=True, check=True).stdout))
+    assert told.is_relative_to(SRC.parents[1]) and not told.is_relative_to(tmp_path)
 
 
 @windows
