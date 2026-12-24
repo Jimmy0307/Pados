@@ -3,6 +3,7 @@
 (``python packages/installer/build_postgres.py``); the rules that need no server run everywhere."""
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import socket
@@ -267,8 +268,9 @@ def test_data_survives_a_crash(made: tuple[Cluster, InstallationSecrets]) -> Non
     server = psutil.Process(running[0])
     family = [server, *server.children(recursive=True)]
     for process in family:
-        process.kill()
-    psutil.wait_procs(family, timeout=20)
+        with contextlib.suppress(psutil.NoSuchProcess):  # the others end by themselves when the server is gone
+            process.kill()
+    assert not psutil.wait_procs(family, timeout=20)[1]
     assert cluster.process() is None
     with _connect(cluster, store, cluster.start(port), dbname="pados_kept") as connection:
         assert connection.execute("SELECT n FROM kept").fetchone() == (7,)
