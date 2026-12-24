@@ -15,6 +15,7 @@ from enum import StrEnum
 
 from pados.compute_node.registry import NodeRegistration
 from pados.compute_node.transport import certificate_fingerprint
+from pados.execution.context import REDACTED_MARKER, redact
 
 NOT_COVERED = "DEVICE_NOT_COVERED_BY_APPROVAL"
 MAX_NAMED = 10
@@ -65,3 +66,15 @@ def approved_devices(summary: str) -> ApprovedDevices:
     found = _LINE.fullmatch(summary.rsplit("\n", 1)[-1])
     return ApprovedDevices() if found is None else ApprovedDevices(
         TargetMode(found[1]), frozenset(found[2].split(", ")))
+
+
+def shown_summary(summary: str) -> str:
+    """The summary for the page. Text that looks like a key is hidden, but which devices get the work stays visible."""
+    if redact(summary) == summary or not approved_devices(summary).names:
+        return redact(summary)
+    head, _, line = summary.rpartition("\n")
+    text, _, where = head.rpartition("\n")
+    shown = redact(text), redact(where)
+    if shown == (text, where):  # only the parts together look like a key
+        shown = REDACTED_MARKER, REDACTED_MARKER
+    return "\n".join((*shown, line))

@@ -3,7 +3,8 @@
 
 The same question as for any other work decides (``permission.still_allowed``): the device's authorization, the
 project's rule, the level of the work, and the run's approval, which must name the device in its last line
-(``approval_notice``; ``pados node approval-line`` prints that line). It is asked before every send, while the device
+(``approval_notice``; ``pados node approval-line`` prints that line). This maker never looks for a model of this computer, so
+an approval that allows a device only "if this computer has no ready model" does not cover it. It is asked before every send, while the device
 works and before the file is written. There is no fallback to a cloud worker: the owner chose devices, and a device that
 may not have the work or is not there ends the run with its reason.
 """
@@ -67,7 +68,8 @@ class DeviceProductMaker:
 
         batch = batch_spec(contract)
         return SendPermission(self.settings, project, contract_classification(contract, floor), standing,
-                              capability=NodeCapability.LOCAL_INFERENCE if batch is None else batch[0])
+                              capability=NodeCapability.LOCAL_INFERENCE if batch is None else batch[0],
+                              unconditional=True)
 
     def _allowed(self, permission: SendPermission) -> NodeRegistry:
         """The devices that may have this work now; raises the reason of the last one when there is none."""

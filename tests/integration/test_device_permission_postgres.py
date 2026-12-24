@@ -182,6 +182,9 @@ def test_the_product_loop_reads_the_approval_as_it_is_now(home: Home, change: st
         for reference, project in ((None, home.project_id), (str(uuid4()), home.project_id), (approval, str(uuid4()))):
             other = read(reference, project)
             assert (other.summary, other.refusal) == ("", "APPROVAL_NOT_APPROVED")
+        if change is None:
+            home.query("UPDATE projects SET status = 'ARCHIVED' WHERE id = CAST(:p AS uuid) RETURNING id", p=home.project_id)
+            assert read(approval, home.project_id).refusal == "PROJECT_NOT_ACTIVE"
     finally:
         engine.dispose()
 

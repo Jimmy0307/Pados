@@ -12,6 +12,7 @@ from device_support import PROJECT_A, Device, device_chat, home_settings, servin
 from pados.compute_node import node_server
 from pados.compute_node.chat_adapter import DeviceWork
 from pados.compute_node.enrolment import add_device, authorize_device, available_models
+from pados.compute_node.identity import sign_in_token
 from pados.enterprise.classification import DataClassification
 
 
@@ -103,3 +104,51 @@ def test_a_registered_computer_works_beside_a_stranger(device: Device, tmp_path:
     assert device_chat(settings, work).run("text")
     for one in held:
         one.close()
+
+
+def _head(connection: ssl.SSLSocket) -> bytes:
+    """One whole answer of a connection that stays open."""
+    data = b""
+    while b"\r\n\r\n" not in data:
+        assert (one := connection.recv(1)), "the connection ended"
+        data += one
+    head, _, body = data.partition(b"\r\n\r\n")
+    length = int(next(line for line in head.lower().split(b"\r\n") if line.startswith(b"content-length:")).split(b":")[1])
+    while len(body) < length:
+        assert (more := connection.recv(length - len(body))), "the connection ended"
+        body += more
+    return head
+
+
+def _asked(device: Device) -> bytes:
+    token = sign_in_token(device.code.credential)
+    return f"GET /models HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {token}\r\n\r\n".encode()
+
+
+def test_the_second_request_of_a_kept_connection_has_the_same_time_limit(device: Device,
+                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(node_server, "REQUEST_SECONDS", 1.0)
+    with closing(_secure(device)) as connection:
+        connection.sendall(_asked(device))
+        assert _head(connection).startswith(b"HTTP/1.1 200")
+        connection.sendall(b"G")
+        assert _closed(connection, 5)
+
+
+def test_a_second_whole_request_may_take_longer_than_the_limit_to_answer(device: Device,
+                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(node_server, "REQUEST_SECONDS", 0.5)
+    models = device.runtime.models
+    monkeypatch.setattr(device.runtime, "models", lambda: (time.sleep(1.2), models())[1])
+    with closing(_secure(device)) as connection:
+        connection.sendall(_asked(device) * 2)  # the second one waits here until the first is answered
+        assert _head(connection).startswith(b"HTTP/1.1 200") and _head(connection).startswith(b"HTTP/1.1 200")
+
+
+def test_a_stranger_does_not_keep_a_connection_with_single_bytes(device: Device, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(node_server, "REQUEST_SECONDS", 1.0)
+    with closing(_secure(device)) as connection:
+        connection.sendall(b"GET /health HTTP/1.1\r\nhost: x\r\n\r\n")
+        assert _head(connection).startswith(b"HTTP/1.1 401")
+        connection.sendall(b"G")
+        assert _closed(connection, 5)

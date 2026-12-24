@@ -22,8 +22,9 @@ from sqlalchemy.engine import make_url
 
 from pados.compute_node.approval_notice import NOT_COVERED, TargetMode
 from pados.compute_node.attachment import JobAttachment
+from pados.compute_node.chat_adapter import DeviceChatProvider
 from pados.compute_node.device_registry import load_registry, registry_path
-from pados.compute_node.dispatch import Dispatch, DispatchStore, TrackedDispatch
+from pados.compute_node.dispatch import Dispatch, DispatchState, DispatchStore, TrackedDispatch
 from pados.compute_node.enrolment import add_device, authorize_device, available_models
 from pados.compute_node.monitor import run_round
 from pados.compute_node.receipts import ReceiptLedger
@@ -234,9 +235,57 @@ def test_a_restart_here_picks_the_same_work_up_again(home: Home, monkeypatch: py
     item = home.sent()
     assert item is not None and item.open
     home.store().save(replace(item, updated_at=(datetime.now(UTC) - timedelta(minutes=5)).isoformat()))
+    home.query("UPDATE worker_jobs SET started_at = now() - interval '5 minutes' WHERE id = CAST(:j AS uuid) RETURNING id",
+               j=home.jobs()[0]["id"])
     run_round(home.settings, release_orphan)
     assert home.jobs()[0]["status"] == "ROUTED"
     home.step()
+    assert len(home.jobs()) == 1 and home.model.calls == 1
+    _assert_done_with_evidence(home, home.jobs()[0])
+
+
+@pytest.mark.parametrize("before_the_file", [True, False])
+def test_a_server_that_took_the_work_over_is_not_an_orphan(home: Home, monkeypatch: pytest.MonkeyPatch,
+                                                           before_the_file: bool) -> None:
+    """The file of an earlier server is old and says WAITING_DEVICE. The new sender follows the work from its first moment."""
+    home.model.hold.clear()
+    first = _driver(home)
+    try:
+        wait_for(lambda: home.model.calls == 1, "the model to be asked")
+    finally:
+        first.stop()
+    item = home.sent()
+    assert item is not None and home.jobs()[0]["status"] == "ROUTED"
+    old = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+    home.store().save(replace(item, state=DispatchState.WAITING_DEVICE, waiting_since=old, updated_at=old))
+    home.wire.cut()
+    if before_the_file:  # the job is claimed, and the file is not touched yet
+        run, looked = DeviceChatProvider.run, []
+
+        def slow(self: DeviceChatProvider, prompt: str) -> str:
+            run_round(home.settings, release_orphan)
+            looked.append(home.jobs()[0]["status"])
+            return run(self, prompt)
+
+        monkeypatch.setattr(DeviceChatProvider, "run", slow)
+    thread = home.step_aside()
+    wait_for(lambda: home.jobs()[0]["status"] == "RUNNING", "the work to be taken over")
+    if before_the_file:
+        wait_for(lambda: bool(looked), "the look")
+        assert looked == ["RUNNING"]
+    else:
+        def touched() -> bool:
+            now = home.sent()
+            return now is not None and now.updated_at > old
+
+        wait_for(touched, "the file to say that somebody follows", 5)
+        home.query("UPDATE worker_jobs SET started_at = now() - interval '1 hour' WHERE id = CAST(:j AS uuid) RETURNING id",
+                   j=home.jobs()[0]["id"])
+        run_round(home.settings, release_orphan)
+        assert home.jobs()[0]["status"] == "RUNNING"
+    home.model.hold.set()
+    home.wire.mend()
+    thread.join(60)
     assert len(home.jobs()) == 1 and home.model.calls == 1
     _assert_done_with_evidence(home, home.jobs()[0])
 

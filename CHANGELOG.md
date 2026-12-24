@@ -142,13 +142,14 @@
 - **An approval names the devices** that the project's rule allows at that moment, each by its id and the SHA-256 of its
   certificate. If the rule is widened afterwards, nothing is sent for that work (`DEVICE_NOT_COVERED_BY_APPROVAL`). Approvals
   from before name no device. The product loop holds to the same: `pados node approval-line` prints the text that its approval
-  needs.
+  needs. That text says that the work goes to the device in any case; one that allows a device only if this computer has no
+  ready model does not cover a product run.
 - **Taking back counts at once,** also for work a device already has: revoke, remove, the rule, the approval and the levels
   are read again before every send, while the device works, and before its answer is accepted.
 - Only the objective, the request and its documents go to a device; no facts, decisions, failures or memories. A schedule's
   approval names the devices too; drafts of a research campaign stay on this computer.
-- A device deletes an answer when it is recorded at home, and after an hour in any case. `pados node rotate` makes a new join
-  code and refuses the old one at once. Size, form and time of a device's answer and the connections to a device are limited.
+- A device deletes an answer when it is recorded at home, and after an hour in any case. A join code that nobody used ends after an hour;
+  `pados node rotate` makes a new one and refuses the old one at once. Size, form and time of a device's answer and the connections to a device are limited.
 - The page of a plan and "Waiting for me" show the whole text of an approval; before, a plan was approved without it.
 - **Changed:** a device is reached with TLS and its own pinned certificate. Plain HTTP is refused beyond this computer, so a
   device of an earlier version at a LAN address must be set up again with `pados node init` and `pados node add`.

@@ -292,13 +292,13 @@ def node_remove(node_id: DeviceArgument) -> None:
 def node_approval_line(
     project: Annotated[str, typer.Option("--project", help="The project the work belongs to.")],
 ) -> None:
-    """Print the end of an approval text that lets the project's devices do the work, under its present rule.
+    """Print the end of the approval text of a Product Loop run that lets the project's devices do its work.
 
-    Work asked for on the page gets it by itself. An approval for a Product Loop run is written by whoever asks for it:
-    without this text as its end, no device gets that work."""
+    Such a run always sends its text to a device, so the text says that. Work asked for on the page gets its own text by
+    itself. An approval for a Product Loop run is written by whoever asks for it: without this end, no device gets it."""
     try:
         text = approval_notice(get_settings(), project_id=_project_ids([project])[0], request_id=None,
-                               classification=DataClassification.PUBLIC)
+                               classification=DataClassification.PUBLIC, unconditional=True)
         if not text:
             raise DeviceError("NO_DEVICE_ALLOWED_FOR_PROJECT")
         typer.echo(text.strip("\n"))

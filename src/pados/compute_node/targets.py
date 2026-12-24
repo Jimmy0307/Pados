@@ -169,16 +169,18 @@ def device_workers(settings: Settings, *, project_id: str | None, request_id: st
 
 
 def approval_notice(settings: Settings, *, project_id: str, request_id: str | None,
-                    classification: DataClassification) -> str:
+                    classification: DataClassification, unconditional: bool = False) -> str:
     """The devices the owner's rule allows for this work now, in words for its approval. Whether a device answers at
-    this moment does not matter: it may do so when the work starts."""
+    this moment does not matter: it may do so when the work starts. ``unconditional`` is for work that goes to a device
+    in any case, so the text says that and nothing about this computer."""
     registry = _registry(settings)
     if registry is None:
         return ""
     rule = RuleStore(registry.state_dir).rule(project_id, request_id)
     allowed = [node for node in devices(registry) if why_not(node, project_id) is None
                and rule.node_id in {None, node.node_id} and node.max_classification.permits(classification)]
-    return notice(rule.mode, sorted(allowed, key=lambda node: node.node_id))
+    mode = TargetMode.DEVICE_ONLY if unconditional and rule.mode is not TargetMode.LOCAL_ONLY else rule.mode
+    return notice(mode, sorted(allowed, key=lambda node: node.node_id))
 
 
 def _covered(workers: Mapping[str, WorkerSpec], registry: NodeRegistry, approved: ApprovedDevices,

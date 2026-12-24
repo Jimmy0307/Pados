@@ -16,6 +16,7 @@ from collections.abc import Callable
 from typing import Any, Protocol
 
 from pados.compute_node.failures import NodeExecutionError, NotAllowed, failure_evidence
+from pados.compute_node.job_record import checked_record
 from pados.compute_node.registry import NodeClient, NodeClientError
 
 OPEN_STATES = frozenset({"QUEUED", "RUNNING"})
@@ -95,7 +96,7 @@ class JobAttachment:
                 raise NodeExecutionError("JOB_TIMED_OUT", retryable=True, failure=failure_evidence(
                     self._request, record, "CLIENT_DEADLINE", "JOB_TIMED_OUT"))
             time.sleep(self._poll)
-            record = self._answered(lambda: self._client.job(job_id), record)
+            record = self._answered(lambda: checked_record(self._client.job(job_id)), record)
         return record
 
     def artifact(self, artifact_id: str) -> tuple[bytes, str | None]:
@@ -111,7 +112,7 @@ class JobAttachment:
         if not self._sent:
             self._sent = True
             self._watch.sending(self._request)
-        return self._client.execute(self._request)
+        return checked_record(self._client.execute(self._request))
 
     def stop(self) -> None:
         """End the job on the node and have its answer deleted. Without a confirmation the watch still says so."""

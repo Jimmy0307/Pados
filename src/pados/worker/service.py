@@ -761,12 +761,14 @@ def _model_window(provider: Any) -> ModelWindow:
     return ModelWindow(int(context), int(output))
 
 
+def _route_payload(job: Mapping[str, Any]) -> dict[str, Any]:
+    payload = job.get("route_payload") or {}
+    return dict(json.loads(payload) if isinstance(payload, str) else payload)
+
+
 def _approved_text(handoff: Mapping[str, Any], job: Mapping[str, Any], folder: Path) -> tuple[str, str]:
-    """The objective and the request text with its documents, as the approval covers them."""
-    route_payload = job.get("route_payload", {})
-    if isinstance(route_payload, str):
-        route_payload = json.loads(route_payload)
-    objective = str(route_payload.get("context_query") or handoff.get("request", {}).get("title", ""))
+    """The objective and the request text with its documents. The objective of a plan step is its approved title."""
+    objective = str(_route_payload(job).get("context_query") or handoff.get("request", {}).get("title", ""))
     if request_text := model_material(folder, _captured_request_text(handoff)):
         assert_memory_content(request_text, field_name="worker_model_prompt")
     return objective, request_text
@@ -774,8 +776,10 @@ def _approved_text(handoff: Mapping[str, Any], job: Mapping[str, Any], folder: P
 
 def _device_prompt(handoff_path: Path, job: Mapping[str, Any], window: ModelWindow | None = None) -> ModelPrompt:
     """What leaves this computer. Nothing of the context packet is read here, so nothing of it can be sent."""
-    objective, request_text = _approved_text(
-        json.loads(handoff_path.read_text(encoding="utf-8")), job, handoff_path.parent)
+    handoff = json.loads(handoff_path.read_text(encoding="utf-8"))
+    objective, request_text = _approved_text(handoff, job, handoff_path.parent)
+    if _route_payload(job).get("surface") != "TASK_LOOP":  # free words of a direct route; the approval shows the title
+        objective = str(handoff.get("request", {}).get("title", ""))
     prompt = build_device_prompt(objective=objective, request_text=request_text, window=window or ModelWindow())
     assert_no_secret(prompt.text, field_name="worker_model_prompt")
     return prompt

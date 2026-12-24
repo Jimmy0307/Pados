@@ -1,6 +1,7 @@
 """``PADOS_PRODUCT_LOOP_PROVIDER=COMPUTE_NODE``: a governed run on a device that was added and authorized (TLS)."""
 import asyncio
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +37,7 @@ def home(tmp_path: Path) -> Iterator[tuple[Settings, Device]]:
 
 def _line(settings: Settings, project: str = PROJECT_A) -> str:
     return "Make the brief." + approval_notice(settings, project_id=project, request_id=None,
-                                              classification=DataClassification.PUBLIC)
+                                              classification=DataClassification.PUBLIC, unconditional=True)
 
 
 def _run(settings: Settings, tmp_path: Path, level: object, project: str = PROJECT_A,
@@ -87,6 +88,33 @@ def test_an_approval_that_names_no_device_sends_nothing(home: tuple[Settings, De
     settings, device = home
     said = words.replace("{id}", device.code.node_id)
     _refused(settings, device, tmp_path, "DEVICE_NOT_COVERED_BY_APPROVAL", lambda _ref, _project: ApprovalNow(said, None))
+
+
+def test_the_text_says_that_the_work_goes_to_the_device_in_any_case(home: tuple[Settings, Device], tmp_path: Path) -> None:
+    """Nobody looks for a model of this computer in a product run, so the text must not promise that."""
+    settings, _device = home
+    said = _line(settings)
+    assert "The text is sent to another computer: Second computer." in said and "no ready model" not in said
+    assert _run(settings, tmp_path, "INTERNAL").status.value == "COMMITTED"
+
+
+def test_an_approval_with_a_condition_does_not_cover_a_run(home: tuple[Settings, Device], tmp_path: Path) -> None:
+    settings, device = home
+    said = "Make the brief." + approval_notice(settings, project_id=PROJECT_A, request_id=None,
+                                               classification=DataClassification.PUBLIC)
+    assert "If this computer has no ready model" in said
+    _refused(settings, device, tmp_path, "DEVICE_NOT_COVERED_BY_APPROVAL", lambda _ref, _project: ApprovalNow(said, None))
+
+
+def test_control_characters_never_reach_the_file(home: tuple[Settings, Device], tmp_path: Path,
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    settings, device = home
+    [backend] = device.runtime.jobs.backends.values()
+    made = backend.run
+    monkeypatch.setattr(backend, "run", lambda *args, **kwargs: replace(made(*args, **kwargs), payload=b"Deterministic local completion\x1b[2J"))
+    report = _run(settings, tmp_path, "INTERNAL")
+    assert report.status.value != "COMMITTED" and "DEVICE_ANSWER_NOT_PLAIN_TEXT" in report.model_dump_json()
+    assert not (tmp_path / "workspace" / TARGET).exists()
 
 
 def test_without_a_reader_of_approvals_nothing_is_sent(home: tuple[Settings, Device], tmp_path: Path) -> None:

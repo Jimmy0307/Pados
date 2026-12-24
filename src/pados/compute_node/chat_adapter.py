@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import time
-import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -25,7 +24,7 @@ from pados.compute_node.dispatch import (
     new_dispatch,
     stable_request_id,
 )
-from pados.compute_node.failures import NodeExecutionError, NotAllowed
+from pados.compute_node.failures import NodeExecutionError, NotAllowed, plain_text
 from pados.compute_node.manifest import NodeCapability
 from pados.compute_node.permission import SendPermission, Standing
 from pados.compute_node.provider import (
@@ -43,7 +42,6 @@ from pados.worker.prompt import ModelWindow
 
 OUTPUT_PATH = "answer.txt"
 POLL_SECONDS = 1.0  # each look also reads the permission again
-NOT_PLAIN_TEXT = "DEVICE_ANSWER_NOT_PLAIN_TEXT"
 RETRY_SECONDS = 2.0
 WINDOW = ModelWindow()  # what the text is cut to, and the output asked for
 _MAX_COUNT = 2**53
@@ -83,17 +81,6 @@ def _usage(runtime: Mapping[str, Any]) -> dict[str, Any]:
             if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= _MAX_COUNT}
 
 
-def _plain_text(answer: bytes) -> str:
-    """The database refuses NUL, and a terminal obeys control characters: such an answer is refused, never repaired."""
-    try:
-        text = answer.decode("utf-8")
-    except UnicodeDecodeError:
-        raise DeviceCallFailed(NOT_PLAIN_TEXT) from None
-    if any(unicodedata.category(one) == "Cc" and one not in "\n\r\t" for one in text):
-        raise DeviceCallFailed(NOT_PLAIN_TEXT)
-    return text
-
-
 class DeviceChatProvider:
     """``chat`` and ``last_evidence`` of the worker's provider contract. The answer is returned only after the
     device's record, its artifact hash and the current permission were checked. ``standing`` reads what the caller's
@@ -127,6 +114,10 @@ class DeviceChatProvider:
 
     def run(self, prompt: str) -> str:
         earlier = self._store.load(self.work.request_id)
+        if earlier is not None:
+            watch = self._tracked(earlier, sent_before=True)
+            watch.taken_up()
+            earlier = watch.item
         try:
             provider, route = self._route(earlier)
         except NotAllowed as exc:
@@ -144,10 +135,7 @@ class DeviceChatProvider:
                 allowed_paths=(OUTPUT_PATH,), timeout_seconds=tracked.item.timeout_seconds,
                 max_output_tokens=min(WINDOW.output_tokens, route.descriptor.limits.max_output_tokens),
                 request_id=self.work.request_id, watch=tracked)
-            answer = _plain_text(execution.artifact_bytes)
-        except DeviceCallFailed as exc:
-            tracked.failed(exc.code)
-            raise
+            answer = plain_text(execution.artifact_bytes)
         except NodeExecutionError as exc:
             if isinstance(exc, NotAllowed):
                 tracked.not_allowed(exc.code)

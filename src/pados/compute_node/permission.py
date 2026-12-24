@@ -48,6 +48,7 @@ class SendPermission:
     request_id: str | None = None  # the work request whose own rule beats the project's
     routed: TargetMode | None = None  # the rule under which a device was chosen
     capability: NodeCapability = NodeCapability.LOCAL_INFERENCE
+    unconditional: bool = False  # nobody looks whether this computer could do the work itself
 
     def _registry(self) -> NodeRegistry:
         for left in reversed(range(_READS)):
@@ -93,8 +94,8 @@ class SendPermission:
             return now.refusal
         if not node.max_classification.permits(now.level) or not self.level.permits(now.level):
             return LEVEL_REFUSED
-        # The router saw that this computer has no ready model, where the approval asks for that.
-        return None if now.approved.covers(node, local_ready=False) else NOT_COVERED
+        # An approval for "if this computer has no ready model" covers only work whose router looked for one.
+        return None if now.approved.covers(node, local_ready=self.unconditional) else NOT_COVERED
 
 
 def _changed(node: NodeRegistration, used: NodeRegistration | None, model_id: str | None) -> str | None:

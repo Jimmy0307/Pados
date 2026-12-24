@@ -5,10 +5,13 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 from collections.abc import Mapping
 from typing import Any
 
 from pados.compute_node.backends import safe_detail
+
+NOT_PLAIN_TEXT = "DEVICE_ANSWER_NOT_PLAIN_TEXT"
 
 
 class NodeExecutionError(RuntimeError):
@@ -23,6 +26,17 @@ class NodeExecutionError(RuntimeError):
 
 class NotAllowed(NodeExecutionError):
     """The work must not go to the device, or must end there (``permission.still_allowed``). ``code`` is closed."""
+
+
+def plain_text(answer: bytes) -> str:
+    """The database refuses NUL, and a terminal obeys control characters: such an answer is refused, never repaired."""
+    try:
+        text = answer.decode("utf-8")
+    except UnicodeDecodeError:
+        raise NodeExecutionError(NOT_PLAIN_TEXT) from None
+    if any(unicodedata.category(one) == "Cc" and one not in "\n\r\t" for one in text):
+        raise NodeExecutionError(NOT_PLAIN_TEXT)
+    return text
 
 
 FAILURE_SCHEMA = "pados.compute-node.failure-evidence.v1"

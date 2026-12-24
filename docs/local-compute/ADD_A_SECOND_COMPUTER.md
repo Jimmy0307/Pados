@@ -23,7 +23,9 @@ Three different things, and only you can do the last one:
 
    `init` opens nothing. It makes an identity, a TLS key and certificate and a credential, and prints a **join code**. The join
    code contains the credential: treat it like a password. `--code-file FILE` writes it to a private file instead.
-   `pados node code` shows **the same** code again, and it stays valid: see [a new join code](#a-new-join-code). PADOS does not change the firewall. If the device cannot be reached, allow port 8765
+   A code that nobody has used stops working after **one hour**; `pados node code` shows the same code again and gives it another
+   hour. Once a home computer has used it, it does not end by itself: see [a new join code](#a-new-join-code).
+   PADOS does not change the firewall. If the device cannot be reached, allow port 8765
    there yourself, for your private network only.
 3. **On the home computer:** register it. The code is asked for and not shown.
 
@@ -65,7 +67,7 @@ place, offers a model that you allowed, and the data class of the work is not ab
 research campaign also stays on this computer: it holds quotes, and a quote does not say how strict its document is. Among several devices the least busy one is taken, then
 the order of their ids.
 
-**What is sent.** The objective of that one step, the text of your request and the text of the documents that belong to it.
+**What is sent.** The objective of that one step (the title of the request, when it was routed directly through the API), the text of your request and the text of the documents that belong to it.
 Not the facts, decisions, failures and memories that a model on this computer gets as context, no database and no project folder.
 
 **The approval names the devices.** When you are asked to approve a plan or a request with a model step, the text says which
@@ -81,7 +83,9 @@ models of a device are not measured by PADOS, and jobs say so.
 
 **The product loop** can use a device with `PADOS_PRODUCT_LOOP_PROVIDER=COMPUTE_NODE`. The same rules hold. Whoever asks for
 the approval of such a run writes its text, so that text must end with the output of `pados node approval-line --project ID`.
-Without it the run stops with `DEVICE_NOT_COVERED_BY_APPROVAL` and nothing is sent.
+Without it the run stops with `DEVICE_NOT_COVERED_BY_APPROVAL` and nothing is sent. Such a run always goes to the device, because
+nobody looks for a model of this computer first, and the text says so. A text that allows a device only "if this computer has
+no ready model" does not cover it: print the text again and ask for a new approval.
 
 ## Taking something back
 
@@ -113,7 +117,7 @@ if another account can open it. Deleting a file does not overwrite the disk: use
 
 ## A new join code
 
-The join code does not change by itself. After `revoke` and `remove` the device still accepts it from anybody who has it. Make a
+An unused join code ends after one hour. A used one is the key of the home computer and does not change by itself. After `revoke` and `remove` the device still accepts it from anybody who has it. Make a
 new one when somebody else may have seen the code, when a home computer was lost, sold or replaced, or when the device was removed
 from a computer that is not yours any more.
 
@@ -143,7 +147,7 @@ Every minute PADOS asks each device once for its state, all at the same time, so
 - TLS 1.3 or 1.2 with the device's own certificate. The home computer accepts exactly the certificate from the join code.
 - Plain HTTP is refused, except on the same computer. Public addresses are refused on both sides.
 - An answer of a device is limited: no compression, 1 MiB (a result 16 MiB), and one time limit for the whole exchange. A result
-  with control characters is refused with `DEVICE_ANSWER_NOT_PLAIN_TEXT`.
+  with control characters is refused with `DEVICE_ANSWER_NOT_PLAIN_TEXT`, a record of the wrong form with `NODE_RECEIPT_INVALID`.
 - A device accepts 64 connections at once and 16 from one address, and closes one that does not finish its TLS handshake in 10
   seconds or its request in 15. This limits a careless or hostile neighbour in your network; it is not a protection for the Internet.
 - An overlay network such as Tailscale (`100.64.0.0/10`) needs `--overlay` on the device.

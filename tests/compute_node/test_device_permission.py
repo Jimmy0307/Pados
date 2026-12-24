@@ -8,10 +8,11 @@ from device_support import PROJECT_A, Device, approved_for, device_chat, home_se
 
 from pados.compute_node import chat_adapter
 from pados.compute_node.approval_notice import TargetMode
-from pados.compute_node.chat_adapter import NOT_PLAIN_TEXT, DeviceCallFailed, DeviceWork
+from pados.compute_node.chat_adapter import DeviceCallFailed, DeviceWork
 from pados.compute_node.device_registry import change_registry, load_registry, registry_path, with_node
 from pados.compute_node.dispatch import DispatchState, DispatchStore
 from pados.compute_node.enrolment import add_device, authorize_device, available_models, remove_device, revoke_device
+from pados.compute_node.failures import NOT_PLAIN_TEXT
 from pados.compute_node.failures import NotAllowed
 from pados.compute_node.monitor import run_round
 from pados.compute_node.permission import SendPermission, Standing

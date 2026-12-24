@@ -54,9 +54,9 @@ def _handoff(folder: Path) -> Path:
     return path
 
 
-def _asked(folder: Path, worker_id: str) -> str:
+def _asked(folder: Path, worker_id: str, **route: str) -> str:
     recorder = Recorder()
-    job = {"id": "j", "project_id": "p", "worker_id": worker_id, "route_payload": {"context_query": OBJECTIVE}}
+    job = {"id": "j", "project_id": "p", "worker_id": worker_id, "route_payload": {"context_query": OBJECTIVE, "surface": "TASK_LOOP", **route}}
     call = service._ModelCall(provider=recorder, intent=None, timeout=30)  # type: ignore[arg-type]
     result = service._call_model(call, job=job, handoff_path=_handoff(folder), artifact_dir=folder)
     assert result["status"] == "SUCCEEDED", result
@@ -67,6 +67,13 @@ def test_only_the_objective_and_the_request_text_reach_a_device(tmp_path: Path) 
     sent = _asked(tmp_path, DEVICE)
     assert OBJECTIVE in sent and REQUEST_TEXT in sent
     assert "MARK-" not in sent
+
+
+def test_words_of_a_direct_route_are_not_approved_and_stay_here(tmp_path: Path) -> None:
+    """``POST /control/work-requests/{id}/route`` takes free words; the approval showed the title of the request."""
+    sent = _asked(tmp_path, DEVICE, surface="CONTROL_API", context_query="MARK-free words")
+    assert "MARK-free words" not in sent and _mark("title") in sent and REQUEST_TEXT in sent
+    assert "MARK-free words" in _asked(tmp_path, "ollama-local", surface="CONTROL_API", context_query="MARK-free words")
 
 
 def test_the_model_of_this_computer_still_gets_its_context(tmp_path: Path) -> None:

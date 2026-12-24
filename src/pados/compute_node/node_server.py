@@ -67,13 +67,18 @@ class _Requests(H11Protocol):
 
     def data_received(self, data: bytes) -> None:
         super().data_received(data)
+        self._forget_if_served()
+
+    def _forget_if_served(self) -> None:
         # The limit ends with the last byte of the request, not with its first: a body may be dripped as well.
-        if self.cycle is not None and not self.cycle.more_body:
+        # ``cycle`` stays the last request after its answer, so an answered one says nothing about the bytes that follow.
+        if self.cycle is not None and not self.cycle.more_body and not self.cycle.response_complete:
             self._forget_deadline()
 
     def on_response_complete(self) -> None:
         self._expect_request()
         super().on_response_complete()
+        self._forget_if_served()  # the next request may have arrived already, while the last one was answered
 
     def connection_lost(self, exc: Exception | None) -> None:
         self._forget_deadline()

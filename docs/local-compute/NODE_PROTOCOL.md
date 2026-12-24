@@ -10,7 +10,8 @@
 - **Identity.** `node_id = "lcn-" + sha256("pados-lcn-identity\n" + identity_key)[:20]`. The 32-byte identity key is generated once and persisted with mode 0600 in the node's state dir, so the id is stable across restarts and independent of hostname or IP.
 - **Proof.** `/health` and `/capabilities` accept `?nonce=`. The node returns `identity_proof = HMAC-SHA256(proof key, "pados-node-identity\n{node_id}\n{nonce}")`. PADOS requires `node_id == registration.node_id` **and** a valid proof; a reachable host with the right name is not enough.
 - **Rotation.** The node reads its credential again for every request that carries the right token. After `pados node rotate` a running node refuses every request until it is restarted with the new credential and certificate.
-- **Job records.** Each record carries `record_mac = HMAC-SHA256(record key, "pados-node-record\n" + canonical(record without record_mac))`.
+- **Join window.** `pados node init`, `code` and `rotate` give an unused credential one hour (`join.json` in the state dir). After that the right token gets `401 JOIN_CODE_EXPIRED`. The first accepted request removes the limit for good, so a used join code is ended by `pados node rotate` only.
+- **Job records.** Each record carries `record_mac = HMAC-SHA256(record key, "pados-node-record\n" + canonical(record without record_mac))`. A record with a wrong JSON type is refused with `NODE_RECEIPT_INVALID`, also when its MAC is right.
 - **TLS.** `pados node init` makes a self-signed certificate. The join code carries it, and PADOS accepts exactly that certificate (`NODE_CERTIFICATE_MISMATCH` otherwise). Plain HTTP is accepted on loopback only.
 
 ## Endpoints

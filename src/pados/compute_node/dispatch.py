@@ -137,6 +137,12 @@ class TrackedDispatch:
         self._store.save(self._item)
         self._beat = time.monotonic()
 
+    def taken_up(self) -> None:
+        """This process follows work of an earlier one from now on. Said at once: the file may be older than the time
+        after which the background look calls its sender gone."""
+        if self._item.open:
+            self._to(self._item.state)
+
     def sending(self, request: dict[str, Any]) -> None:
         del request
         self._device_may_have_it = True

@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from pados.compute_node.device_messages import settle_answer
 from pados.compute_node.dispatch import TrackedDispatch
-from pados.compute_node.failures import NodeExecutionError, NotAllowed
+from pados.compute_node.failures import NodeExecutionError, NotAllowed, plain_text
 from pados.compute_node.manifest import NodeCapability
 from pados.compute_node.provider import (
     PROVIDER_ID,
@@ -166,9 +166,12 @@ class LocalComputeNodeMaker:
 
     def _execute(self, route: NodeRoute, tracked: TrackedDispatch | None, **call: Any) -> NodeExecution:
         if tracked is None:
-            return self.provider.execute(route, **call)
+            execution = self.provider.execute(route, **call)
+            plain_text(execution.artifact_bytes)
+            return execution
         try:
             execution = self.provider.execute(route, request_id=tracked.item.request_id, watch=tracked, **call)
+            plain_text(execution.artifact_bytes)
         except NotAllowed as exc:
             tracked.not_allowed(exc.code)
             raise

@@ -18,7 +18,12 @@ from sqlalchemy.orm import Session
 from pados.compute_node.approval_notice import NOT_COVERED, TargetMode, approved_devices
 from pados.compute_node.chat_adapter import DeviceChatProvider, DeviceWork
 from pados.compute_node.device_registry import load_registry, registry_path
-from pados.compute_node.dispatch import Dispatch, DispatchState, DispatchStore
+from pados.compute_node.dispatch import (
+    ORPHAN_AFTER_SECONDS,
+    Dispatch,
+    DispatchState,
+    DispatchStore,
+)
 from pados.compute_node.permission import Standing
 from pados.compute_node.targets import (
     DEVICE_WORKER,
@@ -174,6 +179,11 @@ def answer_recorded(provider: Any) -> None:
         _LOG.warning("device.answer_not_deleted", error=type(exc).__name__)
 
 
+_CLAIM = text("""
+    SELECT status, COALESCE(started_at > now() - make_interval(secs => :seconds), false) AS just_claimed
+    FROM worker_jobs WHERE id = CAST(:id AS uuid) FOR UPDATE""")
+
+
 def release_orphan(settings: Settings, item: Dispatch) -> bool:
     """Work whose sender is gone goes back from RUNNING to ROUTED, so the next step of its loop picks it up.
 
@@ -186,11 +196,13 @@ def release_orphan(settings: Settings, item: Dispatch) -> bool:
         store.save(replace(item, state=DispatchState.CANCEL_PENDING, code="SENDER_GONE"))
         return False
     with session_scope(settings) as session:
-        found = session.execute(text("SELECT status FROM worker_jobs WHERE id = CAST(:id AS uuid) FOR UPDATE"),
-                                {"id": item.work_id}).scalar_one_or_none()
+        row = session.execute(_CLAIM, {"id": item.work_id, "seconds": ORPHAN_AFTER_SECONDS}).one_or_none()
+        found = None if row is None else row.status
         current = store.load(item.request_id)
         if current is None or current.updated_at != item.updated_at:
             return False  # somebody follows it again
+        if row is not None and found == "RUNNING" and row.just_claimed:
+            return False  # somebody took it a moment ago and did not write the file yet
         if found == "RUNNING":
             release_claim(session, get_job(session, item.work_id), "DEVICE_WORK_SENDER_GONE")
             return True
