@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import http.client
+import itertools
 import json
 import os
 import secrets
@@ -376,8 +377,14 @@ class Run:
 
     def tidy(self) -> None:
         """After a failure: stop what this run installed, by its own commands, and take its entries away."""
-        if (self.home / "logs").is_dir():
-            shutil.copytree(self.home / "logs", self.work / "logs of the failure")
+        logs = self.work / "logs of the failure"  # the workflow uploads this folder
+        shutil.copytree(self.home / "logs", logs) if (self.home / "logs").is_dir() else logs.mkdir(exist_ok=True)
+        with contextlib.suppress(OSError):
+            shutil.copyfile(self.program / "pados-start.log", logs / "pados-start.log")
+        with contextlib.suppress(OSError, UnicodeError):  # only from the first line of this run on
+            said = (Path(os.environ["TEMP"]) / "PADOS-setup.log").read_text(encoding="utf-16").splitlines()
+            ours = itertools.dropwhile(lambda line: self.app_id not in line, said)
+            (logs / "PADOS-setup.log").write_text("\n".join(ours), encoding="utf-8")
         if (self.program / "uninstall.exe").is_file():
             with contextlib.suppress(ValueError):  # the guard still knows its window
                 self.uninstall("/DELETEDATA=yes")

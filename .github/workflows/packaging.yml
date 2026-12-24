@@ -181,6 +181,14 @@ jobs:
             installer-tests.xml
           if-no-files-found: warn
           retention-days: 30
+      - name: Keep the logs of a failed acceptance
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: windows-installer-failure-logs
+          path: ${{ runner.temp }}/installer-acceptance/logs of the failure/
+          if-no-files-found: ignore
+          retention-days: 30
       - name: Keep the setup program for inspection (release candidate input, not a release)
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

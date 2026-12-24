@@ -32,3 +32,7 @@ def test_the_windows_job_has_the_tools_before_the_tests_and_counts_them() -> Non
     assert windows <= set(tests) and all((ROOT / name).is_file() for name in tests)
     evidence = job.index("name: Keep the evidence of the acceptance")
     assert "if: always()" in job[evidence:evidence + 200]
+    logs = job.index("name: Keep the logs of a failed acceptance")
+    folder = "logs of the failure"  # the one that the acceptance run makes
+    assert "if: failure()" in job[logs:logs + 200] and f"installer-acceptance/{folder}/" in job[logs:logs + 500]
+    assert f'self.work / "{folder}"' in (ROOT / "packages" / "installer" / "acceptance" / "run.py").read_text(encoding="utf-8")
