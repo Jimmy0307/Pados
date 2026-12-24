@@ -22,6 +22,7 @@ Add `--debug` (or set `PADOS_DEBUG=1`) to see details and stack traces. Logs of 
 | `SETUP_IS_AT_WORK` | a setup program works on this folder | wait until it has finished |
 | `PATH_TOO_LONG` / `HOME_PATH_TOO_LONG` | the program or data folder has too long a path | use a shorter folder ([Folders](WINDOWS_INSTALLER.md#folders)) |
 | `RUNTIME_DAMAGED` | a file of the program copy in PADOS_HOME is damaged, and the installed package has another version, or the copy is in use | `pados down`; run the setup program (or install the npm package) of the version that you use; the next command repairs the copy |
+| `DATABASE_NOT_STOPPED` | `pados down` could not stop the private database, and the runtime that usually does it is damaged | `pados down` again; then restart the computer before you repair or remove PADOS |
 | `TOOLCHAIN_DAMAGED` | the copy of Python for the development factory is damaged and still in use | wait until the other run has ended, then start again |
 | `RUNTIME_VERIFY_FAILED` | files inside `PADOS_HOME/runtime/<version>` were changed | `pados init` reinstalls the runtime; data is kept |
 | `PLATFORM_UNSUPPORTED` | no runtime package for this OS/CPU | Windows x64 and Linux x64 are supported in this release |

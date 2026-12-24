@@ -343,10 +343,12 @@ address. The progress page is a loopback server with a random path that checks `
 **Setup** (`pados.nsi`, NSIS). For one account; it writes only its folder, the Start menu folder, one uninstall key below `HKCU`, and
 the optional shortcut for sign-in. It refuses a folder with foreign files, stops PADOS before an upgrade and
 copies the new version into the folder `new-<build>`. `PADOS.exe` compares every copied file with the list. Only then the old folders are
-moved aside and the new ones into their place, and back if that fails. `setup.pending` marks that time; the next setup first restores the
-complete old folders. `setup.lock` is open for the setup alone, so a second one on the same folder is refused and nothing starts from it. If the
-program is too damaged to stop itself, `guard.ps1` looks whether anything runs from the program folder or with the data, and the setup
-goes on only if nothing does. Outside the user profile it also checks the owners and rights of all folders above. The uninstaller deletes only what the setup made, and data only on request. Neither the setup nor
+moved aside and the new ones into their place, and back if that fails (`launcher/switch.c`; it only renames). `setup.pending` lists what
+this exchange moves; after an interruption the next setup, or the next start of PADOS, first restores the complete old version. Before old
+folders are deleted, junctions in them are taken away (`launcher/links.c`). `setup.lock` is open for the setup alone, so a second one on the same folder is refused and nothing starts from it. If the
+program is damaged, the copy of `PADOS.exe` in the setup stops it (`launcher/halt.c`): it asks the server to end, ends the programs that
+run from the program folder or from the runtime in the data folder, and sends PostgreSQL the signal of `pg_ctl stop -m fast`. Then
+`guard.ps1` looks whether anything still runs there or with the data, and the setup goes on only if nothing does. Outside the user profile it also checks the owners and rights of all folders above. The uninstaller deletes only what the setup made, and data only on request. Neither the setup nor
 the programs are signed by PADOS. Signing needs a certificate of the owner and is not part of the build.
 
 **Credentials** (`pados.install.credentials`). Windows Credential Manager, or libsecret, or an owner-only file. Entries belong to one

@@ -27,6 +27,9 @@
   appears and nothing waits for a click. Before this, a damaged file could stop the setup and the uninstaller behind such a window.
 - The setup copies a new version into a folder of its own, checks each file and only then replaces the program. A second setup on the same
   folder is refused, and so are folders with too long a path, before anything is copied.
+- A damaged PADOS that is still running can be stopped from the Start menu and the terminal, and the setup and the uninstaller stop it by
+  themselves. The database is shut down in order. A setup that was killed while it replaced the program is undone at the next start.
+- The uninstaller says when a part of the program could not be deleted (exit code 2) and can be repeated.
 - The command line checks the copy of the program in the data folder before each command and makes a damaged one again.
 - The Windows package now has `msvcp140.dll`, which one Python module and the optional search engine need. The build refuses a package that
   needs a DLL that not every Windows 10 and 11 has. Report: `docs/audits/P0_WINDOWS_RUNTIME_IMAGE_2026-12-24.md`.

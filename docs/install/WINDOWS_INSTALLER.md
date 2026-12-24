@@ -125,7 +125,8 @@ Every start first compares all program files with the list that the build made (
 file is missing or was changed, for example by a full disk, a disk error or a virus scanner, nothing starts. PADOS names the file and
 says what to do. The reason is also in `pados-start.log` in the program folder.
 
-- **Repair:** run the setup program again. It copies all files, checks every one, and only then replaces the program. Your data is
+- **Stop:** `Stop PADOS` and `pados down` also stop a damaged PADOS that is still running, and tell you which file is damaged.
+- **Repair:** run the setup program again. It stops PADOS, copies all files, checks every one, and only then replaces the program. Your data is
   not touched. You can also uninstall a damaged installation directly.
 - PADOS runs from a copy of the program in its data folder. If a file of that copy is damaged, the next command replaces the copy.
 - If the damaged file is `PADOS.exe` or `pados-run.exe` itself, Windows cannot start the check and shows a message of its own. The
@@ -154,12 +155,17 @@ PADOS-Setup-<version>-x64.exe /S [/AUTOSTART=yes] [/HOME=data folder] [/D=progra
 ```
 
 `/D` must be last and takes no quotation marks. The setup returns 0 when it is done and 2 when it refused; then the version you
-had is still there. That includes a second setup on the same folder, and a file that did not arrive correctly. The unfinished copy
-then stays in a folder `new-<8 characters>` in the program folder. The same setup uses it again; you may delete it. Neither program
-shows a window with `/S`; the reason of a refusal is the last line of `%TEMP%\PADOS-setup.log`. The uninstaller returns 3 when it removed the program but kept data that it was told to delete.
+had is still there. The uninstaller returns 2, too, when a part of the program could not be deleted: close the program that uses it and
+run it again. 2 also stands for a second setup on the same folder, and a file that did not arrive correctly. The unfinished copy
+then stays in a folder `new-<8 characters>` in the program folder (up to about 320 MB, one for each setup version that failed). The same
+setup uses it again. What an interrupted deletion left of an earlier version is in `node.old`, `cli.old`, `package.old`, `postgres.old`
+or `old-<8 characters>`. PADOS never uses these folders, and neither the setup nor the uninstaller deletes them; both name them with
+their size at the end and in the log. **You may delete them by hand.** Neither program
+shows a window with `/S`; the reason of a refusal is at the end of `%TEMP%\PADOS-setup.log`. The uninstaller returns 3 when it removed the program but kept data that it was told to delete.
 
 `PADOS.exe` and `pados-run.exe` pass on the exit code of the command, or return 40 (a file is damaged), 41 (a program could not run or
-crashed), 42 (no answer in time; its processes were ended), 43 (a setup works on this folder), 44 (path too long) or 45 (wrong use).
+crashed), 42 (no answer in time; its processes were ended), 43 (a setup works on this folder), 44 (path too long), 45 (wrong use) or
+48 (PADOS is damaged and could not be stopped).
 `PADOS.exe` with `--quiet` shows no window; `pados-run.exe` never shows one.
 
 If something does not work: [Troubleshooting](TROUBLESHOOTING.md).

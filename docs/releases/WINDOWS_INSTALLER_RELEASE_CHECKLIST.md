@@ -16,6 +16,8 @@ Every line needs a record (a CI run, an evidence file or a name with a date). A 
 - [ ] The same on a hosted Windows runner (the second, clean computer).
 - [ ] The guard found no Windows error window (event "Application Popup" 26) and no step reached its limit.
 - [ ] Damage: cut, empty, one byte changed, 32-bit and missing files; at first start, upgrade, uninstall and in the data folder.
+- [ ] A damaged PADOS that runs is stopped from the Start menu, the terminal, the setup and the uninstaller **while the file stays damaged**.
+- [ ] `required_tests.py` in the CI job: no test of the setup was skipped.
 - [ ] Folders with blanks and with Chinese characters; a path that is too long is refused before anything is copied.
 - [ ] Three runs at the same time, and a second setup on the same folder is refused.
 - [ ] The loaded files of the running processes come from PADOS or Windows only. DLLs that other software pushes in are listed.

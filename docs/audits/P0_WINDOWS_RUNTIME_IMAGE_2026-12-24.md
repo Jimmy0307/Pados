@@ -81,9 +81,45 @@ The new acceptance failed four times before it passed. What was changed, and why
 | 4 | After a damaged program was uninstalled, the setup refused to install again: the uninstaller file was still in the folder | A defect of the product, not of the test: the setup now accepts a folder that holds only what a PADOS setup or uninstaller left. A folder with any other file is refused as before; tests cover both |
 
 One more failure was seen once and could not be repeated: a setup refused to work a moment after an uninstallation (one setup in one
-test run; then 60 of 60 and four more test runs without it). A silent refusal gave no reason at that time. Now it writes the reason to
-`%TEMP%\PADOS-setup.log`, and the two steps where a virus scanner can hold a file for a moment (the lock and the uninstaller file) are
-tried again for some seconds. That a scanner was the cause is an assumption.
+test run; then 60 of 60 and four more test runs without it). A silent refusal gave no reason at that time. **It is still not
+explained.** The review below found that the uninstaller did not report a file that it could not delete, and that a refusal did not name the
+foreign file. Both are fixed. But tests that hold `setup.lock`, `pados.ico` or `install.txt` for two seconds pass on the old build as well,
+so they do not reproduce the refusal. If it comes back, `%TEMP%\PADOS-setup.log` now has the reason and the name of the file.
+
+## What the independent review of bbab76a found
+
+The first build that had all of the above (commit bbab76a) was reviewed and refused. The check itself held; the exchange of the folders,
+the stopping of a damaged installation and the CI job did not. The acceptance run on that build failed, too (last row).
+
+| Finding | What was wrong | What it is now |
+|---|---|---|
+| H1 | After a failed exchange of the folders, every folder `<name>.old` went back into place, also the half-deleted rest of an earlier upgrade. It could replace a program that worked | `launcher/switch.c` does the exchange by renaming only. `setup.pending` names what this very exchange moves; older leftovers are put aside first. A kill after each single step, forth and back, and a held file in each part leave a complete version that starts. A person who starts PADOS after a killed setup gets the version before without another setup |
+| H2 | With one changed file, a PADOS that was running could be stopped by nobody: every way to stop led through the check. So it could be neither repaired nor removed. **The acceptance test hid this: it wrote the good file back before it stopped PADOS** | `launcher/halt.c` stops it without Python, Node.js or `pg_ctl`: the server is asked to end, other programs of this installation are ended, and the database gets the usual signal for an orderly shutdown. It works from the Start menu, the terminal, the setup and the uninstaller. The test leaves the file damaged until the setup repairs it |
+| H3 | On a clean CI computer NSIS was not there yet, so all tests of the setup were skipped, and the job stayed green | The tools are fetched first; `required_tests.py` fails the job when one of these tests was skipped or a file had none |
+| M1 | A left `setup.lock` stopped the next setup; failed deletions of the uninstaller were ignored | Both are handled; the uninstaller tries again, names what stayed, returns 2 and can be repeated. A later test run showed the same for an entry of the Start menu that was held; it is in the same loop now |
+| M2 | `pados down` said "stopped" and left the database running when the runtime was damaged | It stops the database by itself, or says that it still runs |
+| M3 | The second foreign library of the same name was not put aside, and nobody checked the folder after the exchange | Each gets a name of its own; the folder is checked in its place, and a bad result takes the exchange back |
+| M4 | The guard looked only for error windows that name the folder of the test. The window for a missing DLL names only the program | Such a window counts when the test had just started a program of that name which never got to work. Other runs are told apart by their folder, or because no such program was started here (`acceptance/popup_events.py`). One test shows a real window |
+| M5 | The evidence was not kept when the acceptance failed | It is written after every step and always uploaded |
+| M6 | Deleting an old folder went through a junction in it and deleted the files behind it | `launcher/links.c` takes away links first; if that fails, nothing is deleted |
+| Low | Search order for DLLs in the start program; an error while reading a folder counted as "nothing found"; the check had no limit; scripts (`.pth`, `.py`) beside Python were not looked at; new files were not written out before the old ones went; the limit of a start could end a healthy server | All changed, each with a test except the first two and the writing-out |
+| Own acceptance | A start that was ended at its limit was reported as ended while a `python.exe` of it still ran | See below |
+
+30 of the new tests fail on bbab76a and 4 end in an error there, because the file that they test did not exist. Tests that also pass there
+are the ones that hold a file for a moment (above), and checks of behaviour that was right before.
+
+### The process that was still there after the limit
+
+Two explanations were possible: the process was started outside the job, or the job had ended it and Windows was not done yet. The exit
+code tells them apart, because a job gives its own code (42) to every member that it ends. In 36 starts of the build bbab76a that were
+ended after 1 to 3 seconds, all 124 processes ended with 42. So none was outside the job. The child is also put into the job before
+its first instruction. In two of the 36 a process (`node.exe`;
+`python.exe` in the acceptance) was still there when the start program came back: it had waited for its own child only.
+
+A first fix waited until the job counted no more members. The test `test_the_limit_ends_the_whole_job_before_it_is_reported` showed that
+this is not enough: the job no longer counts a process that Windows is still taking away. Now the job takes no new member, the start
+program holds a handle of each one, ends the job and waits for every handle. The test uses a grandchild whose end takes long; it fails
+on bbab76a and with the first fix.
 
 ## Limits that stay
 
@@ -92,6 +128,10 @@ tried again for some seconds. That a scanner was the cause is an assumption.
 - The list finds damage. It is no protection against a program that runs under the same account and can rewrite the list.
 - The programs are not signed.
 - A copy that failed or was killed stays in `new-<build>` in the program folder. The same setup uses it again; it is not deleted by another
-  setup or by the uninstaller.
+  setup or by the uninstaller. The same is true for `old-<number>`: the rest of an earlier version that could not be deleted.
+- While an old and a new folder change their names, a power failure leaves a mixture. It is never started: the next start or setup first
+  puts the version before back.
+- A PADOS that is stopped with a damaged file is stopped without the question whether an update or a backup is running. An interrupted
+  update is taken back at the next start.
 
 ## Proof
