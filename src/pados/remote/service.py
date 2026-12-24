@@ -51,6 +51,7 @@ class RemoteAuthorityPorts(Protocol):
     ) -> str: ...
     def run_summaries(self, project_ids: Sequence[str]) -> list[dict[str, Any]]: ...
     def task_summaries(self, project_ids: Sequence[str]) -> list[dict[str, Any]]: ...
+    def project_names(self, project_ids: Sequence[str]) -> dict[str, str]: ...
     def run_summary(self, run_id: str) -> dict[str, Any] | None: ...
     def run_graph(self, run_id: str) -> dict[str, Any] | None: ...
     def presented_decision(self, approval_ref: str) -> PendingDecision | None: ...
@@ -68,7 +69,16 @@ FAILED_PROGRESS = frozenset({"FAILED", "BLOCKED", "STALE", "INCOMPLETE", "ITERAT
 DONE_PROGRESS = frozenset({"ACCEPTED", "VERIFIED"})
 
 
+BUCKETS = ("WAITING_APPROVAL", "FAILED", "STOPPED", "RUNNING", "COMPLETED", "CANCELLED")
+# A task loop: its own status says it, and one that needs a person is neither running nor failed.
+_LOOP_BUCKETS = {"COMPLETED": "COMPLETED", "CANCELLED": "CANCELLED", "PARTIALLY_COMPLETED": "FAILED",
+                 "FAILED_TERMINAL": "FAILED", "TIMED_OUT": "FAILED", "WAITING_HUMAN": "STOPPED", "PAUSED": "STOPPED",
+                 "FAILED_RECOVERABLE": "STOPPED", "BLOCKED": "STOPPED"}
+
+
 def bucket_for(summary: Mapping[str, Any]) -> str:
+    if summary.get("kind") == "TASK_LOOP":
+        return _LOOP_BUCKETS.get(str(summary.get("status")), "RUNNING")
     if summary.get("semantic_commit_status") != "COMMITTED" and (
         summary.get("status") == "HUMAN_REVIEW_REQUIRED"
         or summary.get("semantic_commit_status") == "ACCEPTED_PENDING_HUMAN_DECISION"
@@ -93,6 +103,7 @@ _SUMMARY_KEYS = (
     "started_at",
     "finished_at",
     "approval_ref",
+    "kind",
 )
 
 
@@ -104,6 +115,11 @@ def compact(summary: Mapping[str, Any]) -> dict[str, Any]:
         row["goal"] = goal[:197] + "..."
     row["bucket"] = bucket_for(summary)
     return row
+
+
+def _controllable(session: RemoteSession, summary: Mapping[str, Any]) -> dict[str, Any]:
+    """The compact row with the actions the server would accept from this actor now. The server checks again on each."""
+    return {**compact(summary), "controls": list(summary.get("controls") or []) if session.actor.may_control_jobs else []}
 
 
 def _ledger_view(body: Mapping[str, Any]) -> dict[str, Any]:
@@ -259,7 +275,7 @@ class RemoteOperationsService:
         row = self.ports.run_summary(run_id)
         if row is None or row.get("project_id") not in session.actor.projects:
             return None
-        return {**compact(row), "artifacts": list(row.get("artifacts") or [])}
+        return {**_controllable(session, row), "artifacts": list(row.get("artifacts") or [])}
 
     def _step_up_service(self) -> StepUpService:
         if self.step_up is None:
@@ -376,18 +392,20 @@ class RemoteOperationsService:
         )
 
     def attention(self, session: RemoteSession) -> dict[str, Any]:
-        rows = [compact(r) for r in self.ports.run_summaries(sorted(session.actor.projects))]
-        buckets: dict[str, list[dict[str, Any]]] = {
-            name: [] for name in ("WAITING_APPROVAL", "FAILED", "RUNNING", "COMPLETED")
-        }
+        project_ids = sorted(session.actor.projects)
+        rows = [_controllable(session, r) for r in self.ports.run_summaries(project_ids)]
+        buckets: dict[str, list[dict[str, Any]]] = {name: [] for name in BUCKETS}
         for row in rows:
             buckets[row["bucket"]].append(row)
         return {
-            "needs_attention": buckets["WAITING_APPROVAL"] + buckets["FAILED"],
+            "project_names": self.ports.project_names(project_ids),
+            "needs_attention": buckets["WAITING_APPROVAL"] + buckets["STOPPED"] + buckets["FAILED"],
             "running": buckets["RUNNING"],
             "waiting_approval": buckets["WAITING_APPROVAL"],
             "failed": buckets["FAILED"],
+            "stopped": buckets["STOPPED"],
             "completed": buckets["COMPLETED"],
+            "cancelled": buckets["CANCELLED"],
             "projection": "PADOS_READ_MODEL_NOT_AUTHORITY",
         }
 
@@ -401,8 +419,9 @@ class RemoteOperationsService:
         project_ids = sorted(session.actor.projects)
         return {
             "projects": project_ids,
+            "project_names": self.ports.project_names(project_ids),
             "tasks": self.ports.task_summaries(project_ids),
-            "runs": [compact(row) for row in self.ports.run_summaries(project_ids)],
+            "runs": [_controllable(session, row) for row in self.ports.run_summaries(project_ids)],
             "projection": "REBUILDABLE_PADOS_PROJECTION_NOT_AUTHORITY",
             "semantic_authority": "PADOS_HOME_BASE",
         }

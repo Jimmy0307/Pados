@@ -27,6 +27,7 @@ from pados.remote.deployment import RemoteDeploymentCheck, check_remote_deployme
 from pados.remote.jobs import RemoteJobController
 from pados.remote.ledger import IntentLedger
 from pados.remote.live import LiveRemotePorts
+from pados.remote.loop_control import LoopControlBackend
 from pados.remote.presence import WebAuthnPresenceVerifier
 from pados.identity.audit_store import audit_lifespan
 from pados.identity.sessions import IdentityService
@@ -37,32 +38,6 @@ from pados.remote.staging import StagingArea
 from pados.remote.step_up import PostgresStepUpStore, StepUpService
 from pados.state_proof import ObjectStore, StateProofService
 from pados.state_proof.service import build_proof_engine
-
-
-class _NoControlBackend:
-    """Product-loop runs are bounded and synchronous: pause/cancel are unsupported."""
-
-    supports_pause = False
-    supports_cancel = False
-
-    def __init__(self, ports: LiveRemotePorts) -> None:
-        self._ports = ports
-
-    def exists(self, run_id: str) -> bool:
-        return self._ports.run_summary(run_id) is not None
-
-    def is_terminal(self, run_id: str) -> bool:
-        row = self._ports.run_summary(run_id)
-        return bool(row and row.get("finished_at"))
-
-    def pause(self, run_id: str) -> bool:
-        return False
-
-    def resume(self, run_id: str) -> bool:
-        return False
-
-    def request_cancel(self, run_id: str) -> bool:
-        return False
 
 
 def _nodes(settings: Settings, projects: frozenset[str]) -> dict[str, Any]:
@@ -93,8 +68,12 @@ def build_remote_components(
         presentation_dir=config.ledger_path.parent / "decision-presentations",
     )
 
+    def workspace(project_id: str) -> Path | None:
+        # The operator's entry goes first; a project made in the Control Center needs none.
+        return config.workspace_for(project_id) or ports.project_folder(project_id)
+
     def semantic(project_id: str) -> dict[str, Any] | None:
-        if config.workspace_for(project_id) is None:
+        if workspace(project_id) is None:
             return None
         resolved = dict(gateway.resolve_project_context(project_id))
         resolved.setdefault("scope_version", gateway.semantic_context(project_id)["scope_version"])
@@ -115,10 +94,10 @@ def build_remote_components(
     service = RemoteOperationsService(
         registry=config.registry,
         reconstructor=RemoteContextReconstructor(
-            semantic_source=semantic, workspace_resolver=config.workspace_for
+            semantic_source=semantic, workspace_resolver=workspace
         ),
         staging=StagingArea(config.staging_root, scanner=build_scanner(config.malware_scanner), project_ceiling=ceiling),
-        jobs=RemoteJobController(_NoControlBackend(ports)),
+        jobs=RemoteJobController(LoopControlBackend(operational_engine, ports.run_summary)),
         ledger=IntentLedger(config.ledger_path),
         ports=ports,
         step_up=StepUpService(PostgresStepUpStore(operational_engine), presence_verifier(config)),

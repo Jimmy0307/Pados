@@ -278,7 +278,8 @@ def register_remote_routes(
     def jobs(actor: Actor = None, credential: Credential = None) -> dict[str, Any]:
         svc, session = session_for(actor, credential)
         view = svc.attention(session)
-        return {"jobs": view["running"] + view["waiting_approval"] + view["failed"] + view["completed"]}
+        return {"jobs": [row for name in ("running", "waiting_approval", "stopped", "failed", "completed", "cancelled")
+                         for row in view[name]]}
 
     @app.get(f"{PREFIX}/jobs/{{run_id}}")
     def job_detail(run_id: str, actor: Actor = None, credential: Credential = None) -> dict[str, Any]:

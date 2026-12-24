@@ -28,12 +28,15 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from pados.control import service as control_service
+from pados.control.product_errors import ProductControlError
+from pados.control.project_documents import resolve_project_root
 from pados.control.schemas import MAX_WORK_REQUEST_BODY_CHARS
 from pados.execution.context import canonical_hash
 from pados.enterprise.classification import DataClassification, parse_classification
 from pados.loop import acceptance as result_acceptance
 from pados.memory_desk import accepted_results
 from pados.product_loop.state import P6_19BStateGateway
+from pados.remote import live_tasks
 from pados.remote.approval import (
     PendingDecision,
     RemoteApprovalBinding,
@@ -42,6 +45,8 @@ from pados.remote.approval import (
 )
 from pados.remote.context import ReconstructedContext
 from pados.remote.intent import RemoteIntentEnvelope
+from pados.remote.loop_control import LOOP_PREFIX, loop_id_of
+from pados.work_management.common import ARCHIVED_PROJECT
 from pados.work_protocol.intake import capture_task_envelope, project_create_task_intent
 from pados.work_protocol.compatibility import parse_protocol
 from pados.work_protocol.models import RemoteIntent, TaskEnvelope, TaskPriority
@@ -137,6 +142,19 @@ class LiveRemotePorts:
             row["approval_ref"] = self._present(pending)
         return row
 
+    def _commits(self, candidate_ids: Sequence[str]) -> dict[str, str | None]:
+        """The accepted candidates among these whose acceptance is in the project state, with the receipt of the commit."""
+        operations = {result_acceptance.acceptance_operation_id(item): item for item in candidate_ids}
+        if not operations:
+            return {}
+        with self.gateway.proof_service._session() as session:
+            found = session.execute(
+                text("SELECT r.operation_id, r.id::text AS receipt_id FROM state_proof_results r "
+                     "JOIN state_proof_commits c ON c.result_id = r.id "
+                     "WHERE r.operation_id = ANY(:ops) AND r.attempt = 1 AND c.status = 'COMMITTED'"),
+                {"ops": list(operations)}).mappings().all()
+        return {operations[str(row["operation_id"])]: row["receipt_id"] for row in found}
+
     def _candidate_summary(self, row: dict[str, Any]) -> dict[str, Any]:
         candidate = json.loads(row["candidate_json"]) if isinstance(row["candidate_json"], str) else row["candidate_json"]
         commit = None
@@ -167,7 +185,7 @@ class LiveRemotePorts:
             "kind": "RESULT_CANDIDATE",
             "project_id": str(row["project_ref"]),
             "task_id": str(row["task_id"]),
-            "goal": f"Result for {row['task_id']}",
+            "goal": live_tasks.words(row["title"], row["classification"]),
             "status": status,
             "progress_status": progress,
             "semantic_commit_status": semantic,
@@ -183,6 +201,16 @@ class LiveRemotePorts:
             ],
         }
 
+    @staticmethod
+    def _candidate(session: Session, candidate_id: str) -> dict[str, Any] | None:
+        """The candidate with the title of the request it answers: a person knows that, not the task's id."""
+        row = result_acceptance.candidate_row(session, candidate_id=candidate_id)
+        if row is None:
+            return None
+        title = session.execute(text("SELECT title FROM control_work_requests WHERE id = :id"),
+                                {"id": row["request_id"]}).scalar_one_or_none()
+        return {**row, "title": title}
+
     def _candidate_rows(self, project_ids: Sequence[str]) -> list[dict[str, Any]]:
         with Session(self.operational_engine) as session:
             ids = session.execute(
@@ -192,7 +220,7 @@ class LiveRemotePorts:
                 ),
                 {"ids": list(project_ids), "limit": _MAX_RUNS},
             ).scalars().all()
-            rows = [result_acceptance.candidate_row(session, candidate_id=str(item)) for item in ids]
+            rows = [self._candidate(session, str(item)) for item in ids]
         return [self._candidate_summary(row) for row in rows if row is not None]
 
     def run_summaries(self, project_ids: Sequence[str]) -> list[dict[str, Any]]:
@@ -208,13 +236,19 @@ class LiveRemotePorts:
                 {"ids": list(project_ids), "limit": _MAX_RUNS},
             ).mappings().all()
         out = [self._summary(str(r["run_id"]), str(r["scope_id"])) for r in rows]
-        return candidates + [row for row in out if row is not None]
+        with Session(self.operational_engine) as session:
+            loops = live_tasks.runs(session, project_ids, _MAX_RUNS)
+        return candidates + loops + [row for row in out if row is not None]
 
     def run_summary(self, run_id: str) -> dict[str, Any] | None:
         if run_id.startswith(CANDIDATE_PREFIX):
             with Session(self.operational_engine) as session:
-                row = result_acceptance.candidate_row(session, candidate_id=run_id)
+                row = self._candidate(session, run_id)
             return None if row is None else self._candidate_summary(row)
+        if run_id.startswith(LOOP_PREFIX):
+            loop_id = loop_id_of(run_id)
+            with Session(self.operational_engine) as session:
+                return None if loop_id is None else live_tasks.run(session, loop_id)
         scope = self.gateway.read_run_scope(run_id)
         return None if scope is None else self._summary(run_id, scope)
 
@@ -284,19 +318,41 @@ class LiveRemotePorts:
                             "goal_id": goal.goal_id,
                             "title": goal.title,
                             "objective": goal.objective,
-                            "state": goal.state.value,
                             "required_capabilities": list(goal.required_capabilities),
                             "dependencies": list(goal.dependencies),
                         }
                         for goal in task.normalized_goals
                     ],
-                    "assignments": [],
-                    "artifacts": [],
-                    "evidence": [],
-                    "receipts": [],
                 }
             )
-        return summaries
+        return self._with_progress(summaries)
+
+    def _with_progress(self, summaries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Add what became of every sent task (``live_tasks.progress``)."""
+        levels = {row["request_id"]: row["classification"] for row in summaries}
+        with Session(self.operational_engine) as session:
+            found = live_tasks.loops_of(session, list(levels))
+            accepted = [str(row["candidate_id"]) for row in found[1].values() if row["decision"] == "APPROVE"]
+            progress = live_tasks.progress(session, levels, self._commits(accepted), found)
+        return [{**row, **progress[row["request_id"]]} for row in summaries]
+
+    def project_names(self, project_ids: Sequence[str]) -> dict[str, str]:
+        with Session(self.operational_engine) as session:
+            rows = session.execute(text("SELECT id::text AS id, name FROM projects WHERE id::text = ANY(:ids)"),
+                                   {"ids": list(project_ids)}).mappings().all()
+        return {str(row["id"]): str(row["name"]) for row in rows}
+
+    def project_folder(self, project_id: str) -> Path | None:
+        """The folder registered for a project that is not archived; None when it has none that exists."""
+        with Session(self.operational_engine) as session:
+            root = session.execute(text("SELECT root_path FROM projects WHERE id::text = :id AND status <> :archived"),
+                                   {"id": project_id, "archived": ARCHIVED_PROJECT}).scalar_one_or_none()
+        if not root:
+            return None
+        try:
+            return resolve_project_root(str(root), "").path
+        except ProductControlError:
+            return None
 
     def run_graph(self, run_id: str) -> dict[str, Any] | None:
         """Rebuild the full lineage projection for a result candidate from authority."""
