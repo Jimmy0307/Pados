@@ -9,7 +9,7 @@ export type FactoryCheck = { name: string; argv: string[]; timeout_seconds: numb
 export type FactoryTaskPlan = { task_id: string; objective: string; depends_on: string[]; paths: string[]; checks: string[]; risk: string; worker: string; reviewer?: string };
 export type FactoryPlan = { goal: string; repository: string; base: string; classification: string; max_repairs: number; max_agent_calls: number; checks: FactoryCheck[]; tasks: FactoryTaskPlan[] };
 export type FactoryDraft = {
-  id: string; status: string; code?: string; project_id?: string; revision?: number; written_by?: "PERSON" | "MODEL"; model?: string | null; created_at?: string; changed_at?: string;
+  id: string; status: string; code?: string; project_id?: string; revision?: number; written_by?: "PERSON" | "MODEL" | "ISSUE"; model?: string | null; created_at?: string; changed_at?: string;
   run_id?: string | null; refusal?: string | null; command?: string | null; plan?: FactoryPlan;
 };
 export type FactoryFinding = { severity: string; file: string; problem: string };
@@ -21,7 +21,7 @@ export type FactoryTaskState = FactoryTaskPlan & { status: string; attempts: num
 export type FactoryNext = { code: string; reason?: string; actions: string[]; commands: string[] };
 export type FactoryRunPage = Omit<FactoryRunDetail, "tasks"> & {
   tasks: FactoryTaskState[]; receipts: FactoryReceipt[]; skills?: Array<{ name: string; sha256: string }>; plan_digest: string; base: string; limits: { max_agent_calls: number; max_attempts_per_task: number };
-  wanted: string; refusal: string | null; drive: string | null; next: FactoryNext; pull_request: { url: string; repository: string; branch: string; commit: string } | null;
+  started_from?: "ISSUE" | null; wanted: string; refusal: string | null; drive: string | null; next: FactoryNext; pull_request: { url: string; repository: string; branch: string; commit: string } | null;
 };
 export type FactoryDiff = { files: string[]; commit: string; tree: string; characters: number; truncated: boolean; withheld: string | null; sha256: string; text: string };
 export type RunAnswer = { run: FactoryRunPage; supervisor: string };
@@ -44,6 +44,9 @@ export const writeDraft = (auth: ControlAuth, projectId: string, goal: string, u
 export const editDraft = (auth: ControlAuth, draftId: string, body: PlanEdit, revision: number, f?: Fetcher): Promise<{ draft: FactoryDraft }> => post(auth, `${draftPath(draftId)}/edit`, { ...body, revision }, f);
 export const submitDraft = (auth: ControlAuth, draftId: string, revision: number, f?: Fetcher): Promise<{ draft: FactoryDraft }> => post(auth, `${draftPath(draftId)}/submit`, { revision }, f);
 export const deleteDraft = (auth: ControlAuth, draftId: string, revision: number, f?: Fetcher): Promise<unknown> => post(auth, `${draftPath(draftId)}/delete`, { revision }, f);
+
+/** Reading an issue uses the person's own sign-in at GitHub, so a terminal does it. */
+export const issueCommand = (projectId: string): string => `pados factory issue NUMBER --project ${projectId}`;
 
 /** The lists of a plan as the person edits them: one entry per line. */
 export type CheckForm = { key: string; name: string; argv: string; timeout: string };

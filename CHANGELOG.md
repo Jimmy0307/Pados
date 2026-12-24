@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Small gaps closed
+
+- **Changed:** a computer whose last check is too old is shown as **Not known** on the overview and in the Remote console, no longer as
+  online with an extra tag. Its load is left out and its models count as not verified. Work was never sent on the word of an old check.
+- `pados machine allow NAME` and `pados machine disallow NAME`: the permission to sign in to a registered computer, without writing
+  `machine_credential_policy.json` by hand. It shows the address, host key, account and credential reference, asks for typed words at
+  a terminal, and ends when one of them changes. `machine add`, `machine test` and `machine remove` now say what to do next.
+- `pados factory issue NUMBER`: a plan draft of the development factory from one GitHub issue of the project. The issue's text is quoted
+  as somebody else's, cut to a size and cleaned of invisible characters; the task's placeholder must be replaced, and a
+  person approves the plan as before. The approval, each decision, the pull request's confirmation and the run say that the plan came from an issue.
+  Tested with a stand-in for `gh`, not against GitHub (NOT_LIVE_VALIDATED).
+- The security documents say what is true now: https to other computers is required, and pinned for devices
+  added with a join code (`pados node list` names the others), an old check is not shown as online, and
+  Windows Hello is a key that accepts results but not a way to sign in.
+
 ### Drawings (DXF)
 
 - **Import a DXF drawing** into a project. Its texts, attributes, overridden dimensions and the names of its layers and blocks are found by the

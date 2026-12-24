@@ -15,7 +15,7 @@ from typer.testing import CliRunner
 from pados.cli import node as command
 from pados.compute_node.config import is_private_host, private_http_url, validate_bind
 from pados.compute_node.credentials import NodeCredentialStore, NodeSecretResolver
-from pados.compute_node.device_registry import DeviceError, load_registry, registry_path
+from pados.compute_node.device_registry import DeviceError, change_registry, load_registry, registry_path, with_node
 from pados.compute_node.enrolment import (
     add_device,
     authorize_device,
@@ -104,6 +104,7 @@ def test_the_commands_do_the_same_and_only_a_person_authorizes(device: Device, s
     assert done.exit_code == 0, done.output
     listed = json.loads(CLI.invoke(command.node_app, ["list"]).stdout)["devices"][0]
     assert listed["authorized"] is True and listed["projects"] == [PROJECT_A] and listed["last_seen"]
+    assert listed["certificate"] == "PINNED"
     assert CLI.invoke(command.node_app, ["revoke", node_id]).exit_code == 0
     assert CLI.invoke(command.node_app, ["remove", node_id]).exit_code == 0
     assert "DEVICE_NOT_REGISTERED" in CLI.invoke(command.node_app, ["remove", node_id]).output
@@ -153,6 +154,17 @@ def test_plain_http_is_for_this_computer_only() -> None:
     node_http("http://127.0.0.1:8765").close()
     with pytest.raises(TransportRefused, match="NODE_TRANSPORT_NOT_ENCRYPTED"):
         node_http("http://192.168.1.20:8765")
+
+
+@pytest.mark.parametrize(("endpoint", "says"), [
+    ("https://192.168.1.20:8765", "NOT_PINNED: any certificate that this computer's system trusts is accepted"),
+    ("http://127.0.0.1:8765", "NONE: plain http"), ("http://192.168.1.20:8765", "NONE: plain http")])
+def test_the_list_names_a_device_without_a_pinned_certificate(settings: Settings, endpoint: str, says: str) -> None:
+    """Such a registration was written by hand: a join code always brings the certificate."""
+    node = NodeRegistration(node_id="lcn-" + "a" * 20, endpoint=endpoint, auth_ref="secretref://env/PADOS_NODE_KEY")
+    change_registry(registry_path(settings), lambda now: with_node(now, node))
+    [listed] = json.loads(CLI.invoke(command.node_app, ["list"]).stdout)["devices"]
+    assert listed["certificate"] == says
 
 
 def test_an_old_plain_registration_is_reported_and_sends_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

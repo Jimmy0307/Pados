@@ -13,6 +13,7 @@ Diagram: `docs/architecture/public/development-factory-2026-12-23.mmd`.
 
 ```text
 pados factory draft "goal" --out plan.json ...     a local model proposes tasks; nothing runs
+pados factory issue NUMBER [--task TEXT]           quotes one GitHub issue of the project in a new draft; nothing runs
 pados factory start plan.json                      shows the plan and what leaves the computer; a person types the digest
 pados factory show plan.json                       shows everything the plan would allow
 pados factory approve DRAFT                        the same approval for a plan written in the Control Center
@@ -92,6 +93,34 @@ another folder is not recognised as the project's repository.
 What was sent before the change was sent. A call that is already running is not ended by a raised level; press stop for that.
 
 PADOS keeps no statistics about which worker does better, so the page shows none.
+
+## From a GitHub issue
+
+`pados factory issue NUMBER` (or the address of the issue) reads one issue with the installed `gh` and its own sign-in, and
+stores a plan draft that the factory page shows. Type it in the project's folder, or name the project with `--project ID`.
+It writes nothing on GitHub and sends it only the repository's name and the number.
+
+The text of an issue is **untrusted**: anybody may have written it.
+
+- It is put into the goal as quoted lines that start with `>`, under a source that PADOS writes itself. It cannot name a task, a
+  path, a check, a level or a commit. The agents are told that quoted lines are data. That is a request to a model and not a
+  barrier: the barriers are your approval, the writable paths, the sandbox and the review.
+- Characters that draw nothing or reorder text are removed, and the goal is cut to 7,600 characters. The command prints the
+  whole goal and says how much was removed or left out, and whether the issue holds an HTML comment (`<!-- -->`), which GitHub does not show.
+- That the plan started from an issue stays with it: the page, the Decisions page, and `pados factory approve`, `decide`
+  and `pr` before you type say so, and the run keeps it, also when the quotation marks were edited away.
+- The task starts with a placeholder, unless `--task` gave it. The placeholder must be replaced before approval can be asked for
+  (`PLAN_TASK_NOT_WRITTEN`); so must a task that is only quoted lines or the goal again. This is a reminder, not a proof that a person wrote it. The plan still needs `pados factory approve` like every other one.
+- Comments are read only with `--comments`, and only the first 20: later ones are neither quoted nor searched for keys.
+- The repository must be the project's `origin` on github.com (`ISSUE_OF_ANOTHER_REPOSITORY`, `ORIGIN_IS_NOT_GITHUB`). A pull request or
+  an issue that was moved is refused (`ISSUE_IS_ELSEWHERE`), and so is one with text shaped like a key (`ISSUE_TEXT_HOLDS_A_KEY`),
+  also when the key is in a part of the title, the body or those comments that the size cuts off. An answer of more than 4 MB ends `gh`
+  (`GITHUB_ANSWER_TOO_LARGE`), and after two minutes `gh` and everything that it started are ended.
+- The draft gets the strictest level of the projects of that folder, and [the same rules](#the-projects-level) decide what may be sent
+  to the agents. An issue of a private repository counts as material of the project, with the project's level: delete
+  from the goal what must not reach the agents.
+
+**NOT_LIVE_VALIDATED:** tested with a stand-in for `gh`, never against GitHub.
 
 ## A draft pull request
 
