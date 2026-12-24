@@ -343,8 +343,9 @@ of the development factory, moved to `pados.execution.app_container`.
 
 **The model of search by meaning runs in a worker (2026-12-24, DI-1).** Before, it ran inside the server. It gets the pinned model
 files and texts, and an environment without the user's settings. The kernel limits its memory, a text without an answer within
-60 seconds ends it, and it ends with PADOS. It starts again with the next text, but after three failures within ten minutes search
-goes on by words for a while. On Linux a system-call filter denies new sockets. On Windows connections are refused only inside
+60 seconds ends it (a start has up to 10 minutes), and it ends with PADOS. It answers one request at a time by number; any other line ends it, and PADOS waits for
+no pipe that it holds. It starts again with the next text, but after three failures within ten minutes search
+goes on by words for a while. On Linux a system-call filter denies new sockets and new processes. On Windows connections are refused only inside
 Python, and it can read what the user can read: native code of ONNX Runtime that a text takes over could still connect.
 Status: OPEN (medium) for Windows. An AppContainer is possible with the same code but needs readable copies of the engine and of
 the model (some 0.4 GB), and long-lived processes in it are not tested.

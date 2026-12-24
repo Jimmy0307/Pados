@@ -90,11 +90,9 @@ What remains:
   file, the pin and the input are read only afterwards.
 - `RLIMIT_AS` bounds address space, not resident memory, so the watchdog stays the `max_ram_mb` bound. As on
   Windows, an allocation refused inside native code is a closed code that does not name the cap.
-- `RLIMIT_AS` applies to each process, and the worker may still `fork`. The cap therefore does not bound a tree,
-  and a child bypasses it until the watchdog, which sums the whole tree, kills everything. A child inherits the
-  socket filter. Kill on close also signals the worker's whole process group, which reaches re-parented
-  children. A double-forked process that leaves the group is not reached. Denying `fork`/`clone` would also
-  forbid the engine's threads, so this is left to a cgroup (see Headroom).
+- `RLIMIT_AS` applies to each process, so it bounds the worker only because the filter refuses it every new process
+  (2026-12-25): `fork`, `vfork` and a `clone` that is not a thread fail with `EPERM`, `clone3` with `ENOSYS`, after which the
+  C library uses `clone`. Before, a process that forked twice left the group, lived on and held the pipes of PADOS open.
 - The filter is a denylist for the network-reaching calls named above. The filesystem is not confined, so the
   worker can write anything its user can (Landlock is the proposed next step).
 
@@ -188,7 +186,8 @@ Runtime. The change was asked for with this row of the completion matrix (S-21);
 | --- | --- |
 | Start | with the first text; the model's hashes are checked in the worker, and the bytes that are hashed are loaded |
 | Memory | ended above 1536 MiB of memory in use; on Windows the kernel refuses more than 2048 MiB; not started when less than 1536 MiB is free |
-| Answer | within 60 seconds, or the process is ended |
+| Answer | within 60 seconds, handing the text over included, or the process is ended; a start may take up to 10 minutes, because it reads and hashes the model |
+| Talk | one numbered request, one answer with its number; anything else that the process says ends it and is not kept |
 | Waiting | at most 8 questions and 8 blocks of passages; the next one is told `busy` and search uses words |
 | Idle | ends after 5 minutes without a text |
 | Failures | after 3 within 10 minutes it is not started until the first of them is 10 minutes old |

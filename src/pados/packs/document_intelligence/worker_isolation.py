@@ -19,8 +19,9 @@ headroom constants and what remains an owner decision.
   installs a seccomp filter (``PR_SET_NO_NEW_PRIVS`` + ``SECCOMP_MODE_FILTER``, a fixed BPF program; no
   libseccomp) that makes ``socket()`` fail with ``EACCES`` for every address family and ``io_uring_setup`` fail
   with ``ENOSYS`` (an io_uring could open sockets without the syscall), and refuses ``ptrace``,
-  ``process_vm_readv/writev`` and ``pidfd_open/getfd`` (no borrowing another process's sockets). Threads and
-  children inherit it. A
+  ``process_vm_readv/writev`` and ``pidfd_open/getfd`` (no borrowing another process's sockets). ``fork``, ``vfork`` and a
+  ``clone`` that is not a thread fail with ``EPERM`` (``clone3`` with ``ENOSYS``): the worker starts no process, so
+  none is left behind outside its group. Threads inherit all of it. A
   foreign-architecture or x32 system call kills the process. No Python code runs between fork and exec in the
   parent (no ``preexec_fn``). After READY the parent re-reads ``/proc/<pid>`` to confirm the address-space limit
   and the filter from outside.
@@ -94,16 +95,21 @@ _SECCOMP_MODE_FILTER: Final = 2
 _BPF_LD_W_ABS: Final = 0x20
 _BPF_JEQ_K: Final = 0x15
 _BPF_JGE_K: Final = 0x35
+_BPF_JSET_K: Final = 0x45
 _BPF_RET_K: Final = 0x06
 _RET_ALLOW: Final = 0x7FFF0000
 _RET_ERRNO: Final = 0x00050000
 _RET_KILL_PROCESS: Final = 0x80000000
 _X32_SYSCALL_BIT: Final = 0x40000000
 _NR_IO_URING_SETUP: Final = 425  # the same number on x86_64 and aarch64
+_NR_CLONE3: Final = 435
 _NR_PIDFD_OPEN: Final = 434
 _NR_PIDFD_GETFD: Final = 438
 _ARCHES: Final = {"x86_64": (0xC000003E, 41), "aarch64": (0xC00000B7, 198)}  # (AUDIT_ARCH_*, __NR_socket)
 # Reaching another process's sockets: ptrace, process_vm_readv / process_vm_writev (per arch), pidfd_open/getfd.
+_CLONE_THREAD: Final = 0x00010000
+_CLONE: Final = {"x86_64": 56, "aarch64": 220}
+_FORK_CALLS: Final = {"x86_64": (57, 58), "aarch64": ()}  # fork, vfork; aarch64 has only clone
 _FOREIGN_PROCESS_CALLS: Final = {"x86_64": (101, 310, 311), "aarch64": (117, 270, 271)}
 
 
@@ -138,9 +144,14 @@ def seccomp_program(machine: str) -> list[tuple[int, int, int, int]]:
     if machine == "x86_64":
         rows += [(_BPF_JGE_K, 0, 1, _X32_SYSCALL_BIT), (_BPF_RET_K, 0, 0, _RET_KILL_PROCESS)]
     denials = [(socket_nr, errno.EACCES), (_NR_IO_URING_SETUP, errno.ENOSYS),
+               (_NR_CLONE3, errno.ENOSYS),  # it hides its flags; the C library then uses clone
+               *((nr, errno.EPERM) for nr in _FORK_CALLS[machine]),
                *((nr, errno.EPERM) for nr in (*_FOREIGN_PROCESS_CALLS[machine], _NR_PIDFD_OPEN, _NR_PIDFD_GETFD))]
     for nr, code in denials:
         rows += [(_BPF_JEQ_K, 0, 1, nr), (_BPF_RET_K, 0, 0, _RET_ERRNO | code)]
+    # A new thread may start, a new process may not: nothing of a worker outlives it. The flags are argument 0 (low half).
+    rows += [(_BPF_JEQ_K, 0, 3, _CLONE[machine]), (_BPF_LD_W_ABS, 0, 0, 16), (_BPF_JSET_K, 1, 0, _CLONE_THREAD),
+             (_BPF_RET_K, 0, 0, _RET_ERRNO | errno.EPERM)]
     return [*rows, (_BPF_RET_K, 0, 0, _RET_ALLOW)]
 
 

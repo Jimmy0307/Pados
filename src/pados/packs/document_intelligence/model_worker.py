@@ -45,7 +45,6 @@ import errno
 import itertools
 import json
 import os
-import queue
 import signal
 import subprocess
 import sys
@@ -61,6 +60,7 @@ from typing import IO, Any, Final
 from pados.packs.document_intelligence.local_models import LocalModelError
 from pados.packs.document_intelligence.materialize import MaterializeError, discard, materialize_verified
 from pados.packs.document_intelligence.model_pin import ModelPin, ModelRole
+from pados.packs.document_intelligence.worker_pipe import WorkerPipe
 from pados.packs.document_intelligence.worker_isolation import (
     CREATE_SUSPENDED,
     ISOLATION_FAILED,
@@ -263,13 +263,13 @@ def _end_with(parent: int) -> None:
 
 
 def worker_main(argv: list[str]) -> int:
-    """``python -I -m <this module> <pin.json> <model dir> <engine> <engine folder or -> <its digest or -> <isolation>``."""
-    parent = os.getppid()
-    if len(argv) != 6 or not _enter_isolation(argv[5]):
-        _reply(sys.stdout, {"ok": False, "code": ISOLATION_FAILED})
+    """``python -I -m <this module> <pin.json> <model dir> <engine> <engine folder or -> <its digest or -> <isolation>
+    <pid of PADOS>``. Every answer carries the number of its request; what is said at the start carries 0."""
+    if len(argv) != 7 or not argv[6].isdigit() or not _enter_isolation(argv[5]):
+        _reply(sys.stdout, {"n": 0, "ok": False, "code": ISOLATION_FAILED})
         return 4
     if sys.platform != "win32":  # after the filter, which has to be installed by a single thread
-        threading.Thread(target=_end_with, args=(parent,), daemon=True).start()
+        threading.Thread(target=_end_with, args=(int(argv[6]),), daemon=True).start()
     _deny_network()
     pin = ModelPin.model_validate_json(Path(argv[0]).read_text(encoding="utf-8"))
     directory = Path(argv[1])
@@ -277,21 +277,21 @@ def worker_main(argv: list[str]) -> int:
     from pados.packs.document_intelligence.model_pin import verify_model_dir
 
     if engine not in ENGINES or (engine not in HASHES_WHAT_IT_LOADS and verify_model_dir(pin, directory) is not None):
-        _reply(sys.stdout, {"ok": False, "code": "MODEL_WORKER_IDENTITY_REFUSED"})
+        _reply(sys.stdout, {"n": 0, "ok": False, "code": "MODEL_WORKER_IDENTITY_REFUSED"})
         return 2
     try:
         backend = _load(WorkerEngine(engine, bundle), pin, directory)
     except MemoryError:
-        _reply(sys.stdout, {"ok": False, "code": MEMORY_REFUSED})
+        _reply(sys.stdout, {"n": 0, "ok": False, "code": MEMORY_REFUSED})
         return 5
     except LocalModelError as exc:
-        _reply(sys.stdout, {"ok": False, "code": exc.code})
+        _reply(sys.stdout, {"n": 0, "ok": False, "code": exc.code})
         return 3
     except Exception:  # noqa: BLE001 - closed code, no engine text
-        _reply(sys.stdout, {"ok": False, "code": "LOCAL_MODEL_FAILED"})
+        _reply(sys.stdout, {"n": 0, "ok": False, "code": "LOCAL_MODEL_FAILED"})
         return 3
-    _reply(sys.stdout, {"ok": True, "result": {"status": "READY", "pid": os.getpid()}})
-    for line in sys.stdin:
+    _reply(sys.stdout, {"n": 0, "ok": True, "result": {"status": "READY", "pid": os.getpid()}})
+    for number, line in enumerate(sys.stdin, start=1):
         try:
             request = json.loads(line)
             texts = [str(text) for text in request["texts"]]
@@ -305,12 +305,12 @@ def worker_main(argv: list[str]) -> int:
                 raise ValueError
         except MemoryError:  # the kernel cap refused an allocation: report it, then exit (state is suspect)
             _hold.clear()
-            _reply(sys.stdout, {"ok": False, "code": MEMORY_REFUSED})
+            _reply(sys.stdout, {"n": number, "ok": False, "code": MEMORY_REFUSED})
             return 5
         except Exception:  # noqa: BLE001 - closed code, no input or engine text
-            _reply(sys.stdout, {"ok": False, "code": "LOCAL_MODEL_FAILED"})
+            _reply(sys.stdout, {"n": number, "ok": False, "code": "LOCAL_MODEL_FAILED"})
             continue
-        _reply(sys.stdout, {"ok": True, "result": result})
+        _reply(sys.stdout, {"n": number, "ok": True, "result": result})
     return 0
 
 
@@ -342,8 +342,9 @@ class SubprocessModelBackend:
         longest = max(0.5, pin.timeout_seconds * 0.9)  # before the deadline of the engine that waits for the answer
         self.deadline = longest if deadline is None else min(deadline, longest)
         self._scratch = scratch
-        self._process: subprocess.Popen[str] | None = None
-        self._lines: queue.Queue[str | None] = queue.Queue()
+        self._process: subprocess.Popen[bytes] | None = None
+        self._pipe: WorkerPipe | None = None
+        self._number = 0  # of the last request of this worker
         self._copy: Path | None = None
         self._killed_for: str | None = None
         self._computing, self._settled = threading.Event(), threading.Event()
@@ -352,7 +353,7 @@ class SubprocessModelBackend:
         self._start()  # eagerly: the engine's factory call runs under its (longer) load deadline
 
     def _state(self) -> dict[str, Any]:
-        self._holder: dict[str, Any] = {"process": None, "copy": None, "job": None}
+        self._holder: dict[str, Any] = {"process": None, "pipe": None, "copy": None, "job": None}
         return self._holder
 
     @staticmethod
@@ -362,6 +363,8 @@ class SubprocessModelBackend:
             _kill(process)
         if holder.get("job") is not None:
             holder["job"].close()
+        if holder.get("pipe") is not None:
+            holder["pipe"].close()
         if holder.get("copy") is not None:
             discard(holder["copy"])
             _pin_file(holder["copy"]).unlink(missing_ok=True)
@@ -404,12 +407,7 @@ class SubprocessModelBackend:
             raise
 
     def _launch(self, copy: Path) -> None:
-        pin_file = _pin_file(copy)
-        pin_file.write_text(self.pin.model_dump_json(by_alias=True), encoding="utf-8")
-        address_space = self.address_space
-        model = self.source if self.engine.kind in HASHES_WHAT_IT_LOADS else copy
-        argv = [sys.executable, "-I", "-m", "pados.packs.document_intelligence.model_worker", str(pin_file),
-                str(model), *self.engine.arguments(), "off" if address_space is None else str(address_space)]
+        _pin_file(copy).write_text(self.pin.model_dump_json(by_alias=True), encoding="utf-8")
         options: dict[str, Any] = {}
         if sys.platform == "win32":
             options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
@@ -421,27 +419,34 @@ class SubprocessModelBackend:
         else:
             options["start_new_session"] = True  # no preexec_fn: the worker applies its limits itself
         try:
-            self._process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                             stderr=subprocess.DEVNULL, env=_worker_environment(self.pin.threads),
-                                             cwd=str(copy), text=True, encoding="utf-8", bufsize=1, **options)
+            process = subprocess.Popen(self._command(copy), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                       stderr=subprocess.DEVNULL, env=_worker_environment(self.pin.threads),
+                                       cwd=str(copy), bufsize=0, **options)
         except OSError:
             raise LocalModelError("MODEL_WORKER_START_FAILED") from None
-        self._holder["process"] = self._process
+        assert process.stdin is not None and process.stdout is not None
+        self._process, self._number = process, 0
+        self._holder["process"] = process
         if self._job is not None:
-            self._isolated(partial(_enter_job, self._job, self._process.pid))
-        self._lines = queue.Queue()
+            self._isolated(partial(_enter_job, self._job, process.pid))
         self._settled.clear()
         self._computing.set()
-        threading.Thread(target=self._read, args=(self._process.stdout, self._lines), daemon=True,
-                         name=f"pados-model-worker-reader-{self.pin.pin_id}").start()
-        threading.Thread(target=self._watch, args=(self._process,), daemon=True,
+        self._pipe = WorkerPipe(process.stdin, process.stdout, self.pin.pin_id, MAX_LINE_BYTES, partial(self._break, process))
+        self._holder["pipe"] = self._pipe
+        threading.Thread(target=self._watch, args=(process,), daemon=True,
                          name=f"pados-model-worker-watchdog-{self.pin.pin_id}").start()
-        ready = self._receive(max(self.deadline, self.pin.timeout_seconds * 5))
+        ready = self._receive(None, max(self.deadline, self.pin.timeout_seconds * 5))
         if not (isinstance(ready, dict) and ready.get("status") == "READY" and isinstance(ready.get("pid"), int)):
             raise LocalModelError("MODEL_WORKER_START_FAILED")
         self._isolated(partial(self._confirm_isolation, ready["pid"]))
         self._settled.set()
         self._computing.clear()
+
+    def _command(self, copy: Path) -> list[str]:
+        address_space = self.address_space
+        model = self.source if self.engine.kind in HASHES_WHAT_IT_LOADS else copy
+        return [sys.executable, "-I", "-m", "pados.packs.document_intelligence.model_worker", str(_pin_file(copy)), str(model),
+                *self.engine.arguments(), "off" if address_space is None else str(address_space), str(os.getpid())]
 
     def _isolated(self, step: Any) -> Any:
         """Run an isolation step; any failure closes the worker and is ``MODEL_WORKER_ISOLATION_FAILED``."""
@@ -474,19 +479,13 @@ class SubprocessModelBackend:
         elif interpreter != process.pid or linux_isolation_observed(process.pid) != (self.address_space, "2"):
             raise IsolationError("LINUX_LIMITS_NOT_OBSERVED")
 
-    @staticmethod
-    def _read(stream: IO[str] | None, sink: queue.Queue[str | None]) -> None:
-        if stream is None:
-            sink.put(None)
-            return
-        while True:
-            line = stream.readline(MAX_LINE_BYTES + 1)
-            if not line:
-                sink.put(None)
-                return
-            sink.put(line)
+    def _break(self, process: subprocess.Popen[bytes], reason: str) -> None:
+        """End a worker that does not keep to its limits. Its next answer is the reason."""
+        if process is self._process:
+            self._killed_for = reason
+        _kill(process)
 
-    def _watch(self, process: subprocess.Popen[str]) -> None:
+    def _watch(self, process: subprocess.Popen[bytes]) -> None:
         import psutil
 
         limit = self.pin.max_ram_mb * 1024 * 1024
@@ -499,8 +498,7 @@ class SubprocessModelBackend:
                 if turn % _TREE_EVERY == 0 or not self._settled.is_set():
                     members = handle.children(recursive=True)
                 if _rss(handle, members) > limit:
-                    self._killed_for = "MODEL_WORKER_MEMORY_LIMIT"
-                    _kill(process)
+                    self._break(process, "MODEL_WORKER_MEMORY_LIMIT")
                     return
                 if self._computing.is_set():
                     time.sleep(WATCHDOG_INTERVAL)
@@ -509,25 +507,25 @@ class SubprocessModelBackend:
         except (psutil.Error, OSError):
             return
 
-    def _receive(self, deadline: float) -> Any:
+    def _receive(self, request: bytes | None, seconds: float) -> Any:
+        """The answer to ``request``; ``seconds`` also covers handing it over."""
+        assert self._pipe is not None
         try:
-            line = self._lines.get(timeout=deadline)
-        except queue.Empty:
+            line = self._pipe.ask(request, time.monotonic() + seconds)
+        except TimeoutError:
             self._killed_for = "LOCAL_MODEL_TIMEOUT"
             self.close()
             raise LocalModelError("LOCAL_MODEL_TIMEOUT", retryable=True) from None
-        if line is None:
+        if not line:
             code = self._killed_for or "MODEL_WORKER_EXITED"
             self.close()
             raise LocalModelError(code)
-        if len(line) > MAX_LINE_BYTES:
-            self.close()
-            raise LocalModelError("MODEL_WORKER_OUTPUT_TOO_LARGE")
         try:
             reply = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             reply = None
-        if not isinstance(reply, dict) or reply.get("ok") not in (True, False):
+        if (not isinstance(reply, dict) or not isinstance(reply.get("ok"), bool) or type(reply.get("n")) is not int
+                or reply["n"] != self._number):
             self.close()
             raise LocalModelError("MODEL_WORKER_PROTOCOL_INVALID")
         if reply["ok"] is not True:
@@ -542,20 +540,13 @@ class SubprocessModelBackend:
             self.close()
             self._killed_for = None
             self._start()
-        line = json.dumps(request, separators=(",", ":"))
+        line = json.dumps(request, separators=(",", ":")).encode("ascii") + b"\n"
         if len(line) > MAX_LINE_BYTES:
             raise LocalModelError("LOCAL_MODEL_INPUT_TOO_LARGE")
-        process = self._process
-        assert process is not None and process.stdin is not None
+        self._number += 1
         self._computing.set()
         try:
-            process.stdin.write(line + "\n")
-            process.stdin.flush()
-            return self._receive(self.deadline)
-        except OSError:
-            code = self._killed_for or "MODEL_WORKER_EXITED"
-            self.close()
-            raise LocalModelError(code) from None
+            return self._receive(line, self.deadline)
         finally:
             self._computing.clear()
 
@@ -580,6 +571,10 @@ class SubprocessModelBackend:
         self._holder["job"] = None
         if job is not None:
             job.close()  # kill-on-close: nothing of the worker outlives its job
+        pipe, self._pipe = self._pipe, None
+        self._holder["pipe"] = None
+        if pipe is not None:
+            pipe.close()
         if self._copy is not None:
             discard(self._copy)
             _pin_file(self._copy).unlink(missing_ok=True)
@@ -610,7 +605,7 @@ def _enter_job(job: WindowsJob, pid: int) -> None:
     resume(pid)
 
 
-def _kill(process: subprocess.Popen[str]) -> None:
+def _kill(process: subprocess.Popen[bytes]) -> None:
     import psutil
 
     # Signal by pid only while the worker is still our unreaped child: once reaped, its pid (and, when its group is
@@ -632,12 +627,6 @@ def _kill(process: subprocess.Popen[str]) -> None:
         process.wait(timeout=5)
     except subprocess.TimeoutExpired:
         pass
-    for stream in (process.stdin, process.stdout):
-        try:
-            if stream is not None:
-                stream.close()
-        except OSError:
-            pass
 
 
 @atexit.register
