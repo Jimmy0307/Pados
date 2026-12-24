@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -49,11 +51,30 @@ def _where(path: str, roots: tuple[Path, ...], windows: Path) -> str:
     return "windows" if item.is_relative_to(windows) else "elsewhere"
 
 
+def virus_scanners() -> frozenset[str]:
+    """The files of the virus scanners that Windows itself loads into programs (AMSI). Only an administrator can write this list, and a
+    standard account cannot look into the programs of other accounts, so there the list is the only witness."""
+    if sys.platform != "win32":
+        return frozenset()
+    import winreg
+
+    machine, found = winreg.HKEY_LOCAL_MACHINE, set()
+    with contextlib.suppress(OSError), winreg.OpenKey(machine, r"SOFTWARE\Microsoft\AMSI\Providers") as providers:
+        for index in range(winreg.QueryInfoKey(providers)[0]):
+            with contextlib.suppress(OSError):
+                name = winreg.EnumKey(providers, index)
+                served = winreg.QueryValue(machine, rf"SOFTWARE\Classes\CLSID\{name}\InprocServer32")
+                found.add(os.path.normpath(os.path.expandvars(served.strip('"'))).casefold())
+    return frozenset(found)
+
+
 def _pushed_in(path: str, needed: frozenset[str], roots: tuple[Path, ...]) -> bool:
     """Drivers (sound, screen recorders) and virus scanners load a DLL of their own into every program of the computer. Such a file is
     none that PADOS asks for, and programs that are not PADOS have it, too. It is reported, not hidden."""
     if Path(path).name.lower() in needed:
         return False
+    if os.path.normpath(path).casefold() in virus_scanners():
+        return True
     for process, _, exe in running():
         if not exe or any(Path(exe).is_relative_to(root) for root in roots):
             continue
