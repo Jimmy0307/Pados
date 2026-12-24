@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""DI-1 candidate: run a pinned model engine in a separate, killable worker process (opt-in; not a production
-boundary until the owner reviews it).
+"""DI-1: run a pinned model engine in a separate, killable worker process. The search by meaning of the product uses it
+(``pados.packs.knowledge.provider``); for the engines of this pack it stays opt-in.
 
 The parent (``SubprocessModelBackend``) presents the same backend interface the in-process engines use
 (``embed(documents, batch_size)`` / ``rerank(query, documents, batch_size)``), so it plugs into
@@ -11,7 +11,8 @@ What the worker adds:
 
 * **Fixed identity, no hash/load race (DI-2).** The parent materializes a private verified copy of the pinned files
   (``materialize_verified``); the worker is started with only that directory and re-verifies it against the pin
-  before loading. The operator's model root is never visible to it.
+  before loading. The operator's model root is never visible to it. The ``onnx`` engine needs no copy: it reads each
+  file once and loads exactly the bytes it hashed, so it is given the model folder itself.
 * **A real kill.** A request that misses its deadline kills the whole worker process group; no runaway thread is
   left behind, and the next call starts a fresh worker.
 * **Bounded resources.** One request at a time; request and response lines are size-limited; a watchdog kills the
@@ -33,8 +34,6 @@ What the worker adds:
 * **Cleanup.** The worker is killed on close, on garbage collection and at interpreter exit (on Windows also when
   the parent's job handle closes); its private model copy is removed.
 
-The worker is opt-in: nothing in PADOS passes ``subprocess_factory`` as an engine factory.
-
 Protocol: one JSON object per line on stdin and stdout. Requests ``{"op": "embed", "texts": [...]}`` and
 ``{"op": "rerank", "query": ..., "texts": [...]}`` (the test engine alone also answers ``probe``); replies
 ``{"ok": true, "result": ...}`` or ``{"ok": false, "code": "<CLOSED_CODE>"}``. The worker never echoes input text.
@@ -43,15 +42,18 @@ from __future__ import annotations
 
 import atexit
 import errno
+import itertools
 import json
 import os
 import queue
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import weakref
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import IO, Any, Final
@@ -78,9 +80,26 @@ from pados.packs.document_intelligence.worker_isolation import (
 
 MAX_LINE_BYTES: Final = 32 * 1024 * 1024
 WATCHDOG_INTERVAL: Final = 0.1
-ENGINES: Final = ("fastembed", "hashing-test-engine")
+_IDLE_INTERVAL: Final = 1.0
+_TREE_EVERY: Final = 50  # looking for new members of the tree lists every process of the computer
+ORPHAN_SECONDS: Final = 1.0
+ENGINES: Final = ("fastembed", "hashing-test-engine", "onnx")
+HASHES_WHAT_IT_LOADS: Final = frozenset({"onnx"})
+_NO_BUNDLE: Final = "-"
 _LIVE: weakref.WeakSet[SubprocessModelBackend] = weakref.WeakSet()
 _WORKER_EXITS: Final = (MEMORY_REFUSED, ISOLATION_FAILED, "MODEL_WORKER_IDENTITY_REFUSED")
+
+
+@dataclass(frozen=True)
+class WorkerEngine:
+    """``bundle``: the folder of an engine that is not part of the environment, and the digest it must have."""
+
+    kind: str
+    bundle: tuple[Path, str] | None = None
+
+    def arguments(self) -> list[str]:
+        folder, digest = self.bundle if self.bundle else (_NO_BUNDLE, _NO_BUNDLE)
+        return [self.kind, str(folder), digest]
 
 
 # --------------------------------------------------------------------------------------------- worker side
@@ -190,14 +209,28 @@ def _raise(exc: BaseException) -> None:
     raise exc
 
 
-def _load(engine: str, role: str, model_name: str, directory: Path, threads: int, dimension: int) -> Any:
-    if engine == "hashing-test-engine":
-        return _HashingEngine(dimension or 8)
+def _load_onnx(pin: ModelPin, directory: Path, bundle: tuple[Path, str] | None) -> Any:
+    from pados.packs.document_intelligence import engine_bundle
+    from pados.packs.document_intelligence.onnx_engine import onnx_embedding
+
+    if bundle is not None:
+        try:
+            engine_bundle.activate(*bundle)
+        except engine_bundle.EngineError as exc:
+            raise LocalModelError(exc.code) from None
+    return onnx_embedding(pin, directory)
+
+
+def _load(engine: WorkerEngine, pin: ModelPin, directory: Path) -> Any:
+    if engine.kind == "hashing-test-engine":
+        return _HashingEngine(pin.dimension or 8)
+    if engine.kind == "onnx":
+        return _load_onnx(pin, directory, engine.bundle)
     import importlib
 
-    arguments = {"model_name": model_name, "specific_model_path": str(directory), "local_files_only": True,
-                 "threads": threads, "providers": ["CPUExecutionProvider"], "cuda": False, "lazy_load": False}
-    if role == ModelRole.EMBEDDING.value:
+    arguments = {"model_name": pin.model_name, "specific_model_path": str(directory), "local_files_only": True,
+                 "threads": pin.threads, "providers": ["CPUExecutionProvider"], "cuda": False, "lazy_load": False}
+    if pin.role is ModelRole.EMBEDDING:
         return importlib.import_module("fastembed").TextEmbedding(**arguments)
     return importlib.import_module("fastembed.rerank.cross_encoder").TextCrossEncoder(**arguments)
 
@@ -221,24 +254,39 @@ def _enter_isolation(setting: str) -> bool:
     return True
 
 
+def _end_with(parent: int) -> None:
+    """POSIX: end when the program that started this worker is gone, also in the middle of a computation. (On Windows
+    the Job Object does it; without a computation the closed standard input does.)"""
+    while os.getppid() == parent:
+        time.sleep(ORPHAN_SECONDS)
+    os._exit(6)
+
+
 def worker_main(argv: list[str]) -> int:
-    """``python -I -m pados.packs.document_intelligence.model_worker <pin.json> <model dir> <engine> <isolation>``."""
-    if len(argv) != 4 or not _enter_isolation(argv[3]):
+    """``python -I -m <this module> <pin.json> <model dir> <engine> <engine folder or -> <its digest or -> <isolation>``."""
+    parent = os.getppid()
+    if len(argv) != 6 or not _enter_isolation(argv[5]):
         _reply(sys.stdout, {"ok": False, "code": ISOLATION_FAILED})
         return 4
+    if sys.platform != "win32":  # after the filter, which has to be installed by a single thread
+        threading.Thread(target=_end_with, args=(parent,), daemon=True).start()
     _deny_network()
     pin = ModelPin.model_validate_json(Path(argv[0]).read_text(encoding="utf-8"))
-    directory, engine = Path(argv[1]), argv[2]
+    directory = Path(argv[1])
+    engine, bundle = argv[2], None if argv[3] == _NO_BUNDLE else (Path(argv[3]), argv[4])
     from pados.packs.document_intelligence.model_pin import verify_model_dir
 
-    if engine not in ENGINES or verify_model_dir(pin, directory) is not None:
+    if engine not in ENGINES or (engine not in HASHES_WHAT_IT_LOADS and verify_model_dir(pin, directory) is not None):
         _reply(sys.stdout, {"ok": False, "code": "MODEL_WORKER_IDENTITY_REFUSED"})
         return 2
     try:
-        backend = _load(engine, pin.role.value, pin.model_name, directory, pin.threads, pin.dimension or 0)
+        backend = _load(WorkerEngine(engine, bundle), pin, directory)
     except MemoryError:
         _reply(sys.stdout, {"ok": False, "code": MEMORY_REFUSED})
         return 5
+    except LocalModelError as exc:
+        _reply(sys.stdout, {"ok": False, "code": exc.code})
+        return 3
     except Exception:  # noqa: BLE001 - closed code, no engine text
         _reply(sys.stdout, {"ok": False, "code": "LOCAL_MODEL_FAILED"})
         return 3
@@ -281,21 +329,24 @@ def _worker_environment(threads: int) -> dict[str, str]:
 class SubprocessModelBackend:
     """Parent handle of one model worker. Not thread-safe: the pinned engines already serialize calls."""
 
-    def __init__(self, pin: ModelPin, source: Path, *, engine: str = "fastembed", deadline: float | None = None,
-                 scratch: Path | None = None, os_isolation: bool = True) -> None:
-        if engine not in ENGINES:
+    def __init__(self, pin: ModelPin, source: Path, *, engine: str | WorkerEngine = "fastembed",
+                 deadline: float | None = None, scratch: Path | None = None, os_isolation: bool = True) -> None:
+        engine = WorkerEngine(engine) if isinstance(engine, str) else engine
+        if engine.kind not in ENGINES:
             raise LocalModelError("MODEL_WORKER_ENGINE_UNKNOWN")
         if os_isolation and not supported():
             raise LocalModelError(ISOLATION_FAILED)
         self.pin, self.source, self.engine = pin, source, engine
         self.os_isolation = os_isolation  # False only for diagnosis: the RSS watchdog alone remains
         self._job: WindowsJob | None = None
-        self.deadline = deadline if deadline is not None else max(0.5, pin.timeout_seconds * 0.9)
+        longest = max(0.5, pin.timeout_seconds * 0.9)  # before the deadline of the engine that waits for the answer
+        self.deadline = longest if deadline is None else min(deadline, longest)
         self._scratch = scratch
         self._process: subprocess.Popen[str] | None = None
         self._lines: queue.Queue[str | None] = queue.Queue()
         self._copy: Path | None = None
         self._killed_for: str | None = None
+        self._computing, self._settled = threading.Event(), threading.Event()
         _LIVE.add(self)
         weakref.finalize(self, SubprocessModelBackend._finalize, self._state())
         self._start()  # eagerly: the engine's factory call runs under its (longer) load deadline
@@ -313,6 +364,7 @@ class SubprocessModelBackend:
             holder["job"].close()
         if holder.get("copy") is not None:
             discard(holder["copy"])
+            _pin_file(holder["copy"]).unlink(missing_ok=True)
 
     @property
     def worker_pid(self) -> int | None:
@@ -336,9 +388,14 @@ class SubprocessModelBackend:
 
     def _start(self) -> None:
         try:
-            self._copy = materialize_verified(self.pin, self.source, parent=self._scratch)
+            if self.engine.kind in HASHES_WHAT_IT_LOADS:
+                self._copy = Path(tempfile.mkdtemp(prefix="pados-model-worker-", dir=self._scratch))  # its working folder
+            else:
+                self._copy = materialize_verified(self.pin, self.source, parent=self._scratch)
         except MaterializeError as exc:
             raise LocalModelError(exc.code) from None
+        except OSError:
+            raise LocalModelError("MODEL_WORKER_START_FAILED") from None
         self._holder["copy"] = self._copy
         try:
             self._launch(self._copy)
@@ -347,11 +404,12 @@ class SubprocessModelBackend:
             raise
 
     def _launch(self, copy: Path) -> None:
-        pin_file = copy.parent / f"{copy.name}.pin.json"
+        pin_file = _pin_file(copy)
         pin_file.write_text(self.pin.model_dump_json(by_alias=True), encoding="utf-8")
         address_space = self.address_space
+        model = self.source if self.engine.kind in HASHES_WHAT_IT_LOADS else copy
         argv = [sys.executable, "-I", "-m", "pados.packs.document_intelligence.model_worker", str(pin_file),
-                str(copy), self.engine, "off" if address_space is None else str(address_space)]
+                str(model), *self.engine.arguments(), "off" if address_space is None else str(address_space)]
         options: dict[str, Any] = {}
         if sys.platform == "win32":
             options["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
@@ -372,6 +430,8 @@ class SubprocessModelBackend:
         if self._job is not None:
             self._isolated(partial(_enter_job, self._job, self._process.pid))
         self._lines = queue.Queue()
+        self._settled.clear()
+        self._computing.set()
         threading.Thread(target=self._read, args=(self._process.stdout, self._lines), daemon=True,
                          name=f"pados-model-worker-reader-{self.pin.pin_id}").start()
         threading.Thread(target=self._watch, args=(self._process,), daemon=True,
@@ -380,6 +440,8 @@ class SubprocessModelBackend:
         if not (isinstance(ready, dict) and ready.get("status") == "READY" and isinstance(ready.get("pid"), int)):
             raise LocalModelError("MODEL_WORKER_START_FAILED")
         self._isolated(partial(self._confirm_isolation, ready["pid"]))
+        self._settled.set()
+        self._computing.clear()
 
     def _isolated(self, step: Any) -> Any:
         """Run an isolation step; any failure closes the worker and is ``MODEL_WORKER_ISOLATION_FAILED``."""
@@ -429,14 +491,21 @@ class SubprocessModelBackend:
 
         limit = self.pin.max_ram_mb * 1024 * 1024
         try:
-            handle = psutil.Process(process.pid)
-            while process.poll() is None:
+            handle, members = psutil.Process(process.pid), []
+            for turn in itertools.count():
+                if process.poll() is not None:
+                    return
                 # The whole tree: on Windows a venv python.exe is a launcher whose child is the real interpreter.
-                if _tree_rss(handle) > limit:
+                if turn % _TREE_EVERY == 0 or not self._settled.is_set():
+                    members = handle.children(recursive=True)
+                if _rss(handle, members) > limit:
                     self._killed_for = "MODEL_WORKER_MEMORY_LIMIT"
                     _kill(process)
                     return
-                time.sleep(WATCHDOG_INTERVAL)
+                if self._computing.is_set():
+                    time.sleep(WATCHDOG_INTERVAL)
+                else:  # an idle worker does not grow; the kernel's own limit holds at any time
+                    self._computing.wait(_IDLE_INTERVAL)
         except (psutil.Error, OSError):
             return
 
@@ -478,14 +547,17 @@ class SubprocessModelBackend:
             raise LocalModelError("LOCAL_MODEL_INPUT_TOO_LARGE")
         process = self._process
         assert process is not None and process.stdin is not None
+        self._computing.set()
         try:
             process.stdin.write(line + "\n")
             process.stdin.flush()
+            return self._receive(self.deadline)
         except OSError:
             code = self._killed_for or "MODEL_WORKER_EXITED"
             self.close()
             raise LocalModelError(code) from None
-        return self._receive(self.deadline)
+        finally:
+            self._computing.clear()
 
     def embed(self, documents: list[str], batch_size: int) -> list[list[float]]:
         result = self._call({"op": "embed", "texts": list(documents)})
@@ -510,18 +582,21 @@ class SubprocessModelBackend:
             job.close()  # kill-on-close: nothing of the worker outlives its job
         if self._copy is not None:
             discard(self._copy)
-            pin_file = self._copy.parent / f"{self._copy.name}.pin.json"
-            pin_file.unlink(missing_ok=True)
+            _pin_file(self._copy).unlink(missing_ok=True)
             self._copy = None
             self._holder["copy"] = None
 
 
-def _tree_rss(root: Any) -> int:
-    """Resident memory of ``root`` and its descendants; a member that exits meanwhile counts as zero."""
+def _pin_file(copy: Path) -> Path:
+    return copy.parent / f"{copy.name}.pin.json"
+
+
+def _rss(root: Any, members: list[Any]) -> int:
+    """Resident memory of ``root`` and ``members``; a member that exits meanwhile counts as zero."""
     import psutil
 
     total = root.memory_info().rss  # the root's own exit ends the watchdog (psutil.Error in the caller)
-    for member in root.children(recursive=True):
+    for member in members:
         try:
             total += member.memory_info().rss
         except psutil.NoSuchProcess:
@@ -571,11 +646,13 @@ def _close_all() -> None:
         backend.close()
 
 
-def subprocess_factory(engine: str = "fastembed", *, scratch: Path | None = None, os_isolation: bool = True) -> Any:
+def subprocess_factory(engine: str | WorkerEngine = "fastembed", *, deadline: float | None = None,
+                       scratch: Path | None = None, os_isolation: bool = True) -> Any:
     """A ``factory`` for ``PinnedTextEmbedder`` / ``PinnedCrossEncoder`` that runs the model in a worker process.
-    Nothing in PADOS calls this by default: an operator opts in by passing it as the engine's ``factory``."""
+    The search by meaning uses it; for the engines of this pack an operator opts in by passing it."""
     def factory(pin: ModelPin, directory: Path) -> SubprocessModelBackend:
-        return SubprocessModelBackend(pin, directory, engine=engine, scratch=scratch, os_isolation=os_isolation)
+        return SubprocessModelBackend(pin, directory, engine=engine, deadline=deadline, scratch=scratch,
+                                      os_isolation=os_isolation)
     return factory
 
 

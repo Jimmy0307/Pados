@@ -111,6 +111,10 @@ def test_the_worker_embeds_through_the_unchanged_engine_contract(tmp_path: Path)
         engine.close()
 
 
+def test_removing_a_copy_that_is_already_gone_is_quiet(tmp_path: Path) -> None:
+    discard(tmp_path / "gone")  # at the end of the program two cleanups may both come here
+
+
 def test_a_missed_deadline_kills_the_worker_and_the_next_call_recovers(tmp_path: Path) -> None:
     pin, root = _pin(tmp_path, timeout_seconds=3.0)
     backend = SubprocessModelBackend(pin, root, engine="hashing-test-engine", deadline=1.0)

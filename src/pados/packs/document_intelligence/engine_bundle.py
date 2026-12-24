@@ -155,4 +155,5 @@ def activate(root: Path, expected: str) -> None:
 
 
 def active(root: Path) -> bool:
+    """Whether this process, the worker, imported the engine from ``root``."""
     return str(root) in _ACTIVE
