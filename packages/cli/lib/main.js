@@ -51,7 +51,7 @@ Commands of PADOS itself (each explains itself with --help):
   knowledge  import-folder: bring the documents of a folder into a project; again only what is new or changed
   model      measure, register and authorize local AI models        runtime    model servers that PADOS starts and stops
   exclusive  run one large local model alone                         node       the local compute node
-  secret     set, rotate, remove, list: passwords and keys, kept by the operating system
+  secret     the database password and the control token in the key store of the operating system: set, rotate, show-control-token
   mcp        let Claude Code, Codex or an IDE ask PADOS, and use the tools of MCP servers with approval
   skill      review instructions that a plan may choose         external   turn on REA or OpenMAIC
   project | memory | context | loop | worker | factory | machine     projects, records and unattended work

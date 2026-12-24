@@ -22,6 +22,7 @@ from tests.release_supply_chain import windows_program
 from tests.release_supply_chain.test_windows_setup_runs import (
     FOLDERS,
     SYSTEM,
+    UNINSTALL,
     Installation,
     _sound,
     answering,
@@ -234,6 +235,17 @@ def test_the_rest_is_not_called_there_when_its_folder_is_gone(filled: Installati
     assert code == 2 and re.search("is not there now|現在不存在", said) and not re.search(f"still in the folder|其餘仍在|{SAFE}", said), said
 
 
+def test_a_deletion_that_ended_before_its_first_file_is_not_called_a_part_when_the_folder_is_away(filled: Installation) -> None:
+    """The note is written before PADOS is asked. Killed right after it, the data is complete, and then somebody renames the folder."""
+    import winreg
+
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, rf"{UNINSTALL}\{filled.app}", 0, winreg.KEY_SET_VALUE) as entry:
+        winreg.SetValueEx(entry, "DataDeleted", 0, winreg.REG_SZ, "part")
+    filled.home.rename(filled.home.with_name("renamed"))
+    code, said = _delete(filled, "all", DELETE)
+    assert code == 3 and re.search("did not finish|沒有完成", said) and not re.search("deleted a part|一部分", said), said
+
+
 def test_data_that_is_there_again_is_not_called_deleted(filled: Installation) -> None:
     assert _delete(filled, "part", DELETE)[0] == 2
     _fill(filled)
@@ -264,6 +276,29 @@ def test_the_rest_of_a_deletion_that_was_moved_away_is_not_called_deleted(filled
         assert code == 2 and re.search(REST_AWAY, said) and not re.search(GONE, said), "also the next one"
     code, said = _delete(filled, "all", DELETE)
     assert code == 3 and re.search(REST_AWAY, said) and not filled.registered(), said
+
+
+@pytest.mark.parametrize("options", [(DELETE,), ()])
+def test_what_stays_in_the_data_folder_is_named_and_is_no_plain_success(filled: Installation, options: tuple[str, ...]) -> None:
+    """The second run finds a program that cannot answer any more, and says it all the same."""
+    names = ("models", "我的 筆記", str(filled.home))
+    (filled.home / "pados-home.json").touch()
+    for name in ("models", "我的 筆記"):
+        (filled.home / name).mkdir()
+    with _hold(filled, "LICENSE"):
+        code, said = _delete(filled, "rest", DELETE)
+        assert code == 2 and re.search(GONE, said) and not re.search(f"{SAFE}|{KEPT}", said), said
+        assert all(name in said for name in names), said
+    code, said = _delete(filled, "rest", *options)
+    assert code == 3 and not filled.registered() and re.search("did not make|不是由 PADOS 建立", said), said
+    assert all(name in said for name in names) and "pados-home.json" not in said, said
+    assert all((filled.home / name).is_dir() for name in ("models", "我的 筆記"))
+
+
+def test_what_stays_is_named_also_when_nothing_else_is_in_the_way(filled: Installation) -> None:
+    (filled.home / "models").mkdir()
+    code, said = _delete(filled, "rest", DELETE)
+    assert code == 3 and not filled.registered() and "models" in said and not re.search(f"{GONE}|{SAFE}|{KEPT}", said), said
 
 
 def test_an_empty_data_folder_loses_its_keys_and_that_is_said(filled: Installation) -> None:

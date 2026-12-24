@@ -103,6 +103,19 @@ def test_the_server_is_asked_before_it_is_ended(program: Path, tmp_path: Path) -
         server.wait()
 
 
+def _overwrite(path: Path, content: bytes) -> None:
+    """Windows, or a virus scanner, can hold a program for a moment after it ended."""
+    deadline = time.monotonic() + 20
+    while True:
+        try:
+            path.write_bytes(content)
+            return
+        except PermissionError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.2)
+
+
 @pytest.mark.skipif(not (POSTGRES / "bin" / "pg_ctl.exe").is_file(), reason="packages/installer/build_postgres.py makes it")
 def test_a_real_database_is_shut_down_in_order(program: Path, tmp_path: Path) -> None:
     program = program.rename(tmp_path / "plain")  # initdb itself needs that; pados.install.local_postgres knows a way around it
@@ -119,7 +132,7 @@ def test_a_real_database_is_shut_down_in_order(program: Path, tmp_path: Path) ->
     subprocess.run([str(tools / "pg_ctl.exe"), "start", "-D", str(data), "-w", "-l", str(log), "-o", f"-p {number} -c listen_addresses=127.0.0.1"], **quiet)
     pid = int((data / "postmaster.pid").read_text(encoding="ascii").splitlines()[0])
     try:
-        (tools / "pg_ctl.exe").write_bytes(b"MZ")  # the program that usually stops it
+        _overwrite(tools / "pg_ctl.exe", b"MZ")  # the program that usually stops it
         assert made.run(program / "pados-run.exe", "stop", seconds=120).returncode == 40
         assert not psutil.pid_exists(pid) and not (data / "postmaster.pid").exists()
         assert "database system is shut down" in log.read_text(encoding="utf-8", errors="replace")

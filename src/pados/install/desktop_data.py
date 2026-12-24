@@ -6,15 +6,18 @@ import contextlib
 import os
 import re
 import shutil
+import stat
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from pados.enterprise import key_store
 from pados.identity.private_folders import closed_folders
 from pados.install import control_token, home_marker
 from pados.install.home import config_file
 
-# Folders that hold nothing but what the program can make again.
-_WHOLE = ("runtime", "cache", "state")
+# Folders that are for PADOS alone: what the program can make again, and each ``own_folder`` with the records of its work.
+_WHOLE = ("runtime", "cache", "state", "factory", "project-checks", "exclusive-inference")
 # What PADOS makes in the folders where the owner may keep something, too. Everything else stays.
 _MADE = {
     "config": r"pados\.env|pados\.env\.before-.+|\.pados\.env\..+\.tmp|storage-profile\.json|control\.token|remote\.json|activation\.json|"
@@ -54,12 +57,20 @@ def _is_link(path: Path) -> bool:
     return path.is_symlink() or path.is_junction()
 
 
+def _writable_first(remove: Callable[..., Any], path: str, error: BaseException) -> None:
+    """Git marks its files read-only, and Windows then refuses to delete them. A link is not followed: its target is not ours."""
+    if not isinstance(error, PermissionError) or remove not in {os.unlink, os.rmdir} or _is_link(Path(path)):
+        raise error
+    os.chmod(path, stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC)
+    remove(path)
+
+
 def _remove(path: Path) -> None:
     """A link is removed, never what it points to."""
     if _is_link(path):
         os.rmdir(path) if path.is_junction() else path.unlink()
     elif path.is_dir():
-        shutil.rmtree(path)
+        shutil.rmtree(path, onexc=_writable_first)
     else:
         path.unlink(missing_ok=True)
 

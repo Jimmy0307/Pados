@@ -5,7 +5,9 @@ param([Parameter(Mandatory)][string]$Out, [ValidateSet('acceptance', 'database')
 $ErrorActionPreference = 'Stop'
 $code = 1
 try {
-    Get-ChildItem env: | Where-Object { $_.Name -match '^(GITHUB_|RUNNER_|ACTIONS_|PADOS_|PG)' } | ForEach-Object { [Environment]::SetEnvironmentVariable($_.Name, $null) }  # also one without a value, which Remove-Item does not find
+    Get-ChildItem env: | Where-Object { $_.Name -match '^(GITHUB_|RUNNER_|ACTIONS_|PADOS_|PG)' } | ForEach-Object {
+        [Environment]::SetEnvironmentVariable($_.Name, $null)  # Remove-Item does not find a variable that is there without a value
+    }
     $env:USERNAME = [Environment]::UserName
     $env:USERPROFILE = [Environment]::GetFolderPath('UserProfile')
     $env:HOMEDRIVE = 'C:'; $env:HOMEPATH = $env:USERPROFILE.Substring(2); $env:HOME = $env:USERPROFILE

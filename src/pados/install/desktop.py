@@ -43,7 +43,7 @@ _LIST_OF_PROGRAMS = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
 _NEVER_FINISHED = frozenset({"DATABASE_MISSING", "MIGRATIONS_PENDING"})
 # 1 stays for a program that could not run at all: the uninstaller must tell the two apart (packages/installer/pados.nsi).
 _LAUNCHER_EVENT, _EVENT_MODIFY_STATE = "PADOS_LAUNCHER_EVENT", 0x0002
-EXIT_CODES = {"KEPT": 3, "FAILED": 4, "NOT_REACHABLE": 5, "NOT_FOUND": 6}
+EXIT_CODES = {"KEPT": 3, "FAILED": 4, "NOT_REACHABLE": 5, "NOT_FOUND": 6, "DELETED_WITH_REST": 7}
 Step = Callable[[str], None]
 
 
@@ -375,7 +375,8 @@ def cmd_delete_data(program: Program, options: argparse.Namespace) -> dict[str, 
     with lifecycle(home, wait=_STOP_SECONDS):
         if (home / "state" / "services.json").exists():
             raise DesktopError("PADOS_BUSY")  # started again in this moment
-        return {"status": "DELETED", "left": desktop_data.delete(home)}
+        left = desktop_data.delete(home)
+        return {"status": "DELETED_WITH_REST" if left else "DELETED", "left": left}
 
 
 COMMANDS: Mapping[str, Callable[[Program, argparse.Namespace], dict[str, Any]]] = {

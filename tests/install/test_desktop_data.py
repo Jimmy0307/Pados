@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import os
 import subprocess
 import sys
@@ -23,6 +24,7 @@ from tests.install.memory_keys import MemoryKeys, use_memory
 UP = {"endpoint": "http://127.0.0.1:8088"}
 ADDRESS = desktop.Address.of(UP)
 YES = argparse.Namespace(yes=True)
+SOURCE = Path(__file__).resolve().parents[2] / "src"
 
 
 class Scripted(Program):
@@ -122,7 +124,7 @@ def test_deletion_removes_only_what_pados_makes(program: Scripted) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("x", encoding="utf-8")
     result = desktop.cmd_delete_data(program, YES)
-    assert result["status"] == "DELETED" and sorted(result["left"]) == sorted(
+    assert result["status"] == "DELETED_WITH_REST" and sorted(result["left"]) == sorted(
         ["notes.txt", "photos", "data/mine.txt", "logs/mine.txt", "backups/mine.txt", "config/mine.txt"])
     assert all(path.is_file() for path in mine) and not any(path.exists() for path in ours)
     assert not config_file(home).exists() and home_marker.read(home) is not None
@@ -130,6 +132,38 @@ def test_deletion_removes_only_what_pados_makes(program: Scripted) -> None:
         path.unlink()
     (home / "photos").rmdir()
     assert desktop_data.delete(home) == [] and not home.exists()
+
+
+def _own_folders() -> list[str]:
+    """The name in each call of ``own_folder``. It must be written there: a name that is made elsewhere could not be found here."""
+    found = set()
+    for path in SOURCE.rglob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        if "own_folder" not in text:
+            continue
+        for node in ast.walk(ast.parse(text)):
+            if isinstance(node, ast.alias) and node.name.endswith("own_folder"):
+                assert node.asname is None, f"{path.name}: use the name own_folder"
+            if isinstance(node, ast.Call) and ast.unparse(node.func).split(".")[-1] == "own_folder":
+                assert node.args and isinstance(node.args[0], ast.Constant), f"{path.name}:{node.lineno}: write the name in the call"
+                found.add(str(node.args[0].value))
+    return sorted(found)
+
+
+@pytest.mark.parametrize("name", _own_folders())
+def test_every_folder_that_a_part_of_pados_makes_for_itself_goes_with_the_data(program: Scripted, name: str) -> None:
+    """A new one is added to ``desktop_data``: else its records stay after a deletion, and nobody names it when it is closed."""
+    home = _made(program.home())
+    record = home / name / "20260101-00000000" / "objects" / "record"
+    record.parent.mkdir(parents=True)
+    record.write_text("of a project", encoding="utf-8")
+    record.chmod(0o444)  # as Git does
+    assert desktop_data._is_ours(home / name, home)
+    assert desktop.cmd_delete_data(program, YES) == {"status": "DELETED", "left": []} and not home.exists()
+
+
+def test_the_folders_of_the_factory_and_the_checks_are_among_them() -> None:
+    assert {"factory", "project-checks", "exclusive-inference"} <= set(_own_folders())
 
 
 @pytest.mark.skipif(os.name != "nt", reason="a junction is a Windows link")
@@ -257,7 +291,7 @@ def test_python_and_node_take_the_same_lock(program: Scripted, monkeypatch: pyte
 
 
 def test_the_exit_code_tells_an_answer_from_a_program_that_cannot_run() -> None:
-    assert desktop.EXIT_CODES == {"KEPT": 3, "FAILED": 4, "NOT_REACHABLE": 5, "NOT_FOUND": 6}
+    assert desktop.EXIT_CODES == {"KEPT": 3, "FAILED": 4, "NOT_REACHABLE": 5, "NOT_FOUND": 6, "DELETED_WITH_REST": 7}
 
 
 def test_local_models_that_were_there_first_are_no_obstacle_and_are_never_deleted(tmp_path: Path) -> None:

@@ -48,5 +48,6 @@ def test_the_windows_job_has_the_tools_before_the_tests_and_counts_them() -> Non
     assert "$env:RUNNER_TEMP 'standard-account'" in account and "'hosted_run.ps1'" in account and "exit [int]" in account
     assert "'^\\d+$') { throw" in account, "an empty file is no success"
     assert "run.py --hosted " in inside and "check(not self.hosted" in run, "what cannot be tried there is a failure there"
+    assert 'Remove-Item "env:' not in inside, "it does not find a variable without a value, and the hosted Windows has some"
     assert "acceptance\\run.py" in inside and f'Copy-Item "$work\\{folder}" "$Out\\logs"' in inside
     assert f'self.work / "{folder}"' in run

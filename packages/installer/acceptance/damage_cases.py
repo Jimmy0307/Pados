@@ -130,7 +130,7 @@ def in_the_home(run: Any) -> dict[str, Any]:
         path = runtime / name
         whole = path.read_bytes()
         damage(path)
-        done = run.call([str(run.program / "pados.cmd"), "secret", "list"], 300)
+        done = run.call([str(run.program / "pados.cmd"), "key", "list"], 300)
         check(done.returncode == 0 and name.encode() in done.stderr, f"{name}: {done.stdout[-400:]!r} {done.stderr[-400:]!r}")
         check(path.read_bytes() == whole, f"{name}: the copy is whole again")
     library = runtime / names[0]

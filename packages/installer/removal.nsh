@@ -5,6 +5,7 @@ Var DataState
 Var DataSays
 Var OwnStart
 Var HomeThere
+Var DataLeft
 
 ; A silent run shows nothing, so the log has every word.
 !macro Tell TEXT ICON
@@ -89,6 +90,7 @@ Function un.NoteDeletion
     Return
   ${EndIf}
   ${If} $R9 == "0"
+  ${OrIf} $R9 == "7"
   ${AndIf} $HadData != "no"
   ${AndIf} $HomeThere == "yes"
     StrCpy $DataState "all"
@@ -128,6 +130,28 @@ Function un.RefuseStopped
   !insertmacro Refuse "$(TextNotRemoved)"
 FunctionEnd
 
+; $DataLeft = the names in the data folder $R1, at most 10, without the mark of PADOS.
+Function un.ListLeft
+  StrCpy $DataLeft ""
+  StrCpy $R8 0
+  FindFirst $R2 $R3 "$R1\*.*"
+  ${DoWhile} $R3 != ""
+    ${If} $R3 != "."
+    ${AndIf} $R3 != ".."
+    ${AndIf} $R3 != "pados-home.json"
+      IntOp $R8 $R8 + 1
+      ${If} $R8 > 10
+        StrCpy $DataLeft "$DataLeft$\r$\n..."
+        ${ExitDo}
+      ${EndIf}
+      StrCpy $DataLeft "$DataLeft$\r$\n$R3"
+    ${EndIf}
+    FindNext $R2 $R3
+  ${Loop}
+  FindClose $R2
+  ClearErrors
+FunctionEnd
+
 ; What to do with the answer $R9 of the program: go on, go on and say that the data is kept ($Kept), or end here.
 Function un.CheckStopped
   ${If} $R9 == "4"
@@ -139,6 +163,7 @@ Function un.CheckStopped
   ${AndIf} $R9 != "3"
   ${AndIf} $R9 != "5"
   ${AndIf} $R9 != "6"
+  ${AndIf} $R9 != "7"
     StrCpy $Answer "yes"
   ${EndIf}
   ${If} $Answer == "yes"
@@ -147,6 +172,16 @@ Function un.CheckStopped
   Call un.HomeInR1
   ${If} $DataState == "part"
     Call un.CheckPart
+    Return
+  ${EndIf}
+  StrCpy $DataLeft ""
+  ${If} $R9 == "7"
+  ${OrIf} $DataState == "all"  ; now, or by an earlier run whose program could not go: then PADOS cannot answer any more
+    Call un.ListLeft
+  ${EndIf}
+  ${If} $DataLeft != ""
+    StrCpy $Kept "yes"
+    !insertmacro Tell "$(TextDataLeft)" MB_ICONINFORMATION
     Return
   ${EndIf}
   ${If} $DeleteData = 0
