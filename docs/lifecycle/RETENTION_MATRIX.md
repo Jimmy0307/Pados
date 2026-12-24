@@ -80,7 +80,7 @@ deletes it, although its rule would allow it. For rejected results the command
 makes one plan (`plan_purge`), shows its count, and carries out exactly this plan after the typed name (`apply_purge`). An
 interrupted deletion leaves a `PENDING` tombstone; it is counted, and the next run finishes it first (`recover_pending`). A result that
 a person refused, or that waits for a decision, is not deleted. The tombstones are in `data/local/rejected-content.jsonl` in the folder
-of PADOS. Run it while no work is running: a result with the same content that is written in the same moment is not seen (F04 in
+of PADOS (from the source: `runtime/local`). Run it while no work is running: a result with the same content that is written in the same moment is not seen (F04 in
 [DATA_LIFECYCLE_V1.md](DATA_LIFECYCLE_V1.md)). `pados uninstall --all-data` prints a plan and deletes nothing.
 
 ## Database tables by category

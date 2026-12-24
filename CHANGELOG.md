@@ -18,7 +18,7 @@
 - `pados goal list | show | add`, `pados schedule list | show | pause | resume`, `pados research list | show`. Confirming, approving and
   accepting stay in the Control Center.
 - `pados connectivity configure | show`, and one default place for the connectivity file and the list of machines. `pados machine list`
-  no longer stops with `PADOS_MACHINES_CONFIG_REQUIRED`.
+  no longer stops with `PADOS_MACHINES_CONFIG_REQUIRED` in an installation. From the source it still does, and never writes into an installed PADOS.
 - The settings `PADOS_EMBED_PROVIDER` and `PADOS_EMBED_MODEL` are gone: they were shown and changed nothing. PADOS now shows the
   installed model of the search by meaning. A line with the old names in a configuration file is ignored.
 - `pados storage delete-records REJECTED_ARTIFACT_PAYLOAD` deletes the stored content of results that failed or had the wrong form, after

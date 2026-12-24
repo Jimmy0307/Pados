@@ -171,7 +171,7 @@ def test_secrets_of_the_installation_are_apart_from_the_keys_of_providers(backen
 
 def test_two_installations_and_a_checkout_have_their_own_keys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     asked: list[str] = []
-    monkeypatch.setattr(key_store, "backend", lambda scope, _home: asked.append(scope) or SecretService(scope, tmp_path / scope, "t", Desktop().run))
+    monkeypatch.setattr(key_store, "backend", lambda scope, _index: asked.append(scope) or SecretService(scope, tmp_path / scope, "t", Desktop().run))
     monkeypatch.delenv("PADOS_CONFIG_FILE", raising=False)
     KeyStore().names()
     monkeypatch.setenv("PADOS_CONFIG_FILE", "set by the installation")

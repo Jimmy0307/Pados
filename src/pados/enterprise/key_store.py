@@ -38,6 +38,7 @@ DATABASE, CONTROL_TOKEN = "database", "control-token"
 _PROVIDER = "provider-key/"
 _THIS_INSTALLATION = "PADOS"  # stands where a provider key has its address: these are never sent to a provider
 _CHECKOUT = "checkout"
+_NAMES = "key-names.json"
 _NAME = re.compile(r"[A-Z][A-Z0-9_]{1,63}")
 _ENV_REF = "secretref://env/"
 _PORTS = {"https": 443, "http": 80}
@@ -50,17 +51,20 @@ def scope_of(home: Path | None) -> str:
     return hashlib.sha256(os.path.normcase(os.path.abspath(home)).encode("utf-8")).hexdigest()[:16]
 
 
-def _installed_home() -> Path | None:
-    """The installation this process belongs to; None when PADOS runs from its source."""
-    home = os.environ.get("PADOS_HOME", "").strip()
-    return Path(home) if home and os.environ.get("PADOS_CONFIG_FILE", "").strip() else None
-
-
 def _backend(home: Path | None) -> Backend:
-    from pados.install.home import HomeError, resolve_home  # local import: the installer imports this module
+    from pados.install.home import HomeError, optional_file  # local import: the installer imports this module
 
     try:
-        return backend(scope_of(home), lambda: home or resolve_home())
+        return backend(scope_of(home), lambda: home / "config" / _NAMES if home else optional_file(_NAMES))
+    except HomeError:
+        raise KeyStoreError("KEY_STORE_NOT_AVAILABLE") from None
+
+
+def _this_installation() -> Path | None:
+    from pados.install.home import HomeError, installed_home
+
+    try:
+        return installed_home()
     except HomeError:
         raise KeyStoreError("KEY_STORE_NOT_AVAILABLE") from None
 
@@ -100,7 +104,7 @@ class KeyStore:
 
     @property
     def _store(self) -> Backend:
-        return self._given or _backend(_installed_home())
+        return self._given or _backend(_this_installation())
 
     @property
     def kind(self) -> str:

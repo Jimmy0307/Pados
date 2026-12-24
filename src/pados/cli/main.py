@@ -1256,10 +1256,15 @@ def storage_move_backup(
 
 
 def _machine_store() -> Any:
-    from pados.install.home import MACHINES, optional_file
+    from pados.install.home import MACHINES, installed_home, optional_file
     from pados.machines.inventory import InventoryStore
 
-    return InventoryStore(get_settings().machines_config or str(optional_file(MACHINES)))
+    configured = get_settings().machines_config
+    if not configured and installed_home() is None:  # a server from the source would not find a place chosen here
+        typer.echo("PADOS_MACHINES_CONFIG_REQUIRED\nPADOS runs from its source here. Set PADOS_MACHINES_CONFIG to a file of your choice for this "
+                   "command and for the server. An installed PADOS needs no setting.", err=True)
+        raise typer.Exit(2)
+    return InventoryStore(configured or str(optional_file(MACHINES)))
 
 
 def _machine_probe(store: Any, policy_path: str | None) -> Any:

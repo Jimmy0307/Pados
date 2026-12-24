@@ -31,7 +31,7 @@ _HELP = {
                                    "instead: set the environment variable of this name for the PADOS service.",
     "KEY_STORE_NOT_AVAILABLE": "The key store did not answer for this account, or it is locked. Nothing is certain about this key: look "
                                "with pados provider-key list.",
-    "KEY_STORE_INDEX_DAMAGED": "The list of names, config/key-names.json in the folder of PADOS, can not be read. It holds no key. Move it "
+    "KEY_STORE_INDEX_DAMAGED": "The list of names, key-names.json in the folder of PADOS, can not be read. It holds no key. Move it "
                                "away and save your keys again.",
     "PROVIDER_KEY_INVALID": "A key has no spaces and only plain characters. Copy it again.",
     "PROVIDER_KEYS_DIFFER": "The two entries were not the same. Nothing was saved.",

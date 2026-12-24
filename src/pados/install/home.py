@@ -93,9 +93,20 @@ def owner_paths(home: Path) -> dict[str, str]:
     return {key: str(path) for key, path in paths.items()}
 
 
+def installed_home() -> Path | None:
+    """The installation this process belongs to; None when PADOS runs from its source, even if one is installed as well."""
+    return resolve_home() if os.environ.get("PADOS_CONFIG_FILE", "").strip() else None
+
+
 def optional_file(name: str) -> Path:
-    """Where a command keeps an optional file when no setting names a place. An installation finds it at its next start."""
-    return resolve_home() / "data" / "local" / name
+    """Where a command keeps an optional file when no setting names a place. An installation finds it at its next start. A checkout
+    uses its own folder: it never writes into the data of an installed PADOS."""
+    home = installed_home()
+    if home is not None:
+        return home / "data" / "local" / name
+    from pados.config import get_settings  # local import: the settings are not needed in an installation
+
+    return Path(get_settings().providers_setup_path).parent / name
 
 
 def ensure_layout(home: Path) -> None:

@@ -32,7 +32,7 @@ one way to get a key back.
 | Others | None | `KEY_STORE_NOT_ON_THIS_SYSTEM` |
 
 A refusal is the end: PADOS never writes a secret into a file instead. On Linux it keeps a list of names, addresses and times in
-`config/key-names.json` in the folder of PADOS, because `secret-tool` can not list entries without showing values. This list holds no
+`config/key-names.json` in the folder of PADOS (from the source: `runtime/local/key-names.json`), because `secret-tool` can not list entries without showing values. This list holds no
 key, and a changed list gives no key to another address, because the entry itself holds the address.
 
 ## What it protects against, and what not
@@ -57,7 +57,7 @@ the same (`PADOS/<16 characters>/database`), so the database password and the co
 | --- | --- |
 | `pados.install.credentials` and `credentials_windows`: `store_for(home)` | Removed. `InstallationSecrets(home)` with `get`, `set`, `remove`, `kind` |
 | `credentials.DATABASE`, `CONTROL_TOKEN`, `home_id`, `CredentialError` | `key_store.DATABASE`, `CONTROL_TOKEN`, `scope_of`, `KeyStoreError` (also has `code`). `CredentialError` was a `RuntimeError`, `KeyStoreError` is a `ValueError`: check each `except` |
-| `credentials.installed_home()` | Moves to `pados.install.home` |
+| `credentials.installed_home()` | `pados.install.home.installed_home()`. It asks only for `PADOS_CONFIG_FILE` |
 | `credentials.new_secret()` | Moves to the caller (`secrets.token_urlsafe`) |
 | `file_store`, `FileStore` (`PROTECTED_FILE`) | Removed. On a system without a store the installer keeps using what the owner sets: `PADOS_DB_PASSWORD` in the environment, and `config/control.token`, and says so |
 | `desktop_data.delete`: loop over `store.names()` | `key_store.delete_everything(home)`: every entry of this installation, its provider keys too, and nothing else. On a system without a store it refuses with `KEY_STORE_NO_SECRET_SERVICE` or `KEY_STORE_NOT_ON_THIS_SYSTEM`: then there is nothing to delete |

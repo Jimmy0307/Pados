@@ -52,6 +52,7 @@ class Place:
 @pytest.fixture
 def place(proof_service: StateProofService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Place]:
     monkeypatch.setenv("PADOS_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("PADOS_CONFIG_FILE", str(tmp_path / "home" / "config" / "pados.env"))
     settings = get_settings().model_copy(update={
         "product_object_root": str(proof_service.object_store.root), "product_database_name": get_settings().db_name,
         "operational_database_name": "engine-another-database"})

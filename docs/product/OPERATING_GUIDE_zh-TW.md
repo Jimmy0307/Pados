@@ -399,8 +399,9 @@ pados research list --project <專案 id>
 
 - `pados connectivity configure --wan <IP>:<連接埠>` 會寫入連線設定。測試的位址由您指定，PADOS 只建立連線，不傳送內容。
   `--every 60` 會在 PADOS 執行時定期測試。重新啟動後生效；`pados connectivity show` 顯示檔案位置與最近的結果。
-- `pados machine list` 列出已登錄的電腦。沒有設定 `PADOS_MACHINES_CONFIG` 時，清單放在 PADOS 資料夾的 `data/local/machines.json`。
-- 安裝版會自動找到這兩個檔案；從原始碼執行時，請另外設定 `PADOS_CONNECTIVITY_CONFIG` 與 `PADOS_MACHINES_CONFIG`。
+- `pados machine list` 列出已登錄的電腦。安裝版的清單放在 PADOS 資料夾的 `data/local/machines.json`，不必設定。
+- 安裝版會自動找到這兩個檔案。從原始碼執行時，請自行設定 `PADOS_CONNECTIVITY_CONFIG` 與 `PADOS_MACHINES_CONFIG`；沒有設定時
+  `pados machine` 會拒絕，連線設定則寫在原始碼資料夾的 `runtime/local`，不會動到已安裝的 PADOS。
 
 ### 10.6 圖片與下載模型
 

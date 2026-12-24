@@ -234,8 +234,8 @@ class SecretService:
                      for name, item in self._known().items() if self._lookup(name, item["address"]) is not None)
 
 
-def backend(scope: str, home: Callable[[], Path]) -> Backend:
-    """This system's store, or a refusal. There is no fallback. ``home`` is asked only where a list of names is needed."""
+def backend(scope: str, index: Callable[[], Path]) -> Backend:
+    """This system's store, or a refusal. There is no fallback. ``index`` is asked only where a list of names is needed."""
     if sys.platform == "win32":
         return CredentialManager(f"PADOS/{scope}/")
     if sys.platform != "linux":
@@ -243,4 +243,4 @@ def backend(scope: str, home: Callable[[], Path]) -> Backend:
     tool = find_program("secret-tool") if os.environ.get("DBUS_SESSION_BUS_ADDRESS") else None
     if tool is None:
         raise KeyStoreError("KEY_STORE_NO_SECRET_SERVICE")
-    return SecretService(scope, home() / "config" / "key-names.json", tool)
+    return SecretService(scope, index(), tool)
