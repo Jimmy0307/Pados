@@ -62,7 +62,7 @@ def command(*arguments: str, **change: Any) -> dict[str, Any]:
 
 def run_or_skip(root: Path, check: dict[str, Any], area: Path) -> sandboxed.Checked:
     try:
-        return run_check(root, check, area)
+        return run_check(root, {"commit": git(root, "rev-parse", "HEAD"), **check}, area)
     except NotRun as exc:
         if exc.code == sandboxed.NO_SANDBOX and sys.platform != "win32":
             pytest.skip(f"this Linux host cannot provide the sandbox: {exc.detail}")
@@ -98,7 +98,7 @@ def test_without_a_sandbox_nothing_runs(root: Path, area: Path, monkeypatch: pyt
 
     monkeypatch.setattr(sandboxed, "Sandbox", NoSandbox)
     with pytest.raises(NotRun, match="PROJECT_CHECK_NO_SANDBOX") as refused:
-        run_check(root, command(), area)
+        run_check(root, command(commit=git(root, "rev-parse", "HEAD")), area)
     assert refused.value.detail == "SANDBOX_TOOLS_MISSING" and ran == []
 
 
@@ -124,6 +124,11 @@ def bound(checks: RegisteredChecks | None, name: str = "tests") -> dict[str, Any
     assert kind is not None
     return inputs.bind(kind, {"check": name, "language": "en"}, project_id=PROJECT, level=lambda: DataClassification.INTERNAL,
                        reader=None, checks=checks)  # type: ignore[arg-type]
+
+
+def at_commit(values: dict[str, Any], commit: str = "0" * 40) -> dict[str, Any]:
+    """The values as an approval holds them (``launch.fixed``)."""
+    return {**values, inputs.REGISTERED: {"check": {**values[inputs.REGISTERED]["check"], "commit": commit}}}
 
 
 def body(values: dict[str, Any]) -> str:
@@ -153,12 +158,29 @@ def test_the_request_freezes_the_exact_command_and_shows_it(tmp_path: Path, home
     for reader, name in ((checks, "other"), (None, "tests")):
         with pytest.raises(InputRefused, match="PROJECT_CHECK_NOT_REGISTERED"):
             bound(reader, name)
-    assert "refused" not in job_input(tmp_path, values, checks)
+    assert "refused" not in job_input(tmp_path, at_commit(values), checks)
+
+
+def test_the_approval_names_the_commit_and_a_later_commit_is_not_checked(root: Path, tmp_path: Path, home: Path) -> None:
+    checks = registered(tmp_path, home)
+    kind, values = registry.work_kind("PROJECT_CHECK"), bound(checks)
+    assert kind is not None and kind.fixes is not None
+    before = git(root, "rev-parse", "HEAD")
+    assert kind.fixes(root) == {"commit": before}
+    fixed = at_commit(values, before)
+    assert any(before in line for line in inputs.summary(kind, fixed))
+    given = job_input(tmp_path, fixed, checks)["values"]["check"]
+    (root / "later.py").write_text("LATER = 1\n", encoding="utf-8")
+    git(root, "add", "later.py")
+    git(root, "commit", "--quiet", "-m", "later")
+    with pytest.raises(NotRun, match="PROJECT_CHECK_CHANGED"):
+        run_check(root, given, Path(given["area"]))
+    assert job_input(tmp_path, values, checks)["refused"] == "PROJECT_CHECK_CHANGED"  # an approval without a commit
 
 
 def test_a_command_changed_or_removed_after_the_approval_does_not_run(tmp_path: Path, home: Path) -> None:
     checks = registered(tmp_path, home)
-    values = bound(checks)
+    values = at_commit(bound(checks))
     registered(tmp_path, home, "fail")
     assert job_input(tmp_path, values, checks)["refused"] == "PROJECT_CHECK_CHANGED"
     checks.store.remove(PROJECT, "tests")
@@ -190,7 +212,7 @@ def test_a_damaged_file_offers_nothing(tmp_path: Path) -> None:
 
 def test_the_step_runs_it_as_the_worker_does(root: Path, tmp_path: Path, home: Path) -> None:
     checks = registered(tmp_path, home)
-    given = job_input(tmp_path, bound(checks), checks)
+    given = job_input(tmp_path, at_commit(bound(checks), git(root, "rev-parse", "HEAD")), checks)
     done = run_registered_command(CommandInvocation(
         command_id="kind_project_check", arguments={}, working_directory=root, environment={}, timeout_seconds=300,
         job_folder=given["folder"]), project_root=root)

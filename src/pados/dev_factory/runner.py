@@ -25,7 +25,7 @@ from pados.dev_factory.project_level import HELD, ProjectGate, Projects
 from pados.dev_factory.sandbox import Limits, Sandbox, SandboxResult, Toolchain
 from pados.dev_factory.sandbox.toolchain import prepare
 from pados.dev_factory.shown import without_places
-from pados.dev_factory.tree import MAX_DIFF_CHARS, Export, Repository, outside, secret_shaped
+from pados.dev_factory.tree import MAX_DIFF_CHARS, Export, Repository, outside, project_folders, secret_shaped
 from pados.execution.context import redact
 from pados.extensions.store import ExtensionError
 from pados.operability.stop_signal import StepStopped, StopCheck, raise_if_stopped, watching
@@ -84,7 +84,7 @@ class Factory:
         self._work = directory.parent.parent / "factory-work" / directory.name  # apart from the run's records
 
     def _system_sandbox(self, plan: Plan, work: Path) -> CheckSandbox:
-        toolchain = prepare(plan.python, work.parent.parent / "factory-toolchains")
+        toolchain = prepare(plan.python, work.parent.parent / "factory-toolchains", project=project_folders(Path(plan.repository)))
         return Sandbox(f"pados.factory.{self.journal.directory.name}", toolchain, work / "scratch")
 
     # -- lifecycle -----------------------------------------------------------------------------------------------
@@ -93,7 +93,7 @@ class Factory:
             raise FactoryError("PLAN_NOT_APPROVED")
         projects = self.gate.first(plan, project_id)
         chosen_skills(plan, self.settings)
-        self.journal.create(plan, {"digest": approved_digest, "by": approved_by, "programs": programs()}, projects)
+        self.journal.create(plan, {"digest": approved_digest, "by": approved_by, "programs": programs(project_folders(Path(plan.repository)))}, projects)
 
     @contextmanager
     def _active(self) -> Iterator[Plan]:
@@ -103,7 +103,7 @@ class Factory:
                 plan = self.journal.plan()
                 control.refuse_discarded(self.journal.directory)
                 approved = self.journal.state()["approval"].get("programs")
-                if approved is not None and approved != programs():
+                if approved is not None and approved != programs(project_folders(Path(plan.repository))):
                     raise FactoryError("PROGRAM_NOT_THE_APPROVED_ONE")
                 yield plan
         except StoreLockTimeout:

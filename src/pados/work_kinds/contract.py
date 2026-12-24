@@ -6,6 +6,7 @@ import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
+from pathlib import Path
 from typing import Any
 
 _KIND = re.compile(r"[A-Z][A-Z0-9_]{2,39}")
@@ -155,6 +156,9 @@ class WorkKind:
     # Looks at the cleaned values before anything is stored and raises ToolRefused, so a person learns of a mistake in
     # what they typed before they approve. Documents are references here; their content is only read by the tool.
     check: Callable[[Mapping[str, Any]], None] | None = None
+    # What must still be the same at the step although nobody typed it, such as the last commit: asked with the project folder
+    # when the approval is made. Raises ToolRefused.
+    fixes: Callable[[Path], Mapping[str, str]] | None = None
 
     def __post_init__(self) -> None:
         names = [item.name for item in self.inputs], [item.name for item in self.outputs]

@@ -28,7 +28,7 @@ from pados.dev_factory.process import programs
 from pados.dev_factory.pull_request import Offer, publish
 from pados.dev_factory.runner import Factory, chosen_skills
 from pados.dev_factory.shown import escaped
-from pados.dev_factory.tree import Repository
+from pados.dev_factory.tree import Repository, project_folders
 from pados.identity.person import NotConfirmed, confirmed
 from pados.install.home import resolve_home
 
@@ -64,8 +64,8 @@ def describe(plan: Plan) -> dict[str, Any]:
             "classification": plan.classification.value,
             "sent_to": "OpenAI (Codex) and Anthropic (Claude Code) may ask for any file of the repository at this commit",
             "runs_on_this_computer": "the checks run code the agents wrote, in a sandbox without network or your files",
-            "python": f"{plan.python} (asked for its paths outside the sandbox, then copied or mounted read-only)",
-            "programs": programs(),
+            "python": f"{plan.python} (never started outside the sandbox; copied or mounted read-only)",
+            "programs": programs(project_folders(Path(plan.repository))),
             "checks": {check.name: {"command": plan.argv(check.name)[0], "timeout_seconds": check.timeout_seconds} for check in plan.checks},
             "tasks": [{"task_id": task.task_id, "objective": task.objective, "depends_on": list(task.depends_on),
                        "may_change": list(task.paths), "risk": task.risk.value, "worker": task.worker,

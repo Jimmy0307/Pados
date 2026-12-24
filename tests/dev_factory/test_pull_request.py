@@ -250,7 +250,7 @@ def test_without_the_program_it_says_which_one_is_missing(hub: Hub, typing: Call
     hub.run()
     real = pull_request.trusted_program
 
-    def missing(name: str) -> str:
+    def missing(name: str, project: object = ()) -> str:
         return real(name if name != "gh" else "no-such-gh")
 
     monkeypatch.setattr(pull_request, "trusted_program", missing)

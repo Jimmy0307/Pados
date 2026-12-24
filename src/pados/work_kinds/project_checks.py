@@ -150,12 +150,13 @@ class RegisteredChecks:
         return self.store.get(project_id, name).bound()
 
     def for_step(self, project_id: str, bound: dict[str, Any]) -> dict[str, Any]:
-        """The command as approved, with what only this computer needs; refused when the owner changed it since."""
+        """The command as approved, with what only this computer needs; refused when the owner changed it since.
+        The commit is compared where the files are taken (``run_check``)."""
         try:
             found = self.store.get(project_id, str(bound["name"]))
         except CheckError as exc:
             raise CheckError("PROJECT_CHECK_CHANGED", exc.detail) from None
-        if found.bound() != bound:
+        if found.bound() != {key: value for key, value in bound.items() if key != "commit"} or not bound.get("commit"):
             raise CheckError("PROJECT_CHECK_CHANGED", found.name)
         return {**bound, "python": found.python, "area": str(self.area / UUID(project_id).hex)}
 

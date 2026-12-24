@@ -152,3 +152,18 @@ extraction, the external integrations page or the clean-up of stored files.
 
 Not reached: recovery of an interrupted purge, propagation of removals, the journal of project documents. These last changes
 are covered by regression tests; a review of them by another provider is still open.
+
+## Programs of the project on the host (2026-12-24)
+
+A separate Claude agent reviewed the kind of work "Run this project's own checks" (`inc5/engine`, commit `233a7c7`): BLOCKED, one
+CRITICAL. The fault is older than that kind of work and was in the development factory as well.
+
+| Finding | Answer |
+|---|---|
+| To find the place of the plan's Python, PADOS started it outside the sandbox. `site` ran `.pth` files and `sitecustomize.py` of the environment, so code that nobody approved ran with the rights of the person (CRITICAL, reproduced) | Fixed: nothing is started. `sandbox/interpreter.py` reads `pyvenv.cfg`; an installation that lies in the project, behind a share or without its library is refused |
+| The boundary test and the Linux launcher were run by the project's Python (found while fixing) | Fixed: the installation's own Python does both |
+| Settings of the repository can name commands: merge drivers, filters, `core.fsmonitor`, hooks, `core.sshCommand` through a lazy fetch (found while fixing) | Fixed: every such setting is overridden, lazy fetch and every protocol are off, a bare repository inside the tree is not opened |
+| A program named `git`, `codex`, `claude` or `gh` in the project folder could be found through `PATH` (found while fixing) | Fixed: refused with `PROGRAM_LIES_IN_THE_PROJECT` |
+
+Tests: `tests/dev_factory/test_host_runs_nothing_of_the_project.py`. What stays: Git itself follows `include.path` of the repository's
+settings and reads the named file; that runs nothing.

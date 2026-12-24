@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from pados.dev_factory.project_checks.sandboxed import Checked, NotRun, run_check
+from pados.dev_factory.project_checks.sandboxed import Checked, NotRun, last_commit, run_check
 from pados.work_kinds.contract import (
     FieldKind,
     InputField,
@@ -60,6 +60,13 @@ def run_registered(given: ToolInput) -> ToolResult:
                        "processes_ended": done.processes_ended})
 
 
+def commit_now(root: Path) -> dict[str, str]:
+    try:
+        return {"commit": last_commit(root)}
+    except NotRun as exc:
+        raise ToolRefused(exc.code, exc.detail) from None
+
+
 WORK_KINDS = (
     WorkKind(
         "PROJECT_CHECK", "1", Label("執行這個專案自己的檢查", "Run this project's own checks"),
@@ -70,5 +77,5 @@ WORK_KINDS = (
         inputs=(InputField("check", FieldKind.PROJECT_CHECK, Label("檢查", "Check"), 40), LANGUAGE),
         outputs=(OutputFile("check-report.md", "text/markdown", Label("報告", "Report")),
                  OutputFile("check-output.txt", "text/plain", Label("指令的輸出", "Output of the command"))),
-        tool=run_registered, timeout_seconds=600),
+        tool=run_registered, timeout_seconds=600, fixes=commit_now),
 )

@@ -26,6 +26,7 @@ from pados.dev_factory import control
 from pados.dev_factory.journal import DONE, Journal
 from pados.dev_factory.plan import FactoryError, Plan
 from pados.dev_factory.process import trusted_program
+from pados.dev_factory.sandbox.interpreter import without
 from pados.dev_factory.project_level import ProjectGate
 from pados.dev_factory.shown import escaped
 from pados.dev_factory.tree import Repository, secret_shaped
@@ -75,17 +76,17 @@ def _address(full_name: str) -> str:
 class GitHub:
     """The installed ``gh``, called without a prompt and outside any checkout."""
 
-    def __init__(self, folder: Path) -> None:
-        self.program, self._folder = trusted_program("gh"), folder
+    def __init__(self, folder: Path, project: tuple[Path, ...] = ()) -> None:
+        self.program, self._folder, self._project = trusted_program("gh", project), folder, project
 
     @staticmethod
-    def environment() -> dict[str, str]:
+    def environment(project: tuple[Path, ...] = ()) -> dict[str, str]:
         kept = {key: value for key, value in os.environ.items() if key.upper() in _GH_ENVIRONMENT}
-        return {**kept, "GH_HOST": "github.com", "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "NO_COLOR": "1"}
+        return {**kept, "PATH": without(kept.get("PATH", ""), project), "GH_HOST": "github.com", "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "NO_COLOR": "1"}
 
     def call(self, *arguments: str, code: str) -> str:
         try:
-            done = subprocess.run([self.program, *arguments], cwd=self._folder, env=self.environment(), stdin=subprocess.DEVNULL,
+            done = subprocess.run([self.program, *arguments], cwd=self._folder, env=self.environment(self._project), stdin=subprocess.DEVNULL,
                                   capture_output=True, check=False, timeout=120)
         except (OSError, subprocess.TimeoutExpired):
             raise FactoryError(code) from None
@@ -139,10 +140,12 @@ class Outbox:
     """The temporary repository a push is made from. It holds no hooks and no configuration of the person's."""
 
     def __init__(self, folder: Path, source: Repository, program: str) -> None:
-        self._folder = folder / "outbox.git"
-        kept = {key: value for key, value in source.environment.items() if key != "GIT_INDEX_FILE"}
+        self._folder, self._project = folder / "outbox.git", source.project
+        # This repository has no settings of the project to override, and it is the one place that may use the network.
+        kept = {key: value for key, value in source.environment.items()
+                if key not in ("GIT_INDEX_FILE", "GIT_ALLOW_PROTOCOL") and not key.startswith(("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))}
         # The credential helper is gh, so the push signs in as gh does and needs what gh needs.
-        self._environment = {**GitHub.environment(), **kept, "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(source.git_dir / "objects")}
+        self._environment = {**GitHub.environment(source.project), **kept, "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(source.git_dir / "objects")}
         helper = f"!{shlex.quote(Path(program).as_posix())} auth git-credential"
         self._config = ("credential.helper=", f"credential.helper={helper}", "protocol.allow=never",
                         f"protocol.{PROTOCOL}.allow=always", "http.followRedirects=false", "gc.auto=0", "maintenance.auto=false")
@@ -152,7 +155,7 @@ class Outbox:
         config = [part for item in self._config for part in ("-c", item)]
         where = [f"--git-dir={self._folder}"] if inside else []
         try:
-            done = subprocess.run([trusted_program("git"), *config, *where, *arguments], cwd=self._folder.parent, env=self._environment,
+            done = subprocess.run([trusted_program("git", self._project), *config, *where, *arguments], cwd=self._folder.parent, env=self._environment,
                                   stdin=subprocess.DEVNULL, capture_output=True, check=False, timeout=600)
         except (OSError, subprocess.TimeoutExpired):
             raise FactoryError(code) from None
@@ -241,7 +244,7 @@ def prepare(journal: Journal, plan: Plan, folder: Path, level: DataClassificatio
     repository = Repository.open(Path(plan.repository), journal.directory.name, journal.directory)
     commit = _accepted(journal, repository)
     messages = _without_keys(repository, plan.base, commit)
-    github = GitHub(folder)
+    github = GitHub(folder, repository.project)
     about = _target(github, repository, plan, level)
     files = repository.changed(repository.tree_of(plan.base), repository.tree_of(commit))
     address = _address(about["name"])

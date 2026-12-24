@@ -19,6 +19,7 @@ import psutil  # type: ignore[import-untyped]  # no stubs are pinned
 
 from pados.dev_factory.plan import FactoryError
 from pados.dev_factory.sandbox.base import SandboxResult
+from pados.dev_factory.sandbox.interpreter import lies_in, without
 from pados.execution.windows_job import ContainmentError, EndsWithParent
 from pados.operability.stop_signal import POLL_SECONDS, is_watched, stop_reason
 
@@ -28,12 +29,12 @@ _SET_CHILD_SUBREAPER = 36  # prctl
 _PROGRAMS = ("git", "codex", "claude")
 
 
-def trusted_program(name: str) -> str:
+def trusted_program(name: str, project: Sequence[Path] = ()) -> str:
     """The program from an absolute PATH entry. Windows would look in the current directory first, and that may be a
-    checkout somebody else wrote."""
+    checkout somebody else wrote. A PATH entry in ``project`` is passed over: its programs are the project's."""
     ends = os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if sys.platform == "win32" else [""]
     here = Path.cwd()
-    for folder in os.environ.get("PATH", "").split(os.pathsep):
+    for folder in without(os.environ.get("PATH", ""), project).split(os.pathsep):
         if not folder or not Path(folder).is_absolute() or Path(folder) == here:
             continue
         for end in ends:
@@ -43,15 +44,17 @@ def trusted_program(name: str) -> str:
     raise FactoryError(f"{name.upper()}_NOT_INSTALLED")
 
 
-def programs() -> dict[str, str | None]:
+def programs(project: Sequence[Path]) -> dict[str, str | None]:
     """The programs of this computer that a run would use outside the sandbox. They are part of what a person approves.
-    One that is not installed is None and stays that way for the run."""
+    One that is not installed is None and stays that way for the run. One that lies in the project is refused."""
     found: dict[str, str | None] = {}
     for name in _PROGRAMS:
         try:
             found[name] = trusted_program(name)
         except FactoryError:
             found[name] = None
+        if found[name] is not None and lies_in(Path(str(found[name])), project):
+            raise FactoryError("PROGRAM_LIES_IN_THE_PROJECT")
     return found
 
 
