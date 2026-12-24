@@ -28,10 +28,10 @@ def test_a_part_drawing_gives_layers_blocks_texts_dimensions_and_what_was_not_re
     assert layers["OUTLINE"]["model"] == 3 and layers["OLD"]["plotted"] is False and layers["OLD"]["model"] == 0
     assert (_block(record, "BOLT")["placed"], _block(record, "BOLT")["model"]) == (4, 4)
     assert _block(record, "SITE") | {"path": "site-plan.dwg", "external": True} == _block(record, "SITE")
-    assert ["D1", "NOTES", "TEXT", "MODEL", "", "未注公差 ±0.1"] in record["texts"]
-    assert ["C11", "0", "ATTRIB", "MODEL", "圖名", "底板"] in record["texts"]
-    assert record["dimensions"] == [["E1", "DIM", "MODEL", "LINEAR", 100.0, "STORED", "", "ISO", None],
-                                    ["E2", "DIM", "MODEL", "DIAMETER", 20.0, "STORED", "Ø20 H7", "ISO", None]]
+    assert ["D1", "NOTES", "TEXT", "MODEL", "", "未注公差 ±0.1", ""] in record["texts"]
+    assert ["C11", "0", "ATTRIB", "MODEL", "圖名", "底板", ""] in record["texts"]
+    assert record["dimensions"] == [["E1", "DIM", "MODEL", "LINEAR", 100.0, "STORED", "", "ISO", None, [], ""],
+                                    ["E2", "DIM", "MODEL", "DIAMETER", 20.0, "STORED", "Ø20 H7", "ISO", None, [], ""]]
     assert [(item["type"], item["why"], item["count"], item["layers"]) for item in record["not_read"]] == [
         ("3DSOLID", "SOLID", 1, ["FILL"]), ("HATCH", "FILL", 1, ["FILL"])]
     assert record["notices"] == {} and len(record["preview"]["lines"]) == 8
@@ -113,7 +113,7 @@ def test_overridden_blank_and_scaled_dimensions_are_told_apart() -> None:
 def test_what_only_draws_a_dimension_is_drawn_but_not_listed() -> None:
     picture = dxf.block("*D1", dxf.line("1", 0, 0, 40, 0), dxf.words("2", "40"), dxf.insert("3", "_OBLIQUE", x=40))
     record = _read([dxf.dimension("4", 32, (42, 40), (2, "*D1"))], [picture, dxf.block("_OBLIQUE", dxf.line("5", -1, -1, 1, 1))])
-    assert record["texts"] == [] and record["blocks"] == [] and record["parts"] == []
+    assert record["texts"] == [] and record["blocks"] == [] and record["parts"] == [] and record["dimensions"][0][10] == "40"
     assert record["extents"]["calculated"] == [0, -1, 41, 1]
 
 
@@ -123,8 +123,10 @@ def test_a_variant_of_a_dynamic_block_counts_for_its_block() -> None:
 
     records = dxf.section("TABLES", [(0, "TABLE"), (2, "BLOCK_RECORD"), *named("1F", "DOOR"),
                                      *named("2F", "*U7", (1001, "AcDbBlockRepBTag"), (1070, 1), (1005, "1f")), (0, "ENDTAB")])
-    record = _read([dxf.insert("1", "DOOR"), dxf.insert("2", "*U7"), dxf.insert("3", "*U7")], [dxf.block("DOOR"), dxf.block("*U7")], table=records)
+    record = _read([dxf.insert("1", "DOOR"), dxf.insert("2", "*U7"), dxf.insert("3", "*U7"),
+                    dxf.insert("4", "*U7", (60, 1)), dxf.insert("5", "door", (60, 1), (67, 1))], [dxf.block("DOOR"), dxf.block("*U7")], table=records)
     assert [(item["name"], item["variants"], item["model"]) for item in record["blocks"]] == [("DOOR", 1, 3)]
+    assert [(item["block"], item["count"], item["places"]) for item in record["hidden"]] == [("DOOR", 2, ["MODEL", "PAPER"])]
 
 
 def test_hidden_layers_count_for_the_extents_and_are_not_drawn() -> None:

@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from pados.work_kinds.contract import ToolRefused
 from pados.work_kinds.writing import xml_text
 
 _INK, _SURFACE, _MARGIN, _WIDTH = "#191919", "#ffffff", 200, 1000
@@ -13,11 +14,21 @@ _FONT = "system-ui, 'Noto Sans TC', 'Microsoft JhengHei', sans-serif"
 
 
 def _way(line: list[int]) -> str:
-    points = [f"{x} {y}" for x, y in zip(line[::2], line[1::2], strict=True)]
+    points = [f"{int(x)} {int(y)}" for x, y in zip(line[::2], line[1::2], strict=True)]
+    if not points:
+        raise ValueError("EMPTY_LINE")
     return f"M{points[0]}h0" if len(points) == 1 else f"M{'L'.join(points)}"
 
 
 def svg(preview: Mapping[str, Any], title: str) -> bytes:
+    """The record comes from the store. What is no number there is no picture, and nothing of it is written."""
+    try:
+        return _svg(preview, title)
+    except (TypeError, ValueError, OverflowError, IndexError, ZeroDivisionError):
+        raise ToolRefused("WORK_DOCUMENT_IMPORT_AGAIN", title[:80]) from None
+
+
+def _svg(preview: Mapping[str, Any], title: str) -> bytes:
     wide, high = (int(value) + 2 * _MARGIN for value in preview["size"])
     height = max(1, round(_WIDTH * high / wide))
     words = [f'<text x="{int(x)}" y="{int(y)}" font-size="{int(size)}" text-anchor="{xml_text(side)}" '

@@ -13,7 +13,7 @@ from pados.packs.drawings.facts import read_drawing
 
 PASSAGE_CHARS = 1500  # as in the other documents: one passage is one place to find again
 _WARNED = {"SOLID": "solids", "PICTURE": "media", "EMBEDDED": "embedded_objects", "PROXY": "proxy_objects", "OTHER": "other_objects"}
-_COUNTED = ("TEXT_DAMAGED", "TEXT_CUT", "COORDINATES_NOT_USABLE")
+_COUNTED = ("TEXT_DAMAGED", "TEXT_CUT", "COORDINATES_NOT_USABLE", "HIDDEN_OBJECTS", "UNSEEN_SIGNS")
 
 
 def _blocks(lines: Iterable[tuple[Any, str]]) -> Iterator[tuple[list[Any], str]]:

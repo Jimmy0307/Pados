@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field, replace
 from typing import Any
 
+from pados.packs.drawings.texts import clean, visible
 from pados.work_kinds.contract import Document, ToolInput, ToolRefused
 
-SCHEMA = "pados.drawing/v1"
+SCHEMA = "pados.drawing/v2"
 FORMAT = "DXF"
 HANDLES = 20
+QUANTITIES = ("model", "paper", "model_hidden", "paper_hidden")  # hidden: of these, on layers that are off or frozen
 # What the file itself keeps from being read in full. What PADOS does not read by design is listed and does not count here.
 INCOMPLETE = frozenset({"END_MISSING", "TEXT_DAMAGED", "TEXT_CUT", "CODE_PAGE_UNKNOWN", "COORDINATES_NOT_USABLE", "BLOCKS_ENDLESS"})
 
@@ -20,7 +23,7 @@ INCOMPLETE = frozenset({"END_MISSING", "TEXT_DAMAGED", "TEXT_CUT", "CODE_PAGE_UN
 class Read:
     document: Document
     facts: Mapping[str, Any]
-    texts: tuple[tuple[str, ...], ...]  # handle, layer, type, place, tag, text
+    texts: tuple[tuple[str, ...], ...]  # handle, layer, type, place, tag, text, HIDDEN or empty
 
     @property
     def source(self) -> dict[str, Any]:
@@ -41,7 +44,11 @@ def drawing(given: ToolInput, name: str) -> Read:
     if not sources or not all(isinstance(source, dict) for source in sources) or sources[0].get("drawing", {}).get("schema") != SCHEMA:
         raise ToolRefused("WORK_DOCUMENT_IMPORT_AGAIN", document.title[:80])
     texts = tuple(tuple(str(cell) for cell in row) for source in sources for row in source["texts"])
+    document = replace(document, title=visible(clean(document.title)), file_name=visible(clean(document.file_name)))
     return Read(document, sources[0]["drawing"], texts)
+
+
+Counted = dict[str, int]
 
 
 @dataclass
@@ -50,11 +57,11 @@ class Part:
 
     block: str
     attributes: tuple[tuple[str, str], ...]
-    model: int | None = 0
-    paper: int | None = 0
+    hidden_attributes: tuple[str, ...]
+    numbers: dict[str, int | None] = field(default_factory=lambda: dict.fromkeys(QUANTITIES, 0))
     references: int = 0
-    places: list[str] = field(default_factory=list)
-    layers: list[str] = field(default_factory=list)
+    places: Counted = field(default_factory=dict)  # place -> how many are written there; the same for the layers
+    layers: Counted = field(default_factory=dict)
     handles: list[str] = field(default_factory=list)
 
 
@@ -62,20 +69,28 @@ def _sum(one: int | None, other: int | None) -> int | None:
     return None if one is None or other is None else one + other
 
 
-def _more(known: list[str], new: Iterable[str]) -> list[str]:
-    return list(dict.fromkeys([*known, *new]))
+def _more(known: Counted, new: Iterable[tuple[str, int]]) -> Counted:
+    found = Counter(known)
+    for name, count in new:
+        found[name] += count
+    return dict(found)
 
 
 def parts(facts: Mapping[str, Any]) -> list[Part]:
-    found: dict[tuple[str, tuple[tuple[str, str], ...]], Part] = {}
+    found: dict[tuple[Any, ...], Part] = {}
     for item in facts["parts"]:
-        attributes = tuple((str(tag), str(text)) for tag, text in item["attributes"])
-        part = found.setdefault((item["block"].upper(), attributes), Part(item["block"], attributes))
-        part.model, part.paper = _sum(part.model, item["model"]), _sum(part.paper, item["paper"])
+        attributes, hidden = tuple((str(tag), str(text)) for tag, text in item["attributes"]), tuple(map(str, item["hidden_attributes"]))
+        part = found.setdefault((item["block"].upper(), attributes, hidden), Part(item["block"], attributes, hidden))
+        part.numbers = {name: _sum(part.numbers[name], item[name]) for name in QUANTITIES}
         part.references += item["references"]
-        part.places, part.layers = _more(part.places, [item["place"]]), _more(part.layers, item["layers"])
-        part.handles = _more(part.handles, item["handles"])[:HANDLES]
-    return sorted(found.values(), key=lambda part: (part.block.upper(), part.attributes))
+        part.places, part.layers = _more(part.places, [(item["place"], item["count"])]), _more(part.layers, item["layers"])
+        part.handles = list(dict.fromkeys([*part.handles, *item["handles"]]))[:HANDLES]
+    return sorted(found.values(), key=lambda part: (part.block.upper(), part.attributes, part.hidden_attributes))
+
+
+def spots(counted: Counted, said: Callable[[str], str] = str, always: bool = False) -> str:
+    """``A (3), B (1)``: how many stand in each, when it is more than one."""
+    return ", ".join(f"{said(name)} ({counted[name]})" if always or len(counted) > 1 else said(name) for name in sorted(counted))
 
 
 def shown(value: float | None) -> str:

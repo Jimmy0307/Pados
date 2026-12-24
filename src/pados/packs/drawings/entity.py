@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Final
 
 from pados.packs.drawings.geometry import (
@@ -26,15 +27,15 @@ class Unusable(Exception):
 
 
 class Entity:
-    """``first`` has the first value of each group code. An embedded object and the extended data stand apart, because they
-    use the same codes for other things."""
+    """``first`` has the first value of each group code. An embedded object (the lines of a long attribute) and the extended
+    data stand apart, because they use the same codes for other things."""
 
-    __slots__ = ("kind", "tags", "first", "extended")
+    __slots__ = ("kind", "tags", "first", "embedded", "extended")
 
     def __init__(self, kind: str, tags: Sequence[Tag]) -> None:
         own = next((at for at, (code, _) in enumerate(tags) if code == 101 or code >= 1000), len(tags))
-        self.kind, self.tags = kind, tags[:own]
-        self.extended = tags[next((at for at in range(own, len(tags)) if tags[at][0] >= 1000), len(tags)):]
+        more = next((at for at in range(own, len(tags)) if tags[at][0] >= 1000), len(tags))
+        self.kind, self.tags, self.embedded, self.extended = kind, tags[:own], tags[own:more], tags[more:]
         self.first: dict[int, Value] = {}
         for code, value in self.tags:
             self.first.setdefault(code, value)
@@ -45,6 +46,11 @@ class Entity:
         raw = self.first.get(105 if self.kind == "DIMSTYLE" else 5)
         found = raw.strip().upper() if isinstance(raw, bytes) else b""
         return found.decode("ascii") if 0 < len(found) <= 16 and all(byte in b"0123456789ABCDEF" for byte in found) else ""
+
+    @property
+    def hidden(self) -> bool:
+        """The object itself is switched off, whatever its layer is: dynamic blocks hide their other states like this."""
+        return whole(self.first.get(60)) != 0
 
     def flag(self, code: int, bit: int) -> bool:
         return bool(whole(self.first.get(code)) & bit)
@@ -195,8 +201,65 @@ def measured(entity: Entity, kind: str) -> tuple[float | None, str]:
     return found, "CALCULATED" if found is not None else "MISSING"
 
 
-def own_factor(entity: Entity) -> float | None:
-    """The scale factor for lengths (DIMLFAC, 144) that this one dimension sets against its style."""
-    pairs = zip(entity.extended, entity.extended[1:], strict=False)
-    return next((real(value) for (code, name), (after, value) in pairs
-                 if code == 1070 and whole(name) == 144 and after == 1040), None)
+# What changes the number that a dimension shows, by group code in its style and in the extended data of one dimension.
+SETTINGS: Final = {3: "", 4: "", 45: 0.0, 47: 0.0, 48: 0.0, 71: 0.0, 72: 0.0, 143: 0.0, 144: 1.0, 170: 0.0}
+Settings = Mapping[int, Value]
+
+
+def style_settings(entity: Entity) -> Settings:
+    return {code: entity.first[code] for code in SETTINGS if code in entity.first}
+
+
+def own_settings(entity: Entity) -> Settings:
+    """What this one dimension sets against its style: pairs of (code of the setting, value) in the list DSTYLE."""
+    found: dict[int, Value] = {}
+    rows = iter(entity.extended)
+    for code, value in rows:
+        if code == 1000 and value == b"DSTYLE" and next(rows, (0, b""))[0] == 1002:
+            for name, stated in rows:
+                given = next(rows, None) if name == 1070 else None
+                if given is None:
+                    break
+                if whole(stated) in SETTINGS:
+                    found[whole(stated)] = given[1]
+    return found
+
+
+@dataclass(frozen=True, slots=True)
+class LeaderContent:
+    text: bytes
+    block: str  # handle of its block record
+    attributes: tuple[tuple[str, bytes], ...]  # handle of the attribute definition, text
+    unread: bool  # it shows something else than a text or a block that is named
+
+
+def _handle(value: Value) -> str:
+    return value.decode("ascii", "replace").strip().upper() if isinstance(value, bytes) else ""
+
+
+def leader_content(entity: Entity) -> LeaderContent:
+    """The content of a MULTILEADER: a text, or a block (a balloon) whose attributes follow after the context data."""
+    text, shown, stated, shows_block, definition = b"", "", "", False, ""
+    kind = None  # 1 a block, 2 a text, 3 a tolerance; the context data use the same code for the direction of a text
+    level = 0  # 1 in the context data, 2 in one of its leader lines, which use the same codes
+    attributes: list[tuple[str, bytes]] = []
+    for code, value in entity.tags:
+        if code in (301, 303) or code == 300 and value == b"CONTEXT_DATA{" or level and code == 302:
+            level = {300: 1, 301: 0, 302: 2, 303: 1}[code]
+        elif level == 1 and code == 296:
+            shows_block = whole(value) != 0
+        elif level == 1 and code == 341:
+            shown = _handle(value)
+        elif level == 0 and code == 172:
+            kind = whole(value)
+        elif level == 0 and code == 344:
+            stated = _handle(value)
+        elif level < 2 and code == 304 and not text and isinstance(value, bytes):
+            text = value
+        elif level == 0 and code == 330:
+            definition = _handle(value)
+        elif level == 0 and code == 302 and isinstance(value, bytes):
+            attributes.append((definition, value))
+    shows_block = shows_block or kind == 1
+    block = next((handle for handle in (shown, stated) if handle.strip("0")), "")  # what the context data say is what one sees
+    return LeaderContent(text, block if shows_block else "", tuple(attributes), kind == 3 or shows_block and not block)

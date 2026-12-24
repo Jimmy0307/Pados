@@ -92,8 +92,9 @@ def test_every_notice_and_reason_of_the_reader_has_a_sentence() -> None:
     from pados.packs.drawings import facts
 
     source = open(facts.__file__, encoding="utf-8").read()
-    notices = set(re.findall(r'"([A-Z_]+)": (?:not drawing|bool\(|decoder|drawing\.unusable|\[block_name|missing\[|sorted)', source))
-    assert len(notices) == 11 and notices - {"SECTIONS_NOT_READ"} == set(WORDS["zh"]["notice"])
+    listed = source[source.index("    found = {\n        \"END_MISSING\""):]
+    notices = {*re.findall(r'"([A-Z_]+)": ', listed), "UNSEEN_SIGNS"}
+    assert len(notices) == 20 and notices - {"SECTIONS_NOT_READ"} == set(WORDS["zh"]["notice"])
     assert {*facts._NOT_READ.values(), "OTHER"} == set(WORDS["zh"]["why"])
 
 
@@ -121,9 +122,9 @@ def test_two_versions_show_what_was_added_removed_and_changed() -> None:
     assert made.outcome is Outcome.COMPLETE and changes["layers"] == [] and changes["file"] == []
     assert ["CHANGED", "ATTRIB 圖名", "model space, 0, C11", "底板", "底板 B"] in changes["texts"]
     assert sum(1 for change in changes["texts"] if change[3:] == ["M8x20", "M10x25"]) == 4
-    assert changes["dimensions"] == [["CHANGED", "diameter", "model space, DIM, E2", "20 [Ø20 H7]", "20 [Ø22 H7]"]]
+    assert changes["dimensions"] == [["CHANGED", "diameter", "model space, DIM, E2", "20 [Ø20 H7], Style: ISO", "20 [Ø22 H7], Style: ISO"]]
     text = made.files["comparison.md"].decode()
-    assert "**The shapes and their positions are not compared**" in text and "3D solid" in text and "| Texts | 0 | 0 | 5 |" in text
+    assert "**The shapes and their positions are not compared**" in text and "Shapes, positions, rotations and scales" in text and "3D solid" in text and "| Texts | 0 | 0 | 5 |" in text
 
 
 def test_layers_blocks_types_and_units_are_compared_by_name() -> None:
@@ -131,7 +132,7 @@ def test_layers_blocks_types_and_units_are_compared_by_name() -> None:
     after = dxf.drawing([dxf.line("1", 0, 0, 1, 1, "a"), dxf.line("3", 0, 0, 1, 1, "C"), dxf.insert("2", "b"), dxf.insert("4", "B")], [dxf.block("B")])
     _, changes = _compare(before, after)
     assert [(change[0], change[1]) for change in changes["layers"]] == [("CHANGED", "0"), ("ADDED", "C")]
-    assert changes["blocks"] == [["CHANGED", "B", "", "1 / 0", "2 / 0"]]
+    assert changes["blocks"] == [["CHANGED", "B", "", "1 / 1 / 0", "2 / 2 / 0"]]
     assert changes["file"][0][1:] == ["Drawing unit", "", "millimetres (mm)", "not stated in the file; PADOS does not guess"]
     assert ["CHANGED", "LINE", "", "1 / 0 / 0", "2 / 0 / 0"] in changes["types"]
 

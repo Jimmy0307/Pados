@@ -6,6 +6,7 @@ Big5, GBK, Shift-JIS or UTF-8 text the reader says so, because only a person can
 """
 from __future__ import annotations
 
+import hashlib
 import re
 import unicodedata
 from collections.abc import Iterable
@@ -20,11 +21,14 @@ _M_PAGES = {"1": "cp932", "2": "cp950", "3": "cp949", "4": "johab", "5": "gbk"}
 _UNICODE = re.compile(r"\\U\+([0-9A-Fa-f]{4})")
 _MULTIBYTE = re.compile(r"\\M\+([1-5])([0-9A-Fa-f]{4})")
 _PERCENT = re.compile(r"%%(%|[0-9]{3}|[A-Za-z])")
-_SIGNS = {"c": "Ø", "d": "°", "p": "±", "%": "%"}
+_SIGNS = {"c": "Ø", "d": "°", "p": "±", "%": "%", "o": "", "u": "", "k": "", "127": "°", "128": "±", "129": "Ø"}
+# Signs that nobody sees and that change the order in which others are shown, so that 1200 can look like 0021.
+_UNSEEN = re.compile("[\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\U000e0000-\U000e007f]")
+MARKED = re.compile(r"\[U\+[0-9A-F]{4,5}\]")
 _FRAME = re.compile(r"\{\\Fgdt;([A-Za-z])\}", re.IGNORECASE)
 _GDT = dict(zip("abcdefghijklmnprstu", "∠⟂⏥⌓○∥⌭↗⌯⌖⌒ⓁⓂ⌀Ⓟ◎Ⓢ⌰⏤", strict=True))
 # One part of an MTEXT: an escaped sign, a stacked fraction, a code that ends with ;, a one-letter code, or a brace.
-_PART = re.compile(r"\\([\\{}])|\\S([^;\\]*);|\\[ACcFfHhpQTWw][^;\\{}]*;|\\([PNX~])|\\[LlOoKk]|[{}]|\^([IJM ])")
+_PART = re.compile(r"\\([\\{}])|\\S((?:\\[\s\S]|[^;\\])*)(?:;|$)|\\[ACcFfHhpQTWw][^;\\{}]*;|\\([PNX~])|\\[LlOoKk]|[{}]|\^([IJM ])")
 _LINES = {"P": "\n", "N": "\n", "X": "\n", "~": " ", "I": " ", "J": "\n", "M": "", " ": "^"}
 
 
@@ -95,13 +99,23 @@ class Decoder:
         return [name for name in found if not self.unicode and (name == "UTF-8" and high >= 6 or swapped and name == _WIDE[other])]
 
 
+def visible(value: str) -> str:
+    """``[U+202E]`` in place of a sign that nobody sees."""
+    return _UNSEEN.sub(lambda match: f"[U+{ord(match[0]):04X}]", value)
+
+
 def clean(value: str) -> str:
     """No control character but the line break: PostgreSQL, a report and a terminal all have to hold it."""
-    return "".join(ch if ch == "\n" or unicodedata.category(ch) not in {"Cc", "Cs"} else " " for ch in value).strip("\n ")
+    return visible("".join(ch if ch == "\n" or unicodedata.category(ch) not in {"Cc", "Cs"} else " " for ch in value)).strip("\n ")
+
+
+def cut(value: str, limit: int = MAX_TEXT) -> str:
+    """The beginning, and a mark of the whole: two long texts that differ later on stay two different texts."""
+    return value if len(value) <= limit else f"{value[:limit - 9]}…{hashlib.sha256(value.encode('utf-8', 'replace')).hexdigest()[:8]}"
 
 
 def name(value: str) -> str:
-    return clean(value).replace("\n", " ")[:255]
+    return cut(clean(value).replace("\n", " "), 255)
 
 
 def _escapes(value: str) -> str:
@@ -112,9 +126,11 @@ def _escapes(value: str) -> str:
 
 
 def _percent(value: str) -> str:
+    """A code that has no meaning stays as it is written."""
     def sign(match: re.Match[str]) -> str:
         code = match[1].lower()
-        return chr(int(code)) if code.isdigit() else _SIGNS.get(code, "")
+        plain = code.isdigit() and (32 <= int(code) < 127 or 160 <= int(code) < 256)
+        return _SIGNS.get(code, chr(int(code)) if plain else match[0])
 
     return _PERCENT.sub(sign, value)
 
@@ -124,16 +140,46 @@ def line(value: str) -> str:
     return clean(_percent(_escapes(value)))
 
 
-def paragraph(value: str) -> str:
-    """MTEXT and the text of a dimension. A stack ``\\S+0.1^-0.2;`` becomes ``+0.1/-0.2``."""
-    def part(match: re.Match[str]) -> str:
-        if match[1]:
-            return match[1]
-        if match[2] is not None:
-            return re.sub(r"[\^#/]\s*", "/", match[2], count=1)
-        return _LINES.get(match[3] or match[4] or "", "")
+def _stack(written: str) -> str:
+    """``1/2`` for a fraction, ``+0.1/-0.2`` for a tolerance, ``^2`` for a raised and ``_2`` for a lowered text."""
+    sides = re.fullmatch(r"((?:\\[\s\S]|[^\\^])*)\^([\s\S]*)", written) or re.fullmatch(r"((?:\\[\s\S]|[^\\/#])*)[/#]([\s\S]*)", written)
+    upper, lower = (re.sub(r"\\([\s\S])", r"\1", side).strip() for side in (sides.groups() if sides else (written, "")))
+    if upper and lower:
+        return f"{upper} / {lower}" if "/" in upper + lower else f"{upper}/{lower}"
+    if not sides or not upper + lower or (upper + lower)[0] in "+-±":
+        return upper + lower
+    return f"^{upper}" if upper else f"_{lower}"
 
-    return clean(_percent(_PART.sub(part, _escapes(value))))
+
+def _joins(before: str, stack: str) -> bool:
+    """Would the two be read as one word or number? ``3`` and the stack ``1/2`` are not ``31/2``."""
+    last = before[-1]
+    return stack[0] not in "^_" and last != "Ø" and (last.isalnum() or last in ".,)>%°±")
+
+
+def paragraph(value: str) -> str:
+    """MTEXT and the text of a dimension. A stack stands apart from what is before and after it, whatever formatting
+    codes are in between."""
+    raw, found, at, stacked = _escapes(value), list[str](), 0, False
+
+    def add(piece: str, stack: bool = False) -> None:
+        nonlocal stacked
+        if not piece:
+            return
+        if stack and found and _joins(found[-1], piece) or stacked and not stack and (piece[0].isalnum() or piece[0] in ".,%\\"):
+            found.append(" ")
+        found.append(piece)
+        stacked = stack
+
+    for match in _PART.finditer(raw):
+        add(raw[at:match.start()])
+        at = match.end()
+        if match[2] is not None:
+            add(_stack(match[2]), True)
+        else:
+            add(match[1] or _LINES.get(match[3] or match[4] or "", ""))
+    add(raw[at:])
+    return clean(_percent("".join(found)))
 
 
 def frame(value: str) -> str:

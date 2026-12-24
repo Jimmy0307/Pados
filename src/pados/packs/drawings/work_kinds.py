@@ -38,9 +38,9 @@ WORK_KINDS = (
         tool=drawing_report),
     WorkKind(
         "DRAWING_COMPARE", "1", Label("比較 DXF 圖面的兩個版本", "Compare two versions of a DXF drawing"),
-        Label("列出圖層、文字、尺寸標註、圖塊數量與物件類型的新增、移除與變更。不比較圖形的形狀與位置。",
-              "Lists what was added, removed and changed in layers, texts, dimensions, block counts and types of objects. It does not compare the shapes "
-              "and their positions."),
+        Label("列出圖層、文字、尺寸標註、圖塊、零件數量與屬性、物件類型的新增、移除與變更，並列出沒有比較的項目。不比較圖形的形狀與位置。",
+              "Lists what was added, removed and changed in layers, texts, dimensions, blocks, parts with quantities and attributes, and types of objects, and "
+              "names what it does not compare, such as the shapes and their positions."),
         Runs.TOOL, inputs=(_drawing("before", Label("之前的版本", "Version before")), _drawing("after", Label("之後的版本", "Version after")), LANGUAGE),
         outputs=(OutputFile("comparison.md", "text/markdown", Label("比較報告", "Comparison")),
                  OutputFile("changes.csv", "text/csv", Label("變更清單", "List of changes")),

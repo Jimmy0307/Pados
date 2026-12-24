@@ -7,16 +7,33 @@ get the record, never the file.
 from __future__ import annotations
 
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Mapping
 from typing import Any
 
-from pados.packs.drawings.blocks import MODEL, PAPER, PICTURE, Uses, count_uses
+from pados.packs.drawings.blocks import (
+    FROZEN,
+    INHERIT,
+    MANY,
+    MODEL,
+    NONE,
+    OFF,
+    PAPER,
+    PICTURE,
+    SHOWN,
+    Counts,
+    Uses,
+    count_uses,
+    times,
+)
+from pados.packs.drawings.entity import Settings
 from pados.packs.drawings.errors import DrawingError
 from pados.packs.drawings.preview import spread
-from pados.packs.drawings.reader import LISTED, Drawing, Seen, read
+from pados.packs.drawings.reader import LISTED, Drawing, Group, Seen, read
 from pados.packs.drawings.tags import Tag, Value, real, whole
+from pados.packs.drawings.texts import MARKED, cut, paragraph
 
-SCHEMA = "pados.drawing/v1"
+SCHEMA = "pados.drawing/v2"
 MAX_BYTES = 50 * 1024 * 1024
 MAX_RECORD = 2_500_000  # bytes as JSON: every file of a report together may have eight million
 RELEASES = {"AC1006": "R10", "AC1009": "R11/R12", "AC1012": "R13", "AC1014": "R14", "AC1015": "2000", "AC1018": "2004",
@@ -38,20 +55,36 @@ def read_drawing(data: bytes) -> dict[str, Any]:
     if len(data) > MAX_BYTES:
         raise DrawingError("DRAWING_TOO_LARGE")
     drawing = read(data)
-    uses = count_uses(drawing.inside, set(drawing.blocks))
+    uses = count_uses(_edges(drawing), set(drawing.blocks))
     seen = spread(drawing, uses.endless)
     record = {
         "schema": SCHEMA, "format": _format(drawing), "units": _units(drawing),
         "extents": {"stated": _stated_extents(drawing), "calculated": seen["extents"], "reason": seen["extents_reason"]},
         "layers": _layers(drawing), "entities": _entities(drawing), "blocks": _blocks(drawing, uses),
-        "parts": _parts(drawing, uses), "dimensions": _dimensions(drawing), "not_read": _not_read(drawing),
-        "notices": _notices(drawing, uses, seen), "preview": seen["preview"], "preview_reason": seen["reason"]}
-    texts = [[item.handle, item.layer, item.kind, place_name(drawing, item.place), item.tag, item.text] for item in drawing.texts]
+        "parts": _parts(drawing, uses), "dimensions": _dimensions(drawing), "hidden": _hidden(drawing),
+        "not_read": _not_read(drawing), "notices": _notices(drawing, uses, seen), "preview": seen["preview"], "preview_reason": seen["reason"]}
+    texts = [[item.handle, item.layer, item.kind, place_name(drawing, item.place), item.tag, item.text,
+              "HIDDEN" if item.hidden else ""] for item in drawing.texts]
+    marked = _marked(record, texts)
+    if marked:
+        record = {**record, "notices": {**record["notices"], "UNSEEN_SIGNS": marked}}
     if _size(record, texts) > MAX_RECORD and record["preview"] is not None:
         record = {**record, "preview": None, "preview_reason": "TOO_MUCH"}
     if _size(record, texts) > MAX_RECORD:
         raise DrawingError("DRAWING_TOO_COMPLEX")
     return {**record, "texts": texts}
+
+
+def _marked(*parts: Any) -> int:
+    """How many different words of the record have a sign that nobody sees and that is therefore shown as its number."""
+    found, left = set[str](), list(parts)
+    while left:
+        item = left.pop()
+        if isinstance(item, str) and MARKED.search(item):
+            found.add(item)
+        elif isinstance(item, dict | list):
+            left += item.values() if isinstance(item, dict) else item
+    return len(found)
 
 
 def _size(*parts: Any) -> int:
@@ -104,7 +137,7 @@ def _layers(drawing: Drawing) -> list[dict[str, Any]]:
     for (place, layer, _), count in drawing.counts.items():
         counts[layer.upper()]["model" if place == MODEL else "paper" if place == PAPER else "blocks"] += count
     return [{"name": layer.name, "defined": layer.defined, "shown": layer.shown, "frozen": layer.frozen, "locked": layer.locked,
-             "plotted": layer.plotted, **counts[key]} for key, layer in drawing.layers.items()]
+             "frozen_new": layer.frozen_new, "plotted": layer.plotted, **counts[key]} for key, layer in drawing.layers.items()]
 
 
 def _entities(drawing: Drawing) -> list[dict[str, Any]]:
@@ -114,10 +147,37 @@ def _entities(drawing: Drawing) -> list[dict[str, Any]]:
     return [{"type": kind, **found[kind]} for kind in sorted(found)]
 
 
-def _quantity(uses: Uses, key: str) -> dict[str, int | None]:
-    """None: the block stands inside a block that contains itself, so there is no number."""
-    unsure = key in uses.endless or key in uses.unknown
-    return {"model": None if unsure else uses.model.get(key, 0), "paper": None if unsure else uses.paper.get(key, 0)}
+def _states(drawing: Drawing, place: str, layers: Mapping[str, int]) -> Counts:
+    """How many stand on layers in each state. In a block, layer 0 is the layer of whatever holds the block."""
+    found: dict[str, int] = defaultdict(int)
+    for name, count in layers.items():
+        layer = drawing.layers[name.upper()]
+        inherits = name == "0" and place not in {MODEL, PAPER}
+        found[INHERIT if inherits else FROZEN if layer.frozen else SHOWN if layer.shown else OFF] += count
+    return found
+
+
+def _edges(drawing: Drawing) -> dict[str, dict[str, Counts]]:
+    found: dict[str, dict[str, Counts]] = {}
+    for place, inside in drawing.inside.items():
+        layers: dict[str, Counter[str]] = defaultdict(Counter)
+        for (block, layer), count in inside.items():
+            layers[block][layer] += count
+        found[place] = {block: _states(drawing, place, counts) for block, counts in layers.items()}
+    return found
+
+
+def _quantity(uses: Uses, key: str, own: Counts | None = None) -> dict[str, int | None]:
+    """How often a block is there, or with ``own`` what stands in it; and how much of that is on layers that are off or
+    frozen. None: it stands inside a block that contains itself, so there is no number."""
+    if key in uses.endless or key in uses.unknown:
+        return dict.fromkeys(("model", "paper", "model_hidden", "paper_hidden"))
+    found: dict[str, int | None] = {}
+    for where, placed in (("model", uses.model), ("paper", uses.paper)):
+        counts = placed.get(key, NONE) if own is None else times({SHOWN: 1} if key == {"model": MODEL, "paper": PAPER}[where] else placed.get(key, NONE), own)
+        found[where] = min(MANY, sum(counts.values()))
+        found[f"{where}_hidden"] = min(MANY, sum(count for state, count in counts.items() if state != SHOWN))
+    return found
 
 
 def _blocks(drawing: Drawing, uses: Uses) -> list[dict[str, Any]]:
@@ -126,7 +186,7 @@ def _blocks(drawing: Drawing, uses: Uses) -> list[dict[str, Any]]:
     direct: dict[str, int] = defaultdict(int)
     arrows = set()
     for place, inside in drawing.inside.items():
-        for key, count in inside.items():
+        for (key, _), count in inside.items():
             if place.startswith(PICTURE):
                 arrows.add(key)
             else:
@@ -139,7 +199,7 @@ def _blocks(drawing: Drawing, uses: Uses) -> list[dict[str, Any]]:
         block, quantity = drawing.blocks.get(key), _quantity(uses, key)
         name = block_name(drawing, key)
         entry = found.setdefault(name.upper(), {"name": name, "defined": False, "external": False, "path": "", "endless": False,
-                                                "variants": 0, "placed": 0, "model": 0, "paper": 0})
+                                                "variants": 0, "placed": 0, "model": 0, "paper": 0, "model_hidden": 0, "paper_hidden": 0})
         entry["defined"] = entry["defined"] or block is not None
         entry["external"] = entry["external"] or (block is not None and block.external)
         entry["path"], entry["endless"] = entry["path"] or (block.path if block else ""), entry["endless"] or key in uses.endless
@@ -150,41 +210,99 @@ def _blocks(drawing: Drawing, uses: Uses) -> list[dict[str, Any]]:
 
 
 def _parts(drawing: Drawing, uses: Uses) -> list[dict[str, Any]]:
+    """An attribute that is the same in every copy stands only in the definition of the block; it is a fact of each part."""
+    found, size = [], 0
+    for (place, key, own), group in drawing.parts.items():
+        attributes = [*own, *(pair for pair in drawing.constants.get(key, ()) if pair not in own)]
+        size += sum(len(tag) + len(text) for tag, text, _ in attributes)
+        if size > MAX_RECORD:
+            raise DrawingError("DRAWING_TOO_COMPLEX")
+        found.append({"block": block_name(drawing, key), "place": place_name(drawing, place), "attributes": [[tag, text] for tag, text, _ in attributes],
+                      "hidden_attributes": [tag for tag, _, hidden in attributes if hidden], "count": sum(group.layers.values()),
+                      **_quantity(uses, place, _states(drawing, place, group.layers)), "handles": group.handles, "references": group.references,
+                      "layers": _by_name(group)})
+    return found
+
+
+def _by_name(group: Group | Seen) -> list[list[Any]]:
+    return [[name, group.layers[name]] for name in sorted(group.layers)]
+
+
+def _signed(value: float) -> str:
+    return format(value, "+.10g") if value else "0"
+
+
+def _shown_as(drawing: Drawing, settings: Settings) -> list[list[str]]:
+    """What the style of a dimension does to the number that the drawing shows. PADOS says it and does not apply it."""
+    def number(code: int) -> float:
+        return real(settings.get(code), 0.0) or 0.0
+
+    def text(code: int) -> str:
+        return cut(paragraph(drawing.decoder(settings.get(code))), 255)
+
     found = []
-    for (place, key, attributes), group in drawing.parts.items():
-        outer = {"model": 1, "paper": 0} if place == MODEL else {"model": 0, "paper": 1} if place == PAPER else _quantity(uses, place)
-        found.append({"block": block_name(drawing, key), "place": place_name(drawing, place), "attributes": [list(pair) for pair in attributes],
-                      "count": group.count, **{where: None if times is None else times * group.count for where, times in outer.items()},
-                      "handles": group.handles, "references": group.references, "layers": sorted(group.layers)[:LISTED]})
+    if number(71) or number(72):
+        found.append(["LIMITS" if number(72) else "TOLERANCE", f"{_signed(number(47))}/{_signed(-number(48))}"])
+    if number(45):
+        found.append(["ROUNDED", format(number(45), ".10g")])
+    if text(3) not in {"", "<>"}:
+        found.append(["AFFIX", text(3)])
+    if number(170):
+        found.append(["ALTERNATE", f"{number(143):.10g} {text(4)}".strip()])
     return found
 
 
 def _dimensions(drawing: Drawing) -> list[list[Any]]:
-    return [[item.handle, item.layer, place_name(drawing, item.place), item.kind, item.measured, item.origin, item.override,
-             item.style, item.factor] for item in drawing.dimensions]
+    rows = []
+    for item in drawing.dimensions:
+        factor = real(item.settings.get(144), 1.0)
+        factor = None if factor == 1.0 else factor
+        rows.append([item.handle, item.layer, place_name(drawing, item.place), item.kind, item.measured, item.origin, item.override, item.style,
+                     factor, _shown_as(drawing, item.settings), drawing.pictured.get(item.picture, "")])
+    return rows
+
+
+def _hidden(drawing: Drawing) -> list[dict[str, Any]]:
+    """Objects that are switched off one by one. They are in no quantity, no list, no extents and no preview."""
+    found: dict[tuple[str, str], Seen] = defaultdict(Seen)
+    for (kind, name), seen in drawing.hidden.items():
+        known = found[kind, block_name(drawing, name.upper()) if name else ""]
+        known.count, known.handles = known.count + seen.count, [*known.handles, *seen.handles][:LISTED]
+        known.layers.update(seen.layers)
+        known.places.update(seen.places)
+    return [{"type": kind, "block": name, "count": seen.count, "layers": _by_name(seen), "handles": seen.handles,
+             "places": sorted({place_name(drawing, place) for place in seen.places})} for (kind, name), seen in sorted(found.items())]
 
 
 def _not_read(drawing: Drawing) -> list[dict[str, Any]]:
-    found: dict[str, Seen] = defaultdict(Seen)
+    found: dict[str, Counter[str]] = defaultdict(Counter)
     for (_, layer, kind), count in sorted(drawing.counts.items()):
         if kind not in _READ:
-            found[kind].count += count
-            found[kind].layers.add(layer)
-    listed = [{"type": kind, "why": _NOT_READ.get(kind, "OTHER"), "count": seen.count, "layers": sorted(seen.layers)[:LISTED]}
-              for kind, seen in found.items()]
+            found[kind][layer] += count
+    listed: list[dict[str, Any]] = [{"type": kind, "why": _NOT_READ.get(kind, "OTHER"), "count": sum(layers.values()), "layers": sorted(layers)}
+                                    for kind, layers in found.items()]
     if drawing.proxies:
         listed.append({"type": "ACAD_PROXY_OBJECT", "why": "PROXY", "count": drawing.proxies, "layers": []})
     return listed
 
 
-def _notices(drawing: Drawing, uses: Uses, seen: dict[str, Any]) -> dict[str, Any]:
+def _names(names: Iterable[str]) -> list[str]:
+    return sorted(set(names))
+
+
+def _notices(drawing: Drawing, uses: Uses, spread_out: dict[str, Any]) -> dict[str, Any]:
     """Only what there is to say; an empty record means that nothing was in the way."""
     decoder = drawing.decoder
-    missing = sorted({key for inside in drawing.inside.values() for key in inside if key not in drawing.blocks})
+    missing = _names(key for inside in drawing.inside.values() for key, _ in inside if key not in drawing.blocks)
+    styles = _names(item.style for item in drawing.dimensions if item.style and item.style.upper() not in drawing.styles)
+    mode = whole(_first(drawing, b"$ATTMODE"), 1)
     found = {
         "END_MISSING": not drawing.ended, "TEXT_DAMAGED": decoder.damaged, "TEXT_BY_CODE_PAGE": decoder.by_page, "TEXT_CUT": decoder.cut,
         "CODE_PAGE_UNKNOWN": bool(decoder.damaged) and not decoder.unicode and decoder.page is None, "CODE_PAGE_DOUBTFUL": decoder.doubtful(),
-        "COORDINATES_NOT_USABLE": drawing.unusable.count + seen["far"], "COORDINATES_NOT_USABLE_AT": drawing.unusable.handles,
-        "BLOCKS_ENDLESS": [block_name(drawing, key) for key in sorted(uses.endless)][:LISTED], "BLOCKS_MISSING": missing[:LISTED],
-        "SECTIONS_NOT_READ": sorted(set(drawing.skipped))[:LISTED]}
+        "COORDINATES_NOT_USABLE": drawing.unusable.count + spread_out["far"], "COORDINATES_NOT_USABLE_AT": drawing.unusable.handles,
+        "BLOCKS_ENDLESS": _names(block_name(drawing, key) for key in uses.endless), "BLOCKS_MISSING": missing,
+        "HIDDEN_OBJECTS": sum(seen.count for seen in drawing.hidden.values()), "HIDDEN_ATTRIBUTES": sum(1 for item in drawing.texts if item.hidden),
+        "ATTRIBUTES_ALL_SHOWN": mode == 2, "ATTRIBUTES_NOT_SHOWN": mode == 0, "BLOCKS_CLIPPED": drawing.clips,
+        "VIEWPORT_LAYERS": drawing.viewports, "LEADERS_NOT_READ": drawing.leaders, "STYLES_MISSING": styles,
+        "SECTIONS_NOT_READ": _names(drawing.skipped)}
     return {key: value for key, value in found.items() if value}

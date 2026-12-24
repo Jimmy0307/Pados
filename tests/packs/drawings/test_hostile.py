@@ -185,7 +185,7 @@ def _refused(data: bytes, name: str = "a.dxf") -> str:
 def test_the_contained_process_reads_a_drawing_and_answers_with_closed_codes() -> None:
     found = extract(format_of("板.DXF"), dxf.text(dxf.plate()), OcrSettings())
     assert found.warnings == ("NOT_READ:external_references", "NOT_READ:solids")
-    assert found.units[0].source["drawing"]["schema"] == "pados.drawing/v1" and all(unit.source is not None for unit in found.units)
+    assert found.units[0].source["drawing"]["schema"] == "pados.drawing/v2" and all(unit.source is not None for unit in found.units)
     assert _refused(b"nothing") == "KNOWLEDGE_FILE_MALFORMED"
     assert _refused(dxf.text(dxf.drawing())) == "KNOWLEDGE_NO_TEXT"
     assert _refused(dxf.text(dxf.drawing([dxf.words("1", "a")] * (reader.MAX_TEXTS + 1)))) == "KNOWLEDGE_DRAWING_TOO_COMPLEX"

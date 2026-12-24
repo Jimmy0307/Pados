@@ -50,6 +50,10 @@ def layer(name: object, *more: tuple[int, object]) -> list[tuple[int, object]]:
     return [(0, "LAYER"), (5, "10"), (2, name), (70, 0), (62, 7), (6, "Continuous"), *more]
 
 
+def dimension_style(name: str, *more: tuple[int, object]) -> list[tuple[int, object]]:
+    return [(0, "DIMSTYLE"), (105, "11"), (2, name), (70, 0), *more]
+
+
 def tables(*entries: Tags) -> list[tuple[int, object]]:
     return section("TABLES", [(0, "TABLE"), (2, "LAYER"), *(tag for entry in entries for tag in entry), (0, "ENDTAB")])
 
@@ -71,10 +75,10 @@ def words(handle: str, value: object, on: object = "0", x: object = 0, y: object
 
 
 def insert(handle: str, block: object, *more: tuple[int, object], x: object = 0, y: object = 0, on: object = "0",
-           attributes: Sequence[tuple[str, object]] = ()) -> list[tuple[int, object]]:
+           attributes: Sequence[tuple[str, object]] = (), flags: int = 0) -> list[tuple[int, object]]:
     found = entity("INSERT", handle, *([(66, 1)] if attributes else []), (2, block), *at(x, y), *more, on=on)
     for number, (tag, value) in enumerate(attributes):
-        found += entity("ATTRIB", f"{handle}{number:X}", *at(x, y), (40, 2.5), (1, value), (2, tag), (70, 0), on=on)
+        found += entity("ATTRIB", f"{handle}{number:X}", *at(x, y), (40, 2.5), (1, value), (2, tag), (70, flags), on=on)
     return [*found, *([(0, "SEQEND")] if attributes else [])]
 
 
@@ -107,4 +111,4 @@ def plate(**change: object) -> list[tuple[int, object]]:
         [block("BOLT", entity("CIRCLE", "20A", *at(0, 0), (40, 4))), block("TITLE", line("21A", 0, 0, 60, 0)),
          block("SITE", flags=4, path="site-plan.dwg")],
         header("AC1032", INSUNITS=[(70, 4)], MEASUREMENT=[(70, 1)], EXTMIN=[(10, 0), (20, -40)], EXTMAX=[(10, 120), (20, 50)]),
-        tables(layer("OUTLINE"), layer("PARTS"), layer("NOTES"), layer("DIM"), layer("FILL"), layer("OLD", (290, 0))))
+        tables(layer("OUTLINE"), layer("PARTS"), layer("NOTES"), layer("DIM"), layer("FILL"), layer("OLD", (290, 0)), dimension_style("ISO")))

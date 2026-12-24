@@ -78,6 +78,8 @@ _COUNTED = {"DRAWING_TEXT_DAMAGED": ("{n} 個文字含有無法解讀的字元�
             "DRAWING_TEXT_CUT": ("{n} 個過長的文字被截短", "{n} texts were too long and are cut"),
             "DRAWING_CODE_PAGE_DOUBTFUL": ("文字編碼可能標示錯誤，內容也符合：{n}", "the stated code page may be wrong; the texts also fit: {n}"),
             "DRAWING_COORDINATES_NOT_USABLE": ("{n} 個圖形的座標不是可用的數字", "{n} shapes have coordinates that are no usable numbers"),
+            "DRAWING_HIDDEN_OBJECTS": ("{n} 個在圖面中設為隱藏的物件沒有列入", "{n} objects that the drawing hides are left out"),
+            "DRAWING_UNSEEN_SIGNS": ("{n} 處文字含有看不見的控制字元，以 [U+…] 標示", "{n} texts with invisible signs, shown as [U+…]"),
             "PAGES_WITHOUT_TEXT": ("{n} 頁沒有可讀的文字", "{n} pages without readable text"),
             "MERGED_CELLS_FOUND": ("檔案有 {n} 處合併儲存格，值只在每處的第一格",
                                    "{n} merged areas in the file; the value is only in the first cell of each"),
