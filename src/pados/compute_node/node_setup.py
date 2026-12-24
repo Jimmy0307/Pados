@@ -42,6 +42,7 @@ from pados.compute_node.credentials import (
 )
 from pados.compute_node.device_registry import DeviceError
 from pados.compute_node.identity import load_or_create_identity
+from pados.compute_node.join_window import JoinWindow
 from pados.compute_node.manifest import ModelManifest
 from pados.compute_node.transport import (
     CERTIFICATE_NAME,
@@ -217,6 +218,7 @@ def init_node(directory: Path, plan: NodePlan, *, now: Callable[[], str]) -> tup
                                         "tls_certificate": str(tls.certificate), "tls_private_key": str(tls.private_key)})
     validate_bind(config)
     identity = load_or_create_identity(state, now=now())
+    JoinWindow(state).open()
     atomic_write_json(path, config.model_dump(mode="json"))  # last: a device exists once this file does
     return config, JoinCode(node_id=identity.node_id, name=plan.name, endpoint=config.endpoint, overlay=plan.overlay,
                             fingerprint=tls.fingerprint, credential=credential)
@@ -240,6 +242,7 @@ def rotate_node(directory: Path, *, now: Callable[[], str]) -> JoinCode:
         raise DeviceError("DEVICE_NOT_SET_UP_BY_INIT")
     old = config.tls_certificate.parent
     NodeCredentialStore(config.state_dir).save(SELF_CREDENTIAL, new_credential())
+    JoinWindow(config.state_dir).open()
     ArtifactStore(config.state_dir / "artifacts").delete_older_than(-1)
     tls = _new_certificate(config.state_dir, config.bind_host)
     changed = NodeConfig.model_validate({**config.model_dump(mode="json"), "tls_certificate": str(tls.certificate),
@@ -254,11 +257,14 @@ def rotate_node(directory: Path, *, now: Callable[[], str]) -> JoinCode:
 
 
 def join_code(directory: Path, *, now: Callable[[], str]) -> JoinCode:
-    """The join code of the device set up here. The same one every time, until ``rotate_node``."""
+    """The join code of the device set up here. The same one every time, until ``rotate_node``. While nobody has
+    used it, showing it again gives it another hour (``join_window``)."""
     config = _existing(directory)
     credential = NodeCredentialStore(config.state_dir).read(SELF_CREDENTIAL)
     if credential is None or config.tls_certificate is None:
         raise DeviceError("DEVICE_NOT_SET_UP")
+    if (window := JoinWindow(config.state_dir)).waiting:
+        window.open()
     return JoinCode(node_id=load_or_create_identity(config.state_dir, now=now()).node_id, name=config.node_name,
                     endpoint=config.endpoint, overlay=config.allow_overlay, credential=credential,
                     fingerprint=certificate_fingerprint(config.tls_certificate.read_text(encoding="ascii")))

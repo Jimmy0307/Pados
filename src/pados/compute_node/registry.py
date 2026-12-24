@@ -31,6 +31,7 @@ from pados.compute_node.identity_providers import (
     SecurityProfile,
     assert_profile_allowed,
 )
+from pados.compute_node.join_window import JOIN_CODE_EXPIRED
 from pados.compute_node.manifest import ModelAvailability, NodeCapability, NodeDescriptor, NodeState
 from pados.compute_node.transport import MAX_CERTIFICATE_CHARS, TransportRefused, certificate_fingerprint, node_http
 from pados.enterprise import observability
@@ -259,7 +260,8 @@ class NodeClient:
         except httpx.HTTPError as exc:
             raise NodeClientError(CERTIFICATE_REFUSED if _certificate_refused(exc) else "NODE_OFFLINE") from None
         if response.status_code == 401:
-            raise NodeClientError("NODE_AUTHENTICATION_FAILED", 401)
+            expired = _error_detail(response) == JOIN_CODE_EXPIRED
+            raise NodeClientError(JOIN_CODE_EXPIRED if expired else "NODE_AUTHENTICATION_FAILED", 401)
         if response.status_code >= 400:
             raise NodeClientError(self._error_code(_error_detail(response)) or f"NODE_HTTP_{response.status_code}",
                                   response.status_code)
@@ -370,7 +372,7 @@ class NodeProber:
             elif exc.code in {CERTIFICATE_REFUSED, "NODE_TRANSPORT_NOT_ENCRYPTED"}:
                 evidence.update(state=NodeState.UNAUTHORIZED.value, reasons=[exc.code])  # nothing was sent
             else:
-                evidence.update(reachable=True, authenticated=exc.code != "NODE_AUTHENTICATION_FAILED",
+                evidence.update(reachable=True, authenticated=exc.code not in {"NODE_AUTHENTICATION_FAILED", JOIN_CODE_EXPIRED},
                                 state=NodeState.UNAUTHORIZED.value, reasons=[exc.code])
             return self._store(evidence)
         evidence.update(reachable=True, authenticated=True, identity_verified=True,

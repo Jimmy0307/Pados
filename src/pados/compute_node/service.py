@@ -39,6 +39,7 @@ from pados.compute_node.identity import (
     sign_in_token,
 )
 from pados.compute_node.jobs import ExecuteRequest, JobManager, NodeRejection
+from pados.compute_node.join_window import JOIN_CODE_EXPIRED, JoinWindow
 from pados.compute_node.journal import JobJournal
 from pados.compute_node.manifest import (
     IMPLEMENTED_CAPABILITIES,
@@ -98,6 +99,7 @@ class NodeRuntime:
         ) for m in config.models]
         self._discovery: tuple[float, list[ModelManifest], list[str]] | None = None
         self._discovery_lock = threading.Lock()
+        self._join_window = JoinWindow(config.state_dir)
         self.store = ArtifactStore(config.state_dir / "artifacts")
         self.jobs = JobManager(
             node_id=self.identity.node_id, limits=config.limits, store=self.store, backends=self.backends,
@@ -139,6 +141,8 @@ class NodeRuntime:
         current = self._resolver.resolve(self.config.credential_ref)
         if current is None or not hmac.compare_digest(current.reveal().encode(), self._credential.encode()):
             raise HTTPException(status_code=401, detail="NODE_UNAUTHENTICATED")
+        if not self._join_window.admits():
+            raise HTTPException(status_code=401, detail=JOIN_CODE_EXPIRED)
 
     def models(self) -> tuple[list[ModelManifest], list[str]]:
         """Declared models with availability derived from live backend discovery."""
