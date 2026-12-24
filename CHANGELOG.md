@@ -24,6 +24,11 @@
 - **Changed:** `GET /remote/v1/nodes` lists only authorized nodes that the actor's projects may use.
 - Tasks sent before this version appear as drafts.
 
+### Tools that write Chinese on Windows
+
+- A step no longer breaks when its tool writes UTF-8 on a computer with another code page (cp950 on a Traditional Chinese Windows).
+  The output is kept as evidence; a byte that cannot be read becomes a mark.
+
 ### Accept results with your own key
 
 - **Accept or reject a result in the Control Center** with Windows Hello, a passkey or a USB security key, on **Waiting for
