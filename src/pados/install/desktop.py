@@ -39,10 +39,11 @@ ORIGINS_KEY = "PADOS_IDENTITY_ALLOWED_ORIGINS"
 _COMMAND_SECONDS = 5 * 3600  # a backup before an update can take long
 _OTHER_START_SECONDS = 900.0
 _STOP_SECONDS = 30.0
+_LIST_OF_PROGRAMS = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
 _NEVER_FINISHED = frozenset({"DATABASE_MISSING", "MIGRATIONS_PENDING"})
 # 1 stays for a program that could not run at all: the uninstaller must tell the two apart (packages/installer/pados.nsi).
 _LAUNCHER_EVENT, _EVENT_MODIFY_STATE = "PADOS_LAUNCHER_EVENT", 0x0002
-EXIT_CODES = {"KEPT": 3, "FAILED": 4, "NOT_REACHABLE": 5}
+EXIT_CODES = {"KEPT": 3, "FAILED": 4, "NOT_REACHABLE": 5, "NOT_FOUND": 6}
 Step = Callable[[str], None]
 
 
@@ -332,10 +333,24 @@ def cmd_stop(program: Program, options: argparse.Namespace) -> dict[str, Any]:
     return {"status": "STOPPED"}
 
 
+def _programs_that_windows_lists() -> list[Path]:
+    """The folders of the programs that this account installed. Only read."""
+    if sys.platform != "win32":
+        return []
+    import winreg
+
+    folders: list[Path] = []
+    with contextlib.suppress(FileNotFoundError), winreg.OpenKey(winreg.HKEY_CURRENT_USER, _LIST_OF_PROGRAMS) as programs:
+        for index in range(winreg.QueryInfoKey(programs)[0]):
+            with contextlib.suppress(OSError), winreg.OpenKey(programs, winreg.EnumKey(programs, index)) as entry:
+                folders.append(Path(str(winreg.QueryValueEx(entry, "InstallLocation")[0])))
+    return folders
+
+
 def _still_used(program: Program, home: Path) -> list[str]:
-    """Other installations of this account that work with the same data."""
-    return [str(root) for root in home_marker.others(home, program.root)
-            if Program(root).starter().is_file() and Program(root).home() == home]
+    """Other installations of this account that work with the same data: those that the folder names, and those that Windows lists."""
+    found = {str(root): Program(root) for root in (*home_marker.others(home, program.root), *_programs_that_windows_lists())}
+    return [name for name, other in found.items() if other.root != program.root and other.starter().is_file() and other.home() == home]
 
 
 def cmd_delete_data(program: Program, options: argparse.Namespace) -> dict[str, Any]:
@@ -344,13 +359,16 @@ def cmd_delete_data(program: Program, options: argparse.Namespace) -> dict[str, 
     home = program.home()
     if not desktop_data.reachable(home):
         return {"status": "NOT_REACHABLE", "home": str(home)}
-    if not home.exists() or (home.is_dir() and not any(home.iterdir())):
+    if not home.exists():  # perhaps moved or renamed: its keys, which Windows keeps, stay
+        return {"status": "NOT_FOUND", "home": str(home)}
+    empty = home.is_dir() and not any(home.iterdir())
+    marked = home_marker.read(home) is not None
+    others = _still_used(program, home) if marked or empty else []
+    if empty and not others:
         desktop_data.forget_keys(home)  # they are not in the folder
         return {"status": "DELETED", "left": []}
-    marked = home_marker.read(home) is not None
-    others = _still_used(program, home) if marked else []
     cmd_stop(program, options)  # also when the data stays: the program is removed next
-    if not marked:
+    if not marked and not empty:
         return {"status": "KEPT", "code": desktop_data.NotAPadosHome.code, "home": str(home)}
     if others:
         return {"status": "KEPT", "code": "DATA_USED_BY_ANOTHER_INSTALLATION", "others": others, "home": str(home)}

@@ -234,7 +234,7 @@ message, and starts the uninstaller a second time.
 |---|---|
 | The result of a deletion was written only after it. An uninstaller that was killed in between left no word, and the next one said that the data is not affected | "part" is written before the deletion begins and is on the disk by then |
 | A data folder that could not be reached (disk or share missing) counted as deleted | `delete-data` answers `NOT_REACHABLE` (5). The program goes, the answer is 3, and the message says where the data was. A folder that is only missing is called missing, never deleted |
-| An empty data folder left the credentials of the installation in Windows | They go |
+| An empty data folder left the credentials of the installation in Windows | They go, when no other installation uses that folder. A missing folder may have been moved: its credentials stay, the answer is 6 (`NOT_FOUND`), and the uninstaller says how to remove them |
 | "The rest is still in the folder" was also said when the folder was gone, or when there was data again | It looks at both |
 | A part of the data that another installation uses, or that cannot be reached, led to "choose to delete it again" for ever | The program goes and the message says what stays |
 | A start entry that cannot be read stayed without a word | It is named |

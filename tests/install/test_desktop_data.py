@@ -161,7 +161,28 @@ def test_a_folder_that_cannot_be_reached_is_not_called_deleted(tmp_path: Path, m
     assert InstallationSecrets(near.home()).get(DATABASE) is None, "an empty folder: the keys go"
     assert InstallationSecrets(away.home()).get(DATABASE), "and those of another installation stay"
     near.home().rmdir()
-    assert desktop.cmd_delete_data(near, YES)["status"] == "DELETED"
+    InstallationSecrets(near.home()).set(DATABASE, "a password")
+    assert desktop.cmd_delete_data(near, YES) == {"status": "NOT_FOUND", "home": str(near.home())}
+    assert InstallationSecrets(near.home()).get(DATABASE), "perhaps it was moved or renamed, and comes back"
+
+
+def test_an_empty_folder_of_another_installation_keeps_its_keys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An empty folder names no installation, so Windows is asked for the others."""
+    use_memory(monkeypatch)
+    one, other = _program(tmp_path / "first", tmp_path / "home"), _program(tmp_path / "second", tmp_path / "home")
+    one.home().mkdir()
+    InstallationSecrets(one.home()).set(DATABASE, "a password")
+    monkeypatch.setattr(desktop, "_programs_that_windows_lists", lambda: [one.root, other.root, tmp_path / "gone"])
+    answer = desktop.cmd_delete_data(one, YES)
+    assert (answer["status"], answer["code"], answer["others"]) == ("KEPT", "DATA_USED_BY_ANOTHER_INSTALLATION", [str(other.root)])
+    assert InstallationSecrets(one.home()).get(DATABASE)
+    monkeypatch.setattr(desktop, "_programs_that_windows_lists", lambda: [one.root])
+    assert desktop.cmd_delete_data(one, YES)["status"] == "DELETED" and InstallationSecrets(one.home()).get(DATABASE) is None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the list of installed programs of Windows")
+def test_the_list_of_windows_is_only_read() -> None:
+    assert all(isinstance(folder, Path) for folder in desktop._programs_that_windows_lists())
 
 
 def _with_keys(home: Path) -> MemoryKeys:
@@ -236,7 +257,7 @@ def test_python_and_node_take_the_same_lock(program: Scripted, monkeypatch: pyte
 
 
 def test_the_exit_code_tells_an_answer_from_a_program_that_cannot_run() -> None:
-    assert desktop.EXIT_CODES == {"KEPT": 3, "FAILED": 4, "NOT_REACHABLE": 5}
+    assert desktop.EXIT_CODES == {"KEPT": 3, "FAILED": 4, "NOT_REACHABLE": 5, "NOT_FOUND": 6}
 
 
 def test_local_models_that_were_there_first_are_no_obstacle_and_are_never_deleted(tmp_path: Path) -> None:

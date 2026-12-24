@@ -64,6 +64,8 @@ key, and a changed list gives no key to another address, because the entry itsel
 - On a system without a key store, the control token stays in `config/control.token`, which only the owner can read, and the password
   comes from the environment (`PADOS_DB_PASSWORD`). A key store that only fails is an error, not such a system.
 - The uninstaller clears the whole scope when you choose to delete the data, the keys of providers too. When the data stays, all entries
-  stay. When the data could be deleted only in part, or could not be reached, it says that keys may still be there.
+  stay. When the data could be deleted only in part, or its folder could not be reached or found, it deletes no more and says that keys
+  may still be there: a folder that is missing may have been moved. A folder that is there and empty loses its entries, unless another
+  installation uses it.
 - `InstallationSecrets` asks no question, opens no window on Windows, needs no console, no configuration file and no database, and takes
   the folder as an argument. Values may have up to 2,560 bytes. On a Linux desktop the system itself may ask to open a locked store.

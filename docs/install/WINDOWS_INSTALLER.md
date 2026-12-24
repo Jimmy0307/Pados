@@ -188,8 +188,8 @@ When 2 and 3 are both true, it returns 2, and the log also says that the data wa
 file of the program then stays, the message says that the data has already been deleted, and the second run needs no such option. If only a
 part of the data could be deleted, the program stays, the answer is 2, and the message names the data folder: run it again with the option.
 If the data folder cannot be reached (its disk or network share is missing), nothing of it is deleted: the program goes, the answer is 3,
-and the log says where the data was. If only the folder is missing, for example because you renamed it, the log says that there was no data
-to delete.
+and the log says where the data was. If only the folder is missing, for example because you renamed it, nothing is deleted either and the answer is 3. The log then
+says how to remove the passwords and keys that PADOS saved in Windows for this folder.
 
 `PADOS.exe` and `pados-run.exe` pass on the exit code of the command, or return 40 (a file is damaged), 41 (a program could not run or
 crashed), 42 (no answer in time; its processes were ended), 43 (a setup works on this folder, or `setup.switch` in it is held by another program; the message says which), 44 (path too long), 45 (wrong use), 49 (only for the setup: PostgreSQL cannot read the name of the folder) or

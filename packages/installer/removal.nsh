@@ -4,6 +4,7 @@ Var HadData
 Var DataState
 Var DataSays
 Var OwnStart
+Var HomeThere
 
 ; A silent run shows nothing, so the log has every word.
 !macro Tell TEXT ICON
@@ -64,8 +65,14 @@ Function un.ReadDataState
   ClearErrors
 FunctionEnd
 
+; $HomeThere = "yes": the data folder is there before delete-data runs. What was not there cannot have been deleted by it.
 ; Before delete-data: whoever comes after a run that ended in the middle finds "part". Nobody reads it while pados.env is there.
 Function un.NoteBefore
+  Call un.HomeInR1
+  StrCpy $HomeThere "no"
+  ${If} ${FileExists} "$R1\*.*"
+    StrCpy $HomeThere "yes"
+  ${EndIf}
   ${If} $HadData == "yes"
   ${AndIf} $DataState == ""
     StrCpy $R1 "part"
@@ -83,6 +90,7 @@ Function un.NoteDeletion
   ${EndIf}
   ${If} $R9 == "0"
   ${AndIf} $HadData != "no"
+  ${AndIf} $HomeThere == "yes"
     StrCpy $DataState "all"
   ${ElseIf} $HadData == "yes"
   ${AndIf} $DataState == ""
@@ -130,6 +138,7 @@ Function un.CheckStopped
   ${AndIf} $R9 != "0"
   ${AndIf} $R9 != "3"
   ${AndIf} $R9 != "5"
+  ${AndIf} $R9 != "6"
     StrCpy $Answer "yes"
   ${EndIf}
   ${If} $Answer == "yes"
@@ -150,10 +159,11 @@ Function un.CheckStopped
     StrCpy $Kept "yes"
     !insertmacro Tell "$(TextDataAway)" MB_ICONEXCLAMATION
   ${ElseIfNot} ${FileExists} "$R1\*.*"
-    ${If} $R9 != "0"  ; a program that is half gone did not look, also not for the passwords and keys that Windows keeps
-      StrCpy $Kept "yes"
-    ${EndIf}
+    StrCpy $Kept "yes"  ; the passwords and keys that Windows keeps, at least
     !insertmacro Tell "$(TextDataNotFound)" MB_ICONINFORMATION
+  ${ElseIf} $R9 == "0"
+  ${AndIf} $HadData == "no"
+    !insertmacro Tell "$(TextDataEmpty)" MB_ICONINFORMATION
   ${ElseIf} $R9 == "3"
     StrCpy $Kept "yes"
     !insertmacro Tell "$(TextDataShared)" MB_ICONINFORMATION
@@ -164,19 +174,18 @@ Function un.CheckStopped
   ${EndIf}
 FunctionEnd
 
-; A part of the data was deleted, now or before. Another try can help, except when PADOS is damaged (40), may not delete the rest (3) or
-; cannot reach it (5): then the program goes, or nobody could ever remove it with this choice.
+; A part of the data was deleted, now or before. Another try can help, except when PADOS is damaged (40), may not delete the rest (3),
+; cannot reach it (5) or does not find it (6): then the program goes, or nobody could ever remove it with this choice.
 Function un.CheckPart
   ${If} $DeleteData = 1
     ${If} $R9 != "40"
     ${AndIf} $R9 != "3"
     ${AndIf} $R9 != "5"
+    ${AndIf} $R9 != "6"
+    ${AndIf} $HomeThere == "yes"
       Call un.RefuseStopped
     ${EndIf}
-    ${If} ${FileExists} "$R1\*.*"
-    ${OrIf} $R9 == "5"
-      StrCpy $Kept "yes"
-    ${EndIf}
+    StrCpy $Kept "yes"
   ${EndIf}
   Call un.SayData
   !insertmacro Tell "$DataSays" MB_ICONEXCLAMATION
