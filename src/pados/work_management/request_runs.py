@@ -35,6 +35,7 @@ from pados.work_management.common import WorkRefused, clean_text, rows
 from pados.work_management.tasks import InputBinder, bind_plain
 
 TITLE_MAX, TEXT_MAX = 300, 1600
+SUMMARY_MAX = 4000  # as ``control.schemas`` has it for an approval
 _OPEN = {"PENDING": "WAITING_APPROVAL", "APPROVED": "APPROVED"}
 _REQUEST = """
     SELECT r.id::text AS id, r.project_id::text AS project_id, p.name AS project_name, r.title, r.body, r.status,
@@ -167,19 +168,22 @@ def view(session: Session, request_id: str) -> dict[str, Any]:
         "loop_id": loop["id"] if loop else None, "loop_status": loop["status"] if loop else None}
 
 
-def _summary(step: Mapping[str, Any]) -> str:
+def _summary(step: Mapping[str, Any], room: int) -> str:
     kind = launch.kind_of(step)
     source = "Local AI model drafts text" if kind.runs is Runs.LOCAL_MODEL else "Deterministic, no AI"
     lines = [f"{kind.label.en} ({source}): {step['title']}", *launch.input_lines(step),
              "The step only reads; if it fails it runs at most once more."]
-    return "\n".join(lines)[:3900] + f"\ninputs sha256 {inputs.digest(kind.kind_id, step['inputs'])}"
+    digest = f"\ninputs sha256 {inputs.digest(kind.kind_id, step['inputs'])}"
+    return "\n".join(lines)[:room - len(digest)] + digest
 
 
 def _approve_request(session: Session, row: Mapping[str, Any], step: Mapping[str, Any], key: str, note: str = "") -> None:
     draft_id = remote_drafts.draft_of(str(row["idempotency_key"]))
-    phone = remote_drafts.note_of(_read(session, draft_id)) if draft_id else ""
+    room = SUMMARY_MAX - (remote_drafts.NOTE_ROOM + 1 if draft_id else 0) - (len(note) + 1 if note else 0)
+    own = "\n".join(filter(None, (note, _summary(step, room))))
+    phone = remote_drafts.note_of(_read(session, draft_id), SUMMARY_MAX - len(own) - 1) if draft_id else ""
     control_service.create_approval(session, {
-        "project_id": row["project_id"], "proposal_summary": "\n".join(filter(None, (note, _summary(step), phone))),
+        "project_id": row["project_id"], "proposal_summary": "\n".join(filter(None, (own, phone))),
         "proposal_hash": None, "idempotency_key": key, "subject": launch.subject(str(row["project_id"]), str(row["id"]), [step])})
 
 

@@ -32,7 +32,10 @@ _LOOP_LED_NOWHERE = frozenset({"PARTIALLY_COMPLETED", "FAILED_TERMINAL", "CANCEL
 _NEWEST = """
     SELECT id::text AS id, idempotency_key FROM control_work_requests
     WHERE project_id = CAST(:project AS uuid) AND idempotency_key LIKE :prefix ORDER BY created_at DESC, id DESC LIMIT 1"""
-NOTE_WORDS = 1600  # of the sent words in an approval
+NOTE_ROOM = 900  # characters of an approval that the note about the phone always gets
+_CUT = "\n(cut here; the task as it was sent has all of it)"
+COUNTED = "counts_as_open_draft"  # in the body of every draft since there is a limit; older ones are not counted
+_KEY_ROOM = 120
 MAX_OPEN = 20  # drafts of one actor in one project that nobody completed or put aside
 # Who sent it. The body is JSON: a quote inside the sent words is escaped, so words can not pass for this field.
 _ACTOR = """substring(r.body from '"actor_id": "([^"]+)"')"""
@@ -52,7 +55,9 @@ OPEN = f"""
     ORDER BY place, created_at, id LIMIT :limit"""
 _HELD = f"""
     SELECT count(*) AS held FROM control_work_requests r
-    WHERE r.project_id = CAST(:project AS uuid) AND {_ACTOR} = :actor AND {_IS_OPEN}"""
+    WHERE r.project_id = CAST(:project AS uuid) AND {_ACTOR} = :actor AND {_IS_OPEN}
+      AND r.body LIKE '%"{COUNTED}": true%'"""
+_STORED = "SELECT body FROM control_work_requests WHERE project_id = CAST(:project AS uuid) AND idempotency_key = :key"
 
 
 @dataclass(frozen=True)
@@ -70,11 +75,24 @@ def intent_of(body: Mapping[str, Any]) -> Mapping[str, Any] | None:
     return intent if isinstance(intent, dict) and "work" not in body and "requested_capability" not in body else None
 
 
+def key_of(session: Session, project_id: str, intent_id: str) -> str:
+    """The idempotency key of a sent task. A long id is hashed, not cut: two ids can start alike. ``#`` is not allowed in an
+    id, so none can pass for a hash. A task that was stored under its cut key keeps it."""
+    full = f"remote:{intent_id}"
+    if len(full) <= _KEY_ROOM:
+        return full
+    cut = full[:_KEY_ROOM]
+    found = rows(session, _STORED, {"project": project_id, "key": cut})
+    if found and f'"intent_id": "{intent_id}"' in str(found[0]["body"]):
+        return cut
+    return f"remote:#{hashlib.sha256(intent_id.encode('utf-8')).hexdigest()}"
+
+
 def admits(session: Session, project_id: str, actor_id: str, idempotency_key: str) -> bool:
     """Whether one more draft of this actor may be stored. One that is stored already is always admitted again."""
     session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
                     {"key": f"pados:remote-drafts:{project_id}:{actor_id}"})
-    if rows(session, "SELECT 1 AS found FROM control_work_requests WHERE idempotency_key = :key", {"key": idempotency_key}):
+    if rows(session, _STORED, {"project": project_id, "key": idempotency_key}):
         return True
     return int(rows(session, _HELD, {"project": project_id, "actor": actor_id})[0]["held"]) < MAX_OPEN
 
@@ -85,22 +103,24 @@ def written_by(intent: Mapping[str, Any]) -> str:
 
 def words_of(intent: Mapping[str, Any]) -> str:
     """The sent words. A row from before the words were cleaned at the entrance is cleaned here."""
-    lines = str(intent.get("human_message") or "").splitlines()
-    return "\n".join(one_line(line, 2000) for line in lines).strip()
+    lines = [one_line(line, 2000) for line in str(intent.get("human_message") or "").splitlines()]
+    return "\n".join(line for line, before in zip(lines, ["", *lines], strict=False) if line or before).strip()
 
 
-def note_of(draft: Mapping[str, Any]) -> str:
-    """For the approval of a request that completes ``draft``: what was written on the phone, and by whom."""
+def note_of(draft: Mapping[str, Any], room: int) -> str:
+    """For the approval of a request that completes ``draft``: what was written on the phone, and by whom.
+
+    ``room``: the characters it may take, at least ``NOTE_ROOM``. Words with a credential are not repeated."""
     try:
         intent = intent_of(json.loads(str(draft["body"])))
     except (AttributeError, ValueError):
         intent = None
     if intent is None:
         return ""
-    words = words_of(intent)
-    rest = "" if len(words) <= NOTE_WORDS else "\n(cut here; the task as it was sent has all of it)"
-    return (f"Written on the phone by {written_by(intent)}; not checked and not a message of PADOS:\n"
-            f"{quote(words[:NOTE_WORDS])}{rest}")
+    said = quote(redact("\n".join(line for line in words_of(intent).splitlines() if line)))
+    note = f"Written on the phone by {written_by(intent)}; not checked and not a message of PADOS:\n"
+    left = room - len(note)
+    return note + (said if len(said) <= left else said[:left - len(_CUT)] + _CUT)
 
 
 def draft_of(idempotency_key: str) -> str | None:

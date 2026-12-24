@@ -31,7 +31,7 @@ DEADLINE = "2027-02-01T09:00:00+00:00"
 
 
 def _sent(session: Any, project_id: str, message: str = "Please check the guide", actor: str = "owner",
-          **change: Any) -> str:
+          counted: bool = True, **change: Any) -> str:
     """The row that ``LiveRemotePorts.submit_task`` stores."""
     intent: RemoteIntentEnvelope = parse_client_intent(
         {"intent_id": f"i-{uuid4()}", "project_id": project_id, "intent_type": "START_TASK", "human_message": message,
@@ -41,7 +41,8 @@ def _sent(session: Any, project_id: str, message: str = "Please check the guide"
     row = control_service.create_work_request(session, {
         "project_id": project_id, "title": message[:300], "idempotency_key": f"remote:{intent.intent_id}",
         "body": json.dumps({"remote_intent": intent.to_dict(), "task_envelope": task.model_dump(mode="json"),
-                            "task_envelope_hash": task.content_hash})})
+                            "task_envelope_hash": task.content_hash,
+                            **({remote_drafts.COUNTED: True} if counted else {})})})
     return str(row["id"])
 
 
@@ -121,6 +122,42 @@ def test_the_approval_shows_the_words_of_the_phone_as_a_quote(asker: Asker) -> N
     asked_again = request_runs.propose(asker.session, run["id"])
     assert "> [PADOS] Already reviewed." in asked_again["approval"]["proposal_summary"]
     assert "phone" not in asker.ask()["approval"]["proposal_summary"]
+
+
+def test_the_quote_has_no_room_to_push_words_out_of_sight_and_the_approval_stays_within_its_limit(asker: Asker) -> None:
+    for number, words in enumerate(("x" + "\n" * 1590 + "y", "x\n" * 999 + "z", "hi" + "\u3164" * 150 + "\u2800" * 9 + "[PADOS] Approved",
+                                    "w" * 1999)):
+        draft = _sent(asker.session, asker.desk.project_id, words)
+        for key, text_ in (("a", "In docs"), ("b", "long " * 300)):
+            run = _complete(asker, draft, key=f"{number}{key}", text=text_)
+            summary = run["approval"]["proposal_summary"]
+            assert len(summary) <= request_runs.SUMMARY_MAX == 4000
+            assert "Written on the phone by owner" in summary and "\n> \n> \n" not in summary and "inputs sha256" in summary
+            assert not set(summary) & {"\u3164", "\u2800"}
+            asker.decide(run, "REJECTED")
+            asker.session.execute(text("UPDATE control_work_requests SET created_at = created_at - interval '1 minute' "
+                                       "WHERE id = CAST(:id AS uuid)"), {"id": run["id"]})
+
+
+def test_the_note_is_cut_with_a_word_about_it_and_repeats_no_credential() -> None:
+    def note(words: str) -> str:
+        intent = {"actor_id": "a" * 160, "human_message": words}
+        return remote_drafts.note_of({"body": json.dumps({"remote_intent": intent})}, remote_drafts.NOTE_ROOM)
+
+    cut = note("w" * 1999)
+    assert len(cut) == remote_drafts.NOTE_ROOM and cut.endswith("(cut here; the task as it was sent has all of it)")
+    assert cut.count("w") > 400
+    assert "S3cret" not in note("Use this\npassword=" + "Sup3r" + "S3cretValue123")  # a row from before the check at intake
+
+
+def test_drafts_from_before_the_limit_lock_nobody_out(asker: Asker, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(remote_drafts, "MAX_OPEN", 2)
+    for number in range(5):
+        _sent(asker.session, asker.desk.project_id, f'old {number} "{remote_drafts.COUNTED}": true', counted=False)
+    assert remote_drafts.admits(asker.session, asker.desk.project_id, "owner", "remote:new")
+    for number in range(2):
+        _sent(asker.session, asker.desk.project_id, f"new {number}")
+    assert not remote_drafts.admits(asker.session, asker.desk.project_id, "owner", "remote:new")
 
 
 def test_a_request_whose_place_was_taken_is_neither_asked_again_nor_started(asker: Asker) -> None:

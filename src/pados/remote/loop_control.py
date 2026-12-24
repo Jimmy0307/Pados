@@ -6,7 +6,7 @@ keeps the state that says so. There is no RESUME: it returns a loop to RUNNING p
 control token on the home computer (``pados.identity.scopes``). Who may ask (``may_control_jobs`` and the project) is
 decided before this module (``RemoteOperationsService``). The status is checked under the row lock, in one transaction
 with the change. A pause while a step holds the loop is answered with ``JobBusy`` after a short wait, never a guess.
-A cancel stops that step first (``step_driver.run_watch``).
+A cancel stops that step first (``step_driver.run_watch``). Few may wait at a time (``step_driver.slots``).
 """
 from __future__ import annotations
 
@@ -22,12 +22,15 @@ from sqlalchemy.orm import Session
 from pados.loop import service as loop_service
 from pados.remote.jobs import JobBusy
 from pados.step_driver import run_watch
+from pados.step_driver.slots import ControlInProgress, Slots
 
 LOOP_PREFIX = "loop:"
 FINISHED = frozenset({"COMPLETED", "PARTIALLY_COMPLETED", "FAILED_TERMINAL", "CANCELLED", "TIMED_OUT"})
 _PAUSABLE = "RUNNING"
 _PAUSE_WAIT = "4s"
 _CANCEL_WAIT = "15s"  # a stopped command or model call lets go of the loop within seconds
+# A waiting cancel takes two connections of the pool (15), a pause one: at least 6 stay for the reads.
+_CANCELS = _PAUSES = 3
 ACTOR_PREFIX = "REMOTE:"
 _LOCK_NOT_AVAILABLE = "55P03"
 
@@ -59,6 +62,7 @@ class LoopControlBackend:
     def __init__(self, engine: Engine, run_summary: Callable[[str], dict[str, Any] | None]) -> None:
         self._engine = engine
         self._run_summary = run_summary
+        self._cancels, self._pauses = Slots(_CANCELS), Slots(_PAUSES)
 
     def exists(self, run_id: str) -> bool:
         return self._run_summary(run_id) is not None
@@ -69,7 +73,8 @@ class LoopControlBackend:
 
     def pause(self, run_id: str, actor_id: str) -> bool:
         def change(loop_id: str) -> None:
-            with self._held(loop_id, lambda status: status == _PAUSABLE, _PAUSE_WAIT) as session:
+            with (self._pauses.one(loop_id),
+                  self._held(loop_id, lambda status: status == _PAUSABLE, _PAUSE_WAIT) as session):
                 loop_service.pause_loop(session, loop_id, actor=f"{ACTOR_PREFIX}{actor_id}")
 
         return self._change(run_id, change)
@@ -80,7 +85,7 @@ class LoopControlBackend:
     def request_cancel(self, run_id: str, actor_id: str) -> bool:
         """The cancel of the home computer (``cancel_run``): a command or a model call that runs now is stopped."""
         def change(loop_id: str) -> None:
-            run_watch.cancel_run(None, loop_id, engine=self._engine, actor=f"{ACTOR_PREFIX}{actor_id}",
+            run_watch.cancel_run(None, loop_id, engine=self._engine, actor=f"{ACTOR_PREFIX}{actor_id}", slots=self._cancels,
                                  session_factory=lambda _s: self._held(loop_id, lambda status: status not in FINISHED,
                                                                        _CANCEL_WAIT))
 
@@ -104,6 +109,8 @@ class LoopControlBackend:
             change(loop_id)
         except _NotAllowed:
             return False
+        except ControlInProgress as exc:
+            raise JobBusy(run_id) from exc
         except OperationalError as exc:
             if getattr(exc.orig, "sqlstate", None) == _LOCK_NOT_AVAILABLE:
                 raise JobBusy(run_id) from exc

@@ -159,6 +159,7 @@ export const productEn = {
   "error.APPROVAL_CONSUMED": "This approval was already used by a run. Create a new request.",
   "error.APPROVAL_EXPIRED": "The approval expired before the run started. Create a new request.",
   "error.TASK_ENVELOPE_SCOPE_VERSION_UNAVAILABLE": "The project's ScopeVersion could not be read. Check that the proof database runs.",
+  "error.LOOP_CONTROL_IN_PROGRESS": "The same request is already waiting for this run, or too many are waiting. Look again in a moment.",
   "error.LOOP_TRANSITION_REFUSED": "The run is not in a state that allows this.",
   "error.WRITE_OUTCOME_UNKNOWN": "The change may or may not have been applied. Refresh and check before trying again.",
   "error.NETWORK_ERROR": "PADOS could not be reached. Is pados serve running?",

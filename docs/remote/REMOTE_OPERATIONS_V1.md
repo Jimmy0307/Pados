@@ -206,9 +206,10 @@ that were sent, titles, file names and notifications. The level of the project n
 work was made. Ids, states, times and digests stay visible.
 
 An actor can have 20 open drafts in a project. The next one is refused with `TOO_MANY_OPEN_DRAFTS` until a draft was completed or
-put aside. The Control Center shows the words as a quote "written on the phone by <actor>", and the approval repeats that note.
+put aside. Drafts from before this limit stay in the list but are not counted. The Control Center shows the words as a quote "written on the phone by <actor>", and the approval repeats that note.
 
 Cancel also ends a step that is running. A pause waits for the step up to four seconds and then answers `JOB_BUSY`.
+The same answer comes at once when a request for that run is already waiting, or when three others wait.
 
 ## When an answer is lost
 

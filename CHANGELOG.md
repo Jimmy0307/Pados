@@ -19,6 +19,7 @@
 - **Changed:** the `projects` list of a remote actor is the only opt-in for tasks from the phone; `project_workspaces` is optional.
 - An actor can have 20 open drafts in a project. Words from the phone are cleaned of invisible characters and shown as a quote that
   names the actor, also in the approval. Cancel ends a step that is running. Refused pause and cancel requests are in the audit.
+- A second pause or cancel while the same one still waits for the run is refused at once, also in the Control Center.
 - **Changed:** `POST /remote/v1/jobs/{run_id}/pause` and `/cancel` now act on task loops; before, they were always refused.
 - **Changed:** `GET /remote/v1/nodes` lists only authorized nodes that the actor's projects may use.
 - Tasks sent before this version appear as drafts.

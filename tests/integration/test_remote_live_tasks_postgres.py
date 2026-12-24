@@ -30,6 +30,7 @@ from pados.memory.service import bootstrap_project
 from pados.remote import live_tasks, loop_control
 from pados.remote.auth import RemoteActorRegistry
 from pados.remote.deployment import check_remote_deployment
+from pados.remote.ledger import IntentLedger
 from pados.remote.jobs import RemoteJobController
 from pados.remote.loop_control import LoopControlBackend
 from pados.remote.routes import ACTOR_HEADER, PROOF_HEADER, register_remote_routes
@@ -309,6 +310,39 @@ def test_a_control_that_waits_does_not_hold_up_the_other_requests(phone: Live, m
     assert len(gaps) > 20 and max(gaps) < 1, max(gaps)
 
 
+@pytest.mark.parametrize("action", ["cancel", "pause"])
+def test_many_controls_at_once_are_answered_and_reads_go_on(phone: Live, monkeypatch: pytest.MonkeyPatch, action: str) -> None:
+    monkeypatch.setattr(loop_control, f"_{action.upper()}_WAIT", "4s")
+    loop_id = _loop(phone)
+
+    async def storm() -> tuple[list[tuple[int, str]], list[float], float]:
+        transport = httpx.ASGITransport(app=phone.client.app, raise_app_exceptions=False)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver", timeout=60) as web:
+            times: list[float] = []
+
+            async def ask() -> tuple[int, str]:
+                began = time.perf_counter()
+                answer = await web.post(f"/remote/v1/jobs/loop:{loop_id}/{action}", headers=phone.headers, json={
+                    "intent_id": uuid4().hex, "project_id": phone.project_id})
+                times.append(time.perf_counter() - began)
+                return answer.status_code, str(answer.json().get("outcome")) if answer.status_code == 200 else answer.text
+
+            asked = [asyncio.create_task(ask()) for _ in range(16)]
+            await asyncio.sleep(1.5)
+            began = time.perf_counter()
+            assert (await web.get("/remote/v1/attention", headers=phone.headers)).status_code == 200
+            read = time.perf_counter() - began
+            return list(await asyncio.gather(*asked)), sorted(times), read
+
+    with Session(phone.op_engine) as holder, holder.begin():
+        loop_service.get_loop_for_update(holder, loop_id)
+        answers, times, read = asyncio.run(storm())
+    assert set(answers) == {(200, "JOB_BUSY")}
+    assert read < 1 and times[14] < 3, "only the first one waits for the run"
+    done = _control(phone, f"loop:{loop_id}", action)
+    assert done.json()["outcome"] in {"CANCEL_COMPLETED", "PAUSED"}, "the place is free again"
+
+
 def test_a_refused_control_is_audited(phone: Live) -> None:
     seen: list[AuditEvent] = []
     app = FastAPI()
@@ -376,3 +410,38 @@ def test_a_task_with_more_jobs_than_are_listed_says_so(no_context: Live, monkeyp
     monkeypatch.setattr(live_tasks, "PER_RUN", 2)
     task = _task(phone, sent)
     assert (len(task["assignments"]), len(task["receipts"]), task["more_not_listed"]) == (2, 2, True)
+
+
+def test_the_limit_can_not_be_passed_with_an_id_that_starts_like_another(no_context: Live, monkeypatch: pytest.MonkeyPatch) -> None:
+    phone = no_context
+    monkeypatch.setattr(remote_drafts, "MAX_OPEN", 1)
+    watcher = phone.others["watcher"]  # type: ignore[attr-defined]
+    long = "p" * 113
+    assert _start(phone, "of the watcher", long + "a", watcher).status_code == 200
+    assert _start(phone, "mine", long + "b").json()["outcome"] == "SUBMITTED", "it is another task, not the same one again"
+    assert _start(phone, "one too many", long + "c").json()["detail"] == "TOO_MANY_OPEN_DRAFTS"
+    with phone.op_engine.begin() as connection:
+        keys = connection.execute(text("SELECT idempotency_key FROM control_work_requests WHERE project_id = CAST(:p AS uuid)"),
+                                  {"p": phone.project_id}).scalars().all()
+    assert len(set(keys)) == 2 and all(len(key) <= 120 for key in keys)
+
+
+def test_a_key_of_another_project_admits_nothing(no_context: Live, monkeypatch: pytest.MonkeyPatch) -> None:
+    phone, other = no_context, no_context.other_project  # type: ignore[attr-defined]
+    monkeypatch.setattr(remote_drafts, "MAX_OPEN", 0)
+    with Session(phone.op_engine) as session, session.begin():
+        control_service.create_work_request(session, {"project_id": other, "title": "x", "body": "{}",
+                                                      "idempotency_key": "remote:the-same"})
+        assert not remote_drafts.admits(session, phone.project_id, "owner", "remote:the-same")
+        assert remote_drafts.admits(session, other, "owner", "remote:the-same")
+
+
+def test_a_long_id_stored_with_a_cut_key_is_still_the_same_task(no_context: Live) -> None:
+    phone, intent = no_context, "q" * 150
+    first = _start(phone, "once", intent).json()["run_id"]
+    with phone.op_engine.begin() as connection:  # as the version before stored it
+        connection.execute(text("UPDATE control_work_requests SET idempotency_key = :k WHERE id = CAST(:i AS uuid)"),
+                           {"k": f"remote:{intent}"[:120], "i": first})
+    phone.service.ledger = IntentLedger(phone.tmp / "empty" / "intents.jsonl")  # nothing but the database knows it
+    assert _start(phone, "once", intent).status_code == 409
+    assert _start(phone, "another", "q" * 149 + "z").status_code == 200

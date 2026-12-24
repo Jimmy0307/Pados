@@ -99,6 +99,7 @@ class LiveRemotePorts:
             "context_scope_version": context.context.scope_version,
             "task_envelope": task_envelope.model_dump(mode="json"),
             "task_envelope_hash": task_envelope.content_hash,
+            remote_drafts.COUNTED: True,
         }
         serialized_body = json.dumps(body, sort_keys=True, ensure_ascii=False)
         if len(serialized_body) > _MAX_CAPTURED_TASK_BODY_CHARS:
@@ -106,8 +107,8 @@ class LiveRemotePorts:
         return await asyncio.to_thread(self._store_task, envelope, serialized_body)
 
     def _store_task(self, envelope: RemoteIntentEnvelope, body: str) -> str:
-        key = f"remote:{envelope.intent_id}"[:120]
         with Session(self.operational_engine) as session, session.begin():
+            key = remote_drafts.key_of(session, envelope.project_id, envelope.intent_id)
             if not remote_drafts.admits(session, envelope.project_id, envelope.actor_id, key):
                 raise RemoteIntentError("TOO_MANY_OPEN_DRAFTS")
             row = control_service.create_work_request(
