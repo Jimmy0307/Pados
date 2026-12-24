@@ -115,6 +115,15 @@ def _parts(root: Path) -> list[str]:
     return [path.name for path in root.iterdir() if not path.name.startswith("new-") and path.suffix != ".old"]
 
 
+def _clean(root: Path) -> None:
+    """Only to save room. A virus scanner can hold a file for a moment; a program of the test that still runs is a fault."""
+    try:
+        shutil.rmtree(root)
+    except PermissionError:
+        assert made.module("processes").names_below(f"{root}\\") == [], "a program of the test still runs"
+        shutil.rmtree(root, ignore_errors=True)
+
+
 @pytest.mark.parametrize("leftovers", [False, True], ids=["clean", "leftovers"])
 @pytest.mark.parametrize("side", ["old", "new"])
 def test_a_file_that_is_held_at_any_step_leaves_the_version_before(versions: dict[str, Path], tmp_path: Path, side: str, leftovers: bool,
@@ -132,7 +141,7 @@ def test_a_file_that_is_held_at_any_step_leaves_the_version_before(versions: dic
         with (part / "version.txt" if part.is_dir() else part).open("rb"):
             assert made.run(door, "--root", str(root), "switch", NEW).returncode == 46, name
         assert _version(root) == "1.0.0", name
-        shutil.rmtree(root, ignore_errors=True)  # only to save room: a virus scanner can hold a file for a moment
+        _clean(root)
 
 
 def test_the_new_version_is_checked_in_its_place(versions: dict[str, Path], tmp_path: Path) -> None:

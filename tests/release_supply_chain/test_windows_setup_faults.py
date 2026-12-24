@@ -152,6 +152,7 @@ def test_a_folder_with_the_name_of_a_file_is_not_called_a_file_in_use(one: Insta
 
 
 GONE, PART, REST = "already been deleted|已依您的選擇刪除", "Only a part|只刪除了一部分", "earlier uninstallation|先前的解除安裝"
+NOTHING, AWAY, MISSING = "No data was deleted|沒有刪除任何資料", "could not be reached|無法存取資料", "does not exist|不存在。如果"
 SAFE, KEPT, DELETE = "data is not affected|資料沒有受到影響", "so the data is kept|因此資料會保留", "/DELETEDATA=yes"
 
 
@@ -203,6 +204,59 @@ def test_a_part_of_the_data_that_stays_is_called_a_part(filled: Installation) ->
     assert code == 3 and re.search(REST, said) and filled.home.exists() and not filled.registered(), said
 
 
+def test_an_uninstaller_that_is_killed_during_the_deletion_leaves_the_truth(filled: Installation) -> None:
+    line = f'"{filled.program}\\uninstall.exe" /S {DELETE} _?={filled.program}'
+    running = subprocess.Popen(line, env={**filled.environment(), "STAND_IN": "delete slow", "TEST_HOME": str(filled.home)})
+    ends = time.monotonic() + 120
+    while (filled.home / "config" / "pados.env").exists() and time.monotonic() < ends:
+        time.sleep(0.05)
+    running.kill()
+    running.wait()
+    filled.home.mkdir(exist_ok=True)  # the rest, that nobody deleted
+    time.sleep(6)  # the stand-in ends by itself
+    with _hold(filled, "LICENSE"):
+        code, said = _delete(filled, "part")
+    assert code == 2 and re.search(REST, said) and not re.search(SAFE, said), said
+
+
+def test_a_part_whose_rest_another_installation_uses_is_no_dead_end(filled: Installation) -> None:
+    assert _delete(filled, "part", DELETE)[0] == 2
+    code, said = _delete(filled, "kept", DELETE)
+    assert code == 3 and re.search(REST, said) and not re.search(PART, said) and not filled.registered(), said
+
+
+def test_the_rest_is_not_called_there_when_its_folder_is_gone(filled: Installation) -> None:
+    assert _delete(filled, "part", DELETE)[0] == 2
+    shutil.rmtree(filled.home)
+    with _hold(filled, "LICENSE"):
+        code, said = _delete(filled, "part")
+    assert code == 2 and re.search("is not there now|現在不存在", said) and not re.search(f"still in the folder|其餘仍在|{SAFE}", said), said
+
+
+def test_data_that_is_there_again_is_not_called_deleted(filled: Installation) -> None:
+    assert _delete(filled, "part", DELETE)[0] == 2
+    _fill(filled)
+    with _hold(filled, "LICENSE"):
+        code, said = _delete(filled, "held")
+    assert code == 2 and re.search(SAFE, said) and not re.search(f"{REST}|{GONE}", said), said
+
+
+@pytest.mark.parametrize("how", ["away", "all"])
+def test_a_data_folder_that_is_not_there_is_not_called_deleted(filled: Installation, how: str) -> None:
+    filled.home.rename(filled.home.with_name("renamed"))
+    with _hold(filled, "LICENSE"):
+        code, said = _delete(filled, how, DELETE)
+        assert code == 2 and re.search(AWAY if how == "away" else MISSING, said) and not re.search(f"{GONE}|{PART}|{REST}", said), said
+        assert str(filled.home) in said
+    if how == "away":
+        assert _delete(filled, how, DELETE)[0] == 3 and not filled.registered()
+
+
+def test_a_start_entry_that_cannot_be_read_stays_and_is_named(one: Installation) -> None:
+    one.autostart.write_bytes(b"x")
+    assert one.uninstall() == 0 and one.autostart.is_file() and one.autostart.name in one.reason(9)
+
+
 def test_a_second_try_can_finish_the_deletion(filled: Installation) -> None:
     assert _delete(filled, "part", DELETE)[0] == 2
     code, said = _delete(filled, "all", DELETE)
@@ -215,7 +269,7 @@ def test_new_data_after_a_deletion_that_did_not_finish_is_not_called_deleted(fil
     assert filled.install("4.0.0") == 0, filled.reason()
     with _hold(filled, "LICENSE"):
         code, said = _delete(filled, "all")
-        assert code == 2 and re.search(SAFE, said), "the setup took the note away"
+        assert code == 2 and re.search(NOTHING, said) and not re.search(GONE, said), "the setup took the note away"
         _fill(filled)
         code, said = _delete(filled, "all", DELETE)
     assert code == 2 and re.search(KEPT, said) and re.search(SAFE, said) and "LICENSE" in said, "both, although the answer is 2"

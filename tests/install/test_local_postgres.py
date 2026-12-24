@@ -36,6 +36,17 @@ def test_the_verifier_is_the_one_of_the_standard() -> None:
                      ":wfPLwcE6nTWhTAmQ7tl2KeoiWGPlZqQxSrmfPwDl2dU=")
 
 
+def test_a_failure_says_what_postgresql_said_and_shows_no_verifier(tmp_path: Path) -> None:
+    folder = Cluster(tmp_path, Component(tmp_path))
+    (tmp_path / "logs").mkdir()
+    (tmp_path / "logs" / "postgres-setup.log").write_text(
+        "old\nSTATEMENT: ALTER ROLE x PASSWORD 'SCRAM-SHA-256$4096:abc$def:ghi'\ninitdb: error: could not open file\n", encoding="utf-8")
+    error = PostgresError("POSTGRES_NOT_CREATED", folder._tail())
+    for text in (str(error), postgres_cli.message(error)):
+        assert "could not open file" in text and "abc" not in text and "ghi" not in text
+    assert str(PostgresError("NO_FREE_PORT")) == "NO_FREE_PORT"
+
+
 def test_a_port_in_use_is_not_chosen() -> None:
     with socket.socket() as taken:
         taken.bind(("127.0.0.1", 0))
@@ -204,6 +215,44 @@ def test_what_a_killed_setup_left_is_cleaned_up(tmp_path: Path) -> None:
     cluster.create(store, local_postgres.free_port())
     assert sorted(path.name for path in left.iterdir()) == sorted([cluster.data.name, "new-things of the owner"])
     cluster.stop()
+
+
+@needs_component
+def test_the_database_does_not_need_rights_from_the_folder_above(tmp_path: Path) -> None:
+    """What an elevated program makes can belong to the group of administrators alone, and PostgreSQL gives up that group. Here: what is
+    made in this folder gets rights for that group only, and the account has them only on the folder itself."""
+    from pados.identity.fs_security import current_user_sid
+
+    parent = tmp_path / "data" / "postgres"
+    parent.mkdir(parents=True)
+    icacls = Path(os.environ["SYSTEMROOT"]) / "System32" / "icacls.exe"
+    subprocess.run([str(icacls), str(parent), "/inheritance:r", "/grant:r", f"*{current_user_sid()}:F", "*S-1-5-32-544:(OI)(CI)F"],
+                   capture_output=True, check=True)
+    cluster, store = Cluster(tmp_path, Component(BUILT)), credentials.file_store(tmp_path)
+    cluster.create(store, local_postgres.free_port())
+    try:
+        with _connect(cluster, store, cluster.start(0)) as connection:
+            assert connection.execute("SELECT 1").fetchone() == (1,)
+    finally:
+        cluster.stop()
+
+
+@needs_component
+def test_an_elevated_setup_can_make_the_database(tmp_path: Path) -> None:
+    """The real case: the folder above belongs to the administrators alone, as Python makes it with mode 0700."""
+    import ctypes
+
+    if not ctypes.windll.shell32.IsUserAnAdmin():
+        pytest.skip("needs a process with administrator rights; the hosted Windows runner has them")
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    cluster, store = Cluster(home, Component(BUILT)), credentials.file_store(home)
+    cluster.create(store, local_postgres.free_port())
+    try:
+        with _connect(cluster, store, cluster.start(0)) as connection:
+            assert connection.execute("SELECT 1").fetchone() == (1,)
+    finally:
+        cluster.stop()
 
 
 @needs_component

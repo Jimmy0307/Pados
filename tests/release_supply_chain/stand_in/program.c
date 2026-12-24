@@ -18,14 +18,18 @@ static void start_grandchild(const char *does) {
     else printf("no grandchild: error %lu\n", GetLastError());
 }
 
-/* What the uninstaller asks PADOS for: "delete all" deletes TEST_HOME, "delete part" fails after its first file, "delete held" before it. */
+/* What the uninstaller asks PADOS for: "delete all" deletes TEST_HOME, "delete part" fails after its first file, "delete held" before it,
+ * "delete slow" waits after it, "delete kept" and "delete away" answer that the data stays or cannot be reached. */
 static int delete_data(const char *how) {
     wchar_t home[MAX_PATH], path[MAX_PATH];
     GetEnvironmentVariableW(L"TEST_HOME", home, MAX_PATH);
     if (strcmp(how, "held") == 0) return 4;
+    if (strcmp(how, "kept") == 0) return 3;
+    if (strcmp(how, "away") == 0) return 5;
     swprintf_s(path, MAX_PATH, L"%s\\config\\pados.env", home);
     DeleteFileW(path);
     if (strcmp(how, "part") == 0) return 4;
+    if (strcmp(how, "slow") == 0) Sleep(5000);
     swprintf_s(path, MAX_PATH, L"%s\\config", home);
     RemoveDirectoryW(path);
     RemoveDirectoryW(home);

@@ -229,13 +229,14 @@ def test_entries_of_the_user_in_the_start_menu_stay(made: Installation) -> None:
 
 
 def test_a_folder_below_one_that_other_accounts_can_change_is_refused(made: Installation) -> None:
-    shared = Path(os.environ.get("PUBLIC", "C:/Users/Public")) / made.app  # inherits rights of every account
+    shared = Path(os.environ.get("PUBLIC", "C:/Users/Public")) / f"{made.app} 驗收 ไทย"  # inherits rights of every account
     shared.mkdir()
     try:
         subprocess.run([str(SYSTEM / "icacls.exe"), str(shared), "/grant", "*S-1-5-32-545:(OI)(CI)M"], capture_output=True, check=True)
         assert made.install("1.0.0", shared / "PADOS") == 2
+        assert f"{shared} can be changed by S-1-5-" in made.reason(20), "the log names the folder as it is written"
         assert made.install("1.0.0", shared / "missing" / "PADOS") == 2
-        detour = Path(os.environ["USERPROFILE"]) / ".." / "Public" / made.app / "PADOS"
+        detour = Path(os.environ["USERPROFILE"]) / ".." / "Public" / shared.name / "PADOS"
         assert made.install("1.0.0", detour) == 2
         assert list(shared.iterdir()) == [] and not made.registered()
     finally:

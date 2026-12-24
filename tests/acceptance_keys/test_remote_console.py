@@ -127,7 +127,19 @@ def test_reset_revokes_the_keys_whatever_is_wrong_with_the_remote_file(tmp_path:
         path.write_bytes(content if isinstance(content, bytes) else json.dumps(content).encode())
     said = _reset(monkeypatch, service, path)
     assert "are not revoked" in said and str(path) in said.replace("\n", "") and "No key counts now" not in said
+    assert "does not start with this file" in said
     assert [item.status for item in service.registry.load()] == ["REVOKED"]
+
+
+def test_reset_warns_when_the_console_starts_with_keys_that_it_cannot_revoke(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fails(*_: object) -> None:
+        raise ValueError("a text of the file")
+
+    service, path = key_service(tmp_path / "id"), tmp_path / "remote.json"
+    path.write_text(json.dumps({**FILE, "actors": []}), encoding="utf-8")
+    monkeypatch.setattr("pados.acceptance_keys.cli.revoked_records", fails)
+    said = _reset(monkeypatch, service, path)
+    assert "still count there" in said and "ValueError" in said and "a text of the file" not in said and "does not start" not in said
 
 
 def test_keys_of_localhost_count_only_in_the_listener_that_holds_the_name(monkeypatch: pytest.MonkeyPatch) -> None:

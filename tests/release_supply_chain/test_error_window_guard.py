@@ -96,3 +96,14 @@ def test_a_run_at_its_limit_keeps_its_logs_and_ends(tmp_path: Path, evidence_fai
     if not evidence_fails:
         evidence = json.loads((tmp_path / "evidence.json").read_text(encoding="utf-8"))
         assert evidence["result"] == "FAILED" and evidence["steps"][-1]["step"] == "a step that hangs"
+
+def test_the_acceptance_names_what_changed_outside_of_it(tmp_path: Path) -> None:
+    run, variants = made.module("run"), made.module("variants")
+    folder = tmp_path / "PADOS"
+    assert variants.entries("own_home", folder) == {"own_home": "ABSENT"}
+    (folder / "data").mkdir(parents=True)
+    before = variants.entries("own_home", folder)
+    run.unchanged(before, variants.entries("own_home", folder))
+    (folder / "cache").mkdir()
+    with pytest.raises(run.AcceptanceFailed, match="changed, by this run or by another program: own_home/cache$"):
+        run.unchanged(before, variants.entries("own_home", folder))

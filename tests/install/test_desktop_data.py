@@ -142,6 +142,23 @@ def test_a_link_is_removed_and_its_target_stays(program: Scripted, tmp_path: Pat
     assert (outside / "keep.txt").is_file() and not (home / "logs").exists()
 
 
+def test_a_folder_that_cannot_be_reached_is_not_called_deleted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = FileStore(tmp_path / "store")
+    monkeypatch.setattr(credentials, "store_for", lambda home: store)
+    store.set(credentials.DATABASE, "a password")
+    away = _program(tmp_path / "first", tmp_path / "disk" / "home")
+    assert desktop.cmd_delete_data(away, YES) == {"status": "NOT_REACHABLE", "home": str(away.home())}
+    assert store.names(), "a disk that comes back finds its password"
+    if os.name == "nt":
+        letter = next(f"{item}:" for item in "QXYZWVU" if not Path(f"{item}:/").exists())
+        assert not desktop_data.reachable(Path(f"{letter}/PADOS")) and not desktop_data.reachable(Path(r"\\localhost\no-such-share\PADOS"))
+    near = _program(tmp_path / "second", tmp_path / "home")
+    near.home().mkdir()
+    assert desktop.cmd_delete_data(near, YES)["status"] == "DELETED" and not store.names(), "an empty folder: the credentials go"
+    near.home().rmdir()
+    assert desktop.cmd_delete_data(near, YES)["status"] == "DELETED"
+
+
 def test_data_that_another_installation_uses_is_not_deleted(program: Scripted, tmp_path: Path) -> None:
     home = _made(program.home())
     other = _program(tmp_path / "second", home)
@@ -178,7 +195,7 @@ def test_python_and_node_take_the_same_lock(program: Scripted, monkeypatch: pyte
 
 
 def test_the_exit_code_tells_an_answer_from_a_program_that_cannot_run() -> None:
-    assert desktop.EXIT_CODES == {"KEPT": 3, "FAILED": 4}
+    assert desktop.EXIT_CODES == {"KEPT": 3, "FAILED": 4, "NOT_REACHABLE": 5}
 
 
 def test_local_models_that_were_there_first_are_no_obstacle_and_are_never_deleted(tmp_path: Path) -> None:
