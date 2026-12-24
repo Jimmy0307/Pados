@@ -208,6 +208,82 @@ def test_deleting_an_installation_takes_entries_that_the_list_lost_and_no_others
     assert [item[0]["scope"] for item in desktop.items] == ["other"] and len(KeyStore(other).names()) == 1
 
 
+@pytest.mark.parametrize("list_of_names", ["{", "[" * 100_000, '{"a": 1}', None], ids=["cut", "deep", "other", "folder"])
+def test_deleting_an_installation_needs_no_readable_list_of_names(list_of_names: str | None, desktop: Desktop, tmp_path: Path) -> None:
+    index = tmp_path / "key-names.json"
+    mine, other = SecretService("mine", index, "secret-tool", desktop.run), SecretService("other", tmp_path / "o.json", "secret-tool", desktop.run)
+    for store in (mine, other):
+        KeyStore(store).save(NAME, SecretValue(FIRST), HOST)
+    index.unlink()
+    if list_of_names is None:
+        index.mkdir()  # not even a file
+    else:
+        index.write_text(list_of_names, encoding="utf-8")
+    with pytest.raises(KeyStoreError, match="KEY_STORE_INDEX_DAMAGED"):
+        mine.entries()
+    key_store.delete_everything(tmp_path, mine)
+    assert [item[0]["scope"] for item in desktop.items] == ["other"]
+
+
+def _other_spelling(folder: Path, link: Path) -> None:
+    if WINDOWS:
+        subprocess.run(["cmd.exe", "/c", "mklink", "/J", str(link), str(folder)], check=True, capture_output=True)
+    else:
+        link.symlink_to(folder, target_is_directory=True)
+
+
+def test_another_spelling_of_the_folder_finds_the_same_keys(desktop: Desktop, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder, link = tmp_path / "a folder with a long name", tmp_path / "link"
+    folder.mkdir()
+    _other_spelling(folder, link)
+    monkeypatch.setattr(key_store, "backend", lambda scope, index: SecretService(scope, index(), "secret-tool", desktop.run))
+    InstallationSecrets(link).set(DATABASE, FIRST)
+    assert InstallationSecrets(folder).get(DATABASE) == FIRST and key_store.scope_of(link) == key_store.scope_of(folder)
+    old = SecretService(key_store._earlier_scope(link), link / "config" / "old.json", "secret-tool", desktop.run)
+    InstallationSecrets(link, old).set(CONTROL_TOKEN, SECOND)  # what a test installation of an earlier version saved
+    other = SecretService(key_store.scope_of(tmp_path), tmp_path / "other.json", "secret-tool", desktop.run)
+    InstallationSecrets(tmp_path, other).set(DATABASE, FIRST)
+    key_store.delete_everything(link)
+    assert [item[0]["scope"] for item in desktop.items] == [key_store.scope_of(tmp_path)]
+
+
+ONE, TWO = "https://login.example.com/realms/one", "https://login.example.com/realms/two"
+
+
+def test_the_secret_of_a_sign_in_service_is_for_its_whole_issuer(store: KeyStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    ref = f"secretref://env/{NAME}"
+    store.save(NAME, SecretValue(FIRST), key_store.issuer_address(ONE))
+    found = ProviderKeyResolver(key_store.issuer_address(ONE), {}, store).resolve(ref)
+    assert found is not None and found.reveal() == FIRST
+    for other in (key_store.issuer_address(TWO), key_store.issuer_address(ONE + "/"), key_store.issuer_address("https://login.example.com"),
+                  ONE, "https://login.example.com"):  # the last two: a model on the same host
+        assert ProviderKeyResolver(other, {}, store).resolve(ref) is None
+    store.save(NAME, SecretValue(SECOND), "https://login.example.com")
+    assert ProviderKeyResolver(key_store.issuer_address(ONE), {}, store).resolve(ref) is None  # nor the key of a model for the service
+    assert ProviderKeyResolver(key_store.issuer_address("https://login.example.com?x=1"), {}, store).resolve(ref) is None
+
+
+@pytest.mark.parametrize("issuer", ["http://login.example.com/a", ONE + "?x=1", ONE + "#x", "login", ONE + " x", "https://u:p@login.example.com/a",
+                                    ONE + "x" * 500])
+def test_an_issuer_that_can_not_be_right_is_refused(issuer: str) -> None:
+    with pytest.raises(KeyStoreError, match="PROVIDER_KEY_ADDRESS_INVALID"):
+        key_store.bound_address(key_store.issuer_address(issuer))
+
+
+def test_the_command_saves_the_secret_of_a_sign_in_service_and_rotation_keeps_the_issuer(store: KeyStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(provider_key, "KeyStore", lambda: store)
+    monkeypatch.setattr(provider_key, "at_terminal", lambda: True)
+    typed = iter([FIRST, FIRST, SECOND, SECOND])
+    monkeypatch.setattr(provider_key, "_hidden", lambda _prompt: next(typed))
+    run = CliRunner()
+    for wrong in ([], ["--for", HOST, "--issuer", ONE]):
+        assert "PROVIDER_KEY_ONE_ADDRESS" in run.invoke(app, ["provider-key", "set", NAME, *wrong]).output
+    assert json.loads(run.invoke(app, ["provider-key", "set", NAME, "--issuer", ONE]).output)["only_for"] == f"issuer:{ONE}"
+    assert json.loads(run.invoke(app, ["provider-key", "rotate", NAME]).output)["only_for"] == f"issuer:{ONE}"
+    found = store.read(NAME, key_store.issuer_address(ONE))
+    assert found is not None and found.reveal() == SECOND
+
+
 def test_the_program_of_the_key_store_gets_no_key_of_the_owner_and_an_error_holds_no_value(monkeypatch: pytest.MonkeyPatch) -> None:
     given: dict[str, object] = {}
 

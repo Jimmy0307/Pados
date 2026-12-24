@@ -197,14 +197,14 @@ def test_missing_client_credential_environment(make_oidc: Callable[..., OidcHarn
     assert harness.entra.token_requests == []
 
 
-@pytest.mark.parametrize(("address", "found"), [(ENTRA_ISSUER, True), ("https://evil.example.net", False)])
+@pytest.mark.parametrize(("address", "found"), [(ENTRA_ISSUER, True), ("https://evil.example.net", False), (ENTRA_ISSUER.replace("/v2.0", "/other"), False)])
 def test_the_client_credential_can_come_from_the_key_store_for_the_address_of_the_issuer(
         address: str, found: bool, make_oidc: Callable[..., OidcHarness], monkeypatch: pytest.MonkeyPatch) -> None:
     from pados.enterprise import key_store
     from pados.enterprise.secrets import SecretValue
 
     def read(_store: object, name: str, asked: str) -> SecretValue | None:
-        if key_store.address_of(asked) != key_store.address_of(address):
+        if key_store.bound_address(asked) != key_store.bound_address(key_store.issuer_address(address)):
             raise key_store.KeyStoreError("PROVIDER_KEY_FOR_ANOTHER_ADDRESS")
         return SecretValue(ENTRA_CLIENT_CREDENTIAL) if name == ENTRA_ENV else None
 

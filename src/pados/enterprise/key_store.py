@@ -31,31 +31,41 @@ from pados.enterprise.secrets import EnvironmentSecretResolver, SecretValue, res
 from pados.logging_config import get_logger
 
 __all__ = ["DATABASE", "CONTROL_TOKEN", "InstallationSecrets", "KeyStore", "KeyStoreError", "ProviderKeyResolver", "StoredKey",
-           "address_of", "checked_key", "checked_name", "delete_everything", "key_present", "scope_of"]
+           "address_of", "bound_address", "checked_key", "checked_name", "delete_everything", "issuer_address", "key_present", "scope_of"]
 _LOG = get_logger("pados.enterprise.key_store")
 KEY_MAX = 1200  # characters
 DATABASE, CONTROL_TOKEN = "database", "control-token"
 _PROVIDER = "provider-key/"
 _THIS_INSTALLATION = "PADOS"  # stands where a provider key has its address: these are never sent to a provider
 _CHECKOUT = "checkout"
+_ISSUER = "issuer:"
+ISSUER_MAX = 480  # the Credential Manager holds 513 characters beside a value
 _NAMES = "key-names.json"
 _NAME = re.compile(r"[A-Z][A-Z0-9_]{1,63}")
 _ENV_REF = "secretref://env/"
 _PORTS = {"https": 443, "http": 80}
 
 
+def _scope(path: str) -> str:
+    return hashlib.sha256(os.path.normcase(path).encode("utf-8")).hexdigest()[:16]
+
+
 def scope_of(home: Path | None) -> str:
-    """One installation is its normalized folder. A moved folder has other entries: its keys are typed again."""
-    if home is None:
-        return _CHECKOUT
-    return hashlib.sha256(os.path.normcase(os.path.abspath(home)).encode("utf-8")).hexdigest()[:16]
+    """One installation is its real folder: a junction, a short name or a drive letter of ``subst`` leads to the same keys. A moved
+    folder has other entries: its keys are typed again."""
+    return _CHECKOUT if home is None else _scope(os.path.realpath(home))
 
 
-def _backend(home: Path | None) -> Backend:
+def _earlier_scope(home: Path) -> str:
+    """Until December 2026 the folder counted as it was written. Only a deletion still asks for these entries."""
+    return _scope(os.path.abspath(home))
+
+
+def _backend(home: Path | None, scope: str | None = None) -> Backend:
     from pados.install.home import HomeError, optional_file  # local import: the installer imports this module
 
     try:
-        return backend(scope_of(home), lambda: home / "config" / _NAMES if home else optional_file(_NAMES))
+        return backend(scope or scope_of(home), lambda: home / "config" / _NAMES if home else optional_file(_NAMES))
     except HomeError:
         raise KeyStoreError("KEY_STORE_NOT_AVAILABLE") from None
 
@@ -90,6 +100,25 @@ def address_of(url: str) -> str:
     return f"{parts.scheme}://{shown}" + (f":{port}" if port and port != _PORTS[parts.scheme] else "")
 
 
+def issuer_address(issuer: str) -> str:
+    """The address for the secret of a sign-in service, to use wherever a provider has its address."""
+    return f"{_ISSUER}{issuer.strip()}"
+
+
+def _whole_issuer(whole: str) -> str:
+    """The whole address of a sign-in service. Two services can share a host (``/realms/one`` and ``/realms/two``), and neither may
+    get the secret of the other; a model on that host does not get it either."""
+    origin, parts = address_of(whole), urlsplit(whole)
+    if parts.scheme != "https" or parts.query or parts.fragment or len(whole) > ISSUER_MAX or not all(32 < ord(ch) < 127 for ch in whole):
+        raise KeyStoreError("PROVIDER_KEY_ADDRESS_INVALID")
+    return f"{_ISSUER}{origin}{parts.path}"
+
+
+def bound_address(address: str) -> str:
+    """What a key is bound to: the host of a provider, or a whole issuer."""
+    return _whole_issuer(address.removeprefix(_ISSUER)) if address.startswith(_ISSUER) else address_of(address)
+
+
 def checked_key(value: str) -> str:
     if not value or len(value) > KEY_MAX or not value.isascii() or any(not 32 < ord(ch) < 127 for ch in value):
         raise KeyStoreError("PROVIDER_KEY_INVALID")  # a space or a line break is always a copying mistake
@@ -112,11 +141,11 @@ class KeyStore:
 
     def save(self, name: str, value: SecretValue, address: str) -> None:
         """Save or replace. The old value is gone afterwards."""
-        self._store.save(_PROVIDER + checked_name(name), checked_key(value.reveal()).encode("ascii"), address_of(address))
+        self._store.save(_PROVIDER + checked_name(name), checked_key(value.reveal()).encode("ascii"), bound_address(address))
 
     def read(self, name: str, address: str) -> SecretValue | None:
         """The key, if one is saved. Refused for every address but the one it was saved for."""
-        found = self._store.read(_PROVIDER + checked_name(name), address_of(address))
+        found = self._store.read(_PROVIDER + checked_name(name), bound_address(address))
         if found is None:
             return None
         if not found.isascii():  # somebody else wrote the entry
@@ -163,8 +192,11 @@ class InstallationSecrets:
 
 
 def delete_everything(home: Path, store: Backend | None = None) -> int:
-    """Every entry of the installation at ``home``, its provider keys too: for deleting that installation."""
-    return (store or _backend(home)).clear()
+    """Every entry of the installation at ``home``, its provider keys too: for deleting that installation. Call it while the folder
+    is still there: what a link leads to is not known afterwards."""
+    if store is not None:
+        return store.clear()
+    return sum(_backend(home, scope).clear() for scope in dict.fromkeys((scope_of(home), _earlier_scope(home))))
 
 
 class ProviderKeyResolver:

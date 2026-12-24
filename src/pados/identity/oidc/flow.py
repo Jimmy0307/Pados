@@ -31,7 +31,7 @@ from urllib.parse import urlencode
 import httpx
 
 from pados.config import Settings
-from pados.enterprise.key_store import ProviderKeyResolver
+from pados.enterprise.key_store import ProviderKeyResolver, issuer_address
 from pados.enterprise.secrets import SecretValue
 from pados.identity.actor_sessions import ActorSessions, IssuedActorSession
 from pados.identity.actors import ActorBinding, ActorDirectory, load_actor_directory
@@ -85,9 +85,9 @@ def oidc_nonce(server_key: bytes, state: str) -> str:
 
 
 def client_secret(provider: ProviderConfig, environ: Mapping[str, str]) -> SecretValue | None:
-    """The environment variable, or the key saved with ``pados provider-key`` for the address of the issuer. It is then sent to the
+    """The environment variable, or the key saved with ``pados provider-key`` for exactly this issuer. It is then sent to the
     token address that this issuer names."""
-    return ProviderKeyResolver(provider.discovery_issuer, environ).resolve(f"secretref://env/{provider.client_secret_env}")
+    return ProviderKeyResolver(issuer_address(provider.discovery_issuer), environ).resolve(f"secretref://env/{provider.client_secret_env}")
 
 
 @dataclass(frozen=True)

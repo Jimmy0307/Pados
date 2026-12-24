@@ -13,17 +13,21 @@ from typing import Annotated, Any
 
 import typer
 
-from pados.enterprise.key_store import KeyStore, KeyStoreError, address_of, checked_key, checked_name
+from pados.enterprise.key_store import KeyStore, KeyStoreError, bound_address, checked_key, checked_name, issuer_address
 from pados.enterprise.secrets import SecretValue
 from pados.identity.person import NotConfirmed, at_terminal, confirmed
 
 provider_key_app = typer.Typer(no_args_is_help=True, help="Keys of cloud models in the key store of this account.")
 Name = Annotated[str, typer.Argument(help="The name the provider uses for its key, for example ACME_API_KEY. Not the key.")]
-Address = Annotated[str, typer.Option("--for", help="The address of the provider, for example https://api.example.com. PADOS gives the "
+Address = Annotated[str | None, typer.Option("--for", help="The address of the provider, for example https://api.example.com. PADOS gives the "
                                                     "key to no other address.")]
+Issuer = Annotated[str | None, typer.Option("--issuer", help="Instead of --for, for the secret of a sign-in service: its whole issuer, exactly as in "
+                                            "the sign-in settings, for example https://accounts.google.com.")]
 _HELP = {
     "PROVIDER_KEY_ADDRESS_INVALID": "Give the address of the provider as on the Models page, for example https://api.example.com. A key "
                                     "saved without one: delete it and save it again.",
+    "PROVIDER_KEY_ONE_ADDRESS": "Give one of the two: --for ADDRESS for the key of a model, or --issuer ISSUER for the secret of a sign-in "
+                                "service.",
     "KEY_STORE_NOT_ON_THIS_SYSTEM": "PADOS can use the key stores of Windows and of a Linux desktop. Here, set the environment variable "
                                     "of this name for the PADOS service instead.",
     "KEY_STORE_NO_SECRET_SERVICE": "PADOS found no Secret Service: it needs a desktop session and the program secret-tool (package "
@@ -80,7 +84,7 @@ def _save(name: str, *, address: str | None) -> None:
         saved = next((item for item in store.names() if item.name == checked_name(name)), None)
         if (saved is None) == (address is None):
             raise KeyStoreError("PROVIDER_KEY_ALREADY_SAVED" if saved else "PROVIDER_KEY_NOT_SAVED")
-        bound = address_of(saved.address if saved is not None else address or "")
+        bound = bound_address(saved.address if saved is not None else address or "")
         store.save(name, _typed_key(), bound)
         _show({"saved": name, "only_for": bound, "note": "An environment variable with this name is used first, if one is set."})
     except (KeyStoreError, NotConfirmed) as exc:
@@ -88,9 +92,15 @@ def _save(name: str, *, address: str | None) -> None:
 
 
 @provider_key_app.command("set")
-def key_set(name: Name, address: Address) -> None:
+def key_set(name: Name, address: Address = None, issuer: Issuer = None) -> None:
     """Save a new key for one address. You type it twice; it is not shown."""
-    _save(name, address=address)
+    try:
+        if (address is None) == (issuer is None):
+            raise KeyStoreError("PROVIDER_KEY_ONE_ADDRESS")
+        bound = bound_address(issuer_address(issuer) if issuer is not None else address or "")
+    except KeyStoreError as exc:
+        raise _refuse(exc) from None
+    _save(name, address=bound)
 
 
 @provider_key_app.command("rotate")

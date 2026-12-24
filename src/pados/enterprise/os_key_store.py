@@ -19,7 +19,7 @@ import os
 import subprocess
 import sys
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -195,7 +195,7 @@ class SecretService:
                     for name, item in found.items()}
         except FileNotFoundError:
             return {}
-        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
             raise KeyStoreError("KEY_STORE_INDEX_DAMAGED") from None
 
     def _write(self, known: Mapping[str, Mapping[str, str]]) -> None:
@@ -210,18 +210,18 @@ class SecretService:
             raise KeyStoreError("KEY_STORE_NOT_AVAILABLE") from None
 
     @contextmanager
-    def _changing(self) -> Iterator[dict[str, dict[str, str]]]:
-        """The list, while no other process changes it."""
+    def _changing(self) -> Iterator[None]:
+        """No other process changes the list meanwhile."""
         try:
             self._index.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             with exclusive_lock(self._index.with_name(f"{self._index.name}.lock")):
-                yield self._known()
+                yield
         except (OSError, FsPolicyError):
             raise KeyStoreError("KEY_STORE_NOT_AVAILABLE") from None
 
     def save(self, name: str, value: bytes, address: str) -> None:
-        with self._changing() as known:
-            self._save(known, name, value, address)
+        with self._changing():
+            self._save(self._known(), name, value, address)
 
     def _save(self, known: Mapping[str, Mapping[str, str]], name: str, value: bytes, address: str) -> None:
         if known.get(name, {}).get("address") != address:
@@ -239,7 +239,8 @@ class SecretService:
         return found
 
     def delete(self, name: str) -> bool:
-        with self._changing() as known:
+        with self._changing():
+            known = self._known()
             address = known.get(name, {}).get("address")
             existed = address is not None and self._lookup(name, address) is not None
             self._clear(name)
@@ -249,13 +250,19 @@ class SecretService:
             return existed
 
     def clear(self) -> int:
-        """Every entry of this scope, also one that the list does not name."""
-        with self._changing() as known:
+        """Every entry of this scope, also one that the list does not name. A list that can not be read stops nothing: then the
+        number is that of the entries it could not name, 0."""
+        with self._changing():
+            try:
+                known = self._known()
+            except KeyStoreError:
+                known = {}
             there = [name for name, item in known.items() if self._lookup(name, item["address"]) is not None]
             self._call([self._tool, "clear", "application", "pados", "scope", self._scope], None, _WRITE_SECONDS)
             if any(self._lookup(name, known[name]["address"]) is not None for name in there):
                 raise KeyStoreError("KEY_STORE_NOT_AVAILABLE")
-            self._write({})
+            with suppress(KeyStoreError):  # the entries are gone; a name without one is never shown
+                self._write({})
             return len(there)
 
     def entries(self) -> tuple[StoredKey, ...]:
