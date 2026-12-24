@@ -4,8 +4,12 @@ param([string]$Out)
 $path = $env:PATH
 Get-ChildItem env: | Where-Object { $_.Name -match '^(GITHUB_|RUNNER_|ACTIONS_|PADOS_|PG)' } | ForEach-Object { Remove-Item "env:$($_.Name)" }
 $env:USERPROFILE = [Environment]::GetFolderPath('UserProfile')
-$env:LOCALAPPDATA = [Environment]::GetFolderPath('LocalApplicationData')
-$env:APPDATA = [Environment]::GetFolderPath('ApplicationData')
+$env:LOCALAPPDATA = "$env:USERPROFILE\AppData\Local"
+$env:APPDATA = "$env:USERPROFILE\AppData\Roaming"
+# Windows makes these at the first sign-in at the desktop, which this account never had.
+foreach ($folder in "$env:LOCALAPPDATA\Temp", "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup", "$env:USERPROFILE\Desktop", "$env:USERPROFILE\Documents") {
+    New-Item -ItemType Directory -Force -Path $folder | Out-Null
+}
 $env:HOMEDRIVE = 'C:'; $env:HOMEPATH = $env:USERPROFILE.Substring(2); $env:HOME = $env:USERPROFILE
 $env:USERNAME = [Environment]::UserName
 $env:TEMP = "$env:LOCALAPPDATA\Temp"; $env:TMP = $env:TEMP
