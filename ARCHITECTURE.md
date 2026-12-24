@@ -126,12 +126,14 @@ An optional provider being unavailable does not block the platform. REA (capabil
 
 ## Project Knowledge
 
-`src/pados/project_knowledge` keeps the documents of a project in the corpus database (`20261223_0021`, a lineage beside
+`src/pados/project_knowledge` keeps the documents of a project in the corpus database (`20261224_library_corpus`, a lineage beside
 the operational head). Content is stored once; a project owns only its association, with its own title, tags, level,
 versions and relationships. Every read starts from the association of the asking project, so a shared document is not
 visible as shared, and the content is purged only with its last association. Files are parsed in a contained process.
 Extracted text, similarity and suggested relationships are evidence for a person, never authority. Search is keyword plus
-local embeddings; the reranker stays in SHADOW. See `docs/product/KNOWLEDGE_BASE.md`.
+local embeddings; the reranker stays in SHADOW. A folder is compared by content hash before it is imported; original files
+are kept only by choice, in the same database and with the lifetime of the versions that name them; an old version goes only
+after a search of the databases and stored results found nothing that names it. See `docs/product/KNOWLEDGE_BASE.md`.
 
 ## Development Factory
 
