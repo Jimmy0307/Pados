@@ -61,6 +61,11 @@ def make(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Make]:
         engine.close()
 
 
+def _passage(embedder: PinnedEmbedder, text: str) -> str:
+    recipe = embedder._engine.pin.recipe
+    return (recipe.passage_prefix if recipe else "") + text
+
+
 def _worker(embedder: PinnedEmbedder) -> int | None:
     backend = embedder._engine._backend
     return backend.worker_pid if isinstance(backend, SubprocessModelBackend) else None
@@ -148,6 +153,33 @@ def test_a_text_that_ends_the_worker_is_skipped_for_good_and_the_others_are_read
     assert sorted(found) == [0, 2] and reason == TEXT_REFUSED and _worker(later) == pid, "it ended the worker again"
     kept = (later._component.root / FILE).read_text(encoding="utf-8")
     assert "crash" not in kept and later._care.passages.refusal() is None
+
+
+def test_a_text_that_is_too_slow_twice_is_refused_for_an_hour_only(make: Make) -> None:
+    """On a busy computer that happens to a good text."""
+    embedder = make(timeout_seconds=2.0)
+    embedder.embed_query("one")
+    found, reason = vectors_of(embedder, ["__sleep__:4", "one"])
+    assert sorted(found) == [1] and reason == TEXT_REFUSED
+    assert not (embedder._component.root / FILE).exists() and embedder._refused.any_of([_passage(embedder, "__sleep__:4")])
+    assert not make()._refused.any_of([_passage(embedder, "__sleep__:4")])  # the next start knows nothing of it
+    embedder._refused._clock = lambda: time.monotonic() + 3601
+    assert not embedder._refused.any_of([_passage(embedder, "__sleep__:4")])
+
+
+def test_a_slow_text_that_ends_the_worker_once_is_not_refused_for_good(tmp_path: Path) -> None:
+    texts = RefusedTexts(tmp_path, "m")
+    assert not texts.suspected("a", for_now=True) and not texts.suspected("a", for_now=False)
+    assert texts.suspected("a", for_now=True) and texts.suspected("a", for_now=False)
+
+
+def test_a_refused_text_gives_back_every_failure_that_it_caused(make: Make) -> None:
+    """The one of the batch that it was in, too: otherwise a few such texts stop the reading of all others."""
+    embedder = make(CareLimits(passage_failures=6))
+    for number in range(8):
+        found, reason = vectors_of(embedder, [f"__crash__{number}", "one"])
+        assert sorted(found) == [1] and reason == TEXT_REFUSED
+        assert not embedder._care.passages._failed
 
 
 def test_a_question_that_ends_the_worker_twice_is_not_asked_again(make: Make) -> None:
