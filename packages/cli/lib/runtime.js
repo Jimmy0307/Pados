@@ -10,8 +10,9 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { PadosError } = require('./errors');
 const { layout } = require('./home');
-const { CLI_ROOT } = require('./platform');
+const { CLI_ROOT, resolveRuntimePackage } = require('./platform');
 const { replaceFile } = require('./replace');
+const { damagedFile, sound } = require('./runtime-check');
 
 const MANIFEST_RELATIVE = 'app/runtime-manifest.json';
 
@@ -95,10 +96,12 @@ function directoryFor(home, current, { version, manifest }) {
 }
 
 // Copy runtimePackage.runtimeDir into PADOS_HOME/runtime/<directory>, verifying the manifest digest of the copy.
-function installRuntime(home, runtimePackage, directory = runtimePackage.version) {
+// `repair`: the copy that is there is known to be damaged.
+function installRuntime(home, runtimePackage, directory = runtimePackage.version, { repair = false } = {}) {
   const { manifest } = runtimePackage;
   const finalDir = versionDir(home, directory);
-  if (isInstalled(home, directory, manifest.files.digest)) return { dir: finalDir, installed: false };
+  if (!repair && isInstalled(home, directory, manifest.files.digest)) return { dir: finalDir, installed: false };
+  refuseLongPaths(finalDir, runtimePackage.runtimeDir);
   const staging = `${finalDir}.partial-${process.pid}`;
   fs.rmSync(staging, { recursive: true, force: true });
   fs.cpSync(runtimePackage.runtimeDir, staging, { recursive: true, dereference: false, errorOnExist: true });
@@ -107,7 +110,7 @@ function installRuntime(home, runtimePackage, directory = runtimePackage.version
     fs.rmSync(staging, { recursive: true, force: true });
     throw new PadosError('RUNTIME_PACKAGE_INVALID', {
       cause: 'The runtime package contents do not match its manifest.',
-      details: { expected: manifest.files, actual },
+      details: { expected: manifest.files.digest, actual, file: (damagedFile(staging, manifest) || {}).file },
     });
   }
   if (process.platform !== 'win32') fs.chmodSync(path.join(staging, ...manifest.python_executable.split('/')), 0o755);
@@ -117,7 +120,62 @@ function installRuntime(home, runtimePackage, directory = runtimePackage.version
     replaceFile(finalDir, `${finalDir}.replaced-${Date.now()}`);
   }
   replaceFile(staging, finalDir);
+  sound.add(finalDir);
   return { dir: finalDir, installed: true };
+}
+
+// Windows starts no program and loads no library with a longer path. Said before anything is copied.
+const WINDOWS_MAX_PATH = 259;
+function refuseLongPaths(finalDir, runtimeDir, platform = process.platform) {
+  if (platform !== 'win32') return;
+  const longest = Math.max(...listFiles(runtimeDir).map((name) => name.length));
+  const over = `${finalDir}.partial-${process.pid}\\`.length + longest - WINDOWS_MAX_PATH;
+  if (over > 0) throw new PadosError('HOME_PATH_TOO_LONG', { details: { characters_too_many: over } });
+}
+
+// No Python starts from a copy with a missing or changed file: Windows would answer a damaged library with an error, and the
+// person with nothing to do about it. When this command line brings the very same version, the copy is made again.
+function ensureSound(dir) {
+  if (sound.has(dir) || !fs.existsSync(dir)) return;
+  const damage = damagedFile(dir, readManifestOrNull(dir));
+  if (!damage) {
+    sound.add(dir);
+    return;
+  }
+  const refusal = new PadosError('RUNTIME_DAMAGED', {
+    cause: `A program file of the installed PADOS is damaged: ${damage.file} (${damage.reason}). Your data is not affected.`,
+    details: { ...damage, dir } });
+  const runtimePackage = sameVersion(dir);
+  if (!runtimePackage) throw refusal;
+  try {
+    installRuntime(path.dirname(path.dirname(dir)), runtimePackage, path.basename(dir), { repair: true });
+  } catch (error) {
+    if (error instanceof PadosError) throw error;
+    throw refusal; // still in use, or the disk is full
+  }
+  process.stderr.write(`PADOS repaired its program files (${damage.file}: ${damage.reason}).\n`);
+}
+
+function readManifestOrNull(dir) {
+  try {
+    return readManifest(dir);
+  } catch {
+    return null;
+  }
+}
+
+function sameVersion(dir) {
+  let runtimePackage;
+  try {
+    runtimePackage = resolveRuntimePackage();
+  } catch {
+    return null;
+  }
+  const { version, manifest } = runtimePackage;
+  const installed = readManifestOrNull(dir);
+  const same = installed && installed.files ? installed.files.digest === manifest.files.digest
+    : [version, `${version.slice(0, 40)}+${manifest.files.digest.slice(0, 12)}`].includes(path.basename(dir));
+  return same ? runtimePackage : null;
 }
 
 function verifyInstalled(runtimeDir) {
@@ -141,6 +199,7 @@ function activeRuntime(home, env = process.env) {
 
 function runtimeAt(dir, version) {
   let manifest;
+  ensureSound(dir);
   try {
     manifest = readManifest(dir);
   } catch {
@@ -186,6 +245,9 @@ function runPython(runtime, home, args, { timeoutMs = 300000, env = process.env,
     cwd: workingDirectory(runtime, home), env: runEnv, encoding: 'utf8', timeout: timeoutMs, windowsHide: !terminal, maxBuffer: 64 * 1024 * 1024,
     stdio: terminal ? terminalStdio(keyFd) : 'pipe',
   });
+  if (result.error && result.error.code === 'ETIMEDOUT') {
+    throw new PadosError('RUNTIME_COMMAND_FAILED', { cause: `The PADOS runtime gave no answer in ${Math.round(timeoutMs / 1000)} seconds and was ended.` });
+  }
   if (result.error) {
     throw new PadosError('RUNTIME_COMMAND_FAILED', { cause: 'The PADOS runtime could not be started.', details: { error: String(result.error.message) } });
   }
@@ -213,5 +275,5 @@ function tail(text, lines = 20) {
 
 module.exports = {
   MANIFEST_RELATIVE, listFiles, treeDigest, readCurrent, writeCurrent, versionDir, directoryOf, directoryFor, readManifest, installRuntime,
-  verifyInstalled, activeRuntime, runtimeAt, childEnv, pythonArgs, workingDirectory, runPython, terminalStdio, tail,
+  refuseLongPaths, verifyInstalled, activeRuntime, runtimeAt, childEnv, pythonArgs, workingDirectory, runPython, terminalStdio, tail,
 };

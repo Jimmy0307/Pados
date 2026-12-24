@@ -8,6 +8,7 @@ start, and pairing this computer's browser. It has no window of its own; a page 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import subprocess
@@ -18,6 +19,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+import psutil  # type: ignore[import-untyped]
 
 from pados.connectivity.storage import StoreLockTimeout, store_lock
 from pados.install import control_token, credentials, desktop_data, desktop_texts, home_marker, local_postgres
@@ -79,14 +82,33 @@ class Program:
         node = self.root / "node" / ("node.exe" if os.name == "nt" else "node")
         command = [str(node), str(self.starter()), *arguments, "--json", "--non-interactive"]
         try:
-            done = subprocess.run(command, cwd=self.root, env=self.environment(home), stdin=subprocess.DEVNULL, capture_output=True,
-                                  timeout=_COMMAND_SECONDS, check=False, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            answer = json.loads(done.stdout)
+            answer = json.loads(_output(command, self.root, self.environment(home)))
         except (OSError, subprocess.TimeoutExpired, ValueError):
             raise DesktopError("PROGRAM_NOT_USABLE") from None
         if not isinstance(answer, dict) or answer.get("ok") is False:
             raise DesktopError(str(answer.get("code", "PROGRAM_NOT_USABLE")), str(answer.get("cause", "")))
         return answer
+
+
+def _output(command: list[str], directory: Path, environment: dict[str, str]) -> bytes:
+    """What the command printed. At the limit it is ended together with what it started: something that still held its output
+    would keep this program waiting without an end."""
+    with subprocess.Popen(command, cwd=directory, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as process:
+        try:
+            return process.communicate(timeout=_COMMAND_SECONDS)[0]
+        except subprocess.TimeoutExpired:
+            for one in (*_started_by(process.pid), process):
+                with contextlib.suppress(psutil.Error, OSError):
+                    one.kill()
+            raise
+
+
+def _started_by(pid: int) -> list[psutil.Process]:
+    try:
+        return list(psutil.Process(pid).children(recursive=True))
+    except psutil.Error:
+        return []
 
 
 def this_program() -> Program:

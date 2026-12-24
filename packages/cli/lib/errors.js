@@ -9,6 +9,8 @@ const CATALOG = Object.freeze({
   RUNTIME_PACKAGE_INVALID: ['The PADOS runtime package is incomplete or corrupted.', 'reinstall: npm install -g @pados-ai/cli'],
   RUNTIME_NOT_INSTALLED: ['PADOS has not been initialized on this machine.', 'pados init'],
   RUNTIME_VERIFY_FAILED: ['The installed PADOS runtime failed verification.', 'pados init (reinstalls the runtime; your data is kept)'],
+  RUNTIME_DAMAGED: ['A program file of the installed PADOS is damaged. Your data is not affected.', 'pados down, then run the setup program of the version that you use again, or reinstall the npm package of that version; the next start repairs the copy'],
+  HOME_PATH_TOO_LONG: ['The path of the PADOS data folder is too long for Windows. Nothing was copied.', 'choose a shorter folder with PADOS_HOME (docs/install/WINDOWS_INSTALLER.md, "Folders")'],
   NOT_INITIALIZED: ['PADOS has not been initialized (no configuration found).', 'pados init'],
   PADOS_HOME_RESERVED_PATH: ['PADOS_HOME points to a reserved location (the drive-root pados directory of developer checkouts).', 'unset PADOS_HOME or choose another directory'],
   PADOS_HOME_NOT_ABSOLUTE: ['PADOS_HOME must be an absolute path.', 'set PADOS_HOME to an absolute directory'],

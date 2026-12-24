@@ -42,6 +42,9 @@ class _Startup(ctypes.Structure):
                 ("attributes", ctypes.c_void_p)]
 
 
+_NO_ERROR_WINDOWS = 0x0001 | 0x0002 | 0x8000  # critical errors, faults, files that cannot be opened
+
+
 class _Process(ctypes.Structure):
     _fields_ = [("process", ctypes.c_void_p), ("thread", ctypes.c_void_p), ("pid", ctypes.c_uint32), ("tid", ctypes.c_uint32)]
 
@@ -232,6 +235,8 @@ def _start(api: Any, sid: _ContainerSid, job: _Job, argv: Sequence[str], tree: P
         block = ctypes.create_unicode_buffer("\0".join(f"{key}={env[key]}" for key in sorted(env, key=str.upper)) + "\0")
         line = ctypes.create_unicode_buffer(subprocess.list2cmdline(argv))
         made = _Process()
+        # The child inherits this: a program that Windows cannot load ends with an error and shows no window.
+        api.SetErrorMode(api.GetErrorMode() | _NO_ERROR_WINDOWS)
         if not api.CreateProcessW(None, line, None, None, 1, _FLAGS, block, str(tree), ctypes.byref(startup), ctypes.byref(made)):
             raise SandboxUnavailable("CHECK_COMMAND_NOT_STARTED")
         return made

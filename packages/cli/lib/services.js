@@ -10,7 +10,7 @@ const net = require('node:net');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { PadosError } = require('./errors');
-const { layout, systemProgram } = require('./home');
+const { layout, systemProgram, SYSTEM_TOOL_MS } = require('./home');
 const { replaceFile } = require('./replace');
 const { childEnv, pythonArgs, workingDirectory } = require('./runtime');
 
@@ -50,7 +50,7 @@ function commandLineOf(pid, platform = process.platform) {
     const text = (result.stdout || '').trim();
     return result.status === 0 && text ? text : null;
   }
-  const result = spawnSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' });
+  const result = spawnSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: SYSTEM_TOOL_MS });
   const text = (result.stdout || '').trim();
   return result.status === 0 && text ? text : null;
 }
@@ -194,7 +194,7 @@ async function stopProcess(pid, { timeoutMs = 15000, gracefulMs = 10000, platfor
       fs.rmSync(stopFile, { force: true });
       if (graceful) return { stopped: true, forced: false };
     }
-    spawnSync(systemProgram('taskkill.exe'), ['/PID', String(pid), '/T', '/F'], { windowsHide: true, encoding: 'utf8' });
+    spawnSync(systemProgram('taskkill.exe'), ['/PID', String(pid), '/T', '/F'], { windowsHide: true, encoding: 'utf8', timeout: SYSTEM_TOOL_MS });
     if (await waitExit(pid, timeoutMs)) return { stopped: true, forced: true };
   } else {
     try { process.kill(pid, 'SIGTERM'); } catch { /* already gone */ }

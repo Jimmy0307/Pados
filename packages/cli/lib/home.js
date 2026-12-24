@@ -8,6 +8,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { PadosError } = require('./errors');
 
+const SYSTEM_TOOL_MS = 60000; // programs of Windows that answer at once
 const LAYOUT = Object.freeze(['config', 'runtime', 'data', 'logs', 'cache', 'state']);
 
 function resolveHome(platform = process.platform, env = process.env, userHome = os.homedir()) {
@@ -63,7 +64,7 @@ function systemProgram(...parts) {
 let cachedWindowsPrincipal;
 function windowsPrincipal() {
   if (cachedWindowsPrincipal !== undefined) return cachedWindowsPrincipal;
-  const result = spawnSync(systemProgram('whoami.exe'), [], { encoding: 'utf8', windowsHide: true });
+  const result = spawnSync(systemProgram('whoami.exe'), [], { encoding: 'utf8', windowsHide: true, timeout: SYSTEM_TOOL_MS });
   const name = result.status === 0 ? result.stdout.trim() : '';
   cachedWindowsPrincipal = name || os.userInfo().username;
   return cachedWindowsPrincipal;
@@ -115,7 +116,8 @@ function restrictToOwner(target, { directory = false, platform = process.platfor
     return { method: 'chmod', mode: directory ? '0700' : '0600' };
   }
   const grant = directory ? `${windowsPrincipal()}:(OI)(CI)F` : `${windowsPrincipal()}:F`;
-  const result = spawnSync(systemProgram('icacls.exe'), [target, '/inheritance:r', '/grant:r', grant], { encoding: 'utf8', windowsHide: true });
+  const result = spawnSync(systemProgram('icacls.exe'), [target, '/inheritance:r', '/grant:r', grant],
+    { encoding: 'utf8', windowsHide: true, timeout: SYSTEM_TOOL_MS });
   if (result.status !== 0) throw new PadosError('INTERNAL_ERROR', { cause: 'Could not restrict file permissions.', details: result.stderr });
   return { method: 'icacls', grant };
 }
@@ -143,4 +145,4 @@ function claimHome(home) {
   fs.writeFileSync(marker, `${JSON.stringify({ schema: 'pados.home.v1', programs: [] })}\n`);
 }
 
-module.exports = { claimHome, LAYOUT, resolveHome, layout, ensureLayout, restrictToOwner, classifyWindowsAcl, systemProgram };
+module.exports = { claimHome, LAYOUT, resolveHome, layout, ensureLayout, restrictToOwner, classifyWindowsAcl, systemProgram, SYSTEM_TOOL_MS };

@@ -12,6 +12,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -80,7 +81,11 @@ def migrate(base: Path, graph: str, revision: str, database: str) -> subprocess.
     process = subprocess.Popen(command, cwd=base, env={**os.environ, "PADOS_DB_NAME": database}, stdin=subprocess.PIPE,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     assert process.stdout is not None
+    watchdog = threading.Timer(_READY_SECONDS, process.kill)  # a program that never says it is ready
+    watchdog.daemon = True
+    watchdog.start()
     ready = process.stdout.readline() == _READY
+    watchdog.cancel()
     try:
         output, problems = process.communicate(_GO if ready else None, timeout=_MIGRATION_SECONDS)
     except subprocess.TimeoutExpired:
@@ -91,6 +96,7 @@ def migrate(base: Path, graph: str, revision: str, database: str) -> subprocess.
 
 
 _READY, _GO = "READY\n", "go\n"
+_READY_SECONDS = 300
 
 
 def _child(lock: str, graph: str, revision: str) -> int:
