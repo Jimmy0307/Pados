@@ -24,7 +24,7 @@ Microsoft Entra ID / Google 單一登入與企業 AI 閘道都是 **NOT_LIVE_VAL
 
 三條不變的規則，貫穿整本手冊：
 
-- **執行完成 ≠ 接受結果**（Execution Complete ≠ Semantic Acceptance）。只有您在 Remote 主控台以新的 WebAuthn step-up
+- **執行完成 ≠ 接受結果**（Execution Complete ≠ Semantic Acceptance）。只有您以自己的安全金鑰完成新的 WebAuthn step-up
   做出決策，結果才會被接受。
 - **可連線 ≠ 可用於受治理的工作**。模型有回應只代表「已連線」。
 - **配對的瀏覽器權限比 control token 小**。它可以做日常工作，但不能接受結果，也不能改管理層級的設定。
@@ -225,31 +225,32 @@ PADOS 會在核准的工作區（`.env` 的 `PADOS_PRODUCT_WORKSPACE_ROOT`，`pa
 
 ---
 
-## 8. 提交候選結果與 WebAuthn 決策
+## 8. 提交候選結果，用安全金鑰接受
 
-TaskLoop 為 COMPLETED 時，按 **提交候選結果**。**ResultCandidate 候選結果** 顯示 **驗證 PASSED**、狀態
-**WAITING_APPROVAL**，與 **等待您以 WebAuthn step-up 做出決策**：
+TaskLoop 為 COMPLETED 時，按 **提交候選結果**。**ResultCandidate 候選結果** 顯示 **驗證 PASSED**。執行完成不等於接受
+（Execution Complete ≠ Semantic Acceptance）：只有您用自己的金鑰簽署，結果才算被接受。
 
-> 執行完成不等於接受（Execution Complete ≠ Semantic Acceptance）。只有您能接受這個結果：請在 Remote 主控台以您的裝置
-> 完成新的 WebAuthn step-up。
+**第一次：註冊金鑰（Windows Hello、passkey 或 USB 安全金鑰）**
 
-![候選結果等待 WebAuthn 決策](screenshots/04-candidate-waiting-for-step-up.png)
+1. 用 `http://localhost:<port>/ui/operator.html` 開啟 Control Center（`pados up` 會印出網址）。用 `127.0.0.1` 開啟時，
+   瀏覽器不提供金鑰；頁面會說明原因並附上連結。換到 localhost 後需要再配對一次。
+2. **這個瀏覽器與裝置** → **安全金鑰** → **註冊金鑰**，依瀏覽器的提示操作。
+3. 頁面顯示一行指令與一組代碼。在這台電腦的終端機執行 `pados key confirm key_…`，輸入代碼。10 分鐘內有效。
 
-按 **開啟 Remote 主控台** 做決策，回來後按 **重新整理決策狀態**。Control Center 沒有「接受」按鈕：配對的瀏覽器與
-control token 都不能接受結果（`RESULT_ACCEPTANCE_REQUIRES_STEP_UP`）。
+**之後每一次：** 在 **待我決定** 或執行頁面先看結果，再按 **用我的金鑰接受** 或 **用我的金鑰拒絕**。
 
-**尚未設定 Remote 主控台或沒有已註冊裝置時：**
-
-| 頁面顯示 | 意義與下一步 |
+| 頁面顯示的狀況 | 下一步 |
 | --- | --- |
-| 這台電腦尚未設定 Remote 主控台，因此還無法做出決策。結果會持續等待，不會遺失。 | 設定 `PADOS_REMOTE_CONFIG`（含此專案的核准者）並重新啟動 `pados serve`，見 [../remote/REMOTE_OPERATIONS_V1.md](../remote/REMOTE_OPERATIONS_V1.md)。 |
-| 此專案的核准者尚未註冊 WebAuthn 裝置。結果會持續等待。 | 在 Remote 主控台（Presence）註冊裝置，把它加入 Remote 設定中的核准者，再做決策。 |
+| 尚未註冊金鑰 | 按連結前往 **這個瀏覽器與裝置** |
+| 金鑰等待您確認 | 在終端機執行頁面上的指令 |
+| 這個網址不能使用金鑰 | 按連結改用 `http://localhost:<port>` |
+| 結果已改變 | 重新整理，再看一次結果 |
 
-候選結果會一直是 PENDING，直到有人以 step-up 做出決策；不會因為等待而被接受或遺失。
+配對的瀏覽器本身與 control token 都不能接受結果（`RESULT_ACCEPTANCE_REQUIRES_STEP_UP`）。候選結果會一直等待，
+不會因為時間經過而被接受或遺失。撤銷與更換金鑰見 [ACCEPTANCE_KEYS.md](../identity/ACCEPTANCE_KEYS.md)。
 
-證據：E2E 步驟 `result_candidate_waits_for_approval`、`step_up_cannot_be_bypassed_by_session`（核准仍為 PENDING）。
-**LIVE。** 真正以 WebAuthn step-up 接受並經單一 CAS 提交（ScopeVersion 0 → 1）由 `local_dogfood_e2e.py` 驗證，
-使用的是軟體驗證器（**SYNTHETIC** 裝置，非手機或硬體金鑰）。「沒有已註冊裝置」這個狀態只有單元測試（**SYNTHETIC**）。
+證據：`scripts/dogfood/accept_e2e.py` 從空的安裝執行到第二次接受。使用的是軟體驗證器（**SYNTHETIC** 裝置）；真正的
+Windows Hello 與實體金鑰為 **NOT_LIVE_VALIDATED**。
 
 ---
 
@@ -422,7 +423,7 @@ RESTRICTED 絕不送出，預設不執行（只做健康檢查與模型探索）
 | `APPROVAL_CONSUMED`／`APPROVAL_EXPIRED` | 核准已被用過或過期 | 建立新的需求 |
 | `LOOP_TRANSITION_REFUSED`／`LOOP_NOT_RUNNING` | 目前狀態不允許這個操作 | 暫停中就按「繼續」；已結束就建立新的執行 |
 | `RESULT_CANDIDATE_REQUIRES_COMPLETED_TASKLOOP` | 只有 COMPLETED 才能提交 | 修正問題、再檢查一次 |
-| `RESULT_ACCEPTANCE_REQUIRES_STEP_UP` | 接受結果必須在 Remote 主控台做 WebAuthn step-up | 開啟 Remote 主控台 |
+| `RESULT_ACCEPTANCE_REQUIRES_STEP_UP` | 接受結果必須使用您的安全金鑰 | 在 **待我決定** 用金鑰接受，見第 8 節 |
 | `WRITE_OUTCOME_UNKNOWN` | 變更可能已套用，也可能沒有 | 重新整理確認後再試，不要盲目重送 |
 | `NETWORK_ERROR` | 網頁連不到 PADOS | `-Status` 檢查；`pados serve` 是否在執行 |
 | `DEFAULT_CONTROL_TOKEN_REFUSED` | `.env` 用的是公開的預設 token | 在新的 checkout 執行 `pados init`（已有 `.env` 時要 `--force`，會產生新 token） |

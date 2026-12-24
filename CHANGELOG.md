@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Accept results with your own key
+
+- **Accept or reject a result in the Control Center** with Windows Hello, a passkey or a USB security key, on **Waiting for
+  me** and on the run. No remote configuration is needed any more. Register a key on **This browser & devices**; it counts
+  after you type a code at a terminal (`pados key confirm`). `pados key list | revoke | reset` manage the keys. See
+  `docs/identity/ACCEPTANCE_KEYS.md`. Tested with a software authenticator only: `NOT_LIVE_VALIDATED` with real devices.
+- `pados remote init | serve | status` set up, start and show the Remote console. This computer only by default; another
+  address needs a private address and https. It accepts the same keys.
+- **Changed:** `pados up` prints `http://localhost:<port>` instead of `127.0.0.1`, because browsers give no key to a number.
+  Both work, but a pairing belongs to one of them: pair again once. The server also listens on `[::1]`.
+- **Changed:** `pados init` asks whether a browser may be paired; Enter means yes. With `--non-interactive` it stays off
+  unless `--browser-pairing` is given.
+- **Changed:** a proof of a key that was revoked in the meantime no longer accepts anything.
+
 ### Development factory, suggested tasks and memories in work
 
 - New page **Development factory**: write a plan from words with the local model or by hand, edit it, ask for approval; follow a

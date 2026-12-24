@@ -285,6 +285,16 @@ AppContainer of the development factory would, but using it here is not a small 
 Until then: the document worker runs only PADOS's own readers, which have no code that connects. The model worker is off
 by default, refuses connections inside Python, and on Linux a system-call filter denies new sockets. Status: OPEN (medium) for Windows.
 
+## Accepting results on this computer (2026-12-24)
+
+The Control Center can now accept a result with a security key of the owner. The decision path did not change; new are the
+key registry, the confirmation at a terminal and the page at `http://localhost:<port>`. Attacks, answers and what remains:
+[identity threat model, K1 to K11](../identity/THREAT_MODEL.md#security-keys-2026-12-24).
+
+`pados remote init` listens on this computer only. Another address must be named, must be private, and needs an https
+origin with a host name; a public address or plain http is refused. The file holds the hash of the access code. The console
+listener offers only the Remote console, not the pages of the Control Center.
+
 ## Findings
 
 | ID | Sev | Surface | Description | Evidence | Fix / recommendation |

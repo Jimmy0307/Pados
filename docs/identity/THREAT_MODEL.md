@@ -23,7 +23,8 @@ are under `tests/identity/`, and E2E steps come from `scripts/dogfood/identity_e
 | OIDC client secret | An environment variable named by the config (the config holds only a reference) | Exchanges authorization codes |
 | OIDC state, nonce, PKCE verifier | State hashed in the store; nonce and verifier HMAC-derived from the state | Login integrity |
 | Actor bindings and project roles | `PADOS_IDENTITY_ACTORS_CONFIG` | Who may view, contribute or approve |
-| WebAuthn presence keys and step-up proofs | Existing remote store (unchanged) | Result acceptance |
+| Security keys (public keys) | `<store>/acceptance-keys.json`, owner-only and sealed | Which keys can accept a result |
+| Step-up proofs | Existing PostgreSQL store (unchanged) | Result acceptance |
 
 ## Trust boundaries
 
@@ -34,7 +35,9 @@ are under `tests/identity/`, and E2E steps come from `scripts/dogfood/identity_e
 3. **CLI and API.** The CLI proves possession of the control token, which needs OS file access.
 4. **API and OIDC provider.** Traffic is HTTPS only. Discovery documents, JWKS and the token endpoint are untrusted
    until validated.
-5. **Session layer and Core authority.** No session enters the step-up, CAS or ScopeVersion chain.
+5. **Session layer and Core authority.** A session alone never enters the step-up, CAS or ScopeVersion chain. A paired
+   browser may start a decision; only an assertion of a confirmed key completes it.
+6. **Browser and terminal.** A browser can create a key. Only a person at a terminal of this computer makes it count.
 
 ## STRIDE
 
@@ -62,6 +65,35 @@ are under `tests/identity/`, and E2E steps come from `scripts/dogfood/identity_e
 | E4 | Cross-project or cross-account action | Per-project role check; the actor id comes from the session, never the body; idempotency keys namespaced per actor | `test_oidc_actor_authority.py::test_contributor_on_a_cannot_create_in_b`, `::test_cross_account_a_session_cannot_act_as_another_actor` |
 | E5 | Token rotation leaves old sessions alive | Sessions bind an HMAC of the control-token hash | `test_sessions.py::test_rotating_the_control_token_ends_every_session`; `test_oidc_flow.py::test_rotating_the_control_token_ends_actor_sessions`; E2E `control_token_rotation_ends_sessions` |
 
+## Security keys (2026-12-24)
+
+How they work: [ACCEPTANCE_KEYS.md](ACCEPTANCE_KEYS.md). Tests are in `tests/acceptance_keys/` (`test_keys.py`,
+`test_local_acceptance.py`, `test_remote_console.py`), `tests/integration/test_local_result_acceptance_postgres.py`,
+`web/e2e/security-keys.spec.ts` and `scripts/dogfood/accept_e2e.py`.
+
+| # | Attack | What stops it |
+| --- | --- | --- |
+| K1 | A page of another site or another localhost port asks for a decision | `Origin` must be exactly `http://localhost:<port>`, plus CSRF value and `Sec-Fetch-Site`. The signed client data must name the same origin |
+| K2 | Stolen session cookie (cookies are shared between ports) | It cannot accept: that needs the key. It cannot confirm a key and cannot revoke the last one. It can rename keys and revoke all but one |
+| K3 | An agent with a browser session registers its own software key | The key stays `PENDING`. The check code is shown only to the browser that made it, and `pados key confirm` shows name, time and device before it asks |
+| K4 | Replayed or swapped assertion | A challenge belongs to one session and one decision, is used once and expires after 120 s. A sign counter that goes back is refused |
+| K5 | Assertion for another candidate, project or action | The challenge is a hash over the exact binding; the binding is calculated again when the proof is spent |
+| K6 | The result changes between display and signature | The page sends the digest that it showed: `RESULT_CHANGED`. A changed ScopeVersion is refused later by the same recalculation |
+| K7 | Two tabs, or two registrations at once | Each decision has its own challenge, and one result is decided once. One browser has at most one waiting key, the newest; the older code no longer works |
+| K8 | A revoked key | It is not offered, not accepted, and a proof that it gave just before is refused (`APPROVAL_PROOF_KEY_REVOKED`). It cannot be registered again |
+| K9 | A local program with the control token | The routes refuse the token. The old approval route answers `RESULT_ACCEPTANCE_REQUIRES_STEP_UP`. The token can pair a browser, which leads to K3 |
+| K10 | Edited or replaced key file | Seal and access list are checked at every use: no key counts, `KEY_REGISTRY_TAMPERED` or `IDENTITY_STORE_INSECURE` |
+| K11 | A program listens on `[::1]` with our port and serves a false page as our origin | `pados serve` takes that address itself. If it cannot, all key routes refuse (`LOCALHOST_NAME_NOT_OURS`) |
+
+What remains:
+
+- **A program that runs as the owner** can read `server.key` and seal its own file, put back an older sealed file, or drive
+  a terminal window as if a person typed. It can also ask Windows for a signature under a false origin; Windows Hello then
+  still asks the person, who should refuse a prompt that they did not start. PADOS has no boundary against its own account.
+- **Availability:** somebody with a session or the owner's remote access code can use up the 32 decision sessions of 8 hours.
+  Nothing is accepted that way.
+- **What the person sees** comes from the page. A changed page could show another text with the same digest.
+
 ## Accepted or deferred risks
 
 | Risk | Disposition |
@@ -73,4 +105,5 @@ are under `tests/identity/`, and E2E steps come from `scripts/dogfood/identity_e
 | Members of `Administrators` (and `SYSTEM`) can read the store | Accepted: they control the machine (backup and take-ownership privileges bypass any DACL). They are accepted on load but never granted at creation (design §3.9). |
 | The store's parent directory is not checked: a principal with write access to it could rename the store directory away | Accepted for the single-user profile (the default parent `runtime/local` sits under the per-user home). The store refuses any replacement directory that is not owner-only. |
 | Real Microsoft Entra ID and Google | **NOT_LIVE_VALIDATED.** Tests use a fake issuer only. |
-| Windows Hello as an identity factor and binding to a trusted Windows SID | **NOT_IMPLEMENTED.** Design §5 (phase 3). |
+| Real Windows Hello and physical security keys | **NOT_LIVE_VALIDATED.** Tests use a software authenticator. |
+| Windows Hello as an identity factor (sign-in) and binding to a trusted Windows SID | **NOT_IMPLEMENTED.** Design §5 (phase 3). |

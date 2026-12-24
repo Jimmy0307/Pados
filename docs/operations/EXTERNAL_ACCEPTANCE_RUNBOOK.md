@@ -10,7 +10,7 @@ This page says what was tested instead, and how you test the real one.
 | Microsoft Entra ID sign-in | `SIMULATED_PASS`, `NOT_LIVE_VALIDATED` | Whole sign-in against a fake issuer: `tests/identity/oidc/test_oidc_flow.py` | [OIDC_SETUP.md](../identity/OIDC_SETUP.md) |
 | Google sign-in | `SIMULATED_PASS`, `NOT_LIVE_VALIDATED` | The same tests with the Google preset | [OIDC_SETUP.md](../identity/OIDC_SETUP.md) |
 | Company AI gateway | `SIMULATED_PASS`, `NOT_LIVE_VALIDATED` | Simulated gateway: `scripts/dogfood/gateway_simulated_e2e.py` | [ENTERPRISE_GATEWAY_LIVE_ACCEPTANCE.md](../local-compute/ENTERPRISE_GATEWAY_LIVE_ACCEPTANCE.md) |
-| Approval with a WebAuthn device | `SIMULATED_PASS`, `NOT_LIVE_VALIDATED` | Software device: `tests/integration/test_final_convergence_product_loop_postgres.py` | [REMOTE_OPERATIONS_V1.md](../remote/REMOTE_OPERATIONS_V1.md) |
+| Approval with a WebAuthn device | `SIMULATED_PASS`, `NOT_LIVE_VALIDATED` | Software device: `scripts/dogfood/accept_e2e.py`, `tests/integration/test_local_result_acceptance_postgres.py` | [ACCEPTANCE_KEYS.md](../identity/ACCEPTANCE_KEYS.md) |
 | ClamAV virus scanner | `ADAPTER_READY`, `NOT_LIVE_VALIDATED` | The program is replaced by a function: `tests/remote/test_malware_scanner.py` | [FILE_STAGING_AND_BULK_TRANSFER.md](../remote/FILE_STAGING_AND_BULK_TRANSFER.md) |
 | Search in your own documents | `SIMULATED_PASS`, `NOT_LIVE_VALIDATED` | Measured on public documents of this repository, not on private ones: `scripts/benchmarks/knowledge_retrieval_benchmark.py` | [KNOWLEDGE_BASE.md](../product/KNOWLEDGE_BASE.md) |
 | Paid model API (OpenAI format) | `SIMULATED_PASS`, `NOT_LIVE_VALIDATED` | Small stand-in server on this computer: `tests/external_integrations/test_acceptance_services.py` | [ENTERPRISE_GATEWAY_ADAPTER.md](../local-compute/ENTERPRISE_GATEWAY_ADAPTER.md) |
@@ -63,6 +63,24 @@ Each run writes one JSON file into `runtime/local/external-acceptance` (Git igno
 
 The script never gives `LIVE_PASS` for an address of this computer or for a name reserved for tests (such as
 `example.com`). So a real gateway behind a tunnel on `127.0.0.1` also ends as `SIMULATED_PASS`: use its real address.
+
+## Windows Hello and a USB key by hand
+
+Status: `NOT_LIVE_VALIDATED`. Only the owner can do this test, on the installed product. It takes about ten minutes. Use a
+project without private data and write down the result of every line, with the Windows and browser version.
+
+| # | Do | Expected |
+|---|---|---|
+| 1 | `pados up`, open the address it prints, pair with `pados device pair` | The page is at `http://localhost:...` and shows the device |
+| 2 | **Security keys** → **Register a key**, choose Windows Hello | Windows asks for face, fingerprint or PIN. The key says "Waits for your confirmation" |
+| 3 | Open **Waiting for me** with a verified result | The page says that a key waits for its confirmation. There is no accept button |
+| 4 | Run the shown command, type a wrong code, then the right one | First `CONFIRMATION_MISMATCH`, then "Confirmed" |
+| 5 | **Accept with my key**, then cancel the Windows prompt | The page says that nothing was decided. The result still waits |
+| 6 | Accept again and complete the prompt | "Accepted", and the run says so too |
+| 7 | `pados down`, `pados up`, accept a second result | It works without registering again |
+| 8 | Repeat 2, 4 and 6 with a USB key that has a PIN | The same. A USB key without a PIN is refused |
+| 9 | Revoke the USB key on the page, try to accept with it | It is not offered |
+| 10 | Repeat 6 in Edge, Chrome and Firefox | The same, or write down the difference |
 
 ## What a live result does not say
 

@@ -226,7 +226,7 @@ PADOS_CHAT_MODEL=qwen3:8b
 - 模型或 compute node 的執行**不是**語意上的接受；只有 CAS 會推進專案狀態
   （[LOCAL_COMPUTE_NODE_V1.md](../local-compute/LOCAL_COMPUTE_NODE_V1.md)）。執行收據帶有 `semantic_authority: false`，
   已測量的設定檔的 `authority` 必須是 `NONE`。
-- 結果只能成為 **ResultCandidate**，狀態是等待決策。只有您在 Remote 主控台以**新的 WebAuthn step-up** 做出決策，它才會被
+- 結果只能成為 **ResultCandidate**，狀態是等待決策。只有您用自己的安全金鑰以**新的 WebAuthn step-up** 做出決策，它才會被
   接受；其他任何呼叫者（包括 control token）都會得到 `RESULT_ACCEPTANCE_REQUIRES_STEP_UP`，核准維持 PENDING
   （`src/pados/control/service.py`；[OPERATING_GUIDE_zh-TW.md](OPERATING_GUIDE_zh-TW.md) 第 8 節）。
 - TEST 的 M4.1 執行也是如此：receipt SUCCEEDED、驗證器 5/5 欄位、`semantic_authority` NONE，**沒有**提交給 CAS。
