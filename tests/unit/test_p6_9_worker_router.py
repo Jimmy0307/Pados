@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from pados.config import Settings
+from pados.worker import registry
 from pados.worker.command import build_argv, run_registered_command
 from pados.worker.handoff import build_handoff
 from pados.worker.registry import capability_registry, discover_workers
@@ -228,10 +229,19 @@ def test_handoff_rejects_secret_context() -> None:
 
 
 def test_worker_discovery_has_no_mock_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("shutil.which", lambda command: None)
+    monkeypatch.setattr(registry, "find_program", lambda command: None)
 
     workers = discover_workers(Settings())
 
     assert "mock" not in {worker.worker_id.lower() for worker in workers.values()}
     assert workers["deterministic-tool"].availability == WorkerAvailability.AVAILABLE
     assert workers["codex-cli"].availability == WorkerAvailability.UNAVAILABLE
+
+
+def test_programs_of_the_factory_are_not_listed_as_takers_of_work_requests(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(registry, "_version", lambda _name: (WorkerAvailability.AVAILABLE, "1.0", ""))
+    monkeypatch.setattr(registry, "_ollama_spec", lambda _settings, project_id=None: registry._ollama_unavailable("X"))
+    found = registry.worker_lists(registry.discover_workers(Settings()))
+    assert {item["worker_type"] for item in found["workers"]} == {"DETERMINISTIC_TOOL", "OLLAMA"}
+    assert [(item["worker_type"], item["used_by"]) for item in found["development_programs"]] == [
+        ("CLAUDE_CODE_RUNTIME", "DEVELOPMENT_FACTORY"), ("CODEX_CLI", "DEVELOPMENT_FACTORY")]

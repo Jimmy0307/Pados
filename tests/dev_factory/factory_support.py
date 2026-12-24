@@ -69,7 +69,7 @@ class Agents:
 
 
 class NoBoundary:
-    toolchain = Toolchain(sys.executable, ())
+    toolchain = Toolchain(sys.executable, (), sys.executable)
 
     def __enter__(self) -> NoBoundary:
         return self

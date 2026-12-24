@@ -201,7 +201,7 @@
           "migration"
         ],
         "min_passed": {
-          "d1-binding": 323,
+          "d1-binding": 327,
           "d4-handoff": 248,
           "residual": 25,
           "proof-lane": 71,

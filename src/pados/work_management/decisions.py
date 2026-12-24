@@ -92,7 +92,8 @@ def _approval(row: dict[str, Any], candidates: dict[str, dict[str, Any]]) -> dic
     plan = row["task_graph"] if isinstance(row["task_graph"], dict) else {}
     return {**base, "kind": "PLAN" if row["plan_id"] else "APPROVAL", "where": "CONTROL_CENTER",
             "version": int(row["version"]), "title": str(row["request_title"] or row["proposal_summary"])[:300],
-            "evidence": {"summary": shown_summary(str(row["proposal_summary"])), "request_text": _request_text(row["request_body"]),
+            "evidence": {"summary": shown_summary(str(row["proposal_summary"])),
+                         "request_text": redact(str(plan["text"])) if plan.get("text") else _request_text(row["request_body"]),
                          "routes_work": row["subject_kind"] == "WORK_ROUTE",
                          "worker_types": subject.get("actor", {}).get("worker_types", []),
                          "operations": subject.get("operations", []), "steps": labelled(plan.get("steps", [])),

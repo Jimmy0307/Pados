@@ -8,6 +8,7 @@ Evidence is `file:line` on branch `agent/security-hardening-v1`, base `973957e`;
   `runtime/artifacts/reports/security-hardening-v1/logs/hardening_tests_before_fixes.log`.
 - **REQUIRED_FOR_\<agent\>**: a control the named workstream must deliver. The acceptance test is the
   check the integrator runs after merging.
+- **NOT_IN_USE**: the control and its test exist, but no part of PADOS that runs reaches the module.
 - **ACCEPTED_RISK**: residual risk accepted for this release, with the rationale.
 
 Test file abbreviations (all under `tests/security/`): **R** `test_hardening_remote.py`, **S**
@@ -80,12 +81,17 @@ Test file abbreviations (all under `tests/security/`): **R** `test_hardening_rem
 
 ## Enterprise retrieval, secrets, observability
 
+SH-E01 to SH-E04 are controls of `pados.enterprise.pipeline`. No page, command, route or worker of PADOS calls that module (see
+[UNREACHED_MODULES.md](../architecture/UNREACHED_MODULES.md)), so they protect nothing in an installation today. The search that
+PADOS does use (`pados.project_knowledge`) reads only entries of the asked project: a removed document has no entry any more. It
+has no revocation of what was derived earlier, such as reports, chat answers, memories or exported notes.
+
 | ID | Threat | Control | Evidence | Test | Status |
 |---|---|---|---|---|---|
-| SH-E01 | Retrieval ACL bypass | Two-stage scope + presentation filter; RESTRICTED needs an explicit principal or role | `enterprise/authorization.py:124-130`, `enterprise/authorization.py:155-179` | E::test_source_acl_role_and_restricted_default_deny | VERIFIED |
-| SH-E02 | Request rebinding to another project/tenant/principal | Request must equal the access context; capability bound to the project | `enterprise/pipeline.py:162-165`, `enterprise/authorization.py:78-79` | E::test_principal_cannot_rebind_request_to_another_project_tenant_or_identity | VERIFIED |
-| SH-E03 | Revoked lineage still retrievable | Revocation mask on source and descendants; re-ingested identical content stays revoked | `enterprise/pipeline.py:166-167`, `enterprise/lineage.py:193-203` | E::test_revoked_source_is_excluded_and_stays_excluded_after_reingest | VERIFIED |
-| SH-E04 | Revoked text leaks through generated output | Leak-guard texts include revoked sources | `enterprise/pipeline.py:228-235` | E::test_revoked_text_is_part_of_the_output_leak_guard, E::test_restricted_text_cannot_be_copied_into_generated_output | FIXED (F-28) |
+| SH-E01 | Retrieval ACL bypass | Two-stage scope + presentation filter; RESTRICTED needs an explicit principal or role | `enterprise/authorization.py:124-130`, `enterprise/authorization.py:155-179` | E::test_source_acl_role_and_restricted_default_deny | VERIFIED in the module; **NOT_IN_USE** |
+| SH-E02 | Request rebinding to another project/tenant/principal | Request must equal the access context; capability bound to the project | `enterprise/pipeline.py:162-165`, `enterprise/authorization.py:78-79` | E::test_principal_cannot_rebind_request_to_another_project_tenant_or_identity | VERIFIED in the module; **NOT_IN_USE** |
+| SH-E03 | Revoked lineage still retrievable | Revocation mask on source and descendants; re-ingested identical content stays revoked | `enterprise/pipeline.py:166-167`, `enterprise/lineage.py:193-203` | E::test_revoked_source_is_excluded_and_stays_excluded_after_reingest | VERIFIED in the module; **NOT_IN_USE** |
+| SH-E04 | Revoked text leaks through generated output | Leak-guard texts include revoked sources | `enterprise/pipeline.py:228-235` | E::test_revoked_text_is_part_of_the_output_leak_guard, E::test_restricted_text_cannot_be_copied_into_generated_output | FIXED (F-28) in the module; **NOT_IN_USE** |
 | SH-E05 | SecretValue rendering / redaction | Non-rendering value; redact resolved and credential-shaped material | `enterprise/secrets.py:35-49`, `enterprise/secrets.py:93-99` | E::test_secret_value_never_renders_and_redaction_removes_resolved_material | VERIFIED |
 | SH-E06 | Unauthorized SecretRef resolution | Authorized-ref subset; strict ref syntax; cleared after scope | `enterprise/secrets.py:75-90`, `execution/authorization.py:84-89` | E::test_secret_boundary_resolves_only_authorized_references | VERIFIED |
 | SH-E07 | Content or credentials in logs | Attribute allowlist, length and scalar checks | `enterprise/observability.py:41-58` | E::test_observability_cannot_carry_content_or_credentials | VERIFIED |

@@ -159,11 +159,11 @@ def test_an_empty_first_cell_of_a_pasted_table_stays() -> None:
 
 
 def test_repeated_quotes_are_counted_and_what_was_not_read_is_said() -> None:
-    source = replace(document("a.md", "The pump and the other Pump.\n\nNo pumps."), warnings=("NOT_READ:media", "NEW_CODE"))
+    source = replace(document("a.md", "The pump and the other Pump.\n\nNo pump.\n\nMany pumps."), warnings=("NOT_READ:media", "NEW_CODE"))
     assert QUOTE_REPORT.tool is not None
     found = QUOTE_REPORT.tool(given("documents", source, terms="pump\nvalve", language="en"))
     report = found.files["quotes.md"].decode()
-    assert "| pump | 2 | 3 |" in report and "found 2 times in this quote" in report and "inside a longer word" in report
+    assert "| pump | 2 | 3 |" in report and "found 2 times in this quote" in report and "part does not find parts" in report
     assert "not in the text that was imported" in report and "not read by the import: pictures and media" in report
     assert "NEW\\_CODE" in report
 

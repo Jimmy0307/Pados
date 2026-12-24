@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from pados.config import Settings
+from pados.project_knowledge.indexing import installed_embedding
 
 MOCK_MODEL_CHOICES = ("mock", "mock-review-alt")
 
@@ -116,11 +117,18 @@ def discover_ollama_models(
     }
 
 
+def _embedding_slot() -> dict[str, Any]:
+    """Search by meaning always uses the installed local model; there is no setting that chooses one."""
+    found = installed_embedding()
+    return {"id": "embedding", "enabled": found["installed"], "provider": "local", "model": found["model"], "configured": found["installed"],
+            "available": found["installed"], "validated": None, "source": "pados model embedding",
+            "last_validation_result": found["reason"] or "AVAILABLE"}
+
+
 def ai_runtime_catalog(settings: Settings, *, discover: bool) -> dict[str, Any]:
     definitions = [
         ("thinking", settings.chat_provider, settings.chat_model),
         ("fast", settings.fast_provider, settings.fast_model),
-        ("embedding", settings.embed_provider, settings.embed_model),
         ("executor", settings.executor_provider, settings.executor_model),
     ]
     slots: list[dict[str, Any]] = []
@@ -167,4 +175,4 @@ def ai_runtime_catalog(settings: Settings, *, discover: bool) -> dict[str, Any]:
                 "last_validation_result": slot_reason or "AVAILABLE",
             }
         )
-    return {"slots": slots, "providers": provider_discovery, "sensitive_config": "MASKED_NOT_EXPOSED"}
+    return {"slots": [*slots, _embedding_slot()], "providers": provider_discovery, "sensitive_config": "MASKED_NOT_EXPOSED"}

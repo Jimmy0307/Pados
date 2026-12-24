@@ -25,10 +25,13 @@ class Limits:
 
 @dataclass(frozen=True)
 class Toolchain:
-    """The interpreter the checks use, as seen inside, and the directories it needs (read-only)."""
+    """The interpreter the checks use, as seen inside, and the directories it needs (read-only).
+
+    ``launcher`` is the installation's own interpreter, never one of the project: on Linux it installs the system-call filter."""
 
     python: str
     roots: tuple[Path, ...]
+    launcher: str
 
 
 @dataclass(frozen=True)

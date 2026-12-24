@@ -14,7 +14,7 @@ from pados.compute_node.backends import BackendError
 from pados.compute_node.circuit import circuit_for
 from pados.compute_node.line_stream import BACKEND_TIMEOUT, CANCELLED, CancelToken
 from pados.compute_node.streaming import StreamRequest, StreamResult, stream_chat
-from pados.enterprise.secrets import EnvironmentSecretResolver
+from pados.enterprise.key_store import ProviderKeyResolver
 from pados.operability.resilience import RetryPolicy, retry_call
 from pados.pictures.contract import Picture
 from pados.runtime_plane.capacity import demand_of
@@ -69,7 +69,7 @@ def _request(plan: CallPlan, messages: Messages, pictures: Pictures) -> StreamRe
     assert bound is not None and bound.selection is not None
     item, credential = plan.provider, None
     if bound.selection.auth_ref is not None:
-        credential = EnvironmentSecretResolver().resolve(bound.selection.auth_ref)
+        credential = ProviderKeyResolver(bound.endpoint).resolve(bound.selection.auth_ref)
         if credential is None:
             raise CallFailed(CREDENTIAL_MISSING)
     execution = bound.execution.model_copy(update={"max_output_tokens": plan.max_output_tokens})
