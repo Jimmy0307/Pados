@@ -41,6 +41,7 @@ from pados.cli.records import register_record_commands
 from pados.cli.work import goal_app, research_app, schedule_app
 from pados.lifecycle.retention import DataKind
 from pados.operations.record_cleanup import STORES, RecordStore
+from pados.operations.rejected_content import rejected_content
 from pados.cli.runtime import runtime_app
 from pados.dev_factory.cli import factory_app
 from pados.exclusive_inference.cli import exclusive_app
@@ -1229,7 +1230,7 @@ def _herdr_records(settings: Any) -> RecordStore | None:
     return RecordStore(DataKind.HERDR_TELEMETRY, store.path, store.expired, store.prune, store.recognized)
 
 
-register_record_commands(storage_app, {**STORES, DataKind.HERDR_TELEMETRY: _herdr_records})
+register_record_commands(storage_app, {**STORES, DataKind.HERDR_TELEMETRY: _herdr_records, DataKind.REJECTED_ARTIFACT_PAYLOAD: rejected_content})
 
 
 @storage_app.command("move-backup")

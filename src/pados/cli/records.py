@@ -26,6 +26,7 @@ _REFUSED = {
     "RECORDS_AUDIT_NOT_WRITTEN": "PADOS could not record the deletion, so it deleted nothing.",
     "RECORDS_AUDIT_DAMAGED": "The record of earlier deletions is damaged, so nothing was deleted. Keep the file and look at it first.",
     "RECORDS_DELETED_WITHOUT_RESULT_ON_RECORD": "The records were deleted. Only the start of the deletion is on record.",
+    "RECORDS_DATABASE_NOT_AVAILABLE": "The database that says which results were rejected did not answer, so nothing was deleted.",
     "RECORDS_CONFIGURATION_INVALID": "The configuration file of this part can not be read. Correct it first.",
 }
 
@@ -51,7 +52,10 @@ def register_record_commands(app: typer.Typer, stores: record_cleanup.Stores) ->
             store = record_cleanup.preview(get_settings(), kind, stores)
             typer.echo(f"{store.expired()} expired records of {kind} in {store.place}. Records inside the retention window stay.")
             confirmed(f"Type {kind} to delete them: ", kind)
-            typer.echo(f"deleted {record_cleanup.delete(store)}. On record in {record_cleanup.deletions().path}")
+            shown, removed = store.expired(), record_cleanup.delete(store)
+            typer.echo(f"deleted {removed}. On record in {record_cleanup.deletions().path}")
+            if removed < shown:
+                typer.echo(f"{shown - removed} stayed: they changed or came into use after the count, or an earlier deletion needs a look.")
         except (record_cleanup.RecordsRefused, NotConfirmed) as error:
             typer.echo(f"REFUSED {error.code}", err=True)
             if error.code in _REFUSED:

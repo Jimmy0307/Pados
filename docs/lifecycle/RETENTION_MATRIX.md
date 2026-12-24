@@ -72,12 +72,16 @@ A rule says what the lifecycle code would accept. This is what an operator can s
 | A knowledge document of one project | Remove it in Knowledge | Content that no project uses is purged and leaves a tombstone row |
 
 | Connection history (`CONNECTIVITY_HISTORY`), last checks of compute nodes (`MACHINE_CONNECTION_HISTORY`), Herdr telemetry (`HERDR_TELEMETRY`) | `pados storage records` (preview), then `pados storage delete-records KIND` and the typed name of the kind | R1 window elapsed. Records inside the window stay |
+| Stored content of rejected results (`REJECTED_ARTIFACT_PAYLOAD`) | The same two commands | R1 window elapsed since the result failed or did not have the agreed form, and nothing accepted uses the same content. The record of the result, its hash and a tombstone stay |
 
 `pados storage records` also names the other `DELETE_RECORD` kinds and says why there is nothing to delete: another
 command does it, or no part of PADOS writes them in an installation. `CAPABILITY_STAGE_EVIDENCE` is evidence: no command
-deletes it, although its rule would allow it. No command purges the payload of a rejected artifact either. `plan_purge`, `apply_purge` and
-`recover_pending` implement and test that, but nothing calls them for payloads, so a `PENDING` tombstone cannot exist
-in an installation. `pados uninstall --all-data` prints a plan and deletes nothing.
+deletes it, although its rule would allow it. For rejected results the command
+makes one plan (`plan_purge`), shows its count, and carries out exactly this plan after the typed name (`apply_purge`). An
+interrupted deletion leaves a `PENDING` tombstone; it is counted, and the next run finishes it first (`recover_pending`). A result that
+a person refused, or that waits for a decision, is not deleted. The tombstones are in `data/local/rejected-content.jsonl` in the folder
+of PADOS. Run it while no work is running: a result with the same content that is written in the same moment is not seen (F04 in
+[DATA_LIFECYCLE_V1.md](DATA_LIFECYCLE_V1.md)). `pados uninstall --all-data` prints a plan and deletes nothing.
 
 ## Database tables by category
 

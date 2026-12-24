@@ -21,6 +21,8 @@
   no longer stops with `PADOS_MACHINES_CONFIG_REQUIRED`.
 - The settings `PADOS_EMBED_PROVIDER` and `PADOS_EMBED_MODEL` are gone: they were shown and changed nothing. PADOS now shows the
   installed model of the search by meaning. A line with the old names in a configuration file is ignored.
+- `pados storage delete-records REJECTED_ARTIFACT_PAYLOAD` deletes the stored content of results that failed or had the wrong form, after
+  the retention window. The record of the result and a tombstone stay.
 - `pados storage records` and `pados storage delete-records KIND`: old records of the connection history, of the last checks of compute
   nodes and of Herdr can be deleted after their retention window, with a preview and the typed name. Each deletion is recorded in a file
   that no command deletes, before it happens; a file that PADOS did not write is refused. Evidence, receipts, approvals and

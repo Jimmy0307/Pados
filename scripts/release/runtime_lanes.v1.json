@@ -204,7 +204,7 @@
           "d1-binding": 327,
           "d4-handoff": 248,
           "residual": 25,
-          "proof-lane": 71,
+          "proof-lane": 76,
           "p6-11": 7,
           "migration": 56
         },
@@ -268,7 +268,8 @@
             "tests/integration/test_remote_live_tasks_postgres.py",
             "tests/integration/test_remote_level_gate_postgres.py",
             "tests/integration/test_remote_stop_postgres.py",
-            "tests/integration/test_local_result_acceptance_postgres.py"
+            "tests/integration/test_local_result_acceptance_postgres.py",
+            "tests/integration/test_rejected_content_postgres.py"
           ],
           "p6-11": [
             "tests/integration/test_p6_11_controller_postgres.py",
