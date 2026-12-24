@@ -66,7 +66,7 @@ def _worker_reply(item: Format, data: bytes) -> dict[str, Any]:
         raise KnowledgeError("KNOWLEDGE_PARSE_BUSY")
     try:
         run = run_bounded(command, stdin=item.kind.encode("ascii") + b"\n" + data, env=minimal_environment(),
-                          budget=BUDGET, self_limiting=True)
+                          budget=BUDGET, self_limiting=True, confined=True)
     except BoundedRunError as exc:
         raise KnowledgeError(_RUN_CODES.get(exc.reason, "KNOWLEDGE_PARSE_RESOURCE_LIMIT")) from None
     finally:

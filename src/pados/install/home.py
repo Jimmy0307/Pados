@@ -93,9 +93,35 @@ def owner_paths(home: Path) -> dict[str, str]:
     return {key: str(path) for key, path in paths.items()}
 
 
+def installed_home(environ: Mapping[str, str] | None = None) -> Path | None:
+    """The installation this process belongs to; None when PADOS runs from its source, even if one is installed as well."""
+    active = os.environ if environ is None else environ
+    return resolve_home(active) if active.get("PADOS_CONFIG_FILE", "").strip() else None
+
+
+def checkout_root() -> Path:
+    """The folder of the source this process runs from; the current folder when the package is not in a checkout."""
+    root = Path(__file__).resolve().parents[3]
+    return root if (root / "pyproject.toml").is_file() else Path.cwd()
+
+
+def _checkout_folder() -> Path:
+    """Where a checkout keeps its own files. It does not depend on the folder a command is started in, so that the next command finds
+    what an earlier one left."""
+    from pados.config import get_settings  # local import: the settings are not needed in an installation
+
+    return checkout_root() / Path(get_settings().providers_setup_path).parent
+
+
 def optional_file(name: str) -> Path:
     """Where a command keeps an optional file when no setting names a place. An installation finds it at its next start."""
     return resolve_home() / "data" / "local" / name
+
+
+def own_folder(name: str, environ: Mapping[str, str] | None = None) -> Path:
+    """A working folder of PADOS, such as the runs of the development factory: in the folder of the installation, or of the checkout."""
+    home = installed_home(environ)
+    return home / name if home is not None else _checkout_folder() / name
 
 
 def ensure_layout(home: Path) -> None:

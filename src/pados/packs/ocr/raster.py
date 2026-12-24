@@ -4,7 +4,7 @@
 ``render_page_png`` rasterizes one PDF page to an 8-bit grayscale PNG inside the OCR pack's existing isolated
 child (``_raster_worker``: rlimits applied first, no thread or process, empty environment, bounded output), with
 PDFium through the optional ``pypdfium2``. ``ocr_pdf_pages`` then feeds each page image to the EXISTING Tesseract CLI
-path (``tesseract_argv`` / ``tesseract_environment`` under the Tesseract budget) and parses the TSV with the existing
+path (``run_tesseract``) and parses the TSV with the existing
 ``parse_tesseract_tsv``, producing one ``ocr.engine-result/v1`` for the selected pages.
 
 Fail-closed exactly like every other isolated OCR path: for a
@@ -22,13 +22,14 @@ from pados.capability.adapter import CapabilityAdapterError
 from pados.execution.bounded_process import (
     BoundedRunError,
     ProcessBudget,
+    RunFailure,
     limits_token,
     minimal_environment,
     run_bounded,
 )
-from pados.packs.ocr._isolated import PDF_PARSE_BUDGET, isolation_unavailable_reason
+from pados.packs.ocr._isolated import OCR_ISOLATION_UNAVAILABLE, PDF_PARSE_BUDGET, isolation_unavailable_reason
 from pados.packs.ocr._raster_worker import CODES as RASTER_CODES
-from pados.packs.ocr.engines import TesseractConfig, parse_tesseract_tsv, tesseract_argv, tesseract_environment
+from pados.packs.ocr.engines import TesseractConfig, parse_tesseract_tsv, run_tesseract
 from pados.packs.ocr.normalize import EnginePage, EngineResult
 
 RASTER_WORKER_MODULE = "pados.packs.ocr._raster_worker"
@@ -47,8 +48,11 @@ def render_page_png(pdf: bytes, page: int, *, dpi: int = DEFAULT_DPI, max_pixels
     header = json.dumps({"page": page, "dpi": dpi, "max_pixels": max_pixels}).encode("ascii")
     try:
         run = run_bounded([sys.executable, "-I", "-B", "-m", RASTER_WORKER_MODULE, limits_token(budget)],
-                          stdin=header + b"\n" + pdf, env=minimal_environment(), budget=budget, self_limiting=True)
-    except BoundedRunError:
+                          stdin=header + b"\n" + pdf, env=minimal_environment(), budget=budget, self_limiting=True,
+                          confined=True)
+    except BoundedRunError as exc:
+        if exc.reason is RunFailure.ISOLATION_UNAVAILABLE:
+            raise CapabilityAdapterError(OCR_ISOLATION_UNAVAILABLE) from None
         run = None
     if run is None or run.returncode != 0:
         raise CapabilityAdapterError("RASTER_FAILED")
@@ -76,9 +80,10 @@ def ocr_pdf_pages(pdf: bytes, pages: Sequence[int], config: TesseractConfig, *,
     for page in pages:
         _, _, image = render_page_png(pdf, page, dpi=dpi)
         try:
-            run = run_bounded(tesseract_argv(config, languages), stdin=image, env=tesseract_environment(),
-                              budget=config.budget)
-        except BoundedRunError:
+            run = run_tesseract(config, languages, image)
+        except BoundedRunError as exc:
+            if exc.reason is RunFailure.ISOLATION_UNAVAILABLE:
+                raise CapabilityAdapterError(OCR_ISOLATION_UNAVAILABLE) from None
             run = None
         if run is None or run.returncode != 0:
             raise CapabilityAdapterError("ENGINE_FAILED")

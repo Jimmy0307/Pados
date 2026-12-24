@@ -17,8 +17,8 @@ PADOS interpreter verifies its own containment first (``self_contained``) and ex
 
 Differences from the POSIX runner, stated rather than hidden: threads and handles are not counted; kernel-mode
 CPU time is bounded only by the wall-clock deadline; a Low-integrity process can still READ what the user can
-read, can write to Low-labelled locations (``AppData\\LocalLow``) and has network access. Network isolation
-remains OWNER-NET.
+read, can write to Low-labelled locations (``AppData\\LocalLow``) and has network access. Document workers and Tesseract
+therefore start in an AppContainer as well (``app_container.one_run``), which takes all three away.
 
 Standard library only: the contained child imports this module before it parses anything.
 """
@@ -33,7 +33,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import IO, Any, Final
+from typing import IO, Any, Final, Protocol
 
 CREATE_SUSPENDED: Final = 0x00000004
 DETACHED_PROCESS: Final = 0x00000008  # no console, so no conhost.exe beside the child
@@ -49,7 +49,7 @@ _REQUIRED_FLAGS: Final = (_JOB_TIME | _ACTIVE_PROCESS | _JOB_MEMORY | _DIE_ON_UN
 _EXTENDED_LIMIT: Final = 9
 _PROCESS_TERMINATE, _PROCESS_SET_QUOTA, _PROCESS_QUERY = 0x0001, 0x0100, 0x0400
 _TOKEN_QUERY, _TOKEN_ADJUST_DEFAULT = 0x0008, 0x0080
-_TOKEN_ELEVATION, _TOKEN_INTEGRITY_LEVEL = 20, 25
+_TOKEN_ELEVATION, _TOKEN_INTEGRITY_LEVEL, _TOKEN_IS_APP_CONTAINER = 20, 25, 29
 _SE_GROUP_INTEGRITY: Final = 0x20
 _TICKS_PER_SECOND: Final = 10_000_000
 _CHUNK: Final = 64 * 1024
@@ -121,6 +121,23 @@ class _IntegritySid(ctypes.Structure):
 
     _fields_ = [("Revision", ctypes.c_uint8), ("SubAuthorityCount", ctypes.c_uint8),
                 ("Authority", ctypes.c_uint8 * 6), ("SubAuthority", ctypes.c_uint32)]
+
+
+class ContainedChild(Protocol):
+    """What the runner needs of a started, still suspended process (``subprocess.Popen`` has it)."""
+
+    pid: int
+    returncode: int | None
+    stdin: IO[bytes] | None
+    stdout: IO[bytes] | None
+    stderr: IO[bytes] | None
+
+    def kill(self) -> None: ...
+
+    def wait(self, timeout: float | None = None) -> int: ...
+
+
+Launch = Callable[[Sequence[str], Mapping[str, str]], "ContainedChild | None"]
 
 
 def _library(name: str) -> Any:
@@ -201,6 +218,10 @@ class _Token:
 
     def elevated(self) -> bool:
         return bool(ctypes.c_uint32.from_buffer(self._read(_TOKEN_ELEVATION)).value)
+
+    def contained(self) -> bool:
+        """Whether it is the token of an AppContainer."""
+        return bool(ctypes.c_uint32.from_buffer(self._read(_TOKEN_IS_APP_CONTAINER)).value)
 
     def integrity(self) -> int:
         buffer = self._read(_TOKEN_INTEGRITY_LEVEL)
@@ -332,7 +353,7 @@ def _system_environment(env: Mapping[str, str]) -> dict[str, str]:
     return {**env, "SYSTEMROOT": root} if root and "SYSTEMROOT" not in env else dict(env)
 
 
-def _spawn(argv: Sequence[str], env: Mapping[str, str]) -> subprocess.Popen[bytes] | None:
+def _spawn(argv: Sequence[str], env: Mapping[str, str]) -> ContainedChild | None:
     try:
         return subprocess.Popen(list(argv), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 shell=False, env=_system_environment(env), close_fds=True,
@@ -357,7 +378,7 @@ class _Streams:
     Windows pipes cannot be polled with ``selectors``. Every thread ends when the child does: the child is the
     only other holder of the pipe ends, and it is killed on every overrun."""
 
-    def __init__(self, proc: subprocess.Popen[bytes], stdin: bytes, max_stdout: int, max_stderr: int) -> None:
+    def __init__(self, proc: ContainedChild, stdin: bytes, max_stdout: int, max_stderr: int) -> None:
         assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
         self.stdout = bytearray()
         self.stderr_bytes = 0
@@ -431,8 +452,10 @@ class _Streams:
 
 def run_contained(argv: Sequence[str], *, stdin: bytes, env: Mapping[str, str], limits: JobLimits,
                   wall_seconds: float, max_stdout_bytes: int, max_stderr_bytes: int,
-                  clock: Callable[[], float] = time.monotonic) -> ContainedRun:
+                  clock: Callable[[], float] = time.monotonic, launch: Launch | None = None) -> ContainedRun:
     """Run ``argv`` (absolute program, never a shell) contained; every bound yields a closed failure.
+
+    ``launch`` starts the process suspended in a stronger boundary than this module's own (``app_container.one_run``).
 
     The deadline starts before the job and the process are created, so startup counts against it."""
     deadline = clock() + wall_seconds
@@ -443,15 +466,17 @@ def run_contained(argv: Sequence[str], *, stdin: bytes, env: Mapping[str, str], 
     except ContainmentError:
         return ContainedRun(ContainedFailure.ISOLATION_UNAVAILABLE, None, b"", 0)
     try:
-        proc = _spawn(argv, env)
+        proc = (launch or _spawn)(argv, env)
         if proc is None:
             return ContainedRun(ContainedFailure.START_FAILED, None, b"", 0)
         return _supervise(proc, job, stdin, lambda: deadline - clock(), max_stdout_bytes, max_stderr_bytes)
+    except ContainmentError:  # from ``launch``: nothing ran
+        return ContainedRun(ContainedFailure.ISOLATION_UNAVAILABLE, None, b"", 0)
     finally:
         job.close()
 
 
-def _abandon(proc: subprocess.Popen[bytes], failure: ContainedFailure) -> ContainedRun:
+def _abandon(proc: ContainedChild, failure: ContainedFailure) -> ContainedRun:
     """End a child that never ran (still suspended) and release its pipes."""
     proc.kill()
     try:
@@ -464,7 +489,7 @@ def _abandon(proc: subprocess.Popen[bytes], failure: ContainedFailure) -> Contai
     return ContainedRun(failure, None, b"", 0)
 
 
-def _supervise(proc: subprocess.Popen[bytes], job: ContainmentJob, stdin: bytes, remaining: Callable[[], float],
+def _supervise(proc: ContainedChild, job: ContainmentJob, stdin: bytes, remaining: Callable[[], float],
                max_stdout: int, max_stderr: int) -> ContainedRun:
     try:
         job.contain(proc.pid)
