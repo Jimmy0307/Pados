@@ -168,7 +168,7 @@ jobs:
         timeout-minutes: 90
         shell: bash
         run: |
-          python packages/installer/acceptance/run.py --packages dist-npm --work "$RUNNER_TEMP/installer-acceptance" \
+          python packages/installer/acceptance/run.py --packages dist-npm --work "$RUNNER_TEMP/installer-acceptance" --limit 80 \
             --evidence dist-installer/acceptance-evidence.json --setup dist-installer/PADOS-Setup-*-x64.exe --zip dist-installer/PADOS-*-windows-x64.zip
       # Also, and above all, after a failure.
       - name: Keep the evidence of the acceptance

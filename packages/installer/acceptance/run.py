@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import faulthandler
 import http.client
 import itertools
 import json
@@ -18,6 +19,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 import winreg
 import zipfile
@@ -30,6 +32,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 
 import build_installer  # noqa: E402
+import core_functions  # noqa: E402
 import damage_cases  # noqa: E402
 import hard_cases  # noqa: E402
 import limits_and_costs  # noqa: E402
@@ -151,6 +154,7 @@ class Run:
         self.steps: list[dict[str, Any]] = []
         self.evidence: Path = options.evidence
         self.sizes: dict[str, int] = {}
+        self.now = ""  # the step at work
 
     # ---- programs -------------------------------------------------------------------------------------------------
 
@@ -198,7 +202,7 @@ class Run:
     def step(self, name: str, action: Callable[[], dict[str, Any] | None]) -> None:
         sys.stdout.write(f"{name} ... ")
         sys.stdout.flush()
-        started = time.monotonic()
+        self.now, started = name, time.monotonic()
         try:
             facts = action() or {}
             self.guard.check()
@@ -375,16 +379,34 @@ class Run:
         check(not home.exists() and processes_below(self.root) == [], "it leaves nothing behind")
         return {"works": True}
 
-    def tidy(self) -> None:
-        """After a failure: stop what this run installed, by its own commands, and take its entries away."""
+    def keep_logs(self) -> Path:
         logs = self.work / "logs of the failure"  # the workflow uploads this folder
-        shutil.copytree(self.home / "logs", logs) if (self.home / "logs").is_dir() else logs.mkdir(exist_ok=True)
+        logs.mkdir(exist_ok=True)
+        with contextlib.suppress(OSError, shutil.Error):  # a log can go while it is copied; the others are there then
+            shutil.copytree(self.home / "logs", logs, dirs_exist_ok=True)
         with contextlib.suppress(OSError):
             shutil.copyfile(self.program / "pados-start.log", logs / "pados-start.log")
         with contextlib.suppress(OSError, UnicodeError):  # only from the first line of this run on
             said = (Path(os.environ["TEMP"]) / "PADOS-setup.log").read_text(encoding="utf-16").splitlines()
             ours = itertools.dropwhile(lambda line: self.app_id not in line, said)
             (logs / "PADOS-setup.log").write_text("\n".join(ours), encoding="utf-8")
+        return logs
+
+    def end_at_the_limit(self, minutes: float) -> None:
+        """Before the workflow ends the step: then nothing of this run would be kept. The runner takes away what still runs."""
+        self.steps.append({"step": self.now, "result": "FAILED", "error": f"THE_RUN_REACHED_ITS_LIMIT of {minutes:g} minutes"})
+        try:
+            self.write_evidence("FAILED")
+            with (self.keep_logs() / "where it was.txt").open("w", encoding="utf-8") as file:
+                faulthandler.dump_traceback(file)
+            sys.stdout.write(f"the run reached its limit of {minutes:g} minutes in: {self.now}\n")
+            sys.stdout.flush()
+        finally:
+            os._exit(1)
+
+    def tidy(self) -> None:
+        """After a failure: stop what this run installed, by its own commands, and take its entries away."""
+        self.keep_logs()
         if (self.program / "uninstall.exe").is_file():
             with contextlib.suppress(ValueError):  # the guard still knows its window
                 self.uninstall("/DELETEDATA=yes")
@@ -399,6 +421,7 @@ def main() -> int:
     parser.add_argument("--zip", type=Path, help="with --setup: the portable ZIP of the same build")
     parser.add_argument("--variants", type=Path, help="take the older and the broken version from the work folder of another run")
     parser.add_argument("--folder", default=" 驗收", help="end of the name of the test folder: blanks, Chinese or nothing")
+    parser.add_argument("--limit", type=float, help="minutes; the run then keeps its logs and ends, before a workflow ends it")
     options = parser.parse_args()
     work = options.work.resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -407,12 +430,17 @@ def main() -> int:
     run = Run(work, options.packages.resolve(), options)
     run.root.mkdir()
     before, result = machine_state(), "FAILED"
+    if options.limit:
+        watch = threading.Timer(options.limit * 60, run.end_at_the_limit, [options.limit])
+        watch.daemon = True
+        watch.start()
     steps = (("build the three versions", run.build), ("refuse a folder of somebody else", run.refuse_foreign_folder),
              ("clean install", run.clean_install), ("a damaged file before the first start", lambda: damage_cases.before_first_start(run)),
              ("every native file loads, and only from PADOS and Windows", lambda: loaded_modules.of_everything(run, SYSTEM_ROOT)),
              ("first start, pairing, first project", run.first_start), ("restart", run.restart),
              ("an update that is killed at any point", lambda: hard_cases.killed_updates(run)),
              ("upgrade with a data migration", run.upgrade),
+             ("keys, Remote console, Office files, pictures and a folder of documents", lambda: core_functions.used(run)),
              ("the installed files are those of the build", lambda: damage_cases.same_as_built(run)), ("upgrade that fails goes back", run.failed_upgrade),
              ("a start that is ended at its limit", lambda: limits_and_costs.ended_at_the_limit(run)),
              ("what the check of the files costs", lambda: limits_and_costs.cost_of_the_check(run)),
