@@ -126,7 +126,7 @@ def _known(session: Session, project: UUID, folder: str, hashes: Sequence[str]) 
         "SELECT left(v.content_hash, 64), m.project_document_id, m.ordinal = (SELECT max(n.ordinal) FROM "
         "corpus_project_document_versions n WHERE n.project_document_id = m.project_document_id) "
         "FROM corpus_project_document_versions m JOIN corpus_document_versions v ON v.id = m.document_version_id "
-        "WHERE m.project_id = :p AND left(v.content_hash, 64) = ANY(:h)"), {"p": project, "h": list(hashes)})}
+        "WHERE m.project_id = :p AND left(v.content_hash, 64) = ANY(:h) ORDER BY m.ordinal"), {"p": project, "h": list(hashes)})}
     removed = frozenset(str(item) for item in session.execute(text(
         "SELECT content_hash FROM corpus_project_removed_levels WHERE project_id = :p AND content_hash = ANY(:h)"),
         {"p": project, "h": list(hashes)}).scalars())

@@ -125,7 +125,8 @@ def without_project(args: argparse.Namespace, knowledge: base.Knowledge) -> None
     job = knowledge.finished(knowledge.upload("early.pdf", base.pdf("The badgerearly sentence comes from an early installation.")))
     document = corpus(args, "SELECT document_id FROM corpus_project_documents WHERE id = %s", (job["document_id"],))[0][0]
     corpus(args, "DELETE FROM corpus_project_documents WHERE id = %s", (job["document_id"],))
-    corpus(args, "UPDATE corpus_documents SET project_id = NULL WHERE id = %s", (document,))
+    corpus(args, "UPDATE corpus_documents SET project_id = NULL, canonical_title = 'early paper' WHERE id = %s", (document,))
+    corpus(args, "UPDATE corpus_document_versions SET source_path = 'old/early.pdf' WHERE document_id = %s", (document,))
 
 
 def name_an_old_version(ctx: identity.Context, knowledge: base.Knowledge) -> None:

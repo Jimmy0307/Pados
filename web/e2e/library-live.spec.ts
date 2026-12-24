@@ -130,9 +130,10 @@ test("second: only the changes, the place of a quotation, old versions, an old d
   await page.locator("select").filter({ hasText: env("PADOS_E2E_PROJECT_NAME") }).first().selectOption({ label: env("PADOS_E2E_PROJECT_NAME") });
   await expect(list).toContainText("Backups");
   const state = page.getByTestId("memory-search-state");
-  await list.locator("input[name=memory-search]").fill("備份多久做一次");
+  await list.locator("input[name=memory-search]").fill("storage schedule");
   await list.getByRole("button", { name: "搜尋" }).first().click();
   if (process.env.PADOS_E2E_MEANING === "1") {
+    await expect(list.getByTestId("memory")).toHaveCount(0);  // the words alone find nothing
     await state.getByRole("button", { name: "讓模型讀取其餘記憶" }).click();
     await expect(state).toContainText("模型已讀取 3 / 3", { timeout: 120_000 });
     await expect(list.getByTestId("memory").first()).toContainText("Backups");
