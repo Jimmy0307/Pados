@@ -85,6 +85,12 @@ class LocalEmbedder:
         return self._engine.embed_query(text)
 
 
+def installed_embedding() -> dict[str, Any]:
+    """The one model that search by meaning uses here, and whether it is installed. No setting chooses another."""
+    reason = LocalEmbedder().unavailable()
+    return {"model": EMBEDDING_PIN, "installed": reason is None, "reason": reason}
+
+
 def query_vector(embedder: Embedder, query: str) -> tuple[tuple[float, ...] | None, str | None]:
     """The vector of a question, or why there is none: a search then goes on with the keywords."""
     if reason := embedder.unavailable():

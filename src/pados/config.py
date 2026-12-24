@@ -135,8 +135,6 @@ class Settings(BaseSettings):
     model_queue_wait_seconds: int = Field(default=120, ge=1, le=1800, alias="PADOS_MODEL_QUEUE_WAIT_SECONDS")
     fast_provider: str = Field(default="", alias="PADOS_FAST_PROVIDER")
     fast_model: str = Field(default="", alias="PADOS_FAST_MODEL")
-    embed_provider: str = Field(default="mock", alias="PADOS_EMBED_PROVIDER")
-    embed_model: str = Field(default="", alias="PADOS_EMBED_MODEL")
     executor_provider: str = Field(default="", alias="PADOS_EXECUTOR_PROVIDER")
     executor_model: str = Field(default="", alias="PADOS_EXECUTOR_MODEL")
     local_llm_concurrency: int = Field(default=1, alias="PADOS_LOCAL_LLM_CONCURRENCY")

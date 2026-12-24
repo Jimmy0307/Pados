@@ -349,6 +349,26 @@ pados provider-key delete ACME_API_KEY   # 輸入名稱確認後刪除
 - 更換或刪除後，請到供應商網站停用舊的金鑰。
 - Linux 沒有這項功能，指令會說明並拒絕；請使用環境變數。
 
+### 10.4 在終端機查看 PADOS 能做什麼
+
+```powershell
+pados abilities --project <專案 id>   # 工作種類、技能、MCP 工具、模型；目前不能用的會寫出原因
+pados goal list --project <專案 id>
+pados goal add --project <專案 id> --objective "目標" --outcome "成果" --criterion "完成標準"
+pados schedule list
+pados schedule pause <排程 id>        # 恢復用 resume
+pados research list --project <專案 id>
+```
+
+`goal add` 只寫入草稿。確認目標、核准步驟與接受結果仍在控制中心進行，因為您在那裡會看到完整內容。
+
+### 10.5 網路連線與其他電腦（選用）
+
+- `pados connectivity configure --wan <IP>:<連接埠>` 會寫入連線設定。測試的位址由您指定，PADOS 只建立連線，不傳送內容。
+  `--every 60` 會在 PADOS 執行時定期測試。重新啟動後生效；`pados connectivity show` 顯示檔案位置與最近的結果。
+- `pados machine list` 列出已登錄的電腦。沒有設定 `PADOS_MACHINES_CONFIG` 時，清單放在 PADOS 資料夾的 `data/local/machines.json`。
+- 安裝版會自動找到這兩個檔案；從原始碼執行時，請另外設定 `PADOS_CONNECTIVITY_CONFIG` 與 `PADOS_MACHINES_CONFIG`。
+
 ## 11. 資源與儲存（Resources）
 
 左側 **資源與儲存 (Resources)**，按 **重新量測**。每個數字都標示 **來源**、單位與 **量測時間**。

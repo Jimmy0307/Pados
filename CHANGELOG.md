@@ -11,6 +11,13 @@
 - **Keys of cloud models in the Windows Credential Manager**: `pados provider-key set | rotate | list | delete NAME`. The key is typed
   at the terminal, is not shown, and is in no file, page, log, backup or export. A provider still names its key; an environment
   variable with that name comes first. On Linux the commands refuse and the environment variable is the way.
+- `pados abilities`: one list of what PADOS can do now (kinds of work, skills, MCP tools, models), read from the registries that decide it.
+- `pados goal list | show | add`, `pados schedule list | show | pause | resume`, `pados research list | show`. Confirming, approving and
+  accepting stay in the Control Center.
+- `pados connectivity configure | show`, and one default place for the connectivity file and the list of machines. `pados machine list`
+  no longer stops with `PADOS_MACHINES_CONFIG_REQUIRED`.
+- The settings `PADOS_EMBED_PROVIDER` and `PADOS_EMBED_MODEL` are gone: they were shown and changed nothing. PADOS now shows the
+  installed model of the search by meaning. A line with the old names in a configuration file is ignored.
 - New kind of work **A3 problem solving report**: like the 8D report, from facts a person enters; what is missing stays open.
 - New kind of work **Evidence pack**: facts with a quote whose place in the exact document version is checked, and facts that
   say different things about one topic. It uses no AI and never decides which source is right.

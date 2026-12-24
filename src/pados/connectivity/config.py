@@ -105,7 +105,7 @@ class ConnectivityConfig:
         if not isinstance(data, dict):
             raise ConnectivityConfigError("CONFIG_NOT_AN_OBJECT")
         try:
-            return cls._parse(data)
+            return cls.parse(data)
         except ConnectivityConfigError:
             raise
         except (ProbeTargetError, BackgroundProbeConfigError) as exc:
@@ -114,7 +114,7 @@ class ConnectivityConfig:
             raise ConnectivityConfigError("CONFIG_FIELD_INVALID") from exc
 
     @classmethod
-    def _parse(cls, data: dict[str, Any]) -> ConnectivityConfig:
+    def parse(cls, data: dict[str, Any]) -> ConnectivityConfig:
         def endpoint(key: str, link: Link) -> tuple[str, int] | None:
             value = data.get(key)
             return validate_probe_target(value, link=link) if value else None

@@ -27,10 +27,13 @@ from pados.config import (
 from pados.db import check_database, get_engine, session_scope
 from pados.db.relations import relation_visible
 from pados.identity.cli import device_app
+from pados.cli.abilities import abilities
+from pados.cli.connectivity import connectivity_app
+from pados.cli.work import goal_app, research_app, schedule_app
 from pados.cli.model import model_app
-from pados.cli.provider_key import provider_key_app
 from pados.cli.model_measure import model_measure as _model_measure  # noqa: F401 - adds commands to model_app
 from pados.cli.project_check import check_app
+from pados.cli.provider_key import provider_key_app
 from pados.cli.runtime import runtime_app
 from pados.dev_factory.cli import factory_app
 from pados.exclusive_inference.cli import exclusive_app
@@ -44,6 +47,7 @@ from pados.memory import service as memory_service
 from pados.mcp_gateway.cli import register as register_mcp_gateway
 from pados.mcp_server.cli import mcp_app
 from pados.memory.retrieval import RetrievalRequest, search_memory
+from pados.project_knowledge.indexing import installed_embedding
 from pados.skills.cli import skill_app
 from pados.step_driver.run_watch import cancel_run
 from pados.worker import registry as worker_registry
@@ -66,6 +70,7 @@ app.add_typer(node_app, name="node")
 app.add_typer(loop_app, name="loop")
 app.add_typer(storage_app, name="storage")
 app.add_typer(machine_app, name="machine")
+app.add_typer(connectivity_app, name="connectivity")
 app.add_typer(device_app, name="device")
 app.add_typer(exclusive_app, name="exclusive")
 app.add_typer(factory_app, name="factory")
@@ -76,6 +81,10 @@ register_mcp_gateway(mcp_app)
 app.add_typer(mcp_app, name="mcp")
 app.add_typer(skill_app, name="skill")
 app.add_typer(external_app, name="external")
+app.add_typer(goal_app, name="goal")
+app.add_typer(schedule_app, name="schedule")
+app.add_typer(research_app, name="research")
+app.command("abilities")(abilities)
 
 EVENT_TYPE_HELP = "Allowed values: " + ", ".join(sorted(memory_service.VALID_EVENT_PAYLOAD_KEYS))
 
@@ -339,7 +348,7 @@ def doctor(
             "database_url": settings.safe_database_url,
             "chat_provider": settings.chat_provider,
             "chat_provider_mode": chat_provider_mode(settings),
-            "embed_provider": settings.embed_provider,
+            "embedding": installed_embedding(),
             "local_llm_concurrency": settings.local_llm_concurrency,
             # Reported, not fatal: an unknown level logs at INFO.
             "log_level": {"status": "invalid" if log_level_problem else "ok", "problem": log_level_problem},
@@ -1260,13 +1269,10 @@ def storage_move_backup(
 
 
 def _machine_store() -> Any:
+    from pados.install.home import MACHINES, optional_file
     from pados.machines.inventory import InventoryStore
 
-    path = get_settings().machines_config
-    if not path:
-        typer.echo("PADOS_MACHINES_CONFIG_REQUIRED", err=True)
-        raise typer.Exit(2)
-    return InventoryStore(path)
+    return InventoryStore(get_settings().machines_config or str(optional_file(MACHINES)))
 
 
 def _machine_probe(store: Any, policy_path: str | None) -> Any:
@@ -1306,6 +1312,9 @@ def machine_list(json_output: Annotated[bool, typer.Option("--json")] = False) -
     if json_output:
         typer.echo(json.dumps(rows, indent=2, sort_keys=True, default=str))
         return
+    if not rows:
+        typer.echo("No machine is registered. This is optional: PADOS uses it to reach your other computers over SSH.\n"
+                   "To register one: pados machine add --name NAME --host ADDRESS --user ACCOUNT")
     for row in rows:
         typer.echo(" ".join(f"{key}={row.get(key)}" for key in ("display_name", "machine_id", "connection_state")))
 

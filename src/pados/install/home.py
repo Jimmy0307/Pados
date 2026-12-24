@@ -26,6 +26,10 @@ STORAGE_PROFILE_FILE = "storage-profile.json"
 CONTROL_TOKEN_FILE = "control.token"
 
 
+COMPUTE_NODES, MACHINES, CONNECTIVITY = "compute-nodes.json", "machines.json", "connectivity.json"
+_OPTIONAL = {"PADOS_COMPUTE_NODES_CONFIG": COMPUTE_NODES, "PADOS_MACHINES_CONFIG": MACHINES, "PADOS_CONNECTIVITY_CONFIG": CONNECTIVITY}
+
+
 class HomeError(ValueError):
     def __init__(self, code: str) -> None:
         super().__init__(code)
@@ -79,10 +83,15 @@ def owner_paths(home: Path) -> dict[str, str]:
              "PADOS_PROVIDERS_SETUP": local / "providers.json", "PADOS_SETTINGS_FILE": local / "settings.json",
              "PADOS_IDENTITY_STORE_DIR": local / "identity", "PADOS_EXTENSIONS_DIR": local / "extensions",
              "PADOS_MODEL_CATALOG": local / "model-catalog.json", "PADOS_PROJECT_CHECKS": local / "project-checks.json"}
-    registry = local / "compute-nodes.json"  # a configured file must exist; ``pados model authorize`` writes it
-    if registry.is_file():
-        paths["PADOS_COMPUTE_NODES_CONFIG"] = registry
+    for setting, name in _OPTIONAL.items():  # a configured file must exist; a command of PADOS writes it
+        if (local / name).is_file():
+            paths[setting] = local / name
     return {key: str(path) for key, path in paths.items()}
+
+
+def optional_file(name: str) -> Path:
+    """Where a command keeps an optional file when no setting names a place. An installation finds it at its next start."""
+    return resolve_home() / "data" / "local" / name
 
 
 def ensure_layout(home: Path) -> None:
