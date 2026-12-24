@@ -86,7 +86,26 @@ def project_code(ctx: identity.Context, runner: kinds.Runner, project_id: str, n
     ctx.run.record("a_registered_check_runs_in_the_real_sandbox", before[0] in {409, 422} and gate and status == "COMPLETED"
                    and b"one check passed" in files.get("check-output.txt", b"") and commit[:7] in report,
                    project=name, before=str(before)[:200], status=status, report=report[:900])
-    _, asked = runner.requests.ask("check-old", "PROJECT_CHECK", {"check": "tests", "language": "en"})
+    gate, status, files = runner.make("PYTHON_SYMBOLS", {"language": "en"})
+    table = files.get("python-symbols.csv", b"").decode("utf-8-sig")
+    ctx.run.record("the_symbols_of_python_files_are_listed", gate and status == "COMPLETED" and "Pump" in table and "stop" in table,
+                   status=status, table=table[:500])
+
+
+def commit_after_approval(ctx: identity.Context, browser: identity.Browser, name: str) -> None:
+    """A project of its own, because the refused step leaves its run for a person to decide."""
+    workspace = Path(ctx.env["PADOS_PRODUCT_WORKSPACE_ROOT"])
+    known = set(workspace.iterdir())
+    project_id, _ = work_e2e.new_project(browser, name)
+    [folder] = set(workspace.iterdir()) - known
+    (folder / "check_app.py").write_text("print('ran')\n", encoding="utf-8")
+    for words in (("init", "-q"), ("add", "--all"), ("commit", "-q", "-m", "first")):
+        _git(folder, *words)
+    ProjectCheckStore(Path(ctx.env["PADOS_PROJECT_CHECKS"])).put(
+        project_id, check_of(name="tests", argv=("{python}", "check_app.py"), python=sys.executable, timeout_seconds=120))
+    commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=folder, check=True, capture_output=True, text=True).stdout.strip()
+    runner = kinds.Runner(ctx, browser, work_e2e.Work(browser, project_id))
+    _, asked = runner.requests.ask("check", "PROJECT_CHECK", {"check": "tests", "language": "en"})
     named = commit in json.dumps(asked) and runner.requests.approve(asked) == 200
     _git(folder, "commit", "-q", "--allow-empty", "-m", "second")
     started, _ = runner.requests.start(asked["id"])
@@ -94,10 +113,6 @@ def project_code(ctx: identity.Context, runner: kinds.Runner, project_id: str, n
     reason = str(runner.reason(asked["id"]))
     ctx.run.record("a_check_is_refused_when_the_approved_commit_is_not_the_last_one", named and started == 200 and ended != "COMPLETED"
                    and "PROJECT_CHECK_CHANGED" in reason and not runner.requests.outputs(asked["id"]), ended=ended, reason=reason[:300])
-    gate, status, files = runner.make("PYTHON_SYMBOLS", {"language": "en"})
-    table = files.get("python-symbols.csv", b"").decode("utf-8-sig")
-    ctx.run.record("the_symbols_of_python_files_are_listed", gate and status == "COMPLETED" and "Pump" in table and "stop" in table,
-                   status=status, table=table[:500])
 
 
 def reports(run: dogfood.Run, runner: kinds.Runner) -> None:
@@ -169,6 +184,7 @@ def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[s
         runner = kinds.Runner(ctx, browser, work)
         project_code(ctx, runner, project_id, name)
         reports(run, runner)
+        commit_after_approval(ctx, browser, f"{name} commit")
         connection(ctx, control_value)
         commands(ctx, project_id)
         second, sha = work_e2e.new_project(browser, f"{name} plan")
