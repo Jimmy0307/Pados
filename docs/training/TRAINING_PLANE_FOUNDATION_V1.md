@@ -1,5 +1,8 @@
 # Training Plane Foundation V1
 
+> **Not offered to a person.** No page, command or kind of work reaches the training plane. See
+> [the list of such modules](../architecture/UNREACHED_MODULES.md).
+
 Package: `src/pados/training/`. Tests: `tests/training/`.
 
 **TRAINED != DEPLOYED. BETTER BENCHMARK != AUTHORIZED. TRAINING COMPLETE != PRODUCTION ACCEPTANCE.**

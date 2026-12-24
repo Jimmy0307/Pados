@@ -243,7 +243,7 @@ def check_readiness(settings: Any, db_ok: bool) -> tuple[dict[str, Any], dict[st
                         "PROVIDER_CONFIGURED" if provider_ok else "PROVIDER_UNAVAILABLE",
                         "An execution provider is selected by the Worker Router." if provider_ok else
                         "No execution provider is configured (Core runs; product loop execution is unavailable).",
-                        chat_provider=settings.chat_provider, embed_provider=settings.embed_provider)
+                        chat_provider=settings.chat_provider)
     if chat_provider_mode(settings) == "MOCK_CONTRACT_TEST_ONLY":
         providers = finding("providers", Level.WARNING, "MOCK_CHAT_PROVIDER_SELECTED",
                             "PADOS_CHAT_PROVIDER=mock: cognitive output is MOCK_CONTRACT_TEST_ONLY, not model output.",
@@ -285,12 +285,12 @@ def check_measured_binding(settings: Any, providers: dict[str, Any]) -> dict[str
 
 
 def check_private_folders(home: Path) -> list[dict[str, Any]]:
-    from pados.identity.private_folders import FolderOfAdministrators, closed_folders
+    from pados.identity.private_folders import REPAIR, FolderOfAdministrators, closed_folders
 
     closed = closed_folders(home, repair=False)
     return [finding("private_folders", Level.WARNING, FolderOfAdministrators.code,
                     "PADOS ran once as administrator, and this account cannot open folders that it made then.",
-                    "run the PADOS setup program once as administrator, restart Windows, then start it normally",
+                    REPAIR,
                     folders=[str(path) for path in closed[:5]])] if closed else []
 
 

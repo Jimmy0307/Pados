@@ -79,7 +79,7 @@ PADOS can coordinate capability types such as local and cloud language models, O
 
 Recommendations do not install or authorize integrations. **Recommended, installed, registered, authorized, and selected are separate states.**
 
-Capability Pack V1 (schema `pados.capability.pack.v1`) is the versioned packaging and registration convention for these capabilities. It declares existing capability and adapter descriptors and registers them through the existing registry; execution still runs only through the existing executor, verification, receipts and acceptance path. Optional external runtimes such as REA (capability discovery) and OpenMAIC (adaptive learning) supply evidence only; when one is absent or unhealthy, that capability reports unavailable or degraded and the rest of PADOS keeps operating.
+A pack offers its abilities as **kinds of work** ([how](docs/product/WORK_KINDS.md)): a kind names its fields, its files and its limits, and it runs only after your approval. `pados abilities` lists what this computer can do now. The older registration format Capability Pack V1 stays in the code for its tests; nothing you can use goes through it ([list](docs/architecture/UNREACHED_MODULES.md)). Optional external runtimes such as REA (capability discovery) and OpenMAIC (adaptive learning) supply evidence only; when one is absent or unhealthy, that capability reports unavailable or degraded and the rest of PADOS keeps operating.
 
 ## Local-First / Hardware-Aware
 
@@ -115,13 +115,13 @@ binding are NOT_IMPLEMENTED. Production is NOT_READY. See the
 
 **Local dogfood: CONDITIONAL GO at the immutable tag `PADOS_RC2_LOCAL_DOGFOOD_V1`, for local, supervised, non-sensitive use only ([dogfood boundary](docs/releases/PADOS_RC2_LOCAL_DOGFOOD_V1/DOGFOOD_BOUNDARY.md)). Controlled product dogfood: NOT YET DECLARED — Stage A product authority closure passes on VMware Linux (including live PostgreSQL and a live browser approval); Windows-native validation of the same commit is pending. Public release: PENDING owner and legal authorization. These are separate gates.**
 
-The authority layer is frozen: `TaskEnvelope`, the scheduler, `CapabilityRegistry`, `CapabilityExecutor`, the router, policy, authorization and approval, execution receipts, verification, `ResultCandidate`, CAS semantic acceptance, audit, state and memory, and the P7 session-binding authority. Core is not expanded further. Capability Expansion makes capabilities governed, replaceable and measurable extensions around that layer. The first deliverables are Capability Pack V1 (`pados.capability.pack.v1`, a packaging and registration convention over the existing Capability Fabric, not a new authority) and the Structured Problem Solving reference pack, with 8D as its first profile. AI Scientist (draft PR #17) follows as a Pack V1 consumer for `RESEARCH_CAMPAIGN`; its real runtime is not yet validated.
+The authority layer is frozen: `TaskEnvelope`, the scheduler, `CapabilityRegistry`, `CapabilityExecutor`, the router, policy, authorization and approval, execution receipts, verification, `ResultCandidate`, CAS semantic acceptance, audit, state and memory, and the P7 session-binding authority. Core is not expanded further. Capability Expansion makes capabilities governed, replaceable and measurable extensions around that layer. New abilities arrive as kinds of work; the first structured problem solving profiles are 8D and A3. AI Scientist (draft PR #17) is not included; its real runtime is not validated.
 
 | Area | Status |
 | --- | --- |
 | Authority layer (P7 Authority Baseline) | Closed and frozen at `main@e550141`; all required checks were green on the PR #16 head before merge |
 | Capability discovery and learning loop (P7) | Merged in PR #8 and hardened in PR #16. REA and OpenMAIC are optional runtimes; their adapters are contract- and failure-tested against fakes. Real-runtime validation: NOT_VALIDATED |
-| Capability Pack V1 and Structured Problem Solving pack | In progress (current phase) |
+| Kinds of work, with the structured problem solving reports 8D and A3 | Available ([guide](docs/product/WORK_KINDS.md)). They replaced the Capability Pack V1 format |
 | Accepted foundation | Windows-native and VMware Linux baseline accepted at the frozen common-code checkpoint |
 | Capability Fabric V1 | Cross-platform accepted |
 | Task and protocol contracts | Contract-level acceptance from Product Completion V1; live multi-capability execution is not accepted |
@@ -206,7 +206,7 @@ For a cross-origin static deployment, Home Base must explicitly allow the exact 
 
 ## Roadmap
 
-- Capability Expansion (current phase): Capability Pack V1, the Structured Problem Solving reference pack, then AI Scientist as a Pack V1 consumer
+- Capability Expansion (current phase): more kinds of work
 - Controlled Dogfood after product and cross-platform gates close
 - Local intelligence stack and measured model benchmarking
 - OCR and vision engines of the OCR pack with a real model (pictures in AI Chat and picture drafts work with a local model)

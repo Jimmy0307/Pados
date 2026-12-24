@@ -38,7 +38,8 @@ Before 1.0 nothing is frozen by semver, but PUBLIC_STABLE items change only with
 | `GET /api/mission-control`, `GET /api/decision-inbox`, `GET /api/projects` | PUBLIC_EXPERIMENTAL (projections; `projection_only: true`) |
 | `mission-control.enterprise`, `mission-control.compute_nodes` blocks | PUBLIC_EXPERIMENTAL (optional; absent when not configured) |
 | `/control/*` (approvals, jobs, loops, …) | PUBLIC_EXPERIMENTAL |
-| `/api/graph/*`, `/api/corpus/*`, `/memory/*`, `/context/assemble`, other `/api/*` | INTERNAL until reviewed individually (used by the bundled UI) |
+| `/api/graph/*`, `/context/assemble`, `/control/projections/render`, `/control/sync/events` | INTERNAL: no page uses them ([list](../architecture/UNREACHED_MODULES.md)) |
+| `/api/corpus/*`, `/memory/*`, other `/api/*` | INTERNAL until reviewed individually |
 | `/control/chat/*`, `/control/projects/{id}/knowledge/*`, `/control/providers/*`, `/control/models/*`, `/control/projects/{id}/goals/*`, `/control/projects/{id}/{planning,milestones,rename,archive,restore,export,import,progress}`, `/control/today`, `/control/project-order`, `/control/search`, `/control/search/text`, `/control/decisions`, `/control/recovery`, `/control/settings`, `/control/operations/*`, `GET /control/extensions` | PUBLIC_EXPERIMENTAL |
 | `/docs`, `/redoc`, `/openapi.json` | INTERNAL (developer aids) |
 

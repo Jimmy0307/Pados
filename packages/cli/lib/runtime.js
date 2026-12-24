@@ -238,11 +238,11 @@ function pythonArgs(runtime, args) {
 
 // Run `python -m pados.install <args> --home <home>` and parse its JSON output.
 // `terminal`: the runtime asks its questions (a passphrase) at this terminal itself; `keyFd` is one more descriptor it reads.
-function runPython(runtime, home, args, { timeoutMs = 300000, env = process.env, terminal = false, keyFd = null } = {}) {
+function runPython(runtime, home, args, { timeoutMs = 300000, env = process.env, terminal = false, keyFd = null, cwd } = {}) {
   const runEnv = childEnv(home, env);
   if (runtime.dev && env.PADOS_CLI_DEV_PYTHONPATH) runEnv.PYTHONPATH = env.PADOS_CLI_DEV_PYTHONPATH;
   const result = spawnSync(runtime.python, pythonArgs(runtime, [...args, '--home', home]), {
-    cwd: workingDirectory(runtime, home), env: runEnv, encoding: 'utf8', timeout: timeoutMs, windowsHide: !terminal, maxBuffer: 64 * 1024 * 1024,
+    cwd: cwd || workingDirectory(runtime, home), env: runEnv, encoding: 'utf8', timeout: timeoutMs, windowsHide: !terminal, maxBuffer: 64 * 1024 * 1024,
     stdio: terminal ? terminalStdio(keyFd) : 'pipe',
   });
   if (result.error && result.error.code === 'ETIMEDOUT') {

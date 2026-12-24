@@ -5,7 +5,9 @@ Its address has a random part, so no other page can read it, and it ends when th
 GET requests and never takes any input."""
 from __future__ import annotations
 
+import contextlib
 import json
+import os
 import secrets
 import threading
 import time
@@ -82,13 +84,14 @@ class ProgressPage:
         self._set(state="FAILED", code=code, detail=detail, logs=logs)
 
     def __enter__(self) -> ProgressPage:
-        self._stop.unlink(missing_ok=True)
+        with contextlib.suppress(PermissionError):  # a folder of administrators: this page is what says so
+            self._stop.unlink(missing_ok=True)
         self._thread.start()
         return self
 
     def __exit__(self, kind: type[BaseException] | None, error: BaseException | None, trace: TracebackType | None) -> None:
         deadline = time.monotonic() + (_WAIT_FOR_BROWSER if error is None else 0)
-        while time.monotonic() < deadline and not self._stop.exists() and not self._delivered.wait(0.5):
+        while time.monotonic() < deadline and not os.path.exists(self._stop) and not self._delivered.wait(0.5):
             continue
         if self._delivered.is_set():
             time.sleep(_AFTER_DELIVERY)

@@ -95,7 +95,8 @@ pados device pair          # a one-time code to type into the web page
 To accept a result you need a key once: open **This browser & devices** → **Security keys** → **Register a key**, use Windows
 Hello, a passkey or a USB key, and run the command that the page shows ([more](../identity/ACCEPTANCE_KEYS.md)).
 
-A local model works only after you measured, registered and authorized it (Ollama must already have it):
+A local model works only after you measured, registered and authorized it (Ollama must already have it). The **Models** page
+does the first two with the control token; authorizing needs the terminal:
 
 ```sh
 pados model measure ollama-local qwen3:8b --license Apache-2.0    # takes minutes and uses the GPU

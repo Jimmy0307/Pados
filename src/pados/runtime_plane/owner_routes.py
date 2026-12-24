@@ -19,6 +19,7 @@ from pados.config import Settings
 from pados.exclusive_inference.view import Preflight, status_view
 from pados.providers.diagnostics import ProviderDiagnostics
 from pados.providers.setup import GATEWAY_KIND, SetupError
+from pados.runtime_plane.capacity import session_obstacle
 from pados.runtime_plane.spending import Limit, SpendingRefused, view
 from pados.runtime_plane.spending_guard import PRICE_UNREADABLE, SpendingGuard
 
@@ -38,7 +39,7 @@ class LimitEntry(BaseModel):
 def register_owner_routes(app: FastAPI, settings: Settings, *, control_auth: Any, guard: SpendingGuard,
                           diagnostics: ProviderDiagnostics) -> None:
     ControlAuth = Annotated[None, control_auth]
-    preflight = Preflight()
+    preflight = Preflight(lambda: session_obstacle(settings))
 
     def run(handler: Callable[[], dict[str, Any]]) -> dict[str, Any]:
         try:

@@ -11,8 +11,9 @@
   something fails. It compares the content of the two versions, so another build with the same version number is no longer called up
   to date. An older package is refused. `--rollback --with-backup` also takes the databases back.
 - `pados restore --from BACKUP --activate` uses the restored copy at once; `--switch-back` returns to what was used before.
-- Passwords and keys can be kept in the Windows Credential Manager (Linux: libsecret, or a file that only you can read):
-  `pados secret set | list | rotate | remove`. Environment variables still come first. Existing installations are unchanged.
+- The password of the private database and the control token are in the Windows Credential Manager, not in a file:
+  `pados secret rotate database | control-token`. Existing installations are unchanged. The uninstaller deletes them, and the keys saved with
+  `pados provider-key`, together with the data, and keeps them when the data is kept.
 - The Start menu entry opens PADOS at `http://localhost:<port>`, where a security key can be used, when no other program holds that name.
 - A PostgreSQL server without pgvector is reported as `PGVECTOR_MISSING` with instructions.
 - A version that was given out cannot be built again (`packages/released-versions.json`).
@@ -26,8 +27,9 @@
   appears and nothing waits for a click. Before this, a damaged file could stop the setup and the uninstaller behind such a window.
 - **PADOS that ran as administrator.** Private folders (the database, backups, staging, ledgers) now give the account itself a right.
   Python made them for the administrators only when PADOS ran as administrator, so the private database could not be made in such a folder,
-  and a later normal start could not open them. Folders of an earlier run are repaired, or named with `FOLDER_OF_ADMINISTRATORS`. A failure
-  of the private PostgreSQL now says what PostgreSQL said.
+  and a later normal start could not open them. Folders of an earlier run are named with `FOLDER_OF_ADMINISTRATORS`,
+  and one start of PADOS as administrator (Start menu or `pados up`) repairs them. A failure of the private PostgreSQL now says what
+  PostgreSQL said.
 - The setup copies a new version into a folder of its own, checks each file and only then replaces the program. A second setup on the same
   folder is refused, and so are folders with too long a path, before anything is copied.
 - A damaged PADOS that is still running can be stopped from the Start menu and the terminal, and the setup and the uninstaller stop it by
@@ -50,6 +52,119 @@
   needs a DLL that not every Windows 10 and 11 has. Report: `docs/audits/P0_WINDOWS_RUNTIME_IMAGE_2026-12-24.md`.
 - Backups also hold the settings of MCP servers, MCP clients and skills. Tokens are not in them, only their digests.
 - The private database password is never given to another program that took the port of the database.
+
+### Small gaps closed
+
+- **Changed:** a computer whose last check is too old is shown as **Not known** on the overview and in the Remote console, no longer as
+  online with an extra tag. Its load is left out and its models count as not verified. Work was never sent on the word of an old check.
+- `pados machine allow NAME` and `pados machine disallow NAME`: the permission to sign in to a registered computer, without writing
+  `machine_credential_policy.json` by hand. It shows the address, host key, account and credential reference, asks for typed words at
+  a terminal, and ends when one of them changes. `machine add`, `machine test` and `machine remove` now say what to do next.
+- `pados factory issue NUMBER`: a plan draft of the development factory from one GitHub issue of the project. The issue's text is quoted
+  as somebody else's, cut to a size and cleaned of invisible characters; the task's placeholder must be replaced, and a
+  person approves the plan as before. The approval, each decision, the pull request's confirmation and the run say that the plan came from an issue.
+  Tested with a stand-in for `gh`, not against GitHub (NOT_LIVE_VALIDATED).
+- `pados factory pr`: when `git` ends or reaches its time limit, everything that it started (a credential helper, a transport) ends, too. Before,
+  such a program could hold the command until it ended by itself, or go on alone.
+- The security documents say what is true now: https to other computers is required, and pinned for devices
+  added with a join code (`pados node list` names the others), an old check is not shown as online, and
+  Windows Hello is a key that accepts results but not a way to sign in.
+
+### Drawings (DXF)
+
+- **Import a DXF drawing** into a project. Its texts, attributes, overridden dimensions and the names of its layers and blocks are found by the
+  search and can be quoted with layer and handle.
+- New kind of work **Report what a DXF drawing says**: version, unit, layers, objects, blocks with quantities, title block, texts, dimensions with the measured
+  value beside the overridden text, extents, CSV files and a simple preview. What was not read is listed. A unit that is not stated is not guessed. No AI.
+  Quantities are what the drawing shows: objects that are switched off are left out and listed, and what stands on layers that are off or frozen is a number of its own.
+  A block that a leader shows, such as a balloon, is in no quantity and has a column of its own.
+- New kind of work **Compare two versions of a DXF drawing**: what was added, removed and changed in the file, layers, texts, dimensions, blocks,
+  parts with their attributes, and types of objects. Each section names its fields, and a list names what is not compared, such as shapes and positions.
+  Two values that changed places are two changes. Where the handles can not show it, the comparison says that it can not tell, never "no difference".
+- DWG and STEP are refused with a message that says what to do.
+- **Changed:** a form that asks for documents lets you choose an older version of a chosen document.
+- Not tested with files of a real CAD program. See `docs/packs/drawings/DRAWINGS_CAPABILITY_PACK_V1.md`.
+
+### Memories by meaning, and models from the page
+
+- **Memories are found by meaning in every place**, if the optional local model is installed: in the general search and among the
+  memories given to a piece of work, joined with the word search. The pages say which way was used. New and changed memories are
+  read without a button. Which memories may be used in a project, and at which level, is unchanged. The command `pados loop step`
+  still chooses by words.
+- **Install the model for search by meaning on the Knowledge page:** it shows files, sources, licences, hashes and free space, and
+  can be cancelled and continued. Control token only, like model downloads.
+- **Measure and register a local model, and take an authorization away, on the Models page.** One measurement at a time, only on a
+  free GPU, with progress and cancel. Authorizing stays a command of a person at a terminal; the page says why. If exactly this
+  model was authorized before, the page says for how many projects and asks before it registers.
+- **Changed:** `pados exclusive run` is refused with `MEASUREMENT_HOLDS_GPU` while a model is being measured. The measurement goes on.
+- **Fixed (Linux and macOS):** a program that Exclusive Inference Mode had paused could stay paused, although the receipt said `RESUMED`, when
+  the session ended at once: the pause had not taken effect yet when PADOS looked. It is now always told to go on.
+- **Fixed (Linux):** PADOS knew a program again by its creation time, which Linux works out anew whenever the computer's clock is corrected. The
+  same program was then taken for one that had ended: a paused program stayed paused, a model server was not stopped, a place in the
+  queue for the GPU was given away. PADOS now uses a number that does not change. End an exclusive session and stop the model servers that
+  PADOS started before you update on Linux: the new version does not know the programs of the old one again.
+- **Changed:** `pados model register` refuses a report whose catalog description does not follow from its measurement.
+- The capacity list and the coding programs show words instead of the server's codes and English reasons.
+- **Changed:** at most 8 requests to resume a run may wait at the same time; the next one is refused with
+  `LOOP_CONTROL_IN_PROGRESS`.
+
+### Checks of a project, Python outline, long plans
+
+- New kind of work **Run this project's own checks**: a request names a command that the owner registered at the terminal with
+  `pados project check add` (exact arguments, no shell). It runs only in the sandbox of the development factory, on a copy of
+  the files of the last commit, without a network. The approval shows the exact command and the commit; when either changed
+  afterwards, the step is refused. Without a working sandbox nothing runs and the reason is shown.
+- **Keys of cloud models in the key store of the operating system** (Windows Credential Manager, or the Secret Service of a Linux desktop): `pados provider-key set NAME --for ADDRESS`, `rotate`, `list`, `delete`.
+  A saved key goes only to the address it was saved for; the secret of a sign-in service (`--issuer`) only to that whole issuer. The key is typed
+  at the terminal, is not shown, and is in no file, page, log, backup or export. A provider still names its key; an environment
+  variable with that name comes first. A Linux server without a desktop has no such
+  store: the commands refuse, nothing is written into a file, and the environment variable is the way. Each installation has its own entries.
+  See [OS_KEY_STORE.md](docs/security/OS_KEY_STORE.md).
+- `pados abilities`: one list of what PADOS can do now (kinds of work, skills, MCP tools, models), read from the registries that decide it.
+- `pados goal list | show | add`, `pados schedule list | show | pause | resume`, `pados research list | show`. Confirming, approving and
+  accepting stay in the Control Center.
+- `pados connectivity configure | show`, and one default place for the connectivity file and the list of machines. `pados machine list`
+  no longer stops with `PADOS_MACHINES_CONFIG_REQUIRED` in an installation. From the source it still does, and never writes into an installed PADOS.
+- The settings `PADOS_EMBED_PROVIDER` and `PADOS_EMBED_MODEL` are gone: they were shown and changed nothing. PADOS now shows the
+  installed model of the search by meaning. A line with the old names in a configuration file is ignored.
+- `pados storage delete-records REJECTED_ARTIFACT_PAYLOAD` deletes the stored content of results that failed or had the wrong form, after
+  the retention window. The record of the result and a tombstone stay. It refuses while work is running, and sets the files aside first: a new
+  result that uses the same content gets its file back.
+- **Changed for PADOS started from its source:** runs of the development factory, the record and configuration of the exclusive model session, working
+  copies of project checks, logs and backups are in `runtime` of its own folder, not in the folder of an installed PADOS. End an exclusive session before you update. To keep earlier
+  runs, move `factory` and `exclusive-inference` from the installed folder to `runtime/local`. An installation changes nothing.
+- `pados storage records` and `pados storage delete-records KIND`: old records of the connection history, of the last checks of compute
+  nodes and of Herdr can be deleted after their retention window, with a preview and the typed name. Each deletion is recorded in a file
+  that no command deletes, before it happens; a file that PADOS did not write is refused. Evidence, receipts, approvals and
+  audit records are refused.
+- Ordering search results again with the installed model was measured on a public set of 300 Chinese questions. It made the order
+  worse (right document first: 0.893 instead of 0.947), so the reranker stays in SHADOW.
+- `docs/architecture/UNREACHED_MODULES.md` lists the code that no page, command or work reaches, and a test keeps the list true. README
+  and ROADMAP no longer present Capability Pack V1 as the way to add abilities.
+- New kind of work **A3 problem solving report**: like the 8D report, from facts a person enters; what is missing stays open.
+- New kind of work **Evidence pack**: facts with a quote whose place in the exact document version is checked, and facts that
+  say different things about one topic. A quote counts only as whole words and whole numbers, and not when a negation stands directly
+  before it; the report shows the words around it. It uses no AI and never decides which source is right.
+- **Security, programs of this computer:** on Windows, PADOS looked for `codex`, `claude`, `nvidia-smi`, `docker`, `git`, `ssh` and the
+  PostgreSQL programs in the current folder first, so a file of that name in a project ran when PADOS was used inside it (for example
+  by `pados worker list`). Only absolute entries of the PATH count now, and a test reads the source for new places. Agents get a PATH
+  without the project's folders.
+- The commands `ruff_check` and `pytest_targeted` no longer run directly on this computer, where they ran code of the project. The
+  kind of work "Run this project's own checks" does that in the sandbox.
+- New kind of work **List the classes and functions of Python files**: reads the project folder, runs nothing.
+- **Changed:** the report of exact quotes finds whole words and numbers only: `part` no longer finds `parts`. It has version 4; a
+  request approved for the earlier version has to be asked again.
+- **Security, development factory:** PADOS started the Python of the project's environment outside the sandbox to ask where it lies.
+  A `.pth` file, `sitecustomize.py` or a prepared interpreter in the project could run code there. It is no longer started: PADOS
+  reads `pyvenv.cfg`. Programs that lie in the project folder are not started outside the sandbox either, and settings of the
+  repository that name commands (merge drivers, filters, hooks, fsmonitor, `core.sshCommand`) are overridden. **Changed:** the Python
+  of the Microsoft Store and pyenv switchers are refused with `PLAN_PYTHON_UNUSABLE`; name an installed Python.
+- **Changed:** a plan with up to 40 steps no longer has to fit 2,000 characters. A long plan is kept whole with its goal; the
+  request names it by id and digest, the approval still covers the complete content, and the page shows all of it.
+- **Changed:** the address of another computer is refused when a model connection is added or enabled, with the way that works
+  (a compute node on that computer). Before, it could be saved and every call was refused.
+- **Changed:** Codex and Claude Code are no longer listed as workers of work requests, which always refused them. They are
+  listed as programs of the development factory.
 
 ### The Remote console on the phone
 

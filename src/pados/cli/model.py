@@ -36,7 +36,7 @@ from pados.local_intelligence.catalog_store import CatalogStoreError, ModelCatal
 from pados.local_intelligence.declared_identity import OWNER_DECLARED, identity_basis
 from pados.providers.setup import NATIVE_KIND, ProvidersSetupStore, SetupError
 from pados.resources.capability_profile import ModelCapabilityProfile
-from pados.resources.models import ModelCatalog, ModelRuntimeProfile
+from pados.resources.models import ModelCatalog, ModelRuntimeProfile, profile_from_capability
 
 model_app = typer.Typer(no_args_is_help=True, help="Local AI models: register a measurement, authorize, revoke.")
 model_app.add_typer(embedding_app, name="embedding")
@@ -86,6 +86,9 @@ def register_report(settings: Settings, report: Path, expected: str) -> ModelCap
         document = json.loads(report.read_text(encoding="utf-8"))
         profile = ModelCapabilityProfile.model_validate(document["profile"])  # recomputes and checks the profile id
         description = ModelRuntimeProfile.model_validate(document["catalog_description"])
+        # The profile id does not cover the description, so it is derived again. Only the licence is a person's word.
+        if description != profile_from_capability(profile, license=description.license):
+            raise ModelCommandError("PROFILE_REPORT_INVALID")
     except (OSError, KeyError, TypeError, ValueError):
         raise ModelCommandError("PROFILE_REPORT_INVALID") from None
     if profile.profile_id != expected:

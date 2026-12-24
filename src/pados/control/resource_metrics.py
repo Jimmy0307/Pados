@@ -10,8 +10,8 @@ Sources reused, not duplicated:
 - RAM: ``psutil`` (already a declared runtime dependency) for the host and this PADOS process;
 - model resident memory: the runtime's own ``/api/ps`` report, fetched with the local-intelligence loopback fetch
   (``pados.local_intelligence.runtimes.loopback_fetch``) and validated as ``LoadedModel``. It is called ONLY when an
-  Ollama provider is configured (``PADOS_CHAT_PROVIDER`` / ``PADOS_FAST_PROVIDER`` / ``PADOS_EXECUTOR_PROVIDER`` /
-  ``PADOS_EMBED_PROVIDER`` = ``ollama``) and the configured endpoint is loopback; otherwise UNKNOWN, no call is made;
+  Ollama provider is configured (``PADOS_CHAT_PROVIDER`` / ``PADOS_FAST_PROVIDER`` / ``PADOS_EXECUTOR_PROVIDER``
+  = ``ollama``) and the configured endpoint is loopback; otherwise UNKNOWN, no call is made;
 - PostgreSQL: ``pg_database_size`` / ``pg_indexes_size`` (catalog reads only);
 - execution growth, token/context usage and model execution time: the existing rows' own timestamps and the measured
   execution evidence the worker already records in ``worker_jobs.usage_metadata`` (no new table, no new samples).
@@ -38,7 +38,7 @@ from pados.local_intelligence.runtimes import (
 )
 
 OLLAMA = "ollama"
-PROVIDER_FIELDS = ("chat_provider", "fast_provider", "executor_provider", "embed_provider")
+PROVIDER_FIELDS = ("chat_provider", "fast_provider", "executor_provider")
 TREND_DAYS = 14
 USAGE_WINDOW_DAYS = 30
 MAX_MODELS_SHOWN = 20

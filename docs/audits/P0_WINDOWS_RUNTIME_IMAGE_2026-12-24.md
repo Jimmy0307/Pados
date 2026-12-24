@@ -234,7 +234,7 @@ message, and starts the uninstaller a second time.
 |---|---|
 | The result of a deletion was written only after it. An uninstaller that was killed in between left no word, and the next one said that the data is not affected | "part" is written before the deletion begins and is on the disk by then |
 | A data folder that could not be reached (disk or share missing) counted as deleted | `delete-data` answers `NOT_REACHABLE` (5). The program goes, the answer is 3, and the message says where the data was. A folder that is only missing is called missing, never deleted |
-| An empty data folder left the credentials of the installation in Windows | They go |
+| An empty data folder left the credentials of the installation in Windows | They go, when no other installation uses that folder. A missing folder may have been moved: its credentials stay, the answer is 6 (`NOT_FOUND`), and the uninstaller says how to remove them |
 | "The rest is still in the folder" was also said when the folder was gone, or when there was data again | It looks at both |
 | A part of the data that another installation uses, or that cannot be reached, led to "choose to delete it again" for ever | The program goes and the message says what stays |
 | A start entry that cannot be read stayed without a word | It is named |
@@ -247,9 +247,17 @@ elevated program makes can belong to the group of administrators, and `initdb` g
 hosted runner by the coordinator, with folders of the three kinds.
 
 - `pados.identity.private_folders` makes these folders now, with a right for the SID of the account. A test refuses mode `0o700` elsewhere.
+- What an earlier elevated run left is repaired by one start of PADOS as administrator, from the Start menu or with `pados up`. A review of
+  7e65fcb found that the first version advised the setup program for this, and that nothing but `pados init` made the repair. The tests go
+  the advised way now, from the refusal to a start that works (`tests/install/test_closed_folders.py`).
 - The folder of a new cluster and its key file name the account (and SYSTEM) themselves and need nothing from the folder above.
 - `packages/cli/lib/home.js` gives the data folder to the SID, not to a name that `icacls` may not find.
-- Not shown on this computer: everything that needs an elevated process. Two tests for that run on the hosted runner only.
+- Not shown on this computer: everything that needs an elevated process. `tests/install/test_folders_of_administrators.py` has these tests.
+  They run in the step "Tests of the start programs and of the setup" of `packaging.yml`, which fails when one is skipped.
+- The tests with the private PostgreSQL run there under the standard account, like the acceptance, and are counted. As an administrator
+  PADOS makes and uses its database, but PostgreSQL then renews no lost password. The answer is `POSTGRES_NEEDS_NORMAL_RIGHTS`, and nothing changes.
+- PostgreSQL also cannot read its own programs in a folder that only administrators can open. What the setup makes gets its rights from the
+  folder above, so this needs a program folder that was put into such a folder. The failure now names the exit code of `initdb`.
 
 The acceptance itself could not run there under the account of the runner either, for reasons that are no faults of PADOS: the setup refuses
 a folder that other accounts can change (`D:\a`), and a process with administrator rights reads no files on purpose. The workflow now makes

@@ -23,8 +23,9 @@ from pados.logging_config import get_logger
 from pados.pictures.contract import Picture
 from pados.pictures.cost import estimate_pictures
 from pados.project_knowledge.service import KnowledgeService
-from pados.work_kinds import inputs
+from pados.work_kinds import inputs, kept_plan
 from pados.work_kinds.pictures import ProjectPictures, discard, of_job
+from pados.work_kinds.project_checks import registered_checks
 from pados.work_kinds.registry import kind_of_command
 from pados.work_kinds.runner import OUTPUTS
 from pados.worker.prompt import ModelWindow
@@ -52,6 +53,21 @@ def _register(session: Session, job: Mapping[str, Any], artifact_type: str, path
          "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
 
 
+def kept_work(session: Session, request_id: str) -> inputs.KeptWork:
+    """Reads the work of a plan that is kept with its goal, for the request that names it."""
+    def _read(named: Mapping[str, Any]) -> Mapping[str, Any]:
+        row = session.execute(text(
+            "SELECT p.task_graph, g.content_hash FROM project_plans p JOIN project_goals g ON g.id = p.project_goal_id "
+            "WHERE p.project_goal_id = CAST(:goal AS uuid) AND p.task_graph->>'request_id' = :request LIMIT 1"),
+            {"goal": str(named["goal_version_id"]), "request": request_id}).mappings().first()
+        if row is None:
+            raise kept_plan.KeptPlanChanged("PLAN_CONTENT_CHANGED")
+        work: Mapping[str, Any] = kept_plan.content(named, row["task_graph"], goal_hash=str(row["content_hash"]))["work"]
+        return work
+
+    return _read
+
+
 def prepare_inputs(session: Session, settings: Any, *, job: Mapping[str, Any], body: str, sequence: int | None,
                    folder: Path) -> None:
     if sequence is None:
@@ -61,6 +77,8 @@ def prepare_inputs(session: Session, settings: Any, *, job: Mapping[str, Any], b
     with knowledge_reader(settings) as reader:
         path = inputs.write_job_inputs(folder, body, sequence, project_id=str(job["project_id"]),
                                        level=parse_classification(level), reader=lambda: reader,
+                                       kept=kept_work(session, str(job["request_id"])),
+                                       checks=lambda: registered_checks(settings),
                                        pictures=lambda: ProjectPictures(settings, str(job["project_id"]),
                                                                         Path(str(root)), reader))
     if path is not None:

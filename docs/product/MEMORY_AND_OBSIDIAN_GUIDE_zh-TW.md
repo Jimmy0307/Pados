@@ -22,9 +22,11 @@
 
 ### 依語意搜尋
 
-已安裝本機語意模型時（`pados model embedding install`，見 [KNOWLEDGE_BASE.md](KNOWLEDGE_BASE.md)），記憶也會依語意搜尋，並與文字
-搜尋的結果合併。清單上方會說明目前的方式；沒有模型時會寫出原因，並只依文字搜尋。第一次使用請按 **讓模型讀取其餘記憶**：
-向量存在 PADOS 的資料庫裡，不會送到其他地方。以中文找英文的短記憶（或相反）時，相似度常低於門檻，可能找不到，請改用原文的字詞。這只影響人的搜尋；提供給 worker 的記憶仍依文字挑選，確認與停用的規則不變。
+已安裝本機語意模型時（在 **知識庫** 頁面或以 `pados model embedding install` 安裝，見 [KNOWLEDGE_BASE.md](KNOWLEDGE_BASE.md)），記憶也會依語意搜尋，並與文字
+搜尋的結果合併。清單上方會說明目前的方式；沒有模型時會寫出原因，並只依文字搜尋。新增或變更的記憶會自動由模型讀取，不必按按鈕；
+向量存在 PADOS 的資料庫裡，不會送到其他地方。以中文找英文的短記憶（或相反）時，相似度常低於門檻，可能找不到，請改用原文的字詞。
+**搜尋** 頁面與交給工作的記憶也採用同一種方式；執行頁面會寫出每個步驟用的是哪一種。哪些記憶可以用於哪個專案、哪個分級，以及確認與
+停用的規則都不變。
 
 ### 來源變更
 
@@ -110,7 +112,8 @@ title: 備份規則
   with **Propose again**.
 - A memory whose source file, evidence file or result changed is marked out of date and is no longer given to workers.
 - With the installed local model, memory search also works by meaning, joined with the word search; the page says which way is
-  used and why. Workers still get memories chosen by words.
+  used and why. The general search and the memories given to workers use the same way. New and changed memories are read
+  without a button. Which memories may be used in a project, and at which level, is unchanged.
 - The export has a project map, `Project map.canvas` (JSON Canvas 1.0). Once you have changed it, PADOS leaves it alone.
 - **Obsidian** page: download a project's notes as a ZIP, or update the folder in `PADOS_OBSIDIAN_VAULT`. Files PADOS did not
   write and notes you edited are left alone. Edits and new notes in `Inbox` come back as proposals, after a preview;

@@ -114,6 +114,12 @@ describe("remote console", () => {
       nodes: [{ node_id: "n1", node_name: "rtx-node", state: "ONLINE", stale: false, authorized: true }] } }));
     expect(nodes).toContain("rtx-node");
     expect(nodes).not.toContain("11434");
+    expect(nodes).toContain('data-code="ONLINE"');
+    const old = renderEn(createElement(NodesView, { nodes: { status: "OK", model_endpoints_exposed: false,
+      nodes: [{ node_id: "n1", node_name: "rtx-node", state: "ONLINE", stale: true, authorized: true }] } }));
+    expect(old).not.toContain("ONLINE"); // an old check says nothing about now
+    expect(old).toContain('data-code="UNKNOWN"');
+    expect(old).toContain("stale");
     const none = renderEn(createElement(NodesView, { nodes: { status: "COMPUTE_NODES_NOT_CONFIGURED", model_endpoints_exposed: false, nodes: [] } }));
     expect(none).toContain("Work runs on the Home Base");
     expect(none).not.toContain("COMPUTE_NODES");

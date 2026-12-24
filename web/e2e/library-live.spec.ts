@@ -135,9 +135,11 @@ test("second: only the changes, the place of a quotation, old versions, an old d
   await list.locator("input[name=memory-search]").fill("storage schedule");
   await list.getByRole("button", { name: "搜尋" }).first().click();
   if (process.env.PADOS_E2E_MEANING === "1") {
-    await expect(list.getByTestId("memory")).toHaveCount(0);  // the words alone find nothing
-    await state.getByRole("button", { name: "讓模型讀取其餘記憶" }).click();
-    await expect(state).toContainText("模型已讀取 3 / 3", { timeout: 120_000 });
+    // Nobody presses a button: the server lets the model read the memories. The words alone would find nothing.
+    await expect(async () => {
+      await list.getByRole("button", { name: "搜尋" }).first().click();
+      await expect(state).toContainText("模型已讀取 3 / 3", { timeout: 2_000 });
+    }).toPass({ timeout: 120_000 });
     await expect(list.getByTestId("memory").first()).toContainText("Backups");
   } else {
     await expect(state).toContainText("目前只依文字搜尋記憶。");

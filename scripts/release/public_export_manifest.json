@@ -152,7 +152,7 @@
       "rules": [
         "secret_like"
       ],
-      "reason": "Makes a random password for the throwaway account of the hosted computer while it runs; no value in the source"
+      "reason": "Makes a random password for an account of a disposable runner at run time; no value in the source"
     },
     {
       "path": "tests/dev_factory/test_adversarial.py",
@@ -244,6 +244,27 @@
         "secret_like"
       ],
       "reason": "Synthetic secret-shaped value that the test expects not to be shown"
+    },
+    {
+      "path": "tests/local_intelligence/test_provider_diagnostics.py",
+      "rules": [
+        "private_ipv4"
+      ],
+      "reason": "Synthetic RFC1918 address that the test expects to be refused as another computer"
+    },
+    {
+      "path": "scripts/dogfood/engine_e2e.py",
+      "rules": [
+        "private_ipv4"
+      ],
+      "reason": "Synthetic RFC1918 address that the live run expects to be refused as another computer"
+    },
+    {
+      "path": "tests/enterprise/test_key_store.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic key-shaped value that the test expects to be refused as the name of a key"
     },
     {
       "path": "tests/exclusive_inference/test_exclusive_inference.py",
@@ -719,6 +740,13 @@
         "secret_like"
       ],
       "reason": "A token made by the test itself in a temporary folder"
+    },
+    {
+      "path": "tests/enterprise/test_key_store.py",
+      "rules": [
+        "email"
+      ],
+      "reason": "Synthetic sign-in address with a user name that the test expects to be refused"
     },
     {
       "path": "tests/external_runtimes/test_external_runtimes.py",

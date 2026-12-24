@@ -36,8 +36,9 @@ start it as administrator:
   then start PADOS from the Start menu.
 - If Windows asked for the name and password of **another** account, PADOS was installed for that other account, and your Start menu
   does not show it. Uninstall it there, and run the setup with a double click.
-- `FOLDER_OF_ADMINISTRATORS`: folders of an older version can be opened by administrators only. Run the setup once as administrator;
-  it gives your account its right on them. Then restart Windows and start PADOS normally.
+- `FOLDER_OF_ADMINISTRATORS`: folders of an older version can be opened by administrators only.
+  To repair this, start PADOS once as administrator: right-click PADOS in the Start menu and choose “Run as administrator”, or run “pados up” in a terminal that you opened as administrator. Then restart Windows and start PADOS normally.
+  That start gives your account its right on the folders; the setup program alone does not.
 
 ## First start
 
@@ -105,13 +106,16 @@ The password of the private database, the control token and the keys that you st
 account. A program that runs under your account can read them, as with every program that uses this store.
 
 ```
-pados secret set OPENAI_API_KEY       asks for the value; it is not shown
-pados secret list                     names only
-pados secret rotate database          a new password for the private database
-pados secret remove OPENAI_API_KEY
+pados provider-key set OPENAI_API_KEY --for https://api.openai.com    asks for the key twice; it is not shown
+pados provider-key list                                               names, addresses and times only
+pados provider-key delete OPENAI_API_KEY
+pados secret rotate database                                          a new password for the private database
+pados secret rotate control-token                                     a new control token
 ```
 
-An environment variable with the same name still comes first.
+A key goes only to the address you saved it for. An environment variable with the same name still comes first. The keys belong to this
+installation: they go when you uninstall PADOS and choose to delete the data, and stay when you keep the data. More:
+[OS_KEY_STORE.md](../security/OS_KEY_STORE.md).
 
 ## Approve results with this computer's Windows Hello
 
@@ -184,8 +188,8 @@ When 2 and 3 are both true, it returns 2, and the log also says that the data wa
 file of the program then stays, the message says that the data has already been deleted, and the second run needs no such option. If only a
 part of the data could be deleted, the program stays, the answer is 2, and the message names the data folder: run it again with the option.
 If the data folder cannot be reached (its disk or network share is missing), nothing of it is deleted: the program goes, the answer is 3,
-and the log says where the data was. If only the folder is missing, for example because you renamed it, the log says that there was no data
-to delete.
+and the log says where the data was. If only the folder is missing, for example because you renamed it, nothing is deleted either and the answer is 3. The log then
+says how to remove the passwords and keys that PADOS saved in Windows for this folder.
 
 `PADOS.exe` and `pados-run.exe` pass on the exit code of the command, or return 40 (a file is damaged), 41 (a program could not run or
 crashed), 42 (no answer in time; its processes were ended), 43 (a setup works on this folder, or `setup.switch` in it is held by another program; the message says which), 44 (path too long), 45 (wrong use), 49 (only for the setup: PostgreSQL cannot read the name of the folder) or

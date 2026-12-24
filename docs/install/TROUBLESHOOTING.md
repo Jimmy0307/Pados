@@ -35,7 +35,7 @@ Add `--debug` (or set `PADOS_DEBUG=1`) to see details and stack traces. Logs of 
 | `DATABASE_MISSING` | the PADOS databases do not exist | at the first setup: `pados init --create-databases`, or create `<name>`, `<name>_corpus` and `<name>_proof` yourself. **If PADOS worked here before, do not create empty ones.** Look at the database names in `config/pados.env`; restore a backup with `pados restore --from <backup> --activate` (the backups of updates are in `backups` of the data folder) |
 | `PADOS_BUSY` / `DATABASE_WORK_RUNS` / `DATABASE_IN_USE` | another command starts, stops, updates or saves PADOS, or uses its database; this one did nothing | wait until it has finished, then try again |
 | `UPDATE_NOT_FINISHED` | an update runs, or it was interrupted | if none runs: `pados up`. It first puts the data back as it was before the update |
-| `FOLDER_OF_ADMINISTRATORS` | PADOS ran once as administrator (an older version made folders then that only administrators can open) | run the setup program once with "Run as administrator", restart Windows, then start PADOS normally |
+| `FOLDER_OF_ADMINISTRATORS` | PADOS ran once as administrator (an older version made folders then that only administrators can open) | To repair this, start PADOS once as administrator: right-click PADOS in the Start menu and choose “Run as administrator”, or run “pados up” in a terminal that you opened as administrator. Then restart Windows and start PADOS normally. |
 | `HOME_NOT_EMPTY` | the data folder has files that PADOS did not make; nothing was changed | choose an empty or a new folder with `PADOS_HOME`, or `/HOME=` of the setup program |
 | `API_NOT_ANSWERING` | PADOS runs, but its address is answered by something else | `pados down`, then `pados up` |
 | `DATABASE_DRIVER_UNAVAILABLE` | Linux: libpq is not installed | install `libpq5` (Debian/Ubuntu) or `libpq` (Fedora/RHEL); PADOS never installs it for you |
@@ -79,13 +79,14 @@ The Windows setup program brings its own PostgreSQL. It runs only while PADOS ru
 | Code | What to do |
 |---|---|
 | `POSTGRES_COMPONENT_MISSING`, `POSTGRES_COMPONENT_INCOMPLETE`, `POSTGRES_COMPONENT_CHANGED` | run the setup program again; your data stays |
+| `POSTGRES_NOT_CREATED` | the message ends with what PostgreSQL said. If it says only `initdb ended with 0x...`, Windows did not let PostgreSQL read its own program files: do not use "Run as administrator", and install PADOS in the suggested folder |
 | `POSTGRES_NOT_STARTED` | read `logs/postgres-setup.log` and the `log` folder in the database folder; often the disk is full or a security program blocks `postgres.exe` |
 | `POSTGRES_DATA_MISSING` | the database folder was moved or deleted. PADOS does not make an empty one in its place. Put it back, or restore a backup |
 | `POSTGRES_NEEDS_NORMAL_RIGHTS` | start PADOS once without "Run as administrator" |
 | `POSTGRES_PATH_NOT_SUPPORTED` | PostgreSQL cannot read the characters of this folder name; choose another `PADOS_HOME` |
 | `POSTGRES_OTHER_VERSION_PRESENT` | the data was made by another major version of PostgreSQL; use the PADOS version that made it, make a backup there, and restore it |
 
-If its password is lost from the credential store, PADOS makes a new one at the next start.
+If its password is lost from the key store of the system, PADOS makes a new one at the next start.
 
 ## Windows notes
 

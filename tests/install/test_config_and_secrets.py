@@ -1,18 +1,21 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Settings that commands change, the control token in the credential store, and ``pados secret``."""
+"""Settings that commands change, the control token in the key store, and ``pados secret``."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
 from pados.control.security import token_hash
-from pados.install import control_token, credentials, database, envfile
+from pados.enterprise import key_store
+from pados.enterprise.key_store import DATABASE, InstallationSecrets, KeyStoreError
+from pados.install import control_token, database, envfile
 from pados.install.config_edit import changed_text, update_config
-from pados.install.credentials import FileStore
 from pados.install.envfile import ConfigFileError
 from pados.install.secrets_cli import secret_app
+from tests.install.memory_keys import use_memory
 
 KEY = "value-that-must-not-leak-0123"
 
@@ -23,8 +26,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (tmp_path / "config" / "pados.env").write_text("# mine\nPADOS_ENV=local\nPADOS_DB_PORT=5432\n", encoding="utf-8")
     monkeypatch.setenv("PADOS_HOME", str(tmp_path))
     monkeypatch.setenv("PADOS_CONFIG_FILE", str(tmp_path / "config" / "pados.env"))
-    kept = credentials.file_store(tmp_path)
-    monkeypatch.setattr(credentials, "store_for", lambda _: kept)
+    use_memory(monkeypatch)
     return tmp_path
 
 
@@ -56,7 +58,7 @@ def test_a_file_with_windows_line_ends_stays_readable() -> None:
 
 
 def test_for_the_private_server_the_file_wins_over_the_environment(home: Path) -> None:
-    credentials.store_for(home).set(credentials.DATABASE, KEY)
+    InstallationSecrets(home).set(DATABASE, KEY)
     environ = {"PADOS_HOME": str(home), "PADOS_DB_PORT": "1", "PADOS_DB_PASSWORD": "other", "PADOS_LOG_LEVEL": "DEBUG"}
     values = {"PADOS_DB_PORT": "5433", "PADOS_DB_PASSWORD_REF": envfile.OS_STORE_REF, "PADOS_LOG_LEVEL": "INFO"}
     managed = dict(environ)
@@ -77,20 +79,42 @@ def test_rotating_the_control_token_moves_it_out_of_the_file(home: Path) -> None
     assert f"PADOS_CONTROL_API_TOKEN_HASH={token_hash(new)}\n" in _text(home) and new not in _text(home)
 
 
-def test_secret_commands_never_show_a_value(home: Path) -> None:
-    run = CliRunner()
-    done = run.invoke(secret_app, ["set", "MY_PROVIDER_KEY", "--stdin"], input=f"{KEY}\n")
-    assert done.exit_code == 0 and KEY not in done.output
-    listed = run.invoke(secret_app, ["list", "--json"])
-    assert '"MY_PROVIDER_KEY"' in listed.output and KEY not in listed.output
-    assert credentials.stored_environment_value("MY_PROVIDER_KEY") == KEY
-    assert run.invoke(secret_app, ["remove", "MY_PROVIDER_KEY"]).exit_code == 0
-    assert credentials.stored_environment_value("MY_PROVIDER_KEY") is None
+def _no_store(code: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    def closed(*_scope: object) -> None:
+        raise KeyStoreError(code)
+
+    monkeypatch.setattr(key_store, "backend", closed)
+
+
+@pytest.mark.parametrize("code", ["KEY_STORE_NO_SECRET_SERVICE", "KEY_STORE_NOT_ON_THIS_SYSTEM"])
+def test_a_system_without_a_key_store_keeps_the_control_token_in_its_file(home: Path, code: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    _no_store(code, monkeypatch)
+    assert control_token.read(home) is None and control_token.rotate(home) == control_token.FILE_KIND
+    new = control_token.read(home)
+    assert new and (home / "config" / "control.token").read_text(encoding="utf-8").strip() == new
+    assert f"PADOS_CONTROL_API_TOKEN_HASH={token_hash(new)}\n" in _text(home) and not list((home / "config").glob("*.tmp"))
+    if os.name != "nt":
+        assert (home / "config" / "control.token").stat().st_mode & 0o077 == 0
+
+
+def test_a_key_store_that_fails_is_not_taken_for_none(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    before = _text(home)
+    _no_store("KEY_STORE_NOT_AVAILABLE", monkeypatch)
+    for action in (control_token.read, control_token.rotate):
+        with pytest.raises(KeyStoreError):
+            action(home)
+    assert _text(home) == before and not (home / "config" / "control.token").exists()
+
+
+def test_the_password_of_an_own_server_is_stored_and_never_shown(home: Path) -> None:
+    done = CliRunner().invoke(secret_app, ["set", "database", "--stdin"], input=f"{KEY}\n")
+    assert done.exit_code == 0 and KEY not in done.output and envfile.OS_STORE_REF in done.output
+    assert InstallationSecrets(home).get(DATABASE) == KEY
 
 
 @pytest.mark.parametrize(("arguments", "code"), [
-    (["set", "PADOS_DB_PASSWORD", "--stdin"], "CREDENTIAL_NAME_RESERVED"), (["set", "bad name", "--stdin"], "CREDENTIAL_NAME_INVALID"),
-    (["set", "control-token", "--stdin"], "GENERATED_SECRET_USE_ROTATE"), (["set", "MY_KEY"], "TERMINAL_REQUIRED"),
+    (["set", "MY_KEY", "--stdin"], "pados provider-key set"), (["set", "database"], "TERMINAL_REQUIRED"),
+    (["set", "control-token", "--stdin"], "GENERATED_SECRET_USE_ROTATE"), (["rotate", "MY_KEY"], "pados provider-key rotate"),
     (["rotate", "MY_KEY"], "ONLY_GENERATED_SECRETS_ROTATE"), (["rotate", "database"], "DATABASE_NOT_MANAGED"),
     (["show-control-token"], "TERMINAL_REQUIRED")])
 def test_what_secret_commands_refuse(home: Path, arguments: list[str], code: str) -> None:
@@ -131,5 +155,7 @@ def test_an_existing_database_is_not_asked_again() -> None:
     assert database._vector_problem(Settings(_env_file=None), [current]) is None
 
 
-def test_the_file_store_is_an_owner_directory(home: Path) -> None:
-    assert isinstance(credentials.store_for(home), FileStore)
+def test_secrets_of_a_checkout_are_nowhere(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("PADOS_CONFIG_FILE")
+    done = CliRunner().invoke(secret_app, ["rotate", "control-token"])
+    assert done.exit_code == 1 and "INSTALLATION_REQUIRED" in done.output

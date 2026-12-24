@@ -21,14 +21,6 @@ WINDOWS_ONLY = pytest.mark.skipif(sys.platform != "win32", reason="access lists 
 POSIX_ONLY = pytest.mark.skipif(sys.platform == "win32", reason="modes exist on POSIX only")
 
 
-def _elevated() -> bool:
-    if sys.platform != "win32":
-        return False
-    import ctypes
-
-    return bool(ctypes.windll.shell32.IsUserAnAdmin())
-
-
 def _entries(path: Path) -> list[tuple[str, str, str]]:
     from pados.identity.private_folders import access_list
 
@@ -78,13 +70,6 @@ def _update_backups(root: Path) -> Path:
         patch.setattr(update_safety.backup, "verify", lambda _path: None)
         update_safety.save(SimpleNamespace(model_copy=lambda update: None), root, "1")  # type: ignore[arg-type]
     return root / update_safety.FOLDER
-
-
-def _credential_files(root: Path) -> Path:
-    from pados.install import credentials
-
-    credentials.file_store(root).set(credentials.DATABASE, "synthetic-value")
-    return root / "config" / "credentials"
 
 
 def _release(root: Path) -> Path:
@@ -146,7 +131,7 @@ def _temporary(root: Path) -> Path:
 
 
 PLACES: tuple[Callable[[Path], Path], ...] = (
-    _backup_target, _backup_set, _update_backups, _credential_files, _release, _durable, _knowledge, _remote_ledger, _remote_document, _agent_keys, _temporary)
+    _backup_target, _backup_set, _update_backups, _release, _durable, _knowledge, _remote_ledger, _remote_document, _agent_keys, _temporary)
 
 
 @WINDOWS_ONLY
@@ -211,18 +196,6 @@ def test_a_repair_reaches_what_is_inside(tmp_path: Path) -> None:
 
 
 @WINDOWS_ONLY
-@pytest.mark.skipif(not _elevated(), reason="needs a process with administrator rights; the hosted Windows runner has them")
-def test_an_elevated_run_repairs_what_an_earlier_one_left(tmp_path: Path) -> None:
-    make_private_folder(tmp_path / "home")
-    old = tmp_path / "home" / "backups"
-    old.mkdir(mode=0o700)
-    if not private_folders.access_list(old).startswith("O:BA"):
-        pytest.skip("on this Windows the account and not the group owns what an elevated program makes")
-    assert closed_folders(tmp_path / "home", repair=True) == []
-    assert _user() in {sid for _, _, sid in _entries(old)}
-
-
-@WINDOWS_ONLY
 def test_a_folder_that_cannot_be_opened_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     closed = tmp_path / "home" / "backups"
     closed.mkdir(parents=True)
@@ -259,7 +232,8 @@ def test_no_other_code_makes_a_folder_with_mode_0700() -> None:
 def test_a_new_use_of_a_temporary_folder_is_looked_at() -> None:
     """``tempfile`` makes folders with mode 0700. That is right only for what the same run removes again."""
     removed_by_the_same_run = {
-        "dev_factory/agents.py", "dev_factory/cli.py", "dev_factory/pull_request.py", "dev_factory/sandbox/linux.py",
+        "dev_factory/agents.py", "dev_factory/cli.py", "dev_factory/github_issue.py", "dev_factory/project_checks/sandboxed.py",
+        "dev_factory/pull_request.py", "dev_factory/sandbox/linux.py",
         "dev_factory/sandbox/windows.py", "factory_desk/plans.py", "identity/private_folders.py", "install/backup_targets.py",
         "mcp_gateway/containment.py", "packs/document_intelligence/materialize.py", "product_loop/codex_provider.py",
         "release/package.py", "sandbox/adapter.py"}

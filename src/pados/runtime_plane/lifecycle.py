@@ -28,6 +28,7 @@ from pados.exclusive_inference.config import ExclusiveConfig, ExclusiveError, Ru
 from pados.logging_config import get_logger
 from pados.providers.setup import ProviderSettings, ProvidersSetupStore, loopback_port
 from pados.runtime_plane.capacity import exclusive_session_active
+from pados.runtime_plane.process_start import process_start, same_process, start_or_none
 
 _LOG = get_logger("pados.runtime_plane.lifecycle")
 SCHEMA = "pados.started-runtimes.v1"
@@ -54,9 +55,8 @@ class Started:
 def _process(item: Started) -> psutil.Process | None:
     """The live process, or None when it is certainly gone. "Cannot tell" raises and is never treated as gone."""
     try:
-        process = psutil.Process(item.pid)
-        same = abs(process.create_time() - item.created) <= 0.01
-        return process if same and process.status() != psutil.STATUS_ZOMBIE else None
+        process = same_process(item.pid, item.created)
+        return process if process is not None and process.status() != psutil.STATUS_ZOMBIE else None
     except psutil.NoSuchProcess:
         return None
     except psutil.Error:
@@ -71,7 +71,7 @@ def _end_tree(process: psutil.Process) -> None:
     Not found: a program whose own parent came and went between two looks, or one that a server starts on POSIX while
     it handles the request to end. A model server does neither; programs that are not trusted run in the sandbox of
     ``dev_factory`` instead."""
-    family = {process.pid: process.create_time()}
+    family = {process.pid: process_start(process)}
     tree = [process, *_descendants(family)]
     if os.name == "posix":
         tree = _hold(tree, family)
@@ -113,16 +113,15 @@ def _alive(process: psutil.Process) -> bool:  # asked for few: on Windows the st
 
 def _descendants(family: dict[int, float]) -> list[psutil.Process]:
     """Every live program whose parent is in ``family``, which grows with it: parents that ended stay in it."""
-    everyone = list(psutil.process_iter(["ppid", "create_time"]))
+    everyone = {item: start for item in psutil.process_iter(["ppid"]) if (start := start_or_none(item)) is not None}
     found: dict[int, psutil.Process] = {}
     while True:
-        new = [item for item in everyone if item.pid not in family and item.info["create_time"] is not None
-               and item.info["ppid"] in family and item.info["create_time"] >= family[item.info["ppid"]]
-               and _alive(item)]
+        new = [item for item, start in everyone.items() if item.pid not in family and item.info["ppid"] in family
+               and start >= family[item.info["ppid"]] and _alive(item)]
         if not new:
             return list(found.values())
         found.update({item.pid: item for item in new})
-        family.update({item.pid: item.info["create_time"] for item in new})
+        family.update({item.pid: everyone[item] for item in new})
 
 
 def runtime_config(item: ProviderSettings) -> RuntimeConfig:
@@ -231,7 +230,7 @@ class RuntimeLifecycle:
     def _record(self, process: subprocess.Popen[bytes], provider_id: str, records: dict[str, Started], model: str) -> Started:
         """A server that cannot be recorded could never be stopped by PADOS, so it is ended at once."""
         try:
-            record = Started(process.pid, psutil.Process(process.pid).create_time(), datetime.now(UTC).isoformat(), model)
+            record = Started(process.pid, process_start(psutil.Process(process.pid)), datetime.now(UTC).isoformat(), model)
             self._save({**records, provider_id: record})
             return record
         except (OSError, psutil.Error):

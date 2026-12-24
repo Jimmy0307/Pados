@@ -26,13 +26,18 @@ from pados.execution.bounded_process import (
 )
 from pados.execution.rlimit_exec import runs_as_administrator
 from pados.project_knowledge.errors import KnowledgeError
-from pados.project_knowledge.formats import Format
+from pados.project_knowledge.formats import DXF, Format
 from pados.project_knowledge.parsers import MAX_UNITS
 from pados.project_knowledge.tools import OcrReader, OcrSettings, PageText, ToolError, load_tools
 from pados.project_knowledge.units import Unit
 from pados.work_kinds.cells import Cell, cells_source, checked_cells, checked_merged, checked_text, text_source
+from pados.work_kinds.records import checked_record
 
-PARSER_VERSION = "pados-knowledge-3"  # 3: merged cells, lengths of time, times of day in a workbook that counts from 1904
+# 3: merged cells, lengths of time, times of day in a workbook that counts from 1904
+PARSER_VERSION = "pados-knowledge-3"
+# The number of the record that the drawing reader makes (``pados.drawing/v3``). A drawing has a version of its own, so that a
+# new record asks nobody to import the tables and texts again whose reading stayed the same.
+DRAWING_PARSER_VERSION = "pados-drawing-3"
 PDF_PARSER_VERSION = "pypdf"  # the operator import writes the same value: the two are not told apart by it
 MIB = 1024 * 1024
 BUDGET = ProcessBudget(wall_seconds=60.0, cpu_seconds=30, memory_bytes=1024 * MIB, max_input_bytes=50 * MIB,
@@ -98,6 +103,8 @@ def _source(kind: Any, value: Any) -> Any:
     if value is None or kind == "lines" and isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 10**8:
         return value
     try:
+        if kind == "drawing":
+            return checked_record(value, _storable)
         if kind == "cells" and isinstance(value, dict) and "lines" in value:
             lines, separator, certain = checked_text(value)
             return text_source(_storable(lines), separator, certain)
@@ -121,10 +128,15 @@ def _units(rows: Any) -> tuple[Unit, ...]:
     return tuple(units)
 
 
+def parser_version(media_type: str) -> str:
+    """What the reader of this format writes today. Cells, lines and records of another version are not given to a tool."""
+    return DRAWING_PARSER_VERSION if media_type == DXF else PARSER_VERSION
+
+
 def _document(item: Format, data: bytes) -> Extraction:
     reply = _worker_reply(item, data)
     title = reply.get("title")
-    return Extraction(_units(reply.get("units")), PARSER_VERSION, title if isinstance(title, str) else None,
+    return Extraction(_units(reply.get("units")), parser_version(item.media_type), title if isinstance(title, str) else None,
                       warnings=tuple(str(code)[:100] for code in reply.get("warnings", [])[:50]))
 
 

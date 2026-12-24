@@ -95,8 +95,27 @@ credential is used only when the operator credential policy allows it: a separat
  "machines": {"mach-<20 hex>": {"username": "<account>",
                                 "allowed_auth_refs": ["secretref://env/PADOS_MAC_KEY", "ssh-agent://default"],
                                 "allowed_agent_key_fingerprints": ["SHA256:<agent key>"],
-                                "agent_public_keys": ["ssh-ed25519 AAAA... <comment>"]}}}
+                                "agent_public_keys": ["ssh-ed25519 AAAA... <comment>"],
+                                "host": "<address>", "port": 22, "host_key_fingerprint": "SHA256:<host key>"}}}
 ```
+
+`pados machine allow NAME` writes such a rule, so nobody has to write the file by hand. It shows the machine, address, host key
+fingerprint, account, credential reference and what is allowed, and asks for typed words at a real terminal. There is no
+option that skips this, and no page, tool or work kind reaches the code. The rule holds only for the machine as shown:
+
+| What changed later | Answer |
+|---|---|
+| Address or port | `CREDENTIAL_POLICY_MACHINE_CHANGED` |
+| Account | `CREDENTIAL_POLICY_USERNAME_MISMATCH` |
+| Credential reference | `CREDENTIAL_POLICY_REF_NOT_ALLOWED` |
+| Host key (a new key is a new `machine_id`) | `CREDENTIAL_POLICY_NO_RULE` |
+
+It replaces an older rule of the same machine, which it shows first, and leaves every other rule as it is. A policy file that cannot be
+read is not changed. For `ssh-agent` it needs `--public-key KEY.pub`, the public key of the one agent key PADOS may use; a file
+that does not end in `.pub` is not opened. `pados machine disallow NAME` takes the rule away again, also by `machine_id` after the machine
+was removed. A program that runs as you can still write your files; this protects from mistakes and from what PADOS itself
+runs, not from that. A rule that you wrote by hand may leave out `host`, `port` and `host_key_fingerprint` (all three, never one);
+it then counts for the `machine_id` at any address, as before. A PADOS older than this change refuses a policy with these fields.
 
 A reference is resolved only if the policy allows it for that `machine_id` **and** login `username`
 (`CREDENTIAL_POLICY_NO_RULE`, `CREDENTIAL_POLICY_USERNAME_MISMATCH`, `CREDENTIAL_POLICY_REF_NOT_ALLOWED`).
@@ -195,6 +214,9 @@ both are `AUTH_REQUIRED`, never `ONLINE`. stderr (server-influenced, e.g. an SSH
 `PRIVILEGED_OPERATION` behind a grant. Output is mapped to local codes and never stored. Tests never run SSH.
 
 ## 7. Privileged operations and break-glass
+
+> **Not offered to a person.** This part is tested code without a command. See
+> [the list of such modules](../architecture/UNREACHED_MODULES.md).
 
 `TERMINAL`, `SHELL`, `ADMIN` and `FILE_TRANSFER` are `PRIVILEGED_OPERATION`s (`CONNECTION_TEST` and `STATUS`
 are ordinary). An ordinary Remote Operations session (`pados.remote.auth.RemoteSession`, or its
@@ -316,15 +338,16 @@ client that honours `PermitLocalCommand` with `-N` (otherwise the result fails c
 ## Operator commands
 
 In an installation the inventory is `PADOS_HOME/data/local/machines.json` unless you set another one. In a checkout,
-set `PADOS_MACHINES_CONFIG` to the inventory file (owner-only), write the credential policy next to it (or pass
-`--credential-policy`), then:
+set `PADOS_MACHINES_CONFIG` to the inventory file (owner-only). `--credential-policy` names another place for the policy. Then:
 
 ```bash
 pados machine add --name Mac --host 192.168.x.x --user <account> --auth ssh-agent \
   --platform MACOS --role HERDR_MACHINE --fingerprint SHA256:<compare out of band>
 pados machine list [--json]
 pados machine show Mac          # same freshness projection: STALE (last known ...) when old
+pados machine allow Mac --public-key KEY.pub   # shows what is allowed; you type the confirmation (ssh-key: without --public-key)
 pados machine test Mac          # ssh -N: pinned host key, no session, no remote command, no password
+pados machine disallow Mac      # takes the permission back; the machine stays registered
 pados machine remove Mac
 ```
 

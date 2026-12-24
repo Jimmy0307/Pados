@@ -21,6 +21,7 @@ from pados.config import Settings, lane_revisions_accepted
 from pados.control import service as control_service
 from pados.db import check_database, get_engine
 from pados.memory.retrieval import RetrievalRequest, search_memory
+from pados.project_knowledge.indexing import installed_embedding
 from pados.runtime_plane.tokens import estimate_tokens
 from pados.web import WEB_VERSION
 
@@ -290,6 +291,7 @@ def system_info(settings: Settings) -> dict[str, Any]:
     root = Path.cwd().resolve()
     usage = shutil.disk_usage(str(root))
     health_payload = health(settings)
+    embedding = installed_embedding()
     migration = health_payload["migration"]
     return {
         "status": "ok",
@@ -307,7 +309,7 @@ def system_info(settings: Settings) -> dict[str, Any]:
         "environment_readiness": "OK",
         "configured_providers": {
             "chat": settings.chat_provider,
-            "embedding": settings.embed_provider,
+            "embedding": embedding["model"] if embedding["installed"] else "",
         },
         "local_model_availability": "UNKNOWN",
         "disk_usage": {

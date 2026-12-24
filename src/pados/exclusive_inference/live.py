@@ -6,19 +6,18 @@ the server was verified as ready. Everything else is no model, so that a startin
 """
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from pados.exclusive_inference.config import ExclusiveError
 from pados.exclusive_inference.control import Served, StateStore, owner_alive, server_alive
-from pados.install.home import resolve_home
+from pados.install.home import own_folder
 
 SMALL, LARGE = "small", "large"
 
 
 def session_store() -> StateStore:
-    """The session record of this machine account."""
-    return StateStore(resolve_home(os.environ) / "exclusive-inference")
+    """The session record of this installation, or of this checkout."""
+    return StateStore(own_folder("exclusive-inference"))
 
 
 def running_model() -> Served | None:

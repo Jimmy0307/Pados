@@ -8,15 +8,18 @@ raw bytes so an evidence capture can archive them next to their SHA-256 recorded
 from __future__ import annotations
 
 import hashlib
+import os
 import re
-import shutil
 import subprocess
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
+from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from pados.operability.host_program import find_program, host_environment
 
 MAX_PROBE_OUTPUT_BYTES = 256 * 1024
 DEFAULT_PROBE_TIMEOUT_SECONDS = 10.0
@@ -94,13 +97,13 @@ def run_command(argv: Sequence[str], timeout: float) -> CommandResult:
     """Run a constant argv without a shell. The executable is resolved on PATH; stderr is discarded."""
     if not argv or any(not isinstance(part, str) or "\x00" in part for part in argv):
         raise ValueError("PROBE_ARGV_INVALID")
-    executable = shutil.which(argv[0])
+    executable = argv[0] if Path(argv[0]).is_absolute() else find_program(argv[0])
     if executable is None:
         raise CommandNotFound(argv[0])
     try:
         completed = subprocess.run(  # noqa: S603 - fixed argv, shell=False, resolved executable
             [executable, *argv[1:]], shell=False, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, timeout=timeout, check=False)
+            stderr=subprocess.DEVNULL, timeout=timeout, check=False, env=host_environment(os.environ))
     except subprocess.TimeoutExpired:
         raise CommandTimedOut(argv[0]) from None
     except OSError:

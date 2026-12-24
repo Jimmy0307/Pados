@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// How memories are searched right now: with the local model or by their words only, and why. The model reads new texts when
-// the person asks for it, a few in each request, so the button can go on where it stopped.
+// How memories are searched right now: with the local model or by their words only, and why. The server lets the
+// model read new texts by itself; the button does it at once, a few in each request, and goes on where it stopped.
 import { useState, type ReactElement } from "react";
-import { useT } from "./i18n";
+import { useT, type Translate } from "./i18n";
 import { labelled } from "./knowledge-view";
 import { indexMemories, type MemorySearch } from "./memory-api";
 import { useAction, WorkFailed, type Access } from "./work-ui";
+
+export type MemoryWay = { mode: "HYBRID" | "KEYWORD"; reason: string | null };
+
+/** How the memories of a search or of a step were looked for, in words. */
+export const memoryWay = (t: Translate, way: MemoryWay): string =>
+  [t(`library.memory.way.${way.mode}`), way.reason ? labelled("knowledge.meaning.state", way.reason, t) : ""].filter(Boolean).join(" ");
 
 type Props = Access & { projectId: string; search: MemorySearch; onIndexed: () => void };
 

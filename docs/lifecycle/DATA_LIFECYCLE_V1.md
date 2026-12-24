@@ -13,7 +13,7 @@ operator calls `apply_purge` with the exact hash of a plan they reviewed.
 | `pados.lifecycle.purge` | `plan_purge` (dry run, plan hash) and `apply_purge` (hash-approved, re-validated) |
 | `pados.lifecycle.tombstones` | Append-only, hash-chained, two-phase tombstones for purged rejected payloads |
 | `pados.lifecycle.rejection` | `RejectionAuthority` port and the read-only, conservative proof-DB implementation |
-| `pados.lifecycle.propagation` | Delete/revoke propagation plan built on `LineageGraph.plan_revocation` |
+| `pados.lifecycle.propagation` | Delete/revoke propagation plan built on `LineageGraph.plan_revocation`. **Not in use**, see below |
 | `pados.lifecycle.inventory` | Inventory of existing persistence points and their minimization findings |
 | `pados.lifecycle.tables` | Map from DB table to category and data kind (accounting only) |
 | `pados.lifecycle.fswalk` | Descriptor-pinned, no-follow, budgeted filesystem access (shared by accounting and purge) |
@@ -385,13 +385,21 @@ That is not part of V1.
   the object between the final authority check and the unlink is not detected. Rollbacks never
   clobber a re-published object (N01). A complete fix needs acceptance to refuse objects that have
   a `.purge-pending` sibling, or to take the same lock. That lives in `pados.state_proof` and is
-  outside Lifecycle.
+  outside Lifecycle. The command `pados storage delete-records` closes the window on its own side: it calls
+  `apply_purge(set_aside_only=True)`, waits for the writers, and finishes with `recover_pending`. What remains is in
+  [RETENTION_MATRIX.md](RETENTION_MATRIX.md).
 - **ACCEPTED_RISK: unprotected chain head (F08).** Chain verification rejects corrupt or forged
   entries, but an attacker who can rewrite the whole ledger can recompute a consistent chain. The
   recommendation is an external anchor for the chain head (for example, the latest `entry_hash`
   recorded in the semantic audit chain or a signed checkpoint). Not in V1.
 
 ## Delete / revoke propagation
+
+**Not in use.** No page, command, server route or worker of PADOS calls this module; only its tests do (see
+[UNREACHED_MODULES.md](../architecture/UNREACHED_MODULES.md)). It is a tested contract for later. What happens today when a person
+removes a document from a project is described in [KNOWLEDGE_BASE.md](../product/KNOWLEDGE_BASE.md): its text, its parts and
+their vectors go when no project uses them. Reports, chat answers, memories, exported notes and backups that repeat its text are
+not found and not changed.
 
 `plan_propagation(graph, source_id, reason=...)` calls `LineageGraph.plan_revocation`; it does not
 duplicate the graph. It walks these stages, each with a status:

@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from pados.compute_node.gateway_contract import load_gateway_contract
+from pados.runtime_plane.process_start import process_start
 from pados.exclusive_inference import control, view
 from pados.exclusive_inference.config import CONFIG_SCHEMA
 from pados.exclusive_inference.inventory import ProcessFact
@@ -123,7 +124,7 @@ def test_the_session_states(world: World, monkeypatch: pytest.MonkeyPatch) -> No
     store = session_store()
     store.directory.mkdir(parents=True, exist_ok=True)
     served = control.Served("http://127.0.0.1:18080", "tiny.gguf", str(world.folder / "tiny.gguf"), 8192)
-    created = control.psutil.Process(os.getpid()).create_time()
+    created = process_start(control.psutil.Process(os.getpid()))
     me = control.SessionState(session_id="s1", owner_pid=os.getpid(), owner_created=created, started_at="2026-12-24T00:00:00Z",
                               paused=(), server_pid=os.getpid(), server_created=created, served=served)
     store.save(me)

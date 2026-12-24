@@ -148,7 +148,7 @@ test("models show the exact next step at the terminal, and only a started server
   await openCenter(page, backend, async (target) => {
     await target.route("**/control/models", (route) => route.fulfill({ json: { models: [row], authorizations: { status: "OK", registrations: [] },
       runtimes: { cpp: { managed: true, state: "RUNNING", started_at: 1, model: "tiny.gguf" }, own: { managed: false, state: null, started_at: null, model: null } } } }));
-    await target.route("**/control/workers", (route) => route.fulfill({ json: { workers: [{ worker_type: "CODEX_CLI", availability: "AUTH_REQUIRED", version: "1.2", reason: "" }] } }));
+    await target.route("**/control/workers", (route) => route.fulfill({ json: { workers: [], development_programs: [{ worker_type: "CODEX_CLI", display_name: "Codex", availability: "AUTH_REQUIRED", version: "1.2", reason: "", used_by: "DEVELOPMENT_FACTORY" }] } }));
   });
   await nav(page, "模型管理").click();
   await useToken(page);

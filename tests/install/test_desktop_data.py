@@ -12,10 +12,13 @@ from typing import Any
 import pytest
 
 from pados.connectivity.storage import store_lock
-from pados.install import credentials, desktop, desktop_data, home_marker, lifecycle_lock
-from pados.install.credentials import FileStore
+from pados.enterprise import key_store
+from pados.enterprise.key_store import DATABASE, InstallationSecrets, KeyStore, KeyStoreError
+from pados.enterprise.secrets import SecretValue
+from pados.install import desktop, desktop_data, home_marker, lifecycle_lock
 from pados.install.desktop import DesktopError, Program
 from pados.install.home import config_file, ensure_layout
+from tests.install.memory_keys import MemoryKeys, use_memory
 
 UP = {"endpoint": "http://127.0.0.1:8088"}
 ADDRESS = desktop.Address.of(UP)
@@ -49,7 +52,7 @@ def _program(folder: Path, home: Path) -> Scripted:
 def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Scripted:
     CALLS.clear()
     ANSWERS.clear()
-    monkeypatch.setattr(credentials, "store_for", lambda home: FileStore(home))
+    use_memory(monkeypatch)
     return _program(tmp_path / "program", tmp_path / "home")
 
 
@@ -143,20 +146,79 @@ def test_a_link_is_removed_and_its_target_stays(program: Scripted, tmp_path: Pat
 
 
 def test_a_folder_that_cannot_be_reached_is_not_called_deleted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    store = FileStore(tmp_path / "store")
-    monkeypatch.setattr(credentials, "store_for", lambda home: store)
-    store.set(credentials.DATABASE, "a password")
+    use_memory(monkeypatch)
     away = _program(tmp_path / "first", tmp_path / "disk" / "home")
+    InstallationSecrets(away.home()).set(DATABASE, "a password")
     assert desktop.cmd_delete_data(away, YES) == {"status": "NOT_REACHABLE", "home": str(away.home())}
-    assert store.names(), "a disk that comes back finds its password"
+    assert InstallationSecrets(away.home()).get(DATABASE), "a disk that comes back finds its password"
     if os.name == "nt":
         letter = next(f"{item}:" for item in "QXYZWVU" if not Path(f"{item}:/").exists())
         assert not desktop_data.reachable(Path(f"{letter}/PADOS")) and not desktop_data.reachable(Path(r"\\localhost\no-such-share\PADOS"))
     near = _program(tmp_path / "second", tmp_path / "home")
     near.home().mkdir()
-    assert desktop.cmd_delete_data(near, YES)["status"] == "DELETED" and not store.names(), "an empty folder: the credentials go"
-    near.home().rmdir()
+    InstallationSecrets(near.home()).set(DATABASE, "a password")
     assert desktop.cmd_delete_data(near, YES)["status"] == "DELETED"
+    assert InstallationSecrets(near.home()).get(DATABASE) is None, "an empty folder: the keys go"
+    assert InstallationSecrets(away.home()).get(DATABASE), "and those of another installation stay"
+    near.home().rmdir()
+    InstallationSecrets(near.home()).set(DATABASE, "a password")
+    assert desktop.cmd_delete_data(near, YES) == {"status": "NOT_FOUND", "home": str(near.home())}
+    assert InstallationSecrets(near.home()).get(DATABASE), "perhaps it was moved or renamed, and comes back"
+
+
+def test_an_empty_folder_of_another_installation_keeps_its_keys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An empty folder names no installation, so Windows is asked for the others."""
+    use_memory(monkeypatch)
+    one, other = _program(tmp_path / "first", tmp_path / "home"), _program(tmp_path / "second", tmp_path / "home")
+    one.home().mkdir()
+    InstallationSecrets(one.home()).set(DATABASE, "a password")
+    monkeypatch.setattr(desktop, "_programs_that_windows_lists", lambda: [one.root, other.root, tmp_path / "gone"])
+    answer = desktop.cmd_delete_data(one, YES)
+    assert (answer["status"], answer["code"], answer["others"]) == ("KEPT", "DATA_USED_BY_ANOTHER_INSTALLATION", [str(other.root)])
+    assert InstallationSecrets(one.home()).get(DATABASE)
+    monkeypatch.setattr(desktop, "_programs_that_windows_lists", lambda: [one.root])
+    assert desktop.cmd_delete_data(one, YES)["status"] == "DELETED" and InstallationSecrets(one.home()).get(DATABASE) is None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the list of installed programs of Windows")
+def test_the_list_of_windows_is_only_read() -> None:
+    assert all(isinstance(folder, Path) for folder in desktop._programs_that_windows_lists())
+
+
+def _with_keys(home: Path) -> MemoryKeys:
+    InstallationSecrets(home).set(DATABASE, "a password")
+    kept = key_store._backend(home)
+    assert isinstance(kept, MemoryKeys)
+    KeyStore(kept).save("ACME_API_KEY", SecretValue("a-synthetic-key"), "https://api.example.com")
+    return kept
+
+
+def test_the_keys_of_model_services_go_with_the_data_and_stay_with_it(program: Scripted, tmp_path: Path) -> None:
+    home = _made(program.home())
+    kept = _with_keys(home)
+    other = _program(tmp_path / "second", home)
+    for item in (program, other):
+        home_marker.register(home, item.root)
+    assert desktop.cmd_delete_data(program, YES)["status"] == "KEPT" and len(kept.kept) == 2
+    other.starter().unlink()
+    assert desktop.cmd_delete_data(program, YES)["status"] == "DELETED" and not kept.kept
+
+
+@pytest.mark.parametrize(("code", "deleted"), [("KEY_STORE_NO_SECRET_SERVICE", True), ("KEY_STORE_NOT_ON_THIS_SYSTEM", True),
+                                               ("KEY_STORE_NOT_AVAILABLE", False)])
+def test_no_key_store_is_nothing_to_delete_but_a_closed_one_is_a_failure(program: Scripted, monkeypatch: pytest.MonkeyPatch, code: str,
+                                                                         deleted: bool) -> None:
+    def closed(*_scope: object) -> None:
+        raise KeyStoreError(code)
+
+    home = _made(program.home())
+    monkeypatch.setattr(key_store, "backend", closed)
+    if deleted:
+        assert desktop.cmd_delete_data(program, YES)["status"] == "DELETED"
+    else:
+        with pytest.raises(KeyStoreError):
+            desktop.cmd_delete_data(program, YES)
+        assert home_marker.read(home) is not None, "so that it can be tried again"
 
 
 def test_data_that_another_installation_uses_is_not_deleted(program: Scripted, tmp_path: Path) -> None:
@@ -195,7 +257,7 @@ def test_python_and_node_take_the_same_lock(program: Scripted, monkeypatch: pyte
 
 
 def test_the_exit_code_tells_an_answer_from_a_program_that_cannot_run() -> None:
-    assert desktop.EXIT_CODES == {"KEPT": 3, "FAILED": 4, "NOT_REACHABLE": 5}
+    assert desktop.EXIT_CODES == {"KEPT": 3, "FAILED": 4, "NOT_REACHABLE": 5, "NOT_FOUND": 6}
 
 
 def test_local_models_that_were_there_first_are_no_obstacle_and_are_never_deleted(tmp_path: Path) -> None:

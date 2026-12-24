@@ -7,7 +7,7 @@ our own data directory.
 
 * The database role ``pados`` owns the PADOS databases and is no superuser. The superuser ``postgres`` cannot sign in at
   all: ``pg_hba.conf`` names only ``pados``.
-* The password is random and is kept by the operating system (``pados.install.credentials``). If it is lost (another
+* The password is random and is kept by the operating system (``pados.enterprise.key_store``). If it is lost (another
   computer, another Windows account, a reset Windows password) a new one is set in single-user mode, which only the
   owner of the data directory can start. The data stays.
 * After a crash or a power failure PostgreSQL repairs itself from its log at the next start.
@@ -33,9 +33,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from pados.enterprise.key_store import DATABASE, InstallationSecrets
 from pados.identity.fs_security import create_private_file, make_private_directory
-from pados.install import credentials
-from pados.install.credentials import CredentialStore
+from pados.install.envfile import OS_STORE_REF
 from pados.lifecycle.atomic_replace import replace_with_retry
 
 COMPONENT_VARIABLE = "PADOS_POSTGRES_DIR"
@@ -44,7 +44,7 @@ MANIFEST = "component.json"
 ROLE = "pados"
 HOST = "127.0.0.1"
 AUTHENTICATION = "scram-sha-256"  # the only one our server asks for; another program on the port may ask for the password itself
-PASSWORD_REF = credentials.REF_PREFIX + credentials.DATABASE
+PASSWORD_REF = OS_STORE_REF
 _SECONDS = 120
 _SCRAM_ROUNDS = 4096
 _REPAIR_SECONDS = 600
@@ -224,7 +224,7 @@ class Cluster:
                 raise PostgresError("POSTGRES_NOT_STARTED", type(error).__name__) from None
 
     # -- making one -----------------------------------------------------------------------------------------------
-    def create(self, store: CredentialStore, port: int) -> None:
+    def create(self, store: InstallationSecrets, port: int) -> None:
         """A new cluster, complete or not at all: it is made beside its place and moved there at the end."""
         older = sorted(path.name for path in self.data.parent.glob("[0-9]*") if (path / "PG_VERSION").is_file())
         if older:
@@ -232,7 +232,7 @@ class Cluster:
         self.data.parent.mkdir(parents=True, exist_ok=True)
         self._remove_unfinished()
         staging = self.data.parent / f"new-{secrets.token_hex(4)}"
-        superuser = credentials.new_secret()  # used for the next seconds only and never stored
+        superuser = secrets.token_urlsafe(32)  # used for the next seconds only and never stored
         secret_file = staging.with_name(staging.name + ".key")
         try:
             # For the account itself, whatever the folder above allows. PostgreSQL gives up the rights of an administrator before it opens
@@ -240,10 +240,11 @@ class Cluster:
             make_private_directory(staging)
             with os.fdopen(create_private_file(secret_file), "w", encoding="ascii") as handle:
                 handle.write(superuser + "\n")
-            if self._run("initdb", ["-D", usable_path(staging.parent) + os.sep + staging.name, "-U", "postgres", "-A", "scram-sha-256",
-                                    "--pwfile", usable_path(secret_file), "-E", "SQL_ASCII", "--locale=C",
-                                    "--data-checksums"]) != 0:
-                raise PostgresError("POSTGRES_NOT_CREATED", self._tail())
+            status = self._run("initdb", ["-D", usable_path(staging.parent) + os.sep + staging.name, "-U", "postgres", "-A", "scram-sha-256",
+                                          "--pwfile", usable_path(secret_file), "-E", "SQL_ASCII", "--locale=C", "--data-checksums"])
+            if status != 0:
+                # Windows can end it before its first word: when it has given up the rights of an administrator and may not read its files.
+                raise PostgresError("POSTGRES_NOT_CREATED", f"{self._tail()}\ninitdb ended with 0x{status & 0xFFFFFFFF:X}".strip())
         except BaseException:
             shutil.rmtree(staging, ignore_errors=True)
             raise
@@ -272,11 +273,11 @@ class Cluster:
             else:
                 path.unlink(missing_ok=True)
 
-    def _make_role(self, directory: Path, store: CredentialStore, superuser: str, port: int) -> None:
+    def _make_role(self, directory: Path, store: InstallationSecrets, superuser: str, port: int) -> None:
         import psycopg
         from psycopg import sql
 
-        password = credentials.new_secret()
+        password = secrets.token_urlsafe(32)
         self._start(directory, port)
         try:
             for database, statements in (("postgres", _UTF8_TEMPLATES), ("template1", _UTF8_MAINTENANCE)):
@@ -291,7 +292,7 @@ class Cluster:
         except psycopg.Error as error:
             raise PostgresError("POSTGRES_NOT_CREATED", f"{type(error).__name__} {error.sqlstate or ''}".strip()) from None
         self._stop(directory, "fast")
-        store.set(credentials.DATABASE, password)
+        store.set(DATABASE, password)
 
     # -- running it ----------------------------------------------------------------------------------------------
     def _start(self, directory: Path, port: int) -> None:
@@ -385,12 +386,12 @@ class Cluster:
                 return False
             raise PostgresError("POSTGRES_NOT_ANSWERING") from None
 
-    def rotate_password(self, store: CredentialStore, port: int, current: str) -> None:
+    def rotate_password(self, store: InstallationSecrets, port: int, current: str) -> None:
         """A new password. It is stored after the server has it: a loss in between is repaired at the next start."""
         import psycopg
         from psycopg import sql
 
-        password = credentials.new_secret()
+        password = secrets.token_urlsafe(32)
         try:
             with psycopg.connect(host=HOST, port=port, user=ROLE, password=current, dbname="postgres", autocommit=True,
                                  connect_timeout=10, require_auth=AUTHENTICATION) as connection:
@@ -398,14 +399,14 @@ class Cluster:
                                                                               sql.Literal(scram_verifier(password))))
         except psycopg.Error:
             raise PostgresError("POSTGRES_PASSWORD_NOT_CHANGED") from None
-        store.set(credentials.DATABASE, password)
+        store.set(DATABASE, password)
 
-    def reset_password(self, store: CredentialStore) -> None:
+    def reset_password(self, store: InstallationSecrets) -> None:
         """For a lost password: single-user mode, while the server is stopped. Windows allows it only to an account
         that does not run with administrator rights at this moment."""
         if self.process() is not None:
             raise PostgresError("POSTGRES_RUNNING")
-        password = credentials.new_secret()
+        password = secrets.token_urlsafe(32)
         statement = f"ALTER ROLE \"{ROLE}\" PASSWORD '{scram_verifier(password)}';\n"  # base64 and digits only
         log = self.home / "logs" / "postgres-setup.log"
         before = log.stat().st_size if log.is_file() else 0
@@ -416,7 +417,7 @@ class Cluster:
             raise PostgresError("POSTGRES_NEEDS_NORMAL_RIGHTS")
         if status != 0 or "ERROR:" in written or "FATAL:" in written:
             raise PostgresError("POSTGRES_PASSWORD_NOT_CHANGED")
-        store.set(credentials.DATABASE, password)
+        store.set(DATABASE, password)
 
 
 def cluster(home: Path) -> Cluster:

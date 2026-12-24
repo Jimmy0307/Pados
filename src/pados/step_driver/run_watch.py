@@ -29,8 +29,8 @@ from pados.step_driver.slots import Slots
 _LOG = get_logger("pados.step_driver")
 CHECK_SECONDS = 0.25
 CANCEL_WAIT_MS = 5000
-# Of the home computer, in this process. A pause that waits for its step has no place among the cancels.
-_HOME_CANCELS, _HOME_PAUSES = Slots(8), Slots(8)
+# Of the home computer, in this process. A pause or a resume that waits has no place among the cancels.
+_HOME_CANCELS, _HOME_PAUSES, _HOME_RESUMES = Slots(8), Slots(8), Slots(8)
 SessionFactory = Callable[[Any], Any]
 
 _ASKED = text("""
@@ -151,3 +151,10 @@ def pause_run(settings: Any, loop_id: str, *, session_factory: SessionFactory, e
     del engine  # the same call as ``cancel_run``; a pause needs no connection beside its session
     with _HOME_PAUSES.one(loop_id), session_factory(settings) as session:
         return loop_service.pause_loop(session, loop_id)
+
+
+def resume_run(settings: Any, loop_id: str, *, session_factory: SessionFactory, engine: Engine | None = None) -> dict[str, Any]:
+    """The existing governed resume. It waits for the row of the run, so only a few may wait at a time."""
+    del engine  # the same call as ``cancel_run``
+    with _HOME_RESUMES.one(loop_id), session_factory(settings) as session:
+        return loop_service.resume_loop(session, loop_id)

@@ -15,7 +15,7 @@ import subprocess
 import sys
 import urllib.request
 import webbrowser
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -23,7 +23,9 @@ from typing import Any, NamedTuple
 import psutil  # type: ignore[import-untyped]
 
 from pados.connectivity.storage import StoreLockTimeout, store_lock
-from pados.install import control_token, credentials, desktop_data, desktop_texts, home_marker, local_postgres
+from pados.enterprise.key_store import KeyStoreError
+from pados.identity.private_folders import FolderOfAdministrators
+from pados.install import control_token, desktop_data, desktop_texts, home_marker, local_postgres
 from pados.install.config_edit import update_config
 from pados.install.desktop_page import ProgressPage
 from pados.install.envfile import ConfigFileError, read_config
@@ -37,10 +39,11 @@ ORIGINS_KEY = "PADOS_IDENTITY_ALLOWED_ORIGINS"
 _COMMAND_SECONDS = 5 * 3600  # a backup before an update can take long
 _OTHER_START_SECONDS = 900.0
 _STOP_SECONDS = 30.0
+_LIST_OF_PROGRAMS = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
 _NEVER_FINISHED = frozenset({"DATABASE_MISSING", "MIGRATIONS_PENDING"})
 # 1 stays for a program that could not run at all: the uninstaller must tell the two apart (packages/installer/pados.nsi).
 _LAUNCHER_EVENT, _EVENT_MODIFY_STATE = "PADOS_LAUNCHER_EVENT", 0x0002
-EXIT_CODES = {"KEPT": 3, "FAILED": 4, "NOT_REACHABLE": 5}
+EXIT_CODES = {"KEPT": 3, "FAILED": 4, "NOT_REACHABLE": 5, "NOT_FOUND": 6}
 Step = Callable[[str], None]
 
 
@@ -228,9 +231,18 @@ def page_address(address: Address, home: Path) -> str:
     return f"{address.page}#pair={code}"
 
 
+def open_folders(home: Path) -> None:
+    """Before anything uses the data: PADOS as administrator repairs folders that only administrators can open, and PADOS without
+    these rights says that they are there."""
+    closed = desktop_data.open_folders(home)
+    if closed:
+        raise DesktopError(FolderOfAdministrators.code, ", ".join(map(str, closed[:5])))
+
+
 def bring_up(program: Program, home: Path, step: Step, ask: Callable[[str], bool]) -> tuple[Address, str | None]:
     """Everything between the click and the running program: (address, code of an update that did not work)."""
     try:
+        open_folders(home)
         home_marker.claim(home)
         with store_lock(home / "state" / "desktop", timeout=_OTHER_START_SECONDS):
             problem = None
@@ -277,7 +289,7 @@ def cmd_open(program: Program, options: argparse.Namespace) -> dict[str, Any]:
         try:
             address, problem = bring_up(program, home, page.step, ask)
             page.finish(page_address(address, home), problem)
-        except (DesktopError, ConfigFileError, credentials.CredentialError, ValueError, OSError) as error:
+        except (DesktopError, ConfigFileError, KeyStoreError, ValueError, OSError) as error:
             code = getattr(error, "code", type(error).__name__)
             page.fail(str(code), getattr(error, "detail", ""), str(home / "logs"))
             return {"status": "FAILED", "code": str(code)}
@@ -287,6 +299,7 @@ def cmd_open(program: Program, options: argparse.Namespace) -> dict[str, Any]:
 def cmd_start(program: Program, options: argparse.Namespace) -> dict[str, Any]:
     """At sign-in: no page and no question. Before the first setup, or with an update waiting, nothing is started."""
     home = program.home()
+    open_folders(home)
     if not config_file(home).is_file() or update_waits(program, home):
         return {"status": "WAITS_FOR_THE_OWNER"}
     return {"status": "RUNNING", "address": bring_up(program, home, lambda _: None, lambda _: False)[0].page}
@@ -320,10 +333,24 @@ def cmd_stop(program: Program, options: argparse.Namespace) -> dict[str, Any]:
     return {"status": "STOPPED"}
 
 
+def _programs_that_windows_lists() -> list[Path]:
+    """The folders of the programs that this account installed. Only read."""
+    if sys.platform != "win32":
+        return []
+    import winreg
+
+    folders: list[Path] = []
+    with contextlib.suppress(FileNotFoundError), winreg.OpenKey(winreg.HKEY_CURRENT_USER, _LIST_OF_PROGRAMS) as programs:
+        for index in range(winreg.QueryInfoKey(programs)[0]):
+            with contextlib.suppress(OSError), winreg.OpenKey(programs, winreg.EnumKey(programs, index)) as entry:
+                folders.append(Path(str(winreg.QueryValueEx(entry, "InstallLocation")[0])))
+    return folders
+
+
 def _still_used(program: Program, home: Path) -> list[str]:
-    """Other installations of this account that work with the same data."""
-    return [str(root) for root in home_marker.others(home, program.root)
-            if Program(root).starter().is_file() and Program(root).home() == home]
+    """Other installations of this account that work with the same data: those that the folder names, and those that Windows lists."""
+    found = {str(root): Program(root) for root in (*home_marker.others(home, program.root), *_programs_that_windows_lists())}
+    return [name for name, other in found.items() if other.root != program.root and other.starter().is_file() and other.home() == home]
 
 
 def cmd_delete_data(program: Program, options: argparse.Namespace) -> dict[str, Any]:
@@ -332,13 +359,16 @@ def cmd_delete_data(program: Program, options: argparse.Namespace) -> dict[str, 
     home = program.home()
     if not desktop_data.reachable(home):
         return {"status": "NOT_REACHABLE", "home": str(home)}
-    if not home.exists() or (home.is_dir() and not any(home.iterdir())):
-        desktop_data.forget_credentials(home)  # they are not in the folder
-        return {"status": "DELETED", "left": []}
+    if not home.exists():  # perhaps moved or renamed: its keys, which Windows keeps, stay
+        return {"status": "NOT_FOUND", "home": str(home)}
+    empty = home.is_dir() and not any(home.iterdir())
     marked = home_marker.read(home) is not None
-    others = _still_used(program, home) if marked else []
+    others = _still_used(program, home) if marked or empty else []
+    if empty and not others:
+        desktop_data.forget_keys(home)  # they are not in the folder
+        return {"status": "DELETED", "left": []}
     cmd_stop(program, options)  # also when the data stays: the program is removed next
-    if not marked:
+    if not marked and not empty:
         return {"status": "KEPT", "code": desktop_data.NotAPadosHome.code, "home": str(home)}
     if others:
         return {"status": "KEPT", "code": "DATA_USED_BY_ANOTHER_INSTALLATION", "others": others, "home": str(home)}
@@ -350,6 +380,16 @@ def cmd_delete_data(program: Program, options: argparse.Namespace) -> dict[str, 
 
 COMMANDS: Mapping[str, Callable[[Program, argparse.Namespace], dict[str, Any]]] = {
     "open": cmd_open, "start": cmd_start, "status": cmd_status, "stop": cmd_stop, "delete-data": cmd_delete_data}
+
+
+@contextlib.contextmanager
+def _named_when_closed(program: Program) -> Iterator[None]:
+    """"PermissionError" helps nobody, when a folder that only administrators can open is the reason."""
+    try:
+        yield
+    except PermissionError:
+        open_folders(program.home())
+        raise
 
 
 def _asker(options: argparse.Namespace) -> Callable[[str], bool]:
@@ -367,8 +407,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--quiet", action="store_true", help="show nothing")
     options = parser.parse_args(argv)
     try:
-        result = COMMANDS[options.command](this_program(), options)
-    except (DesktopError, ConfigFileError, credentials.CredentialError, LifecycleBusy, ValueError, OSError) as error:
+        program = this_program()
+        with _named_when_closed(program):
+            result = COMMANDS[options.command](program, options)
+    except (DesktopError, ConfigFileError, KeyStoreError, LifecycleBusy, ValueError, OSError) as error:
         result = {"status": "FAILED", "code": str(getattr(error, "code", type(error).__name__)), "detail": getattr(error, "detail", "")}
     if options.json:
         sys.stdout.write(json.dumps(result, sort_keys=True) + "\n")

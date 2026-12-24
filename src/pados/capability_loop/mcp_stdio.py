@@ -15,6 +15,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any, Protocol
 
 PROTOCOL_VERSION = "2025-06-18"
@@ -59,6 +60,8 @@ class StdioMcpClient:
         self._lock = threading.Lock()
 
     def start(self, *, timeout_seconds: float) -> dict[str, Any]:
+        if not Path(self._argv[0]).is_absolute():  # Windows would look in the current folder first
+            raise McpError("MCP_SPAWN_FAILED")
         try:
             self._process = subprocess.Popen(  # noqa: S603 - operator-configured argv, no shell
                 self._argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,

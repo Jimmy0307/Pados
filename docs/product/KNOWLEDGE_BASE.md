@@ -26,7 +26,8 @@ Make a backup before you migrate (`python -m pados.install backup`): see "Going 
 ### Search by meaning
 
 Keyword search always works. Search by meaning finds passages that say the same in other words, in Traditional Chinese and
-English, also across the two. It needs a model that is **not part of the package**. Install it on the computer that runs PADOS:
+English, also across the two. It needs a model that is **not part of the package**. Install it on the
+**Knowledge** page (with the control token) or on the computer that runs PADOS:
 
 ```
 pados model embedding status      what is installed, every file, its size, source and licence
@@ -53,8 +54,12 @@ loaded (about 54 MiB) stay in the folder until the next `remove` or `install`.
 - **In a script:** `--accept-licenses` answers the question. It means that you accept the licences shown.
 - **Place:** `PADOS_MODEL_ROOT`, otherwise `%LOCALAPPDATA%\pados\models` or `~/.local/share/pados/models`, with an inventory in
   `embedding.sbom.cdx.json`. Files are checked again before use; a changed file is not used.
-- After the installation restart PADOS. Documents that were imported before then need **Reindex** once.
-- The Knowledge page shows the state and the command. It cannot start the download: that needs a person at the computer.
+- After an installation with the command restart PADOS; after one on the page that is not needed. Documents that were
+  imported before then need **Reindex** once. Memories are read without a button.
+- **On the Knowledge page:** it shows every file with its size, source, licence and SHA-256, and the free space. **Download and
+  install** starts after you accept the licences. You see the progress and can cancel; what arrived is kept and used at the
+  next start. One download runs at a time, also with model downloads. If PADOS stops meanwhile, the page says so. As with
+  model downloads, only the control token starts or cancels one. A paired browser sees the state and gets the command.
 
 **Changing the model.** Every vector is stored with the name of its model, and a search compares only vectors of the current
 one, so models with different vector lengths can lie side by side and are never mixed. After a change, passages are found
@@ -85,6 +90,7 @@ Without it (`KNOWLEDGE_TOOLS_NOT_INSTALLED`), PDF text, Markdown, text, HTML, JS
 | Excel | `.xlsx` | 50 MiB | sheet and cell range |
 | CSV | `.csv` `.tsv` | 20 MiB | cell range |
 | JSON | `.json` | 10 MiB | JSON path |
+| DXF drawing | `.dxf` | 50 MiB | layer and handles |
 | PNG, JPEG, TIFF | `.png` `.jpg` `.jpeg` `.tif` `.tiff` | 25 MiB | page (needs OCR) |
 
 What is read, and what never happens:
@@ -102,6 +108,8 @@ What is read, and what never happens:
   with two sheets of the same name is refused. The text of a slide and its speaker notes are separate passages, so a quotation
   shows which of the two it comes from. Slide numbers, dates and footers are left out; text inside pictures, charts and
   diagrams is not read, and the import says so.
+- **DXF:** texts, attributes, overridden dimensions and the names of layers and blocks, from text and binary DXF. The import says what was not read, such as
+  3D solids and external references, and when the stated code page looks wrong. See `docs/packs/drawings/DRAWINGS_CAPABILITY_PACK_V1.md`.
 - **PDF:** the text layer. A page without text needs OCR. Encrypted files are refused.
 - **What is kept:** the text, not the file. Of Excel files also every cell with its row and column, and of CSV, text and
   Markdown the exact lines, so that a table or an Office file can be made without guessing. When an earlier PADOS imported the
@@ -110,7 +118,7 @@ What is read, and what never happens:
   what yours shows.
 - A file whose content is plainly another format is refused.
 
-Not supported: old Office files (`.doc`, `.ppt`, `.xls`), e-books, archives, audio and video.
+Not supported: DWG and STEP (save the drawing as DXF), old Office files (`.doc`, `.ppt`, `.xls`), e-books, archives, audio and video.
 
 ### Scans and pictures
 
@@ -144,7 +152,8 @@ NOT_LIVE_VALIDATED.**
 - The same bytes twice in one project: `KNOWLEDGE_ALREADY_IN_PROJECT`. New bytes for a document make a new version; old
   evidence keeps pointing at the old version and says that it is not the latest. Search reads the latest version.
 - **Search** joins a keyword ranking (BM25; two-character pairs for Chinese, Japanese and Korean) with a similarity
-  ranking, if its model is installed ("Search by meaning"). The reranker is in SHADOW and does not change the order.
+  ranking, if its model is installed ("Search by meaning"). The reranker is in SHADOW and does not change the order; it made the order worse when it
+  was measured ("Measured search quality").
 - **Long questions** are read to their end. Of many words, the 48 that occur in the fewest passages are used; words such
   as "please" or 「請問」 are dropped. The last sentence is also compared on its own, because people often tell the
   circumstances first. If words had to be left out, the page says so.
@@ -265,6 +274,8 @@ their staged copy under the artifact root.
 |---|---|
 | `KNOWLEDGE_NOT_CONFIGURED`, `KNOWLEDGE_UNAVAILABLE` | Migrate or start the database |
 | `KNOWLEDGE_FORMAT_UNSUPPORTED`, `KNOWLEDGE_CONTENT_MISMATCH` | Save the file in a supported format, with the right extension |
+| `KNOWLEDGE_DWG_NOT_READ`, `KNOWLEDGE_STEP_NOT_READ` | Save the drawing as DXF in the CAD program and import that file |
+| `KNOWLEDGE_DRAWING_TOO_COMPLEX` | Save the needed part of the drawing as a DXF of its own |
 | `KNOWLEDGE_FILE_TOO_LARGE`, `KNOWLEDGE_EXPANSION_LIMIT` | Split the file |
 | `KNOWLEDGE_FILE_MALFORMED`, `KNOWLEDGE_XML_REFUSED`, `KNOWLEDGE_ENCODING_UNSUPPORTED` | Open it in its program and save it again |
 | `KNOWLEDGE_FILE_CHANGED` | The file is not the one of the preview any more: compare the folder again |
@@ -362,7 +373,24 @@ circumstances, not to the question. A result is a passage to read, not a sign th
 Read these numbers with care. One author wrote the questions and chose the right documents, the Chinese documents are short
 and synthetic, and the groups are small: with 16 questions, one question is 0.06. Model and limit were chosen on the short
 sets, and the rule for the last sentence after the first result of the long ones, so the table is not an independent test
-of them. The reranker was not measured and stays in SHADOW.
+of them.
+
+**Ordering the results again** (`knowledge_rerank_benchmark.py`, 2026-12-24): the first 20 results, ordered again by similarity to
+the question with the installed model (arctic, int8). The set is public: the development part of
+[DRCD](https://github.com/DRCKnowledgeTeam/DRCD) (CC BY-SA 3.0, commit `b944790`), Traditional Chinese Wikipedia with questions that
+people wrote. 300 paragraphs, evenly over the file, each a document with its first question.
+
+| Order | Right document first | In the first 3 | In the first 5 | MRR@10 |
+|---|---|---|---|---|
+| Joined (what people get) | 0.947 | 0.993 | 0.993 | 0.968 |
+| Ordered again by similarity | 0.893 | 0.950 | 0.970 | 0.925 |
+
+Ordering again was better for 1 question, worse for 30 and the same for 269 (sign test: p < 0.001). **The reranker therefore stays in
+SHADOW**; only the owner can decide otherwise. What this does not show: the questions share words with their paragraph, which
+favours keywords; they are only Chinese; and the same model already made half of the joined order. A cross-encoder, a model made
+for ordering, was not measured, because PADOS cannot install one. To repeat it, download `DRCD_dev.json` yourself (the script
+checks its SHA-256; it is not part of PADOS), use an empty database, and run
+`python scripts/benchmarks/knowledge_rerank_benchmark.py --database-url <url> --set DRCD_dev.json --out <file.json>`.
 
 ## Checks
 

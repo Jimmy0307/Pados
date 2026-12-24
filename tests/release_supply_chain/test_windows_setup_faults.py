@@ -153,6 +153,7 @@ def test_a_folder_with_the_name_of_a_file_is_not_called_a_file_in_use(one: Insta
 
 GONE, PART, REST = "already been deleted|已依您的選擇刪除", "Only a part|只刪除了一部分", "earlier uninstallation|先前的解除安裝"
 NOTHING, AWAY, MISSING = "No data was deleted|沒有刪除任何資料", "could not be reached|無法存取資料", "does not exist|不存在。如果"
+KEYS, REST_AWAY = "keys that PADOS saved in Windows for it may still be|金鑰與密碼可能還在", "is not there now|現在不存在"
 SAFE, KEPT, DELETE = "data is not affected|資料沒有受到影響", "so the data is kept|因此資料會保留", "/DELETEDATA=yes"
 
 
@@ -241,15 +242,35 @@ def test_data_that_is_there_again_is_not_called_deleted(filled: Installation) ->
     assert code == 2 and re.search(SAFE, said) and not re.search(f"{REST}|{GONE}", said), said
 
 
-@pytest.mark.parametrize("how", ["away", "all"])
+@pytest.mark.parametrize("how", ["away", "all", "old"])
 def test_a_data_folder_that_is_not_there_is_not_called_deleted(filled: Installation, how: str) -> None:
     filled.home.rename(filled.home.with_name("renamed"))
     with _hold(filled, "LICENSE"):
         code, said = _delete(filled, how, DELETE)
         assert code == 2 and re.search(AWAY if how == "away" else MISSING, said) and not re.search(f"{GONE}|{PART}|{REST}", said), said
-        assert str(filled.home) in said
-    if how == "away":
-        assert _delete(filled, how, DELETE)[0] == 3 and not filled.registered()
+        assert str(filled.home) in said and (how == "away" or re.search(KEYS, said)), said
+    code, said = _delete(filled, how, DELETE)
+    assert code == 3 and not filled.registered() and (how == "away" or re.search(KEYS, said)), said
+
+
+@pytest.mark.parametrize("how", ["all", "old"])
+def test_the_rest_of_a_deletion_that_was_moved_away_is_not_called_deleted(filled: Installation, how: str) -> None:
+    assert _delete(filled, "part", DELETE)[0] == 2
+    filled.home.rename(filled.home.with_name("renamed"))
+    with _hold(filled, "LICENSE"):
+        code, said = _delete(filled, how, DELETE)
+        assert code == 2 and re.search(REST_AWAY, said) and re.search(KEYS, said) and not re.search(f"{GONE}|{SAFE}", said), said
+        code, said = _delete(filled, how)
+        assert code == 2 and re.search(REST_AWAY, said) and not re.search(GONE, said), "also the next one"
+    code, said = _delete(filled, "all", DELETE)
+    assert code == 3 and re.search(REST_AWAY, said) and not filled.registered(), said
+
+
+def test_an_empty_data_folder_loses_its_keys_and_that_is_said(filled: Installation) -> None:
+    shutil.rmtree(filled.home)
+    filled.home.mkdir()
+    code, said = _delete(filled, "empty", DELETE)
+    assert code == 0 and re.search("is empty|是空的", said) and not re.search(f"{GONE}|{KEYS}|{MISSING}", said), said
 
 
 def test_a_start_entry_that_cannot_be_read_stays_and_is_named(one: Installation) -> None:

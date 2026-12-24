@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Where every discovered local model stands on the way to being usable, and the exact next step.
 
-Four separate steps, none of which follows from another: discovered, measured, registered, authorized. The commands are
-shown, not run: measuring occupies the machine for minutes and authorizing is a person's decision at the terminal.
+Four separate steps, none of which follows from another: discovered, measured, registered, authorized. Measuring and
+registering can be started from the page (``pados.model_measurements``) or by the shown command; authorizing is a
+person's decision at the terminal and has only the command.
 """
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from pados.compute_node.device_registry import load_registry, registry_path
 from pados.config import Settings
 from pados.local_intelligence.benchmark import normalize_digest
 from pados.local_intelligence.declared_identity import DECLARED_FAMILIES, identity_basis
@@ -34,11 +36,30 @@ def reports(settings: Settings) -> list[dict[str, Any]]:
                 continue
             artifact = document["profile"]["artifact"]
             found.append({"path": _shown_path(path), "profile_id": str(document["profile_id"]), "built_at": document["built_at"],
+                          "model_ref": f"{artifact['runtime_family']}/{artifact['artifact_ref']}@{artifact['manifest_digest']}",
                           "kind": artifact["runtime_family"], "digest": artifact["manifest_digest"],
                           "runtime_version": document["profile"]["binding"]["runtime_version"]})
         except (OSError, ValueError, KeyError, TypeError):
             continue  # an unfinished or foreign directory is not a measurement
     return found
+
+
+def earlier_permission(settings: Settings, model_ref: str) -> str:
+    """For how many projects exactly this model is authorized already: a number, or ``ALL``. Such a permission takes effect
+    again with the registration. Raises ``OSError`` or ``ValueError`` for a file that cannot be read."""
+    projects = {project for node in load_registry(registry_path(settings)).nodes
+                if node.authorized and model_ref in node.allowed_models for project in node.project_ids}
+    return "ALL" if "*" in projects else str(len(projects))
+
+
+def _with_permission(settings: Settings, step: dict[str, Any], measured: list[dict[str, Any]]) -> dict[str, Any]:
+    if step["step"] != REGISTER:
+        return step
+    ref = next(item["model_ref"] for item in measured if item["profile_id"] == step["profile_id"])
+    try:
+        return {**step, "earlier_permission": earlier_permission(settings, ref)}
+    except (OSError, ValueError):
+        return {**step, "earlier_permission": None}  # unknown; registering is then refused
 
 
 def _shown_path(path: Path) -> str:
@@ -72,7 +93,7 @@ def next_step(provider_id: str, kind: str, runtime_version: str | None, row: dic
     report = next((r for r in measured if r["kind"] == kind and r["digest"] == normalize_digest(row["digest"])
                    and r["runtime_version"] == runtime_version and r["profile_id"] != row["profile_id"]), None)
     if report is not None:
-        return {"step": REGISTER, "code": None,
+        return {"step": REGISTER, "code": None, "profile_id": report["profile_id"],
                 "command": f"pados model register {_quoted(report['path'])} --profile-id {report['profile_id']}"}
     return {"step": MEASURE, "command": measure, "code": reasons[0] if reasons else None}
 
@@ -82,6 +103,6 @@ def model_rows(settings: Settings, views: list[dict[str, Any]]) -> list[dict[str
     measured = reports(settings)
     return [{**row, "provider_id": view["provider_id"], "provider_kind": view["kind"], "provider_name": view["display_name"],
              "identity": identity_basis(view["kind"]), "checked_at": view["checked_at"],
-             "next": next_step(view["provider_id"], view["kind"], view["reachability"].get("runtime_version"), row,
-                               measured)}
+             "next": _with_permission(settings, next_step(
+                 view["provider_id"], view["kind"], view["reachability"].get("runtime_version"), row, measured), measured)}
             for view in views if view["enabled"] and view["kind"] != "enterprise_gateway" for row in view["models"]]

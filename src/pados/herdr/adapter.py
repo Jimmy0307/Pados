@@ -38,7 +38,6 @@ import json
 import os
 import re
 import selectors
-import shutil
 import signal
 import subprocess
 import sys
@@ -74,6 +73,7 @@ from pados.herdr.contract import (
 )
 from pados.herdr.diagnostics import HerdrCollectionOutcome, HerdrDiagnostic, diagnostic
 from pados.lifecycle.minimization import DataMinimizationViolation
+from pados.operability.host_program import find_program
 
 MAX_RAW_BYTES = 256 * 1024
 MAX_RAW_DEPTH = 16
@@ -299,7 +299,7 @@ class CommandHerdrSource:
 
     def __init__(self, args: tuple[str, ...] = HERDR_STATUS_ARGS, *,
                  timeout_seconds: float = COMMAND_TIMEOUT_DEFAULT, max_bytes: int = MAX_RAW_BYTES,
-                 which: Callable[[str], str | None] = shutil.which) -> None:
+                 which: Callable[[str], str | None] = find_program) -> None:
         if tuple(args) not in ALLOWED_COMMAND_ARGS:
             raise HerdrSourceConfigError("HERDR_COMMAND_NOT_ALLOWLISTED")
         if isinstance(timeout_seconds, bool) or not 0.1 <= float(timeout_seconds) <= COMMAND_TIMEOUT_MAX:

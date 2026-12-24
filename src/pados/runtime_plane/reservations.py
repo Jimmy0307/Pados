@@ -17,19 +17,22 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 from uuid import uuid4
 
 import psutil  # type: ignore[import-untyped]
 
 from pados.compute_node.line_stream import CancelToken
 from pados.connectivity.storage import atomic_write_json, read_json, store_lock
+from pados.runtime_plane.process_start import process_start, same_process
 
+T = TypeVar("T")
 SCHEMA = "pados.runtime-reservations.v1"
 POLL_SECONDS = 0.2
 LEASE_MARGIN_SECONDS = 60.0
 WAITING, ACTIVE = "WAITING", "ACTIVE"
 
+MEASUREMENT_HOLDS_GPU = "MEASUREMENT_HOLDS_GPU"
 QUEUE_FULL = "MODEL_QUEUE_FULL"
 QUEUE_TIMEOUT = "MODEL_QUEUE_TIMEOUT"
 EXCLUSIVE_ACTIVE = "EXCLUSIVE_SESSION_ACTIVE"
@@ -87,9 +90,7 @@ class Ticket:
 
 def process_alive(pid: int, created: float) -> bool:
     try:
-        return bool(abs(psutil.Process(pid).create_time() - created) <= 0.01)
-    except psutil.NoSuchProcess:
-        return False
+        return same_process(pid, created) is not None
     except psutil.Error:
         return True  # "cannot tell" is never "gone"; the lease still ends it
 
@@ -137,7 +138,7 @@ class ReservationBook:
         me = psutil.Process()
         now = self._clock()
         ticket = Ticket(uuid4().hex, demand.provider_id, demand.model, demand.purpose, demand.gpu, demand.per_provider,
-                        demand.memory_mib, demand.hold_seconds, os.getpid(), me.create_time(), now,
+                        demand.memory_mib, demand.hold_seconds, os.getpid(), process_start(me), now,
                         expires_at=now + self.limits.wait_seconds + LEASE_MARGIN_SECONDS, exclusive=demand.exclusive)
         with store_lock(self.path):
             tickets = self._load()
@@ -167,8 +168,8 @@ class ReservationBook:
         return free_mib is not None and bool(neighbours) and loading + ticket.memory_mib > free_mib
 
     def _try_start(self, ticket: Ticket, demand: Demand) -> Ticket | None:
-        self._check_session(demand)
         with store_lock(self.path):
+            self._check_session(demand)  # under the lock, which a starting session takes as well
             tickets = self._load()
             if all(t.ticket_id != ticket.ticket_id for t in tickets):
                 raise ReservationRefused(QUEUE_TIMEOUT)
@@ -183,6 +184,14 @@ class ReservationBook:
     def release(self, ticket_id: str) -> None:
         with store_lock(self.path):
             self._save(tuple(t for t in self._load() if t.ticket_id != ticket_id))
+
+    def claim_for_session(self, begin: Callable[[], T]) -> T:
+        """Record an exclusive session with ``begin``, unless a call that holds the GPU alone is running. Under the lock in
+        which every reservation starts and looks for a session: the two can not pass each other. Nothing is stopped."""
+        with store_lock(self.path):
+            if any(t.exclusive and t.state == ACTIVE for t in self._load()):
+                raise ReservationRefused(MEASUREMENT_HOLDS_GPU)
+            return begin()
 
     @contextmanager
     def reserve(self, demand: Demand, cancel: CancelToken | None = None, *,

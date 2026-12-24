@@ -32,8 +32,9 @@ PADOS 使用自己帶的版本，不會更動您電腦上原有的程式。
   `KNOWLEDGE_RUNS_AS_ADMINISTRATOR`。請重新啟動 Windows，再從開始功能表啟動 PADOS。
 - 如果 Windows 要求輸入**另一個**帳號的名稱與密碼，PADOS 就會安裝到那個帳號，您的開始功能表看不到它。請在那個帳號解除安裝，再按兩下
   執行安裝程式。
-- `FOLDER_OF_ADMINISTRATORS`：舊版本建立的資料夾只有系統管理員能開啟。請以系統管理員身分執行一次安裝程式，它會讓您的帳號取得權限；
-  然後重新啟動 Windows，再以一般方式啟動 PADOS。
+- `FOLDER_OF_ADMINISTRATORS`：舊版本建立的資料夾只有系統管理員能開啟。
+  修復方法：以系統管理員身分啟動 PADOS 一次。在開始功能表的 PADOS 上按右鍵，選擇「以系統管理員身分執行」，或在以系統管理員身分開啟的終端機執行「pados up」。接著重新啟動 Windows，再以一般方式啟動 PADOS。
+  那次啟動會讓您的帳號取得這些資料夾的權限；只執行安裝程式不會處理。
 
 ## 第一次啟動
 
@@ -94,13 +95,15 @@ pados restore --switch-back
 並以您的帳號加密。以您的帳號執行的程式都能讀取，這和其他使用認證管理員的程式一樣。
 
 ```
-pados secret set OPENAI_API_KEY       會詢問內容，不會顯示
-pados secret list                     只列出名稱
-pados secret rotate database          更換私有資料庫的密碼
-pados secret remove OPENAI_API_KEY
+pados provider-key set OPENAI_API_KEY --for https://api.openai.com    輸入兩次金鑰，畫面不顯示
+pados provider-key list                                               只列出名稱、網址與時間
+pados provider-key delete OPENAI_API_KEY
+pados secret rotate database                                          更換私有資料庫的密碼
+pados secret rotate control-token                                     更換控制權杖
 ```
 
-如果有相同名稱的環境變數，仍以環境變數優先。
+金鑰只會送到您儲存時指定的網址。如果有相同名稱的環境變數，仍以環境變數優先。這些金鑰屬於這份安裝：
+解除安裝並選擇刪除資料時會一起刪除，保留資料時也會保留。詳細說明：[OS_KEY_STORE.md](../security/OS_KEY_STORE.md)。
 
 ## 用這部電腦的 Windows Hello 核准結果
 
@@ -159,7 +162,7 @@ PADOS-Setup-<版本>-x64.exe /S [/AUTOSTART=yes] [/HOME=資料夾] [/D=程式資
 解除安裝時如果有部分程式無法刪除，也會傳回 2；請關閉使用該檔案的程式，再執行一次。
 解除安裝程式已移除程式，但保留了原本要刪除的資料時，傳回 3。
 如果 2 與 3 的情況同時發生，會傳回 2，紀錄檔也會說明資料已保留。使用 `/DELETEDATA=yes` 時會先刪除資料。如果之後有程式檔案無法刪除，訊息會說明資料已經刪除，再次執行時不需要這個選項。如果資料只刪除了一部分，程式會保留並傳回 2，訊息會列出資料資料夾；請再用同一個選項執行一次。
-如果無法存取資料資料夾（磁碟或網路共用不存在），就不會刪除任何資料：程式會移除並傳回 3，紀錄檔會寫明資料原本的位置。如果只是找不到該資料夾，例如您曾重新命名它，紀錄檔會說明沒有可刪除的資料。
+如果無法存取資料資料夾（磁碟或網路共用不存在），就不會刪除任何資料：程式會移除並傳回 3，紀錄檔會寫明資料原本的位置。如果只是找不到該資料夾，例如您曾重新命名它，同樣不會刪除任何資料，並傳回 3；紀錄檔會說明如何移除 PADOS 為這個資料夾儲存在 Windows 裡的金鑰與密碼。
 
 `PADOS.exe` 與 `pados-run.exe` 會傳回指令本身的結果，或：40 檔案損壞、41 程式無法執行或當掉、42 逾時（已結束相關程序）、43 安裝程式正在處理這個資料夾，或其中的 `setup.switch` 被其他程式佔用（訊息會說明是哪一種）、44 路徑太長、45 用法錯誤、48 PADOS 已損壞且無法完全停止（訊息會列出仍在執行的程式）。正在更新、備份或還原時，不會停止已損壞的 PADOS；這時傳回 4，`pados down` 則傳回 1。
 

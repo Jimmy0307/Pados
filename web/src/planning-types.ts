@@ -54,8 +54,8 @@ export type SearchKind = (typeof SEARCH_KINDS)[number];
 export type SearchHit = { id: string; project_id: string; project_name: string; project_archived: boolean; title: string; status: string; goal_id?: string; loop_id?: string; path?: string };
 type TextPlace = { id: string; project_id: string; project_name: string; project_archived: boolean; title: string; text: string; classification: string };
 export type PassageText = TextPlace & { document_id: string; place: string; version: number; by: "WORDS" | "MEANING" };
-export type MemoryText = TextPlace & { state: string; freshness: string };
-export type TextAnswer = { query: string; ceiling: string; documents: PassageText[]; memories: MemoryText[]; withheld: { documents: number; projects: number }; more: string[]; not_reached: string[]; unavailable: { documents?: string } };
+export type MemoryText = TextPlace & { state: string; freshness: string; by: "WORDS" | "MEANING" };
+export type TextAnswer = { query: string; ceiling: string; documents: PassageText[]; memories: MemoryText[]; memory_search: { mode: "HYBRID" | "KEYWORD"; reason: string | null }; withheld: { documents: number; projects: number }; more: string[]; not_reached: string[]; unavailable: { documents?: string } };
 export type SearchAnswer = { query: string; groups: Record<SearchKind, SearchHit[]>; more: SearchKind[]; unavailable: Partial<Record<SearchKind, string>> };
 
 export type PlanFile = Record<string, unknown>;

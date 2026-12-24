@@ -114,7 +114,7 @@ export const aiOptionsEn = {
   "cloudApi.url": "Base URL",
   "cloudApi.url.help": "From the provider's documentation, with its version part, for example https://api.example.com/v1",
   "cloudApi.env": "Name of the environment variable with the key",
-  "cloudApi.env.help": "Only the name, for example EXAMPLE_API_KEY. Never type the key here.",
+  "cloudApi.env.help": "Only the name, for example EXAMPLE_API_KEY. Never type the key here. Set a variable with this name for the PADOS service, or save the key at the terminal: pados provider-key set EXAMPLE_API_KEY --for ADDRESS",
   "cloudApi.context": "Context window (tokens)",
   "cloudApi.field": "Field for the answer length",
   "cloudApi.temperature": "Send a temperature (some models refuse it)",
@@ -122,7 +122,7 @@ export const aiOptionsEn = {
   "cloudApi.create": "Create, switched off",
   "cloudApi.created": "{id} was added, switched off.",
 
-  "models.worker.noExecutor": "Found, but PADOS does not give it work requests",
+  "models.worker.forFactory": "Found; the development factory can run it",
   "providers.source.exclusive": "Running exclusive session",
   "settings.section.spending": "Spending limits",
 
@@ -262,7 +262,7 @@ export const aiOptionsZhTW: Record<keyof typeof aiOptionsEn, string> = {
   "cloudApi.url": "基礎網址",
   "cloudApi.url.help": "依服務商文件填寫，包含版本部分，例如 https://api.example.com/v1",
   "cloudApi.env": "存放金鑰的環境變數名稱",
-  "cloudApi.env.help": "只填名稱，例如 EXAMPLE_API_KEY。請勿在此輸入金鑰。",
+  "cloudApi.env.help": "只填名稱，例如 EXAMPLE_API_KEY。請勿在此輸入金鑰。請為 PADOS 服務設定同名的環境變數；也可在終端機儲存金鑰：pados provider-key set EXAMPLE_API_KEY --for 網址",
   "cloudApi.context": "上下文視窗（tokens）",
   "cloudApi.field": "回答長度的欄位",
   "cloudApi.temperature": "傳送 temperature（有些模型不接受）",
@@ -270,7 +270,7 @@ export const aiOptionsZhTW: Record<keyof typeof aiOptionsEn, string> = {
   "cloudApi.create": "建立（停用狀態）",
   "cloudApi.created": "已新增 {id}，目前為停用狀態。",
 
-  "models.worker.noExecutor": "已找到，但 PADOS 不會把工作需求交給它",
+  "models.worker.forFactory": "已找到，可由開發工廠執行",
   "providers.source.exclusive": "執行中的獨占工作階段",
   "settings.section.spending": "花費上限",
 

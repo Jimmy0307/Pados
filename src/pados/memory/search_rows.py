@@ -3,7 +3,8 @@
 
 English uses the PostgreSQL full-text index and, when that finds nothing, single words. A question with characters
 that index can not split (Chinese, Japanese, Korean) also runs the keyword ranking of the project knowledge search:
-BM25 over words and character pairs. Vectors are not used: the stored memory embedding is a hash, not a meaning.
+BM25 over words and character pairs. Vectors are not used here: the stored memory embedding is a hash, not a meaning.
+Memories that a model found by meaning come from outside as ids (``related``) and are read by ``memory_rows_by_id``.
 """
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ from pados.project_knowledge.terms import tokens
 from pados.runtime_plane.tokens import estimate_tokens
 
 CJK_REASON = "cjk_lexical"
+MEANING_REASON = "meaning"
 _MAX_TERMS = 512  # a question of the longest request text the product takes has fewer distinct pairs worth ranking
 _MAX_ROWS = 2000
 _WEAKEST = 0.1  # of the best match: one shared common pair is not a match
@@ -154,6 +156,17 @@ def search_memory_rows(
         known = {item.memory_id for item in lexical}
         return (lexical + [item for item in map(_candidate, rows) if item.memory_id not in known])[:limit]
     return [_candidate(row) for row in rows or _relaxed(session, query, shared, include_cross_project)]
+
+
+def memory_rows_by_id(session: Session, *, project_id: str, ids: Sequence[str],
+                      memory_types: tuple[str, ...]) -> list[MemoryCandidate]:
+    """Memories of this project that another search named. An id of another project gives nothing."""
+    if not ids:
+        return []
+    return [_candidate(row) for row in _rows(
+        session, {"project_id": project_id, "memory_types": list(memory_types), "limit": len(ids), "ids": list(ids),
+                  "retrieval_reason": MEANING_REASON},
+        rank="0", score="0", condition="mr.id = ANY(CAST(:ids AS uuid[]))", cross_project=False)]
 
 
 def _candidate(row: Mapping[str, Any]) -> MemoryCandidate:

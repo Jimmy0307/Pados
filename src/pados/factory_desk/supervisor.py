@@ -71,8 +71,8 @@ def spawn(directory: Path, settings: Settings | None = None) -> subprocess.Popen
     flags, directory = 0, directory.resolve()
     if sys.platform == "win32":
         flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
-    process = subprocess.Popen([sys.executable, "-P", *PROGRAM, directory.name], cwd=directory,
-                               env={**_environment(), "PADOS_HOME": str(directory.parent.parent)}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    process = subprocess.Popen([sys.executable, "-P", *PROGRAM, directory.name, str(directory.parent)], cwd=directory,
+                               env=_environment(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                creationflags=flags, start_new_session=sys.platform != "win32")
     assert process.stdin is not None
     try:

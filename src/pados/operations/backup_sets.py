@@ -27,6 +27,7 @@ from pados.execution.context import canonical_hash
 from pados.install import backup, backup_crypto, backup_encrypted
 from pados.install.backup_errors import BackupError
 from pados.install.backup_process import disk_code
+from pados.install.home import installed_home
 from pados.lifecycle import durable
 
 _NAME = re.compile(r"^(?!\.)[\w.\- ]{1,120}(?<![. ])$")
@@ -38,8 +39,7 @@ _verifying = threading.Lock()
 def backup_root(settings: Settings) -> Path:
     if settings.backup_root:
         return Path(settings.backup_root).expanduser().resolve()
-    home = os.environ.get("PADOS_HOME", "").strip()
-    return (Path(home) if home else artifact_root(settings).parent).resolve() / "backups"
+    return (installed_home() or artifact_root(settings).parent).resolve() / "backups"
 
 
 def _files(path: Path) -> list[Path]:

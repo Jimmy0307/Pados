@@ -306,7 +306,9 @@ def decide_approval(
             "decision_reason": idempotency_key if not reason else f"{idempotency_key}: {reason}",
             **({"ttl_seconds": ttl_seconds} if lifecycle else {}),
         },
-    ).mappings().one()
+    ).mappings().one_or_none()
+    if row is None:  # somebody else decided it after it was read above
+        raise ValueError("stale approval version")
     append_sync_event(session, str(row["project_id"]), f"APPROVAL_{status}", {"approval_id": approval_id})
     return dict(row)
 
