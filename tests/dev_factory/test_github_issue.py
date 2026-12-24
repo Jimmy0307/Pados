@@ -138,7 +138,7 @@ def test_comments_are_read_only_when_asked_for(ready: Hub) -> None:
     ("12", {"url": "https://github.com/acme/tool/pull/12"}, "ISSUE_IS_ELSEWHERE"),
     ("12", {"url": "https://github.com/other/tool/issues/3", "number": 3}, "ISSUE_IS_ELSEWHERE"),
     ("12", {"body": None}, "GITHUB_ANSWER_UNREADABLE"), ("12", {"title": ["x"]}, "GITHUB_ANSWER_UNREADABLE"),
-    ("12", {"body": "token = ghp_" + "a1B2" * 9}, "ISSUE_TEXT_HOLDS_A_KEY"),
+    ("12", {"body": "use " + "ghp_" + "a1B2" * 9}, "ISSUE_TEXT_HOLDS_A_KEY"),
 ])
 def test_what_is_not_an_issue_of_this_project_is_refused(ready: Hub, given: str, answer: dict[str, Any], code: str) -> None:
     ready.say("issue view", _issue(**answer))
