@@ -77,16 +77,22 @@ import run
 work = Path(sys.argv[2])
 one = run.Run(work, work, argparse.Namespace(folder="", setup=None, zip=None, variants=None, evidence=work / "evidence.json"))
 one.home = work / "home"
+if sys.argv[3] == "no git":
+    one.write_evidence = lambda result: 1 / 0
 threading.Timer(1, one.end_at_the_limit, [80.0]).start()
 one.step("a step that hangs", lambda: time.sleep(600))
 """
 
 
-def test_a_run_at_its_limit_keeps_its_logs_and_ends(tmp_path: Path) -> None:
+@pytest.mark.parametrize("evidence_fails", [False, True])
+def test_a_run_at_its_limit_keeps_its_logs_and_ends(tmp_path: Path, evidence_fails: bool) -> None:
     (tmp_path / "home" / "logs").mkdir(parents=True)
     (tmp_path / "home" / "logs" / "pados-api.000001.log").write_text("the reason", encoding="utf-8")
-    done = subprocess.run([sys.executable, "-c", _AT_THE_LIMIT, str(made.INSTALLER / "acceptance"), str(tmp_path)], timeout=60, check=False)
-    logs, evidence = tmp_path / "logs of the failure", json.loads((tmp_path / "evidence.json").read_text(encoding="utf-8"))
+    done = subprocess.run([sys.executable, "-c", _AT_THE_LIMIT, str(made.INSTALLER / "acceptance"), str(tmp_path),
+                           "no git" if evidence_fails else ""], timeout=60, check=False)
+    logs = tmp_path / "logs of the failure"
     assert done.returncode == 1 and (logs / "pados-api.000001.log").read_text(encoding="utf-8") == "the reason"
-    assert evidence["result"] == "FAILED" and evidence["steps"][-1]["step"] == "a step that hangs"
     assert (logs / "where it was.txt").stat().st_size > 100
+    if not evidence_fails:
+        evidence = json.loads((tmp_path / "evidence.json").read_text(encoding="utf-8"))
+        assert evidence["result"] == "FAILED" and evidence["steps"][-1]["step"] == "a step that hangs"

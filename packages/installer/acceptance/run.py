@@ -394,9 +394,9 @@ class Run:
         """Before the workflow ends the step: then nothing of this run would be kept. The runner takes away what still runs."""
         self.steps.append({"step": self.now, "result": "FAILED", "error": f"THE_RUN_REACHED_ITS_LIMIT of {minutes:g} minutes"})
         try:
-            self.write_evidence("FAILED")
             with (self.keep_logs() / "where it was.txt").open("w", encoding="utf-8") as file:
                 faulthandler.dump_traceback(file)
+            self.write_evidence("FAILED")  # last: it asks git and can fail
             sys.stdout.write(f"the run reached its limit of {minutes:g} minutes in: {self.now}\n")
             sys.stdout.flush()
         finally:
@@ -438,7 +438,7 @@ def main() -> int:
              ("first start, pairing, first project", run.first_start), ("restart", run.restart),
              ("an update that is killed at any point", lambda: hard_cases.killed_updates(run)),
              ("upgrade with a data migration", run.upgrade),
-             ("keys, Remote console, Office files, pictures and a folder of documents", lambda: core_functions.used(run)),
+             ("no key and no Remote console yet; Office files and a picture are made, and a folder is imported", lambda: core_functions.used(run)),
              ("the installed files are those of the build", lambda: damage_cases.same_as_built(run)), ("upgrade that fails goes back", run.failed_upgrade),
              ("a start that is ended at its limit", lambda: limits_and_costs.ended_at_the_limit(run)),
              ("what the check of the files costs", lambda: limits_and_costs.cost_of_the_check(run)),
