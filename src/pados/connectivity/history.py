@@ -87,6 +87,11 @@ class ConnectivityHistory:
                 self._persist(rows)
             return rows
 
+    def expired(self) -> int:
+        """How many rows ``prune`` would remove now. Changes nothing."""
+        rows, total = self._load()
+        return total - len(rows)
+
     def prune(self) -> int:
         """Rewrite the file without expired/malformed rows; returns how many were removed."""
         if not self.path.exists():

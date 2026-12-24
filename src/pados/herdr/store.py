@@ -369,6 +369,13 @@ class HerdrTelemetryStore:
             self._persist(rows + new_rows, [*collections, checked], digest, now)
             return outcome
 
+    def expired(self) -> int:
+        """How many rows ``prune`` would remove for their age or form now. Changes nothing."""
+        data = self._read_document()
+        raw = data.get("records") if data is not None else None
+        total = len(raw) if isinstance(raw, list) else int(self.path.exists())
+        return total - len(self._load(self._clock())[0])
+
     def prune(self) -> int:
         """Rewrite without expired, untrustworthy, malformed or over-bound rows; returns rows removed."""
         if not self.path.exists():

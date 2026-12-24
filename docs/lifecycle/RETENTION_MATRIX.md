@@ -71,8 +71,11 @@ A rule says what the lifecycle code would accept. This is what an operator can s
 | Runtime logs, rebuildable cache, leftovers of an interrupted restore, uploads received by Remote Operations | `pados storage cleanup` (preview), then the same command with `--confirm HASH --at TIME`; also in the Control Center with the control token | Window elapsed. Uploads: 24 hours, or 14 days in quarantine; a whole record at a time |
 | A knowledge document of one project | Remove it in Knowledge | Content that no project uses is purged and leaves a tombstone row |
 
-No command deletes the other `DELETE_RECORD` kinds: they are listed in the storage report and stay until their owner
-removes the files. No command purges the payload of a rejected artifact either. `plan_purge`, `apply_purge` and
+| Connection history (`CONNECTIVITY_HISTORY`), last checks of compute nodes (`MACHINE_CONNECTION_HISTORY`), Herdr telemetry (`HERDR_TELEMETRY`) | `pados storage records` (preview), then `pados storage delete-records KIND` and the typed name of the kind | R1 window elapsed. Records inside the window stay |
+
+`pados storage records` also names the other `DELETE_RECORD` kinds and says why there is nothing to delete: another
+command does it, or no part of PADOS writes them in an installation. `CAPABILITY_STAGE_EVIDENCE` is evidence: no command
+deletes it, although its rule would allow it. No command purges the payload of a rejected artifact either. `plan_purge`, `apply_purge` and
 `recover_pending` implement and test that, but nothing calls them for payloads, so a `PENDING` tombstone cannot exist
 in an installation. `pados uninstall --all-data` prints a plan and deletes nothing.
 

@@ -18,6 +18,9 @@
   no longer stops with `PADOS_MACHINES_CONFIG_REQUIRED`.
 - The settings `PADOS_EMBED_PROVIDER` and `PADOS_EMBED_MODEL` are gone: they were shown and changed nothing. PADOS now shows the
   installed model of the search by meaning. A line with the old names in a configuration file is ignored.
+- `pados storage records` and `pados storage delete-records KIND`: old records of the connection history, of the last checks of compute
+  nodes and of Herdr can be deleted after their retention window, with a preview and the typed name. Evidence, receipts, approvals and
+  audit records are refused.
 - New kind of work **A3 problem solving report**: like the 8D report, from facts a person enters; what is missing stays open.
 - New kind of work **Evidence pack**: facts with a quote whose place in the exact document version is checked, and facts that
   say different things about one topic. It uses no AI and never decides which source is right.

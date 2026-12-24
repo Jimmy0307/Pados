@@ -34,6 +34,9 @@ from pados.cli.model import model_app
 from pados.cli.model_measure import model_measure as _model_measure  # noqa: F401 - adds commands to model_app
 from pados.cli.project_check import check_app
 from pados.cli.provider_key import provider_key_app
+from pados.cli.records import register_record_commands
+from pados.lifecycle.retention import DataKind
+from pados.operations.record_cleanup import STORES, RecordStore
 from pados.cli.runtime import runtime_app
 from pados.dev_factory.cli import factory_app
 from pados.exclusive_inference.cli import exclusive_app
@@ -1244,6 +1247,18 @@ def storage_cleanup_command(
     if plan["items"]:
         typer.echo("Nothing was deleted. To delete exactly this, within 15 minutes:")
         typer.echo(f"pados storage cleanup --confirm {plan['plan_hash']} --at {plan['generated_at']}")
+
+
+def _herdr_records(settings: Any) -> RecordStore | None:
+    from pados.herdr.config import HerdrConfig
+
+    if not settings.herdr_config:
+        return None
+    store = HerdrConfig.load(settings.herdr_config).store()
+    return RecordStore(DataKind.HERDR_TELEMETRY, store.path, store.expired, store.prune)
+
+
+register_record_commands(storage_app, {**STORES, DataKind.HERDR_TELEMETRY: _herdr_records})
 
 
 @storage_app.command("move-backup")
