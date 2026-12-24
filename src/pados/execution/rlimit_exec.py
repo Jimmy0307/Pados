@@ -311,15 +311,15 @@ else:
             return False
 
 
-def end_with_parent(token: str) -> bool:
+def end_with_parent(stated: str) -> bool:
     """Linux: the kernel kills this process when the thread that started it ends, so a killed PADOS leaves no worker behind that
     nobody watches. A parent that ended before this call sends nothing any more; then another process than the one named in
-    the limits token is the parent now, and this one does not go on. The setting survives the exec of an engine. Windows: closing the job does it. Elsewhere nothing does."""
+    the limits is the parent now, and this one does not go on. The setting survives the exec of an engine. Windows: closing the job does it. Elsewhere nothing does."""
     if not sys.platform.startswith("linux"):
         return True
     import ctypes  # in the child only
 
-    named = _PARENT.search(token)
+    named = _PARENT.search(stated)
     try:
         libc, found = ctypes.CDLL(None, use_errno=True), ctypes.c_int()
         return bool(libc.prctl(_PR_SET_PDEATHSIG, _SIGKILL, 0, 0, 0) == 0

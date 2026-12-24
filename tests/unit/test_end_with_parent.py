@@ -65,8 +65,8 @@ def test_a_worker_whose_pados_ended_before_it_could_ask_does_not_go_on() -> None
     """The kernel tells only the end of a parent that still lives when the worker asks for it."""
     from pados.corpus import _pdf_parse_worker as pdf
 
-    token = limits_token(ProcessBudget())
-    for module, given in (("pados.execution.rlimit_exec", token), ("pados.corpus._pdf_parse_worker", pdf.encode_limits(512 * MIB, 5, 64))):
+    stated = limits_token(ProcessBudget())
+    for module, given in (("pados.execution.rlimit_exec", stated), ("pados.corpus._pdf_parse_worker", pdf.encode_limits(512 * MIB, 5, 64))):
         code = f"import sys; from {module} import enter_limits; print(enter_limits(sys.argv[1:2]))"
         said = [subprocess.run([sys.executable, "-c", code, value], capture_output=True, text=True, check=True).stdout.strip()
                 for value in (given, given.replace(f"parent={os.getpid()}", "parent=1"))]
