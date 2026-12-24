@@ -40,6 +40,7 @@ from pados.providers.setup import SetupError
 from pados.runtime_plane.capacity import reservation_book
 from pados.runtime_plane.calls import CallFailed
 from pados.runtime_plane.plan import CallPlan, ModelPlanner
+from pados.runtime_plane.process_start import process_start
 from pados.runtime_plane.reservations import ReservationBook, process_alive
 from pados.runtime_plane.spending_guard import SpendingGuard
 from pados.runtime_plane.suggestion import ModelSuggester
@@ -64,7 +65,7 @@ class _AlreadyThere(Exception):
 
 
 def _identity() -> tuple[int, float]:
-    return os.getpid(), float(psutil.Process().create_time())
+    return os.getpid(), process_start(psutil.Process())
 
 
 class ChatService:

@@ -20,6 +20,7 @@ from pados.exclusive_inference import control, inventory, session
 from pados.exclusive_inference.config import ExclusiveConfig, ExclusiveError, load_config
 from pados.exclusive_inference.control import StateStore
 from pados.exclusive_inference.inventory import ProcessFact, protection
+from pados.runtime_plane.process_start import process_start
 
 INTERPRETER = getattr(sys, "_base_executable", None) or sys.executable
 FAKE_SERVER = """
@@ -48,7 +49,7 @@ HTTPServer(("127.0.0.1", port), Handler).serve_forever()
 
 
 def _fact(process: psutil.Process, **change: Any) -> ProcessFact:
-    fact = ProcessFact(process.pid, process.create_time(), process.name(), process.exe(), 10, False, False, None)
+    fact = ProcessFact(process.pid, process_start(process), process.name(), process.exe(), 10, False, False, None)
     return replace(fact, **change)
 
 
@@ -122,7 +123,7 @@ def _runs_again(process: psutil.Process) -> bool:
 
 
 def test_a_pause_that_has_not_shown_yet_is_still_taken_back(worker: psutil.Process, monkeypatch: pytest.MonkeyPatch) -> None:
-    item = control._pause(control.Paused(worker.pid, worker.create_time(), worker.name(), worker.exe(), "INTENDED"))
+    item = control._pause(control.Paused(worker.pid, process_start(worker), worker.name(), worker.exe(), "INTENDED"))
     assert item.outcome == "PAUSED"
     with monkeypatch.context() as early:  # the state the system still reports right after the pause
         early.setattr(psutil.Process, "status", lambda _self: psutil.STATUS_RUNNING)
@@ -200,9 +201,9 @@ def test_a_crash_between_intent_and_pause_is_recoverable(worker: psutil.Process,
 
 def test_a_reused_pid_is_never_touched(worker: psutil.Process, tmp_path: Path) -> None:
     store = StateStore(tmp_path / "state")
-    state = control.pause_all(store, store.begin(), [_fact(worker, created=worker.create_time() - 60)])
+    state = control.pause_all(store, store.begin(), [_fact(worker, created=process_start(worker) - 60)])
     assert state.paused[0].outcome == "GONE" and worker.status() != psutil.STATUS_STOPPED
-    stopped = control.stop_server(replace(state, server_pid=worker.pid, server_created=worker.create_time() - 60))
+    stopped = control.stop_server(replace(state, server_pid=worker.pid, server_created=process_start(worker) - 60))
     assert stopped == "ALREADY_GONE" and worker.is_running()
 
 
