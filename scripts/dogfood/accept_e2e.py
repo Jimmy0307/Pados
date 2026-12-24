@@ -3,7 +3,7 @@
 
   install -> init -> up -> pair at localhost -> a check runs -> no key: the page says so -> register a key -> confirm it
   at the terminal -> accept in the Control Center -> confirm the proposed memory -> Remote console with the same key ->
-  restart -> a second result accepted
+  restart -> a second result accepted. A second key is refused at the terminal and approved with the first one.
 
 No remote configuration, no file written by hand. Attacks on the running server are tried on the way.
 
@@ -19,6 +19,7 @@ import contextlib
 import json
 import platform
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -122,7 +123,8 @@ class Journey(continuous.Journey):
 
     def register(self) -> None:
         made = self.chromium.do("register")
-        self.must("08_key_registered_and_waiting", str(made.get("command", "")).startswith("pados key confirm key_"), **made)
+        self.must("08_key_registered_and_waiting", str(made.get("command", "")).startswith("pados key confirm key_")
+                  and made.get("listing_has_code") is False, **made)
         key_id = made["command"].split()[-1]
         code, _ = self.app.pados("key_confirm_without_a_person", "key", "confirm", key_id, check=False)
         wrong = self.terminal("AAAA-AAAA", "key", "confirm", key_id).returncode
@@ -130,6 +132,17 @@ class Journey(continuous.Journey):
         right = self.terminal(made["code"], "key", "confirm", key_id).returncode
         self.must("10_confirmed_at_the_terminal", right == 0 and self.chromium.do("ready")["ok"], exit=right,
                   terminal="SIMULATED: the script puts the code from the page where a person types it")
+
+    def second_key(self) -> None:
+        made = self.chromium.do("second")
+        listed = self.app.pados("key_list_waiting", "key", "list", "--json")[1]["keys"]
+        key_id = next(item["key_id"] for item in listed if item["status"] == "PENDING")
+        refused = self.terminal("AAAA-AAAA", "key", "confirm", key_id)
+        done = self.chromium.do("approve")
+        after = {item["key_id"]: item["status"] for item in self.app.pados("key_list_two", "key", "list", "--json")[1]["keys"]}
+        self.must("13_a_second_key_counts_only_through_the_first", made["ok"] and refused.returncode != 0
+                  and "KEY_NEEDS_ACTIVE_KEY" in refused.stderr and done.get("http") == 200 and list(after.values()) == ["ACTIVE", "ACTIVE"],
+                  terminal=refused.returncode, approved=done, keys=len(after))
 
     def command(self, typed: str, *words: str) -> tuple[list[str], dict[str, str]]:
         current = json.loads((self.app.home / "runtime" / "current.json").read_text(encoding="utf-8"))["version"]
@@ -151,6 +164,10 @@ class Journey(continuous.Journey):
         self.ctx.remember("control", access)
         _, stopped = self.app.pados("remote_status_stopped", "remote", "status", "--json")
         line, env = self.command("", "remote", "serve")
+        with socket.socket(socket.AF_INET6) as foreign:  # another program at the name localhost
+            foreign.bind(("::1", port))
+            foreign.listen(1)
+            beside = subprocess.run(line, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
         listener = subprocess.Popen(line, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             state: dict[str, Any] = {}
@@ -162,12 +179,15 @@ class Journey(continuous.Journey):
             signed = httpx.get(f"http://127.0.0.1:{port}/remote/v1/approvals", trust_env=False, headers={
                 "X-PADOS-Remote-Actor": "owner", "X-PADOS-Remote-Proof": access}).status_code
             pages = [httpx.get(f"http://127.0.0.1:{port}/ui/{name}.html", trust_env=False).status_code for name in ("remote", "operator")]
+            opened = self.chromium.do("console", port=port)
         finally:
             listener.terminate()
             listener.wait(timeout=30)
-        self.must("14_remote_console_set_up_and_started_with_the_same_key", public.returncode != 0 and bool(access)
-                  and stopped["state"] == "STOPPED" and state["state"] == "RUNNING" and state["keys"] == 1 and pages == [200, 404]
-                  and signed == 200, public_address=public.returncode, state=state, pages=pages, signed_in=signed)
+        self.must("15_remote_console_set_up_and_started_with_the_same_key", public.returncode != 0 and bool(access)
+                  and stopped["state"] == "STOPPED" and state["state"] == "RUNNING" and state["keys"] == 2 and pages == [200, 404]
+                  and signed == 200 and beside.returncode != 0 and "REMOTE_LOCALHOST_NAME_TAKEN" in beside.stderr
+                  and opened.get("frame") == "DENY" and opened.get("address") == "[::1]", beside_a_foreign_program=beside.returncode,
+                  opened_at_localhost=opened, public_address=public.returncode, state=state, pages=pages, signed_in=signed)
 
     def attacks(self) -> None:
         """Against the running server: a local program with the control token, and a page of another port."""
@@ -206,15 +226,15 @@ class Journey(continuous.Journey):
         session = self.browser.send("POST", f"{path}/{waiting[0]['id']}/confirm", {"version": waiting[0]["version"]}).status if waiting else 0
         http = operator.call("POST", f"{path}/{waiting[0]['id']}/confirm", {"version": waiting[0]["version"]})[0] if waiting else 0
         after = self.browser.send("GET", f"{path}/{waiting[0]['id']}").body if waiting else {}
-        self.must("13_the_proposed_memory_is_confirmed", len(waiting) == 1 and session == 403 and http == 200
+        self.must("14_the_proposed_memory_is_confirmed", len(waiting) == 1 and session == 403 and http == 200
                   and '"HUMAN_CONFIRMED"' in json.dumps(after), by_session=session, by_control_token=http)
 
     def again(self) -> None:
         self.restart("keys")
-        self.check("15_after_a_restart_another_request_is_executed", "再次檢查連結")
-        self.accept("16_accepted_with_the_same_key_after_the_restart")
+        self.check("16_after_a_restart_another_request_is_executed", "再次檢查連結")
+        self.accept("17_accepted_with_the_same_key_after_the_restart")
         listed = self.app.pados("key_list", "key", "list", "--json", check=False)
-        self.must("17_the_terminal_lists_the_key", listed[0] == 0, exit=listed[0])
+        self.must("18_the_terminal_lists_the_key", listed[0] == 0, exit=listed[0])
 
     def end(self) -> None:
         self.chromium.stop()
@@ -227,11 +247,11 @@ def leaks(journey: Journey) -> None:
         shutil.copy2(path, journey.run.out / f"server-{path.name}")
     files = [p for p in journey.run.out.rglob("*") if p.is_file()]
     found = sorted({p.name for p in files for value in known if value in p.read_text("utf-8", "replace")})
-    journey.run.record("18_no_secret_in_logs_or_evidence", not found, files=len(files), found=found)
+    journey.run.record("19_no_secret_in_logs_or_evidence", not found, files=len(files), found=found)
 
 
 def report(args: argparse.Namespace, run: dogfood.Run, started: float) -> bool:
-    passed = bool(run.steps) and all(step["status"] == "PASS" for step in run.steps) and run.steps[-1]["step"].startswith("18_")
+    passed = bool(run.steps) and all(step["status"] == "PASS" for step in run.steps) and run.steps[-1]["step"].startswith("19_")
     git = [subprocess.run(["git", *words], cwd=dogfood.REPO, capture_output=True, text=True).stdout.strip()
            for words in (("rev-parse", "HEAD"), ("status", "--porcelain"))]
     (run.out / "ACCEPT_E2E_RESULT.json").write_text(json.dumps({
@@ -257,7 +277,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         cluster.start()
         for step in (journey.begin, journey.work, journey.register, journey.attacks, lambda: journey.accept("12_accepted_in_the_control_center"),
-                     journey.memory, journey.remote, journey.again, journey.end):
+                     journey.second_key, journey.memory, journey.remote, journey.again, journey.end):
             step()
         leaks(journey)
     except Exception as exc:  # noqa: BLE001 - every failure is recorded as evidence, then the run fails

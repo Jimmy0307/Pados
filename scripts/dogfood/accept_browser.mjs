@@ -54,7 +54,37 @@ const steps = {
     await panel.getByRole("button", { name: "註冊金鑰" }).click();
     await panel.getByTestId("key-code").waitFor();
     await shot("key-waits-for-the-terminal");
-    return { command: await panel.getByTestId("key-command").innerText(), code: await panel.getByTestId("key-code").innerText() };
+    const code = await panel.getByTestId("key-code").innerText();
+    const listing = await page.evaluate(async () => (await fetch("/identity/v1/keys")).text());
+    return { command: await panel.getByTestId("key-command").innerText(), code, listing_has_code: listing.includes(code) || !listing.includes("PENDING") };
+  },
+  async second() {
+    // Another device: the first authenticator refuses a second key for the same person.
+    const usb = await cdp.send("WebAuthn.addVirtualAuthenticator", { options: { protocol: "ctap2", transport: "usb", hasResidentKey: true,
+      hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+    await open("localhost", "#/identity");
+    const panel = page.getByTestId("security-keys");
+    await panel.locator("input[name=key-label]").fill("Second software authenticator");
+    await panel.getByRole("button", { name: "註冊金鑰" }).click();
+    await panel.getByTestId("key-approval").waitFor();
+    // Unplugged again: it would touch itself for the approval, and a browser ends the prompt when a wrong key is touched.
+    await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: usb.authenticatorId });
+    await shot("second-key-waits-for-the-first");
+    return {};
+  },
+  async approve() {
+    const answer = page.waitForResponse((response) => response.url().endsWith("/approval"));
+    await page.getByTestId("key-approval").getByRole("button").click();
+    const response = await answer;
+    await page.getByTestId("key-approval").waitFor({ state: "detached", timeout: 15_000 });
+    await shot("two-keys-ready");
+    return { http: response.status(), asked: asked.at(-1) };
+  },
+  async console({ port: listener }) {
+    const response = await page.goto(`http://localhost:${listener}/ui/remote.html`);
+    await page.locator("input[name=actor]").waitFor();
+    await shot("remote-console-at-localhost");
+    return { frame: response.headers()["x-frame-options"], address: (await response.serverAddr())?.ipAddress };
   },
   async ready() {
     await page.locator('[data-testid=security-key][data-status=ACTIVE]').waitFor({ timeout: 15_000 });
