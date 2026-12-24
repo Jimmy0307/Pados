@@ -48,9 +48,11 @@ def _checkout_of_the_tests(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture(autouse=True)
 def own_checkout(_checkout_of_the_tests: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """What a command of a checkout writes beside its source never lands in the source these tests run from."""
+    """Nothing a test writes lands in the source it runs from, or in the PADOS that is installed for the person who runs it: a test, and
+    each process it starts, has a ``PADOS_HOME`` of its own unless it names another."""
     from pados.install import home
 
+    monkeypatch.setenv("PADOS_HOME", str(_checkout_of_the_tests / "installed"))
     monkeypatch.setattr(home, "checkout_root", lambda: _checkout_of_the_tests)
 
 
