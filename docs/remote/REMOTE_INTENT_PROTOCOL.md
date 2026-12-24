@@ -28,6 +28,14 @@
 * **CHAT HISTORY IS NOT PADOS MEMORY.** No remote UI history is stored as memory
   or concatenated into context.
 
+## Task drafts and job control
+
+* `START_TASK` names no kind of work, so it arrives as a draft. A person at the Home Base chooses the kind and its
+  inputs; that makes a new request with its own approval. The sent request is never changed, and no Remote route
+  completes, approves or starts it.
+* `PAUSE` and `CANCEL` act on the task loops of the actor's projects and need `may_control_jobs`. `RESUME` stays in the
+  protocol, but no task loop accepts it: a stopped run is continued at the Home Base.
+
 ## Server-side context reconstruction
 
 `pados.remote.context.RemoteContextReconstructor` rebuilds context with the
