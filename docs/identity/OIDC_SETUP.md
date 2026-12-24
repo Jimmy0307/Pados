@@ -60,6 +60,11 @@ app, every actor binding must be redone.
 4. Note the **Client ID**. Put the client credential value in an environment variable such as
    `PADOS_OIDC_GOOGLE_CLIENT_SECRET`, never in a file.
 
+Instead of the environment variable, the key store of the operating system can keep the value of either service, bound to the issuer:
+`pados provider-key set PADOS_OIDC_GOOGLE_CLIENT_SECRET --issuer https://accounts.google.com`
+([OS_KEY_STORE.md](../security/OS_KEY_STORE.md)). A secret that was saved with `--for` is not used for signing in: save it again with
+`--issuer`.
+
 ## 4. Write the PADOS OIDC configuration
 
 Save a JSON file somewhere only the owner can read, for example under `runtime/local/identity/`. Point

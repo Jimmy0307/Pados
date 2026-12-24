@@ -4,7 +4,7 @@
 ``still_allowed`` is the only place that answers this. It is called before every send (also a repeated one and one
 after a lost connection), at every look at a running job, and before an answer is accepted. It keeps nothing: the list
 of devices, the owner's rule, the approval and the level of the work are read again each time. Whatever can not be read
-counts as not allowed. It only takes away: whether the work may start at all is decided by the approval and the router.
+counts as not allowed; ``RecordsAway`` says that the database did not answer and may do so soon. It only takes away: whether the work may start at all is decided by the approval and the router.
 """
 from __future__ import annotations
 
@@ -16,11 +16,12 @@ from pydantic import ValidationError
 
 from pados.compute_node.approval_notice import NOT_COVERED, ApprovedDevices, TargetMode
 from pados.compute_node.device_registry import devices_only, load_registry, registry_path
-from pados.compute_node.failures import NotAllowed
+from pados.compute_node.failures import NotAllowed, RecordsAway
 from pados.compute_node.manifest import NodeCapability
 from pados.compute_node.registry import NodeRegistration, NodeRegistry
 from pados.compute_node.targets import RuleStore, why_not
 from pados.config import Settings
+from pados.operability.database_away import database_is_away
 from pados.enterprise.classification import DataClassification
 
 EXCLUDED_BY_RULE = "DEVICE_EXCLUDED_BY_RULE"
@@ -62,8 +63,10 @@ class SendPermission:
     def _current(self) -> Standing:
         try:
             return self.standing()
-        except Exception:  # noqa: BLE001 - records that cannot be read allow nothing
-            raise NotAllowed(UNREADABLE) from None
+        except RecordsAway:
+            raise
+        except Exception as exc:  # noqa: BLE001 - records that cannot be read allow nothing
+            raise (RecordsAway() if database_is_away(exc) else NotAllowed(UNREADABLE)) from None
 
     def still_allowed(self, node_id: str, *, used: NodeRegistration | None = None,
                       model_id: str | None = None) -> NodeRegistry:
