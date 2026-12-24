@@ -25,6 +25,7 @@ from pados.project_knowledge.service import KnowledgeService
 from pados.project_knowledge.tools import ToolError
 from tests.integration.project_knowledge_support import WordEmbedder, add, new_project, service, start
 from tests.integration.test_sec9_model_call_outside_transaction_postgres import engine  # noqa: F401 - fixture
+from tests.packs.drawings import drawing_files as dxf
 from tests.project_knowledge.files import cell, docx, paragraph, pptx, shape, xlsx
 from tests.unit.test_p2_11_pdf_isolation import text_pdf
 
@@ -109,6 +110,24 @@ def test_the_exact_cells_and_lines_are_stored_and_never_shown_as_an_anchor(engin
     shown = [knowledge.evidence(project, hit["evidence_id"]) for hit in hits]
     pages = [knowledge.unit(project, hit["document_id"], hit["version"], hit["unit"]) for hit in hits]
     assert len(hits) == 2 and "source_record" not in str([hits, shown, pages])
+
+
+def test_a_drawing_keeps_its_record_and_a_moved_line_is_a_new_version(engine: Engine, tmp_path: Path) -> None:
+    knowledge, project, word = service(engine, tmp_path), new_project(engine), f"w{uuid4().hex}"
+
+    def made(x: int) -> bytes:
+        return dxf.text(dxf.drawing([dxf.words("1", word), dxf.line("2", 0, 0, x, 1), dxf.entity("3DSOLID", "3")]))
+
+    first = add(knowledge, project, "p.dxf", made(5))
+    second = add(knowledge, project, "p.dxf", made(9), target=first["document_id"])
+    assert (first["warnings"], second["outcome"]) == (["NOT_READ:solids"], "NEW_VERSION")
+    old, new = (knowledge.exact_version(project, first["document_id"], number) for number in (1, 2))
+    assert old["text_sha256"] == new["text_sha256"] and old["source_sha256"] != new["source_sha256"]
+    assert [found["units"][0]["source"]["drawing"]["extents"]["calculated"][2] for found in (old, new)] == [5, 9]
+    hit = _find(knowledge, project, word)["results"][0]
+    shown = knowledge.evidence(project, hit["evidence_id"])
+    assert (hit["version"], hit["anchor_label"]) == (2, "model space, layer 0, handle 1") and word in shown["quote"]
+    assert "pados.drawing" not in str([hit, shown])
 
 
 def _as_an_earlier_parser_left_it(engine: Engine, project: str, change: str = "", version: int = 1) -> None:
