@@ -137,7 +137,7 @@ def test_a_real_database_is_shut_down_in_order(program: Path, tmp_path: Path) ->
         assert not psutil.pid_exists(pid) and not (data / "postmaster.pid").exists()
         assert "database system is shut down" in log.read_text(encoding="utf-8", errors="replace")
     finally:
-        if psutil.pid_exists(pid):
+        with contextlib.suppress(psutil.NoSuchProcess):
             psutil.Process(pid).kill()
 
 
