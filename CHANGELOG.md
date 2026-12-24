@@ -13,6 +13,8 @@
   as somebody else's, cut to a size and cleaned of invisible characters; the task's placeholder must be replaced, and a
   person approves the plan as before. The approval, each decision, the pull request's confirmation and the run say that the plan came from an issue.
   Tested with a stand-in for `gh`, not against GitHub (NOT_LIVE_VALIDATED).
+- `pados factory pr`: when `git` ends or reaches its time limit, everything that it started (a credential helper, a transport) ends, too. Before,
+  such a program could hold the command until it ended by itself, or go on alone.
 - The security documents say what is true now: https to other computers is required, and pinned for devices
   added with a join code (`pados node list` names the others), an old check is not shown as online, and
   Windows Hello is a key that accepts results but not a way to sign in.

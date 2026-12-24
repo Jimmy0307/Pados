@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import sys
 import time
@@ -24,6 +25,7 @@ from pados.dev_factory.journal import FROM_ISSUE
 from pados.dev_factory.plan import FactoryError
 from pados.dev_factory.project_level import Project
 from pados.dev_factory.runner import Factory
+from pados.dev_factory.tree import Repository
 from pados.enterprise.classification import DataClassification as Level
 from pados.factory_desk.run_detail import run_detail
 from pados.identity import person
@@ -459,3 +461,24 @@ def test_a_key_in_the_text_of_the_request_is_not_sent(hub: Hub, typing: Callable
     made.advance()
     typing()
     refused("PULL_REQUEST_TEXT_HOLDS_A_KEY", hub)
+
+
+@pytest.mark.parametrize("last", ["raise SystemExit(0)", "time.sleep(120)"], ids=["git returns", "git never returns"])
+def test_what_git_started_ends_with_it(hub: Hub, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, last: str) -> None:
+    """A credential helper or a transport of git can live on and keep the output open; neither may hold PADOS or go on."""
+    script, noted = tmp_path / "starts.py", tmp_path / "started.pid"
+    script.write_text(
+        "import pathlib, subprocess, sys, time\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'])\n"
+        f"pathlib.Path({str(noted)!r}).write_text(str(child.pid))\n{last}\n", encoding="utf-8")
+    alias = f"alias.starts=!{shlex.quote(Path(sys.executable).as_posix())} {shlex.quote(script.as_posix())}"
+    outbox = pull_request.Outbox(tmp_path, Repository(hub.repository / ".git", "main", tmp_path / "index", dict(os.environ)), "gh")
+    monkeypatch.setattr(pull_request, "GIT_SECONDS", 15)
+    began = time.monotonic()
+    if last.startswith("raise"):
+        assert outbox._run("-c", alias, "starts", code="PUSH_REFUSED") == ""
+    else:
+        with pytest.raises(FactoryError, match="PUSH_REFUSED"):
+            outbox._run("-c", alias, "starts", code="PUSH_REFUSED")
+    assert time.monotonic() - began < 60
+    assert not psutil.pid_exists(int(noted.read_text(encoding="utf-8")))
