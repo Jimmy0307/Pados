@@ -1,55 +1,23 @@
-# THROWAWAY BRANCH: only the database tests of the setup on hosted Windows. No evidence.
+# THROWAWAY BRANCH diag/p0-early: only the packaging job, to see the setup on hosted Windows early. Its result is NO evidence.
+# PADOS RC CI (Layer 2): the only workflow that packages. Runs on manual dispatch or on a push to an rc/** branch,
+# never on a pull request. Order: the full PR CI (called, same commit), the PostgreSQL integration gate and the
+# fresh-install migration gate; only when all pass, packaging for win32-x64 and linux-x64 (packaging.yml, which
+# refuses to run outside an RC event); finally the RC manifest binds the packages to the tested commit and tree.
+# The RC artifact (pados-rc-artifact) is the only input live acceptance (Layer 3) accepts. No publish, no deploy,
+# no secrets: release promotion stays a manual decision after live acceptance (docs/supply_chain/CICD_V1.md).
+# CI IS NOT PADOS AUTHORITY. CI SUCCESS != DEPLOYMENT AUTHORIZATION. BUILD SUCCESS != TRUST.
 name: rc-ci
 on:
   workflow_dispatch:
+  push:
+    branches: ["rc/**"]
 permissions: {}
+concurrency:
+  group: rc-ci-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
-  windows:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/rc/'))
-    name: win32 database tests alone (TRIAL)
-    runs-on: windows-latest
-    timeout-minutes: 180
+  packaging:
+    name: packaging (TRIAL on a throwaway branch, no gates and no RC artifact)
     permissions:
       contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Set up Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        with:
-          python-version: "3.12"
-      - name: Set up Node
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: "22"
-      - name: Separate Python environment
-        shell: bash
-        run: |
-          python -m venv "$RUNNER_TEMP/pados-env"
-          echo "$(cygpath -w "$RUNNER_TEMP/pados-env/Scripts")" >> "$GITHUB_PATH"
-      # Without test_folders_of_administrators.py: it needs the private PostgreSQL, which is built below. It must run there, in INSTALLER_TESTS.
-      - name: Install the locked packages
-        run: |
-          python -m pip install --require-hashes --only-binary=:all: -r requirements-ci.lock && python -m pip install --no-deps --no-build-isolation -e . && python -m pip check
-      - name: Build the private PostgreSQL with pgvector (pinned files, compiled with the MSVC of the runner)
-        run: python packages/installer/build_postgres.py
-      # Everything that the tests below need is there before them, and a test that did not run fails the job.
-      - name: Elevated tests alone
-        shell: bash
-        run: |
-          python -m pytest -q --junitxml=elevated.xml tests/install/test_folders_of_administrators.py
-          python scripts/release/required_tests.py elevated.xml tests/install/test_folders_of_administrators.py=4
-      - name: Tests with the private PostgreSQL, under an account without administrator rights
-        timeout-minutes: 45
-        if: always()
-        shell: pwsh
-        # As a person runs PADOS. What an elevated account can and cannot do is in tests/install/test_folders_of_administrators.py above.
-        run: |
-          ./packages/installer/acceptance/hosted_as_standard_account.ps1 -What database
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Copy-Item "$env:RUNNER_TEMP\standard-account\database\tests.xml" database-tests.xml
-          python scripts/release/required_tests.py database-tests.xml tests/install/test_local_postgres.py=24 tests/install/test_update_safety.py=11
-      # Refuses a file that is no x64 program or needs a DLL that neither PADOS nor every Windows has, and compares the
-      # digests archive -> npm package -> setup payload -> ZIP. The acceptance compares the installed folder.
+    uses: ./.github/workflows/packaging.yml
