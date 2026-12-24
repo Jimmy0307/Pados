@@ -75,7 +75,7 @@ def _place(area: Path) -> Iterator[Path]:
     except StoreLockTimeout:
         raise NotRun(BUSY) from None
     except LeftoverStays as exc:
-        raise NotRun(LEFTOVER, exc.name) from None
+        raise NotRun(LEFTOVER, str(exc.path)) from None
 
 
 def _shown(done: SandboxResult, area: Path) -> str:

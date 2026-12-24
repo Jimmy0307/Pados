@@ -11,7 +11,8 @@
 - The server runs only in the sandbox, on a copy of the source files, without a network and without settings of the project. Results name what was not
   looked at; an answer that is not finished is never shown as "nothing found".
 - New setting `PADOS_LANGUAGE_SERVERS`. See `docs/packs/language_servers/LANGUAGE_SERVERS.md`.
-- **Fixed:** a file or folder without rights that a project check left behind no longer stops every later check of the project.
+- **Fixed:** a file or folder without rights that a project check left behind no longer stops every later check of the project, also when it was closed
+  with an access list of Windows. What cannot be removed at all stays without stopping new work, up to 8 folders.
 
 ### Small gaps closed
 

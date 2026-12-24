@@ -193,6 +193,16 @@ def test_what_a_server_leaves_does_not_stop_the_next_run(ask: Ask) -> None:
     assert ask("good").outcome is Outcome.COMPLETE
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="access lists of Windows")
+def test_a_folder_the_server_closed_does_not_stop_the_next_run(ask: Ask, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """The container may set the access list of a folder it makes. The person, who owns it, takes it back."""
+    def _left() -> list[Path]:
+        return [item for area in tmp_path_factory.getbasetemp().parent.glob("language-servers-*") for item in area.glob("work-*")]
+
+    assert ask("closes").outcome is Outcome.COMPLETE and _left() == []
+    assert ask("good").outcome is Outcome.COMPLETE
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows takes the right to write in the copy away")
 @pytest.mark.parametrize("how", ["pipe", "zero", "same-file", "adds", "own-settings"])
 def test_a_copy_the_server_exchanged_is_refused_without_being_read(ask: Ask, tmp_path: Path, how: str) -> None:

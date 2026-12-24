@@ -70,7 +70,7 @@ def _place(area: Path) -> Iterator[Path]:
     except StoreLockTimeout:
         raise ToolRefused("LANGUAGE_SERVER_BUSY") from None
     except LeftoverStays as exc:
-        raise ToolRefused("LANGUAGE_SERVER_LEFTOVER_STAYS", exc.name) from None
+        raise ToolRefused("LANGUAGE_SERVER_LEFTOVER_STAYS", str(exc.path)) from None
 
 
 def _private(root: Path) -> list[Path]:

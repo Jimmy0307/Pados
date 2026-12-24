@@ -14,6 +14,7 @@ from typing import Annotated, Any
 import typer
 
 from pados.config import get_settings
+from pados.dev_factory.sandbox.workplace import LEFTOVER_HELP
 from pados.dev_factory.tree import project_folders
 from pados.identity.person import NotConfirmed, at_terminal, confirmed
 from pados.work_kinds.contract import ToolRefused
@@ -40,7 +41,7 @@ _HELP = {
     "LANGUAGE_SERVER_DOES_NOT_WORK": "The server ran in the sandbox but gave a wrong answer to a small example, so it is not allowed.",
     "LANGUAGE_SERVER_GAVE_NO_ANSWER": "The server gave no answer in the sandbox, so it is not allowed.",
     "LANGUAGE_SERVER_BUSY": "Another language server is running. Try again when it is over.",
-    "LANGUAGE_SERVER_LEFTOVER_STAYS": "A folder of an earlier run could not be removed. Delete the named folder below language-servers in the PADOS home.",
+    "LANGUAGE_SERVER_LEFTOVER_STAYS": "Many folders of earlier runs cannot be removed. The first is named above. " + LEFTOVER_HELP,
     "LANGUAGE_SERVER_NOT_ALLOWED": "This language server is not allowed on this computer.",
     "A_PERSON_AT_A_TERMINAL_IS_REQUIRED": "Run this command yourself in a terminal window.",
 }

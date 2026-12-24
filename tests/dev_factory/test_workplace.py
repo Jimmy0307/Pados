@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import os
 import stat
+import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from windows_links import create_link_or_skip
@@ -105,33 +108,137 @@ def test_pipes_and_sockets_are_removed_without_being_opened(tmp_path: Path) -> N
     assert not (tmp_path / "left").exists()
 
 
-def test_what_can_not_be_removed_is_a_closed_code_and_not_an_exception_of_the_system(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    (tmp_path / "area" / "work-1").mkdir(parents=True)
-    (tmp_path / "area" / "work-1" / "x").write_text("x", encoding="utf-8")
+def _denied(*_: object, **__: object) -> None:
+    raise PermissionError("denied")
 
-    def _denied(*_: object, **__: object) -> None:
-        raise PermissionError("denied")
 
-    monkeypatch.setattr(workplace.os, "unlink", _denied)
+def _stuck(area: Path, number: int) -> None:
+    for item in range(number):
+        (area / f"work-{item}").mkdir(parents=True)
+        (area / f"work-{item}" / "x").write_text("x", encoding="utf-8")
+
+
+def test_what_can_not_be_removed_does_not_stop_the_next_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _stuck(tmp_path / "area", workplace.LEFT_MAX - 1)
+    monkeypatch.setattr(workplace, "remove_tree", _denied)
+    with working_folder(tmp_path / "area", timeout=1) as work:
+        assert list(work.iterdir()) == []
+    with session._place(tmp_path / "area") as work:
+        assert list(work.iterdir()) == []
+
+
+def test_many_folders_that_stay_are_a_closed_code_with_the_full_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _stuck(tmp_path / "area", workplace.LEFT_MAX + 1)
+    monkeypatch.setattr(workplace, "remove_tree", _denied)
+    where = str(tmp_path / "area" / "work-0")
     with pytest.raises(LeftoverStays), working_folder(tmp_path / "area", timeout=1):
         pytest.fail("ran")
-    with pytest.raises(ToolRefused, match="LANGUAGE_SERVER_LEFTOVER_STAYS"), session._place(tmp_path / "area"):
+    with pytest.raises(ToolRefused, match="LANGUAGE_SERVER_LEFTOVER_STAYS") as refused, session._place(tmp_path / "area"):
         pytest.fail("ran")
-    with pytest.raises(sandboxed.NotRun, match="PROJECT_CHECK_LEFTOVER_STAYS"), sandboxed._place(tmp_path / "area"):
+    with pytest.raises(sandboxed.NotRun, match="PROJECT_CHECK_LEFTOVER_STAYS") as not_run, sandboxed._place(tmp_path / "area"):
         pytest.fail("ran")
+    assert refused.value.where == where == not_run.value.detail
+
+
+def test_a_removal_has_an_end_when_folders_never_do(tmp_path: Path) -> None:
+    _stuck(tmp_path, 1)
+    with pytest.raises(TimeoutError):
+        remove_tree(tmp_path / "work-0", seconds=-1)
+
+
+# Started beside the removal, as a sandbox that outlived a killed PADOS: exchanges folders and links to somebody's folder for ever.
+_EXCHANGER = """
+import ctypes, os, sys
+victim, places, windows = sys.argv[1], sys.argv[2:], sys.platform == "win32"
+if windows:
+    import _winapi
+for place in places:
+    for i in range(100):
+        os.makedirs(f"{place}/d{i}/photos")
+        for name in ("letter.txt", "photos/a.jpg"):
+            open(f"{place}/d{i}/{name}", "w").close()
+        _winapi.CreateJunction(victim, os.path.abspath(f"{place}/l{i}")) if windows else os.symlink(victim, f"{place}/l{i}")
+libc = None if windows else ctypes.CDLL(None)
+folders = [] if windows else [os.open(place, os.O_RDONLY) for place in places]
+print("ready", flush=True)
+while True:
+    for i in range(100):
+        for folder in folders:
+            libc.renameat2(folder, b"d%d" % i, folder, b"l%d" % i, 2)
+        for place in places if windows else ():
+            for old, new in ((f"d{i}", "t"), (f"l{i}", f"d{i}"), ("t", f"l{i}")):
+                try:
+                    os.rename(f"{place}/{old}", f"{place}/{new}")
+                except OSError:
+                    pass
+"""
+
+
+@pytest.mark.parametrize("place", [session._place, sandboxed._place], ids=["language-server", "project-check"])
+def test_a_program_that_exchanges_folders_for_links_reaches_nothing_outside(tmp_path: Path, place: Callable[[Path], Any]) -> None:
+    private = tmp_path / "private"
+    (private / "photos").mkdir(parents=True)
+    for name in ("letter.txt", "photos/a.jpg"):
+        (private / name).write_text("mine", encoding="utf-8")
+    if sys.platform != "win32":
+        os.chmod(private / "photos", 0o750)
+        os.chmod(private, 0o750)
+
+    def _state() -> list[tuple[str, int]]:
+        return sorted((str(item), item.stat().st_mode) for item in (private, *private.rglob("*")))
+
+    before, stopped = _state(), 0
+    for number in range(4):
+        tree = tmp_path / "area" / f"work-{number}" / "tree"
+        (tree / "r").mkdir(parents=True)
+        with subprocess.Popen([sys.executable, "-I", "-c", _EXCHANGER, str(private), str(tree), str(tree / "r")],
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as program:
+            try:
+                assert program.stdout is not None and program.stdout.readline().strip() == b"ready"
+                try:
+                    with place(tmp_path / "area") as work:
+                        assert list(work.iterdir()) == []
+                except (ToolRefused, sandboxed.NotRun):
+                    stopped += 1
+            finally:
+                program.kill()
+        assert _state() == before
+    assert stopped == 0
+    with place(tmp_path / "area") as work:  # and when it has ended, all of it goes
+        assert [item for item in (tmp_path / "area").iterdir() if item.is_dir()] == [work]
 
 
 def test_a_result_is_kept_when_only_the_cleaning_after_it_fails(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The run is over and its answer is good; the next run tries again and says it when it still fails."""
-    def _denied(*_: object, **__: object) -> None:
-        raise PermissionError("denied")
-
     with working_folder(tmp_path / "area", timeout=1) as work:
         (work / "x").write_text("x", encoding="utf-8")
-        monkeypatch.setattr(workplace.os, "unlink", _denied)
+        monkeypatch.setattr(workplace, "remove_tree", _denied)
     assert (work / "x").exists()
 
 
 def test_two_runs_do_not_share_an_area(tmp_path: Path) -> None:
     with working_folder(tmp_path / "area", timeout=1), pytest.raises(StoreLockTimeout), working_folder(tmp_path / "area", timeout=0.1):
         pytest.fail("ran")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="access lists of Windows")
+def test_folders_closed_with_an_access_list_are_removed_and_nothing_behind_a_link_is_changed(tmp_path: Path) -> None:
+    private = tmp_path / "private"
+    private.mkdir()
+    (private / "mine.txt").write_text("mine", encoding="utf-8")
+    inner = tmp_path / "left" / "closed"
+    inner.mkdir(parents=True)
+    create_link_or_skip(private, inner / "link", directory=True)
+    (inner / "file.txt").write_text("x", encoding="utf-8")
+    icacls = os.path.join(os.environ["SYSTEMROOT"], "System32", "icacls.exe")
+
+    def _list(path: Path) -> bytes:
+        return subprocess.run([icacls, str(path)], capture_output=True, check=True).stdout
+
+    before = _list(private), _list(private / "mine.txt")
+    subprocess.run([icacls, str(inner / "file.txt"), "/deny", "*S-1-1-0:F"], capture_output=True, check=True)
+    subprocess.run([icacls, str(inner), "/inheritance:r", "/deny", "*S-1-1-0:(OI)(CI)F"], capture_output=True, check=True)
+    with pytest.raises(PermissionError):
+        os.listdir(inner)
+    remove_tree(tmp_path / "left")
+    assert not (tmp_path / "left").exists() and (_list(private), _list(private / "mine.txt")) == before

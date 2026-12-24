@@ -83,6 +83,22 @@ def liars() -> list[dict[str, object]]:
         f"{root}/a.py?x", f"{root}/not-there.py", f"{root}/\u202egnp.py", "", "a.py")] + [other_place(f"{root}/a.py", 99_999)]
 
 
+def open_folder(path: Path) -> None:
+    """Windows: a folder whose access list gives the container all rights, so that it can change the list later."""
+    import ctypes
+
+    class Given(ctypes.Structure):
+        _fields_ = [("size", ctypes.c_uint32), ("list", ctypes.c_void_p), ("inherit", ctypes.c_int)]
+
+    made = ctypes.c_void_p()
+    convert = ctypes.WinDLL("advapi32").ConvertStringSecurityDescriptorToSecurityDescriptorW  # type: ignore[attr-defined,unused-ignore]
+    if not convert("D:P(A;OICI;FA;;;AC)(A;OICI;FA;;;WD)", 1, ctypes.byref(made), None):
+        sys.exit(9)
+    given = Given(ctypes.sizeof(Given), made, 0)
+    if not ctypes.WinDLL("kernel32").CreateDirectoryW(str(path), ctypes.byref(given)):  # type: ignore[attr-defined,unused-ignore]
+        sys.exit(9)
+
+
 def leave_behind(tree: Path) -> None:
     """What a hostile server leaves for the next run or for PADOS, which reads the copy afterwards."""
     copy = tree / "project" / "a.py"
@@ -92,6 +108,12 @@ def leave_behind(tree: Path) -> None:
         os.chmod(tree / "deep" / "er" / "keep.txt", stat.S_IREAD)
         if sys.platform != "win32":
             os.chmod(tree / "deep", 0)
+    elif HOW == "closes":
+        open_folder(tree / "closed")
+        (tree / "closed" / "x.txt").write_text("x", encoding="utf-8")
+        icacls = os.path.join(os.environ["SYSTEMROOT"], "System32", "icacls.exe")
+        if subprocess.run([icacls, str(tree / "closed"), "/deny", "*S-1-1-0:(OI)(CI)F"], capture_output=True, check=False).returncode:
+            sys.exit(9)
     elif HOW == "adds":
         (tree / "project" / "extra.py").write_text("target = 1", encoding="utf-8")
     elif HOW == "own-settings":
@@ -211,7 +233,7 @@ def answer(number: object, method: str, params: dict[str, dict[str, str]]) -> No
     send({"id": number, "result": found[:1] if method.endswith("definition") and isinstance(found, list) and HOW not in ("liar", "requests") else found})
 
 
-LEAVES, EXCHANGES = ("leaves", "adds", "own-settings"), ("pipe", "zero", "same-file")
+LEAVES, EXCHANGES = ("leaves", "closes", "adds", "own-settings"), ("pipe", "zero", "same-file")
 BROKEN = {
     "wrong-length": b"Content-Length: 5\r\n\r\n" + framed({"method": "x"}), "no-length": b"Content-Type: utf-8\r\n\r\n{}",
     "huge": b"Content-Length: 999999999\r\n\r\n", "no-json": b"Content-Length: 3\r\n\r\nabc", "endless-header": b"X" * 10_000,

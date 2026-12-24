@@ -48,6 +48,10 @@ These four reasons come from how the programs work. Only the first was tried in 
 It runs only in the sandbox of the development factory: AppContainer and Job Object on Windows, namespaces and a cgroup on Linux. No network, 16 programs,
 4 GiB of memory, 300 seconds, and every program it started is ended. Without a working sandbox nothing runs.
 
+What a run leaves is removed before the next one. A program can close a folder so that only an administrator can open it. Such a folder stays,
+does not stop new work, and is tried again each time. When more than 8 of them stay, nothing runs until they are gone, because each may be large;
+the message names the full path of the first and how to remove it. Do not use `icacls /T` for that: it also changes files behind a junction.
+
 - It sees a **copy** of the source files of its language: at most 4,000 files, 64 MiB and 2 million lines together, 1 MiB each. The copy is compared afterwards; when it was
   changed, or a file was added, the answer is thrown away.
 - It never sees `.git`, hidden folders, installed packages (`node_modules`, virtual environments), links, files that are not UTF-8, files with text shaped
