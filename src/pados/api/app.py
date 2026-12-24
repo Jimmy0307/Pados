@@ -32,6 +32,7 @@ from pados.corpus import operator as corpus_operator
 from pados.corpus.api import register_corpus_routes
 from pados.corpus.operator_config import operational_settings
 from pados.db import check_database, get_engine, session_scope
+from pados.extensions.overview import register_extension_routes
 from pados.external_integrations.routes import register_external_integration_routes
 from pados.graph import register_graph_routes
 from pados.identity import http as identity_http
@@ -55,6 +56,7 @@ from pados.operability.metrics import METRICS
 from pados.operability.http import install_operability
 from pados.providers.factory import chat_provider_mode
 from pados.project_knowledge.background import knowledge_lifespan
+from pados.schedules.runner import schedules_lifespan
 from pados.step_driver.background import step_driver_lifespan
 from pados.step_driver.driver import StepDriver
 from pados.step_driver.run_watch import cancel_run, step_loop
@@ -79,8 +81,8 @@ def create_app() -> FastAPI:
     # Background connectivity probe only when configured; unset starts nothing.
     driver = StepDriver(settings, lambda chosen: session_scope(chosen))  # started by the lifespan, not here
     app = FastAPI(title="Personal Autonomous Development OS", version=__version__,
-                  lifespan=step_driver_lifespan(driver, knowledge_lifespan(audit_lifespan(
-                      settings, connectivity_lifespan(settings.connectivity_config)))))
+                  lifespan=schedules_lifespan(settings, lambda chosen: session_scope(chosen), step_driver_lifespan(
+                      driver, knowledge_lifespan(audit_lifespan(settings, connectivity_lifespan(settings.connectivity_config))))))
     app.state.pados_step_driver = driver
 
     def control_auth(
@@ -776,6 +778,7 @@ def create_app() -> FastAPI:
     register_operations_routes(app, settings, control_auth=Depends(control_auth))
     register_operations_control_routes(app, settings, Depends(control_auth), session_scope, readiness_report)
     register_external_integration_routes(app, settings, control_auth=Depends(control_auth))
+    register_extension_routes(app, settings, control_auth=Depends(control_auth))
     register_graph_routes(app, settings)
     register_product_loop_routes(app, settings)
     mount_remote(app, settings)

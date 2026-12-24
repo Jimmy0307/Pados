@@ -19,7 +19,8 @@ Capabilities become governed, replaceable, measurable extensions around the froz
   existing Capability Fabric, not a new authority
   (`docs/superpowers/specs/2026-10-31-capability-pack-v1-design.md`)
 - Structured Problem Solving reference pack, with 8D as the first profile
-- Next: AI Scientist (draft PR #17) as a Pack V1 consumer for `RESEARCH_CAMPAIGN`; real runtime not yet validated
+- Research campaigns with the user's own documents (`docs/product/SCHEDULES_AND_RESEARCH.md`). Not included: an external AI
+  Scientist runtime (draft PR #17, not validated) and running experiment code, which needs its own sandbox and approval
 
 Invariants: MODEL OUTPUT != TRUTH; EXECUTION COMPLETE != SEMANTIC ACCEPTANCE; PROVIDER IS NOT AUTHORITY;
 DISCOVERED != VALIDATED; PACK INSTALLED != AUTHORIZED; PACK EXECUTION SUCCESS != SEMANTIC ACCEPTANCE. A capability
@@ -87,7 +88,8 @@ supervised, non-sensitive use only (`docs/releases/PADOS_RC2_LOCAL_DOGFOOD_V1/DO
   live-validated on Windows and VMware Linux on a synthetic corpus. Rerank stays SHADOW. Next: subprocess
   isolation (DI-1), an embedding cache when measured need appears (DI-3), and a real-corpus evaluation (DI-7).
 - Capability Packs (Pack V1 is the current phase; see above) and deterministic algorithm integrations
-- Governed Skills and MCP registration and authorization
+- Governed Skills and MCP: registration, review and authorization are in place (`docs/capability/MCP_SKILLS_AND_RUNTIMES.md`).
+  Next: MCP calls and skills as steps of a longer plan, network isolation of MCP servers, inbound HTTP.
 - Office and engineering adapters, including CAD capability evaluation
 
 Large models and optional OCR/Vision engines are runtime expansion work; they are not prerequisites for deterministic product-contract validation.

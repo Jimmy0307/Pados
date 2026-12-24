@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # ruff: noqa: F811 - the engine fixture is imported by name and requested as a test parameter
-"""Migration 20261224_multimodal (pictures of a conversation): additive, removed with its conversation, reversible.
+"""Migration 20261224_0028_pictures (pictures of a conversation): additive, removed with its conversation, reversible.
 
 Uses the disposable database named by PADOS_FC_MIGRATION_TEST_DATABASE (loopback only), like the other migration tests.
 """
@@ -18,7 +18,7 @@ from tests.integration.test_work_drafts_migration_0024 import (  # noqa: F401 - 
     pytestmark,
 )
 
-HEAD, PREVIOUS = "20261224_multimodal", "20261224_0026"
+HEAD, PREVIOUS = "20261224_0028_pictures", "20261224_0027_schedules"
 
 
 def _conversation(engine: Engine) -> str:

@@ -14,6 +14,10 @@ the web, the routes, the worker or any core file.
 | `DOCUMENT_TO_MARKDOWN` | up to 5 imported documents | `documents.md` | tool |
 | `SPREADSHEET_TO_CSV` | one imported spreadsheet or CSV | `table.csv` | tool |
 | `EIGHT_D_REPORT` | facts, one row each; documents (optional); language | `8d-report.md`, `8d-report.json` | tool |
+| `RESEARCH_FIND_PASSAGES` | hypotheses with search terms; documents; language | `passages.md`, `passages.json` | tool |
+| `RESEARCH_EVIDENCE_TABLE` | question; hypotheses; documents; quotes with your judgement | `evidence.md`, `evidence.csv`, `evidence.json` | tool |
+| `RESEARCH_COMPARISON` | the same, and how many quotes are enough | `comparison.md`, `comparison.json` | tool |
+| `RESEARCH_REPORT` | the same; discussion and where it comes from (optional) | `research-report.md`, `research-report.json` | tool |
 
 ## Add a kind
 

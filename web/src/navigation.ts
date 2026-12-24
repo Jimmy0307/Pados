@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The pages of the Control Center and their groups: the one place where a page is added to the navigation.
-// To add a page: add its id to ``ALL_PAGES``, a row to its group here, and its element to ``content`` in control-center.tsx.
+// To add a page: add its id to ``ALL_PAGES``, a row to its group here, and its element to ``pages`` in control-content.tsx.
 import type { MessageKey } from "./i18n";
 
 export const ALL_PAGES = [
-  "today", "board", "timeline", "search", "goals", "chat", "workmap", "decisions", "monitor", "recovery",
+  "today", "board", "timeline", "search", "goals", "chat", "workmap", "decisions", "monitor", "recovery", "schedules", "research",
   "product", "workloop", "work", "approvals", "inbox",
   "knowledge", "memory", "obsidian", "providers", "models", "usage",
   "mission", "operations", "resources", "dashboard", "runs", "projects", "database", "system",
-  "settings", "integrations", "identity", "corpus",
+  "settings", "integrations", "extensions", "identity", "corpus",
 ] as const;
 export type Page = (typeof ALL_PAGES)[number];
 /** The page an installation opens on. Change it here only. */
@@ -24,11 +24,11 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     { id: "today", label: "nav.today" }, { id: "goals", label: "nav.goals" }, { id: "product", label: "nav.projects" }, { id: "board", label: "nav.board" },
     { id: "timeline", label: "nav.timeline" }, { id: "workmap", label: "nav.workmap" }, { id: "search", label: "nav.search" }] },
   { id: "work", label: "nav.group.work", pages: [
-    { id: "decisions", label: "nav.decisions" }, { id: "workloop", label: "nav.work" }, { id: "monitor", label: "nav.monitor" }, { id: "recovery", label: "nav.recovery" }] },
-  { id: "knowledge", label: "nav.group.knowledge", pages: [{ id: "chat", label: "nav.chat" }, { id: "knowledge", label: "nav.knowledge" }, { id: "memory", label: "nav.memory" }, { id: "obsidian", label: "nav.obsidian" }] },
+    { id: "decisions", label: "nav.decisions" }, { id: "workloop", label: "nav.work" }, { id: "monitor", label: "nav.monitor" }, { id: "schedules", label: "nav.schedules" }, { id: "recovery", label: "nav.recovery" }] },
+  { id: "knowledge", label: "nav.group.knowledge", pages: [{ id: "chat", label: "nav.chat" }, { id: "knowledge", label: "nav.knowledge" }, { id: "research", label: "nav.research" }, { id: "memory", label: "nav.memory" }, { id: "obsidian", label: "nav.obsidian" }] },
   { id: "ai", label: "nav.group.ai", pages: [{ id: "providers", label: "nav.providers" }, { id: "models", label: "nav.models" }, { id: "usage", label: "nav.usage" }] },
   { id: "system", label: "nav.group.system", pages: [
-    { id: "settings", label: "nav.settings" }, { id: "identity", label: "nav.identity" }, { id: "integrations", label: "nav.integrations" },
+    { id: "settings", label: "nav.settings" }, { id: "identity", label: "nav.identity" }, { id: "integrations", label: "nav.integrations" }, { id: "extensions", label: "nav.extensions" },
     { id: "operations", label: "nav.operations" }, { id: "resources", label: "nav.resources" }] },
   { id: "advanced", label: "nav.group.advanced", folded: true, pages: [
     { id: "mission", label: "nav.mission" }, { id: "dashboard", label: "nav.dashboard" }, { id: "runs", label: "nav.runs" }, { id: "system", label: "nav.system" },
@@ -37,8 +37,8 @@ export const NAV_GROUPS: readonly NavGroup[] = [
 ];
 
 /** Pages whose calls need this browser's session or the control token (writes, and the /control read projections). */
-export const CONTROL_PAGES: ReadonlySet<Page> = new Set<Page>(["goals", "chat", "models", "usage", "workmap", "decisions", "monitor", "recovery", "product", "workloop", "work",
-  "approvals", "knowledge", "memory", "obsidian", "today", "board", "timeline", "search", "providers", "resources", "operations", "settings", "integrations"]);
+export const CONTROL_PAGES: ReadonlySet<Page> = new Set<Page>(["goals", "schedules", "research", "chat", "models", "usage", "workmap", "decisions", "monitor", "recovery", "product", "workloop", "work",
+  "approvals", "knowledge", "memory", "obsidian", "today", "board", "timeline", "search", "providers", "resources", "operations", "settings", "integrations", "extensions"]);
 
 export function pageLabel(page: Page): MessageKey {
   return NAV_GROUPS.flatMap((group) => group.pages).find((item) => item.id === page)?.label ?? "nav.label";

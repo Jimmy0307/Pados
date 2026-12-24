@@ -1,7 +1,7 @@
 """Pictures of a conversation: attached by a person, or made by a model (chat_pictures).
 
-Revision ID: 20261224_multimodal
-Revises: 20261224_0026
+Revision ID: 20261224_0028_pictures
+Revises: 20261224_0027_schedules
 Create Date: 2026-12-24
 
 The picture is kept in the database and not in a folder, so that deleting a conversation or a project removes it and a
@@ -13,8 +13,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "20261224_multimodal"
-down_revision: str | None = "20261224_0026"
+revision: str = "20261224_0028_pictures"
+down_revision: str | None = "20261224_0027_schedules"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

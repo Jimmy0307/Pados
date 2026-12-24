@@ -22,6 +22,7 @@ from pados.project_knowledge.extraction import OcrSettings
 from pados.project_knowledge.extraction import extract as real_extract
 from pados.project_knowledge.relationships import NewRelationship, RelationshipType
 from pados.project_knowledge.service import KnowledgeService
+from pados.project_knowledge.tools import ToolError
 from tests.integration.project_knowledge_support import WordEmbedder, add, new_project, service, start
 from tests.integration.test_sec9_model_call_outside_transaction_postgres import engine  # noqa: F401 - fixture
 from tests.project_knowledge.files import cell, docx, paragraph, xlsx
@@ -186,6 +187,53 @@ def test_reindex_is_idempotent_and_continues_where_it_stopped(engine: Engine, tm
     found = _find(knowledge, project, "part")
     assert {hit["evidence_id"] for hit in found["results"]} & evidence
     assert found["reranker"] == {"mode": "SHADOW", "applied": False}
+
+
+class ShortEmbedder(WordEmbedder):
+    """Another model with vectors of another length. It breaks after ``limit`` texts."""
+
+    model, limit = "test-short", 10_000
+
+    def embed(self, texts: Any) -> list[tuple[float, ...]]:
+        if self.texts >= self.limit:
+            raise ToolError("LOCAL_MODEL_TIMEOUT")
+        return [vector[:8] for vector in super().embed(texts)]
+
+
+def test_a_new_model_never_mixes_with_the_vectors_of_the_old_one(engine: Engine, tmp_path: Path) -> None:
+    old, project = service(engine, tmp_path, WordEmbedder()), new_project(engine)
+    word = f"w{uuid4().hex}"
+    add(old, project, "a.md", "\n\n".join(f"# Part {n}\n\n{word} {uuid4()}" for n in range(70)))
+    assert old.status(project)["embedding"]["index"] == {"passages": 70, "indexed": 70, "other_model": 0}
+    embedder = ShortEmbedder()
+    new = service(engine, tmp_path, embedder)
+    assert new.status(project)["embedding"]["index"] == {"passages": 70, "indexed": 0, "other_model": 70}
+    before = _find(new, project, word)
+    assert before["results"] and all(hit["similarity"] is None for hit in before["results"])  # keywords only, no error
+    embedder.limit = embedder.texts + 32
+    broken = new.reindex(project, None, actor="tester")
+    new.close()
+    assert new.job(project, broken["id"])["status"] == "FAILED"
+    assert new.status(project)["embedding"]["index"] == {"passages": 70, "indexed": 32, "other_model": 0}
+    spent, embedder.limit = embedder.texts, 10_000
+    done = new.reindex(project, None, actor="tester")
+    new.close()
+    assert new.job(project, done["id"])["outcome"] == "REINDEXED" and embedder.texts - spent == 38
+    assert _find(new, project, word)["results"][0]["similarity"] is not None
+    sizes = {row[0]: row[1] for row in engine.connect().execute(text(
+        "SELECT e.model, max(vector_dims(e.embedding)) FROM corpus_chunk_embeddings e JOIN corpus_chunks c ON c.id = e.chunk_id "
+        "JOIN corpus_project_document_versions m ON m.document_version_id = c.document_version_id "
+        "WHERE m.project_id = :p GROUP BY e.model"), {"p": UUID(project)})}
+    assert sizes == {"test-words": 64, "test-short": 8}
+
+
+def test_a_model_that_fails_during_a_search_leaves_the_keywords(engine: Engine, tmp_path: Path) -> None:
+    embedder, word = ShortEmbedder(), f"w{uuid4().hex}"
+    knowledge, project = service(engine, tmp_path, embedder), new_project(engine)
+    add(knowledge, project, "a.md", f"The {word} is here.")
+    embedder.limit = 0
+    found = _find(knowledge, project, word)
+    assert (found["mode"], found["semantic_unavailable"], len(found["results"])) == ("KEYWORD", "LOCAL_MODEL_TIMEOUT", 1)
 
 
 def test_metadata_belongs_to_the_project_and_archived_documents_leave_search(engine: Engine, tmp_path: Path) -> None:

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 from uuid import UUID
 
 from sqlalchemy import text
@@ -16,13 +16,15 @@ from sqlalchemy.orm import Session
 
 from pados.project_knowledge.tools import NOT_INSTALLED, PORT_CODES, LocalModel, ToolError, load_tools
 
-EMBEDDING_PIN = "bge-small-en-v1.5-onnx-q"
+INSTALL_COMMAND = "pados model embedding install"
+EMBEDDING_PIN = "arctic-embed-m-v2-int8"
 BATCH = 32
-# Below this the pinned model finds "nothing related". Measured by scripts/benchmarks/knowledge_retrieval_benchmark.py:
-# the best passage for questions the documents do not answer reached 0.586, the weakest right one 0.659.
-MINIMUM_SIMILARITY = 0.6
+# Below this the pinned model finds "nothing related". Chosen with scripts/benchmarks/embedding_model_benchmark.py: it keeps
+# the right document for 51 of 56 questions and refuses 14 of 16 that nothing answers. Another model needs another value.
+MINIMUM_SIMILARITY = 0.28
 # Reasons that mean "no usable model on this computer". Search then works by keyword, which is not a failed job.
-NO_MODEL = PORT_CODES | {"ENGINE_NOT_INSTALLED", "EMBEDDING_DISABLED", "MODEL_DIR_MISSING", "MODEL_FILE_MISSING"}
+NO_MODEL = PORT_CODES | {"ENGINE_NOT_INSTALLED", "ENGINE_PLATFORM_UNSUPPORTED", "ENGINE_NEEDS_VC_RUNTIME",
+                         "EMBEDDING_DISABLED", "MODEL_DIR_MISSING", "MODEL_FILE_MISSING"}
 
 
 @dataclass(frozen=True)
@@ -44,9 +46,11 @@ class Embedder(Protocol):
 
     def embed(self, texts: Sequence[str]) -> list[tuple[float, ...]]: ...
 
+    def embed_query(self, text: str) -> tuple[float, ...]: ...
+
 
 class LocalEmbedder:
-    """The pinned local model (English). Its files are verified, only ever read, and never downloaded by PADOS."""
+    """The pinned local model (multilingual). A person installs it: ``pados model embedding install``."""
 
     def __init__(self, *, enabled: bool = True) -> None:
         self._enabled = enabled
@@ -74,6 +78,45 @@ class LocalEmbedder:
         if self._engine is None:
             raise ToolError(self._missing or NOT_INSTALLED)
         return self._engine.embed(texts)
+
+    def embed_query(self, text: str) -> tuple[float, ...]:
+        if self._engine is None:
+            raise ToolError(self._missing or NOT_INSTALLED)
+        return self._engine.embed_query(text)
+
+
+def query_vector(embedder: Embedder, query: str) -> tuple[tuple[float, ...] | None, str | None]:
+    """The vector of a question, or why there is none: a search then goes on with the keywords."""
+    if reason := embedder.unavailable():
+        return None, reason
+    try:
+        return embedder.embed_query(query), None
+    except ToolError as exc:
+        return None, exc.code
+
+
+def component_view() -> dict[str, Any] | None:
+    """The optional download behind semantic search, for the page: no folder, because a paired phone may look at it."""
+    try:
+        status = load_tools().models.component().status()
+    except ToolError:
+        return None
+    return {"model": status.model, "state": status.reason or "INSTALLED", "command": INSTALL_COMMAND,
+            "download_bytes": status.download_bytes, "installed_bytes": status.installed_bytes,
+            "parts": [{"kind": part.kind, "name": part.name, "version": part.version, "license": part.license,
+                       "source": part.url, "bytes": part.bytes} for part in status.parts]}
+
+
+def index_state(session: Session, project: UUID, model: str) -> dict[str, int]:
+    """How many of the project's passages the current model has read, and how many only another model has."""
+    row = session.execute(text(
+        "SELECT coalesce(sum(n.chunks), 0), "
+        "coalesce(sum(least(m.embedded_chunks, n.chunks)) FILTER (WHERE m.embedded_model = :m), 0), "
+        "coalesce(sum(least(m.embedded_chunks, n.chunks)) FILTER (WHERE m.embedded_model <> :m), 0) "
+        "FROM corpus_project_document_versions m CROSS JOIN LATERAL (SELECT count(*) AS chunks FROM corpus_chunks c "
+        "WHERE c.document_version_id = m.document_version_id) n WHERE m.project_id = :p"),
+        {"p": project, "m": model}).one()
+    return {"passages": int(row[0]), "indexed": int(row[1]), "other_model": int(row[2])}
 
 
 def vector_literal(vector: Sequence[float]) -> str:

@@ -612,6 +612,113 @@
         "secret_like"
       ],
       "reason": "Synthetic secret-shaped values that the tests expect to be refused or redacted"
+    },
+    {
+      "path": "docs/capability/MCP_SKILLS_AND_RUNTIMES.md",
+      "rules": [
+        "local_user_path",
+        "machine_path"
+      ],
+      "reason": "Example paths of a user called me and of the default folder"
+    },
+    {
+      "path": "src/pados/mcp_gateway/http_client.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Code that handles an access token in a variable of that name; no value is in the file"
+    },
+    {
+      "path": "src/pados/mcp_server/cli.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Code that handles an access token in a variable of that name; no value is in the file"
+    },
+    {
+      "path": "src/pados/mcp_server/clients.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Code that handles an access token in a variable of that name; no value is in the file"
+    },
+    {
+      "path": "src/pados/mcp_server/serve.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Code that handles an access token in a variable of that name; no value is in the file"
+    },
+    {
+      "path": "tests/extensions/test_extension_commands.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "A token made by the test itself in a temporary folder"
+    },
+    {
+      "path": "tests/extensions/test_extension_overview.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "A token made by the test itself in a temporary folder"
+    },
+    {
+      "path": "tests/integration/test_mcp_postgres.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "A token made by the test itself in a temporary folder"
+    },
+    {
+      "path": "tests/mcp_server/test_mcp_clients.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "A token made by the test itself in a temporary folder"
+    },
+    {
+      "path": "tests/external_runtimes/test_external_runtimes.py",
+      "rules": [
+        "private_ipv4",
+        "secret_like"
+      ],
+      "reason": "An invented address that must be refused, and synthetic secret-shaped values"
+    },
+    {
+      "path": "tests/mcp_gateway/test_mcp_gateway_http.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic secret-shaped values that the tests expect to be hidden or refused"
+    },
+    {
+      "path": "tests/mcp_gateway/test_mcp_gateway_registry.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic secret-shaped values that the tests expect to be hidden or refused"
+    },
+    {
+      "path": "tests/mcp_server/mcp_server_support.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic secret-shaped values that the tests expect to be hidden or refused"
+    },
+    {
+      "path": "tests/mcp_server/test_mcp_tool_host.py",
+      "rules": [
+        "secret_like"
+      ],
+      "reason": "Synthetic secret-shaped values that the tests expect to be hidden or refused"
+    },
+    {
+      "path": "tests/mcp_server/test_mcp_decisions.py",
+      "rules": [
+        "local_user_path"
+      ],
+      "reason": "An invented path that must not reach a client"
     }
   ],
   "release_blocker_findings": [],

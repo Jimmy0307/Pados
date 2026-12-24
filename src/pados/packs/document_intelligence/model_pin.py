@@ -6,9 +6,9 @@ upstream license (an allowlist of permissive SPDX ids; non-commercial and unknow
 and the SHA-256 and size of every file the engine loads. It also fixes the resource bounds the engine runs
 under (batch size, input length, wall-clock timeout, threads, RAM class).
 
-PADOS never downloads a model. The operator fetches the pinned files once
-(``scripts/models/fetch_pinned_models.py``) into a directory of their choice; ``verify_model_dir`` then reads
-that directory and refuses, with a closed code, any missing, resized, altered, symlinked or escaping file. A
+PADOS never downloads a model by itself. A person installs the embedding model of the product with
+``pados model embedding install`` (``embedding_component.py``); the operator of a source checkout fetches the files of
+``BUILTIN_PINS`` with ``scripts/models/fetch_pinned_models.py``. ``verify_model_dir`` then reads the directory and refuses, with a closed code, any missing, resized, altered, symlinked or escaping file. A
 tag or a model name alone never satisfies a pin.
 """
 from __future__ import annotations
@@ -63,13 +63,28 @@ class ModelFile(BaseModel):
         return value
 
 
+class TextRecipe(BaseModel):
+    """How the ``onnx`` engine turns text into a vector: which pinned files, which pooling and which prefixes."""
+
+    model_config = _FROZEN
+
+    model_file: str = Field(min_length=1, max_length=128)
+    tokenizer_file: str = Field(min_length=1, max_length=128)
+    pooling: Literal["mean", "cls"]
+    query_prefix: str = Field(default="", max_length=64)
+    passage_prefix: str = Field(default="", max_length=64)
+    max_tokens: int = Field(ge=16, le=8192)
+    pad_id: int = Field(ge=0)
+    pad_token: str = Field(min_length=1, max_length=16)
+
+
 class ModelPin(BaseModel):
     model_config = _FROZEN
 
     schema_version: Literal["pados.document-intelligence.model-pin.v1"] = Field(default=PIN_SCHEMA, alias="schema")
     pin_id: str = Field(pattern=r"^[a-z][a-z0-9.-]{2,63}$")
     role: ModelRole
-    engine: Literal["fastembed"]
+    engine: Literal["fastembed", "onnx"]
     model_name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._/-]{2,127}$")  # the engine's registry name
     source_repo: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$")
     revision: str = Field(pattern=r"^[0-9a-f]{40}$")
@@ -82,6 +97,7 @@ class ModelPin(BaseModel):
     timeout_seconds: float = Field(gt=0.0, le=600.0)
     threads: int = Field(ge=1, le=16)
     max_ram_mb: int = Field(ge=128, le=65_536)
+    recipe: TextRecipe | None = None  # what the ``onnx`` engine needs; FastEmbed knows its models by name
 
     @field_validator("license_spdx")
     @classmethod
@@ -96,11 +112,18 @@ class ModelPin(BaseModel):
             raise ValueError("MODEL_PIN_FILES_DUPLICATE")
         if (self.role is ModelRole.EMBEDDING) != (self.dimension is not None):
             raise ValueError("MODEL_PIN_DIMENSION_INVALID")
+        if (self.engine == "onnx") != (self.recipe is not None):
+            raise ValueError("MODEL_PIN_RECIPE_INVALID")
+        if self.recipe is not None and not {self.recipe.model_file, self.recipe.tokenizer_file} <= {
+                item.path for item in self.files}:
+            raise ValueError("MODEL_PIN_RECIPE_INVALID")
         return self
 
     @property
     def digest(self) -> str:
-        return canonical_hash(self.model_dump(mode="json", by_alias=True))
+        # A pin without a recipe keeps the digest it had before recipes existed: stored evidence names it.
+        return canonical_hash(self.model_dump(mode="json", by_alias=True,
+                                              exclude={"recipe"} if self.recipe is None else None))
 
 
 def _file_digest(path: Path, limit: int) -> tuple[int, str] | None:
