@@ -25,6 +25,7 @@ from pados.operability.health import HealthReport
 from pados.operability.log_settings import log_status
 from pados.operability.metrics import CATALOG, METRICS
 from pados.operations import backup_sets, storage_cleanup, storage_usage
+from pados.project_knowledge.errors import KnowledgeError
 
 _NOT_FOUND = frozenset({"BACKUP_NOT_FOUND"})
 
@@ -96,6 +97,15 @@ def identity_audit_view(delivery: AuditDelivery, **filters: Any) -> dict[str, An
         return {"available": False, "events": [], "waiting_bytes": delivery.waiting_bytes(), "next_before": None}
 
 
+def _original_bytes(request: Request) -> dict[str, int] | None:
+    """What the projects keep of their imported files; unknown while the corpus database is not usable."""
+    knowledge = getattr(request.app.state, "pados_knowledge", None)
+    try:
+        return None if knowledge is None else dict(knowledge.library.original_bytes())
+    except KnowledgeError:
+        return None
+
+
 def register_operations_control_routes(app: FastAPI, settings: Settings, control_auth: Any,
                                        session_scope: SessionFactory,
                                        readiness: Callable[[], HealthReport]) -> None:
@@ -111,11 +121,11 @@ def register_operations_control_routes(app: FastAPI, settings: Settings, control
         return _guarded(lambda: {"logs": logs_view(settings), "metrics": metrics_view()})
 
     @app.get("/control/operations/storage")
-    def operations_storage(_: ControlAuth) -> dict[str, Any]:
+    def operations_storage(request: Request, _: ControlAuth) -> dict[str, Any]:
         def read() -> dict[str, Any]:
             policy, policy_status = load_policy(settings)
             with session_scope(settings) as session:
-                usage = storage_usage.project_usage(session, settings, policy.budget)
+                usage = storage_usage.project_usage(session, settings, policy.budget, _original_bytes(request))
             return {"policy_status": policy_status, **usage, "model_caches": storage_usage.model_caches(settings)}
 
         return _guarded(read)

@@ -198,6 +198,14 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     ("POST", "/control/projects/{project_id}/knowledge/relationships/{relationship_id}/reject"): _STATE,
     ("POST", "/control/projects/{project_id}/knowledge/relationships/{relationship_id}/delete"): _STATE,
     ("POST", "/control/projects/{project_id}/knowledge/search"): _NO_WRITE,
+    ("POST", "/control/projects/{project_id}/knowledge/folder/plan"): _NO_WRITE,
+    ("POST", "/control/projects/{project_id}/knowledge/folder/links"): _STATE,  # the same listing again finds nothing left to link
+    ("POST", "/control/projects/{project_id}/knowledge/originals"): _STATE,  # sets the choice, whatever it was
+    ("POST", "/control/projects/{project_id}/knowledge/originals/delete"): _STATE,
+    ("POST", "/control/projects/{project_id}/knowledge/documents/{document_id}/review"): _STATE,
+    ("POST", "/control/projects/{project_id}/knowledge/versions/cleanup"): _STATE,  # needs the fingerprint of the current preview
+    ("POST", "/control/projects/{project_id}/knowledge/unlinked/{document_id}/link"): _STATE,  # a linked document is not in the list any more
+    ("POST", "/control/projects/{project_id}/memory/index"): _STATE,  # fills missing vectors only
     ("DELETE", "/control/providers/{provider_id}"): _STATE,  # needs the setup revision; a repeat finds nothing to remove
     # A started server is recorded with its process identity: a second start or stop is refused.
     ("POST", "/control/providers/{provider_id}/start"): _STATE,

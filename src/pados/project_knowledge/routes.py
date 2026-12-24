@@ -8,37 +8,26 @@ SESSION SCOPES (as enforced by ``src/pados/identity/scopes.py``; least privilege
   POST imports, jobs/{id}/retry|cancel, reindex      -> allowed: adds the person's own file, like project documents
   POST documents/{id}/metadata, search               -> allowed: title, tags, notes, archive; a ranked read
   POST relationships, .../proposals|confirm|reject   -> allowed: a person's statement, or a decision on a proposal
+  folders, originals, review dates, old versions     -> library_routes.py
   POST documents/{id}/classification                 -> control token only (it can lower a level)
   POST documents/{id}/remove                         -> control token only (deletes stored content)
   POST relationships/{id}/delete                     -> control token only (deletes a record and its author)
 """
 # No ``from __future__ import annotations``: FastAPI must see the route annotations built from the local
 # ``control_auth`` dependency at definition time.
-from collections.abc import Callable
-from typing import Annotated, Any, TypeVar
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import FastAPI, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from pados.config import Settings
-from pados.control.security import CONTROL_TOKEN_HEADER
 from pados.enterprise.classification import DataClassification
-from pados.operability.errors import (
-    NEVER_RETRYABLE,
-    ErrorCategory,
-    PadosError,
-    WriteOutcome,
-    category_for_status,
-)
 from pados.project_knowledge.errors import KnowledgeError
+from pados.project_knowledge.http import BASE, actor_of, by_token, declared, run
+from pados.project_knowledge.library_routes import register_library_routes
 from pados.project_knowledge.relationships import NewRelationship, RelationshipType
 from pados.project_knowledge.service import ImportRequest, KnowledgeService
-
-T = TypeVar("T")
-BASE = "/control/projects/{project_id}/knowledge"
-_MESSAGE = "The knowledge request was not completed. The code names the reason."
-
 
 class _Body(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -80,31 +69,6 @@ class ReindexRequest(_Body):
     document_id: UUID | None = None
 
 
-def _declared(error: KnowledgeError) -> PadosError:
-    category = category_for_status(error.status)
-    if error.status >= 500:
-        category = ErrorCategory.DEPENDENCY if error.status == 503 else ErrorCategory.INTERNAL
-    return PadosError(error.code, category, message=_MESSAGE, status_code=error.status,
-                      retryable=error.retryable and category not in NEVER_RETRYABLE, write_occurred=WriteOutcome.NO,
-                      details={"document_id": error.document_id} if error.document_id else None)
-
-
-def run(call: Callable[[], T]) -> T:
-    try:
-        return call()
-    except KnowledgeError as exc:
-        raise _declared(exc) from None
-
-
-def _by_token(request: Request) -> bool:
-    """``control_auth`` already verified the header when it is present, and refused the request otherwise."""
-    return CONTROL_TOKEN_HEADER in request.headers
-
-
-def _actor(request: Request) -> str:
-    return "operator:control-token" if _by_token(request) else "operator:session"
-
-
 def register_knowledge_routes(app: FastAPI, settings: Settings, *, control_auth: Any,
                               service: KnowledgeService | None = None) -> KnowledgeService:
     knowledge = app.state.pados_knowledge = service or KnowledgeService(settings)  # knowledge_lifespan stops it
@@ -113,6 +77,7 @@ def register_knowledge_routes(app: FastAPI, settings: Settings, *, control_auth:
     _register_documents(app, knowledge, ControlAuth)
     _register_jobs(app, knowledge, ControlAuth)
     _register_relationships(app, knowledge, ControlAuth)
+    register_library_routes(app, knowledge, control_auth)
     return knowledge
 
 
@@ -124,9 +89,10 @@ def _register_reads(app: FastAPI, knowledge: KnowledgeService, ControlAuth: Any)
     @app.get(BASE + "/documents")
     def knowledge_documents(project_id: str, _: ControlAuth, archived: bool = False,
                             limit: Annotated[int, Query(ge=1, le=100)] = 50,
-                            offset: Annotated[int, Query(ge=0, le=100_000)] = 0) -> object:
-        return {"status": "ok", **run(lambda: knowledge.list_documents(project_id, archived=archived, limit=limit,
-                                                                       offset=offset))}
+                            offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
+                            title: Annotated[str, Query(max_length=200)] = "", review_due: bool = False) -> object:
+        return {"status": "ok", **run(lambda: knowledge.list_documents(
+            project_id, archived=archived, limit=limit, offset=offset, title=title, review_due=review_due))}
 
     @app.get(BASE + "/documents/{document_id}")
     def knowledge_document(project_id: str, document_id: str, _: ControlAuth) -> object:
@@ -157,13 +123,13 @@ def _register_documents(app: FastAPI, knowledge: KnowledgeService, ControlAuth: 
                            _: ControlAuth) -> object:
         return {"status": "ok", "document": run(lambda: knowledge.update_metadata(
             project_id, document_id, title=payload.title, tags=payload.tags, notes=payload.notes,
-            archived=payload.archived, actor=_actor(request)))}
+            archived=payload.archived, actor=actor_of(request)))}
 
     @app.post(BASE + "/documents/{document_id}/classification")
     def knowledge_classification(project_id: str, document_id: str, payload: ClassificationChange, request: Request,
                                  _: ControlAuth) -> object:
         return {"status": "ok", "document": run(lambda: knowledge.classify(
-            project_id, document_id, payload.classification, actor=_actor(request), may_lower=_by_token(request)))}
+            project_id, document_id, payload.classification, actor=actor_of(request), may_lower=by_token(request)))}
 
     @app.post(BASE + "/documents/{document_id}/remove")
     def knowledge_remove(project_id: str, document_id: str, payload: RemovalConfirmation, request: Request,
@@ -171,7 +137,7 @@ def _register_documents(app: FastAPI, knowledge: KnowledgeService, ControlAuth: 
         def remove() -> dict[str, Any]:
             if not payload.confirm:
                 raise KnowledgeError("KNOWLEDGE_CONFIRMATION_REQUIRED")
-            return knowledge.remove(project_id, document_id, confirmation=payload.confirmation, actor=_actor(request))
+            return knowledge.remove(project_id, document_id, confirmation=payload.confirmation, actor=actor_of(request))
 
         return {"status": "ok", "removal": run(remove)}
 
@@ -190,14 +156,17 @@ def _register_jobs(app: FastAPI, knowledge: KnowledgeService, ControlAuth: Any) 
                                file_name: Annotated[str, Query(min_length=1, max_length=400)],
                                title: Annotated[str | None, Query(max_length=500)] = None,
                                classification: DataClassification | None = None,
-                               document_id: str | None = None) -> object:
+                               document_id: str | None = None,
+                               folder: Annotated[str | None, Query(max_length=400)] = None,
+                               folder_path: Annotated[str | None, Query(max_length=1000)] = None) -> object:
         """The body is the file itself, streamed: a multipart form would first be collected by the framework."""
         try:
             job = await knowledge.start_import(project_id, ImportRequest(
-                file_name, _actor(request), title=title, classification=classification, target=document_id),
+                file_name, actor_of(request), title=title, classification=classification, target=document_id,
+                folder=folder, path=folder_path),
                 request.stream())
         except KnowledgeError as exc:
-            raise _declared(exc) from None
+            raise declared(exc) from None
         return {"status": "ok", "job": job}
 
     @app.post(BASE + "/jobs/{job_id}/retry", status_code=202)
@@ -211,7 +180,7 @@ def _register_jobs(app: FastAPI, knowledge: KnowledgeService, ControlAuth: Any) 
     @app.post(BASE + "/reindex", status_code=202)
     def knowledge_reindex(project_id: str, payload: ReindexRequest, request: Request, _: ControlAuth) -> object:
         document = str(payload.document_id) if payload.document_id else None
-        return {"status": "ok", "job": run(lambda: knowledge.reindex(project_id, document, actor=_actor(request)))}
+        return {"status": "ok", "job": run(lambda: knowledge.reindex(project_id, document, actor=actor_of(request)))}
 
 
 def _register_relationships(app: FastAPI, knowledge: KnowledgeService, ControlAuth: Any) -> None:  # noqa: N803
@@ -223,16 +192,16 @@ def _register_relationships(app: FastAPI, knowledge: KnowledgeService, ControlAu
     def knowledge_relate(project_id: str, payload: RelationshipCreate, request: Request, _: ControlAuth) -> object:
         item = NewRelationship(payload.left_document_id, payload.right_document_id, payload.type,
                                tuple(payload.evidence_ids), payload.note)
-        return {"status": "ok", "relationship": run(lambda: knowledge.relate(project_id, item, actor=_actor(request)))}
+        return {"status": "ok", "relationship": run(lambda: knowledge.relate(project_id, item, actor=actor_of(request)))}
 
     @app.post(BASE + "/relationships/proposals")
     def knowledge_propose(project_id: str, request: Request, _: ControlAuth) -> object:
         return {"status": "ok", "created": run(lambda: knowledge.propose_relationships(
-            project_id, actor=_actor(request)))}
+            project_id, actor=actor_of(request)))}
 
     def decide(project_id: str, relationship_id: str, request: Request, confirm: bool) -> object:
         return {"status": "ok", "relationship": run(lambda: knowledge.decide_relationship(
-            project_id, relationship_id, confirm=confirm, actor=_actor(request)))}
+            project_id, relationship_id, confirm=confirm, actor=actor_of(request)))}
 
     @app.post(BASE + "/relationships/{relationship_id}/confirm")
     def knowledge_relationship_confirm(project_id: str, relationship_id: str, request: Request,

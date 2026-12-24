@@ -7,6 +7,7 @@ the database is missing or older, the page says so and names the command that fi
 """
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -14,7 +15,7 @@ from uuid import UUID
 
 import psycopg
 
-from pados.config import Settings
+from pados.config import Settings, artifact_root, lane_settings
 from pados.corpus.operator_config import (
     OperatorConfiguration,
     OperatorConfigurationError,
@@ -25,8 +26,9 @@ from pados.corpus.operator_config import (
 from pados.corpus.project_context import ProjectContextProjectionBlocked, ensure_project_context_projection
 from pados.db import session_scope
 from pados.enterprise.classification import DataClassification
-from pados.install.database import Lane, LaneState, lane_status
+from pados.install.database import Lane, LaneState, lane_status, managed_lanes
 from pados.project_knowledge.errors import KnowledgeError
+from pados.project_knowledge.references import mentioned, mentioned_in_files
 
 # state of the corpus database -> what a person should do
 NEXT_STEP = {
@@ -54,6 +56,14 @@ class ProjectAuthority(Protocol):
     def level(self, project: UUID) -> DataClassification: ...
 
     def project_into_corpus(self, project: UUID) -> None: ...
+
+    def storage_left(self, project: UUID) -> int | None:
+        """Bytes the storage policy leaves for this project's original files, or None without a budget."""
+        ...
+
+    def mentioned(self, names: Collection[str]) -> set[str]:
+        """Which of these ids and digests the records outside the corpus database name (``references``)."""
+        ...
 
 
 def configuration(settings: Settings) -> OperatorConfiguration:
@@ -95,6 +105,28 @@ class OperationalProjects:
             return DataClassification(str(row[0] or "").strip().upper())
         except ValueError:
             return DataClassification.RESTRICTED  # an unknown level is the strictest one
+
+    def storage_left(self, project: UUID) -> int | None:
+        from pados.control.resource_summary import load_policy
+        from pados.operations.storage_usage import project_bytes
+
+        budget = load_policy(self._settings)[0].budget.project_budget_bytes.get(str(project))
+        if budget is None:
+            return None
+        with session_scope(operational_settings(configuration(self._settings), self._settings)) as session:
+            return budget - project_bytes(session, self._settings, str(project))
+
+    def mentioned(self, names: Collection[str]) -> set[str]:
+        found: set[str] = set()
+        for lane in managed_lanes(self._settings):
+            if lane.name == "corpus" or lane_status(self._settings, lane).state is LaneState.DATABASE_MISSING:
+                continue
+            with session_scope(lane_settings(self._settings, lane.database)) as session:
+                found |= mentioned(session, names)
+        roots = [artifact_root(self._settings) / "worker_jobs"]
+        if self._settings.product_object_root:
+            roots.append(Path(self._settings.product_object_root).expanduser().resolve())
+        return found | mentioned_in_files(roots, names)
 
     def project_into_corpus(self, project: UUID) -> None:
         """The corpus database holds a read copy of the project row, which the associations refer to."""

@@ -40,7 +40,7 @@ PROOF = "pados_ci_rc2_proof"
 MIGRATION = "pados_fc_migration_ci"   # migration suites require a pados_fc_migration_* database
 DATABASES = (OPS, D4, RESIDUAL, PROOF, MIGRATION)
 # Minimum passing tests per suite (the RC2 acceptance counts), so a silently shrunken suite fails the gate.
-MIN_TESTS = {"d1-binding": 268, "d4-handoff": 139, "residual": 25, "proof-lane": 30, "p6-11": 7, "migration": 45}
+MIN_TESTS = {"d1-binding": 270, "d4-handoff": 163, "residual": 25, "proof-lane": 30, "p6-11": 7, "migration": 51}
 # The pytest paths of each suite. The runtime lane registry repeats them (``suite_paths``) and the lane reader
 # checks every suite report against them, so one suite's report cannot stand in for another's.
 SUITE_PATHS: dict[str, tuple[str, ...]] = {
@@ -75,6 +75,8 @@ SUITE_PATHS: dict[str, tuple[str, ...]] = {
                    "tests/integration/test_corpus_ingest_postgres.py",
                    "tests/integration/test_project_knowledge_postgres.py",
                    "tests/integration/test_project_knowledge_isolation_postgres.py",
+                   "tests/integration/test_project_library_postgres.py",
+                   "tests/integration/test_library_command_postgres.py",
                    "tests/integration/test_schedules_postgres.py"),
     # The residual database also carries the OP-001 trace continuity suite (API -> TaskLoop -> job -> receipt).
     "residual": ("tests/integration/test_residual_plan_amendment_postgres.py",
@@ -98,6 +100,7 @@ SUITE_PATHS: dict[str, tuple[str, ...]] = {
                   "tests/integration/test_final_convergence_migration_0017.py",
                   "tests/integration/test_backup_restore_postgres.py",
                   "tests/integration/test_knowledge_migration_0021.py",
+                  "tests/integration/test_library_migration.py",
                   "tests/integration/test_identity_audit_postgres.py",
                   "tests/integration/test_storage_usage_postgres.py",
                   "tests/integration/test_runtime_plane_migration_0022.py",

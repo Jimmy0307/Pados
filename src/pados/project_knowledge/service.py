@@ -10,7 +10,7 @@ import threading
 import time
 from collections.abc import AsyncIterator, Callable, Collection, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -27,7 +27,17 @@ from pados.corpus.operator_config import corpus_settings
 from pados.db.engine import bind_parent_deadline
 from pados.enterprise.classification import DataClassification
 from pados.logging_config import get_logger
-from pados.project_knowledge import documents, exact, indexing, jobs, relationships, removal, staging
+from pados.project_knowledge import (
+    documents,
+    exact,
+    folders,
+    indexing,
+    jobs,
+    originals,
+    relationships,
+    removal,
+    staging,
+)
 from pados.project_knowledge.availability import (
     OperationalProjects,
     ProjectAuthority,
@@ -41,6 +51,7 @@ from pados.project_knowledge.extraction import extract
 from pados.project_knowledge.formats import FORMATS, format_of, safe_file_name
 from pados.project_knowledge.publishing import NewContent, publish
 from pados.project_knowledge.jobs import NewJob
+from pados.project_knowledge.library import Library
 from pados.project_knowledge.relationships import NewRelationship
 from pados.project_knowledge.search import search
 from pados.project_knowledge.tools import OcrSettings
@@ -58,6 +69,8 @@ class ImportRequest:
     title: str | None = None
     classification: DataClassification | None = None
     target: str | None = None
+    folder: str | None = None  # a file of a chosen folder: its document is looked up here, not taken from the caller
+    path: str | None = None
 
 
 def _effective(item: dict[str, Any], project: DataClassification) -> dict[str, Any]:
@@ -77,6 +90,7 @@ class KnowledgeService:
         self._lock = threading.Lock()
         self._active: set[UUID] = set()
         self._pool: WorkerPool | None = None
+        self.library = Library(self._session, self._project, self._projects)
 
     # -- plumbing ---------------------------------------------------------------------------------------------------
     @property
@@ -162,11 +176,13 @@ class KnowledgeService:
                 "formats": [{"label": item.label, "extensions": list(item.extensions), "max_bytes": item.max_bytes,
                              "needs_ocr": item.needs_ocr} for item in FORMATS]}
 
-    def list_documents(self, project_id: str, *, archived: bool, limit: int, offset: int) -> dict[str, Any]:
+    def list_documents(self, project_id: str, *, archived: bool, limit: int, offset: int, title: str = "",
+                       review_due: bool = False) -> dict[str, Any]:
         project, level = self._project(project_id)
         with self._session() as session:
             found = documents.list_documents(session, project, model=self.embedder.model, limit=limit, offset=offset,
-                                             status="ARCHIVED" if archived else "ACTIVE")
+                                             status="ARCHIVED" if archived else "ACTIVE", title=title,
+                                             review_due=review_due)
         return {**found, "documents": [_effective(item, level) for item in found["documents"]]}
 
     def document(self, project_id: str, document_id: str) -> dict[str, Any]:
@@ -295,29 +311,39 @@ class KnowledgeService:
         if request.classification and request.classification.rank < floor.rank:
             raise KnowledgeError("KNOWLEDGE_CLASSIFICATION_BELOW_PROJECT")
         target = documents.uuid_or_missing(request.target) if request.target else None
+        folder, path = self._place(request, name)
         if len(request.title or "") > documents.MAX_TITLE or "\0" in (request.title or ""):
             raise KnowledgeError("KNOWLEDGE_REQUEST_INVALID")
         with self._session() as session:
             jobs.assert_capacity(session, project)
             jobs.assert_staging_room(session)
             level = request.classification or floor
+            target = folders.target_of(session, project, folder, path) if folder and path else target
             if target:  # a new version keeps the level of its document; only the classification route changes it
                 current = DataClassification(documents.association(session, project, target)["classification"])
-                if request.classification and request.classification is not current:
+                if request.classification and request.classification is not current and not folder:
                     raise KnowledgeError("KNOWLEDGE_CLASSIFICATION_CONFLICT")
                 level = current
         self._projects.project_into_corpus(project)
         return project, NewJob("IMPORT", request.actor, file_name=name, title=(request.title or "").strip() or None,
-                                    classification=level, target=target)
+                                    classification=level, target=target, folder=folder, path=path)
+
+    @staticmethod
+    def _place(request: ImportRequest, name: str) -> tuple[str | None, str | None]:
+        if not request.folder and not request.path:
+            return None, None
+        folder, path = folders.clean_folder(request.folder or ""), folders.clean_path(request.path or "")
+        if request.target or path.rsplit("/", 1)[-1] != name:
+            raise KnowledgeError("KNOWLEDGE_REQUEST_INVALID")
+        return folder, path
 
     async def start_import(self, project_id: str, request: ImportRequest, stream: AsyncIterator[bytes]) -> dict[str, Any]:
         project, job = await run_in_threadpool(self._accept, project_id, request)
         identity, store = uuid4(), self.staging
         staged = await store.receive(identity, format_of(str(job.file_name)), stream)
         try:
-            return await run_in_threadpool(self._enqueue, project, identity, NewJob(
-                job.kind, job.actor, job.file_name, staged.size, staged.content_hash, job.title, job.classification,
-                job.target))
+            return await run_in_threadpool(self._enqueue, project, identity, replace(
+                job, file_size=staged.size, content_hash=staged.content_hash))
         except BaseException:
             store.discard(identity)
             raise
@@ -460,11 +486,16 @@ class KnowledgeService:
             provenance = Provenance(row["file_name"], title, row["created_by"],
                                     DataClassification(row["classification"]), scanned,
                                     extraction.parser_version, tuple(extraction.warnings))
+            limit = self.library.room_for_originals(project)
             with self._session() as session:
                 document = publish(session, project, NewContent(item, row["content_hash"], len(data), extraction),
                                    provenance, row["target_document_id"])
+                not_kept = originals.keep(session, project, document, row["content_hash"], data, actor=row["created_by"],
+                                          limit=limit)
+                if row["source_folder"] and row["source_path"]:
+                    folders.record(session, project, row["source_folder"], row["source_path"], document)
                 jobs.published(session, identity, document)
-            warnings = list(extraction.warnings)
+            warnings = [*extraction.warnings, *([not_kept] if not_kept else [])]
         reason = self._embed(project, identity, document)
         self._finish(identity, "NEW_VERSION" if row["target_document_id"] else "NEW_DOCUMENT",
                      [*warnings, *([f"EMBEDDING_UNAVAILABLE:{reason}"] if reason else [])])

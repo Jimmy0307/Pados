@@ -36,6 +36,8 @@ class NewJob:
     title: str | None = None
     classification: DataClassification | None = None
     target: UUID | None = None
+    folder: str | None = None  # of a file that came from a chosen folder (``folders``), with its path there
+    path: str | None = None
 
 
 def view(row: Any) -> dict[str, Any]:
@@ -44,7 +46,7 @@ def view(row: Any) -> dict[str, Any]:
     return {"id": str(row["id"]), "kind": row["kind"], "status": row["status"], "stage": row["stage"],
             "progress": {"done": row["progress_done"], "total": row["progress_total"]}, "file_name": row["file_name"],
             "size_bytes": row["file_size"], "document_id": str(document) if document else None,
-            "outcome": row["outcome"], "warnings": list(row["warnings"]), "error_code": code,
+            "outcome": row["outcome"], "source_path": row["source_path"], "warnings": list(row["warnings"]), "error_code": code,
             "retryable": bool(row["retryable"]) and row["status"] == "FAILED", "attempts": row["attempts"],
             "created_by": row["created_by"], "created_at": iso(row["created_at"]),
             "finished_at": iso(row["finished_at"])}
@@ -73,11 +75,11 @@ def insert(session: Session, project: UUID, job: NewJob, *, identity: UUID | Non
     identity = identity or uuid4()
     session.execute(text(
         "INSERT INTO corpus_knowledge_jobs(id, project_id, kind, status, stage, file_name, file_size, content_hash, "
-        "title, classification, target_document_id, created_by, heartbeat_at) VALUES (:i, :p, :k, 'QUEUED', 'QUEUED', "
-        ":f, :z, :h, :t, :c, :d, :a, now())"),
+        "title, classification, target_document_id, source_folder, source_path, created_by, heartbeat_at) VALUES (:i, :p, :k, 'QUEUED', 'QUEUED', "
+        ":f, :z, :h, :t, :c, :d, :sf, :sp, :a, now())"),
         {"i": identity, "p": project, "k": job.kind, "f": job.file_name, "z": job.file_size, "h": job.content_hash,
          "t": job.title, "c": job.classification.value if job.classification else None, "d": job.target,
-         "a": job.actor})
+         "sf": job.folder, "sp": job.path, "a": job.actor})
     return identity
 
 

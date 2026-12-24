@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### A document collection for years
+
+- **Knowledge** page: import a whole folder. PADOS shows first what is new, changed, unchanged or refused; choosing the same
+  folder again brings only new and changed files, as new versions. It goes on after an interruption and deletes nothing. The
+  same at a terminal: `pados knowledge import-folder <path> --project <id>`.
+- Original files can be kept for each project (off by default). A quotation then opens at its place in the PDF or text. Kept
+  files are in the backup and on the storage page, respect the storage budget, and go with the last version that needs them.
+- Review dates with a "Needs review" filter, search by title, and removal of old versions that nothing refers to, after a preview.
+- The old corpus page leads to Knowledge. Documents that belong to no project can be added to one, with a level you choose.
+- **Memory** page: search by meaning with the installed local model, joined with the word search.
+- Relationships: both documents are found by title instead of from the first 100. The Obsidian export has a project map
+  (`Project map.canvas`, JSON Canvas 1.0).
+- Migrations `20261224_library_corpus` (corpus) and `20261224_library_memory` (operational), both additive. **The corpus
+  database has to be migrated** before the Knowledge page works again.
+
 ### Development factory, suggested tasks and memories in work
 
 - New page **Development factory**: write a plan from words with the local model or by hand, edit it, ask for approval; follow a
