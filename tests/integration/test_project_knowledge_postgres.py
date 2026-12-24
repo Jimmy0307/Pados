@@ -24,11 +24,13 @@ from pados.project_knowledge.extraction import extract as real_extract
 from pados.project_knowledge.relationships import NewRelationship, RelationshipType
 from pados.project_knowledge.service import KnowledgeService
 from pados.project_knowledge.tools import ToolError
+from pados.work_kinds.inputs import InputRefused
 from tests.integration.project_knowledge_support import WordEmbedder, add, new_project, service, start
 from tests.integration.test_sec9_model_call_outside_transaction_postgres import engine  # noqa: F401 - fixture
 from tests.packs.drawings import drawing_files as dxf
 from tests.project_knowledge.files import cell, docx, paragraph, pptx, shape, xlsx
 from tests.unit.test_p2_11_pdf_isolation import text_pdf
+from tests.work_kinds.test_work_kinds import body, bound, write
 
 LEVEL = DataClassification
 
@@ -97,7 +99,23 @@ def test_the_same_bytes_twice_in_one_project_point_at_the_own_document(engine: E
     assert again["document_id"] == first["document_id"] and list(tmp_path.iterdir()) == []
 
 
+class _OfProject:
+    """The documents of one project for ``bind`` and for the step that runs after the approval."""
+
+    def __init__(self, knowledge: KnowledgeService, project: str) -> None:
+        self.knowledge, self.project = knowledge, project
+
+    def exact_version(self, project_id: str, document_id: str, version: int) -> dict[str, Any]:
+        return self.knowledge.exact_version(self.project, document_id, version)
+
+
+def _approved(knowledge: KnowledgeService, project: str, kind: str, field: str, document: str) -> tuple[str, Any]:
+    reader: Any = _OfProject(knowledge, project)
+    return body(kind, bound(kind, {field: [{"document_id": document, "version": 1}], **({"language": "en"} if field == "drawing" else {})}, reader)), reader
+
+
 def test_the_exact_cells_and_lines_are_stored_and_never_shown_as_an_anchor(engine: Engine, tmp_path: Path) -> None:
+    """The version is written out: a new reader of drawings may not take the cells and lines of other files away."""
     knowledge, project, word = service(engine, tmp_path), new_project(engine), f"w{uuid4().hex}"
     for name, data, source in (
             ("t.csv", f'a,b\n"{word} | b: 7",\n', {"separator": ",", "certain": True,
@@ -107,6 +125,8 @@ def test_the_exact_cells_and_lines_are_stored_and_never_shown_as_an_anchor(engin
         found = knowledge.exact_version(project, document, 1)
         assert [unit["source"] for unit in found["units"]] == [source]
         assert found["source_sha256"] and all("source_record" not in unit["anchor"] for unit in found["units"])
+        assert knowledge.document(project, document)["versions"][0]["parser_version"] == "pados-knowledge-3"
+        assert write(tmp_path, *_approved(knowledge, project, "DOCUMENT_TO_MARKDOWN", "documents", document))["documents"]["documents"][0]["document_id"] == document
     hits = _find(knowledge, project, word)["results"]
     shown = [knowledge.evidence(project, hit["evidence_id"]) for hit in hits]
     pages = [knowledge.unit(project, hit["document_id"], hit["version"], hit["unit"]) for hit in hits]
@@ -168,10 +188,16 @@ def test_importing_a_drawing_again_replaces_the_record_of_an_earlier_reader(engi
     data = dxf.text(dxf.drawing([dxf.words("1", f"w{uuid4().hex}")]))
     first = add(knowledge, project, "p.dxf", data)["document_id"]
     whole = knowledge.exact_version(project, first, 1)
+    approved = _approved(knowledge, project, "DRAWING_REPORT", "drawing", first)
+    assert "refused" not in write(tmp_path, *approved)
     old = json.dumps({"source_record": {"drawing": {"schema": "pados.drawing/v2"}, "texts": []}})
     _as_an_earlier_parser_left_it(engine, project, f"|| CAST('{old}' AS jsonb)".replace(":", "\\:"), version=3)
     assert knowledge.exact_version(project, first, 1)["source_sha256"] is None
+    assert write(tmp_path, *approved)["refused"] == "WORK_DOCUMENT_IMPORT_AGAIN"
+    with pytest.raises(InputRefused, match="WORK_DOCUMENT_IMPORT_AGAIN"):
+        _approved(knowledge, project, "DRAWING_REPORT", "drawing", first)
     assert add(knowledge, project, "p.dxf", data)["outcome"] == "READ_AGAIN"
+    assert "refused" not in write(tmp_path, *approved)
     assert knowledge.exact_version(project, first, 1) == whole
     assert whole["units"][0]["source"]["drawing"]["schema"] == "pados.drawing/v3"
 
