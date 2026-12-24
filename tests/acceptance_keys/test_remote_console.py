@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 import secrets
 import socket
+import threading
 from dataclasses import replace
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +23,7 @@ from pados.cli.main import app
 from pados.config import Settings, get_settings
 from pados.identity import person
 from pados.identity.audit import IdentityAudit
+from pados.install.listener_probe import remote_console_answers
 from pados.remote import commands, own_config
 from pados.remote.auth import RemoteActorRegistry
 from pados.remote.config import RemoteConfig
@@ -432,3 +435,24 @@ def test_keys_belong_to_the_own_port_unless_the_owner_names_another(monkeypatch:
     named = Settings(PADOS_API_PORT=9000, PADOS_IDENTITY_ALLOWED_ORIGINS="http://127.0.0.1:9000,http://localhost:5173")
     assert key_origins(named) == ("http://localhost:9000", "http://localhost:5173")
     get_settings.cache_clear()
+
+
+@pytest.mark.parametrize(("status", "running"), [(401, True), (200, False), (404, False)])
+def test_only_the_remote_console_counts_as_running(status: int, running: bool) -> None:
+    class Answer(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(status)
+            self.end_headers()
+
+        def log_message(self, format: str, *args: object) -> None:
+            """No output in the test run."""
+
+    server = HTTPServer(("127.0.0.1", 0), Answer)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        assert remote_console_answers("127.0.0.1", port) is running
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert remote_console_answers("127.0.0.1", port) is False

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import socket
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
 
@@ -15,6 +14,7 @@ from pados.acceptance_keys.service import OWNER
 from pados.config import Settings, get_settings
 from pados.identity.errors import IdentityError
 from pados.identity.person import NotConfirmed, confirmed
+from pados.install.listener_probe import remote_console_answers
 from pados.remote import own_config
 from pados.remote.config import DEFAULT_PORT, RemoteConfig
 from pados.remote.deployment import check_remote_deployment
@@ -111,21 +111,6 @@ def console_app() -> Any:
     return app
 
 
-def _answers(host: str, port: int) -> bool:
-    """Whether the Remote console answers there: it refuses a request without a sign-in, and nothing else does so."""
-    import httpx
-
-    name = f"[{host}]" if ":" in host else host
-    try:
-        with socket.create_connection((host, port), timeout=1.0):
-            pass
-        reply = httpx.get(f"http://{name}:{port}/remote/v1/health", timeout=3.0, trust_env=False,
-                          headers={"X-Forwarded-Proto": "https"})  # what HttpsOnly wants; nothing secret is sent
-        return reply.status_code in {401, 429, 503}
-    except (OSError, httpx.HTTPError):
-        return False
-
-
 def remote_state(settings: Settings) -> dict[str, Any]:
     if not settings.remote_config:
         return {"state": "NOT_SET_UP", "next": "pados remote init"}
@@ -138,7 +123,7 @@ def remote_state(settings: Settings) -> dict[str, Any]:
         keys: int | str = len(KeyRegistry.at(settings.identity_store_dir).active(OWNER, config.presence_rp_id or ""))
     except IdentityError as exc:
         keys = exc.code
-    running = check.ok and _answers(config.bind_host, config.port)
+    running = check.ok and remote_console_answers(config.bind_host, config.port)
     return {"state": "BLOCKED" if not check.ok else "RUNNING" if running else "STOPPED", "problems": list(check.violations),
             "address": config.bind_host, "port": config.port, "origins": list(config.presence_origins),
             "key_name": config.presence_rp_id, "keys": keys,
