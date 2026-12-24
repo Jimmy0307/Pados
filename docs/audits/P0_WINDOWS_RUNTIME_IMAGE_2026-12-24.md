@@ -81,10 +81,11 @@ The new acceptance failed four times before it passed. What was changed, and why
 | 4 | After a damaged program was uninstalled, the setup refused to install again: the uninstaller file was still in the folder | A defect of the product, not of the test: the setup now accepts a folder that holds only what a PADOS setup or uninstaller left. A folder with any other file is refused as before; tests cover both |
 
 One more failure was seen once and could not be repeated: a setup refused to work a moment after an uninstallation (one setup in one
-test run; then 60 of 60 and four more test runs without it). A silent refusal gave no reason at that time. **It is still not
-explained.** The review below found that the uninstaller did not report a file that it could not delete, and that a refusal did not name the
+test run; then 60 of 60 and four more test runs without it). A silent refusal gave no reason at that time. The review below found that the uninstaller did not report a file that it could not delete, and that a refusal did not name the
 foreign file. Both are fixed. But tests that hold `setup.lock`, `pados.ico` or `install.txt` for two seconds pass on the old build as well,
-so they do not reproduce the refusal. If it comes back, `%TEMP%\PADOS-setup.log` now has the reason and the name of the file.
+so they do not reproduce the refusal. The second review found the best candidate (N2 below): one way out of the setup wrote no reason,
+and it was taken whenever Windows did not answer which programs run. A test that makes this answer fail reproduces such a refusal. **It
+is not proved that this is what happened that one time**, because nothing was written down then.
 
 ## What the independent review of bbab76a found
 
@@ -121,6 +122,30 @@ this is not enough: the job no longer counts a process that Windows is still tak
 program holds a handle of each one, ends the job and waits for every handle. The test uses a grandchild whose end takes long; it fails
 on bbab76a and with the first fix.
 
+## What the second independent review found (8324c50)
+
+It closed all points above and found a new one of high weight. All of this is changed. 23 of the new test cases fail on 8324c50. These pass
+there, too: the one that kills the real setup and lets a start and a second setup work (the same with the start program alone fails, so
+the defect needs the right moment), the one for 6 (the log was right, only the window was wrong; the script is checked instead) and the
+one for 7.
+
+| Finding | What was wrong | What it is now |
+|---|---|---|
+| N1 | Only the setup itself held a lock. When only the setup was killed, the program that it had started went on moving folders, while a start or a second setup moved them back: a mixture of two versions, without a note that something is unfinished. The older test killed both programs, so it could not see this | Whoever moves folders holds `setup.switch` open (`launcher/locks.c`). Others wait up to 30 seconds, then refuse with a reason and change nothing. A move whose setup has ended does not begin. Tests kill only the setup and let a start and a second setup work at the same time |
+| N2 | One silent way out: "still running" was also assumed when `guard.ps1` gave no answer, for example because one unrelated process could not be read | One such process no longer ends the guard; without an answer it is asked once more; its answer is in the log. A test reads the script: no way out without a line in the log |
+| 1 | A `setup.pending` that could not be deleted was ignored, and the next start took a successful setup back | The setup tries for 10 seconds, then restores the version before and says so |
+| 2 | Stopping a damaged PADOS ended an update, a backup or a restore that was at work | It takes the lock that these commands take, and answers `PADOS_BUSY` |
+| 3 | `pados --json down` did not stop a damaged PADOS | It does. (An undamaged PADOS does not accept an option before the command, and says so) |
+| 4 | A program that may not be ended (started as administrator) was left out, and the answer was "stopped" | The answer is 48 and names the program |
+| 5 | `install.txt` was written in place. Cut short, it named no data folder, and PADOS started with the usual one | It is replaced in one step and has a last line `complete=yes`. Without that line nothing starts; the setup takes the data folder from the registry, or asks for it |
+| 6 | The message about too long a data path showed the size of a leftover folder | The text is made first |
+| 7 | On a disk without hard links (FAT32, exFAT) `PADOS.exe` is away for a moment during an upgrade | Stated in the guide; the setup repairs it. Tested by taking the hard link out of the program, not on such a disk |
+| 8 | Unpacking into an unfinished copy went through a junction in it | Links in that folder are taken away first |
+| 9 | CI did not keep the logs of a failed acceptance | It uploads them, with the log of the setup |
+
+The acceptance run of 8324c50 itself failed at the first start. The product had worked; the test program had not: two of its threads
+shared the answers of `psutil.process_iter`. `acceptance/processes.py` asks each process itself.
+
 ## Limits that stay
 
 - If `PADOS.exe` or `pados-run.exe` itself is damaged, Windows shows its own message when a person starts it: no program can check itself
@@ -131,7 +156,7 @@ on bbab76a and with the first fix.
   setup or by the uninstaller. The same is true for `old-<number>`: the rest of an earlier version that could not be deleted.
 - While an old and a new folder change their names, a power failure leaves a mixture. It is never started: the next start or setup first
   puts the version before back.
-- A PADOS that is stopped with a damaged file is stopped without the question whether an update or a backup is running. An interrupted
-  update is taken back at the next start.
+- A hard link that somebody puts into an unfinished copy of a setup is not looked for; the setup would write into the linked file. Only a
+  program of the same account can make one.
 
 ## Proof

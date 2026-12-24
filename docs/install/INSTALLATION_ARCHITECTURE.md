@@ -283,7 +283,7 @@ line on stderr while one is set. Do not set them for normal use.
   package/     @pados-ai/runtime-win32-x64    cli/   @pados-ai/cli    node/   node.exe and its license
   postgres/    PostgreSQL 18 with pgvector (component.json: pins and digest)
   pados.cmd, PADOS Terminal.cmd, Start PADOS.cmd, Stop PADOS.cmd, pados.ico, README.txt, licenses
-  install.txt  version, app id and a PADOS_HOME other than the default; written by the setup, absent in the ZIP
+  install.txt  version, app id and a PADOS_HOME other than the default, and complete=yes as the last line; written by the setup, absent in the ZIP
 ```
 
 **Parts.** `components.json` pins each download by address and SHA-256; none is in git. `build_postgres.py` takes the EnterpriseDB
@@ -345,9 +345,10 @@ the optional shortcut for sign-in. It refuses a folder with foreign files, stops
 copies the new version into the folder `new-<build>`. `PADOS.exe` compares every copied file with the list. Only then the old folders are
 moved aside and the new ones into their place, and back if that fails (`launcher/switch.c`; it only renames). `setup.pending` lists what
 this exchange moves; after an interruption the next setup, or the next start of PADOS, first restores the complete old version. Before old
-folders are deleted, junctions in them are taken away (`launcher/links.c`). `setup.lock` is open for the setup alone, so a second one on the same folder is refused and nothing starts from it. If the
+folders are deleted, junctions in them are taken away (`launcher/links.c`). `setup.lock` is open for the setup alone, so a second one on the same folder is refused and nothing starts from it. The program that moves
+folders has `setup.switch` open in the same way, because it can outlive a killed setup (`launcher/locks.c`). If the
 program is damaged, the copy of `PADOS.exe` in the setup stops it (`launcher/halt.c`): it asks the server to end, ends the programs that
-run from the program folder or from the runtime in the data folder, and sends PostgreSQL the signal of `pg_ctl stop -m fast`. Then
+run from the program folder or from the runtime in the data folder (not while an update, a backup or a restore is at work), and sends PostgreSQL the signal of `pg_ctl stop -m fast`. Then
 `guard.ps1` looks whether anything still runs there or with the data, and the setup goes on only if nothing does. Outside the user profile it also checks the owners and rights of all folders above. The uninstaller deletes only what the setup made, and data only on request. Neither the setup nor
 the programs are signed by PADOS. Signing needs a certificate of the owner and is not part of the build.
 
