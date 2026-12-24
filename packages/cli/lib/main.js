@@ -48,9 +48,9 @@ Commands of PADOS itself (each explains itself with --help):
   device     pair this computer's browser, list and revoke paired devices
   key        security keys (Windows Hello, passkey, USB key) that accept results: confirm, list, revoke
   remote     open PADOS from another device of yours: init, serve, status
+  knowledge  import-folder: bring the documents of a folder into a project; again only what is new or changed
   model      measure, register and authorize local AI models        runtime    model servers that PADOS starts and stops
   exclusive  run one large local model alone                         node       the local compute node
-  remote     setup, confirm: accept results in the Remote console with your own device, without editing files
   secret     set, rotate, remove, list: passwords and keys, kept by the operating system
   mcp        let Claude Code, Codex or an IDE ask PADOS, and use the tools of MCP servers with approval
   skill      review instructions that a plan may choose         external   turn on REA or OpenMAIC
