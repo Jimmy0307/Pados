@@ -22,6 +22,7 @@ from pados.execution.windows_job import ContainmentError, EndsWithParent
 from pados.exclusive_inference import control, inventory, model_files
 from pados.exclusive_inference.config import ExclusiveConfig, ExclusiveError, program_key
 from pados.operability.logfiles import LogPolicy, SegmentWriter, pump
+from pados.runtime_plane.process_start import process_start
 
 _CREATE_SUSPENDED = 0x4
 _LOG_BYTES, _LOG_FILES = 10 * 1024 * 1024, 5  # of the model runtime, over all sessions
@@ -209,7 +210,7 @@ class ExclusiveSession:
         if self._server.stdout is not None:  # bounded, redacted: the runtime decides how much it prints
             pump(self._server.stdout, SegmentWriter("model", LogPolicy(self.store.directory, _LOG_BYTES, _LOG_FILES)))
         self._state = self.store.save(replace(
-            self._state, server_pid=self._server.pid, server_created=psutil.Process(self._server.pid).create_time()))
+            self._state, server_pid=self._server.pid, server_created=process_start(psutil.Process(self._server.pid))))
         while not backend.health():
             if self._server.poll() is not None:
                 raise ExclusiveError("RUNTIME_EXITED_BEFORE_READY")

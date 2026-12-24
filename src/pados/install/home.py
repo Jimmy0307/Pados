@@ -114,8 +114,10 @@ def _checkout_folder() -> Path:
 
 
 def optional_file(name: str) -> Path:
-    """Where a command keeps an optional file when no setting names a place. An installation finds it at its next start."""
-    return resolve_home() / "data" / "local" / name
+    """Where a command keeps an optional file when no setting names a place. An installation finds it at its next start. A checkout
+    uses its own folder: it never writes into the data of an installed PADOS."""
+    home = installed_home()
+    return home / "data" / "local" / name if home is not None else _checkout_folder() / name
 
 
 def own_folder(name: str, environ: Mapping[str, str] | None = None) -> Path:

@@ -363,9 +363,9 @@ RESTRICTED 絕不送出，預設不執行（只做健康檢查與模型探索）
 
 ---
 
-### 10.3 把金鑰存放在 Windows 認證管理員
+### 10.3 把金鑰存放在作業系統的金鑰儲存區
 
-雲端模型的設定只寫金鑰的**名稱**，例如 `ACME_API_KEY`。金鑰本身可以放在同名的環境變數，或在 Windows 上存入認證管理員：
+雲端模型的設定只寫金鑰的**名稱**，例如 `ACME_API_KEY`。金鑰本身可以放在同名的環境變數，或存入作業系統的金鑰儲存區（Windows 認證管理員，或 Linux 桌面的 Secret Service）：
 
 ```powershell
 pados provider-key set ACME_API_KEY --for https://api.example.com   # 輸入兩次，畫面不顯示
@@ -376,12 +376,17 @@ pados provider-key delete ACME_API_KEY   # 輸入名稱確認後刪除
 
 - `--for` 是供應商的網址，與「模型」頁面上的相同。PADOS 只把這把金鑰送到這個網址；即使另一個連線設定寫了相同的名稱，也拿不到它。
   要改用另一個網址，請先刪除再重新儲存。
+- 登入服務（OIDC）的用戶端密碼請改用 `--issuer`，填入登入設定中完整的簽發者網址，例如 `--issuer https://accounts.google.com`。
+  同一台主機上的兩個登入服務不會共用密碼。
 - 有同名的環境變數時，優先使用環境變數。環境變數沒有綁定網址。
-- 金鑰只保存在這台電腦、目前的 Windows 帳戶。執行 PADOS 的帳戶必須是同一個帳戶。它不會出現在頁面、記錄、備份或匯出檔中；
+- 金鑰只保存在這台電腦、目前的帳戶，而且只屬於這一套 PADOS。執行 PADOS 的帳戶必須是同一個帳戶。它不會出現在頁面、記錄、備份或匯出檔中；
   還原備份到另一台電腦後，請重新輸入。
-- 以同一個 Windows 帳戶執行的其他程式也能讀取認證管理員，這與環境變數相同。
+- 以同一個帳戶執行的其他程式也能讀取這個儲存區，這與環境變數相同。
 - 更換或刪除後，請到供應商網站停用舊的金鑰。
-- Linux 沒有這項功能，指令會說明並拒絕；請使用環境變數。
+- Linux 需要桌面工作階段與 `secret-tool`（套件 `libsecret-tools`）。沒有桌面的伺服器無法使用：指令會說明並拒絕，PADOS 不會改存到檔案；
+  請使用環境變數。
+- 用 Microsoft 或 Google 登入的用戶端密碼也能這樣儲存，網址填簽發者，例如 `--for https://login.microsoftonline.com`。
+- 細節與限制：[OS_KEY_STORE.md](../security/OS_KEY_STORE.md)。
 
 ### 10.4 在終端機查看 PADOS 能做什麼
 
@@ -400,7 +405,7 @@ pados research list --project <專案 id>
 
 - `pados connectivity configure --wan <IP>:<連接埠>` 會寫入連線設定。測試的位址由您指定，PADOS 只建立連線，不傳送內容。
   `--every 60` 會在 PADOS 執行時定期測試。重新啟動後生效；`pados connectivity show` 顯示檔案位置與最近的結果。
-- `pados machine list` 列出已登錄的電腦。沒有設定 `PADOS_MACHINES_CONFIG` 時，清單放在 PADOS 資料夾的 `data/local/machines.json`。
+- `pados machine list` 列出已登錄的電腦。安裝版的清單放在 PADOS 資料夾的 `data/local/machines.json`，不必設定。
 - 讓 PADOS 用 SSH 登入另一台電腦，分三步，都在終端機進行：
   1. `pados machine add --name Mac --host 位址 --user 帳號 --auth ssh-key --auth-ref secretref://env/變數名稱 --fingerprint SHA256:…`：
      只登錄，還不會登入。環境變數的內容是私鑰檔案的路徑；PADOS 不讀取也不儲存私鑰。
@@ -408,7 +413,8 @@ pados research list --project <專案 id>
      只有人在真正的終端機才能確認；網頁、模型與代理程式都沒有這個功能。使用 ssh-agent 時要加上 `--public-key 公鑰檔.pub`。
   3. `pados machine test Mac`：測試登入。測試不會在那台電腦上執行指令，也不會複製檔案。
 - 位址、連接埠、主機金鑰、帳號或憑證參照只要有一項改變，許可就失效，必須重新執行 `allow`。`pados machine disallow Mac` 收回許可。
-- 安裝版會自動找到這兩個檔案；從原始碼執行時，請另外設定 `PADOS_CONNECTIVITY_CONFIG` 與 `PADOS_MACHINES_CONFIG`。
+- 安裝版會自動找到這兩個檔案。從原始碼執行時，請自行設定 `PADOS_CONNECTIVITY_CONFIG` 與 `PADOS_MACHINES_CONFIG`；沒有設定時
+  `pados machine` 會拒絕，連線設定則寫在原始碼資料夾的 `runtime/local`，不會動到已安裝的 PADOS。
 
 ### 10.6 圖片與下載模型
 

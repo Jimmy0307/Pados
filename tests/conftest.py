@@ -37,26 +37,41 @@ def no_key_store(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test reads or writes the key store of the person who runs it. ``tests/enterprise/test_key_store.py`` opens it."""
     from pados.enterprise import key_store
 
-    def _closed() -> None:
+    def _closed(*_scope: object) -> None:
         raise key_store.KeyStoreError("KEY_STORE_NOT_ON_THIS_SYSTEM")
 
-    monkeypatch.setattr(key_store, "_api", _closed)
+    monkeypatch.setattr(key_store, "backend", _closed)
+
+
+@pytest.fixture(scope="session")
+def _checkout_of_the_tests(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("checkout")
+
+
+@pytest.fixture(autouse=True)
+def own_checkout(_checkout_of_the_tests: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nothing a test writes lands in the source it runs from, or in the PADOS that is installed for the person who runs it: a test, and
+    each process it starts, has a ``PADOS_HOME`` of its own unless it names another."""
+    from pados.install import home
+
+    monkeypatch.setenv("PADOS_HOME", str(_checkout_of_the_tests / "installed"))
+    monkeypatch.setattr(home, "checkout_root", lambda: _checkout_of_the_tests)
 
 
 @pytest.fixture(scope="session", autouse=True)
-def program_copies_of_the_tests():
-    """The readable program copies of contained workers (Windows) stay in this checkout, whatever settings a test makes."""
+def program_copies_of_the_tests(_checkout_of_the_tests: Path) -> Iterator[None]:
+    """The readable program copies of contained workers (Windows) are made once for all tests, whatever settings a test makes."""
     from pados.execution import contained_program
 
-    place = ROOT / "runtime" / "local" / "cache" / "contained"
+    place = _checkout_of_the_tests / "runtime" / "local" / "cache" / "contained"
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(contained_program, "cache_folder", lambda: place)
         yield
 
 
 @pytest.fixture(scope="session", autouse=True)
-def home_of_the_tests(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
-    """No test, and no program it starts, uses the PADOS folder of the person who runs it. One that would fails."""
+def no_real_home(_checkout_of_the_tests: Path) -> Iterator[None]:
+    """A test that would use the PADOS folder of the person who runs it fails, also when it took ``PADOS_HOME`` away."""
     from pados.install import home
 
     real = home.default_home(sys.platform, {**os.environ, "PADOS_HOME": ""}, str(Path.home()))
@@ -68,17 +83,10 @@ def home_of_the_tests(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path
             pytest.fail(f"this test would use the real PADOS folder {found}; set PADOS_HOME to a folder of the test")
         return found
 
-    place = tmp_path_factory.mktemp("pados-home")
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(home, "default_home", guarded)
-        patch.setenv("PADOS_HOME", str(place))
-        yield place
-
-
-@pytest.fixture(autouse=True)
-def no_real_home(home_of_the_tests: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Again for each test: a command under test may have taken the setting away for the whole process."""
-    monkeypatch.setenv("PADOS_HOME", str(home_of_the_tests))
+        patch.setenv("PADOS_HOME", str(_checkout_of_the_tests / "installed"))  # for what is made before the first test
+        yield
 
 
 @pytest.fixture(scope="session", autouse=True)

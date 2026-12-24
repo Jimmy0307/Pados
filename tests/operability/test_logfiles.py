@@ -141,6 +141,8 @@ def test_settings_lead_to_a_directory_and_refuse_useless_limits(tmp_path: Path, 
     settings = Settings(_env_file=None, PADOS_ARTIFACT_ROOT=str(tmp_path / "runtime" / "artifacts"))
     assert log_policy(settings) == LogPolicy((tmp_path / "runtime" / "logs").resolve(), 10 * 1024 * 1024, 5)
     monkeypatch.setenv("PADOS_HOME", str(tmp_path / "home"))
+    assert log_policy(settings).directory == (tmp_path / "runtime" / "logs").resolve()  # a checkout, though one is installed
+    monkeypatch.setenv("PADOS_CONFIG_FILE", str(tmp_path / "home" / "config" / "pados.env"))
     assert log_policy(settings).directory == (tmp_path / "home" / "logs").resolve()
     with server_log("api", settings):
         sys.stdout.write("hello\n")

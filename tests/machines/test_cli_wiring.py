@@ -28,9 +28,20 @@ def test_machines_are_off_by_default() -> None:
     assert view["plaintext_password_persistence"] == "PROHIBITED"
 
 
-def test_without_a_configured_path_the_default_place_is_used_and_an_unknown_machine_is_refused(
+def test_cli_requires_an_inventory_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """From the source: the server would not find a list somewhere else, and an installed PADOS must not get one."""
+    monkeypatch.setenv("PADOS_MACHINES_CONFIG", "")
+    monkeypatch.setenv("PADOS_CONFIG_FILE", "")
+    monkeypatch.setenv("PADOS_HOME", str(tmp_path))
+    result = CliRunner().invoke(app, ["machine", "list"])
+    assert result.exit_code == 2 and "PADOS_MACHINES_CONFIG_REQUIRED" in result.output
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_in_an_installation_the_default_place_is_used_and_an_unknown_machine_is_refused(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("PADOS_MACHINES_CONFIG", raising=False)
+    monkeypatch.setenv("PADOS_CONFIG_FILE", str(tmp_path / "pados.env"))
     monkeypatch.setenv("PADOS_HOME", str(tmp_path))
     result = CliRunner().invoke(app, ["machine", "list"])
     assert result.exit_code == 0 and "No machine is registered" in result.output and "pados machine add" in result.output

@@ -19,7 +19,7 @@ import httpx
 from pados.compute_node.line_stream import CancelToken
 from pados.config import Settings
 from pados.enterprise.classification import DataClassification
-from pados.enterprise.secrets import EnvironmentSecretResolver
+from pados.enterprise.key_store import ProviderKeyResolver
 from pados.pictures.contract import MAX_BYTES, Picture, PictureRefused, prepare
 from pados.providers.setup import ProviderSettings, ProvidersSetupStore
 from pados.runtime_plane.calls import CallFailed
@@ -64,7 +64,7 @@ def answers(item: ProviderSettings) -> bool:
 def _headers(item: ProviderSettings) -> dict[str, str]:
     if item.auth_ref is None:
         return {}
-    credential = EnvironmentSecretResolver().resolve(item.auth_ref)
+    credential = ProviderKeyResolver(item.endpoint or "").resolve(item.auth_ref)
     if credential is None:
         raise CallFailed("PROVIDER_KEY_NOT_SET")
     return {"authorization": f"Bearer {credential.reveal()}"}

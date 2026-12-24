@@ -19,10 +19,18 @@ NOT_THE_CURRENT_FOLDER = "NoDefaultCurrentDirectoryInExePath"
 _DEVICE = re.compile(r"[\\/]{2}[?.][\\/]")
 
 
+def _spellings(paths: Sequence[Path]) -> set[Path]:
+    """Each path as written and behind its links. Asked again for every search: a link can change."""
+    return {spelling for item in paths for spelling in (item.absolute(), item.resolve())}
+
+
+def _below(path: Path, roots: set[Path]) -> bool:
+    return bool(roots) and any(one.is_relative_to(root) for one in _spellings((path,)) for root in roots)
+
+
 def lies_in(path: Path, folders: Sequence[Path]) -> bool:
     """Whether ``path``, as written or behind its links, is one of ``folders`` or below one."""
-    spellings, roots = {path.absolute(), path.resolve()}, {spelling for item in folders for spelling in (item.absolute(), item.resolve())}
-    return any(one.is_relative_to(root) for one in spellings for root in roots)
+    return _below(path, _spellings(folders))
 
 
 def _checkout() -> tuple[Path, ...]:
@@ -42,8 +50,8 @@ def _usable(entry: str) -> bool:
 
 def search_path(path: str, project: Sequence[Path] = ()) -> str:
     """A PATH without empty and relative entries, device paths and folders of the project."""
-    folders = project or _checkout()
-    return os.pathsep.join(item for item in path.split(os.pathsep) if _usable(item) and not lies_in(Path(item), folders))
+    roots = _spellings(project or _checkout())
+    return os.pathsep.join(item for item in path.split(os.pathsep) if _usable(item) and not _below(Path(item), roots))
 
 
 def _is_current(folder: Path) -> bool:
@@ -67,14 +75,17 @@ def find_program(name: str, *, project: Sequence[Path] = (), path: str | None = 
     """The absolute place of the program, or None. ``path``: folders the operator or PADOS named, instead of the PATH."""
     if not name or Path(name).name != name or ":" in name:
         raise ValueError("PROGRAM_NAME_INVALID")
-    if path is None:
-        entries = [item for item in search_path(os.environ.get("PATH", os.defpath), project).split(os.pathsep) if item and not _is_current(Path(item))]
-    else:
-        entries = [item for item in path.split(os.pathsep) if item and Path(item).is_absolute()]
+    named = path is not None
+    entries = [item for item in (os.environ.get("PATH", os.defpath) if path is None else path).split(os.pathsep)
+               if (Path(item).is_absolute() if named and item else _usable(item))]
+    own = _spellings(project)
+    skipped = own if named or project else _spellings(_checkout())
     for entry in entries:
         for end in _endings(name):
             found = Path(entry) / (name + end)
-            if found.is_file() and os.access(found, os.X_OK) and not lies_in(found, project):
+            # Where a folder really is, is asked only for one that has the program: a PATH can hold many slow network folders.
+            if found.is_file() and os.access(found, os.X_OK) and not _below(found, own) \
+                    and (named or not (_below(Path(entry), skipped) or _is_current(Path(entry)))):
                 return str(found)
     return None
 

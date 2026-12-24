@@ -31,6 +31,7 @@ class World:
         from pados.config import Settings
 
         monkeypatch.setenv("PADOS_HOME", str(folder / "home"))
+        monkeypatch.setenv("PADOS_CONFIG_FILE", str(folder / "home" / "pados.env"))
         self.settings = Settings(
             _env_file=None, PADOS_CONTROL_API_TOKEN_HASH=hashlib.sha256(OPERATOR.encode()).hexdigest().upper(),
             PADOS_PROVIDERS_SETUP=str(folder / "local" / "providers.json"), OLLAMA_BASE_URL="http://127.0.0.1:9",

@@ -24,6 +24,7 @@ import psutil  # type: ignore[import-untyped]
 
 from pados.compute_node.line_stream import CancelToken
 from pados.connectivity.storage import atomic_write_json, read_json, store_lock
+from pados.runtime_plane.process_start import process_start, same_process
 
 T = TypeVar("T")
 SCHEMA = "pados.runtime-reservations.v1"
@@ -89,9 +90,7 @@ class Ticket:
 
 def process_alive(pid: int, created: float) -> bool:
     try:
-        return bool(abs(psutil.Process(pid).create_time() - created) <= 0.01)
-    except psutil.NoSuchProcess:
-        return False
+        return same_process(pid, created) is not None
     except psutil.Error:
         return True  # "cannot tell" is never "gone"; the lease still ends it
 
@@ -139,7 +138,7 @@ class ReservationBook:
         me = psutil.Process()
         now = self._clock()
         ticket = Ticket(uuid4().hex, demand.provider_id, demand.model, demand.purpose, demand.gpu, demand.per_provider,
-                        demand.memory_mib, demand.hold_seconds, os.getpid(), me.create_time(), now,
+                        demand.memory_mib, demand.hold_seconds, os.getpid(), process_start(me), now,
                         expires_at=now + self.limits.wait_seconds + LEASE_MARGIN_SECONDS, exclusive=demand.exclusive)
         with store_lock(self.path):
             tickets = self.read()

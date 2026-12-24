@@ -385,7 +385,9 @@ That is not part of V1.
   the object between the final authority check and the unlink is not detected. Rollbacks never
   clobber a re-published object (N01). A complete fix needs acceptance to refuse objects that have
   a `.purge-pending` sibling, or to take the same lock. That lives in `pados.state_proof` and is
-  outside Lifecycle.
+  outside Lifecycle. The command `pados storage delete-records` closes the window on its own side: it calls
+  `apply_purge(set_aside_only=True)`, waits for the writers, and finishes with `recover_pending`. What remains is in
+  [RETENTION_MATRIX.md](RETENTION_MATRIX.md).
 - **ACCEPTED_RISK: unprotected chain head (F08).** Chain verification rejects corrupt or forged
   entries, but an attacker who can rewrite the whole ledger can recompute a consistent chain. The
   recommendation is an external anchor for the chain head (for example, the latest `entry_hash`

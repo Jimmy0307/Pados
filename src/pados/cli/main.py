@@ -42,6 +42,7 @@ from pados.cli.records import register_record_commands
 from pados.cli.work import goal_app, research_app, schedule_app
 from pados.lifecycle.retention import DataKind
 from pados.operations.record_cleanup import STORES, RecordStore
+from pados.operations.rejected_content import rejected_content
 from pados.cli.runtime import runtime_app
 from pados.dev_factory.cli import factory_app
 from pados.exclusive_inference.cli import exclusive_app
@@ -1230,7 +1231,7 @@ def _herdr_records(settings: Any) -> RecordStore | None:
     return RecordStore(DataKind.HERDR_TELEMETRY, store.path, store.expired, store.prune, store.recognized)
 
 
-register_record_commands(storage_app, {**STORES, DataKind.HERDR_TELEMETRY: _herdr_records})
+register_record_commands(storage_app, {**STORES, DataKind.HERDR_TELEMETRY: _herdr_records, DataKind.REJECTED_ARTIFACT_PAYLOAD: rejected_content})
 
 
 @storage_app.command("move-backup")
@@ -1256,10 +1257,15 @@ def storage_move_backup(
 
 
 def _machine_store() -> Any:
-    from pados.install.home import MACHINES, optional_file
+    from pados.install.home import MACHINES, installed_home, optional_file
     from pados.machines.inventory import InventoryStore
 
-    return InventoryStore(get_settings().machines_config or str(optional_file(MACHINES)))
+    configured = get_settings().machines_config
+    if not configured and installed_home() is None:  # a server from the source would not find a place chosen here
+        typer.echo("PADOS_MACHINES_CONFIG_REQUIRED\nPADOS runs from its source here. Set PADOS_MACHINES_CONFIG to a file of your choice for this "
+                   "command and for the server. An installed PADOS needs no setting.", err=True)
+        raise typer.Exit(2)
+    return InventoryStore(configured or str(optional_file(MACHINES)))
 
 
 def _machine_probe(store: Any, policy_path: str | None) -> Any:

@@ -47,10 +47,14 @@ def reserved_env_name(name: str) -> bool:
     return upper in _pados_setting_names() or upper.startswith(_RESERVED_ENV_PREFIXES)
 
 
-def reserved_env_ref(ref: str) -> bool:
-    """True for ``secretref://env/<NAME>`` where NAME is reserved for PADOS's own configuration."""
+# What an installation keeps for itself in the key store of the system, such as the password of its database.
+OS_REF_PREFIX = "secretref://os/"
+
+
+def reserved_ref(ref: str) -> bool:
+    """True for a secret of PADOS itself: a reserved variable name, or an entry of the installation in the key store."""
     prefix = "secretref://env/"
-    return ref.startswith(prefix) and reserved_env_name(ref[len(prefix):])
+    return ref.startswith(OS_REF_PREFIX) or (ref.startswith(prefix) and reserved_env_name(ref[len(prefix):]))
 
 
 def looks_like_secret(value: str) -> bool:

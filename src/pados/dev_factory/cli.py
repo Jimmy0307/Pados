@@ -7,7 +7,6 @@ script nor an agent with piped input can give them. ``run`` needs neither and ma
 from __future__ import annotations
 
 import json
-import os
 import re
 import sys
 import tempfile
@@ -32,7 +31,7 @@ from pados.dev_factory.runner import Factory, chosen_skills
 from pados.dev_factory.shown import escaped, hide_keys
 from pados.dev_factory.tree import Repository, project_folders
 from pados.identity.person import NotConfirmed, confirmed
-from pados.install.home import resolve_home
+from pados.install.home import own_folder
 from pados.operability.say import say
 
 factory_app = typer.Typer(no_args_is_help=True, help="Unattended development runs over one approved plan.")
@@ -42,7 +41,7 @@ _RUN_ID = re.compile(r"^[0-9]{8}-[0-9a-f]{8}$")
 
 
 def _runs() -> Path:
-    return resolve_home(os.environ) / "factory"
+    return own_folder("factory")
 
 
 def _factory(run_id: str) -> Factory:

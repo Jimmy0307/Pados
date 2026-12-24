@@ -30,6 +30,7 @@ def memory(ram: int, vram: int | None) -> Resources:
 @pytest.fixture(autouse=True)
 def _home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PADOS_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("PADOS_CONFIG_FILE", str(tmp_path / "home" / "pados.env"))
 
 
 def suggest(world: World, *, task: str = "SUMMARY", tokens: int = 100, free: Resources | None = None) -> dict[str, Any]:
