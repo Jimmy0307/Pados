@@ -41,7 +41,7 @@ def test_the_same_tries_succeed_outside() -> None:
     assert found["display"] and found["default desktop"] and found["station"]
 
 
-@pytest.mark.parametrize("way", ["written", "mapped", "many"])
+@pytest.mark.parametrize("way", ["written", "mapped", "odd name", "closed folder", "many"])
 def test_a_worker_can_not_fill_the_disk(way: str) -> None:
     code = f"""
 import mmap, os, time
@@ -52,6 +52,15 @@ if way == "written":
         for _ in range(600): out.write(bytes({MIB}))
 elif way == "mapped":
     with open(os.path.join(folder, "x"), "w+b") as out: mmap.mmap(out.fileno(), 600 * {MIB})[-1] = 1
+elif way == "odd name":  # a usual path can not name it
+    with open("\\\\\\\\?\\\\" + os.path.join(folder, "x."), "w+b") as out: mmap.mmap(out.fileno(), 600 * {MIB})[-1] = 1
+elif way == "closed folder":
+    import ctypes
+    closed = os.path.join(folder, "closed"); os.mkdir(closed)
+    out = open(os.path.join(closed, "x"), "w+b")
+    nobody = (ctypes.c_ubyte * 8)(2, 0, 8, 0, 0, 0, 0, 0)  # an access list without an entry
+    assert not ctypes.WinDLL("advapi32").SetNamedSecurityInfoW(ctypes.c_wchar_p(closed), 1, ctypes.c_uint32(0x80000004), None, None, nobody, None)
+    mmap.mmap(out.fileno(), 600 * {MIB})[-1] = 1
 else:
     for number in range(3000): open(os.path.join(folder, str(number)), "w").close()
 time.sleep(20)

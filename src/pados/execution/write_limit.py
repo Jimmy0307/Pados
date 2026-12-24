@@ -14,11 +14,20 @@ from typing import Final
 MAX_WRITTEN: Final = 256 * 1024 * 1024
 MAX_FILES: Final = 2000
 CHECK_SECONDS: Final = 0.25
+_ANY_NAME: Final = "\\\\?\\"  # Windows then opens every name as it is, also one that ends with a dot
+
+
+def _size(entry: os.DirEntry[str]) -> int:
+    try:
+        return os.stat(entry.path, follow_symlinks=False).st_size  # a listing shows the size of an open file late
+    except OSError:  # deleted meanwhile, or closed to everybody
+        return entry.stat(follow_symlinks=False).st_size
 
 
 def _too_big(folder: Path) -> bool:
+    """A folder that can not be listed counts as too big: only a program that hides something closes one."""
     size = files = 0
-    waiting = [str(folder)]
+    waiting = [f"{_ANY_NAME}{folder.absolute()}"]
     while waiting:
         try:
             with os.scandir(waiting.pop()) as entries:
@@ -26,12 +35,14 @@ def _too_big(folder: Path) -> bool:
                     files += 1
                     if entry.is_dir(follow_symlinks=False) and not entry.is_junction():
                         waiting.append(entry.path)
-                    else:  # os.stat: a listing shows the size of an open file late
-                        size += os.stat(entry.path, follow_symlinks=False).st_size
+                    else:
+                        size += _size(entry)
                     if size > MAX_WRITTEN or files > MAX_FILES:
                         return True
-        except OSError:  # a file that the run just deleted
+        except FileNotFoundError:  # the run just deleted it
             continue
+        except OSError:
+            return True
     return False
 
 
