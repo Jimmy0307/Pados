@@ -31,6 +31,7 @@ from pados.identity.cli import device_app
 from pados.cli.abilities import abilities
 from pados.cli.connectivity import connectivity_app
 from pados.cli.knowledge import knowledge_app
+from pados.cli.machine_access import register_access_commands, say_next, say_permission_left
 from pados.cli.model import model_app
 from pados.cli.model_measure import model_measure as _model_measure  # noqa: F401 - adds commands to model_app
 from pados.cli.model_pull import model_pull as _model_pull  # noqa: F401 - adds a command to model_app
@@ -1346,6 +1347,7 @@ def machine_add(
         roles=role or (), auth_ref=auth_ref, expected_fingerprint=fingerprint,
         accept_new_host_key=accept_new_host_key, hostname_confirmed=hostname_confirmed))
     typer.echo(describe(profile))
+    say_next(store, profile.machine_id, policy_path=credential_policy)
 
 
 @machine_app.command("test")
@@ -1360,6 +1362,7 @@ def machine_test(
     store = _machine_store()
     result = _machine_call(lambda: check_machine(store, name, _machine_probe(store, credential_policy)))
     typer.echo(f"state={result.connection_state.value} code={result.code}")
+    say_next(store, result.machine_id, result.code, credential_policy)
 
 
 @machine_app.command("remove")
@@ -1367,7 +1370,13 @@ def machine_remove(name: Annotated[str, typer.Argument(help="Display name or mac
     """Remove a machine from the inventory (its pinned host key is dropped with it)."""
     from pados.machines.ux import remove_machine
 
-    typer.echo(f"removed={_machine_call(lambda: remove_machine(_machine_store(), name))}")
+    store = _machine_store()
+    machine_id = _machine_call(lambda: remove_machine(store, name))
+    typer.echo(f"removed={machine_id}")
+    say_permission_left(store, machine_id)
+
+
+register_access_commands(machine_app, _machine_store)
 
 
 if __name__ == "__main__":

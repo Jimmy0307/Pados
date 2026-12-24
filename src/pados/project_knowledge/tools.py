@@ -121,6 +121,7 @@ class ComponentStatus:
     unfinished_bytes: int  # already here from an attempt that was interrupted
     installed_bytes: int  # on disk after the installation
     parts: tuple[ComponentPart, ...]
+    room_bytes: int = 0  # free space the installation asks for, with the part that is never filled
 
 
 # name of the file, bytes so far, all bytes

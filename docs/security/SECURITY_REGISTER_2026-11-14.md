@@ -64,7 +64,7 @@ here is merged. Sources: `docs/identity/THREAT_MODEL.md`, `docs/identity/SECURIT
 | ID-2 | Session least privilege (#35 A2) | Allowlist of 122 read and 98 write route templates (2026-12-24 at `a863a02`; `identity/scopes.py`), matched inside `control_auth`; everything else gives `SESSION_SCOPE_DENIED`. The token keeps full authority. Provider `PUT` is token-only. | `test_session_scopes.py` (61 cases); scope tests at `1af18ba` | SYNTHETIC only: no live E2E has run with the allowlist yet. The owner has not confirmed that the allowlist matches the intended Control Center. | OPEN (validation owed) | FINAL VALIDATION live runs pass at the integrated head, and the owner signs off the allowlist table (identity design §3.8) |
 | ID-3 | Identity store protection (#35 A3) | Windows: a protected DACL (token SID + SYSTEM) from creation; every load fails closed with `IDENTITY_STORE_INSECURE`. POSIX: 0700/0600. | `test_store_protection.py` with real ACLs on Windows 11 | Administrators and SYSTEM can read the store. The parent directory is not checked. | ACCEPTED_RESIDUAL | Re-review if the store moves out of the per-user profile |
 | ID-4 | OIDC sign-in and SSO UI (#35 phase 2, A4) | Authorization Code + PKCE S256, state and nonce; RS256 with pinned `alg`; identity is (issuer, subject); unbound means nothing; only `contributor` grants work-request creation. | Fake-issuer integration tests; `tests/identity/oidc` 155 passed; Vitest 27 | **NOT_LIVE_VALIDATED** against Microsoft Entra ID and Google. No HTTP proxy support. `approver` grants nothing yet. | NOT_LIVE_VALIDATED | A live sign-in with a real tenant, recorded per `docs/identity/OIDC_SETUP.md`, before any use beyond a test tenant |
-| ID-5 | Windows Hello and Windows SID binding | None | n/a | **NOT_IMPLEMENTED** (identity design §5). A SID must come from an OS-attested named-pipe client token, never from a username, a header or browser JS. | NOT_IMPLEMENTED | Phase 3 design and implementation |
+| ID-5 | Windows Hello and Windows SID binding | None. (2026-12-24: Windows Hello can be used as a security key that accepts results; see the update at the end.) | n/a | **NOT_IMPLEMENTED** (identity design §5). A SID must come from an OS-attested named-pipe client token, never from a username, a header or browser JS. | NOT_IMPLEMENTED | Phase 3 design and implementation |
 | ID-6 | Session store concurrency | A JSON store with atomic replace; `pados serve` runs one worker | `tests/identity` | Safe for one server process only | ACCEPTED_RESIDUAL | A database-backed store before any multi-process deployment |
 | PROV-1 | Provider setup (#38) | `PADOS_PROVIDERS_SETUP` is written owner-only and atomically. It holds env-var names only; a credential-looking value is refused (`PROVIDER_SETTINGS_CONTAIN_KEY_VALUE`). It can only narrow (`PROVIDER_DISABLED`, `PROVIDER_PROJECT_NOT_IN_SCOPE`). Endpoint and contract edits are token-only. | Provider and scope tests at `1af18ba` (130 passed); simulated E2E | Diagnostics write content-free attempt receipts next to the setup file. A paired session can enable a provider within what the owner configured. | ACCEPTED_RESIDUAL | Re-review if sessions gain any write beyond enable and disable |
 | PROV-2 | Reachable versus authorized (#38) | Governed use needs a measured profile with the same digest, a live binding (runtime version and device) and an explicit compute-node registration. Output is never accepted by itself (`semantic_authority` NONE). | M4.1 REAL_TASK_DOGFOOD=PASS (`qwen3:8b`, Ollama 0.40.16); Providers page tests | A temporary explicit registration was used for the live run and then removed. A runtime upgrade invalidates the measurement (`RUNTIME_VERSION_NOT_MEASURED`), which fails closed. | ACCEPTED_RESIDUAL | n/a (by design) |
@@ -105,3 +105,17 @@ Read from GitHub on 2026-12-23: 21 open Dependabot alerts and 10 open CodeQL ale
 | PY-2 | setuptools 84.0.0, GHSA-xmj3-9gf7-h52w | Build time only | 84.2.1 in the build lock | the branch is merged |
 
 After the change the scan reports no known vulnerability in the four files.
+
+## Update 2026-12-24 (ID-5: Windows Hello)
+
+ID-5 describes 2026-11-14. Since then one half of it changed:
+
+- **Windows Hello as a security key: implemented.** The browser can register it, like a passkey or a USB key, and a verified result is
+  accepted with it ([ACCEPTANCE_KEYS.md](../identity/ACCEPTANCE_KEYS.md); `src/pados/acceptance_keys/service.py`). The first key counts
+  only after a person confirms it at a terminal. Real Windows Hello hardware is **NOT_LIVE_VALIDATED**: the tests use a software
+  authenticator.
+- **Windows Hello as a way to sign in: still NOT_IMPLEMENTED.** A key opens no session.
+- **Binding a session to a Windows SID: still NOT_IMPLEMENTED.** `src/pados/identity/windows_account.py` reads the SID of the process's own
+  account for terminal decisions. It is not a sign-in and attests no browser.
+
+ID-5 stays open for these last two.

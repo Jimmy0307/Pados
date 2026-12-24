@@ -76,7 +76,7 @@ def config(tmp_path: Path) -> ExclusiveConfig:
 
 
 def _open(config: ExclusiveConfig, store: StateStore, tmp_path: Path, mode: str = "ok",
-          **served: Any) -> session.ExclusiveSession:
+          claim: Any = None, **served: Any) -> session.ExclusiveSession:
     script = tmp_path / "fake_server.py"
     script.write_text(FAKE_SERVER, encoding="utf-8")
 
@@ -85,7 +85,8 @@ def _open(config: ExclusiveConfig, store: StateStore, tmp_path: Path, mode: str 
                                  served.get("model", config.runtime.model), str(served.get("context", 2048)), mode],
                                 **options)
 
-    return session.ExclusiveSession(config, store, approved_plan_id=session.plan(config, store).plan_id, spawn=spawn)
+    return session.ExclusiveSession(config, store, approved_plan_id=session.plan(config, store).plan_id, spawn=spawn,
+                                    claim=claim or (lambda begin: begin()))
 
 
 def _permit(monkeypatch: pytest.MonkeyPatch, *facts: ProcessFact) -> None:
@@ -372,3 +373,41 @@ def test_the_server_dies_with_a_killed_session() -> None:
 def test_more_names_are_protected(name: str) -> None:
     facts = {"pid": 900, "name": name, "exe": f"C:\\Apps\\{name}", "username": "me", "create_time": 1.0}
     assert protection(facts, family=frozenset(), user="me", environment={}) == "PROTECTED_PROGRAM"
+
+
+def test_a_session_is_refused_while_a_measurement_runs_and_changes_nothing(
+        config: ExclusiveConfig, worker: psutil.Process, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from pados.runtime_plane import capacity
+    from pados.runtime_plane.reservations import Demand
+
+    settings: Any = SimpleNamespace(providers_setup_path=str(tmp_path / "providers.json"), local_llm_concurrency=1,
+                                    model_queue_length=8, model_queue_wait_seconds=1)
+    store = StateStore(tmp_path / "state")
+    monkeypatch.setattr(capacity, "session_store", lambda: store)
+    _permit(monkeypatch, _fact(worker))
+    book = capacity.reservation_book(settings)
+    opened = _open(config, store, tmp_path, claim=capacity.session_claim(settings))
+    with book.reserve(Demand("ollama-local", "m", "MEASUREMENT", 60.0, exclusive=True)):
+        assert capacity.session_obstacle(settings) == "MEASUREMENT_HOLDS_GPU"
+        with pytest.raises(ExclusiveError, match="^MEASUREMENT_HOLDS_GPU$"), opened:
+            raise AssertionError("never starts")
+        assert store.load() is None and worker.status() != psutil.STATUS_STOPPED and len(book.snapshot()) == 1
+        assert session.plan(config, store, obstacle="MEASUREMENT_HOLDS_GPU").refusals == ("MEASUREMENT_HOLDS_GPU",)
+    assert capacity.session_obstacle(settings) is None
+    with opened:  # the measurement ended
+        assert capacity.exclusive_session_active()
+    book.path.write_text("{", encoding="utf-8")  # nobody knows what runs: refused, and not called a measurement
+    assert capacity.session_obstacle(settings) == "RESERVATION_STORE_UNREADABLE"
+    with pytest.raises(ExclusiveError, match="^RESERVATION_STORE_UNREADABLE$"):
+        capacity.session_claim(settings)(store.begin)
+    assert store.load() is None
+
+
+def test_the_terminal_says_in_both_languages_why_it_waits_for_a_measurement(capsys: pytest.CaptureFixture[str]) -> None:
+    from pados.exclusive_inference import cli
+
+    assert cli._refuse(ExclusiveError("MEASUREMENT_HOLDS_GPU")).exit_code == 1
+    said = capsys.readouterr().err
+    assert "REFUSED MEASUREMENT_HOLDS_GPU" in said and "is being measured" in said and "正在量測" in said

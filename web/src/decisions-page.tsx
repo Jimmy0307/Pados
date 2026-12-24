@@ -88,7 +88,8 @@ function DecisionEvidence({ item }: { item: DecisionItem }): ReactElement | null
   if (item.kind === "DRAFT") return <><PhoneQuote actor={textIn(item, "written_by")} words={textIn(item, "request_text")} /><DraftTerms item={item} /></>;
   const facts = ["proposal", "verification_status", "status", "code", "reason", "goal", "task_id", "kind", "problem", "branch", "candidate_id", "loop_id", "detail"]
     .map((key) => [key, textIn(item, key)] as const).filter(([, value]) => value);
-  return <dl className="work-facts">{facts.map(([key, value]) => <div key={key}><dt>{codeText(t, "fact", key)}</dt><dd>{key === "code" ? codeText(t, "cause", value) : value}</dd></div>)}</dl>;
+  return <>{item.kind === "FACTORY" && textIn(item, "started_from") === "ISSUE" && <p className="work-note" data-testid="decision-origin">{t("factory.run.fromIssue")}</p>}
+    <dl className="work-facts">{facts.map(([key, value]) => <div key={key}><dt>{codeText(t, "fact", key)}</dt><dd>{key === "code" ? codeText(t, "cause", value) : value}</dd></div>)}</dl></>;
 }
 
 function DraftTerms({ item }: { item: DecisionItem }): ReactElement {

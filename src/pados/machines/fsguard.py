@@ -109,7 +109,7 @@ def read_owner_only_json(path: Path, prefix: str, root: Path | None = None) -> A
         raise MachineError(f"{prefix}_MISSING")
     try:
         return json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):  # the last one: nested too deeply
         raise MachineError(f"{prefix}_INVALID") from None
 
 

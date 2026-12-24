@@ -195,6 +195,30 @@ def _visibility_with_probe(tmp_path: Path, probed_at: str) -> dict[str, Any]:
 def test_old_probe_is_flagged_stale(tmp_path: Path) -> None:
     view = _visibility_with_probe(tmp_path, (datetime.now(UTC) - timedelta(hours=2)).isoformat())
     assert view["stale"] is True and view["reason"] == "PROBE_STALE"
+    assert view["state"] == "UNKNOWN"  # the node was ONLINE two hours ago; nobody knows what it is now
+
+
+def test_a_recent_probe_keeps_its_state(tmp_path: Path) -> None:
+    view = _visibility_with_probe(tmp_path, datetime.now(UTC).isoformat())
+    assert (view["state"], view["stale"], view["reason"]) == ("ONLINE", False, None)
+
+
+def test_an_old_probe_makes_no_statement_about_models_load_or_the_reason(node: Node, tmp_path: Path) -> None:
+    """What the node said in an old check is no more true than that it was online."""
+    registry = node.registry(tmp_path)
+    config = tmp_path / "nodes.json"
+    config.write_text(registry.model_dump_json(), encoding="utf-8")
+    NodeProber(registry, resolver=resolver(), http=node.http).probe(registry.nodes[0])
+    fresh = compute_node_visibility(str(config))["nodes"][0]
+    assert fresh["state"] == "ONLINE" and fresh["models"][0]["availability"] == "AVAILABLE" and fresh["current_load"]
+    path = registry.state_dir / "probes" / f"{node.node_id}.json"
+    old = {**json.loads(path.read_text(encoding="utf-8")), "reasons": ["MODEL_RUNTIME_SLOW"],
+           "probed_at": (datetime.now(UTC) - timedelta(hours=2)).isoformat()}
+    path.write_text(json.dumps(old), encoding="utf-8")
+    view = compute_node_visibility(str(config))["nodes"][0]
+    assert view["state"] == "UNKNOWN" and view["current_load"] is None and view["reason"] == "PROBE_STALE"
+    assert {model["availability"] for model in view["models"]} == {"UNVERIFIED"}
+    assert view["last_successful_check"] == fresh["last_successful_check"]  # when it answered stays a fact
 
 
 @pytest.mark.parametrize("probed_at", [
@@ -205,7 +229,7 @@ def test_old_probe_is_flagged_stale(tmp_path: Path) -> None:
 def test_unverifiable_probe_time_is_never_treated_as_fresh(tmp_path: Path, probed_at: str) -> None:
     """FIXED: a future timestamp produced a negative age (fresh forever); a naive one crashed."""
     view = _visibility_with_probe(tmp_path, probed_at)
-    assert view["stale"] is True and view["reason"] == "PROBE_STALE"
+    assert view["stale"] is True and view["reason"] == "PROBE_STALE" and view["state"] == "UNKNOWN"
 
 
 def test_routing_reprobes_and_ignores_persisted_online_state(node: Node, tmp_path: Path) -> None:

@@ -77,7 +77,7 @@ function CapacityPanel({ auth }: { auth: ControlAuth }): ReactElement {
       <p className="control-muted">{t("usage.limits", { gpu: data.limits.per_gpu, queue: data.limits.queue_length, wait: data.limits.wait_seconds })}</p>
       <h3>{t("usage.tickets")}</h3>
       {!data.tickets.length ? <Empty messageKey="usage.tickets.empty" /> : <ul className="res-list" data-testid="tickets">{data.tickets.map((ticket) => <li key={ticket.ticket_id}>
-        <span className={`control-status control-status-${ticket.state === "ACTIVE" ? "ok" : "warning"}`}>{t(`usage.ticket.${ticket.state}`)}</span> <strong>{ticket.model}</strong> <small>{ticket.provider_id} · {ticket.purpose}{ticket.gpu ? ` · ${ticket.gpu}` : ""}</small></li>)}</ul>}
+        <span className={`control-status control-status-${ticket.state === "ACTIVE" ? "ok" : "warning"}`}>{t(`usage.ticket.${ticket.state}`)}</span> <strong>{ticket.model}</strong> <small>{ticket.provider_id} · <span title={ticket.purpose}>{purposeText(t, ticket.purpose)}</span>{ticket.gpu ? ` · ${ticket.gpu}` : ""}</small></li>)}</ul>}
     </>}
   </Section>;
 }

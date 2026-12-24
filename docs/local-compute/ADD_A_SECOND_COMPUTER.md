@@ -44,7 +44,7 @@ Three different things, and only you can do the last one:
 
 | Command on the home computer | What it does |
 |---|---|
-| `pados node list` | Devices, what they may do, when they last answered |
+| `pados node list` | Devices, what they may do, when they last answered, and whether the certificate is pinned |
 | `pados node probe` | Ask every device now |
 | `pados node revoke lcn-…` | No further work. Work that the device has now is ended there. Also on the page |
 | `pados node remove lcn-…` | The same, and forget the device and its credential. Receipts stay |

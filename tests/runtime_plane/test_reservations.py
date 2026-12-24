@@ -113,3 +113,79 @@ def test_exclusive_mode_and_a_damaged_file_refuse(tmp_path: Path) -> None:
     refused(ReservationBook(tmp_path / "r.json", exclusive=lambda: True), demand(), "EXCLUSIVE_SESSION_ACTIVE")
     (tmp_path / "r.json").write_text("{}", encoding="utf-8")
     refused(book(tmp_path), demand(), "RESERVATION_STORE_UNREADABLE")
+
+
+# --- an exclusive session and a measurement at the same moment ----------------------------------------------------------
+def test_an_exclusive_session_does_not_start_over_a_measurement(tmp_path: Path) -> None:
+    subject, begun = book(tmp_path), []
+    with subject.reserve(demand(exclusive=True)) as ticket:
+        with pytest.raises(ReservationRefused, match="^MEASUREMENT_HOLDS_GPU$"):
+            subject.claim_for_session(lambda: begun.append(1))
+        assert begun == [] and [t.ticket_id for t in subject.snapshot()] == [ticket.ticket_id]  # it goes on
+    subject.claim_for_session(lambda: begun.append(1))
+    with subject.reserve(demand()):  # an ordinary call does not refuse the session
+        subject.claim_for_session(lambda: begun.append(2))
+    assert begun == [1, 2]
+
+
+def test_a_measurement_and_a_session_cannot_pass_each_other(tmp_path: Path) -> None:
+    """The session tries to start exactly while the reservation looks whether one runs."""
+    held: list[str] = []
+    looks: list[int] = []
+    tries: list[threading.Thread] = []
+
+    def start() -> None:
+        try:
+            subject.claim_for_session(lambda: held.append("session"))
+        except ReservationRefused as exc:
+            held.append(exc.code)
+
+    def running() -> bool:
+        looks.append(1)
+        now = "session" in held
+        if len(looks) == 2:  # the check that decides, just before the place is taken
+            tries.append(threading.Thread(target=start))
+            tries[0].start()
+            tries[0].join(0.5)
+        return now
+
+    subject = ReservationBook(tmp_path / "r.json", Limits(wait_seconds=0.5), exclusive=running)
+    with subject.reserve(demand(exclusive=True)):
+        tries[0].join(10)
+        assert held == ["MEASUREMENT_HOLDS_GPU"]
+
+
+def test_a_session_that_is_starting_wins_over_a_measurement(tmp_path: Path) -> None:
+    started, codes = threading.Event(), []
+    subject = ReservationBook(tmp_path / "r.json", Limits(wait_seconds=5.0), exclusive=started.is_set)
+
+    def measure() -> None:
+        try:
+            with subject.reserve(demand(exclusive=True)):
+                codes.append("BOTH")
+        except ReservationRefused as exc:
+            codes.append(exc.code)
+
+    waiting = threading.Thread(target=measure)
+
+    def begin() -> None:
+        waiting.start()
+        waiting.join(0.3)
+        started.set()
+
+    subject.claim_for_session(begin)
+    waiting.join(10)
+    assert codes == ["EXCLUSIVE_SESSION_ACTIVE"] and subject.snapshot() == ()
+
+
+def test_a_measurement_that_was_left_behind_does_not_block_a_session_for_ever(tmp_path: Path) -> None:
+    now, alive = [1000.0], [True]
+    subject = ReservationBook(tmp_path / "r.json", clock=lambda: now[0], alive=lambda _pid, _created: alive[0])
+    with subject.reserve(demand(exclusive=True, hold_seconds=10.0)):
+        with pytest.raises(ReservationRefused):
+            subject.claim_for_session(lambda: None)
+        now[0] += 71  # its lease ended
+        assert subject.claim_for_session(lambda: "begun") == "begun"
+        now[0] -= 71
+        alive[0] = False  # its program crashed
+        assert subject.claim_for_session(lambda: "begun") == "begun"

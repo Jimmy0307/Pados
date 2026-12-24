@@ -19,8 +19,8 @@ FINAL VALIDATION 一節。
 讓 `PADOS-First-Dogfood` 使用 AI 還缺哪些步驟：[DOGFOOD_AI_ENABLEMENT_zh-TW.md](DOGFOOD_AI_ENABLEMENT_zh-TW.md)。
 
 整體狀態：**production NOT_READY**。這是本機、單人、受監督的工具，不是多人或對外服務。
-Microsoft Entra ID / Google 單一登入與企業 AI 閘道都是 **NOT_LIVE_VALIDATED**；Windows Hello 與 Windows SID 綁定是
-**NOT_IMPLEMENTED**。
+Microsoft Entra ID / Google 單一登入與企業 AI 閘道都是 **NOT_LIVE_VALIDATED**。Windows Hello 可以當作接受結果的安全金鑰，但不能用來登入；
+用 Windows Hello 登入與 Windows SID 綁定是 **NOT_IMPLEMENTED**。
 
 三條不變的規則，貫穿整本手冊：
 
@@ -137,7 +137,8 @@ token 只用於那一次要求，不會保留。配對碼只適用於這台電�
 
 單一登入（SSO，Entra ID／Google）：只有在設定了 `PADOS_IDENTITY_OIDC_CONFIG` 時，**This browser & devices** 才會出現
 **單一登入 (SSO)** 區塊。它從未對真實租戶驗證過（**NOT_LIVE_VALIDATED**），請勿用於正式環境；設定方式見
-[../identity/OIDC_SETUP.md](../identity/OIDC_SETUP.md)。Windows Hello 與 Windows SID 綁定：**NOT_IMPLEMENTED**。
+[../identity/OIDC_SETUP.md](../identity/OIDC_SETUP.md)。用 Windows Hello 登入與 Windows SID 綁定：**NOT_IMPLEMENTED**
+（Windows Hello 可以當作接受結果的安全金鑰）。
 
 ---
 
@@ -317,9 +318,12 @@ Windows Hello 與實體金鑰為 **NOT_LIVE_VALIDATED**。
 **Ollama (PADOS settings)** 來自 `OLLAMA_BASE_URL`（預設 `http://127.0.0.1:11434`），不需另外設定。按 **測試連線**
 看到模型清單與摘要值（身分）。
 
-- **測量**：左側 **模型管理** 會顯示每個模型確切的下一步命令。用 `pados model measure` 在這台機器、這個執行環境版本上量測，結果登錄到模型目錄
+- **測量**：左側 **模型管理** 會顯示每個模型的下一步。使用控制 token 時，可以直接按 **在這裡量測**，完成後按
+  **註冊這次量測**；也可以執行頁面上的 `pados model measure` 命令。量測需要數分鐘並獨占 GPU，一次只能進行一個，可以取消；
+  有其他模型工作或獨占推論時會拒絕。量測針對這台機器與這個執行環境版本，結果登錄到模型目錄
   （`PADOS_MODEL_CATALOG`）。執行環境版本不同時會顯示 `RUNTIME_VERSION_NOT_MEASURED`（證據不適用）。
-- **授權**：compute-node 註冊（`PADOS_COMPUTE_NODES_CONFIG`）明確列出這個模型。
+- **授權**：compute-node 註冊（`PADOS_COMPUTE_NODES_CONFIG`）明確列出這個模型。授權會讓模型讀取專案資料，因此只能由本人在
+  終端機執行，頁面只提供命令。**撤銷授權** 則可以在頁面上進行，下一次呼叫就會被拒絕。
 - 只有「已測量的設定檔與此模型（相同摘要值）、這個執行環境與這台裝置相符，**且**註冊已授權」才是
   **已授權並測量**。其他情況都只是非權威的觀察結果；任何模型輸出都不會被自動接受。
 
@@ -402,6 +406,13 @@ pados research list --project <專案 id>
 - `pados connectivity configure --wan <IP>:<連接埠>` 會寫入連線設定。測試的位址由您指定，PADOS 只建立連線，不傳送內容。
   `--every 60` 會在 PADOS 執行時定期測試。重新啟動後生效；`pados connectivity show` 顯示檔案位置與最近的結果。
 - `pados machine list` 列出已登錄的電腦。安裝版的清單放在 PADOS 資料夾的 `data/local/machines.json`，不必設定。
+- 讓 PADOS 用 SSH 登入另一台電腦，分三步，都在終端機進行：
+  1. `pados machine add --name Mac --host 位址 --user 帳號 --auth ssh-key --auth-ref secretref://env/變數名稱 --fingerprint SHA256:…`：
+     只登錄，還不會登入。環境變數的內容是私鑰檔案的路徑；PADOS 不讀取也不儲存私鑰。
+  2. `pados machine allow Mac`：顯示電腦、位址、主機金鑰指紋、帳號、使用的憑證參照與允許的範圍，請核對後輸入畫面上的確認文字。
+     只有人在真正的終端機才能確認；網頁、模型與代理程式都沒有這個功能。使用 ssh-agent 時要加上 `--public-key 公鑰檔.pub`。
+  3. `pados machine test Mac`：測試登入。測試不會在那台電腦上執行指令，也不會複製檔案。
+- 位址、連接埠、主機金鑰、帳號或憑證參照只要有一項改變，許可就失效，必須重新執行 `allow`。`pados machine disallow Mac` 收回許可。
 - 安裝版會自動找到這兩個檔案。從原始碼執行時，請自行設定 `PADOS_CONNECTIVITY_CONFIG` 與 `PADOS_MACHINES_CONFIG`；沒有設定時
   `pados machine` 會拒絕，連線設定則寫在原始碼資料夾的 `runtime/local`，不會動到已安裝的 PADOS。
 
