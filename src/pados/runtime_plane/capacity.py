@@ -12,7 +12,14 @@ from pados.exclusive_inference.control import SessionState, owner_alive
 from pados.exclusive_inference.live import running_model, session_store
 from pados.providers.execution_binding import BoundExecution
 from pados.providers.selection import record_endpoint
-from pados.runtime_plane.reservations import ACTIVE, Demand, Limits, ReservationBook, ReservationRefused
+from pados.runtime_plane.reservations import (
+    ACTIVE,
+    MEASUREMENT_HOLDS_GPU,
+    Demand,
+    Limits,
+    ReservationBook,
+    ReservationRefused,
+)
 
 
 def exclusive_session_active() -> bool:
@@ -39,12 +46,13 @@ def reservation_book(settings: Settings) -> ReservationBook:
                            exclusive=exclusive_session_active, admitted=exclusive_admits)
 
 
-def measurement_running(settings: Settings) -> bool:
-    """Whether a call holds the GPU alone now. An unreadable book counts as one, as it refuses every reservation."""
+def session_obstacle(settings: Settings) -> str | None:
+    """Why the book would refuse an exclusive session now, or None. For the check before a start; it reserves nothing."""
     try:
-        return any(t.exclusive and t.state == ACTIVE for t in reservation_book(settings).snapshot())
-    except (ReservationRefused, OSError):
-        return True
+        held = any(t.exclusive and t.state == ACTIVE for t in reservation_book(settings).snapshot())
+    except (ReservationRefused, StoreLockTimeout) as exc:
+        return exc.code
+    return MEASUREMENT_HOLDS_GPU if held else None
 
 
 def session_claim(settings: Settings) -> Callable[[Callable[[], SessionState]], SessionState]:
@@ -52,9 +60,7 @@ def session_claim(settings: Settings) -> Callable[[Callable[[], SessionState]], 
     def claim(begin: Callable[[], SessionState]) -> SessionState:
         try:
             return reservation_book(settings).claim_for_session(begin)
-        except ReservationRefused as exc:
-            raise ExclusiveError(exc.code) from None
-        except StoreLockTimeout as exc:
+        except (ReservationRefused, StoreLockTimeout) as exc:
             raise ExclusiveError(exc.code) from None
 
     return claim

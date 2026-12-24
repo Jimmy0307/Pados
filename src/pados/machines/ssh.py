@@ -34,6 +34,7 @@ Tests never run this against a host: they inject ``runner``, ``spawn`` and ``res
 """
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import re
@@ -45,7 +46,7 @@ import sys
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from pados.enterprise.secrets import EnvironmentSecretResolver, SecretBoundary, SecretResolver
 from pados.machines.connection import AuthOutcome, ProbeObservation
@@ -55,6 +56,7 @@ from pados.machines.identity import HostKey
 from pados.machines.policy import CredentialDecision, CredentialPolicy
 from pados.machines.profile import AuthMethod, MachineProfile
 from pados.machines.targets import is_ip_literal, validate_address
+from pados.operability.host_program import find_program, search_path
 
 Runner = Callable[..., "subprocess.CompletedProcess[str]"]
 Resolver = Callable[[str], Sequence[str]]
@@ -91,7 +93,20 @@ def _system_resolver(host: str) -> Sequence[str]:
     return sorted({str(info[4][0]) for info in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)})
 
 
+def _located(argv: list[str]) -> list[str]:
+    """Windows would look for a bare name in the current folder first."""
+    program = argv[0] if Path(argv[0]).is_absolute() else find_program(argv[0])
+    if program is None:
+        raise FileNotFoundError(errno.ENOENT, "the OpenSSH client is not installed")
+    return [program, *argv[1:]]
+
+
+def _system_run(argv: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(_located(argv), errors="replace", **options)
+
+
 def _system_spawn(argv: list[str], env: dict[str, str]) -> SshProcess:
+    argv = _located(argv)
     if sys.platform == "win32":
         return subprocess.Popen(argv, shell=False, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, env=env,
@@ -177,7 +192,7 @@ class OpenSshProbe:
         self.ssh_executable = ssh_executable
         self.keyscan_executable = keyscan_executable
         self.timeout_seconds = timeout_seconds
-        self._runner: Runner = runner or subprocess.run
+        self._runner: Runner = runner or _system_run
         self._spawn: Spawn = spawn or _system_spawn
         self._resolver: Resolver = resolver or _system_resolver
         self._boundary = SecretBoundary(secret_resolver or EnvironmentSecretResolver())
@@ -240,7 +255,7 @@ class OpenSshProbe:
 
     @staticmethod
     def _env() -> dict[str, str]:
-        env = {"PATH": os.environ.get("PATH", os.defpath)}
+        env = {"PATH": search_path(os.environ.get("PATH", os.defpath))}
         if sys.platform == "win32":
             env["SYSTEMROOT"] = os.environ.get("SYSTEMROOT", "")
         return env

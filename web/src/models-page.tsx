@@ -16,12 +16,12 @@ import { useLoad } from "./product-load";
 import { Disabled, Empty, Failed, Loading, Section } from "./product-ui";
 import { diagnoseProvider, listProviders, type RegistrationRow } from "./providers-api";
 import { governanceKey, governanceTone, shortDigest } from "./providers-view";
+import { routeHash } from "./router";
 import { listModels, listWorkers, switchRuntime, type ModelRow, type RuntimeStatus } from "./runtime-api";
 import { workerReasonKey } from "./worker-reason";
 
 type Access = { auth: ControlAuth; onSessionLost?: (error: unknown) => void };
 const STARTING_REFRESH_MS = 2_000;
-const CODING_WORKERS = new Set(["CLAUDE_CODE_RUNTIME", "CODEX_CLI"]);
 
 export function ModelsPage({ auth, onSessionLost }: Access): ReactElement {
   const t = useT();
@@ -113,11 +113,11 @@ function Workers({ auth }: { auth: ControlAuth }): ReactElement {
   const state = (value: string) => { const key = `models.worker.${value}`; return hasMessage(key) ? t(key) : value; };
   const workerReason = (value: string) => { const key = workerReasonKey(value); return key && <small title={value}>{t(key)}</small>; };
   return <Section title={t("models.workers")} testId="coding-workers">
-    <p className="control-muted">{t("models.workers.detail")}</p>
+    <p className="control-muted">{t("models.workers.detail")} <a href={routeHash({ page: "factory" })}>{t("models.workers.open")}</a></p>
     {workers.loading && !workers.data && <Loading />}
     {Boolean(workers.error) && <Failed error={workers.error} onRetry={workers.reload} />}
-    {(workers.data?.workers ?? []).filter((item) => CODING_WORKERS.has(item.worker_type)).map((item) => <div className="control-row product-row" key={item.worker_type}>
-      <div><strong>{item.worker_type}</strong>{item.version && <small>{t("models.worker.version", { version: item.version })}</small>}{workerReason(item.reason)}</div>
-      <span className={`control-status control-status-${item.availability === "AVAILABLE" && item.runs_work_requests !== false ? "ok" : "unknown"}`}>{item.availability === "AVAILABLE" && item.runs_work_requests === false ? t("models.worker.noExecutor") : state(item.availability)}</span></div>)}
+    {(workers.data?.development_programs ?? []).map((item) => <div className="control-row product-row" key={item.worker_type}>
+      <div><strong>{item.display_name}</strong>{item.version && <small>{t("models.worker.version", { version: item.version })}</small>}{workerReason(item.reason)}</div>
+      <span className={`control-status control-status-${item.availability === "AVAILABLE" ? "ok" : "unknown"}`}>{item.availability === "AVAILABLE" ? t("models.worker.forFactory") : state(item.availability)}</span></div>)}
   </Section>;
 }

@@ -54,11 +54,11 @@ def _read(scope: Scope, model: Model) -> None:
 
 def _others(session: Session, project: str, tmp_path: Path) -> list[str]:
     """What work of this project may never be given: another project's, higher, unconfirmed, outdated, replaced."""
-    other, secret = _project(session, tmp_path / "other"), _project(session, tmp_path / "secret")
-    session.execute(text("UPDATE projects SET classification = 'restricted' WHERE id = CAST(:p AS uuid)"), {"p": secret})
+    other, high = _project(session, tmp_path / "other"), _project(session, tmp_path / "high")
+    session.execute(text("UPDATE projects SET classification = 'restricted' WHERE id = CAST(:p AS uuid)"), {"p": high})
     stale = remember(session, project, "Old backup", "Ran at nine.")
     service.mark_memory_stale(session, memory_id=stale)
-    return [remember(session, other, "Backup there", "Runs at one."), remember(session, secret, "Backup of the board", "Runs at two."),
+    return [remember(session, other, "Backup there", "Runs at one."), remember(session, high, "Backup of the board", "Runs at two."),
             remember(session, project, "Backup idea", "Nobody confirmed it.", confirm=False), stale]
 
 

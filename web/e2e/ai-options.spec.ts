@@ -47,8 +47,8 @@ test("exclusive mode shows the check and the exact command, and has no start but
   await page.setViewportSize({ width: 390, height: 844 });
   const writes: Request[] = [];
   await openCenter(page, writes, {
-    "GET /control/models": { models: [], runtimes: {}, authorizations: { status: "OK", registrations: [] } }, "GET /control/workers": { workers: [
-      { worker_type: "CODEX_CLI", availability: "AVAILABLE", version: "1.0", reason: "", runs_work_requests: false }] },
+    "GET /control/models": { models: [], runtimes: {}, authorizations: { status: "OK", registrations: [] } }, "GET /control/workers": { workers: [], development_programs: [
+      { worker_type: "CODEX_CLI", display_name: "Codex", availability: "AVAILABLE", version: "1.0", reason: "", used_by: "DEVELOPMENT_FACTORY" }] },
     "GET /control/exclusive-inference": { state: "NEEDS_RESTORE", commands: { plan: "pados exclusive plan", status: "pados exclusive status", restore: "pados exclusive restore" },
       session: { started_at: "2026-12-24T01:00:00Z", model: "large.gguf", endpoint: "http://127.0.0.1:18080", context_tokens: 8192, paused: [{ name: "player.exe", outcome: "SUSPENDED" }] }, last_receipt: null },
     "GET /control/exclusive-inference/preflight": { config_file: "~/config.json", code: null,
@@ -66,7 +66,8 @@ test("exclusive mode shows the check and the exact command, and has no start but
   await expect(panel.getByTestId("exclusive-check")).toContainText("pados exclusive run --approve 0123456789abcdef");
   await expect(panel).toContainText("13.0 GiB");
   await expect(panel.getByRole("button", { name: /啟動/ })).toHaveCount(0);
-  await expect(page.getByTestId("coding-workers")).toContainText("不會把工作需求交給它");
+  await expect(page.getByTestId("coding-workers")).toContainText("可由開發工廠執行");
+  await expect(page.getByTestId("coding-workers").getByRole("link")).toHaveAttribute("href", "#/factory");
   expect(await noSideScroll(page)).toBe(true);
   expect(writes).toEqual([]);
 });

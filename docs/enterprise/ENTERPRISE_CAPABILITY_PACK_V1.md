@@ -1,5 +1,8 @@
 # PADOS Enterprise Capability Pack V1
 
+> **Not offered to a person.** No page, command or kind of work reaches the evidence pipeline. See
+> [the list of such modules](../architecture/UNREACHED_MODULES.md).
+
 The pack turns the enterprise-AI capabilities proven in earlier private projects into reusable, product-neutral PADOS extensions. PADOS Core stays frozen.
 
 The pack is a capability provider: it produces evidence and candidate artifacts. It never owns or advances PADOS semantic state.

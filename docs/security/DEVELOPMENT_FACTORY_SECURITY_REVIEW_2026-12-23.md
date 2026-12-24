@@ -152,3 +152,34 @@ extraction, the external integrations page or the clean-up of stored files.
 
 Not reached: recovery of an interrupted purge, propagation of removals, the journal of project documents. These last changes
 are covered by regression tests; a review of them by another provider is still open.
+
+## Programs of the project on the host (2026-12-24)
+
+A separate Claude agent reviewed the kind of work "Run this project's own checks" (`inc5/engine`, commit `233a7c7`): BLOCKED, one
+CRITICAL. The fault is older than that kind of work and was in the development factory as well.
+
+| Finding | Answer |
+|---|---|
+| To find the place of the plan's Python, PADOS started it outside the sandbox. `site` ran `.pth` files and `sitecustomize.py` of the environment, so code that nobody approved ran with the rights of the person (CRITICAL, reproduced) | Fixed: nothing is started. `sandbox/interpreter.py` reads `pyvenv.cfg`; an installation that lies in the project, behind a share or without its library is refused |
+| The boundary test and the Linux launcher were run by the project's Python (found while fixing) | Fixed: the installation's own Python does both |
+| Settings of the repository can name commands: merge drivers, filters, `core.fsmonitor`, hooks, `core.sshCommand` through a lazy fetch (found while fixing) | Fixed: every such setting is overridden, lazy fetch and every protocol are off, a bare repository inside the tree is not opened |
+| A program named `git`, `codex`, `claude` or `gh` in the project folder could be found through `PATH` (found while fixing) | Fixed: refused with `PROGRAM_LIES_IN_THE_PROJECT` |
+
+Tests: `tests/dev_factory/test_host_runs_nothing_of_the_project.py`. What stays: Git itself follows `include.path` of the repository's
+settings and reads the named file; that runs nothing.
+
+## Programs found by name (2026-12-24, second round)
+
+| Finding | Result |
+|---|---|
+| `shutil.which` and `CreateProcess` look in the current folder first on Windows, so `codex.cmd` or `git.exe` of a project ran on the host (HIGH) | Fixed: `pados.operability.host_program` is the one place that finds a host program. Only absolute PATH entries count, never the current folder, never a folder of the project. When nobody named the project, it is the Git checkout around the current folder (not a home folder kept in Git). Scripts of npm do not find `node` in the current folder either |
+| A path written as a device (`\\?\`, `\\.\`) was not compared with the project's folders (MEDIUM) | Fixed: every path that starts with two slashes or backslashes is refused before anything is opened |
+| `ruff_check` and `pytest_targeted` ran code of the project on the host (MEDIUM) | Refused with `COMMAND_RUNS_ONLY_AS_A_PROJECT_CHECK`; the ids stay known, because stored steps and approvals name them |
+| Agents got a PATH with folders of the project (MEDIUM) | Fixed, for the factory and the product loop |
+
+Tests: `tests/operability/test_host_programs.py`, which also reads the source of PADOS for a new `shutil.which` or bare program name, and
+removes `NoDefaultCurrentDirectoryInExePath` from the environment, because that variable hides the fault.
+
+What stays: on Windows the sandbox works with a copy of the Python of the plan and keeps that copy. A new copy is made when a file
+of its packages or tools has another name, size or time of change. A file replaced by one of the same size and time is not noticed;
+delete the folder `factory-toolchains` in the data folder of PADOS to have the copy made again.

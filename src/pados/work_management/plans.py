@@ -3,8 +3,9 @@
 
 ``preview``  shows which tasks would run, in which order, and why others stay out. It writes nothing.
 ``submit``   freezes that preview: one captured work request, one PENDING WORK_ROUTE approval that names every step,
-             and one immutable ``project_plans`` row holding the text of the goal and tasks. The person approves it on
-             the existing approval route, never here.
+             and one immutable ``project_plans`` row holding the text of the goal and tasks. A plan that does not fit
+             into the request is named there by goal version and digests, which ``start`` and every step check again.
+             The person approves it on the existing approval route, never here.
 ``start``    needs that approval in force. It makes the task goal, task plan and TaskLoop from the frozen text (never
              from the tasks as they are now) and starts the loop. Steps run through the existing loop step route.
 
@@ -30,8 +31,8 @@ from pados.control.schemas import WorkRequestCreate
 from pados.project_goal import repository
 from pados.project_goal.schemas import ProjectPlanCreate
 from pados.project_goal.service import ProjectGoalService, ProjectPlanService
-from pados.work_kinds import registry
-from pados.work_management import launch
+from pados.work_kinds import kept_plan, registry
+from pados.work_management import launch, plan_text
 from pados.work_management.common import GoalLineage, WorkRefused, load_goal, record, require_open, rows
 from pados.work_management.graph import leaf_dependencies, waiting_outside, work_order
 from pados.work_management.links import load_links, outside_waits
@@ -85,15 +86,19 @@ def build_preview(goal: GoalLineage, tasks: list[dict[str, Any]], edges: list[tu
                       "work_kind": task["work_kind"], "text_hash": text_hash(task),
                       **({"inputs": task["work_inputs"]} if task["work_inputs"] else {}),
                       "depends_on": [sequence_of[other] for other in needs[item] if other in sequence_of]})
-    digest = repository.stable_hash({"goal": goal.current["content_hash"], "steps": steps})
-    return {"steps": steps, "left_out": left_out, "digest": digest}
+    return {"steps": steps, "left_out": left_out, "digest": kept_plan.plan_digest(goal.current["content_hash"], steps)}
 
 
 def _read(session: Session, goal: GoalLineage, *, model_ready: bool | frozenset[str]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     plans = goal_plans(session, goal)
     tasks = load_tasks(session, goal)
-    return build_preview(goal, tasks, load_dependencies(session, goal), plans, model_ready=model_ready,
-                         outside=outside_waits(load_links(session, [goal]), tasks)), plans
+    found = build_preview(goal, tasks, load_dependencies(session, goal), plans, model_ready=model_ready,
+                          outside=outside_waits(load_links(session, [goal]), tasks))
+    try:
+        steps = launch.fixed(session, goal.project_id, found["steps"])
+    except WorkRefused as exc:
+        return {**found, "not_fixed": exc}, plans
+    return {**found, "steps": steps, "digest": kept_plan.plan_digest(goal.current["content_hash"], steps)}, plans
 
 
 def _blocker(goal: GoalLineage, found: dict[str, Any], plans: list[dict[str, Any]]) -> WorkRefused | None:
@@ -109,10 +114,8 @@ def _blocker(goal: GoalLineage, found: dict[str, Any], plans: list[dict[str, Any
         return WorkRefused("PLAN_HAS_NO_STEPS")
     if len(found["steps"]) > STEPS_MAX:
         return WorkRefused("PLAN_TOO_LARGE", detail=f"{len(found['steps'])}/{STEPS_MAX}")
-    length = len(_title(goal)) + 2 + len(_request_text(goal, found["steps"]))
-    if length > work_request_capture.MAX_CAPTURED_INTENT_CHARS:
-        return WorkRefused("PLAN_TEXT_TOO_LONG", detail=f"{length}/{work_request_capture.MAX_CAPTURED_INTENT_CHARS}")
-    return None
+    not_fixed: WorkRefused | None = found.get("not_fixed")
+    return not_fixed
 
 
 def preview(session: Session, project_id: str, goal_id: str, *, model_ready: bool | frozenset[str]) -> dict[str, Any]:
@@ -120,33 +123,11 @@ def preview(session: Session, project_id: str, goal_id: str, *, model_ready: boo
     found, plans = _read(session, goal, model_ready=model_ready)
     blocked = _blocker(goal, found, plans)
     latest = next((plan for plan in plans if plan["status"] in OPEN_PLANS), None)
-    return {**found, "can_submit": blocked is None, "refusal": blocked.message if blocked else None,
+    return {"steps": found["steps"], "left_out": found["left_out"], "digest": found["digest"], "text": plan_text.full_text(goal, found["steps"]), "can_submit": blocked is None, "refusal": blocked.message if blocked else None,
             "differs_from_plan": None if latest is None else latest["task_graph"].get("digest") != found["digest"]}
 
 
 # --- submit -----------------------------------------------------------------------------------------------------------
-def _title(goal: GoalLineage) -> str:
-    return str(goal.current["objective"])[:120]
-
-
-def _request_text(goal: GoalLineage, steps: list[dict[str, Any]]) -> str:
-    current = goal.current
-    lines = [str(current["objective"]), *(f"- {item}" for item in current["success_criteria"])]
-    for step in steps:
-        lines.append(f"{step['sequence']}. {step['title']}")
-        # Indented, so that no line of a description can look like another numbered step.
-        lines.extend(f"    {line}" for line in str(step["description"]).splitlines() if line.strip())
-        lines.extend(f"  - {one}" for one in step["acceptance_criteria"])
-        lines.extend(f"  = {one}" for one in launch.input_lines(step))
-    return "\n".join(lines)
-
-
-def _summary(goal: GoalLineage, found: dict[str, Any], devices: str) -> str:
-    listed = "\n".join(f"{step['sequence']}. [{step['work_kind']}] {step['title']}" for step in found["steps"])
-    return (f"{_title(goal)}\n{listed[:3500 - len(devices)]}\nEvery step only reads; a failed step runs at most once more.\n"
-            f"plan sha256 {found['digest']}{devices}")
-
-
 def submit(session: Session, project_id: str, goal_id: str, payload: PlanSubmit, *, scope_version: int | None,
            model_ready: bool | frozenset[str], settings: Any = None) -> dict[str, Any]:
     goal = load_goal(session, project_id, goal_id, lock=True)
@@ -161,12 +142,13 @@ def submit(session: Session, project_id: str, goal_id: str, payload: PlanSubmit,
         raise WorkRefused("PLAN_CHANGED_SINCE_READ")
     previous = _retire_plans(session, goal, plans)
     version_id, key = str(goal.current["id"]), f"goal-plan:{goal.current['id']}:{payload.idempotency_key}"
+    asked = plan_text.asked(goal, found["steps"], found["digest"])
     request = work_request_capture.create_captured_work_request(session, WorkRequestCreate(
-        project_id=project_id, title=_title(goal), body=_request_text(goal, found["steps"]), idempotency_key=key,
+        project_id=project_id, title=asked.title, body=asked.body, idempotency_key=key,
         requested_capability=launch.main_capability(found["steps"])), scope_version=scope_version,
-        now=datetime.now(UTC), work=launch.frozen_work(found["steps"]))
-    summary = _summary(goal, found, launch.device_notice(session, settings, project_id, str(request["id"]),
-                                                         found["steps"]))
+        now=datetime.now(UTC), work=asked.work)
+    devices = launch.device_notice(session, settings, project_id, str(request["id"]), found["steps"])
+    summary = plan_text.summary(goal, found["steps"], found["digest"], devices)
     approval = control_service.create_approval(session, {
         "project_id": project_id, "proposal_summary": summary, "proposal_hash": None,
         "idempotency_key": key, "subject": launch.subject(project_id, str(request["id"]), found["steps"])})
@@ -174,7 +156,8 @@ def submit(session: Session, project_id: str, goal_id: str, payload: PlanSubmit,
         project_goal_id=version_id, planning_horizon="BOUNDED", strategy_summary=summary,
         task_graph={"schema": SNAPSHOT_SCHEMA, "digest": found["digest"], "steps": found["steps"],
                     "left_out": found["left_out"], "request_id": str(request["id"]),
-                    "approval_id": str(approval["id"])},
+                    "approval_id": str(approval["id"]), "text": asked.text,
+                    **({"work": asked.kept} if asked.kept is not None else {})},
         dependency_graph={str(step["sequence"]): step["depends_on"] for step in found["steps"]},
         idempotency_key=payload.idempotency_key), supersedes_plan_id=previous)
     return {"plan_id": str(row["id"])}
@@ -219,6 +202,17 @@ def _criteria(goal: dict[str, Any], steps: list[dict[str, Any]]) -> list[str]:
     return [*goal["success_criteria"], *(one for step in steps for one in step["acceptance_criteria"])][:20]
 
 
+def _same_as_approved(session: Session, version: dict[str, Any], snapshot: dict[str, Any]) -> None:
+    """The kept plan is still the one that the approved request names by digest."""
+    named = kept_plan.reference_in(str(control_service.get_work_request(session, str(snapshot["request_id"]))["body"]))
+    if named is None:
+        return
+    try:
+        kept_plan.content(named, snapshot, goal_hash=str(version["content_hash"]))
+    except kept_plan.KeptPlanChanged as exc:
+        raise WorkRefused(str(exc)) from None
+
+
 def _launch(session: Session, goal: dict[str, Any], plan: dict[str, Any], settings: Any) -> str:
     snapshot = plan["task_graph"]
     return launch.launch(session, launch.Launch(
@@ -245,6 +239,7 @@ def start(session: Session, project_id: str, goal_id: str, plan_id: str, *, sett
         raise WorkRefused("GOAL_HAS_ACTIVE_RUN")
     _settle(session, goal, plans)
     version = next(row for row in goal.versions if str(row["id"]) == str(plan["project_goal_id"]))
+    _same_as_approved(session, version, plan["task_graph"])
     ProjectPlanService().approve(session, str(plan["id"]), approval_id=str(plan["approval_ref"]),
                                  idempotency_key=f"plan-approved:{plan['id']}")
     loop_id = _launch(session, version, plan, settings)
@@ -282,6 +277,7 @@ def plan_view(goal: GoalLineage, plan: dict[str, Any]) -> dict[str, Any]:
     return {"id": str(plan["id"]), "version": int(plan["version"]),
             "goal_version": goal.number_of(str(plan["project_goal_id"])), "state": plan_state(plan),
             "status": plan["status"], "created_at": plan["created_at"], "digest": snapshot["digest"],
+            "text": snapshot.get("text"),  # a plan from before this was kept has its text in the request
             "steps": [{**step, "status": plan["steps_state"].get(int(step["sequence"]))} for step in snapshot["steps"]],
             "left_out": snapshot["left_out"], "request_id": snapshot["request_id"],
             "approval": {"id": plan["approval_ref"], "status": plan["approval_status"],

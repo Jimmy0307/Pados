@@ -28,7 +28,7 @@ from pados.providers.execution_binding import (  # noqa: E402
     ExecutionIntent,
     resolve_bound_execution,
 )
-from pados.providers.setup import ProviderSettings, ProvidersSetupStore, SetupError, parse_settings, upsert  # noqa: E402
+from pados.providers.setup import ProviderSettings, ProvidersSetupStore, SetupError, parse_settings, set_enabled, upsert  # noqa: E402
 from pados.resources.capability_profile import ModelCapabilityProfile  # noqa: E402
 
 PROJECT = "11111111-2222-4333-8444-555555555555"
@@ -165,6 +165,17 @@ def test_owner_setup_can_only_narrow_the_consumer_binding(env: Env) -> None:
         _resolve(env)
 
 
+def test_a_stored_address_of_another_computer_still_loads_but_can_not_be_turned_on(tmp_path: Path) -> None:
+    store = ProvidersSetupStore(tmp_path / "providers.json")
+    old = ProviderSettings(provider_id="x", kind="ollama", endpoint="http://192.168.1.20:11434", enabled=True)
+    store.update(0, lambda setup: upsert(setup, old))
+    assert store.load().get("x") == old
+    with pytest.raises(SetupError, match="PROVIDER_ENDPOINT_ON_ANOTHER_COMPUTER"):
+        set_enabled(store.load(), "x", True)
+    off = set_enabled(store.load(), "x", False).get("x")
+    assert off is not None and not off.enabled
+
+
 def test_setup_store_refuses_secrets_and_stale_revisions(tmp_path: Path) -> None:
     store = ProvidersSetupStore(tmp_path / "providers.json")
     with pytest.raises(SetupError, match="PROVIDER_SETTINGS_CONTAIN_KEY_VALUE"):
@@ -172,6 +183,12 @@ def test_setup_store_refuses_secrets_and_stale_revisions(tmp_path: Path) -> None
                         "display_name": "sk-" + "a" * 20})
     with pytest.raises(SetupError, match="PROVIDER_ENDPOINT_MUST_BE_PRIVATE"):
         parse_settings({"provider_id": "x", "kind": "ollama", "endpoint": "https://public.example.invalid"})
+    for another in ("http://192.168.1.20:11434", "http://10.0.0.8:8080"):
+        with pytest.raises(SetupError, match="PROVIDER_ENDPOINT_ON_ANOTHER_COMPUTER"):
+            parse_settings({"provider_id": "x", "kind": "openai_compatible", "endpoint": another})
+    for path in ("http://127.0.0.1:1234/v1", "https://127.0.0.1:1234", "http://127.0.0.1"):
+        with pytest.raises(SetupError, match="PROVIDER_ENDPOINT_NOT_A_LOCAL_BASE"):
+            parse_settings({"provider_id": "x", "kind": "openai_compatible", "endpoint": path})
     with pytest.raises(SetupError, match="PROVIDER_GATEWAY_CONTRACT_PATH_REQUIRED"):
         parse_settings({"provider_id": "g", "kind": "enterprise_gateway"})
     item = ProviderSettings(provider_id="x", kind="ollama", endpoint="http://127.0.0.1:1", auth_env="PADOS_X_KEY")

@@ -17,7 +17,7 @@ from pados.exclusive_inference.evaluate import evaluate, llama_server_call, olla
 from pados.exclusive_inference.live import LARGE, SMALL, config_file, evaluation_file, session_store
 from pados.exclusive_inference.model_files import manifest_digest, model_parts
 from pados.exclusive_inference.session import ExclusiveSession, measure, plan, recover
-from pados.runtime_plane.capacity import measurement_running, session_claim
+from pados.runtime_plane.capacity import session_claim, session_obstacle
 
 exclusive_app = typer.Typer(no_args_is_help=True, help="Exclusive Inference Mode for one large local model.")
 _MEANINGS = {"MEASUREMENT_HOLDS_GPU": (
@@ -50,7 +50,7 @@ def _refuse(exc: ExclusiveError) -> typer.Exit:
 def exclusive_plan(config: ConfigOption = None) -> None:
     """Show what would be paused and whether the model can start. Changes nothing."""
     try:
-        _show(plan(_config(config), _store(), measuring=measurement_running(get_settings())).as_dict())
+        _show(plan(_config(config), _store(), obstacle=session_obstacle(get_settings())).as_dict())
     except ExclusiveError as exc:
         raise _refuse(exc) from None
 

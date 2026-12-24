@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """``/control/model-measurements`` and revoking an authorization, behind the single ``control_auth`` dependency.
 
-SESSION SCOPES: a paired browser may read how a measurement goes. Every change stays with the control token: a
+SESSION SCOPES: a paired browser may read how a measurement goes. Every change needs the control token, because a
 measurement holds the GPU for minutes, registering decides what PADOS holds as measured, and a browser that revoked an
 authorization could not give it back. There is no route that authorizes.
 """

@@ -228,7 +228,7 @@ def check_readiness(settings: Any, db_ok: bool) -> tuple[dict[str, Any], dict[st
                         "PROVIDER_CONFIGURED" if provider_ok else "PROVIDER_UNAVAILABLE",
                         "An execution provider is selected by the Worker Router." if provider_ok else
                         "No execution provider is configured (Core runs; product loop execution is unavailable).",
-                        chat_provider=settings.chat_provider, embed_provider=settings.embed_provider)
+                        chat_provider=settings.chat_provider)
     if chat_provider_mode(settings) == "MOCK_CONTRACT_TEST_ONLY":
         providers = finding("providers", Level.WARNING, "MOCK_CHAT_PROVIDER_SELECTED",
                             "PADOS_CHAT_PROVIDER=mock: cognitive output is MOCK_CONTRACT_TEST_ONLY, not model output.",

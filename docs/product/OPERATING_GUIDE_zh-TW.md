@@ -362,7 +362,47 @@ RESTRICTED 絕不送出，預設不執行（只做健康檢查與模型探索）
 
 ---
 
-### 10.3 圖片與下載模型
+### 10.3 把金鑰存放在 Windows 認證管理員
+
+雲端模型的設定只寫金鑰的**名稱**，例如 `ACME_API_KEY`。金鑰本身可以放在同名的環境變數，或在 Windows 上存入認證管理員：
+
+```powershell
+pados provider-key set ACME_API_KEY --for https://api.example.com   # 輸入兩次，畫面不顯示
+pados provider-key rotate ACME_API_KEY   # 更換；下一次呼叫就使用新的金鑰
+pados provider-key list                  # 只列出名稱、網址與時間
+pados provider-key delete ACME_API_KEY   # 輸入名稱確認後刪除
+```
+
+- `--for` 是供應商的網址，與「模型」頁面上的相同。PADOS 只把這把金鑰送到這個網址；即使另一個連線設定寫了相同的名稱，也拿不到它。
+  要改用另一個網址，請先刪除再重新儲存。
+- 有同名的環境變數時，優先使用環境變數。環境變數沒有綁定網址。
+- 金鑰只保存在這台電腦、目前的 Windows 帳戶。執行 PADOS 的帳戶必須是同一個帳戶。它不會出現在頁面、記錄、備份或匯出檔中；
+  還原備份到另一台電腦後，請重新輸入。
+- 以同一個 Windows 帳戶執行的其他程式也能讀取認證管理員，這與環境變數相同。
+- 更換或刪除後，請到供應商網站停用舊的金鑰。
+- Linux 沒有這項功能，指令會說明並拒絕；請使用環境變數。
+
+### 10.4 在終端機查看 PADOS 能做什麼
+
+```powershell
+pados abilities --project <專案 id>   # 工作種類、技能、MCP 工具、模型；目前不能用的會寫出原因
+pados goal list --project <專案 id>
+pados goal add --project <專案 id> --objective "目標" --outcome "成果" --criterion "完成標準"
+pados schedule list
+pados schedule pause <排程 id>        # 恢復用 resume
+pados research list --project <專案 id>
+```
+
+`goal add` 只寫入草稿。確認目標、核准步驟與接受結果仍在控制中心進行，因為您在那裡會看到完整內容。
+
+### 10.5 網路連線與其他電腦（選用）
+
+- `pados connectivity configure --wan <IP>:<連接埠>` 會寫入連線設定。測試的位址由您指定，PADOS 只建立連線，不傳送內容。
+  `--every 60` 會在 PADOS 執行時定期測試。重新啟動後生效；`pados connectivity show` 顯示檔案位置與最近的結果。
+- `pados machine list` 列出已登錄的電腦。沒有設定 `PADOS_MACHINES_CONFIG` 時，清單放在 PADOS 資料夾的 `data/local/machines.json`。
+- 安裝版會自動找到這兩個檔案；從原始碼執行時，請另外設定 `PADOS_CONNECTIVITY_CONFIG` 與 `PADOS_MACHINES_CONFIG`。
+
+### 10.6 圖片與下載模型
 
 **模型管理** 頁面的「這台電腦上的圖片與下載功能」清單會說明這台電腦目前能做哪些事，不能做的原因是什麼。
 

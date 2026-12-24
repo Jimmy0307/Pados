@@ -561,7 +561,7 @@ def create_app() -> FastAPI:
     def control_workers(_: ControlAuth, project_id: UUID | None = None) -> object:
         # A local model is authorized per project, so its availability is only known for a named one.
         workers = worker_registry.discover_workers(settings, project_id=str(project_id) if project_id else None)
-        return {"status": "ok", "workers": [worker.model_dump(mode="json") for worker in workers.values()]}
+        return {"status": "ok", **worker_registry.worker_lists(workers)}
 
     @app.get("/control/workers/{worker_id}/health")
     def control_worker_health(worker_id: str, _: ControlAuth) -> object:

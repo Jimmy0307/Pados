@@ -5,7 +5,8 @@ A worker's answer becomes blobs, the blobs a tree, and the tree is what gets che
 names its complete content, so nothing that happens afterwards to any directory can change what is committed.
 
 Git runs without the repository's hooks, without a file-system monitor, without user or system configuration and with
-a fixed set of environment variables. Files are exported by reading blobs, never by a checkout: attributes, filters and
+a fixed set of environment variables. Every setting of the repository that names a command (merge drivers, filters, an SSH
+command and so on) is overridden, and nothing is fetched. Files are exported by reading blobs, never by a checkout: attributes, filters and
 line-ending rules are not applied, and links are written as plain files.
 """
 from __future__ import annotations
@@ -21,6 +22,7 @@ from pathlib import Path, PurePosixPath
 
 from pados.dev_factory.plan import FactoryError
 from pados.dev_factory.process import trusted_program
+from pados.operability.host_program import search_path
 from pados.release.secret_scan import scan_text
 
 BRANCH_PREFIX = "pados-factory"
@@ -28,9 +30,15 @@ MAX_DIFF_CHARS = 60_000
 MAX_PATH = 400
 MAX_EXPORT_BYTES = 2 * 1024**3
 _FILE, _PROGRAM, _LINK, _MODULE = "100644", "100755", "120000", "160000"
-_CONFIG = ("core.hooksPath=/dev/null/none", "core.fsmonitor=false", "core.quotepath=false", "core.protectNTFS=true",
+_CONFIG = ("safe.bareRepository=explicit", "log.showSignature=false", "core.hooksPath=/dev/null/none", "core.fsmonitor=false", "core.quotepath=false", "core.protectNTFS=true",
            "core.protectHFS=true", "gc.auto=0", "maintenance.auto=false", "commit.gpgsign=false",
            "user.name=PADOS development factory", "user.email=factory@local.invalid")
+# Settings whose value Git runs, or that lead it to another computer. ``exit 1`` makes a merge driver report a conflict.
+_NAMES_A_COMMAND = re.compile(
+    r"merge\..+\.driver|filter\..+\.(clean|smudge|process)|diff\.external|diff\..+\.(command|textconv)|hook\..+\.(command|event)"
+    r"|core\.(sshcommand|gitproxy|askpass|editor|pager|alternaterefscommand)|gpg\.(.+\.)?program|gpg\.ssh\.defaultkeycommand"
+    r"|credential\.(.+\.)?helper|remote\..+\.(uploadpack|receivepack|vcs|proxy)|uploadpack\.packobjectshook|sequence\.editor|pager\..+",
+    re.IGNORECASE | re.DOTALL)
 _PASSED = ("PATH", "SYSTEMROOT", "SYSTEMDRIVE", "TEMP", "TMP", "TMPDIR", "PATHEXT")
 _RESERVED = re.compile(r"^(con|prn|aux|nul|com[0-9]|lpt[0-9]|conin\$|conout\$)(\..*)?$", re.IGNORECASE)
 _DOT_GIT = re.compile(r"^\.?git(~[0-9]+)?$", re.IGNORECASE)
@@ -66,27 +74,43 @@ class Repository:
     branch: str
     index: Path  # the factory's own index file, beside the run's records
     environment: Mapping[str, str] = field(repr=False, default_factory=dict)
+    project: tuple[Path, ...] = ()  # the folders whose content the project controls
 
     @classmethod
     def open(cls, root: Path, run_id: str, records: Path) -> Repository:
-        env = {key: value for key, value in os.environ.items() if key.upper() in _PASSED} | {
-            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0", "GIT_NO_REPLACE_OBJECTS": "1",
-            "GIT_ATTR_NOSYSTEM": "1", "GIT_OPTIONAL_LOCKS": "0", "GIT_INDEX_FILE": str(records / "index"), "LC_ALL": "C"}
-        found = cls(root, "", records / "index", env)._git("rev-parse", "--path-format=absolute", "--git-common-dir", at=root)
         if any(is_link(item) for item in (root, *root.parents)):
             raise FactoryError("REPOSITORY_PATH_IS_A_LINK")  # it could point elsewhere after the approval
+        project = project_folders(root)
+        env = {key: value for key, value in os.environ.items() if key.upper() in _PASSED} | {
+            "PATH": search_path(os.environ.get("PATH", ""), project), "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none",
+            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0", "GIT_NO_REPLACE_OBJECTS": "1",
+            "GIT_ATTR_NOSYSTEM": "1", "GIT_OPTIONAL_LOCKS": "0", "GIT_INDEX_FILE": str(records / "index"), "LC_ALL": "C"}
+        asking = cls(root, "", records / "index", env, project)
+        found = asking._git("rev-parse", "--path-format=absolute", "--git-common-dir", at=root)
         # Git would otherwise search the parent directories and open a repository nobody named.
-        if cls(root, "", records / "index", env)._git("rev-parse", "--show-cdup", at=root).strip():
+        if asking._git("rev-parse", "--show-cdup", at=root).strip():
             raise FactoryError("REPOSITORY_IS_NOT_THE_TOP_DIRECTORY")
         git_dir = Path(found.decode("utf-8").strip())
-        return cls(git_dir, f"{BRANCH_PREFIX}/{run_id}/main", records / "index", env)
+        env |= asking._without_commands()
+        return cls(git_dir, f"{BRANCH_PREFIX}/{run_id}/main", records / "index", env, project)
+
+    def _without_commands(self) -> dict[str, str]:
+        """Environment entries that override every setting of the repository that names a command. Listing runs nothing."""
+        listed = self._git("config", "--list", "--name-only", "-z", at=self.git_dir).decode("utf-8", "surrogateescape").split("\0")
+        named = [key for key in dict.fromkeys(listed) if _NAMES_A_COMMAND.fullmatch(key)]
+        settings = [(key, "exit 1" if key.lower().startswith("merge.") else "") for key in named]
+        settings += [(f"{key.rpartition('.')[0]}.enabled", "false") for key in named if key.lower().startswith("hook.")]
+        if not settings:
+            return {}
+        return {"GIT_CONFIG_COUNT": str(len(settings)), **{f"GIT_CONFIG_{part}_{number}": pair[place] for number, pair in enumerate(settings)
+                                                           for place, part in enumerate(("KEY", "VALUE"))}}
 
     def _git(self, *arguments: str, data: bytes = b"", at: Path | None = None, ok: tuple[int, ...] = (0,)) -> bytes:
         config = [part for item in _CONFIG for part in ("-c", item)]
         where = [] if at else [f"--git-dir={self.git_dir}"]
         try:
             # From inside the Git directory: no work tree is found, and no file of one is read.
-            done = subprocess.run([trusted_program("git"), *config, *where, *arguments], cwd=at or self.git_dir, env=dict(self.environment),
+            done = subprocess.run([trusted_program("git", self.project), *config, *where, *arguments], cwd=at or self.git_dir, env=dict(self.environment),
                                   input=data, capture_output=True, check=False, timeout=300)
         except (OSError, subprocess.TimeoutExpired):
             raise FactoryError("GIT_UNAVAILABLE") from None
@@ -258,6 +282,19 @@ class Repository:
 
 def is_link(path: Path) -> bool:
     return path.is_symlink() or path.is_junction()
+
+
+def project_folders(root: Path) -> tuple[Path, ...]:
+    """``root`` and, when it is a linked worktree, the checkout it belongs to. Read from the files; Git is not started."""
+    pointer = root / ".git"
+    try:
+        said = pointer.read_text(encoding="utf-8").removeprefix("gitdir:").strip() if pointer.is_file() else ""
+        if not said or said.startswith(("//", "\\\\")):
+            return (root,)
+        main = next((item.parent for item in (root / said).parents if item.name.lower() == ".git"), None)
+    except (OSError, ValueError):
+        return (root,)
+    return (root, main) if main else (root,)
 
 
 def _collides(paths: Sequence[str]) -> bool:

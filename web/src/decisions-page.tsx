@@ -4,7 +4,7 @@
 // typed confirmation at a terminal, and a proposed project decision is answered on the memory page. This page never offers a shorter way.
 import { useState, type ReactElement } from "react";
 import { authDescription, hasControlAuth } from "./control-auth";
-import { PlanSteps } from "./goal-plan";
+import { PlanSteps, PlanText } from "./goal-plan";
 import { useT } from "./i18n";
 import { useFormatDate } from "./i18n/page-locale";
 import { PhoneQuote } from "./phone-quote";
@@ -83,7 +83,7 @@ function DecisionCard({ item, auth, onSessionLost, onOpenGoal, onReview, onRecov
 
 function DecisionEvidence({ item }: { item: DecisionItem }): ReactElement | null {
   const t = useT();
-  if (item.kind === "PLAN") return <><PlanSteps steps={rowsIn<PlanStep>(item, "steps")} leftOut={rowsIn<LeftOut>(item, "left_out")} /><ApprovalText text={textIn(item, "summary")} /><Request text={textIn(item, "request_text")} /></>;
+  if (item.kind === "PLAN") return <><PlanSteps steps={rowsIn<PlanStep>(item, "steps")} leftOut={rowsIn<LeftOut>(item, "left_out")} /><ApprovalText text={textIn(item, "summary")} /><PlanText text={textIn(item, "request_text")} /></>;
   if (item.kind === "APPROVAL") return <><ScheduleNote item={item} /><ApprovalText text={textIn(item, "summary")} /><Request text={textIn(item, "request_text")} /></>;
   if (item.kind === "DRAFT") return <><PhoneQuote actor={textIn(item, "written_by")} words={textIn(item, "request_text")} /><DraftTerms item={item} /></>;
   const facts = ["proposal", "verification_status", "status", "code", "reason", "goal", "task_id", "kind", "problem", "branch", "candidate_id", "loop_id", "detail"]

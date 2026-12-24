@@ -90,8 +90,8 @@ def _check(found: Plan) -> dict[str, Any]:
 class Preflight:
     """The same check as ``pados exclusive plan``, on the configuration at its fixed place."""
 
-    def __init__(self, measuring: Callable[[], bool] = lambda: False) -> None:
-        self._measuring = measuring
+    def __init__(self, obstacle: Callable[[], str | None] = lambda: None) -> None:
+        self._obstacle = obstacle
         self._lock = threading.Lock()
         self._last: tuple[float, dict[str, Any]] | None = None
 
@@ -110,7 +110,7 @@ class Preflight:
         except ExclusiveError as exc:
             return {**base, "code": exc.code}
         runtime = config.runtime
-        return {**base, "check": _check(plan(config, session_store(), measuring=self._measuring())), "configuration": {
+        return {**base, "check": _check(plan(config, session_store(), obstacle=self._obstacle())), "configuration": {
             "model": PureWindowsPath(runtime.model).name, "runtime": PureWindowsPath(runtime.executable).name,
             "context_tokens": runtime.context_tokens, "port": runtime.port, "allowlisted_programs": len(config.suspend),
             "unload_ollama": config.unload_ollama, "min_available_ram_mib": config.min_available_ram_mib,

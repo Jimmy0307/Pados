@@ -52,16 +52,16 @@ class Plan:
 
 
 def plan(config: ExclusiveConfig, store: control.StateStore,
-         facts: tuple[inventory.ProcessFact, ...] | None = None, *, measuring: bool = False) -> Plan:
-    """Read only. ``plan_id`` binds the configuration and the exact set of programs that would be paused. ``measuring``: a
-    model is being measured now; the start itself checks that again (``claim``)."""
+         facts: tuple[inventory.ProcessFact, ...] | None = None, *, obstacle: str | None = None) -> Plan:
+    """Read only. ``plan_id`` binds the configuration and the exact set of programs that would be paused. ``obstacle``: the
+    code of what else holds the machine, such as a measurement; the start itself checks that again (``claim``)."""
     found = inventory.processes() if facts is None else facts
     targets = inventory.permitted(found, config.suspend)
     refusals = []
     if store.path.exists():
         refusals.append("EXCLUSIVE_SESSION_ACTIVE")
-    if measuring:
-        refusals.append("MEASUREMENT_HOLDS_GPU")
+    if obstacle:
+        refusals.append(obstacle)
     if not Path(config.runtime.executable).is_file():
         refusals.append("RUNTIME_NOT_FOUND")
     now, memory = inventory.resources(), None

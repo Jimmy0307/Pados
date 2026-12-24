@@ -30,6 +30,17 @@ def tracked_evidence_digests(root: Path = ROOT) -> dict[str, str]:
     return digests
 
 
+@pytest.fixture(autouse=True)
+def no_key_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test reads or writes the key store of the person who runs it. ``tests/enterprise/test_key_store.py`` opens it."""
+    from pados.enterprise import key_store
+
+    def _closed() -> None:
+        raise key_store.KeyStoreError("KEY_STORE_NOT_ON_THIS_SYSTEM")
+
+    monkeypatch.setattr(key_store, "_api", _closed)
+
+
 @pytest.fixture(scope="session", autouse=True)
 def tracked_evidence_is_not_mutated():
     before = tracked_evidence_digests()

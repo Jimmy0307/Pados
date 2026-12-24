@@ -19,6 +19,56 @@
 - **Changed:** at most 8 requests to resume a run may wait at the same time; the next one is refused with
   `LOOP_CONTROL_IN_PROGRESS`.
 
+### Checks of a project, Python outline, long plans
+
+- New kind of work **Run this project's own checks**: a request names a command that the owner registered at the terminal with
+  `pados project check add` (exact arguments, no shell). It runs only in the sandbox of the development factory, on a copy of
+  the files of the last commit, without a network. The approval shows the exact command and the commit; when either changed
+  afterwards, the step is refused. Without a working sandbox nothing runs and the reason is shown.
+- **Keys of cloud models in the Windows Credential Manager**: `pados provider-key set NAME --for ADDRESS`, `rotate`, `list`, `delete`.
+  A saved key goes only to the address it was saved for. The key is typed
+  at the terminal, is not shown, and is in no file, page, log, backup or export. A provider still names its key; an environment
+  variable with that name comes first. On Linux the commands refuse and the environment variable is the way.
+- `pados abilities`: one list of what PADOS can do now (kinds of work, skills, MCP tools, models), read from the registries that decide it.
+- `pados goal list | show | add`, `pados schedule list | show | pause | resume`, `pados research list | show`. Confirming, approving and
+  accepting stay in the Control Center.
+- `pados connectivity configure | show`, and one default place for the connectivity file and the list of machines. `pados machine list`
+  no longer stops with `PADOS_MACHINES_CONFIG_REQUIRED`.
+- The settings `PADOS_EMBED_PROVIDER` and `PADOS_EMBED_MODEL` are gone: they were shown and changed nothing. PADOS now shows the
+  installed model of the search by meaning. A line with the old names in a configuration file is ignored.
+- `pados storage records` and `pados storage delete-records KIND`: old records of the connection history, of the last checks of compute
+  nodes and of Herdr can be deleted after their retention window, with a preview and the typed name. Each deletion is recorded in a file
+  that no command deletes, before it happens; a file that PADOS did not write is refused. Evidence, receipts, approvals and
+  audit records are refused.
+- Ordering search results again with the installed model was measured on a public set of 300 Chinese questions. It made the order
+  worse (right document first: 0.893 instead of 0.947), so the reranker stays in SHADOW.
+- `docs/architecture/UNREACHED_MODULES.md` lists the code that no page, command or work reaches, and a test keeps the list true. README
+  and ROADMAP no longer present Capability Pack V1 as the way to add abilities.
+- New kind of work **A3 problem solving report**: like the 8D report, from facts a person enters; what is missing stays open.
+- New kind of work **Evidence pack**: facts with a quote whose place in the exact document version is checked, and facts that
+  say different things about one topic. A quote counts only as whole words and whole numbers, and not when a negation stands directly
+  before it; the report shows the words around it. It uses no AI and never decides which source is right.
+- **Security, programs of this computer:** on Windows, PADOS looked for `codex`, `claude`, `nvidia-smi`, `docker`, `git`, `ssh` and the
+  PostgreSQL programs in the current folder first, so a file of that name in a project ran when PADOS was used inside it (for example
+  by `pados worker list`). Only absolute entries of the PATH count now, and a test reads the source for new places. Agents get a PATH
+  without the project's folders.
+- The commands `ruff_check` and `pytest_targeted` no longer run directly on this computer, where they ran code of the project. The
+  kind of work "Run this project's own checks" does that in the sandbox.
+- New kind of work **List the classes and functions of Python files**: reads the project folder, runs nothing.
+- **Changed:** the report of exact quotes finds whole words and numbers only: `part` no longer finds `parts`. It has version 4; a
+  request approved for the earlier version has to be asked again.
+- **Security, development factory:** PADOS started the Python of the project's environment outside the sandbox to ask where it lies.
+  A `.pth` file, `sitecustomize.py` or a prepared interpreter in the project could run code there. It is no longer started: PADOS
+  reads `pyvenv.cfg`. Programs that lie in the project folder are not started outside the sandbox either, and settings of the
+  repository that name commands (merge drivers, filters, hooks, fsmonitor, `core.sshCommand`) are overridden. **Changed:** the Python
+  of the Microsoft Store and pyenv switchers are refused with `PLAN_PYTHON_UNUSABLE`; name an installed Python.
+- **Changed:** a plan with up to 40 steps no longer has to fit 2,000 characters. A long plan is kept whole with its goal; the
+  request names it by id and digest, the approval still covers the complete content, and the page shows all of it.
+- **Changed:** the address of another computer is refused when a model connection is added or enabled, with the way that works
+  (a compute node on that computer). Before, it could be saved and every call was refused.
+- **Changed:** Codex and Claude Code are no longer listed as workers of work requests, which always refused them. They are
+  listed as programs of the development factory.
+
 ### The Remote console on the phone
 
 - A task sent from the phone arrives as a **draft** in "Waiting for me". Choose the kind of work and its inputs in the Control Center:

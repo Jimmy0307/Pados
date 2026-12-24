@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 
 from pados.compute_node.gateway_contract import ContractError, GatewayContract, load_gateway_contract
 from pados.config import Settings
+from pados.enterprise.key_store import key_present
 from pados.external_integrations.model import Entry, Missing, State, checked
 from pados.external_integrations.stand_in import stand_in
 from pados.identity.actors import load_actor_directory
@@ -87,7 +88,7 @@ def _connection_entry(item: ProviderSettings, contract: GatewayContract, environ
     reference = contract.auth.auth_ref
     variable = reference.removeprefix("secretref://env/") if reference else None
     missing = [
-        *([Missing(VARIABLE, variable)] if variable and not environ.get(variable) else []),
+        *([Missing(VARIABLE, variable)] if variable and not key_present(variable, contract.base_url, environ) else []),
         *([] if item.enabled else [Missing("CONNECTION_IS_OFF", item.provider_id)]),
     ]
     return checked(item.provider_id, tuple(missing), {

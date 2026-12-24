@@ -40,7 +40,7 @@ from pados.logging_config import get_logger
 from pados.work_kinds.inputs import document_ids, job_holds_pictures, request_shows_pictures
 from pados.worker.router import RoutingDecision
 from pados.worker.schemas import WorkerSpec
-from pados.worker.step_inputs import knowledge_reader
+from pados.worker.step_inputs import kept_work, knowledge_reader
 
 _CANCEL_CHECK_SECONDS = 0.5
 _LOG = get_logger("pados.worker.device_jobs")
@@ -58,7 +58,8 @@ def candidates(session: Session, workers: Mapping[str, WorkerSpec], settings: An
                               {"id": approval_id}).scalar_one_or_none()
     return arrange(workers, settings, project_id=project_id, request_id=request_id,
                    classification=project_classification(session, UUID(project_id)),
-                   approved=approved_devices(str(summary or "")), pictures=request_shows_pictures(body, sequence))
+                   approved=approved_devices(str(summary or "")),
+                   pictures=request_shows_pictures(body, sequence, kept_work(session, request_id)))
 
 
 def refusal(decision: RoutingDecision) -> str | None:

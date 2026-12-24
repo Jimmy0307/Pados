@@ -390,14 +390,19 @@ def test_a_session_is_refused_while_a_measurement_runs_and_changes_nothing(
     book = capacity.reservation_book(settings)
     opened = _open(config, store, tmp_path, claim=capacity.session_claim(settings))
     with book.reserve(Demand("ollama-local", "m", "MEASUREMENT", 60.0, exclusive=True)):
-        assert capacity.measurement_running(settings)
+        assert capacity.session_obstacle(settings) == "MEASUREMENT_HOLDS_GPU"
         with pytest.raises(ExclusiveError, match="^MEASUREMENT_HOLDS_GPU$"), opened:
             raise AssertionError("never starts")
         assert store.load() is None and worker.status() != psutil.STATUS_STOPPED and len(book.snapshot()) == 1
-        assert session.plan(config, store, measuring=True).refusals == ("MEASUREMENT_HOLDS_GPU",)
-    assert not capacity.measurement_running(settings)
+        assert session.plan(config, store, obstacle="MEASUREMENT_HOLDS_GPU").refusals == ("MEASUREMENT_HOLDS_GPU",)
+    assert capacity.session_obstacle(settings) is None
     with opened:  # the measurement ended
         assert capacity.exclusive_session_active()
+    book.path.write_text("{", encoding="utf-8")  # nobody knows what runs: refused, and not called a measurement
+    assert capacity.session_obstacle(settings) == "RESERVATION_STORE_UNREADABLE"
+    with pytest.raises(ExclusiveError, match="^RESERVATION_STORE_UNREADABLE$"):
+        capacity.session_claim(settings)(store.begin)
+    assert store.load() is None
 
 
 def test_the_terminal_says_in_both_languages_why_it_waits_for_a_measurement(capsys: pytest.CaptureFixture[str]) -> None:
