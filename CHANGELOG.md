@@ -67,6 +67,34 @@
 - A model that fails during a search no longer ends it with an error; the search goes on by keyword and says why. A search
   no longer waits for a whole import that is being indexed.
 
+### Analysis, charts and Office files
+
+- New kinds of work, each with approval and real files: **DEMATEL**, **DRSA** decision rules, **fuzzy cognitive map**, **data
+  summary with charts**, **quotes from documents**, and text or tables as **Word, PowerPoint and Excel** files. A table is an
+  imported Excel or CSV document, or pasted from a spreadsheet. A missing or unreadable value is named by its cell, for a
+  pasted table before the approval; nothing is filled in. No PDF: see `docs/product/WORK_KINDS.md`.
+- **PowerPoint import** into the project knowledge, with the slide number as the place and speaker notes labelled.
+- Files of a run open in the file viewer: reports, tables and charts. Office files can be saved.
+- **Fixed:** an imported CSV with empty cells was refused or read as uncertain when it was turned into a table.
+- **Fixed:** starting work while another run of the project was unfinished gave an internal error. It says now that the
+  other run must be finished or cancelled first.
+- **Tables are read exactly.** An import now also keeps the cells of Excel and CSV files and the lines of text and Markdown,
+  next to the search text. Import a file from before this version once more before you use it for a table or an Office file;
+  PADOS asks for it. `0,5` is not a number, and a `1,234` that can be read in two ways is refused with its cell.
+- A run that made files but has a remark can be closed as seen. Its files stay, it does not count as completed, and the next run
+  of the project can start.
+- **What separates the cells** of a CSV file or a pasted table is no longer guessed. When it is not certain PADOS asks, and the
+  report names the sign. Reports also say that formula values are as last saved, and how many hidden rows and columns they include.
+- **Fixed:** the 0 that some programs write for a formula they never calculated was taken for its value. Such a file is now
+  refused with the cell. Files that an earlier PADOS imported have to be imported once more before tools can use them.
+- **Fixed:** merged cells in an Excel table were counted as empty cells, so groups and rules came out wrong. Such a table is now
+  refused with the place; a merged title above the table is left out and named. A length of time (`[h]:mm`) was read as a number
+  of days; it is now shown as `36:00:00` and is no number. A lone `1.234` in a file with semicolons is refused as ambiguous.
+  **Files imported before have to be imported once more** before tools can use them.
+- **Fixed:** a fuzzy cognitive map that settles in ever smaller swings was called a cycle, and one that starts to move very slowly
+  was called converged (method version 5).
+- `markdown-it-py` (MIT, already installed through another package) is now a direct dependency.
+
 ### Schedules and research
 
 - **Schedules** page: ask for the same work again at a time (once, daily, weekly, with a time zone) or when a document gets a
@@ -76,8 +104,6 @@
 - **Research** page: a question with hypotheses, exact document versions, a step budget and stop rules. Four work kinds find
   passages, check quotes word for word, compare hypotheses and write a report. A citation without a checked source never
   reaches the report. Experiments are not run. See `docs/product/SCHEDULES_AND_RESEARCH.md`.
-- **Changed:** starting a request while another run of the project is unfinished answers `PROJECT_HAS_ACTIVE_RUN` (409)
-  instead of an internal error.
 
 ### Memory and Obsidian
 

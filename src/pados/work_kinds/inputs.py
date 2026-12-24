@@ -12,8 +12,10 @@
 from __future__ import annotations
 
 import json
+import re
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -21,7 +23,7 @@ from pados.enterprise.classification import DataClassification
 from pados.execution.context import canonical_hash
 from pados.memory.security import contains_secret
 from pados.project_knowledge.errors import KnowledgeError
-from pados.work_kinds.contract import Choice, FieldKind, InputField, WorkKind
+from pados.work_kinds.contract import Choice, FieldKind, InputField, ToolRefused, WorkKind
 from pados.work_kinds.pictures import ProjectPictures
 from pados.work_kinds.refusal import InputRefused
 from pados.work_kinds.registry import work_kind
@@ -29,9 +31,11 @@ from pados.work_kinds.registry import work_kind
 __all__ = ["InputRefused"]  # raised here, defined beside the pictures it is shared with
 INPUTS_FILE = "inputs.json"
 SCHEMA = "pados.work-inputs.v1"
+SHORT_TEXT = 1000  # up to here a field holds a name or a list, and outer white space means nothing
 INPUTS_MAX_CHARS = 20_000  # of one step, as stored in the request
 DOCUMENT_TEXT_MAX_CHARS = 4_000_000  # of all documents of one step
 MODEL_TEXT_MAX_CHARS = 6_000
+_NUMBER = re.compile(r"-?[0-9]{1,12}(\.[0-9]{1,9})?")
 _BOUND = ("document_id", "version", "title", "file_name", "format", "sha256", "text_sha256", "characters")
 
 
@@ -42,7 +46,8 @@ class DocumentReader(Protocol):
 
 # --- clean ------------------------------------------------------------------------------------------------------------
 def _text(value: object, limit: int, name: str) -> str:
-    cleaned = value.strip() if isinstance(value, str) else None
+    # A long text can begin with the empty first cell of a table or the indentation of code, so only its end is cut.
+    cleaned = None if not isinstance(value, str) else value.strip() if limit <= SHORT_TEXT or not value.strip() else value.rstrip()
     if cleaned is None or len(cleaned) > limit or any(
             unicodedata.category(ch) in {"Cc", "Cf", "Cs", "Zl", "Zp"} and ch not in "\n\t\r" for ch in cleaned):
         raise InputRefused("WORK_INPUT_INVALID", name)
@@ -55,6 +60,13 @@ def _choice(value: object, choices: Sequence[Choice], name: str) -> str:
     if value not in {item.value for item in choices}:
         raise InputRefused("WORK_INPUT_INVALID", name)
     return str(value)
+
+
+def _number(field: InputField, value: object) -> str:
+    text = value.strip() if isinstance(value, str) else ""
+    if not _NUMBER.fullmatch(text) or not field.minimum <= Decimal(text) <= field.maximum:
+        raise InputRefused("WORK_NUMBER_INVALID", f"{field.name} ({field.minimum} - {field.maximum})")
+    return text
 
 
 def _table(field: InputField, value: object) -> list[dict[str, str]]:
@@ -119,11 +131,18 @@ def clean(kind: WorkKind, raw: Mapping[str, Any]) -> dict[str, Any]:
             found = _table(field, value)
         elif field.kind is FieldKind.CHOICE:
             found = _choice(value, field.choices, field.name)
+        elif field.kind is FieldKind.NUMBER:
+            found = _number(field, value)
         else:
             found = _text(value, field.maximum, field.name)
         if not found and field.required:
             raise InputRefused("WORK_INPUT_MISSING", field.name)
         values[field.name] = found
+    if kind.check is not None:
+        try:
+            kind.check(values)
+        except ToolRefused as exc:
+            raise InputRefused(exc.code, exc.where) from None
     return values
 
 
@@ -138,6 +157,10 @@ def _load(reader: DocumentReader, project_id: str, level: DataClassification, it
     if not level.permits(DataClassification(found["classification"])):
         raise InputRefused("WORK_DOCUMENT_ABOVE_PROJECT_LEVEL", str(found["title"]))
     return found
+
+
+def _fixed(field: InputField, item: Mapping[str, Any]) -> tuple[str, ...]:
+    return (*_BOUND, "source_sha256") if item["format"] in field.exact else _BOUND
 
 
 def _named(kind: WorkKind, values: Mapping[str, Any],
@@ -170,7 +193,9 @@ def bind(kind: WorkKind, raw: Mapping[str, Any], *, project_id: str, level: Call
             if not item["characters"]:
                 raise InputRefused("WORK_DOCUMENT_HAS_NO_TEXT", str(item["title"]))
             characters += int(item["characters"])
-        bound[field.name] = [{key: item[key] for key in _BOUND} for item in found]
+            if item["format"] in field.exact and item["source_sha256"] is None and int(item["characters"]) <= DOCUMENT_TEXT_MAX_CHARS:
+                raise InputRefused("WORK_DOCUMENT_IMPORT_AGAIN", str(item["title"]))
+        bound[field.name] = [{key: item[key] for key in _fixed(field, item)} for item in found]
     if characters > DOCUMENT_TEXT_MAX_CHARS or len(json.dumps(bound, ensure_ascii=False)) > INPUTS_MAX_CHARS:
         raise InputRefused("WORK_INPUT_TOO_LARGE")
     return bound
@@ -229,13 +254,15 @@ def _payload(step: Mapping[str, Any], *, project_id: str, level: DataClassificat
         raise InputRefused("WORK_KIND_NOT_AVAILABLE")
     values, documents = dict(step["values"]), {}
     for field, chosen in _named(kind, values):
-        loaded = []
+        loaded: list[dict[str, Any]] = []
         for item in chosen:
             found = _load(reader, project_id, level, item)
-            if (found["sha256"], found["text_sha256"]) != (item["sha256"], item["text_sha256"]):
+            if any(found[key] != item.get(key) for key in _fixed(field, found) if key.endswith("sha256")):
                 raise InputRefused("WORK_DOCUMENT_CHANGED")
+            exact = found["format"] in field.exact
+            passages = [{**unit, "source": unit["source"] if exact else None} for unit in found["units"]]
             loaded.append({**{key: found[key] for key in ("document_id", "version", "title", "file_name", "format",
-                                                          "sha256")}, "passages": found["units"]})
+                                                          "sha256", "warnings")}, "passages": passages})
         documents[field.name] = loaded
         del values[field.name]
     shown = [item for field, items in _named(kind, values, FieldKind.PICTURES) for item in items]

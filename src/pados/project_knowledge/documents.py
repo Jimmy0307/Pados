@@ -54,7 +54,7 @@ def base_name(path: str) -> str:
 
 def _digest(stored: str) -> str | None:
     """Rows of a failed operator import carry a placeholder instead of a digest."""
-    return stored[:64] if re.fullmatch(r"[0-9a-f]{64}(:[a-z]+)?", stored) else None
+    return stored[:64] if re.fullmatch(r"[0-9a-f]{64}(:[a-z]+[0-9]*)?", stored) else None
 
 
 def _version_view(row: Any) -> dict[str, Any]:
@@ -123,14 +123,20 @@ def document(session: Session, project: UUID, document_id: UUID, *, model: str) 
     return {**_view(row, versions), "versions": versions}
 
 
+# ``Unit.source`` is stored inside the anchor column, which avoids a migration of every installation for a value that
+# belongs to the unit and is deleted with it. It never leaves the database as part of an anchor.
+SOURCE_KEY = "source_record"
+
+
 def _anchor(row: Any) -> dict[str, Any]:
-    return dict(row["anchor"]) if row["anchor"] else {"kind": "page", "page": row["page_number"]}
+    found = {key: value for key, value in (row["anchor"] or {}).items() if key != SOURCE_KEY}
+    return found or {"kind": "page", "page": row["page_number"]}
 
 
 def unit(session: Session, project: UUID, document_id: UUID, ordinal: int, number: int) -> dict[str, Any]:
     """One unit (page, line range, cells, ...) of one version, with its evidence spans and the neighbours' numbers."""
     row = session.execute(text(
-        "SELECT x.id, m.id AS membership, x.page_number, x.section, x.normalized_text, x.anchor, m.ordinal, v.page_count "
+        "SELECT x.id, m.id AS membership, x.page_number, x.section, x.normalized_text, x.anchor - 'source_record' AS anchor, m.ordinal, v.page_count "
         "FROM corpus_project_document_versions m JOIN corpus_document_versions v ON v.id = m.document_version_id "
         "JOIN corpus_pages x ON x.document_version_id = v.id "
         "WHERE m.project_id = :p AND m.project_document_id = :d AND m.ordinal = :o AND x.page_number = :n"),
@@ -150,7 +156,7 @@ def evidence(session: Session, project: UUID, evidence_id: UUID) -> dict[str, An
     """A quotation with everything needed to find it again. Evidence of an older version stays valid."""
     stored = stored_evidence(session, project, evidence_id)
     row = session.execute(text(
-        "SELECT e.char_start, e.char_end, x.normalized_text, x.anchor, x.page_number, x.section, m.ordinal, "
+        "SELECT e.char_start, e.char_end, x.normalized_text, x.anchor - 'source_record' AS anchor, x.page_number, x.section, m.ordinal, "
         "m.file_name, a.id AS document_id, a.classification, coalesce(a.title_override, a.title) AS title, "
         "v.content_hash, (SELECT max(ordinal) FROM corpus_project_document_versions n "
         " WHERE n.project_document_id = a.id) AS latest "

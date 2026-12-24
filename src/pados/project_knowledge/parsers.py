@@ -10,21 +10,38 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from html.parser import HTMLParser
 from typing import Any
 
 from pados.project_knowledge.tools import PORT_CODES, ToolError, load_tools
 from pados.project_knowledge.units import Piece, Unit, group
+from pados.work_kinds.cells import (
+    BOOLEAN,
+    DATE,
+    ERROR,
+    LENGTH,
+    NUMBER,
+    TEXT,
+    UNSAVED,
+    Cell,
+    cells_source,
+    separated_lines,
+    text_source,
+)
 
 MAX_UNITS = 20_000
 MAX_TEXT_CHARS = 24_000_000
+MAX_SOURCE_CHARS = 4_000_000  # no tool takes a longer document, so its cells are not kept a second time
 MAX_JSON_DEPTH = 100
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 _HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$")
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _WORD_HEADING = re.compile(r"^(?:heading|標題)\s*([1-9])$", re.IGNORECASE)
+_BOOLEANS = {"1": "TRUE", "true": "TRUE", "0": "FALSE", "false": "FALSE"}
+_ESCAPED = re.compile(r"_x([0-9A-Fa-f]{4})_")
 _READ_CODES = {"FILES_INPUT_TOO_LARGE": "KNOWLEDGE_EXPANSION_LIMIT", "OFFICE_XML_REFUSED": "KNOWLEDGE_XML_REFUSED",
                "TABLE_ENCODING_UNSUPPORTED": "KNOWLEDGE_ENCODING_UNSUPPORTED",
                "OFFICE_FORMAT_UNSUPPORTED": "KNOWLEDGE_FILE_MALFORMED",
@@ -56,21 +73,24 @@ def decode(data: bytes) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def _line_units(pieces: Iterator[Piece]) -> list[Unit]:
+def _line_units(pieces: Iterator[Piece], every_line: bool = False) -> list[Unit]:
+    """``every_line``: the pieces are all lines of the file, so the lines can be put back exactly."""
     units = []
     for block in group(pieces):
-        text = "\n".join(piece.text for piece in block).strip("\n")
+        whole = "\n".join(piece.text for piece in block)
+        text = whole.strip("\n")
         if text.strip():
             anchor: dict[str, Any] = {"kind": "lines", "line_start": block[0].position, "line_end": block[-1].position}
             if block[0].section:
                 anchor["heading"] = block[0].section
-            units.append(Unit(anchor, text, block[0].section))
+            before = len(whole) - len(whole.lstrip("\n"))
+            units.append(Unit(anchor, text, block[0].section, before if every_line else None))
     return units
 
 
 def parse_text(data: bytes) -> Parsed:
     lines = enumerate(decode(data).split("\n"), start=1)
-    return Parsed(_line_units(Piece(number, line) for number, line in lines))
+    return Parsed(_line_units((Piece(number, line) for number, line in lines), every_line=True))
 
 
 class _Outline:
@@ -103,7 +123,7 @@ def parse_markdown(data: bytes) -> Parsed:
                 titles.append(heading[2])
             yield Piece(number, line, outline.path or None, starts_unit=heading is not None)
 
-    return Parsed(_line_units(pieces()), titles[0] if titles else None)
+    return Parsed(_line_units(pieces(), every_line=True), titles[0] if titles else None)
 
 
 class _Html(HTMLParser):
@@ -185,6 +205,10 @@ def _office(data: bytes, media_type: str) -> dict[str, Any]:
     raise ParseRefused(code)
 
 
+def _merged(count: int) -> list[str]:
+    return [f"MERGED_CELLS_FOUND:{count}"] if count else []
+
+
 def _not_read(result: dict[str, Any]) -> list[str]:
     return [f"NOT_READ:{name}" for name in result.get("not_read", [])]
 
@@ -213,7 +237,23 @@ def parse_docx(data: bytes) -> Parsed:
             anchor = {"kind": "blocks", "block_start": block[0].position, "block_end": block[-1].position,
                       **({"heading": block[0].section} if block[0].section else {})}
             units.append(Unit(anchor, text, block[0].section))
-    return Parsed(units, titles[0] if titles else None, _not_read(result))
+    return Parsed(units, titles[0] if titles else None, [*_not_read(result), *_merged(result["merged"])])
+
+
+def parse_pptx(data: bytes) -> Parsed:
+    """One unit for a slide and one for its speaker notes, so that a quotation never mixes the two."""
+    result = _office(data, PPTX)
+    if result["format"] != "pptx":
+        raise ParseRefused("KNOWLEDGE_CONTENT_MISMATCH")
+    units, warnings = [], [*_not_read(result), *_merged(result["merged"])]
+    for block in result["blocks"]:
+        anchor, section = {"kind": "slide", "slide": int(str(block["at"]).split()[1])}, block["title"][:200] or None
+        units += [Unit(anchor, block["text"], section)] if block["text"].strip() else []
+        units += [Unit({**anchor, "part": "notes"}, block["notes"], section)] if block["notes"].strip() else []
+        if block["hidden"]:
+            warnings.append("HIDDEN_SLIDE_INCLUDED")
+    title = next((block["title"] for block in result["blocks"] if block["title"]), None)
+    return Parsed(units, title, sorted(set(warnings)))
 
 
 def column_name(index: int) -> str:
@@ -238,9 +278,12 @@ class _Row:
     first: int
     last: int
     text: str
+    cells: tuple[tuple[int, Cell], ...] = ()
+    lines: str = ""  # of a CSV file, as they are, with the rows without content before this one
 
 
-def _cell_units(rows: Iterator[_Row], sheet: str | None, section: str | None) -> Iterator[Unit]:
+def _cell_units(rows: Iterator[_Row], sheet: str | None, section: str | None,
+                source: Callable[[list[_Row]], dict[str, Any]]) -> Iterator[Unit]:
     by_number: dict[int, _Row] = {}
 
     def pieces() -> Iterator[Piece]:
@@ -254,22 +297,52 @@ def _cell_units(rows: Iterator[_Row], sheet: str | None, section: str | None) ->
         area = f"{column_name(first)}{members[0].number}:{column_name(last)}{members[-1].number}"
         text = "\n".join(piece.text for piece in block)
         if text.strip():
-            yield Unit({"kind": "cells", "range": area, **({"sheet": sheet} if sheet else {})}, text, section)
+            yield Unit({"kind": "cells", "range": area, **({"sheet": sheet} if sheet else {})}, text, section, source(members))
+
+
+def _sheet_source(merged: list[list[int]]) -> Callable[[list[_Row]], dict[str, Any]]:
+    """Each merged area goes with the first rows that reach it, and what is left with nothing below: no tool needs it."""
+    left = sorted(merged, reverse=True)
+
+    def source(rows: list[_Row]) -> dict[str, Any]:
+        here = []
+        while left and left[-1][0] <= rows[-1].number:
+            here.append(left.pop())
+        return cells_source([(row.number, row.cells) for row in rows], here)
+
+    return source
+
+
+def _sheet_cell(cell: dict[str, Any]) -> Cell:
+    if cell["value"] is None:
+        return Cell("", UNSAVED)
+    if "date" in cell:
+        return Cell(cell["date"], DATE)
+    if "length" in cell:
+        return Cell(cell["length"], LENGTH)
+    kind, value = {"number": NUMBER, "boolean": BOOLEAN, "error": ERROR}.get(cell["type"], TEXT), str(cell["value"])
+    if kind == BOOLEAN:
+        if value.strip() not in _BOOLEANS:
+            raise ParseRefused("KNOWLEDGE_FILE_MALFORMED")
+        return Cell(_BOOLEANS[value.strip()], BOOLEAN)
+    # Excel writes a character that XML can not hold, and an underscore that looks like one, as _x000D_
+    return Cell(_ESCAPED.sub(lambda match: chr(int(match[1], 16)), value) if kind == TEXT else value.strip(), kind)
 
 
 def _sheet_rows(cells: list[dict[str, Any]]) -> Iterator[_Row]:
-    rows: dict[int, list[tuple[int, str]]] = {}
+    rows: dict[int, list[tuple[int, str, Cell]]] = {}
     for cell in cells:
         at = re.fullmatch(r"([A-Z]{1,3})([1-9][0-9]{0,6})", str(cell["at"]))
         if at is None:
             raise ParseRefused("KNOWLEDGE_FILE_MALFORMED")
-        value = cell["value"] if cell["value"] is not None else "(formula without a saved value)"
+        value = cell.get("length", cell["value"]) if cell["value"] is not None else "(formula without a saved value)"
         if str(value).strip():
-            rows.setdefault(int(at[2]), []).append((_column_index(at[1]), str(value)))
+            rows.setdefault(int(at[2]), []).append((_column_index(at[1]), str(value), _sheet_cell(cell)))
     for number in sorted(rows):
-        row = sorted(rows[number])
+        row = sorted(rows[number], key=lambda item: item[0])
         yield _Row(number, row[0][0], row[-1][0],
-                   " | ".join(f"{column_name(column)}{number}: {value}" for column, value in row))
+                   " | ".join(f"{column_name(column)}{number}: {value}" for column, value, _ in row),
+                   tuple((column + 1, cell) for column, _, cell in row))
 
 
 def parse_xlsx(data: bytes) -> Parsed:
@@ -279,26 +352,48 @@ def parse_xlsx(data: bytes) -> Parsed:
     units: list[Unit] = []
     warnings = _not_read(result)
     for sheet in result["sheets"]:
-        units.extend(_cell_units(_sheet_rows(sheet["cells"]), sheet["sheet"], sheet["sheet"]))
+        units.extend(_cell_units(_sheet_rows(sheet["cells"]), sheet["sheet"], sheet["sheet"], _sheet_source(sheet["merged"])))
         if sheet["hidden"]:
             warnings.append("HIDDEN_SHEET_INCLUDED")
     if any("formula" in cell for sheet in result["sheets"] for cell in sheet["cells"]):
         warnings.append("FORMULAS_NOT_EVALUATED")
-    return Parsed(units, None, sorted(set(warnings)))
+    return Parsed(units, None, sorted({
+        *warnings, *_unseen(result["sheets"]), *_merged(sum(len(sheet["merged"]) for sheet in result["sheets"]))}))
+
+
+def _unseen(sheets: list[dict[str, Any]]) -> list[str]:
+    """How many rows and columns with content a person does not see in the workbook. The import reads them all the same."""
+    rows = columns = 0
+    for sheet in sheets:
+        places = [re.fullmatch(r"([A-Z]{1,3})([0-9]{1,7})", str(cell["at"])) for cell in sheet["cells"]]
+        hidden = set(sheet["hidden_rows"])
+        rows += len({int(at[2]) for at in places if at and int(at[2]) in hidden})
+        columns += len({at[1] for at in places if at and any(
+            first <= _column_index(at[1]) + 1 <= last for first, last in sheet["hidden_columns"])})
+    return [f"{code}:{count}" for code, count in (("HIDDEN_ROWS_INCLUDED", rows), ("HIDDEN_COLUMNS_INCLUDED", columns)) if count]
 
 
 def parse_csv(data: bytes) -> Parsed:
-    rows: list[list[str]] = _office(data, "text/csv")["rows"]
+    result = _office(data, "text/csv")
+    rows: list[list[str]] = result["rows"]
+    raw = separated_lines(data.decode("utf-8-sig"), result["delimiter"])
     header = [name.strip() for name in rows[0]] if len(rows) > 1 else []
 
     def lines() -> Iterator[_Row]:
+        before, last = "", max((number for number, row in enumerate(rows, start=1) if any(map(str.strip, row))), default=0)
         for number, row in enumerate(rows, start=1):
             named = number > 1 and len(row) == len(header) and all(header)
             cells = [f"{header[i]}: {value}" if named else value for i, value in enumerate(row)]
+            before += raw[number - 1][1]
             if any(value.strip() for value in row):
-                yield _Row(number, 0, max(len(row) - 1, 0), " | ".join(cells))
+                rest = "".join(text for _, text in raw[number:]) if number == last else ""
+                yield _Row(number, 0, max(len(row) - 1, 0), " | ".join(cells), lines=before + rest)
+                before = ""
 
-    return Parsed(list(_cell_units(lines(), None, None)))
+    def source(members: list[_Row]) -> dict[str, Any]:
+        return text_source("".join(row.lines for row in members), result["delimiter"], result["delimiter_certain"])
+
+    return Parsed(list(_cell_units(lines(), None, None, source)))
 
 
 def _json_path(path: tuple[str | int, ...]) -> str:
@@ -344,14 +439,21 @@ def parse_json(data: bytes) -> Parsed:
 
 
 PARSERS: dict[str, Callable[[bytes], Parsed]] = {
-    "text": parse_text, "markdown": parse_markdown, "html": parse_html, "docx": parse_docx, "xlsx": parse_xlsx,
-    "csv": parse_csv, "json": parse_json}
+    "text": parse_text, "markdown": parse_markdown, "html": parse_html, "docx": parse_docx, "pptx": parse_pptx,
+    "xlsx": parse_xlsx, "csv": parse_csv, "json": parse_json}
 
 
 def parse(kind: str, data: bytes) -> Parsed:
-    parsed = PARSERS[kind](data)
-    if len(parsed.units) > MAX_UNITS or sum(len(unit.text) for unit in parsed.units) > MAX_TEXT_CHARS:
+    try:
+        parsed = PARSERS[kind](data)
+    except RecursionError:
+        raise ParseRefused("KNOWLEDGE_EXPANSION_LIMIT") from None
+    size = sum(len(unit.text) for unit in parsed.units)
+    if len(parsed.units) > MAX_UNITS or size > MAX_TEXT_CHARS:
         raise ParseRefused("KNOWLEDGE_EXPANSION_LIMIT")
     if not parsed.units:
         raise ParseRefused("KNOWLEDGE_NO_TEXT")
+    kept = sum(len(unit.source["lines"]) for unit in parsed.units if isinstance(unit.source, dict) and "lines" in unit.source)
+    if max(size, kept) > MAX_SOURCE_CHARS:
+        return replace(parsed, units=[replace(unit, source=None) for unit in parsed.units])
     return parsed
