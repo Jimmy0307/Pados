@@ -37,10 +37,10 @@ INTERNAL = DataClassification.INTERNAL
 def document(name: str, data: str | bytes) -> Document:
     """The document as a tool gets it: read by the real parser and with the white space that the import really stores."""
     raw = data.encode() if isinstance(data, str) else data
-    kind = {"csv": "csv", "xlsx": "xlsx", "md": "markdown", "txt": "text"}[name.rsplit(".", 1)[1]]
+    kind = {"csv": "csv", "xlsx": "xlsx", "md": "markdown", "txt": "text", "dxf": "dxf"}[name.rsplit(".", 1)[1]]
     parsed = parsers.parse(kind, raw)
     units = _units([[unit.anchor, unit.section, unit.text, unit.source] for unit in parsed.units])  # as the worker sends it
-    label = {"csv": "CSV", "xlsx": "Excel", "markdown": "Markdown", "text": "Text"}[kind]
+    label = {"csv": "CSV", "xlsx": "Excel", "markdown": "Markdown", "text": "Text", "dxf": "DXF"}[kind]
     return Document("d-1", 1, name, name, label, hashlib.sha256(raw).hexdigest(),
                     tuple(Passage(number, unit.anchor, unit.section, normalized(unit), kept(unit))
                           for number, unit in enumerate(units, start=1)), tuple(parsed.warnings))

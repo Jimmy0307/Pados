@@ -30,6 +30,7 @@ from pados.project_knowledge.parsers import MAX_UNITS
 from pados.project_knowledge.tools import OcrReader, OcrSettings, PageText, ToolError, load_tools
 from pados.project_knowledge.units import Unit
 from pados.work_kinds.cells import Cell, cells_source, checked_cells, checked_merged, checked_text, text_source
+from pados.work_kinds.records import checked_record
 
 PARSER_VERSION = "pados-knowledge-3"  # 3: merged cells, lengths of time, times of day in a workbook that counts from 1904
 PDF_PARSER_VERSION = "pypdf"  # the operator import writes the same value: the two are not told apart by it
@@ -90,6 +91,8 @@ def _source(kind: Any, value: Any) -> Any:
     if value is None or kind == "lines" and isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 10**8:
         return value
     try:
+        if kind == "drawing":
+            return checked_record(value, _storable)
         if kind == "cells" and isinstance(value, dict) and "lines" in value:
             lines, separator, certain = checked_text(value)
             return text_source(_storable(lines), separator, certain)

@@ -46,10 +46,14 @@ FORMATS: Final[tuple[Format, ...]] = (
     Format("xlsx", "Excel", XLSX, (".xlsx",), 50 * MIB, "cells", (_ZIP,)),
     Format("csv", "CSV", "text/csv", (".csv", ".tsv"), 20 * MIB, "cells"),
     Format("json", "JSON", "application/json", (".json",), 10 * MIB, "json"),
+    Format("dxf", "DXF", "application/dxf", (".dxf",), 50 * MIB, "drawing"),
     Format("png", "PNG", "image/png", (".png",), 25 * MIB, "page", (_PNG,)),
     Format("jpeg", "JPEG", "image/jpeg", (".jpg", ".jpeg"), 25 * MIB, "page", (_JPEG,)),
     Format("tiff", "TIFF", "image/tiff", (".tif", ".tiff"), 25 * MIB, "page", _TIFF),
 )
+# Drawings that people try to import and that no reader here can open: the refusal says what to do instead.
+_DWG: Final = "KNOWLEDGE_DWG_NOT_READ"
+_NOT_READ: Final = MappingProxyType({".dwg": _DWG, ".dwt": _DWG, ".step": "KNOWLEDGE_STEP_NOT_READ", ".stp": "KNOWLEDGE_STEP_NOT_READ"})
 _BY_EXTENSION: Final = MappingProxyType({extension: item for item in FORMATS for extension in item.extensions})
 
 
@@ -64,9 +68,10 @@ def safe_file_name(name: str) -> str:
 
 def format_of(file_name: str) -> Format:
     dot = file_name.rfind(".")
-    found = _BY_EXTENSION.get(file_name[dot:].lower()) if dot > 0 else None
+    extension = file_name[dot:].lower() if dot > 0 else ""
+    found = _BY_EXTENSION.get(extension)
     if found is None:
-        raise KnowledgeError("KNOWLEDGE_FORMAT_UNSUPPORTED")
+        raise KnowledgeError(_NOT_READ.get(extension, "KNOWLEDGE_FORMAT_UNSUPPORTED"))
     return found
 
 
@@ -80,6 +85,8 @@ def format_label(file_name: str) -> str:
 
 def check_content(item: Format, head: bytes) -> None:
     """``head`` is the first bytes of the file. PDF allows leading bytes before its header, so it is searched."""
+    if item.kind == "dxf" and head[:2] == b"AC" and head[2:6].isdigit():
+        raise KnowledgeError(_DWG)  # a DWG that was only given another name
     if item.kind == "pdf":
         agrees = _PDF in head[:1024]
     elif item.magic:

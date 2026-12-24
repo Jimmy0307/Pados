@@ -10,7 +10,7 @@ from pados.packs.decisions import report
 
 ROOT = Path(__file__).resolve().parents[2]
 PACKS = ROOT / "src" / "pados" / "packs"
-SOURCES = [*(ROOT / "src" / "pados" / "work_kinds").glob("*.py"), *PACKS.glob("decisions/*.py"), *PACKS.glob("statistics/*.py"),
+SOURCES = [*(ROOT / "src" / "pados" / "work_kinds").glob("*.py"), *PACKS.glob("decisions/*.py"), *PACKS.glob("statistics/*.py"), *PACKS.glob("drawings/*.py"),
            *PACKS.glob("extraction/*.py"), *PACKS.glob("problem_solving/*.py"), PACKS / "files" / "work_kinds.py", PACKS / "files" / "blocks.py"]
 NEVER_SHOWN = {"WORK_KIND_UNKNOWN", "WORK_KIND_HAS_NO_TOOL"}  # the page offers only installed kinds that have a tool
 
