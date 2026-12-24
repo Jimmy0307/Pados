@@ -4,7 +4,7 @@
 ``where`` never offers a weaker way than the one the decision has today:
 
 * CONTROL_CENTER  a work approval; the existing approve, revise and reject routes
-* REMOTE_CONSOLE  a verified result; only a fresh WebAuthn step-up decides it, the control API refuses
+* SECURITY_KEY    a verified result; only a fresh WebAuthn step-up decides it, the control API refuses
 * MEMORY_PAGE     a proposed project decision; the memory page answers it with the control token (``memory_id``)
 * TERMINAL        a factory Decision Request; a person answers at a terminal (``commands``)
 * RECOVERY        a run that stopped and needs a direction (recovery page)
@@ -43,9 +43,10 @@ _APPROVALS = """
     WHERE a.status = 'PENDING' AND (CAST(:project AS uuid) IS NULL OR a.project_id = CAST(:project AS uuid))
     ORDER BY a.created_at LIMIT :limit"""
 _CANDIDATES = """
-    SELECT approval_id::text AS approval_id, candidate_id, loop_id::text AS loop_id, verification_status,
-           candidate_digest FROM result_acceptance_candidates
-    WHERE approval_id IN (SELECT id FROM control_approvals WHERE status = 'PENDING')"""
+    SELECT c.approval_id::text AS approval_id, c.candidate_id, c.loop_id::text AS loop_id, c.verification_status,
+           c.candidate_digest, r.title AS request_title
+    FROM result_acceptance_candidates c LEFT JOIN control_work_requests r ON r.id = c.request_id
+    WHERE c.approval_id IN (SELECT id FROM control_approvals WHERE status = 'PENDING')"""
 _GATES = """
     SELECT g.id::text AS id, g.project_id::text AS project_id, p.name AS project_name, g.required_action AS question,
            g.gate_type AS detail, g.requested_at AS created_at, g.project_goal_id::text AS goal_id
@@ -82,7 +83,8 @@ def _approval(row: dict[str, Any], candidates: dict[str, dict[str, Any]]) -> dic
             "request_id": row["request_id"]}
     result = candidates.get(row["id"])
     if result is not None:
-        return {**base, "kind": "RESULT", "where": "REMOTE_CONSOLE", "title": str(row["proposal_summary"])[:300],
+        return {**base, "kind": "RESULT", "where": "SECURITY_KEY",
+                "title": str(result.get("request_title") or row["proposal_summary"])[:300],
                 "evidence": {key: result[key] for key in ("candidate_id", "loop_id", "verification_status",
                                                           "candidate_digest")}}
     subject = row["subject_json"] if isinstance(row["subject_json"], dict) else {}

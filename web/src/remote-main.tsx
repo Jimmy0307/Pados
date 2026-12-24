@@ -195,7 +195,9 @@ function RemoteApp({ locale, onLocale }: { locale: Locale; onLocale: (locale: Lo
   const onEnroll = () => void (async () => {
     try {
       const descriptor = await client.presenceDescriptor("pados-remote-device");
-      setNotice(plain(say("remote.notice.descriptor", { descriptor: JSON.stringify(descriptor) })));
+      const waiting = descriptor.key;  // the Home Base keeps the key; it counts after the confirmation at a terminal there
+      setNotice(plain(waiting?.confirm_command && waiting.check_code ? say("remote.notice.keyWaiting", { command: waiting.confirm_command, code: waiting.check_code })
+        : waiting?.check_code ? say("remote.notice.keyApproval", { code: waiting.check_code }) : say("remote.notice.descriptor", { descriptor: JSON.stringify(descriptor) })));
     } catch (error) {
       setNotice({ done: false, text: message((translate) => translate("remote.notice.outcome", { action: translate("remote.act.register"),
         outcome: error instanceof RemoteApiError ? describeRemoteFailure(error, translate) : translate("remote.notice.webauthnUnavailable") })) });

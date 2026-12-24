@@ -33,6 +33,7 @@ RS256 = -257
 SUPPORTED_ALGORITHMS = frozenset({ES256, RS256})
 _FLAG_USER_PRESENT = 0x01
 _FLAG_USER_VERIFIED = 0x04
+_FLAG_BACKUP_ELIGIBLE = 0x08
 _FLAG_ATTESTED_DATA = 0x40
 _FLAG_EXTENSIONS = 0x80
 _MAX_CLIENT_DATA = 4096
@@ -500,7 +501,7 @@ class WebAuthnPresenceVerifier:
         # Attestation statements are not verified: the UV flag is the authenticator's own claim.
         # Enrolment therefore stays an operator decision confirmed out of band.
         return {**descriptor, "attestation_format": str(attestation.get("fmt", "none"))[:32],
-                "attestation_verified": False,
+                "attestation_verified": False, "backup_eligible": bool(flags & _FLAG_BACKUP_ELIGIBLE),
                 "status": "DESCRIPTOR_ONLY_NOT_ENROLLED_CONFIRM_DEVICE_OUT_OF_BAND"}
 
 

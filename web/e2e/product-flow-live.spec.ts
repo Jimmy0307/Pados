@@ -117,13 +117,13 @@ test.describe("live product work loop", () => {
     await expect(page.getByTestId("work-evidence")).toContainText("所有相對連結都有效");
     await shot(page, "05-check-completed");
 
-    // 提交候選結果 → waits for the user's decision with the Remote WebAuthn step-up; never shown as accepted.
+    // 提交候選結果 → waits for the user's decision with a security key; never shown as accepted.
     await page.getByRole("button", { name: "提交候選結果" }).click();
     const waiting = page.getByTestId("candidate-waiting");
-    await expect(waiting).toContainText("等待您以 WebAuthn step-up 做出決策");
+    await expect(waiting).toContainText("等待您用安全金鑰做出決定");
     await expect(waiting).toContainText("驗證 PASSED");
-    await expect(waiting).toContainText("尚未設定 Remote 主控台");
-    await expect(page.getByText("已透過 WebAuthn step-up 接受")).toHaveCount(0);
+    await expect(waiting.getByTestId("key-blocked")).toBeVisible();
+    await expect(page.getByText("已用您的安全金鑰接受")).toHaveCount(0);
     await shot(page, "06-candidate-waiting-for-step-up");
 
     // The backend agrees: the candidate's approval is PENDING with no decision.
@@ -147,7 +147,7 @@ test.describe("live product work loop", () => {
     // English fallback switch still shows the same state.
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.getByRole("button", { name: "English", exact: true }).click();
-    await expect(page.getByTestId("candidate-waiting")).toContainText("Waiting for your decision with WebAuthn step-up");
+    await expect(page.getByTestId("candidate-waiting")).toContainText("Waiting for your decision with your security key");
 
     expect(writes.length).toBeGreaterThan(10);
     expect(writes.every((request) => request.headers()["x-pados-control-token"] === undefined)).toBe(true);

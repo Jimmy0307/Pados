@@ -10,6 +10,7 @@ from sqlalchemy.exc import DataError, NoResultFound, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from pados import __version__
+from pados.acceptance_keys.routes import mount_acceptance_keys
 from pados.api.project_surfaces import register_project_surfaces
 from pados.local_request import LoopbackHostGuard, is_local_request
 from pados.config import artifact_root, get_settings
@@ -781,6 +782,7 @@ def create_app() -> FastAPI:
     # Unified Identity & Session: /identity/v1 (IDENTITY_DISABLED unless PADOS_IDENTITY_SESSIONS_ENABLED). Phase 2
     # adds OIDC sign-in and the actor surface, whose one write delegates to the work-request entry above.
     mount_identity(app, settings, create_work_request=create_work_request_entry)
+    mount_acceptance_keys(app, settings)  # the owner's security keys; accepting a result on this computer
     app.add_middleware(LoopbackHostGuard, origins=settings.identity_origins)  # DNS rebinding: before every route
     # OP-001: outermost layer, so the request context and error envelope also cover every route above.
     install_operability(app, component="api")

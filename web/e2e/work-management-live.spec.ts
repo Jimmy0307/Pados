@@ -187,11 +187,11 @@ test.describe("live web work loop", () => {
     await finishRun(page);
     await expect(page.getByTestId("loop-status").locator('[data-code="COMPLETED"]').first()).toBeVisible();
     await page.getByRole("button", { name: "提交候選結果" }).click();
-    await expect(page.getByTestId("candidate-waiting")).toContainText("等待您以 WebAuthn step-up 做出決策");
+    await expect(page.getByTestId("candidate-waiting")).toContainText("等待您用安全金鑰做出決定");
 
     await go(page, "待我決定");
-    const result = page.locator("[data-testid=decision][data-where=REMOTE_CONSOLE]", { hasText: project });
-    await expect(result.getByRole("link", { name: "在 Remote 主控台決策" })).toBeVisible();
+    const result = page.locator("[data-testid=decision][data-where=SECURITY_KEY]", { hasText: project });
+    await expect(result.getByTestId("key-blocked")).toBeVisible();
     await expect(result.getByRole("button", { name: "核准", exact: true })).toHaveCount(0);
     await shot(page, "06-result-needs-step-up");
 

@@ -140,7 +140,8 @@ class Run:
 
     def command(self, name: str, argv: list[str], env: dict[str, str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
         log = self.out / f"{name}.log"
-        result = subprocess.run(argv, cwd=REPO, env=env, capture_output=True, text=True, timeout=900)
+        result = subprocess.run(argv, cwd=REPO, env=env, capture_output=True, text=True, encoding="utf-8",
+                                errors="replace", timeout=900)
         log.write_text(f"$ {' '.join(argv)}\nexit={result.returncode}\n--- stdout\n{result.stdout}\n--- stderr\n"
                        f"{result.stderr}", encoding="utf-8")
         if check and result.returncode != 0:
@@ -160,7 +161,7 @@ class Cluster:
 
     def start(self) -> None:
         subprocess.run([self._exe("initdb"), "-D", str(self.data), "-U", "pados", "-A", "trust", "-E", "UTF8",
-                        "--no-locale"], check=True, capture_output=True, text=True)
+                        "--no-locale"], check=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
         # No captured pipes: the postmaster pg_ctl spawns would inherit them and the call would never see EOF.
         subprocess.run([self._exe("pg_ctl"), "-D", str(self.data), "-l", str(self.log), "-w", "-o",
                         f"-p {self.port} -c listen_addresses=127.0.0.1", "start"], check=True,
@@ -168,7 +169,7 @@ class Cluster:
 
     def stop(self) -> None:
         subprocess.run([self._exe("pg_ctl"), "-D", str(self.data), "-m", "fast", "-w", "stop"], capture_output=True,
-                       text=True)
+                       text=True, encoding="utf-8", errors="replace")
 
 
 def _connect(host: str, port: int, user: str, db_pass: str, dbname: str) -> Any:

@@ -58,7 +58,7 @@ port). Logs go to `runtime\logs\`. It never runs `pados init` and never edits `.
 **Pair the browser once (no more token copying).** With `PADOS_IDENTITY_SESSIONS_ENABLED=true` in `.env` (default
 `false`), run `.\.venv\Scripts\pados.exe device pair --base-url http://127.0.0.1:8088`. Then, in the Control Center,
 open **This browser & devices** → **Pair this browser** and type the code. Reloads keep the session, and changes need no
-control token. Accepting a result still needs the Remote WebAuthn step-up. The guided tour, in Traditional Chinese, is
+control token. Accepting a result needs your security key (open the page as `http://localhost:<port>`). The guided tour, in Traditional Chinese, is
 [`OPERATING_GUIDE_zh-TW.md`](OPERATING_GUIDE_zh-TW.md).
 
 **Verify the whole local path end to end (synthetic data, loopback, no provider credentials).**
@@ -105,10 +105,10 @@ the capability output must satisfy its declared semantic contract. A successful 
 output is not sufficient. If any verification check fails or no current proof ScopeVersion can be read, no approval is
 created. The same submission is available as `POST /control/loops/{loop_id}/result-candidate`.
 
-To decide a pending candidate, configure Remote Operations (`docs/remote/REMOTE_OPERATIONS_V1.md`): `pados serve`
-mounts `/remote/v1` on loopback when `PADOS_REMOTE_CONFIG` is set. Enroll your device from the PWA, add the descriptor
-to your actor row, restart, then approve or reject from the PWA's approval view; each decision needs a fresh WebAuthn
-step-up. Approval commits through the existing single CAS; rejection keeps the evidence and commits nothing.
+To decide a pending candidate, register a security key once and accept the result in the Control Center:
+[ACCEPTANCE_KEYS.md](../identity/ACCEPTANCE_KEYS.md). Each decision needs a fresh signature of the key. Approval commits
+through the existing single CAS; rejection keeps the evidence and commits nothing. For another device of yours use
+`pados remote init` ([REMOTE_OPERATIONS_V1.md](../remote/REMOTE_OPERATIONS_V1.md)).
 
 **Optional: a local compute node.**
 

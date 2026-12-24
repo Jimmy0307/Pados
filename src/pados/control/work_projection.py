@@ -85,7 +85,7 @@ def project_work(session: Session, project_id: str) -> dict[str, Any]:
     candidates: list[dict[str, Any]] = []
     if relation_visible(session, "result_acceptance_candidates"):
         candidates = _rows(session, """
-            SELECT c.candidate_id, c.loop_id, c.request_id, c.verification_status, c.approval_id, c.created_at,
+            SELECT c.candidate_id, c.candidate_digest, c.loop_id, c.request_id, c.verification_status, c.approval_id, c.created_at,
                    a.status AS approval_status, d.decision, d.decided_at
             FROM result_acceptance_candidates c
             LEFT JOIN control_approvals a ON a.id = c.approval_id

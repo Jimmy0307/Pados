@@ -61,7 +61,7 @@ async function up(ctx) {
   if (existing && services.isOwned(existing)) {
     const health = await services.getJson(`${existing.endpoint}/health`);
     const result = { status: 'ALREADY_RUNNING', pid: existing.pid, endpoint: existing.endpoint, health: health.json };
-    write(ctx.json ? JSON.stringify(result, null, 2) : `PADOS is already running (pid ${existing.pid}). UI: ${existing.endpoint}/ui/operator.html`);
+    write(ctx.json ? JSON.stringify(result, null, 2) : `PADOS is already running (pid ${existing.pid}). UI: ${services.personUrl(ctx.home, existing)}`);
     return 0;
   }
   if (existing) services.clearState(ctx.home);
@@ -81,7 +81,7 @@ async function up(ctx) {
     services.clearState(ctx.home);
     throw new PadosError(waited.exited ? 'START_FAILED' : 'HEALTH_TIMEOUT', { details: { log: state.logs.stderr, stderr_tail: stderr } });
   }
-  const result = { status: 'RUNNING', pid: state.pid, endpoint: state.endpoint, ui: `${state.endpoint}/ui/operator.html`,
+  const result = { status: 'RUNNING', pid: state.pid, endpoint: state.endpoint, ui: services.personUrl(ctx.home, state),
     api_docs: `${state.endpoint}/docs`, runtime_version: state.runtime_version, logs: state.logs };
   if (ctx.json) write(JSON.stringify(result, null, 2));
   else {
@@ -133,7 +133,7 @@ async function status(ctx) {
     const readiness = result.ready.http_status === 200 ? 'ready' : 'not fully ready (see pados doctor)';
     write(`PADOS is running (pid ${state.pid}) at ${state.endpoint}`);
     write(`Health: ${result.health ? result.health.status : 'unreachable'}; database: ${db}; readiness: ${readiness}`);
-    write(`UI: ${state.endpoint}/ui/operator.html`);
+    write(`UI: ${services.personUrl(ctx.home, state)}`);
   }
   return owned ? 0 : 3;
 }

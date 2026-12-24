@@ -6,7 +6,7 @@ import { HttpError } from "./http";
 import { DEFAULT_LOCALE, englishKeys, missingTranslations, translate } from "./i18n";
 import { RequestKeys,
   canMakePlan, candidateState, failureView, isStopped, loopPhase, markdownBlocks,
-  isDraftRun, isKindRun, isModelAnswer, parseDraft, parseProbeReport, rootGoalId, stepUpState,
+  isDraftRun, isKindRun, isModelAnswer, parseDraft, parseProbeReport, rootGoalId,
 } from "./product-flow";
 
 describe("i18n", () => {
@@ -95,13 +95,6 @@ describe("evidence and states", () => {
     expect(candidateState({ verification_status: "PASSED", decision: "APPROVE" })).toBe("ACCEPTED");
     expect(candidateState({ verification_status: "PASSED", decision: "REJECT" })).toBe("REJECTED");
     expect(candidateState({ verification_status: "FAILED", decision: "APPROVE" })).toBe("VERIFICATION_FAILED");
-  });
-
-  it("explains the step-up readiness", () => {
-    expect(stepUpState(undefined)).toBe("remote_not_configured");
-    expect(stepUpState({ remote_console: "NOT_CONFIGURED" })).toBe("remote_not_configured");
-    expect(stepUpState({ remote_console: "CONFIGURED", presence_device: "NOT_ENROLLED" })).toBe("no_presence_device");
-    expect(stepUpState({ remote_console: "CONFIGURED", presence_device: "ENROLLED" })).toBe("ready");
   });
 
   it("turns refusals into plain words and keeps the technical code", () => {

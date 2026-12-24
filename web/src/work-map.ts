@@ -7,7 +7,7 @@
 // project=PROJECT, goal=GOAL, task=TASK, subtask=PLAN_STEP, execution=TaskLoop/iteration/job, evidence=ARTIFACT/RECEIPT,
 // decision=DECISION.
 import { hasMessage, type MessageKey, type Params } from "./i18n";
-import { candidateState, loopPhase, type CandidateRow, type StepUp } from "./product-flow";
+import { candidateState, loopPhase, type CandidateRow } from "./product-flow";
 
 export type NodeKind = "project" | "goal" | "task" | "subtask" | "execution" | "evidence" | "decision";
 export type NodeState = "done" | "active" | "waiting" | "blocked" | "failed" | "stopped" | "unknown";
@@ -15,7 +15,7 @@ export type Text = { text: string } | { key: MessageKey; params?: Params };
 export type HistoryEntry = { title: Text; status: string; at?: string | null };
 export type Fact = { term: MessageKey; value: string };
 /** Where the advice of a node can be followed. */
-export type NextTarget = { open: "approval" | "request" | "run"; id: string } | { open: "new" | "remote" };
+export type NextTarget = { open: "approval" | "request" | "run"; id: string } | { open: "new" | "decisions" };
 export type MapNode = {
   id: string; kind: NodeKind; title: Text; status: string; state: NodeState;
   /** The status in words, for a node whose status is not a PADOS record's own. */
@@ -40,7 +40,6 @@ export type WorkMapData = {
   work_requests: WorkMapRequest[]; approvals: WorkMapApproval[]; goals: WorkMapGoal[]; plans: WorkMapPlan[];
   loops: WorkMapLoop[]; candidates: WorkMapCandidate[];
   execution: { iterations: WorkMapIteration[]; jobs: WorkMapJob[]; artifacts: WorkMapArtifact[]; truncated?: boolean };
-  step_up?: StepUp;
 };
 
 const short = (value: string | null | undefined): string => {
@@ -148,14 +147,14 @@ function iterationNode(ix: Index, iteration: WorkMapIteration): MapNode {
   });
 }
 
-function candidateNode(ix: Index, candidate: WorkMapCandidate, stepUp: StepUp | undefined): MapNode {
+function candidateNode(ix: Index, candidate: WorkMapCandidate): MapNode {
   const state = candidateState(candidate);
   const status = state === "WAITING_STEP_UP" ? "WAITING_STEP_UP" : state || "UNKNOWN";
   const waiting = state === "WAITING_STEP_UP";
   return node(`decision:candidate:${candidate.candidate_id}`, "decision", msg("map.candidate"), status, ix.projectId, {
     refs: { projectId: ix.projectId, loopId: candidate.loop_id },
-    blocking: waiting ? msg(stepUp?.remote_console === "CONFIGURED" ? "map.block.stepUp" : "map.block.stepUpNotConfigured") : state === "VERIFICATION_FAILED" ? msg("map.block.verification") : null,
-    next: waiting ? msg("map.next.stepUp") : null, nextTo: waiting ? { open: "remote" } : null,
+    blocking: waiting ? msg("map.block.stepUp") : state === "VERIFICATION_FAILED" ? msg("map.block.verification") : null,
+    next: waiting ? msg("map.next.stepUp") : null, nextTo: waiting ? { open: "decisions" } : null,
     facts: [{ term: "map.fact.candidate", value: candidate.candidate_id }, { term: "map.fact.verification", value: candidate.verification_status || "—" },
       { term: "map.fact.approval", value: candidate.approval_status || "—" }, { term: "map.fact.decision", value: candidate.decision || "—" },
       { term: "map.fact.decidedAt", value: candidate.decided_at || "—" }],
@@ -182,11 +181,11 @@ function loopBlocking(loop: WorkMapLoop, candidates: WorkMapCandidate[]): Advice
   }
 }
 
-function loopNode(ix: Index, loop: WorkMapLoop, stepUp: StepUp | undefined): MapNode {
+function loopNode(ix: Index, loop: WorkMapLoop): MapNode {
   const candidates = [...(ix.candidatesByLoop.get(loop.id) || [])].sort(byTime);
   const iterations = [...(ix.iterationsByLoop.get(loop.id) || [])].sort((a, b) => a.iteration_number - b.iteration_number);
   const approval = loop.approval_id ? ix.approvalById.get(loop.approval_id) : undefined;
-  const children = candidates.map((c) => candidateNode(ix, c, stepUp));
+  const children = candidates.map((c) => candidateNode(ix, c));
   const { blocking, ...advice } = loopBlocking(loop, candidates);
   const request = loop.request_id ? ix.requestById.get(loop.request_id) : undefined;
   return node(`execution:loop:${loop.id}`, "execution", msg("map.loop", { id: short(loop.id) }), loop.status, ix.projectId, {
@@ -214,10 +213,10 @@ function stepNode(ix: Index, step: WorkMapStep, previous: WorkMapStep | undefine
   });
 }
 
-function planNode(ix: Index, plan: WorkMapPlan, goal: WorkMapGoal, stepUp: StepUp | undefined): MapNode {
+function planNode(ix: Index, plan: WorkMapPlan, goal: WorkMapGoal): MapNode {
   const steps = [...plan.steps].sort((a, b) => a.sequence - b.sequence);
   const loops = [...(ix.loopsByPlan.get(plan.id) || [])].sort(byTime);
-  const children = [...steps.map((step, i) => stepNode(ix, step, steps[i - 1])), ...loops.map((loop) => loopNode(ix, loop, stepUp))];
+  const children = [...steps.map((step, i) => stepNode(ix, step, steps[i - 1])), ...loops.map((loop) => loopNode(ix, loop))];
   const approval = plan.approval_id ? ix.approvalById.get(plan.approval_id) : undefined;
   const latest = loops[0];
   return node(`task:${plan.id}`, "task", msg("map.task", { steps: steps.length, id: short(plan.id) }), latest?.status || plan.status, ix.projectId, {
@@ -243,13 +242,13 @@ function approvalNode(ix: Index, approval: WorkMapApproval): MapNode {
   });
 }
 
-function requestNode(ix: Index, request: WorkMapRequest, stepUp: StepUp | undefined): MapNode {
+function requestNode(ix: Index, request: WorkMapRequest): MapNode {
   const goals = [...(ix.goalsByRequest.get(request.id) || [])].sort(byTime);
   const approvals = [...(ix.routeByRequest.get(request.id) || [])].sort(byTime);
   const plans = goals.flatMap((goal) => [...(ix.plansByGoal.get(goal.id) || [])].sort(byTime).map((plan) => ({ plan, goal })));
   const orphanLoops = (ix.loopsByRequest.get(request.id) || []).filter((loop) => !loop.active_plan_id || !ix.planIds.has(loop.active_plan_id));
-  const children = [...approvals.map((a) => approvalNode(ix, a)), ...plans.map(({ plan, goal }) => planNode(ix, plan, goal, stepUp)),
-    ...orphanLoops.map((loop) => loopNode(ix, loop, stepUp))];
+  const children = [...approvals.map((a) => approvalNode(ix, a)), ...plans.map(({ plan, goal }) => planNode(ix, plan, goal)),
+    ...orphanLoops.map((loop) => loopNode(ix, loop))];
   const goal = goals[0];
   const route = approvals[0];
   const loops = [...(ix.loopsByRequest.get(request.id) || [])].sort(byTime);
@@ -288,9 +287,9 @@ function firstNext(nodes: MapNode[]): Advice {
 export function buildWorkTree(data: WorkMapData): MapNode {
   const ix = indexOf(data);
   const requests = [...data.work_requests].sort(byTime);
-  const goals = requests.map((request) => requestNode(ix, request, data.step_up));
+  const goals = requests.map((request) => requestNode(ix, request));
   const shownLoops = new Set(data.loops.filter((loop) => (loop.request_id && requests.some((r) => r.id === loop.request_id))).map((l) => l.id));
-  const strayCandidates = data.candidates.filter((c) => !shownLoops.has(c.loop_id)).map((c) => candidateNode(ix, c, data.step_up));
+  const strayCandidates = data.candidates.filter((c) => !shownLoops.has(c.loop_id)).map((c) => candidateNode(ix, c));
   const children = [...goals, ...strayCandidates];
   return node(`project:${data.project.id}`, "project", raw(data.project.name), data.project.status || "ACTIVE", data.project.id, {
     blocking: firstBlocking(children),

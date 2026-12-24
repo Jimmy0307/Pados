@@ -82,6 +82,9 @@ def owner_paths(home: Path) -> dict[str, str]:
     registry = local / "compute-nodes.json"  # a configured file must exist; ``pados model authorize`` writes it
     if registry.is_file():
         paths["PADOS_COMPUTE_NODES_CONFIG"] = registry
+    remote = local / "remote" / "remote.json"  # written by ``pados remote init``; without it the console stays off
+    if remote.is_file():
+        paths["PADOS_REMOTE_CONFIG"] = remote
     return {key: str(path) for key, path in paths.items()}
 
 

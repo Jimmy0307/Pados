@@ -2,7 +2,7 @@
 // 工作心智圖 (Work Map) page: a mind map (SVG edges + positioned buttons) or a list of the tree that work-map.ts builds
 // from GET /control/projects/{id}/work-map. Read-only: selecting, expanding and switching views change page memory only;
 // creating work from a node opens the existing work request flow (工作需求 → 執行), which goes through the governed
-// work-request and approval routes; a ResultCandidate decision links to the Remote console's WebAuthn step-up.
+// work-request and approval routes; a ResultCandidate decision links to Waiting for me, where the security key decides it.
 import { useMemo, useState, type ReactElement } from "react";
 import { formatDate } from "./api";
 import { ArtifactButton } from "./artifact-button";
@@ -10,7 +10,7 @@ import { hasControlAuth, type ControlAuth } from "./control-auth";
 import { GoalMapView } from "./goal-map-view";
 import { useT, type MessageKey } from "./i18n";
 import { MindMap, TreeList, textOf } from "./map-canvas";
-import { pageHref } from "./page-links";
+import { routeHash } from "./router";
 import { listProjects, workMap } from "./product-api";
 import { useLoad } from "./product-load";
 import { goalMap } from "./work-api";
@@ -127,13 +127,13 @@ function NodeDetail({ auth, node, ...links }: NodeLinks & { auth: ControlAuth; n
   </Section>;
 }
 
-const NEXT_LABEL = { approval: "map.approve", request: "map.request", run: "map.follow", new: "map.createWork", remote: "map.openDecision" } as const;
+const NEXT_LABEL = { approval: "map.approve", request: "map.request", run: "map.follow", new: "map.createWork", decisions: "map.openDecision" } as const;
 type NextLinkProps = NodeLinks & { to: NextTarget; projectId: string; draft?: { title: string; text: string } };
 
 /** The place where the advice beside it can be followed. The page only opens it: nothing is approved or started here. */
 function NextLink({ to, projectId, draft, onOpenWork, onOpenRequest, onOpenApproval }: NextLinkProps): ReactElement {
   const t = useT();
-  if (to.open === "remote") return <a className="control-button" href={pageHref("remote", import.meta.env.BASE_URL, { view: "actions" })}>{t("map.openDecision")}</a>;
+  if (to.open === "decisions") return <a className="control-button" href={routeHash({ page: "decisions" })}>{t("map.openDecision")}</a>;
   const open = (): void => {
     if (to.open === "approval") onOpenApproval(to.id);
     else if (to.open === "request") onOpenRequest(projectId, to.id);

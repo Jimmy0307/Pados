@@ -7,8 +7,9 @@ test("the first steps come from the server, open the page that does them, and st
   await mockShell(page);
   await page.goto("/operator.html");
   const steps = page.getByTestId("first-steps");
-  await expect(steps.locator("li")).toHaveCount(5);
+  await expect(steps.locator("li")).toHaveCount(6);
   await expect(steps.locator('[data-state="done"]')).toHaveCount(3);  // paired, a project, a goal
+  await expect(steps.locator('[data-step="key"]')).toHaveAttribute("data-state", "open");
   await expect(steps.locator('[data-step="model"]')).toHaveAttribute("data-state", "open");
   await expect(steps.locator('[data-step="document"]')).toHaveAttribute("data-state", "unknown");  // no answer is not "to do"
   await steps.getByRole("link", { name: "連接並測量模型" }).click();

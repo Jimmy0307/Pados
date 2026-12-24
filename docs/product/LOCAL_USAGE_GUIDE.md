@@ -147,8 +147,8 @@ standard error.
 | You see | It means |
 |---|---|
 | Loop `COMPLETED`, job `SUCCEEDED`, validation `PASSED` | **Execution evidence.** The registered command ran and its declared outcome passed. Nothing is accepted yet. |
-| `pados loop submit-result-candidate` → `WAITING_APPROVAL` | A verified **ResultCandidate**, not accepted. The Decision Inbox shows it as "Verified, not accepted yet", with **Open in Remote console**: that link opens the Remote console's Actions view, whose sign-in lists what you need (a Remote sign-in, and a WebAuthn device enrolled for your actor). The Control Center has no decide buttons for it. |
-| Accepted / `COMMITTED`, ScopeVersion advanced | **Governed acceptance**: only after a fresh WebAuthn step-up in the Remote console, through the single CAS. The control token cannot accept or reject a result (`RESULT_ACCEPTANCE_REQUIRES_STEP_UP`). |
+| `pados loop submit-result-candidate` → `WAITING_APPROVAL` | A verified **ResultCandidate**, not accepted. **Waiting for me** and the run show it with **Accept with my key**, or say what is missing: see [ACCEPTANCE_KEYS.md](../identity/ACCEPTANCE_KEYS.md). |
+| Accepted / `COMMITTED`, ScopeVersion advanced | **Governed acceptance**: only after a fresh WebAuthn step-up with your security key, in the Control Center or the Remote console, through the single CAS. The control token cannot accept or reject a result (`RESULT_ACCEPTANCE_REQUIRES_STEP_UP`). |
 
 Model output (local Ollama) is execution evidence at most; it is never accepted by itself.
 
@@ -168,7 +168,7 @@ Model output (local Ollama) is execution evidence at most; it is never accepted 
 | `SESSION_SCOPE_DENIED` | A paired browser asked for an operator-level change (for example editing an AI provider's endpoint) | Use the control token from a terminal on this computer |
 | Launcher: `PORT_IN_USE`, `ALREADY_RUNNING`, `BACKEND_START_REFUSED`, `HEALTH_NOT_READY` | A port is busy; PADOS already runs; `pados serve` refused (the reason follows); not ready in time | See [`OPERATING_GUIDE_zh-TW.md`](OPERATING_GUIDE_zh-TW.md) §13 (one row per code) |
 | `409 LOOP_NOT_RUNNING` | The loop is paused, finished or cancelled | Resume a paused loop; create a new loop otherwise |
-| `403 RESULT_ACCEPTANCE_REQUIRES_STEP_UP` | A result acceptance was decided through the control API | Decide it in the Remote console with a WebAuthn step-up |
+| `403 RESULT_ACCEPTANCE_REQUIRES_STEP_UP` | A result acceptance was decided through the control API | Accept it with your security key under **Waiting for me** |
 | Remote step-up decision fails after your device verified it; the same proof is then `APPROVAL_PROOF_REPLAYED` | The proof is consumed in its own transaction before the decision is recorded; a failure in between spends it and decides nothing | Run a new step-up (approve or reject again); nothing was accepted |
 | `/health/ready` `DEGRADED`, `corpus_database` not OK | The Corpus database is down or not migrated | The core loop still works; start it or migrate it |
 | `chat_provider` `NOT_CONFIGURED`, cognitive actions report `COGNITIVE_PROVIDER_NOT_CONFIGURED` | No chat model is configured (default) | Expected; a local model runs only under a measured binding with an explicit authorization |
