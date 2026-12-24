@@ -67,6 +67,8 @@ _UNFINISHED = {
     "DEFINITION_FAILED": ("語言伺服器無法回答定義的位置。", "The language server could not answer where the name is defined."),
     "REFERENCES_FAILED": ("語言伺服器無法回答使用的位置。", "The language server could not answer where the name is used."),
     "FILES": ("有 {n} 個檔案或資料夾無法使用，列於下方。", "Files or folders that could not be used, listed below: {n}."),
+    "NOT_OPENED": ("這個名稱出現在太多檔案中，有 {n} 個檔案沒有直接交給伺服器開啟，可能漏掉其中的使用位置。",
+                   "The name stands in too many files. The server was not told to open {n} of them, so uses in them can be missing."),
     "NO_DEFINITION": ("沒有找到定義。", "No definition was found.")}
 
 
@@ -88,8 +90,8 @@ def shown(rows: Sequence[Sequence[object]], header: Sequence[object], words: dic
 
 
 def head(title: str, allowed: Allowed, project: Project, words: dict[str, str]) -> list[str]:
-    return [f"# {plain(title)}", "", f"- {words['server']}: {plain(allowed.server.label)} {plain(allowed.version)} (SHA-256 `{allowed.sha256[:16]}`)",
-            f"- {words['files']}: {len(project.files)}", f"- {words['state']}: `{project.digest}`"]
+    return [f"# {plain(title)}", "", f"- {words['server']}: {plain(allowed.server.label)} {plain(allowed.version)} (SHA-256 {allowed.sha256[:16]})",
+            f"- {words['files']}: {len(project.files)}", f"- {words['state']}: {project.digest}"]
 
 
 def unfinished_part(found: Iterable[tuple[str, int]], asked: Asked, words: dict[str, str], language: str) -> list[str]:

@@ -15,7 +15,6 @@ from dataclasses import dataclass
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from types import MappingProxyType
 from typing import Annotated, Literal
-from urllib.parse import unquote_to_bytes
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -25,6 +24,7 @@ from pados.packs.language_servers.protocol import index_of
 
 ANSWER_FILE_MAX = 24 * 1024 * 1024
 _URI = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*):(.*)", re.DOTALL)
+_ENCODED, _PERCENT = re.compile(rb"(?:[^%]|%[0-9A-Fa-f]{2})*"), re.compile(rb"%([0-9A-Fa-f]{2})")
 _DRIVE = re.compile(r"/[A-Za-z](:|%3[Aa])/")
 Count = Annotated[int, Field(ge=0, lt=2**31)]
 Where = tuple[str, Count, Count, Count, Count]
@@ -88,8 +88,11 @@ def _parts(uri: str) -> tuple[str, ...] | None:
     if found is None or found[1].lower() != "file" or not found[2].startswith("///") or "?" in uri or "#" in uri:
         return None  # another scheme, or another computer
     try:
-        path = unquote_to_bytes(found[2][2:]).decode("utf-8")
-    except UnicodeDecodeError:
+        encoded = found[2][2:].encode("utf-8")
+        if not _ENCODED.fullmatch(encoded):
+            return None
+        path = _PERCENT.sub(lambda hit: bytes.fromhex(hit[1].decode("ascii")), encoded).decode("utf-8")
+    except UnicodeError:
         return None
     if sys.platform == "win32":
         if not _DRIVE.match(found[2][2:]):
@@ -145,7 +148,7 @@ class Reader:
 
     def places(self, found: list[Where]) -> tuple[list[Place], list[Outside], int]:
         """Places in the project, places outside, and how many can not be right."""
-        inside: set[Place] = set()
+        within: set[Place] = set()
         outside: set[Outside] = set()
         bad = 0
         for uri, *numbers in found:
@@ -153,10 +156,10 @@ class Reader:
             if path is None:
                 outside.add(Outside(self._outside(uri), numbers[0] + 1))
             elif (place := self.range_of(path, (numbers[0], numbers[1], numbers[2], numbers[3]))) is not None:
-                inside.add(place)
+                within.add(place)
             else:
                 bad += 1
-        return sorted(inside), sorted(outside), bad
+        return sorted(within), sorted(outside), bad
 
 
 def clean(text: str, limit: int, places: Mapping[Path, str] = MappingProxyType({})) -> str:

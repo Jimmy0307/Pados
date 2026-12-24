@@ -4,7 +4,7 @@
 Only ``pados language-server allow`` writes this file, for a person at the terminal. That command keeps a copy of the server;
 a work request names a server, the version and the SHA-256 of that copy are bound into the request and shown for approval,
 and both are compared again at the step. This module runs nothing and knows no server:
-``pados.packs.language_servers`` has the closed list and starts one, inside the sandbox.
+the pack of language servers has the closed list and starts one, inside the sandbox.
 """
 from __future__ import annotations
 
@@ -78,7 +78,7 @@ class LanguageServers:
         return {**bound, "folder": str(self.folder(found)), "area": str(self.area)}
 
     def put(self, server: AllowedServer) -> None:
-        self._change(lambda found: (*(item for item in found if item.name != server.name), server))
+        self._change(lambda found: tuple(sorted((*(item for item in found if item.name != server.name), server), key=lambda item: item.name)))
 
     def remove(self, name: str) -> None:
         self.bound("", name)

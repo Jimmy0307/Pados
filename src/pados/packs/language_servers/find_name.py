@@ -3,21 +3,23 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
 from pados.packs.files.python_outline import places as typed_places
 from pados.packs.language_servers import words as say
 from pados.packs.language_servers.answer import Outside, Place, clean
-from pados.packs.language_servers.project import Project, read_project
+from pados.packs.language_servers.project import Project, SourceFile, read_project
 from pados.packs.language_servers.servers import SERVERS
 from pados.packs.language_servers.session import Allowed, Asked, allowed_of, ask
 from pados.work_kinds.contract import Outcome, ToolInput, ToolRefused, ToolResult
 from pados.work_kinds.writing import csv_file, json_file, plain
 
 OPEN_MAX, MENTIONS_MAX, TEXT_MAX = 500, 2000, 160
+PLACES_MAX = 50_000  # with the text of the name, held at a time: a hostile project could be made of nothing else
 _WHOLE = re.compile(r"[0-9]+")
 
 
@@ -88,16 +90,27 @@ def target_of(values: Mapping[str, Any], project: Project) -> Target:
     return Target(path, line, columns[0], name)
 
 
-def _mentions(project: Project, name: str) -> list[Place]:
-    """Every place with the text of the name, whatever it means there."""
+def _in_file(path: str, source: SourceFile, pattern: re.Pattern[str]) -> Iterator[Place]:
+    for row, line in enumerate(source.lines, start=1):
+        for found in pattern.finditer(line):
+            yield Place(path, row, found.start() + 1, row, found.end() + 1)
+
+
+def mentions(project: Project, name: str) -> tuple[list[Place], list[str]]:
+    """The first places with the text of the name, whatever it means there, and every file that has one."""
     pattern = name_pattern(name)
-    return [Place(path, row, found.start() + 1, row, found.end() + 1) for path, source in sorted(project.files.items())
-            for row, line in enumerate(source.lines, start=1) if name in line for found in pattern.finditer(line)]
+    places: list[Place] = []
+    files: list[str] = []
+    for path, source in sorted(project.files.items()):
+        if name.encode("utf-8", "replace") in source.data:
+            found = list(islice(_in_file(path, source, pattern), max(1, PLACES_MAX + 1 - len(places))))
+            files += [path] if found else []
+            places += found[:PLACES_MAX + 1 - len(places)]
+    return places, files
 
 
-def _question(target: Target, project: Project, named: Sequence[Place]) -> dict[str, Any]:
+def _question(target: Target, project: Project, others: Sequence[str]) -> dict[str, Any]:
     """The server opens every file that holds the name, so it can not have missed one while it still reads the project."""
-    others = [path for path in dict.fromkeys(place.path for place in named) if path != target.path]
     before = project.files[target.path].lines[target.line - 1][:target.column - 1]
     return {"places": {"file": target.path, "line": target.line - 1, "before": before, "open": others[:OPEN_MAX]}}
 
@@ -109,11 +122,11 @@ def _found(asked: Asked, named: Sequence[Place]) -> Found:
     starts = {(place.path, place.line, place.column) for place in defined}
     rest = [place for place in named if (place.path, place.line, place.column) not in known]
     return Found(tuple(defined), tuple(place for place in used if (place.path, place.line, place.column) not in starts), tuple(outside),
-                 tuple(rest[:MENTIONS_MAX]), len(rest) > MENTIONS_MAX, asked.answer.unusable + bad + bad_uses)
+                 tuple(rest[:MENTIONS_MAX]), len(rest) > MENTIONS_MAX or len(named) > PLACES_MAX, asked.answer.unusable + bad + bad_uses)
 
 
 def _row(project: Project, place: Place) -> tuple[object, ...]:
-    return clean(place.path, 400), place.line, place.column, clean(project.files[place.path].lines[place.line - 1].strip(), TEXT_MAX)
+    return clean(place.path, 400), place.line, place.column, clean(project.files[place.path].lines[place.line - 1][:4 * TEXT_MAX].strip(), TEXT_MAX)
 
 
 def _outside_name(found: Outside, words: dict[str, str]) -> str:
@@ -128,7 +141,7 @@ def _report(given: ToolInput, allowed: Allowed, project: Project, target: Target
     language = str(given.values["language"])
     words = say.WORDS[language]
     lines = [*say.head(given.title, allowed, project, words),
-             f"- {words['asked']}: **{plain(target.name)}** ({plain(clean(target.path, 400))}:{target.line}:{target.column})", "",
+             f"- {words['asked']}: {plain(target.name)} ({plain(clean(target.path, 400))}:{target.line}:{target.column})", "",
              *say.unfinished_part(unfinished, asked, words, language), f"## {words['defined']}", ""]
     if found.definitions:
         lines += _table(project, found.definitions, words)
@@ -158,8 +171,9 @@ def find_name(given: ToolInput) -> ToolResult:
     root = Path.cwd()
     project = read_project(root, allowed.server.languages)
     target = target_of(given.values, project)
-    named = _mentions(project, target.name)
-    asked = ask(root, allowed, project, _question(target, project, named))
+    named, holding = mentions(project, target.name)
+    others = [path for path in holding if path != target.path]
+    asked = ask(root, allowed, project, _question(target, project, others))
     if asked.answer.state == "NOT_SUPPORTED":
         raise ToolRefused("LANGUAGE_SERVER_CANNOT_DO_THIS", allowed.server.label)
     found = _found(asked, named)
@@ -168,6 +182,8 @@ def find_name(given: ToolInput) -> ToolResult:
         raise ToolRefused("LANGUAGE_SERVER_GAVE_NO_ANSWER", asked.answer.state)
     if not found.definitions and not found.outside:
         unfinished.append(("NO_DEFINITION", 1))
+    if len(others) > OPEN_MAX:
+        unfinished.append(("NOT_OPENED", len(others) - OPEN_MAX))
     record = {**say.record(allowed, project, asked, unfinished, project.left_out), "asked": asdict(target),
               "definitions": [asdict(item) for item in found.definitions], "definitions_outside": [asdict(item) for item in found.outside],
               "uses": [asdict(item) for item in found.uses], "same_text_only": [asdict(item) for item in found.mentions], "same_text_only_cut": found.mentions_cut}

@@ -19,7 +19,7 @@ from pados.packs.files.python_outline import SKIP_DIRS
 from pados.packs.language_servers.protocol import lines_of
 from pados.work_kinds.contract import ToolRefused
 
-FILES_MAX, BYTES_MAX, FILE_MAX = 4000, 64 * 1024 * 1024, 1024 * 1024
+FILES_MAX, BYTES_MAX, FILE_MAX, LINES_MAX = 4000, 64 * 1024 * 1024, 1024 * 1024, 2_000_000
 
 
 @dataclass(frozen=True)
@@ -56,7 +56,7 @@ class _Reader:
         self.files: dict[str, SourceFile] = {}
         self.left_out: list[tuple[str, str]] = []
         self.skipped: list[str] = []
-        self.size = 0
+        self.size = self.lines = 0
 
     def _name(self, path: str | Path) -> str:
         return Path(path).relative_to(self.root).as_posix()
@@ -87,8 +87,9 @@ class _Reader:
             self.left_out.append((name, problem))
             return
         self.size += len(data)
-        if len(self.files) >= FILES_MAX or self.size > BYTES_MAX:
-            raise ToolRefused("CODE_FILES_TOO_MANY", f"{FILES_MAX} / {BYTES_MAX // 1024**2} MiB")
+        self.lines += 1 + data.count(b"\n") + data.count(b"\r")
+        if len(self.files) >= FILES_MAX or self.size > BYTES_MAX or self.lines > LINES_MAX:
+            raise ToolRefused("CODE_FILES_TOO_MANY", f"{FILES_MAX} / {BYTES_MAX // 1024**2} MiB / {LINES_MAX}")
         self.files[name] = SourceFile(name, data)
 
 

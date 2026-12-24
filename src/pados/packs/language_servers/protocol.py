@@ -146,9 +146,8 @@ def units(text: str, encoding: str) -> int:
 
 def index_of(line: str, count: int, encoding: str) -> int:
     """Which character stands ``count`` units after the start of the line. Past the end means the end, as the protocol says."""
-    passed = 0
-    for index, ch in enumerate(line):
-        passed += units(ch, encoding)
-        if passed > count:
-            return index
-    return len(line)
+    if encoding == "utf-32":
+        return min(count, len(line))
+    name, size = ("utf-8", 1) if encoding == "utf-8" else ("utf-16-le", 2)
+    before = line[:count].encode(name, "surrogatepass")[:count * size]  # no character is shorter than one unit
+    return len(before.decode(name, "ignore"))  # half a character at the end does not count

@@ -127,9 +127,9 @@ def _checked(allowed: Allowed) -> None:
         raise ToolRefused("LANGUAGE_SERVER_COPY_CHANGED", allowed.server.label)
 
 
-def ask(root: Path, allowed: Allowed, project: Project, question: Mapping[str, Any], *, seconds: int = SECONDS) -> Asked:
+def ask(root: Path, allowed: Allowed, project: Project, question: Mapping[str, Any], *, seconds: int | None = None) -> Asked:
     """``question``: ``places`` or ``problems`` as ``inside.py`` reads them. Refuses with ``ToolRefused`` when nothing was answered."""
-    known, area = allowed.server, allowed.area
+    known, area, seconds = allowed.server, allowed.area, SECONDS if seconds is None else seconds
     _checked(allowed)
     try:
         with _place(area) as work:

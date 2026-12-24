@@ -51,7 +51,7 @@ def test_the_spellings_of_windows_mean_the_same_file() -> None:
 
 @pytest.mark.parametrize("uri", [
     f"{BASE}/../project/a.py", f"{BASE}/%2e%2e/project/a.py", f"{BASE}/./a.py", f"{BASE}//a.py", f"{BASE}/a.py/", f"{BASE}/a.py::$DATA", f"{BASE}/a.py%00",
-    f"{BASE}/a.py?q", f"{BASE}/a.py#f", f"{BASE}/%ff.py", f"{BASE}/other.py", BASE, f"{BASE}x/a.py", "file://server/share/a.py", "file:////server/share/a.py",
+    f"{BASE}/a.py?q", f"{BASE}/a.py#f", f"{BASE}/%ff.py", f"{BASE}/100%.py", f"{BASE}/a.py%0", f"{BASE}/\ud800.py", f"{BASE}/other.py", BASE, f"{BASE}x/a.py", "file://server/share/a.py", "file:////server/share/a.py",
     "file://localhost/a.py", "file:a.py", "file:/a.py", "http://example.invalid/a.py", "untitled:Untitled-1", "", "a.py", "\\\\server\\share\\a.py",
     BASE.replace("file:///", "file:///%5C%5C%3F%5C") + "/a.py", BASE.replace("file:", "vscode:") + "/a.py"])
 def test_every_other_address_is_outside_and_is_not_named(uri: str) -> None:
@@ -88,9 +88,9 @@ def test_an_answer_that_is_no_plain_file_is_not_read(tmp_path: Path, monkeypatch
     place = tmp_path / "answer.json"
     with pytest.raises(AnswerInvalid):
         read_answer(place)
-    secret = tmp_path / "secret"
-    secret.write_text(json.dumps(GOOD), encoding="utf-8")
-    os.link(secret, place)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.write_text(json.dumps(GOOD), encoding="utf-8")
+    os.link(elsewhere, place)
     with pytest.raises(AnswerInvalid):
         read_answer(place)
     place.unlink()
@@ -110,7 +110,7 @@ def test_only_plain_source_files_of_the_language_are_taken(tmp_path: Path) -> No
     root, outside = tmp_path / "project", tmp_path / "outside"
     texts = {"a.py": "a = 1", "src/B.PY": "b = 1", "pyrightconfig.json": "{}", "pyproject.toml": "", "tsconfig.json": "{}", ".env": "X=1", ".git/hooks/x.py": "x",
              "node_modules/x.py": "x", ".venv/x.py": "x", "myenv/pyvenv.cfg": "home = x", "myenv/Lib/x.py": "x", "conftest.pyc": "x", ".hidden/x.py": "x",
-             "key.py": "KEY = '" + "AKIA" + "ABCDEFGHIJKLMNOP'", "big.py": "#" * (project_module.FILE_MAX + 1)}
+             "key.py": "x = '" + "AKIA" + "ABCDEFGHIJKLMNOP'", "big.py": "#" * (project_module.FILE_MAX + 1)}
     for name, text in texts.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(text, encoding="utf-8")
@@ -142,6 +142,7 @@ def test_the_state_names_every_file_and_a_limit_is_said(tmp_path: Path, monkeypa
     assert first.files["a.py"].lines == ["a = 1", "b"] and first.files["a.py"].data.startswith(b"\xef\xbb\xbf")
     (tmp_path / "b.py").write_text("b", encoding="utf-8")
     assert read_project(tmp_path, {".py"}).digest != first.digest
-    monkeypatch.setattr(project_module, "FILES_MAX", 1)
-    with pytest.raises(ToolRefused, match="CODE_FILES_TOO_MANY"):
-        read_project(tmp_path, {".py"})
+    for limit in ("FILES_MAX", "LINES_MAX", "BYTES_MAX"):
+        with monkeypatch.context() as small, pytest.raises(ToolRefused, match="CODE_FILES_TOO_MANY"):
+            small.setattr(project_module, limit, 1)
+            read_project(tmp_path, {".py"})

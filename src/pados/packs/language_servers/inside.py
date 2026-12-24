@@ -121,11 +121,11 @@ class Server:
         value = params.get("value") if isinstance(params, dict) else None
         if not isinstance(params, dict) or not isinstance(value, dict) or not isinstance(params.get("token"), str | int):
             return
-        token = repr(params["token"])[:200]
+        work = repr(params["token"])[:200]
         if value.get("kind") == "end":
-            self.working.discard(token)
+            self.working.discard(work)
         elif value.get("kind") == "begin" and len(self.working) < 1000:
-            self.working.add(token)
+            self.working.add(work)
 
     def _registers(self, params: object) -> None:
         items = params.get("registrations") if isinstance(params, dict) else None
