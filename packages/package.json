@@ -7,7 +7,7 @@
     "cli"
   ],
   "scripts": {
-    "test": "node --test cli/test/"
+    "test": "node --test \"cli/test/*.test.js\""
   },
   "engines": {
     "node": ">=20"

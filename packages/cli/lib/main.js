@@ -44,6 +44,8 @@ Commands of PADOS itself (each explains itself with --help):
   device     pair this computer's browser, list and revoke paired devices
   model      measure, register and authorize local AI models        runtime    model servers that PADOS starts and stops
   exclusive  run one large local model alone                         node       the local compute node
+  mcp        let Claude Code, Codex or an IDE ask PADOS, and use the tools of MCP servers with approval
+  skill      review instructions that a plan may choose         external   turn on REA or OpenMAIC
   project | memory | context | loop | worker | factory | machine     projects, records and unattended work
 
 Global options: --json  --debug  --help   Environment: PADOS_HOME, PADOS_DEBUG=1`;

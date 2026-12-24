@@ -24,3 +24,5 @@
 .kind-documents { display: grid; gap: 4px; max-height: 240px; overflow: auto; }.product-capabilities input[type="checkbox"] { display: inline; margin: 0 6px 0 0; width: auto; }.product-capabilities label { overflow-wrap: anywhere; }
 .kind-row { border-bottom: 1px solid var(--line); padding-bottom: 8px; }.kind-row .work-fields { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }.product-capabilities { min-width: 0; }
 .goal-progress { accent-color: var(--ok); height: 8px; width: 100%; }
+.research-fields { border: 0; margin: 0; min-width: 0; padding: 0; }
+.product-doc-list .today-item { display: grid; gap: 2px; justify-items: start; }

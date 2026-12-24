@@ -134,23 +134,29 @@ export function describeSubject(approval: ControlApproval, t: Translate): string
   return [t("subject.request", { request: subject.request_id ?? "?", workers: (subject.actor?.worker_types ?? []).join(", ") || "?" }), ...operations];
 }
 
-const PROMPT_WHOLE = 1200;
-const PROMPT_START = 300;
+const PROMPT_SUMMARY = 300;
+const DEVICE_LINE = /^other computers allowed \(/u;
 
-/** A browser cuts a long dialog without saying so. A long summary is shortened in its middle: its last two lines say which other
+/** A browser cuts a long dialog without saying so, so a long summary shows its start only. The two last lines say which other
  * computers may get the text, and those are never left out. The review above the buttons shows all of it. */
 export function promptSummary(summary: string): string {
-  if (summary.length <= PROMPT_WHOLE) return summary;
-  return `${summary.slice(0, PROMPT_START)}\n[…]\n${summary.split("\n").slice(-2).join("\n").slice(-PROMPT_WHOLE)}`;
+  const letters = Array.from(summary);
+  if (letters.length <= PROMPT_SUMMARY) return summary;
+  const start = letters.slice(0, PROMPT_SUMMARY).join("");
+  const lines = summary.split("\n");
+  return DEVICE_LINE.test(lines.at(-1) ?? "") ? `${start}\n[…]\n${lines.slice(-2).join("\n")}` : start;
 }
 
 /** The text a person confirms before a decision is sent: what exactly is being decided. */
 export function decisionPrompt(approval: ControlApproval, verb: ApprovalVerb, auth: ControlAuth, t: Translate): string {
+  const summary = approval.proposal_summary || "";
+  const total = Array.from(summary).length;
   return [
     t(`prompt.${verb}`, { id: approval.id }),
     t("prompt.context", { project: approval.project_id, version: approval.version, subject: approval.subject_kind || t("prompt.noSubject") }),
     ...describeSubject(approval, t),
-    t("prompt.summary", { summary: promptSummary(approval.proposal_summary || "") }),
+    ...(total > PROMPT_SUMMARY ? [t("prompt.partial", { shown: PROMPT_SUMMARY, total })] : []),
+    t("prompt.summary", { summary: promptSummary(summary) }),
     "",
     t("prompt.continue", { auth: authDescription(auth, t) }),
   ].join("\n");

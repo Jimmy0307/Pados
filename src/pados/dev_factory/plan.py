@@ -65,6 +65,14 @@ class Task(_Model):
         return value
 
 
+class SkillChoice(_Model):
+    """Instructions a person enabled for a project (``pados skill``), by their exact text."""
+
+    name: str = Field(min_length=1, max_length=64)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    project_id: str = Field(min_length=36, max_length=36)
+
+
 class Plan(_Model):
     schema_version: Literal["pados.dev-factory.plan.v1"] = Field(alias="schema")
     goal: str = Field(min_length=1, max_length=8000)
@@ -78,6 +86,7 @@ class Plan(_Model):
     agent_timeout_seconds: int = Field(default=1200, ge=30, le=7200)
     max_agent_calls: int = Field(default=60, ge=1, le=500)
     check_memory_mib: int = Field(default=4096, ge=256, le=65536)  # for a check's whole process tree
+    skills: tuple[SkillChoice, ...] = Field(default=(), max_length=5)
 
     @field_validator("repository")
     @classmethod
@@ -103,7 +112,9 @@ class Plan(_Model):
 
     @property
     def digest(self) -> str:
-        document = json.dumps(self.model_dump(mode="json", by_alias=True), sort_keys=True, ensure_ascii=True)
+        # A plan without skills keeps the digest it had before plans could name skills.
+        fields = self.model_dump(mode="json", by_alias=True, exclude=None if self.skills else {"skills"})
+        document = json.dumps(fields, sort_keys=True, ensure_ascii=True)
         return hashlib.sha256(document.encode("utf-8")).hexdigest()
 
     def argv(self, name: str, *, python: str | None = None) -> tuple[list[str], int]:

@@ -49,6 +49,22 @@ _LOOP = """
     ORDER BY created_at DESC, id DESC LIMIT 1"""
 
 
+# One unfinished loop for each project (``ux_task_loops_one_mutable_per_project``).
+_UNFINISHED = """
+    SELECT id::text AS id FROM task_loops WHERE project_id = CAST(:project AS uuid) AND status IN
+      ('READY', 'RUNNING', 'VALIDATING', 'WAITING_HUMAN', 'PAUSED', 'FAILED_RECOVERABLE') LIMIT 1"""
+
+
+# A request that a schedule or a research campaign made counts there. Once it is closed it stays closed: asked for again
+# from here, it would pass the limit of one open request, or the budget of steps.
+_CLOSED_ELSEWHERE = """
+    SELECT CASE WHEN EXISTS (SELECT 1 FROM work_schedule_runs WHERE request_id = CAST(:id AS uuid))
+                  THEN 'REQUEST_BELONGS_TO_A_SCHEDULE'
+                WHEN EXISTS (SELECT 1 FROM project_goal_events WHERE project_id = CAST(:project AS uuid)
+                             AND event_type = 'RESEARCH_STEP_ASKED' AND payload_json->>'request_id' = CAST(:id AS text))
+                  THEN 'REQUEST_BELONGS_TO_RESEARCH' END AS code"""
+
+
 class WorkAsk(BaseModel):
     title: str = Field(max_length=1000)
     text: str = Field(default="", max_length=10_000)
@@ -132,25 +148,26 @@ def view(session: Session, request_id: str) -> dict[str, Any]:
         "loop_id": loop["id"] if loop else None, "loop_status": loop["status"] if loop else None}
 
 
-def _summary(step: Mapping[str, Any], devices: str) -> str:
+def _summary(step: Mapping[str, Any], devices: str, note: str) -> str:
     kind = launch.kind_of(step)
     source = "Local AI model drafts text" if kind.runs is Runs.LOCAL_MODEL else "Deterministic, no AI"
-    lines = [f"{kind.label.en} ({source}): {step['title']}", *launch.input_lines(step),
+    lines = [*([note] if note else []), f"{kind.label.en} ({source}): {step['title']}", *launch.input_lines(step),
              "The step only reads; if it fails it runs at most once more."]
     return ("\n".join(lines)[:3900 - len(devices)]
             + f"\ninputs sha256 {inputs.digest(kind.kind_id, step['inputs'])}{devices}")
 
 
 def _approve_request(session: Session, row: Mapping[str, Any], step: Mapping[str, Any], key: str,
-                     settings: Any) -> None:
+                     settings: Any, note: str = "") -> None:
     devices = launch.device_notice(session, settings, str(row["project_id"]), str(row["id"]), [step])
     control_service.create_approval(session, {
-        "project_id": row["project_id"], "proposal_summary": _summary(step, devices), "proposal_hash": None,
+        "project_id": row["project_id"], "proposal_summary": _summary(step, devices, note), "proposal_hash": None,
         "idempotency_key": key, "subject": launch.subject(str(row["project_id"]), str(row["id"]), [step])})
 
 
 def ask(session: Session, project_id: str, payload: WorkAsk, *, scope_version: int | None, model_ready: bool,
-        bind: InputBinder | None, settings: Any = None) -> dict[str, Any]:
+        bind: InputBinder | None, settings: Any = None, note: str = "") -> dict[str, Any]:
+    """``note``: a line for the approval that says who asks, when it is not the person at the page."""
     kind = registry.work_kind(payload.work_kind)
     if kind is None:
         raise WorkRefused("WORK_KIND_NOT_AVAILABLE", 422)
@@ -166,7 +183,7 @@ def ask(session: Session, project_id: str, payload: WorkAsk, *, scope_version: i
         work=launch.frozen_work([step], text=text))
     row = _read(session, str(request["id"]), lock=True)
     if _latest(session, _APPROVAL, row) is None:
-        _approve_request(session, row, _runnable(row), f"work-request:{row['id']}", settings)
+        _approve_request(session, row, _runnable(row), f"work-request:{row['id']}", settings, note)
     return view(session, row["id"])
 
 
@@ -184,6 +201,9 @@ def propose(session: Session, request_id: str, *, settings: Any = None) -> dict[
     state = str(view(session, row["id"])["state"])
     _runnable(row)
     if state in {"NO_APPROVAL", "APPROVAL_EXPIRED", "REFUSED"}:
+        belongs = _latest(session, _CLOSED_ELSEWHERE, row)
+        if belongs is not None and belongs["code"]:
+            raise WorkRefused(str(belongs["code"]))
         _again(session, row, state, settings)
     return view(session, row["id"])
 
@@ -198,6 +218,8 @@ def start(session: Session, request_id: str, *, settings: Any) -> dict[str, Any]
     step = _runnable(row)
     if found["state"] != "APPROVED":
         raise WorkRefused("APPROVAL_EXPIRED" if found["state"] == "APPROVAL_EXPIRED" else "PLAN_NOT_APPROVED")
+    if busy := _latest(session, _UNFINISHED, row):
+        raise WorkRefused("PROJECT_HAS_ACTIVE_RUN", detail=str(busy["id"]))
     approval_id = str(found["approval"]["id"])
     kind = launch.kind_of(step)
     launch.launch(session, launch.Launch(

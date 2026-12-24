@@ -77,7 +77,8 @@ def owner_paths(home: Path) -> dict[str, str]:
     local, data = home / "data" / "local", home / "data"
     paths = {"PADOS_ARTIFACT_ROOT": data / "artifacts", "PADOS_CORPUS_RUNTIME_ARTIFACT_ROOT": data / "corpus",
              "PADOS_PROVIDERS_SETUP": local / "providers.json", "PADOS_SETTINGS_FILE": local / "settings.json",
-             "PADOS_IDENTITY_STORE_DIR": local / "identity", "PADOS_MODEL_CATALOG": local / "model-catalog.json"}
+             "PADOS_IDENTITY_STORE_DIR": local / "identity", "PADOS_EXTENSIONS_DIR": local / "extensions",
+             "PADOS_MODEL_CATALOG": local / "model-catalog.json"}
     # A configured file must exist, so each of these counts from the moment its command wrote it:
     # ``pados model authorize`` or ``pados node add``, ``pados machine add``, and the owner's own connectivity file.
     for setting, name in (("PADOS_COMPUTE_NODES_CONFIG", "compute-nodes.json"),

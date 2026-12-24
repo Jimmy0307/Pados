@@ -131,6 +131,15 @@ describe("control API actions", () => {
     expect(long.length).toBeLessThan(1600);
   });
 
+  it("says when the dialog shows only a part of the text", () => {
+    const long = { ...approval, proposal_summary: `${"a".repeat(299)}\u{1f600}${"b".repeat(100)}END` };
+    expect(decisionPrompt(long, "approve", "", en)).toContain("ONLY PART OF THE TEXT: the first 300 of 403 characters");
+    expect(decisionPrompt(long, "approve", "", en)).toContain("a\u{1f600}");
+    expect(decisionPrompt(long, "approve", "", zh)).toContain("只顯示部分內容：全文 403 個字元中的前 300 個");
+    expect(decisionPrompt(long, "approve", "", en)).not.toContain("END");
+    expect(decisionPrompt({ ...approval, proposal_summary: "c".repeat(300) }, "approve", "", en)).not.toContain("ONLY PART");
+  });
+
   it("asks for the same confirmation in zh-TW, with the decision, ids and codes unchanged", () => {
     for (const [verb, words] of [["approve", "核准（APPROVE）"], ["reject", "拒絕（REJECT）"], ["revise", "要求修改（REVISE）"]] as const) {
       const prompt = decisionPrompt(approval, verb, "", zh);

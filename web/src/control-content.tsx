@@ -6,6 +6,7 @@ import { ChatPage } from "./chat-page";
 import { CorpusOperator } from "./corpus-operator";
 import { DecisionsPage } from "./decisions-page";
 import { DevicesPage } from "./devices-page";
+import { ExtensionsPage } from "./extensions-page";
 import { GoalsPage } from "./goals-page";
 import { IdentityPage, type Identity } from "./identity-panel";
 import { useT } from "./i18n";
@@ -27,6 +28,8 @@ import { ProvidersPage } from "./providers-page";
 import { RecoveryPage } from "./recovery-page";
 import { ResourcesPage } from "./resources-page";
 import type { Route } from "./router";
+import { ResearchPage } from "./research-page";
+import { SchedulesPage } from "./schedules-page";
 import { SearchPage } from "./search-page";
 import { SettingsPage } from "./settings-page";
 import { TimelinePage } from "./timeline-page";
@@ -77,7 +80,9 @@ export function PageContent(props: ContentProps): ReactElement {
   const shared = { auth: access.auth, onSessionLost: access.onSessionLost };
   const page = (next: Page) => (): void => { go({ page: next }); };
   const pages: Record<Page, () => ReactElement> = {
-    today: () => <TodayPage {...shared} onOpenGoal={openGoal} onOpenRun={openWork} onDecisions={page("decisions")} />,
+    today: () => <TodayPage {...shared} onOpenGoal={openGoal} onOpenRun={openWork} onDecisions={page("decisions")} onSchedules={page("schedules")} onOpenRequest={openRequest} />,
+    schedules: () => <SchedulesPage {...shared} selected={route.project ?? null} onSelect={(project) => { go({ page: "schedules", project }); }} onOpenRequest={openRequest} onOpenRun={openWork} />,
+    research: () => <ResearchPage {...shared} selected={route.project ?? null} goalId={route.goal ?? null} onSelect={(project, goal) => { go({ page: "research", project, goal }); }} onOpenRequest={openRequest} onOpenRun={openWork} onOpenGoal={openGoal} />,
     board: () => <BoardPage {...shared} selected={route.project ?? null} onSelect={(project) => { go({ page: "board", project }); }} onOpenGoal={openGoal} />,
     timeline: () => <TimelinePage {...shared} selected={route.project ?? null} onSelect={(project) => { go({ page: "timeline", project }); }} onOpenGoal={openGoal} />,
     search: () => <SearchPage {...shared} onOpenGoal={openGoal} onOpenRun={openWork} onOpenProject={(project) => { go({ page: "product", project }); }}
@@ -87,7 +92,7 @@ export function PageContent(props: ContentProps): ReactElement {
     workmap: () => <WorkMap {...props} memory={map} onMemory={setMap} />,
     decisions: () => <DecisionsPage {...shared} onOpenGoal={openGoal} onReview={review} onRecovery={page("recovery")} onOpenRequest={openRequest} />,
     workloop: () => <Work {...props} />,
-    monitor: () => <MonitorPage {...shared} onOpenRequest={openRequest} onOpenRun={openWork} onOpenGoal={openGoal} />,
+    monitor: () => <MonitorPage {...shared} onSchedules={page("schedules")} onOpenRequest={openRequest} onOpenRun={openWork} onOpenGoal={openGoal} />,
     recovery: () => <RecoveryPage {...shared} onOpenRun={openWork} onOpenGoal={openGoal} onNewRequest={(project) => openWork(project)} onOpenRequest={openRequest} />,
     chat: () => <ChatPage {...shared} onOpenWork={openWork} onOpenModels={page("models")} />,
     knowledge: () => <KnowledgePage {...shared} selected={route.project ?? null} onSelect={(project) => { go({ page: "knowledge", project: project ?? undefined }); }}
@@ -101,6 +106,7 @@ export function PageContent(props: ContentProps): ReactElement {
     settings: () => <SettingsPage {...shared} onPage={(next) => { go({ page: next }); }} />,
     identity: () => <><Header title={t("device.title")} detail={t("device.detail")} /><IdentityPage identity={identity} auth={access.auth} controlValue={controlValue} onControlValue={onControlValue} /></>,
     integrations: () => <IntegrationsPage {...shared} onOpenModels={page("providers")} />,
+    extensions: () => <ExtensionsPage {...shared} onOpenApproval={review} />,
     operations: () => <OperationsPage {...shared} />,
     resources: () => <ResourcesPage {...shared} />,
     mission: () => <MissionControlPage />,

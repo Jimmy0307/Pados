@@ -18,7 +18,6 @@ EVERYWHERE = 0.9  # a term in more than this share of the passages does not sepa
 CROWDED = 2000  # but in a small project it may still find what is there, and it costs nothing
 CJK = r"\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff"
 _TOKEN = re.compile(rf"[{CJK}]+|[^\W_{CJK}]+", re.UNICODE)
-_WIDE = re.compile(rf"[{CJK}]+")
 _SENTENCE = re.compile(r"(?<=[.!?])\s+|[\n\u3002\uff01\uff1f]+")
 _FUNCTION_WORDS = frozenset(
     "a about an and any are as at be been but by can could did do does for from had has have how i if in into is it its "
@@ -83,11 +82,5 @@ def parts(question: str, size: int, most: int) -> Choice:
     if limited:
         pieces = [pieces[0], *pieces[len(pieces) - most + 1:]]
     sentences = [item.strip() for item in _SENTENCE.split(question) if len(tokens(item)) > 2]
-    last = [sentences[-1][-size:]] if sentences and sentences[-1] != question.strip() else []
+    last = [sentences[-1][-size:]] if sentences and tokens(sentences[-1]) != tokens(question) else []
     return Choice(tuple(dict.fromkeys([*pieces, *last])), limited)
-
-
-def mostly_wide(value: str) -> bool:
-    """Chinese, Japanese or Korean rather than words with spaces between them."""
-    wide = sum(len(run) for run in _WIDE.findall(value))
-    return 2 * wide > sum(1 for char in value if char.isalnum())

@@ -61,7 +61,8 @@ Each project has one rule. The answer to "why there?" is kept with every job.
 
 A device is a candidate only if it is authorized for the project, answered with its proven identity just now, has a free
 place, offers a model that you allowed, and the data class of the work is not above what you allowed. `CONFIDENTIAL` and
-`RESTRICTED` work never goes to a device that was added this way. Among several devices the least busy one is taken, then
+`RESTRICTED` work never goes to a device that was added this way. The draft of a
+research campaign also stays on this computer: it holds quotes, and a quote does not say how strict its document is. Among several devices the least busy one is taken, then
 the order of their ids.
 
 **What is sent.** The objective of that one step, the text of your request and the text of the documents that belong to it.

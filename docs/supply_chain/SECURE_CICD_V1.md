@@ -53,10 +53,11 @@ Rules enforced by the policy (finding codes in parentheses):
   The attest job has exactly `RELEASE_ATTEST_PERMISSIONS`, uses only `actions/download-artifact`,
   `actions/attest-build-provenance` and `actions/upload-artifact`, and runs only `sha256sum release-out/*`
   (`RELEASE_ATTEST_JOB_NOT_MINIMAL`); no checkout, no setup, no repository code runs where OIDC is available.
-- **Locked tooling.** Every `pip install` must carry `-c requirements.lock`, `python -m build` must use
+- **Locked tooling.** Every `pip install` of packages must carry `--require-hashes --only-binary=:all: -r <lock>`; the
+  project itself is installed with `--no-deps --no-build-isolation`. `python -m build` must use
   `--no-isolation`, `npm install`/`npm i`/`npm add` are refused (`npm ci` only) (`UNPINNED_TOOL_INSTALL`). Release build
   tooling is pinned exactly in `scripts/release/build-requirements.lock` (`build==1.6.1`, `pyproject_hooks==1.3.3`,
-  `setuptools==84.0.0`, `wheel==0.48.0`), installed with `-c requirements.lock`, and the job records its actual
+  `setuptools==84.2.1`, `wheel==0.48.0`), and the job records its actual
   `pip freeze --all --exclude-editable` as `build-environment.txt`, which the SBOM, manifest and provenance bind.
 - Every `actions/checkout` sets `persist-credentials: false` (`CHECKOUT_PERSISTS_CREDENTIALS`) and never checks out a
   PR head ref expression (`CHECKOUT_UNTRUSTED_REF`).
@@ -116,7 +117,7 @@ Resolved read-only with `git ls-remote https://github.com/<owner>/<repo> refs/ta
 | `actions/download-artifact` | v8.0.1 (resolved 2026-10-02, fixer round) | `3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c` |
 
 Build tooling versions were taken from upstream tags with the same read-only `git ls-remote` (`pypa/build` 1.6.1,
-`pypa/pyproject-hooks` v1.3.3, `pypa/setuptools` v84.0.0, `pypa/wheel` 0.48.0); that the matching releases exist on
+`pypa/pyproject-hooks` v1.3.3, `pypa/setuptools` v84.2.1, `pypa/wheel` 0.48.0); that the matching releases exist on
 PyPI is unverified until the first run (a missing pin fails the job closed).
 
 Dependabot (`github-actions` ecosystem) proposes SHA bumps as pull requests; each goes through CI, dependency

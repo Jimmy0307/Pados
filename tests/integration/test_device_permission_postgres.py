@@ -7,6 +7,7 @@ works, while the device is away, and after its answer arrived. Real PostgreSQL, 
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
@@ -20,8 +21,11 @@ from pados.compute_node.enrolment import remove_device, revoke_device
 from pados.compute_node.monitor import run_round
 from pados.compute_node.registry import NodeProber
 from pados.compute_node.targets import RuleStore, TargetRule
-from pados.db import get_engine
+from pados.db import get_engine, session_scope
 from pados.product_loop.device_approval import approval_reader
+from pados.schedules import store
+from pados.schedules.firing import Firing
+from pados.work_management import request_runs
 from pados.worker.device_jobs import release_orphan
 from tests.integration.device_live_support import wait_for
 from tests.integration.test_device_live_postgres import Home, home  # noqa: F401 - the fixture
@@ -180,3 +184,21 @@ def test_the_product_loop_reads_the_approval_as_it_is_now(home: Home, change: st
             assert (other.summary, other.refusal) == ("", "APPROVAL_NOT_APPROVED")
     finally:
         engine.dispose()
+
+
+def test_the_approval_of_scheduled_work_names_the_device_too(home: Home) -> None:  # noqa: F811
+    """A schedule asks by itself; its long title and its own note must not push out or replace the line that counts."""
+    asking, now = Firing(home.settings, session_scope, None), datetime(2027, 1, 4, 0, 30, tzinfo=UTC)
+    with session_scope(home.settings) as session:
+        made = store.create(session, home.project_id, store.ScheduleCreate(
+            title="t" * request_runs.TITLE_MAX, text="Say what it means. " * 80, work_kind="SUMMARIZE", trigger="TIME", repeat="DAILY",
+            at="08:00", time_zone="Asia/Taipei", idempotency_key=str(uuid4())), now=now, model_ready=True, bind=None,
+            lookup=lambda _document: {})
+    [row] = [row for row in asking.due(now + timedelta(days=1)) if row["id"] == made["id"]]
+    assert asking.fire_time(row, now + timedelta(days=1)) == "ASKED"
+    [run] = home.query("SELECT request_id::text AS id FROM work_schedule_runs WHERE schedule_id = CAST(:s AS uuid)", s=made["id"])
+    with session_scope(home.settings) as session:
+        said = str(request_runs.view(session, run["id"])["approval"]["proposal_summary"])
+    assert said.startswith("Asked by a schedule (ttt") and len(said) <= 4000
+    code = home.second.code
+    assert approved_devices(said).names == {f"{code.node_id} certificate sha256 {code.fingerprint}"}

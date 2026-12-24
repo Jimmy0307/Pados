@@ -12,7 +12,7 @@ import hmac
 import re
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
@@ -226,6 +226,43 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def _register_jobs(app: FastAPI, runtime: NodeRuntime, guarded: Sequence[Any]) -> None:
+    @app.exception_handler(NodeRejection)
+    async def rejected(_request: Request, exc: NodeRejection) -> Response:
+        return JSONResponse({"detail": exc.code}, status_code=exc.status)
+
+    @app.post("/execute", status_code=202, dependencies=guarded)
+    def execute(request: ExecuteRequest) -> dict[str, Any]:
+        return runtime.jobs.submit(request)
+
+    @app.get("/jobs/{job_id}", dependencies=guarded)
+    def job(job_id: str) -> dict[str, Any]:
+        return runtime.jobs.get(job_id)
+
+    @app.post("/jobs/{job_id}/cancel", dependencies=guarded)
+    def cancel(job_id: str) -> dict[str, Any]:
+        return runtime.jobs.cancel(job_id)
+
+    @app.post("/requests/cancel", dependencies=guarded)
+    def cancel_request(asked: CancelRequest) -> dict[str, Any]:
+        return runtime.jobs.cancel_request(asked.request_id)
+
+    @app.post("/jobs/{job_id}/received", dependencies=guarded)
+    def received(job_id: str) -> dict[str, Any]:
+        return runtime.jobs.received(job_id)
+
+    @app.get("/artifacts/{artifact_id}", dependencies=guarded)
+    def artifact(artifact_id: str) -> Response:
+        try:
+            payload = runtime.store.get(artifact_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="ARTIFACT_NOT_FOUND") from None
+        except ArtifactIntegrityError:
+            raise HTTPException(status_code=409, detail="ARTIFACT_INTEGRITY_FAILED") from None
+        return Response(content=payload, media_type="application/octet-stream",
+                        headers={"X-PADOS-Artifact-SHA256": artifact_id.removeprefix("sha256:")})
+
+
 def create_node_app(runtime: NodeRuntime) -> FastAPI:
     # No schema or documentation pages: every address of a node needs the credential.
     app = FastAPI(title="PADOS Local Compute Node", version=runtime.descriptor().runtime_version, docs_url=None,
@@ -248,9 +285,6 @@ def create_node_app(runtime: NodeRuntime) -> FastAPI:
 
     guarded = [Depends(auth)]
 
-    def rejection(exc: NodeRejection) -> HTTPException:
-        return HTTPException(status_code=exc.status, detail=exc.code)
-
     @app.get("/health", dependencies=guarded)
     def health(nonce: Annotated[str | None, Query(max_length=128)] = None) -> dict[str, Any]:
         descriptor = runtime.descriptor()
@@ -272,52 +306,7 @@ def create_node_app(runtime: NodeRuntime) -> FastAPI:
         return {"node_id": runtime.identity.node_id, "models": [m.model_dump(mode="json") for m in listed],
                 "reasons": reasons}
 
-    @app.post("/execute", status_code=202, dependencies=guarded)
-    def execute(request: ExecuteRequest) -> dict[str, Any]:
-        try:
-            return runtime.jobs.submit(request)
-        except NodeRejection as exc:
-            raise rejection(exc) from None
-
-    @app.get("/jobs/{job_id}", dependencies=guarded)
-    def job(job_id: str) -> dict[str, Any]:
-        try:
-            return runtime.jobs.get(job_id)
-        except NodeRejection as exc:
-            raise rejection(exc) from None
-
-    @app.post("/jobs/{job_id}/cancel", dependencies=guarded)
-    def cancel(job_id: str) -> dict[str, Any]:
-        try:
-            return runtime.jobs.cancel(job_id)
-        except NodeRejection as exc:
-            raise rejection(exc) from None
-
-    @app.post("/requests/cancel", dependencies=guarded)
-    def cancel_request(asked: CancelRequest) -> dict[str, Any]:
-        try:
-            return runtime.jobs.cancel_request(asked.request_id)
-        except NodeRejection as exc:
-            raise rejection(exc) from None
-
-    @app.post("/jobs/{job_id}/received", dependencies=guarded)
-    def received(job_id: str) -> dict[str, Any]:
-        try:
-            return runtime.jobs.received(job_id)
-        except NodeRejection as exc:
-            raise rejection(exc) from None
-
-    @app.get("/artifacts/{artifact_id}", dependencies=guarded)
-    def artifact(artifact_id: str) -> Response:
-        try:
-            payload = runtime.store.get(artifact_id)
-        except KeyError:
-            raise HTTPException(status_code=404, detail="ARTIFACT_NOT_FOUND") from None
-        except ArtifactIntegrityError:
-            raise HTTPException(status_code=409, detail="ARTIFACT_INTEGRITY_FAILED") from None
-        return Response(content=payload, media_type="application/octet-stream",
-                        headers={"X-PADOS-Artifact-SHA256": artifact_id.removeprefix("sha256:")})
-
+    _register_jobs(app, runtime, guarded)
     from pados.operability.http import install_operability
 
     install_operability(app, component="compute_node")

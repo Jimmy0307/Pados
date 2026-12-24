@@ -17,6 +17,7 @@ from uuid import UUID
 
 import typer
 
+from pados.cli.embedding import embedding_app
 from pados.compute_node.device_registry import (
     change_registry,
     load_registry,
@@ -38,6 +39,7 @@ from pados.resources.capability_profile import ModelCapabilityProfile
 from pados.resources.models import ModelCatalog, ModelRuntimeProfile
 
 model_app = typer.Typer(no_args_is_help=True, help="Local AI models: register a measurement, authorize, revoke.")
+model_app.add_typer(embedding_app, name="embedding")
 MAX_REPORT_BYTES = 4 * 1024 * 1024
 DECLARED_WARNING = ("This server does not say which weights it serves. The authorization names the address and the model name; "
                     "PADOS cannot notice when somebody serves another model under them.")

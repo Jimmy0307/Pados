@@ -12,11 +12,12 @@ import { DueMark } from "./planning-fields";
 import type { GoalProgress, Reason, Suggestion, TodayItem, TodayView } from "./planning-types";
 import { useLoad } from "./product-load";
 import { Disabled, Empty, Loading, Section } from "./product-ui";
+import { SoonScheduled } from "./schedule-view";
 import { codeText, PageTitle, WorkFailed, type Access } from "./work-ui";
 
-type TodayPageProps = Access & { onOpenGoal: OpenItem; onOpenRun: (projectId: string, loopId: string) => void; onDecisions: () => void };
+type TodayPageProps = Access & { onOpenGoal: OpenItem; onOpenRun: (projectId: string, loopId: string) => void; onDecisions: () => void; onSchedules: () => void; onOpenRequest: (projectId: string, requestId: string) => void };
 
-export function TodayPage({ auth, onSessionLost, onOpenGoal, onOpenRun, onDecisions }: TodayPageProps): ReactElement {
+export function TodayPage({ auth, onSessionLost, onOpenGoal, onOpenRun, onDecisions, onSchedules, onOpenRequest }: TodayPageProps): ReactElement {
   const t = useT();
   const allowed = hasControlAuth(auth);
   const [day, setDay] = useState(localDay);
@@ -33,6 +34,7 @@ export function TodayPage({ auth, onSessionLost, onOpenGoal, onOpenRun, onDecisi
       {view.data.truncated && <p className="work-note">{t("planning.truncated")}</p>}
       <Suggested items={view.data.suggested} {...open} />
       <Lists view={view.data} {...open} />
+      <SoonScheduled key={view.data.today} auth={auth} onSessionLost={onSessionLost} onSchedules={onSchedules} onOpenRequest={onOpenRequest} />
       <Goals goals={view.data.goals} onOpenGoal={onOpenGoal} />
     </>}
   </>;

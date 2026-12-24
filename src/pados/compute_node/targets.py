@@ -190,11 +190,12 @@ def _covered(workers: Mapping[str, WorkerSpec], registry: NodeRegistry, approved
             for key, spec in workers.items()}
 
 
-def refresh_devices(settings: Settings) -> None:
+def refresh_devices(settings: object) -> None:
     """Ask the authorized devices whose last answer is old, all at the same time.
 
-    Call it before a database transaction begins: a slow device must not hold a lock. Routing itself asks nobody."""
-    registry = _registry(settings)
+    Call it before a database transaction begins: a slow device must not hold a lock. Routing itself asks nobody.
+    A caller with settings of another kind has no list of devices (as in ``worker.device_jobs.candidates``)."""
+    registry = _registry(settings) if isinstance(settings, Settings) else None
     if registry is None:
         return
     prober = NodeProber(registry)

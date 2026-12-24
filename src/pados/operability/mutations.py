@@ -94,6 +94,15 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     ("POST", "/control/projects/{project_id}/work-requests"): _KEY,
     ("POST", "/control/work-requests/{request_id}/plan"): _STATE,
     ("POST", "/control/work-requests/{request_id}/start"): _STATE,
+    # A research campaign and its steps (pados.research_campaigns); an edit names the revision it was made on.
+    ("POST", "/control/projects/{project_id}/research"): _KEY,
+    ("POST", "/control/projects/{project_id}/research/{goal_id}/edit"): _STATE,
+    ("POST", "/control/projects/{project_id}/research/{goal_id}/steps"): _KEY,
+    # A schedule (pados.schedules); every change names the revision it was made on.
+    ("POST", "/control/projects/{project_id}/schedules"): _KEY,
+    ("POST", "/control/schedules/{schedule_id}/pause"): _STATE,
+    ("POST", "/control/schedules/{schedule_id}/resume"): _STATE,
+    ("POST", "/control/schedules/{schedule_id}/delete"): _STATE,
     # A different route under a reused key is refused by the approval-binding check (audited), never replayed.
     ("POST", "/control/work-requests/{request_id}/route"): _KEY,
     ("POST", "/control/approvals"): _KEY,

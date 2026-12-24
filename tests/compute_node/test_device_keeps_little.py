@@ -188,3 +188,17 @@ def test_after_a_new_code_the_device_is_added_again_and_an_old_approval_does_not
             device_chat(settings, _work(again, "two"), standing=old_standing).run("old approval")
         assert not again.runtime.jobs._jobs
         assert device_chat(settings, _work(again, "three")).run("new approval")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX mode bits; the Windows form is checked above")
+def test_on_posix_only_this_account_opens_the_folders_and_files(tmp_path: Path) -> None:
+    before = os.umask(0)
+    try:
+        ArtifactStore(tmp_path / "answers").put(b"an answer", media_type="text/plain", path="result")
+        (tmp_path / "open").mkdir(mode=0o777)
+        private_directory(tmp_path / "open")
+    finally:
+        os.umask(before)
+    modes = {path.name: path.stat().st_mode & 0o777 for path in tmp_path.iterdir()}
+    assert modes == {"answers": 0o700, "open": 0o700}
+    assert all(path.stat().st_mode & 0o077 == 0 for path in (tmp_path / "answers").iterdir())

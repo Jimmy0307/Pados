@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### Search by meaning
+
+- An installed PADOS can now search project knowledge by meaning, in Traditional Chinese and English:
+  `pados model embedding status | install | remove`. The engine and the model are an optional download of 344 MiB on Windows
+  (358 MiB on Linux), not part of the package. The command shows files, sizes, sources and licences and asks first. It
+  downloads only pinned files, checks their SHA-256, goes on after an interruption, and also installs from a folder.
+- The model is now `snowflake-arctic-embed-m-v2.0` (Apache-2.0) instead of an English-only one. **Existing vectors are not
+  used any more:** install the new model and choose Reindex. The Knowledge page offers it. No database migration.
+- A model that fails during a search no longer ends it with an error; the search goes on by keyword and says why. A search
+  no longer waits for a whole import that is being indexed.
+### Schedules and research
+
+- **Schedules** page: ask for the same work again at a time (once, daily, weekly, with a time zone) or when a document gets a
+  new version. A schedule only asks; every request needs its own approval and then starts by itself. At most one request of
+  a schedule waits; an unanswered one closes after the chosen hours. Migration `20261224_0027_schedules` (additive), setting
+  `PADOS_SCHEDULES_ENABLED` (default `true`). Today, Live runs and Waiting for me show scheduled requests.
+- **Research** page: a question with hypotheses, exact document versions, a step budget and stop rules. Four work kinds find
+  passages, check quotes word for word, compare hypotheses and write a report. A citation without a checked source never
+  reaches the report. Experiments are not run. See `docs/product/SCHEDULES_AND_RESEARCH.md`.
+- **Changed:** starting a request while another run of the project is unfinished answers `PROJECT_HAS_ACTIVE_RUN` (409)
+  instead of an internal error.
+
 ### Memory and Obsidian
 
 - An accepted result proposes one memory with its evidence (result, run, receipts). It is a candidate: a person confirms it. A
@@ -19,7 +41,8 @@
 
 - **Fixed:** knowledge search read only the first 24 terms of a question, so a long question lost its end; in Chinese that
   was after about 25 characters. The rarest words are used now, and a large project ranks before it cuts to 2,000
-  passages. Right section first for 12 long Chinese questions: 0.92 instead of 0.17.
+  passages. For 12 long Chinese questions the right section is now always in the first three results, and first for 0.83 of
+  them with the new model (before: 0.17). Passages with equal scores keep the same order after a new import.
 - A follow-up question in AI Chat is searched together with the question before it. Sources from the knowledge base open
   their passage, and documents of the knowledge base can be chosen as context.
 - A long or full conversation can go on in a new one with a summary by the selected local model, which you read and change
@@ -105,7 +128,8 @@
   needs.
 - **Taking back counts at once,** also for work a device already has: revoke, remove, the rule, the approval and the levels
   are read again before every send, while the device works, and before its answer is accepted.
-- Only the objective, the request and its documents go to a device; no facts, decisions, failures or memories.
+- Only the objective, the request and its documents go to a device; no facts, decisions, failures or memories. A schedule's
+  approval names the devices too; drafts of a research campaign stay on this computer.
 - A device deletes an answer when it is recorded at home, and after an hour in any case. `pados node rotate` makes a new join
   code and refuses the old one at once. Size, form and time of a device's answer and the connections to a device are limited.
 - The page of a plan and "Waiting for me" show the whole text of an approval; before, a plan was approved without it.
@@ -159,6 +183,24 @@
   port that the packs register as an entry point (`pados.knowledge_tools`). **In a source checkout, run `pip install -e .`
   again**; until then Word, Excel, CSV and scans answer `KNOWLEDGE_TOOLS_NOT_INSTALLED` and search works by keyword.
 - `pados init --browser-pairing`. A `.env` in the current directory no longer affects an installation.
+
+### MCP, skills and external runtimes
+
+- `pados mcp serve` lets Claude Code, Codex or an IDE read projects, goals, tasks, open decisions and knowledge with evidence ids,
+  and submit task drafts that a person reviews. Each program gets its own token (`pados mcp client add, list, revoke`) for named
+  projects, up to a data level (default `PUBLIC`, never `RESTRICTED`), with an end date. Every call is in the event log.
+- `pados mcp server | tool | step`: PADOS can call one tool of an MCP server that you registered. The tool is approved with its
+  exact description and schemas, each call needs its own approval in the Control Center, and the server runs in a container.
+  PADOS cannot keep a server from reading your files or using the network.
+- `pados skill`: reviewed Markdown instructions that a development factory plan may choose by digest.
+- `pados external`: turns on the REA and OpenMAIC adapters. They were tested with stand-ins only (`NOT_LIVE_VALIDATED`).
+- New page **Extensions** (擴充功能) and `GET /control/extensions`, read only. Guide: `docs/capability/MCP_SKILLS_AND_RUNTIMES.md`.
+- **Security review.** Skills with any character that draws nothing are refused (variation selectors, fillers), and the terminal
+  shows such characters escaped. MCP clients get a fixed title for an open approval, never its text. Compressed answers of MCP
+  servers and of OpenMAIC are refused. A step stops when the project's data level changed after it was proposed. Network paths in
+  a server's command are refused, and files named as `--name=file` are pinned. `mcp server enable`, `external enable` and
+  `external learn` need a person at the terminal. The browser's approval dialog says when it shows only part of the text.
+- No new dependency and no database change. Backups do not contain the new settings (`PADOS_EXTENSIONS_DIR`) yet.
 
 ### Security review fixes
 

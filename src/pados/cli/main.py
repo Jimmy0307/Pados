@@ -34,13 +34,17 @@ from pados.cli.runtime import runtime_app
 from pados.compute_node.device_registry import owner_directory
 from pados.dev_factory.cli import factory_app
 from pados.exclusive_inference.cli import exclusive_app
+from pados.external_runtimes.cli import external_app
 from pados.logging_config import configure_logging, get_logger, resolve_log_level
 from pados.operability.context import bind_context, context_from_headers
 from pados.loop import service as loop_service
 from pados.loop.schemas import LoopCreate, TaskGoalCreate, TaskPlanCreate
 from pados.memory import packet as context_packet
 from pados.memory import service as memory_service
+from pados.mcp_gateway.cli import register as register_mcp_gateway
+from pados.mcp_server.cli import mcp_app
 from pados.memory.retrieval import RetrievalRequest, search_memory
+from pados.skills.cli import skill_app
 from pados.step_driver.run_watch import cancel_run
 from pados.worker import registry as worker_registry
 
@@ -65,6 +69,10 @@ app.add_typer(exclusive_app, name="exclusive")
 app.add_typer(factory_app, name="factory")
 app.add_typer(model_app, name="model")
 app.add_typer(runtime_app, name="runtime")
+register_mcp_gateway(mcp_app)
+app.add_typer(mcp_app, name="mcp")
+app.add_typer(skill_app, name="skill")
+app.add_typer(external_app, name="external")
 
 EVENT_TYPE_HELP = "Allowed values: " + ", ".join(sorted(memory_service.VALID_EVENT_PAYLOAD_KEYS))
 
