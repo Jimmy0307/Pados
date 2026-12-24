@@ -13,6 +13,11 @@
 - **Measure and register a local model, and take an authorization away, on the Models page.** One measurement at a time, only on a
   free GPU, with progress and cancel. Authorizing stays a command of a person at a terminal; the page says why. If exactly this
   model was authorized before, the page says for how many projects and asks before it registers.
+- `pados model reset-work-list` sets a damaged list of running model work aside, once PADOS is stopped. Until then the refusal names
+  the file and this command.
+- Registering a model that was authorized before is refused when that authorization changed after the page asked, also when it is
+  for as many projects as before.
+- One memory that the local model cannot read no longer keeps the older ones of its project from being found by meaning.
 - **Changed:** `pados exclusive run` is refused with `MEASUREMENT_HOLDS_GPU` while a model is being measured. The measurement goes on.
 - **Changed:** `pados model register` refuses a report whose catalog description does not follow from its measurement.
 - The capacity list and the coding programs show words instead of the server's codes and English reasons.

@@ -15,7 +15,7 @@ import contextlib
 import re
 import shutil
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -159,14 +159,25 @@ class ModelMeasurements:
             _LOG.warning("model_measurement.not_started", error_type=type(exc).__name__)
             raise MeasurementRefused("MEASUREMENT_FAILED", 500) from None
 
+    @contextlib.contextmanager
+    def _alone(self, demand: Demand) -> Iterator[None]:
+        """The GPU for this measurement alone. A lock of the book that is not free is no other measurement."""
+        try:
+            with reservation_book(self.settings).reserve(demand, CancelToken(), wait_seconds=WAIT_SECONDS):
+                yield
+        except StoreLockTimeout as exc:
+            raise MeasurementRefused(exc.code) from None
+        except ReservationRefused as exc:
+            busy = exc.code in {QUEUE_TIMEOUT, QUEUE_FULL}
+            raise MeasurementRefused("MEASUREMENT_NEEDS_A_FREE_GPU" if busy else exc.code) from None
+
     def _run(self, provider_id: str, target: MeasurementTarget, began: Began) -> None:
         if exclusive_session_active():  # also when the session runs this very model: it belongs to the session now
             raise MeasurementRefused(EXCLUSIVE_ACTIVE)
         demand = Demand(provider_id, target.model, "MEASUREMENT", hold_seconds=MEASURE_SECONDS, exclusive=True,
                         endpoint=target.endpoint.endpoint)
         try:
-            with store_lock(self._own, timeout=1.0), \
-                    reservation_book(self.settings).reserve(demand, CancelToken(), wait_seconds=WAIT_SECONDS):
+            with store_lock(self._own, timeout=1.0), self._alone(demand):
                 self._flag.unlink(missing_ok=True)
                 self._remove_rest()
                 out = measurements_dir(self.settings) / directory_name(provider_id, target.model)
@@ -177,9 +188,6 @@ class ModelMeasurements:
                 self._finish(record, target, out)
         except StoreLockTimeout:
             raise MeasurementRefused("MEASUREMENT_ALREADY_RUNNING") from None
-        except ReservationRefused as exc:
-            busy = exc.code in {QUEUE_TIMEOUT, QUEUE_FULL}
-            raise MeasurementRefused("MEASUREMENT_NEEDS_A_FREE_GPU" if busy else exc.code) from None
 
     def _finish(self, record: dict[str, Any], target: MeasurementTarget, out: Path) -> None:
         """Always leaves a final state; only the end of the program itself can prevent that."""
@@ -228,16 +236,16 @@ class ModelMeasurements:
     # -- registering and revoking --------------------------------------------------------------------------------------
     def register(self, profile_id: str, confirmed_permission: str = "0") -> dict[str, Any]:
         """Record the finished measurement that the page offers. None is authorized here, but an authorization of exactly
-        this model from before takes effect again. ``confirmed_permission`` is what the person was told about it; without
-        the right word nothing is recorded."""
+        this model from before takes effect again. ``confirmed_permission`` names the permission the person was told about; when
+        it is another one by now, also for as many projects, nothing is recorded."""
         row = next((item for item in self._rows() if item["next"].get("profile_id") == profile_id
                     and item["next"]["step"] == REGISTER), None)
         if row is None:
             raise MeasurementRefused("MEASUREMENT_NOT_FOUND", 404)
         report = next(item for item in reports(self.settings) if item["profile_id"] == profile_id)
         try:
-            permission = earlier_permission(self.settings, report["model_ref"])
-            if permission != confirmed_permission:
+            permission, identity = earlier_permission(self.settings, report["model_ref"])
+            if identity != confirmed_permission:
                 raise MeasurementRefused("EARLIER_PERMISSION_NOT_CONFIRMED")
             profile = register_report(self.settings, Path(report["path"]).expanduser(), profile_id)
         except (ModelCommandError, CatalogStoreError) as exc:

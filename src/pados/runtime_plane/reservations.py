@@ -117,8 +117,8 @@ class ReservationBook:
         if self._exclusive() and not self._admitted(demand):
             raise ReservationRefused(EXCLUSIVE_ACTIVE)
 
-    def _load(self) -> tuple[Ticket, ...]:
-        """Every ticket whose owner still runs and whose lease has not ended."""
+    def read(self) -> tuple[Ticket, ...]:
+        """Every ticket whose owner still runs and whose lease has not ended. The caller holds the lock."""
         if not self.path.exists():
             return ()
         try:
@@ -133,7 +133,7 @@ class ReservationBook:
 
     def snapshot(self) -> tuple[Ticket, ...]:
         with store_lock(self.path):
-            return self._load()
+            return self.read()
 
     def _enqueue(self, demand: Demand) -> Ticket:
         me = psutil.Process()
@@ -142,7 +142,7 @@ class ReservationBook:
                         demand.memory_mib, demand.hold_seconds, os.getpid(), me.create_time(), now,
                         expires_at=now + self.limits.wait_seconds + LEASE_MARGIN_SECONDS, exclusive=demand.exclusive)
         with store_lock(self.path):
-            tickets = self._load()
+            tickets = self.read()
             if sum(t.state == WAITING for t in tickets) >= self.limits.queue_length:
                 raise ReservationRefused(QUEUE_FULL)
             self._save((*tickets, ticket))
@@ -171,7 +171,7 @@ class ReservationBook:
     def _try_start(self, ticket: Ticket, demand: Demand) -> Ticket | None:
         with store_lock(self.path):
             self._check_session(demand)  # under the lock, which a starting session takes as well
-            tickets = self._load()
+            tickets = self.read()
             if all(t.ticket_id != ticket.ticket_id for t in tickets):
                 raise ReservationRefused(QUEUE_TIMEOUT)
             if self._blocked(ticket, tickets, demand.free_mib):
@@ -184,13 +184,13 @@ class ReservationBook:
 
     def release(self, ticket_id: str) -> None:
         with store_lock(self.path):
-            self._save(tuple(t for t in self._load() if t.ticket_id != ticket_id))
+            self._save(tuple(t for t in self.read() if t.ticket_id != ticket_id))
 
     def claim_for_session(self, begin: Callable[[], T]) -> T:
         """Record an exclusive session with ``begin``, unless a call that holds the GPU alone is running. Under the lock in
         which every reservation starts and looks for a session: the two can not pass each other. Nothing is stopped."""
         with store_lock(self.path):
-            if any(t.exclusive and t.state == ACTIVE for t in self._load()):
+            if any(t.exclusive and t.state == ACTIVE for t in self.read()):
                 raise ReservationRefused(MEASUREMENT_HOLDS_GPU)
             return begin()
 

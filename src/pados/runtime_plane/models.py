@@ -7,6 +7,7 @@ person's decision at the terminal and has only the command.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -44,12 +45,14 @@ def reports(settings: Settings) -> list[dict[str, Any]]:
     return found
 
 
-def earlier_permission(settings: Settings, model_ref: str) -> str:
-    """For how many projects exactly this model is authorized already: a number, or ``ALL``. Such a permission takes effect
-    again with the registration. Raises ``OSError`` or ``ValueError`` for a file that cannot be read."""
+def earlier_permission(settings: Settings, model_ref: str) -> tuple[str, str]:
+    """For how many projects exactly this model is authorized already (a number, or ``ALL``), and which permission that is
+    (``0``, ``ALL``, or a digest of the projects). It takes effect again with the registration. Raises ``OSError`` or ``ValueError`` for a file that cannot be read."""
     projects = {project for node in load_registry(registry_path(settings)).nodes
                 if node.authorized and model_ref in node.allowed_models for project in node.project_ids}
-    return "ALL" if "*" in projects else str(len(projects))
+    if not projects or "*" in projects:
+        return ("ALL", "ALL") if projects else ("0", "0")
+    return str(len(projects)), hashlib.sha256("|".join(sorted(projects)).encode()).hexdigest()[:16]
 
 
 def _with_permission(settings: Settings, step: dict[str, Any], measured: list[dict[str, Any]]) -> dict[str, Any]:
@@ -57,9 +60,10 @@ def _with_permission(settings: Settings, step: dict[str, Any], measured: list[di
         return step
     ref = next(item["model_ref"] for item in measured if item["profile_id"] == step["profile_id"])
     try:
-        return {**step, "earlier_permission": earlier_permission(settings, ref)}
+        count, identity = earlier_permission(settings, ref)
+        return {**step, "earlier_permission": count, "earlier_permission_id": identity}
     except (OSError, ValueError):
-        return {**step, "earlier_permission": None}  # unknown; registering is then refused
+        return {**step, "earlier_permission": None, "earlier_permission_id": None}  # unknown; registering is then refused
 
 
 def _shown_path(path: Path) -> str:

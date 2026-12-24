@@ -87,6 +87,9 @@ Each call reserves its place before it starts, in a file that all PADOS processe
 
 - The reservation of a process that ended is released by the next caller. A measurement and Exclusive Inference Mode
   take the whole GPU.
+- If the list of running model work (`reservations.json`) is damaged, no local model work starts, because PADOS cannot tell
+  whether the GPU is free. Stop PADOS (`pados down`) and run `pados model reset-work-list`: it renames the damaged file, only
+  when no other PADOS process and no exclusive session runs.
 - A connection error is tried once more, only while no text has arrived. Repeated failures open the circuit breaker.
 - In AI Chat another model answers only if you allow it for that question, only if it is authorized for the project and its
   classification, and never from a local model to a gateway. The answer says which model failed.

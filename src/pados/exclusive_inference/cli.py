@@ -17,12 +17,15 @@ from pados.exclusive_inference.evaluate import evaluate, llama_server_call, olla
 from pados.exclusive_inference.live import LARGE, SMALL, config_file, evaluation_file, session_store
 from pados.exclusive_inference.model_files import manifest_digest, model_parts
 from pados.exclusive_inference.session import ExclusiveSession, measure, plan, recover
+from pados.runtime_plane.book_repair import MEANINGS
 from pados.runtime_plane.capacity import session_claim, session_obstacle
+from pados.runtime_plane.reservations import STORE_UNREADABLE
 
 exclusive_app = typer.Typer(no_args_is_help=True, help="Exclusive Inference Mode for one large local model.")
 _MEANINGS = {"MEASUREMENT_HOLDS_GPU": (
     "A model is being measured and holds the GPU alone. It is not stopped. Wait until it ends, or cancel it, then try again.",
-    "目前正在量測模型並獨占 GPU，系統不會中止它。請等它結束或先取消量測，然後再試。")}
+    "目前正在量測模型並獨占 GPU，系統不會中止它。請等它結束或先取消量測，然後再試。"),
+    STORE_UNREADABLE: MEANINGS[STORE_UNREADABLE]}
 ConfigOption = Annotated[Path | None, typer.Option(
     "--config", help="Exclusive inference configuration (JSON). Default: exclusive-inference/config.json in PADOS_HOME.")]
 

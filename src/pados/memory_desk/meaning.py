@@ -107,25 +107,49 @@ def state(session: Session, project_id: str, embedder: Embedder | None, asked: M
             "total": total}
 
 
+def read_some(session_of: Callable[[], AbstractContextManager[Session]], project_id: str,
+              embedder: Embedder) -> tuple[int, str | None]:
+    """Let the model read the next few texts it has not read: how many it read, and what went wrong."""
+    if reason := embedder.unavailable():
+        return 0, reason
+    with session_of() as session:
+        rows = session.execute(text(
+            f"SELECT m.id, {_TEXT}, {_HASH} FROM memory_records m LEFT JOIN {_CURRENT} WHERE e.memory_id IS NULL "
+            "AND m.project_id = CAST(:p AS uuid) ORDER BY m.created_at DESC, m.id LIMIT :n"),
+            {"m": embedder.model, "p": project_id, "n": BATCH}).all()
+    found, reason = _vectors(embedder, [row[1] for row in rows])  # no transaction is open while the model computes
+    if found:
+        with session_of() as session:
+            _store(session, embedder.model, [(rows[place][0], rows[place][2]) for place in found], list(found.values()))
+    return len(found), reason
+
+
+def _vectors(embedder: Embedder, texts: Sequence[str]) -> tuple[dict[int, tuple[float, ...]], str | None]:
+    """By place. After a batch that failed each text is tried alone: one that the model cannot read must not keep the
+    others from being found."""
+    if not texts:
+        return {}, None
+    try:
+        return dict(enumerate(embedder.embed(texts))), None
+    except ToolError as exc:
+        reason = exc.code
+    found: dict[int, tuple[float, ...]] = {}
+    for place, item in enumerate(texts if len(texts) > 1 else ()):
+        if embedder.unavailable() is not None:
+            break
+        try:
+            found[place] = embedder.embed([item])[0]
+        except ToolError as exc:
+            reason = exc.code
+    return found, reason
+
+
 def index_some(session_of: Callable[[], AbstractContextManager[Session]], project_id: str,
                embedder: Embedder | None) -> dict[str, Any]:
     """Let the model read the next few texts it has not read. The page asks again until all are done."""
     if embedder is None:
         return {"mode": "KEYWORD", "reason": NO_KNOWLEDGE, "indexed": 0, "total": 0}
-    reason = embedder.unavailable()
-    if reason is None:
-        with session_of() as session:
-            rows = session.execute(text(
-                f"SELECT m.id, {_TEXT}, {_HASH} FROM memory_records m LEFT JOIN {_CURRENT} WHERE e.memory_id IS NULL "
-                "AND m.project_id = CAST(:p AS uuid) ORDER BY m.created_at DESC, m.id LIMIT :n"),
-                {"m": embedder.model, "p": project_id, "n": BATCH}).all()
-        try:  # no transaction is open while the model computes
-            vectors = embedder.embed([row[1] for row in rows]) if rows else []
-        except ToolError as exc:
-            vectors, reason = [], exc.code
-        if vectors:
-            with session_of() as session:
-                _store(session, embedder.model, [(row[0], row[2]) for row in rows], vectors)
+    _, reason = read_some(session_of, project_id, embedder)
     with session_of() as session:
         return {**state(session, project_id, embedder), "reason": reason}
 

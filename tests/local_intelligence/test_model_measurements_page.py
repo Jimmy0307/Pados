@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from fastapi import Depends, FastAPI
@@ -17,7 +18,7 @@ from fastapi.testclient import TestClient
 
 from pados.cli.model import ModelCommandError, authorize_model
 from pados.compute_node.line_stream import CancelToken
-from pados.connectivity.storage import atomic_write_json, read_json, store_lock
+from pados.connectivity.storage import StoreLockTimeout, atomic_write_json, read_json, store_lock
 from pados.model_measurements import ollama_store
 from pados.model_measurements import service as module
 from pados.model_measurements.ollama_store import models_folder
@@ -25,7 +26,7 @@ from pados.model_measurements.routes import ROOT, register_measurement_routes
 from pados.model_measurements.service import ModelMeasurements
 from pados.runtime_plane.capacity import reservation_book
 from pados.runtime_plane.models import measurements_dir, model_rows
-from pados.runtime_plane.reservations import Demand
+from pados.runtime_plane.reservations import Demand, ReservationBook
 from fake_ollama import FakeOllama
 from test_model_measurement import world  # noqa: F401
 from test_rc2_execution_binding import make_world
@@ -110,12 +111,18 @@ def test_an_existing_authorization_file_is_not_touched_by_measuring_and_register
     catalog = Path(page.settings.model_catalog_path)
     catalog.write_bytes(catalog.read_bytes().replace(b"\r\n", b"\n") + b"\n")  # to see that a refusal writes nothing
     kept = catalog.read_bytes()
-    assert page.rows()[0]["next"]["earlier_permission"] == "1"
-    for unasked in ({"profile_id": first}, {"profile_id": first, "confirmed_permission": "2"}):
+    told = page.rows()[0]["next"]
+    assert told["earlier_permission"] == "1"
+    # The person confirmed one project; by now it is another one. The number is the same, the permission is not.
+    nodes.write_text(before.decode("utf-8").replace(PROJECT, str(uuid4())), encoding="utf-8")
+    changed = {"profile_id": first, "confirmed_permission": told["earlier_permission_id"]}
+    assert page.rows()[0]["next"]["earlier_permission"] == "1" and page.post("/register", changed).status_code == 409
+    nodes.write_bytes(before)
+    for unasked in ({"profile_id": first}, {"profile_id": first, "confirmed_permission": "0" * 16}):
         refused = page.post("/register", unasked)
         assert (refused.status_code, refused.json()["detail"]) == (409, "EARLIER_PERMISSION_NOT_CONFIRMED")
         assert catalog.read_bytes() == kept
-    again = page.post("/register", {"profile_id": first, "confirmed_permission": "1"}).json()["registered"]
+    again = page.post("/register", {"profile_id": first, "confirmed_permission": told["earlier_permission_id"]}).json()["registered"]
     assert nodes.read_bytes() == before and again["earlier_permission"] == "1"  # it still holds, and the page is told
 
 
@@ -128,7 +135,7 @@ def test_an_earlier_permission_for_every_project_and_an_unreadable_file_are_told
     nodes = Path(page.settings.compute_nodes_config)
     nodes.write_text(nodes.read_text(encoding="utf-8").replace(node.project_ids[0], "*"), encoding="utf-8")
     assert page.rows()[0]["next"]["earlier_permission"] == "ALL"
-    assert page.post("/register", {"profile_id": first, "confirmed_permission": "1"}).status_code == 409
+    assert page.post("/register", {"profile_id": first, "confirmed_permission": "0" * 16}).status_code == 409
     assert page.post("/register", {"profile_id": first, "confirmed_permission": "ALL"}).status_code == 200
     nodes.write_text("{", encoding="utf-8")
     catalog = Path(page.settings.model_catalog_path).read_bytes()
@@ -167,6 +174,15 @@ def test_it_is_refused_while_other_work_uses_the_gpu(page: Page, monkeypatch: py
     monkeypatch.setattr(module, "exclusive_session_active", lambda: True)
     assert page.post(body=BODY).json()["detail"] == "EXCLUSIVE_SESSION_ACTIVE"
     assert page.last() is None and page.runtime.requests == []
+
+
+def test_a_busy_book_is_no_other_measurement(page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
+    def locked(*_: Any, **__: Any) -> Any:
+        raise StoreLockTimeout(StoreLockTimeout.code)
+
+    monkeypatch.setattr(ReservationBook, "reserve", locked)
+    assert page.post(body=BODY).json()["detail"] == "OPERATIONAL_STORE_LOCK_TIMEOUT"
+    assert page.last() is None
 
 
 def test_one_at_a_time_alone_on_the_gpu_and_cancelled(page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
