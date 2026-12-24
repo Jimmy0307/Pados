@@ -241,7 +241,7 @@ credentials, the run's records, and the claim that what was checked and reviewed
 | Processes outlive a check or exhaust the computer | Job Object; cgroup and PID namespace | `test_no_process_outlives_its_check`, `test_memory_and_processes_are_bounded_for_the_whole_tree` |
 | A check rewrites the sources it tests | Every file of the candidate is compared after the check | `test_a_check_that_changes_the_sources_it_tests_does_not_pass` |
 | A check uses pipes, COM, devices or other processes, or writes to the registry | AppContainer | `test_windows_boundary.py` |
-| A check looks at the screen, the windows or the clipboard | A window station of its own and the limits of the Job Object (Windows, 2026-12-25; before, a check could copy the screen) | `test_a_check_sees_no_screen_no_window_and_no_clipboard_and_finds_no_way_back` |
+| A check looks at the screen, the windows or the clipboard | A desktop of its own on a window station without a screen, which it shares with other background programs of the sign-in, and the limits of the Job Object (Windows, 2026-12-25; before, a check could copy the screen) | `test_a_check_sees_no_screen_no_window_and_no_clipboard_and_finds_no_way_back` |
 | A check reads the user's part of the registry, environment variables of the account included | **Not stopped on Windows** (see the document workers below). A check has no network; what it prints is evidence of the run and goes to the agents when the check fails | OPEN (medium) |
 | An agent program's child leaves its process group | Job Object; on Linux all descendants are adopted and ended | `test_a_program_that_leaves_its_process_group_still_ends_with_the_call` |
 | Another repository or program than the approved one | Only the top directory of a repository; program paths are part of the approval | `test_a_directory_inside_another_repository_is_refused`, `test_the_approval_names_the_programs_and_a_run_uses_no_other` |
@@ -328,8 +328,8 @@ of the development factory, moved to `pados.execution.app_container`.
 | read or list the user's files, PADOS's records, another document | the access lists: a container opens only what names it | same |
 | write to the user's files or to its own program | the same; the program copies are read-only for containers | same |
 | start a program | one process in the Job Object | same |
-| see the screen, the windows or the clipboard | a window station of its own without a screen, whose clipboard is empty, and the limits of the Job Object; the station of the person refuses it (2026-12-25) | `tests/unit/test_contained_screen.py`, with a control |
-| fill the disk | the run ends above 256 MB of written data or 2000 files, checked four times a second (2026-12-25) | same |
+| see the screen, the windows or the clipboard | a desktop of its own on a window station without a screen, whose clipboard is empty and which it shares with other background programs of the sign-in, and the limits of the Job Object; the station of the person refuses it (2026-12-25) | `tests/unit/test_contained_screen.py`, with a control |
+| fill the disk | the run ends above 256 MB of written data or 2000 files, checked four times a second (2026-12-25). **Open:** data in an alternate stream of a file is not counted yet; only the time limit of the run ends that, and the space is free again after it | same |
 | leave something for the next document | each run has a container of its own, deleted with its folder; what a killed PADOS left goes at its next start | same |
 
 - A container cannot read a Python or Tesseract in a user profile. PADOS copies the program files once to `cache/contained` in
