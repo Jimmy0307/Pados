@@ -112,7 +112,7 @@ def _evidence_refs(session: Session, project: UUID, item: NewRelationship) -> li
     rows = {row[0]: str(row[1]) for row in session.execute(text(
         "SELECT e.id, m.project_document_id FROM corpus_evidence_spans e JOIN corpus_project_document_versions m "
         "ON m.document_version_id = e.document_version_id WHERE e.id = ANY(:e) AND m.project_id = :p "
-        "AND m.project_document_id = ANY(:d)"),
+        "AND m.project_document_id = ANY(:d) FOR SHARE OF m"),  # a cleanup of old versions waits, or this finds nothing
         {"e": [identity for identity in stored.values() if identity], "p": project, "d": [item.left, item.right]})}
     if any(identity not in rows for identity in stored.values()):
         raise KnowledgeError("KNOWLEDGE_NOT_FOUND")

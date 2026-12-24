@@ -218,7 +218,7 @@ def recovery_rules(run: dogfood.Run, work: Work, first_sha: str) -> None:
                status=status, states=states)
     submitted, _ = work.call("POST", f"/control/loops/{work.plan()['loop_id']}/result-candidate", {})
     results = [(item["kind"], item["where"]) for item in work.items("decisions")]
-    run.record("the_result_waits_for_the_remote_step_up", submitted == 200 and results == [("RESULT", "REMOTE_CONSOLE")],
+    run.record("the_result_waits_for_the_security_key", submitted == 200 and results == [("RESULT", "SECURITY_KEY")],
                http=submitted, waiting=results)
 
 

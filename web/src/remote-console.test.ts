@@ -3,8 +3,9 @@ import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { LocaleContext, translator } from "./i18n";
-import { RemoteClient, projectsOf, unseen, type AttentionProjection, type RemoteRun, type WorkMapProjection } from "./remote-api";
-import { ActionsView, AttentionView, JobsView, NodesView, ProjectsView, REMOTE_VIEWS, TaskAssignmentView, WorkMapView } from "./remote-console";
+import { RemoteClient, projectsOf, unseen, type AttentionProjection, type RemoteRun, type RemoteTaskProjection, type WorkMapProjection } from "./remote-api";
+import { ActionsView, AttentionView, REMOTE_VIEWS, TaskAssignmentView } from "./remote-console";
+import { JobsView, NodesView, ProjectsView, WorkMapView } from "./remote-work";
 const en = translator("en");
 const zh = translator("zh-TW");
 
@@ -17,23 +18,24 @@ function renderEn(element: ReactElement): string {
 const waiting: RemoteRun = { run_id: "run-w", project_id: "proj-a", goal: "Tighten README", bucket: "WAITING_APPROVAL",
   progress_status: "VERIFIED", semantic_commit_status: "NOT_COMMITTED", approval_ref: "appr-1" };
 const failed: RemoteRun = { run_id: "run-f", project_id: "proj-b", goal: "Fix build", bucket: "FAILED", progress_status: "FAILED" };
-const running: RemoteRun = { run_id: "run-r", project_id: "proj-a", goal: "Index docs", bucket: "RUNNING", progress_status: "WORKING" };
+const running: RemoteRun = { run_id: "run-r", project_id: "proj-a", goal: "Index docs", bucket: "RUNNING", progress_status: "WORKING", status: "RUNNING", controls: ["pause", "cancel"] };
 const view: AttentionProjection = { needs_attention: [waiting, failed], running: [running], waiting_approval: [waiting],
   failed: [failed], completed: [], projection: "PADOS_READ_MODEL_NOT_AUTHORITY" };
-const workMap: WorkMapProjection = {
-  projects: ["proj-a"],
-  tasks: [{ request_id: "req-1", task_id: "task-1", project_id: "proj-a", original_intent: "Prepare and verify the memo",
-    classification: "INTERNAL", priority: "HIGH", deadline: null, scope_version_ref: "scope:1", decomposition_status: "PENDING",
-    work_request_status: "PENDING_WORKER_ROUTER", created_at: "2026-10-05T00:00:00Z",
-    goals: [{ goal_id: "goal-1", title: "Prepare and verify the memo", objective: "Prepare and verify the memo", state: "PENDING", required_capabilities: [], dependencies: [] }],
-    assignments: [], artifacts: [], evidence: [], receipts: [] }],
-  runs: [], projection: "REBUILDABLE_PADOS_PROJECTION_NOT_AUTHORITY", semantic_authority: "PADOS_HOME_BASE",
-};
+const draft: RemoteTaskProjection = { request_id: "req-1", task_id: "task-1", project_id: "proj-a", original_intent: "Prepare and verify the memo",
+  classification: "INTERNAL", priority: "HIGH", deadline: null, created_at: "2026-10-05T00:00:00Z", stage: "DRAFT", work_kind: null,
+  run_id: null, assignments: [], artifacts: [], receipts: [] };
+const accepted: RemoteTaskProjection = { ...draft, request_id: "req-2", task_id: "task-2", stage: "RESULT_ACCEPTED", run_id: "loop:1",
+  work_kind: { id: "pados.fake.report", label: { en: "Write a report", "zh-TW": "撰寫報告" } },
+  assignments: [{ job_id: "job-1", step: "Draft the report", worker_id: "worker-7", worker_type: "OLLAMA", capability: "DOCUMENT_ANALYSIS",
+    status: "SUCCEEDED", error_code: null, queued_at: null, started_at: null, completed_at: "2026-10-05T01:00:00Z" }],
+  artifacts: [{ name: "report.md", sha256: "a".repeat(64) }, { name: null, sha256: "b".repeat(64) }], receipts: [{ receipt_id: "receipt-1" }] };
+const workMap: WorkMapProjection = { projects: ["proj-a"], project_names: { "proj-a": "Library work" }, tasks: [draft], runs: [],
+  projection: "REBUILDABLE_PADOS_PROJECTION_NOT_AUTHORITY", semantic_authority: "PADOS_HOME_BASE" };
 
 describe("remote console", () => {
-  it("has the four mobile control views", () => {
-    expect(REMOTE_VIEWS.map((v) => en(v.label))).toEqual(["Map", "Tasks", "Attention", "Actions"]);
-    expect(REMOTE_VIEWS.map((v) => zh(v.label))).toEqual(["心智圖", "任務", "待注意", "動作"]);
+  it("has the six mobile control views", () => {
+    expect(REMOTE_VIEWS.map((v) => en(v.label))).toEqual(["Map", "Tasks", "Jobs", "Projects", "Attention", "Actions"]);
+    expect(REMOTE_VIEWS.map((v) => zh(v.label))).toEqual(["心智圖", "任務", zh("remote.jobs"), zh("remote.projects"), "待注意", "動作"]);
   });
 
   it("renders the attention projection buckets", () => {
@@ -66,22 +68,55 @@ describe("remote console", () => {
     const html = renderToStaticMarkup(createElement(ActionsView, { view }));
     expect(html).toContain("核准只適用於畫面上這一個候選結果");
     expect(html).toContain("只能使用一次的證明");
-    expect(html).toContain("semantic commit NOT_COMMITTED");
+    expect(html).toContain("未記錄到專案");
     expect(html).toContain(">核准</button>");
   });
 
-  it("offers pause/cancel only for running jobs", () => {
+  it("offers pause and cancel only where the Home Base said it accepts them", () => {
     const html = renderEn(createElement(JobsView, { view, onControl: () => undefined }));
-    expect(html.match(/Cancel/g)?.length).toBe(1);
+    expect(html.match(/>Cancel</g)?.length).toBe(1);
+    expect(html.match(/>Pause</g)?.length).toBe(1);
+    const refused = { ...view, running: [{ ...running, controls: [] }] };
+    expect(renderEn(createElement(JobsView, { view: refused, onControl: () => undefined }))).not.toContain(">Cancel<");
+    const older = { ...view, running: [{ ...running, controls: undefined }] };  // no answer about it is no permission
+    expect(renderEn(createElement(JobsView, { view: older, onControl: () => undefined }))).not.toContain(">Pause<");
   });
 
-  it("groups projects and shows node health without endpoints", () => {
+  it("shows stopped and cancelled runs, project names, and that nothing is resumed from here", () => {
+    const paused: RemoteRun = { ...running, run_id: "loop:9", goal: "", bucket: "STOPPED", status: "PAUSED", controls: ["cancel"] };
+    const all = { ...view, stopped: [paused], cancelled: [{ ...failed, run_id: "loop:8", bucket: "CANCELLED" as const, status: "CANCELLED" }],
+      project_names: { "proj-a": "Library work", "proj-b": "Garden" } };
+    const html = renderEn(createElement(JobsView, { view: all, onControl: () => undefined, onProject: () => undefined }));
+    expect(html).toContain("Library work");
+    expect(html).toContain("Title kept at the home computer");
+    expect(html).toContain("Continue it in the Control Center");
+    expect(html).toContain("Cancelled");
+    expect(html).not.toMatch(/>Resume</);
+    expect(html).not.toContain("loop:9 ");
+    const one = renderEn(createElement(JobsView, { view: all, project: "proj-b" }));
+    expect(one).not.toContain("Index docs");
+    expect(one).toContain("Fix build");
+  });
+
+  it("disables the buttons while the Home Base is not reached or an action runs", () => {
+    for (const state of [{ offline: true }, { busy: true }]) {
+      const html = renderEn(createElement(JobsView, { view, onControl: () => undefined, ...state }));
+      expect(html.match(/<button[^>]*disabled=""/g)?.length).toBe(2);
+    }
+  });
+
+  it("lists every project of the actor, also one without runs, and shows node health without endpoints", () => {
     expect(projectsOf(view).map((p) => p.project_id)).toEqual(["proj-a", "proj-b"]);
     expect(renderEn(createElement(ProjectsView, { view }))).toContain("1 waiting");
+    const named = renderEn(createElement(ProjectsView, { view: { ...view, project_names: { "proj-c": "Empty one" } }, projects: ["proj-c"] }));
+    expect(named).toContain("Empty one");
     const nodes = renderEn(createElement(NodesView, { nodes: { status: "OK", model_endpoints_exposed: false,
       nodes: [{ node_id: "n1", node_name: "rtx-node", state: "ONLINE", stale: false, authorized: true }] } }));
     expect(nodes).toContain("rtx-node");
     expect(nodes).not.toContain("11434");
+    const none = renderEn(createElement(NodesView, { nodes: { status: "COMPUTE_NODES_NOT_CONFIGURED", model_endpoints_exposed: false, nodes: [] } }));
+    expect(none).toContain("Work runs on the Home Base");
+    expect(none).not.toContain("COMPUTE_NODES");
   });
 
   it("sends intent only: START_TASK body has no context or history", async () => {
@@ -95,25 +130,42 @@ describe("remote console", () => {
     expect((init.headers as Record<string, string>)["X-PADOS-Remote-Actor"]).toBe("owner");
   });
 
-  it("projects captured task lineage and labels missing assignments", () => {
-    const html = renderEn(createElement(WorkMapView, {
-      projection: workMap, selectedId: "goal-1", onSelect: () => undefined,
-    }));
+  it("shows a new task as a draft with its next step, and no line for what nobody recorded", () => {
+    const html = renderEn(createElement(WorkMapView, { projection: workMap, selectedId: "task-1", onSelect: () => undefined }));
     expect(html).toContain("PADOS WORK MAP");
     expect(html).toContain("Prepare and verify the memo");
-    expect(html).toContain("Not assigned");
-    expect(html).toContain("Not allocated");
-    expect(html).toContain("Why selected");
-    expect(html).toContain("Selection reason is not recorded");
+    expect(html).toContain("Library work");
+    expect(html).toContain("choose the kind of work");
+    for (const absent of ["Jobs</dt>", "Files made", "Receipts", "Kind of work</dt>", "Deadline"]) expect(html).not.toContain(absent);
+    expect(html).not.toMatch(/not assigned|not allocated|not recorded|none recorded/i);
   });
 
-  it("offers intent, project, priority, and optional deadline in task creation", () => {
-    const html = renderEn(createElement(TaskAssignmentView, { tasks: workMap.tasks, projects: workMap.projects, onCreate: async () => true }));
-    expect(html).toContain("Original intent");
-    expect(html).toContain("Project");
-    expect(html).toContain("Priority");
-    expect(html).toContain("Deadline");
-    expect(html).toContain("pending root goal");
+  it("shows the stored jobs, files and receipts of a task, and says when a name stays at home", () => {
+    const props = { projection: { ...workMap, tasks: [accepted] }, selectedId: "task-2", onSelect: () => undefined };
+    const html = renderEn(createElement(WorkMapView, props));
+    for (const shown of ["Result accepted", "Write a report", "Draft the report", "Local model", "worker-7", "report.md", "aaaaaaaaaaaa…", "Name kept at the home computer", "receipt-1"]) expect(html).toContain(shown);
+    const chinese = renderToStaticMarkup(createElement(WorkMapView, props));
+    for (const shown of ["結果已接受", "撰寫報告", "檔名留在家中的電腦"]) expect(chinese).toContain(shown);
+  });
+
+  it("says of a project whose level keeps its texts at home that they stay there, and shows no empty line for them", () => {
+    const names = { "proj-a": null, "proj-abcdefgh": "Open work" };
+    const closed: RemoteTaskProjection = { ...accepted, original_intent: null, artifacts: [{ name: null, sha256: "b".repeat(64) }],
+      assignments: [{ ...accepted.assignments[0], step: null }], more_not_listed: true };
+    const map = { projection: { ...workMap, project_names: names, tasks: [closed] }, selectedId: "task-2", onSelect: () => undefined };
+    const html = renderEn(createElement(WorkMapView, map));
+    for (const words of ["Words kept at the home computer", "Project proj-a… (name kept at the home computer)", "Not all listed"]) expect(html).toContain(words);
+    expect(renderToStaticMarkup(createElement(WorkMapView, map))).toContain("文字留在家中的電腦");
+    const jobs = renderEn(createElement(JobsView, { view: { ...view, project_names: names, running: [{ ...running, goal: null }] } }));
+    expect(jobs).toContain("Title kept at the home computer");
+    expect(jobs).toContain("name kept at the home computer");
+    expect(renderEn(createElement(TaskAssignmentView, { tasks: [closed], projects: ["proj-a"], names, onCreate: async () => true }))).toContain("Words kept at the home computer");
+    expect(renderEn(createElement(WorkMapView, { ...map, projection: { ...map.projection, tasks: [accepted] } }))).not.toContain("Not all listed");
+  });
+
+  it("offers intent, project, priority, and optional deadline in task creation, and says it arrives as a draft", () => {
+    const html = renderEn(createElement(TaskAssignmentView, { tasks: workMap.tasks, projects: workMap.projects, names: workMap.project_names, onCreate: async () => true }));
+    for (const shown of ["What should be done?", "Project", "Priority", "Deadline", "Library work", "arrives as a draft"]) expect(html).toContain(shown);
   });
 
   const challenge = {

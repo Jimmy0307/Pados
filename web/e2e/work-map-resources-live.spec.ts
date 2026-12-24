@@ -83,7 +83,7 @@ test.describe("live work map and resources", () => {
     const detail = page.getByTestId("work-map-detail");
     await expect(detail.getByTestId("map-detail-title")).toHaveText("重新檢查文件連結");
     await expect(detail.getByTestId("map-detail-status").locator('[data-code="COMPLETED"]').first()).toBeVisible();
-    await expect(detail.getByTestId("map-detail-blocking")).toContainText("尚未設定 Remote 主控台");
+    await expect(detail.getByTestId("map-detail-blocking")).toContainText("等待您用安全金鑰做出決定");
     await expect(detail.getByTestId("map-detail-history").locator('[data-code="COMPLETED"]').first()).toBeVisible();
 
     // Expand everything: the run's Evidence (job artifacts with SHA-256) and the ResultCandidate decision are in the map.

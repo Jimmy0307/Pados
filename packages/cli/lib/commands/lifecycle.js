@@ -91,8 +91,9 @@ async function start(ctx) {
   if (existing && services.isOwned(existing)) {
     if (!(await services.isInstance(existing))) throw new PadosError('API_NOT_ANSWERING');
     const health = await services.getJson(`${existing.endpoint}/health`);
-    return report(ctx, { status: 'ALREADY_RUNNING', pid: existing.pid, endpoint: existing.endpoint, health: health.json },
-      [`PADOS is already running (pid ${existing.pid}). UI: ${existing.endpoint}/ui/operator.html`]);
+    const ui = services.personUrl(ctx.home, existing);
+    return report(ctx, { status: 'ALREADY_RUNNING', pid: existing.pid, endpoint: existing.endpoint, ui, health: health.json },
+      [`PADOS is already running (pid ${existing.pid}). UI: ${ui}`]);
   }
   if (existing) services.clearState(ctx.home);
   let state;
@@ -103,7 +104,7 @@ async function start(ctx) {
     throw error;
   }
   fs.rmSync(path.join(layout(ctx.home).state, 'setup-unfinished'), { force: true }); // from now on a missing database is an error
-  const result = { status: 'RUNNING', pid: state.pid, endpoint: state.endpoint, ui: `${state.endpoint}/ui/operator.html`,
+  const result = { status: 'RUNNING', pid: state.pid, endpoint: state.endpoint, ui: services.personUrl(ctx.home, state),
     api_docs: `${state.endpoint}/docs`, runtime_version: state.runtime_version, logs: state.logs, recovered };
   return report(ctx, result, [
     ...(recovered ? ['An update had been interrupted. PADOS put your data back as it was before that update.'] : []),
@@ -181,6 +182,7 @@ async function status(ctx) {
     result.started_at = state.started_at;
   }
   if (owned) {
+    result.ui = services.personUrl(ctx.home, state);
     const health = await services.getJson(`${state.endpoint}/health`);
     const ready = await services.getJson(`${state.endpoint}/ready`);
     result.health = health.json;
@@ -193,7 +195,7 @@ async function status(ctx) {
     const readiness = result.ready.http_status === 200 ? 'ready' : 'not fully ready (see pados doctor)';
     write(`PADOS is running (pid ${state.pid}) at ${state.endpoint}`);
     write(`Health: ${result.health ? result.health.status : 'unreachable'}; database: ${db}; readiness: ${readiness}`);
-    write(`UI: ${state.endpoint}/ui/operator.html`);
+    write(`UI: ${result.ui}`);
   }
   return owned ? 0 : 3;
 }

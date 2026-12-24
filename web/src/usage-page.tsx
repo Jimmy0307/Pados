@@ -6,7 +6,7 @@ import { formatDate } from "./api";
 import type { Basis } from "./chat-api";
 import { amount } from "./chat-view";
 import { hasControlAuth, isOperatorAuth, type ControlAuth } from "./control-auth";
-import { useT } from "./i18n";
+import { hasMessage, useT, type Translate } from "./i18n";
 import { useLoad } from "./product-load";
 import { Completed, Disabled, Empty, Failed, Loading, Section } from "./product-ui";
 import { listPrices, priceFrom, readCapacity, readUsage, removePrice, savePrice, type Price, type UsageTotal } from "./runtime-api";
@@ -19,6 +19,12 @@ const PERIODS = [7, 30, 90];
 const gib = (mib: number) => `${(mib / 1024).toFixed(1)} GiB`;
 const count = (value: number | null) => value === null ? "—" : Number(value).toLocaleString("en-US");
 const seconds = (ms: number | null) => ms === null ? "—" : `${(Number(ms) / 1000).toFixed(1)} s`;
+
+/** What a model was asked for. A job of the worker is recorded under its capability, which has its own words. */
+function purposeText(t: Translate, purpose: string): string {
+  const key = [`usage.purpose.${purpose}`, `cap.${purpose}`].find(hasMessage);
+  return key ? t(key) : t("usage.purpose.other");
+}
 
 export function UsagePage({ auth, onSessionLost }: Access): ReactElement {
   const t = useT();
@@ -38,7 +44,7 @@ export function UsagePage({ auth, onSessionLost }: Access): ReactElement {
       <Section title={t("usage.recent")} testId="usage-recent">{!usage.data.recent.length ? <Empty messageKey="usage.empty" />
         : <div className="control-table-wrap" tabIndex={0}><table className="control-table"><thead><tr><th>{t("usage.col.when")}</th><th>{t("usage.col.model")}</th><th>{t("usage.col.purpose")}</th><th>{t("usage.col.outcome")}</th>
           <th>{t("usage.col.tokens")}</th><th>{t("usage.col.time")}</th><th>{t("usage.col.cost")}</th></tr></thead>
-          <tbody>{usage.data.recent.map((call) => <tr key={call.id}><td>{formatDate(call.recorded_at)}</td><td>{call.model_name}</td><td>{call.purpose}</td>
+          <tbody>{usage.data.recent.map((call) => <tr key={call.id}><td>{formatDate(call.recorded_at)}</td><td>{call.model_name}</td><td title={call.purpose}>{purposeText(t, call.purpose)}</td>
             <td><StatusLabel value={call.outcome} />{call.error_code && <small><ServerText value={call.error_code} /></small>}</td>
             <td>{count(call.input_tokens)} <BasisNote basis={call.input_basis} /> / {count(call.output_tokens)} <BasisNote basis={call.output_basis} /></td><td>{seconds(call.duration_ms)}</td>
             <td>{call.cost === null ? t("usage.cost.unknown") : <>{call.currency} {amount(call.cost)} <BasisNote basis={call.cost_basis} /></>}</td></tr>)}</tbody></table></div>}</Section></>}

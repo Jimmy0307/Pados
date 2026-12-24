@@ -23,7 +23,7 @@ def test_a_token_is_returned_once_and_stored_as_a_digest(tmp_path: Path) -> None
     store = ClientStore(tmp_path / "x")
     client, token = store.add("claude-code", (MINE,))
     text = (tmp_path / "x" / "mcp-clients.json").read_text(encoding="utf-8")
-    assert token not in text and token.rsplit("_", 1)[-1] not in text and client.token_sha256 in text
+    assert token not in text and token.split("_", 2)[2] not in text and client.token_sha256 in text
     assert store.authenticate(token) == client
     assert client.max_classification is DataClassification.PUBLIC and "drafts:write" not in client.scopes
     assert problem(tmp_path / "x") is None and problem(tmp_path / "x" / "mcp-clients.json") is None

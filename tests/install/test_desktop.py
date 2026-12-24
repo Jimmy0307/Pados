@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import threading
@@ -40,7 +41,8 @@ class FakeProgram(Program):
 
 CALLS: list[tuple[str, ...]] = []
 ANSWERS: dict[str, list[Any]] = {}
-UP = {"endpoint": "http://127.0.0.1:8088"}
+UP = {"endpoint": "http://127.0.0.1:8088", "ui": "http://localhost:8088/ui/operator.html"}
+ADDRESS = desktop.Address.of(UP)
 
 
 @pytest.fixture
@@ -75,7 +77,7 @@ def _go(program: Program, ask: bool = True) -> tuple[str, str | None]:
 
 
 def test_the_first_click_sets_up_and_the_next_only_starts(program: FakeProgram) -> None:
-    assert _go(program) == (UP["endpoint"], None)
+    assert _go(program) == (ADDRESS, None)
     assert [call[0] for call in CALLS] == ["init", "up"]
     assert {"--managed-database", "--create-databases", "--browser-pairing", "--yes"} <= set(CALLS[0])
     token = control_token.read(program.home())
@@ -89,7 +91,7 @@ def test_a_setup_that_was_interrupted_is_finished(program: FakeProgram) -> None:
     home = _installed(program, "a", "a")
     (home / home_marker.UNFINISHED).touch()  # PADOS has not run here yet
     ANSWERS["up"] = [DesktopError("MIGRATIONS_PENDING"), UP]
-    assert _go(program)[0] == UP["endpoint"]
+    assert _go(program)[0] == ADDRESS
     assert [call[0] for call in CALLS] == ["up", "init", "up"] and "--migrate" not in str(CALLS)
 
 
@@ -107,16 +109,16 @@ def test_a_port_that_another_program_took_is_replaced(program: FakeProgram) -> N
 def test_a_new_version_is_put_to_use_and_asks_before_a_migration(program: FakeProgram) -> None:
     _installed(program, "a", "b")
     ANSWERS["update"] = [DesktopError("MIGRATION_CONSENT_REQUIRED"), {"status": "UPDATED"}]
-    assert _go(program) == (UP["endpoint"], None)
+    assert _go(program) == (ADDRESS, None)
     assert CALLS == [("down",), ("update",), ("update", "--migrate"), ("up", "--timeout", "240")]
 
 
 def test_no_to_the_migration_and_a_failed_update_go_on_with_the_old_version(program: FakeProgram) -> None:
     _installed(program, "a", "b")
     ANSWERS["update"] = [DesktopError("MIGRATION_CONSENT_REQUIRED")]
-    assert _go(program, ask=False) == (UP["endpoint"], "UPDATE_POSTPONED")
+    assert _go(program, ask=False) == (ADDRESS, "UPDATE_POSTPONED")
     ANSWERS["update"] = [DesktopError("UPDATE_ROLLED_BACK")]
-    assert _go(program) == (UP["endpoint"], "UPDATE_ROLLED_BACK")
+    assert _go(program) == (ADDRESS, "UPDATE_ROLLED_BACK")
     ANSWERS["update"] = [DesktopError("UPDATE_NOT_UNDONE")]
     CALLS.clear()
     with pytest.raises(DesktopError, match="UPDATE_NOT_UNDONE"):
@@ -147,9 +149,26 @@ def test_the_command_gets_no_settings_that_change_what_it_loads(program: FakePro
 def test_the_pairing_code_is_behind_the_hash_and_a_refusal_opens_the_plain_page(
         program: FakeProgram, monkeypatch: pytest.MonkeyPatch) -> None:
     home = _installed(program, "a", "a")
-    assert desktop.page_address(UP["endpoint"], home) == UP["endpoint"] + desktop.PAGE  # no token yet
+    assert desktop.page_address(ADDRESS, home) == UP["ui"]  # no token yet
     control_token.rotate(home)
-    assert desktop.page_address("http://127.0.0.1:1", home) == "http://127.0.0.1:1" + desktop.PAGE  # nobody answers
+    assert desktop.page_address(desktop.Address("http://127.0.0.1:1", UP["ui"]), home) == UP["ui"]  # nobody answers
+
+
+def test_the_token_goes_to_the_number_and_the_person_to_the_name(program: FakeProgram, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[str] = []
+
+    class Opener:
+        def open(self, request: Any, timeout: float) -> io.BytesIO:
+            asked.append(request.full_url)
+            return io.BytesIO(b'{"pairing_code": "one-time"}')
+
+    home = _installed(program, "a", "a")
+    control_token.rotate(home)
+    monkeypatch.setattr(desktop.urllib.request, "build_opener", lambda *_: Opener())
+    assert desktop.page_address(ADDRESS, home) == UP["ui"] + "#pair=one-time"
+    assert asked == ["http://127.0.0.1:8088/identity/v1/pairing-codes"]
+    # Another program may hold the name: `pados` then answers with the number, and nobody is sent to the name.
+    assert desktop.Address.of({"endpoint": UP["endpoint"]}).page == UP["endpoint"] + desktop.PAGE
 
 
 def _get(address: str, host: str | None = None) -> tuple[int, str]:

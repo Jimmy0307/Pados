@@ -6,7 +6,7 @@ import { HttpError } from "./http";
 import { DEFAULT_LOCALE, englishKeys, missingTranslations, translate } from "./i18n";
 import { RequestKeys,
   canMakePlan, candidateState, failureView, isStopped, loopPhase, markdownBlocks,
-  isDraftRun, isKindRun, isModelAnswer, parseDraft, parseProbeReport, rootGoalId, stepUpState,
+  isDraftRun, isKindRun, isModelAnswer, parseDraft, parseProbeReport, rootGoalId,
 } from "./product-flow";
 
 describe("i18n", () => {
@@ -97,13 +97,6 @@ describe("evidence and states", () => {
     expect(candidateState({ verification_status: "FAILED", decision: "APPROVE" })).toBe("VERIFICATION_FAILED");
   });
 
-  it("explains the step-up readiness", () => {
-    expect(stepUpState(undefined)).toBe("remote_not_configured");
-    expect(stepUpState({ remote_console: "NOT_CONFIGURED" })).toBe("remote_not_configured");
-    expect(stepUpState({ remote_console: "CONFIGURED", presence_device: "NOT_ENROLLED" })).toBe("no_presence_device");
-    expect(stepUpState({ remote_console: "CONFIGURED", presence_device: "ENROLLED" })).toBe("ready");
-  });
-
   it("turns refusals into plain words and keeps the technical code", () => {
     const stepUp = new HttpError("SERVER_ERROR", 403, "RESULT_ACCEPTANCE_REQUIRES_STEP_UP", "req-1", false, "NO");
     expect(failureView(stepUp)).toEqual({ key: "error.RESULT_ACCEPTANCE_REQUIRES_STEP_UP", code: "RESULT_ACCEPTANCE_REQUIRES_STEP_UP", requestId: "req-1", status: 403 });
@@ -126,6 +119,17 @@ describe("markdown preview", () => {
     expect(blocks[2]).toEqual({ kind: "item", parts: [{ kind: "link", text: "壞", target: "missing.md", relative: true }] });
     expect(blocks[3]).toEqual({ kind: "code", text: "[not](a link)" });
     expect(blocks[4]).toEqual({ kind: "paragraph", parts: [{ kind: "text", text: "<script>x</script>" }] });
+  });
+
+  it("reads tables, and a backslash before a sign as that sign", () => {
+    const cell = (text: string) => text ? [{ kind: "text", text }] : [];
+    const blocks = markdownBlocks("before\n| a \\| b | c |\n| --- | :-: |\n| \\<x\\> |  |\n| --- | --- |\nafter\n| no table |");
+    expect(blocks[1]).toEqual({ kind: "table", head: [cell("a | b"), cell("c")], rows: [[cell("<x>"), cell("")], [cell("---"), cell("---")]] });
+    expect(blocks.map((block) => block.kind)).toEqual(["paragraph", "table", "paragraph"]);
+  });
+
+  it("keeps the place that a refused table names", () => {
+    expect(parseProbeReport('{"error":"TABLE_VALUE_MISSING","where":"B7","files":[]}')).toMatchObject({ error: "TABLE_VALUE_MISSING", where: "B7" });
   });
 });
 

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime
+from datetime import date
 from pathlib import PurePosixPath
 from typing import Any
 from uuid import UUID
@@ -28,6 +28,7 @@ MAX_TAGS, MAX_TAG_CHARS, MAX_NOTES, MAX_TITLE = 20, 60, 10_000, 500
 _VERSION = """
 SELECT m.id, m.ordinal, m.file_name, m.malware_scan, m.imported_by, m.imported_at, m.project_document_id,
        m.parser_version, m.warnings, v.file_size, v.content_hash,
+       EXISTS (SELECT 1 FROM corpus_project_originals o WHERE o.version_id = m.id) AS original_kept,
        (SELECT count(*) FROM corpus_pages x WHERE x.document_version_id = v.id) AS units,
        (SELECT count(*) FROM corpus_chunks c WHERE c.document_version_id = v.id) AS chunks,
        CASE WHEN m.embedded_model = :model THEN m.embedded_chunks ELSE 0 END AS embedded
@@ -44,7 +45,7 @@ def uuid_or_missing(value: str) -> UUID:
         raise KnowledgeError("KNOWLEDGE_NOT_FOUND") from None
 
 
-def iso(value: datetime | None) -> str | None:
+def iso(value: date | None) -> str | None:
     return value.isoformat() if value is not None else None
 
 
@@ -54,7 +55,7 @@ def base_name(path: str) -> str:
 
 def _digest(stored: str) -> str | None:
     """Rows of a failed operator import carry a placeholder instead of a digest."""
-    return stored[:64] if re.fullmatch(r"[0-9a-f]{64}(:[a-z]+)?", stored) else None
+    return stored[:64] if re.fullmatch(r"[0-9a-f]{64}(:[a-z]+[0-9]*)?", stored) else None
 
 
 def _version_view(row: Any) -> dict[str, Any]:
@@ -65,6 +66,7 @@ def _version_view(row: Any) -> dict[str, Any]:
             "parser_version": row["parser_version"], "text_status": "READY" if row["chunks"] else "NO_TEXT",
             "units": row["units"], "chunks": row["chunks"], "embedded_chunks": row["embedded"],
             "warnings": list(row["warnings"] or []), "malware_scan": row["malware_scan"],
+            "original_kept": row["original_kept"],
             "imported_by": row["imported_by"], "imported_at": iso(row["imported_at"])}
 
 
@@ -73,6 +75,7 @@ def _view(row: Any, versions: list[dict[str, Any]]) -> dict[str, Any]:
             "title_override": row["title_override"], "tags": list(row["tags"]), "notes": row["notes"],
             "classification": row["classification"], "status": row["status"], "created_by": row["created_by"],
             "created_at": iso(row["created_at"]), "updated_by": row["updated_by"], "updated_at": iso(row["updated_at"]),
+            "review_on": iso(row["review_on"]),
             "version_count": len(versions), "latest_version": versions[0] if versions else None}
 
 
@@ -84,14 +87,21 @@ def _versions(session: Session, project: UUID, documents: list[UUID], model: str
     return found
 
 
+def _title_patterns(words: str) -> list[str]:
+    """One ``ILIKE`` pattern for each word, in which the person's own %, _ and backslash are plain characters."""
+    return ["%" + re.sub(r"([\\%_])", r"\\\1", word) + "%" for word in words.split()[:10]]
+
+
 def list_documents(session: Session, project: UUID, *, model: str, status: str = "ACTIVE", limit: int = 50,
-                   offset: int = 0) -> dict[str, Any]:
-    values = {"p": project, "s": status, "l": limit, "o": offset}
-    rows = session.execute(text(
-        "SELECT * FROM corpus_project_documents WHERE project_id = :p AND status = :s "
-        "ORDER BY updated_at DESC, id LIMIT :l OFFSET :o"), values).mappings().all()
-    total = session.execute(text("SELECT count(*) FROM corpus_project_documents WHERE project_id = :p AND status = :s"),
-                            values).scalar_one()
+                   offset: int = 0, title: str = "", review_due: bool = False) -> dict[str, Any]:
+    """``title``: only documents whose title has every one of these words. ``review_due``: the review date has come."""
+    values = {"p": project, "s": status, "l": limit, "o": offset, "t": _title_patterns(title)}
+    where = ("FROM corpus_project_documents WHERE project_id = :p AND status = :s "
+             "AND coalesce(title_override, title) ILIKE ALL(CAST(:t AS text[]))"
+             + (" AND review_on <= current_date" if review_due else ""))
+    order = "review_on, updated_at DESC, id" if review_due else "updated_at DESC, id"
+    rows = session.execute(text(f"SELECT * {where} ORDER BY {order} LIMIT :l OFFSET :o"), values).mappings().all()
+    total = session.execute(text(f"SELECT count(*) {where}"), values).scalar_one()
     versions = _versions(session, project, [row["id"] for row in rows], model)
     return {"documents": [_view(row, versions[row["id"]]) for row in rows], "total": total, "limit": limit,
             "offset": offset}
@@ -123,14 +133,20 @@ def document(session: Session, project: UUID, document_id: UUID, *, model: str) 
     return {**_view(row, versions), "versions": versions}
 
 
+# ``Unit.source`` is stored inside the anchor column, which avoids a migration of every installation for a value that
+# belongs to the unit and is deleted with it. It never leaves the database as part of an anchor.
+SOURCE_KEY = "source_record"
+
+
 def _anchor(row: Any) -> dict[str, Any]:
-    return dict(row["anchor"]) if row["anchor"] else {"kind": "page", "page": row["page_number"]}
+    found = {key: value for key, value in (row["anchor"] or {}).items() if key != SOURCE_KEY}
+    return found or {"kind": "page", "page": row["page_number"]}
 
 
 def unit(session: Session, project: UUID, document_id: UUID, ordinal: int, number: int) -> dict[str, Any]:
     """One unit (page, line range, cells, ...) of one version, with its evidence spans and the neighbours' numbers."""
     row = session.execute(text(
-        "SELECT x.id, m.id AS membership, x.page_number, x.section, x.normalized_text, x.anchor, m.ordinal, v.page_count "
+        "SELECT x.id, m.id AS membership, x.page_number, x.section, x.normalized_text, x.anchor - 'source_record' AS anchor, m.ordinal, v.page_count "
         "FROM corpus_project_document_versions m JOIN corpus_document_versions v ON v.id = m.document_version_id "
         "JOIN corpus_pages x ON x.document_version_id = v.id "
         "WHERE m.project_id = :p AND m.project_document_id = :d AND m.ordinal = :o AND x.page_number = :n"),
@@ -150,8 +166,9 @@ def evidence(session: Session, project: UUID, evidence_id: UUID) -> dict[str, An
     """A quotation with everything needed to find it again. Evidence of an older version stays valid."""
     stored = stored_evidence(session, project, evidence_id)
     row = session.execute(text(
-        "SELECT e.char_start, e.char_end, x.normalized_text, x.anchor, x.page_number, x.section, m.ordinal, "
+        "SELECT e.char_start, e.char_end, x.normalized_text, x.anchor - 'source_record' AS anchor, x.page_number, x.section, m.ordinal, "
         "m.file_name, a.id AS document_id, a.classification, coalesce(a.title_override, a.title) AS title, "
+        "EXISTS (SELECT 1 FROM corpus_project_originals o WHERE o.version_id = m.id) AS original_kept, "
         "v.content_hash, (SELECT max(ordinal) FROM corpus_project_document_versions n "
         " WHERE n.project_document_id = a.id) AS latest "
         "FROM corpus_evidence_spans e "
@@ -165,7 +182,7 @@ def evidence(session: Session, project: UUID, evidence_id: UUID) -> dict[str, An
     anchor = _anchor(row)
     return {"id": str(evidence_id), "document_id": str(row["document_id"]), "title": row["title"],
             "classification": row["classification"], "version": row["ordinal"],
-            "is_latest_version": row["ordinal"] == row["latest"], "file_name": base_name(row["file_name"]),
+            "original_kept": row["original_kept"], "is_latest_version": row["ordinal"] == row["latest"], "file_name": base_name(row["file_name"]),
             "content_hash": _digest(row["content_hash"]), "unit": row["page_number"], "section": row["section"],
             "anchor": anchor, "anchor_label": anchor_label(anchor), "start": row["char_start"], "end": row["char_end"],
             "quote": row["normalized_text"][row["char_start"]:row["char_end"]], "text": row["normalized_text"]}
@@ -226,6 +243,13 @@ def update_metadata(session: Session, project: UUID, document_id: UUID, *, title
         "updated_at = now(), updated_by = :a WHERE id = :d"),
         {"t": _clean(title or "", MAX_TITLE) or None, "g": json.dumps(unique), "n": _clean(notes, MAX_NOTES),
          "s": "ARCHIVED" if archived else "ACTIVE", "a": actor, "d": document_id})
+
+
+def set_review(session: Session, project: UUID, document_id: UUID, review_on: date | None, *, actor: str) -> None:
+    """When a person wants to look at this document again, or never. Nothing happens on that day by itself."""
+    association(session, project, document_id, lock=True)
+    session.execute(text("UPDATE corpus_project_documents SET review_on = :r, updated_at = now(), updated_by = :a "
+                         "WHERE id = :d"), {"r": review_on, "a": actor, "d": document_id})
 
 
 def set_classification(session: Session, project: UUID, document_id: UUID, level: DataClassification, *,

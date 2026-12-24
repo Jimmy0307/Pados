@@ -196,7 +196,7 @@ def fuse(keyword: Sequence[Hit], dense: Sequence[Hit]) -> list[tuple[UUID, float
 
 def _details(session: Session, scope: dict[str, Any], chunks: Sequence[UUID]) -> dict[UUID, Any]:
     rows = session.execute(text(
-        _READABLE + "SELECT c.id AS chunk, e.id AS evidence, r.membership, e.char_start, e.char_end, x.normalized_text, x.anchor, "
+        _READABLE + "SELECT c.id AS chunk, e.id AS evidence, r.membership, e.char_start, e.char_end, x.normalized_text, x.anchor - 'source_record' AS anchor, "
         "x.page_number, x.section, r.ordinal, r.file_name, a.id AS document, a.classification, "
         "coalesce(a.title_override, a.title) AS title FROM corpus_chunks c "
         "JOIN readable r USING (document_version_id) JOIN corpus_project_documents a ON a.id = r.project_document_id "

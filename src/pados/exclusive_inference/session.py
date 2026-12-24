@@ -240,7 +240,8 @@ class ExclusiveSession:
         if len(state.model_ids) != 1:
             raise ExclusiveError("RUNTIME_SERVES_ANOTHER_MODEL")
         self.receipt["context_tokens"] = state.context_window
-        return control.Served(endpoint, state.model_ids[0], self.config.runtime.model, state.context_window)
+        return control.Served(endpoint, state.model_ids[0], self.config.runtime.model, state.context_window,
+                              self.config.runtime.projector)
 
     def _finish(self, exc: BaseException | None) -> None:
         assert self._state is not None

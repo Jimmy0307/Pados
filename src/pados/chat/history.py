@@ -45,7 +45,10 @@ def turns_of(messages: list[dict[str, Any]], before: str | None = None) -> list[
 
 def _turn(question: str, answer: Mapping[str, Any]) -> Turn:
     context = answer.get("context") or {}
-    return Turn(question, answer["content"], context.get("classification"), tuple(context.get("sources") or ()))
+    # An answer about a picture can repeat what it showed, so the picture counts as a source of it.
+    pictures = tuple({"document": item["name"], "sha256": item["source_sha256"]} for item in context.get("pictures") or ())
+    return Turn(question, answer["content"], context.get("classification"),
+                (*(context.get("sources") or ()), *pictures))
 
 
 def sendable(turns: list[Turn], source: ContextSource, project_id: str,

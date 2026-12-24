@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState, type FormEvent, type KeyboardEvent, type 
 import type { ChatModel, ContextMode, ModelChoice } from "./chat-api";
 import { reasonKey } from "./chat-view";
 import type { Task } from "./ai-options-api";
+import { PictureTray, type PictureDesk } from "./chat-pictures";
 import type { ControlAuth } from "./control-auth";
 import { HttpError } from "./http";
 import { useT } from "./i18n";
@@ -12,10 +13,11 @@ import { listDocuments as listKnowledge, type KnowledgeDocument } from "./knowle
 import { ModelAdvice } from "./model-advice";
 import { listDocuments } from "./product-api";
 import { useLoad } from "./product-load";
+import { statusText } from "./status-label";
 import { Blocked, Empty, Failed, Loading } from "./product-ui";
 
-export type Ask = { question: string; choice: ModelChoice };
-export type CloudAsk = { question: string; mode: ContextMode; documents: string[]; knowledge_documents: string[]; task: Task };
+export type Ask = { question: string; pictures: string[]; choice: ModelChoice };
+export type CloudAsk = { question: string; pictures: string[]; mode: ContextMode; documents: string[]; knowledge_documents: string[]; task: Task };
 const MODES: ContextMode[] = ["SEARCH", "SELECTED", "OFF"];
 const MAX_DOCUMENTS = 20;
 const QUESTION_MAX = 16_000;
@@ -24,10 +26,10 @@ const keyOf = (model: ChatModel) => `${model.provider_id}|${model.model_ref}`;
 export type ChatFormProps = {
   auth: ControlAuth; projectId: string; classification: string; models: ChatModel[]; busy: boolean; blocked: boolean;
   onSend: (ask: Ask) => Promise<boolean>; onChoice: (choice: ModelChoice | null, changed: boolean) => void; onOpenModels: () => void;
-  onCloud: (ask: CloudAsk) => void;
+  onCloud: (ask: CloudAsk) => void; pictures: PictureDesk; usedPictures: string[]; onChecked: () => void;
 };
 
-export function ChatForm({ auth, projectId, classification, models, busy, blocked, onSend, onChoice, onOpenModels, onCloud }: ChatFormProps): ReactElement {
+export function ChatForm({ auth, projectId, classification, models, busy, blocked, onSend, onChoice, onOpenModels, onCloud, pictures, usedPictures, onChecked }: ChatFormProps): ReactElement {
   const t = useT();
   const usable = models.filter((item) => item.usable);
   const [picked, setPicked] = useState("");
@@ -45,11 +47,13 @@ export function ChatForm({ auth, projectId, classification, models, busy, blocke
   if (!usable.length) {
     return <><Blocked message={t("chat.model.none")} next={t("chat.model.none.next")}><button className="control-button" type="button" onClick={onOpenModels}>{t("chat.model.open")}</button></Blocked><Unusable models={models} /></>;
   }
-  const typed = !busy && !blocked && question.trim().length > 0 && (mode !== "SELECTED" || documents.length + knowledge.length > 0);
-  const ready = typed && choice !== null;
+  const typed = !busy && !blocked && !pictures.busy && question.trim().length > 0 && (mode !== "SELECTED" || documents.length + knowledge.length > 0);
+  const ready = typed && choice !== null && (!pictures.chosen.length || model?.pictures?.supported === true);
   async function submit(event?: FormEvent): Promise<void> {
     event?.preventDefault();
-    if (ready && choice && await onSend({ question: question.trim(), choice })) setQuestion((now) => now === question ? "" : now); // what was typed meanwhile stays
+    if (!ready || !choice || !await onSend({ question: question.trim(), pictures: pictures.chosen, choice })) return;
+    setQuestion((now) => now === question ? "" : now); // what was typed meanwhile stays
+    pictures.clear();
   }
   function onKey(event: KeyboardEvent): void {
     if (event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) void submit();
@@ -58,13 +62,15 @@ export function ChatForm({ auth, projectId, classification, models, busy, blocke
     <label className="chat-field">{t("chat.question")}<textarea className="control-input" name="question" rows={3} maxLength={QUESTION_MAX} placeholder={t("chat.question.placeholder")}
       value={question} onKeyDown={onKey} onChange={(event) => setQuestion(event.target.value)} /></label>
     <div className="product-actions"><button className="control-button product-primary" type="submit" disabled={!ready}>{t(busy ? "chat.sending" : "chat.send")}</button>
-      <button className="control-button" type="button" disabled={!typed} onClick={() => onCloud({ question: question.trim(), mode, documents: mode === "SELECTED" ? documents : [],
+      <button className="control-button" type="button" disabled={!typed} onClick={() => onCloud({ question: question.trim(), pictures: pictures.chosen, mode, documents: mode === "SELECTED" ? documents : [],
         knowledge_documents: mode === "SELECTED" ? knowledge : [], task })}>{t("cloud.open")}</button></div>
+    <PictureTray auth={auth} projectId={projectId} desk={pictures} used={usedPictures} model={model} blocked={busy || blocked} onChecked={onChecked} />
     <div className="provider-form" onChange={() => setChanged(true)}>
       <label>{t("chat.model")}<select className="control-input" name="chat-model" value={model ? keyOf(model) : ""} onChange={(event) => setPicked(event.target.value)}>
         {!model && <option value="">{t("chat.model.choose")}</option>}
         {usable.map((item) => <option key={keyOf(item)} value={keyOf(item)}>{item.model} · {item.provider_name}</option>)}</select>
         {model && <small>{t(model.measured ? "chat.model.measured" : "chat.model.gateway")}</small>}
+        {model && <small>{t(model.pictures?.supported ? "picture.sight.yes" : model.pictures?.supported === false ? "picture.sight.no" : "picture.sight.unknown")}</small>}
         {model?.streaming === false && <small>{t("chat.model.wholeAnswer")}</small>}</label>
       <label>{t("chat.context")}<select className="control-input" name="chat-context" value={mode} onChange={(event) => setMode(event.target.value as ContextMode)}>
         {MODES.map((item) => <option key={item} value={item}>{t(`chat.context.${item}`)}</option>)}</select>
@@ -109,7 +115,7 @@ function KnowledgePicker({ auth, projectId, chosen, onChange }: { auth: ControlA
   return <fieldset className="chat-documents" data-testid="chat-knowledge-documents"><legend>{t("chat.context.chooseKnowledge")}</legend>
     {documents.map((item) => { const on = chosen.includes(item.id);
       return <label className="chat-check" key={item.id}><input type="checkbox" checked={on} disabled={!on && chosen.length >= MAX_DOCUMENTS}
-        onChange={() => onChange(on ? chosen.filter((id) => id !== item.id) : [...chosen, item.id])} /> {item.title}{file(item)} · {item.classification}</label>; })}
+        onChange={() => onChange(on ? chosen.filter((id) => id !== item.id) : [...chosen, item.id])} /> {item.title}{file(item)} · {statusText(t, item.classification)}</label>; })}
     {documents.length < total && <button className="control-button" type="button" onClick={() => setPages((now) => now + 1)}>{t("chat.context.more", { shown: documents.length, total })}</button>}</fieldset>;
 }
 

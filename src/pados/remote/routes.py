@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.cors import CORSMiddleware
 
 from pados import __version__
+from pados.acceptance_keys.service import KeyService
 from pados.config import Settings
 from pados.identity.audit import AuditEvent, EventType, IdentityAudit
 from pados.identity.errors import IdentityError
@@ -24,7 +25,6 @@ from pados.operability.context import REQUEST_ID_HEADER
 from pados.operability.resilience import DEADLINE_HEADER
 from pados.remote.auth import RemoteSession, authorize_project
 from pados.remote.deployment import RemoteDeploymentCheck, listener_attestation, listener_violation
-from pados.remote.enrolment import EnrolmentError, PendingEnrolments
 from pados.remote.health import remote_readiness
 from pados.remote.intent import RemoteIntentError
 from pados.remote.service import RemoteOperationsService
@@ -60,18 +60,21 @@ async def bounded_body(request: Request) -> bytes:
     return bytes(body)
 
 
+_CONTROLS = frozenset({"PAUSE", "RESUME", "CANCEL"})
+
+
 def register_remote_routes(
     app: FastAPI,
     settings: Settings,
     *,
     service: RemoteOperationsService | None,
     deployment: RemoteDeploymentCheck,
-    nodes: Callable[[], dict[str, Any]],
+    nodes: Callable[[frozenset[str]], dict[str, Any]],
     connectivity: Callable[[], dict[str, Any]] | None = None,
     allowed_origins: tuple[str, ...] = (),
     audit: IdentityAudit | None = None,
-    pending: PendingEnrolments | None = None,
     budget: SignInBudget | None = None,
+    keys: KeyService | None = None,
 ) -> None:
     sign_ins = budget or SignInBudget()
 
@@ -143,10 +146,11 @@ def register_remote_routes(
     async def dispatch(svc: RemoteOperationsService, session: RemoteSession, body: dict[str, Any]) -> dict[str, Any]:
         try:
             return await svc.submit(session, body)
-        except RemoteIntentError as exc:
-            raise HTTPException(status_code=422, detail=exc.code) from exc
-        except PermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except (RemoteIntentError, PermissionError) as exc:
+            if str(body.get("intent_type")) in _CONTROLS:
+                note_refusal(EventType.REMOTE_JOB_CONTROL, str(getattr(exc, "code", exc)), session.actor.actor_id)
+            raise HTTPException(status_code=422 if isinstance(exc, RemoteIntentError) else 403,
+                                detail=str(getattr(exc, "code", exc))) from exc
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=getattr(exc, "code", str(exc))) from exc
 
@@ -208,7 +212,7 @@ def register_remote_routes(
         challenge = step_up.enrollment_challenge(session.actor.actor_id)  # server-held, single-use
         return {"public_key": step_up.verifier.registration_options(
             challenge, actor_id=session.actor.actor_id, user_handle=user_handle_for(session.actor.actor_id)),
-            "enrollment": "PENDING_UNTIL_CONFIRMED_AT_THE_TERMINAL"}
+            "enrollment": "DESCRIPTOR_ONLY_OPERATOR_MUST_ADD_TO_REMOTE_CONFIG"}
 
     @app.post(f"{PREFIX}/presence/enrollment-descriptor")
     def enrollment_descriptor(body: dict[str, Any], actor: Actor = None, credential: Credential = None) -> dict[str, Any]:
@@ -228,13 +232,17 @@ def register_remote_routes(
             note_refusal(EventType.ENROLLMENT_DESCRIBED, exc.code, session.actor.actor_id)
             raise HTTPException(status_code=403 if isinstance(exc, StepUpError) else 422, detail=exc.code) from exc
         note_grant(EventType.ENROLLMENT_DESCRIBED, session.actor.actor_id)
-        # Remembered, not enrolled: only ``pados remote confirm`` at the terminal changes who may approve.
+        return {"actor_id": session.actor.actor_id, "descriptor": descriptor,
+                **waiting_key(descriptor, step_up.verifier.rp_id, session.actor.actor_id)}
+
+    def waiting_key(descriptor: dict[str, Any], rp_id: str, actor: str) -> dict[str, Any]:
+        """The same key in the shared registry: it counts after `pados key confirm` at a terminal of this computer."""
+        if keys is None:
+            return {}
         try:
-            waiting = pending.add(session.actor.actor_id, descriptor) if pending else {}
-        except (EnrolmentError, OSError) as exc:
-            code = exc.code if isinstance(exc, EnrolmentError) else "PENDING_ENROLMENT_NOT_SAVED"
-            raise HTTPException(status_code=503, detail=code) from exc
-        return {"actor_id": session.actor.actor_id, "descriptor": descriptor, **waiting}
+            return {"key": keys.hold(descriptor, rp_id=rp_id, actor_id=actor, place=f"REMOTE:{actor}"[:64], surface="REMOTE")}
+        except IdentityError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc
 
     def control_route(action: str) -> Callable[..., Any]:
         async def handler(
@@ -280,13 +288,14 @@ def register_remote_routes(
     @app.get(f"{PREFIX}/mission-control")
     def mission_control(actor: Actor = None, credential: Credential = None) -> dict[str, Any]:
         svc, session = session_for(actor, credential)
-        return {**svc.attention(session), "nodes": nodes()}
+        return {**svc.attention(session), "nodes": nodes(session.actor.projects)}
 
     @app.get(f"{PREFIX}/jobs")
     def jobs(actor: Actor = None, credential: Credential = None) -> dict[str, Any]:
         svc, session = session_for(actor, credential)
         view = svc.attention(session)
-        return {"jobs": view["running"] + view["waiting_approval"] + view["failed"] + view["completed"]}
+        return {"jobs": [row for name in ("running", "waiting_approval", "stopped", "failed", "completed", "cancelled")
+                         for row in view[name]]}
 
     @app.get(f"{PREFIX}/jobs/{{run_id}}")
     def job_detail(run_id: str, actor: Actor = None, credential: Credential = None) -> dict[str, Any]:
@@ -342,15 +351,15 @@ def register_remote_routes(
     @app.get(f"{PREFIX}/uploads/{{staged_id}}")
     def upload_status(staged_id: str, actor: Actor = None, credential: Credential = None) -> dict[str, Any]:
         svc, session = session_for(actor, credential)
-        record = svc.staging.get(staged_id)
-        if record is None or record["project_id"] not in session.actor.projects:
+        record = svc.upload(session, staged_id)
+        if record is None:
             raise HTTPException(status_code=404, detail="STAGED_FILE_NOT_FOUND")
-        return {**record, "integrity_verified": svc.staging.verify(staged_id)}
+        return record
 
     @app.get(f"{PREFIX}/nodes")
     def node_status(actor: Actor = None, credential: Credential = None) -> dict[str, Any]:
-        session_for(actor, credential)
-        return nodes()
+        _svc, session = session_for(actor, credential)
+        return nodes(session.actor.projects)
 
     @app.get(f"{PREFIX}/home-base")
     def home_base(actor: Actor = None, credential: Credential = None) -> dict[str, Any]:

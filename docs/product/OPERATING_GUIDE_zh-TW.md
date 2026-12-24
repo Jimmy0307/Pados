@@ -24,7 +24,7 @@ Microsoft Entra ID / Google 單一登入與企業 AI 閘道都是 **NOT_LIVE_VAL
 
 三條不變的規則，貫穿整本手冊：
 
-- **執行完成 ≠ 接受結果**（Execution Complete ≠ Semantic Acceptance）。只有您在 Remote 主控台以新的 WebAuthn step-up
+- **執行完成 ≠ 接受結果**（Execution Complete ≠ Semantic Acceptance）。只有您以自己的安全金鑰完成新的 WebAuthn step-up
   做出決策，結果才會被接受。
 - **可連線 ≠ 可用於受治理的工作**。模型有回應只代表「已連線」。
 - **配對的瀏覽器權限比 control token 小**。它可以做日常工作，但不能接受結果，也不能改管理層級的設定。
@@ -225,31 +225,59 @@ PADOS 會在核准的工作區（`.env` 的 `PADOS_PRODUCT_WORKSPACE_ROOT`，`pa
 
 ---
 
-## 8. 提交候選結果與 WebAuthn 決策
+## 8. 提交候選結果，用安全金鑰接受
 
-TaskLoop 為 COMPLETED 時，按 **提交候選結果**。**ResultCandidate 候選結果** 顯示 **驗證 PASSED**、狀態
-**WAITING_APPROVAL**，與 **等待您以 WebAuthn step-up 做出決策**：
+TaskLoop 為 COMPLETED 時，按 **提交候選結果**。**ResultCandidate 候選結果** 顯示 **驗證 PASSED**。執行完成不等於接受
+（Execution Complete ≠ Semantic Acceptance）：只有您用自己的金鑰簽署，結果才算被接受。
 
-> 執行完成不等於接受（Execution Complete ≠ Semantic Acceptance）。只有您能接受這個結果：請在 Remote 主控台以您的裝置
-> 完成新的 WebAuthn step-up。
+**第一次：註冊金鑰（Windows Hello、passkey 或 USB 安全金鑰）**
 
-![候選結果等待 WebAuthn 決策](screenshots/04-candidate-waiting-for-step-up.png)
+1. 用 `http://localhost:<port>/ui/operator.html` 開啟 Control Center（`pados up` 會印出網址）。用 `127.0.0.1` 開啟時，
+   瀏覽器不提供金鑰；頁面會說明原因並附上連結。換到 localhost 後需要再配對一次。
+2. **這個瀏覽器與裝置** → **安全金鑰** → **註冊金鑰**，依瀏覽器的提示操作。
+3. 頁面顯示一行指令與一組代碼。在這台電腦的終端機執行 `pados key confirm key_…`，輸入代碼。10 分鐘內有效；
+   代碼只顯示一次，重新載入頁面後請捨棄並重新註冊。這一步只用於第一把金鑰。
 
-按 **開啟 Remote 主控台** 做決策，回來後按 **重新整理決策狀態**。Control Center 沒有「接受」按鈕：配對的瀏覽器與
-control token 都不能接受結果（`RESULT_ACCEPTANCE_REQUIRES_STEP_UP`）。
+**再加一把金鑰：** 同樣先註冊，再按 **用我已有的金鑰核准**；終端機不接受第二把。所有金鑰都遺失時，執行 `pados key reset`
+（會撤銷所有金鑰），再重新註冊第一把。看到不是您建立的等待中金鑰時，請捨棄它，撤銷已配對的瀏覽器，再重新配對。
+改名或撤銷可以使用的金鑰時，瀏覽器會要求您使用其中一把；金鑰不在手邊時，請在終端機執行 `pados key revoke 金鑰代號`。
 
-**尚未設定 Remote 主控台或沒有已註冊裝置時：**
+**限制：** 這能防止網頁、被竊的瀏覽器連線，以及只有 control token 的程式。它不能防止已經用您的帳號執行的程式。
 
-| 頁面顯示 | 意義與下一步 |
+**之後每一次：** 在 **待我決定** 或執行頁面先看結果，再按 **用我的金鑰接受** 或 **用我的金鑰拒絕**。
+
+| 頁面顯示的狀況 | 下一步 |
 | --- | --- |
-| 這台電腦尚未設定 Remote 主控台，因此還無法做出決策。結果會持續等待，不會遺失。 | 設定 `PADOS_REMOTE_CONFIG`（含此專案的核准者）並重新啟動 `pados serve`，見 [../remote/REMOTE_OPERATIONS_V1.md](../remote/REMOTE_OPERATIONS_V1.md)。 |
-| 此專案的核准者尚未註冊 WebAuthn 裝置。結果會持續等待。 | 在 Remote 主控台（Presence）註冊裝置，把它加入 Remote 設定中的核准者，再做決策。 |
+| 尚未註冊金鑰 | 按連結前往 **這個瀏覽器與裝置** |
+| 金鑰等待您確認 | 在終端機執行頁面上的指令 |
+| 這個網址不能使用金鑰 | 按連結改用 `http://localhost:<port>` |
+| 結果已改變 | 重新整理，再看一次結果 |
 
-候選結果會一直是 PENDING，直到有人以 step-up 做出決策；不會因為等待而被接受或遺失。
+配對的瀏覽器本身與 control token 都不能接受結果（`RESULT_ACCEPTANCE_REQUIRES_STEP_UP`）。候選結果會一直等待，
+不會因為時間經過而被接受或遺失。撤銷與更換金鑰見 [ACCEPTANCE_KEYS.md](../identity/ACCEPTANCE_KEYS.md)。
 
-證據：E2E 步驟 `result_candidate_waits_for_approval`、`step_up_cannot_be_bypassed_by_session`（核准仍為 PENDING）。
-**LIVE。** 真正以 WebAuthn step-up 接受並經單一 CAS 提交（ScopeVersion 0 → 1）由 `local_dogfood_e2e.py` 驗證，
-使用的是軟體驗證器（**SYNTHETIC** 裝置，非手機或硬體金鑰）。「沒有已註冊裝置」這個狀態只有單元測試（**SYNTHETIC**）。
+證據：`scripts/dogfood/accept_e2e.py` 從空的安裝執行到第二次接受。使用的是軟體驗證器（**SYNTHETIC** 裝置）；真正的
+Windows Hello 與實體金鑰為 **NOT_LIVE_VALIDATED**。
+
+---
+
+### 從手機送出任務，並追蹤到接受結果
+
+1. 在 Remote 主控台的 **任務**，用自己的話寫下工作，選專案、優先順序與期限，按 **建立任務**。它會以 **草稿** 送達，還不能執行。
+2. 在家中電腦的控制中心開啟 **待我決定**，找到「手機送來的任務」，按 **選擇工作類型**，再選類型與輸入。不需要的任務可按 **擱置**。
+3. 之後和一般工作需求相同：核准、執行、提交候選結果。手機的 **心智圖** 會顯示目前階段、下一步、工作、檔名與收據。
+4. 結果提交後，在手機的 **動作** 以已註冊的裝置接受或退回。
+
+**執行** 頁可以暫停或取消執行（需要 Remote 設定中的 `may_control_jobs`）。手機不能繼續已停止的執行，請在家中的電腦繼續。
+若沒有收到回覆，頁面會說明「可能已套用，也可能沒有」，重新連線後顯示 Home Base 目前的狀態；不會自動重送。
+取消也會結束正在執行的步驟；暫停要等步驟結束，若等不到，頁面會說明目前無法暫停。
+
+**哪些專案可以從手機收到任務，只由 Remote 設定中該使用者的 `projects` 清單決定。** 列在清單中的專案都會接受任務，請只列出手機需要的專案。
+設定在伺服器啟動時讀取，修改後請重新啟動 `pados serve`。
+
+機密等級高於 INTERNAL 的專案，專案名稱、送出的文字、標題、步驟名稱、檔名與通知內容都留在家中的電腦；手機只顯示編號、狀態、時間與雜湊值。
+目前的等級與建立工作當時的等級都要符合。每位使用者在每個專案最多有 20 個未處理的草稿，超過時請先補齊或擱置。此限制之前的舊草稿仍在清單中，但不計入。
+手機寫的文字在控制中心以引文顯示，並標明是誰在手機上撰寫；後續的核准內容也有同樣的標示。
 
 ---
 
@@ -263,7 +291,7 @@ control token 都不能接受結果（`RESULT_ACCEPTANCE_REQUIRES_STEP_UP`）。
 
 - **心智圖**／**清單** 兩種檢視；**全部展開**、**收合**、**重新整理**、**尋找任務**；
 - 點節點，右側 **詳細資料** 顯示 **狀態**、**阻塞原因**、**下一步**、**相依於**、**執行歷史**；
-- **從這裡提出工作需求** 走一般的工作需求與核准流程；**開啟這次執行**；**在 Remote 主控台決策**。
+- **從這裡提出工作需求** 走一般的工作需求與核准流程；**開啟這次執行**；**前往決策**（開啟 **待我決定**）。
 
 ![工作心智圖](screenshots/05-work-map-mindmap.png)
 
@@ -330,6 +358,23 @@ RESTRICTED 絕不送出，預設不執行（只做健康檢查與模型探索）
 逐步驗收，**驗收時不要送出任何內部文件**。
 
 ---
+
+### 10.3 圖片與下載模型
+
+**模型管理** 頁面的「這台電腦上的圖片與下載功能」清單會說明這台電腦目前能做哪些事，不能做的原因是什麼。
+
+- **下載模型**：在終端機執行 `pados model pull qwen3-vl:2b-instruct`，或給一個 GGUF 檔案的 https 網址與 `--sha256`。PADOS 先顯示
+  大小、授權條款、摘要值與磁碟空間，您輸入畫面上的六個字元後才開始。Ctrl+C 停止，同一個命令會從中斷處繼續。
+  用控制權杖登入時，頁面上也能下載；已配對的瀏覽器只會看到進度與命令。
+- **下載完成 ≠ 可以使用**：仍然要測量、登錄與授權，和其他模型一樣。
+- **在 AI 對話附加圖片**：只有已知能看圖片的模型才行。支援 PNG 與 JPEG，每個問題最多 4 張。拍攝地點、相機、作者等資料在儲存前就會移除。
+  圖片只隨這個問題送出一次；雲端模型同樣要先經過您的同意。圖片裡的文字只是資料，不會讓 PADOS 做任何事，但可能誤導模型的回答。
+- **用本機模型描述或讀取圖片**：新增工作需求時選這一種，再選專案資料夾裡的圖片。核准後圖片若有變動，步驟會停止。
+  結果是草稿，不能當作成果接受。
+- **產生圖片**：PADOS 沒有內建模型。需要這台電腦上有支援 `/v1/images/generations` 的伺服器，並在 **AI 模型與連線** 登錄。
+  產生的圖片會標示由模型產生。目前只用模擬伺服器測試過。
+
+細節與限制見 [`AI_RUNTIME_AND_CHAT.md`](../local-intelligence/AI_RUNTIME_AND_CHAT.md)。
 
 ## 11. 資源與儲存（Resources）
 
@@ -422,7 +467,7 @@ RESTRICTED 絕不送出，預設不執行（只做健康檢查與模型探索）
 | `APPROVAL_CONSUMED`／`APPROVAL_EXPIRED` | 核准已被用過或過期 | 建立新的需求 |
 | `LOOP_TRANSITION_REFUSED`／`LOOP_NOT_RUNNING` | 目前狀態不允許這個操作 | 暫停中就按「繼續」；已結束就建立新的執行 |
 | `RESULT_CANDIDATE_REQUIRES_COMPLETED_TASKLOOP` | 只有 COMPLETED 才能提交 | 修正問題、再檢查一次 |
-| `RESULT_ACCEPTANCE_REQUIRES_STEP_UP` | 接受結果必須在 Remote 主控台做 WebAuthn step-up | 開啟 Remote 主控台 |
+| `RESULT_ACCEPTANCE_REQUIRES_STEP_UP` | 接受結果必須使用您的安全金鑰 | 在 **待我決定** 用金鑰接受，見第 8 節 |
 | `WRITE_OUTCOME_UNKNOWN` | 變更可能已套用，也可能沒有 | 重新整理確認後再試，不要盲目重送 |
 | `NETWORK_ERROR` | 網頁連不到 PADOS | `-Status` 檢查；`pados serve` 是否在執行 |
 | `DEFAULT_CONTROL_TOKEN_REFUSED` | `.env` 用的是公開的預設 token | 在新的 checkout 執行 `pados init`（已有 `.env` 時要 `--force`，會產生新 token） |

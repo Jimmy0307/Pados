@@ -15,6 +15,7 @@ from pados.operability.stop_signal import POLL_SECONDS, StepStopped, is_watched,
 from pados.work_kinds import runner
 from pados.work_kinds.registry import kind_of_command
 from pados.worker.schemas import CommandInvocation, ErrorCode
+from pados.worker.tool_output import as_text
 
 PARENT_DEADLINE_EXCEEDED = "PARENT_DEADLINE_EXCEEDED"
 TOOL_NOT_INSTALLED = "TOOL_NOT_INSTALLED"
@@ -141,13 +142,12 @@ def allowed_environment(env: dict[str, str]) -> dict[str, str]:
     return result
 
 
-def _run(argv: list[str], *, cwd: Path, env: dict[str, str], timeout: float) -> subprocess.CompletedProcess[str]:
+def _run(argv: list[str], *, cwd: Path, env: dict[str, str], timeout: float) -> subprocess.CompletedProcess[bytes]:
     """``subprocess.run``, and while somebody may cancel the step, one that ends the process when they do."""
     if not is_watched():
-        return subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True, shell=False, check=False,
-                              timeout=timeout)
+        return subprocess.run(argv, cwd=cwd, env=env, capture_output=True, shell=False, check=False, timeout=timeout)
     deadline = time.monotonic() + timeout
-    with subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+    with subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           shell=False) as process:
         while True:
             left = deadline - time.monotonic()
@@ -185,20 +185,18 @@ def run_registered_command(invocation: CommandInvocation, *, project_root: Path)
     try:
         completed = _run(argv, cwd=working_directory, env=process_env, timeout=timeout)
     except subprocess.TimeoutExpired as exc:
-        stdout = exc.stdout if isinstance(exc.stdout, str) else ""
-        stderr = exc.stderr if isinstance(exc.stderr, str) else ""
         return {
             "status": "TIMED_OUT",
             "exit_code": None,
-            "stdout": _redact(stdout[:10_000]),
-            "stderr": _redact(stderr[:10_000]),
+            "stdout": _redact(as_text(exc.stdout)[:10_000]),
+            "stderr": _redact(as_text(exc.stderr)[:10_000]),
             "error_code": ErrorCode.TIMED_OUT.value if timeout >= invocation.timeout_seconds
             else PARENT_DEADLINE_EXCEEDED,
         }
     return {
         "status": "SUCCEEDED" if completed.returncode == 0 else "FAILED",
         "exit_code": completed.returncode,
-        "stdout": _redact(completed.stdout[:10_000]),
-        "stderr": _redact(completed.stderr[:10_000]),
+        "stdout": _redact(as_text(completed.stdout)[:10_000]),
+        "stderr": _redact(as_text(completed.stderr)[:10_000]),
         "error_code": None if completed.returncode == 0 else ErrorCode.VALIDATION_FAILED.value,
     }

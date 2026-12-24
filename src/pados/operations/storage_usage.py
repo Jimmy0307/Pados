@@ -13,7 +13,7 @@ import hashlib
 import ipaddress
 import json
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -70,7 +70,24 @@ def _documents(root_path: str, workspace: Path | None) -> int | None:
     return measured
 
 
-def project_usage(session: Session, settings: Settings, budget: StorageBudget) -> dict[str, Any]:
+def _workspace(settings: Settings) -> Path | None:
+    configured = str(settings.product_workspace_root or "")
+    return Path(configured).expanduser().resolve() if configured else None
+
+
+def project_bytes(session: Session, settings: Settings, project_id: str) -> int:
+    """Documents in the project's folder and job evidence of one project: what its budget already carries."""
+    root = session.execute(text("SELECT root_path FROM projects WHERE id = CAST(:p AS uuid)"), {"p": project_id}).scalar()
+    jobs = session.execute(text("SELECT id::text FROM worker_jobs WHERE project_id = CAST(:p AS uuid) LIMIT :n"),
+                           {"p": project_id, "n": _MAX_JOBS}).scalars()
+    folder = artifact_root(settings) / "worker_jobs"
+    evidence = sum(_measure(folder / str(job))["bytes"] or 0 for job in jobs if (folder / str(job)).is_dir())
+    return evidence + (_documents(str(root or ""), _workspace(settings)) or 0)
+
+
+def project_usage(session: Session, settings: Settings, budget: StorageBudget,
+                  originals: Mapping[str, int] | None = None) -> dict[str, Any]:
+    """``originals``: what each project keeps of its imported files (corpus database); None when that is unknown."""
     projects = session.execute(text("SELECT id::text, name, root_path FROM projects ORDER BY name, id LIMIT :limit"),
                                {"limit": _MAX_PROJECTS + 1}).all()
     evidence: dict[str, int] = {}
@@ -87,14 +104,15 @@ def project_usage(session: Session, settings: Settings, budget: StorageBudget) -
             unassigned += size
         else:
             evidence[project] = evidence.get(project, 0) + size
-    configured = str(settings.product_workspace_root or "")
-    workspace = Path(configured).expanduser().resolve() if configured else None
+    workspace = _workspace(settings)
     rows = []
     for identifier, name, root_path in projects[:_MAX_PROJECTS]:
         documents, proof = _documents(str(root_path or ""), workspace), evidence.get(identifier, 0)
         limit = budget.project_budget_bytes.get(identifier)
-        used = proof + (documents or 0)
+        kept = None if originals is None else originals.get(identifier, 0)
+        used = proof + (documents or 0) + (kept or 0)
         rows.append({"project_id": identifier, "name": name, "document_bytes": documents, "evidence_bytes": proof,
+                     "original_bytes": kept,
                      "used_bytes": used, "budget_bytes": limit, "state": _budget_state(used, limit)})
     return {"projects": sorted(rows, key=lambda row: -row["used_bytes"]),
             "evidence_without_known_job_bytes": unassigned,

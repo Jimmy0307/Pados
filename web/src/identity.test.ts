@@ -278,7 +278,7 @@ describe("control requests with a paired session", () => {
   it("keep the step-up guidance when a result acceptance is refused", async () => {
     const { fetcher } = recorder(refusal(403, "RESULT_ACCEPTANCE_REQUIRES_STEP_UP"));
     const failure = await decideApproval(sessionAuth, approval, "approve", "", fetcher).catch((error: unknown) => error);
-    expect(controlFailure(failure, en)).toContain("WebAuthn step-up in the Remote console");
+    expect(controlFailure(failure, en)).toContain("needs your security key (WebAuthn)");
     expect(isSessionLost(failure)).toBe(false);
   });
 

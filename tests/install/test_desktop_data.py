@@ -18,6 +18,7 @@ from pados.install.desktop import DesktopError, Program
 from pados.install.home import config_file, ensure_layout
 
 UP = {"endpoint": "http://127.0.0.1:8088"}
+ADDRESS = desktop.Address.of(UP)
 YES = argparse.Namespace(yes=True)
 
 
@@ -72,7 +73,7 @@ def test_a_missing_database_is_not_replaced_by_an_empty_one(program: Scripted) -
     assert [call[0] for call in CALLS] == ["up"]
     (home / home_marker.UNFINISHED).touch()
     ANSWERS["up"] = [DesktopError("DATABASE_MISSING"), UP]
-    assert _start(program)[0] == UP["endpoint"] and "init" in [call[0] for call in CALLS]
+    assert _start(program)[0] == ADDRESS and "init" in [call[0] for call in CALLS]
 
 
 def test_older_data_is_migrated_with_a_backup_after_a_yes(program: Scripted) -> None:
@@ -82,7 +83,7 @@ def test_older_data_is_migrated_with_a_backup_after_a_yes(program: Scripted) -> 
         _start(program)
     assert [call[0] for call in CALLS] == ["up"]
     ANSWERS["up"] = [DesktopError("MIGRATIONS_PENDING"), {**UP, "recovered": "UPDATE_TAKEN_BACK"}]
-    assert _start(program, answer=True) == (UP["endpoint"], "UPDATE_INTERRUPTED")
+    assert _start(program, answer=True) == (ADDRESS, "UPDATE_INTERRUPTED")
     assert ("update", "--migrate") in CALLS
 
 

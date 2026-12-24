@@ -94,9 +94,13 @@ pados secret remove OPENAI_API_KEY
 
 ## 用這部電腦的 Windows Hello 核准結果
 
-接受結果需要一個已註冊的裝置。在 PADOS 終端機執行 `pados remote setup`，它會顯示一次存取碼，請妥善保存。
-重新啟動 PADOS，開啟指令顯示的網址並登入，選「註冊這個裝置」，頁面會顯示檢查碼。再執行 `pados remote confirm`，輸入檢查碼，
-然後再重新啟動一次 PADOS。只靠網頁永遠無法註冊裝置，這是刻意的設計。新增專案後，請再執行一次 `pados remote setup`。
+接受結果需要一把安全金鑰：Windows Hello、通行金鑰或 USB 金鑰。請在「這個瀏覽器與裝置」頁面註冊，頁面會顯示檢查碼。
+第一把金鑰要在 PADOS 終端機執行 `pados key confirm` 並輸入檢查碼才會生效。只靠網頁永遠無法取得第一把金鑰，這是刻意的設計。
+之後的金鑰用您已有的金鑰核准。`pados key list`、`pados key revoke`、`pados key reset` 用來管理金鑰。
+詳見 [ACCEPTANCE_KEYS.md](../identity/ACCEPTANCE_KEYS.md)。
+
+PADOS 會在 `http://localhost:<port>` 開啟，因為瀏覽器不會把金鑰給數字網址。如果有其他程式在這個連接埠佔用這個名稱，
+PADOS 會改在 `http://127.0.0.1:<port>` 開啟：除了金鑰以外，其他功能都能使用。
 
 ## 解除安裝
 

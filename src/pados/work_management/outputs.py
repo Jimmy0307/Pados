@@ -19,7 +19,10 @@ from pados.worker.step_inputs import OUTPUT_PREFIX
 
 # Served as what the browser saves and never opens as a page.
 _MEDIA: Mapping[str, str] = MappingProxyType({".md": "text/markdown; charset=utf-8", ".csv": "text/csv; charset=utf-8",
-                                              ".json": "application/json", ".txt": "text/plain; charset=utf-8"})
+                                              ".json": "application/json", ".txt": "text/plain; charset=utf-8",
+                                              ".svg": "image/svg+xml", **{
+    f".{name}": f"application/vnd.openxmlformats-officedocument.{kind}" for name, kind in (
+        ("docx", "wordprocessingml.document"), ("xlsx", "spreadsheetml.sheet"), ("pptx", "presentationml.presentation"))}})
 _FILES = """
     SELECT DISTINCT ON (artifact_type) artifact_type, path, lower(sha256) AS sha256, created_at
     FROM worker_job_artifacts WHERE job_id = CAST(:job AS uuid) AND artifact_type LIKE 'output:%'

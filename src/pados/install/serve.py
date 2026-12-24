@@ -6,20 +6,27 @@ the same Core API on the same loopback origin. Binding is checked by Core's ``as
 """
 from __future__ import annotations
 
+import contextlib
 import hmac
 import os
+import socket
+import sys
 import threading
 import time
 from functools import partial
 from pathlib import Path
 from typing import Any
 
+from pados.acceptance_keys.origins import localhost_is_ours, take_ipv6_loopback
 from pados.install.database import app_root
 
 UI_MOUNT = "/ui"
 MAX_CHALLENGE = 128
+_STARTUP_FAILURE = 3  # the exit code of uvicorn.run
 # Written by the launcher (`pados down`) with the instance id; the matching server shuts down gracefully (RC2 UX-2).
 STOP_FILE = Path("state") / "api.stop"
+# Read by the launcher: whether the name localhost leads to this very server, so that it sends nobody elsewhere.
+LOCALHOST_FILE = Path("state") / "api.localhost"
 
 
 def ui_directory(root: Path | None = None) -> Path | None:
@@ -34,9 +41,9 @@ def instance_proof(instance_id: str, challenge: str) -> str:
 
 def create_app(instance_id: str = "") -> Any:
     from fastapi import HTTPException
-    from fastapi.staticfiles import StaticFiles
 
     from pados.api.app import create_app as create_core_app
+    from pados.install.ui_files import UiFiles
 
     application = create_core_app()
     if instance_id:
@@ -48,7 +55,7 @@ def create_app(instance_id: str = "") -> Any:
         application.add_api_route("/health/instance", prove, methods=["GET"], include_in_schema=False)
     ui = ui_directory()
     if ui is not None:
-        application.mount(UI_MOUNT, StaticFiles(directory=ui, html=True), name="pados-ui")
+        application.mount(UI_MOUNT, UiFiles(directory=ui, html=True), name="pados-ui")
     return application
 
 
@@ -121,4 +128,51 @@ def _serve(settings: Any, instance_id: str, home: Path | None) -> None:
                                            port=settings.api_port, log_level="info"))
     if home is not None:
         start_stop_watcher(server, home, instance_id, process_started_at=psutil.Process().create_time())
-    server.run()  # uvicorn skips its main loop if the request arrives during startup, and still shuts down cleanly
+    sockets = loopback_sockets(settings.api_host, settings.api_port)
+    if home is not None and sockets is not None:
+        record_localhost(home, instance_id, settings.api_port)
+    # uvicorn skips its main loop if the request arrives during startup, and still shuts down cleanly
+    server.run(sockets=sockets)
+
+
+def run_on_loopback(app: str, host: str, port: int, **options: Any) -> None:
+    """``uvicorn.run`` for ``pados serve``, on both loopback addresses. It returns or exits as ``uvicorn.run`` does."""
+    import uvicorn
+
+    sockets = loopback_sockets(host, port)
+    if sockets is None:
+        uvicorn.run(app, host=host, port=port, **options)
+        return
+    server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, **options))
+    with contextlib.suppress(KeyboardInterrupt):
+        server.run(sockets=sockets)
+    if not server.started:
+        sys.exit(_STARTUP_FAILURE)
+
+
+def record_localhost(home: Path, instance_id: str, port: int) -> None:
+    path = home / LOCALHOST_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"{instance_id} {'ours' if localhost_is_ours(port) else 'taken'}", encoding="utf-8")
+
+
+def loopback_sockets(host: str, port: int) -> list[socket.socket] | None:
+    """``127.0.0.1`` and ``[::1]``: browsers ask the second first for ``localhost``, so no other program may be there.
+
+    ``None`` leaves the address to uvicorn, which reports a port in use as before."""
+    if host not in {"127.0.0.1", "localhost"}:
+        return None
+    first = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if sys.platform == "win32":  # no other program may bind the same address beside us
+            first.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            first.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        first.bind(("127.0.0.1", port))
+        if sys.platform != "win32":
+            first.listen(128)  # a bound address that nobody listens at can be taken by a second program there
+    except OSError:
+        first.close()
+        return None
+    second = take_ipv6_loopback(port)
+    return [first] if second is None else [first, second]

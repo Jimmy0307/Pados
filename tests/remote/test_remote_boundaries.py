@@ -182,13 +182,13 @@ class _Backend:
     def is_terminal(self, run_id: str) -> bool:
         return run_id in self.terminal
 
-    def pause(self, run_id: str) -> bool:
+    def pause(self, run_id: str, actor_id: str) -> bool:
         return True
 
     def resume(self, run_id: str) -> bool:
         return True
 
-    def request_cancel(self, run_id: str) -> bool:
+    def request_cancel(self, run_id: str, actor_id: str) -> bool:
         self.cancel_calls.append(run_id)
         return True
 

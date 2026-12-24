@@ -78,7 +78,7 @@ def migrate(base: Path, graph: str, revision: str, database: str) -> subprocess.
     """Alembic in a process of its own. It begins only when it holds its lock *and* this process still lives."""
     lock = _migration_lock()
     command = [sys.executable, "-B", "-m", "pados.install.data_work", str(lock or ""), str(base / graph), revision]
-    process = subprocess.Popen(command, cwd=base, env={**os.environ, "PADOS_DB_NAME": database}, stdin=subprocess.PIPE,
+    process = subprocess.Popen(command, cwd=base, env={**os.environ, "PADOS_DB_NAME": database, "PYTHONIOENCODING": "utf-8"}, stdin=subprocess.PIPE,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
     assert process.stdout is not None
     watchdog = threading.Timer(_READY_SECONDS, process.kill)  # a program that never says it is ready

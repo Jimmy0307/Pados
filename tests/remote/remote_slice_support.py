@@ -30,7 +30,6 @@ from pados.remote.sign_in_budget import SignInBudget
 from pados.remote.staging import StagingArea
 from pados.remote.step_up import SESSION_HEADER, InMemoryStepUpStore, StepUpService
 from tests.product_loop_approval import approved
-from pados.remote.enrolment import PendingEnrolments
 from tests.remote.presence_support import SoftwareAuthenticator, verifier
 
 PROJECT = "proj-remote"
@@ -50,13 +49,13 @@ class NoControl:
         row = self.ports.run_summary(run_id)
         return bool(row and row.get("finished_at"))
 
-    def pause(self, run_id: str) -> bool:
+    def pause(self, run_id: str, actor_id: str) -> bool:
         return False
 
     def resume(self, run_id: str) -> bool:
         return False
 
-    def request_cancel(self, run_id: str) -> bool:
+    def request_cancel(self, run_id: str, actor_id: str) -> bool:
         return False
 
 
@@ -128,7 +127,6 @@ def build_slice(
     settings: Settings | None = None,
     bind_host: str = "100.64.0.10",
     allowed_origins: tuple[str, ...] = (),
-    pending: PendingEnrolments | None = None,
     budget: SignInBudget | None = None,
 ) -> Slice:
     workspace = tmp_path / "workspace"
@@ -196,9 +194,8 @@ def build_slice(
         active,
         service=service,
         deployment=check_remote_deployment(active, remote_bind_host=bind_host),
-        nodes=lambda: {"status": "COMPUTE_NODES_NOT_CONFIGURED", "nodes": [], "model_endpoints_exposed": False},
+        nodes=lambda _projects: {"status": "COMPUTE_NODES_NOT_CONFIGURED", "nodes": [], "model_endpoints_exposed": False},
         allowed_origins=allowed_origins,
-        pending=pending,
         budget=budget,
     )
     return Slice(

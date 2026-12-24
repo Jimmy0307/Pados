@@ -57,7 +57,8 @@ npm install -g --offline pados-ai-runtime-linux-x64-0.1.0-alpha.2.tgz pados-ai-c
    pados init
    ```
 
-   You are asked for a storage mode (press Enter for `LIGHTWEIGHT`). For scripts use flags:
+   You are asked for a storage mode (press Enter for `LIGHTWEIGHT`) and whether a browser may be paired (press Enter for
+   yes). Pairing works on this computer only and needs a one-time code from your terminal. For scripts use flags:
 
    ```sh
    pados init --non-interactive --storage LIGHTWEIGHT --db-host 127.0.0.1 --db-port 5432 --db-user pados --db-name pados_app
@@ -77,19 +78,22 @@ npm install -g --offline pados-ai-runtime-linux-x64-0.1.0-alpha.2.tgz pados-ai-c
    pados up
    ```
 
-   It prints the UI address (`http://127.0.0.1:8088/ui/`) and the API documentation (`/docs`).
+   It prints the UI address (`http://localhost:8088/ui/operator.html`) and the API documentation (`/docs`).
 
 4. Stop: `pados down`. Status: `pados status`. Health report: `pados doctor`.
 
 ## Work in the browser and use a local AI model
 
-A browser needs either the control token or a pairing. Pairing is off until you ask for it: `pados init --browser-pairing`
-(on an existing installation add `--reconfigure` and your other options, or put `PADOS_IDENTITY_SESSIONS_ENABLED=true` in
+A browser needs either the control token or a pairing. If you answered no, or used `--non-interactive` or `--yes`, pairing is off:
+turn it on with `pados init --browser-pairing` (on an existing installation add `--reconfigure` and your other options, or put `PADOS_IDENTITY_SESSIONS_ENABLED=true` in
 `config/pados.env`), then `pados down`, `pados up` and:
 
 ```sh
 pados device pair          # a one-time code to type into the web page
 ```
+
+To accept a result you need a key once: open **This browser & devices** → **Security keys** → **Register a key**, use Windows
+Hello, a passkey or a USB key, and run the command that the page shows ([more](../identity/ACCEPTANCE_KEYS.md)).
 
 A local model works only after you measured, registered and authorized it (Ollama must already have it):
 

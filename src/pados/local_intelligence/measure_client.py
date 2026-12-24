@@ -62,8 +62,8 @@ class FixedWindowClient(OllamaClient):
         request = StreamRequest(
             family=self.target.runtime_type, endpoint=self.endpoint, model=model, messages=list(task_messages),
             execution=execution, timeout_seconds=deadline_s or timeout or self.timeout, credential=self._credential,
-            artifact_root=self.target.artifact_root, pinned_digest=self.digest, declared_context=BENCHMARK_CONTEXT,
-            tools=tools, schema=format)
+            artifact_root=self.target.artifact_root, projector=self.target.projector, pinned_digest=self.digest,
+            declared_context=BENCHMARK_CONTEXT, tools=tools, schema=format)
         started = time.perf_counter()
         seen: list[float] = []
         try:

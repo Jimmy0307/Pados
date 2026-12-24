@@ -18,7 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from pados.memory.service import bootstrap_project
-from pados.work_management import goals, links, planning, planning_routes, project_admin, routes, tasks, today
+from pados.work_management import goals, http, links, planning, planning_routes, project_admin, routes, tasks, today
 from pados.work_management.board import planning_page
 from pados.work_management.common import WorkRefused, load_goal
 from pados.work_management.goals import GoalCreate
@@ -412,8 +412,7 @@ def test_only_a_day_that_is_today_somewhere_is_accepted() -> None:
 # --- routes -----------------------------------------------------------------------------------------------------------
 @pytest.fixture
 def client(desk: Desk, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> TestClient:
-    for module in (routes, planning_routes):
-        monkeypatch.setattr(module, "model_ready", lambda _settings, _project_id: False)
+    monkeypatch.setattr(http, "model_ready", lambda _settings, _project_id: False)
     monkeypatch.setenv("PADOS_HOME", str(tmp_path))
     app = FastAPI()
 

@@ -37,6 +37,7 @@
 .viewer-facts code { overflow-wrap: anywhere; }
 .viewer-text, .pdf-page { min-height: 0; overflow: auto; }
 .viewer-image { align-self: center; max-height: 65vh; max-width: 100%; object-fit: contain; }
+.viewer-scroll { margin: 8px 0; overflow-x: auto; }
 .viewer-table { border-collapse: collapse; font-size: 13px; }
 .viewer-table :is(th, td) { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
 .viewer-table th { background: var(--panel-2, var(--panel)); }
@@ -52,3 +53,13 @@
   .control-sidebar nav button { min-height: 40px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; scroll-behavior: auto !important; transition: none !important; } }
+.pdf-sheet { margin: 0 auto; position: relative; width: max-content; }
+.pdf-mark { background: var(--mark); mix-blend-mode: multiply; pointer-events: none; position: absolute; }
+.viewer-text mark { background: var(--mark); color: var(--mark-text); }
+.product-state .folder-files strong { font-size: inherit; letter-spacing: 0; text-transform: none; }
+.folder-lower { border: 1px solid var(--line); border-radius: 10px; display: grid; gap: 8px; min-width: 0; padding: 12px; }
+.folder-lower input[type="radio"] { display: inline; margin: 0 6px 0 0; width: auto; }
+.folder-files { display: grid; gap: 4px; list-style: none; margin: 6px 0; max-height: 280px; overflow: auto; overflow-wrap: anywhere; padding: 0; }
+.document-picker { border: 1px solid var(--line); border-radius: 8px; display: grid; gap: 8px; margin: 0; min-width: 0; padding: 10px; }
+.corpus-old { margin-top: 16px; }
+.ops-filters > .control-button { align-self: end; margin-bottom: 0; }

@@ -58,6 +58,7 @@ function answer(world: World, path: string, method: string): { status?: number; 
   if (path === `/documents/${doc}/removal-preview`) return { json: { preview: { document_id: doc, title: "研究計畫", confirmation: "c".repeat(64),
     removes: { versions: 1, units: 2, evidence: 2, relationships: 1 } } } };
   if (path === `/documents/${doc}/remove`) { world.removed = true; return { json: { removal: {} } }; }
+  if (path === "/originals") return { json: { originals: { keep: false, files: 0, bytes: 0, limit_bytes: 2147483648, changed_by: null, changed_at: null } } };
   if (path === "/jobs") return { json: { jobs: world.jobs } };
   if (path === "/reindex") return { status: 202, json: { job: job({ kind: "REINDEX", status: "QUEUED", error_code: null }) } };
   if (path === "/jobs/j1/retry" || path === "/imports") {

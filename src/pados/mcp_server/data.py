@@ -30,7 +30,8 @@ PASSAGE_MAX = 20_000
 # An approval's text can hold paths, commands, addresses and arguments, whichever part of PADOS wrote it. So only kinds
 # whose title a person wrote as a title are passed on; every other one, also a future one, gets a fixed title.
 _TITLED_DECISIONS = frozenset({"RECOVERY", "PROJECT"})
-_FIXED_TITLES = {"RESULT": "A result waits for acceptance", "PLAN": "A plan waits for approval"}
+_FIXED_TITLES = {"RESULT": "A result waits for acceptance", "PLAN": "A plan waits for approval",
+                 "DRAFT": "A task sent from a phone needs its kind of work"}
 
 
 @dataclass(frozen=True)

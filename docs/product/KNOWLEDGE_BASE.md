@@ -13,7 +13,7 @@ database is missing or older, the page shows the reason and the command; the bro
 | Installation | Command |
 |---|---|
 | Installed package (`pados init`) | `python -m pados.install migrate --create-databases` (new) or `python -m pados.install migrate` (older) |
-| Source checkout with `.env` | `PADOS_DB_NAME=pados_corpus_runtime python -m alembic upgrade 20261223_0021` |
+| Source checkout with `.env` | `PADOS_DB_NAME=pados_corpus_runtime python -m alembic upgrade 20261224_0022_library` |
 
 Make a backup before you migrate (`python -m pados.install backup`): see "Going back".
 
@@ -81,6 +81,7 @@ Without it (`KNOWLEDGE_TOOLS_NOT_INSTALLED`), PDF text, Markdown, text, HTML, JS
 | Text | `.txt` | 10 MiB | line range |
 | HTML | `.html` `.htm` | 10 MiB | heading and line range of the source |
 | Word | `.docx` | 50 MiB | heading and block range |
+| PowerPoint | `.pptx` | 50 MiB | slide number; speaker notes are marked as such |
 | Excel | `.xlsx` | 50 MiB | sheet and cell range |
 | CSV | `.csv` `.tsv` | 20 MiB | cell range |
 | JSON | `.json` | 10 MiB | JSON path |
@@ -94,14 +95,22 @@ What is read, and what never happens:
   100 levels.
 - **HTML:** only visible text. Scripts, styles and embedded objects are dropped. Nothing is fetched: no picture, style
   sheet, frame or link.
-- **Word and Excel:** at most 10,000 parts, 64 MiB for one part and 128 MiB in total after unpacking. Document type
-  declarations and entities in XML are refused. Macros are never run; the macro formats `.docm` and `.xlsm` are not
-  accepted. Formulas are not evaluated: the value saved in the file is shown, with a note. Hidden sheets are read and
-  marked.
+- **Word, PowerPoint and Excel:** at most 10,000 parts, 64 MiB for one part and 128 MiB in total after unpacking. Document type
+  declarations and entities in XML are refused. Macros are never run; the macro formats `.docm`, `.pptm` and `.xlsm` are not
+  accepted. Formulas are not evaluated: the value saved in the file is shown, with a note. A workbook that was
+  never calculated has no such value, and the text says so. Hidden sheets, rows, columns and slides are read and marked, and merged cells are counted. A workbook
+  with two sheets of the same name is refused. The text of a slide and its speaker notes are separate passages, so a quotation
+  shows which of the two it comes from. Slide numbers, dates and footers are left out; text inside pictures, charts and
+  diagrams is not read, and the import says so.
 - **PDF:** the text layer. A page without text needs OCR. Encrypted files are refused.
+- **What is kept:** the text, not the file. Of Excel files also every cell with its row and column, and of CSV, text and
+  Markdown the exact lines, so that a table or an Office file can be made without guessing. When an earlier PADOS imported the
+  file, import it once more: that adds this to the same version. If the file is read differently now, a new version is added
+  and the earlier one stays, because quotations point at it. The import says which of the two happened. Another project's import never changes
+  what yours shows.
 - A file whose content is plainly another format is refused.
 
-Not supported: old Office files (`.doc`, `.xls`), PowerPoint, e-books, archives, audio and video.
+Not supported: old Office files (`.doc`, `.ppt`, `.xls`), e-books, archives, audio and video.
 
 ### Scans and pictures
 
@@ -144,12 +153,98 @@ NOT_LIVE_VALIDATED.**
 - **Reindex** (one document or the project) adds only the missing embeddings. Running it again changes nothing, and a
   stopped run goes on where it was. A search during a long run waits for a few passages, not for the run.
 - An import has at most three automatic attempts for passing problems. After that, the page shows the reason and
-  **Retry** if a new attempt can help. A job that stopped with the server becomes `KNOWLEDGE_INTERRUPTED` after three
-  minutes. A project has at most 20 open jobs.
+  **Retry** if a new attempt can help. A job whose program ended (the server, or the command below)
+  becomes `KNOWLEDGE_INTERRUPTED` after three minutes; a job that only waits is kept alive by its program. A project has at most 20 open jobs.
 - PADOS works on a private copy, which it deletes when the job ends or can no longer be retried. Your own file is never
   changed or deleted.
 
+## A whole folder
+
+**Import a whole folder** on the page takes a folder that you choose in the browser. PADOS compares names, sizes and SHA-256
+digests with this project and shows a list before anything is sent:
+
+| State | What happens |
+|---|---|
+| New, Changed | Imported. A changed file becomes a new version of the document it was before |
+| Unchanged, Copy of another file | Left alone |
+| An earlier version | Left alone: the file has the content of an older version of its own document |
+| Known content under a new name | Only the new name is remembered, so a renamed file stays the same document |
+| Refused | Named with its reason (format, size, empty, name) |
+| No longer in the folder | Only listed. Its document stays |
+
+- At most 2,000 files and 4 GiB at a time. Files and folders whose name begins with a dot are left out.
+- A file that an earlier version of PADOS read counts as unchanged, so the folder does not send it. To add its exact cells and
+  lines, import that one file again on this page. Its level, its place in the folder and the rules for kept files stay the same.
+- PADOS does not watch the folder. Choose it again when files have changed; only new and changed files are sent.
+- Every file has its own result. If the connection is lost, choose **Continue**. If the page was closed, choose the folder again.
+- A folder is remembered by its name, for each project. Two different folders with one name need two names: change the name
+  in the preview.
+- The level applies to new documents. A changed file keeps the level of its document. If you choose a level that is stricter
+  than such a document has, the page names those files and asks: raise the documents (with all their versions), or keep their
+  level. Nothing is sent before you decide. Raising needs the control token; a paired browser asks for it once.
+- Each file is sent with the digest of the comparison. A file that changed since then is refused for itself
+  (`KNOWLEDGE_FILE_CHANGED`) and the others go on; choose the folder again for it.
+
+At a terminal, for a path that you type (it asks after the preview; `--yes` does not ask, `--json` prints one object):
+
+```
+pados knowledge import-folder <path> --project <project id> [--name NAME] [--level INTERNAL]
+    [--lower-documents refuse|keep|raise]
+```
+
+It does not follow links or junctions. A folder that was imported on the page under the same name is recognised.
+`--lower-documents` is the same decision as on the page; without it such a file is refused
+(`KNOWLEDGE_CLASSIFICATION_CONFLICT`). A file that changes between the preview and its import is refused too
+(`KNOWLEDGE_FILE_CHANGED`); run the command again. The command and the server can work at the same time.
+
+## Original files
+
+PADOS always keeps the text of a document. The file itself is kept only when you turn it on for the project
+(**Originals and old versions**, control token). It is off by default, and turning it on changes nothing for documents that
+are already there.
+
+- With a kept file, **Open the original at this place** opens a PDF at the page with the quotation marked, or a text file at the
+  marked line. Word, Excel and other formats are offered as a download with the place named. Without a kept file, you can choose
+  the file on your computer; it is opened the same way and is sent nowhere.
+- The files lie in the corpus database, once for each content. So they are in every backup and restore, and the level and
+  project checks of the document apply. Expect the database and its backups to grow by the size of the files.
+- The limit is what the storage budget of the project leaves, or 2 GiB if no budget is set. When it is reached, the text is
+  still imported and the import says that the file was not kept.
+- A file goes with the last version that refers to it, in any project. **Delete the kept files** removes them all for this
+  project at once; text and evidence stay. The storage page shows their size for each project.
+
+## Keeping documents up to date
+
+- **Look at it again on:** an optional date for a document. From that day it is listed under **Needs review**. Nothing else
+  happens on that day.
+- **Remove old versions** shows versions beyond the newest ones you want to keep and older than the days you choose, and
+  removes them after a confirmation with the control token. The newest version always stays. So does a version that anything
+  names: a relationship (also a rejected one), a citation of an answer, the input of a task, a result, a schedule, a
+  memory. PADOS searches all text of its own databases, the stored results and the evidence of jobs for the evidence ids, the
+  file digest and the document with its version number. If that search fails or takes longer than a minute, nothing is removed (`KNOWLEDGE_REFERENCES_UNKNOWN`).
+  A mention that exists only outside PADOS, for example in a file you exported, is not found.
+  - The file digest counts only in records and files of this project. Another project that holds the same file is not shown
+    here, and it loses nothing: its versions, text and kept files stay until its own last reference goes. A digest in a
+    record that belongs to no project, such as the audit log, does not keep a version either.
+  - PADOS searches again when the versions are locked. If anything changed since the preview, nothing is removed
+    (`KNOWLEDGE_PREVIEW_STALE`). If an import holds the same content for more than 15 seconds, it answers
+    `KNOWLEDGE_DOCUMENT_BUSY`.
+  - One gap stays: answers and results are in another database than the documents, and in files. The second search reads one
+    place after another, so a reference that is written to a place it has already read, at any time until the removal is
+    stored, is not seen and can then name a version that is gone. With much stored data this can take minutes. To exclude
+    it, remove old versions while no chat or task runs.
+
+## The older import page
+
+**Corpus** imports PDF batches into the same store: its documents belong to the project that was chosen and are found by
+search and chat. It now leads to the Knowledge page. Early installations may hold documents that were stored without any
+project; no page, search or chat shows them. **Documents without a project** lists them (control token). You add one to a
+project and choose its level, which cannot be below the project's. A document that was recorded for another project is not
+handed over. Nothing is copied, merged or deleted.
+
 ## Relationships
+
+Choose the two documents by the words of their title; all documents of the project are searched.
 
 A person's own statement is stored as confirmed, with their name. **Find suggestions** looks for a shared DOI, a cited
 DOI and identical text. It covers documents imported on this page; one that came only through the older operator page has
@@ -172,6 +267,10 @@ their staged copy under the artifact root.
 | `KNOWLEDGE_FORMAT_UNSUPPORTED`, `KNOWLEDGE_CONTENT_MISMATCH` | Save the file in a supported format, with the right extension |
 | `KNOWLEDGE_FILE_TOO_LARGE`, `KNOWLEDGE_EXPANSION_LIMIT` | Split the file |
 | `KNOWLEDGE_FILE_MALFORMED`, `KNOWLEDGE_XML_REFUSED`, `KNOWLEDGE_ENCODING_UNSUPPORTED` | Open it in its program and save it again |
+| `KNOWLEDGE_FILE_CHANGED` | The file is not the one of the preview any more: compare the folder again |
+| `KNOWLEDGE_CLASSIFICATION_CONFLICT` | Raise the level of the document first, or import with the document's level |
+| `KNOWLEDGE_FOLDER_TOO_LARGE`, `KNOWLEDGE_FOLDER_NAME_INVALID` | Choose a folder inside it, or another name |
+| `KNOWLEDGE_ORIGINAL_NOT_KEPT` | See "Original files" |
 | `KNOWLEDGE_NO_TEXT`, `KNOWLEDGE_PDF_ENCRYPTED` | Use a file with text, or remove the encryption |
 | `KNOWLEDGE_MALWARE_FOUND`, `KNOWLEDGE_MALWARE_SCAN_UNAVAILABLE` | Do not use the file; check the scanner |
 | `KNOWLEDGE_PARSE_TIMEOUT`, `KNOWLEDGE_PARSE_RESOURCE_LIMIT`, `KNOWLEDGE_PARSE_BUSY`, `KNOWLEDGE_INTERRUPTED` | Retry |
@@ -198,6 +297,9 @@ Migration `20261223_0021` adds tables and columns and keeps every existing row. 
 works while the new tables hold nothing that the old schema cannot hold. Otherwise it stops with
 `KNOWLEDGE_DOWNGRADE_REFUSED` and changes nothing, because one document could then belong to one project only, without
 its title, tags and level.
+
+Migration `20261224_0022_library` adds the folder list, review dates and original files. Its downgrade stops in the same way
+while one of them holds something. The operational migration `20261224_0029_library` holds only a cache.
 
 To go back in that case:
 
@@ -265,4 +367,6 @@ of them. The reranker was not measured and stays in SHADOW.
 
 - `python scripts/dogfood/knowledge_e2e.py --out <dir> --pg-bin <PostgreSQL bin> --playwright`: a real server, database and
   browser with synthetic files.
+- `python scripts/dogfood/library_e2e.py --out <dir> --pg-bin <PostgreSQL bin>`: a folder of more than 200 synthetic files,
+  imported twice with changes in between, in a real browser.
 - `tests/integration/test_project_knowledge_isolation_postgres.py`: what a second project must not learn.

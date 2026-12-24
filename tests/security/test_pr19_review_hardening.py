@@ -85,11 +85,12 @@ def test_a_stale_stop_request_is_cleared_when_the_server_starts(tmp_path: Path, 
         def __init__(self, _config: object) -> None:
             self.should_exit = False
 
-        def run(self) -> None:
+        def run(self, sockets: object = None) -> None:
             return None
 
     monkeypatch.setattr(uvicorn, "Config", lambda *_a, **_k: object())
     monkeypatch.setattr(uvicorn, "Server", FakeServer)
+    monkeypatch.setattr(serve, "loopback_sockets", lambda *_: None)  # takes no real port
     monkeypatch.setattr(serve, "create_app", lambda: object())
     stale = tmp_path / serve.STOP_FILE
     stale.parent.mkdir(parents=True)
@@ -112,7 +113,7 @@ def test_a_stop_request_written_after_the_server_process_started_is_kept(
         def __init__(self, _config: object) -> None:
             self.should_exit = False
 
-        def run(self) -> None:
+        def run(self, sockets: object = None) -> None:
             for _ in range(100):  # the watcher acts within its first poll
                 if self.should_exit:
                     break
@@ -121,6 +122,7 @@ def test_a_stop_request_written_after_the_server_process_started_is_kept(
 
     monkeypatch.setattr(uvicorn, "Config", lambda *_a, **_k: object())
     monkeypatch.setattr(uvicorn, "Server", FakeServer)
+    monkeypatch.setattr(serve, "loopback_sockets", lambda *_: None)  # takes no real port
     monkeypatch.setattr(serve, "create_app", lambda: object())
     request = tmp_path / serve.STOP_FILE
     request.parent.mkdir(parents=True)

@@ -23,8 +23,8 @@ any always-on host that runs PADOS Core (Linux, Windows, or macOS) qualifies.
 1. Install PADOS Core and pass `pados doctor`.
 2. Set a non-default `PADOS_CONTROL_API_TOKEN_HASH` and `PADOS_DB_PASSWORD`.
 3. Join the host to the private overlay (see `PRIVATE_OVERLAY_DEPLOYMENT.md`).
-4. Write `PADOS_REMOTE_CONFIG` with hashed actor proofs.
-5. Start `create_remote_app` on the overlay IP, then verify `/remote/v1/home-base` from a phone on the overlay.
+4. Run `pados remote init --address <overlay IP> --origin https://<name>`.
+5. Run `pados remote serve`, then verify `/remote/v1/home-base` from a phone on the overlay.
 
 ## Connectivity profiles
 

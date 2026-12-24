@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// One run (TaskLoop): its state, its evidence, and 提交候選結果 with the decision that only the Remote WebAuthn step-up can
+// One run (TaskLoop): its state, its evidence, and 提交候選結果 with the decision that only a WebAuthn step-up can
 // make. The server steps a started run by itself (pados.step_driver), so this page only looks; it steps the run only when
 // the server says that it does not. A result is shown as accepted only when the backend recorded that decision.
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
@@ -9,16 +9,16 @@ import { isOperatorAuth, type ControlAuth } from "./control-auth";
 import { isSessionLost } from "./identity";
 import { useT } from "./i18n";
 import { useFormatDate } from "./i18n/page-locale";
-import { pageHref } from "./page-links";
 import {
   controlLoop, getLoop, loadEvidence, loopEvents, projectWork, stepLoop, submitCandidate,
   type Candidate, type Evidence, type Loop, type LoopDriver,
 } from "./product-api";
-import { candidateState, isDraftRun, isKindRun, isModelAnswer, isStopped, loopPhase, parseDraft, parseProbeReport, stepUpState } from "./product-flow";
+import { candidateState, isDraftRun, isKindRun, isModelAnswer, isStopped, loopPhase, parseDraft, parseProbeReport } from "./product-flow";
 import { useLoad } from "./product-load";
 import { RunMemories } from "./run-memories";
 import { RunOutputs } from "./run-outputs";
 import { Blocked, Chip, Completed, Disabled, Failed, Loading, Section } from "./product-ui";
+import { ResultDecision } from "./result-decision";
 import { EventName, statusText } from "./status-label";
 import { codeText } from "./work-ui";
 
@@ -64,7 +64,7 @@ export function RunPanel({ auth, onSessionLost, loopId, onCheckAgain, onOpenProj
     }, STEP_DELAY_MS);
     return () => clearTimeout(timer);
   }, [auth, loopId, loop, running, driver, busy, error, refresh]);
-  async function control(verb: "pause" | "resume" | "cancel"): Promise<void> {
+  async function control(verb: "pause" | "resume" | "cancel" | "close"): Promise<void> {
     setError(null);
     try {
       await controlLoop(auth, loopId, verb);
@@ -80,12 +80,12 @@ export function RunPanel({ auth, onSessionLost, loopId, onCheckAgain, onOpenProj
   return <>
     <Section title={t("work.run")} testId="work-run">
       <div className="control-row"><span>{t("work.run.status")}</span><span data-testid="loop-status"><Chip value={loop.status} /></span></div>
-      <div className="control-row"><span>TaskLoop {shortId(loop.id)}</span><span>{t("work.run.progress", { current: loop.current_iteration ?? 0, max: loop.max_iterations ?? 0 })}</span></div>
+      <div className="control-row"><span>{t("project.run", { id: shortId(loop.id) })}</span><span>{t("work.run.progress", { current: loop.current_iteration ?? 0, max: loop.max_iterations ?? 0 })}</span></div>
       {phase === "running" && <Loading label={t("work.run.running")} />}
       {phase === "running" && driver && <p className={driver.code ? "work-note" : "control-muted"} data-testid="run-driver">{t(driver.drives ? "work.run.background" : "work.run.foreground")}
         {driver.code && <> {codeText(t, "driver.loop", driver.state || "RETRYING")} <code>{driver.code}</code></>}</p>}
       {phase === "paused" && <Blocked message={t("work.run.paused")} />}
-      {phase === "cancelled" && <Completed message={t("work.run.cancelled")} />}
+      {phase === "cancelled" && <Completed message={t(events.some((event) => event.event_type === "RUN_CLOSED_FILES_KEPT") ? "outputs.closed" : "work.run.cancelled")} />}
       <div className="product-actions">
         {isOperatorAuth(auth) && <>
           <button className="control-button" type="button" disabled={phase !== "running"} onClick={() => void control("pause")}>{t("work.run.pause")}</button>
@@ -97,7 +97,7 @@ export function RunPanel({ auth, onSessionLost, loopId, onCheckAgain, onOpenProj
       <ul className="product-log" data-testid="loop-log">{events.map((event, index) => <li key={index}><EventName value={event.event_type} /> <small>{formatDate(event.event_time)}</small></li>)}</ul>
       {Boolean(error) && <Failed error={error} onRetry={() => { setError(null); steps.current = 0; void refresh(); }} />}
     </Section>
-    {isStopped(loop.status) && <RunOutputs auth={auth} loopId={loopId} />}
+    {isStopped(loop.status) && <RunOutputs auth={auth} loopId={loopId} onClose={loop.status === "WAITING_HUMAN" ? () => control("close") : undefined} />}
     {isStopped(loop.status) && phase !== "cancelled" && <EvidencePanel auth={auth} loopId={loopId} completed={phase === "completed"} />}
     {isStopped(loop.status) && projectId && <ResultPanel auth={auth} onSessionLost={onSessionLost} loop={loop} projectId={projectId}
       onCheckAgain={() => onCheckAgain(projectId, loop.request_id || null)} onOpenProject={() => onOpenProject(projectId)} />}
@@ -119,7 +119,7 @@ function EvidencePanel({ auth, loopId, completed }: { auth: ControlAuth; loopId:
       <ul>{report.broken.map((item) => <li key={`${item.file}->${item.target}`}><code>{t("work.evidence.brokenItem", item)}</code></li>)}</ul></div>}
     {report && report.filesChecked !== null && report.broken.length === 0 && !report.error && <Completed message={t("work.evidence.none", { count: report.referencesChecked ?? 0, files: report.filesChecked ?? 0 })} />}
     {!completed && stopped && <p className="control-muted" data-testid="stop-reason">{t("outputs.reason", { reason: codeText(t, "error", stopped) })}</p>}
-    {report?.error && <Blocked message={codeText(t, "error", report.error)} />}
+    {report?.error && <Blocked message={[codeText(t, "error", report.error), report.where].filter(Boolean).join(" ")} />}
     {evidence.data?.stderr && report?.filesChecked === null && <details className="product-receipts"><summary>{t("outputs.report")}</summary><pre className="product-pre" data-testid="tool-report">{evidence.data.stderr.content}</pre></details>}
     {evidence.data && <details className="product-receipts" open><summary>{t("work.evidence.receipts")}</summary>
       <p className="control-muted">{t("work.evidence.job", { id: shortId(evidence.data.jobId) })} · {t("work.evidence.integrity", { integrity: (evidence.data.stderr || evidence.data.stdout)?.integrity || "—" })}</p>
@@ -156,8 +156,7 @@ function ResultPanel({ auth, onSessionLost, loop, projectId, onCheckAgain, onOpe
   const kindRun = isKindRun(work.data?.plans, loop.active_plan_id);
   const drafted = isDraftRun(work.data?.plans, loop.active_plan_id);
   const state = candidateState(row || (submitted ? { verification_status: submitted.verification_status, decision: null } : null));
-  const stepUp = stepUpState(work.data?.step_up);
-  const remote = pageHref("remote", import.meta.env.BASE_URL, { view: "actions" });
+  const requestTitle = work.data?.work_requests.find((request) => request.id === loop.request_id)?.title ?? shortId(loop.id);
   if (!work.data) return work.error ? <Failed error={work.error} onRetry={work.reload} /> : <Loading />;
   const memories = <RunMemories auth={auth} onSessionLost={onSessionLost} loopId={loop.id} version={state} />;
   if (drafted) return <><Section title={t("work.draft.next")} testId="work-draft">
@@ -188,11 +187,9 @@ function ResultPanel({ auth, onSessionLost, loop, projectId, onCheckAgain, onOpe
       <p><Chip value="WAITING_APPROVAL" /> <strong>{t("work.candidate.waiting")}</strong></p>
       <p>{t("work.candidate.verified", { status: statusText(t, row?.verification_status || submitted?.verification_status) })} · {t("work.candidate.approval")} <Chip value={row?.approval_status || "PENDING"} /></p>
       <p className="control-muted">{t("work.candidate.waitingHelp")}</p>
-      {stepUp === "remote_not_configured" && <Blocked message={t("work.stepup.notConfigured")} next={t("work.stepup.notConfiguredNext")} />}
-      {stepUp === "no_presence_device" && <Blocked message={t("work.stepup.noDevice")} next={t("work.stepup.noDeviceNext")} />}
-      {stepUp === "ready" && <p>{t("work.stepup.ready")}</p>}
-      <div className="product-actions"><a className="control-button" href={remote}>{t("work.candidate.open")}</a>
-        <button className="control-button" type="button" onClick={work.reload}>{t("work.candidate.refresh")}</button></div>
+      {row?.candidate_id && row.candidate_digest ? <ResultDecision auth={auth} onSessionLost={onSessionLost} onDone={work.reload}
+        result={{ id: row.candidate_id, digest: row.candidate_digest, title: requestTitle }} /> : <Loading />}
+      <div className="product-actions"><button className="control-button" type="button" onClick={work.reload}>{t("work.candidate.refresh")}</button></div>
     </div>}
     {work.data && <details className="product-audit"><summary>{t("work.audit")}</summary>
       <ul className="product-log">{work.data.events.slice(0, 30).map((event) => <li key={event.sequence_number}><EventName value={event.event_type} /> <small>{formatDate(event.event_time)}</small></li>)}</ul>

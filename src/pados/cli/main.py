@@ -26,9 +26,13 @@ from pados.config import (
 )
 from pados.db import check_database, get_engine, session_scope
 from pados.db.relations import relation_visible
+from pados.acceptance_keys.cli import key_app
+from pados.remote.commands import remote_app
 from pados.identity.cli import device_app
+from pados.cli.knowledge import knowledge_app
 from pados.cli.model import model_app
 from pados.cli.model_measure import model_measure as _model_measure  # noqa: F401 - adds commands to model_app
+from pados.cli.model_pull import model_pull as _model_pull  # noqa: F401 - adds a command to model_app
 from pados.cli.runtime import runtime_app
 from pados.dev_factory.cli import factory_app
 from pados.exclusive_inference.cli import exclusive_app
@@ -43,7 +47,6 @@ from pados.memory import service as memory_service
 from pados.mcp_gateway.cli import register as register_mcp_gateway
 from pados.mcp_server.cli import mcp_app
 from pados.memory.retrieval import RetrievalRequest, search_memory
-from pados.remote.cli import remote_app
 from pados.skills.cli import skill_app
 from pados.step_driver.run_watch import cancel_run
 from pados.worker import registry as worker_registry
@@ -66,11 +69,13 @@ app.add_typer(loop_app, name="loop")
 app.add_typer(storage_app, name="storage")
 app.add_typer(machine_app, name="machine")
 app.add_typer(device_app, name="device")
+app.add_typer(key_app, name="key")
+app.add_typer(remote_app, name="remote")
 app.add_typer(exclusive_app, name="exclusive")
 app.add_typer(factory_app, name="factory")
 app.add_typer(model_app, name="model")
+app.add_typer(knowledge_app, name="knowledge")
 app.add_typer(runtime_app, name="runtime")
-app.add_typer(remote_app, name="remote")
 app.add_typer(secret_app, name="secret")
 register_mcp_gateway(mcp_app)
 app.add_typer(mcp_app, name="mcp")
@@ -212,7 +217,7 @@ def main(
 
 def _run(command: list[str]) -> tuple[int, str]:
     try:
-        completed = subprocess.run(command, capture_output=True, text=True, check=False, timeout=10)
+        completed = subprocess.run(command, capture_output=True, text=True, errors="replace", check=False, timeout=10)
         output = (completed.stdout + completed.stderr).strip()
         return completed.returncode, output
     except subprocess.TimeoutExpired as exc:
@@ -879,12 +884,11 @@ def _replace_private_text(path: Path, text: str) -> None:
 
 @app.command()
 def serve() -> None:
-    """Run the PADOS API on the configured loopback address."""
-    import uvicorn
-
+    """Run the PADOS API on the configured loopback address, and on [::1] as well, where browsers look for localhost."""
     from pados.control.security import assert_localhost_binding, assert_unique_control_token
 
     from pados.identity.http import assert_session_transport
+    from pados.install.serve import run_on_loopback
     from pados.operability.log_settings import server_log
 
     settings = get_settings()
@@ -897,8 +901,7 @@ def serve() -> None:
     options: dict[str, bool] = ({"proxy_headers": False, "access_log": False}
                                 if settings.identity_sessions_enabled else {})
     with server_log("api", settings):
-        uvicorn.run("pados.api.app:app", host=settings.api_host, port=settings.api_port, log_level="info",
-                    **options)  # type: ignore[arg-type]
+        run_on_loopback("pados.api.app:app", settings.api_host, settings.api_port, log_level="info", **options)
 
 
 @node_app.command("serve")

@@ -211,6 +211,13 @@ INVENTORY: tuple[PersistencePoint, ...] = (
         Guard.ASSERT_MINIMIZED, may_hold_prohibited=False, risks=(),
     ),
     PersistencePoint(
+        "corpus_originals", "pados.project_knowledge.originals.keep",
+        (DataKind.PROJECT_SOURCE,), "tables corpus_originals and corpus_project_originals (corpus database)",
+        Guard.NONE, may_hold_prohibited=False, risks=(),
+        findings=("ORIGINALS_BY_CHOICE: the bytes of imported files, only for projects whose person turned this on; "
+                  "deleted with the last document version that refers to them, or all at once by the operator.",),
+    ),
+    PersistencePoint(
         "corpus_project_removed_levels", "pados.project_knowledge.removal.remove",
         (DataKind.PAYLOAD_TOMBSTONE,), "table corpus_project_removed_levels (corpus database): project, content hash, level",
         Guard.STRUCTURAL, may_hold_prohibited=False, risks=(),

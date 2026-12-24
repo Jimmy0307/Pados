@@ -75,6 +75,11 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/chat/messages/{message_id}/stream",  # a view of a saved answer
     "/control/chat/model-suggestion",  # a suggestion with its reasons; changes nothing
     "/control/chat/models",
+    "/control/chat/conversations/{conversation_id}/pictures",
+    "/control/chat/picture-makers",
+    "/control/chat/picture-files",  # names and sizes of the picture files in the project folder
+    "/control/chat/picture-files/content",  # one of them, which the browser may attach as well
+    "/control/chat/pictures/{picture_id}",  # a picture of a conversation the browser may read
     "/control/exclusive-inference",  # the running session and what to type; starting it has no route at all
     "/control/exclusive-inference/preflight",  # the check only; other programs of the computer appear as one number
     "/control/health",  # no control_auth at all (public); listed so the UI contract is complete
@@ -99,9 +104,11 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/operations/storage/duplicates",
     "/control/operations/summary",
     "/control/model-capacity",
+    "/control/model-downloads",  # names, sizes and progress; starting one is denied below
     "/control/model-prices",
     "/control/model-usage",
     "/control/models",  # carries the commands for the terminal; measures and authorizes nothing
+    "/control/picture-features",  # what works here with pictures and downloads, and why not
     "/control/projects",
     "/control/projects/{project_id}",
     "/control/projects/{project_id}/activity",
@@ -113,9 +120,12 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/projects/{project_id}/knowledge/documents/{document_id}",
     "/control/projects/{project_id}/knowledge/documents/{document_id}/removal-preview",
     "/control/projects/{project_id}/knowledge/documents/{document_id}/units/{number}",
+    "/control/projects/{project_id}/knowledge/documents/{document_id}/versions/{version}/original",  # a kept file, as a download
     "/control/projects/{project_id}/knowledge/evidence/{evidence_id}",
     "/control/projects/{project_id}/knowledge/jobs",
     "/control/projects/{project_id}/knowledge/jobs/{job_id}",
+    "/control/projects/{project_id}/knowledge/originals",  # whether files are kept, and how much
+    "/control/projects/{project_id}/knowledge/versions/cleanup",  # GET is the preview; the POST that deletes is denied below
     "/control/projects/{project_id}/knowledge/relationships",
     "/control/projects/{project_id}/export",  # the person's own text and dates; no id, state or result
     "/control/projects/{project_id}/export/tasks-csv",
@@ -133,6 +143,7 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/projects/{project_id}/vault/archive",  # the project's notes as a ZIP: texts this session reads anyway
     "/control/projects/{project_id}/vault/preview",
     "/control/projects/{project_id}/planning",  # projection only (board and timeline)
+    "/control/projects/{project_id}/progress",  # projection only
     "/control/projects/{project_id}/work",  # projection only
     "/control/projects/{project_id}/work-map",  # projection only (Work Map)
     "/control/providers",
@@ -143,6 +154,7 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/schedules",
     "/control/schedules/{schedule_id}",
     "/control/search",  # names only, of what the pages above already show
+    "/control/search/text",  # passages and memories this session reads on their own pages, under the chosen level
     "/control/spending-limits",
     "/control/settings",  # effective settings and their source; a secret is only "set" or "not set"
     "/control/sync/events",
@@ -175,10 +187,15 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/chat/conversations/{conversation_id}/continue",  # a new conversation; the first one is not changed
     "/control/chat/conversations/{conversation_id}/cloud-approval",  # one question, only to an already authorized model
     "/control/chat/conversations/{conversation_id}/cloud-offer",  # shows what an approval would send; sends nothing
+    "/control/chat/conversations/{conversation_id}/made-pictures",  # by a server of this computer that the owner enabled
     "/control/chat/conversations/{conversation_id}/messages",
+    "/control/chat/conversations/{conversation_id}/picture-files",  # copies one picture file of the project
+    "/control/chat/conversations/{conversation_id}/pictures",
     "/control/chat/conversations/{conversation_id}/summary",  # what the person read becomes its start, once
     "/control/chat/messages/{message_id}/cancel",
     "/control/chat/messages/{message_id}/retry",
+    "/control/chat/picture-check",  # one made picture, only to an already authorized model, within the spending limit
+    "/control/chat/pictures/{picture_id}/discard",  # only a picture that no question used
     # The factory: a draft allows nothing, and a run exists only after a person approved its plan at a terminal. Approving,
     # deciding and pull requests have no route at all.
     "/control/factory-drafts/{draft_id}/delete",
@@ -190,13 +207,18 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/jobs/{job_id}/cancel",
     "/control/loops",
     "/control/loops/{loop_id}/cancel",
+    "/control/loops/{loop_id}/close",  # the same cancel for a waiting run that made files, which stay
     "/control/loops/{loop_id}/result-candidate",  # submission only; acceptance stays with step-up
     "/control/loops/{loop_id}/start",
     "/control/loops/{loop_id}/step",
     "/control/operations/backups/{name}/verify",  # reads one backup in the backup folder and writes nothing
+    "/control/project-order",  # the order of the projects on Today; it changes nothing else
     "/control/projects",  # bounded: a folder under the approved workspace root, no path or id typed
     "/control/projects/{project_id}/documents",  # .md only, inside the project root, no silent overwrite
     "/control/projects/{project_id}/knowledge/documents/{document_id}/metadata",  # title, tags, notes, archive; never the level
+    "/control/projects/{project_id}/knowledge/documents/{document_id}/review",  # a date to look at it again
+    "/control/projects/{project_id}/knowledge/folder/links",  # connects a renamed file to its own document
+    "/control/projects/{project_id}/knowledge/folder/plan",  # compares digests, writes nothing
     "/control/projects/{project_id}/knowledge/imports",  # adds the person's own file, bounded and contained
     "/control/projects/{project_id}/knowledge/jobs/{job_id}/cancel",
     "/control/projects/{project_id}/knowledge/jobs/{job_id}/retry",
@@ -227,6 +249,7 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/report",
     "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/restore",
     # Memory: a browser proposes and declines. What workers are given changes with the control token only (denied below).
+    "/control/projects/{project_id}/memory/index",  # fills missing search vectors only
     "/control/projects/{project_id}/memory/check",  # compares sources; can only mark a memory STALE
     "/control/projects/{project_id}/memory/decisions",  # a PROPOSED decision
     "/control/projects/{project_id}/memory/notes",  # a CANDIDATE
@@ -261,6 +284,7 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/task-goals",
     "/control/task-plans",
     "/control/work-requests",
+    "/control/work-requests/{request_id}/dismiss",  # puts a draft from the phone aside; narrows only
     "/control/work-requests/{request_id}/plan",  # asks for an approval; approves nothing
     "/control/work-requests/{request_id}/route",
     "/control/work-requests/{request_id}/start",  # needs an approval in force
@@ -289,6 +313,13 @@ SESSION_DENIED: Final[Mapping[RouteKey, str]] = MappingProxyType({
         "can lower a document's level, which widens who and what may read it",
     ("POST", "/control/projects/{project_id}/knowledge/documents/{document_id}/remove"):
         "deletion: ends the project's hold on a document and purges content no project uses",
+    ("POST", "/control/projects/{project_id}/knowledge/originals"):
+        "decides whether whole original files of this project are stored on the server",
+    ("POST", "/control/projects/{project_id}/knowledge/originals/delete"): "deletion: removes every kept original file of the project",
+    ("POST", "/control/projects/{project_id}/knowledge/versions/cleanup"): "deletion: removes old versions of documents with their text",
+    ("POST", "/control/projects/{project_id}/knowledge/unlinked/{document_id}/link"):
+        "brings a document that no project held into this project, at a level the person chooses",
+    ("GET", "/control/knowledge/unlinked"): "lists documents outside every project; a session belongs to its project's pages",
     ("POST", "/control/projects/{project_id}/knowledge/relationships/{relationship_id}/delete"):
         "deletion: removes a recorded relationship together with its author and evidence",
     ("PUT", "/control/settings/{key}"): "changes how PADOS runs: it can lengthen how long an approval or a session is "
@@ -299,6 +330,9 @@ SESSION_DENIED: Final[Mapping[RouteKey, str]] = MappingProxyType({
     ("POST", "/control/providers/{provider_id}/start"): "runs a program on this computer",
     ("POST", "/control/providers/{provider_id}/stop"): "a session could not start the server again; kept with start",
     ("POST", "/control/provider-templates/openai-compatible"): "names a new address on the internet and the key sent to it",
+    ("POST", "/control/model-downloads"): "fills this computer's disk from an address that the caller names",
+    ("POST", "/control/model-downloads/offer"): "makes this computer contact an address that the caller names",
+    ("POST", "/control/model-downloads/{download_id}/cancel"): "a session could not start the download again; kept with start",
     ("PUT", "/control/spending-limits"): "decides how much money may be spent",
     ("DELETE", "/control/spending-limits"): "lifts a limit on spending",
     ("PUT", "/control/model-prices"): "sets what every later cost is computed from",

@@ -18,7 +18,7 @@ import webbrowser
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import psutil  # type: ignore[import-untyped]
 
@@ -49,6 +49,19 @@ class DesktopError(RuntimeError):
         super().__init__(code)
         self.code = code
         self.detail = detail
+
+
+class Address(NamedTuple):
+    """``endpoint`` is for this program, which sends the control token only to the number. ``page`` is for the person: it has the
+    name localhost, which a security key needs, when `pados` found that the name leads to this very server."""
+
+    endpoint: str
+    page: str
+
+    @classmethod
+    def of(cls, answer: Mapping[str, Any]) -> Address:
+        endpoint = str(answer["endpoint"])
+        return cls(endpoint, str(answer.get("ui") or endpoint + PAGE))
 
 
 @dataclass(frozen=True)
@@ -168,7 +181,7 @@ def update(program: Program, home: Path, ask: Callable[[str], bool]) -> str | No
     return None
 
 
-def start(program: Program, home: Path, ask: Callable[[str], bool]) -> tuple[str, str | None]:
+def start(program: Program, home: Path, ask: Callable[[str], bool]) -> tuple[Address, str | None]:
     """Start PADOS: its address, and what it had to repair first. A first setup that was interrupted is finished here; later
     a missing database is an error and never replaced by an empty one, and older data is migrated only after a yes."""
     values = read_config(config_file(home))
@@ -177,7 +190,7 @@ def start(program: Program, home: Path, ask: Callable[[str], bool]) -> tuple[str
     for _ in range(3):
         try:
             answer = program.pados(home, "up", "--timeout", "240")
-            return str(answer["endpoint"]), "UPDATE_INTERRUPTED" if answer.get("recovered") else None
+            return Address.of(answer), "UPDATE_INTERRUPTED" if answer.get("recovered") else None
         except DesktopError as error:
             if error.code in _NEVER_FINISHED and home_marker.setup_unfinished(home):
                 program.pados(home, "init", "--create-databases", "--yes")  # never migrates data that exists
@@ -197,25 +210,25 @@ def _change_port(home: Path, values: Mapping[str, str]) -> None:
     update_config(home, {"PADOS_API_PORT": str(port), **origins})
 
 
-def page_address(endpoint: str, home: Path) -> str:
+def page_address(address: Address, home: Path) -> str:
     """The page with a pairing code: valid once, for five minutes, and only from this computer. The code stands after
     ``#``, so the browser does not send it with the request; the page takes it out of the address."""
     from pados.control.security import CONTROL_TOKEN_HEADER
 
     token = control_token.read(home)
     if not token:
-        return endpoint + PAGE
-    request = urllib.request.Request(f"{endpoint}/identity/v1/pairing-codes", data=b"{}", method="POST",
+        return address.page
+    request = urllib.request.Request(f"{address.endpoint}/identity/v1/pairing-codes", data=b"{}", method="POST",
                                      headers={CONTROL_TOKEN_HEADER: token, "Content-Type": "application/json"})
     try:
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=20) as response:
             code = str(json.loads(response.read(64 * 1024))["pairing_code"])
     except (OSError, ValueError, KeyError, TypeError):
-        return endpoint + PAGE  # pairing is off or busy: the page itself offers the other ways
-    return f"{endpoint}{PAGE}#pair={code}"
+        return address.page  # pairing is off or busy: the page itself offers the other ways
+    return f"{address.page}#pair={code}"
 
 
-def bring_up(program: Program, home: Path, step: Step, ask: Callable[[str], bool]) -> tuple[str, str | None]:
+def bring_up(program: Program, home: Path, step: Step, ask: Callable[[str], bool]) -> tuple[Address, str | None]:
     """Everything between the click and the running program: (address, code of an update that did not work)."""
     try:
         home_marker.claim(home)
@@ -257,13 +270,13 @@ def cmd_open(program: Program, options: argparse.Namespace) -> dict[str, Any]:
     home = program.home()
     ask = _asker(options)
     if options.no_browser:
-        endpoint, problem = bring_up(program, home, lambda _: None, ask)
-        return {"status": "RUNNING", "address": page_address(endpoint, home), "update_problem": problem}
+        address, problem = bring_up(program, home, lambda _: None, ask)
+        return {"status": "RUNNING", "address": page_address(address, home), "update_problem": problem}
     with ProgressPage(desktop_data.stop_file(home)) as page:
         webbrowser.open(page.address)
         try:
-            endpoint, problem = bring_up(program, home, page.step, ask)
-            page.finish(page_address(endpoint, home), problem)
+            address, problem = bring_up(program, home, page.step, ask)
+            page.finish(page_address(address, home), problem)
         except (DesktopError, ConfigFileError, credentials.CredentialError, ValueError, OSError) as error:
             code = getattr(error, "code", type(error).__name__)
             page.fail(str(code), getattr(error, "detail", ""), str(home / "logs"))
@@ -276,7 +289,7 @@ def cmd_start(program: Program, options: argparse.Namespace) -> dict[str, Any]:
     home = program.home()
     if not config_file(home).is_file() or update_waits(program, home):
         return {"status": "WAITS_FOR_THE_OWNER"}
-    return {"status": "RUNNING", "address": bring_up(program, home, lambda _: None, lambda _: False)[0]}
+    return {"status": "RUNNING", "address": bring_up(program, home, lambda _: None, lambda _: False)[0].page}
 
 
 def cmd_status(program: Program, options: argparse.Namespace) -> dict[str, Any]:
@@ -287,7 +300,7 @@ def cmd_status(program: Program, options: argparse.Namespace) -> dict[str, Any]:
         answer = program.pados(home, "status")
     except DesktopError as error:
         return {"status": "FAILED", "code": error.code}
-    return {"status": "RUNNING" if answer.get("running") else "STOPPED", "address": answer.get("endpoint"),
+    return {"status": "RUNNING" if answer.get("running") else "STOPPED", "address": answer.get("ui") or answer.get("endpoint"),
             "version": answer.get("runtime_version"), "home": str(home)}
 
 

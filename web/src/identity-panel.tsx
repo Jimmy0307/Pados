@@ -10,9 +10,9 @@ import { HttpError } from "./http";
 import { useT } from "./i18n";
 import { message, say, type Message } from "./i18n/message";
 import { RichText, useFormatDate } from "./i18n/page-locale";
-import { pageHref } from "./page-links";
 import { PairingCodeForm } from "./pairing-code-form";
 import { takePairingCode } from "./pairing-link";
+import { SecurityKeysPanel } from "./security-keys";
 import { SsoPanel } from "./sso-panel";
 import {
   PAIR_COMMAND,
@@ -288,11 +288,11 @@ export function IdentityPage({ identity, auth, controlValue, onControlValue }: A
   return <>
     <ControlAccessPanel identity={identity} controlValue={controlValue} onControlValue={onControlValue} />
     <SsoPanel />
+    {devicesOffered && <SecurityKeysPanel auth={auth} onSessionLost={identity.sessionLost} />}
     {devicesOffered && <DevicesPanel auth={auth} onSessionLost={identity.sessionLost}
       onCurrentRevoked={() => void identity.refresh(say("pair.currentRevoked"))} />}
     {devicesOffered && <PairingCodeForm />}
     <p className="control-muted"><RichText text={t("pair.limits")} parts={{
-      console: <a href={pageHref("remote", import.meta.env.BASE_URL, { view: "actions" })}>{t("remoteConsole")}</a>,
       command: <code>{PAIR_COMMAND}</code>,
     }} /></p>
   </>;

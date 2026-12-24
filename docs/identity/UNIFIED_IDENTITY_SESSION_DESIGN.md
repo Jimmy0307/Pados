@@ -536,8 +536,8 @@ state, nonce, verifier, ID token, client credential, session id or CSRF value.
 
 ## 5. Windows Hello and trusted Windows SID (plan only, phase 3)
 
-- Windows Hello in the browser is already a WebAuthn platform authenticator. It can serve as the step-up device
-  through the existing presence enrollment, with no new trust.
+- Windows Hello in the browser is already a WebAuthn platform authenticator. Since 2026-12-24 it accepts results in the
+  Control Center: [ACCEPTANCE_KEYS.md](ACCEPTANCE_KEYS.md). It is not a way to sign in.
 - Binding a session to a **Windows account SID** needs an OS-attested channel, never a self-reported username, an
   HTTP header or browser JS. The plan:
   1. A loopback-only named-pipe companion exposed by `pados serve`.

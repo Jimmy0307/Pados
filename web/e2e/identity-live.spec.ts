@@ -48,7 +48,7 @@ test.describe("live identity: pairing and the paired session", () => {
     await page.goto("/operator.html");
     await openAdvanced(page);
     const nav = page.getByRole("navigation", { name: "控制中心導覽" });
-    await nav.getByRole("button", { name: "新增工作需求" }).click();
+    await nav.getByRole("button", { name: "工作需求 → 執行" }).click();
     await expect(page.getByText("尚未配對", { exact: true }).first()).toBeVisible();
     await page.locator("input[name=pairing-code]").fill(code.toLowerCase().replace("-", " "));
     await expect(page.locator("input[name=pairing-code]")).toHaveValue(code);
@@ -59,7 +59,7 @@ test.describe("live identity: pairing and the paired session", () => {
 
     await page.reload();
     await openAdvanced(page);
-    await nav.getByRole("button", { name: "新增工作需求" }).click();
+    await nav.getByRole("button", { name: "工作需求 → 執行" }).click();
     await expect(page.getByText(`已配對為 ${label}（裝置 dev_`).first()).toBeVisible();
     await expect(page.getByRole("button", { name: "登出", exact: true })).toBeVisible();
     await expect(page.locator("input[name=control-token]")).toHaveCount(0);

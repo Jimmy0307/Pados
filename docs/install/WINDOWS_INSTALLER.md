@@ -103,10 +103,13 @@ An environment variable with the same name still comes first.
 
 ## Approve results with this computer's Windows Hello
 
-Accepting a result needs a registered device. In the PADOS terminal run `pados remote setup`. It shows an access code once; keep it.
-Restart PADOS, open the address that the command printed, sign in and choose **Register this device**. The page shows a check
-code. Run `pados remote confirm`, type that code, and restart PADOS once more. A web page alone can never register a device; that
-is on purpose. Run `pados remote setup` again after you added a project.
+Accepting a result needs a security key: Windows Hello, a passkey or a USB key. Register it on the page **This browser & devices**. The
+page shows a check code. For the first key, open the PADOS terminal, run `pados key confirm` and type that code. A web page alone can
+never give the first key; that is on purpose. Later keys are approved with a key you have. `pados key list`, `pados key revoke` and
+`pados key reset` manage the keys. More: [ACCEPTANCE_KEYS.md](../identity/ACCEPTANCE_KEYS.md).
+
+PADOS opens at `http://localhost:<port>`, because browsers give no key to an address that is a number. If another program uses that name
+on the port, PADOS opens at `http://127.0.0.1:<port>`: everything works there, except keys.
 
 ## Uninstall
 

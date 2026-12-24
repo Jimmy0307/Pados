@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The kinds this installation has: the two built in, and every ``pados/<area>/<package>/work_kinds.py``.
+"""The kinds this installation has: the three built in, and every ``pados/<area>/<package>/work_kinds.py``.
 
 Only code installed with PADOS is looked at, never a project folder or a setting. A module that does not load, or that
 repeats an id, is left out and named in ``problems`` instead of taking the server down.
@@ -13,9 +13,10 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
+from pados.pictures.contract import MAX_PICTURES
 from pados.work_kinds.contract import FieldKind, InputField, Label, Runs, WorkKind
 
-CHECK, SUMMARY = "CHECK_LINKS", "SUMMARIZE"
+CHECK, SUMMARY, DESCRIBE = "CHECK_LINKS", "SUMMARIZE", "DESCRIBE_PICTURE"
 MODULE = "work_kinds"
 _PACKAGE = Path(__file__).resolve().parents[1]
 _COMMAND_PREFIX = "kind_"
@@ -31,7 +32,18 @@ BUILT_IN = (
              inputs=(InputField("documents", FieldKind.DOCUMENTS, Label("要摘要的文件", "Documents to summarize"), 5,
                                 Label("選填。沒有選擇時，摘要您輸入的文字。",
                                       "Optional. Without a choice, your own text is summarized."), required=False),)),
+    WorkKind(DESCRIBE, "1", Label("用本機模型描述或讀出圖片（草稿）", "Describe or read pictures with a local model (draft)"),
+             Label("本機模型看專案資料夾中的圖片，寫出內容或圖中文字。模型可能看錯，草稿不是已接受的結果。",
+                   "A local model looks at pictures in the project folder and drafts what they show or say. It can be "
+                   "wrong. A draft is not an accepted result."), Runs.LOCAL_MODEL,
+             inputs=(InputField("pictures", FieldKind.PICTURES, Label("圖片", "Pictures"), MAX_PICTURES,
+                                Label("專案資料夾中的 PNG 或 JPEG。位置等中繼資料不會交給模型。",
+                                      "PNG or JPEG files in the project folder. Metadata such as the place is not given "
+                                      "to the model.")),)),
 )
+MODEL_TASK = MappingProxyType({  # what the approved step asks of the model, before the person's title
+    SUMMARY: "Summarize briefly, in the language of the text",
+    DESCRIBE: "Say what the pictures show and write out text in them, in the language of this request"})
 
 
 @dataclass(frozen=True)
@@ -65,6 +77,17 @@ def discover() -> Found:
 
 def work_kind(kind_id: str) -> WorkKind | None:
     return discover().kinds.get(kind_id)
+
+
+def model_kinds() -> frozenset[str]:
+    return frozenset(kind.kind_id for kind in discover().kinds.values() if kind.runs is Runs.LOCAL_MODEL)
+
+
+def model_refusal(kind: WorkKind, ready: bool | frozenset[str]) -> str | None:
+    """Why no model can do this kind now. ``ready`` holds the kinds one can do, or one answer for all of them."""
+    if kind.runs is not Runs.LOCAL_MODEL or (ready if isinstance(ready, bool) else kind.kind_id in ready):
+        return None
+    return "NO_LOCAL_MODEL_SEES_PICTURES" if kind.kind_id == DESCRIBE else "LOCAL_MODEL_NOT_READY"
 
 
 def command_id(kind: WorkKind) -> str | None:

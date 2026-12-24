@@ -19,7 +19,7 @@ export type ProviderSettings = {
   provider_id: string; kind: ProviderKind; display_name: string; enabled: boolean; endpoint: string | null;
   contract_path: string | null; timeout_seconds: number; context_window: number | null;
   capability_requirement: Requirement | null; project_ids: string[]; max_classification: Classification;
-  limits: { max_concurrent_calls: number; max_output_tokens: number }; auth_env: string | null; artifact_root?: string | null;
+  limits: { max_concurrent_calls: number; max_output_tokens: number }; auth_env: string | null; artifact_root?: string | null; projector?: string | null; image_model?: string | null;
   launch?: { model?: string } | null;
 };
 export type ProviderModel = {

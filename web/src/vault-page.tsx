@@ -80,6 +80,7 @@ function ExportReport({ report }: { report: VaultExport }): ReactElement {
   const { documents = 0, memory = 0, decisions = 0 } = report.left_out;
   return <><Completed message={t("vault.done", { written: report.written, unchanged: report.unchanged, removed: report.removed })} />
     {documents + memory + decisions > 0 && <p>{t("vault.left_out", { documents, memory, decisions })}</p>}
+    {report.map && report.map !== "LEFT_ALONE" && <p>{t("library.canvas.written")}</p>}
     {report.skipped.length > 0 && <details className="product-receipts" open><summary>{t("vault.skipped", { count: report.skipped.length })}</summary>
       <ul>{report.skipped.map((item) => <li key={item.path}>{item.path}: {codeText(t, "vault.reason", item.reason)}</li>)}</ul></details>}</>;
 }

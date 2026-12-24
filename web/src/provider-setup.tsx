@@ -107,6 +107,8 @@ export function ProviderFields({ kind, settings, submitLabel, onSubmit, busy }: 
     {gateway ? <label>{t("providers.form.contractPath")}<input className="control-input" {...field("contract_path")} /></label>
       : <label>{t("providers.form.endpoint")}<input className="control-input" readOnly={launched} {...field("endpoint")} />{launched && <small>{t("providers.launchTerminal")}</small>}</label>}
     {kind === "llama_cpp_native" && <label>{t("providers.form.artifactRoot")}<input className="control-input" {...field("artifact_root")} /></label>}
+    {kind === "llama_cpp_native" && !launched && <label>{t("providers.form.projector")}<input className="control-input" {...field("projector")} /><small>{t("providers.form.projector.help")}</small></label>}
+    {kind === "openai_compatible" && <label>{t("providers.form.imageModel")}<input className="control-input" maxLength={160} {...field("image_model")} /><small>{t("providers.form.imageModel.help")}</small></label>}
     <label>{t("providers.form.timeout")}<input className="control-input" inputMode="numeric" {...field("timeout_seconds")} /></label>
     <label>{t("providers.form.context")}<input className="control-input" inputMode="numeric" {...field("context_window")} /></label>
     <label>{t("providers.form.requirement")}<select className="control-input" {...field("capability_requirement")}>

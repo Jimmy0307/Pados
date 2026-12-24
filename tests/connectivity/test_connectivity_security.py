@@ -64,7 +64,7 @@ def _connected_slice(tmp_path: Path, probes: FakeProbes) -> tuple[Slice, TestCli
     app = FastAPI()
     register_remote_routes(app, settings, service=s.service,
                            deployment=check_remote_deployment(settings, remote_bind_host="100.64.0.10"),
-                           nodes=lambda: {"nodes": []}, connectivity=connectivity_reader(path))
+                           nodes=lambda _projects: {"nodes": []}, connectivity=connectivity_reader(path))
     return s, TestClient(app), runtime
 
 

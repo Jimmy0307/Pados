@@ -163,7 +163,8 @@ def session_provider(settings: Settings) -> ProviderSettings | None:
     return ProviderSettings(provider_id=SESSION_PROVIDER_ID, kind="llama_cpp_native", enabled=True, endpoint=served.endpoint,
                             display_name=f"Exclusive session: {served.model}"[:80], context_window=served.context_tokens,
                             timeout_seconds=settings.local_inference_timeout_seconds, project_ids=("*",),
-                            max_classification=DataClassification.INTERNAL, artifact_root=str(Path(served.model_path).parent))
+                            max_classification=DataClassification.INTERNAL, artifact_root=str(Path(served.model_path).parent),
+                            projector=served.projector)
 
 
 def env_present(name: str | None) -> bool | None:
@@ -264,7 +265,7 @@ class ProviderDiagnostics:
         last = self._last.get(item.provider_id)
         settings = item.model_dump(mode="json")
         if item.provider_id == SESSION_PROVIDER_ID:  # nobody typed this path, and it can name the account
-            settings = {**settings, "artifact_root": None}
+            settings = {**settings, "artifact_root": None, "projector": None}
         view: dict[str, Any] = {
             "provider_id": item.provider_id, "kind": item.kind, "display_name": item.display_name or item.provider_id,
             "source": source, "enabled": item.enabled, "settings": settings,
@@ -339,8 +340,8 @@ class ProviderDiagnostics:
         assert item.endpoint is not None
         runtime_id = item.provider_id if item.provider_id[0].isalpha() else f"p-{item.provider_id}"
         descriptor = declare_identity(self._describe(RuntimeEndpoint(
-            runtime_id=runtime_id, runtime_type=item.kind, endpoint=item.endpoint, artifact_root=item.identity_root),
-            now), item.context_window)
+            runtime_id=runtime_id, runtime_type=item.kind, endpoint=item.endpoint, artifact_root=item.identity_root,
+            projector=item.identity_projector), now), item.context_window)
         state = {RuntimeHealth.HEALTHY: "REACHABLE", RuntimeHealth.UNREACHABLE: "UNREACHABLE",
                  RuntimeHealth.PROBE_FAILED: "DEGRADED"}.get(descriptor.health, "NOT_CHECKED")
         code = descriptor.failure_code

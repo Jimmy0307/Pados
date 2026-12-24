@@ -51,11 +51,19 @@ def model_parts(model: Path) -> tuple[Path, ...]:
     return parts
 
 
+def _projector(config: ExclusiveConfig) -> tuple[Path, ...]:
+    if config.runtime.projector is None:
+        return ()
+    if not (path := Path(config.runtime.projector)).is_file():
+        raise ExclusiveError("PROJECTOR_NOT_FOUND")
+    return (path,)
+
+
 def estimate(config: ExclusiveConfig, parts: tuple[Path, ...], now: Resources) -> MemoryEstimate:
     """RAM for the part of the model that the GPU cannot hold, plus the configured margin.
 
     An estimate from file sizes, not a measurement: a GPU whose free memory is unknown counts as none."""
-    size = -(-sum(part.stat().st_size for part in parts) // _MIB)
+    size = -(-sum(part.stat().st_size for part in (*parts, *_projector(config))) // _MIB)
     offloads = config.runtime.gpu_layers != 0
     gpu = min(size, max(0, (now.vram_free_mib or 0) - GPU_WORKING_MIB)) if offloads else 0
     needed = size - gpu + config.ram_margin_mib
@@ -66,14 +74,14 @@ def verify_identity(config: ExclusiveConfig) -> str | None:
     """The manifest digest over every part, compared with the configured one. Reads all bytes of the model."""
     if config.runtime.expected_manifest_digest is None:
         return None
-    digest = manifest_digest(Path(config.runtime.model))
+    digest = manifest_digest(Path(config.runtime.model), config.runtime.projector)
     if digest != config.runtime.expected_manifest_digest:
         raise ExclusiveError("MODEL_ARTIFACT_MISMATCH")
     return digest
 
 
-def manifest_digest(model: Path) -> str:
-    artifact = LocalArtifactIdentity(model.parent).identify(str(model))
+def manifest_digest(model: Path, projector: str | None = None) -> str:
+    artifact = LocalArtifactIdentity(model.parent, projector).identify(str(model))
     if artifact is None:
         raise ExclusiveError("MODEL_ARTIFACT_UNVERIFIABLE")
     return artifact.manifest_digest

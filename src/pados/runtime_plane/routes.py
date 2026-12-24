@@ -22,6 +22,7 @@ from pados.config import Settings
 from pados.control.product_errors import ProductControlError, require_uuid
 from pados.exclusive_inference import inventory
 from pados.logging_config import get_logger
+from pados.model_downloads.routes import register_download_routes
 from pados.providers.diagnostics import ProviderDiagnostics
 from pados.providers.setup import NATIVE_KIND, SetupError
 from pados.runtime_plane import usage
@@ -29,8 +30,11 @@ from pados.runtime_plane.capacity import exclusive_session_active, reservation_b
 from pados.runtime_plane.lifecycle import LifecycleError, RuntimeLifecycle
 from pados.runtime_plane.models import model_rows
 from pados.runtime_plane.owner_routes import register_owner_routes
+from pados.runtime_plane.picture_features import features, with_sight
+from pados.runtime_plane.plan import ModelPlanner
 from pados.runtime_plane.reservations import ReservationRefused
 from pados.runtime_plane.spending_guard import SpendingGuard
+from pados.runtime_plane.vision import VisionBook
 
 _LOG = get_logger("pados.runtime_plane.routes")
 Price = Annotated[Decimal, Field(ge=0, le=Decimal(1_000_000), max_digits=14, decimal_places=6)]
@@ -65,6 +69,13 @@ def register_runtime_plane_routes(app: FastAPI, settings: Settings, *, control_a
     guard = SpendingGuard(settings, lambda: session_scope(settings))
     diagnostics.spending = guard  # a chat probe of a gateway is a paid call as well
     register_owner_routes(app, settings, control_auth=control_auth, guard=guard, diagnostics=diagnostics)
+    register_download_routes(app, settings, control_auth=control_auth)
+
+    sight = VisionBook(settings)
+
+    def seen_models(overview: dict[str, Any]) -> list[dict[str, Any]]:
+        entries = [item for item, _ in diagnostics.providers(diagnostics.store.load())]
+        return with_sight(model_rows(settings, overview["providers"]), overview["providers"], entries, sight)
 
     def run(handler: Callable[[], dict[str, Any]]) -> dict[str, Any]:
         try:
@@ -80,10 +91,19 @@ def register_runtime_plane_routes(app: FastAPI, settings: Settings, *, control_a
             overview = diagnostics.overview()
             setup = diagnostics.store.load()
             runtimes = {item.provider_id: lifecycle.status(item) for item in setup.providers if item.kind == NATIVE_KIND}
-            return {"models": model_rows(settings, overview["providers"]), "runtimes": runtimes,
+            return {"models": seen_models(overview), "runtimes": runtimes,
                     "catalog": overview["catalog"], "authorizations": overview["authorizations"]}
 
         return run(models)
+
+    @app.get("/control/picture-features")
+    def control_picture_features(_: ControlAuth) -> object:
+        def read() -> dict[str, Any]:
+            overview = diagnostics.overview()
+            return {"features": features(settings, seen_models(overview), overview["providers"],
+                                         ModelPlanner(settings).candidates(), sight)}
+
+        return run(read)
 
     @app.get("/control/model-capacity")
     def control_model_capacity(_: ControlAuth) -> object:

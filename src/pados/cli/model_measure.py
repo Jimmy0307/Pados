@@ -47,7 +47,7 @@ def measurement_target(item: ProviderSettings, model: str, models_dir: Path | No
     if item.auth_ref and credential is None:
         raise ModelCommandError("PROVIDER_KEY_NOT_SET")
     endpoint = RuntimeEndpoint(runtime_id="measured-runtime", runtime_type=item.kind, endpoint=item.endpoint,
-                               artifact_root=item.identity_root)
+                               artifact_root=item.identity_root, projector=item.identity_projector)
     return MeasurementTarget(endpoint, model, item.context_window, credential, models_dir)
 
 
