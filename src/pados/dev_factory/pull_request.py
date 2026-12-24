@@ -14,7 +14,6 @@ import json
 import os
 import re
 import shlex
-import subprocess
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -37,6 +36,7 @@ RECORD_SCHEMA = "pados.dev-factory.pull-request.v1"
 TITLE_MAX = 120
 ANSWER_MAX = 4_000_000  # bytes of one answer of gh; the program is ended when it writes more
 ANSWER_SECONDS = 120
+GIT_SECONDS = 600
 BODY_TEXT_MAX = 20_000
 # GitHub, or a service that listens to it, reads these from the pushed branch and acts on them before anybody reviewed it:
 # what runs, with which keys, who has to approve, where parts and large files come from, what a review does not show.
@@ -85,6 +85,21 @@ def _address(full_name: str) -> str:
     return f"https://github.com/{full_name}.git"
 
 
+def _answer(argv: Sequence[str], folder: Path, environment: Mapping[str, str], seconds: float, code: str) -> str:
+    """What the program says. It and everything that it started are over afterwards, also when one of them keeps the output open."""
+    with tempfile.TemporaryDirectory(dir=folder, ignore_cleanup_errors=True) as logs:
+        try:
+            done = bounded(argv, cwd=folder, env=environment, data=b"", timeout=seconds, logs=Path(logs),
+                           end_when=lambda said: len(said) > ANSWER_MAX)
+        except FactoryError as exc:
+            raise FactoryError(code) if exc.code == "AGENT_START_FAILED" else exc from None
+    if len(done.output) > ANSWER_MAX:
+        raise FactoryError("GITHUB_ANSWER_TOO_LARGE")
+    if done.stopped is not None or done.exit_code != 0:
+        raise FactoryError(code)
+    return done.output.decode("utf-8", "replace")
+
+
 class GitHub:
     """The installed ``gh``, called without a prompt and outside any checkout."""
 
@@ -97,18 +112,7 @@ class GitHub:
         return {**kept, "PATH": search_path(kept.get("PATH", ""), project), "GH_HOST": "github.com", "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "NO_COLOR": "1"}
 
     def call(self, *arguments: str, code: str) -> str:
-        """The answer. ``gh`` and everything that it started are over afterwards, also when one of them keeps the output open."""
-        with tempfile.TemporaryDirectory(dir=self._folder, ignore_cleanup_errors=True) as logs:
-            try:
-                done = bounded([self.program, *arguments], cwd=self._folder, env=self.environment(self._project), data=b"",
-                               timeout=ANSWER_SECONDS, logs=Path(logs), end_when=lambda said: len(said) > ANSWER_MAX)
-            except FactoryError as exc:
-                raise FactoryError(code) if exc.code == "AGENT_START_FAILED" else exc from None
-        if len(done.output) > ANSWER_MAX:
-            raise FactoryError("GITHUB_ANSWER_TOO_LARGE")
-        if done.stopped is not None or done.exit_code != 0:
-            raise FactoryError(code)
-        return done.output.decode("utf-8", "replace")
+        return _answer([self.program, *arguments], self._folder, self.environment(self._project), ANSWER_SECONDS, code)
 
     def about(self, full_name: str) -> dict[str, Any]:
         said = self.call("repo", "view", full_name, "--json", "id,nameWithOwner,visibility,isArchived,defaultBranchRef",
@@ -170,14 +174,7 @@ class Outbox:
     def _run(self, *arguments: str, code: str, inside: bool = True) -> str:
         config = [part for item in self._config for part in ("-c", item)]
         where = [f"--git-dir={self._folder}"] if inside else []
-        try:
-            done = subprocess.run([trusted_program("git", self._project), *config, *where, *arguments], cwd=self._folder.parent, env=self._environment,
-                                  stdin=subprocess.DEVNULL, capture_output=True, check=False, timeout=600)
-        except (OSError, subprocess.TimeoutExpired):
-            raise FactoryError(code) from None
-        if done.returncode != 0:
-            raise FactoryError(code)
-        return done.stdout.decode("utf-8", "replace")
+        return _answer([trusted_program("git", self._project), *config, *where, *arguments], self._folder.parent, self._environment, GIT_SECONDS, code)
 
     def require_base(self, address: str, into: str, base: str) -> None:
         """The base must already be known to the readers of that repository, or the push would send older commits too."""
