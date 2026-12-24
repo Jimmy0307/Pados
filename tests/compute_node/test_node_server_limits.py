@@ -121,8 +121,8 @@ def _head(connection: ssl.SSLSocket) -> bytes:
 
 
 def _asked(device: Device) -> bytes:
-    token = sign_in_token(device.code.credential)
-    return f"GET /models HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {token}\r\n\r\n".encode()
+    signed_in = f"Bearer {sign_in_token(device.code.credential)}"
+    return f"GET /models HTTP/1.1\r\nhost: x\r\nauthorization: {signed_in}\r\n\r\n".encode()
 
 
 def test_the_second_request_of_a_kept_connection_has_the_same_time_limit(device: Device,

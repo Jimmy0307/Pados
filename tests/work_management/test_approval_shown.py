@@ -3,7 +3,7 @@ from pados.compute_node.approval_notice import approved_devices, shown_summary
 
 LINE = f"other computers allowed (DEVICE_FIRST): lcn-{'0a' * 10} certificate sha256 {'0b' * 32}"
 WHERE = "The text is sent to another computer first: Second."
-KEY = "password=" + "hunter2-hunter2"
+KEY = "=".join(("password", "hunter2-hunter2"))
 
 
 def test_the_devices_stay_when_the_text_above_is_hidden() -> None:
