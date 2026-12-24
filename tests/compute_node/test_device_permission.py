@@ -12,7 +12,7 @@ from pados.compute_node.chat_adapter import DeviceCallFailed, DeviceWork
 from pados.compute_node.device_registry import change_registry, load_registry, registry_path, with_node
 from pados.compute_node.dispatch import DispatchState, DispatchStore
 from pados.compute_node.enrolment import add_device, authorize_device, available_models, remove_device, revoke_device
-from pados.compute_node.failures import NOT_PLAIN_TEXT
+from pados.compute_node.failures import NOT_PLAIN_TEXT, NodeExecutionError, plain_text
 from pados.compute_node.failures import NotAllowed
 from pados.compute_node.monitor import run_round
 from pados.compute_node.permission import SendPermission, Standing
@@ -165,9 +165,9 @@ def test_a_revoked_device_still_hears_that_its_work_ended(device: Device, settin
 
 @pytest.mark.parametrize("answer", [b"a\x00b", b"a\x1b[31mb", "a\u009bb".encode(), b"\xff\xfe"])
 def test_an_answer_that_is_not_plain_text_is_refused(answer: bytes) -> None:
-    with pytest.raises(DeviceCallFailed, match=NOT_PLAIN_TEXT):
-        chat_adapter._plain_text(answer)
+    with pytest.raises(NodeExecutionError, match=NOT_PLAIN_TEXT):
+        plain_text(answer)
 
 
 def test_line_ends_and_other_languages_are_plain_text() -> None:
-    assert chat_adapter._plain_text("摘要：\r\n\t好 🙂\n".encode()) == "摘要：\r\n\t好 🙂\n"
+    assert plain_text("摘要：\r\n\t好 🙂\n".encode()) == "摘要：\r\n\t好 🙂\n"

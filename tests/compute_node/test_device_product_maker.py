@@ -111,7 +111,7 @@ def test_control_characters_never_reach_the_file(home: tuple[Settings, Device], 
     settings, device = home
     [backend] = device.runtime.jobs.backends.values()
     made = backend.run
-    monkeypatch.setattr(backend, "run", lambda *args, **kwargs: replace(made(*args, **kwargs), payload=b"Deterministic local completion\x1b[2J"))
+    monkeypatch.setattr(backend, "run", lambda *args, **kwargs: replace(made(*args, **kwargs), content="Deterministic local completion\x1b[2J"))
     report = _run(settings, tmp_path, "INTERNAL")
     assert report.status.value != "COMMITTED" and "DEVICE_ANSWER_NOT_PLAIN_TEXT" in report.model_dump_json()
     assert not (tmp_path / "workspace" / TARGET).exists()
