@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Finding the way back, search in texts, whole projects
+
+- The open conversation, memory record and search are in the page address: reload, back and a link on the same computer bring
+  them back. The address holds ids and the words of a search that was run, never text of a conversation, memory or document.
+- Search also finds passages inside knowledge documents and memory records, project by project, up to a level that you choose.
+  It says what it left out. A result opens the item itself.
+- After an approval the page leads to where the work starts. A proposed project decision is answered on the Memory page
+  instead of at a terminal. Factory entries open their run.
+- **Today** shows a summary from counted facts (no AI), every project with its progress, projects without any record for 14
+  days, date conflicts between projects, and keeps the order that you set. The project pages show the progress of a project.
+- After a failed run the goal offers a new plan from what is left. It needs its own approval.
+- Work map: the advice "approve", "start" and "make a plan" has a button, evidence opens, and the list works with arrow keys.
+- **Changed:** "New work request" and "Work request → run" are one page; old addresses still work. Records of the older
+  project-goal engine that nothing can answer no longer count as decisions that wait for you.
+
 ### Development factory, suggested tasks and memories in work
 
 - New page **Development factory**: write a plan from words with the local model or by hand, edit it, ask for approval; follow a
