@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Small gaps closed
+
+- **Changed:** a computer whose last check is too old is shown as **Not known** on the overview and in the Remote console, no longer as
+  online with an extra tag. Its load is left out and its models count as not verified. Work was never sent on the word of an old check.
+
 ### Checks of a project, Python outline, long plans
 
 - New kind of work **Run this project's own checks**: a request names a command that the owner registered at the terminal with

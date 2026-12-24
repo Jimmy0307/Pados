@@ -6,7 +6,7 @@ import { useDialog } from "./dialog";
 import { hasMessage, LocaleContext, useT, type Translate } from "./i18n";
 import { useFormatDate } from "./i18n/page-locale";
 import { projectsOf, runsOf, type AttentionProjection, type ProjectNames, type RemoteJob, type RemoteNodes, type RemoteRun, type RemoteTaskProjection, type RunAction, type WorkMapProjection } from "./remote-api";
-import { CapabilityLabel, statusText, Tagged } from "./status-label";
+import { checkedState, CapabilityLabel, statusText, Tagged } from "./status-label";
 
 /** The name of a project; when its level keeps the name at home, the start of its id tells it from the others. */
 export function projectName(names: ProjectNames | undefined, id: string, t: Translate): string {
@@ -139,7 +139,7 @@ export function NodesView({ nodes }: { nodes?: RemoteNodes }): ReactElement {
     <h2>{t("remote.nodes")}</h2>
     {!nodes || nodes.nodes.length === 0 ? <p className="rc-empty">{nodesText(t, nodes)}</p> :
       <ul>{nodes.nodes.map((n) => <li key={n.node_id} className="rc-run"><strong>{n.node_name || n.node_id}</strong>
-        <small><Tagged value={n.state} />{n.stale ? ` · ${t("remote.nodes.stale")}` : ""}{n.authorized ? "" : ` · ${t("remote.nodes.unauthorized")}`}</small></li>)}</ul>}
+        <small><Tagged value={checkedState(n)} />{n.stale ? ` · ${t("remote.nodes.stale")}` : ""}{n.authorized ? "" : ` · ${t("remote.nodes.unauthorized")}`}</small></li>)}</ul>}
     <p className="rc-note">{t("remote.nodes.help")}</p>
   </section>;
 }
