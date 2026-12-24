@@ -60,9 +60,14 @@ def rows(files: dict[str, bytes], name: str) -> list[dict[str, str]]:
     return list(csv.DictReader(io.StringIO(files.get(name, b"").decode("utf-8-sig"))))
 
 
+def owned_by(env: dict[str, str]) -> LanguageServers:
+    """The list and the folder the server of this run uses: beside its other settings, because it runs from its source."""
+    return LanguageServers(Path(env["PADOS_LANGUAGE_SERVERS"]), Path(env["PADOS_PROVIDERS_SETUP"]).parent / "language-servers")
+
+
 def allow(env: dict[str, str], name: str) -> str:
     """What ``pados language-server allow`` does, without the typed name."""
-    owned = LanguageServers(Path(env["PADOS_LANGUAGE_SERVERS"]), Path(env["PADOS_HOME"]) / "language-servers")
+    owned = owned_by(env)
     found = find(SERVERS[name], Path(os.environ["PADOS_E2E_NODE_MODULES"]).resolve() / SERVERS[name].package)
     copy, digest = keep(found, owned.area / "copies")
     made = AllowedServer(name=name, label=SERVERS[name].label, version=found.version, sha256=digest)
@@ -131,7 +136,7 @@ def changed(ctx: identity.Context, browser: identity.Browser, name: str) -> None
     _, asked = runner.requests.ask("changed", "CODE_NAME_PLACES", PLACE)
     shown = json.dumps(asked)
     approved = runner.requests.approve(asked)
-    owned = LanguageServers(Path(ctx.env["PADOS_LANGUAGE_SERVERS"]), Path(ctx.env["PADOS_HOME"]) / "language-servers")
+    owned = owned_by(ctx.env)
     known = next(item for item in owned.allowed() if item.name == "pyright")
     owned.put(known.model_copy(update={"version": "9.9.9", "sha256": "0" * 64}))
     runner.requests.start(asked["id"])
@@ -168,7 +173,9 @@ def playwright(ctx: identity.Context, args: argparse.Namespace, name: str) -> No
 
 
 def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[str, str]) -> None:
-    env.update({"PADOS_HOME": str(root / "home"), "PADOS_LANGUAGE_SERVERS": str(root / "runtime" / "local" / "language-servers.json")})
+    local = root / "runtime" / "local"
+    env.update({"PADOS_HOME": str(root / "home"), "PADOS_LANGUAGE_SERVERS": str(local / "language-servers.json"),
+                "PADOS_PROVIDERS_SETUP": str(local / "providers.json")})
     control_value = (root / "runtime" / "local" / "control.token").read_text(encoding="utf-8").strip()
     ctx = identity.Context(run, env, root, identity.Http(args.api_port), args.api_port, f"http://127.0.0.1:{args.web_port}", control_value)
     ctx.remember("control", control_value)

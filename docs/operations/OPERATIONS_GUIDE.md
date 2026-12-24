@@ -25,7 +25,7 @@ program has a file open.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `PADOS_LOG_DIR` | `<PADOS_HOME>/logs`, or `logs` beside the artifacts in a checkout | where they go |
+| `PADOS_LOG_DIR` | `<PADOS_HOME>/logs` in an installation, or `logs` beside the artifacts in a checkout | where they go |
 | `PADOS_LOG_MAX_BYTES` | 10485760 (10 MiB) | size of one file |
 | `PADOS_LOG_FILES` | 5 | files per component |
 

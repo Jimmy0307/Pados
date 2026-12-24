@@ -24,7 +24,8 @@ pados language-server remove pyright
 `allow` needs a person at the terminal before it does anything. It finds the installed npm package (never in the current folder or in the checkout around it), copies it with its Node.js under the PADOS home, tests the copy in
 the sandbox with a small example and asks you to type its name. `--folder` names the package when it is not found. An update of the installed
 package changes nothing for PADOS until you run `allow` again. An approval names version and SHA-256; when you allow another version
-afterwards, the step is refused and you ask again. The list is in `language-servers.json` (setting `PADOS_LANGUAGE_SERVERS`).
+afterwards, the step is refused and you ask again. The list is in `language-servers.json` (setting `PADOS_LANGUAGE_SERVERS`). When PADOS
+runs from its source, copies and list are in `runtime/local` of the checkout instead.
 
 | Name | Reads | Needs |
 | --- | --- | --- |

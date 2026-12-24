@@ -214,7 +214,7 @@ def test_a_damaged_list_allows_nothing(owned: LanguageServers, text: str) -> Non
 @pytest.fixture
 def command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, programs: Path) -> Any:
     monkeypatch.setenv("PADOS_LANGUAGE_SERVERS", str(tmp_path / "allowed.json"))
-    monkeypatch.setenv("PADOS_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("PADOS_PROVIDERS_SETUP", str(tmp_path / "providers.json"))  # beside it a checkout keeps its folders
     get_settings.cache_clear()
     yield lambda *words: CliRunner().invoke(cli.language_server_app, list(words))
     get_settings.cache_clear()
@@ -232,7 +232,7 @@ def test_the_command_says_what_is_missing_and_needs_a_person(command: Any, progr
     monkeypatch.setattr(cli, "at_terminal", lambda: False)
     said = command("allow", "pyright")  # nothing is copied and nothing runs before a person is there
     assert said.exit_code == 1 and "A_PERSON_AT_A_TERMINAL_IS_REQUIRED" in said.output and proved == []
-    assert not (tmp_path / "home" / "language-servers" / "copies").exists() and not (tmp_path / "allowed.json").exists()
+    assert not (tmp_path / "language-servers" / "copies").exists() and not (tmp_path / "allowed.json").exists()
     monkeypatch.setattr(install, "keep", keep)
     monkeypatch.setattr(cli, "at_terminal", lambda: True)
 
@@ -258,7 +258,7 @@ def test_a_server_that_fails_the_test_is_not_allowed(command: Any, programs: Pat
 
     monkeypatch.setattr(proof, "prove", _fails)
     said = command("allow", "pyright")
-    assert said.exit_code == 1 and "gave a wrong answer" in said.output and list((tmp_path / "home" / "language-servers" / "copies").iterdir()) == []
+    assert said.exit_code == 1 and "gave a wrong answer" in said.output and list((tmp_path / "language-servers" / "copies").iterdir()) == []
 
 
 @pytest.mark.parametrize("below", ["", "sub", "sub/deep"])

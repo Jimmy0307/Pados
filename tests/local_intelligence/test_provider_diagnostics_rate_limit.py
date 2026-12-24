@@ -125,6 +125,20 @@ def test_a_gateway_contract_reference_may_not_name_a_pados_setting(name: str) ->
         GatewayAuth(scheme="bearer", auth_ref=f"secretref://env/{name}")
 
 
+@pytest.mark.parametrize("name", ["database", "control-token"])
+def test_no_provider_may_name_a_secret_of_the_installation(name: str) -> None:
+    from pydantic import ValidationError
+
+    from pados.compute_node.gateway_contract import GatewayAuth
+    from pados.providers.setup import SetupError, parse_settings
+
+    with pytest.raises(ValidationError, match="GATEWAY_AUTH_REFERENCE_RESERVED"):
+        GatewayAuth(scheme="bearer", auth_ref=f"secretref://os/{name}")
+    for auth_env in (name, f"os/{name}", f"secretref://os/{name}"):
+        with pytest.raises(SetupError):
+            parse_settings({"provider_id": "lan", "kind": "ollama", "endpoint": "http://127.0.0.1:1", "auth_env": auth_env})
+
+
 def test_a_dedicated_key_name_is_still_accepted() -> None:
     from pados.compute_node.gateway_contract import GatewayAuth
     from pados.providers.setup import parse_settings

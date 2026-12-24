@@ -16,6 +16,7 @@ import pytest
 from pados.cli.runtime import configure_launch
 from pados.config import Settings
 from pados.exclusive_inference.inventory import Resources
+from pados.runtime_plane.process_start import process_start
 from pados.providers.setup import ProvidersSetupStore, SetupError, loopback_port, set_enabled
 from pados.runtime_plane import lifecycle as lifecycle_module
 from pados.runtime_plane.lifecycle import RUNNING, STOPPED, LifecycleError, RuntimeLifecycle, Started
@@ -181,7 +182,7 @@ def test_stopping_also_ends_what_the_server_started_and_nothing_else(world: Worl
     try:
         assert parent.stdout is not None
         child = psutil.Process(int(parent.stdout.readline()))
-        record = Started(parent.pid, psutil.Process(parent.pid).create_time(), "2026-12-23T00:00:00+00:00", "tiny.gguf")
+        record = Started(parent.pid, process_start(psutil.Process(parent.pid)), "2026-12-23T00:00:00+00:00", "tiny.gguf")
         world.lifecycle.directory.mkdir(parents=True, exist_ok=True)
         world.lifecycle._save({"tiny": record})
         assert world.lifecycle.stop("tiny")["was_running"] is True

@@ -101,6 +101,7 @@ class ItemStatus(StrEnum):
     REFUSED_HASH_MISMATCH = "REFUSED_HASH_MISMATCH"
     REFUSED_REFERENCED_AFTER_RESERVE = "REFUSED_REFERENCED_AFTER_RESERVE"
     PAYLOAD_REFERENCED_BY_ACCEPTED_STATE = "PAYLOAD_REFERENCED_BY_ACCEPTED_STATE"
+    SET_ASIDE = "SET_ASIDE"
     PENDING_RECOVERY_REQUIRED = "PENDING_RECOVERY_REQUIRED"
     REFUSED_TOMBSTONE_CHAIN_INVALID = "REFUSED_TOMBSTONE_CHAIN_INVALID"
     RESTORE_CANONICAL_ALREADY_PRESENT = "RESTORE_CANONICAL_ALREADY_PRESENT"
@@ -571,6 +572,7 @@ class _ApplyContext:
     authority: RejectionAuthority | None
     tombstones: TombstoneLedger | None
     reason: str
+    set_aside_only: bool = False
     written: int = 0
 
     def tombstone(self, phase: Phase, evidence: RejectionEvidence, reason: str,
@@ -710,6 +712,12 @@ def _restore(directory: PinnedDir, artifact_hash: str, pending: str, identity: F
         published_digest, published_identity = _hash_pinned(directory, artifact_hash)
     except (FileNotFoundError, FsPolicyError):
         published_digest, published_identity = "", None
+    if published_digest == artifact_hash and published_identity is not None and published_identity.ino != identity.ino:
+        # A writer that had found no file replaced the published name with its own, equal bytes: its file stays.
+        if not directory.unlink_verified(pending, identity):
+            return ItemStatus.RESTORE_CLEANUP_FAILED
+        directory.fsync()
+        return ItemStatus.RESTORE_CANONICAL_ALREADY_PRESENT
     if (published is None or (published.st_dev, published.st_ino) != (identity.dev, identity.ino)
             or published_identity != identity or published_digest != artifact_hash):
         if published is not None:  # we published something that is not the verified inode: withdraw it
@@ -790,6 +798,8 @@ def _purge_locked(item: PurgeItem, planned_identity: FileIdentity, evidence: Rej
             ctx.tombstone(Phase.ABORTED, evidence, "CANONICAL_CHANGED_DURING_RESERVE", reserved)
             return ItemStatus.SKIPPED_CHANGED, 0
         directory.fsync()  # reserved: the canonical name no longer serves the bytes
+        if ctx.set_aside_only:
+            return ItemStatus.SET_ASIDE, 0
         still = ctx.authority.rejection_evidence(artifact_hash)
         if ctx.authority.referenced_by_accepted_state(artifact_hash) or still != evidence:
             status = _restore(directory, artifact_hash, pending, identity)
@@ -813,8 +823,13 @@ def apply_purge(
     authority: RejectionAuthority | None = None,
     tombstones: TombstoneLedger | None = None,
     reason: str = "REJECTED_PAYLOAD_RETENTION_ELAPSED",
+    set_aside_only: bool = False,
 ) -> PurgeResult:
-    """Execute an approved plan under its own windows; refusals are reported per item, not raised."""
+    """Execute an approved plan under its own windows; refusals are reported per item, not raised.
+
+    ``set_aside_only`` ends each rejected payload after its reservation. The caller lets writers that used the old file come
+    to their end; ``recover_pending`` then asks the authority again, and deletes the payload or puts it back.
+    """
     if not isinstance(approved_plan_hash, str) or not hmac.compare_digest(
             approved_plan_hash.encode("utf-8"), plan.plan_hash.encode("utf-8")):
         raise PurgeError("PLAN_HASH_NOT_APPROVED")
@@ -831,7 +846,7 @@ def apply_purge(
     if plan.object_root is not None:
         guarded.append(Path(plan.object_root))
     _validate_scopes(plan.scopes, guarded)
-    ctx = _ApplyContext(plan, bound, now, authority, tombstones, reason)
+    ctx = _ApplyContext(plan, bound, now, authority, tombstones, reason, set_aside_only)
     scopes = {s.scope_id: s for s in plan.scopes}
     outcomes: list[ItemOutcome] = []
     for item in plan.items:

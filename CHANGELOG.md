@@ -55,6 +55,12 @@
   free GPU, with progress and cancel. Authorizing stays a command of a person at a terminal; the page says why. If exactly this
   model was authorized before, the page says for how many projects and asks before it registers.
 - **Changed:** `pados exclusive run` is refused with `MEASUREMENT_HOLDS_GPU` while a model is being measured. The measurement goes on.
+- **Fixed (Linux and macOS):** a program that Exclusive Inference Mode had paused could stay paused, although the receipt said `RESUMED`, when
+  the session ended at once: the pause had not taken effect yet when PADOS looked. It is now always told to go on.
+- **Fixed (Linux):** PADOS knew a program again by its creation time, which Linux works out anew whenever the computer's clock is corrected. The
+  same program was then taken for one that had ended: a paused program stayed paused, a model server was not stopped, a place in the
+  queue for the GPU was given away. PADOS now uses a number that does not change. End an exclusive session and stop the model servers that
+  PADOS started before you update on Linux: the new version does not know the programs of the old one again.
 - **Changed:** `pados model register` refuses a report whose catalog description does not follow from its measurement.
 - The capacity list and the coding programs show words instead of the server's codes and English reasons.
 - **Changed:** at most 8 requests to resume a run may wait at the same time; the next one is refused with
@@ -66,17 +72,25 @@
   `pados project check add` (exact arguments, no shell). It runs only in the sandbox of the development factory, on a copy of
   the files of the last commit, without a network. The approval shows the exact command and the commit; when either changed
   afterwards, the step is refused. Without a working sandbox nothing runs and the reason is shown.
-- **Keys of cloud models in the Windows Credential Manager**: `pados provider-key set NAME --for ADDRESS`, `rotate`, `list`, `delete`.
-  A saved key goes only to the address it was saved for. The key is typed
+- **Keys of cloud models in the key store of the operating system** (Windows Credential Manager, or the Secret Service of a Linux desktop): `pados provider-key set NAME --for ADDRESS`, `rotate`, `list`, `delete`.
+  A saved key goes only to the address it was saved for; the secret of a sign-in service (`--issuer`) only to that whole issuer. The key is typed
   at the terminal, is not shown, and is in no file, page, log, backup or export. A provider still names its key; an environment
-  variable with that name comes first. On Linux the commands refuse and the environment variable is the way.
+  variable with that name comes first. A Linux server without a desktop has no such
+  store: the commands refuse, nothing is written into a file, and the environment variable is the way. Each installation has its own entries.
+  See [OS_KEY_STORE.md](docs/security/OS_KEY_STORE.md).
 - `pados abilities`: one list of what PADOS can do now (kinds of work, skills, MCP tools, models), read from the registries that decide it.
 - `pados goal list | show | add`, `pados schedule list | show | pause | resume`, `pados research list | show`. Confirming, approving and
   accepting stay in the Control Center.
 - `pados connectivity configure | show`, and one default place for the connectivity file and the list of machines. `pados machine list`
-  no longer stops with `PADOS_MACHINES_CONFIG_REQUIRED`.
+  no longer stops with `PADOS_MACHINES_CONFIG_REQUIRED` in an installation. From the source it still does, and never writes into an installed PADOS.
 - The settings `PADOS_EMBED_PROVIDER` and `PADOS_EMBED_MODEL` are gone: they were shown and changed nothing. PADOS now shows the
   installed model of the search by meaning. A line with the old names in a configuration file is ignored.
+- `pados storage delete-records REJECTED_ARTIFACT_PAYLOAD` deletes the stored content of results that failed or had the wrong form, after
+  the retention window. The record of the result and a tombstone stay. It refuses while work is running, and sets the files aside first: a new
+  result that uses the same content gets its file back.
+- **Changed for PADOS started from its source:** runs of the development factory, the record and configuration of the exclusive model session, working
+  copies of project checks, logs and backups are in `runtime` of its own folder, not in the folder of an installed PADOS. End an exclusive session before you update. To keep earlier
+  runs, move `factory` and `exclusive-inference` from the installed folder to `runtime/local`. An installation changes nothing.
 - `pados storage records` and `pados storage delete-records KIND`: old records of the connection history, of the last checks of compute
   nodes and of Herdr can be deleted after their retention window, with a preview and the typed name. Each deletion is recorded in a file
   that no command deletes, before it happens; a file that PADOS did not write is refused. Evidence, receipts, approvals and

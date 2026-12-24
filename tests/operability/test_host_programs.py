@@ -105,6 +105,33 @@ def test_a_program_that_is_installed_is_found_and_the_projects_one_is_passed_ove
 
 
 @pytest.mark.skipif(not WINDOWS, reason="device paths are of Windows")
+def test_only_a_folder_that_has_the_program_is_asked_where_it_really_is(project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A PATH with sixty folders on a network took a second for every ``git`` when each of them was resolved."""
+    far = [tmp_path / f"far-{number}" for number in range(5)]
+    for folder in far:
+        folder.mkdir()
+    good = _plant(tmp_path / "good", "exampletool", tmp_path / "ran")
+    asked: list[Path] = []
+    real = Path.resolve
+    monkeypatch.setattr(Path, "resolve", lambda self, strict=False: asked.append(self) or real(self, strict))
+    monkeypatch.setenv("PATH", os.pathsep.join(str(item) for item in [*far, good.parent]))
+    assert find_program("exampletool", project=(project,)) == str(good)
+    assert not set(far) & set(asked)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a link needs a right of its own on Windows")
+def test_a_folder_that_became_a_link_into_the_project_is_noticed_at_the_next_search(project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    good = _plant(tmp_path / "good", "exampletool", tmp_path / "ran")
+    bad = _plant(project / "bin", "exampletool", tmp_path / "ran")
+    link = tmp_path / "link"
+    link.symlink_to(good.parent)
+    monkeypatch.setenv("PATH", str(link))
+    assert find_program("exampletool", project=(project,)) == str(link / good.name)
+    link.unlink()
+    link.symlink_to(bad.parent)
+    assert find_program("exampletool", project=(project,)) is None  # nothing is remembered between two searches
+
+
 def test_a_device_path_into_the_project_is_no_entry(project: Path, tmp_path: Path) -> None:
     empty = str(tmp_path / "empty")
     for prefix in ("\\\\?\\", "\\\\.\\", "//?/"):

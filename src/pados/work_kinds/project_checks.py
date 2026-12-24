@@ -178,7 +178,7 @@ class RegisteredChecks:
 
 
 def registered_checks(settings: Any) -> RegisteredChecks:
-    from pados.install.home import resolve_home
+    from pados.install.home import own_folder
     from pados.work_kinds.language_servers import language_servers
 
-    return RegisteredChecks(settings.project_checks_path, resolve_home() / "project-checks", language_servers(settings))
+    return RegisteredChecks(settings.project_checks_path, own_folder("project-checks"), language_servers(settings))

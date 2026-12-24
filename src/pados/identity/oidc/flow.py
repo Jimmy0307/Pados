@@ -31,6 +31,8 @@ from urllib.parse import urlencode
 import httpx
 
 from pados.config import Settings
+from pados.enterprise.key_store import ProviderKeyResolver, issuer_address
+from pados.enterprise.secrets import SecretValue
 from pados.identity.actor_sessions import ActorSessions, IssuedActorSession
 from pados.identity.actors import ActorBinding, ActorDirectory, load_actor_directory
 from pados.identity.audit import AuditEvent, EventType
@@ -80,6 +82,12 @@ def pkce_challenge(verifier: str) -> str:
 
 def oidc_nonce(server_key: bytes, state: str) -> str:
     return _derived(server_key, b"oidc-nonce:", state)
+
+
+def client_secret(provider: ProviderConfig, environ: Mapping[str, str]) -> SecretValue | None:
+    """The environment variable, or the key saved with ``pados provider-key`` for exactly this issuer. It is then sent to the
+    token address that this issuer names."""
+    return ProviderKeyResolver(issuer_address(provider.discovery_issuer), environ).resolve(f"secretref://env/{provider.client_secret_env}")
 
 
 @dataclass(frozen=True)
@@ -230,12 +238,12 @@ class OidcRuntime:
         code = params.get("code")
         if not isinstance(code, str) or not _CODE.fullmatch(code):
             raise OidcFailure(OIDC_PROVIDER_ERROR, "code_missing")
-        client_credential = self.environ.get(provider.client_secret_env, "")
-        if not client_credential:
+        client_credential = client_secret(provider, self.environ)
+        if client_credential is None:
             raise OidcFailure(OIDC_CLIENT_CREDENTIAL_UNAVAILABLE, "environment_unset")
         server_key = identity.store.server_key()
         client = self._client(identity, provider)
-        compact = client.exchange_code(code, pkce_verifier(server_key, state_value), client_credential)
+        compact = client.exchange_code(code, pkce_verifier(server_key, state_value), client_credential.reveal())
         verified = validate_id_token(compact, provider=provider, key_for=client.signing_key,
                                      expected_nonce=oidc_nonce(server_key, state_value), now=identity.clock())
         binding = self.actors.bound(verified.issuer, verified.subject)

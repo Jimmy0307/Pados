@@ -146,7 +146,7 @@ def _base_python() -> str:
 @contextmanager
 def _surroundings(folder: Path, evidence: Evidence, real_review: bool) -> Iterator[None]:
     programs = _stand_in_for_github(folder)
-    environment = {"PADOS_HOME": str(folder / "home"), "PATH": os.pathsep.join([str(programs), os.environ["PATH"]])}
+    environment = {"PADOS_HOME": str(folder / "home"), "PADOS_CONFIG_FILE": str(folder / "home" / "pados.env"), "PATH": os.pathsep.join([str(programs), os.environ["PATH"]])}
     with (patch.dict(os.environ, environment), patch.object(agents, "call", _agent(evidence, real_review)),
           patch.object(person, "_at_terminal", lambda: True), patch.object(person, "_typed", _typed),
           patch.object(person, "_account", lambda: "synthetic-e2e-script"),

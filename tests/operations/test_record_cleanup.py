@@ -44,7 +44,7 @@ def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Settin
     nodes = tmp_path / "compute-nodes.json"
     nodes.write_text(json.dumps({"state_dir": str(state), "nodes": []}), encoding="utf-8")
     for name, value in (("PADOS_CONNECTIVITY_CONFIG", str(link)), ("PADOS_COMPUTE_NODES_CONFIG", str(nodes)), ("PADOS_HERDR_CONFIG", ""),
-                        ("PADOS_HOME", str(tmp_path / "home")), ("PADOS_ARTIFACT_ROOT", str(tmp_path / "runtime" / "artifacts"))):
+                        ("PADOS_HOME", str(tmp_path / "home")), ("PADOS_CONFIG_FILE", str(tmp_path / "pados.env")), ("PADOS_ARTIFACT_ROOT", str(tmp_path / "runtime" / "artifacts"))):
         monkeypatch.setenv(name, value)
     get_settings.cache_clear()
     yield get_settings()

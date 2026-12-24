@@ -124,6 +124,6 @@ class LanguageServers:
 
 
 def language_servers(settings: Any) -> LanguageServers:
-    from pados.install.home import resolve_home
+    from pados.install.home import own_folder
 
-    return LanguageServers(settings.language_servers_path, resolve_home() / "language-servers")
+    return LanguageServers(settings.language_servers_path, own_folder("language-servers"))

@@ -414,6 +414,7 @@ def test_only_a_day_that_is_today_somewhere_is_accepted() -> None:
 def client(desk: Desk, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> TestClient:
     monkeypatch.setattr(http, "model_ready", lambda _settings, _project_id: False)
     monkeypatch.setenv("PADOS_HOME", str(tmp_path))
+    monkeypatch.setenv("PADOS_CONFIG_FILE", str(tmp_path / "pados.env"))
     app = FastAPI()
 
     @contextmanager
