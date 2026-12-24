@@ -18,9 +18,28 @@ static void start_grandchild(const char *does) {
     else printf("no grandchild: error %lu\n", GetLastError());
 }
 
+/* What the uninstaller asks PADOS for: "delete all" deletes TEST_HOME, "delete part" fails after its first file, "delete held" before it. */
+static int delete_data(const char *how) {
+    wchar_t home[MAX_PATH], path[MAX_PATH];
+    GetEnvironmentVariableW(L"TEST_HOME", home, MAX_PATH);
+    if (strcmp(how, "held") == 0) return 4;
+    swprintf_s(path, MAX_PATH, L"%s\\config\\pados.env", home);
+    DeleteFileW(path);
+    if (strcmp(how, "part") == 0) return 4;
+    swprintf_s(path, MAX_PATH, L"%s\\config", home);
+    RemoveDirectoryW(path);
+    RemoveDirectoryW(home);
+    return 0;
+}
+
 int main(int count, char **words) {
     char does[64] = "";
     GetEnvironmentVariableA("STAND_IN", does, sizeof does);
+    if (strncmp(does, "delete ", 7) == 0) {
+        for (int i = 1; i < count; i++)
+            if (strcmp(words[i], "delete-data") == 0) return delete_data(does + 7);
+        return 0;
+    }
     if (strcmp(does, "crash") == 0) RaiseException(0xC0000005, EXCEPTION_NONCONTINUABLE, 0, NULL);
     if (strcmp(does, "slow end") == 0) { /* Windows needs a moment to take back this much memory when the program is ended */
         const size_t size = (size_t)1 << 30;

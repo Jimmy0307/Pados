@@ -216,7 +216,7 @@ def write_setup(stage: Path, target: Path, version: str, work: Path, *, fast: bo
     files.write_text(f"!macro EachFile ACTION\n{each}!macroend\n", encoding="utf-8", newline="\n")
     build = sha256_file(stage / file_list.NAME)[:8]
     values = {"STAGE": stage, "OUT": target, "VERSION": version, "VERSION4": windows_version(version), "ICON": stage / "pados.ico",
-              "TEXTS": HERE / "texts.nsh", "FILES": files, "STRAYS": HERE / "strays.nsh", "COMMON": HERE / "common.nsh",
+              "TEXTS": HERE / "texts.nsh", "FILES": files, "STRAYS": HERE / "strays.nsh", "COMMON": HERE / "common.nsh", "REMOVAL": HERE / "removal.nsh",
               "GUARD": HERE / "guard.ps1", "LAUNCHER": stage / "PADOS.exe",
               "BUILD": build, "PROGRAM_MAX": file_list.longest_folder(stage) - len(f"\\new-{build}"), "HOME_MAX": home_limit(stage, version)}
     command = [str(program), "/NOCONFIG", "/V2", "/WX", "/INPUTCHARSET", "UTF8", *(["/DFAST"] if fast else []),

@@ -19,9 +19,19 @@ import psutil
 import pytest
 
 from tests.release_supply_chain import windows_program
-from tests.release_supply_chain.test_windows_setup_runs import FOLDERS, SYSTEM, Installation, _sound, guard, made, pytestmark, setups
+from tests.release_supply_chain.test_windows_setup_runs import (
+    FOLDERS,
+    SYSTEM,
+    Installation,
+    _sound,
+    answering,
+    guard,
+    made,
+    pytestmark,
+    setups,
+)
 
-__all__ = ["guard", "made", "pytestmark", "setups"]  # fixtures of the other module
+__all__ = ["answering", "guard", "made", "pytestmark", "setups"]  # fixtures of the other module
 
 
 @pytest.fixture
@@ -100,16 +110,116 @@ def test_a_file_that_is_held_for_a_moment_does_not_stay_after_an_uninstallation(
 @pytest.mark.parametrize("name", SINGLE)
 def test_a_single_file_that_stays_is_named_and_a_second_start_finishes(one: Installation, name: str) -> None:
     with _hold(one, name):
-        assert one.uninstall_as_windows_does() == 2 and re.search(f"[:：] ?{re.escape(name)}$", one.reason(3), re.MULTILINE), one.reason(3)
+        assert one.uninstall_as_windows_does() == 2 and re.search(f"[:：] ?{re.escape(name)}$", one.reason(5), re.MULTILINE), one.reason(5)
         assert one.registered() and (one.program / "uninstall.exe").is_file() and (one.program / "install.txt").stat().st_size
     assert one.uninstall_as_windows_does() == 0 and not one.program.exists() and not one.registered(), one.reason()
 
 
 def test_an_entry_for_the_start_of_windows_that_is_held_is_named(one: Installation) -> None:
-    one.autostart.write_bytes(b"x")
+    assert one.install("1.0.0", None, "/AUTOSTART=yes") == 0 and one.autostart.is_file()
     with one.autostart.open("rb"):
-        assert one.uninstall() == 2 and one.autostart.name in one.reason(3) and one.registered()
+        assert one.uninstall() == 2 and one.autostart.name in one.reason(9) and one.registered()
     assert one.uninstall() == 0 and not one.autostart.exists()
+
+
+def test_an_entry_for_the_start_of_windows_goes_last_and_only_when_it_starts_this_program(one: Installation) -> None:
+    assert one.install("1.0.0", None, "/AUTOSTART=yes") == 0
+    with (one.program / "LICENSE").open("rb"):
+        assert one.uninstall() == 2 and one.autostart.is_file(), "the uninstallation was refused"
+    other = f"$l = (New-Object -ComObject WScript.Shell).CreateShortcut('{one.autostart}'); $l.TargetPath = '{SYSTEM / 'cmd.exe'}'; $l.Save()"
+    subprocess.run([str(SYSTEM / "WindowsPowerShell" / "v1.0" / "powershell.exe"), "-NoProfile", "-Command", other], check=True)
+    assert one.uninstall() == 0 and one.autostart.is_file()
+
+
+@pytest.mark.parametrize("name", ["LICENSE.old", "PADOS.exe.old"])
+def test_a_file_of_the_version_before_is_checked_and_no_obstacle(one: Installation, name: str) -> None:
+    with _hold(one, name):
+        assert one.uninstall_as_windows_does() == 2 and name in one.reason(9)
+    assert one.uninstall_as_windows_does() == 0 and not one.program.exists()
+    one.program.mkdir()
+    (one.program / name).touch()
+    assert one.install("2.0.0") == 0, one.reason()
+
+
+def test_a_folder_with_the_name_of_a_file_is_not_called_a_file_in_use(one: Installation) -> None:
+    (one.program / "pados-start.log").unlink(missing_ok=True)
+    (one.program / "pados-start.log").mkdir()
+    (one.program / "pados-start.log" / "mine.txt").touch()
+    assert one.uninstall_as_windows_does() == 2 and re.search("there is a folder|同名的資料夾", one.reason(9))
+    assert (one.program / "pados-start.log" / "mine.txt").is_file()
+    shutil.rmtree(one.program / "pados-start.log")
+    assert one.uninstall_as_windows_does() == 0 and not one.program.exists()
+
+
+GONE, PART, REST = "already been deleted|已依您的選擇刪除", "Only a part|只刪除了一部分", "earlier uninstallation|先前的解除安裝"
+SAFE, KEPT, DELETE = "data is not affected|資料沒有受到影響", "so the data is kept|因此資料會保留", "/DELETEDATA=yes"
+
+
+@pytest.fixture
+def filled(made: Installation, answering: dict[str, Path]) -> Installation:
+    """Installed, with data, and PADOS answers."""
+    made.setups = answering
+    assert made.install("4.0.0") == 0, made.reason()
+    _fill(made)
+    return made
+
+
+def _fill(one: Installation) -> None:
+    (one.home / "config").mkdir(parents=True, exist_ok=True)
+    (one.home / "config" / "pados.env").touch()
+
+
+def _delete(one: Installation, how: str, *options: str) -> tuple[int, str]:
+    """The answer, and what this run wrote into the log."""
+    before = len(one.reason(1000))
+    code = one.uninstall_as_windows_does(*options, STAND_IN=f"delete {how}", TEST_HOME=str(one.home))
+    return code, one.reason(1000)[before:]
+
+
+@pytest.mark.parametrize("name", ["node/version.txt", "LICENSE", "PADOS.exe", "pados-run.exe", *SINGLE])
+def test_after_the_data_was_deleted_nobody_says_that_it_is_there(filled: Installation, name: str) -> None:
+    with _hold(filled, name):
+        code, said = _delete(filled, "all", DELETE)
+        assert code == 2 and not filled.home.exists() and re.search(GONE, said) and not re.search(f"{SAFE}|{KEPT}", said), said
+        code, said = _delete(filled, "all")  # without the choice this time
+        assert code == 2 and re.search(GONE, said) and not re.search(f"{SAFE}|{KEPT}", said), said
+    code, said = _delete(filled, "all", DELETE)
+    assert code == 0 and not said and not filled.program.exists() and not filled.registered(), said
+
+
+def test_a_part_of_the_data_that_stays_is_called_a_part(filled: Installation) -> None:
+    code, said = _delete(filled, "held", DELETE)
+    assert code == 2 and not re.search(PART, said) and filled.versions() == {"4.0.0"}
+    code, said = _delete(filled, "part", DELETE)
+    assert code == 2 and re.search(PART, said) and str(filled.home) in said and filled.versions() == {"4.0.0"}, said
+    code, said = _delete(filled, "part", DELETE)
+    assert code == 2 and re.search(PART, said), "also the second time"
+    with _hold(filled, "LICENSE"):
+        code, said = _delete(filled, "part")
+        assert code == 2 and re.search(REST, said) and not re.search(SAFE, said), said
+        code, said = _delete(filled, "part", DELETE)
+        assert code == 2 and re.search(REST, said) and not re.search(f"{SAFE}|{KEPT}", said), said
+    code, said = _delete(filled, "part", DELETE)
+    assert code == 3 and re.search(REST, said) and filled.home.exists() and not filled.registered(), said
+
+
+def test_a_second_try_can_finish_the_deletion(filled: Installation) -> None:
+    assert _delete(filled, "part", DELETE)[0] == 2
+    code, said = _delete(filled, "all", DELETE)
+    assert code == 0 and not said and not filled.home.exists() and not filled.program.exists()
+
+
+def test_new_data_after_a_deletion_that_did_not_finish_is_not_called_deleted(filled: Installation) -> None:
+    with _hold(filled, "LICENSE"):
+        assert _delete(filled, "all", DELETE)[0] == 2
+    assert filled.install("4.0.0") == 0, filled.reason()
+    with _hold(filled, "LICENSE"):
+        code, said = _delete(filled, "all")
+        assert code == 2 and re.search(SAFE, said), "the setup took the note away"
+        _fill(filled)
+        code, said = _delete(filled, "all", DELETE)
+    assert code == 2 and re.search(KEPT, said) and re.search(SAFE, said) and "LICENSE" in said, "both, although the answer is 2"
+    assert _delete(filled, "all", DELETE)[0] == 3 and filled.home.exists()
 
 
 def test_an_entry_of_the_start_menu_that_is_held_for_a_moment_goes_too(one: Installation) -> None:
@@ -122,7 +232,7 @@ def test_an_entry_of_the_start_menu_that_is_held_for_a_moment_goes_too(one: Inst
 
 def test_an_uninstallation_that_left_a_part_says_so_and_can_be_repeated(one: Installation) -> None:
     with (one.program / "node" / "version.txt").open("rb"):
-        assert one.uninstall() == 2 and re.search("[:：] ?node$", one.reason(3), re.MULTILINE) and one.registered()
+        assert one.uninstall() == 2 and re.search("[:：] ?node$", one.reason(5), re.MULTILINE) and one.registered()
     assert (one.program / "uninstall.exe").is_file()
     assert one.uninstall() == 0 and not one.registered()
 

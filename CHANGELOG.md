@@ -35,9 +35,12 @@
 - The uninstaller of a second installation that shares its data with another one stops PADOS first, instead of refusing, and says so.
 - After an interrupted setup whose exchange cannot be taken back, `check` names the damage and `stop` works, instead of "a setup is at work".
 - `pados key reset` also revokes keys that were written into `remote.json`, and says so when that file cannot be read.
+  A damaged `remote.json` of any shape no longer stops the command.
 - `install.txt` that was cut short no longer makes PADOS start with another data folder. Every refusal of the setup is in its log.
 - The uninstaller says when a part of the program could not be deleted (exit code 2) and can be repeated. This is now also true for its
   single files (`install.txt`, `uninstall.exe`, the start log) and the entry for the start of Windows, which could stay without a word.
+- The uninstaller no longer says that the data is not affected, or was kept, after it deleted the data. It also says when only a part of the
+  data could be deleted. It removes the entry for the start of Windows last, and only when this entry starts this program.
 - The command line checks the copy of the program in the data folder before each command and makes a damaged one again.
 - The Windows package now has `msvcp140.dll`, which one Python module and the optional search engine need. The build refuses a package that
   needs a DLL that not every Windows 10 and 11 has. Report: `docs/audits/P0_WINDOWS_RUNTIME_IMAGE_2026-12-24.md`.

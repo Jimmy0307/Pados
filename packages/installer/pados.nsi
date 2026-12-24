@@ -1,7 +1,7 @@
 ; SPDX-License-Identifier: AGPL-3.0-only
 ; The Windows setup program of PADOS: for one account, without administrator rights. build_installer.py runs makensis with
 ;   STAGE (folder with everything to install), OUT, VERSION, VERSION4 (a.b.c.d), ICON,
-;   TEXTS, COMMON and STRAYS (parts of this script), FILES (macro EachFile: the files beside the four folders), GUARD (guard.ps1), LAUNCHER (PADOS.exe), BUILD (names this
+;   TEXTS, COMMON, REMOVAL and STRAYS (parts of this script), FILES (macro EachFile: the files beside the four folders), GUARD (guard.ps1), LAUNCHER (PADOS.exe), BUILD (names this
 ;   very content), PROGRAM_MAX and HOME_MAX (longest path of the program folder and of the data folder)
 ;
 ; Silent use:  setup.exe /S [/APPID=name] [/HOME=folder] [/AUTOSTART=yes|no] [/D=folder]      (/D last, without quotes)
@@ -125,6 +125,7 @@ UninstPage custom un.DataPage un.DataLeave
 !macroend
 
 !include "${COMMON}"
+!include "${REMOVAL}"
 
 Function .onInit
   Call Prepare
@@ -454,6 +455,7 @@ Function WriteUninstallEntry
   WriteRegStr HKCU $R6 "Publisher" "PADOS"
   WriteRegStr HKCU $R6 "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU $R6 "PadosHome" "$DataHome"
+  DeleteRegValue HKCU $R6 "DataDeleted"  ; of an uninstallation that did not finish
   WriteRegStr HKCU $R6 "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegStr HKCU $R6 "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
   WriteRegDWORD HKCU $R6 "NoModify" 1
@@ -554,6 +556,7 @@ Function un.onInit
     !insertmacro Refuse "$(TextNoRecord)"
   ${EndIf}
   Call un.FindDataHome
+  Call un.ReadDataState
   StrCpy $DeleteData 0
   ${GetParameters} $R9
   ClearErrors
@@ -565,6 +568,9 @@ Function un.onInit
 FunctionEnd
 
 Function un.DataPage
+  ${If} $DataState == "all"
+    Abort  ; there is nothing to ask any more
+  ${EndIf}
   !insertmacro MUI_HEADER_TEXT "$(TextKeep)" "$(TextKeepMore)"
   nsDialogs::Create 1018
   Pop $R0
@@ -586,101 +592,14 @@ Function un.DataLeave
   ${EndIf}
 FunctionEnd
 
-; What to do with the answer $R9 of the program: go on, go on and say that the data is kept ($Kept), or end here.
-Function un.CheckStopped
-  ${If} $R9 == "4"
-    !insertmacro Refuse "$(TextNotRemoved)"
-  ${EndIf}
-  Call un.LookForPrograms
-  ${If} $Answer == "unknown"
-  ${AndIf} $R9 != "0"
-  ${AndIf} $R9 != "3"
-    StrCpy $Answer "yes"
-  ${EndIf}
-  ${If} $Answer == "yes"
-    !insertmacro Refuse "$(TextNotRemoved)"
-  ${EndIf}
-  ${If} $DeleteData = 0
-    Return
-  ${EndIf}
-  ${If} $R9 == "3"
-    StrCpy $Kept "yes"
-    MessageBox MB_OK|MB_ICONINFORMATION "$(TextDataShared)" /SD IDOK
-    Return
-  ${EndIf}
-  StrCpy $R1 $DataHome
-  ${If} $R1 == ""
-    ReadEnvStr $R1 PADOS_HOME
-  ${EndIf}
-  ${If} $R1 == ""
-    StrCpy $R1 "$LOCALAPPDATA\PADOS"
-  ${EndIf}
-  ${If} $R9 != "0"
-  ${OrIf} ${FileExists} "$R1\config\pados.env"
-    StrCpy $Kept "yes"  ; a damaged program deletes nothing
-    MessageBox MB_OK|MB_ICONEXCLAMATION "$(TextDataKept)" /SD IDOK
-  ${EndIf}
-FunctionEnd
-
-; install.txt and uninstall.exe go together or not at all: without the first the second does not start again. install.txt is open here, so
-; nobody else can hold it, and it is marked: Windows deletes it when it is closed. $Damaged = the file that stays, or "".
-Function un.RemoveLast
-  StrCpy $Damaged "install.txt"
-  SetFileAttributes "$INSTDIR\install.txt" NORMAL
-  ${For} $R8 1 20
-    System::Call 'kernel32::CreateFileW(w "$INSTDIR\install.txt", i 0x10000, i 1, p 0, i 3, i 0x200000, p 0) p .r9'  ; DELETE
-    ${If} $9 != -1
-      ${ExitFor}
-    ${EndIf}
-    Sleep 500
-  ${Next}
-  ${If} $9 = -1
-    Return
-  ${EndIf}
-  System::Call 'kernel32::SetFileInformationByHandle(p r9, i 4, *i 1, i 4) i .R0'  ; FileDispositionInfo
-  ${If} $R0 != 0
-    StrCpy $Damaged ""
-    ${If} $EXEFILE != "uninstall.exe"  ; Windows started a copy of it. Started with _?= it runs from its own file, which must stay
-      Call un.RemoveUninstaller
-    ${EndIf}
-    ${If} $Damaged != ""
-      System::Call 'kernel32::SetFileInformationByHandle(p r9, i 4, *i 0, i 4)'
-    ${EndIf}
-  ${EndIf}
-  System::Call 'kernel32::CloseHandle(p r9)'
-FunctionEnd
-
-Function un.RemoveUninstaller
-  ${For} $R8 1 20
-    StrCpy $Damaged ""
-    Delete "$INSTDIR\uninstall.exe"
-    !insertmacro NameLeft "uninstall.exe"
-    ${If} $Damaged == ""
-      ${ExitFor}
-    ${EndIf}
-    Sleep 500
-  ${Next}
-FunctionEnd
-
-; What goes with its last handle can stay for a moment, when another program looks at it. $Damaged = the file that stays, or "".
-Function un.WaitForLast
-  ${For} $R8 1 20
-    StrCpy $Damaged ""
-    !insertmacro NameLeft "install.txt"
-    !insertmacro NameLeft "setup.lock"
-    ${If} $Damaged == ""
-      ${ExitFor}
-    ${EndIf}
-    Sleep 500
-  ${Next}
-FunctionEnd
-
 Section "Uninstall"
   Call un.LockFolder
   ${If} $Lock = -1
     !insertmacro RefuseLock
   ${EndIf}
   DetailPrint "$(TextStopping)"
+  Call un.ReadDataState
+  Call un.FindStart
   ClearErrors
   ${If} $DeleteData = 1
     ExecWait '${LAUNCH} delete-data --yes --quiet' $R9
@@ -690,13 +609,16 @@ Section "Uninstall"
   ${If} ${Errors}
     StrCpy $R9 "missing"
   ${EndIf}
+  ${If} $DeleteData = 1
+    Call un.NoteDeletion
+  ${EndIf}
   Call un.ReadReport
   Call un.CheckStopped
   Call un.Undo  ; what a killed setup left lies under the usual names again
   Call un.RemoveLinks
   ${If} $R9 != "0"
     Call un.ReadReport
-    !insertmacro Refuse "$(TextLeft)"
+    Call un.RefuseLeft
   ${EndIf}
   ${For} $R8 1 20  ; a virus scanner can hold a file for a moment
   ; Only the folders and files that the setup makes; anything else in the folder stays.
@@ -707,7 +629,6 @@ Section "Uninstall"
   !insertmacro EachFile DeleteFile
   !insertmacro EachFile DeleteOldFile
   !insertmacro DeleteShortcuts
-  Delete "$SMSTARTUP\$AppId.lnk"
   Delete "$INSTDIR\pados-start.log"
   Delete "$INSTDIR\install.txt.new"
   Delete "$INSTDIR\setup.switch"
@@ -717,23 +638,24 @@ Section "Uninstall"
     !insertmacro NameLeft "package"
     !insertmacro NameLeft "postgres"
     !insertmacro EachFile NameLeft
+    !insertmacro EachFile NameOldLeft
     !insertmacro NameLeftShortcuts
     !insertmacro NameLeft "pados-start.log"
     !insertmacro NameLeft "install.txt.new"
     !insertmacro NameLeft "setup.switch"
-    ${If} ${FileExists} "$SMSTARTUP\$AppId.lnk"
-      StrCpy $Damaged "$SMSTARTUP\$AppId.lnk"
-    ${EndIf}
     ${If} $Damaged == ""
       ${ExitFor}
     ${EndIf}
     Sleep 500
   ${Next}
   ${If} $Damaged == ""
+    Call un.RemoveStart
+  ${EndIf}
+  ${If} $Damaged == ""
     Call un.RemoveLast
   ${EndIf}
   ${If} $Damaged != ""  ; the entry in the list of programs and the uninstaller stay, so that it can be tried again
-    !insertmacro Refuse "$(TextLeft)"
+    Call un.RefuseLeft
   ${EndIf}
   Call un.SayLeftovers
   Call un.UnlockFolder

@@ -137,6 +137,9 @@ class Browser:
         return sorted(item["name"] for item in answer["projects"])
 
 
+DATA_GONE = ("The PADOS data has already been deleted", "PADOS 的資料已依您的選擇刪除")  # texts.nsh, TextDataGone
+
+
 class Run:
     def __init__(self, work: Path, packages: Path, options: argparse.Namespace) -> None:
         self.work, self.packages = work, packages
@@ -348,9 +351,13 @@ class Run:
         return {"data_kept": True}
 
     def delete_everything(self) -> dict[str, Any]:
-        password = self._password()
-        check(self.uninstall("/DELETEDATA=yes") == 0, "the uninstaller succeeds")
-        check(not self.home.exists(), "the data is gone")
+        password, log = self._password(), Path(os.environ["TEMP"]) / "PADOS-setup.log"
+        before = len(log.read_text(encoding="utf-16")) if log.exists() else 0
+        with (self.program / "LICENSE").open("rb"):  # the data goes, and a file of the program cannot
+            check(self.uninstall("/DELETEDATA=yes") == 2 and not self.home.exists(), "the data is gone, a file is named")
+            said = log.read_text(encoding="utf-16")[before:]
+            check("LICENSE" in said and any(text in said for text in DATA_GONE), f"it says that the data is deleted: {said[-600:]}")
+        check(self.uninstall("/DELETEDATA=yes") == 0, "a second start finishes, and says nothing of data that was kept")
         check(not (STARTUP / "Startup" / f"{self.app_id}.lnk").exists() and not self.registered(), "no entry is left")
         check(self.backups.is_dir(), "a backup in another folder is kept")
         listed = subprocess.run([r"C:\Windows\System32\cmdkey.exe", "/list"], capture_output=True, check=True).stdout

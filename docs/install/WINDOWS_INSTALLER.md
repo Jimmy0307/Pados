@@ -168,6 +168,9 @@ setup uses it again. What an interrupted deletion left of an earlier version is 
 or `old-<8 characters>`. PADOS never uses these folders, and neither the setup nor the uninstaller deletes them; both name them with
 their size at the end and in the log. **You may delete them by hand.** Neither program
 shows a window with `/S`; the reason of a refusal is at the end of `%TEMP%\PADOS-setup.log`. The uninstaller returns 3 when it removed the program but kept data that it was told to delete.
+When 2 and 3 are both true, it returns 2, and the log also says that the data was kept. With `/DELETEDATA=yes` the data goes first. If a
+file of the program then stays, the message says that the data has already been deleted, and the second run needs no such option. If only a
+part of the data could be deleted, the program stays, the answer is 2, and the message names the data folder: run it again with the option.
 
 `PADOS.exe` and `pados-run.exe` pass on the exit code of the command, or return 40 (a file is damaged), 41 (a program could not run or
 crashed), 42 (no answer in time; its processes were ended), 43 (a setup works on this folder, or `setup.switch` in it is held by another program; the message says which), 44 (path too long), 45 (wrong use), 49 (only for the setup: PostgreSQL cannot read the name of the folder) or

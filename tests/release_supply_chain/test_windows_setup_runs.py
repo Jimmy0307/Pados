@@ -87,6 +87,17 @@ def setups(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
     return made
 
 
+@pytest.fixture(scope="module")
+def answering(setups: dict[str, Path], tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
+    """Also a version "4.0.0" whose Python is a program that answers (stand_in/program.c)."""
+    if not windows_program.can_build():
+        pytest.skip("needs the C compiler")
+    work = tmp_path_factory.mktemp("answering")
+    stage = windows_program.make_stage(work / "stage", windows_program.compile_stand_in(work / "stand-in"), "4.0.0")
+    windows_program.module("build_installer").write_setup(stage, work / "4.0.0.exe", "4.0.0", work / "work", fast=True)
+    return {**setups, "4.0.0": work / "4.0.0.exe"}
+
+
 class Installation:
     def __init__(self, setups: dict[str, Path], root: Path) -> None:
         self.setups, self.app = setups, f"PADOS-test-{secrets.token_hex(4)}"
@@ -96,8 +107,8 @@ class Installation:
         self.menu = PROGRAMS / self.app
         self.autostart = PROGRAMS / "Startup" / f"{self.app}.lnk"
 
-    def install(self, version: str, folder: Path | None = None) -> int:
-        line = f'"{self.setups[version]}" /S /APPID={self.app} /HOME={self.home} /D={folder or self.program}'
+    def install(self, version: str, folder: Path | None = None, *options: str) -> int:
+        line = f'"{self.setups[version]}" /S {" ".join(options)} /APPID={self.app} /HOME={self.home} /D={folder or self.program}'
         return subprocess.run(line, timeout=300, check=False, env=self.environment()).returncode
 
     def reason(self, lines: int = 1) -> str:
@@ -108,12 +119,12 @@ class Installation:
         line = f'"{self.program}\\uninstall.exe" /S {" ".join(options)} _?={self.program}'
         return subprocess.run(line, timeout=300, check=False, env=self.environment()).returncode
 
-    def uninstall_as_windows_does(self, *options: str) -> int:
+    def uninstall_as_windows_does(self, *options: str, **more: str) -> int:
         """From a copy, as the uninstaller starts itself: then it can also delete its own file. Here somebody waits for its answer."""
         copy = self.log.parent / "Un.exe"
         shutil.copyfile(self.program / "uninstall.exe", copy)
         line = f'"{copy}" /S {" ".join(options)} _?={self.program}'
-        return subprocess.run(line, timeout=300, check=False, env=self.environment()).returncode
+        return subprocess.run(line, timeout=300, check=False, env={**self.environment(), **more}).returncode
 
     def forget(self) -> None:
         """After a test that failed, too: no entry of it stays in the account."""

@@ -330,7 +330,7 @@ def cmd_delete_data(program: Program, options: argparse.Namespace) -> dict[str, 
     if not options.yes:
         raise DesktopError("CONSENT_REQUIRED")
     home = program.home()
-    if not home.exists():
+    if not home.exists() or (home.is_dir() and not any(home.iterdir())):
         return {"status": "DELETED", "left": []}
     marked = home_marker.read(home) is not None
     others = _still_used(program, home) if marked else []

@@ -2,6 +2,11 @@
 
 ; $R0 = the first thing in $INSTDIR that no setup or uninstaller of PADOS left there, or "". An uninstaller that waits cannot delete
 ; itself, and a setup that failed keeps its copy: neither may stand in the way of the next installation.
+!macro KnowOldFile NAME
+  ${If} $R2 == "${NAME}.old"
+    StrCpy $R3 "ours"
+  ${EndIf}
+!macroend
 Function LookForForeignFiles
   StrCpy $R0 ""
   FindFirst $R1 $R2 "$INSTDIR\*.*"
@@ -27,6 +32,9 @@ Function LookForForeignFiles
     ${AndIf} $R4 = 12
     ${AndIf} ${FileExists} "$INSTDIR\$R2\*.*"
       StrCpy $R3 "ours"
+    ${EndIf}
+    ${IfNot} ${FileExists} "$INSTDIR\$R2\*.*"
+      !insertmacro EachFile KnowOldFile  ; a file that could not be deleted after an upgrade
     ${EndIf}
     ${If} $R3 != "ours"
       StrCpy $R0 $R2

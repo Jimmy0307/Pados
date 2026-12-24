@@ -49,6 +49,10 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+!macro NameOldLeft NAME
+  !insertmacro NameLeft "${NAME}.old"
+!macroend
+
 !insertmacro ReadRecord ""
 !insertmacro ReadRecord "un."
 

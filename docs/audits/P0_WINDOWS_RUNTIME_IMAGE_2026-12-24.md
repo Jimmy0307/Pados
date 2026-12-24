@@ -1,7 +1,8 @@
 # P0: "pythonw.exe - Bad Image", 0xc000007b, in the Windows setup acceptance (2026-12-24)
 
-Status: cause proved, changed. **The full acceptance is open**: no run has passed all steps yet. It stays open until a passing run is in
-the table "The complete acceptance runs" with its commit. The run on a second, clean Windows is open, too.
+Status: cause proved, changed. **The full acceptance is open**: the one run that passed all steps (18b2b2d) was of a commit that a
+review then changed. It stays open until a passing run of the accepted commit is in the table "The complete acceptance runs". The run on a
+second, clean Windows is open, too.
 
 ## What happened
 
@@ -169,6 +170,7 @@ It closed the points above and named four smaller ones. All are changed, each wi
 | 8324c50 | failed at step 6 | test program: two threads shared the answers of `psutil` (above) |
 | 639fb3a | failed at step 1 | test program: it had the names of the newest migrations fixed. It now reads them from the package |
 | 26be59d | failed at step 18 of 24 | test program: "every kind of damage through every door" stops PADOS and left it stopped, and the next step asked the server |
+| 18b2b2d | 24 of 24 passed | not the accepted commit: a review found two errors in it that no step looked at (below) |
 
 So the steps after "every kind of damage through every door" had never run in this order, and everything that was said about them before
 rested on the single tests of `tests/release_supply_chain`, not on the acceptance. These steps are: damage in the copy in the data folder,
@@ -208,6 +210,20 @@ switches on a privilege; it has those of the program that started it. It ends on
 program folder, or from the runtime in its data folder. This is intended: a person with these rights asked to stop this installation, and a
 part of it that goes on running could damage the exchange of the files.
 
+## What the review of 18b2b2d found
+
+| What was wrong | What it is now |
+|---|---|
+| The uninstaller deletes the data first when that is chosen. If a file of the program then stayed, it said "Your data is not affected". The second start found the program damaged, said that the data is kept, and answered 3. The data was gone | `config\pados.env` is the first file that a deletion takes. Whether it is there says if a deletion has begun, also after a crash. The result (`all` or `part`) is kept in the entry of the list of programs, and every message uses it (`packages/installer/removal.nsh`) |
+| "Data kept" was only in a window, and 2 hid 3 | It is in the log in every case |
+| A deletion that ended half way was called "PADOS could not be stopped" | It says that a part is deleted and where the rest is; the program stays for a second try |
+| `pados key reset` crashed on some damaged forms of `remote.json` and then revoked nothing | Whatever is wrong with that file, the keys of the key file are revoked, and the text says that those of `remote.json` are not |
+| `<file>.old` was neither waited for nor known to the next setup, which then refused the folder | Both |
+| The entry for the start of Windows was deleted by its name, and also when the uninstaller then refused | Only when it starts this program, and after everything else |
+
+The acceptance step "uninstall with the data" now holds a file of the program while the real data with its database is deleted, reads the
+message, and starts the uninstaller a second time.
+
 ## Limits that stay
 
 - The portable version has no setup. In a folder that PostgreSQL cannot read, its first start stops with `POSTGRES_PATH_NOT_SUPPORTED`.
@@ -225,4 +241,4 @@ part of it that goes on running could damage the exchange of the files.
 
 ## Proof
 
-None yet: no complete run has passed. The hashes and the result of every step are entered here from the first run that does.
+None yet for the accepted commit. The hashes and the result of every step are entered here from its complete run.

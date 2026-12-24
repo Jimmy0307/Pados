@@ -2,6 +2,7 @@
 """What the launcher and the uninstaller do with ``PADOS_HOME`` itself."""
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
@@ -82,5 +83,6 @@ def delete(home: Path) -> list[str]:
                   for path in (folder.iterdir() if folder.name in _MADE and not _is_link(folder) else (folder,)))
     if not left:
         (home / home_marker.MARKER).unlink()
-        home.rmdir()
+        with contextlib.suppress(OSError):  # empty, and held by another program: no data stays
+            home.rmdir()
     return left
