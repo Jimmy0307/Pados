@@ -934,8 +934,12 @@ def node_probe(json_output: Annotated[bool, typer.Option("--json")] = False) -> 
 @worker_app.command("list")
 def worker_list(json_output: Annotated[bool, typer.Option("--json")] = False) -> None:
     workers = worker_registry.discover_workers(get_settings())
-    payload = {"status": "ok", "workers": [worker.model_dump(mode="json") for worker in workers.values()]}
-    typer.echo(json.dumps(payload, indent=2, sort_keys=True) if json_output else "\n".join(workers))
+    payload = {"status": "ok", **worker_registry.worker_lists(workers)}
+    if json_output:
+        typer.echo(json.dumps(payload, indent=2, sort_keys=True))
+        return
+    typer.echo("\n".join(name for name, worker in workers.items() if worker.runs_work_requests))
+    typer.echo("Claude Code and Codex take no work requests; the development factory runs them: pados factory --help")
 
 
 @worker_app.command("health")
@@ -965,7 +969,7 @@ def worker_diagnose(json_output: Annotated[bool, typer.Option("--json")] = False
     capabilities = worker_registry.capability_registry()
     payload = {
         "status": "ok",
-        "workers": [worker.model_dump(mode="json") for worker in workers.values()],
+        **worker_registry.worker_lists(workers),
         "capability_count": len(capabilities),
         "fail_closed": [
             worker.worker_id

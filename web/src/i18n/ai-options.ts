@@ -122,7 +122,7 @@ export const aiOptionsEn = {
   "cloudApi.create": "Create, switched off",
   "cloudApi.created": "{id} was added, switched off.",
 
-  "models.worker.noExecutor": "Found, but PADOS does not give it work requests",
+  "models.worker.forFactory": "Found; the development factory can run it",
   "providers.source.exclusive": "Running exclusive session",
   "settings.section.spending": "Spending limits",
 
@@ -270,7 +270,7 @@ export const aiOptionsZhTW: Record<keyof typeof aiOptionsEn, string> = {
   "cloudApi.create": "建立（停用狀態）",
   "cloudApi.created": "已新增 {id}，目前為停用狀態。",
 
-  "models.worker.noExecutor": "已找到，但 PADOS 不會把工作需求交給它",
+  "models.worker.forFactory": "已找到，可由開發工廠執行",
   "providers.source.exclusive": "執行中的獨占工作階段",
   "settings.section.spending": "花費上限",
 
