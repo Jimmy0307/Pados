@@ -273,8 +273,9 @@ class KeyService:
         """Only for the terminal command, after the person typed the check code of exactly ``shown``."""
         return self._activated(shown, by=login, signer=None)
 
-    def reset(self) -> None:
-        """Only for the terminal command: no key counts afterwards. Known keys stay on record as revoked."""
+    def reset(self, by_hand: tuple[KeyRecord, ...] = ()) -> None:
+        """Only for the terminal command: no key counts afterwards. Known keys stay on record as revoked, and so do those
+        that were written into the Remote console's own file (``by_hand``), which would count otherwise."""
         with self.registry.replacing():
             try:
                 keys = self.registry.load()
@@ -284,5 +285,7 @@ class KeyService:
             kept = tuple(item if item.status is KeyStatus.REVOKED else
                          item.model_copy(update={"status": KeyStatus.REVOKED, "revoked_at": now})
                          for item in keys if item.status is not KeyStatus.PENDING)
+            known = {item.credential_id for item in kept}
+            kept += tuple(item for item in by_hand if item.credential_id not in known)
             with self.audit.granting(AuditEvent(EventType.KEY_REVOKED, reason="REGISTRY_RESET", actor_id=OWNER)):
                 self.registry.save(kept)

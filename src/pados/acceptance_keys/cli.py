@@ -9,10 +9,12 @@ do is sign with a key that counts, and therefore ``confirm`` gives only the firs
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Annotated, NoReturn
 
 import typer
 
+from pados.acceptance_keys.by_hand import revoked_records
 from pados.acceptance_keys.origins import own_origin
 from pados.acceptance_keys.registry import KeyRecord, KeyRegistry, KeyStatus
 from pados.acceptance_keys.service import KeyService
@@ -125,10 +127,21 @@ def key_revoke(key_id: KeyId) -> None:
 @key_app.command("reset")
 def key_reset() -> None:
     """Revoke every key, after all were lost or the key file was damaged. Then register a first key again."""
-    service = _service()
+    service, path = _service(), get_settings().remote_config
+    by_hand: tuple[KeyRecord, ...] | None = ()
     try:
-        confirmed(f"Every key is revoked for good, also those of the Remote console. Type {RESET_WORD} to continue: ", RESET_WORD)
-        service.reset()
+        by_hand = revoked_records(Path(path), service.registry.clock()) if path else ()
+    except (OSError, ValueError, TypeError):
+        by_hand = None
+        typer.echo(f"Attention: {path} cannot be read. Keys that stand in it (presence_credentials) are not revoked by this command.")
+    try:
+        confirmed(f"Every other key is revoked for good. Type {RESET_WORD} to continue: " if by_hand is None else
+                  f"Every key is revoked for good, also those of the Remote console. Type {RESET_WORD} to continue: ", RESET_WORD)
+        service.reset(by_hand or ())
     except (IdentityError, NotConfirmed) as exc:
         _fail(exc.code)
+    if by_hand is None:
+        typer.echo(f"Done, except for keys in {path}. The Remote console does not start with a file that it cannot read. Repair it, "
+                   "then run this command again before you use the console.")
+        return
     typer.echo("Done. No key counts now. Register a key in the Control Center and confirm it here.")

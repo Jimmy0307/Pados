@@ -18,6 +18,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
+from pados.acceptance_keys import cli
 from pados.acceptance_keys.actors import ActorsWithKeys
 from pados.acceptance_keys.registry import REGISTRY_FILE, KeyRegistry
 from pados.acceptance_keys.service import KeyService
@@ -69,6 +70,36 @@ def test_the_remote_console_reads_the_shared_keys_at_once(tmp_path: Path) -> Non
     assert ids(ActorsWithKeys(configured(), service.registry, "console.example")) == set()  # another name, another key
     service.revoke("owner", key_id)
     assert ids(actors) == {by_hand.descriptor()["credential_id"]}
+
+
+def _reset(monkeypatch: pytest.MonkeyPatch, service: KeyService, path: Path) -> str:
+    monkeypatch.setattr(cli, "_service", lambda: service)
+    monkeypatch.setattr(cli, "get_settings", lambda: Settings(_env_file=None, PADOS_REMOTE_CONFIG=str(path)))
+    monkeypatch.setattr(person, "_at_terminal", lambda: True)
+    monkeypatch.setattr(person, "_typed", lambda _prompt: cli.RESET_WORD)
+    done = CliRunner().invoke(app, ["key", "reset"])
+    assert done.exit_code == 0, done.output
+    return done.output
+
+
+def test_reset_also_revokes_the_keys_that_stand_in_the_remote_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    service, by_hand, registered = key_service(tmp_path / "id"), SoftwareAuthenticator(), SoftwareAuthenticator()
+    path = tmp_path / "remote.json"
+    path.write_text(json.dumps({
+        "bind_host": "127.0.0.1", "staging_root": str(tmp_path), "ledger_path": str(tmp_path / "ledger"),
+        "presence": {"rp_id": "localhost", "origins": ["http://localhost:8443"]},
+        "actors": [{"actor_id": "owner", "credential_hash": "A" * 64, "projects": [PROJECT], "may_approve": True,
+                    "presence_credentials": [by_hand.descriptor()]}]}), encoding="utf-8")
+    actors = ActorsWithKeys(RemoteConfig.load(str(path)).registry, service.registry, "localhost")
+    service.confirm(service.waiting(hold(service, registered)), "tester")
+    assert len(ids(actors)) == 2
+    assert "No key counts now" in _reset(monkeypatch, service, path) and ids(actors) == set()
+    service.registry.path.write_text("{", encoding="utf-8")  # with it, the list of revoked keys is lost
+    _reset(monkeypatch, service, path)
+    assert ids(actors) == set()
+    path.write_text("{", encoding="utf-8")
+    said = _reset(monkeypatch, service, path)
+    assert "are not revoked" in said and "No key counts now" not in said
 
 
 def test_keys_of_localhost_count_only_in_the_listener_that_holds_the_name(monkeypatch: pytest.MonkeyPatch) -> None:
