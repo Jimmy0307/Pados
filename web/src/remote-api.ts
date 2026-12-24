@@ -181,6 +181,9 @@ export const browserAuthenticator: PresenceAuthenticator = async (options) => {
   return assertion;
 };
 
+/** The public description of a new key; ``key`` when the Home Base keeps it and waits for its confirmation. */
+export type EnrolledDevice = { actor_id: string; descriptor: Record<string, unknown>; key?: { confirm_command?: string; check_code?: string } };
+
 export class RemoteApiError extends Error {
   constructor(
     readonly status: number,
@@ -362,7 +365,7 @@ export class RemoteClient {
   }
 
   /** Register this device's authenticator: returns a public descriptor for the operator to enrol. */
-  async presenceDescriptor(label: string): Promise<Record<string, unknown>> {
+  async presenceDescriptor(label: string): Promise<EnrolledDevice> {
     const options = await this.call<{ public_key: { challenge: string; rp: { id: string; name: string };
       user: { id: string; name: string; displayName: string }; pubKeyCredParams: { type: "public-key"; alg: number }[];
       timeout: number } }>("/presence/enrollment-options", { method: "POST" });

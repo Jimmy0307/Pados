@@ -18,9 +18,9 @@ const inbox = {
   items: [
     { id: `approval:${resultApproval}`, project_id: projectId, project: "Synthetic", item: "Result acceptance for task t1",
       type: "APPROVAL", priority: 90, status: "PENDING", reason_source: "PADOS approval gate",
-      required_human_action: "Verified, not accepted yet: approve or reject it in the Remote console (Actions) with a fresh WebAuthn step-up",
-      target: "/remote/v1/approvals", projection_only: true,
-      open: { surface: "REMOTE_CONSOLE", view: "actions", approval_id: resultApproval, needs: ["REMOTE_SIGN_IN", "ENROLLED_WEBAUTHN_DEVICE"] } },
+      required_human_action: "Verified, not accepted yet: accept or reject it on the Decisions page with your security key",
+      target: "/identity/v1/results", projection_only: true,
+      open: { surface: "CONTROL_CENTER", view: "decisions", approval_id: resultApproval, needs: ["PAIRED_BROWSER", "SECURITY_KEY"] } },
     { id: `approval:${routeApproval}`, project_id: projectId, project: "Synthetic", item: "Route the reference check",
       type: "APPROVAL", priority: 90, status: "PENDING", reason_source: "PADOS approval gate",
       required_human_action: "Approve, reject, or revise the governed work package",
@@ -62,16 +62,17 @@ function nav(page: Page, name: string) {
   return page.getByRole("navigation", { name: "控制中心導覽" }).getByRole("button", { name });
 }
 
-test("a result acceptance opens the Remote console's Actions view and says what is needed", async ({ page }) => {
+test("a result acceptance opens the decisions page and says what is needed", async ({ page }) => {
   await openControlCenter(page, []);
   await nav(page, "決策與待辦收件匣").click();
   await enterToken(page);
-  const link = page.getByRole("link", { name: "在 Remote 主控台開啟" });
-  await expect(link).toHaveAttribute("href", "/?view=actions");
-  await expect(page.getByText(/註冊的 WebAuthn 裝置/).first()).toBeVisible();
-  await expect(page.locator('a[href="/remote/v1/approvals"]')).toHaveCount(0);
+  const link = page.getByRole("link", { name: "決定", exact: true });
+  await expect(link).toHaveAttribute("href", "#/decisions");
+  await expect(page.getByText(/您的安全金鑰/).first()).toBeVisible();
+  await expect(page.locator('a[href^="/identity/"]')).toHaveCount(0);
   await link.click();
-  await expect(page).toHaveURL(/\/\?view=actions$/);
+  await expect(page).toHaveURL(/#\/decisions$/);
+  await page.goto("/?view=actions");  // the other way: the Remote console on another device
   await expect(page.getByText("連線後會開啟「動作」頁面。")).toBeVisible();
   await expect(page.getByText(/註冊這個裝置/)).toBeVisible();
 });
@@ -109,7 +110,7 @@ test("a result acceptance has no decide buttons in the Control Center", async ({
   await nav(page, "待核准項目").click();
   await enterToken(page);
   const row = page.getByRole("row").filter({ hasText: "Result acceptance for task t1" });
-  await expect(row.getByRole("link", { name: "在 Remote 主控台開啟" })).toBeVisible();
+  await expect(row.getByRole("link", { name: "決定", exact: true })).toBeVisible();
   await expect(row.getByRole("button")).toHaveCount(0);
 });
 

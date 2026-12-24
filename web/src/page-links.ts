@@ -3,6 +3,7 @@
 // Pages are joined to Vite's BASE_URL; an absolute "/operator.html" would leave the sub-path.
 
 import { hasMessage, type Translate } from "./i18n";
+import { routeHash } from "./router";
 
 export type ConsolePage = "remote" | "operator";
 export type RemoteViewId = "map" | "tasks" | "attention" | "actions";
@@ -50,11 +51,14 @@ function needsHint(needs: string[] | undefined, t: Translate): string {
   return parts.length ? t("open.needs", { needs: parts.join(t("open.needs.separator")) }) : "";
 }
 
-/** Where a person acts on an inbox item. A result acceptance opens the Remote console's Actions view. */
+/** Where a person acts on an inbox item. A result is decided on the decisions page, with the person's key. */
 export function inboxAction(open: InboxOpen | undefined, target: string, base: string, t: Translate): InboxAction {
   if (open?.surface === "REMOTE_CONSOLE") {
     return { kind: "link", href: pageHref("remote", base, { view: open.view || "actions" }),
       label: t("open.remote"), hint: needsHint(open.needs, t) };
+  }
+  if (open?.surface === "CONTROL_CENTER" && open.view === "decisions") {
+    return { kind: "link", href: routeHash({ page: "decisions" }), label: t("open.decide"), hint: needsHint(open.needs, t) };
   }
   if (open?.surface === "CONTROL_CENTER" && open.approval_id) {
     return { kind: "in-console", view: "approvals", approvalId: open.approval_id, label: t("review.open"),

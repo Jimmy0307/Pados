@@ -9,6 +9,9 @@ const goal = { id: "g1", root_id: "g1", project_id: projectId, version: 1, statu
   success_criteria: ["done"], constraints: [], risk_level: "LOW", confirmed: true, created_at: "2026-12-24T00:00:00Z" };
 const health = { alive: true, configured: true, usable: true, ready: true, degraded: false, blocked: false, state: "ready", checks: [] };
 
+/** The server's answer about security keys; ``origin`` is where they can be used. */
+export const keyList = (keys: readonly object[] = []): object => ({ keys, origin: `http://localhost:${Number(process.env.PADOS_WEB_PORT || 5173)}`, rp_id: "localhost", localhost_ours: true });
+
 export type ShellOptions = { paired?: boolean; projects?: boolean };
 
 /** Routes only; the spec opens the page. */
@@ -23,5 +26,6 @@ export async function mockShell(page: Page, { paired = true, projects = true }: 
   await page.route("**/control/projects/*/goals", (route) => route.fulfill({ json: { status: "ok", goals: projects ? [goal] : [] } }));
   await page.route("**/control/models", (route) => route.fulfill({ json: { models: [], runtimes: {}, authorizations: { status: "ok", registrations: [] } } }));
   await page.route("**/identity/v1/session", (route) => route.fulfill({ json: paired ? pairedSession : { enabled: true, authenticated: false, providers: [] } }));
+  await page.route("**/identity/v1/keys", (route) => route.fulfill({ json: keyList() }));
   await page.route("**/identity/v1/devices", (route) => route.fulfill({ json: { devices: [] } }));
 }

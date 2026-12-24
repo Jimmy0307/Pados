@@ -9,7 +9,7 @@ import { hasControlAuth, type ControlAuth } from "./control-auth";
 import { GoalMapView } from "./goal-map-view";
 import { useT, type MessageKey } from "./i18n";
 import { MindMap, TreeList, textOf } from "./map-canvas";
-import { pageHref } from "./page-links";
+import { routeHash } from "./router";
 import { listProjects, workMap } from "./product-api";
 import { useLoad } from "./product-load";
 import { goalMap } from "./work-api";
@@ -104,7 +104,6 @@ function NodeDetail({ node, onOpenWork }: { node: MapNode | null; onOpenWork: Op
   if (!node) return <Section title={t("map.details")} testId="work-map-detail"><p className="control-muted">{t("map.selectHint")}</p></Section>;
   const canCreate = node.kind === "project" || node.kind === "goal" || node.kind === "task";
   const draft = node.refs.draftTitle ? { title: node.refs.draftTitle, text: node.refs.draftText || node.refs.draftTitle } : undefined;
-  const remote = pageHref("remote", import.meta.env.BASE_URL, { view: "actions" });
   return <Section title={t("map.details")} testId="work-map-detail">
     <p className="map-detail-kind"><small className="map-kind">{t(`map.kind.${node.kind}` as MessageKey)}</small></p>
     <h3 className="map-detail-title" data-testid="map-detail-title">{textOf(t, node.title)}</h3>
@@ -120,7 +119,7 @@ function NodeDetail({ node, onOpenWork }: { node: MapNode | null; onOpenWork: Op
     <div className="product-actions">
       {canCreate && <button className="control-button product-primary" type="button" onClick={() => onOpenWork(node.refs.projectId, undefined, draft)}>{t("map.createWork")}</button>}
       {node.refs.loopId && node.kind !== "evidence" && <button className="control-button" type="button" onClick={() => onOpenWork(node.refs.projectId, node.refs.loopId)}>{t("map.openRun")}</button>}
-      {node.kind === "decision" && node.status === "WAITING_STEP_UP" && <a className="control-button" href={remote}>{t("map.openDecision")}</a>}
+      {node.kind === "decision" && node.status === "WAITING_STEP_UP" && <a className="control-button" href={routeHash({ page: "decisions" })}>{t("map.openDecision")}</a>}
     </div>
   </Section>;
 }

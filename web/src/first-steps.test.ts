@@ -24,22 +24,29 @@ describe("the first steps", () => {
     const { fetcher, asked } = server({});
     expect(await readFacts("", undefined, fetcher)).toEqual(NOTHING_KNOWN);
     expect(asked).toEqual([]);
-    expect(states(NOTHING_KNOWN)).toEqual({ pair: "open", project: "unknown", document: "unknown", model: "unknown", goal: "unknown" });
+    expect(states(NOTHING_KNOWN)).toEqual({ pair: "open", key: "unknown", project: "unknown", document: "unknown", model: "unknown", goal: "unknown" });
   });
 
   it("are open on an empty installation", async () => {
-    const { fetcher } = server({ "/control/projects": { projects: [] }, "/control/models": { models: [] } });
-    expect(states(await readFacts(session, undefined, fetcher))).toEqual({ pair: "done", project: "open", document: "open", model: "open", goal: "open" });
+    const { fetcher } = server({ "/control/projects": { projects: [] }, "/control/models": { models: [] }, "/identity/v1/keys": { keys: [{ status: "PENDING" }, { status: "REVOKED" }] } });
+    expect(states(await readFacts(session, undefined, fetcher))).toEqual({ pair: "done", key: "open", project: "open", document: "open", model: "open", goal: "open" });
   });
 
   it("find a document and a goal in any project, and keep an unanswered question unknown", async () => {
     const { fetcher } = server({
       "/control/projects": { projects: [{ id: "a" }, { id: "b" }] }, "/control/models": { models: [{ next: { step: "MEASURE" } }, { next: { step: "AUTHORIZE" } }] },
+      "/identity/v1/keys": { keys: [{ status: "ACTIVE" }] },
       "/control/projects/a/goals": { goals: [] }, "/control/projects/b/goals": { goals: [{}] },
     });
     const facts = await readFacts(session, "b", fetcher);
-    expect(states(facts)).toEqual({ pair: "done", project: "done", document: "unknown", model: "open", goal: "done" });
+    expect(states(facts)).toEqual({ pair: "done", key: "done", project: "done", document: "unknown", model: "open", goal: "done" });
     expect(firstSteps(facts).find((step) => step.id === "model")?.detail).toBe("first.model.AUTHORIZE");
+  });
+
+  it("do not ask for keys with the control token, which can use none", async () => {
+    const { fetcher, asked } = server({ "/control/projects": { projects: [] } });
+    expect(states(await readFacts("synthetic-token", undefined, fetcher)).key).toBe("unknown");
+    expect(asked).not.toContain("/identity/v1/keys");
   });
 
   it("count a model only when it is ready to work", () => {

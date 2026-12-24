@@ -75,7 +75,7 @@ export type FactoryRun = {
 };
 export type FactoryRunDetail = FactoryRun & { log: string; events: Array<{ at: string; event: string; task_id: string; detail: string }>; evidence: string[] };
 
-export type DecisionPlace = "CONTROL_CENTER" | "REMOTE_CONSOLE" | "TERMINAL" | "RECOVERY" | "NO_PAGE";
+export type DecisionPlace = "CONTROL_CENTER" | "SECURITY_KEY" | "TERMINAL" | "RECOVERY" | "NO_PAGE";
 export type DecisionItem = {
   id: string; kind: "PLAN" | "APPROVAL" | "RESULT" | "FACTORY" | "RECOVERY" | "PROJECT"; where: DecisionPlace; project_id: string | null; project_name: string | null;
   goal_id: string | null; approval_id: string | null; request_id?: string | null; version?: number; created_at?: string; title: string; commands?: string[]; evidence: Record<string, unknown>;

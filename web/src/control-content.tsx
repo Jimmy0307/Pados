@@ -90,7 +90,7 @@ export function PageContent(props: ContentProps): ReactElement {
     goals: () => <Goals {...props} />,
     product: () => <ProjectsPage {...shared} selected={route.project ?? null} onSelect={(project) => { go({ page: "product", project: project ?? undefined }); }} onOpenWork={openWork} onOpenRequest={openRequest} />,
     workmap: () => <WorkMap {...props} memory={map} onMemory={setMap} />,
-    decisions: () => <DecisionsPage {...shared} onOpenGoal={openGoal} onReview={review} onRecovery={page("recovery")} onOpenRequest={openRequest} />,
+    decisions: () => <DecisionsPage {...shared} onOpenGoal={openGoal} onOpenRun={openWork} onReview={review} onRecovery={page("recovery")} onOpenRequest={openRequest} />,
     workloop: () => <Work {...props} />,
     monitor: () => <MonitorPage {...shared} onSchedules={page("schedules")} onOpenRequest={openRequest} onOpenRun={openWork} onOpenGoal={openGoal} />,
     factory: () => <FactoryPage {...shared} target={{ run: route.run, draft: route.draft }} onTarget={(target) => { go({ page: "factory", ...target }); }} />,

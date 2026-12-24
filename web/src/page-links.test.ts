@@ -63,7 +63,12 @@ describe("the Remote console deep link", () => {
 });
 
 describe("where an inbox item is acted on", () => {
-  it("sends a result acceptance to the Remote console's Actions view with its prerequisites", () => {
+  it("sends a result to the decisions page, where the person's key decides it", () => {
+    const action = inboxAction({ surface: "CONTROL_CENTER", view: "decisions", approval_id: "ap9", needs: ["PAIRED_BROWSER", "SECURITY_KEY"] }, "x", "/", en);
+    expect(action).toMatchObject({ kind: "link", href: "#/decisions", label: "Decide", hint: expect.stringContaining("your security key") });
+  });
+
+  it("links an item of the Remote console with its prerequisites", () => {
     const action = inboxAction({ surface: "REMOTE_CONSOLE", view: "actions", approval_id: "ap9",
       needs: ["REMOTE_SIGN_IN", "ENROLLED_WEBAUTHN_DEVICE"] }, "/remote/v1/approvals", "/Pados/", en);
     expect(action).toMatchObject({ kind: "link", href: "/Pados/?view=actions" });
