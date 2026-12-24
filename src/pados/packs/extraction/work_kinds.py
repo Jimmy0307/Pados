@@ -8,6 +8,7 @@ and never COMPLETE.
 from __future__ import annotations
 
 from pados.packs.extraction.places import import_notes, place
+from pados.packs.extraction.evidence_pack import EVIDENCE_PACK
 from pados.packs.extraction.quotes import QUOTE_REPORT
 from pados.work_kinds.contract import (
     Document,
@@ -64,6 +65,7 @@ def to_csv(given: ToolInput) -> ToolResult:
 
 WORK_KINDS = (
     QUOTE_REPORT,
+    EVIDENCE_PACK,
     WorkKind("DOCUMENT_TO_MARKDOWN", "2", Label("把文件轉成 Markdown", "Turn documents into Markdown"),
              Label("把專案知識中的文件（PDF、Word、Excel、HTML 等）的文字整理成一個 Markdown 檔，並標出每段的出處。",
                    "Writes the text of project documents (PDF, Word, Excel, HTML and others) into one Markdown file, "

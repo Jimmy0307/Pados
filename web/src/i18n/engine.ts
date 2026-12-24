@@ -21,6 +21,8 @@ export const engineEn = {
   "error.PROJECT_CHECK_FILES_NOT_USABLE": "The command did not run, because the files of the last commit cannot be copied on this system.",
   "error.PROJECT_CHECK_PROGRAM_NOT_USABLE": "The command did not run, because its program was not found or cannot be used in the sandbox.",
   "error.PROJECT_CHECK_BUSY": "Another check of this project is running. Ask again when it is over.",
+  "error.REPORT_FACT_NOT_ACCEPTED": "A fact does not fit its section of the report, or holds a character that cannot be shown.",
+  "error.REPORT_NOT_REPRODUCIBLE": "The report came out differently the second time, so it was not kept.",
 } as const;
 
 export const engineZhTW: Record<keyof typeof engineEn, string> = {
@@ -44,4 +46,6 @@ export const engineZhTW: Record<keyof typeof engineEn, string> = {
   "error.PROJECT_CHECK_FILES_NOT_USABLE": "指令沒有執行，因為最後一次 commit 的檔案無法在這個系統上複製。",
   "error.PROJECT_CHECK_PROGRAM_NOT_USABLE": "指令沒有執行，因為找不到它的程式，或該程式無法在沙箱中使用。",
   "error.PROJECT_CHECK_BUSY": "這個專案的另一項檢查正在執行。請等它結束後再提出。",
+  "error.REPORT_FACT_NOT_ACCEPTED": "有一項事實不符合所屬的報告段落，或含有無法顯示的字元。",
+  "error.REPORT_NOT_REPRODUCIBLE": "第二次產生的報告內容不同，因此未保留。",
 };

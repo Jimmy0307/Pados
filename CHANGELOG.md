@@ -8,6 +8,9 @@
   `pados project check add` (exact arguments, no shell). It runs only in the sandbox of the development factory, on a copy of
   the files of the last commit, without a network. The approval shows the exact command; when the owner changes it afterwards,
   the step is refused. Without a working sandbox nothing runs and the reason is shown.
+- New kind of work **A3 problem solving report**: like the 8D report, from facts a person enters; what is missing stays open.
+- New kind of work **Evidence pack**: facts with a quote whose place in the exact document version is checked, and facts that
+  say different things about one topic. It uses no AI and never decides which source is right.
 - New kind of work **List the classes and functions of Python files**: reads the project folder, runs nothing.
 - **Changed:** a plan with up to 40 steps no longer has to fit 2,000 characters. A long plan is kept whole with its goal; the
   request names it by id and digest, the approval still covers the complete content, and the page shows all of it.

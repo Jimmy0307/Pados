@@ -23,6 +23,8 @@ the web, the routes, the worker or any core file.
 | `PYTHON_SYMBOLS` | folders or files of the project (optional); language | `python-symbols.md`, `python-symbols.csv` | tool |
 | `PROJECT_CHECK` | a command the owner registered for the project; language | `check-report.md`, `check-output.txt` | tool, in the sandbox |
 | `EIGHT_D_REPORT` | facts, one row each; documents (optional); language | `8d-report.md`, `8d-report.json` | tool |
+| `A3_REPORT` | facts, one row each; documents (optional); language | `a3-report.md`, `a3-report.json` | tool |
+| `EVIDENCE_PACK` | up to 10 imported documents; facts, each with its quote; language | `evidence-pack.md`, `.csv`, `.json` | tool |
 | `RESEARCH_FIND_PASSAGES` | hypotheses with search terms; documents; language | `passages.md`, `passages.json` | tool |
 | `RESEARCH_EVIDENCE_TABLE` | question; hypotheses; documents; quotes with your judgement | `evidence.md`, `evidence.csv`, `evidence.json` | tool |
 | `RESEARCH_COMPARISON` | the same, and how many quotes are enough | `comparison.md`, `comparison.json` | tool |
@@ -35,7 +37,7 @@ the web, the routes, the worker or any core file.
 - **PDF output.** A PDF needs a layout engine and an embedded Chinese font. Save the Word file as PDF in Word or LibreOffice.
 - **DANP, Choquet and ROV.** `packs/algorithms` declares their contracts but has no calculation, so there is nothing to run.
 - **The evidence pack of `packs/intelligence`.** It describes one governed run from its ledger and receipts, not documents.
-  `QUOTE_REPORT` gives exact quotes from documents with their place and SHA-256, without a model.
+  `EVIDENCE_PACK` checks facts from documents and names conflicts; `QUOTE_REPORT` gives exact quotes from documents with their place and SHA-256, without a model.
 
 ## Checks of a project
 
