@@ -2,14 +2,15 @@
 // Importing a whole folder: choose it, see what is new, changed, unchanged or refused, then import with a result for each
 // file. Choosing the same folder later brings only what is new or changed. Nothing is ever deleted from here.
 import { useEffect, useRef, useState, type ReactElement } from "react";
-import { chosenFolder, listed, MAX_FILES, sendFiles, tooLarge, type FileResult, type Folder } from "./folder-import";
+import { chosenFolder, levelOf, listed, lowerFiles, MAX_FILES, sendFiles, tooLarge, type FileResult, type Folder, type LowerChoice } from "./folder-import";
 import { useT } from "./i18n";
 import { isSessionLost } from "./identity";
-import type { KnowledgeAccess, KnowledgeStatus } from "./knowledge-api";
+import { classifyDocument, type KnowledgeAccess, type KnowledgeStatus } from "./knowledge-api";
 import { LevelSelect } from "./knowledge-import";
-import { linkFolder, planFolder, type FileState, type FolderPlan, type ListedFile } from "./knowledge-library-api";
+import { linkFolder, planFolder, type FileState, type FolderPlan, type ListedFile, type PlannedFile } from "./knowledge-library-api";
 import { allowedLevels, codeText, warningText } from "./knowledge-view";
 import { Completed, Failed, Loading, Section } from "./product-ui";
+import { StatusLabel } from "./status-label";
 import type { Classification } from "./providers-api";
 
 const STATES: readonly FileState[] = ["NEW", "CHANGED", "UNCHANGED", "OLDER", "KNOWN", "COPY", "REFUSED"];
@@ -67,6 +68,7 @@ function Comparison({ access, status, compared, onDocuments, onAgain }: Comparis
   const { folder, files, plan } = compared;
   const [name, setName] = useState(plan.folder);
   const [level, setLevel] = useState<Classification>(status.project_classification);
+  const [choice, setChoice] = useState<LowerChoice | null>(null);
   const [results, setResults] = useState<ReadonlyMap<string, FileResult>>(new Map());
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -79,6 +81,8 @@ function Comparison({ access, status, compared, onDocuments, onAgain }: Comparis
   const done = [...results.values()].filter((item) => item.state === "DONE").length;
   const failed = [...results.values()].filter((item) => item.state === "FAILED");
   const left = wanted.filter((path) => results.get(path)?.state !== "DONE");
+
+  const lower = lowerFiles(plan.files, level);
 
   const keepResult = (result: FileResult): void => setResults((before) => new Map(before).set(result.path, result));
   /** After an interruption the server may hold a file whose answer never arrived. Marks those as done and returns the others. */
@@ -98,7 +102,10 @@ function Comparison({ access, status, compared, onDocuments, onAgain }: Comparis
       const byPath = new Map(folder.files.map((item) => [item.path, item]));
       const send = missing.flatMap((path) => byPath.get(path) ?? []);
       const twice: string[] = [];
-      await sendFiles({ auth: access.auth, project: access.project, folder: plan.folder, level }, send,
+      for (const item of choice === "RAISE" ? lower : []) {
+        if (item.document_id && missing.includes(item.path)) await classifyDocument(access.auth, access.project, item.document_id, level);
+      }
+      await sendFiles({ auth: access.auth, project: access.project, folder: plan.folder, levelOf: levelOf(lower, level, choice) }, send,
         (result) => { if (result.code === "KNOWLEDGE_ALREADY_IN_PROJECT") twice.push(result.path); keepResult(result); }, { stopped: () => stop.current || closed.current, closed: () => closed.current });
       if (again && twice.length) await notStored(twice);  // sent again while the first one was still being read
     } catch (caught) {
@@ -118,8 +125,9 @@ function Comparison({ access, status, compared, onDocuments, onAgain }: Comparis
     {!results.size && !running && <form className="control-form" onSubmit={(event) => { event.preventDefault(); if (name.trim() && name.trim() !== plan.folder) onAgain(name.trim()); }}>
       <label>{t("library.folder.name")}<input className="control-input" value={name} maxLength={100} onChange={(event) => setName(event.target.value)} /></label>
       {name.trim() !== plan.folder && <button className="control-button" type="submit" disabled={!name.trim()}>{t("library.folder.compare")}</button>}
-      <LevelSelect label={t("library.folder.level")} value={level} options={allowedLevels(status.project_classification)} onChange={setLevel} /></form>}
-    {(left.length > 0 || !linked) && !running && <button className="control-button product-primary" type="button" disabled={name.trim() !== plan.folder} onClick={() => { void run(); }}>
+      <LevelSelect label={t("library.folder.level")} value={level} options={allowedLevels(status.project_classification)} onChange={(next) => { setLevel(next); setChoice(null); }} />
+      {lower.length > 0 && <LowerDocuments files={lower} level={level} choice={choice} onChoice={setChoice} />}</form>}
+    {(left.length > 0 || !linked) && !running && <button className="control-button product-primary" type="button" disabled={name.trim() !== plan.folder || (lower.length > 0 && !choice)} onClick={() => { void run(); }}>
       {results.size ? t("library.folder.continue", { count: left.length }) : left.length ? t("library.folder.start", { count: left.length }) : t("library.folder.link")}</button>}
     {(running || results.size > 0) && <div aria-live="polite"><progress value={results.size - (running ? 0 : failed.length)} max={wanted.length} aria-label={t("library.folder.progress", { done, total: wanted.length })} />
       <p>{t("library.folder.progress", { done, total: wanted.length })}{failed.length > 0 && <> {t("library.folder.failed", { count: failed.length })}</>}</p></div>}
@@ -128,6 +136,14 @@ function Comparison({ access, status, compared, onDocuments, onAgain }: Comparis
     {Boolean(error) && <Failed error={error} />}
     {finished && <Completed message={t(wanted.length ? "library.folder.done" : "library.folder.nothing", { count: done })} />}
   </div>;
+}
+
+function LowerDocuments({ files, level, choice, onChoice }: { files: PlannedFile[]; level: Classification; choice: LowerChoice | null; onChoice: (choice: LowerChoice) => void }): ReactElement {
+  const t = useT();
+  return <fieldset className="folder-lower" data-testid="folder-lower"><legend>{t("library.lower.title", { count: files.length })}</legend>
+    <ul className="folder-files">{files.map((item) => <li key={item.path}>{item.path} {item.classification && <StatusLabel value={item.classification} tone="unknown" />}</li>)}</ul>
+    {(["RAISE", "KEEP"] as const).map((item) => <label key={item}><input type="radio" name="folder-lower" checked={choice === item} onChange={() => onChoice(item)} /> {t(`library.lower.${item}`, { level })}</label>)}
+  </fieldset>;
 }
 
 function StateFiles({ state, plan, results }: { state: FileState; plan: FolderPlan; results: ReadonlyMap<string, FileResult> }): ReactElement {

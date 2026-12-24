@@ -13,11 +13,11 @@ const post = (body: unknown): RequestInit => ({ method: "POST", body: JSON.strin
 
 export type ListedFile = { path: string; size: number; sha256: string };
 export type FileState = "NEW" | "CHANGED" | "UNCHANGED" | "OLDER" | "KNOWN" | "COPY" | "REFUSED";
-export type PlannedFile = { path: string; state: FileState; same_as: string | null; code: string | null; document_id: string | null; removed_before: boolean };
+export type PlannedFile = { path: string; state: FileState; same_as: string | null; code: string | null; document_id: string | null; removed_before: boolean; classification: Classification | null };
 export type FolderPlan = { folder: string; known_folder: boolean; files: PlannedFile[]; counts: Record<FileState, number>; gone: { path: string; document_id: string }[] };
 export type Originals = { keep: boolean; files: number; bytes: number; limit_bytes: number; changed_by: string | null; changed_at: string | null };
 export type OldVersion = { document_id: string; title: string; version: number; file_name: string; imported_at: string; size_bytes: number };
-export type OldVersions = { keep: number; older_than_days: number; removes: OldVersion[]; kept_named: OldVersion[]; more: boolean; confirmation: string };
+export type OldVersions = { keep: number; older_than_days: number; removes: OldVersion[]; kept_named: OldVersion[]; kept_named_count: number; more: boolean; confirmation: string };
 export type Unlinked = { id: string; title: string; file_name: string; versions: number; pages: number; stored_at: string; recorded_project_id: string | null };
 
 export const planFolder = (auth: ControlAuth, project: string, folder: string, files: readonly ListedFile[], f?: Fetcher): Promise<{ plan: FolderPlan }> =>

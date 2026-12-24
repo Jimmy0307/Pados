@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
-import { chosenFolder, LANES, listed, MAX_FILES, sendFiles, tooLarge, type FileResult, type FolderFile, type Transport } from "./folder-import";
+import { chosenFolder, LANES, levelOf, listed, lowerFiles, MAX_FILES, sendFiles, tooLarge, type FileResult, type FolderFile, type Transport } from "./folder-import";
 import { HttpError } from "./http";
 import type { Job } from "./knowledge-api";
+import type { PlannedFile } from "./knowledge-library-api";
 import { findQuote, markedPieces, quoteBoxes } from "./quote-place";
 
 const formats = [{ label: "Markdown", extensions: [".md"], max_bytes: 100, needs_ocr: false }];
@@ -15,7 +16,7 @@ function picked(path: string, body = "x"): File {
 const at = (path: string): FolderFile => ({ path, file: new File(["x"], path) });
 const job = (value: Partial<Job>): Job => ({ id: "j", status: "SUCCEEDED", error_code: null, warnings: [], ...value }) as Job;
 const refusal = (status: number, code: string): HttpError => new HttpError("SERVER_ERROR", status, code, "r", false, "NO", null);
-const target = { auth: "token", project: "p", folder: "F", level: "INTERNAL" as const };
+const target = { auth: "token", project: "p", folder: "F", levelOf: () => "INTERNAL" as const };
 
 async function run(files: FolderFile[], transport: Partial<Transport>, stopped = (): boolean => false, closed = stopped): Promise<{ results: FileResult[]; error: unknown }> {
   const results: FileResult[] = [];
@@ -44,6 +45,17 @@ describe("a chosen folder", () => {
       look: async (_a, _p, id) => ({ job: id === "c.md" ? job({ status: "FAILED", error_code: "KNOWLEDGE_NO_TEXT" }) : job({}) }) });
     expect(error).toBeNull();
     expect(Object.fromEntries(results.map((item) => [item.path, item.code]))).toEqual({ "a.md": null, "b.md": "KNOWLEDGE_ALREADY_IN_PROJECT", "c.md": "KNOWLEDGE_NO_TEXT" });
+  });
+
+  it("knows the changed files whose document has a lower level than the chosen one", () => {
+    const file = (path: string, state: PlannedFile["state"], classification: PlannedFile["classification"]): PlannedFile => ({ path, state, classification, same_as: null, code: null, document_id: "d", removed_before: false });
+    const files = [file("low.md", "CHANGED", "INTERNAL"), file("same.md", "CHANGED", "RESTRICTED"), file("new.md", "NEW", null), file("left.md", "UNCHANGED", null)];
+    const lower = lowerFiles(files, "RESTRICTED");
+    expect(lower.map((item) => item.path)).toEqual(["low.md"]);
+    expect(lowerFiles(files, "INTERNAL")).toEqual([]);
+    const levels = (choice: "KEEP" | "RAISE"): string[] => files.map((item) => levelOf(lower, "RESTRICTED", choice)(item.path));
+    expect(levels("KEEP")).toEqual(["INTERNAL", "RESTRICTED", "RESTRICTED", "RESTRICTED"]);
+    expect(new Set(levels("RAISE"))).toEqual(new Set(["RESTRICTED"]));
   });
 
   it("waits while the queue is full and never has more than a few files on the way", async () => {

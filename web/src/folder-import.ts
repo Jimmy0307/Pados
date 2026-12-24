@@ -7,8 +7,8 @@ import { sha256Of } from "./files";
 import { HttpError } from "./http";
 import { isSessionLost } from "./identity";
 import type { Job, KnowledgeFormat } from "./knowledge-api";
-import { getJob, importFolderFile, type ListedFile } from "./knowledge-library-api";
-import { isOpen, refusedFile } from "./knowledge-view";
+import { getJob, importFolderFile, type ListedFile, type PlannedFile } from "./knowledge-library-api";
+import { isLower, isOpen, refusedFile } from "./knowledge-view";
 import type { Classification } from "./providers-api";
 
 export const MAX_FILES = 2000;
@@ -23,7 +23,7 @@ export type Folder = { name: string; files: FolderFile[]; hidden: number };
 export type FileResult = { path: string; state: "DONE" | "FAILED"; code: string | null; warnings: string[] };
 /** ``stopped``: send nothing more. ``closed``: the page is gone, so nobody waits for results. */
 export type Control = { stopped: () => boolean; closed: () => boolean };
-type Target = { auth: ControlAuth; project: string; folder: string; level: Classification };
+type Target = { auth: ControlAuth; project: string; folder: string; levelOf: (path: string) => Classification };
 export type Transport = { send: typeof importFolderFile; look: typeof getJob; wait: (ms: number) => Promise<void> };
 
 const REAL: Transport = { send: importFolderFile, look: getJob, wait: (ms) => new Promise((done) => { setTimeout(done, ms); }) };
@@ -51,6 +51,17 @@ export async function listed(files: readonly FolderFile[], formats: KnowledgeFor
   return found;
 }
 
+/** Changed files whose document has a lower level than the chosen one. The person decides, because the level says where a text may go. */
+export type LowerChoice = "RAISE" | "KEEP";
+export const lowerFiles = (files: readonly PlannedFile[], level: Classification): PlannedFile[] =>
+  files.filter((item) => item.state === "CHANGED" && item.classification !== null && isLower(item.classification, level));
+
+/** The level to send with each file: the chosen one, or the document's own where the person keeps it. */
+export function levelOf(lower: readonly PlannedFile[], level: Classification, choice: LowerChoice | null): (path: string) => Classification {
+  const kept = new Map(choice === "KEEP" ? lower.map((item) => [item.path, item.classification]) : []);
+  return (path) => kept.get(path) ?? level;
+}
+
 /** A failure that is about the connection or the sign-in, not about this file: everything stops and can go on later. */
 function stops(error: unknown): boolean {
   return isSessionLost(error) || !(error instanceof HttpError) || error.status === 0 || error.status >= 500 || error.status === 401 || error.status === 403;
@@ -61,7 +72,7 @@ async function one(target: Target, item: FolderFile, transport: Transport, contr
   while (!job) {
     if (control.stopped()) return null;
     try {
-      job = (await transport.send(target.auth, target.project, target.folder, item.path, item.file, target.level)).job;
+      job = (await transport.send(target.auth, target.project, target.folder, item.path, item.file, target.levelOf(item.path))).job;
     } catch (error) {
       if (!(error instanceof HttpError)) throw error;
       if (error.code === "KNOWLEDGE_QUEUE_FULL") await transport.wait(FULL_WAIT_MS);

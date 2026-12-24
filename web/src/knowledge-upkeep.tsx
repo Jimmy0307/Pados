@@ -75,7 +75,7 @@ function OldVersionCleanup({ access, onChanged }: Props): ReactElement {
       <VersionList items={seen.removes} /><span>{t("library.versions.effect")}</span>{seen.more && <span>{t("library.versions.more")}</span>}
       <OperatorOnly auth={access.auth} danger busy={action.busy} label={t("library.versions.confirm", { count: seen.removes.length })}
         onConfirm={(auth) => action.run(async () => { setRemoved((await removeOldVersions(auth, access.project, seen)).removed.versions); setSeen(null); }, onChanged)} /></div>}
-    {seen && seen.kept_named.length > 0 && <details><summary>{t("library.versions.named", { count: seen.kept_named.length })}</summary><VersionList items={seen.kept_named} /></details>}
+    {seen && seen.kept_named.length > 0 && <details><summary>{t("library.versions.named", { count: seen.kept_named_count })}</summary><VersionList items={seen.kept_named} /></details>}
     {removed !== null && <Completed message={t("library.versions.removed", { count: removed })} />}
     {Boolean(action.error) && <Failed error={action.error} onRetry={look} />}
   </details>;

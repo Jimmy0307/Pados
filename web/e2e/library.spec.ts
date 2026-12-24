@@ -25,11 +25,11 @@ const documentOf = (world: World) => ({ id: doc, title: "研究計畫", original
 const hit = { evidence_id: "e1", document_id: doc, title: "研究計畫", classification: "INTERNAL", version: 1, file_name: "plan.md", unit: 1, section: null, anchor_label: "L3", quote: "本研究會 比較三種方法", score: 1, keyword_score: 1, similarity: null };
 const oldVersion = { document_id: doc, title: "研究計畫", version: 1, file_name: "plan.md", imported_at: at, size_bytes: 9 };
 
-type World = { review: string | null; keep: boolean; linked: boolean; stored: Set<string>; refuse: string | null; writes: Request[] };
+type World = { review: string | null; keep: boolean; linked: boolean; stored: Set<string>; refuse: string | null; changed: string | null; writes: Request[] };
 type Answer = { status?: number; json?: object; body?: string; headers?: Record<string, string> };
 
 function planned(world: World, body: { files: { path: string }[] }): object {
-  const files = body.files.map(({ path }) => ({ path, state: path.endsWith(".exe") ? "REFUSED" : world.stored.has(path) ? "UNCHANGED" : "NEW", same_as: null, document_id: null, removed_before: false,
+  const files = body.files.map(({ path }) => ({ path, state: path.endsWith(".exe") ? "REFUSED" : path === world.changed ? "CHANGED" : world.stored.has(path) ? "UNCHANGED" : "NEW", same_as: null, document_id: path === world.changed ? doc : null, removed_before: false, classification: path === world.changed ? "INTERNAL" : null,
     code: path.endsWith(".exe") ? "KNOWLEDGE_FORMAT_UNSUPPORTED" : null }));
   const counts = Object.fromEntries(["NEW", "CHANGED", "UNCHANGED", "OLDER", "KNOWN", "COPY", "REFUSED"].map((state) => [state, files.filter((item) => item.state === state).length]));
   return { plan: { folder: "Notes", known_folder: world.stored.size > 0, files, counts, gone: world.stored.size ? [{ path: "left.md", document_id: doc }] : [] } };
@@ -43,6 +43,7 @@ function answer(world: World, url: URL, request: Request): Answer {
   if (path === `/documents/${doc}`) return { json: { document: documentOf(world) } };
   if (path === `/documents/${doc}/review`) { world.review = (request.postDataJSON() as { review_on: string | null }).review_on; return { json: { document: documentOf(world) } }; }
   if (path === `/documents/${doc}/versions/1/original`) return { body: text, headers: { "Content-Type": "text/markdown", "Content-Disposition": 'attachment; filename="plan.md"', "X-PADOS-SHA256": "a".repeat(64) } };
+  if (path === `/documents/${doc}/classification`) return { json: { document: documentOf(world) } };
   if (path === "/folder/plan") return { json: planned(world, request.postDataJSON() as { files: { path: string }[] }) };
   if (path === "/imports") {
     const name = url.searchParams.get("folder_path") ?? "";
@@ -55,14 +56,14 @@ function answer(world: World, url: URL, request: Request): Answer {
   if (path === "/originals") { if (!read) world.keep = true; return { json: { originals: { keep: world.keep, files: 2, bytes: 2048, limit_bytes: 2147483648, changed_by: null, changed_at: null } } }; }
   if (path === "/search") return { json: { query: "x", mode: "KEYWORD", semantic_unavailable: "ENGINE_NOT_INSTALLED", ceiling: "RESTRICTED", withheld_documents: 0, candidates_truncated: false, results: [hit] } };
   if (path === "/evidence/e1") return { json: { evidence: { ...hit, id: "e1", is_latest_version: true, content_hash: "a".repeat(64), start: 0, end: 12, text: "本研究會 比較三種方法。", original_kept: true, anchor: { kind: "lines" } } } };
-  if (path === "/versions/cleanup") return read ? { json: { preview: { keep: 3, older_than_days: 180, removes: [oldVersion], kept_named: [{ ...oldVersion, title: "引用中" }], more: false, confirmation: "c".repeat(64) } } } : { json: { removed: { versions: 1, documents: 1 } } };
+  if (path === "/versions/cleanup") return read ? { json: { preview: { keep: 3, older_than_days: 180, removes: [oldVersion], kept_named: [{ ...oldVersion, title: "引用中" }], kept_named_count: 1, more: false, confirmation: "c".repeat(64) } } } : { json: { removed: { versions: 1, documents: 1 } } };
   if (path === `/unlinked/${old}/link`) { world.linked = true; return { json: { document_id: doc } }; }
   if (path === "/relationships") return { json: { relationships: [] } };
   return { status: 404, json: { error: { code: "KNOWLEDGE_NOT_FOUND", retryable: false, write_occurred: "NO" } } };
 }
 
 async function open(page: Page, value: Partial<World> = {}): Promise<World> {
-  const world: World = { review: null, keep: false, linked: false, stored: new Set(), refuse: null, writes: [], ...value };
+  const world: World = { review: null, keep: false, linked: false, stored: new Set(), refuse: null, changed: null, writes: [], ...value };
   await page.route("**/api/**", (route) => route.fulfill({ json: {} }));
   await page.route(/\/api\/projects\?/, (route) => route.fulfill({ json: { projects: [{ id: project, name: "示範專案" }], pagination: { total: 1 } } }));
   await page.route("**/control/knowledge/unlinked", (route) => route.fulfill({ json: { total: world.linked ? 0 : 1, documents: world.linked ? [] : [{ id: old, title: "舊文件", file_name: "old.pdf", versions: 1, pages: 3, stored_at: at, recorded_project_id: null }] } }));
@@ -114,6 +115,29 @@ test("a folder is compared first, imported file by file, and goes on after an in
   await expect(plan).toContainText("不需要匯入");
   await expect(plan).toContainText("已不在資料夾中：1");
 });
+
+for (const [choice, level, raised] of [["把這些文件提高到「RESTRICTED」（包含所有版本）", "RESTRICTED", 1], ["保留這些文件的等級", "INTERNAL", 0]] as const) {
+  test(`a stricter level for a changed file is asked about: ${level}`, async ({ page }, info) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const world = await open(page, { changed: "a.md" });
+    await page.getByTestId("folder-import").locator("input[type=file]").setInputFiles(folder(info));
+    const plan = page.getByTestId("folder-plan");
+    const start = plan.getByRole("button", { name: "匯入 3 個檔案" });
+    await expect(start).toBeEnabled();
+    await plan.getByLabel("新文件的機密等級").selectOption("RESTRICTED");
+    const question = plan.getByTestId("folder-lower");
+    await expect(question).toContainText("a.md");
+    await expect(start).toBeDisabled();
+    expect(await fits(page)).toBe(true);
+    await question.getByLabel(choice).check();
+    await start.click();
+    await expect(plan).toContainText("已匯入 3 個檔案。");
+    const sent = world.writes.filter((item) => item.url().includes("/imports")).map((item) => new URL(item.url()).searchParams);
+    expect(Object.fromEntries(sent.map((item) => [item.get("folder_path"), item.get("classification")]))).toEqual({ "a.md": level, "b.md": "RESTRICTED", "sub/c.md": "RESTRICTED" });
+    const changes = world.writes.filter((item) => item.url().endsWith("/classification"));
+    expect(changes.map((item) => item.postDataJSON())).toEqual(Array.from({ length: raised }, () => ({ classification: "RESTRICTED" })));
+  });
+}
 
 test("a file whose answer was lost is not sent again", async ({ page }, info) => {
   const world = await open(page, { refuse: "b.md" });
