@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from pados.packs.files import blocks, excel, slides
+from pados.packs.files import blocks, excel, python_outline, slides
 from pados.packs.files.word import docx
 from pados.work_kinds.contract import (
     OUTPUT_MAX_BYTES,
@@ -27,6 +27,7 @@ from pados.work_kinds.contract import (
 )
 from pados.work_kinds.cells import Cell, Marks, marks_of
 from pados.work_kinds.tables import TYPED_MAX_CHARS, SheetRow, read_document, typed_rows
+from pados.work_kinds.writing import LANGUAGE
 
 _TYPES = "application/vnd.openxmlformats-officedocument."
 _TEXT_INPUTS = (
@@ -56,6 +57,10 @@ def _check_table(values: Mapping[str, Any]) -> None:
     _one(values, "table")
     if values.get("table"):
         typed_rows(str(values["table"]))
+
+
+def _check_places(values: Mapping[str, Any]) -> None:
+    python_outline.places(str(values.get("paths") or ""))
 
 
 def original(document: Document) -> str:
@@ -174,4 +179,17 @@ WORK_KINDS = (
                            required=False)),
         outputs=(OutputFile("table.xlsx", f"{_TYPES}spreadsheetml.sheet", Label("Excel 檔", "Excel file")),),
         tool=to_excel, check=_check_table),
+    WorkKind(
+        "PYTHON_SYMBOLS", "1", Label("列出 Python 檔案的類別與函式", "List the classes and functions of Python files"),
+        Label("讀取專案資料夾中的 .py 檔，列出每個類別、函式、行號與匯入的模組。只讀取，不會執行任何程式。",
+              "Reads the .py files of the project folder and lists every class and function with its lines, and what each file "
+              "imports. It only reads; no program is run."),
+        Runs.TOOL,
+        inputs=(InputField("paths", FieldKind.TEXT, Label("資料夾或檔案", "Folders or files"), 1500,
+                           Label("每行一個，相對於專案資料夾，例如 src/app。留空則讀取整個專案。",
+                                 "One on each line, relative to the project folder, for example src/app. Leave it empty for the "
+                                 "whole project."), required=False), LANGUAGE),
+        outputs=(OutputFile("python-symbols.md", "text/markdown", Label("報告", "Report")),
+                 OutputFile("python-symbols.csv", "text/csv", Label("表格", "Table"))),
+        tool=python_outline.outline_project, check=_check_places),
 )

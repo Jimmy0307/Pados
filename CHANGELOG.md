@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Checks of a project, Python outline, long plans
+
+- New kind of work **Run this project's own checks**: a request names a command that the owner registered at the terminal with
+  `pados project check add` (exact arguments, no shell). It runs only in the sandbox of the development factory, on a copy of
+  the files of the last commit, without a network. The approval shows the exact command; when the owner changes it afterwards,
+  the step is refused. Without a working sandbox nothing runs and the reason is shown.
+- New kind of work **List the classes and functions of Python files**: reads the project folder, runs nothing.
+- **Changed:** a plan with up to 40 steps no longer has to fit 2,000 characters. A long plan is kept whole with its goal; the
+  request names it by id and digest, the approval still covers the complete content, and the page shows all of it.
+- **Changed:** the address of another computer is refused when a model connection is added or enabled, with the way that works
+  (a compute node on that computer). Before, it could be saved and every call was refused.
+- **Changed:** Codex and Claude Code are no longer listed as workers of work requests, which always refused them. They are
+  listed as programs of the development factory.
+
 ### Development factory, suggested tasks and memories in work
 
 - New page **Development factory**: write a plan from words with the local model or by hand, edit it, ask for approval; follow a

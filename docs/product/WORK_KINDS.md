@@ -20,6 +20,8 @@ the web, the routes, the worker or any core file.
 | `TEXT_TO_WORD` | text or one imported document | `document.docx` | tool |
 | `TEXT_TO_SLIDES` | text or one imported document | `slides.pptx` | tool |
 | `TABLE_TO_EXCEL` | a pasted table or one imported document | `table.xlsx` | tool |
+| `PYTHON_SYMBOLS` | folders or files of the project (optional); language | `python-symbols.md`, `python-symbols.csv` | tool |
+| `PROJECT_CHECK` | a command the owner registered for the project; language | `check-report.md`, `check-output.txt` | tool, in the sandbox |
 | `EIGHT_D_REPORT` | facts, one row each; documents (optional); language | `8d-report.md`, `8d-report.json` | tool |
 | `RESEARCH_FIND_PASSAGES` | hypotheses with search terms; documents; language | `passages.md`, `passages.json` | tool |
 | `RESEARCH_EVIDENCE_TABLE` | question; hypotheses; documents; quotes with your judgement | `evidence.md`, `evidence.csv`, `evidence.json` | tool |
@@ -34,6 +36,27 @@ the web, the routes, the worker or any core file.
 - **DANP, Choquet and ROV.** `packs/algorithms` declares their contracts but has no calculation, so there is nothing to run.
 - **The evidence pack of `packs/intelligence`.** It describes one governed run from its ledger and receipts, not documents.
   `QUOTE_REPORT` gives exact quotes from documents with their place and SHA-256, without a model.
+
+## Checks of a project
+
+`PROJECT_CHECK` runs a command of the project, such as its tests. The owner registers it at a terminal:
+
+```bash
+pados project check add PROJECT_ID --name tests --python /full/path/to/project/.venv/bin/python -- "{python}" -m pytest -q
+pados project check list PROJECT_ID
+pados project check remove PROJECT_ID tests
+```
+
+- The arguments are passed exactly as written; no shell reads them. `{python}` stands for the interpreter of `--python`,
+  whose installed packages are made available read-only (on Windows a copy is kept under the PADOS home).
+- `add` makes and tests the sandbox first and refuses when this computer cannot provide it. There is no way to run a check
+  without the sandbox: AppContainer and Job Object on Windows, namespaces and a cgroup on Linux.
+- The command sees a copy of the files of the **last commit**, no network and none of your other files. Changes that are not
+  committed are not checked. A check that changes the files it tests does not pass. At most 420 seconds, 4 GiB of memory.
+- The approval shows the exact arguments and covers them by digest. When the owner changes or removes the command afterwards,
+  the step is refused.
+- A check that fails gives a report and ends as "partly done". Text shaped like a credential hides the whole output.
+- The commands are in `project-checks.json` (setting `PADOS_PROJECT_CHECKS`), which only the owner's account can write.
 
 ## Add a kind
 

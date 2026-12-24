@@ -102,6 +102,8 @@ def bind_plain(kind: WorkKind, raw: Mapping[str, Any]) -> dict[str, Any]:
     cleaned = clean(kind, raw)
     if any(field.kind is FieldKind.DOCUMENTS and cleaned.get(field.name) for field in kind.inputs):
         raise WorkRefused("KNOWLEDGE_NOT_CONFIGURED", 503)
+    if any(field.kind is FieldKind.PROJECT_CHECK for field in kind.inputs):
+        raise WorkRefused("PROJECT_CHECK_NOT_REGISTERED")  # only a binder of the project knows its commands
     return cleaned
 
 

@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from pados.enterprise.classification import parse_classification
 from pados.project_knowledge.service import KnowledgeService
 from pados.work_kinds import inputs, kept_plan
+from pados.work_kinds.project_checks import registered_checks
 from pados.work_kinds.registry import kind_of_command
 from pados.work_kinds.runner import OUTPUTS
 
@@ -68,7 +69,8 @@ def prepare_inputs(session: Session, settings: Any, *, job: Mapping[str, Any], b
     with knowledge_reader(settings) as reader:
         path = inputs.write_job_inputs(folder, body, sequence, project_id=str(job["project_id"]),
                                        level=parse_classification(level), reader=lambda: reader,
-                                       kept=_kept_work(session, str(job["request_id"])))
+                                       kept=_kept_work(session, str(job["request_id"])),
+                                       checks=registered_checks(settings))
     if path is not None:
         _register(session, job, "inputs", path)
 

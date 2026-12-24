@@ -20,6 +20,7 @@ class FieldKind(StrEnum):
     CHOICE = "CHOICE"
     TABLE = "TABLE"  # rows of text, one value for each column
     NUMBER = "NUMBER"  # a plain decimal, kept as the text the person typed
+    PROJECT_CHECK = "PROJECT_CHECK"  # the name of a command the owner registered for the project; the tool gets the command
 
 
 class Runs(StrEnum):
@@ -129,7 +130,7 @@ class Document:
 class ToolInput:
     title: str
     text: str
-    values: Mapping[str, Any]  # TEXT, CHOICE and NUMBER: str; TABLE: a list of {column: str}
+    values: Mapping[str, Any]  # TEXT, CHOICE and NUMBER: str; TABLE: a list of {column: str}; PROJECT_CHECK: the command
     documents: Mapping[str, tuple[Document, ...]]
 
 

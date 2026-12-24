@@ -183,6 +183,8 @@ class Settings(BaseSettings):
     providers_setup_path: str = Field(default="runtime/local/providers.json", alias="PADOS_PROVIDERS_SETUP")
     # Owner-only folder of MCP clients and servers, skills and external runtimes (pados.extensions.store).
     extensions_dir: str = Field(default="runtime/local/extensions", alias="PADOS_EXTENSIONS_DIR")
+    # Owner-only list of the commands a work request may name for a project (pados.work_kinds.project_checks).
+    project_checks_path: str = Field(default="runtime/local/project-checks.json", alias="PADOS_PROJECT_CHECKS")
     # Optional Remote Operations config; unset means remote mode is off.
     remote_config: str = Field(default="", alias="PADOS_REMOTE_CONFIG")
     learning_config: str = Field(default="", alias="PADOS_LEARNING_CONFIG")  # pados.operations.learning_health

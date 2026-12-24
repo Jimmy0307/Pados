@@ -29,6 +29,7 @@ from pados.db.relations import relation_visible
 from pados.identity.cli import device_app
 from pados.cli.model import model_app
 from pados.cli.model_measure import model_measure as _model_measure  # noqa: F401 - adds commands to model_app
+from pados.cli.project_check import check_app
 from pados.cli.runtime import runtime_app
 from pados.dev_factory.cli import factory_app
 from pados.exclusive_inference.cli import exclusive_app
@@ -57,6 +58,7 @@ storage_app = typer.Typer(no_args_is_help=True, help="Storage report, cleanup an
 machine_app = typer.Typer(no_args_is_help=True, help="Machine connections (SSH key / ssh-agent / OS credential refs).")
 app.add_typer(memory_app, name="memory")
 app.add_typer(project_app, name="project")
+project_app.add_typer(check_app, name="check")
 app.add_typer(context_app, name="context")
 app.add_typer(worker_app, name="worker")
 app.add_typer(node_app, name="node")

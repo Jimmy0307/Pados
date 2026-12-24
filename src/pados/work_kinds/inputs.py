@@ -25,10 +25,12 @@ from pados.memory.security import contains_secret
 from pados.project_knowledge.errors import KnowledgeError
 from pados.work_kinds import kept_plan
 from pados.work_kinds.contract import Choice, FieldKind, InputField, ToolRefused, WorkKind
+from pados.work_kinds.project_checks import CheckError, RegisteredChecks
 from pados.work_kinds.registry import work_kind
 
 INPUTS_FILE = "inputs.json"
 SCHEMA = "pados.work-inputs.v1"
+REGISTERED = "_registered"  # beside the inputs: what a chosen name stood for when the person asked
 SHORT_TEXT = 1000  # up to here a field holds a name or a list, and outer white space means nothing
 INPUTS_MAX_CHARS = 20_000  # of one step, as stored in the request
 DOCUMENT_TEXT_MAX_CHARS = 4_000_000  # of all documents of one step
@@ -166,11 +168,28 @@ def _named(kind: WorkKind, values: Mapping[str, Any]) -> list[tuple[InputField, 
             if field.kind is FieldKind.DOCUMENTS and field.name in values]
 
 
+def _checks_of(kind: WorkKind, values: Mapping[str, Any]) -> list[str]:
+    return [field.name for field in kind.inputs if field.kind is FieldKind.PROJECT_CHECK and field.name in values]
+
+
+def _registered(kind: WorkKind, values: Mapping[str, Any], project_id: str, checks: RegisteredChecks | None) -> dict[str, Any]:
+    """The exact command behind each chosen name, so that the approval covers it."""
+    names = _checks_of(kind, values)
+    if not names:
+        return {}
+    if checks is None:
+        raise InputRefused("PROJECT_CHECK_NOT_REGISTERED")
+    try:
+        return {REGISTERED: {name: checks.bound(project_id, str(values[name])) for name in names}}
+    except CheckError as exc:
+        raise InputRefused(exc.code, exc.detail) from None
+
+
 def bind(kind: WorkKind, raw: Mapping[str, Any], *, project_id: str, level: Callable[[], DataClassification],
-         reader: DocumentReader) -> dict[str, Any]:
+         reader: DocumentReader, checks: RegisteredChecks | None = None) -> dict[str, Any]:
     """The values to freeze. Reads the corpus database only when a document is named."""
     values = clean(kind, raw)
-    bound = dict(values)
+    bound = {**values, **_registered(kind, values, project_id, checks)}
     characters = 0
     for field, chosen in _named(kind, values):
         found = [_load(reader, project_id, level(), item) for item in chosen]
@@ -192,7 +211,7 @@ def raw_values(kind: WorkKind, bound: Mapping[str, Any]) -> dict[str, Any]:
     """What a person chose, without what ``bind`` added; to bind the same choice again."""
     names = {field.name for field, _ in _named(kind, bound)}
     return {name: [{"document_id": item["document_id"], "version": item["version"]} for item in value]
-            if name in names else value for name, value in bound.items()}
+            if name in names else value for name, value in bound.items() if name != REGISTERED}
 
 
 def digest(kind_id: str, values: Mapping[str, Any]) -> str:
@@ -210,6 +229,9 @@ def summary(kind: WorkKind, values: Mapping[str, Any]) -> list[str]:
             lines += [f"{item['title']} (v{item['version']}, sha256 {item['sha256'][:12]})" for item in value]
         elif field.kind is FieldKind.TABLE:
             lines.append(f"{field.label.en}: {len(value)} rows")
+        elif field.kind is FieldKind.PROJECT_CHECK:
+            command = values[REGISTERED][field.name]
+            lines.append(f"Runs in the sandbox, at most {command['timeout_seconds']} seconds: {json.dumps(command['argv'], ensure_ascii=False)}")
         else:
             lines.append(f"{field.label.en}: {str(value)[:120]}")
     return lines
@@ -238,12 +260,24 @@ def frozen_step(body: str, sequence: int, kept: KeptWork | None = None) -> dict[
     return dict(step)
 
 
+def _commands(kind: WorkKind, values: dict[str, Any], project_id: str, checks: RegisteredChecks | None) -> dict[str, Any]:
+    """The values with each approved command in place of its name, refused when the owner changed or removed it."""
+    frozen = values.pop(REGISTERED, {})
+    names = _checks_of(kind, values)
+    if names and checks is None:
+        raise InputRefused("PROJECT_CHECK_NOT_REGISTERED")
+    try:
+        return {**values, **{name: checks.for_step(project_id, frozen[name]) for name in names if checks is not None}}
+    except CheckError as exc:
+        raise InputRefused(exc.code, exc.detail) from None
+
+
 def _payload(step: Mapping[str, Any], *, project_id: str, level: DataClassification,
-             reader: DocumentReader) -> dict[str, Any]:
+             reader: DocumentReader, checks: RegisteredChecks | None = None) -> dict[str, Any]:
     kind = work_kind(str(step["kind"]))
     if kind is None or kind.version != step["kind_version"]:
         raise InputRefused("WORK_KIND_NOT_AVAILABLE")
-    values, documents = dict(step["values"]), {}
+    values, documents = _commands(kind, dict(step["values"]), project_id, checks), {}
     for field, chosen in _named(kind, values):
         loaded: list[dict[str, Any]] = []
         for item in chosen:
@@ -262,13 +296,14 @@ def _payload(step: Mapping[str, Any], *, project_id: str, level: DataClassificat
 
 
 def write_job_inputs(folder: Path, body: str, sequence: int, *, project_id: str, level: DataClassification,
-                     reader: Callable[[], DocumentReader], kept: KeptWork | None = None) -> Path | None:
+                     reader: Callable[[], DocumentReader], kept: KeptWork | None = None,
+                     checks: RegisteredChecks | None = None) -> Path | None:
     """``inputs.json`` for one job, or None for a step without typed inputs."""
     try:
         step = frozen_step(body, sequence, kept)
         if step is None:
             return None
-        payload = _payload(step, project_id=project_id, level=level, reader=reader())
+        payload = _payload(step, project_id=project_id, level=level, reader=reader(), checks=checks)
     except InputRefused as exc:
         payload = {"refused": exc.code}
     path = folder / INPUTS_FILE

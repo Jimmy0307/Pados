@@ -27,6 +27,7 @@ from pados.control.schemas import WorkRequestCreate
 from pados.loop import service as loop_service
 from pados.work_kinds import inputs, registry
 from pados.work_kinds.contract import Runs
+from pados.work_kinds.project_checks import RegisteredChecks
 from pados.work_management import launch
 from pados.work_management.common import WorkRefused, clean_text, rows
 from pados.work_management.tasks import InputBinder, bind_plain
@@ -229,8 +230,9 @@ def start(session: Session, request_id: str, *, settings: Any) -> dict[str, Any]
     return view(session, row["id"])
 
 
-def binder(project_id: str, *, level: Callable[[], Any], reader: inputs.DocumentReader) -> InputBinder:
+def binder(project_id: str, *, level: Callable[[], Any], reader: inputs.DocumentReader,
+           checks: RegisteredChecks | None = None) -> InputBinder:
     def _bind(kind: Any, raw: Mapping[str, Any]) -> dict[str, Any]:
-        return inputs.bind(kind, raw, project_id=project_id, level=level, reader=reader)
+        return inputs.bind(kind, raw, project_id=project_id, level=level, reader=reader, checks=checks)
 
     return _bind
