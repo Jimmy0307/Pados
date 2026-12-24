@@ -2,7 +2,6 @@
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 from collections.abc import Callable
@@ -43,6 +42,7 @@ from pados.exclusive_inference.cli import exclusive_app
 from pados.external_runtimes.cli import external_app
 from pados.logging_config import configure_logging, get_logger, resolve_log_level
 from pados.operability.context import bind_context, context_from_headers
+from pados.operability.host_program import find_program, host_environment
 from pados.loop import service as loop_service
 from pados.loop.schemas import LoopCreate, TaskGoalCreate, TaskPlanCreate
 from pados.memory import packet as context_packet
@@ -224,7 +224,8 @@ def main(
 
 def _run(command: list[str]) -> tuple[int, str]:
     try:
-        completed = subprocess.run(command, capture_output=True, text=True, check=False, timeout=10)
+        completed = subprocess.run(command, capture_output=True, encoding="utf-8", errors="replace", check=False, timeout=10,
+                                   env=host_environment(os.environ))
         output = (completed.stdout + completed.stderr).strip()
         return completed.returncode, output
     except subprocess.TimeoutExpired as exc:
@@ -362,16 +363,16 @@ def doctor(
             "migrations": Path("migrations").exists(),
         },
         "postgres_tools": {
-            "psql": shutil.which("psql") is not None,
-            "pg_dump": shutil.which("pg_dump") is not None,
-            "pg_restore": shutil.which("pg_restore") is not None,
+            "psql": find_program("psql") is not None,
+            "pg_dump": find_program("pg_dump") is not None,
+            "pg_restore": find_program("pg_restore") is not None,
         },
     }
 
-    docker = shutil.which("docker")
+    docker = find_program("docker")
     checks["docker"] = {"required": runtime_mode == "docker", "available": docker is not None}
     if runtime_mode == "docker" and docker:
-        code, output = _run(["docker", "--context", "default", "compose", "version"])
+        code, output = _run([docker, "--context", "default", "compose", "version"])
         checks["docker"]["compose_exit_code"] = code
         checks["docker"]["compose"] = output
 

@@ -12,7 +12,6 @@ A system-call filter (``syscalls.py``) closes what namespaces leave open.
 from __future__ import annotations
 
 import os
-import shutil
 import signal
 import subprocess
 import sys
@@ -22,6 +21,7 @@ from pathlib import Path
 
 from pados.dev_factory.sandbox.base import Limits, SandboxResult, SandboxUnavailable, Toolchain, disk_low, tail
 from pados.dev_factory.sandbox.syscalls import LAUNCHER
+from pados.operability.host_program import find_program
 from pados.operability.stop_signal import stop_reason
 
 CPU_SHARE_PERCENT = 400
@@ -157,7 +157,7 @@ def _end(process: subprocess.Popen[bytes], members: Path | None) -> int:
 
 def run(name: str, argv: list[str], tree: Path, toolchain: Toolchain, scratch: Path, *, limits: Limits,
         timeout: float) -> SandboxResult:
-    if sys.platform == "win32" or any(shutil.which(tool, path=_SYSTEM_PATH) is None for tool in _TOOLS):
+    if sys.platform == "win32" or any(find_program(tool, path=_SYSTEM_PATH) is None for tool in _TOOLS):
         raise SandboxUnavailable("SANDBOX_TOOLS_MISSING")
     unit = f"{name}-{os.getpid()}-{time.monotonic_ns()}"
     with tempfile.TemporaryDirectory(prefix="check-", dir=scratch, ignore_cleanup_errors=True) as folder:

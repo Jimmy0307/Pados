@@ -26,11 +26,11 @@ from pados.dev_factory import control
 from pados.dev_factory.journal import DONE, Journal
 from pados.dev_factory.plan import FactoryError, Plan
 from pados.dev_factory.process import trusted_program
-from pados.dev_factory.sandbox.interpreter import without
 from pados.dev_factory.project_level import ProjectGate
 from pados.dev_factory.shown import escaped
 from pados.dev_factory.tree import Repository, secret_shaped
 from pados.enterprise.classification import DataClassification
+from pados.operability.host_program import search_path
 
 RECORD = "pull_request.json"
 RECORD_SCHEMA = "pados.dev-factory.pull-request.v1"
@@ -82,7 +82,7 @@ class GitHub:
     @staticmethod
     def environment(project: tuple[Path, ...] = ()) -> dict[str, str]:
         kept = {key: value for key, value in os.environ.items() if key.upper() in _GH_ENVIRONMENT}
-        return {**kept, "PATH": without(kept.get("PATH", ""), project), "GH_HOST": "github.com", "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "NO_COLOR": "1"}
+        return {**kept, "PATH": search_path(kept.get("PATH", ""), project), "GH_HOST": "github.com", "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "NO_COLOR": "1"}
 
     def call(self, *arguments: str, code: str) -> str:
         try:

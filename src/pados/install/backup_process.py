@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import errno
 import os
-import shutil
 import subprocess
 import threading
 from collections.abc import Iterable, Iterator, Sequence
@@ -19,6 +18,7 @@ from typing import IO
 
 from pados.config import Settings
 from pados.install.backup_errors import BackupError
+from pados.operability.host_program import find_program
 
 READ_BYTES = 1024 * 1024
 _TIMEOUT = 3600
@@ -39,7 +39,7 @@ class Tools:
     directory: str | None = None
 
     def path(self, name: str) -> str:
-        found = shutil.which(name, path=self.directory) if self.directory else shutil.which(name)
+        found = find_program(name, path=self.directory)
         if found is None:
             raise BackupError("POSTGRES_CLIENT_TOOLS_NOT_FOUND")
         return found

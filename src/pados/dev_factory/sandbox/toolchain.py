@@ -36,14 +36,23 @@ _SKIP_BASE = ("site-packages", "__pycache__", "test", "tests", "idlelib", "turtl
 _REPARSE_POINT = 0x400  # symbolic links, junctions and the like
 
 
-def _key(base: Path, packages: tuple[Path, ...]) -> str:
-    """Changes when the interpreter or any installed file changes."""
-    digest = hashlib.sha256(f"{_FORMAT}|{base}|{(base / 'python.exe').stat().st_mtime_ns}".encode())
-    for root in packages:
+def _facts(path: Path) -> os.stat_result:
+    """Of the file behind a link, but never of one on another computer."""
+    if leads_to_another_computer(path):
+        raise FactoryError("PLAN_PYTHON_LINKS_OUTSIDE")
+    return os.stat(path)
+
+
+def _key(base: Path, prefix: Path, packages: tuple[Path, ...]) -> str:
+    """Changes when the interpreter, the environment or any installed file or tool changes."""
+    digest = hashlib.sha256(f"{_FORMAT}|{base}|{prefix}|{(base / 'python.exe').stat().st_mtime_ns}".encode())
+    for root in (*packages, prefix / "Scripts"):
+        if leads_to_another_computer(root):
+            raise FactoryError("PLAN_PYTHON_LINKS_OUTSIDE")
         for folder, names, files in os.walk(root):
             names[:] = sorted(name for name in names if name != "__pycache__")
             for name in sorted(files):
-                facts = os.stat(os.path.join(folder, name))
+                facts = _facts(Path(folder) / name)
                 digest.update(f"{folder}|{name}|{facts.st_size}|{facts.st_mtime_ns}\n".encode())
     return digest.hexdigest()[:24]
 
@@ -92,7 +101,7 @@ def _copy(base: Path, prefix: Path, packages: tuple[Path, ...], target: Path) ->
     for root in packages:
         shutil.copytree(root, target / "Lib" / "site-packages", dirs_exist_ok=True, copy_function=shutil.copyfile,
                         ignore=_inside(roots, "__pycache__", "*.pth", "__editable__*"))
-    if (prefix / "Scripts").is_dir():  # native tools; launchers that name the original interpreter do not work inside
+    if os.path.lexists(prefix / "Scripts"):  # native tools; launchers that name the original interpreter do not work inside
         _refuse_way_out(prefix / "Scripts", allowed)
         shutil.copytree(prefix / "Scripts", target / "Scripts", ignore=_inside(roots), copy_function=shutil.copyfile)
     (target / "Lib" / "sitecustomize.py").write_text(_SITE, encoding="utf-8")
@@ -106,7 +115,7 @@ def prepare(python: str, cache: Path, *, project: Sequence[Path]) -> Toolchain:
         raise FactoryError("PLAN_PYTHON_EXPOSES_USER_FILES")  # its whole directory is mounted into the sandbox
     if sys.platform != "win32":
         return Toolchain(python, tuple(dict.fromkeys((prefix, base, base.resolve()))), str(found.program))
-    target = cache / _key(base, packages)
+    target = cache / _key(base, prefix, packages)
     if not target.is_dir():
         building = target.with_name(f"{target.name}.{os.getpid()}.building")
         shutil.rmtree(building, ignore_errors=True)

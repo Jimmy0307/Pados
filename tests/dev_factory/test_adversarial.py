@@ -284,7 +284,7 @@ def test_agents_get_no_secret_from_the_environment(monkeypatch: pytest.MonkeyPat
 
     for name in ("OPENAI_API_KEY", "DATABASE_URL", "GIT_DIR", "PADOS_DB_PASSWORD", "NODE_OPTIONS"):
         monkeypatch.setenv(name, "private")
-    monkeypatch.setattr(agent_module, "trusted_program", lambda name: name)
+    monkeypatch.setattr(agent_module, "trusted_program", lambda name, project=(): name)
     monkeypatch.setattr(agent_module, "bounded", capture)
     for agent in ("CODEX", "CLAUDE_CODE"):
         with pytest.raises(FactoryError, match="^STOP$"):
@@ -342,7 +342,7 @@ def test_second_1_one_bad_answer_does_not_stop_the_run(tmp_path: Path, repositor
 
 @pytest.mark.parametrize("answer", [DEEP.encode(), b'{"result": ' + b"[" * 100_000], ids=["complete", "cut"])
 def test_second_1_an_unreadable_envelope_is_a_failed_call(monkeypatch: pytest.MonkeyPatch, answer: bytes) -> None:
-    monkeypatch.setattr(agent_module, "_executable", lambda _agent: "x")
+    monkeypatch.setattr(agent_module, "_executable", lambda _agent, _project=(): "x")
     monkeypatch.setattr(agent_module, "bounded", lambda *_a, **_k: SimpleNamespace(stopped=False, exit_code=0, output=answer))
     for agent in ("CODEX", "CLAUDE_CODE"):
         assert agent_module.call(agent, "x", timeout=1).failure == "AGENT_ANSWER_UNREADABLE"  # type: ignore[arg-type]

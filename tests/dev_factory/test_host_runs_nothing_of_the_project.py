@@ -20,7 +20,7 @@ from pados.dev_factory.project_checks.sandboxed import NO_SANDBOX, NotRun, prove
 from pados.dev_factory.runner import Factory
 from pados.dev_factory.sandbox.base import Limits, Toolchain
 from pados.dev_factory.sandbox.linux import _command, _environment
-from pados.dev_factory.sandbox.toolchain import prepare
+from pados.dev_factory.sandbox.toolchain import _key, prepare
 from pados.dev_factory.tree import Repository
 
 WINDOWS = sys.platform == "win32"
@@ -136,6 +136,43 @@ def test_a_home_that_is_no_installation_is_refused(tmp_path: Path, root: Path, c
     (python.parent.parent / "pyvenv.cfg").write_bytes(b"home = \xff\xfe")
     with pytest.raises(FactoryError, match="PLAN_PYTHON_UNUSABLE"):
         prepare(str(python), cache, project=(root,))
+
+
+@pytest.mark.skipif(not WINDOWS, reason="device paths and packages of the Store are of Windows")
+def test_a_device_path_or_a_share_is_refused_before_anything_is_opened(root: Path, cache: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    program = _pretend_python(root / "tools")
+    python, _ = environment(root)
+    asked: list[str] = []
+    real = os.stat
+    monkeypatch.setattr(os, "stat", lambda path, *more, **named: asked.append(str(path)) or real(path, *more, **named))
+    for prefix in ("\\\\?\\", "\\\\.\\", "//?/", "\\\\?\\GLOBALROOT\\DosDevices\\"):
+        with pytest.raises(FactoryError, match="PLAN_PYTHON_UNUSABLE"):
+            prepare(prefix + str(program), cache, project=(root,))
+        _point(python, prefix + str(program.parent))
+        with pytest.raises(FactoryError, match="PLAN_PYTHON_UNUSABLE"):
+            prepare(str(python), cache, project=(root,))
+    assert not [item for item in asked if item.startswith(("\\\\", "//"))]
+
+
+@pytest.mark.skipif(not WINDOWS, reason="device paths and packages of the Store are of Windows")
+def test_a_python_from_the_store_is_refused_with_its_own_reason(tmp_path: Path, root: Path, cache: Path) -> None:
+    program = _pretend_python(tmp_path / "Program Files" / "WindowsApps" / "PythonSoftwareFoundation.Python.3.12_made.up")
+    python, _ = environment(root)
+    _point(python, program.parent)
+    for asked in (program, python):
+        with pytest.raises(FactoryError, match="PLAN_PYTHON_FROM_THE_STORE"):
+            prepare(str(asked), cache, project=(root,))
+
+
+@pytest.mark.skipif(not WINDOWS, reason="only Windows keeps a copy")
+def test_the_copy_is_another_one_when_a_tool_or_the_environments_place_changes(tmp_path: Path) -> None:
+    base, prefix = _pretend_python(tmp_path / "base").parent, tmp_path / "one"
+    (prefix / "Scripts").mkdir(parents=True)
+    (tmp_path / "two" / "Scripts").mkdir(parents=True)
+    before = _key(base, prefix, ())
+    assert _key(base, tmp_path / "two", ()) != before
+    (prefix / "Scripts" / "tool.exe").write_bytes(b"x")
+    assert _key(base, prefix, ()) != before
 
 
 def test_an_environment_whose_folder_holds_the_project_is_refused(root: Path, cache: Path) -> None:

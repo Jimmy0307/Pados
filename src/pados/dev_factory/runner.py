@@ -10,6 +10,7 @@ from __future__ import annotations
 import shutil
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import uuid4
@@ -143,7 +144,7 @@ class Factory:
         if self._next(plan) is None:
             return self.summary()
         raise_if_stopped()
-        self._inspect_agents()
+        self._inspect_agents(plan)
         with self._checking(plan, repository) as sandbox:
             try:
                 while (task := self._next(plan)) is not None:
@@ -152,11 +153,12 @@ class Factory:
                 self.journal.event("AGENT_BUDGET_SPENT")
         return self.summary()
 
-    def _inspect_agents(self) -> None:
+    def _inspect_agents(self, plan: Plan) -> None:
         if self._agent is None:
+            project = project_folders(Path(plan.repository))
             with watching(_never):
-                agents.inspect_codex()
-            self.journal.event("AGENTS_HAVE_NO_TOOLS", detail=f"{agents.installed('CODEX')}; {agents.installed('CLAUDE_CODE')}")
+                agents.inspect_codex(project)
+            self.journal.event("AGENTS_HAVE_NO_TOOLS", detail=f"{agents.installed('CODEX', project)}; {agents.installed('CLAUDE_CODE', project)}")
 
     def _repository(self, plan: Plan) -> Repository:
         """The repository, with the run's branch where the state says it is."""
@@ -342,7 +344,8 @@ class Factory:
         self.gate.level(plan)
         state = self.journal.state()
         self.journal.save({**state, "agent_calls": state["agent_calls"] + 1})
-        done = (self._agent or agents.call)(agent, prompt, timeout=plan.agent_timeout_seconds)
+        ask = self._agent or partial(agents.call, project=project_folders(Path(plan.repository)))
+        done = ask(agent, prompt, timeout=plan.agent_timeout_seconds)
         raise_if_stopped()  # an answer that was cut off is no answer
         return done
 
@@ -407,7 +410,7 @@ class Factory:
             try:
                 with self._checking(plan, repository) as sandbox:
                     self._check(plan, task, repository, sandbox, tree, f"{task.task_id}-accepted", None)
-                self._inspect_agents()
+                self._inspect_agents(plan)
                 diff = repository.diff(repository.tree_of(state["checkpoint"]), tree)
                 self._review(plan, task, repository, tree, diff, f"{task.task_id}-accepted")
             except _Rejected as exc:

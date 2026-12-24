@@ -31,6 +31,12 @@
 - New kind of work **Evidence pack**: facts with a quote whose place in the exact document version is checked, and facts that
   say different things about one topic. A quote counts only as whole words and whole numbers, and not when a negation stands directly
   before it; the report shows the words around it. It uses no AI and never decides which source is right.
+- **Security, programs of this computer:** on Windows, PADOS looked for `codex`, `claude`, `nvidia-smi`, `docker`, `git`, `ssh` and the
+  PostgreSQL programs in the current folder first, so a file of that name in a project ran when PADOS was used inside it (for example
+  by `pados worker list`). Only absolute entries of the PATH count now, and a test reads the source for new places. Agents get a PATH
+  without the project's folders.
+- The commands `ruff_check` and `pytest_targeted` no longer run directly on this computer, where they ran code of the project. The
+  kind of work "Run this project's own checks" does that in the sandbox.
 - New kind of work **List the classes and functions of Python files**: reads the project folder, runs nothing.
 - **Changed:** the report of exact quotes finds whole words and numbers only: `part` no longer finds `parts`. It has version 3; a
   request approved for the earlier version has to be asked again.

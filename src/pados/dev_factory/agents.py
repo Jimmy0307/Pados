@@ -12,11 +12,12 @@ variables, and their process tree is bounded and ends with the call.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import tempfile
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -24,6 +25,7 @@ from typing import Any
 
 from pados.dev_factory.plan import Agent, FactoryError
 from pados.dev_factory.process import bounded, trusted_program
+from pados.operability.host_program import host_environment
 from pados.product_loop.codex_provider import CodexCliMaker, windows_sandbox
 
 MAX_ANSWER = 1_000_000
@@ -53,15 +55,16 @@ class AgentResult:
     failure: str | None = None
 
 
-def _executable(agent: Agent) -> str:
-    return trusted_program("codex" if agent == "CODEX" else "claude")
+def _executable(agent: Agent, project: Sequence[Path] = ()) -> str:
+    """Never one that lies in ``project``: what a person approved names the programs, and those are none of the project's."""
+    return trusted_program("codex" if agent == "CODEX" else "claude", project)
 
 
-def _argv(agent: Agent, empty: Path) -> list[str]:
+def _argv(agent: Agent, empty: Path, project: Sequence[Path] = ()) -> list[str]:
     if agent == "CLAUDE_CODE":
-        return [_executable(agent), *_CLAUDE]
+        return [_executable(agent, project), *_CLAUDE]
     disabled = [part for feature in _CODEX_OFF for part in ("--disable", feature)]
-    return [_executable(agent), "exec", "--sandbox", "read-only", *windows_sandbox(), "--ephemeral", "--ignore-user-config",
+    return [_executable(agent, project), "exec", "--sandbox", "read-only", *windows_sandbox(), "--ephemeral", "--ignore-user-config",
             "--skip-git-repo-check", *disabled, "-c", 'web_search="disabled"', "-c", "project_doc_max_bytes=0", "--json",
             "--cd", str(empty), "-"]
 
@@ -106,11 +109,12 @@ def _claude_answer(output: bytes) -> str:
     return str(result["result"])
 
 
-def call(agent: Agent, prompt: str, *, timeout: int) -> AgentResult:
+def call(agent: Agent, prompt: str, *, timeout: int, project: Sequence[Path] = ()) -> AgentResult:
+    """``project``: the folders whose content the project controls. No program is taken from there."""
     with tempfile.TemporaryDirectory(prefix="pados-agent-", ignore_cleanup_errors=True) as directory:
         empty = Path(directory) / "empty"
         empty.mkdir()
-        done = bounded(_argv(agent, empty), cwd=empty, env=CodexCliMaker._environment(), data=prompt.encode("utf-8"),
+        done = bounded(_argv(agent, empty, project), cwd=empty, env=CodexCliMaker._environment(project), data=prompt.encode("utf-8"),
                        timeout=timeout, logs=Path(directory), end_when=_codex_acts if agent == "CODEX" else None)
     if done.stopped == "ENDED_BY_CALLER":  # it did something: end the run, do not retry
         raise FactoryError("AGENT_USED_A_TOOL")
@@ -168,7 +172,7 @@ def offered_tools(request: dict[str, Any]) -> set[str]:
     return names
 
 
-def inspect_codex() -> None:
+def inspect_codex(project: Sequence[Path] = ()) -> None:
     """Let Codex send one request to a recorder on this computer (no model, no sign-in) and read its tool list."""
     seen: list[bytes] = []
     server = ThreadingHTTPServer(("127.0.0.1", 0), type("Recorder", (_Recorder,), {"requests": seen}))
@@ -179,9 +183,9 @@ def inspect_codex() -> None:
         with tempfile.TemporaryDirectory(prefix="pados-agent-", ignore_cleanup_errors=True) as directory:
             empty = Path(directory) / "empty"
             empty.mkdir()
-            argv = _argv("CODEX", empty)
+            argv = _argv("CODEX", empty, project)
             bounded([*argv[:-1], "-c", 'model_provider="recorder"', "-c", provider, "-"], cwd=empty,
-                    env=CodexCliMaker._environment(), data=b"hello", timeout=60, logs=Path(directory))
+                    env=CodexCliMaker._environment(project), data=b"hello", timeout=60, logs=Path(directory))
     finally:
         server.shutdown()
         server.server_close()
@@ -193,7 +197,9 @@ def inspect_codex() -> None:
         raise FactoryError("CODEX_OFFERS_TOOLS")
 
 
-def installed(agent: Agent) -> str:
+def installed(agent: Agent, project: Sequence[Path] = ()) -> str:
     """The version, for the run's evidence."""
-    done = subprocess.run([_executable(agent), "--version"], capture_output=True, text=True, timeout=60, check=False)
+    program = _executable(agent, project)
+    done = subprocess.run([program, "--version"], capture_output=True, encoding="utf-8", errors="replace", timeout=60, check=False,
+                          cwd=Path(program).parent, env=host_environment(os.environ, project), stdin=subprocess.DEVNULL)
     return done.stdout.strip()[:100]

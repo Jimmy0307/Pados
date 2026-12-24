@@ -229,7 +229,7 @@ def test_handoff_rejects_secret_context() -> None:
 
 
 def test_worker_discovery_has_no_mock_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("shutil.which", lambda command: None)
+    monkeypatch.setattr(registry, "find_program", lambda command: None)
 
     workers = discover_workers(Settings())
 

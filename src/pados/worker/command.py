@@ -18,6 +18,7 @@ from pados.worker.schemas import CommandInvocation, ErrorCode
 
 PARENT_DEADLINE_EXCEEDED = "PARENT_DEADLINE_EXCEEDED"
 TOOL_NOT_INSTALLED = "TOOL_NOT_INSTALLED"
+ONLY_AS_PROJECT_CHECK = "COMMAND_RUNS_ONLY_AS_A_PROJECT_CHECK"
 
 SAFE_ENV = {"PYTHONPATH", "PADOS_RUNTIME_MODE", "PADOS_LOG_LEVEL"}
 _PROBES = Path(__file__).resolve().parent / "probes"
@@ -61,8 +62,8 @@ COMMANDS = {
         timeout=60,
         risk_level="LOW",
     ),
-    # ``ruff_check`` and ``pytest_targeted`` need tools that the installed runtime does not contain; ``unavailable``
-    # says so before anything starts, and no kind of work offers them.
+    # ``ruff_check`` and ``pytest_targeted`` would run code of the project (its modules come first, ``conftest.py``) on
+    # this computer, so ``unavailable`` refuses them. Their ids stay known: stored steps and approvals name them.
     "pytest_targeted": CommandSpec(
         command_id="pytest_targeted",
         executable="python",
@@ -91,11 +92,12 @@ def _redact(value: str) -> str:
 
 
 def unavailable(command_id: str) -> str | None:
-    """Why this installation can not run the command, or None. Tools for developers are not part of the runtime."""
+    """Why the command does not run here, or None. What runs code of the project runs only in the sandbox, as the kind of
+    work PROJECT_CHECK: its approval names the registered command and the commit, which these ids do not."""
     spec = COMMANDS.get(command_id)
     if spec is None or spec.arguments[:1] != ["-m"]:
         return None
-    return None if find_spec(spec.arguments[1]) is not None else TOOL_NOT_INSTALLED
+    return ONLY_AS_PROJECT_CHECK if find_spec(spec.arguments[1]) is not None else TOOL_NOT_INSTALLED
 
 
 def _kind_argv(invocation: CommandInvocation) -> list[str] | None:

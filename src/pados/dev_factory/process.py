@@ -19,8 +19,8 @@ import psutil  # type: ignore[import-untyped]  # no stubs are pinned
 
 from pados.dev_factory.plan import FactoryError
 from pados.dev_factory.sandbox.base import SandboxResult
-from pados.dev_factory.sandbox.interpreter import lies_in, without
 from pados.execution.windows_job import ContainmentError, EndsWithParent
+from pados.operability.host_program import find_program, lies_in
 from pados.operability.stop_signal import POLL_SECONDS, is_watched, stop_reason
 
 MAX_READ = 16 * 1024 * 1024
@@ -30,18 +30,11 @@ _PROGRAMS = ("git", "codex", "claude")
 
 
 def trusted_program(name: str, project: Sequence[Path] = ()) -> str:
-    """The program from an absolute PATH entry. Windows would look in the current directory first, and that may be a
-    checkout somebody else wrote. A PATH entry in ``project`` is passed over: its programs are the project's."""
-    ends = os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if sys.platform == "win32" else [""]
-    here = Path.cwd()
-    for folder in without(os.environ.get("PATH", ""), project).split(os.pathsep):
-        if not folder or not Path(folder).is_absolute() or Path(folder) == here:
-            continue
-        for end in ends:
-            found = Path(folder) / (name + end.lower())
-            if found.is_file() and os.access(found, os.X_OK):
-                return str(found)
-    raise FactoryError(f"{name.upper()}_NOT_INSTALLED")
+    """The program from an absolute PATH entry (``host_program``). One that lies in ``project`` is passed over."""
+    found = find_program(name, project=project)
+    if found is None:
+        raise FactoryError(f"{name.upper()}_NOT_INSTALLED")
+    return found
 
 
 def programs(project: Sequence[Path]) -> dict[str, str | None]:

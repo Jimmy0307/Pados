@@ -15,15 +15,23 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from pados.dev_factory.plan import FactoryError
+from pados.operability.host_program import lies_in
 
 _CONFIG_MAX = 64 * 1024
 _VERSION = re.compile(r"3\.\d{1,2}(?=\D|$)")
-_SHARE = re.compile(r"[\\/]{2}(?:(?![?.][\\/])|[?.][\\/]UNC[\\/])", re.IGNORECASE)
+_SHARE = re.compile(r"[\\/]{2}")  # a share, or a device path whose target cannot be compared with the project's folders
+_DRIVE = re.compile(r"[\\/]{2}\?[\\/][a-z]:[\\/]", re.IGNORECASE)  # how Windows itself writes the target of a local link
+_STORE = "windowsapps"  # what is in this folder are packages of the Microsoft Store: neither to be read nor to be copied
 
 
 class NoInstallation(FactoryError):
     def __init__(self) -> None:
         super().__init__("PLAN_PYTHON_UNUSABLE")
+
+
+class FromTheStore(FactoryError):
+    def __init__(self) -> None:
+        super().__init__("PLAN_PYTHON_FROM_THE_STORE")
 
 
 @dataclass(frozen=True)
@@ -34,16 +42,11 @@ class Interpreter:
     packages: tuple[Path, ...]
 
 
-def lies_in(path: Path, folders: Sequence[Path]) -> bool:
-    """Whether ``path``, as written or behind its links, is one of ``folders`` or below one."""
-    spellings, roots = {path.absolute(), path.resolve()}, {spelling for item in folders for spelling in (item.absolute(), item.resolve())}
-    return any(one.is_relative_to(root) for one in spellings for root in roots)
-
-
 def leads_to_another_computer(path: Path) -> bool:
-    """Whether a link names a share. Following it would sign this account in there."""
+    """Whether a link names a share or a device. Following it could sign this account in there."""
     try:
-        return bool(_SHARE.match(os.readlink(path)))
+        target = os.readlink(path)
+        return bool(_SHARE.match(target)) and not _DRIVE.match(target)
     except OSError:  # no link
         return False
 
@@ -54,14 +57,21 @@ def _local(text: str) -> Path:
         raise NoInstallation
     if any(leads_to_another_computer(item) for item in (*reversed(path.parents), path)):
         raise NoInstallation
+    if sys.platform == "win32" and _STORE in (part.lower() for part in path.parts):
+        raise FromTheStore
     return path
+
+
+def _is_file(path: Path) -> bool:
+    """Its links are looked at first."""
+    return _local(str(path)).is_file()
 
 
 def _config(python: Path) -> tuple[Path, dict[str, str]] | None:
     """The environment a program belongs to, by the two places Python itself looks at."""
     for folder in (python.parent, python.parent.parent):
         place = folder / "pyvenv.cfg"
-        if place.is_file():
+        if _is_file(place):
             if place.stat().st_size > _CONFIG_MAX:
                 raise NoInstallation
             pairs = (line.partition("=") for line in place.read_text(encoding="utf-8").splitlines())
@@ -78,8 +88,8 @@ def _installation(home: Path, version: str) -> tuple[Path, Path]:
         found = _VERSION.match(version)
         names = [*([f"python{found[0]}"] if found else []), "python3", "python"]
         libraries = [base / "lib" / f"python{found[0]}"] if found else sorted(base.glob("lib/python3.*"))
-    program = next((home / name for name in names if (home / name).is_file()), None)
-    if program is None or not any((library / "os.py").is_file() for library in libraries):
+    program = next((home / name for name in names if _is_file(home / name)), None)
+    if program is None or not any(_is_file(library / "os.py") for library in libraries):
         raise NoInstallation
     return base, program
 
@@ -113,8 +123,3 @@ def locate(python: str, project: Sequence[Path]) -> Interpreter:
         return Interpreter(base, program, prefix or base, _packages(prefix or base))
     except (OSError, ValueError):
         raise NoInstallation from None
-
-
-def without(path: str, project: Sequence[Path]) -> str:
-    """A PATH without relative entries and without those that lie in the project."""
-    return os.pathsep.join(item for item in path.split(os.pathsep) if item and Path(item).is_absolute() and not lies_in(Path(item), project))

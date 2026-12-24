@@ -22,7 +22,7 @@ from pathlib import Path, PurePosixPath
 
 from pados.dev_factory.plan import FactoryError
 from pados.dev_factory.process import trusted_program
-from pados.dev_factory.sandbox.interpreter import without
+from pados.operability.host_program import search_path
 from pados.release.secret_scan import scan_text
 
 BRANCH_PREFIX = "pados-factory"
@@ -82,7 +82,7 @@ class Repository:
             raise FactoryError("REPOSITORY_PATH_IS_A_LINK")  # it could point elsewhere after the approval
         project = project_folders(root)
         env = {key: value for key, value in os.environ.items() if key.upper() in _PASSED} | {
-            "PATH": without(os.environ.get("PATH", ""), project), "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none",
+            "PATH": search_path(os.environ.get("PATH", ""), project), "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none",
             "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0", "GIT_NO_REPLACE_OBJECTS": "1",
             "GIT_ATTR_NOSYSTEM": "1", "GIT_OPTIONAL_LOCKS": "0", "GIT_INDEX_FILE": str(records / "index"), "LC_ALL": "C"}
         asking = cls(root, "", records / "index", env, project)
