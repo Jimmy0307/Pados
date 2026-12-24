@@ -5,9 +5,9 @@
 import { hasMessage, type Translate } from "./i18n";
 
 export type ConsolePage = "remote" | "operator";
-export type RemoteViewId = "map" | "tasks" | "attention" | "actions";
+export type RemoteViewId = "map" | "tasks" | "jobs" | "projects" | "attention" | "actions";
 
-const REMOTE_VIEW_IDS: readonly RemoteViewId[] = ["map", "tasks", "attention", "actions"];
+const REMOTE_VIEW_IDS: readonly RemoteViewId[] = ["map", "tasks", "jobs", "projects", "attention", "actions"];
 
 function normalizedBase(base: string): string {
   const trimmed = (base || "/").trim();

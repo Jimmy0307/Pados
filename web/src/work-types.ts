@@ -45,13 +45,16 @@ export type GoalPage = {
 export type MapTask = Pick<Task, "id" | "parent_id" | "title" | "state" | "source" | "waiting_for" | "waiting_outside" | "depends_on" | "work_kind" | "revision" | "run">;
 export type GoalMapData = { project_id: string; goals: Array<{ id: string; objective: string; status: GoalStatus; version: number; tasks: MapTask[]; links: ItemLink[] }>; closed_goals: number; truncated: boolean };
 
-export type RequestState = "WAITING_APPROVAL" | "APPROVED" | "APPROVAL_EXPIRED" | "REFUSED" | "NO_APPROVAL" | "STARTED" | "NOT_RUNNABLE";
+export type RequestState = "WAITING_APPROVAL" | "APPROVED" | "APPROVAL_EXPIRED" | "REFUSED" | "NO_APPROVAL" | "STARTED" | "NOT_RUNNABLE" | "DRAFT" | "DISMISSED";
+/** A task sent from the Remote console: words without a kind of work. ``continued_by`` is the request made from it. */
+export type RemoteDraft = { priority: string; deadline: string | null; attachments: number; continued_by: string | null; dismissed: boolean };
 /** One work request as the server knows it: enough to approve, start, ask again or repeat it from any page. */
 export type RequestRun = {
   id: string; project_id: string; project_name: string; title: string; text: string | null; created_at?: string; state: RequestState;
   step: { work_kind: WorkKind; command_id: string | null; inputs: KindInputs; input_lines: string[]; draft: boolean } | null;
   approval: { id: string; status: string; version: number; expires_at: string | null; proposal_summary: string } | null;
   loop_id: string | null; loop_status: string | null;
+  remote?: RemoteDraft | null; draft_id?: string | null;
 };
 
 export type RunAction = { id: string; method: "POST"; path: string; authority: "SESSION" | "CONTROL_TOKEN" };
@@ -75,9 +78,9 @@ export type FactoryRun = {
 };
 export type FactoryRunDetail = FactoryRun & { log: string; events: Array<{ at: string; event: string; task_id: string; detail: string }>; evidence: string[] };
 
-export type DecisionPlace = "CONTROL_CENTER" | "REMOTE_CONSOLE" | "TERMINAL" | "RECOVERY" | "NO_PAGE";
+export type DecisionPlace = "CONTROL_CENTER" | "REMOTE_CONSOLE" | "TERMINAL" | "RECOVERY" | "REQUEST_PAGE" | "NO_PAGE";
 export type DecisionItem = {
-  id: string; kind: "PLAN" | "APPROVAL" | "RESULT" | "FACTORY" | "RECOVERY" | "PROJECT"; where: DecisionPlace; project_id: string | null; project_name: string | null;
+  id: string; kind: "PLAN" | "APPROVAL" | "DRAFT" | "RESULT" | "FACTORY" | "RECOVERY" | "PROJECT"; where: DecisionPlace; project_id: string | null; project_name: string | null;
   goal_id: string | null; approval_id: string | null; request_id?: string | null; version?: number; created_at?: string; title: string; commands?: string[]; evidence: Record<string, unknown>;
 };
 

@@ -62,6 +62,7 @@ function DecisionCard({ item, auth, onSessionLost, onOpenGoal, onReview, onRecov
         {approvalId && <button className="control-button" type="button" onClick={() => onReview(approvalId)}>{t("decisions.review")}</button>}</>}
       {item.where === "REMOTE_CONSOLE" && <a className="control-button" href={pageHref("remote", import.meta.env.BASE_URL, { view: "actions" })}>{t("map.openDecision")}</a>}
       {item.where === "RECOVERY" && <button className="control-button product-primary" type="button" onClick={onRecovery}>{t("decisions.recovery")}</button>}
+      {projectId && requestId && item.kind === "DRAFT" && <button className="control-button product-primary" type="button" onClick={() => onOpenRequest(projectId, requestId)}>{t("draft.complete")}</button>}
       {projectId && requestId && !goalId && item.kind === "APPROVAL" && <button className="control-button" type="button" onClick={() => onOpenRequest(projectId, requestId)}>{t("request.open")}</button>}
       {projectId && goalId && <button className="control-button" type="button" onClick={() => onOpenGoal(projectId, goalId)}>{t("monitor.openGoal")}</button>}
     </div>
@@ -72,9 +73,17 @@ function DecisionEvidence({ item }: { item: DecisionItem }): ReactElement | null
   const t = useT();
   if (item.kind === "PLAN") return <><PlanSteps steps={rowsIn<PlanStep>(item, "steps")} leftOut={rowsIn<LeftOut>(item, "left_out")} /><Request text={textIn(item, "request_text")} /></>;
   if (item.kind === "APPROVAL") return <><ScheduleNote item={item} /><p className="product-draft">{textIn(item, "summary")}</p><Request text={textIn(item, "request_text")} /></>;
+  if (item.kind === "DRAFT") return <><p className="product-draft">{textIn(item, "request_text")}</p><DraftTerms item={item} /></>;
   const facts = ["verification_status", "status", "code", "reason", "goal", "task_id", "kind", "problem", "branch", "candidate_id", "candidate_digest", "loop_id", "detail"]
     .map((key) => [key, textIn(item, key)] as const).filter(([, value]) => value);
   return <dl className="work-facts">{facts.map(([key, value]) => <div key={key}><dt>{codeText(t, "fact", key)}</dt><dd>{key === "code" ? codeText(t, "cause", value) : value}</dd></div>)}</dl>;
+}
+
+function DraftTerms({ item }: { item: DecisionItem }): ReactElement {
+  const t = useT();
+  const date = useFormatDate();
+  const deadline = textIn(item, "deadline");
+  return <p className="control-muted">{t("draft.priority")}: {codeText(t, "remote.tasks.priority", textIn(item, "priority"))}{deadline && ` · ${t("draft.deadline")}: ${date(deadline)}`}</p>;
 }
 
 type AskedBy = { title: string; closes_at: string };

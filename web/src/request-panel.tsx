@@ -10,16 +10,17 @@ import { useFormatDate } from "./i18n/page-locale";
 import { decide } from "./product-api";
 import { useLoad } from "./product-load";
 import { Blocked, Chip, Completed, Loading, Section } from "./product-ui";
-import { askAgain, requestRun, startRequest } from "./work-kinds";
-import type { RequestRun } from "./work-types";
+import { askAgain, dismissDraft, requestRun, startRequest } from "./work-kinds";
+import type { RemoteDraft, RequestRun } from "./work-types";
 import { codeText, WorkFailed } from "./work-ui";
 
 type RequestPanelProps = {
   auth: ControlAuth; onSessionLost?: (error: unknown) => void; requestId: string;
   onStarted: (loopId: string) => void; onRevised: (run: RequestRun) => void; onAgain: (run: RequestRun) => void;
+  onComplete: (run: RequestRun) => void; onOpen: (requestId: string) => void;
 };
 
-export function RequestPanel({ auth, onSessionLost, requestId, onStarted, onRevised, onAgain }: RequestPanelProps): ReactElement {
+export function RequestPanel({ auth, onSessionLost, requestId, onStarted, onRevised, onAgain, onComplete, onOpen }: RequestPanelProps): ReactElement {
   const t = useT();
   const found = useLoad(() => requestRun(auth, requestId), [auth, requestId], onSessionLost);
   const [busy, setBusy] = useState(false);
@@ -54,7 +55,12 @@ export function RequestPanel({ auth, onSessionLost, requestId, onStarted, onRevi
     {ready && <Blocked message={t("request.approved")} />}
     {run.state === "APPROVAL_EXPIRED" && <Blocked message={t("request.expired")} />}
     {run.state === "NOT_RUNNABLE" && <Blocked message={t("request.notRunnable")} next={t("request.notRunnable.next")} />}
+    {run.remote && <DraftFacts run={run} remote={run.remote} />}
     <div className="product-actions">
+      {run.state === "DRAFT" && !run.remote?.continued_by && <><button className="control-button product-primary" type="button" disabled={busy} onClick={() => onComplete(run)}>{t("draft.complete")}</button>
+        <button className="control-button" type="button" disabled={busy} onClick={() => { if (window.confirm(t("draft.dismiss.ask"))) void act(async () => found.put(await dismissDraft(auth, run.id))); }}>{t("draft.dismiss")}</button></>}
+      {run.remote?.continued_by && <button className="control-button product-primary" type="button" onClick={() => onOpen(run.remote?.continued_by ?? run.id)}>{t("draft.openContinued")}</button>}
+      {run.draft_id && <button className="control-button" type="button" onClick={() => onOpen(run.draft_id ?? run.id)}>{t("draft.openSent")}</button>}
       {run.state === "WAITING_APPROVAL" && <><button className="control-button product-primary" type="button" disabled={busy} onClick={() => void settle(run, "approve")}>{t("work.approve")}</button>
         <button className="control-button" type="button" disabled={busy} onClick={() => void settle(run, "revise")}>{t("work.revise")}</button>
         <button className="control-button" type="button" disabled={busy} onClick={() => void settle(run, "reject")}>{t("work.reject")}</button></>}
@@ -65,6 +71,19 @@ export function RequestPanel({ auth, onSessionLost, requestId, onStarted, onRevi
     {busy && <Loading />}
     {Boolean(error) && <WorkFailed error={error} />}
   </Section>;
+}
+
+/** A task sent from the phone: what was sent with the words, and what happens to it here. */
+function DraftFacts({ run, remote }: { run: RequestRun; remote: RemoteDraft }): ReactElement {
+  const t = useT();
+  const date = useFormatDate();
+  const state = remote.continued_by ? "draft.continued" : run.state === "DISMISSED" ? "draft.dismissed" : "draft.waiting";
+  return <div data-testid="remote-draft"><Blocked message={t(state)} next={run.state === "DRAFT" && !remote.continued_by ? t("draft.waiting.next") : undefined} />
+    <dl className="control-details">
+      <div><dt>{t("draft.priority")}</dt><dd>{codeText(t, "remote.tasks.priority", remote.priority)}</dd></div>
+      {remote.deadline && <div><dt>{t("draft.deadline")}</dt><dd>{date(remote.deadline)}</dd></div>}
+      {remote.attachments > 0 && <div><dt>{t("draft.attachments")}</dt><dd>{t("draft.attachments.help", { count: remote.attachments })}</dd></div>}
+    </dl></div>;
 }
 
 function RequestFacts({ run }: { run: RequestRun }): ReactElement {
