@@ -31,12 +31,12 @@ export type KnowledgeStatus = {
 export type Version = {
   id: string; ordinal: number; file_name: string; format: string; size_bytes: number; content_hash: string | null;
   parser_version: string; text_status: "READY" | "NO_TEXT"; units: number; chunks: number; embedded_chunks: number;
-  warnings: string[]; malware_scan: string; imported_by: string; imported_at: string;
+  warnings: string[]; malware_scan: string; imported_by: string; imported_at: string; original_kept?: boolean;
 };
 export type KnowledgeDocument = {
   id: string; title: string; original_title: string; title_override: string | null; tags: string[]; notes: string;
   classification: Classification; status: "ACTIVE" | "ARCHIVED"; created_by: string; created_at: string;
-  updated_by: string; updated_at: string; version_count: number; latest_version: Version | null; versions?: Version[];
+  review_on?: string | null; updated_by: string; updated_at: string; version_count: number; latest_version: Version | null; versions?: Version[];
 };
 export type Job = {
   id: string; kind: "IMPORT" | "REINDEX"; status: "QUEUED" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED"; stage: string;
@@ -56,6 +56,7 @@ export type SearchAnswer = {
 export type Evidence = {
   id: string; document_id: string; title: string; classification: Classification; version: number;
   is_latest_version: boolean; file_name: string; content_hash: string | null; unit: number; section: string | null;
+  original_kept?: boolean; anchor?: { kind: string; page?: number };
   anchor_label: string; start: number; end: number; quote: string; text: string;
 };
 export type RelationshipType = "RELATED" | "CITES" | "SUPPORTS" | "CONTRADICTS" | "SAME_WORK" | "DUPLICATE_OF" | "SUPERSEDES";
@@ -76,8 +77,12 @@ export type NewRelationship = { left_document_id: string; right_document_id: str
 export const getKnowledge = (auth: ControlAuth, project: string, fetcher?: Fetcher): Promise<{ knowledge: KnowledgeStatus }> =>
   controlRequest(base(project), auth, {}, fetcher);
 
-export const listDocuments = (auth: ControlAuth, project: string, archived: boolean, offset = 0, limit = 50, fetcher?: Fetcher): Promise<{ documents: KnowledgeDocument[]; total: number; limit: number }> =>
-  controlRequest(`${base(project)}/documents?archived=${archived}&offset=${offset}&limit=${limit}`, auth, {}, fetcher);
+export const listDocuments = (auth: ControlAuth, project: string, archived: boolean, offset = 0, limit = 50, fetcher?: Fetcher, { title = "", reviewDue = false }: { title?: string; reviewDue?: boolean } = {}): Promise<{ documents: KnowledgeDocument[]; total: number; limit: number }> => {
+  const query = new URLSearchParams({ archived: String(archived), offset: String(offset), limit: String(limit) });
+  if (title) query.set("title", title);
+  if (reviewDue) query.set("review_due", "true");
+  return controlRequest(`${base(project)}/documents?${query.toString()}`, auth, {}, fetcher);
+};
 
 export const getDocument = (auth: ControlAuth, project: string, document: string, fetcher?: Fetcher): Promise<{ document: KnowledgeDocument }> =>
   controlRequest(`${base(project)}/documents/${id(document)}`, auth, {}, fetcher);

@@ -66,11 +66,11 @@ function StorageSection({ auth, onSessionLost }: SectionProps): ReactElement {
 
 export function StorageView({ usage }: { usage: StorageUsage }): ReactElement {
   const t = useT();
-  const columns: MessageKey[] = ["ops.storage.project", "ops.storage.documents", "ops.storage.evidence", "ops.storage.used", "ops.storage.budget", "ops.storage.state"];
+  const columns: MessageKey[] = ["ops.storage.project", "ops.storage.documents", "library.storage.originals", "ops.storage.evidence", "ops.storage.used", "ops.storage.budget", "ops.storage.state"];
   return <>
     {usage.projects.length === 0 ? <p className="product-empty">{t("ops.storage.none")}</p>
       : <div className="control-table-wrap" tabIndex={0}><table className="control-table"><thead><tr>{columns.map((key) => <th key={key}>{t(key)}</th>)}</tr></thead>
-        <tbody>{usage.projects.map((project) => <tr key={project.project_id}><td>{project.name}</td><td>{formatBytes(project.document_bytes)}</td><td>{formatBytes(project.evidence_bytes)}</td>
+        <tbody>{usage.projects.map((project) => <tr key={project.project_id}><td>{project.name}</td><td>{formatBytes(project.document_bytes)}</td><td>{formatBytes(project.original_bytes ?? null)}</td><td>{formatBytes(project.evidence_bytes)}</td>
           <td>{formatBytes(project.used_bytes)}</td><td>{formatBytes(project.budget_bytes)}</td><td><Status value={project.state} /></td></tr>)}</tbody></table></div>}
     {usage.projects.some((project) => project.budget_bytes === null) && <p className="control-muted">{t("ops.storage.noBudget")}</p>}
     {Boolean(usage.evidence_without_known_job_bytes) && <p className="control-muted">{t("ops.storage.orphans", { size: formatBytes(usage.evidence_without_known_job_bytes) })}</p>}

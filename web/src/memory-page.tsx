@@ -6,6 +6,7 @@ import { useT } from "./i18n";
 import { useFormatDate } from "./i18n/page-locale";
 import { checkSources, listMemories, PAGE_SIZE, proposeResult, resultsWithoutMemory, type CheckResult, type MemoryFilter, type MemoryItem, type MemoryState } from "./memory-api";
 import { MemoryPanel } from "./memory-detail";
+import { MemorySearchState } from "./memory-meaning";
 import { DecisionForm, NoteForm, type Replacing } from "./memory-forms";
 import { listProjects } from "./product-api";
 import { useLoad } from "./product-load";
@@ -74,6 +75,7 @@ function MemoryResults({ auth, onSessionLost, projectId, found, filter, onFilter
     <div className="product-actions"><button className="control-button" type="button" onClick={() => change({ q: words.trim() })}>{t("memory.search")}</button>
       <button className="control-button" type="button" disabled={action.busy} onClick={() => { void action.run(async () => { setChecked((await checkSources(auth, projectId)).check); found.reload(); }); }}>{t("memory.check")}</button></div>
     {Boolean(action.error) && <WorkFailed error={action.error} />}
+    {page?.search && <MemorySearchState auth={auth} onSessionLost={onSessionLost} projectId={projectId} search={page.search} onIndexed={found.reload} />}
     {checked && <Completed message={t("memory.check.done", checked)} />}
     {found.loading && !page && <Loading />}
     {Boolean(found.error) && <WorkFailed error={found.error} onRetry={found.reload} />}

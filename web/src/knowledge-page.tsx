@@ -7,10 +7,12 @@ import { hasControlAuth, type ControlAuth } from "./control-auth";
 import { useT } from "./i18n";
 import { getKnowledge, type Hit, type KnowledgeAccess, type KnowledgeStatus } from "./knowledge-api";
 import { KnowledgeDocuments } from "./knowledge-documents";
+import { FolderImport } from "./knowledge-folder";
 import { ImportSection } from "./knowledge-import";
 import { SearchByMeaning } from "./knowledge-meaning";
 import { KnowledgeRelationships } from "./knowledge-relationships";
 import { KnowledgeSearch } from "./knowledge-search";
+import { KnowledgeUpkeep } from "./knowledge-upkeep";
 import { labelled } from "./knowledge-view";
 import { useLoad } from "./product-load";
 import { Blocked, Chip, Disabled, Failed, Loading, Section } from "./product-ui";
@@ -52,8 +54,10 @@ function ProjectKnowledge({ document, onDocument, ...access }: KnowledgeAccess &
   return <>
     <Engines access={access} status={knowledge} onChanged={() => { status.reload(); changed(); }} />
     <ImportSection access={access} status={knowledge} changes={changes} onDocuments={changed} />
+    <FolderImport access={access} status={knowledge} onDocuments={changed} />
     <KnowledgeSearch access={access} status={knowledge} picked={picked} onPick={pick} />
     <KnowledgeDocuments access={access} status={knowledge} changes={changes} onChanged={changed} document={document} onDocument={onDocument} />
+    <KnowledgeUpkeep access={access} status={knowledge} changes={changes} onChanged={changed} />
     <KnowledgeRelationships access={access} picked={picked} changes={changes} onChanged={changed} />
   </>;
 }

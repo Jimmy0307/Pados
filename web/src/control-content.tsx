@@ -118,7 +118,7 @@ export function PageContent(props: ContentProps): ReactElement {
     work: () => <WorkPage key={props.visit} {...access} initialProjectId={null} resumeLoopId={null} onOpenProject={(project) => { go({ page: "product", project }); }} />,
     projects: () => <RegisteredProjectsPage />,
     database: () => <DatabasePage />,
-    corpus: () => <CorpusOperator auth={access.auth} loadingSession={identity.view.phase === "loading"} onPair={page("identity")} />,
+    corpus: () => <CorpusOperator auth={access.auth} loadingSession={identity.view.phase === "loading"} onPair={page("identity")} onOpenKnowledge={page("knowledge")} />,
   };
   return pages[route.page]();
 }
