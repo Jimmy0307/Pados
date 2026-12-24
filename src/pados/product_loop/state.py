@@ -23,9 +23,11 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from pados.execution.semantic_context import resolve_database_semantic_context
+from pados.execution.semantic_context import CONTEXT_MEMORIES, ContextResolutionError, resolve_database_semantic_context
+from pados.memory.task_query import fitting_memory_ids
 from pados.product_loop import read_model
 from pados.product_loop.authorization import (
     APPROVAL_REF_INVALID,
@@ -154,19 +156,22 @@ class P6_19BStateGateway:
             head = repository.get_scope_head(session, scope_id)
         return {"scope_version": int(head["current_version"]) if head is not None else 0}
 
-    def resolve_project_context(self, project_id: str) -> dict[str, Any]:
+    def resolve_project_context(self, project_id: str, *, query: str = "") -> dict[str, Any]:
+        """The project's state; with ``query`` (the goal of the work) the memories that fit it come first."""
         with self.proof_service._session() as proof_session:
             if self.operational_engine is None:
-                return resolve_database_semantic_context(
-                    proof_session, project_id, statement_factory=text, proof_session=proof_session
-                )
+                return self._context(proof_session, proof_session, project_id, query)
             with Session(self.operational_engine) as operational_session:
-                return resolve_database_semantic_context(
-                    operational_session,
-                    project_id,
-                    statement_factory=text,
-                    proof_session=proof_session,
-                )
+                return self._context(operational_session, proof_session, project_id, query)
+
+    @staticmethod
+    def _context(session: Session, proof_session: Session, project_id: str, query: str) -> dict[str, Any]:
+        try:
+            fitting = fitting_memory_ids(session, project_id, query, CONTEXT_MEMORIES) if query else []
+        except SQLAlchemyError as exc:
+            raise ContextResolutionError(f"SEMANTIC_CONTEXT_UNAVAILABLE:{type(exc).__name__}") from exc
+        return resolve_database_semantic_context(
+            session, project_id, statement_factory=text, proof_session=proof_session, fitting_memories=fitting)
 
     def verify_approval(self, approval_ref: str, scope_id: str, proposal_hash: str) -> None:
         """RC2 ARCH-1: the approval must be APPROVED, in this scope, and name exactly this operation."""

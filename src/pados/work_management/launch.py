@@ -118,13 +118,18 @@ class Launch:
 
 
 def _one_run_at_a_time(session: Session, plan: Launch) -> None:
-    """A project has one unfinished loop (index ``ux_task_loops_one_mutable_per_project``); say so before the index does."""
+    """A project has one unfinished loop (index ``ux_task_loops_one_mutable_per_project``); say which, before the index refuses.
+
+    This is the only such check: a request, a goal, a schedule and a research step all start here. The project's row is
+    locked, so two starts at the same moment are answered one after the other.
+    """
     project = {"project": plan.project_id}
     rows(session, "SELECT id FROM projects WHERE id = CAST(:project AS uuid) FOR UPDATE", project)
-    if rows(session, "SELECT id FROM task_loops WHERE project_id = CAST(:project AS uuid) AND idempotency_key <> :key AND "
+    busy = rows(session, "SELECT id::text AS id FROM task_loops WHERE project_id = CAST(:project AS uuid) AND idempotency_key <> :key AND "
                      "status IN ('READY', 'RUNNING', 'VALIDATING', 'WAITING_HUMAN', 'PAUSED', 'FAILED_RECOVERABLE')",
-            {**project, "key": plan.key}):
-        raise WorkRefused("PROJECT_HAS_ACTIVE_RUN")
+                {**project, "key": plan.key})
+    if busy:
+        raise WorkRefused("PROJECT_HAS_ACTIVE_RUN", detail=str(busy[0]["id"]))
 
 
 def launch(session: Session, plan: Launch, settings: Any) -> str:

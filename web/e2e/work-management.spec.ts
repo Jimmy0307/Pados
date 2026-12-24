@@ -205,6 +205,7 @@ test("the monitor and recovery show the state, the cause and only the offered ac
   await live.getByRole("button", { name: "執行下一步" }).click();
   await expect.poll(() => backend.sent.at(-1)?.path).toBe(`/control/loops/${loopId}/step`);
   await expect(page.getByTestId("factory-run").getByRole("button")).toHaveCount(0);
+  await expect(page.getByTestId("factory-run").getByRole("link")).toHaveAttribute("href", "#/factory?run=20261223-0a1b2c3d");
 
   await go(page, "問題與復原");
   const problem = page.getByTestId("recovery-item");

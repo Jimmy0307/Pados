@@ -257,6 +257,6 @@ def test_a_refused_cancel_leaves_no_signal_behind(bench: Bench) -> None:
     until(lambda: bench.status() == "COMPLETED")
     with pytest.raises(ValueError, match="LOOP_TRANSITION_REFUSED"):
         cancel_run(bench.settings, bench.loop_id, session_factory=bench.scope, engine=bench.engine)
-    held = bench.one("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND CAST(:l AS text) IS NOT NULL "
-                     "AND database = (SELECT oid FROM pg_database WHERE datname = current_database())")
-    assert held == 0
+    held = ("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND CAST(:l AS text) IS NOT NULL "
+            "AND database = (SELECT oid FROM pg_database WHERE datname = current_database())")
+    until(lambda: bench.one(held) == 0)  # the driver lets go of its own lock just after COMPLETED

@@ -7,13 +7,15 @@ results, and nothing here is read as one.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from pados.connectivity.storage import atomic_write_json, read_json
+from pados.connectivity.storage import atomic_write_json
 from pados.dev_factory.plan import FactoryError, Plan, parse_plan
-from pados.execution.context import redact
+from pados.dev_factory.records import read_record
+from pados.dev_factory.shown import hide_keys
 from pados.lifecycle.minimization import DataMinimizationViolation, assert_no_credentials
 from pados.training._chain import CHAIN_FIELDS, ChainedLogError, HashChainedLog
 
@@ -25,7 +27,7 @@ PENDING, WORKING, WAITING, DONE, REJECTED = "PENDING", "WORKING", "WAITING_DECIS
 
 def _recordable(detail: str) -> str:
     """Text for the log. An agent can put anything into a file name; the log refuses text shaped like a credential."""
-    shown = redact(detail)[:400]
+    shown = hide_keys(detail)[:400]
     try:
         assert_no_credentials({"detail": shown})
     except DataMinimizationViolation:
@@ -43,23 +45,27 @@ class Journal:
     def lock(self) -> Path:
         return self.directory / "run"
 
-    def create(self, plan: Plan, approval: dict[str, Any]) -> None:
+    def create(self, plan: Plan, approval: dict[str, Any], projects: Mapping[str, str] | None = None) -> None:
         self.directory.mkdir(parents=True)
         atomic_write_json(self.directory / "plan.json", plan.model_dump(mode="json", by_alias=True))
         self.save({"schema": STATE_SCHEMA, "plan_digest": plan.digest, "approval": approval, "agent_calls": 0,
+                   "projects": dict(projects or {}),
                    "branch": None, "checkpoint": plan.base, "tasks": {task.task_id: {"status": PENDING, "attempts": 0, "problem": None}
                                                 for task in plan.tasks}, "decisions": []})
         self.event("RUN_CREATED", detail=plan.digest)
 
     def plan(self) -> Plan:
         """The plan as approved: a file changed afterwards is refused."""
-        plan = parse_plan(read_json(self.directory / "plan.json"))
+        plan = parse_plan(read_record(self.directory / "plan.json"))
         if plan.digest != self.state()["plan_digest"]:
             raise FactoryError("PLAN_CHANGED_AFTER_APPROVAL")
         return plan
 
     def state(self) -> dict[str, Any]:
-        document = read_json(self.directory / "state.json")
+        try:
+            document = read_record(self.directory / "state.json")
+        except OSError:
+            raise FactoryError("RUN_STATE_UNREADABLE") from None
         if not isinstance(document, dict) or document.get("schema") != STATE_SCHEMA:
             raise FactoryError("RUN_STATE_UNREADABLE")
         return document

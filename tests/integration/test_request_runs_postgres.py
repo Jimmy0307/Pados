@@ -25,7 +25,7 @@ from pados.loop import service as loop_service
 from pados.work_kinds import inputs
 from pados.work_management import achievement, goals, outputs, recovery, request_runs, run_close, runs, tasks
 from pados.work_management.achievement import GoalAchieve
-from pados.work_management.common import load_goal
+from pados.work_management.common import WorkRefused, load_goal
 from pados.work_management.goals import GoalCreate
 from pados.work_management.request_runs import WorkAsk
 from tests.integration.test_rc2_approval_binding_postgres import session  # noqa: F401
@@ -101,7 +101,9 @@ def test_a_second_run_of_a_project_waits_for_the_first_with_a_code(asker: Asker)
     asker.decide(first)
     asker.decide(second)
     asker.start(first)
-    refused("PROJECT_HAS_ACTIVE_RUN", lambda: asker.start(second))
+    with pytest.raises(WorkRefused) as raised:
+        asker.start(second)
+    assert (raised.value.code, raised.value.detail) == ("PROJECT_HAS_ACTIVE_RUN", asker.view(first)["loop_id"])
     assert asker.view(second)["state"] == "APPROVED" and asker.start(first)["state"] == "STARTED"
 
 

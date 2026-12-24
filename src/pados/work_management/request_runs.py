@@ -49,6 +49,16 @@ _LOOP = """
     ORDER BY created_at DESC, id DESC LIMIT 1"""
 
 
+# A request that a schedule or a research campaign made counts there. Once it is closed it stays closed: asked for again
+# from here, it would pass the limit of one open request, or the budget of steps.
+_CLOSED_ELSEWHERE = """
+    SELECT CASE WHEN EXISTS (SELECT 1 FROM work_schedule_runs WHERE request_id = CAST(:id AS uuid))
+                  THEN 'REQUEST_BELONGS_TO_A_SCHEDULE'
+                WHEN EXISTS (SELECT 1 FROM project_goal_events WHERE project_id = CAST(:project AS uuid)
+                             AND event_type = 'RESEARCH_STEP_ASKED' AND payload_json->>'request_id' = CAST(:id AS text))
+                  THEN 'REQUEST_BELONGS_TO_RESEARCH' END AS code"""
+
+
 class WorkAsk(BaseModel):
     title: str = Field(max_length=1000)
     text: str = Field(default="", max_length=10_000)
@@ -140,14 +150,15 @@ def _summary(step: Mapping[str, Any]) -> str:
     return "\n".join(lines)[:3900] + f"\ninputs sha256 {inputs.digest(kind.kind_id, step['inputs'])}"
 
 
-def _approve_request(session: Session, row: Mapping[str, Any], step: Mapping[str, Any], key: str) -> None:
+def _approve_request(session: Session, row: Mapping[str, Any], step: Mapping[str, Any], key: str, note: str = "") -> None:
     control_service.create_approval(session, {
-        "project_id": row["project_id"], "proposal_summary": _summary(step), "proposal_hash": None,
-        "idempotency_key": key, "subject": launch.subject(str(row["project_id"]), str(row["id"]), [step])})
+        "project_id": row["project_id"], "proposal_summary": "\n".join(filter(None, (note, _summary(step)))),
+        "proposal_hash": None, "idempotency_key": key, "subject": launch.subject(str(row["project_id"]), str(row["id"]), [step])})
 
 
 def ask(session: Session, project_id: str, payload: WorkAsk, *, scope_version: int | None, model_ready: bool,
-        bind: InputBinder | None) -> dict[str, Any]:
+        bind: InputBinder | None, note: str = "") -> dict[str, Any]:
+    """``note``: a line for the approval that says who asks, when it is not the person at the page."""
     kind = registry.work_kind(payload.work_kind)
     if kind is None:
         raise WorkRefused("WORK_KIND_NOT_AVAILABLE", 422)
@@ -163,7 +174,7 @@ def ask(session: Session, project_id: str, payload: WorkAsk, *, scope_version: i
         work=launch.frozen_work([step], text=text))
     row = _read(session, str(request["id"]), lock=True)
     if _latest(session, _APPROVAL, row) is None:
-        _approve_request(session, row, _runnable(row), f"work-request:{row['id']}")
+        _approve_request(session, row, _runnable(row), f"work-request:{row['id']}", note)
     return view(session, row["id"])
 
 
@@ -181,6 +192,9 @@ def propose(session: Session, request_id: str) -> dict[str, Any]:
     state = str(view(session, row["id"])["state"])
     _runnable(row)
     if state in {"NO_APPROVAL", "APPROVAL_EXPIRED", "REFUSED"}:
+        belongs = _latest(session, _CLOSED_ELSEWHERE, row)
+        if belongs is not None and belongs["code"]:
+            raise WorkRefused(str(belongs["code"]))
         _again(session, row, state)
     return view(session, row["id"])
 

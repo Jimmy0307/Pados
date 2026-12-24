@@ -20,7 +20,8 @@ PRIVATE = r"Call C:\Users\owner\client-acme\node.exe https://intranet.example/x 
 def _row(**change: Any) -> dict[str, Any]:
     return {"id": APPROVAL, "version": 1, "project_id": PROJECT, "project_name": "p", "subject_kind": None,
             "subject_json": None, "request_id": None, "proposal_summary": PRIVATE, "created_at": datetime.now(UTC), "request_title": None,
-            "request_body": None, "plan_id": None, "goal_id": None, "task_graph": None, **change}
+            "request_body": None, "plan_id": None, "goal_id": None, "task_graph": None,
+            "schedule": {"id": "s", "title": PRIVATE, "document_version": None, "closes_at": None}, **change}
 
 
 def _candidate() -> dict[str, Any]:

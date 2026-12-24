@@ -64,9 +64,12 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/approvals",
     "/control/approvals/{approval_id}",
     "/control/decisions",  # projection only (every waiting decision and where it is decided)
+    "/control/factory-drafts",
+    "/control/factory-drafts/{draft_id}",
     "/control/extensions",  # names, states and digests of MCP clients, servers and skills; every change is a command
-    "/control/factory-runs",  # read only; a factory run is started and decided at a terminal
+    "/control/factory-runs",
     "/control/factory-runs/{run_id}",
+    "/control/factory-runs/{run_id}/diff",  # the run's own change as text; withheld when it holds a key
     "/control/chat/conversations",
     "/control/chat/conversations/{conversation_id}",
     "/control/chat/messages/{message_id}/stream",  # a view of a saved answer
@@ -82,6 +85,7 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/jobs/{job_id}/artifacts/{artifact_type}/content",  # digest-verified evidence text, read only
     "/control/jobs/{job_id}/artifacts/{artifact_type}/file",  # the same evidence as a file; a worker's handoff is refused
     "/control/jobs/{job_id}/outputs",
+    "/control/loops/{loop_id}/memories",  # titles of the memories a run was given, and the candidate it proposed
     "/control/jobs/{job_id}/outputs/{name}",  # a file the job made, digest-verified, as a download
     "/control/loops",
     "/control/loops/{loop_id}",
@@ -122,6 +126,9 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/projects/{project_id}/memory/results",  # accepted results for which no memory was proposed
     "/control/projects/{project_id}/memory/{memory_id}",
     "/control/projects/{project_id}/messages",
+    "/control/projects/{project_id}/research",
+    "/control/projects/{project_id}/research/{goal_id}",
+    "/control/projects/{project_id}/schedules",
     "/control/projects/{project_id}/vault",
     "/control/projects/{project_id}/vault/archive",  # the project's notes as a ZIP: texts this session reads anyway
     "/control/projects/{project_id}/vault/preview",
@@ -133,6 +140,8 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/recovery",  # projection only
     "/control/resources",  # read-only measured/UNKNOWN metrics and a cleanup preview (no deletion)
     "/control/runs",  # projection only (live loops and jobs)
+    "/control/schedules",
+    "/control/schedules/{schedule_id}",
     "/control/search",  # names only, of what the pages above already show
     "/control/spending-limits",
     "/control/settings",  # effective settings and their source; a secret is only "set" or "not set"
@@ -170,6 +179,14 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/chat/conversations/{conversation_id}/summary",  # what the person read becomes its start, once
     "/control/chat/messages/{message_id}/cancel",
     "/control/chat/messages/{message_id}/retry",
+    # The factory: a draft allows nothing, and a run exists only after a person approved its plan at a terminal. Approving,
+    # deciding and pull requests have no route at all.
+    "/control/factory-drafts/{draft_id}/delete",
+    "/control/factory-drafts/{draft_id}/edit",
+    "/control/factory-drafts/{draft_id}/submit",  # asks for the approval at the terminal
+    "/control/factory-runs/{run_id}/discard",  # only takes away: the run can never go on; branch and records stay
+    "/control/factory-runs/{run_id}/start",  # an approved run only
+    "/control/factory-runs/{run_id}/stop",
     "/control/jobs/{job_id}/cancel",
     "/control/loops",
     "/control/loops/{loop_id}/cancel",
@@ -199,7 +216,10 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/projects/{project_id}/goals/{goal_id}/plans",
     "/control/projects/{project_id}/goals/{goal_id}/plans/{plan_id}/start",
     "/control/projects/{project_id}/goals/{goal_id}/plans/{plan_id}/withdraw",
+    "/control/projects/{project_id}/factory-drafts",
     "/control/projects/{project_id}/goals/{goal_id}/tasks",
+    "/control/projects/{project_id}/goals/{goal_id}/tasks/suggest",  # asks the admitted local model; stores no task
+    "/control/projects/{project_id}/goals/{goal_id}/tasks/save-suggestions",  # the rows the person chose, as drafts
     "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/archive",
     "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/dependencies",
     "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/dependencies/remove",
@@ -230,6 +250,15 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/providers/{provider_id}/diagnostics",  # observes; writes only content-free attempt receipts
     "/control/providers/{provider_id}/disable",  # narrows within the configured setup
     "/control/projects/{project_id}/work-requests",  # stores the request and asks for its approval
+    # Research: the person's own question, hypotheses and judgements; a step is an ordinary request with its approval.
+    "/control/projects/{project_id}/research",
+    "/control/projects/{project_id}/research/{goal_id}/edit",
+    "/control/projects/{project_id}/research/{goal_id}/steps",
+    # A schedule asks for the same work again. Every time needs its own approval; nothing here approves.
+    "/control/projects/{project_id}/schedules",
+    "/control/schedules/{schedule_id}/delete",
+    "/control/schedules/{schedule_id}/pause",
+    "/control/schedules/{schedule_id}/resume",
     "/control/task-goals",
     "/control/task-plans",
     "/control/work-requests",

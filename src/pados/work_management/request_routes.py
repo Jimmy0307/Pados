@@ -21,7 +21,7 @@ from pados.loop import scope_authority
 from pados.project_knowledge.service import KnowledgeService
 from pados.work_kinds import registry
 from pados.work_kinds.contract import Runs
-from pados.work_management import outputs, request_runs, run_close
+from pados.work_management import outputs, request_runs, run_close, run_memories
 from pados.work_management.common import WorkRefused
 from pados.work_management.http import model_ready, run
 from pados.work_management.tasks import InputBinder
@@ -105,6 +105,14 @@ def register_request_routes(app: FastAPI, settings: Any, *, control_auth: Any, s
                 return {"loop": run_close.close_seen(session, str(loop_id))}
 
         return run(_close)
+
+    @app.get("/control/loops/{loop_id}/memories")
+    def work_run_memories(loop_id: UUID, _: ControlAuth) -> object:
+        def _read() -> dict[str, Any]:
+            with session_scope(settings) as session:
+                return run_memories.of_run(session, str(loop_id))
+
+        return run(_read)
 
     @app.get("/control/jobs/{job_id}/outputs")
     def work_job_outputs(job_id: UUID, _: ControlAuth) -> object:

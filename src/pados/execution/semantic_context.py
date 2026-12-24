@@ -28,6 +28,7 @@ SEMANTIC_PROVENANCE_SOURCES = {
     "evidence": {"memory_artifacts"},
 }
 MAX_CONTEXT_ITEMS = 32
+CONTEXT_MEMORIES = 12  # the LIMIT of the memory query below
 MAX_CONTEXT_BYTES = 256 * 1024
 
 
@@ -48,6 +49,7 @@ def resolve_database_semantic_context(
     *,
     statement_factory: Callable[[str], Any] = lambda statement: statement,
     proof_session: Any | None = None,
+    fitting_memories: Sequence[str] = (),
 ) -> dict[str, Any]:
     """Read the bounded project snapshot from existing PADOS authority tables.
 
@@ -55,10 +57,14 @@ def resolve_database_semantic_context(
     registration or failed authority read raises; it never becomes empty state.
     With ``proof_session`` the proof-lane queries run on the separate proof
     database; without it (single-database tests) both lanes share ``session``.
+    ``fitting_memories`` are ids the memory search found for the task: they come first, and the newest fill what is left
+    of the same limit. Only confirmed, verified and current memories of this project count, whatever the list says.
     ``statement_factory`` lets the SQLAlchemy adapter wrap statements while
     keeping the resolver's boundary tests runnable without a database driver.
     """
     params = {"project_id": project_id}
+    fitting = {"fitting": "{" + ",".join(str(UUID(item)) for item in fitting_memories) + "}"} if fitting_memories else {}
+    fitting_first = "array_position(CAST(:fitting AS uuid[]), mr.id) ASC NULLS LAST, " if fitting else ""
     queries = {
         "project": """
             /*context:project*/
@@ -121,7 +127,7 @@ def resolve_database_semantic_context(
               AND c.status = 'COMMITTED' AND r.status = 'SUCCEEDED'
             ORDER BY c.new_version DESC, c.created_at DESC LIMIT 8
         """,
-        "memory": """
+        "memory": f"""
             /*context:memory*/
             SELECT mr.id::text AS id, mae.project_id::text AS project_id, mr.memory_type,
                    mr.title, mr.content_summary, mr.source_uri, mr.source_hash,
@@ -137,7 +143,7 @@ def resolve_database_semantic_context(
             WHERE mr.project_id = CAST(:project_id AS uuid)
               AND mae.authority_state IN ('PROMOTED', 'HUMAN_CONFIRMED')
               AND mr.verification_status = 'VERIFIED' AND mr.freshness_status = 'CURRENT'
-            ORDER BY mae.created_at DESC, mr.id DESC LIMIT 12
+            ORDER BY {fitting_first}mae.created_at DESC, mr.id DESC LIMIT 12
         """,
         "evidence": """
             /*context:evidence*/
@@ -155,7 +161,7 @@ def resolve_database_semantic_context(
             name: _query_rows(
                 proof_session if proof_session is not None and name in PROOF_LANE_QUERIES else session,
                 statement_factory(sql),
-                params,
+                {**params, **fitting} if name == "memory" else params,
             )
             for name, sql in queries.items()
         }

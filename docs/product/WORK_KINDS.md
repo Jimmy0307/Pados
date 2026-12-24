@@ -21,6 +21,10 @@ the web, the routes, the worker or any core file.
 | `TEXT_TO_SLIDES` | text or one imported document | `slides.pptx` | tool |
 | `TABLE_TO_EXCEL` | a pasted table or one imported document | `table.xlsx` | tool |
 | `EIGHT_D_REPORT` | facts, one row each; documents (optional); language | `8d-report.md`, `8d-report.json` | tool |
+| `RESEARCH_FIND_PASSAGES` | hypotheses with search terms; documents; language | `passages.md`, `passages.json` | tool |
+| `RESEARCH_EVIDENCE_TABLE` | question; hypotheses; documents; quotes with your judgement | `evidence.md`, `evidence.csv`, `evidence.json` | tool |
+| `RESEARCH_COMPARISON` | the same, and how many quotes are enough | `comparison.md`, `comparison.json` | tool |
+| `RESEARCH_REPORT` | the same; discussion and where it comes from (optional) | `research-report.md`, `research-report.json` | tool |
 
 "A table" is one imported Excel or CSV document, or text pasted into the form: never both.
 

@@ -156,7 +156,7 @@ def _pin_context_snapshot(service: ProductLoopService, scope_id: str) -> None:
     authoritative head has already moved past, and CAS must reject it.
     """
     snapshot = service.state_gateway.resolve_project_context(scope_id)
-    service.state_gateway.resolve_project_context = lambda _scope_id: snapshot
+    service.state_gateway.resolve_project_context = lambda _scope_id, **_query: snapshot
 
 
 def _run(service: ProductLoopService, request: GoalRequest):
