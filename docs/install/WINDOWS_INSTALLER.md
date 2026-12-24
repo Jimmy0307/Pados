@@ -139,6 +139,9 @@ says what to do. The reason is also in `pados-start.log` in the program folder.
 
 ## Folders
 
+A folder name can have letters of any language on a disk with short names; drive C: usually has them. Where the database could not read the
+name, the setup says so before it changes anything. Then choose a name in English letters.
+
 Names with blanks and Chinese characters work. Windows limits the length of a path to 259 characters. PADOS adds up to about 140 of
 them itself, so the program folder and the data folder may have only a little more than 100 each. The setup says the exact limit and
 refuses a longer path before it copies anything.
@@ -167,7 +170,7 @@ their size at the end and in the log. **You may delete them by hand.** Neither p
 shows a window with `/S`; the reason of a refusal is at the end of `%TEMP%\PADOS-setup.log`. The uninstaller returns 3 when it removed the program but kept data that it was told to delete.
 
 `PADOS.exe` and `pados-run.exe` pass on the exit code of the command, or return 40 (a file is damaged), 41 (a program could not run or
-crashed), 42 (no answer in time; its processes were ended), 43 (a setup works on this folder, or `setup.switch` in it is held by another program; the message says which), 44 (path too long), 45 (wrong use) or
+crashed), 42 (no answer in time; its processes were ended), 43 (a setup works on this folder, or `setup.switch` in it is held by another program; the message says which), 44 (path too long), 45 (wrong use), 49 (only for the setup: PostgreSQL cannot read the name of the folder) or
 48 (PADOS is damaged and could not be stopped completely; the message names what still runs). While an update, a backup or a restore is at
 work, a damaged PADOS is not stopped: the exit code is 4, or 1 for `pados down`.
 `PADOS.exe` with `--quiet` shows no window; `pados-run.exe` never shows one.

@@ -356,4 +356,11 @@ the programs are signed by PADOS. Signing needs a certificate of the owner and i
 PADOS_HOME. The configuration refers to them as `secretref://os/<name>`. Environment variables come first, except for the password
 of the private database.
 
+**Folder names.** Everything uses UTF-16 paths except PostgreSQL, which reads them in the code page of Windows. `usable_path`
+(`pados.install.local_postgres`) gives it the short name of a folder with other characters. Not every disk makes short names, so the setup
+asks `PADOS.exe names` before a new installation writes anything (`launcher/names.c`): it makes and removes an empty folder with such a name.
+
+**Rights.** Setup, uninstaller and `stop` never switch on a privilege. Started as administrator they can also end programs of this
+installation that the normal account may not end; they look only at programs of PADOS in this program folder and in its runtime folder.
+
 **Acceptance.** `packages/installer/acceptance/run.py` installs into a new folder under a random app id and writes an evidence file.

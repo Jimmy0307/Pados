@@ -18,6 +18,7 @@ Every line needs a record (a CI run, an evidence file or a name with a date). A 
 - [ ] Damage: cut, empty, one byte changed, 32-bit and missing files; at first start, upgrade, uninstall and in the data folder.
 - [ ] A damaged PADOS that runs is stopped from the Start menu, the terminal, the setup and the uninstaller **while the file stays damaged**.
 - [ ] `required_tests.py` in the CI job: no test of the setup was skipped.
+- [ ] A folder with letters that neither code page knows (Thai and Korean): program, data, private PostgreSQL and command line.
 - [ ] Folders with blanks and with Chinese characters; a path that is too long is refused before anything is copied.
 - [ ] The setup program alone is ended while it replaces the program; a start and a second setup at that moment leave one whole version.
 - [ ] Stop, setup and uninstaller refuse with `PADOS_BUSY` while an update, a backup or a restore is at work.

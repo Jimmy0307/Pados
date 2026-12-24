@@ -29,6 +29,8 @@
 - A damaged PADOS that is still running can be stopped from the Start menu and the terminal, and the setup and the uninstaller stop it by
   themselves, but not while an update, a backup or a restore is at work. The database is shut down in order. A setup that was killed while
   it replaced the program is undone at the next start, also when a part of it still works on.
+- The setup refuses a folder whose name the database cannot read on this Windows, before it changes anything.
+- The uninstaller of a second installation that shares its data with another one stops PADOS first, instead of refusing.
 - `install.txt` that was cut short no longer makes PADOS start with another data folder. Every refusal of the setup is in its log.
 - The uninstaller says when a part of the program could not be deleted (exit code 2) and can be repeated.
 - The command line checks the copy of the program in the data folder before each command and makes a damaged one again.

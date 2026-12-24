@@ -71,7 +71,10 @@ true only since the guard below watches every step.
 
 ## Findings of the trial runs after the fix
 
-The new acceptance failed four times before it passed. What was changed, and why no change is a loosening:
+**Correction.** An earlier version of this document said here that the acceptance "failed four times before it passed". That was wrong.
+Until the correction was written, no run of the acceptance with the new damage steps had passed as a whole; see
+[the runs](#the-complete-acceptance-runs). The four trials below ended at the failures that the table names. What was changed after
+each, and why no change is a loosening:
 
 | Trial | Failure | Change |
 |---|---|---|
@@ -157,7 +160,45 @@ It closed the points above and named four smaller ones. All are changed, each wi
 | When the acceptance reached the time limit of its CI step, its logs were lost | `run.py --limit MINUTES` keeps the logs, the evidence and the place where it was, and ends by itself. CI: 80 minutes in a step of 90 |
 | A start that was comparing files when a setup began and was killed could report damage that was none | Damage counts when it is found twice, and each time the locks and `setup.pending` are looked at first |
 
+## The complete acceptance runs
+
+| Commit | Result | Cause |
+|---|---|---|
+| bbab76a | failed at step 12 | product: a process was still there after the limit (above) |
+| 8324c50 | failed at step 6 | test program: two threads shared the answers of `psutil` (above) |
+| 639fb3a | failed at step 1 | test program: it had the names of the newest migrations fixed. It now reads them from the package |
+| 26be59d | failed at step 18 of 25 | test program: "every kind of damage through every door" stops PADOS and left it stopped, and the next step asked the server |
+
+So the steps after "every kind of damage through every door" had never run in this order, and everything that was said about them before
+rested on the single tests of `tests/release_supply_chain`, not on the acceptance. These steps are: damage in the copy in the data folder,
+damage at upgrade and uninstallation, two installations with the same data, uninstallation with and without the data, the portable ZIP,
+and the comparison of the rest of the computer. Trials of them found an error in PADOS and one more in the test program. PADOS: the
+uninstaller of a second installation with the same data kept the data, as it should, but did not stop PADOS before, and then refused to
+remove the program because it ran. Nothing was lost; now it stops PADOS first. Test program: to show that the copy in the data
+folder is repaired, it used `pados status`. That command starts no Python when PADOS is stopped, so it needs and repairs nothing. The step
+now uses a command that does, and a normal start.
+
+## What the first hosted Windows run found (639fb3a)
+
+| Failure | Cause | What it is now |
+|---|---|---|
+| Three tests of the time limit got no answer from the stand-in program | Not the speed of the computer. The stand-in asked for its own path in the code page of Windows. The hosted Windows has a Western one, which does not know the Chinese name of the test folder, so its child was never started. A name outside the code page gives the same failure here with a limit of 2 and of 20 seconds | The stand-in uses UTF-16. The test folders have a name that no code page knows as a whole. The limit in these tests grows until the stand-in has answered |
+| Two tests of a program that may not be ended: it was ended | Probably the privilege `SeDebugPrivilege`, which is on in every program of an administrator account without UAC. With it Windows opens every program. The account here does not have it, so this is not proved | The test starts PADOS without this privilege on every computer |
+
+The start programs have UTF-16 paths everywhere. PostgreSQL does not: it reads its paths in the code page. PADOS gives it the short name of
+such a folder, but not every disk makes short names. The setup now asks this before it writes anything (`launcher/names.c`) and refuses
+such a folder in words. Trials in a folder with Thai and Korean letters also showed that PostgreSQL is then listed by its short path. The
+setup and "stop" understood that, except for a program that runs with other rights; this is changed (`launcher/halt.c`), and the
+acceptance test compares long paths, too. The limit of a command begins when its program starts; the check of the files before it has a limit of its own.
+
+**Started as administrator**, the setup, the uninstaller and "stop" can end programs that the normal account may not end. PADOS never
+switches on a privilege; it has those of the program that started it. It ends only programs with a name of PADOS that run from this very
+program folder, or from the runtime in its data folder. This is intended: a person with these rights asked to stop this installation, and a
+part of it that goes on running could damage the exchange of the files.
+
 ## Limits that stay
+
+- The portable version has no setup. In a folder that PostgreSQL cannot read, its first start stops with `POSTGRES_PATH_NOT_SUPPORTED`.
 
 - If `PADOS.exe` or `pados-run.exe` itself is damaged, Windows shows its own message when a person starts it: no program can check itself
   before it runs. The setup and the uninstaller have a copy of their own and are not affected.
