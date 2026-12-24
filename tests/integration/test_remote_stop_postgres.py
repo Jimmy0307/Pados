@@ -22,6 +22,7 @@ from pados.remote import live_tasks
 from pados.remote.jobs import ControlAction, RemoteJobController
 from pados.remote.loop_control import LOOP_PREFIX, LoopControlBackend, loop_id_of
 from pados.step_driver import run_watch
+from pados.step_driver.slots import Slots
 from pados.state_proof.service import build_proof_engine
 from tests.integration.test_final_convergence_product_loop_postgres import OPERATIONAL
 from tests.integration.test_step_driver_postgres import Bench, Model, bench, until  # noqa: F401
@@ -112,3 +113,33 @@ def test_a_cancel_from_the_phone_never_takes_the_place_of_one_at_home(bench: Ben
         with contextlib.suppress(ValueError):  # the other one was first
             home.result(20)
     assert bench.status() == "CANCELLED"
+
+
+def _resume(bench: Bench, loop_id: str) -> str:
+    try:
+        return str(run_watch.resume_run(None, loop_id, session_factory=lambda _s: bench.scope(), engine=bench.engine)["status"])
+    except ValueError as exc:
+        return str(exc)
+
+
+def test_only_one_resume_waits_for_a_run_and_the_next_is_refused_at_once(bench: Bench) -> None:
+    run_watch.pause_run(None, bench.loop_id, session_factory=lambda _s: bench.scope())
+    with ThreadPoolExecutor(2) as pool:
+        with bench.scope() as holder:
+            loop_service.get_loop_for_update(holder, bench.loop_id)
+            waiting = pool.submit(_resume, bench, bench.loop_id)
+            time.sleep(1)
+            assert pool.submit(_resume, bench, bench.loop_id.upper()).result(2) == "LOOP_CONTROL_IN_PROGRESS"
+            assert not waiting.done()
+        assert waiting.result(10) == "RUNNING"
+    assert "LOOP_CONTROL_IN_PROGRESS" not in _resume(bench, bench.loop_id)  # the place is free again
+
+
+def test_a_resume_without_a_free_place_is_refused_and_changes_nothing(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    run_watch.pause_run(None, bench.loop_id, session_factory=lambda _s: bench.scope())
+    places = Slots(2)
+    monkeypatch.setattr(run_watch, "_HOME_RESUMES", places)
+    with places.one("a"), places.one("b"):
+        assert _resume(bench, bench.loop_id) == "LOOP_CONTROL_IN_PROGRESS"
+        assert bench.status() == "PAUSED"
+    assert _resume(bench, bench.loop_id) == "RUNNING"

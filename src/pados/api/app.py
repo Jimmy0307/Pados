@@ -61,7 +61,7 @@ from pados.project_knowledge.background import knowledge_lifespan
 from pados.schedules.runner import schedules_lifespan
 from pados.step_driver.background import step_driver_lifespan
 from pados.step_driver.driver import StepDriver
-from pados.step_driver.run_watch import cancel_run, pause_run, step_loop
+from pados.step_driver.run_watch import cancel_run, pause_run, resume_run, step_loop
 from pados.project_knowledge.routes import register_knowledge_routes
 from pados.providers.routes import register_provider_routes
 from pados.runtime_plane.plan import ModelPlanner
@@ -671,11 +671,7 @@ def create_app() -> FastAPI:
 
     @app.post("/control/loops/{loop_id}/resume")
     def control_resume_loop(loop_id: str, _: ControlAuth) -> object:
-        def _resume() -> dict[str, Any]:
-            with session_scope(settings) as session:
-                return loop_service.resume_loop(session, loop_id)
-
-        return guarded(lambda: {"status": "ok", "loop": _resume()})
+        return guarded(lambda: {"status": "ok", "loop": resume_run(settings, loop_id, session_factory=session_scope)})
 
     @app.post("/control/loops/{loop_id}/cancel")
     def control_cancel_loop(loop_id: str, _: ControlAuth) -> object:

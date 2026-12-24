@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""How many pause and cancel requests of one surface may wait for a run at the same time.
+"""How many pause, resume and cancel requests of one surface may wait for a run at the same time.
 
 Each one holds database connections and a thread until the run lets go. Without a limit a person who presses often, or one
 who means harm, uses up what the reads need. A request without a place is refused at once and changes nothing. Every
