@@ -92,8 +92,15 @@ def _manifest_places(models_dir: Path, model: str) -> tuple[Path, Path]:
             models_dir.joinpath("manifests-v2", *_manifest_parts(model, "ollama.com")))
 
 
-def has_manifest(models_dir: Path, model: str) -> bool:
-    return any(path.is_file() for path in _manifest_places(models_dir, model))
+def holds_manifest(models_dir: Path, model: str, digest: str) -> bool:
+    """Whether the folder has the manifest of exactly the model that the runtime reports."""
+    return any(path.is_file() and f"sha256:{hashlib.sha256(path.read_bytes()).hexdigest()}" == digest
+               for path in _manifest_places(models_dir, model))
+
+
+def reported_digest(target: MeasurementTarget) -> str | None:
+    """The digest under which the runtime serves the model now."""
+    return next((normalize_digest(item.digest) for item in _describe(target).models if item.name == target.model), None)
 
 
 def _stored_manifest(models_dir: Path, model: str, digest: str) -> bytes:

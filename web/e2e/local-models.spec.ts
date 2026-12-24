@@ -14,22 +14,22 @@ const steps = {
   AUTHORIZE: { ...base, model_ref: ref, governance: "MEASURED_NOT_AUTHORIZED", next: { step: "AUTHORIZE", command: `pados model authorize ${ref} --project <project id>`, code: null } },
   READY: { ...base, model_ref: ref, governance: "AUTHORIZED_AND_MEASURED", next: { step: "READY", command: null, code: null } },
 } as const;
-type World = { step: keyof typeof steps; run: object | null; refuse?: string; writes: Request[]; other?: string };
+type World = { step: keyof typeof steps; run: object | null; refuse?: string; writes: Request[]; other?: string; earlier?: string; unfinished?: string[] };
 const run = { provider_id: "ollama-local", model: "tiny:1b", state: "RUNNING", stopping: false, phase: "quality", phases_done: 1, phases: 7, answers: 9, code: null, profile_id: null, started_at: "2026-12-24T00:00:00Z", updated_at: "2026-12-24T00:00:00Z" };
 
 async function open(page: Page, world: World, paired = false): Promise<void> {
   await mockShell(page, { paired });
   const allowed = [...(world.step === "READY" ? [ref] : []), ...(world.other ? [world.other] : [])];
-  await page.route("**/control/models", (route) => route.fulfill({ json: { models: [steps[world.step]], runtimes: {}, authorizations: { status: "OK", registrations: allowed.length
+  await page.route("**/control/models", (route) => route.fulfill({ json: { models: [{ ...steps[world.step], next: { ...steps[world.step].next, ...(world.step === "REGISTER" ? { earlier_permission: world.earlier ?? "0" } : {}) } }], runtimes: {}, authorizations: { status: "OK", registrations: allowed.length
     ? [{ node_id: "n", node_name: "n", authorized: true, max_classification: "INTERNAL", project_ids: ["p1"], allowed_models: allowed }] : [] } } }));
   await page.route("**/control/providers", (route) => route.fulfill({ json: { providers: [] } }));
   await page.route(/\/control\/(model-measurements.*|models\/revoke)$/, (route) => {
     const request = route.request();
     const at = path(request);
-    if (request.method() === "GET") return route.fulfill({ json: { measurement: world.run } });
+    if (request.method() === "GET") return route.fulfill({ json: { measurement: world.run, unfinished_folders: world.unfinished ?? [] } });
     world.writes.push(request);
     if (world.refuse) return route.fulfill({ status: 409, json: { detail: world.refuse, error: { code: world.refuse } } });
-    if (at.endsWith("/register")) { world.step = "AUTHORIZE"; return route.fulfill({ json: { registered: { model_ref: ref, authorized_projects: 0, add_to_env: [] } } }); }
+    if (at.endsWith("/register")) { world.step = "AUTHORIZE"; return route.fulfill({ json: { registered: { model_ref: ref, earlier_permission: world.earlier ?? "0", add_to_env: [] } } }); }
     if (at.endsWith("/revoke")) { world.step = "AUTHORIZE"; allowed.length = 0; return route.fulfill({ json: { revoked: { model_ref: ref, registrations_changed: 1 } } }); }
     world.run = at.endsWith("/cancel") ? { ...run, state: "CANCELLED" } : run;
     return route.fulfill({ json: { measurement: world.run } });
@@ -69,7 +69,31 @@ test("a finished measurement is registered, and authorizing stays a command with
   await expect(card.getByTestId("authorize-why")).toContainText("必須由本人在終端機確認");
   await expect(card.getByTestId("model-command")).toHaveText(steps.AUTHORIZE.next.command);
   await expect(page.getByRole("button", { name: /授權/ })).toHaveCount(0);
-  expect(world.writes.map((item) => item.postDataJSON())).toEqual([{ profile_id: "mcp-12345678" }]);
+  expect(world.writes.map((item) => item.postDataJSON())).toEqual([{ profile_id: "mcp-12345678", confirmed_permission: "0" }]);
+});
+
+for (const [earlier, told] of [["3", "可用於 3 個專案"], ["ALL", "可用於所有專案"]]) {
+  test(`registering a model with an earlier permission (${earlier}) asks first`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const world: World = { step: "REGISTER", run: null, writes: [], earlier };
+    await open(page, world);
+    const card = page.getByTestId("model-card-tiny:1b");
+    await card.getByRole("button", { name: "註冊這次量測" }).click();
+    await expect(card.getByTestId("earlier-permission")).toContainText(told);
+    expect(world.writes).toHaveLength(0);
+    expect(await noSideScroll(page)).toBe(true);
+    await card.getByRole("button", { name: "註冊並恢復使用" }).click();
+    await expect(page.getByTestId("measurement")).toContainText("先前給同一個模型的授權仍然有效");
+    expect(world.writes.map((item) => item.postDataJSON())).toEqual([{ profile_id: "mcp-12345678", confirmed_permission: earlier }]);
+  });
+}
+
+test("folders without a result are named and not removed from here", async ({ page }) => {
+  await open(page, { step: "MEASURE", run: null, writes: [], unfinished: ["ollama-local--tiny_1b--20261224T010203Z"] });
+  const folders = page.getByTestId("unfinished-folders");
+  await folders.getByText("沒有完成結果的資料夾：1 個").click();
+  await expect(folders).toContainText("ollama-local--tiny_1b--20261224T010203Z");
+  await expect(folders.getByRole("button")).toHaveCount(0);
 });
 
 test("an authorization is taken away after a question, also one that no card shows", async ({ page }) => {

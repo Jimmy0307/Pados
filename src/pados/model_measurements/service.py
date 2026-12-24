@@ -22,22 +22,21 @@ from typing import Any
 
 import httpx
 
-from pados.cli.model import ModelCommandError, _authorized_projects, _missing_settings, register_report, revoke_model
+from pados.cli.model import ModelCommandError, _missing_settings, register_report, revoke_model
 from pados.cli.model_measure import MEASURE_SECONDS, measurement_target, provider_entry
-from pados.compute_node.device_registry import load_registry, registry_path
 from pados.compute_node.line_stream import CancelToken
 from pados.config import Settings
 from pados.connectivity.storage import StoreLockTimeout, atomic_write_json, read_json, store_lock
 from pados.local_intelligence.benchmark import BenchmarkRefused
 from pados.local_intelligence.catalog_store import CatalogStoreError
-from pados.local_intelligence.measurement import MeasurementTarget, directory_name, measure
+from pados.local_intelligence.measurement import REPORT_FILE, MeasurementTarget, directory_name, measure
 from pados.local_intelligence.profile_builder import EvidenceRefused
 from pados.logging_config import get_logger
-from pados.model_measurements.ollama_store import models_folder
+from pados.model_measurements.ollama_store import with_folder
 from pados.operability.background import Began, started_in_background
 from pados.providers.setup import SetupError
 from pados.runtime_plane.capacity import exclusive_session_active, reservation_book
-from pados.runtime_plane.models import MEASURE, REGISTER, measurements_dir, reports
+from pados.runtime_plane.models import MEASURE, REGISTER, earlier_permission, measurements_dir, reports
 from pados.runtime_plane.reservations import EXCLUSIVE_ACTIVE, QUEUE_FULL, QUEUE_TIMEOUT, Demand, ReservationRefused
 
 SCHEMA = "pados.model-measurement-run.v1"
@@ -45,6 +44,8 @@ RUNNING, DONE, CANCELLED, FAILED, INTERRUPTED = "RUNNING", "DONE", "CANCELLED", 
 PHASES = ("latency", "quality", "context", "determinism", "concurrency", "timeout", "reload")
 READ_ATTEMPTS = 5
 WAIT_SECONDS = 0.5  # the GPU is free now or the person is told; a measurement never waits in the queue
+MAX_NAMED = 20
+_FOLDER = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,39}--[A-Za-z0-9_.-]{1,80}--\d{8}T\d{6}Z$")  # what ``directory_name`` makes
 _CODE = re.compile(r"^[A-Z][A-Z0-9_]{2,79}$")
 _LOG = get_logger("pados.model_measurements")
 Rows = Callable[[], list[dict[str, Any]]]
@@ -96,7 +97,7 @@ class ModelMeasurements:
         if found is None:
             return None
         state = INTERRUPTED if found["state"] == RUNNING and not self._working() else found["state"]
-        return {**{key: value for key, value in found.items() if key != "schema"}, "state": state,
+        return {**{key: value for key, value in found.items() if key not in {"schema", "folder"}}, "state": state,
                 "stopping": state == RUNNING and self._flag.exists()}
 
     def _working(self) -> bool:
@@ -111,6 +112,29 @@ class ModelMeasurements:
         atomic_write_json(self._record, made)
         return made
 
+    def unfinished(self) -> list[str]:
+        """Folders without a result, newest names last. Only names: a measurement at the terminal may still write into one,
+        and one that failed keeps its evidence, so a person decides about them."""
+        found = self._load()
+        now = found.get("folder") if found is not None and found["state"] == RUNNING and self._working() else None
+        try:
+            return sorted(item.name for item in measurements_dir(self.settings).iterdir()
+                          if item.name != now and _FOLDER.fullmatch(item.name) and item.is_dir()
+                          and not (item / REPORT_FILE).exists())[-MAX_NAMED:]
+        except OSError:
+            return []
+
+    def _remove_rest(self) -> None:
+        """Remove the folder of a measurement from this page whose program ended. Called with the own lock held, so no
+        such measurement runs; the record names the folder it made. Every other folder stays."""
+        found = self._load()
+        name = found.get("folder") if found is not None and found["state"] == RUNNING else None
+        if not isinstance(name, str) or not _FOLDER.fullmatch(name):
+            return
+        rest = measurements_dir(self.settings) / name
+        if rest.is_dir() and not rest.is_symlink() and not rest.is_junction() and not (rest / REPORT_FILE).exists():
+            shutil.rmtree(rest, ignore_errors=True)
+
     # -- measuring -----------------------------------------------------------------------------------------------------
     def _target(self, provider_id: str, model: str) -> MeasurementTarget:
         row = next((item for item in self._rows() if (item["provider_id"], item["model"]) == (provider_id, model)), None)
@@ -119,7 +143,7 @@ class ModelMeasurements:
         if row["next"]["step"] != MEASURE:
             raise MeasurementRefused("MODEL_NEEDS_NO_MEASUREMENT")
         item = provider_entry(self.settings, provider_id)
-        return measurement_target(item, model, models_folder(model) if item.kind == "ollama" else None)
+        return measurement_target(item, model, None)
 
     def start(self, provider_id: str, model: str) -> dict[str, Any]:
         """Begin in the background; answers when it has begun or was refused."""
@@ -144,11 +168,13 @@ class ModelMeasurements:
             with store_lock(self._own, timeout=1.0), \
                     reservation_book(self.settings).reserve(demand, CancelToken(), wait_seconds=WAIT_SECONDS):
                 self._flag.unlink(missing_ok=True)
+                self._remove_rest()
+                out = measurements_dir(self.settings) / directory_name(provider_id, target.model)
                 record = self._write({"schema": SCHEMA, "provider_id": provider_id, "model": target.model, "state": RUNNING,
                                       "phase": None, "phases_done": 0, "phases": len(PHASES), "answers": 0, "code": None,
-                                      "profile_id": None, "started_at": _now()})
+                                      "profile_id": None, "started_at": _now(), "folder": out.name})
                 began(self.last() or record)
-                self._finish(record, target, measurements_dir(self.settings) / directory_name(provider_id, target.model))
+                self._finish(record, target, out)
         except StoreLockTimeout:
             raise MeasurementRefused("MEASUREMENT_ALREADY_RUNNING") from None
         except ReservationRefused as exc:
@@ -177,7 +203,7 @@ class ModelMeasurements:
 
         end: dict[str, Any]
         try:
-            profile, _ = measure(target, out, log=log, checkpoint=checkpoint)
+            profile, _ = measure(with_folder(target), out, log=log, checkpoint=checkpoint)
             end = {"state": DONE, "profile_id": profile.profile_id, "phase": None, "phases_done": len(PHASES)}
         except Stopped:
             shutil.rmtree(out, ignore_errors=True)  # half a measurement is of no use to anybody
@@ -200,23 +226,25 @@ class ModelMeasurements:
         return {**found, "stopping": True}
 
     # -- registering and revoking --------------------------------------------------------------------------------------
-    def register(self, profile_id: str) -> dict[str, Any]:
-        """Record the finished measurement that the page offers. An authorization of exactly this model from before still
-        holds, and the answer says for how many projects; none is made here."""
+    def register(self, profile_id: str, confirmed_permission: str = "0") -> dict[str, Any]:
+        """Record the finished measurement that the page offers. None is authorized here, but an authorization of exactly
+        this model from before takes effect again. ``confirmed_permission`` is what the person was told about it; without
+        the right word nothing is recorded."""
         row = next((item for item in self._rows() if item["next"].get("profile_id") == profile_id
                     and item["next"]["step"] == REGISTER), None)
         if row is None:
             raise MeasurementRefused("MEASUREMENT_NOT_FOUND", 404)
         report = next(item for item in reports(self.settings) if item["profile_id"] == profile_id)
         try:
+            permission = earlier_permission(self.settings, report["model_ref"])
+            if permission != confirmed_permission:
+                raise MeasurementRefused("EARLIER_PERMISSION_NOT_CONFIRMED")
             profile = register_report(self.settings, Path(report["path"]).expanduser(), profile_id)
-            ref = profile.artifact.model_ref
-            kept = _authorized_projects(load_registry(registry_path(self.settings)), ref)
         except (ModelCommandError, CatalogStoreError) as exc:
             raise MeasurementRefused(_code(exc)) from None
         except (OSError, ValueError):
             raise MeasurementRefused("MODEL_DOCUMENT_INVALID") from None
-        return {"model_ref": ref, "authorized_projects": len(kept), "add_to_env": _missing_settings(self.settings)}
+        return {"model_ref": profile.artifact.model_ref, "earlier_permission": permission, "add_to_env": _missing_settings(self.settings)}
 
     def revoke(self, model_ref: str) -> dict[str, Any]:
         """Take the model out of every registration. The next call is refused; a call that already runs goes on."""

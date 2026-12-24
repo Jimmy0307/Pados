@@ -9,6 +9,7 @@ from typing import Annotated, Any
 
 import typer
 
+from pados.config import get_settings
 from pados.connectivity.storage import atomic_write_json
 from pados.exclusive_inference.config import ExclusiveConfig, ExclusiveError, load_config
 from pados.exclusive_inference.control import StateStore, owner_alive
@@ -16,8 +17,12 @@ from pados.exclusive_inference.evaluate import evaluate, llama_server_call, olla
 from pados.exclusive_inference.live import LARGE, SMALL, config_file, evaluation_file, session_store
 from pados.exclusive_inference.model_files import manifest_digest, model_parts
 from pados.exclusive_inference.session import ExclusiveSession, measure, plan, recover
+from pados.runtime_plane.capacity import measurement_running, session_claim
 
 exclusive_app = typer.Typer(no_args_is_help=True, help="Exclusive Inference Mode for one large local model.")
+_MEANINGS = {"MEASUREMENT_HOLDS_GPU": (
+    "A model is being measured and holds the GPU alone. It is not stopped. Wait until it ends, or cancel it, then try again.",
+    "目前正在量測模型並獨占 GPU，系統不會中止它。請等它結束或先取消量測，然後再試。")}
 ConfigOption = Annotated[Path | None, typer.Option(
     "--config", help="Exclusive inference configuration (JSON). Default: exclusive-inference/config.json in PADOS_HOME.")]
 
@@ -36,6 +41,8 @@ def _show(document: dict[str, Any]) -> None:
 
 def _refuse(exc: ExclusiveError) -> typer.Exit:
     typer.echo(f"REFUSED {exc.code}", err=True)
+    for line in _MEANINGS.get(exc.code, ()):
+        typer.echo(line, err=True)
     return typer.Exit(1)
 
 
@@ -43,7 +50,7 @@ def _refuse(exc: ExclusiveError) -> typer.Exit:
 def exclusive_plan(config: ConfigOption = None) -> None:
     """Show what would be paused and whether the model can start. Changes nothing."""
     try:
-        _show(plan(_config(config), _store()).as_dict())
+        _show(plan(_config(config), _store(), measuring=measurement_running(get_settings())).as_dict())
     except ExclusiveError as exc:
         raise _refuse(exc) from None
 
@@ -70,7 +77,8 @@ def exclusive_run(
 ) -> None:
     """Pause the approved programs, run the model until Ctrl+C, then put everything back."""
     try:
-        session = ExclusiveSession(_config(config), _store(), approved_plan_id=approve)
+        session = ExclusiveSession(_config(config), _store(), approved_plan_id=approve,
+                                   claim=session_claim(get_settings()))
         with session as running:
             session.receipt["measurement"] = measure(running)
             if evaluation is not None:

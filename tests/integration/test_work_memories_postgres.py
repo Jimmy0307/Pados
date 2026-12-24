@@ -5,19 +5,20 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.orm import Session
 
 from pados.enterprise.classification import DataClassification
 from pados.memory import service
 from pados.memory.packet import assemble_context_packet
 from pados.memory.related import NOTHING, Related, lending, related_to
-from pados.memory.retrieval import RetrievalRequest
+from pados.memory.retrieval import RetrievalRequest, retrieve_with_budget, search_memory
 from pados.memory.task_query import fitting_memory_ids
 from pados.memory_desk.indexer import MemoryIndexer
 from pados.memory_desk.meaning import _related, ask, unread_projects
@@ -90,6 +91,18 @@ def test_a_memory_found_by_words_stays_and_one_found_twice_comes_first(session: 
     found = WorkMemories(scope, lambda: model).find(project, ASKED)
     ranked = fitting_memory_ids(session, project, ASKED, 12, found)
     assert ranked[0] == both and set(ranked) == {both, words, meaning}
+
+
+@pytest.mark.parametrize(("by_words", "by_meaning"), [("A place", "Z place"), ("Z place", "A place")])
+def test_the_best_match_by_words_keeps_the_only_place_whatever_the_titles_are(
+        session: Session, project: str, by_words: str, by_meaning: str) -> None:
+    words = remember(session, project, by_words, "Zanzibar restore runs at ten.")
+    meaning = remember(session, project, by_meaning, "Something else that is near.")
+    request = RetrievalRequest(project_id=project, query="zanzibar restore", purpose="worker-job", max_tokens=2400, related=(meaning,))
+    ranked = search_memory(session, request)
+    assert [item.memory_id for item in ranked] == [words, meaning]
+    one = retrieve_with_budget(session, replace(request, max_tokens=800 + ranked[0].estimated_tokens))
+    assert [item.memory_id for item in one.selected] == [words]
 
 
 @pytest.mark.parametrize("model", [None, Model("MODEL_DIR_MISSING")])
@@ -186,3 +199,44 @@ def test_a_model_that_fails_is_reported_and_tried_again_later(session: Session, 
     remember(session, project, "Nightly backup", "Runs at ten.")
     assert MemoryIndexer(scope, Failing()).look_once() == "LOCAL_MODEL_MEMORY_LOW"
     assert project in unread_projects(session, "test-related")
+
+
+def test_nothing_is_hashed_while_nothing_changes(session: Session, project: str, scope: Scope) -> None:
+    """The look every few seconds: a changed text loses its vector (a trigger), so a missing vector says enough."""
+    remember(session, project, "Nightly backup", "Runs at ten.")
+    model, asked = Model(), []
+    _read(scope, model)
+    read = model.read
+
+    def note(_c: Any, _cursor: Any, statement: str, *_more: Any) -> None:
+        asked.append(statement)
+
+    connection = session.connection()
+    event.listen(connection, "before_cursor_execute", note)
+    try:
+        _read(scope, model)
+    finally:
+        event.remove(connection, "before_cursor_execute", note)
+    looks = [item for item in asked if "memory_records" in item]
+    assert looks and not [item for item in asked if "sha256" in item] and model.read == read
+
+
+def test_a_project_that_fails_neither_stops_nor_slows_the_others(session: Session, project: str, scope: Scope, tmp_path: Path) -> None:
+    class Picky(Model):
+        def embed(self, texts: Any) -> list[tuple[float, ...]]:
+            if any("poison" in item for item in texts):
+                raise ToolError("ENGINE_FAILED")
+            return super().embed(texts)
+
+    others = sorted([project, _project(session, tmp_path / "b"), _project(session, tmp_path / "c")])
+    for number, item in enumerate(others):
+        remember(session, item, "poison" if number == 0 else "Nightly backup", "Runs.")
+    model, now = Picky(), [0.0]
+    indexer = MemoryIndexer(scope, model, clock=lambda: now[0])
+    assert indexer.look_once() == "ENGINE_FAILED"
+    assert set(unread_projects(session, model.model)) & set(others) == {others[0]}
+    later = remember(session, others[2], "Backup two", "Runs.")
+    assert indexer.look_once() is None  # the failing one waits for its own turn; the new memory does not
+    assert others[2] not in unread_projects(session, model.model) and later
+    now[0] += 1000
+    assert indexer.look_once() == "ENGINE_FAILED"

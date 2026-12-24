@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from pados.compute_node.device_registry import load_registry, registry_path
 from pados.config import Settings
 from pados.local_intelligence.benchmark import normalize_digest
 from pados.local_intelligence.declared_identity import DECLARED_FAMILIES, identity_basis
@@ -35,11 +36,30 @@ def reports(settings: Settings) -> list[dict[str, Any]]:
                 continue
             artifact = document["profile"]["artifact"]
             found.append({"path": _shown_path(path), "profile_id": str(document["profile_id"]), "built_at": document["built_at"],
+                          "model_ref": f"{artifact['runtime_family']}/{artifact['artifact_ref']}@{artifact['manifest_digest']}",
                           "kind": artifact["runtime_family"], "digest": artifact["manifest_digest"],
                           "runtime_version": document["profile"]["binding"]["runtime_version"]})
         except (OSError, ValueError, KeyError, TypeError):
             continue  # an unfinished or foreign directory is not a measurement
     return found
+
+
+def earlier_permission(settings: Settings, model_ref: str) -> str:
+    """For how many projects exactly this model is authorized already: a number, or ``ALL``. Such a permission takes effect
+    again with the registration. Raises ``OSError`` or ``ValueError`` for a file that cannot be read."""
+    projects = {project for node in load_registry(registry_path(settings)).nodes
+                if node.authorized and model_ref in node.allowed_models for project in node.project_ids}
+    return "ALL" if "*" in projects else str(len(projects))
+
+
+def _with_permission(settings: Settings, step: dict[str, Any], measured: list[dict[str, Any]]) -> dict[str, Any]:
+    if step["step"] != REGISTER:
+        return step
+    ref = next(item["model_ref"] for item in measured if item["profile_id"] == step["profile_id"])
+    try:
+        return {**step, "earlier_permission": earlier_permission(settings, ref)}
+    except (OSError, ValueError):
+        return {**step, "earlier_permission": None}  # unknown; registering is then refused
 
 
 def _shown_path(path: Path) -> str:
@@ -83,6 +103,6 @@ def model_rows(settings: Settings, views: list[dict[str, Any]]) -> list[dict[str
     measured = reports(settings)
     return [{**row, "provider_id": view["provider_id"], "provider_kind": view["kind"], "provider_name": view["display_name"],
              "identity": identity_basis(view["kind"]), "checked_at": view["checked_at"],
-             "next": next_step(view["provider_id"], view["kind"], view["reachability"].get("runtime_version"), row,
-                               measured)}
+             "next": _with_permission(settings, next_step(
+                 view["provider_id"], view["kind"], view["reachability"].get("runtime_version"), row, measured), measured)}
             for view in views if view["enabled"] and view["kind"] != "enterprise_gateway" for row in view["models"]]

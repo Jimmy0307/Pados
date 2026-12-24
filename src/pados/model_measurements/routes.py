@@ -31,6 +31,8 @@ class MeasurementStart(_Body):
 
 class RegistrationStart(_Body):
     profile_id: str = Field(pattern=r"^mcp-[0-9a-f]{8,64}$")
+    # The earlier permission the person was shown and confirmed: for how many projects this model may be used again.
+    confirmed_permission: str = Field(default="0", pattern=r"^(0|[1-9][0-9]{0,5}|ALL)$")
 
 
 class Revocation(_Body):
@@ -48,7 +50,7 @@ def register_measurement_routes(app: FastAPI, desk: ModelMeasurements, *, contro
 
     @app.get(ROOT)
     def model_measurement(_: ControlAuth) -> object:
-        return run(lambda: {"measurement": desk.last()})
+        return run(lambda: {"measurement": desk.last(), "unfinished_folders": desk.unfinished()})
 
     @app.post(ROOT)
     def model_measurement_start(payload: MeasurementStart, _: ControlAuth) -> object:
@@ -60,7 +62,7 @@ def register_measurement_routes(app: FastAPI, desk: ModelMeasurements, *, contro
 
     @app.post(ROOT + "/register")
     def model_measurement_register(payload: RegistrationStart, _: ControlAuth) -> object:
-        return run(lambda: {"registered": desk.register(payload.profile_id)})
+        return run(lambda: {"registered": desk.register(payload.profile_id, payload.confirmed_permission)})
 
     @app.post("/control/models/revoke")
     def model_authorization_revoke(payload: Revocation, _: ControlAuth) -> object:

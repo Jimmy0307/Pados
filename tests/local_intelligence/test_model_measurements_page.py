@@ -3,10 +3,12 @@
 """Measure, register and revoke from the Models page: the real benchmark against a SIMULATED Ollama over real HTTP."""
 from __future__ import annotations
 
+import shutil
 import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -16,6 +18,7 @@ from fastapi.testclient import TestClient
 from pados.cli.model import ModelCommandError, authorize_model
 from pados.compute_node.line_stream import CancelToken
 from pados.connectivity.storage import atomic_write_json, read_json, store_lock
+from pados.model_measurements import ollama_store
 from pados.model_measurements import service as module
 from pados.model_measurements.ollama_store import models_folder
 from pados.model_measurements.routes import ROOT, register_measurement_routes
@@ -91,7 +94,7 @@ def test_a_measurement_runs_registers_and_never_authorizes(page: Page) -> None:
     registered = page.post("/register", {"profile_id": done["profile_id"]})
     assert registered.status_code == 200, registered.text
     answer = registered.json()["registered"]
-    assert answer["model_ref"].startswith("ollama/qwen3:8b@sha256:") and answer["authorized_projects"] == 0
+    assert answer["model_ref"].startswith("ollama/qwen3:8b@sha256:") and answer["earlier_permission"] == "0"
     assert Path(page.settings.model_catalog_path).exists() and not nodes.exists()  # registered is not authorized
 
 
@@ -104,8 +107,35 @@ def test_an_existing_authorization_file_is_not_touched_by_measuring_and_register
     before = nodes.read_bytes()
     page.post(body=BODY)
     page.until("DONE")
-    again = page.post("/register", {"profile_id": first}).json()["registered"]
-    assert nodes.read_bytes() == before and again["authorized_projects"] == 1  # it still holds, and the page is told
+    catalog = Path(page.settings.model_catalog_path)
+    catalog.write_bytes(catalog.read_bytes().replace(b"\r\n", b"\n") + b"\n")  # to see that a refusal writes nothing
+    kept = catalog.read_bytes()
+    assert page.rows()[0]["next"]["earlier_permission"] == "1"
+    for unasked in ({"profile_id": first}, {"profile_id": first, "confirmed_permission": "2"}):
+        refused = page.post("/register", unasked)
+        assert (refused.status_code, refused.json()["detail"]) == (409, "EARLIER_PERMISSION_NOT_CONFIRMED")
+        assert catalog.read_bytes() == kept
+    again = page.post("/register", {"profile_id": first, "confirmed_permission": "1"}).json()["registered"]
+    assert nodes.read_bytes() == before and again["earlier_permission"] == "1"  # it still holds, and the page is told
+
+
+def test_an_earlier_permission_for_every_project_and_an_unreadable_file_are_told(page: Page) -> None:
+    page.post(body=BODY)
+    first = page.until("DONE")["profile_id"]
+    assert page.rows()[0]["next"]["earlier_permission"] == "0"
+    ref = page.post("/register", {"profile_id": first}).json()["registered"]["model_ref"]
+    node = authorize_model(page.settings, ref, (PROJECT,))
+    nodes = Path(page.settings.compute_nodes_config)
+    nodes.write_text(nodes.read_text(encoding="utf-8").replace(node.project_ids[0], "*"), encoding="utf-8")
+    assert page.rows()[0]["next"]["earlier_permission"] == "ALL"
+    assert page.post("/register", {"profile_id": first, "confirmed_permission": "1"}).status_code == 409
+    assert page.post("/register", {"profile_id": first, "confirmed_permission": "ALL"}).status_code == 200
+    nodes.write_text("{", encoding="utf-8")
+    catalog = Path(page.settings.model_catalog_path).read_bytes()
+    assert page.rows()[0]["next"]["earlier_permission"] is None
+    assert page.post("/register", {"profile_id": first}).json()["detail"] == "MODEL_DOCUMENT_INVALID"
+    assert Path(page.settings.model_catalog_path).read_bytes() == catalog
+    assert page.post("/register", {"profile_id": first, "confirmed_permission": "yes"}).status_code == 422
 
 
 def test_no_route_authorizes(page: Page) -> None:
@@ -159,7 +189,7 @@ def test_one_at_a_time_alone_on_the_gpu_and_cancelled(page: Page, monkeypatch: p
 
 def test_a_failed_measurement_names_its_reason_and_no_path(page: Page, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OLLAMA_MODELS", str(tmp_path / "elsewhere"))
-    monkeypatch.setattr(module, "models_folder", lambda model: None)
+    monkeypatch.setattr(ollama_store, "running_folders", lambda: iter(()))
     page.post(body=BODY)
     failed = page.until("FAILED", "DONE")
     assert (failed["state"], failed["code"]) == ("FAILED", "MODEL_STORE_NOT_FOUND") and tmp_path.name not in str(failed)
@@ -172,14 +202,20 @@ def test_a_failed_measurement_names_its_reason_and_no_path(page: Page, tmp_path:
     assert again["code"] == "MEASUREMENT_FAILED" and tmp_path.name not in str(again)
 
 
-def test_the_folder_of_the_running_ollama_is_used_only_when_the_usual_one_has_not_the_model(
+def test_the_folder_is_the_one_whose_manifest_has_the_digest_that_ollama_reports(
         page: Page, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    store, empty = tmp_path / "models", tmp_path / "empty"
-    assert models_folder("qwen3:8b", lambda: iter([empty])) is None  # OLLAMA_MODELS of PADOS itself names it
-    monkeypatch.setenv("OLLAMA_MODELS", str(empty))
-    assert models_folder("qwen3:8b", lambda: iter([empty, store])) == store
-    assert models_folder("absent:1b", lambda: iter([store])) is None and models_folder("../x", lambda: iter([store])) is None
-    monkeypatch.setattr(module, "models_folder", lambda model: store)
+    store, empty, old = tmp_path / "models", tmp_path / "empty", tmp_path / "old"
+    digest = f"sha256:{page.runtime.digest_hex}"
+    shutil.copytree(store, old)  # the same model name from an earlier time, in another folder
+    for manifest in [item for item in old.rglob("*") if item.is_file() and "manifests" in item.parts[len(old.parts)]]:
+        manifest.write_bytes(manifest.read_bytes() + b" ")
+    assert models_folder("qwen3:8b", digest, lambda: iter([old])) is None  # OLLAMA_MODELS of PADOS itself has it
+    monkeypatch.setenv("OLLAMA_MODELS", str(old))
+    assert models_folder("qwen3:8b", digest, lambda: iter([empty, old, store])) == store
+    assert models_folder("qwen3:8b", "sha256:" + "0" * 64, lambda: iter([old, store])) is None
+    assert models_folder("absent:1b", digest, lambda: iter([store])) is None
+    assert models_folder("../x", digest, lambda: iter([store])) is None
+    monkeypatch.setattr(ollama_store, "running_folders", lambda: iter([old, store]))
     page.post(body=BODY)
     assert page.until("DONE", "FAILED")["state"] == "DONE"
 
@@ -193,6 +229,70 @@ def test_a_measurement_whose_server_ended_is_interrupted_and_can_start_again(pag
         assert page.last()["state"] == "RUNNING"
     assert page.last()["state"] == "INTERRUPTED"
     assert page.post("/cancel").json()["detail"] == "MEASUREMENT_NOT_RUNNING"
+
+
+def test_only_a_folder_of_this_computer_is_taken_from_a_running_ollama(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    named = ["\\\\server\\share", "//server/share", "\\\\?\\C:\\x", "\\\\.\\C:\\x", "/\\server\\share", "\\??\\C:\\x",
+             "relative/folder", "C:x", "", "a\0b", str(tmp_path)]
+    running = [SimpleNamespace(info={"name": "ollama.exe"}, environ=lambda value=value: {"OLLAMA_MODELS": value}) for value in named]
+    other = SimpleNamespace(info={"name": "notes.exe"}, environ=lambda: pytest.fail("another program's settings were read"))
+    monkeypatch.setattr(ollama_store.psutil, "process_iter", lambda _names: iter([other, *running]))
+    touched: list[str] = []
+    with monkeypatch.context() as patch:
+        for name in ("is_file", "exists", "stat", "resolve"):  # looking at such an address already signs in to it
+            patch.setattr(Path, name, lambda item, *_a, **_k: touched.append(str(item)))
+        found = list(ollama_store.running_folders())
+    assert found == [Path(str(tmp_path))] and touched == []
+
+
+def _broken_off(page: Page, folder: str) -> None:
+    record = Path(page.settings.providers_setup_path).resolve().parent / "model-measurement.json"
+    atomic_write_json(record, {**read_json(record), "state": "RUNNING", "folder": folder})
+
+
+def test_only_the_part_folder_of_the_broken_off_measurement_is_removed(page: Page, tmp_path: Path) -> None:
+    root = measurements_dir(page.settings)
+    page.post(body=BODY)
+    page.until("DONE")
+    (finished,) = [item.name for item in root.iterdir()]
+    assert "folder" not in page.last()
+    rest, foreign = "ollama-local--qwen3_8b--20261224T010203Z", "ollama-local--qwen3_8b--20261224T020304Z"
+    for name in (rest, foreign):
+        (root / name / "logs").mkdir(parents=True)
+    _broken_off(page, rest)
+    shown = page.client.get(ROOT).json()
+    assert shown["measurement"]["state"] == "INTERRUPTED" and shown["unfinished_folders"] == sorted([rest, foreign])
+    assert (root / rest).exists()  # looking removes nothing
+    page.runtime.version = "9.9.9"  # an update of the runtime: the model needs a new measurement
+    assert page.post(body=BODY).status_code == 200
+    page.until("DONE")
+    assert not (root / rest).exists() and (root / foreign).exists() and (root / finished).exists()
+    assert page.client.get(ROOT).json()["unfinished_folders"] == [foreign]
+
+
+@pytest.mark.parametrize("name", ["..", "../keep", "keep", "ollama-local--qwen3_8b--20261224T010203Z/..", "", None])
+def test_a_record_cannot_name_anything_else_for_removal(page: Page, name: str | None) -> None:
+    page.post(body=BODY)
+    page.until("DONE")
+    before = sorted(str(item) for item in tmp_tree(page))
+    keep = measurements_dir(page.settings).parent / "keep"
+    keep.mkdir()
+    _broken_off(page, name)  # type: ignore[arg-type]
+    page.desk._remove_rest()
+    assert keep.is_dir() and before == sorted(str(item) for item in tmp_tree(page) if item != keep)
+
+
+def test_a_finished_measurement_is_never_removed_as_a_rest(page: Page) -> None:
+    page.post(body=BODY)
+    page.until("DONE")
+    (finished,) = measurements_dir(page.settings).iterdir()
+    _broken_off(page, finished.name)  # the program ended between the result and the last line of the record
+    page.desk._remove_rest()
+    assert finished.is_dir()
+
+
+def tmp_tree(page: Page) -> list[Path]:
+    return [item for item in measurements_dir(page.settings).parent.rglob("*") if item.suffix not in {".lock"}]
 
 
 @pytest.mark.parametrize("profile_id", ["mcp-" + "0" * 64, "mcp-x", "C:/report.json", ""])

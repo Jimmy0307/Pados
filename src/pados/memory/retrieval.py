@@ -44,7 +44,8 @@ def _standing(item: MemoryCandidate) -> tuple[bool, bool, bool]:
 
 
 def _with_related(session: Session, request: RetrievalRequest, by_words: list[MemoryCandidate]) -> list[MemoryCandidate]:
-    """Both rankings by reciprocal rank fusion. The rows of ``related`` are read here, of this project only."""
+    """Both rankings by reciprocal rank fusion. The rows of ``related`` are read here, of this project only. The best of
+    each ranking has the same place value: then the memory that holds the words comes first, not the one whose title does."""
     known = {item.memory_id for item in by_words}
     more = freshness.refresh(session, search_rows.memory_rows_by_id(
         session, project_id=request.project_id, memory_types=request.allowed_memory_types,
@@ -53,7 +54,8 @@ def _with_related(session: Session, request: RetrievalRequest, by_words: list[Me
     for ranking in ([item.memory_id for item in by_words], request.related):
         for position, identity in enumerate(ranking, start=1):
             places[identity] = places.get(identity, 0.0) + 1 / (RRF_K + position)
-    return sorted([*by_words, *more], key=lambda item: (*_standing(item), -places[item.memory_id], item.title))
+    return sorted([*by_words, *more], key=lambda item: (
+        *_standing(item), -places[item.memory_id], item.memory_id not in known, item.title))
 
 
 def retrieve_with_budget(session: Session, request: RetrievalRequest) -> BudgetResult:

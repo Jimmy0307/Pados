@@ -27,13 +27,14 @@ export type Measurement = {
   provider_id: string; model: string; state: WorkState; stopping: boolean; phase: string | null; phases_done: number; phases: number;
   answers: number; code: string | null; profile_id: string | null; started_at: string; updated_at: string;
 };
-export type Registered = { model_ref: string; authorized_projects: number; add_to_env: string[] };
+/** ``earlier_permission``: for how many projects the model was authorized before, or ``ALL``. */
+export type Registered = { model_ref: string; earlier_permission: string; add_to_env: string[] };
 
-export const readMeasurement = (auth: ControlAuth, f?: Fetcher) => controlRequest<{ measurement: Measurement | null }>(MEASUREMENTS, auth, {}, f);
+export const readMeasurement = (auth: ControlAuth, f?: Fetcher) => controlRequest<{ measurement: Measurement | null; unfinished_folders?: string[] }>(MEASUREMENTS, auth, {}, f);
 export const startMeasurement = (auth: ControlAuth, providerId: string, model: string, f?: Fetcher) =>
   controlRequest<{ measurement: Measurement }>(MEASUREMENTS, auth, post({ provider_id: providerId, model }), f);
 export const cancelMeasurement = (auth: ControlAuth, f?: Fetcher) => controlRequest<{ measurement: Measurement }>(`${MEASUREMENTS}/cancel`, auth, post(), f);
-export const registerMeasurement = (auth: ControlAuth, profileId: string, f?: Fetcher) =>
-  controlRequest<{ registered: Registered }>(`${MEASUREMENTS}/register`, auth, post({ profile_id: profileId }), f);
+export const registerMeasurement = (auth: ControlAuth, profileId: string, confirmedPermission: string, f?: Fetcher) =>
+  controlRequest<{ registered: Registered }>(`${MEASUREMENTS}/register`, auth, post({ profile_id: profileId, confirmed_permission: confirmedPermission }), f);
 export const revokeModel = (auth: ControlAuth, modelRef: string, f?: Fetcher) =>
   controlRequest<{ revoked: { model_ref: string; registrations_changed: number } }>("/control/models/revoke", auth, post({ model_ref: modelRef }), f);

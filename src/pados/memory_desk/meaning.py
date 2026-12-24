@@ -72,10 +72,12 @@ def usable_related(session: Session, project_id: str, embedder: Embedder, vector
 
 
 def unread_projects(session: Session, model: str) -> list[str]:
-    """Projects with a memory text that this model has not read."""
+    """Projects with a memory text that this model has not read. It is asked every few seconds, so no text is hashed: a
+    trigger removes the vectors with every change of a text, and a missing vector says all."""
     return [str(row[0]) for row in session.execute(text(
-        f"SELECT DISTINCT m.project_id FROM memory_records m LEFT JOIN {_CURRENT} "
-        "WHERE e.memory_id IS NULL AND m.project_id IS NOT NULL"), {"m": model})]
+        "SELECT DISTINCT m.project_id FROM memory_records m LEFT JOIN memory_text_embeddings e "
+        "ON e.memory_id = m.id AND e.model = :m WHERE e.memory_id IS NULL AND m.project_id IS NOT NULL ORDER BY 1"),
+        {"m": model})]
 
 
 def joined(session: Session, project_id: str, words: Sequence[str], asked: Meaning) -> list[str]:

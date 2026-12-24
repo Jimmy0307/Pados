@@ -11,7 +11,10 @@
 - **Install the model for search by meaning on the Knowledge page:** it shows files, sources, licences, hashes and free space, and
   can be cancelled and continued. Control token only, like model downloads.
 - **Measure and register a local model, and take an authorization away, on the Models page.** One measurement at a time, only on a
-  free GPU, with progress and cancel. Authorizing stays a command of a person at a terminal; the page says why.
+  free GPU, with progress and cancel. Authorizing stays a command of a person at a terminal; the page says why. If exactly this
+  model was authorized before, the page says for how many projects and asks before it registers.
+- **Changed:** `pados exclusive run` is refused with `MEASUREMENT_HOLDS_GPU` while a model is being measured. The measurement goes on.
+- **Changed:** `pados model register` refuses a report whose catalog description does not follow from its measurement.
 - The capacity list and the coding programs show words instead of the server's codes and English reasons.
 - **Changed:** at most 8 requests to resume a run may wait at the same time; the next one is refused with
   `LOOP_CONTROL_IN_PROGRESS`.

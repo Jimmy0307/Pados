@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
@@ -89,7 +90,8 @@ def _check(found: Plan) -> dict[str, Any]:
 class Preflight:
     """The same check as ``pados exclusive plan``, on the configuration at its fixed place."""
 
-    def __init__(self) -> None:
+    def __init__(self, measuring: Callable[[], bool] = lambda: False) -> None:
+        self._measuring = measuring
         self._lock = threading.Lock()
         self._last: tuple[float, dict[str, Any]] | None = None
 
@@ -100,8 +102,7 @@ class Preflight:
                 self._last = (now, self._read())
             return self._last[1]
 
-    @staticmethod
-    def _read() -> dict[str, Any]:
+    def _read(self) -> dict[str, Any]:
         path = config_file()
         base: dict[str, Any] = {"config_file": shown_path(path), "code": None, "configuration": None, "check": None}
         try:
@@ -109,7 +110,7 @@ class Preflight:
         except ExclusiveError as exc:
             return {**base, "code": exc.code}
         runtime = config.runtime
-        return {**base, "check": _check(plan(config, session_store())), "configuration": {
+        return {**base, "check": _check(plan(config, session_store(), measuring=self._measuring())), "configuration": {
             "model": PureWindowsPath(runtime.model).name, "runtime": PureWindowsPath(runtime.executable).name,
             "context_tokens": runtime.context_tokens, "port": runtime.port, "allowlisted_programs": len(config.suspend),
             "unload_ollama": config.unload_ollama, "min_available_ram_mib": config.min_available_ram_mib,
