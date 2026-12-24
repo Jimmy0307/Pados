@@ -23,10 +23,13 @@ from pados.db import get_engine
 from pados.logging_config import get_logger
 from pados.loop import service as loop_service
 from pados.operability.stop_signal import RUN_CANCELLED, SERVER_STOPPING, watching
+from pados.step_driver.slots import Slots
 
 _LOG = get_logger("pados.step_driver")
 CHECK_SECONDS = 0.25
 CANCEL_WAIT_MS = 5000
+# Of the home computer, in this process. A pause that waits for its step has no place among the cancels.
+_HOME_CANCELS, _HOME_PAUSES = Slots(8), Slots(8)
 SessionFactory = Callable[[Any], Any]
 
 _ASKED = text("""
@@ -134,7 +137,15 @@ def _announced(engine: Engine, loop_id: str) -> Iterator[None]:
 
 
 def cancel_run(settings: Any, loop_id: str, *, session_factory: SessionFactory,
-               engine: Engine | None = None) -> dict[str, Any]:
-    """Stop what the run is doing now, then the existing governed cancel."""
-    with _engine(settings, engine) as chosen, _announced(chosen, loop_id), session_factory(settings) as session:
-        return loop_service.cancel_loop(session, loop_id)
+               engine: Engine | None = None, actor: str | None = None, slots: Slots = _HOME_CANCELS) -> dict[str, Any]:
+    """Stop what the run is doing now, then the existing governed cancel. ``slots``: those of the surface that asks."""
+    with (slots.one(loop_id), _engine(settings, engine) as chosen, _announced(chosen, loop_id),
+          session_factory(settings) as session):
+        return loop_service.cancel_loop(session, loop_id, actor=actor)
+
+
+def pause_run(settings: Any, loop_id: str, *, session_factory: SessionFactory, engine: Engine | None = None) -> dict[str, Any]:
+    """The existing governed pause. It waits until the step that runs now has ended."""
+    del engine  # the same call as ``cancel_run``; a pause needs no connection beside its session
+    with _HOME_PAUSES.one(loop_id), session_factory(settings) as session:
+        return loop_service.pause_loop(session, loop_id)

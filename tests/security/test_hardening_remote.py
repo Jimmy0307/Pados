@@ -455,7 +455,7 @@ def test_f05_wildcard_listener_fails_closed_on_every_remote_route() -> None:
     app = FastAPI()
     register_remote_routes(app, Settings(_env_file=None), service=None,
                            deployment=RemoteDeploymentCheck(True, NetworkModel.PRIVATE_OVERLAY_ONLY, (), "100.64.1.2"),
-                           nodes=lambda: {})
+                           nodes=lambda _projects: {})
 
     async def wildcard(scope, receive, send):  # type: ignore[no-untyped-def]
         scope = {**scope, "server": ("0.0.0.0", 8089)}

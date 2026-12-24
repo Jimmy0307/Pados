@@ -8,6 +8,7 @@ import { PlanSteps } from "./goal-plan";
 import { useT } from "./i18n";
 import { useFormatDate } from "./i18n/page-locale";
 import { pageHref } from "./page-links";
+import { PhoneQuote } from "./phone-quote";
 import { decide } from "./product-api";
 import { useLoad } from "./product-load";
 import { WhereItStarts } from "./where-it-starts";
@@ -70,6 +71,7 @@ function DecisionCard({ item, auth, onSessionLost, onOpenGoal, onReview, onRecov
       {item.where === "MEMORY_PAGE" && projectId && item.memory_id && <button className="control-button product-primary" type="button" onClick={() => onOpenMemory(projectId, item.memory_id ?? "")}>{t("decisions.answer")}</button>}
       {item.kind === "FACTORY" && textIn(item, "run_id") && <button className="control-button" type="button" onClick={() => onOpenFactory(textIn(item, "run_id"))}>{t("decisions.factoryRun")}</button>}
       {item.where === "RECOVERY" && <button className="control-button product-primary" type="button" onClick={onRecovery}>{t("decisions.recovery")}</button>}
+      {projectId && requestId && item.kind === "DRAFT" && <button className="control-button product-primary" type="button" onClick={() => onOpenRequest(projectId, requestId)}>{t("draft.complete")}</button>}
       {projectId && requestId && !goalId && item.kind === "APPROVAL" && <button className="control-button" type="button" onClick={() => onOpenRequest(projectId, requestId)}>{t("request.open")}</button>}
       {projectId && goalId && <button className="control-button" type="button" onClick={() => onOpenGoal(projectId, goalId)}>{t("monitor.openGoal")}</button>}
     </div>
@@ -80,9 +82,17 @@ function DecisionEvidence({ item }: { item: DecisionItem }): ReactElement | null
   const t = useT();
   if (item.kind === "PLAN") return <><PlanSteps steps={rowsIn<PlanStep>(item, "steps")} leftOut={rowsIn<LeftOut>(item, "left_out")} /><Request text={textIn(item, "request_text")} /></>;
   if (item.kind === "APPROVAL") return <><ScheduleNote item={item} /><p className="product-draft">{textIn(item, "summary")}</p><Request text={textIn(item, "request_text")} /></>;
+  if (item.kind === "DRAFT") return <><PhoneQuote actor={textIn(item, "written_by")} words={textIn(item, "request_text")} /><DraftTerms item={item} /></>;
   const facts = ["proposal", "verification_status", "status", "code", "reason", "goal", "task_id", "kind", "problem", "branch", "candidate_id", "candidate_digest", "loop_id", "detail"]
     .map((key) => [key, textIn(item, key)] as const).filter(([, value]) => value);
   return <dl className="work-facts">{facts.map(([key, value]) => <div key={key}><dt>{codeText(t, "fact", key)}</dt><dd>{key === "code" ? codeText(t, "cause", value) : value}</dd></div>)}</dl>;
+}
+
+function DraftTerms({ item }: { item: DecisionItem }): ReactElement {
+  const t = useT();
+  const date = useFormatDate();
+  const deadline = textIn(item, "deadline");
+  return <p className="control-muted">{t("draft.priority")}: {codeText(t, "remote.tasks.priority", textIn(item, "priority"))}{deadline && ` · ${t("draft.deadline")}: ${date(deadline)}`}</p>;
 }
 
 type AskedBy = { title: string; closes_at: string };

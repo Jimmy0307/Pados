@@ -7,16 +7,33 @@ trusted (missing, unparseable, naive or in the future) is reported stale, never 
 """
 from __future__ import annotations
 
+from collections.abc import Collection
 from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import ValidationError
 
 from pados.compute_node.receipts import ReceiptLedger
-from pados.compute_node.registry import NodeRegistry, load_probe
+from pados.compute_node.registry import NodeRegistration, NodeRegistry, load_probe
 
 
-def compute_node_visibility(config_path: str) -> dict[str, Any]:
+def _usable(registration: NodeRegistration, projects: Collection[str]) -> bool:
+    """Authorized, and registered for at least one of ``projects`` ("*" names no project of its own)."""
+    return registration.authorized and any(registration.admits_project(item) for item in projects if item != "*")
+
+
+def _descriptor(probe: dict[str, Any], registration: NodeRegistration, projects: Collection[str] | None) -> dict[str, Any]:
+    """What the node says about itself; for ``projects`` only the models and capabilities the owner allowed on it."""
+    found = probe.get("descriptor") or {}
+    if projects is None:
+        return dict(found)
+    allowed = {item.value for item in registration.allowed_capabilities}
+    return {**found, "capabilities": [item for item in found.get("capabilities", []) if item in allowed],
+            "models": [item for item in found.get("models", []) if item["model_id"] in registration.allowed_models]}
+
+
+def compute_node_visibility(config_path: str, *, projects: Collection[str] | None = None) -> dict[str, Any]:
+    """``projects``: only what these projects may use (a remote actor); None: every node (the home computer)."""
     if not config_path:
         return {"status": "COMPUTE_NODES_NOT_CONFIGURED", "nodes": [], "projection_only": True}
     try:
@@ -26,8 +43,10 @@ def compute_node_visibility(config_path: str) -> dict[str, Any]:
     ledger = ReceiptLedger(registry.state_dir)
     nodes = []
     for registration in registry.nodes:
+        if projects is not None and not _usable(registration, projects):
+            continue
         probe = load_probe(registry.state_dir, registration.node_id) or {}
-        descriptor = probe.get("descriptor") or {}
+        descriptor = _descriptor(probe, registration, projects)
         stale = _age(probe.get("probed_at")) > registry.probe_max_age_seconds
         last = ledger.latest(registration.node_id)
         nodes.append({

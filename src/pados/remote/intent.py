@@ -11,6 +11,7 @@ from enum import StrEnum
 from typing import Any
 
 from pados.execution.context import canonical_hash
+from pados.remote.phone_text import PhoneTextRefused, clean
 
 
 class RemoteIntentType(StrEnum):
@@ -227,13 +228,18 @@ def parse_client_intent(
     refs = payload.get("attachment_refs", [])
     if not isinstance(refs, list):
         raise RemoteIntentError("ATTACHMENT_REFS_NOT_LIST")
+    message = payload.get("human_message", "")
+    try:
+        message = clean(message) if isinstance(message, str) else message
+    except PhoneTextRefused as exc:
+        raise RemoteIntentError(str(exc)) from exc
     return RemoteIntentEnvelope(
         intent_id=payload.get("intent_id"),  # type: ignore[arg-type]
         project_id=payload.get("project_id"),  # type: ignore[arg-type]
         actor_id=actor_id,
         session_id=session_id,
         intent_type=intent_type,
-        human_message=payload.get("human_message", ""),
+        human_message=message,
         requested_capability=payload.get("requested_capability"),
         attachment_refs=tuple(refs),
         target_run_id=payload.get("target_run_id"),

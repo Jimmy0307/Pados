@@ -49,13 +49,13 @@ class NoControl:
         row = self.ports.run_summary(run_id)
         return bool(row and row.get("finished_at"))
 
-    def pause(self, run_id: str) -> bool:
+    def pause(self, run_id: str, actor_id: str) -> bool:
         return False
 
     def resume(self, run_id: str) -> bool:
         return False
 
-    def request_cancel(self, run_id: str) -> bool:
+    def request_cancel(self, run_id: str, actor_id: str) -> bool:
         return False
 
 
@@ -194,7 +194,7 @@ def build_slice(
         active,
         service=service,
         deployment=check_remote_deployment(active, remote_bind_host=bind_host),
-        nodes=lambda: {"status": "COMPUTE_NODES_NOT_CONFIGURED", "nodes": [], "model_endpoints_exposed": False},
+        nodes=lambda _projects: {"status": "COMPUTE_NODES_NOT_CONFIGURED", "nodes": [], "model_endpoints_exposed": False},
         allowed_origins=allowed_origins,
         budget=budget,
     )

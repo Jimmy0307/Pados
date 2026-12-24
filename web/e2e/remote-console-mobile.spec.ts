@@ -17,12 +17,12 @@ const attention = {
   failed: [], completed: [], projection: "PADOS_READ_MODEL_NOT_AUTHORITY",
 };
 const workMap = {
-  projects: ["proj-a"],
+  projects: ["proj-a"], project_names: { "proj-a": "Launch" },
   tasks: [{ request_id: "request-1", task_id: "task-1", project_id: "proj-a", original_intent: "Prepare launch memo",
-    classification: "INTERNAL", priority: "NORMAL", deadline: null, scope_version_ref: "scope:4", decomposition_status: "PENDING",
-    work_request_status: "PENDING_WORKER_ROUTER", created_at: "2026-10-05T00:00:00Z",
-    goals: [{ goal_id: "goal-1", title: "Prepare launch memo", objective: "Prepare launch memo", state: "PENDING", required_capabilities: [], dependencies: [] }],
-    assignments: [], artifacts: [], evidence: [], receipts: [] }],
+    classification: "INTERNAL", priority: "NORMAL", deadline: null, created_at: "2026-10-05T00:00:00Z", stage: "RUNNING",
+    work_kind: { id: "CHECK_LINKS", label: { en: "Check Markdown links", "zh-TW": "檢查 Markdown 連結" } }, run_id: "loop:r",
+    assignments: [{ job_id: "job-1", step: "Check the links", worker_id: "worker-7", worker_type: "DETERMINISTIC_TOOL", capability: "RUN_STATIC_ANALYSIS",
+      status: "RUNNING", error_code: null, queued_at: null, started_at: "2026-10-05T00:01:00Z", completed_at: null }], artifacts: [], receipts: [] }] as object[],
   runs: [], projection: "REBUILDABLE_PADOS_PROJECTION_NOT_AUTHORITY", semantic_authority: "PADOS_HOME_BASE",
 };
 let workMapTasks = [...workMap.tasks];
@@ -84,11 +84,8 @@ test("mobile remote console: sign in, attention, approve, send intent", async ({
         workMapTasks = [...workMapTasks, {
           request_id: "request-created-1", task_id: "task-created-1", project_id: String(body.project_id),
           original_intent: String(body.human_message), classification: "INTERNAL", priority: String(body.priority),
-          deadline: body.deadline as string, scope_version_ref: "scope:4", decomposition_status: "PENDING",
-          work_request_status: "PENDING_WORKER_ROUTER", created_at: "2026-10-05T00:00:00Z",
-          goals: [{ goal_id: "goal-created-1", title: String(body.human_message), objective: String(body.human_message),
-            state: "PENDING", required_capabilities: [], dependencies: [] }],
-          assignments: [], artifacts: [], evidence: [], receipts: [],
+          deadline: body.deadline as string, created_at: "2026-10-05T00:00:00Z", stage: "DRAFT", work_kind: null, run_id: null,
+          assignments: [], artifacts: [], receipts: [],
         }];
       }
       return route.fulfill({ json: { intent_id: "x", outcome: url.pathname.endsWith("/approve") ? "COMMITTED" : "SUBMITTED", ledger_entry_hash: "h" } });
@@ -115,18 +112,20 @@ test("mobile remote console: sign in, attention, approve, send intent", async ({
   await page.getByRole("navigation", { name: "PADOS 頁面" }).getByRole("button", { name: "心智圖" }).click();
   await page.getByRole("button", { name: "放大" }).click();
   await expect(page.getByText("110%", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "收合目標" }).click();
-  await expect(page.getByRole("button", { name: /目標 · PENDING/ })).toHaveCount(0);
-  await page.getByRole("button", { name: "展開目標" }).click();
-  await page.getByRole("button", { name: /原始任務.*Prepare launch memo/ }).click();
-  await expect(page.getByRole("complementary", { name: "工作詳細資料" })).toContainText("scope:4");
+  await page.getByRole("button", { name: "隱藏工作" }).click();
+  await expect(page.getByRole("list", { name: "這個任務的工作" })).toHaveCount(0);
+  await page.getByRole("button", { name: "顯示工作" }).click();
+  await page.getByRole("button", { name: /送出的任務.*Prepare launch memo/ }).click();
+  const detail = page.getByRole("complementary", { name: "工作詳細資料" });
+  for (const shown of ["Launch", "檢查 Markdown 連結", "Check the links", "本機工具", "worker-7"]) await expect(detail).toContainText(shown);
+  await expect(detail).not.toContainText("收據");  // nothing recorded, so no line that looks as if it had been read
   await page.getByRole("button", { name: "關閉詳細資料" }).click();
   const box = await page.getByRole("navigation", { name: "PADOS 頁面" }).boundingBox();
   expect(box && box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
 
   await page.getByRole("navigation", { name: "PADOS 頁面" }).getByRole("button", { name: "動作" }).click();
   await page.getByRole("button", { name: "核准", exact: true }).click();
-  await expect(page.getByRole("status")).toContainText("核准：COMMITTED");
+  await expect(page.getByRole("status")).toContainText("核准：結果已接受並記錄。");
   expect(posted.map((item) => item.url)).toEqual(["/remote/v1/sessions", "/remote/v1/approvals/appr-1/step-up",
     "/remote/v1/approvals/appr-1/step-up/c-1/verify", "/remote/v1/approvals/appr-1/approve"]);
   expect(presenceVerified).toBe(true);
@@ -138,12 +137,13 @@ test("mobile remote console: sign in, attention, approve, send intent", async ({
 
   await page.getByRole("navigation", { name: "PADOS 頁面" }).getByRole("button", { name: "任務" }).click();
   await page.getByLabel("專案").selectOption("proj-a");
-  await page.getByLabel("原始意圖").fill("summarise status");
+  await page.getByLabel("要做什麼？").fill("summarise status");
   await page.getByLabel("優先順序").selectOption("HIGH");
   await page.getByLabel("期限").fill("2026-10-06T09:30");
   await page.getByRole("button", { name: "建立任務" }).click();
-  await expect(page.getByRole("status")).toContainText("建立任務：SUBMITTED");
-  await expect(page.getByRole("region", { name: "任務" })).toContainText("summarise status");
+  await expect(page.getByRole("status")).toContainText("建立任務：已送出，在家中的電腦以草稿等待。");
+  await expect(page.getByRole("region", { name: "任務", exact: true })).toContainText("summarise status");
+  await expect(page.getByRole("region", { name: "任務", exact: true })).toContainText("草稿");
   const intent = posted[4].body as Record<string, unknown>;
   expect(Object.keys(intent).sort()).toEqual(["deadline", "human_message", "intent_id", "intent_type", "priority", "project_id"]);
   expect(intent.priority).toBe("HIGH");
@@ -197,11 +197,11 @@ test("refused task submission preserves the original intent for retry", async ({
   await page.getByRole("button", { name: "連線" }).click();
   await page.getByRole("navigation", { name: "PADOS 頁面" }).getByRole("button", { name: "任務" }).click();
   await page.getByLabel("專案").selectOption("proj-a");
-  await page.getByLabel("原始意圖").fill("retain this task if Home Base refuses it");
+  await page.getByLabel("要做什麼？").fill("retain this task if Home Base refuses it");
   await page.getByRole("button", { name: "建立任務" }).click();
 
   await expect(page.getByRole("status")).toContainText("建立任務：已拒絕：TASK_REFUSED");
-  await expect(page.getByLabel("原始意圖")).toHaveValue("retain this task if Home Base refuses it");
+  await expect(page.getByLabel("要做什麼？")).toHaveValue("retain this task if Home Base refuses it");
 });
 
 test("the access proof is not sent before the Home Base origin is confirmed", async ({ page }) => {

@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+### The Remote console on the phone
+
+- A task sent from the phone arrives as a **draft** in "Waiting for me". Choose the kind of work and its inputs in the Control Center:
+  that makes a normal request with its own approval. Before, such a task could never run. A draft can also be put aside.
+- The task view shows what is stored: the stage and the next step, jobs with their worker, file names with SHA-256, and
+  receipts. The fixed texts "not assigned" and "not recorded" are gone. Paths, commands and file contents are never sent.
+- New views **Jobs** and **Projects**, with pause and cancel for an actor with `may_control_jobs`. A run is continued only at
+  the home computer. Projects are shown by name.
+- An action whose answer was lost is said to be unknown; after the reconnect the console names the state of the Home Base. The
+  same task sent again makes no second one.
+- **Changed:** a remote actor now sees every task loop of its projects, also those started at the home computer. A result is
+  named by the title of its request.
+- **Changed:** for a project above INTERNAL no text reaches the phone: project name, sent words, titles, file names, notifications.
+  The level now and the level at the time of the work both count. Before, some of these were shown.
+- **Changed:** the `projects` list of a remote actor is the only opt-in for tasks from the phone; `project_workspaces` is optional.
+- An actor can have 20 open drafts in a project. Words from the phone are cleaned of invisible characters and shown as a quote that
+  names the actor, also in the approval. Cancel ends a step that is running. Refused pause and cancel requests are in the audit.
+- A second pause or cancel while the same one still waits for the run is refused at once, also in the Control Center.
+- **Changed:** `POST /remote/v1/jobs/{run_id}/pause` and `/cancel` now act on task loops; before, they were always refused.
+- **Changed:** `GET /remote/v1/nodes` lists only authorized nodes that the actor's projects may use.
+- Tasks sent before this version appear as drafts.
+
 ### Finding the way back, search in texts, whole projects
 
 - The open conversation, memory record and search are in the page address: reload, back and a link on the same computer bring

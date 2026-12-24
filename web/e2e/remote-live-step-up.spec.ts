@@ -35,9 +35,9 @@ test("live: mobile PWA approves a verified result with fresh step-up through the
   await expect(page.getByText("Home Base 在線／Remote 已連線")).toBeVisible();
 
   await page.getByRole("navigation", { name: "PADOS 頁面" }).getByRole("button", { name: "動作" }).click();
-  await expect(page.getByRole("region", { name: "動作" })).toContainText("Result for task:");
+  await expect(page.getByRole("region", { name: "動作" })).toContainText("尚未記錄到專案");
   await page.getByRole("button", { name: "核准", exact: true }).first().click();
-  await expect(page.getByRole("status")).toContainText("核准：COMMITTED", { timeout: 20_000 });
+  await expect(page.getByRole("status")).toContainText("核准：結果已接受並記錄。", { timeout: 20_000 });
   expect(dialogs[0]).toContain("核准（APPROVE）結果 candidate:");
   expect(decisions.filter((path) => path.startsWith("/remote/v1/"))).toEqual(expect.arrayContaining([
     "/remote/v1/sessions", expect.stringMatching(/\/step-up$/), expect.stringMatching(/\/verify$/),

@@ -102,6 +102,7 @@ def test_remote_task_intake_persists_canonical_envelope(monkeypatch: pytest.Monk
 
     monkeypatch.setattr(remote_live, "Session", _Session)
     monkeypatch.setattr(remote_live.control_service, "create_work_request", create_work_request)
+    monkeypatch.setattr(remote_live.remote_drafts, "admits", lambda *_args: True)
 
     class _Ports(remote_live.LiveRemotePorts):
         def _project_classification(self, _project_id: str) -> DataClassification:
@@ -183,6 +184,7 @@ def test_multilingual_task_intent_is_stored_without_truncation(monkeypatch: pyte
 
     monkeypatch.setattr(remote_live, "Session", _Session)
     monkeypatch.setattr(remote_live.control_service, "create_work_request", create_work_request)
+    monkeypatch.setattr(remote_live.remote_drafts, "admits", lambda *_args: True)
 
     class _Ports(remote_live.LiveRemotePorts):
         def _project_classification(self, _project_id: str) -> DataClassification:

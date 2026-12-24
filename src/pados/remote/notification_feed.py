@@ -20,6 +20,7 @@ _RUN_KINDS = {
     "WAITING_APPROVAL": NotificationKind.APPROVAL_REQUIRED,
     "FAILED": NotificationKind.JOB_FAILED,
     "COMPLETED": NotificationKind.JOB_COMPLETED,
+    "STOPPED": NotificationKind.JOB_STOPPED,
 }
 
 
@@ -29,7 +30,8 @@ def _time(value: object) -> str:
 
 def _from_runs(runs: Iterable[Mapping[str, Any]]) -> Iterable[Notification]:
     for run in runs:
-        kind = _RUN_KINDS.get(str(run.get("bucket")))
+        # A pause or a cancel is a person's own action, not news.
+        kind = _RUN_KINDS.get(str(run.get("bucket"))) if run.get("status") != "PAUSED" else None
         if kind is not None:
             yield Notification(kind, str(run["project_id"]), str(run["run_id"]), {"title": run.get("goal")},
                                _time(run.get("finished_at") or run.get("started_at")))

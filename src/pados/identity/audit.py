@@ -58,11 +58,16 @@ class EventType(StrEnum):
     SSO_SIGN_IN = "SSO_SIGN_IN"
     REMOTE_SIGN_IN = "REMOTE_SIGN_IN"
     REMOTE_SESSION_CREATED = "REMOTE_SESSION_CREATED"
+    REMOTE_JOB_CONTROL = "REMOTE_JOB_CONTROL"
     STEP_UP_REQUESTED = "STEP_UP_REQUESTED"
     STEP_UP_VERIFIED = "STEP_UP_VERIFIED"
     ENROLLMENT_STARTED = "ENROLLMENT_STARTED"
     ENROLLMENT_DESCRIBED = "ENROLLMENT_DESCRIBED"
     AUDIT_SPOOL_DAMAGED = "AUDIT_SPOOL_DAMAGED"
+
+
+# Refused after the sign-in: the actor is one of the configuration and not made up, so each has a count of its own.
+_SIGNED_IN = frozenset({EventType.REMOTE_JOB_CONTROL})
 
 
 class Outcome(StrEnum):
@@ -210,7 +215,7 @@ class IdentityAudit:
                  spool: Spool | None = None) -> None:
         self.spool = spool or Spool(store_directory)
         self._clock = clock or (lambda: datetime.now(UTC))
-        self._repeated: dict[tuple[str, str | None, str], _Repeated] = {}
+        self._repeated: dict[tuple[str, str | None, str, str | None], _Repeated] = {}
         self._lock = threading.Lock()
 
     def _dropped(self, events: Iterable[AuditEvent]) -> None:
@@ -248,7 +253,8 @@ class IdentityAudit:
 
     def refused(self, event: AuditEvent) -> None:
         """Record a refusal: the first at once, repetitions as one event per window. Never raises."""
-        now, key = self._clock(), (event.event_type.value, event.reason, event.surface)
+        now = self._clock()
+        key = (event.event_type.value, event.reason, event.surface, event.actor_id if event.event_type in _SIGNED_IN else None)
         event = replace(event, outcome=Outcome.REFUSED)
         with self._lock:
             known = self._repeated.get(key)
@@ -262,8 +268,9 @@ class IdentityAudit:
     @staticmethod
     def _summary(known: _Repeated | None) -> list[AuditEvent]:
         # Only what is common to all repetitions: the single subjects differ and may be made up by the caller.
+        named = known.event.actor_id if known is not None and known.event.event_type in _SIGNED_IN else None
         return [AuditEvent(known.event.event_type, Outcome.REFUSED, known.event.reason, surface=known.event.surface,
-                           occurrences=known.count)] if known is not None and known.count else []
+                           actor_id=named, occurrences=known.count)] if known is not None and known.count else []
 
     def settle(self, *, everything: bool = False) -> None:
         """Write the repetitions whose window is over (all of them when the server stops)."""

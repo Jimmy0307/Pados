@@ -33,8 +33,12 @@ def credential_file(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def in_process(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> Harness:
+def in_process(make_harness: Callable[..., Harness], monkeypatch: pytest.MonkeyPatch) -> Harness:
+    """The application without its background work: that thread would drive runs of whatever operational database is
+    configured, or warn that it can not reach one, on the standard error these tests compare exactly."""
     from pados.identity import cli as device_cli
+
+    harness = make_harness(PADOS_STEP_DRIVER_ENABLED="false", PADOS_SCHEDULES_ENABLED="false")
 
     monkeypatch.setattr(device_cli, "client_factory", lambda base: TestClient(harness.app, base_url=base))
     return harness
@@ -119,7 +123,7 @@ def test_disabled_identity_is_reported(make_harness: Callable[..., Harness], cre
                                        monkeypatch: pytest.MonkeyPatch) -> None:
     from pados.identity import cli as device_cli
 
-    harness = make_harness(enabled=False)
+    harness = make_harness(enabled=False, PADOS_STEP_DRIVER_ENABLED="false", PADOS_SCHEDULES_ENABLED="false")
     monkeypatch.setattr(device_cli, "client_factory", lambda base: TestClient(harness.app, base_url=base))
     code, _, err = _run("pair", "--token-file", str(credential_file))
     assert code == 1 and err.strip() == "IDENTITY_DISABLED"

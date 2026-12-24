@@ -229,3 +229,12 @@ def test_a_new_spool_file_and_a_new_batch_are_durable(tmp_path: Path, monkeypatc
     audit.granted(AuditEvent(EventType.PAIRING_CODE_CREATED))  # no new name, so nothing to flush but the file
     assert len(flushed) == 3
     assert len(audit.spool.batches()) == 1 and flushed[3:] == [("audit", 1)]
+
+
+def test_refused_controls_are_counted_for_each_signed_in_actor(tmp_path: Path, clock: Clock) -> None:
+    audit = IdentityAudit(tmp_path / "identity", clock=clock)
+    for actor in ("watcher", "guest", "watcher", "watcher", "guest"):
+        audit.refused(AuditEvent(EventType.REMOTE_JOB_CONTROL, reason="REMOTE_JOB_CONTROL_NOT_ALLOWED", actor_id=actor))
+    audit.settle(everything=True)
+    assert [(row["subject_id"], row["occurrences"]) for row in _rows(audit)] == [
+        ("watcher", 1), ("guest", 1), ("watcher", 2), ("guest", 1)]
