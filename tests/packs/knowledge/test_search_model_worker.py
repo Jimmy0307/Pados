@@ -63,11 +63,20 @@ def _worker(embedder: PinnedEmbedder) -> int | None:
     return backend.worker_pid if isinstance(backend, SubprocessModelBackend) else None
 
 
+def _state(pid: int) -> str:
+    """``ended`` also for a process that ended and whose new parent (the init of the system) has not collected it yet."""
+    try:
+        found = psutil.Process(pid).status()
+    except psutil.NoSuchProcess:
+        return "ended"
+    return "ended" if found == psutil.STATUS_ZOMBIE else found
+
+
 def _gone(pid: int, seconds: float = 10.0) -> bool:
     until = time.monotonic() + seconds
-    while psutil.pid_exists(pid) and time.monotonic() < until:
+    while _state(pid) != "ended" and time.monotonic() < until:
         time.sleep(0.05)
-    return not psutil.pid_exists(pid)
+    return _state(pid) == "ended"
 
 
 def test_one_worker_serves_every_question(make: Make) -> None:
@@ -164,7 +173,7 @@ def test_the_worker_ends_with_a_program_that_is_killed(tmp_path: Path) -> None:
         for process in [*[item for item in interpreter if item.pid not in tree], psutil.Process(parent.pid)]:
             if "test_search_model_worker" in " ".join(process.cmdline()):
                 process.kill()
-    assert all(_gone(item) for item in tree)
+    assert all(_gone(item) for item in tree), [_state(item) for item in tree]
 
 
 def test_the_product_never_computes_the_model_in_its_own_process() -> None:
