@@ -283,6 +283,7 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/task-goals",
     "/control/task-plans",
     "/control/work-requests",
+    "/control/work-requests/{request_id}/dismiss",  # puts a draft from the phone aside; narrows only
     "/control/work-requests/{request_id}/plan",  # asks for an approval; approves nothing
     "/control/work-requests/{request_id}/route",
     "/control/work-requests/{request_id}/start",  # needs an approval in force

@@ -161,6 +161,7 @@ export const productZhTW: Record<keyof typeof productEn, string> = {
   "error.APPROVAL_CONSUMED": "這個核准已被一次執行使用。請建立新的需求。",
   "error.APPROVAL_EXPIRED": "核准在執行開始前已過期。請建立新的需求。",
   "error.TASK_ENVELOPE_SCOPE_VERSION_UNAVAILABLE": "無法讀取專案的 ScopeVersion。請確認 proof 資料庫正在執行。",
+  "error.LOOP_CONTROL_IN_PROGRESS": "同樣的要求已在等待這個執行，或等待中的要求太多。請稍後再看。",
   "error.LOOP_TRANSITION_REFUSED": "目前的執行狀態不允許這個操作。",
   "error.WRITE_OUTCOME_UNKNOWN": "變更可能已套用，也可能沒有。請重新整理確認後再試。",
   "error.NETWORK_ERROR": "無法連線到 PADOS。pados serve 是否正在執行？",

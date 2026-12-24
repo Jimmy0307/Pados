@@ -93,19 +93,25 @@ class InMemoryRemotePorts:
                             "goal_id": goal.goal_id,
                             "title": goal.title,
                             "objective": goal.objective,
-                            "state": goal.state.value,
                             "required_capabilities": list(goal.required_capabilities),
                             "dependencies": list(goal.dependencies),
                         }
                         for goal in task.normalized_goals
                     ],
+                    # This stand-in keeps a sent task and nothing more, so that is what it reports.
+                    "stage": "DRAFT",
+                    "work_kind": None,
+                    "run_id": None,
                     "assignments": [],
                     "artifacts": [],
-                    "evidence": [],
                     "receipts": [],
                 }
             )
         return summaries
+
+    def projects(self, project_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        return {item: {"project_id": item, "name": f"Project {item}", "classification": DataClassification.INTERNAL.value}
+                for item in project_ids}
 
     def _present(self, pending: PendingDecision) -> str:
         payload = {

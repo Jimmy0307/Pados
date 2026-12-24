@@ -18,7 +18,8 @@ RECEIPT + VALIDATION + CAS = ACCEPTANCE
 | Submit intent | `POST /remote/v1/intents` | `RemoteIntentEnvelope` -> ledger -> existing work-request capture |
 | Needs-attention projection | `GET /remote/v1/attention`, `GET /remote/v1/mission-control` | product-loop durable read model (projection, not authority) |
 | Jobs | `GET /remote/v1/jobs`, `GET /remote/v1/jobs/{run_id}` | read model |
-| Pause / resume / cancel | `POST /remote/v1/jobs/{run_id}/{pause,resume,cancel}` | execution backend request; never changes semantic state |
+| Task view | `GET /remote/v1/work-map` | read model: each sent task with its stage, jobs, files (name and digest), receipts |
+| Pause / cancel | `POST /remote/v1/jobs/{run_id}/{pause,cancel}` | `may_control_jobs`, then the loop service under the row lock; never changes semantic state. `resume` is refused (`RESUME_UNSUPPORTED`) |
 | Pending approvals | `GET /remote/v1/approvals` | `control_approvals` pinned to candidate + ScopeVersion |
 | Server session | `POST /remote/v1/sessions` | server-issued handle (SHA-256 stored); binding context for step-up |
 | Step-up challenge | `POST /remote/v1/approvals/{ref}/step-up` | server-derived binding (actor, session, project, task, candidate + digest, action, classification, ScopeVersion) |
@@ -57,6 +58,11 @@ Remote mode is off unless `PADOS_REMOTE_CONFIG` points to a JSON file:
   "presence": {"rp_id": "pados.example.com", "origins": ["https://pados.example.com"]}
 }
 ```
+
+`project_workspaces` is optional: a project made in the Control Center is read from its registered folder. An entry here
+goes first. **The `projects` list of an actor is the only opt-in for tasks from the phone:** every project named there accepts
+them, so list only those the phone needs. The configuration is read when the server starts; restart it after a change.
+`may_control_jobs` lets the actor pause and cancel the runs of its projects.
 
 `presence` names the WebAuthn relying party (RP ID and the exact origins the browser may present).
 Without it, every approval and rejection fails closed (`APPROVAL_PRESENCE_NOT_CONFIGURED`).
@@ -165,24 +171,51 @@ state and refuses with:
 
 ## Job control
 
-An approved run of a goal (`loop:<id>`) can be paused while it is running and can be cancelled, by an actor with
-`may_control_jobs` for its project. This goes through the same functions as the buttons at home. It **cannot be resumed
-remotely** (`RESUME_UNSUPPORTED`): a paused run goes on only at the home computer. Before this release the same actors got
-`PAUSE_UNSUPPORTED` for every run, so set `may_control_jobs` to `false` for an actor that should only read.
+An actor with `may_control_jobs` can pause and cancel the task loops of its projects:
 
-Product-loop runs are bounded and synchronous, so for them the live backend reports
-`PAUSE_UNSUPPORTED` / `CANCEL_UNSUPPORTED` rather than pretending. When a backend
-does support cancellation, it moves through `CANCEL_REQUESTED -> CANCEL_ACKNOWLEDGED -> CANCEL_COMPLETED`.
+* `pause` takes a RUNNING loop only. A loop that waits for a person, or stopped on a failure, keeps the state that says so.
+* `cancel` takes every loop that has not ended. It cannot be undone.
+* There is no remote `resume`. It would return a loop to RUNNING past the stop, so it stays at the home computer.
+* While a step holds the loop, the answer is `JOB_BUSY` after four seconds and nothing changed.
+* A product-loop run is bounded and synchronous: `PAUSE_UNSUPPORTED` / `CANCEL_UNSUPPORTED`. A result that waits for a
+  decision is no run; it is accepted or rejected with a step-up.
+
+Each run carries `controls`, the actions the Home Base accepts from this actor now; the console draws its buttons from it,
+and the server checks again on every request. Neither action needs a step-up: both only stop work and commit nothing.
 A client disconnect never cancels a job.
 
-## What a remote task becomes at home
+## A task sent from the phone
 
-`START_TASK` creates a work request and, in the same transaction, a **draft goal**. Nothing runs. The owner completes the
-draft at home, makes a plan and approves it. The same intent sent twice gives one draft and never overwrites an edited one.
-Text that a goal refuses stays in the work request only.
+`START_TASK` carries words, a project, a priority and a deadline, but no kind of work. It arrives as a **draft**:
 
-The console then shows, for each task: the state of the draft, who works on it (worker id, capability, state), artifacts and
-evidence as id, kind and digest, and receipt digests. It never shows a result text, a path or a prompt.
+1. The draft is in **Waiting for me** in the Control Center as "Task from the phone". Nothing can run from it.
+2. A person opens it and chooses the kind of work and its inputs, or puts it aside. The draft itself is never changed; a new
+   request is made from it, with its priority and deadline and its **own approval**.
+3. The approval, the start and the run are the normal ones. The phone follows the newest request made from its task.
+4. A result that was submitted is accepted or rejected from the phone with a step-up, as before.
+
+One request at a time can continue a draft. Another is allowed only after the first was refused, expired, was cancelled or
+failed for good. Attachments are counted on the draft but are not inputs: import the file and choose it.
+
+The task view shows only stored values: `stage`, the kind of work, jobs with worker and times, file names with SHA-256, and
+receipt ids. Something that is not recorded has no line, and a list that is cut says so. File contents, paths, commands and
+prompts are never sent.
+
+For a project above INTERNAL every text stays at the home computer and the console says so: the name of the project, the words
+that were sent, titles, file names and notifications. The level of the project now counts, and also the level it had when the
+work was made. Ids, states, times and digests stay visible.
+
+An actor can have 20 open drafts in a project. The next one is refused with `TOO_MANY_OPEN_DRAFTS` until a draft was completed or
+put aside. Drafts from before this limit stay in the list but are not counted. The Control Center shows the words as a quote "written on the phone by <actor>", and the approval repeats that note.
+
+Cancel also ends a step that is running. A pause waits for the step up to four seconds and then answers `JOB_BUSY`.
+The same answer comes at once when a request for that run is already waiting, or when three others wait.
+
+## When an answer is lost
+
+A write whose answer did not arrive is neither a success nor a failure. The console says so, reads the lists again as soon as
+the Home Base answers, and names the state it reports. It never repeats a write by itself. A task sent again unchanged keeps
+its `intent_id`, so the ledger returns the first outcome and no second task is made. The console forgets the id on a reload.
 
 ## Evidence
 

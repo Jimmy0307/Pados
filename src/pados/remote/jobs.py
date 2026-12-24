@@ -4,7 +4,7 @@
 Remote PAUSE / RESUME / CANCEL are requests to the execution backend; they do
 not change semantic state. A backend that cannot pause answers
 ``PAUSE_UNSUPPORTED`` rather than pretending. Cancellation is tracked as
-requested -> acknowledged -> completed (or unsupported). Jobs are owned by
+requested -> acknowledged -> completed (or unsupported). ``JOB_BUSY``: a step holds the run right now, nothing changed. Jobs are owned by
 PADOS, not by a remote connection: a client disconnect never cancels a job.
 """
 from __future__ import annotations
@@ -33,6 +33,11 @@ class ControlState(StrEnum):
     CANCEL_UNSUPPORTED = "CANCEL_UNSUPPORTED"
     JOB_ALREADY_TERMINAL = "JOB_ALREADY_TERMINAL"
     JOB_NOT_FOUND = "JOB_NOT_FOUND"
+    JOB_BUSY = "JOB_BUSY"
+
+
+class JobBusy(RuntimeError):
+    """The run is held by its step at this moment. Nothing was changed; ask again later."""
 
 
 class ExecutionBackend(Protocol):
@@ -41,9 +46,9 @@ class ExecutionBackend(Protocol):
 
     def exists(self, run_id: str) -> bool: ...
     def is_terminal(self, run_id: str) -> bool: ...
-    def pause(self, run_id: str) -> bool: ...
+    def pause(self, run_id: str, actor_id: str) -> bool: ...
     def resume(self, run_id: str) -> bool: ...
-    def request_cancel(self, run_id: str) -> bool: ...
+    def request_cancel(self, run_id: str, actor_id: str) -> bool: ...
 
 
 @dataclass
@@ -90,13 +95,21 @@ class RemoteJobController:
         self._records[f"{run_id}:{action.value}"] = record
         if not self._preflight(record):
             return record
+        try:
+            self._apply(record)
+        except JobBusy:
+            record.advance(ControlState.JOB_BUSY)
+        return record
+
+    def _apply(self, record: ControlRecord) -> None:
+        run_id, action = record.run_id, record.action
         if action is ControlAction.PAUSE:
             if not self._backend.supports_pause:
                 record.advance(ControlState.PAUSE_UNSUPPORTED)
             else:
                 record.advance(ControlState.PAUSE_REQUESTED)
                 record.advance(
-                    ControlState.PAUSED if self._backend.pause(run_id) else ControlState.PAUSE_UNSUPPORTED
+                    ControlState.PAUSED if self._backend.pause(run_id, record.actor_id) else ControlState.PAUSE_UNSUPPORTED
                 )
         elif action is ControlAction.RESUME:
             ok = self._backend.supports_pause and self._backend.resume(run_id)
@@ -105,13 +118,12 @@ class RemoteJobController:
             record.advance(ControlState.CANCEL_REQUESTED)
             if not self._backend.supports_cancel:
                 record.advance(ControlState.CANCEL_UNSUPPORTED)
-            elif self._backend.request_cancel(run_id):
+            elif self._backend.request_cancel(run_id, record.actor_id):
                 record.advance(ControlState.CANCEL_ACKNOWLEDGED)
                 if self._backend.is_terminal(run_id):
                     record.advance(ControlState.CANCEL_COMPLETED)
             else:
                 record.advance(ControlState.CANCEL_UNSUPPORTED)
-        return record
 
     def refresh(self, run_id: str) -> ControlRecord | None:
         """Promote an acknowledged cancel to completed once the job is terminal."""

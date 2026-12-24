@@ -51,6 +51,8 @@ def captured_request_body(
     scope_version: int,
     created_at: datetime,
     work: dict[str, Any] | None = None,
+    priority: TaskPriority = TaskPriority.NORMAL,
+    deadline: datetime | None = None,
 ) -> str:
     """The stored body: the operator's text and capability, plus the hashed envelope captured from them."""
     intent = f"{title.strip()}\n\n{request_text.strip()}"
@@ -61,8 +63,8 @@ def captured_request_body(
         original_intent=intent,
         project_ref=project_id,
         classification=classification,
-        priority=TaskPriority.NORMAL,
-        deadline=None,
+        priority=priority,
+        deadline=deadline,
         scope_version_ref=f"scope:{scope_version}",
         created_by=CAPTURED_BY,
         created_at=created_at,
@@ -117,10 +119,13 @@ def create_captured_work_request(
     scope_version: int | None,
     now: datetime,
     work: dict[str, Any] | None = None,
+    priority: TaskPriority = TaskPriority.NORMAL,
+    deadline: datetime | None = None,
 ) -> dict[str, Any]:
     """Create (or replay) a work request whose body carries a server-captured TaskEnvelope.
 
     ``work`` is the kind and the frozen typed inputs of each step (``pados.work_management.launch.frozen_work``).
+    ``priority`` and ``deadline`` come from the draft that the request completes (``pados.work_management.remote_drafts``).
     """
     if payload.requested_capability is None:
         raise ValueError("TASK_CAPABILITY_REQUIRED")
@@ -145,6 +150,8 @@ def create_captured_work_request(
         scope_version=scope_version,
         created_at=now,
         work=work,
+        priority=priority,
+        deadline=deadline,
     )
     try:
         return control_service.create_work_request(session, {**record, "body": body})

@@ -34,7 +34,7 @@ export type AuditPage = { available: boolean; events: AuditEvent[]; waiting_byte
 export type AuditFilter = { eventType: string; outcome: string; subject: string; since: string };
 
 export const AUDIT_EVENT_TYPES = ["PAIRING_CODE_CREATED", "DEVICE_PAIRED", "DEVICE_REVOKED", "SESSION_CREATED", "SESSION_REVOKED",
-  "SESSION_EXPIRED", "SSO_SIGN_IN", "REMOTE_SIGN_IN", "REMOTE_SESSION_CREATED", "STEP_UP_REQUESTED", "STEP_UP_VERIFIED",
+  "SESSION_EXPIRED", "SSO_SIGN_IN", "REMOTE_SIGN_IN", "REMOTE_SESSION_CREATED", "REMOTE_JOB_CONTROL", "STEP_UP_REQUESTED", "STEP_UP_VERIFIED",
   "ENROLLMENT_STARTED", "ENROLLMENT_DESCRIBED", "AUDIT_SPOOL_DAMAGED"] as const;
 export const AUDIT_OUTCOMES = ["SUCCEEDED", "REFUSED", "FAILED"] as const;
 export const NO_FILTER: AuditFilter = { eventType: "", outcome: "", subject: "", since: "" };

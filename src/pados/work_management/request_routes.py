@@ -104,6 +104,11 @@ def register_request_routes(app: FastAPI, settings: Any, *, control_auth: Any, s
     def work_request_start(request_id: UUID, _: ControlAuth) -> object:
         return _on(request_id, lambda session, wanted: request_runs.start(session, wanted, settings=settings))
 
+    @app.post(REQUEST + "/dismiss")
+    def work_request_dismiss(request_id: UUID, _: ControlAuth) -> object:
+        """Puts a task from the phone aside. Refused for every request that has an approval."""
+        return _on(request_id, request_runs.dismiss)
+
     @app.post("/control/loops/{loop_id}/close")
     def work_run_close(loop_id: UUID, _: ControlAuth) -> object:
         """Ends a waiting run that made files. The person has seen what is missing; it is not a success."""

@@ -31,9 +31,10 @@ from pados.compute_node.receipts import ReceiptLedger
 from pados.compute_node.registry import NodeProber
 from pados.compute_node.targets import RuleStore, TargetRule
 from pados.config import Settings
-from pados.db import session_scope
+from pados.db import get_engine, session_scope
 from pados.loop import scope_authority
 from pados.loop import service as loop_service
+from pados.remote.loop_control import LOOP_PREFIX, LoopControlBackend
 from pados.step_driver.driver import StepDriver
 from pados.step_driver.run_watch import cancel_run
 from pados.work_management.http import model_ready
@@ -326,12 +327,17 @@ def test_a_restarted_server_reattaches_through_the_step_driver(home: Home) -> No
     _assert_done_with_evidence(home, home.jobs()[0])
 
 
-def test_cancelling_a_run_ends_the_job_on_the_device(home: Home) -> None:
+@pytest.mark.parametrize("surface", ["home", "phone"])
+def test_cancelling_a_run_ends_the_job_on_the_device(home: Home, surface: str) -> None:
     home.model.hold.clear()
     driver = _driver(home)
     try:
         wait_for(lambda: home.model.calls == 1, "the model to be asked")
-        cancel_run(home.settings, home.loop_id, session_factory=session_scope)
+        if surface == "home":
+            cancel_run(home.settings, home.loop_id, session_factory=session_scope)
+        else:
+            phone = LoopControlBackend(get_engine(home.settings), lambda _run: None)
+            assert phone.request_cancel(LOOP_PREFIX + home.loop_id, "owner")
 
         def ended() -> bool:
             item = home.sent()

@@ -7,20 +7,22 @@ import type { ControlAuth } from "./control-auth";
 import { isSessionLost } from "./identity";
 import { useT } from "./i18n";
 import { useFormatDate } from "./i18n/page-locale";
+import { PhoneQuote } from "./phone-quote";
 import { decide } from "./product-api";
 import { useLoad } from "./product-load";
 import { Blocked, Chip, Completed, Loading, Section } from "./product-ui";
-import { askAgain, requestRun, startRequest } from "./work-kinds";
-import type { RequestRun } from "./work-types";
+import { askAgain, dismissDraft, requestRun, startRequest } from "./work-kinds";
+import type { RemoteDraft, RequestRun } from "./work-types";
 import { ApprovalText } from "./approval-text";
 import { codeText, WorkFailed } from "./work-ui";
 
 type RequestPanelProps = {
   auth: ControlAuth; onSessionLost?: (error: unknown) => void; requestId: string;
   onOpenGoal?: (projectId: string, goalId: string) => void; onStarted: (loopId: string) => void; onRevised: (run: RequestRun) => void; onAgain: (run: RequestRun) => void;
+  onComplete: (run: RequestRun) => void; onOpen: (requestId: string) => void;
 };
 
-export function RequestPanel({ auth, onSessionLost, requestId, onOpenGoal, onStarted, onRevised, onAgain }: RequestPanelProps): ReactElement {
+export function RequestPanel({ auth, onSessionLost, requestId, onOpenGoal, onStarted, onRevised, onAgain, onComplete, onOpen }: RequestPanelProps): ReactElement {
   const t = useT();
   const found = useLoad(() => requestRun(auth, requestId), [auth, requestId], onSessionLost);
   const [busy, setBusy] = useState(false);
@@ -56,8 +58,13 @@ export function RequestPanel({ auth, onSessionLost, requestId, onOpenGoal, onSta
     {run.state === "APPROVAL_EXPIRED" && <Blocked message={t("request.expired")} />}
     {run.state === "NOT_RUNNABLE" && run.goal_id && <Blocked message={t("request.ofGoal")} />}
     {run.state === "NOT_RUNNABLE" && !run.goal_id && <Blocked message={t("request.notRunnable")} next={t("request.notRunnable.next")} />}
+    {run.remote && <DraftFacts run={run} remote={run.remote} />}
     <div className="product-actions">
       {run.goal_id && onOpenGoal && <button className="control-button product-primary" type="button" onClick={() => onOpenGoal(run.project_id, run.goal_id ?? "")}>{t("request.openGoal")}</button>}
+      {run.state === "DRAFT" && !run.remote?.continued_by && <><button className="control-button product-primary" type="button" disabled={busy} onClick={() => onComplete(run)}>{t("draft.complete")}</button>
+        <button className="control-button" type="button" disabled={busy} onClick={() => { if (window.confirm(t("draft.dismiss.ask"))) void act(async () => found.put(await dismissDraft(auth, run.id))); }}>{t("draft.dismiss")}</button></>}
+      {run.remote?.continued_by && <button className="control-button product-primary" type="button" onClick={() => onOpen(run.remote?.continued_by ?? run.id)}>{t("draft.openContinued")}</button>}
+      {run.draft_id && <button className="control-button" type="button" onClick={() => onOpen(run.draft_id ?? run.id)}>{t("draft.openSent")}</button>}
       {run.state === "WAITING_APPROVAL" && <><button className="control-button product-primary" type="button" disabled={busy} onClick={() => void settle(run, "approve")}>{t("work.approve")}</button>
         <button className="control-button" type="button" disabled={busy} onClick={() => void settle(run, "revise")}>{t("work.revise")}</button>
         <button className="control-button" type="button" disabled={busy} onClick={() => void settle(run, "reject")}>{t("work.reject")}</button></>}
@@ -70,6 +77,19 @@ export function RequestPanel({ auth, onSessionLost, requestId, onOpenGoal, onSta
   </Section>;
 }
 
+/** A task sent from the phone: what was sent with the words, and what happens to it here. */
+function DraftFacts({ run, remote }: { run: RequestRun; remote: RemoteDraft }): ReactElement {
+  const t = useT();
+  const date = useFormatDate();
+  const state = remote.continued_by ? "draft.continued" : run.state === "DISMISSED" ? "draft.dismissed" : "draft.waiting";
+  return <div data-testid="remote-draft"><Blocked message={t(state)} next={run.state === "DRAFT" && !remote.continued_by ? t("draft.waiting.next") : undefined} />
+    <dl className="control-details">
+      <div><dt>{t("draft.priority")}</dt><dd>{codeText(t, "remote.tasks.priority", remote.priority)}</dd></div>
+      {remote.deadline && <div><dt>{t("draft.deadline")}</dt><dd>{date(remote.deadline)}</dd></div>}
+      {remote.attachments > 0 && <div><dt>{t("draft.attachments")}</dt><dd>{t("draft.attachments.help", { count: remote.attachments })}</dd></div>}
+    </dl></div>;
+}
+
 function RequestFacts({ run }: { run: RequestRun }): ReactElement {
   const t = useT();
   const date = useFormatDate();
@@ -79,8 +99,9 @@ function RequestFacts({ run }: { run: RequestRun }): ReactElement {
       <p className="control-muted">{t(step.draft ? "work.plan.sourceModelHelp" : "work.plan.sourceHelp")}</p></>}
     <ApprovalText text={approval?.proposal_summary} />
     {step && Object.keys(step.inputs).length > 0 && <details className="product-receipts"><summary>{t("request.inputs")}</summary><pre className="product-pre" data-testid="request-inputs">{JSON.stringify(step.inputs, null, 2)}</pre></details>}
+    {run.remote && run.text && <PhoneQuote actor={run.remote.written_by} words={run.text} />}
     <dl className="control-details">
-      {run.text && <div><dt>{t("decisions.request")}</dt><dd className="product-draft">{run.text}</dd></div>}
+      {!run.remote && run.text && <div><dt>{t("decisions.request")}</dt><dd className="product-draft">{run.text}</dd></div>}
       {step && <div><dt>{t("work.plan.actions")}</dt><dd>{codeText(t, "task.kind", step.work_kind)}{step.command_id && <> · <code>{step.command_id}</code></>}</dd></div>}
       {step && <div><dt>{t("work.plan.risk")}</dt><dd><Chip value="LOW" /> {t("request.readOnly")}</dd></div>}
       {approval && <div><dt>{t("work.plan.approvalTitle")}</dt><dd>{t("work.plan.approval", { status: codeText(t, "request.state", run.state) })} · <small>{shortId(approval.id)}{approval.expires_at && ` · ${t("plan.expires", { at: date(approval.expires_at) })}`}</small></dd></div>}
