@@ -271,8 +271,16 @@ def _embed_batch(backend: Any, batch: list[str]) -> list[list[float]]:
     return [list(vector) for vector in backend.embed(batch, batch_size=len(batch))]
 
 
+def _number(value: Any) -> float:
+    """A reply can hold an integer that no float can, or something else than a number."""
+    try:
+        return float(value)
+    except (OverflowError, TypeError, ValueError):
+        raise LocalModelError("LOCAL_MODEL_OUTPUT_INVALID") from None
+
+
 def _rerank_batch(backend: Any, query: str, batch: list[str]) -> list[float]:
-    return [float(score) for score in backend.rerank(query, batch, batch_size=len(batch))]
+    return [_number(score) for score in backend.rerank(query, batch, batch_size=len(batch))]
 
 
 @dataclass(frozen=True)
@@ -282,13 +290,13 @@ class EmbeddingResult:
 
 
 def _unit(values: Sequence[float], dimension: int) -> tuple[float, ...]:
-    numbers = [float(value) for value in values]
+    numbers = [_number(value) for value in values]
     if len(numbers) != dimension:
         raise LocalModelError("LOCAL_MODEL_DIMENSION_MISMATCH")
     if not all(math.isfinite(value) for value in numbers):
         raise LocalModelError("LOCAL_MODEL_OUTPUT_INVALID")
     norm = math.sqrt(sum(value * value for value in numbers))
-    if not norm:
+    if not norm or not math.isfinite(norm):
         raise LocalModelError("LOCAL_MODEL_OUTPUT_INVALID")
     return tuple(round(value / norm, QUANTUM_DIGITS) for value in numbers)
 

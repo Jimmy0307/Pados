@@ -560,7 +560,7 @@ class SubprocessModelBackend:
         result = self._call({"op": "rerank", "query": query, "texts": list(documents)})
         if not isinstance(result, list):
             raise LocalModelError("MODEL_WORKER_PROTOCOL_INVALID")
-        return [float(score) for score in result]
+        return list(result)  # ``PinnedCrossEncoder`` checks each number
 
     def close(self) -> None:
         process, self._process = self._process, None
