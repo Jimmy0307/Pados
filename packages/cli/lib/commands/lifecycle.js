@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const { PadosError } = require('../errors');
 const { layout } = require('../home');
 const { activeRuntime, runPython, tail } = require('../runtime');
-const { effectiveEndpoint } = require('../config');
+const { effectiveEndpoint, pageUrl } = require('../config');
 const { renderDoctor, write } = require('../output');
 const services = require('../services');
 
@@ -61,7 +61,7 @@ async function up(ctx) {
   if (existing && services.isOwned(existing)) {
     const health = await services.getJson(`${existing.endpoint}/health`);
     const result = { status: 'ALREADY_RUNNING', pid: existing.pid, endpoint: existing.endpoint, health: health.json };
-    write(ctx.json ? JSON.stringify(result, null, 2) : `PADOS is already running (pid ${existing.pid}). UI: ${existing.endpoint}/ui/operator.html`);
+    write(ctx.json ? JSON.stringify(result, null, 2) : `PADOS is already running (pid ${existing.pid}). UI: ${pageUrl(existing.endpoint)}`);
     return 0;
   }
   if (existing) services.clearState(ctx.home);
@@ -72,6 +72,7 @@ async function up(ctx) {
   if (!(await services.portIsFree(endpoint.host, endpoint.port))) {
     throw new PadosError('PORT_IN_USE', { cause: `Port ${endpoint.port} on ${endpoint.host} is already in use.` });
   }
+  const named = await services.localhostIsFree(endpoint.port);
   const state = services.startApi(ctx.home, runtime, endpoint, ctx.env);
   const timeoutMs = Number(ctx.flags.timeout || 90) * 1000;
   const waited = await services.waitHealthy(state, { timeoutMs });
@@ -81,7 +82,7 @@ async function up(ctx) {
     services.clearState(ctx.home);
     throw new PadosError(waited.exited ? 'START_FAILED' : 'HEALTH_TIMEOUT', { details: { log: state.logs.stderr, stderr_tail: stderr } });
   }
-  const result = { status: 'RUNNING', pid: state.pid, endpoint: state.endpoint, ui: `${state.endpoint}/ui/operator.html`,
+  const result = { status: 'RUNNING', pid: state.pid, endpoint: state.endpoint, ui: named ? pageUrl(state.endpoint) : `${state.endpoint}/ui/operator.html`,
     api_docs: `${state.endpoint}/docs`, runtime_version: state.runtime_version, logs: state.logs };
   if (ctx.json) write(JSON.stringify(result, null, 2));
   else {
@@ -133,7 +134,7 @@ async function status(ctx) {
     const readiness = result.ready.http_status === 200 ? 'ready' : 'not fully ready (see pados doctor)';
     write(`PADOS is running (pid ${state.pid}) at ${state.endpoint}`);
     write(`Health: ${result.health ? result.health.status : 'unreachable'}; database: ${db}; readiness: ${readiness}`);
-    write(`UI: ${state.endpoint}/ui/operator.html`);
+    write(`UI: ${pageUrl(state.endpoint)}`);
   }
   return owned ? 0 : 3;
 }

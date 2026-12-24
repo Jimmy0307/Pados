@@ -7,8 +7,8 @@ const { spawn } = require('node:child_process');
 const { PadosError } = require('../errors');
 const { activeRuntime, childEnv, pythonArgs } = require('../runtime');
 
-const CORE_GROUPS = ['context', 'device', 'exclusive', 'external', 'factory', 'loop', 'machine', 'mcp', 'memory', 'model',
-  'node', 'project', 'runtime', 'skill', 'worker'];
+const CORE_GROUPS = ['context', 'device', 'exclusive', 'external', 'factory', 'key', 'loop', 'machine', 'mcp', 'memory', 'model',
+  'node', 'project', 'remote', 'runtime', 'skill', 'worker'];
 
 function core(name) {
   return (ctx) => {

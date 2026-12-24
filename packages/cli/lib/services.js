@@ -70,6 +70,15 @@ function portIsFree(host, port) {
   });
 }
 
+// False only when another program answers for this port under the name localhost: browsers ask [::1] first for it.
+function localhostIsFree(port) {
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.once('error', (error) => resolve(!['EADDRINUSE', 'EACCES'].includes(error.code)));
+    server.listen({ host: '::1', port, exclusive: true }, () => server.close(() => resolve(true)));
+  });
+}
+
 function getJson(url, timeoutMs = 3000) {
   return new Promise((resolve) => {
     const request = http.get(url, { timeout: timeoutMs }, (response) => {
@@ -207,6 +216,6 @@ async function stopApi(home, { lookup = commandLineOf } = {}) {
 module.exports = {
   dropOldStartLogs,
   stopProcess,
-  readState, writeState, clearState, commandLineOf, isOwned, portIsFree, getJson, startApi, waitHealthy,
+  readState, writeState, clearState, commandLineOf, isOwned, portIsFree, localhostIsFree, getJson, startApi, waitHealthy,
   stopApi, isAlive, sleep,
 };

@@ -41,6 +41,8 @@ Usage: pados <command> [options]
 
 Commands of PADOS itself (each explains itself with --help):
   device     pair this computer's browser, list and revoke paired devices
+  key        security keys (Windows Hello, passkey, USB key) that accept results: confirm, list, revoke
+  remote     open PADOS from another device of yours: init, serve, status
   model      measure, register and authorize local AI models        runtime    model servers that PADOS starts and stops
   exclusive  run one large local model alone                         node       the local compute node
   mcp        let Claude Code, Codex or an IDE ask PADOS, and use the tools of MCP servers with approval

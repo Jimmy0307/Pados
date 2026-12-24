@@ -150,7 +150,12 @@ function effectiveEndpoint(home, env = process.env) {
   return { host, port, base: `http://${host === 'localhost' ? '127.0.0.1' : host}:${port}` };
 }
 
+// The address for a person. A security key works only under the name localhost, never at 127.0.0.1.
+function pageUrl(endpoint) {
+  return `${endpoint.replace('//127.0.0.1:', '//localhost:')}/ui/operator.html`;
+}
+
 module.exports = {
-  DEFAULTS, SECRET_LIKE, buildConfig, renderConfig, assertNoSecrets, writeConfig, ensureControlToken,
+  pageUrl, DEFAULTS, SECRET_LIKE, buildConfig, renderConfig, assertNoSecrets, writeConfig, ensureControlToken,
   readConfigValues, effectiveEndpoint, writeOwnerOnly,
 };
