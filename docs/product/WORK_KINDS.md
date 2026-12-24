@@ -38,6 +38,9 @@ the web, the routes, the worker or any core file.
 - **DANP, Choquet and ROV.** `packs/algorithms` declares their contracts but has no calculation, so there is nothing to run.
 - **The evidence pack of `packs/intelligence`.** It describes one governed run from its ledger and receipts, not documents.
   `EVIDENCE_PACK` checks facts from documents and names conflicts; `QUOTE_REPORT` gives exact quotes from documents with their place and SHA-256, without a model.
+  Both find whole words and whole numbers only: `able` is not found in `unable`, `12` is not found in `12.5`, `12,500` or `-12`. The
+  evidence pack also refuses a quote when a negation stands directly before it (`not`, `不`, `未`, `無`, `非`) and shows the words
+  around each quote. It cannot tell whether the quote supports the fact; read the words around it.
 
 ## Checks of a project
 
@@ -54,9 +57,14 @@ pados project check remove PROJECT_ID tests
 - `add` makes and tests the sandbox first and refuses when this computer cannot provide it. There is no way to run a check
   without the sandbox: AppContainer and Job Object on Windows, namespaces and a cgroup on Linux.
 - The command sees a copy of the files of the **last commit**, no network and none of your other files. Changes that are not
-  committed are not checked. A check that changes the files it tests does not pass. At most 420 seconds, 4 GiB of memory.
+  committed are not checked. The approval names the commit; when the project has another one at the start, the step is refused
+  with `PROJECT_CHECK_CHANGED` and you ask again. A check that changes the files it tests does not pass. At most 420 seconds, 4 GiB of memory.
 - The approval shows the exact arguments and covers them by digest. When the owner changes or removes the command afterwards,
   the step is refused.
+- Nothing of the project is started outside the sandbox: PADOS reads `pyvenv.cfg` instead of asking the project's Python, starts no
+  Python, Git or agent program that lies in the project folder, and overrides every Git setting of the repository that names a
+  command. The environment itself may lie in the project (`.venv`), but it must be made from a Python installed elsewhere. The Python
+  of the Microsoft Store and the switchers of pyenv cannot be used; name an installed `python` itself.
 - A check that fails gives a report and ends as "partly done". Text shaped like a credential hides the whole output.
 - The commands are in `project-checks.json` (setting `PADOS_PROJECT_CHECKS`), which only the owner's account can write.
 

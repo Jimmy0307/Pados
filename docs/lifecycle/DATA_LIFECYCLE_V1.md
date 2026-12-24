@@ -13,7 +13,7 @@ operator calls `apply_purge` with the exact hash of a plan they reviewed.
 | `pados.lifecycle.purge` | `plan_purge` (dry run, plan hash) and `apply_purge` (hash-approved, re-validated) |
 | `pados.lifecycle.tombstones` | Append-only, hash-chained, two-phase tombstones for purged rejected payloads |
 | `pados.lifecycle.rejection` | `RejectionAuthority` port and the read-only, conservative proof-DB implementation |
-| `pados.lifecycle.propagation` | Delete/revoke propagation plan built on `LineageGraph.plan_revocation` |
+| `pados.lifecycle.propagation` | Delete/revoke propagation plan built on `LineageGraph.plan_revocation`. **Not in use**, see below |
 | `pados.lifecycle.inventory` | Inventory of existing persistence points and their minimization findings |
 | `pados.lifecycle.tables` | Map from DB table to category and data kind (accounting only) |
 | `pados.lifecycle.fswalk` | Descriptor-pinned, no-follow, budgeted filesystem access (shared by accounting and purge) |
@@ -392,6 +392,12 @@ That is not part of V1.
   recorded in the semantic audit chain or a signed checkpoint). Not in V1.
 
 ## Delete / revoke propagation
+
+**Not in use.** No page, command, server route or worker of PADOS calls this module; only its tests do (see
+[UNREACHED_MODULES.md](../architecture/UNREACHED_MODULES.md)). It is a tested contract for later. What happens today when a person
+removes a document from a project is described in [KNOWLEDGE_BASE.md](../product/KNOWLEDGE_BASE.md): its text, its parts and
+their vectors go when no project uses them. Reports, chat answers, memories, exported notes and backups that repeat its text are
+not found and not changed.
 
 `plan_propagation(graph, source_id, reason=...)` calls `LineageGraph.plan_revocation`; it does not
 duplicate the graph. It walks these stages, each with a status:

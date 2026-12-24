@@ -336,13 +336,15 @@ RESTRICTED 絕不送出，預設不執行（只做健康檢查與模型探索）
 雲端模型的設定只寫金鑰的**名稱**，例如 `ACME_API_KEY`。金鑰本身可以放在同名的環境變數，或在 Windows 上存入認證管理員：
 
 ```powershell
-pados provider-key set ACME_API_KEY      # 輸入兩次，畫面不顯示
+pados provider-key set ACME_API_KEY --for https://api.example.com   # 輸入兩次，畫面不顯示
 pados provider-key rotate ACME_API_KEY   # 更換；下一次呼叫就使用新的金鑰
-pados provider-key list                  # 只列出名稱與時間
+pados provider-key list                  # 只列出名稱、網址與時間
 pados provider-key delete ACME_API_KEY   # 輸入名稱確認後刪除
 ```
 
-- 有同名的環境變數時，優先使用環境變數。
+- `--for` 是供應商的網址，與「模型」頁面上的相同。PADOS 只把這把金鑰送到這個網址；即使另一個連線設定寫了相同的名稱，也拿不到它。
+  要改用另一個網址，請先刪除再重新儲存。
+- 有同名的環境變數時，優先使用環境變數。環境變數沒有綁定網址。
 - 金鑰只保存在這台電腦、目前的 Windows 帳戶。執行 PADOS 的帳戶必須是同一個帳戶。它不會出現在頁面、記錄、備份或匯出檔中；
   還原備份到另一台電腦後，請重新輸入。
 - 以同一個 Windows 帳戶執行的其他程式也能讀取認證管理員，這與環境變數相同。
