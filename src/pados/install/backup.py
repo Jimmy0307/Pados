@@ -24,6 +24,7 @@ from pathlib import Path, PurePosixPath
 from typing import IO, Any
 
 from pados.config import Settings, artifact_root
+from pados.identity.private_folders import make_private_folder
 from pados.install import backup_places, backup_targets
 from pados.install.backup_errors import BackupError
 from pados.install.backup_process import Tools, disk_code
@@ -168,7 +169,7 @@ def create(settings: Settings, destination: Path, *, tools: Tools | None = None,
     if any(root.is_relative_to(path) for path in stores.values()):
         raise BackupError("BACKUP_INSIDE_A_STORE")
     try:
-        root.mkdir(parents=True, mode=0o700)
+        make_private_folder(root, parents=True)
     except FileExistsError:
         raise BackupError("BACKUP_DESTINATION_EXISTS") from None
     except OSError as error:

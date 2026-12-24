@@ -284,6 +284,26 @@ def check_measured_binding(settings: Any, providers: dict[str, Any]) -> dict[str
     return providers
 
 
+def check_private_folders(home: Path) -> list[dict[str, Any]]:
+    from pados.identity.private_folders import FolderOfAdministrators, closed_folders
+
+    closed = closed_folders(home, repair=False)
+    return [finding("private_folders", Level.WARNING, FolderOfAdministrators.code,
+                    "PADOS ran once as administrator, and this account cannot open folders that it made then.",
+                    "run the PADOS setup program once as administrator, restart Windows, then start it normally",
+                    folders=[str(path) for path in closed[:5]])] if closed else []
+
+
+def check_rights() -> list[dict[str, Any]]:
+    from pados.execution.rlimit_exec import runs_as_administrator
+
+    return [finding("rights", Level.WARNING, "RUNS_AS_ADMINISTRATOR",
+                    "PADOS runs as administrator; it then reads no files and starts no MCP servers. PADOS 正以系統管理員身分執行，因此不會讀取檔案，"
+                    "也不會啟動 MCP 伺服器。",
+                    "end PADOS and this terminal, then start both normally / 請結束 PADOS 與這個終端機，再以一般方式啟動")
+            ] if runs_as_administrator() else []
+
+
 def check_security(home: Path, settings: Any) -> dict[str, Any]:
     from pados.security_posture import security_posture
 
@@ -318,6 +338,8 @@ def run(home: Path, *, include_device: bool = True,
         db_ok = db_item["status"] == Level.PASS.value
         areas += [db_item, migrations]
     areas += list(check_storage(home))
+    areas += check_private_folders(home)
+    areas += check_rights()
     if settings is not None:
         if include_device:
             areas += check_device_and_runtimes(home, settings)

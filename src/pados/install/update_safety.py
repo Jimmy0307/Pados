@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from pados.config import Settings
+from pados.identity.private_folders import make_private_folder
 from pados.install import backup, backup_targets, data_work, database
 from pados.install.backup_errors import BackupError
 from pados.install.config_edit import write_text
@@ -41,7 +42,7 @@ def save(settings: Settings, home: Path, version: str) -> dict[str, Any]:
     if not filled:
         return {"status": "NOTHING_TO_SAVE", "path": None}
     folder = home / FOLDER
-    folder.mkdir(mode=0o700, exist_ok=True)
+    make_private_folder(folder, exist_ok=True)
     target = folder / f"before-update-{_stamp()}-from-{_UNSAFE.sub('_', version)[:40]}"
     without_projects = settings.model_copy(update={"product_workspace_root": ""})
     result = backup.create(without_projects, target, lanes=filled)

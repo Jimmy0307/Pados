@@ -17,6 +17,7 @@ from pathlib import Path
 from uuid import UUID
 
 from pados.config import Settings
+from pados.identity.private_folders import make_private_folder
 from pados.project_knowledge.errors import KnowledgeError
 from pados.project_knowledge.formats import Format, check_content
 from pados.remote.config import RemoteConfig
@@ -45,8 +46,8 @@ class Staging:
     async def receive(self, job: UUID, item: Format, stream: AsyncIterator[bytes]) -> StagedFile:
         """Write the stream, stopping at the format's ceiling. A refused or broken upload leaves nothing behind."""
         folder = self._folder(job)
-        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        folder.mkdir(mode=0o700)
+        make_private_folder(self.root, parents=True, exist_ok=True)
+        make_private_folder(folder)
         digest, size, head = hashlib.sha256(), 0, b""
         try:
             handle = os.open(self._source(job), os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)

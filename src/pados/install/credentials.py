@@ -23,6 +23,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Protocol
 
+from pados.identity.private_folders import make_private_folder
 from pados.lifecycle.atomic_replace import replace_with_retry
 
 DATABASE = "database"
@@ -92,7 +93,7 @@ class FileStore:
         raw, target = checked_value(value), self._path(name)
         temporary = target.with_name(f".{secrets.token_hex(8)}.tmp")
         try:
-            self._directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+            make_private_folder(self._directory, parents=True, exist_ok=True)
             descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
             with os.fdopen(descriptor, "wb") as handle:
                 handle.write(raw)

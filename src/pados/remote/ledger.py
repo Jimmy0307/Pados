@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import IO, Any
 
 from pados.execution.context import canonical_hash
+from pados.identity.private_folders import make_private_folder
 from pados.lifecycle.minimization import assert_minimized
 
 GENESIS = "0" * 64
@@ -88,7 +89,7 @@ class ClaimResult:
 class IntentLedger:
     def __init__(self, path: Path, *, claim_lease_seconds: float = DEFAULT_CLAIM_LEASE_SECONDS) -> None:
         self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        make_private_folder(self.path.parent, parents=True, exist_ok=True)
         self.claim_lease_seconds = claim_lease_seconds
         self._lock = threading.Lock()
 

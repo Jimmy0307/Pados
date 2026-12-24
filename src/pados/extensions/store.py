@@ -25,6 +25,9 @@ MAX_STORE_BYTES = 8 * 1024 * 1024
 _CODE = re.compile(r"\b(?:MCP|SKILL|RUNTIME|EXTENSION)_[A-Z_]+\b")
 
 
+RUNS_AS_ADMINISTRATOR = "MCP_RUNS_AS_ADMINISTRATOR"
+
+
 class ExtensionError(Exception):
     """A refusal: one closed code, safe to show. It never carries a value that somebody typed or a server sent."""
 

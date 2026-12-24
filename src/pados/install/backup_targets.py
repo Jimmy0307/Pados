@@ -20,6 +20,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from pados.config import Settings, lane_settings
+from pados.identity.private_folders import make_private_folder
 from pados.install.backup_errors import BackupError
 from pados.install.backup_process import Tools, disk_code, readable
 
@@ -111,7 +112,7 @@ def new_targets(settings: Settings, client: Tools, manifest: dict[str, Any], *, 
 
 def _new_directory(directory: Path) -> None:
     try:
-        directory.mkdir(parents=True, mode=0o700)
+        make_private_folder(directory, parents=True)
     except FileExistsError:
         raise BackupError("RESTORE_DIRECTORY_EXISTS") from None
     except OSError as error:

@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from pados.identity.fs_security import create_private_file, make_private_directory
 from pados.install import credentials
 from pados.install.credentials import CredentialStore
 from pados.lifecycle.atomic_replace import replace_with_retry
@@ -85,7 +86,7 @@ _UTF8_MAINTENANCE = ("DROP DATABASE postgres", "CREATE DATABASE postgres TEMPLAT
 
 class PostgresError(RuntimeError):
     def __init__(self, code: str, detail: str = "") -> None:
-        super().__init__(code)
+        super().__init__(f"{code}: {detail}" if detail else code)
         self.code = code
         self.detail = detail
 
@@ -234,13 +235,18 @@ class Cluster:
         superuser = credentials.new_secret()  # used for the next seconds only and never stored
         secret_file = staging.with_name(staging.name + ".key")
         try:
-            descriptor = os.open(secret_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(descriptor, "w", encoding="ascii") as handle:
+            # For the account itself, whatever the folder above allows. PostgreSQL gives up the rights of an administrator before it opens
+            # a file, and what a program with these rights makes can belong to the group of administrators alone.
+            make_private_directory(staging)
+            with os.fdopen(create_private_file(secret_file), "w", encoding="ascii") as handle:
                 handle.write(superuser + "\n")
             if self._run("initdb", ["-D", usable_path(staging.parent) + os.sep + staging.name, "-U", "postgres", "-A", "scram-sha-256",
                                     "--pwfile", usable_path(secret_file), "-E", "SQL_ASCII", "--locale=C",
                                     "--data-checksums"]) != 0:
                 raise PostgresError("POSTGRES_NOT_CREATED", self._tail())
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
         finally:
             secret_file.unlink(missing_ok=True)
         try:
@@ -282,8 +288,8 @@ class Cluster:
                                  autocommit=True, connect_timeout=10, require_auth=AUTHENTICATION) as connection:
                 connection.execute(sql.SQL("CREATE ROLE {} LOGIN CREATEDB NOSUPERUSER PASSWORD {}").format(
                     sql.Identifier(ROLE), sql.Literal(scram_verifier(password))))
-        except psycopg.Error:
-            raise PostgresError("POSTGRES_NOT_CREATED") from None
+        except psycopg.Error as error:
+            raise PostgresError("POSTGRES_NOT_CREATED", f"{type(error).__name__} {error.sqlstate or ''}".strip()) from None
         self._stop(directory, "fast")
         store.set(credentials.DATABASE, password)
 
@@ -305,11 +311,12 @@ class Cluster:
         return self._run("pg_ctl", ["stop", "-D", usable_path(directory), "-w", "-t", "60", "-s", "-m", mode]) == 0
 
     def _tail(self) -> str:
-        """The last lines of our own setup log. PostgreSQL writes no password there."""
+        """The last lines of our own setup log. PostgreSQL writes no password there; a statement that it refused can hold a verifier."""
         try:
-            return (self.home / "logs" / "postgres-setup.log").read_bytes()[-_LOG_TAIL:].decode("utf-8", "replace")
+            text = (self.home / "logs" / "postgres-setup.log").read_bytes()[-_LOG_TAIL:].decode("utf-8", "replace")
         except OSError:
             return ""
+        return re.sub(r"SCRAM-SHA-256\S*", "SCRAM-SHA-256 (not shown)", text).strip()
 
     def process(self) -> tuple[int, int] | None:
         """(process id, port) of our running server. A process id that Windows gave to another program is not ours."""

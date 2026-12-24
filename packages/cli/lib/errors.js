@@ -43,6 +43,7 @@ const CATALOG = Object.freeze({
   PADOS_BUSY: ['Another PADOS command is at work. Nothing was done.', 'wait until it has finished, then try again'],
   UPDATE_NOT_FINISHED: ['An update of PADOS runs, or it was interrupted. The databases are not used until it is settled.', 'if no update runs: pados up (it first puts the data back as it was before the update)'],
   API_NOT_ANSWERING: ['PADOS runs, but its address does not answer as this PADOS does.', 'pados down, then pados up'],
+  FOLDER_OF_ADMINISTRATORS: ['PADOS ran once as administrator, and this account cannot open folders that it made then.', 'run the same command once as administrator, then pados down there, and start PADOS normally'],
   HOME_NOT_EMPTY: ['The data folder has files that PADOS did not make. Nothing was changed.', 'choose an empty or a new folder with PADOS_HOME'],
   NOT_RUNNING: ['PADOS is not running.', 'pados up'],
   NOT_OWNED: ['The recorded process is not a PADOS service started by this CLI.', 'nothing was stopped; the stale record was cleared'],

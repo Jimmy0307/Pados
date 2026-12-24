@@ -18,6 +18,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from pados.identity.private_folders import make_private_folder
 from pados.lifecycle.fswalk import FsPolicyError, fsync_directory, is_link
 
 if sys.platform == "win32":
@@ -65,7 +66,7 @@ def ensure_durable_dir(path: Path) -> None:
         break
     for directory in reversed(missing):
         try:
-            os.mkdir(directory, 0o700)
+            make_private_folder(directory)
         except FileExistsError:
             pass
         fsync_directory(directory.parent)

@@ -1,0 +1,199 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Private folders of PADOS outside the identity store: backups, staging, ledgers, credentials.
+
+On Windows ``mkdir(mode=0o700)`` of Python 3.12.4 and later makes a folder with a protected access list for SYSTEM, the
+administrators and the *owner*. What an elevated program makes is owned by the group of administrators, so the same person
+without elevated rights cannot open such a folder, and neither can PostgreSQL's ``initdb``, which gives up that group first.
+
+Here the account itself has a right, by the SID of the process token, beside SYSTEM and the administrators; everything made
+inside inherits it and nobody else has access. The identity store and the first key of the database stay narrower
+(``fs_security.make_private_directory``: no administrators). On other systems the folder has the mode 0700."""
+from __future__ import annotations
+
+import os
+import re
+import secrets
+import sys
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+from pados.identity.fs_security import protected_sddl
+
+# What Python writes for mode 0o700. Only a folder with exactly this list, owned by the administrators, is repaired.
+_OF_ADMINISTRATORS = frozenset({"(A;OICI;FA;;;SY)", "(A;OICI;FA;;;BA)", "(A;OICI;FA;;;OW)"})
+_DEPTH = 4
+_NOT_SEARCHED = frozenset({"runtime", "models"})  # large, and never made with a private list of their own
+
+
+class FolderOfAdministrators(PermissionError):
+    """An earlier run with administrator rights made this folder; the account alone cannot use it."""
+
+    code = "FOLDER_OF_ADMINISTRATORS"
+
+
+def folder_sddl(user_sid: str) -> str:
+    return f"{protected_sddl(user_sid)}(A;OICI;FA;;;BA)"
+
+
+def _is_of_administrators(sddl: str) -> bool:
+    match = re.fullmatch(r"O:(BA|S-1-5-32-544)(?:G:.+?)?D:P(?:AI)?((?:\([^()]*\))+)", sddl)
+    return match is not None and frozenset(re.findall(r"\([^()]*\)", match.group(2))) == _OF_ADMINISTRATORS
+
+
+if sys.platform == "win32":
+    import ctypes
+    from ctypes import wintypes
+
+    from pados.identity import fs_security
+
+    _advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _OWNER, _DACL, _PROTECTED_DACL, _FILE_OBJECT = 0x1, 0x4, 0x80000000, 1
+
+    class _Attributes(ctypes.Structure):
+        _fields_ = [("nLength", wintypes.DWORD), ("lpSecurityDescriptor", wintypes.LPVOID), ("bInheritHandle", wintypes.BOOL)]
+
+    _pointer = ctypes.POINTER(wintypes.LPVOID)
+    _kernel32.LocalFree.argtypes = [wintypes.LPVOID]
+    _kernel32.LocalFree.restype = wintypes.LPVOID
+    _kernel32.CreateDirectoryW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(_Attributes)]
+    _kernel32.CreateDirectoryW.restype = wintypes.BOOL
+    _advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, _pointer, wintypes.LPVOID]
+    _advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW.restype = wintypes.BOOL
+    _advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW.argtypes = [
+        wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, _pointer, wintypes.LPVOID]
+    _advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW.restype = wintypes.BOOL
+    _advapi32.GetSecurityDescriptorDacl.argtypes = [
+        wintypes.LPVOID, ctypes.POINTER(wintypes.BOOL), _pointer, ctypes.POINTER(wintypes.BOOL)]
+    _advapi32.GetSecurityDescriptorDacl.restype = wintypes.BOOL
+    _advapi32.GetNamedSecurityInfoW.argtypes = [wintypes.LPCWSTR, ctypes.c_int, wintypes.DWORD, _pointer, _pointer, _pointer,
+                                                _pointer, _pointer]
+    _advapi32.GetNamedSecurityInfoW.restype = wintypes.DWORD
+    _advapi32.SetNamedSecurityInfoW.argtypes = [wintypes.LPCWSTR, ctypes.c_int, wintypes.DWORD, wintypes.LPVOID, wintypes.LPVOID,
+                                                wintypes.LPVOID, wintypes.LPVOID]
+    _advapi32.SetNamedSecurityInfoW.restype = wintypes.DWORD
+
+    @contextmanager
+    def _own_descriptor() -> Iterator[wintypes.LPVOID]:
+        descriptor = wintypes.LPVOID()
+        if not _advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                folder_sddl(fs_security.current_user_sid()), 1, ctypes.byref(descriptor), None):
+            raise ctypes.WinError(ctypes.get_last_error())
+        try:
+            yield descriptor
+        finally:
+            _kernel32.LocalFree(descriptor)
+
+    def _create(path: Path) -> None:
+        with _own_descriptor() as descriptor:
+            attributes = _Attributes(ctypes.sizeof(_Attributes), descriptor, False)
+            if not _kernel32.CreateDirectoryW(str(path), ctypes.byref(attributes)):
+                raise ctypes.WinError(ctypes.get_last_error())  # FileExistsError, FileNotFoundError, PermissionError, ...
+
+    def access_list(path: Path) -> str:
+        """Owner and access list as text (SDDL)."""
+        descriptor, text = wintypes.LPVOID(), wintypes.LPVOID()
+        error = _advapi32.GetNamedSecurityInfoW(str(path), _FILE_OBJECT, _OWNER | _DACL, None, None, None, None,
+                                                ctypes.byref(descriptor))
+        if error:
+            raise ctypes.WinError(error)
+        try:
+            if not _advapi32.ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, 1, _OWNER | _DACL,
+                                                                                 ctypes.byref(text), None):
+                raise ctypes.WinError(ctypes.get_last_error())
+            try:
+                return ctypes.wstring_at(text.value or 0)
+            finally:
+                _kernel32.LocalFree(text)
+        finally:
+            _kernel32.LocalFree(descriptor)
+
+    def _give_to_account(path: Path) -> None:
+        """Replace the list by ours. Windows hands it on to everything inside that inherits."""
+        present, dacl, defaulted = wintypes.BOOL(), wintypes.LPVOID(), wintypes.BOOL()
+        with _own_descriptor() as descriptor:
+            if not _advapi32.GetSecurityDescriptorDacl(descriptor, ctypes.byref(present), ctypes.byref(dacl),
+                                                       ctypes.byref(defaulted)) or not dacl.value:
+                raise ctypes.WinError(ctypes.get_last_error())
+            error = _advapi32.SetNamedSecurityInfoW(str(path), _FILE_OBJECT, _DACL | _PROTECTED_DACL, None, None, dacl, None)
+        if error:
+            raise ctypes.WinError(error)
+
+    def _settle(path: Path) -> None:
+        """An existing folder: repaired when an elevated run made it, left alone otherwise, refused when it cannot be opened."""
+        try:
+            if _is_of_administrators(access_list(path)):
+                _give_to_account(path)
+            with os.scandir(path):
+                pass
+        except PermissionError as error:
+            raise FolderOfAdministrators(error.errno, FolderOfAdministrators.code, str(path)) from None
+else:
+    def _create(path: Path) -> None:
+        os.mkdir(path, 0o700)
+
+    def _give_to_account(path: Path) -> None:
+        return None
+
+    def _settle(path: Path) -> None:
+        return None
+
+
+def make_private_folder(path: Path, *, parents: bool = False, exist_ok: bool = False) -> None:
+    """``Path.mkdir(mode=0o700)`` with a right of the account itself. Folders above are made as usual."""
+    if parents:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        _create(path)
+    except FileExistsError:
+        if not exist_ok or not path.is_dir():
+            raise
+        _settle(path)
+
+
+@contextmanager
+def private_temporary_folder(prefix: str, parent: Path) -> Iterator[Path]:
+    """Like ``TemporaryDirectory``, for content that is moved out and stays: it keeps the list that it got here."""
+    with tempfile.TemporaryDirectory(prefix=prefix, dir=parent) as name:
+        _give_to_account(Path(name))
+        yield Path(name)
+
+
+def new_private_folder(prefix: str, parent: Path) -> Path:
+    """Like ``mkdtemp``."""
+    path = parent / f"{prefix}{secrets.token_hex(4)}"
+    make_private_folder(path)
+    return path
+
+
+def closed_folders(home: Path, *, repair: bool) -> list[Path]:
+    """The private folders in the data folder that this account cannot open. ``repair``: first give it a right where it may.
+
+    Program copies and models are left out, and so is what lies more than a few folders deep: PADOS makes its private
+    folders near the top. Links are not followed."""
+    if sys.platform != "win32":
+        return []
+    closed: list[Path] = []
+    waiting = [(home, 0)]
+    while waiting:
+        folder, depth = waiting.pop()
+        try:
+            if repair:
+                _settle(folder)
+            with os.scandir(folder) as entries:
+                inside = [Path(entry.path) for entry in entries if entry.is_dir(follow_symlinks=False) and not entry.is_junction()]
+        except PermissionError:
+            closed.append(folder)
+            continue
+        except OSError:  # it went away meanwhile, or it is no ordinary folder
+            continue
+        if depth < _DEPTH:
+            waiting += [(path, depth + 1) for path in inside if depth or path.name.casefold() not in _NOT_SEARCHED]
+    return sorted(closed)
+
+
+__all__ = ["FolderOfAdministrators", "closed_folders", "folder_sddl", "make_private_folder", "new_private_folder",
+           "private_temporary_folder"]

@@ -61,12 +61,15 @@ function systemProgram(...parts) {
   return path.win32.join(path.win32.isAbsolute(root) ? root : 'C:\\Windows', 'System32', ...parts);
 }
 
+// The account by its SID ("*S-1-5-21-..." for icacls). A name does not do: whoami writes it in another code page than Node
+// reads, so icacls would not find an account with, say, a Chinese name; and a bare name can mean another account.
 let cachedWindowsPrincipal;
 function windowsPrincipal() {
   if (cachedWindowsPrincipal !== undefined) return cachedWindowsPrincipal;
-  const result = spawnSync(systemProgram('whoami.exe'), [], { encoding: 'utf8', windowsHide: true, timeout: SYSTEM_TOOL_MS });
-  const name = result.status === 0 ? result.stdout.trim() : '';
-  cachedWindowsPrincipal = name || os.userInfo().username;
+  const result = spawnSync(systemProgram('whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'latin1', windowsHide: true, timeout: SYSTEM_TOOL_MS });
+  const found = result.status === 0 ? /,"(S-1-[0-9-]+)"\s*$/.exec(result.stdout) : null;
+  if (!found) throw new PadosError('INTERNAL_ERROR', { cause: 'Windows did not say which account this is.' });
+  cachedWindowsPrincipal = `*${found[1]}`;
   return cachedWindowsPrincipal;
 }
 
@@ -93,7 +96,7 @@ const WINDOWS_BROAD_PRINCIPALS = Object.freeze([
 ]);
 
 // Classifies icacls principals (e.g. "NT AUTHORITY\SYSTEM", "HOST\user", "*S-1-5-18") against the contract.
-// `owner` is the fully qualified account PADOS grants (windowsPrincipal(), i.e. `whoami`: "DOMAIN\user"); it is
+// `owner` is the fully qualified account that has the SID PADOS grants (`whoami`: "DOMAIN\user", as icacls shows it); it is
 // matched exactly, so a same-named account of another domain or host ("OTHER\user") is not the owner.
 function classifyWindowsAcl(principals, owner) {
   const me = String(owner).trim().toLowerCase();

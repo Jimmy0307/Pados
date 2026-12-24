@@ -30,11 +30,15 @@ MESSAGES = {
                                    "another folder with PADOS_HOME.",
     "POSTGRES_NOT_STARTED": "The database did not start. See logs/postgres-setup.log and the folder log in the database folder.",
 }
+_WITH_DETAIL = frozenset({"POSTGRES_NOT_CREATED", "POSTGRES_NOT_STARTED"})
 _OTHERWISE = "The database of PADOS could not be used. See logs/postgres-setup.log."
 
 
-def message(code: str) -> str:
-    return MESSAGES.get(code, _OTHERWISE)
+def message(error: PostgresError | CredentialError) -> str:
+    """For the owner, with the last lines that PostgreSQL wrote. They say why, and hold no secret."""
+    said = [line.strip() for line in str(getattr(error, "detail", "")).splitlines() if line.strip()]
+    text = MESSAGES.get(error.code, _OTHERWISE)
+    return f"{text} PostgreSQL said: {' / '.join(said[-3:])[-400:]}" if said and error.code in _WITH_DETAIL else text
 
 
 def _create(home: Path) -> dict[str, Any]:

@@ -117,9 +117,19 @@ def cmd_storage_profile(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_private_folders(args: argparse.Namespace) -> int:
+    """Before a setup or an update goes on: folders that a run with administrator rights left without a right of the account."""
+    from pados.identity.private_folders import FolderOfAdministrators, closed_folders
+
+    closed = closed_folders(_home(args.home), repair=True)
+    if closed:
+        raise InstallCommandError(FolderOfAdministrators.code, "This account cannot open: " + ", ".join(map(str, closed[:5])))
+    _emit({"ok": True})
+    return 0
+
+
 def cmd_validate_config(args: argparse.Namespace) -> int:
     from pados.install.doctor import check_configuration
-
     from pados.install.envfile import ConfigFileError, bootstrap
 
     home = _home(args.home)
@@ -223,7 +233,7 @@ def cmd_postgres(args: argparse.Namespace) -> int:
         _emit({"ok": True, **postgres_cli.run(args.action, _home(args.home), args.user)})
         return 0
     except (postgres_cli.PostgresError, postgres_cli.CredentialError) as exc:
-        raise InstallCommandError(exc.code, postgres_cli.message(exc.code)) from None
+        raise InstallCommandError(exc.code, postgres_cli.message(exc)) from None
 
 
 def cmd_version(args: argparse.Namespace) -> int:
@@ -274,6 +284,7 @@ def build_parser() -> argparse.ArgumentParser:
     storage.add_argument("--mode", required=True)
     storage.add_argument("--min-free-bytes", type=int, default=None)
     command("validate-config", cmd_validate_config)
+    command("private-folders", cmd_private_folders)
     serve = command("serve", cmd_serve)
     serve.add_argument("--instance-id", required=True)
     command("version", cmd_version)
