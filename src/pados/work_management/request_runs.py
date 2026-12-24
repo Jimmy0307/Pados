@@ -36,7 +36,7 @@ _OPEN = {"PENDING": "WAITING_APPROVAL", "APPROVED": "APPROVED"}
 _REQUEST = """
     SELECT r.id::text AS id, r.project_id::text AS project_id, p.name AS project_name, r.title, r.body, r.status,
            r.created_at,
-           EXISTS (SELECT 1 FROM project_plans g WHERE g.task_graph->>'request_id' = r.id::text) AS of_goal
+           (SELECT g.project_goal_id::text FROM project_plans g WHERE g.task_graph->>'request_id' = r.id::text LIMIT 1) AS goal_id
     FROM control_work_requests r JOIN projects p ON p.id = r.project_id WHERE r.id = CAST(:id AS uuid)"""
 _APPROVAL = """
     SELECT id::text AS id, status, version, expires_at, created_at, proposal_summary,
@@ -93,7 +93,7 @@ def _parsed(row: Mapping[str, Any]) -> dict[str, Any]:
 def _step(row: Mapping[str, Any]) -> dict[str, Any] | None:
     """The one step the stored request stands for; None when it does not name one kind of work."""
     body = _parsed(row)
-    kind_id = _kind_id(body) if body and not row["of_goal"] else None
+    kind_id = _kind_id(body) if body and row["goal_id"] is None else None
     if kind_id is None or registry.work_kind(kind_id) is None:
         return None
     frozen = inputs.frozen_step(str(row["body"]), 1)
@@ -111,7 +111,7 @@ def _read(session: Session, request_id: str, *, lock: bool = False) -> dict[str,
 def _runnable(row: Mapping[str, Any]) -> dict[str, Any]:
     step = _step(row)
     if step is None:
-        raise WorkRefused("WORK_REQUEST_BELONGS_TO_A_GOAL" if row["of_goal"] else "WORK_REQUEST_HAS_NO_PLAN")
+        raise WorkRefused("WORK_REQUEST_BELONGS_TO_A_GOAL" if row["goal_id"] else "WORK_REQUEST_HAS_NO_PLAN")
     return step
 
 
@@ -137,7 +137,8 @@ def view(session: Session, request_id: str) -> dict[str, Any]:
     step, approval, loop = _step(row), _latest(session, _APPROVAL, row), _latest(session, _LOOP, row)
     kind = registry.work_kind(step["work_kind"]) if step else None
     return {
-        "id": row["id"], "project_id": row["project_id"], "project_name": row["project_name"], "title": row["title"],
+        "id": row["id"], "project_id": row["project_id"], "project_name": row["project_name"], "goal_id": row["goal_id"],
+        "title": row["title"],
         "text": _parsed(row).get("request_text"), "created_at": row["created_at"],
         "state": _state(step, approval, loop),
         "step": None if step is None or kind is None else {

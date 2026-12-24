@@ -10,14 +10,15 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import date
-from typing import Annotated, Any
+from typing import Annotated, Any, Protocol
 from uuid import UUID
 
 from fastapi import FastAPI, Query
 from sqlalchemy.orm import Session
 
-from pados.work_management import board, factory_view, links, planning, project_admin, search, today, transfer
+from pados.enterprise.classification import DataClassification
 from pados.work_kinds.registry import SUMMARY
+from pados.work_management import board, factory_view, links, planning, portfolio, project_admin, search, text_search, today, transfer
 from pados.work_management.common import load_goal
 from pados.work_management.http import model_ready, run
 from pados.work_management.routes import GOAL, goal_page
@@ -25,6 +26,10 @@ from pados.work_management.task_records import load_tasks
 
 PROJECT = "/control/projects/{project_id}"
 MILESTONE = PROJECT + "/milestones/{milestone_id}"
+
+
+class Knowledge(search.DocumentTitles, text_search.PassageSearch, Protocol):
+    """What the two searches need of project knowledge."""
 
 
 @dataclass(frozen=True)
@@ -57,7 +62,7 @@ class _Desk:
 
 def register_planning_routes(app: FastAPI, settings: Any, *, control_auth: Any,
                              session_scope: Callable[[Any], AbstractContextManager[Session]],
-                             knowledge: search.DocumentTitles | None = None) -> None:
+                             knowledge: Knowledge | None = None) -> None:
     desk = _Desk(settings, session_scope)
     _register_overview(app, desk, control_auth, knowledge)
     _register_dates(app, desk, control_auth)
@@ -66,12 +71,25 @@ def register_planning_routes(app: FastAPI, settings: Any, *, control_auth: Any,
     _register_files(app, desk, control_auth)
 
 
-def _register_overview(app: FastAPI, desk: _Desk, control_auth: Any, knowledge: search.DocumentTitles | None) -> None:
+def _register_overview(app: FastAPI, desk: _Desk, control_auth: Any, knowledge: Knowledge | None) -> None:
     ControlAuth = Annotated[None, control_auth]
 
     @app.get("/control/today")
     def work_today(_: ControlAuth, day: date | None = None) -> object:
         return desk.ask(lambda session: today.today_view(session, factory_view.factory_root(), today.day_of_person(day)))
+
+    @app.get(PROJECT + "/progress")
+    def work_project_progress(project_id: UUID, _: ControlAuth, day: date | None = None) -> object:
+        return desk.ask(lambda session: portfolio.project_progress(session, str(project_id), today.day_of_person(day)))
+
+    @app.post("/control/project-order")
+    def work_project_order(payload: portfolio.ProjectOrder, _: ControlAuth, day: date | None = None) -> object:
+        """Where each project stands on Today. It changes no date, no priority and starts nothing."""
+        def _order(session: Session) -> dict[str, Any]:
+            portfolio.set_order(session, payload)
+            return today.today_view(session, factory_view.factory_root(), today.day_of_person(day))
+
+        return desk.ask(_order)
 
     @app.get("/control/search")
     def work_search(_: ControlAuth, q: Annotated[str, Query(max_length=400)], project_id: UUID | None = None) -> object:
@@ -82,6 +100,13 @@ def _register_overview(app: FastAPI, desk: _Desk, control_auth: Any, knowledge: 
             return search.answer(found, knowledge)
 
         return run(_search)
+
+    @app.get("/control/search/text")
+    def work_search_text(_: ControlAuth, q: Annotated[str, Query(max_length=400)], project_id: UUID | None = None,
+                         ceiling: DataClassification = DataClassification.RESTRICTED) -> object:
+        """Inside documents and memories; ``ceiling`` is the highest level the person wants to see on this screen."""
+        return run(lambda: text_search.search_text(
+            lambda: desk.session_scope(desk.settings), knowledge, q, str(project_id) if project_id else None, ceiling))
 
     @app.get(PROJECT + "/planning")
     def work_planning(project_id: UUID, _: ControlAuth) -> object:
