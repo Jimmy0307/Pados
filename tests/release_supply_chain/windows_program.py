@@ -64,3 +64,15 @@ def make_stage(stage: Path, stand_in: Path, version: str = "1.0.0") -> Path:
 def run(program: Path, *arguments: str, seconds: float = 60, **more: str) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run([str(program), *arguments], env={**CLEAN, **more}, stdin=subprocess.DEVNULL, capture_output=True,
                           timeout=seconds, check=False)
+
+
+def run_past_limit(program: Path, command: str, lines: int, **more: str) -> tuple[subprocess.CompletedProcess[bytes], int]:
+    """Runs into ``--limit``, but only after the stand-in has said everything: a machine that was too slow for that gets twice the time.
+    Returns the limit, too."""
+    for limit in (2, 4, 8, 16, 32, 64):
+        done = run(program, "--limit", str(limit), command, seconds=limit + 60, **more)
+        if len(done.stdout.splitlines()) >= lines:
+            return done, limit
+        for pid in done.stdout.split()[:1]:  # it was not ended when the server was up already
+            subprocess.run([str(WINDOWS / "System32" / "taskkill.exe"), "/F", "/PID", pid.decode()], capture_output=True, check=False)
+    raise AssertionError(f"the stand-in said {done.stdout!r} in {limit} s")

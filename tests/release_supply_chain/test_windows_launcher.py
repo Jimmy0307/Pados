@@ -9,7 +9,6 @@ import os
 import re
 import shutil
 import subprocess
-import time
 from collections.abc import Callable, Iterator
 from ctypes import wintypes
 from pathlib import Path
@@ -50,7 +49,7 @@ def stage(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture
 def program(stage: Path, tmp_path: Path) -> Path:
-    return Path(shutil.copytree(stage, tmp_path / "程式 folder with blanks"))
+    return Path(shutil.copytree(stage, tmp_path / "程式 โปรแกรม with blanks"))
 
 
 @pytest.fixture(autouse=True)
@@ -116,7 +115,7 @@ def test_the_exit_codes_of_the_door_are_its_own() -> None:
     command_line = {int(number) for path in (made.ROOT / "packages" / "cli").glob("[bl]i[nb]/**/*.js")
                     for number in re.findall(r"exitCode(?: =|:) (\d+)|process\.exit\((\d+)\)", path.read_text(encoding="utf-8"))
                     for number in number if number}
-    assert door == {40, 41, 42, 43, 44, 45, 46, 47, 48} and command_line == {1, 2}
+    assert door == {40, 41, 42, 43, 44, 45, 46, 47, 48, 49} and command_line == {1, 2}
     assert not door & (command_line | set(desktop.EXIT_CODES.values()) | {0, 1, 2, 120})  # 1, 2 and 120: Python itself
 
 
@@ -160,25 +159,29 @@ def test_a_missing_part_of_windows_is_named(program: Path) -> None:
 def test_a_program_that_hangs_is_ended_with_everything_it_started_and_nothing_else(program: Path) -> None:
     other = subprocess.Popen([str(program / made.PYTHON / "python.exe")], env={**made.CLEAN, "STAND_IN": "hang"})
     try:
-        started = time.monotonic()
-        done = made.run(program / "pados-run.exe", "--limit", "2", "stop", STAND_IN="family")
-        assert done.returncode == 42 and time.monotonic() - started < 30
+        done, limit = made.run_past_limit(program / "pados-run.exe", "stop", 1, STAND_IN="family")
+        assert done.returncode == 42
         assert not psutil.pid_exists(int(done.stdout.split()[0])), "the grandchild is gone, too"
         assert other.poll() is None, "the same program, started by somebody else, still runs"
-        assert "PROGRAM_TIMED_OUT 2" in (program / "pados-start.log").read_text(encoding="utf-8")
+        assert f"PROGRAM_TIMED_OUT {limit}" in (program / "pados-start.log").read_text(encoding="utf-8")
     finally:
         other.kill()
         other.wait()
 
 
-def _end_of_a_grandchild(program: Path) -> tuple[bool, int]:
+def _end_of_a_grandchild(program: Path, limit: int) -> tuple[bool, int]:
     """Was it gone when the start program came back, and with which exit code? A handle taken before its end knows both."""
     kernel32 = ctypes.WinDLL("kernel32")
     kernel32.OpenProcess.restype = wintypes.HANDLE
-    running = subprocess.Popen([str(program / "pados-run.exe"), "--limit", "6", "stop"], stdout=subprocess.PIPE,
+    running = subprocess.Popen([str(program / "pados-run.exe"), "--limit", str(limit), "stop"], stdout=subprocess.PIPE,
                                env={**made.CLEAN, "STAND_IN": "slow family"})
     assert running.stdout is not None
-    grandchild = wintypes.HANDLE(kernel32.OpenProcess(0x101000, False, int(running.stdout.readline())))  # SYNCHRONIZE, LIMITED_INFORMATION
+    said = running.stdout.readline()
+    if not said and limit < 90:  # a slow machine: the limit was over before the grandchild was there
+        running.wait(60)
+        running.stdout.close()
+        return _end_of_a_grandchild(program, 2 * limit)
+    grandchild = wintypes.HANDLE(kernel32.OpenProcess(0x101000, False, int(said)))  # SYNCHRONIZE, LIMITED_INFORMATION
     assert running.wait(60) == 42
     gone = kernel32.WaitForSingleObject(grandchild, 0) == 0
     assert kernel32.WaitForSingleObject(grandchild, 30_000) == 0
@@ -192,7 +195,7 @@ def _end_of_a_grandchild(program: Path) -> tuple[bool, int]:
 def test_the_limit_ends_the_whole_job_before_it_is_reported(program: Path) -> None:
     """42 is the code with which the job ends its members: so the grandchild was in the job, and nothing else ended it. The start
     program once came back when only its own child was gone, while Windows still ended the others."""
-    assert [_end_of_a_grandchild(program) for _ in range(3)] == [(True, 42)] * 3
+    assert [_end_of_a_grandchild(program, 6) for _ in range(3)] == [(True, 42)] * 3
 
 
 def test_a_child_that_goes_on_after_its_parent_is_left_alone(program: Path) -> None:

@@ -67,6 +67,8 @@ LangString TextLongProgram ${LANG_ENGLISH} "The path of the program folder is to
 LangString TextLongProgram ${LANG_TRADCHINESE} "程式資料夾的路徑太長，超過 Windows 的限制。最多 ${PROGRAM_MAX} 個字元，請選擇較短的路徑。$\r$\n$\r$\n$INSTDIR"
 LangString TextLongHome ${LANG_ENGLISH} "The path of the data folder is too long for Windows. It may have ${HOME_MAX} characters at most.$\r$\n$\r$\n$R1"
 LangString TextLongHome ${LANG_TRADCHINESE} "資料資料夾的路徑太長，超過 Windows 的限制。最多 ${HOME_MAX} 個字元。$\r$\n$\r$\n$R1"
+LangString TextNames ${LANG_ENGLISH} "The database of PADOS cannot read the name of this folder: this Windows is set to another language, and this disk makes no short names. Nothing was changed. Choose a folder with a name in English letters.$\r$\n$\r$\n$Damaged"
+LangString TextNames ${LANG_TRADCHINESE} "PADOS 的資料庫無法讀取這個資料夾的名稱：這台 Windows 使用其他語言設定，而且這個磁碟不會建立短檔名。沒有做任何更改。請選擇名稱為英文字母的資料夾。$\r$\n$\r$\n$Damaged"
 LangString TextInUse ${LANG_ENGLISH} "Files of PADOS are in use, so the setup did not go on. Close the PADOS terminal and try again."
 LangString TextInUse ${LANG_TRADCHINESE} "PADOS 的檔案正在使用中，因此安裝沒有繼續。請關閉 PADOS 終端機後再試一次。"
 LangString TextLeft ${LANG_ENGLISH} "A part of PADOS could not be deleted, because another program uses it: $Damaged$\r$\n$\r$\nYour data is not affected. Close the other program or restart the computer, then uninstall PADOS again."

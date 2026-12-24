@@ -7,11 +7,15 @@
 
 __declspec(dllimport) int part(void);
 
-static void start_grandchild(const char *program, const char *does) {
-    STARTUPINFOA start = {sizeof start};
+/* The path as UTF-16: a folder can have a name that the code page of this Windows does not know. */
+static void start_grandchild(const char *does) {
+    STARTUPINFOW start = {sizeof start};
     PROCESS_INFORMATION made;
+    wchar_t program[MAX_PATH];
+    GetModuleFileNameW(NULL, program, MAX_PATH);
     SetEnvironmentVariableA("STAND_IN", does);
-    if (CreateProcessA(program, NULL, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &start, &made)) printf("%lu\n", made.dwProcessId);
+    if (CreateProcessW(program, NULL, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &start, &made)) printf("%lu\n", made.dwProcessId);
+    else printf("no grandchild: error %lu\n", GetLastError());
 }
 
 int main(int count, char **words) {
@@ -26,20 +30,19 @@ int main(int count, char **words) {
     }
     if (strcmp(does, "family") == 0 || strcmp(does, "slow family") == 0) {
         const char *grandchild = strcmp(does, "family") == 0 ? "hang" : "slow end";
-        char program[MAX_PATH];
-        GetModuleFileNameA(NULL, program, MAX_PATH);
-        start_grandchild(program, grandchild);
+        start_grandchild(grandchild);
         fflush(stdout);
         strcpy_s(does, sizeof does, "hang");
     }
     if (strcmp(does, "server") == 0) { /* the server is up, and then this program waits for a person */
-        char program[MAX_PATH], name[64] = "";
+        char name[64] = "";
         HANDLE up;
-        GetModuleFileNameA(NULL, program, MAX_PATH);
-        start_grandchild(program, "hang");
+        start_grandchild("hang");
         fflush(stdout);
         GetEnvironmentVariableA("PADOS_LAUNCHER_EVENT", name, sizeof name);
         if ((up = OpenEventA(EVENT_MODIFY_STATE, FALSE, name)) != NULL) SetEvent(up);
+        printf("up\n");
+        fflush(stdout);
         strcpy_s(does, sizeof does, "hang");
     }
     if (strcmp(does, "hang") == 0) Sleep(INFINITE);

@@ -149,6 +149,7 @@ jobs:
             tests/release_supply_chain/test_windows_launcher.py
             tests/release_supply_chain/test_windows_halt.py
             tests/release_supply_chain/test_windows_switch.py
+            tests/release_supply_chain/test_windows_names.py
             tests/release_supply_chain/test_windows_installer.py
             tests/release_supply_chain/test_windows_setup_runs.py
             tests/release_supply_chain/test_windows_setup_faults.py

@@ -32,6 +32,8 @@ HANDLE lock_folders(const wchar_t *root);
 HANDLE take_file(const wchar_t *path); /* the same for one file, without waiting */
 BOOL folders_locked(const wchar_t *root); /* or the computer was switched off meanwhile */
 BOOL caller_lives(void);                  /* is the setup still there that started this program? */
+/* names.c: can the private PostgreSQL work in this folder, or can it not read its name? */
+BOOL postgres_can_read(const wchar_t *path);
 /* record.c: install.txt. Folders end with a backslash. */
 BOOL as_folder(const wchar_t *text, wchar_t *folder);
 Problem check_record(const wchar_t *root); /* SOUND, or no data folder is known for sure */

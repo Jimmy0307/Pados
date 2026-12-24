@@ -30,6 +30,7 @@ typedef struct {
 typedef struct {
     wchar_t root[MAX_PATH], home[MAX_PATH];               /* both with '\' at the end */
     wchar_t root_device[MAX_PATH], home_device[MAX_PATH]; /* the same as \Device\HarddiskVolume... */
+    wchar_t root_short[MAX_PATH], home_short[MAX_PATH];   /* and by their short names, as PostgreSQL can have been started (names.c) */
     wchar_t *left;                                        /* TEXT_MAX: programs of ours that this account may not end */
     Member members[MOST];
     int count;
@@ -61,13 +62,21 @@ static void name_left(Family *family, const wchar_t *name, DWORD id) {
     StringCchCatW(family->left, TEXT_MAX, one);
 }
 
-static void device_folder(const wchar_t *folder, wchar_t *device) {
+static void device_folder(const wchar_t *folder, DWORD kind, wchar_t *device) {
     *device = 0;
     HANDLE file = CreateFileW(folder, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
     if (file == INVALID_HANDLE_VALUE) return;
-    DWORD length = GetFinalPathNameByHandleW(file, device, MAX_PATH, VOLUME_NAME_NT);
+    DWORD length = GetFinalPathNameByHandleW(file, device, MAX_PATH, VOLUME_NAME_NT | kind);
     CloseHandle(file);
     if (length == 0 || length >= MAX_PATH || FAILED(StringCchCatW(device, MAX_PATH, L"\\"))) *device = 0;
+}
+
+static void device_folders(const wchar_t *folder, wchar_t *device, wchar_t *by_short_name) {
+    wchar_t name[MAX_PATH];
+    DWORD length = GetShortPathNameW(folder, name, MAX_PATH);
+    device_folder(folder, FILE_NAME_NORMALIZED, device);
+    *by_short_name = 0;
+    if (length > 0 && length < MAX_PATH) device_folder(name, FILE_NAME_OPENED, by_short_name);
 }
 
 /* A program with other rights (started as administrator, or by another account) cannot be opened, but Windows tells its path. */
@@ -76,7 +85,8 @@ static BOOL is_ours_by_name(const Family *family, DWORD id) {
     ProcessName ask = {ULongToHandle(id), {0, sizeof path - sizeof *path, path}};
     if (NtQuerySystemInformation((SYSTEM_INFORMATION_CLASS)PROCESS_NAME_OF_ID, &ask, sizeof ask, NULL) < 0) return FALSE;
     path[ask.name.Length / sizeof *path] = 0;
-    return is_below(path, family->root_device, L"") || is_below(path, family->home_device, L"runtime\\");
+    return is_below(path, family->root_device, L"") || is_below(path, family->home_device, L"runtime\\")
+           || is_below(path, family->root_short, L"") || is_below(path, family->home_short, L"runtime\\");
 }
 
 static BOOL look(Family *family) {
@@ -246,8 +256,8 @@ Halt halt_program(const wchar_t *root, wchar_t *left) {
     family.left = left;
     if (!as_folder(root, family.root)) return HALT_LEFT;
     if (!find_home(root, family.home)) family.home[0] = 0;
-    device_folder(family.root, family.root_device);
-    device_folder(family.home, family.home_device);
+    device_folders(family.root, family.root_device, family.root_short);
+    device_folders(family.home, family.home_device, family.home_short);
     Halt result = lock_commands(&family, &commands) && lock_data(&family, &data) ? halt_family(&family) : HALT_BUSY;
     let_go(&family);
     give_back(data);

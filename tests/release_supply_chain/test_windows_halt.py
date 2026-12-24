@@ -3,6 +3,7 @@
 what belongs to this installation. The database is a real one when this checkout has the private PostgreSQL."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -28,7 +29,7 @@ def stage(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 @pytest.fixture
 def program(stage: Path, tmp_path: Path) -> Path:
-    root = Path(shutil.copytree(stage, tmp_path / "程式 folder"))
+    root = Path(shutil.copytree(stage, tmp_path / "程式 โปรแกรม"))
     (tmp_path / "資料 home" / "state").mkdir(parents=True)
     (root / "install.txt").write_text(f"version=1\r\nhome={tmp_path / '資料 home'}\r\ncomplete=yes\r\n", encoding="utf-16")
     return root
@@ -129,7 +130,7 @@ def test_a_real_database_is_shut_down_in_order(program: Path, tmp_path: Path) ->
 
 def test_at_the_limit_a_server_that_is_up_stays(program: Path) -> None:
     """The program that shows a page or a question can wait for days; only that program is ended then."""
-    done = made.run(program / "pados-run.exe", "--limit", "2", "start", STAND_IN="server")
+    done, _ = made.run_past_limit(program / "pados-run.exe", "start", 2, STAND_IN="server")
     server = int(done.stdout.split()[0])
     try:
         assert done.returncode == 42 and psutil.pid_exists(server)
@@ -240,6 +241,30 @@ def _close_to_others(process: subprocess.Popen[bytes]) -> None:
     assert api.SetKernelObjectSecurity(ctypes.c_void_p(int(process._handle)), 4, security)  # type: ignore[attr-defined]
 
 
+@contextlib.contextmanager
+def _without_debug_privilege() -> Iterator[None]:
+    """Programs that are started here do not get SeDebugPrivilege: with it Windows opens every program, whatever its rights say. An
+    ordinary account does not have it; in an account without UAC, as on a hosted runner, it is on in each program."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Privilege(ctypes.Structure):
+        _fields_ = [("count", wintypes.DWORD), ("low", wintypes.DWORD), ("high", wintypes.LONG), ("attributes", wintypes.DWORD)]
+
+    api, kernel = ctypes.WinDLL("advapi32", use_last_error=True), ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.GetCurrentProcess.restype = wintypes.HANDLE
+    token, off, before, size = wintypes.HANDLE(), Privilege(count=1), Privilege(), wintypes.DWORD()
+    assert api.OpenProcessToken(wintypes.HANDLE(kernel.GetCurrentProcess()), 0x28, ctypes.byref(token))  # ADJUST_PRIVILEGES, QUERY
+    assert api.LookupPrivilegeValueW(None, "SeDebugPrivilege", ctypes.byref(off, Privilege.low.offset))
+    try:
+        assert api.AdjustTokenPrivileges(token, False, ctypes.byref(off), ctypes.sizeof(before), ctypes.byref(before), ctypes.byref(size))
+        yield
+    finally:
+        if before.count:  # it was on
+            api.AdjustTokenPrivileges(token, False, ctypes.byref(before), 0, None, None)
+        kernel.CloseHandle(token)
+
+
 @pytest.mark.parametrize("place", ["program", "runtime"])
 def test_a_program_that_cannot_be_ended_is_named(program: Path, tmp_path: Path, place: str) -> None:
     path = program / "node" / "node.exe" if place == "program" else _server(program, tmp_path / "資料 home")
@@ -250,7 +275,8 @@ def test_a_program_that_cannot_be_ended_is_named(program: Path, tmp_path: Path, 
         for process in (running, other):
             _close_to_others(process)
         (program / "LICENSE").write_text("changed", encoding="ascii")
-        done = made.run(program / "pados-run.exe", "stop")
+        with _without_debug_privilege():
+            done = made.run(program / "pados-run.exe", "stop")
         said = done.stderr.decode("utf-8")
         assert done.returncode == 48 and f"{path.name} ({running.pid})" in said and str(other.pid) not in said
         assert f"({running.pid})" in (program / "pados-start.log").read_text(encoding="utf-8")

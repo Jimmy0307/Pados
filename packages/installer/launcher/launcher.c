@@ -8,12 +8,14 @@
  *   [--root FOLDER] [--limit SECONDS] [--report FILE] COMMAND ...
  *     check [--flush]                         only the check
  *     switch new-xxxxxxxx | undo | links [new-xxxxxxxx]      for the setup program (switch.c, links.c), which holds setup.lock
+ *     names FOLDER                            for the setup program: can PostgreSQL read the names of the root and of the data folder? (names.c)
  *     open | start | status | stop | delete-data [...]    python -m pados.install.desktop
  *     cli ...                                 the command line (node cli\bin\pados.js); runs as long as it needs
  *   --quiet: no window. --json: the reason as JSON on the standard output.
  *
  * Exit codes: those of the program, or: 40 damaged, 41 could not run or crashed, 42 took too long, 43 a setup is at work or setup.switch is held,
- * 44 path too long, 45 wrong use, 46 not switched (the version before is whole), 47 half switched, 48 could not stop.
+ * 44 path too long, 45 wrong use, 46 not switched (the version before is whole), 47 half switched, 48 could not stop,
+ * 49 PostgreSQL cannot read the name of a folder.
  * stop, delete-data and "cli down" stop PADOS also when a file is damaged (halt.c); the exit code still says damaged. While an update, a
  * backup or a restore is at work they do nothing and answer as an undamaged PADOS does: 4, or 1 for "cli down". Children get no window from Windows for a fault: they inherit the error mode, which
  * CREATE_DEFAULT_ERROR_MODE (used by Exec and ExecWait of NSIS) would take away. */
@@ -31,7 +33,7 @@
 #define MOST_MEMBERS 512 /* PADOS with its database has about 25 processes */
 #define END_SECONDS 30
 #define MOST_ROUNDS 5
-enum { DAMAGED = 40, NOT_STARTED = 41, TIMED_OUT = 42, SETUP_RUNS = 43, TOO_LONG = 44, USAGE = 45, KEPT_OLD = 46, HALF_DONE = 47, NOT_STOPPED = 48 };
+enum { DAMAGED = 40, NOT_STARTED = 41, TIMED_OUT = 42, SETUP_RUNS = 43, TOO_LONG = 44, USAGE = 45, KEPT_OLD = 46, HALF_DONE = 47, NOT_STOPPED = 48, NOT_READABLE = 49 };
 enum { CLI_FAILED = 1, STEP_FAILED = 4 }; /* what an undamaged PADOS answers when another command is at work */
 #define LINE_MAX_CHARS 32768
 #define LOG_LIMIT (256 * 1024)
@@ -211,6 +213,7 @@ static BOOL read_command(Options *options) {
     options->folders = wcscmp(options->command, L"switch") == 0 || wcscmp(options->command, L"undo") == 0 || wcscmp(options->command, L"links") == 0;
     options->down |= wcscmp(options->command, L"stop") == 0 || wcscmp(options->command, L"delete-data") == 0;
     if (wcscmp(options->command, L"links") == 0) return options->named_root;
+    if (wcscmp(options->command, L"names") == 0) return options->named_root && options->folder != NULL;
     if (options->folders) return options->named_root && (options->folder != NULL) == (wcscmp(options->command, L"switch") == 0);
     if (options->cli || wcscmp(options->command, L"check") == 0) return TRUE;
     for (size_t i = 0; i < ARRAYSIZE(COMMANDS); i++)
@@ -448,6 +451,16 @@ static int change_folders(const Options *options) {
     return result == NOT_SWITCHED ? KEPT_OLD : HALF_DONE;
 }
 
+static int check_names(const Options *options) {
+    const wchar_t *const folders[] = {options->root, options->folder};
+    for (size_t i = 0; i < ARRAYSIZE(folders); i++)
+        if (!postgres_can_read(folders[i])) {
+            write_report(options, "FOLDER_NAME_NOT_READABLE", folders[i]);
+            return NOT_READABLE;
+        }
+    return 0;
+}
+
 static int launch(void) {
     static Options options;
     static Finding found;
@@ -456,6 +469,7 @@ static int launch(void) {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
     if (!read_options(&options)) return USAGE;
     if (options.folders) return change_folders(&options);
+    if (wcscmp(options.command, L"names") == 0) return check_names(&options);
     if (!look(&options, &found, &code)) return code;
     if (found.problem != SOUND) return refuse(&options, &found);
     return wcscmp(options.command, L"check") == 0 ? 0 : run(&options);

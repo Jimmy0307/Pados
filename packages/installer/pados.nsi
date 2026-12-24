@@ -195,12 +195,7 @@ FunctionEnd
 
 ; ---- install ------------------------------------------------------------------------------------------------------------
 
-; Refuses in words what Windows would refuse later with half of the files copied.
-Function CheckLengths
-  StrLen $R0 $INSTDIR
-  ${If} $R0 > ${PROGRAM_MAX}
-    !insertmacro Refuse "$(TextLongProgram)"
-  ${EndIf}
+Function HomeInR1
   StrCpy $R1 $DataHome
   ${If} $R1 == ""
     ReadEnvStr $R1 PADOS_HOME
@@ -208,6 +203,25 @@ Function CheckLengths
   ${If} $R1 == ""
     StrCpy $R1 "$LOCALAPPDATA\PADOS"
   ${EndIf}
+FunctionEnd
+
+; A new installation only: one that exists has shown that it works there, or uses another PostgreSQL.
+Function CheckNames
+  Call HomeInR1
+  ExecWait '${LAUNCH} names "$R1\."' $R9
+  ${If} $R9 = 49
+    Call ReadReport
+    !insertmacro Refuse "$(TextNames)"
+  ${EndIf}
+FunctionEnd
+
+; Refuses in words what Windows would refuse later with half of the files copied.
+Function CheckLengths
+  StrLen $R0 $INSTDIR
+  ${If} $R0 > ${PROGRAM_MAX}
+    !insertmacro Refuse "$(TextLongProgram)"
+  ${EndIf}
+  Call HomeInR1
   StrLen $R0 $R1
   ${If} $R0 > ${HOME_MAX}
     !insertmacro Refuse "$(TextLongHome)"
@@ -279,6 +293,7 @@ Function CheckFolder
   ${If} $R0 != ""
     !insertmacro Refuse "$(TextFolder) ($R0)"
   ${EndIf}
+  Call CheckNames
 FunctionEnd
 
 ; The program stops itself; when a file of it is damaged, the launcher of this setup stops it (launcher/halt.c).
