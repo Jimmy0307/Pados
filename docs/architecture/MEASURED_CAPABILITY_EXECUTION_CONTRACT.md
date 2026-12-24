@@ -160,6 +160,10 @@ It contains no prompt, content or credential.
 `pados model register`, `pados model authorize` (a person at a terminal) and `pados model revoke` do steps 1 to 3 for a
 local Ollama model. The documents they write are the ones described here.
 
+The **Models** page does `measure`, `register` and `revoke` with the control token (`pados.model_measurements`). **There is no
+route for `authorize`, on purpose:** it lets a model read a project's data, so a person confirms it at a terminal, where no
+web page and no program that holds the token can do it. Measuring and registering never write the compute-node registry.
+
 1. **Import.** Add an accepted measured profile to the catalog file named by `PADOS_MODEL_CATALOG`. Use
    `ModelCatalogStore(path).update(lambda c: c.register(profile_from_capability(p, license=...)).register_capability_profile(p))`.
    That is the existing store and catalog API. Importing only registers the profile and never authorizes it.

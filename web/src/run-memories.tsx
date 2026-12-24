@@ -3,13 +3,14 @@
 import { type ReactElement } from "react";
 import { controlRequest } from "./control-actions";
 import { useT } from "./i18n";
+import { memoryWay, type MemoryWay } from "./memory-meaning";
 import { useLoad } from "./product-load";
 import { Section } from "./product-ui";
 import { routeHash } from "./router";
 import { WorkFailed, type Access } from "./work-ui";
 
 type MemoryOffer = { memory_id: string; title: string; content_summary: string; evidence_ref: string | null; result_ref: string | null; authority_state: string };
-type RunMemoriesData = { project_id: string; used: Array<{ step: string; iteration: number; memories: Array<{ title: string; memory_id: string | null }> }>; offered: MemoryOffer | null };
+type RunMemoriesData = { project_id: string; used: Array<{ step: string; iteration: number; search: MemoryWay | null; memories: Array<{ title: string; memory_id: string | null; by: "WORDS" | "MEANING" }> }>; offered: MemoryOffer | null };
 
 type RunMemoriesProps = Access & { loopId: string; version: string | null };
 
@@ -22,7 +23,8 @@ export function RunMemories({ auth, onSessionLost, loopId, version }: RunMemorie
   return <>
     {data.offered && <Offer offer={data.offered} projectId={data.project_id} />}
     {data.used.length > 0 && <Section title={t("runMemory.used")} testId="run-memories">{data.used.map((step) => <div key={step.iteration}><h3>{t("runMemory.step", { step: step.step })}</h3>
-      <ul className="map-plain">{step.memories.map((memory, index) => <li key={index}>{memory.title}</li>)}</ul></div>)}
+      <ul className="map-plain">{step.memories.map((memory, index) => <li key={index}>{memory.title} <small className="control-muted">({t(`search.text.by.${memory.by}`)})</small></li>)}</ul>
+      {step.search && <p className="control-muted" data-testid="run-memory-way">{memoryWay(t, step.search)}</p>}</div>)}
       <p><a href={routeHash({ page: "memory", project: data.project_id })}>{t("nav.memory")}</a></p></Section>}
   </>;
 }

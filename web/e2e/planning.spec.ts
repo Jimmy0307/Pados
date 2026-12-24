@@ -62,7 +62,7 @@ class Backend {
   searchText(url: URL): Row {
     const hit = { project_id: projectId, project_name: "示範專案", project_archived: false, classification: "INTERNAL" };
     return { query: url.searchParams.get("q"), ceiling: url.searchParams.get("ceiling"), documents: [{ ...hit, id: "e1", document_id: "doc1", title: "印刷規格", text: "列印時使用再生紙。", place: "L3-5", version: 2, by: "WORDS" }],
-      memories: [{ ...hit, id: "m1", title: "紙張", text: "列印用 A4。", state: "CONFIRMED", freshness: "CURRENT" }], withheld: { documents: url.searchParams.get("ceiling") === "RESTRICTED" ? 0 : 2, projects: 0 }, more: [], not_reached: [], unavailable: {} };
+      memories: [{ ...hit, id: "m1", title: "紙張", text: "列印用 A4。", state: "CONFIRMED", freshness: "CURRENT", by: "MEANING" }], memory_search: { mode: "HYBRID", reason: null }, withheld: { documents: url.searchParams.get("ceiling") === "RESTRICTED" ? 0 : 2, projects: 0 }, more: [], not_reached: [], unavailable: {} };
   }
 
   progress(): Row {
@@ -181,6 +181,8 @@ test("a search is in the address, finds text, and its hits open the item itself"
   await expect(page.getByTestId("search-text-documents")).toContainText("內部");
   await page.locator("select[name=search-level]").selectOption("INTERNAL");
   await expect(page.getByTestId("search-withheld")).toContainText("2 份文件");
+  await expect(page.getByTestId("search-memory-way")).toHaveText("已依文字與語意尋找記憶。");
+  await expect(page.getByTestId("search-text-memories")).toContainText("意思相近");
   await page.getByTestId("search-text-memories").getByRole("button", { name: "紙張" }).click();
   await expect(page).toHaveURL(new RegExp(`#/memory\\?project=${projectId}&memory=m1$`));
   await page.goBack();

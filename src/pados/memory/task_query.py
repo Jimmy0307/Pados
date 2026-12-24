@@ -12,6 +12,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from pados.memory.related import NOTHING, Related
 from pados.memory.retrieval import RetrievalRequest, search_memory
 
 QUESTION_MAX = 1500
@@ -24,7 +25,7 @@ _PLAIN = re.compile(r"[A-Za-z][A-Za-z'-]*")
 
 def task_query(title: str, body: Any = "") -> str:
     """One question. A description that is JSON (the frozen inputs of a step) counts with its texts, not its names."""
-    words = list(dict.fromkeys(word for word in re.findall(r"[^\W_]+(?:[-_'][^\W_]+)*", _texts(body)) if _tells_something(word)))
+    words = list(dict.fromkeys(word for word in re.findall(r"[^\W_]+(?:[-_'][^\W_]+)*", plain_text(body)) if _tells_something(word)))
     return " ".join([" ".join(title.split()), *words[:WORDS_MAX]]).strip()[:QUESTION_MAX]
 
 
@@ -32,25 +33,27 @@ def _tells_something(word: str) -> bool:
     return len(word) >= 4 and word.casefold() not in _COMMON if _PLAIN.fullmatch(word) else not word.isdigit()
 
 
-def _texts(body: object) -> str:
+def plain_text(body: object) -> str:
+    """The texts of a description, also when it is JSON."""
     if isinstance(body, str) and body.lstrip().startswith(("{", "[")):
         try:
-            return _texts(json.loads(body)) or body
+            return plain_text(json.loads(body)) or body
         except ValueError:
             return body
     if isinstance(body, dict):
-        return " ".join(_texts(item) for item in body.values())
+        return " ".join(plain_text(item) for item in body.values())
     if isinstance(body, list):
-        return " ".join(_texts(item) for item in body)
+        return " ".join(plain_text(item) for item in body)
     return body if isinstance(body, str) else ""
 
 
-def fitting_memory_ids(session: Session, project_id: str, query: str, limit: int) -> list[str]:
+def fitting_memory_ids(session: Session, project_id: str, query: str, limit: int, related: Related = NOTHING) -> list[str]:
     """Ids of confirmed, verified and current memories of this project that fit, best first. A memory of another project,
-    a candidate and a stale memory are never among them."""
+    a candidate and a stale memory are never among them, also when ``related`` (found by meaning) names one."""
     question = task_query(query)
     if not question:
         return []
-    found = search_memory(session, RetrievalRequest(project_id=project_id, query=question, purpose="project-context", max_tokens=2400))
+    found = search_memory(session, RetrievalRequest(
+        project_id=project_id, query=question, purpose="project-context", max_tokens=2400, related=related.ids))
     return [item.memory_id for item in found if item.context_eligible and item.project_id == project_id
             and item.verification_status == "VERIFIED" and item.freshness_status == "CURRENT"][:limit]

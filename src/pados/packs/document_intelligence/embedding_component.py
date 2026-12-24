@@ -247,7 +247,7 @@ class EmbeddingComponent:
             engine=engine or ("PROVIDED_BY_ENVIRONMENT" if elsewhere else "INSTALLED"), files=files or "INSTALLED",
             folder=str(self.root), download_bytes=sum(item.size for item in (*wheels, *model)) - unfinished,
             unfinished_bytes=unfinished, installed_bytes=unpacked + sum(item.size for item in self.pin.files),
-            parts=self._parts())
+            parts=self._parts(), room_bytes=self._room(wheels, model))
 
     # -- installation -----------------------------------------------------------------------------------------------
     def _receive(self, item: PinnedFile, source: Path | None, progress: Progress) -> Path:
@@ -287,9 +287,12 @@ class EmbeddingComponent:
                 raise DownloadError(reason)
             self._publish(staged, self.model_folder)
 
-    def _assert_room(self, wheels: list[PinnedFile], model: list[PinnedFile]) -> None:
+    def _room(self, wheels: list[PinnedFile], model: list[PinnedFile]) -> int:
         unpacked = self._engine.unpacked_bytes if wheels and self._engine else 0
-        if shutil.disk_usage(self.root).free < sum(item.size for item in (*wheels, *model)) + unpacked + SPARE_BYTES:
+        return sum(item.size for item in (*wheels, *model)) + unpacked + SPARE_BYTES if wheels or model else 0
+
+    def _assert_room(self, wheels: list[PinnedFile], model: list[PinnedFile]) -> None:
+        if shutil.disk_usage(self.root).free < self._room(wheels, model):
             raise DownloadError("COMPONENT_DISK_FULL")
 
     def install(self, *, source: Path | None, progress: Progress) -> None:

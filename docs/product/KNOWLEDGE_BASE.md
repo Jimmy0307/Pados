@@ -26,7 +26,8 @@ Make a backup before you migrate (`python -m pados.install backup`): see "Going 
 ### Search by meaning
 
 Keyword search always works. Search by meaning finds passages that say the same in other words, in Traditional Chinese and
-English, also across the two. It needs a model that is **not part of the package**. Install it on the computer that runs PADOS:
+English, also across the two. It needs a model that is **not part of the package**. Install it on the
+**Knowledge** page (with the control token) or on the computer that runs PADOS:
 
 ```
 pados model embedding status      what is installed, every file, its size, source and licence
@@ -53,8 +54,12 @@ loaded (about 54 MiB) stay in the folder until the next `remove` or `install`.
 - **In a script:** `--accept-licenses` answers the question. It means that you accept the licences shown.
 - **Place:** `PADOS_MODEL_ROOT`, otherwise `%LOCALAPPDATA%\pados\models` or `~/.local/share/pados/models`, with an inventory in
   `embedding.sbom.cdx.json`. Files are checked again before use; a changed file is not used.
-- After the installation restart PADOS. Documents that were imported before then need **Reindex** once.
-- The Knowledge page shows the state and the command. It cannot start the download: that needs a person at the computer.
+- After an installation with the command restart PADOS; after one on the page that is not needed. Documents that were
+  imported before then need **Reindex** once. Memories are read without a button.
+- **On the Knowledge page:** it shows every file with its size, source, licence and SHA-256, and the free space. **Download and
+  install** starts after you accept the licences. You see the progress and can cancel; what arrived is kept and used at the
+  next start. One download runs at a time, also with model downloads. If PADOS stops meanwhile, the page says so. As with
+  model downloads, only the control token starts or cancels one. A paired browser sees the state and gets the command.
 
 **Changing the model.** Every vector is stored with the name of its model, and a search compares only vectors of the current
 one, so models with different vector lengths can lie side by side and are never mixed. After a change, passages are found

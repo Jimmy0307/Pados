@@ -17,6 +17,23 @@
 - **Changed:** a form that asks for documents lets you choose an older version of a chosen document.
 - Not tested with files of a real CAD program. See `docs/packs/drawings/DRAWINGS_CAPABILITY_PACK_V1.md`.
 
+### Memories by meaning, and models from the page
+
+- **Memories are found by meaning in every place**, if the optional local model is installed: in the general search and among the
+  memories given to a piece of work, joined with the word search. The pages say which way was used. New and changed memories are
+  read without a button. Which memories may be used in a project, and at which level, is unchanged. The command `pados loop step`
+  still chooses by words.
+- **Install the model for search by meaning on the Knowledge page:** it shows files, sources, licences, hashes and free space, and
+  can be cancelled and continued. Control token only, like model downloads.
+- **Measure and register a local model, and take an authorization away, on the Models page.** One measurement at a time, only on a
+  free GPU, with progress and cancel. Authorizing stays a command of a person at a terminal; the page says why. If exactly this
+  model was authorized before, the page says for how many projects and asks before it registers.
+- **Changed:** `pados exclusive run` is refused with `MEASUREMENT_HOLDS_GPU` while a model is being measured. The measurement goes on.
+- **Changed:** `pados model register` refuses a report whose catalog description does not follow from its measurement.
+- The capacity list and the coding programs show words instead of the server's codes and English reasons.
+- **Changed:** at most 8 requests to resume a run may wait at the same time; the next one is refused with
+  `LOOP_CONTROL_IN_PROGRESS`.
+
 ### Checks of a project, Python outline, long plans
 
 - New kind of work **Run this project's own checks**: a request names a command that the owner registered at the terminal with
