@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from pados.packs.language_servers import inside
+from pados.packs.language_servers.answer import TOO_MANY
 from pados.packs.language_servers.project import read_project
 from pados.packs.language_servers.session import allowed_of, ask, no_answer
 from pados.work_kinds.language_servers import AllowedServer, ServerNotUsable
@@ -28,7 +28,7 @@ def prove(server: AllowedServer, copy: Path, area: Path) -> None:
         places = ask(root, given, project, {"places": {"file": f"two{ending}", "line": 2, "before": before, "open": [f"one{ending}"]}})
         problems = ask(root, given, project, {"problems": {"files": sorted(files)}})
     for answer in (places.answer, problems.answer):
-        if answer.detail == inside.TOO_MANY:
+        if answer.detail == TOO_MANY:
             raise no_answer(answer)
     defined, _, bad = places.reader.places(places.answer.definition)
     used, _, _ = places.reader.places(places.answer.references)

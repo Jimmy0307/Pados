@@ -22,6 +22,7 @@ from pados.packs.language_servers.project import Project
 from pados.packs.language_servers.protocol import index_of
 
 ANSWER_FILE_MAX = 24 * 1024 * 1024
+TOO_MANY = "TOO_MANY_PROGRAMS"  # the detail ``inside.py`` writes when the system refused the server another program or thread
 _URI = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*):(.*)", re.DOTALL)
 _ENCODED, _PERCENT = re.compile(rb"(?:[^%]|%[0-9A-Fa-f]{2})*"), re.compile(rb"%([0-9A-Fa-f]{2})")
 _DRIVE = re.compile(r"/[A-Za-z](:|%3[Aa])/")

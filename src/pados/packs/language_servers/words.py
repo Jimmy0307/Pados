@@ -6,10 +6,9 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from typing import Any
 
-from pados.packs.language_servers import inside
 from pados.packs.language_servers.project import Project
 from pados.packs.language_servers.session import LIMITS, Allowed, Asked
-from pados.packs.language_servers.answer import clean
+from pados.packs.language_servers.answer import TOO_MANY, clean
 from pados.work_kinds.writing import markdown_table, plain
 
 ROWS_SHOWN = 300  # of one table of a report; the CSV file has all
@@ -85,7 +84,7 @@ def unfinished_of(asked: Asked, left_out: int, unusable: int) -> list[tuple[str,
     """Closed codes with a number, for everything that keeps the result from being whole."""
     answer = asked.answer
     found = [(answer.state, 1 if answer.state != "DONE" else 0), ("UNSETTLED", len(answer.unsettled)), ("NOT_CONFIRMED", answer.unconfirmed), ("FULL", int(answer.full)),
-             (inside.TOO_MANY, LIMITS.processes if answer.detail == inside.TOO_MANY else 0), ("UNUSABLE", unusable), *((f"{name.upper()}_FAILED", 1) for name in answer.failed), ("FILES", left_out)]
+             (TOO_MANY, LIMITS.processes if answer.detail == TOO_MANY else 0), ("UNUSABLE", unusable), *((f"{name.upper()}_FAILED", 1) for name in answer.failed), ("FILES", left_out)]
     return [(code, number) for code, number in found if number]
 
 

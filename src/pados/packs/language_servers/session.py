@@ -23,7 +23,7 @@ from pados.dev_factory.sandbox.toolchain import prepare
 from pados.dev_factory.sandbox.workplace import LeftoverStays, working_folder
 from pados.dev_factory.tree import project_folders
 from pados.packs.language_servers import inside, protocol
-from pados.packs.language_servers.answer import Answer, AnswerInvalid, Reader, read_answer
+from pados.packs.language_servers.answer import TOO_MANY, Answer, AnswerInvalid, Reader, read_answer
 from pados.packs.language_servers.copy_check import untouched
 from pados.packs.language_servers.install import digest_of
 from pados.packs.language_servers.project import Project
@@ -117,7 +117,7 @@ def _answer(done: SandboxResult, tree: Path, files: Mapping[str, bytes]) -> Answ
 
 def no_answer(answer: Answer) -> ToolRefused:
     """Why a conversation that came to nothing did."""
-    if answer.detail == inside.TOO_MANY:
+    if answer.detail == TOO_MANY:
         return ToolRefused("LANGUAGE_SERVER_TOO_MANY_PROGRAMS", str(LIMITS.processes))
     return ToolRefused("LANGUAGE_SERVER_GAVE_NO_ANSWER", answer.state)
 
