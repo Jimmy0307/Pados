@@ -41,7 +41,7 @@ gives a first key again. A key that waited in the meantime may be over: register
 
 A revoked key never counts again. The same device can be registered as a new key. `pados key reset` keeps the list of
 revoked keys, unless the file was damaged or deleted: then that list is lost. Keys in `remote.json` (`presence_credentials`) are put on
-the list again each time. When that file cannot be read, the command says that its keys are not revoked. A key that somebody
+the list again each time. When that file cannot be read, whatever is wrong with it, the command revokes the other keys and says that those in it are not revoked. A key that somebody
 writes into `remote.json` later counts.
 
 ## What it protects against, and what not

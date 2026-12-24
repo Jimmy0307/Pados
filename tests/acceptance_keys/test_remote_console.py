@@ -102,6 +102,34 @@ def test_reset_also_revokes_the_keys_that_stand_in_the_remote_file(tmp_path: Pat
     assert "are not revoked" in said and "No key counts now" not in said
 
 
+ROW = {"actor_id": "owner", "credential_hash": "A" * 64, "projects": [], "presence_credentials": []}
+FILE = {"bind_host": "127.0.0.1", "staging_root": "s", "ledger_path": "l", "actors": [ROW]}
+DAMAGED: dict[str, object] = {
+    "a list": [], "null": None, "a number": 3, "a text": "x", "no actors": {**FILE, "actors": None}, "actors are a text": {**FILE, "actors": "x"},
+    "an actor is null": {**FILE, "actors": [None]}, "an actor is a list": {**FILE, "actors": [[]]}, "an empty actor": {**FILE, "actors": [{}]},
+    "no hash": {**FILE, "actors": [{key: value for key, value in ROW.items() if key != "credential_hash"}]},
+    "no id": {**FILE, "actors": [{key: value for key, value in ROW.items() if key != "actor_id"}]},
+    "projects are a number": {**FILE, "actors": [{**ROW, "projects": 1}]}, "keys are null": {**FILE, "actors": [{**ROW, "presence_credentials": None}]},
+    "a key is null": {**FILE, "actors": [{**ROW, "presence_credentials": [None]}]},
+    "a key is empty": {**FILE, "actors": [{**ROW, "presence_credentials": [{}]}]}, "presence is a list": {**FILE, "presence": [1]},
+    "a port is a text": {**FILE, "port": "x"}, "workspaces are a number": {**FILE, "project_workspaces": 7},
+    "raw: nothing": b"", "raw: cut": b'{"actors": [{"act', "raw: no text": b"\xff\xfe\x00\x80", "raw: too deep": b"[" * 200_000}
+
+
+@pytest.mark.parametrize("shape", [*DAMAGED, "a folder", "no file"])
+def test_reset_revokes_the_keys_whatever_is_wrong_with_the_remote_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shape: str) -> None:
+    service, registered, path = key_service(tmp_path / "id"), SoftwareAuthenticator(), tmp_path / "remote.json"
+    service.confirm(service.waiting(hold(service, registered)), "tester")
+    content = DAMAGED.get(shape)
+    if shape == "a folder":
+        path.mkdir()
+    elif shape != "no file":
+        path.write_bytes(content if isinstance(content, bytes) else json.dumps(content).encode())
+    said = _reset(monkeypatch, service, path)
+    assert "are not revoked" in said and str(path) in said.replace("\n", "") and "No key counts now" not in said
+    assert [item.status for item in service.registry.load()] == ["REVOKED"]
+
+
 def test_keys_of_localhost_count_only_in_the_listener_that_holds_the_name(monkeypatch: pytest.MonkeyPatch) -> None:
     from pados.acceptance_keys import actors
     from pados.remote.deployment import ListenerAttestation

@@ -131,7 +131,7 @@ def key_reset() -> None:
     by_hand: tuple[KeyRecord, ...] | None = ()
     try:
         by_hand = revoked_records(Path(path), service.registry.clock()) if path else ()
-    except (OSError, ValueError, TypeError):
+    except Exception:  # whatever is wrong with that file, this command must still revoke the keys of the key file
         by_hand = None
         typer.echo(f"Attention: {path} cannot be read. Keys that stand in it (presence_credentials) are not revoked by this command.")
     try:
