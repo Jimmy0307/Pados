@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### Memories by meaning, and models from the page
+
+- **Memories are found by meaning in every place**, if the optional local model is installed: in the general search and among the
+  memories given to a piece of work, joined with the word search. The pages say which way was used. New and changed memories are
+  read without a button. Which memories may be used in a project, and at which level, is unchanged. The command `pados loop step`
+  still chooses by words.
+- **Install the model for search by meaning on the Knowledge page:** it shows files, sources, licences, hashes and free space, and
+  can be cancelled and continued. Control token only, like model downloads.
+- **Measure and register a local model, and take an authorization away, on the Models page.** One measurement at a time, only on a
+  free GPU, with progress and cancel. Authorizing stays a command of a person at a terminal; the page says why.
+- The capacity list and the coding programs show words instead of the server's codes and English reasons.
+- **Changed:** at most 8 requests to resume a run may wait at the same time; the next one is refused with
+  `LOOP_CONTROL_IN_PROGRESS`.
+
 ### The Remote console on the phone
 
 - A task sent from the phone arrives as a **draft** in "Waiting for me". Choose the kind of work and its inputs in the Control Center:

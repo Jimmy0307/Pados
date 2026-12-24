@@ -23,7 +23,8 @@ mode: [EXCLUSIVE_INFERENCE_MODE.md](EXCLUSIVE_INFERENCE_MODE.md).
 ## From a model to its first answer
 
 Reachable, measured, registered and authorized are four separate steps. The page **Models** shows the state of every
-model and the exact command for the next step. Measuring and authorizing have no web route.
+model and the exact command for the next step. With the control token the page also measures, registers and revokes.
+Authorizing has no web route: a person confirms it at the terminal.
 
 ```powershell
 pados model measure ollama-local qwen3:8b --license Apache-2.0   # minutes; uses the GPU alone
@@ -36,6 +37,12 @@ pados model revoke <model_ref>
   for `.env`; they do not edit it.
 - `MODEL_STORE_NOT_FOUND`: the Ollama server uses another folder than your terminal. Give it with `--models-dir`.
 - A measurement holds for one model file, one runtime version and one device. After a runtime update, measure again.
+- **Measuring from the page:** one at a time, and only while no other model work uses or waits for the GPU and no exclusive
+  session runs; otherwise it is refused, not queued. Meanwhile other calls to a local model wait and may give up. **Cancel**
+  takes effect after the present answer. The measurement ends with the server; the page then says so and nothing of it is used.
+  The page takes the model folder from the settings or from the running Ollama itself; you cannot type one there. For another
+  folder, or to record a licence, use the command.
+- **Revoking from the page** takes effect at the next call. An answer that is being written is finished.
 - A server with a fixed window must run with 8192 tokens to be measured.
 - A gateway model is not measured. A person authorizes it for the exact contract:
   `pados model authorize-gateway <provider> <model> --project <project id>`. A changed contract needs a new one.

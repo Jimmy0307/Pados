@@ -90,6 +90,15 @@ one semantic commit path, one audit authority.
 | E | Pause or cancel by an actor who may not, of another project's run, or past a stop | `may_control_jobs` and the project are checked before dispatch, the ledger replays instead of applying twice, and the status is read again under the row lock (`remote/loop_control.py`). PAUSE takes only a RUNNING loop; there is no RESUME. CANCEL ends a step that is running, also its process. A refused control is written to the identity audit (`REMOTE_JOB_CONTROL`), repetitions counted for each actor, and the event of the loop names the actor. The wait is not on the event loop. A second request for the same run is answered `JOB_BUSY` at once and at most three cancels and three pauses wait (`step_driver/slots.py`), so at least six of the 15 database connections stay for the reads. The home computer has places of its own for cancel, pause and resume, eight each (`LOOP_CONTROL_IN_PROGRESS`), which a phone can not take. No step-up: both only narrow and commit nothing | An actor with `may_control_jobs` can stop work of its projects (denial of service by a stolen proof), and with three held runs it can delay a remote cancel of another actor for about 20 seconds |
 | R | An action whose answer was lost looks successful | The console says the outcome is unknown, reads the lists again and names the state the Home Base reports. It never repeats a write by itself; an unchanged task sent again keeps its intent id, so the ledger returns the first outcome | A reload of the page forgets that id: a task sent again after it is a second draft, which waits for a person |
 
+### Models on this computer
+
+| STRIDE | Threat | Mitigation | Evidence |
+|---|---|---|---|
+| E | A page or a program with the control token lets a model read a project | No route authorizes; `pados model authorize` needs a person at a terminal. Measuring and registering never write the compute-node registry | `test_a_measurement_runs_registers_and_never_authorizes`, `test_no_route_authorizes` |
+| T | A request names a file, a folder or an address to fetch, measure or register | A model is one that PADOS found itself, a measurement is named by its id, the embedding model by the digest of the files that were shown. Other fields are refused | `test_only_a_model_that_pados_found_can_be_measured`, `test_nothing_starts_without_the_shown_files_and_the_licences_or_with_a_path` |
+| D | Downloads and measurements fill the disk or hold the GPU | Control token only; one download and one measurement at a time; free space is checked first; a measurement is refused while other model work or an exclusive session runs, and can be cancelled | `tests/model_downloads/`, `test_it_is_refused_while_other_work_uses_the_gpu` |
+| I | Search by meaning finds a memory of another project or of a higher level | The model only orders; the rules of the Memory core choose which rows may be found, in the same query | `tests/integration/test_work_memories_postgres.py` |
+
 ## 2. Home Base and deployment
 
 - **Assets.** The whole PADOS host. **Entry point.** The overlay bind.
