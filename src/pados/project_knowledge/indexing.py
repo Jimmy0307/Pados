@@ -14,7 +14,7 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from pados.project_knowledge.tools import NOT_INSTALLED, PORT_CODES, LocalModel, ToolError, load_tools
+from pados.project_knowledge.tools import NOT_INSTALLED, PORT_CODES, TEXT_REFUSED, LocalModel, ToolError, load_tools
 
 INSTALL_COMMAND = "pados model embedding install"
 EMBEDDING_PIN = "arctic-embed-m-v2-int8"
@@ -25,6 +25,8 @@ MINIMUM_SIMILARITY = 0.28
 # Reasons that mean "no usable model on this computer". Search then works by keyword, which is not a failed job.
 NO_MODEL = PORT_CODES | {"ENGINE_NOT_INSTALLED", "ENGINE_PLATFORM_UNSUPPORTED", "ENGINE_NEEDS_VC_RUNTIME",
                          "EMBEDDING_DISABLED", "MODEL_DIR_MISSING", "MODEL_FILE_MISSING"}
+
+_NOT_THE_TEXTS = frozenset({"LOCAL_MODEL_BUSY", "MODEL_WORKER_RESTING"})
 
 
 @dataclass(frozen=True)
@@ -85,6 +87,33 @@ class LocalEmbedder:
         return self._engine.embed_query(text)
 
 
+def vectors_of(embedder: Embedder, texts: Sequence[str]) -> tuple[dict[int, tuple[float, ...]], str | None]:
+    """By place, and why some are missing. After a batch that failed each text is tried alone: one that the model cannot
+    read must not keep the others from being found. ``TEXT_REFUSED`` says that nothing else is missing."""
+    if not texts:
+        return {}, None
+    try:
+        return dict(enumerate(embedder.embed(texts))), None
+    except ToolError as exc:
+        if len(texts) == 1 or exc.code in _NOT_THE_TEXTS:
+            return {}, exc.code
+    found: dict[int, tuple[float, ...]] = {}
+    reason, refused = None, False
+    for place, item in enumerate(texts):
+        if stop := embedder.unavailable():
+            return found, stop
+        try:
+            found[place] = embedder.embed([item])[0]
+        except ToolError as exc:
+            if exc.code in _NOT_THE_TEXTS:
+                return found, exc.code
+            if exc.code == TEXT_REFUSED:
+                refused = True
+            else:
+                reason = exc.code
+    return found, reason or (TEXT_REFUSED if refused else None)
+
+
 def installed_embedding() -> dict[str, Any]:
     """The one model that search by meaning uses here, and whether it is installed. No setting chooses another."""
     reason = LocalEmbedder().unavailable()
@@ -139,14 +168,15 @@ def _versions(session: Session, project: UUID, document: UUID | None, model: str
     return [_Version(*row) for row in rows]
 
 
-def _store(session: Session, version: _Version, model: str, start: int, chunks: Sequence[UUID],
+def _store(session: Session, version: _Version, model: str, reached: int, chunks: Sequence[UUID],
            vectors: Sequence[Sequence[float]]) -> None:
-    session.execute(text(  # a passage purged meanwhile is skipped; one that is already embedded is kept
-        "INSERT INTO corpus_chunk_embeddings(chunk_id, model, embedding) SELECT c.id, :m, CAST(:v AS vector) "
-        "FROM corpus_chunks c WHERE c.id = :i ON CONFLICT DO NOTHING"),
-        [{"i": chunk, "m": model, "v": vector_literal(vector)} for chunk, vector in zip(chunks, vectors, strict=True)])
+    if chunks:
+        session.execute(text(  # a passage purged meanwhile is skipped; one that is already embedded is kept
+            "INSERT INTO corpus_chunk_embeddings(chunk_id, model, embedding) SELECT c.id, :m, CAST(:v AS vector) "
+            "FROM corpus_chunks c WHERE c.id = :i ON CONFLICT DO NOTHING"),
+            [{"i": chunk, "m": model, "v": vector_literal(vector)} for chunk, vector in zip(chunks, vectors, strict=True)])
     session.execute(text("UPDATE corpus_project_document_versions SET embedded_model = :m, embedded_chunks = :n "
-                         "WHERE id = :i"), {"m": model, "n": start + len(chunks), "i": version.membership})
+                         "WHERE id = :i"), {"m": model, "n": reached, "i": version.membership})
     session.commit()
 
 
@@ -154,13 +184,14 @@ def embed_missing(session: Session, project: UUID, document: UUID | None, embedd
                   progress: Callable[[int, int], None]) -> str | None:
     """Embed what this project has not embedded yet, committing batch by batch.
 
-    Returns the reason when the model cannot be used. The count is the project's own: vectors that exist only because
+    Returns the reason when the model cannot be used, or ``TEXT_REFUSED`` when it read everything but some passages. The count is the project's own: vectors that exist only because
     another project embedded the same text are computed again, so neither speed nor progress reveals that project.
     """
     if reason := embedder.unavailable():
         return reason
     versions = _versions(session, project, document, embedder.model)
     done, total = sum(item.embedded for item in versions), sum(item.chunks for item in versions)
+    skipped = None
     progress(done, total)
     for version in versions:
         for start in range(version.embedded, version.chunks, BATCH):
@@ -169,12 +200,12 @@ def embed_missing(session: Session, project: UUID, document: UUID | None, embedd
                 "ORDER BY chunk_order, id OFFSET :o LIMIT :n"),
                 {"v": version.canonical, "o": start, "n": BATCH}).all()
             session.commit()  # no transaction stays open while the model computes
-            try:
-                vectors = embedder.embed([row[1] for row in rows]) if rows else []
-            except ToolError as exc:
-                return exc.code
+            found, reason = vectors_of(embedder, [row[1] for row in rows])
+            if reason not in (None, TEXT_REFUSED):
+                return reason
+            skipped = skipped or reason
             if rows:
-                _store(session, version, embedder.model, start, [row[0] for row in rows], vectors)
+                _store(session, version, embedder.model, start + len(rows), [rows[place][0] for place in found], list(found.values()))
             done += len(rows)
             progress(done, total)
-    return None
+    return skipped

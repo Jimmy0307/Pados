@@ -23,7 +23,7 @@ from pados.project_knowledge.extraction import PARSER_VERSION, OcrSettings
 from pados.project_knowledge.extraction import extract as real_extract
 from pados.project_knowledge.relationships import NewRelationship, RelationshipType
 from pados.project_knowledge.service import KnowledgeService
-from pados.project_knowledge.tools import ToolError
+from pados.project_knowledge.tools import TEXT_REFUSED, ToolError
 from pados.work_kinds.inputs import InputRefused
 from tests.integration.project_knowledge_support import WordEmbedder, add, new_project, service, start
 from tests.integration.test_sec9_model_call_outside_transaction_postgres import engine  # noqa: F401 - fixture
@@ -360,6 +360,28 @@ def test_a_new_model_never_mixes_with_the_vectors_of_the_old_one(engine: Engine,
         "JOIN corpus_project_document_versions m ON m.document_version_id = c.document_version_id "
         "WHERE m.project_id = :p GROUP BY e.model"), {"p": UUID(project)})}
     assert sizes == {"test-words": 64, "test-short": 8}
+
+
+class OneTextEndsIt(WordEmbedder):
+    """What the pinned embedder does with a text that ends its worker each time."""
+
+    def embed(self, texts: Any) -> list[tuple[float, ...]]:
+        if any("poison" in value for value in texts):
+            raise ToolError(TEXT_REFUSED)
+        return super().embed(texts)
+
+
+def test_a_passage_that_ends_the_model_is_skipped_and_said_and_the_others_are_read(engine: Engine, tmp_path: Path) -> None:
+    knowledge, project, word = service(engine, tmp_path, OneTextEndsIt()), new_project(engine), f"w{uuid4().hex}"
+    parts = [f"# Part {n}\n\n{word} {'poison' if n == 5 else 'plain'} {uuid4()}" for n in range(70)]
+    job = add(knowledge, project, "a.md", "\n\n".join(parts))
+    assert job["status"] == "SUCCEEDED" and job["warnings"] == ["PASSAGES_BY_WORDS_ONLY"]
+    assert knowledge.status(project)["embedding"]["index"] == {"passages": 70, "indexed": 70, "other_model": 0}
+    stored = engine.connect().execute(text(
+        "SELECT count(*) FROM corpus_chunk_embeddings e JOIN corpus_chunks c ON c.id = e.chunk_id "
+        "JOIN corpus_project_document_versions m ON m.document_version_id = c.document_version_id WHERE m.project_id = :p"),
+        {"p": UUID(project)}).scalar_one()
+    assert stored == 69 and "poison" in str(_find(knowledge, project, "poison")["results"][0])
 
 
 def test_a_model_that_fails_during_a_search_leaves_the_keywords(engine: Engine, tmp_path: Path) -> None:

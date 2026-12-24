@@ -136,7 +136,7 @@ class _HashingEngine:
         elif text.startswith("__alloc_mb__:"):
             _hold.append(bytes([1]) * (int(text.split(":", 1)[1]) * 1024 * 1024))  # filled, so the pages are resident
             time.sleep(5)
-        elif text == "__crash__":
+        elif text.startswith("__crash__"):
             os._exit(3)
 
     def embed(self, documents: list[str], batch_size: int) -> list[list[float]]:

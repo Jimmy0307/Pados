@@ -44,6 +44,7 @@ from pados.release.sbom import Component, SbomInputs, build_cyclonedx, pypi_purl
 PYTHON: Final = (3, 12)  # the engine's wheels are built for exactly this interpreter
 SPARE_BYTES: Final = 256 * 1024 * 1024
 SBOM: Final = "embedding.sbom.cdx.json"
+REFUSED_TEXTS: Final = "texts-that-end-the-model.json"  # written by ``pados.packs.knowledge.refused_texts``
 _DOWNLOADS: Final = ".downloads"
 _TRASH: Final = ".removed-"
 _NEW: Final = ".new-"
@@ -348,7 +349,8 @@ class EmbeddingComponent:
                     if folder.is_symlink() or folder.exists():
                         self._discard(folder)
                 self._sweep()
-                (self.root / SBOM).unlink(missing_ok=True)
+                for name in (SBOM, REFUSED_TEXTS):
+                    (self.root / name).unlink(missing_ok=True)
         except DownloadError as exc:
             raise ToolError(exc.code) from None
         except StoreLockTimeout:

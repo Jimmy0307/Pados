@@ -17,9 +17,8 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from pados.project_knowledge.indexing import BATCH, Embedder, query_vector, vector_literal
+from pados.project_knowledge.indexing import BATCH, Embedder, query_vector, vector_literal, vectors_of
 from pados.project_knowledge.search import DENSE_LIMIT, Hit, fuse
-from pados.project_knowledge.tools import ToolError
 
 NO_KNOWLEDGE = "EMBEDDING_DISABLED"
 _TEXT = "(m.title || E'\\n' || m.content_summary)"
@@ -117,31 +116,11 @@ def read_some(session_of: Callable[[], AbstractContextManager[Session]], project
             f"SELECT m.id, {_TEXT}, {_HASH} FROM memory_records m LEFT JOIN {_CURRENT} WHERE e.memory_id IS NULL "
             "AND m.project_id = CAST(:p AS uuid) ORDER BY m.created_at DESC, m.id LIMIT :n"),
             {"m": embedder.model, "p": project_id, "n": BATCH}).all()
-    found, reason = _vectors(embedder, [row[1] for row in rows])  # no transaction is open while the model computes
+    found, reason = vectors_of(embedder, [row[1] for row in rows])  # no transaction is open while the model computes
     if found:
         with session_of() as session:
             _store(session, embedder.model, [(rows[place][0], rows[place][2]) for place in found], list(found.values()))
     return len(found), reason
-
-
-def _vectors(embedder: Embedder, texts: Sequence[str]) -> tuple[dict[int, tuple[float, ...]], str | None]:
-    """By place. After a batch that failed each text is tried alone: one that the model cannot read must not keep the
-    others from being found."""
-    if not texts:
-        return {}, None
-    try:
-        return dict(enumerate(embedder.embed(texts))), None
-    except ToolError as exc:
-        reason = exc.code
-    found: dict[int, tuple[float, ...]] = {}
-    for place, item in enumerate(texts if len(texts) > 1 else ()):
-        if embedder.unavailable() is not None:
-            break
-        try:
-            found[place] = embedder.embed([item])[0]
-        except ToolError as exc:
-            reason = exc.code
-    return found, reason
 
 
 def index_some(session_of: Callable[[], AbstractContextManager[Session]], project_id: str,

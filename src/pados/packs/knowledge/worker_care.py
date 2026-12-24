@@ -3,7 +3,8 @@
 
 It is started by the first text, serves all the following ones, and ends after a while without work, which gives its
 memory back. One that ended by itself or had to be ended starts again with the next text, but not for ever: after some
-failures within a while the search goes on by words until the first of them is old.
+failures within a while the search goes on by words until the first of them is old. Questions and passages are counted
+apart, so an import that fails does not take the search by meaning from everybody.
 """
 from __future__ import annotations
 
@@ -26,21 +27,22 @@ WORKER_ENDED: Final = frozenset({
 class CareLimits:
     idle_seconds: float = 300.0
     failures: int = 3
+    passage_failures: int = 6
     window_seconds: float = 600.0
     waiting: int = 8  # questions at one time, the one that is computed included; the same number for passages
 
 
-class WorkerCare:
-    def __init__(self, stop: Callable[[], None], limits: CareLimits) -> None:
-        self._stop, self._limits, self._clock = stop, limits, time.monotonic
+class Budget:
+    """How often the worker may fail within a while."""
+
+    def __init__(self, failures: int, window_seconds: float) -> None:
+        self._window, self._clock = window_seconds, time.monotonic
         self._lock = threading.Lock()
-        self._failed: deque[float] = deque(maxlen=limits.failures)
-        self._timer: threading.Timer | None = None
-        self._using, self._used = 0, 0.0
+        self._failed: deque[float] = deque(maxlen=failures)
 
     def refusal(self) -> str | None:
         with self._lock:
-            resting = len(self._failed) == self._limits.failures and self._clock() - self._failed[0] < self._limits.window_seconds
+            resting = len(self._failed) == self._failed.maxlen and self._clock() - self._failed[0] < self._window
         return RESTING if resting else None
 
     def failed(self, code: str) -> bool:
@@ -50,6 +52,22 @@ class WorkerCare:
         with self._lock:
             self._failed.append(self._clock())
         return True
+
+    def forgive(self, failures: int) -> None:
+        """The last failures had one text as their reason, and it is not tried again."""
+        with self._lock:
+            for _ in range(min(failures, len(self._failed))):
+                self._failed.pop()
+
+
+class WorkerCare:
+    def __init__(self, stop: Callable[[], None], limits: CareLimits) -> None:
+        self._stop, self._limits, self._clock = stop, limits, time.monotonic
+        self.questions = Budget(limits.failures, limits.window_seconds)
+        self.passages = Budget(limits.passage_failures, limits.window_seconds)
+        self._lock = threading.Lock()
+        self._timer: threading.Timer | None = None
+        self._using, self._used = 0, 0.0
 
     @contextmanager
     def use(self) -> Iterator[None]:

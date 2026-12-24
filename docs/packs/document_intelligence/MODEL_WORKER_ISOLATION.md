@@ -190,7 +190,8 @@ Runtime. The change was asked for with this row of the completion matrix (S-21);
 | Talk | one numbered request, one answer with its number; anything else that the process says ends it and is not kept |
 | Waiting | at most 8 questions and 8 blocks of passages; the next one is told `busy` and search uses words |
 | Idle | ends after 5 minutes without a text |
-| Failures | after 3 within 10 minutes it is not started until the first of them is 10 minutes old |
+| Failures | after 3 with questions within 10 minutes no question starts it until the first of them is 10 minutes old; the same for passages of documents and memories after 6. The two are counted apart |
+| A text that ends it | after a batch that failed each text is tried alone. One that ends the process twice while another text can be read is not given to it again, also after a restart of PADOS. Only its SHA-256 is kept, beside the model (at most 2000), and it goes with the model. The import names it, and the search finds the text by its words |
 
 Measured on Windows 11 with the real model, one run each, before (in the server) and after (in the worker):
 
