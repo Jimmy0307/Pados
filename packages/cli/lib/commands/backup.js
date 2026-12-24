@@ -89,6 +89,16 @@ async function backup(ctx) {
   return 0;
 }
 
+function activationText(activation) {
+  if (activation === undefined) return '';
+  if (activation.status !== 'ACTIVATED') {
+    return `\nThe data is restored, but it is not in use (${activation.code}). Put the lines above into config/pados.env yourself.`;
+  }
+  const steps = activation.checklist.map((item, index) => `  ${index + 1}. ${item.text}${item.command ? ` [${item.command}]` : ''}`);
+  const kept = activation.previous_config ? `\nconfig/pados.env uses the restored data now. The file as it was: ${activation.previous_config}` : '';
+  return `${kept}\nStill to do here:\n${steps.join('\n')}`;
+}
+
 async function restore(ctx) {
   const { from, suffix, filesTo, activate, switchBack, original } = ctx.flags;
   if (original && !switchBack) throw usage('--original belongs to --switch-back.');
@@ -105,8 +115,8 @@ async function restore(ctx) {
   const result = activate ? await whileStopped(ctx, 'restore', work) : await work();
   write(ctx.json ? JSON.stringify(result, null, 2)
     : `Restored into ${Object.values(result.databases).join(', ')} and ${result.files_to}.\n`
-      + `${activate ? 'PADOS uses the restored copy now:\n' : ''}${Object.entries(result.settings).map(([key, value]) => `  ${key}=${value}`).join('\n')}\n${result.next}`);
+      + `${activate ? 'PADOS uses the restored copy now:\n' : ''}${Object.entries(result.settings).map(([key, value]) => `  ${key}=${value}`).join('\n')}\n${result.next}${activationText(activate ? result : undefined)}`);
   return 0;
 }
 
-module.exports = { BACKUP_SPEC, RESTORE_SPEC, backup, restore, keyArguments };
+module.exports = { BACKUP_SPEC, RESTORE_SPEC, activationText, backup, restore, keyArguments };

@@ -64,6 +64,7 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/approvals",
     "/control/approvals/{approval_id}",
     "/control/decisions",  # projection only (every waiting decision and where it is decided)
+    "/control/devices",  # what is registered and what it last answered; no credential, no certificate
     "/control/factory-drafts",
     "/control/factory-drafts/{draft_id}",
     "/control/extensions",  # names, states and digests of MCP clients, servers and skills; every change is a command
@@ -196,6 +197,11 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/chat/messages/{message_id}/retry",
     "/control/chat/picture-check",  # one made picture, only to an already authorized model, within the spending limit
     "/control/chat/pictures/{picture_id}/discard",  # only a picture that no question used
+    # A device is added and authorized at a terminal only. A browser may look at it now, take its authorization away,
+    # and choose between this computer and devices that the owner already authorized for the project.
+    "/control/devices/rule",
+    "/control/devices/{node_id}/check",
+    "/control/devices/{node_id}/revoke",
     # The factory: a draft allows nothing, and a run exists only after a person approved its plan at a terminal. Approving,
     # deciding and pull requests have no route at all.
     "/control/factory-drafts/{draft_id}/delete",

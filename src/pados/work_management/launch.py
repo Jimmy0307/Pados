@@ -23,6 +23,7 @@ from pados.work_kinds import inputs, registry
 from pados.work_kinds.contract import Runs, WorkKind
 from pados.work_management.common import WorkRefused, rows
 from pados.work_protocol.models import TaskEnvelope
+from pados.worker import device_jobs
 from pados.worker.schemas import CapabilityId, WorkerType
 
 Step = Mapping[str, Any]
@@ -83,6 +84,17 @@ def input_lines(step: Step) -> list[str]:
         lines.append("No model is named here: when the step runs, PADOS takes a model on this computer that is authorized "
                      "for this project and known to see pictures. The result names it.")
     return lines
+
+
+def device_notice(session: Session, settings: Any, project_id: str, request_id: str, steps: Sequence[Step]) -> str:
+    """The end of the approval's summary: which other computers may get the text of a model step. Empty when none.
+    A step with pictures never leaves this computer; beside other model steps the text says so."""
+    asked = [kind.kind_id for step in steps if (kind := kind_of(step)).runs is Runs.LOCAL_MODEL]
+    seeing = [kind_id for kind_id in asked if inputs.shows_pictures(kind_id)]
+    if len(seeing) == len(asked):
+        return ""
+    found = device_jobs.notice(session, settings, project_id=project_id, request_id=request_id)
+    return f"\nSteps with pictures stay on this computer. For the other model steps:{found}" if found and seeing else found
 
 
 def bound_sequence(steps: Sequence[Step]) -> int | None:

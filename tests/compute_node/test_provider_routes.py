@@ -134,3 +134,13 @@ def test_chat_probes_are_rate_limited_with_a_closed_code(world: Any) -> None:
     still = client.post("/control/providers/sim-gw/diagnostics", headers=HEADERS, json={})
     assert still.status_code == 200
     assert len(still.json()["provider"]["recent_attempts"]) >= attempts  # the refused probe added no attempt
+
+
+def test_a_server_on_another_computer_is_saved_and_says_that_nothing_can_call_it(world: Any) -> None:
+    client, *_ = world
+    for name, address, usable in (("lan", "http://192.168.1.20:1234", False), ("here", "http://127.0.0.1:1234", True)):
+        revision = client.get("/control/providers", headers=HEADERS).json()["setup_revision"]
+        answer = client.put(f"/control/providers/{name}", headers=HEADERS, json={
+            "expected_revision": revision, "kind": "openai_compatible", "display_name": name, "endpoint": address})
+        assert answer.status_code == 200, answer.text
+        assert answer.json()["provider"]["callable"] is usable

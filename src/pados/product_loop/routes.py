@@ -199,13 +199,17 @@ def build_product_loop_service(settings: Settings) -> ProductLoopService:
     proof_engine = build_proof_engine(lane_settings(settings, settings.product_database_name).database_url)
     operational_engine = build_proof_engine(lane_settings(settings, settings.operational_database_name).database_url)
     proof_service = StateProofService(proof_engine, ObjectStore(object_root))
+    from pados.compute_node.product_maker import DeviceProductMaker
     from pados.connectivity.provider_gate import gate_product_loop_maker
+    from pados.product_loop.device_approval import approval_reader
 
     gateway = P6_19BStateGateway(proof_service, operational_engine)
     # RC2 SEC-2: the cloud Maker reads each project's recorded classification before anything leaves the host.
     selected = str(settings.product_loop_provider or "").strip().upper()
-    maker_type = ClaudeCodeMaker if selected == "CLAUDE_CODE" else CodexCliMaker
-    maker = maker_type(workspace_root, settings=settings, classification_source=gateway.project_classification)
+    maker_type = {"CLAUDE_CODE": ClaudeCodeMaker, "COMPUTE_NODE": DeviceProductMaker}.get(selected, CodexCliMaker)
+    # Only the maker for devices reads the approval's text: it must name the device that gets the work.
+    extra = {"approval_source": approval_reader(operational_engine)} if maker_type is DeviceProductMaker else {}
+    maker = maker_type(workspace_root, settings=settings, classification_source=gateway.project_classification, **extra)
     return ProductLoopService(
         # Requirement-aware connectivity gate only when PADOS_CONNECTIVITY_CONFIG is set.
         maker=gate_product_loop_maker(maker, settings),

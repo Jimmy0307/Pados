@@ -13,7 +13,9 @@ from pados.config import Settings
 from pados.install import activation, backup, backup_crypto, backup_encrypted, backup_keys
 from pados.install.backup_errors import KEY_MESSAGES, BackupError
 from pados.install.backup_keys import KeySource
-from pados.install.home import resolve_home
+from pados.install.envfile import read_config
+from pados.install.home import config_file, resolve_home
+from pados.install.move_checklist import checklist
 
 __all__ = ["BACKUP_FAILED", "RESTORE_FAILED", "BackupError", "add_arguments", "message", "run_backup", "run_restore"]
 BACKUP_FAILED = "The backup was not completed."
@@ -148,4 +150,5 @@ def run_restore(args: argparse.Namespace, settings_of: SettingsOf) -> dict[str, 
     result = _restore(args, settings, args.suffix or suffix, Path(args.files_to) if args.files_to else folder)
     schema = activation.prepare(settings, result["databases"])
     return {**result, **activation.activate(home, result["settings"]), "schema": schema,
+            "checklist": checklist(read_config(config_file(home))),
             "next": "Start PADOS: pados up. To go back to what was used before: pados restore --switch-back"}

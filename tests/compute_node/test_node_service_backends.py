@@ -11,6 +11,7 @@ from pados.compute_node.backends import (
     OpenAICompatibleBackend,
     mlx_openai_compatible,
 )
+from pados.compute_node.config import BackendConfig
 from pados.compute_node.manifest import NodeCapability
 
 
@@ -201,3 +202,13 @@ def test_a_declared_digest_matches_only_by_full_length_equality():
         assert not _digest_matches(declared, full), declared
     assert not _digest_matches(full, "a" * 12) and not _digest_matches(full, None)
     assert not _digest_matches(full, "b" * 64)
+
+
+def test_ollama_is_asked_for_the_window_the_node_declares():
+    with pytest.raises(ValueError, match="REQUEST_CONTEXT_ONLY_FOR_OLLAMA"):
+        BackendConfig(backend_id="x", kind="openai_compatible", endpoint="http://127.0.0.1:1", request_context=True)
+    transport = FakeTransport({("POST", "api/chat"): (200, {"message": {"content": "hello"}})})
+    backend = OllamaBackend("ollama", "http://127.0.0.1:11434", transport=transport, context_tokens={"m": 8192})
+    for model in ("m", "other"):
+        backend.run(NodeCapability.LOCAL_INFERENCE, model, {"text": "hi"}, max_output_tokens=4, timeout_seconds=2)
+    assert [call[2]["options"].get("num_ctx") for call in transport.calls] == [8192, None]

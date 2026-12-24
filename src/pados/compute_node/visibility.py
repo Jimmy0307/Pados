@@ -47,7 +47,7 @@ def compute_node_visibility(config_path: str, *, projects: Collection[str] | Non
             continue
         probe = load_probe(registry.state_dir, registration.node_id) or {}
         descriptor = _descriptor(probe, registration, projects)
-        stale = _age(probe.get("probed_at")) > registry.probe_max_age_seconds
+        stale = probe_age(probe.get("probed_at")) > registry.probe_max_age_seconds
         last = ledger.latest(registration.node_id)
         nodes.append({
             "node_id": registration.node_id, "node_name": registration.node_name or descriptor.get("node_name"),
@@ -72,7 +72,7 @@ def compute_node_visibility(config_path: str, *, projects: Collection[str] | Non
 MAX_CLOCK_SKEW_SECONDS = 60.0
 
 
-def _age(timestamp: object) -> float:
+def probe_age(timestamp: object) -> float:
     if not isinstance(timestamp, str):
         return float("inf")
     try:

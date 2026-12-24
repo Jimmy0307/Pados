@@ -55,7 +55,7 @@ test.describe("live local summary", () => {
 
     await page.getByRole("button", { name: "產生計畫", exact: true }).click();
     await expect(page.getByTestId("plan-source")).toContainText("本機 AI 模型");
-    await expect(page.getByTestId("work-plan")).toContainText("SUMMARIZE");
+    await expect(page.getByTestId("work-plan")).toContainText("PADOS：用本機模型摘要");
     await shot(page, "02-plan-review");
     await page.getByRole("button", { name: "核准", exact: true }).click();
     await expect(page.getByTestId("loop-status").locator('[data-code="COMPLETED"]').first()).toBeVisible({ timeout: 240_000 });

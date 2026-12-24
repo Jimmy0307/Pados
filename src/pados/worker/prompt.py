@@ -84,6 +84,16 @@ def _fit(context: Mapping[str, Any], room: int) -> tuple[dict[str, Any], dict[st
     return kept, left_out
 
 
+def build_device_prompt(*, objective: str, request_text: str, window: ModelWindow) -> ModelPrompt:
+    """The text for another computer: the approved objective and the approved material, and nothing else.
+
+    It takes no context on purpose. Facts, decisions, failures, memories and whatever the context packet may hold one
+    day were not part of what the person approved to leave this computer."""
+    tail = _REQUEST + json.dumps(request_text, ensure_ascii=False) if request_text else ""
+    return ModelPrompt(f"{_TASK}\nObjective:\n{objective[:MAX_OBJECTIVE_CHARS]}{tail}", window.input_tokens, {},
+                       len(objective) > MAX_OBJECTIVE_CHARS)
+
+
 def _memories(kept: Mapping[str, Any]) -> tuple[dict[str, str], ...]:
     """Which memories went in, by their authority event: a memory that changes later does not change this record."""
     return tuple({"title": str(item.get("title", ""))[:300], "authority_event_id": str(item["authority_event_id"])}

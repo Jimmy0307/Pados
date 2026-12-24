@@ -13,6 +13,7 @@ from pados import __version__
 from pados.acceptance_keys.routes import mount_acceptance_keys
 from pados.api.project_surfaces import register_project_surfaces
 from pados.local_request import LoopbackHostGuard, is_local_request
+from pados.compute_node.targets import refresh_devices
 from pados.config import artifact_root, get_settings
 from pados.control import projections
 from pados.chat.routes import register_chat_routes
@@ -76,14 +77,17 @@ def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_level)
     logger = get_logger("pados.api")
+    from pados.compute_node.monitor import device_lifespan
     from pados.connectivity.runtime import connectivity_lifespan
     from pados.identity.audit_store import audit_lifespan
+    from pados.worker.device_jobs import release_orphan
 
     # Background connectivity probe only when configured; unset starts nothing.
     driver = StepDriver(settings, lambda chosen: session_scope(chosen))  # started by the lifespan, not here
     app = FastAPI(title="Personal Autonomous Development OS", version=__version__,
                   lifespan=schedules_lifespan(settings, lambda chosen: session_scope(chosen), step_driver_lifespan(
-                      driver, knowledge_lifespan(audit_lifespan(settings, connectivity_lifespan(settings.connectivity_config))))))
+                      driver, knowledge_lifespan(audit_lifespan(settings, device_lifespan(
+                          settings, release_orphan, connectivity_lifespan(settings.connectivity_config)))))))
     app.state.pados_step_driver = driver
 
     def control_auth(
@@ -410,6 +414,7 @@ def create_app() -> FastAPI:
         route = payload.model_copy(update={"surface": "CONTROL_API", "step_sequence": None})
 
         def _route() -> dict[str, Any]:
+            refresh_devices(settings)  # before the transaction: a slow device must not hold its locks
             with session_scope(settings) as session:
                 routed = worker_service.route_work_request(
                     session,

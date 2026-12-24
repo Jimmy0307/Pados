@@ -12,11 +12,14 @@ import hmac
 import re
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.middleware.base import RequestResponseEndpoint
 
 from pados.compute_node.artifacts import ArtifactIntegrityError, ArtifactStore
 from pados.compute_node.backends import (
@@ -27,8 +30,17 @@ from pados.compute_node.backends import (
     http_transport,
 )
 from pados.compute_node.config import NodeConfig
-from pados.compute_node.identity import NodeIdentity, identity_proof, load_or_create_identity, sign_in_token
+from pados.compute_node.credentials import NodeSecretResolver
+from pados.compute_node.host_resources import HostResources
+from pados.compute_node.identity import (
+    NodeIdentity,
+    identity_proof,
+    load_or_create_identity,
+    sign_in_token,
+)
 from pados.compute_node.jobs import ExecuteRequest, JobManager, NodeRejection
+from pados.compute_node.join_window import JOIN_CODE_EXPIRED, JoinWindow
+from pados.compute_node.journal import JobJournal
 from pados.compute_node.manifest import (
     IMPLEMENTED_CAPABILITIES,
     ModelAvailability,
@@ -36,22 +48,32 @@ from pados.compute_node.manifest import (
     NodeDescriptor,
     NodeState,
 )
-from pados.enterprise.secrets import EnvironmentSecretResolver, SecretResolver
+from pados.enterprise.secrets import SecretResolver
 
 DISCOVERY_TTL_SECONDS = 10.0
+MAX_BODY_BYTES = 16 * 1024 * 1024  # above the largest ``max_input_chars`` in UTF-8
+
+
+class CancelRequest(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    request_id: str = Field(min_length=1, max_length=120)
 
 
 class NodeRuntime:
     """Everything the node service needs, built once from configuration."""
 
     def __init__(self, config: NodeConfig, *, resolver: SecretResolver | None = None,
-                 backends: Mapping[str, InferenceBackend] | None = None) -> None:
+                 backends: Mapping[str, InferenceBackend] | None = None,
+                 resources: HostResources | None = None) -> None:
         from pados.compute_node.config import detect_platform
 
-        resolver = resolver or EnvironmentSecretResolver()
+        self._resources = resources
+        resolver = resolver or NodeSecretResolver(config.state_dir)
         credential = resolver.resolve(config.credential_ref)
         if credential is None:
             raise PermissionError("NODE_CREDENTIAL_UNAVAILABLE")
+        self._resolver = resolver
         self._credential = credential.reveal()
         unsupported = set(config.capabilities) - IMPLEMENTED_CAPABILITIES
         if unsupported:
@@ -77,12 +99,14 @@ class NodeRuntime:
         ) for m in config.models]
         self._discovery: tuple[float, list[ModelManifest], list[str]] | None = None
         self._discovery_lock = threading.Lock()
+        self._join_window = JoinWindow(config.state_dir)
         self.store = ArtifactStore(config.state_dir / "artifacts")
         self.jobs = JobManager(
             node_id=self.identity.node_id, limits=config.limits, store=self.store, backends=self.backends,
             credential=self._credential, models=lambda: self.models()[0],
             manifest_hash=lambda: self.descriptor().manifest_hash,
             privacy_class=config.privacy_class, capabilities=frozenset(config.capabilities),
+            journal=JobJournal(config.state_dir), answer_seconds=config.answer_seconds,
         )
 
     @staticmethod
@@ -98,6 +122,9 @@ class NodeRuntime:
             # only the native kind accepts a root; it re-verifies the served file against these pins per bound call
             kwargs["artifact_root"] = config.artifact_root
             kwargs["pinned_digests"] = pinned_digests(node, config.backend_id)
+        if config.request_context:
+            kwargs["context_tokens"] = {model.backend_model: model.context_limit_tokens for model in node.models
+                                        if model.backend_id == config.backend_id}
         if config.credential_ref:
             backend_credential = resolver.resolve(config.credential_ref)
             if backend_credential is None:
@@ -109,6 +136,13 @@ class NodeRuntime:
         expected = f"Bearer {sign_in_token(self._credential)}"
         if authorization is None or not hmac.compare_digest(authorization.encode(), expected.encode()):
             raise HTTPException(status_code=401, detail="NODE_UNAUTHENTICATED")
+        # Read again each time: after ``pados node rotate`` the old credential is refused at once, also by a node that
+        # was not restarted yet.
+        current = self._resolver.resolve(self.config.credential_ref)
+        if current is None or not hmac.compare_digest(current.reveal().encode(), self._credential.encode()):
+            raise HTTPException(status_code=401, detail="NODE_UNAUTHENTICATED")
+        if not self._join_window.admits():
+            raise HTTPException(status_code=401, detail=JOIN_CODE_EXPIRED)
 
     def models(self) -> tuple[list[ModelManifest], list[str]]:
         """Declared models with availability derived from live backend discovery."""
@@ -162,6 +196,7 @@ class NodeRuntime:
             current_load=load or NodeLoad(running=0, queued=0, max_concurrent_jobs=self.config.limits.max_concurrent_jobs,
                                           max_queue_depth=self.config.limits.max_queue_depth),
             limits=self.config.limits,
+            measured_resources=self._resources.current() if self._resources is not None else None,
         )
 
     def proof(self, nonce: str | None) -> str | None:
@@ -195,16 +230,64 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def _register_jobs(app: FastAPI, runtime: NodeRuntime, guarded: Sequence[Any]) -> None:
+    @app.exception_handler(NodeRejection)
+    async def rejected(_request: Request, exc: NodeRejection) -> Response:
+        return JSONResponse({"detail": exc.code}, status_code=exc.status)
+
+    @app.post("/execute", status_code=202, dependencies=guarded)
+    def execute(request: ExecuteRequest) -> dict[str, Any]:
+        return runtime.jobs.submit(request)
+
+    @app.get("/jobs/{job_id}", dependencies=guarded)
+    def job(job_id: str) -> dict[str, Any]:
+        return runtime.jobs.get(job_id)
+
+    @app.post("/jobs/{job_id}/cancel", dependencies=guarded)
+    def cancel(job_id: str) -> dict[str, Any]:
+        return runtime.jobs.cancel(job_id)
+
+    @app.post("/requests/cancel", dependencies=guarded)
+    def cancel_request(asked: CancelRequest) -> dict[str, Any]:
+        return runtime.jobs.cancel_request(asked.request_id)
+
+    @app.post("/jobs/{job_id}/received", dependencies=guarded)
+    def received(job_id: str) -> dict[str, Any]:
+        return runtime.jobs.received(job_id)
+
+    @app.get("/artifacts/{artifact_id}", dependencies=guarded)
+    def artifact(artifact_id: str) -> Response:
+        try:
+            payload = runtime.store.get(artifact_id)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="ARTIFACT_NOT_FOUND") from None
+        except ArtifactIntegrityError:
+            raise HTTPException(status_code=409, detail="ARTIFACT_INTEGRITY_FAILED") from None
+        return Response(content=payload, media_type="application/octet-stream",
+                        headers={"X-PADOS-Artifact-SHA256": artifact_id.removeprefix("sha256:")})
+
+
 def create_node_app(runtime: NodeRuntime) -> FastAPI:
-    app = FastAPI(title="PADOS Local Compute Node", version=runtime.descriptor().runtime_version)
+    # No schema or documentation pages: every address of a node needs the credential.
+    app = FastAPI(title="PADOS Local Compute Node", version=runtime.descriptor().runtime_version, docs_url=None,
+                  redoc_url=None, openapi_url=None)
+
+    @app.middleware("http")
+    async def before_the_body(request: Request, call_next: RequestResponseEndpoint) -> Response:
+        """Refuse a stranger, and a body no job may have, before any of it is read into memory."""
+        try:
+            runtime.authenticate(request.headers.get("authorization"))
+        except HTTPException as exc:
+            return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+        length = request.headers.get("content-length", "0")
+        if request.headers.get("transfer-encoding") or not length.isdigit() or int(length) > MAX_BODY_BYTES:
+            return JSONResponse({"detail": "BODY_TOO_LARGE"}, status_code=413)
+        return await call_next(request)
 
     def auth(authorization: Annotated[str | None, Header()] = None) -> None:
         runtime.authenticate(authorization)
 
     guarded = [Depends(auth)]
-
-    def rejection(exc: NodeRejection) -> HTTPException:
-        return HTTPException(status_code=exc.status, detail=exc.code)
 
     @app.get("/health", dependencies=guarded)
     def health(nonce: Annotated[str | None, Query(max_length=128)] = None) -> dict[str, Any]:
@@ -227,38 +310,7 @@ def create_node_app(runtime: NodeRuntime) -> FastAPI:
         return {"node_id": runtime.identity.node_id, "models": [m.model_dump(mode="json") for m in listed],
                 "reasons": reasons}
 
-    @app.post("/execute", status_code=202, dependencies=guarded)
-    def execute(request: ExecuteRequest) -> dict[str, Any]:
-        try:
-            return runtime.jobs.submit(request)
-        except NodeRejection as exc:
-            raise rejection(exc) from None
-
-    @app.get("/jobs/{job_id}", dependencies=guarded)
-    def job(job_id: str) -> dict[str, Any]:
-        try:
-            return runtime.jobs.get(job_id)
-        except NodeRejection as exc:
-            raise rejection(exc) from None
-
-    @app.post("/jobs/{job_id}/cancel", dependencies=guarded)
-    def cancel(job_id: str) -> dict[str, Any]:
-        try:
-            return runtime.jobs.cancel(job_id)
-        except NodeRejection as exc:
-            raise rejection(exc) from None
-
-    @app.get("/artifacts/{artifact_id}", dependencies=guarded)
-    def artifact(artifact_id: str) -> Response:
-        try:
-            payload = runtime.store.get(artifact_id)
-        except KeyError:
-            raise HTTPException(status_code=404, detail="ARTIFACT_NOT_FOUND") from None
-        except ArtifactIntegrityError:
-            raise HTTPException(status_code=409, detail="ARTIFACT_INTEGRITY_FAILED") from None
-        return Response(content=payload, media_type="application/octet-stream",
-                        headers={"X-PADOS-Artifact-SHA256": artifact_id.removeprefix("sha256:")})
-
+    _register_jobs(app, runtime, guarded)
     from pados.operability.http import install_operability
 
     install_operability(app, component="compute_node")

@@ -19,7 +19,7 @@ import { RunMemories } from "./run-memories";
 import { RunOutputs } from "./run-outputs";
 import { Blocked, Chip, Completed, Disabled, Failed, Loading, Section } from "./product-ui";
 import { ResultDecision } from "./result-decision";
-import { EventName, statusText } from "./status-label";
+import { EventName, ServerText, statusText } from "./status-label";
 import { codeText } from "./work-ui";
 
 type Access = { auth: ControlAuth; onSessionLost?: (error: unknown) => void };
@@ -83,7 +83,7 @@ export function RunPanel({ auth, onSessionLost, loopId, onCheckAgain, onOpenProj
       <div className="control-row"><span>{t("project.run", { id: shortId(loop.id) })}</span><span>{t("work.run.progress", { current: loop.current_iteration ?? 0, max: loop.max_iterations ?? 0 })}</span></div>
       {phase === "running" && <Loading label={t("work.run.running")} />}
       {phase === "running" && driver && <p className={driver.code ? "work-note" : "control-muted"} data-testid="run-driver">{t(driver.drives ? "work.run.background" : "work.run.foreground")}
-        {driver.code && <> {codeText(t, "driver.loop", driver.state || "RETRYING")} <code>{driver.code}</code></>}</p>}
+        {driver.code && <> {codeText(t, "driver.loop", driver.state || "RETRYING")} <ServerText value={driver.code} /></>}</p>}
       {phase === "paused" && <Blocked message={t("work.run.paused")} />}
       {phase === "cancelled" && <Completed message={t(events.some((event) => event.event_type === "RUN_CLOSED_FILES_KEPT") ? "outputs.closed" : "work.run.cancelled")} />}
       <div className="product-actions">

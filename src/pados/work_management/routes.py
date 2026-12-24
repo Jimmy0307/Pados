@@ -263,7 +263,8 @@ def _register_plans(app: FastAPI, desk: _Desk, control_auth: Any) -> None:
             # Read before the transaction, as for a single work request: it is another database.
             version = scope_authority.read_current_scope_version(desk.settings, ids[0])
             with desk.session() as session:
-                made = plans.submit(session, *ids, payload, scope_version=version, model_ready=ready)
+                made = plans.submit(session, *ids, payload, scope_version=version, model_ready=ready,
+                                    settings=desk.settings)
             return {**made, **desk.page(*ids)}
 
         return run(_submit)

@@ -6,6 +6,7 @@ from typing import Any
 
 from fastapi import FastAPI
 
+from pados.compute_node.routes import register_device_routes
 from pados.config import Settings
 from pados.factory_desk.routes import register_factory_routes
 from pados.memory_desk.routes import register_memory_routes
@@ -22,6 +23,7 @@ def register_project_surfaces(app: FastAPI, settings: Settings, *, control_auth:
     register_work_routes(app, settings, control_auth=control_auth, session_scope=session_scope, knowledge=knowledge)
     # Today, board, timeline, links, search, project changes and files.
     register_planning_routes(app, settings, control_auth=control_auth, session_scope=session_scope, knowledge=knowledge)
+    register_device_routes(app, settings, control_auth=control_auth)  # the other computers and what may run there
     # Work that a person wants asked again at a time or for a new document version, and research campaigns.
     register_schedule_routes(app, settings, control_auth=control_auth, session_scope=session_scope, knowledge=knowledge)
     register_research_routes(app, settings, control_auth=control_auth, session_scope=session_scope, knowledge=knowledge)

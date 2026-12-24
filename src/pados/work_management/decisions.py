@@ -20,6 +20,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from pados.compute_node.approval_notice import shown_summary
 from pados.execution.context import redact
 from pados.work_kinds.registry import labelled
 from pados.work_management.common import ARCHIVED_PROJECT, rows
@@ -91,7 +92,7 @@ def _approval(row: dict[str, Any], candidates: dict[str, dict[str, Any]]) -> dic
     plan = row["task_graph"] if isinstance(row["task_graph"], dict) else {}
     return {**base, "kind": "PLAN" if row["plan_id"] else "APPROVAL", "where": "CONTROL_CENTER",
             "version": int(row["version"]), "title": str(row["request_title"] or row["proposal_summary"])[:300],
-            "evidence": {"summary": redact(str(row["proposal_summary"])), "request_text": _request_text(row["request_body"]),
+            "evidence": {"summary": shown_summary(str(row["proposal_summary"])), "request_text": _request_text(row["request_body"]),
                          "routes_work": row["subject_kind"] == "WORK_ROUTE",
                          "worker_types": subject.get("actor", {}).get("worker_types", []),
                          "operations": subject.get("operations", []), "steps": labelled(plan.get("steps", [])),

@@ -331,3 +331,13 @@ def test_a_core_command_runs_with_the_configuration_of_the_installation(
         cli.main(["core", "--home", str(home), "model", "list"])
     assert ended.value.code in (0, None)
     assert json.loads(capsys.readouterr().out) == {"models": [], "authorized_without_measurement": [], "add_to_env": []}
+
+
+def test_a_file_the_owner_made_counts_from_the_moment_it_exists(tmp_path: Path) -> None:
+    local = tmp_path / "data" / "local"
+    local.mkdir(parents=True)
+    names = {"PADOS_MACHINES_CONFIG": "machines.json", "PADOS_CONNECTIVITY_CONFIG": "connectivity.json"}
+    assert not names.keys() & owner_paths(tmp_path).keys()  # a configured file that is missing would be an error
+    for name in names.values():
+        (local / name).write_text("{}", encoding="utf-8")
+    assert {key: owner_paths(tmp_path)[key] for key in names} == {key: str(local / name) for key, name in names.items()}

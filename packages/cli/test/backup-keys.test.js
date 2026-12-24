@@ -23,3 +23,15 @@ test('the runtime shares the terminal and exactly the named descriptor', () => {
   assert.deepEqual(terminalStdio(0), ['inherit', 'pipe', 'inherit']);
   assert.deepEqual(terminalStdio(4), ['inherit', 'pipe', 'inherit', 'ignore', 4]);
 });
+
+test('restore --activate says what changed, and what a person still has to do', () => {
+  const { activationText } = require('../lib/commands/backup');
+  assert.equal(activationText(undefined), '');
+  assert.match(activationText({ status: 'NOT_ACTIVATED', code: 'ACTIVATE_NOT_WRITTEN' }), /not in use \(ACTIVATE_NOT_WRITTEN\)/);
+  const text = activationText({ status: 'ACTIVATED', previous_config: '/c/pados.env.before-x',
+    checklist: [{ step: 'PAIRING', text: 'Pair each browser.', command: 'pados device pair' }] });
+  assert.match(text, /before-x/);
+  assert.match(text, /1\. Pair each browser\. \[pados device pair\]/);
+  const plain = activationText({ status: 'ACTIVATED', before: {}, checklist: [{ step: 'START', text: 'Start PADOS.', command: '' }] });
+  assert.equal(plain, '\nStill to do here:\n  1. Start PADOS.');
+});

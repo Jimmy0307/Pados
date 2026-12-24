@@ -147,6 +147,27 @@ class NodeLimits(BaseModel):
     max_batch_items: int = Field(default=16, ge=1, le=1024)
 
 
+class MeasuredGpu(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    name: str = Field(min_length=1, max_length=120)
+    vram_total_mb: int = Field(ge=0, le=1_048_576)
+    vram_free_mb: int | None = Field(default=None, ge=0, le=1_048_576)
+
+
+class MeasuredResources(BaseModel):
+    """Measured on the node by its own device profiler (``host_resources.py``); descriptive, never authority."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    measured_at: str = Field(min_length=1, max_length=40)
+    logical_cores: int | None = Field(default=None, ge=1, le=8192)
+    ram_total_mb: int | None = Field(default=None, ge=0, le=16_777_216)
+    ram_available_mb: int | None = Field(default=None, ge=0, le=16_777_216)
+    gpu_status: str = Field(pattern=r"^[A-Z_]{1,40}$")
+    gpus: tuple[MeasuredGpu, ...] = Field(default=(), max_length=8)
+
+
 class NodeDescriptor(BaseModel):
     """What a node advertises about itself. Descriptive only; never authority."""
 
@@ -169,6 +190,7 @@ class NodeDescriptor(BaseModel):
     last_seen: str
     current_load: NodeLoad
     limits: NodeLimits
+    measured_resources: MeasuredResources | None = None  # volatile, so it is not part of ``manifest_hash``
 
     def as_compute_node(self) -> ComputeNode:
         """The Enterprise Pack compute-node view of this descriptor."""
