@@ -238,7 +238,7 @@ def test_a_new_use_of_a_temporary_folder_is_looked_at() -> None:
         "dev_factory/agents.py", "dev_factory/cli.py", "dev_factory/github_issue.py", "dev_factory/project_checks/sandboxed.py",
         "dev_factory/pull_request.py", "dev_factory/sandbox/linux.py",
         "dev_factory/sandbox/windows.py", "factory_desk/plans.py", "identity/private_folders.py", "install/backup_targets.py",
-        "mcp_gateway/containment.py", "packs/document_intelligence/materialize.py", "product_loop/codex_provider.py",
+        "mcp_gateway/containment.py", "packs/document_intelligence/materialize.py", "packs/document_intelligence/model_worker.py", "product_loop/codex_provider.py",
         "release/package.py", "sandbox/adapter.py"}
     making = re.compile(r"\b(?:mkdtemp|TemporaryDirectory)\(")
     found = {path.relative_to(SOURCE).as_posix() for path in SOURCE.rglob("*.py") if making.search(path.read_text(encoding="utf-8"))}

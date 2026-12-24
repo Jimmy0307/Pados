@@ -291,7 +291,7 @@ def test_a_program_that_cannot_be_ended_is_named(program: Path, tmp_path: Path, 
         with _without_debug_privilege():
             done = made.run(program / "pados-run.exe", "stop")
         said = done.stderr.decode("utf-8")
-        assert done.returncode == 48 and f"{path.name} ({running.pid})" in said and str(other.pid) not in said
+        assert done.returncode == 48 and f"{path.name} ({running.pid})" in said and f"({other.pid})" not in said
         assert f"({running.pid})" in (program / "pados-start.log").read_text(encoding="utf-8")
         assert running.poll() is None
     finally:

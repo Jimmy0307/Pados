@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import time
 from collections.abc import Callable, Iterable
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Final
 
 import psutil  # type: ignore[import-untyped]
@@ -42,7 +42,7 @@ MEANINGS: Final = {
 def is_pados(arguments: Iterable[str]) -> bool:
     """Whether a command line starts PADOS: its program, or one of its modules. A path that merely contains the name
     does not."""
-    return any(item == "pados" or item.startswith("pados.") or Path(item).name.lower() in {"pados", "pados.exe"}
+    return any(item == "pados" or item.startswith("pados.") or PureWindowsPath(item).name.lower() in {"pados", "pados.exe"}
                for item in arguments)
 
 
