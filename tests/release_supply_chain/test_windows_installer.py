@@ -43,7 +43,7 @@ def test_a_changed_download_ends_the_build(builder: ModuleType, tmp_path: Path) 
 
 
 def test_the_setup_stays_inside_the_account_and_its_own_folders(builder: ModuleType) -> None:
-    script = (INSTALLER / "pados.nsi").read_text(encoding="utf-8")
+    script = "".join((INSTALLER / name).read_text(encoding="utf-8") for name in ("moves.nsh", "strays.nsh", "pados.nsi"))
     assert "RequestExecutionLevel user" in script and "SetShellVarContext current" in script
     assert "HKLM" not in script and "SetShellVarContext all" not in script and "CurrentVersion\\Run" not in script
     assert not re.search(r"(?i)\b(sc|net)\.exe|EnVar|HKCU \"Environment", script)
@@ -68,6 +68,9 @@ def test_every_text_exists_in_both_languages() -> None:
     texts = (INSTALLER / "texts.nsh").read_text(encoding="utf-8-sig")
     found = re.findall(r"^LangString (\w+) \$\{LANG_(ENGLISH|TRADCHINESE)\} \"(.+)\"$", texts, re.MULTILINE)
     english, chinese = ({name for name, language, _ in found if language == wanted} for wanted in ("ENGLISH", "TRADCHINESE"))
+    script = (INSTALLER / "pados.nsi").read_text(encoding="utf-8")
+    assert "pados.cmd" not in "".join(line for line in script.splitlines() if "Exec" in line) and " cli" not in "".join(
+        line for line in script.splitlines() if "ExecWait" in line)  # only commands that have a limit of their own (launcher.c)
     used = set(re.findall(r"\$\((Text\w+)\)", (INSTALLER / "pados.nsi").read_text(encoding="utf-8")))
     assert english == chinese == used
 

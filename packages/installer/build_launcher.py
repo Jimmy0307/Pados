@@ -59,7 +59,7 @@ def build(output: Path = OUTPUT) -> Path:
         made = Path(folder) / "made"
         made.mkdir()
         for name, (subsystem, defines) in PROGRAMS.items():
-            _run(["cl.exe", *COMPILE, *defines, "launcher.c", "check.c", "pados.res", f"/Fe:{name}", "/link", *LINK,
+            _run(["cl.exe", *COMPILE, *defines, "launcher.c", "check.c", "strays.c", "pados.res", f"/Fe:{name}", "/link", *LINK,
                   f"/SUBSYSTEM:{subsystem}", *LIBRARIES], work, environment)
             shutil.copyfile(work / name, made / name)
         shutil.rmtree(output, ignore_errors=True)

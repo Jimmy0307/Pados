@@ -37,4 +37,5 @@ static const Said SAY_PROBLEM[] = {
     {L"the file cannot be read", L"無法讀取檔案"},
     {L"a part of Windows is missing", L"缺少 Windows 元件"},
     {L"the path is too long", L"路徑太長"},
+    {L"this program file does not belong to PADOS", L"這個程式檔不屬於 PADOS"},
 };

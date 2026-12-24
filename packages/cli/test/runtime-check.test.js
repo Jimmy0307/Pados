@@ -45,6 +45,14 @@ for (const [name, damage] of Object.entries(DAMAGES)) {
   });
 }
 
+test('a library that is not of PADOS is damage; another file is not', (t) => {
+  const { runtimeDir, manifest } = makeRuntime(temporary(t));
+  fs.writeFileSync(path.join(runtimeDir, 'python', 'my notes.txt'), 'x');
+  assert.equal(damagedFile(runtimeDir, manifest), null);
+  fs.writeFileSync(path.join(runtimeDir, 'python', 'Version.DLL'), 'x');
+  assert.equal(damagedFile(runtimeDir, manifest).file, 'python/Version.DLL');
+});
+
 test('a list that was changed, or cannot be read, is damage too', (t) => {
   const { runtimeDir, manifest } = makeRuntime(temporary(t));
   const changed = structuredClone(manifest);

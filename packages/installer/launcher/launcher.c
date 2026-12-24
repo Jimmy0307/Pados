@@ -257,7 +257,7 @@ static int wait_for(const Options *options, const PROCESS_INFORMATION *child, HA
     DWORD code = 0, limit = options->cli ? INFINITE : min(options->limit, 24 * HOUR) * 1000;
     if (WaitForSingleObject(child->hProcess, limit) == WAIT_TIMEOUT) {
         wchar_t number[32];
-        if (!job || !TerminateJobObject(job, TIMED_OUT)) TerminateProcess(child->hProcess, TIMED_OUT);
+        TerminateJobObject(job, TIMED_OUT);
         WaitForSingleObject(child->hProcess, 10000);
         StringCchPrintfW(number, 32, L"%lu", limit / 1000);
         return fail(options, TIMED_OUT, "PROGRAM_TIMED_OUT", SAY_TIMED_OUT, number, L"");
@@ -273,9 +273,10 @@ static int run(const Options *options) {
     if (!write_line(options, program)) return not_started(options, ERROR_FILENAME_EXCED_RANGE);
     SetConsoleCtrlHandler(leave_it_to_the_child, TRUE);
     if (!create(options, program, &child)) return not_started(options, GetLastError());
-    if (job && !AssignProcessToJobObject(job, child.hProcess)) {
-        CloseHandle(job);
-        job = NULL;
+    if (!options->cli && (!job || !AssignProcessToJobObject(job, child.hProcess))) { /* without a job nothing could end all of it */
+        DWORD error = GetLastError();
+        TerminateProcess(child.hProcess, NOT_STARTED); /* it has not run yet */
+        return not_started(options, error);
     }
     ResumeThread(child.hThread);
     CloseHandle(child.hThread);

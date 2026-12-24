@@ -86,6 +86,8 @@ const texts = {
   UPDATE_NOT_UNDONE: ["An update was interrupted, and your data could not be put back yet. The backup from before the update is kept. Choose PADOS again; if this stays, see UPDATE_NOT_UNDONE in the troubleshooting guide.",
     "更新被中斷，而且還無法還原您的資料。更新前的備份仍然保留。請再選擇一次 PADOS；如果問題仍在，請參考疑難排解文件的 UPDATE_NOT_UNDONE。"],
   MIGRATIONS_PENDING: ["Your data has the format of an older version and was not converted. Choose PADOS again and answer Yes.", "您的資料是舊版本的格式，還沒有轉換。請再選擇一次 PADOS，並回答「是」。"],
+  RUNTIME_DAMAGED: ["A program file is damaged. Your data is not affected. Run the PADOS setup program again; it repairs the program.", "有程式檔案損壞，您的資料不受影響。請重新執行 PADOS 安裝程式來修復。"],
+  HOME_PATH_TOO_LONG: ["The path of the data folder is too long for Windows. Install PADOS again with a shorter data folder.", "資料資料夾的路徑太長，Windows 無法使用。請重新安裝 PADOS，並選擇較短的資料夾。"],
   logs: ["What to do is in the troubleshooting guide. Details are in the folder ", "處理方法請見疑難排解文件。詳細記錄在資料夾 "],
   lost: ["The start was ended. Choose PADOS in the Start menu again.", "啟動程序已結束。請再從開始功能表選擇 PADOS。"]};
 const say = (key) => texts[key][zh ? 1 : 0];

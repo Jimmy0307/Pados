@@ -34,7 +34,7 @@ typedef struct {
 
 const char *problem_name(Problem problem) {
     static const char *const names[] = {"SOUND", "FILE_LIST_DAMAGED", "FILE_MISSING", "FILE_WRONG_SIZE", "FILE_NOT_64_BIT", "FILE_CHANGED",
-                                        "FILE_UNREADABLE", "WINDOWS_PART_MISSING", "PATH_TOO_LONG"};
+                                        "FILE_UNREADABLE", "WINDOWS_PART_MISSING", "PATH_TOO_LONG", "FILE_NOT_OF_PADOS"};
     return names[problem];
 }
 
@@ -222,6 +222,19 @@ static BOOL read_entries(char *text, Work *work) {
     return work->count > 0;
 }
 
+static void check_strays(Work *work) {
+    const char **names = calloc((size_t)work->count, sizeof *names);
+    size_t count = 0;
+    if (!names) {
+        work->finding.problem = FILE_UNREADABLE;
+        return;
+    }
+    for (LONG i = 0; i < work->count; i++)
+        if (work->entries[i].native) names[count++] = work->entries[i].path;
+    work->finding = find_stray(work->root, names, count);
+    free((void *)names);
+}
+
 Finding check_program(const wchar_t *root) {
     Work work = {0};
     DWORD size = 0;
@@ -235,6 +248,7 @@ Finding check_program(const wchar_t *root) {
         InitializeCriticalSection(&work.lock);
         if (!run_threads(&work) && work.finding.problem == SOUND) work.finding.problem = FILE_UNREADABLE;
         DeleteCriticalSection(&work.lock);
+        if (work.finding.problem == SOUND) check_strays(&work);
     }
     free(work.entries);
     free(text);

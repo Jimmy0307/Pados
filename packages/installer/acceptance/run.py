@@ -29,10 +29,17 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 
 import build_installer  # noqa: E402
+import damage_cases  # noqa: E402
 import hard_cases  # noqa: E402
+import limits_and_costs  # noqa: E402
+import loaded_modules  # noqa: E402
 import variants  # noqa: E402
+from error_windows import ErrorWindowGuard, run_limited  # noqa: E402
 
+# Seconds for each kind of command; far more than it needs. At the limit its processes are ended and the run fails.
+LIMITS = {"setup": 1200, "open": 1800, "start": 1800, "command": 1800}
 UNINSTALL = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
+SYSTEM_ROOT = Path(os.environ.get("SystemRoot", "C:/Windows"))
 POWERSHELL = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
 STARTUP = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs"
 
@@ -49,8 +56,8 @@ def check(condition: object, text: str) -> None:
 def _clean_environment() -> dict[str, str]:
     dropped = ("PADOS", "PYTHON", "NODE", "PG", "VIRTUAL_ENV")
     kept = {key: value for key, value in os.environ.items() if not key.upper().startswith(dropped)}
-    # Nothing of this computer's Node, Python or PostgreSQL: an ordinary user has none of them.
-    return {**kept, "PATH": r"C:\Windows\System32;C:\Windows;C:\Windows\System32\WindowsPowerShell\v1.0"}
+    # Nothing of this computer's Node, Python or PostgreSQL: an ordinary user has none of them. C:\Windows can hold the "py" launcher.
+    return {**kept, "PATH": r"C:\Windows\System32"}
 
 
 def machine_state() -> dict[str, str]:
@@ -129,31 +136,36 @@ class Browser:
 
 
 class Run:
-    def __init__(self, work: Path, packages: Path, setup: Path | None, portable: Path | None) -> None:
+    def __init__(self, work: Path, packages: Path, options: argparse.Namespace) -> None:
         self.work, self.packages = work, packages
         self.app_id = f"PADOS-acceptance-{secrets.token_hex(4)}"
-        self.root = work / f"{self.app_id} 驗收"
+        self.root = work / f"{self.app_id}{options.folder}"
+        self.guard = ErrorWindowGuard(self.app_id)
         self.program, self.home, self.backups = self.root / "Program Files", self.root / "home", self.root / "backups"
         self.browser = Browser()
         self.setups: dict[str, Path] = {}
-        self.given = (setup, portable)
+        self.given = (options.setup and options.setup.resolve(), options.zip and options.zip.resolve())
+        self.others: Path | None = options.variants and options.variants.resolve()
         self.portable = Path()
         self.steps: list[dict[str, Any]] = []
         self.sizes: dict[str, int] = {}
 
     # ---- programs -------------------------------------------------------------------------------------------------
 
-    def _call(self, command: str | list[str], timeout: float = 1800, **more: str) -> subprocess.CompletedProcess[bytes]:
-        return subprocess.run(command, cwd=self.root, env={**_clean_environment(), **more}, stdin=subprocess.DEVNULL,
-                              capture_output=True, timeout=timeout, check=False)
+    def call(self, command: str | list[str], seconds: float, **more: str) -> subprocess.CompletedProcess[bytes]:
+        code, out, err = run_limited(command, seconds, cwd=self.root, env={**_clean_environment(), **more}, output=self.work / "output")
+        self.guard.check()
+        return subprocess.CompletedProcess(command, code, out, err)
+
+    def launcher(self, *arguments: str, program: Path | None = None, **more: str) -> subprocess.CompletedProcess[bytes]:
+        return self.call([str((program or self.program) / "pados-run.exe"), *arguments], LIMITS.get(arguments[0], 600), **more)
 
     def install(self, name: str, *options: str) -> int:
         line = f'"{self.setups[name]}" /S /APPID={self.app_id} {" ".join(options)}'.rstrip()
-        return self._call(line).returncode
+        return self.call(line, LIMITS["setup"]).returncode
 
     def desktop(self, *arguments: str, program: Path | None = None, expect: int = 0, **more: str) -> dict[str, Any]:
-        python = (program or self.program) / "package" / "runtime" / "python" / "python.exe"
-        done = self._call([str(python), "-I", "-B", "-m", "pados.install.desktop", *arguments, "--json"], **more)
+        done = self.launcher(*arguments, "--json", program=program, **more)
         check(done.returncode == expect, f"desktop {arguments[0]}: {done.stdout[-600:]!r} {done.stderr[-1500:]!r}")
         answer: dict[str, Any] = json.loads(done.stdout)
         return answer
@@ -163,14 +175,14 @@ class Run:
 
     def pados(self, *arguments: str) -> dict[str, Any]:
         """Through ``pados.cmd``, as in the PADOS terminal."""
-        done = self._call([str(self.program / "pados.cmd"), *arguments, "--json"])
+        done = self.call([str(self.program / "pados.cmd"), *arguments, "--json"], LIMITS["command"])
         check(done.returncode == 0, f"pados {arguments[0]}: {done.stdout[-800:]!r} {done.stderr[-800:]!r}")
         answer: dict[str, Any] = json.loads(done.stdout)
         return answer
 
     def uninstall(self, *options: str) -> int:
         # _?= keeps the uninstaller in its folder, so that this call waits for it; it then cannot delete itself.
-        return self._call(f'"{self.program}\\uninstall.exe" /S {" ".join(options)} _?={self.program}').returncode
+        return self.call(f'"{self.program}\\uninstall.exe" /S {" ".join(options)} _?={self.program}', LIMITS["setup"]).returncode
 
     def registered(self) -> dict[str, str]:
         try:
@@ -187,6 +199,7 @@ class Run:
         started = time.monotonic()
         try:
             facts = action() or {}
+            self.guard.check()
         except BaseException as error:
             self.steps.append({"step": name, "result": "FAILED", "error": str(error).replace(str(self.work), "<work>")})
             sys.stdout.write("FAILED\n")
@@ -196,6 +209,9 @@ class Run:
 
     def build(self) -> dict[str, Any]:
         for name in ("older", "broken"):
+            if self.others is not None:
+                (self.setups[name],) = (self.others / f"setup-{name}").glob("*.exe")
+                continue
             packages = variants.make(self.packages, self.work / f"packages-{name}", name)
             self.setups[name] = build_installer.quick_setup(packages, self.work / f"setup-{name}")
         setup, portable = self.given
@@ -237,13 +253,13 @@ class Run:
         found = [path.name for folder in ("config", "state", "logs") for path in (self.home / folder).rglob("*")
                  if path.is_file() and secret.encode() in path.read_bytes()]
         check(not found, f"the database password is in no file: {found}")
-        return {"address": "loopback", "password_in_files": 0}
+        return {"address": "loopback", "password_in_files": 0, "native_files_loaded": loaded_modules.of_running(self, SYSTEM_ROOT)}
 
     def _password(self) -> str:
         python = self.program / "package" / "runtime" / "python" / "python.exe"
         code = ("import sys; from pathlib import Path; from pados.install import credentials as c; "
                 "sys.stdout.write(c.store_for(Path(sys.argv[1])).get(c.DATABASE) or '')")
-        password = self._call([str(python), "-I", "-B", "-c", code, str(self.home)]).stdout.decode()
+        password = self.call([str(python), "-I", "-B", "-c", code, str(self.home)], 120).stdout.decode()
         check(len(password) >= 24, "the password is in the credential store")
         return password
 
@@ -353,7 +369,8 @@ class Run:
         if (self.home / "logs").is_dir():
             shutil.copytree(self.home / "logs", self.work / "logs of the failure")
         if (self.program / "uninstall.exe").is_file():
-            self.uninstall("/DELETEDATA=yes")
+            with contextlib.suppress(ValueError):  # the guard still knows its window
+                self.uninstall("/DELETEDATA=yes")
 
 
 def main() -> int:
@@ -363,26 +380,37 @@ def main() -> int:
     parser.add_argument("--evidence", type=Path, required=True)
     parser.add_argument("--setup", type=Path, help="test this setup program instead of building one")
     parser.add_argument("--zip", type=Path, help="with --setup: the portable ZIP of the same build")
+    parser.add_argument("--variants", type=Path, help="take the older and the broken version from the work folder of another run")
+    parser.add_argument("--folder", default=" 驗收", help="end of the name of the test folder: blanks, Chinese or nothing")
     options = parser.parse_args()
     work = options.work.resolve()
     work.mkdir(parents=True, exist_ok=True)
     if any(work.iterdir()):
         raise SystemExit("WORK_FOLDER_NOT_EMPTY")
-    run = Run(work, options.packages.resolve(), options.setup and options.setup.resolve(), options.zip and options.zip.resolve())
+    run = Run(work, options.packages.resolve(), options)
     run.root.mkdir()
     before, result = machine_state(), "FAILED"
     steps = (("build the three versions", run.build), ("refuse a folder of somebody else", run.refuse_foreign_folder),
-             ("clean install", run.clean_install), ("first start, pairing, first project", run.first_start), ("restart", run.restart),
+             ("clean install", run.clean_install), ("a damaged file before the first start", lambda: damage_cases.before_first_start(run)),
+             ("every native file loads, and only from PADOS and Windows", lambda: loaded_modules.of_everything(run, SYSTEM_ROOT)),
+             ("first start, pairing, first project", run.first_start), ("restart", run.restart),
              ("an update that is killed at any point", lambda: hard_cases.killed_updates(run)),
-             ("upgrade with a data migration", run.upgrade), ("upgrade that fails goes back", run.failed_upgrade),
+             ("upgrade with a data migration", run.upgrade),
+             ("the installed files are those of the build", lambda: damage_cases.same_as_built(run)), ("upgrade that fails goes back", run.failed_upgrade),
+             ("a start that is ended at its limit", lambda: limits_and_costs.ended_at_the_limit(run)),
+             ("what the check of the files costs", lambda: limits_and_costs.cost_of_the_check(run)),
              ("backup, restore --activate, switch back", run.backup_and_restore),
              ("a damaged program is repaired, never while it runs", lambda: hard_cases.damaged(run)),
+             ("every kind of damage through every door", lambda: damage_cases.every_kind(run)),
+             ("damage in the data folder's copy is repaired", lambda: damage_cases.in_the_home(run)),
+             ("damaged in five ways at upgrade and uninstall", lambda: damage_cases.at_upgrade_and_uninstall(run)),
              ("two installations with the same data", lambda: hard_cases.shared_data(run)),
              ("uninstall keeps the data, install again", run.uninstall_and_return), ("uninstall with the data", run.delete_everything),
              ("portable ZIP", run.portable_zip))
     try:
-        for name, action in steps:
-            run.step(name, action)
+        with run.guard:
+            for name, action in steps:
+                run.step(name, action)
         run.step("the rest of the computer is unchanged", lambda: check(machine_state() == before, "machine state changed"))
         result = "PASSED"
     except (AcceptanceFailed, OSError, subprocess.SubprocessError, ValueError, KeyError, SystemExit) as error:

@@ -83,6 +83,7 @@ UninstPage custom un.DataPage un.DataLeave
 !insertmacro MUI_LANGUAGE "TradChinese"
 !include "${TEXTS}"
 !include "${FILES}"
+!include "${STRAYS}"
 
 ; ---- values that come from the command line or from install.txt ------------------------------------------------------
 
@@ -153,12 +154,28 @@ FunctionEnd
 !insertmacro ReadRecord "un."
 
 !macro Refuse TEXT
+  Push "${TEXT}"
+  !ifdef __UNINSTALL__
+    Call un.WriteReason
+  !else
+    Call WriteReason
+  !endif
   MessageBox MB_OK|MB_ICONSTOP "${TEXT}" /SD IDOK
   SetErrorLevel 2
   Quit
 !macroend
 
 !macro Common UN
+; Without a window (/S) this is the only place that says why: %TEMP%\PADOS-setup.log
+Function ${UN}WriteReason
+  Exch $0
+  FileOpen $9 "$TEMP\PADOS-setup.log" a
+  FileSeek $9 0 END
+  FileWriteUTF16LE /BOM $9 "${VERSION} $INSTDIR: $0$\r$\n"
+  FileClose $9
+  Pop $0
+FunctionEnd
+
 ; The question ("running" or "exposed", see guard.ps1) on the stack -> $R0 = "0" nothing found, "10" found, else no answer
 Function ${UN}Guard
   Pop $R0
@@ -229,8 +246,14 @@ FunctionEnd
 ; Two programs must not change the same folder. The file is open for this process alone and goes away with it, also when the
 ; process is killed. $Lock = -1 when another one has it.
 Function ${UN}LockFolder
-  System::Call 'kernel32::CreateFileW(w "$INSTDIR\setup.lock", i 0x40000000, i 0, p 0, i 4, i 0x04000000, p 0) p .r9'
-  StrCpy $Lock $9
+  ${For} $R0 1 10  ; a virus scanner can hold the file of a setup that has just ended
+    System::Call 'kernel32::CreateFileW(w "$INSTDIR\setup.lock", i 0x40000000, i 0, p 0, i 4, i 0x04000000, p 0) p .r9'
+    StrCpy $Lock $9
+    ${If} $Lock != -1
+      ${ExitFor}
+    ${EndIf}
+    Sleep 300
+  ${Next}
 FunctionEnd
 
 Function ${UN}UnlockFolder
@@ -371,8 +394,8 @@ Function CheckFolder
   ${OrIf} ${FileExists} "$INSTDIR\install.txt"
     Return
   ${EndIf}
-  ${DirState} "$INSTDIR" $R0
-  ${If} $R0 = 1
+  Call LookForForeignFiles
+  ${If} $R0 != ""
     !insertmacro Refuse "$(TextFolder)"
   ${EndIf}
 FunctionEnd
@@ -427,100 +450,7 @@ Function ProtectFolder
   ${EndIf}
 FunctionEnd
 
-; A virus scanner can hold a file of the folder for a moment.
-!macro RenameSoon FROM TO
-  ${For} $R0 1 20
-    ClearErrors
-    Rename "${FROM}" "${TO}"
-    ${IfNot} ${Errors}
-      ${ExitFor}
-    ${EndIf}
-    Sleep 500
-  ${Next}
-  ${If} $R0 > 20  ; asking for the error took it away
-    SetErrors
-  ${EndIf}
-!macroend
-
-!macro MoveAside NAME
-  ${If} $Moved != "failed"
-    RMDir /r "$INSTDIR\${NAME}.old"
-    ${If} ${FileExists} "$INSTDIR\${NAME}\*.*"
-      !insertmacro RenameSoon "$INSTDIR\${NAME}" "$INSTDIR\${NAME}.old"
-      ${If} ${Errors}
-        StrCpy $Moved "failed"
-      ${EndIf}
-    ${EndIf}
-  ${EndIf}
-!macroend
-
-!macro MoveBack NAME
-  ${If} ${FileExists} "$INSTDIR\${NAME}.old\*.*"
-    RMDir /r "$INSTDIR\${NAME}"
-    !insertmacro RenameSoon "$INSTDIR\${NAME}.old" "$INSTDIR\${NAME}"
-    ${If} ${Errors}
-      StrCpy $Moved "stuck"
-    ${EndIf}
-  ${EndIf}
-!macroend
-
-; The same for the files beside the folders.
-!macro FileAside NAME
-  ${If} $Moved != "failed"
-    Delete "$INSTDIR\${NAME}.old"
-    ${If} ${FileExists} "$INSTDIR\${NAME}"
-      !insertmacro RenameSoon "$INSTDIR\${NAME}" "$INSTDIR\${NAME}.old"
-      ${If} ${Errors}
-        StrCpy $Moved "failed"
-      ${EndIf}
-    ${EndIf}
-  ${EndIf}
-!macroend
-
-!macro FileBack NAME
-  ${If} ${FileExists} "$INSTDIR\${NAME}.old"
-    Delete "$INSTDIR\${NAME}"
-    !insertmacro RenameSoon "$INSTDIR\${NAME}.old" "$INSTDIR\${NAME}"
-    ${If} ${Errors}
-      StrCpy $Moved "stuck"
-    ${EndIf}
-  ${EndIf}
-!macroend
-
-!macro DeleteFile NAME
-  Delete "$INSTDIR\${NAME}"
-!macroend
-
-!macro DeleteOldFile NAME
-  Delete "$INSTDIR\${NAME}.old"
-!macroend
-
-; From the checked folder to its place; for folders and files.
-!macro MoveIn NAME
-  ${If} $Moved != "failed"
-    !insertmacro RenameSoon "${NEW}\${NAME}" "$INSTDIR\${NAME}"
-    ${If} ${Errors}
-      StrCpy $Moved "failed"
-    ${EndIf}
-  ${EndIf}
-!macroend
-
-; The complete old folders go back to their places. Only when all did, the mark goes; else the next setup tries again.
-!macro MoveAllBack UN
-Function ${UN}MoveAllBack
-  StrCpy $Moved ""
-  !insertmacro MoveBack "node"
-  !insertmacro MoveBack "cli"
-  !insertmacro MoveBack "package"
-  !insertmacro MoveBack "postgres"
-  !insertmacro EachFile FileBack
-  ${If} $Moved == ""
-    Delete "$INSTDIR\setup.pending"
-  ${EndIf}
-FunctionEnd
-!macroend
-!insertmacro MoveAllBack ""
-!insertmacro MoveAllBack "un."
+!include "${MOVES}"
 
 ; A setup that was killed left complete old folders beside incomplete new ones. After this the version before works again.
 Function FinishInterrupted
@@ -660,8 +590,18 @@ Section "PADOS"
     !insertmacro Refuse "$(TextInUse)"
   ${EndIf}
   RMDir "${NEW}"
+  ${For} $R0 1 20  ; a virus scanner can still read the one that WriteFirst wrote
+    ClearErrors
+    WriteUninstaller "$INSTDIR\uninstall.exe"
+    ${IfNot} ${Errors}
+      ${ExitFor}
+    ${EndIf}
+    Sleep 500
+  ${Next}
   ClearErrors
-  WriteUninstaller "$INSTDIR\uninstall.exe"
+  ${If} $R0 > 20
+    SetErrors
+  ${EndIf}
   Call WriteRecord
   ${If} ${Errors}
     Call MoveAllBack
@@ -673,6 +613,7 @@ Section "PADOS"
   RMDir /r "$INSTDIR\package.old"
   RMDir /r "$INSTDIR\postgres.old"
   !insertmacro EachFile DeleteOldFile
+  Call SetStraysAside
   Call WriteShortcuts
   Call WriteUninstallEntry
   Call UnlockFolder  ; the last page can start PADOS
@@ -680,7 +621,6 @@ Section "PADOS"
 SectionEnd
 
 ; ---- uninstall ----------------------------------------------------------------------------------------------------------
-
 Function un.onInit
   Call un.Prepare
   StrCpy $R0 "appid"

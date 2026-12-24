@@ -1,6 +1,7 @@
 'use strict';
 // Is an installed runtime still what the build made? Compared before Python starts from it, once for each command.
-// Files that are not in the manifest are not judged here: earlier versions let owners put files beside the program.
+// Other files that are not in the manifest are not judged: earlier versions let owners put files beside the program. A program or
+// library is: Windows loads a DLL beside python.exe before its own.
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -36,6 +37,20 @@ function damagedFile(dir, manifest) {
   for (const [name, [size, digest]] of Object.entries(each)) {
     const reason = reasonFor(path.join(dir, ...name.split('/')), size, digest);
     if (reason) return { file: name, reason };
+  }
+  const stray = strayProgram(dir, '', new Set(Object.keys(each).map((name) => name.toLowerCase())));
+  return stray && { file: stray, reason: 'it does not belong to PADOS' };
+}
+
+function strayProgram(root, below, known) {
+  for (const entry of fs.readdirSync(path.join(root, below), { withFileTypes: true })) {
+    const name = below ? `${below}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      const found = strayProgram(root, name, known);
+      if (found) return found;
+    } else if (/\.(exe|dll|pyd|node)$/i.test(name) && !known.has(name.toLowerCase())) {
+      return name;
+    }
   }
   return null;
 }

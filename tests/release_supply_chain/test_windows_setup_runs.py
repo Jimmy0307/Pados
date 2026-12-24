@@ -7,10 +7,13 @@ import secrets
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+
+from tests.release_supply_chain import windows_program
 
 ROOT = Path(__file__).resolve().parents[2]
 INSTALLER = ROOT / "packages" / "installer"
@@ -25,10 +28,12 @@ def setups(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
     sys.path.insert(0, str(INSTALLER))
     try:
         import build_installer
+        import build_launcher
+        import file_list
     finally:
         sys.path.remove(str(INSTALLER))
     work, made = tmp_path_factory.mktemp("setup"), {}
-    for version in ("1.0.0", "2.0.0"):
+    for version in ("1.0.0", "2.0.0", "3.0.0"):
         stage = work / version / "stage"
         for name in FOLDERS:
             (stage / name).mkdir(parents=True)
@@ -38,6 +43,11 @@ def setups(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
         (python / "pythonw.exe").write_bytes(b"MZ truncated")  # a program that cannot run
         (stage / "LICENSE").write_text("x", encoding="ascii")
         build_installer.write_icon(stage / "pados.ico")
+        for name in build_launcher.PROGRAMS:
+            shutil.copyfile(build_launcher.current() / name, stage / name)
+        file_list.write(stage, {"kernel32.dll"})
+        if version == "3.0.0":  # a file that arrives in another state than the build left it
+            (stage / "cli" / "version.txt").write_text("3.0.1", encoding="ascii")
         made[version] = work / f"{version}.exe"
         build_installer.write_setup(stage, made[version], version, work / version, fast=True)
     return made
@@ -47,11 +57,18 @@ class Installation:
     def __init__(self, setups: dict[str, Path], root: Path) -> None:
         self.setups, self.app = setups, f"PADOS-test-{secrets.token_hex(4)}"
         self.program, self.home = root / "program", root / "home"
+        self.log = root / "temporary" / "PADOS-setup.log"
+        self.log.parent.mkdir()
         self.menu = Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / self.app
 
     def install(self, version: str, folder: Path | None = None) -> int:
         line = f'"{self.setups[version]}" /S /APPID={self.app} /HOME={self.home} /D={folder or self.program}'
-        return subprocess.run(line, timeout=300, check=False).returncode
+        return subprocess.run(line, timeout=300, check=False, env={**os.environ, "TEMP": str(self.log.parent), "TMP": str(self.log.parent)}
+                              ).returncode
+
+    def reason(self) -> str:
+        """Why the last setup refused; it writes this also without a window."""
+        return self.log.read_text(encoding="utf-16").splitlines()[-1] if self.log.is_file() else ""
 
     def uninstall(self, *options: str) -> int:
         line = f'"{self.program}\\uninstall.exe" /S {" ".join(options)} _?={self.program}'
@@ -68,6 +85,13 @@ class Installation:
         except FileNotFoundError:
             return False
         return True
+
+
+@pytest.fixture(autouse=True)
+def guard(tmp_path: Path) -> Iterator[None]:
+    """No test of this file may lead to a window of Windows or of PADOS: the setup runs silently."""
+    with windows_program.module("error_windows").ErrorWindowGuard(tmp_path.name + "\\"):
+        yield
 
 
 @pytest.fixture
@@ -154,3 +178,100 @@ def test_a_folder_below_one_that_other_accounts_can_change_is_refused(made: Inst
         assert list(shared.iterdir()) == [] and not made.registered()
     finally:
         shared.rmdir()
+
+
+def _sound(program: Path) -> bool:
+    return windows_program.run(program / "pados-run.exe", "check").returncode == 0
+
+
+def test_a_copy_that_differs_from_the_build_changes_nothing(made: Installation) -> None:
+    assert made.install("3.0.0") == 2 and not (made.program / "package").exists()
+    assert made.uninstall() == 0 and not made.registered()  # what stays is a folder new-..., and it stops nobody
+    assert made.install("1.0.0") == 0 and _sound(made.program)
+    assert made.install("3.0.0") == 2 and made.versions() == {"1.0.0"} and _sound(made.program)
+
+
+def test_it_can_be_installed_again_right_after_it_was_uninstalled(made: Installation) -> None:
+    for _ in range(4):
+        assert made.install("1.0.0") == 0, made.reason()
+        (made.program / windows_program.PYTHON / "part.dll").write_bytes(b"")
+        assert made.uninstall() == 0
+        assert not made.program.exists() or [path.name for path in made.program.iterdir()] == ["uninstall.exe"]
+        assert made.install("1.0.0") == 0, made.reason()
+        assert made.uninstall() == 0
+
+
+def test_a_folder_with_a_file_of_somebody_else_is_refused(made: Installation) -> None:
+    for name in ("letter.txt", "new-letter.txt", "new-12345678"):
+        made.program.mkdir()
+        (made.program / name).write_text("x", encoding="ascii")
+        assert made.install("1.0.0") == 2 and str(made.program) in made.reason()
+        assert [path.name for path in made.program.iterdir()] == [name] and not made.registered()
+        (made.program / name).unlink()
+        made.program.rmdir()
+
+
+def test_a_foreign_library_does_not_survive_an_upgrade_in_a_place_where_it_is_loaded(made: Installation) -> None:
+    assert made.install("1.0.0") == 0
+    beside_python, beside_pados = made.program / windows_program.PYTHON / "version.dll", made.program / "version.dll"
+    for path in (beside_python, beside_pados):
+        path.write_bytes(b"foreign")
+        assert not _sound(made.program)
+    assert made.install("2.0.0") == 0 and _sound(made.program)
+    assert not beside_python.exists() and not beside_pados.exists()
+    assert (made.program / "version.dll.not-of-pados").read_bytes() == b"foreign"
+    (made.program / "version.dll.not-of-pados").unlink()
+
+
+def test_a_setup_that_is_killed_while_it_copies_leaves_the_version_before(made: Installation) -> None:
+    assert made.install("1.0.0") == 0
+    line = f'"{made.setups["2.0.0"]}" /S /APPID={made.app} /HOME={made.home} /D={made.program}'
+    for _ in range(5):
+        running = subprocess.Popen(line)
+        while running.poll() is None and not list(made.program.glob("new-*")):
+            time.sleep(0.001)
+        running.kill()
+        running.wait()
+        done = made.versions() == {"2.0.0"}
+        assert done or (made.versions() == {"1.0.0"} and _sound(made.program))
+        if done:
+            break
+    assert made.install("2.0.0") == 0 and made.versions() == {"2.0.0"} and _sound(made.program)
+    assert not list(made.program.glob("new-*"))
+
+
+def test_a_second_setup_on_the_same_folder_is_refused(made: Installation) -> None:
+    assert made.install("1.0.0") == 0
+    with windows_program.module("exclusive_file").held(made.program / "setup.lock"):
+        assert made.install("2.0.0") == 2 and made.uninstall() == 2
+    assert made.versions() == {"1.0.0"} and _sound(made.program)
+    lines = [f'"{made.setups[version]}" /S /APPID={made.app} /HOME={made.home} /D={made.program}' for version in ("2.0.0", "2.0.0", "2.0.0")]
+    codes = [process.wait(300) for process in [subprocess.Popen(line) for line in lines]]
+    assert set(codes) <= {0, 2} and 0 in codes, codes
+    assert made.versions() == {"2.0.0"} and _sound(made.program)
+
+
+def test_the_files_beside_the_folders_go_back_too(made: Installation) -> None:
+    assert made.install("1.0.0") == 0
+    held = (made.program / "postgres" / "version.txt").open("rb")
+    try:
+        assert made.install("2.0.0") == 2
+    finally:
+        held.close()
+    assert made.versions() == {"1.0.0"} and _sound(made.program), "list, start programs and folders are of one version"
+
+
+@pytest.mark.parametrize("name", ["plain", "with some blanks", "中文 資料夾", "limit", "over the limit"])
+def test_folders_that_work_and_the_one_that_is_refused(made: Installation, name: str) -> None:
+    if name.endswith("limit"):
+        allowed = windows_program.module("file_list").WINDOWS_MAX_PATH - len("\\new-00000000") - 1 - len("package/runtime/python/pythonw.exe")
+        name = "x" * (allowed - len(str(made.program.parent)) - 1 + (name != "limit"))
+    made.program = made.program.parent / name
+    refused = len(name) > 100 and len(str(made.program)) > 259 - 13 - 1 - len("package/runtime/python/pythonw.exe")
+    assert made.install("1.0.0") == (2 if refused else 0)
+    assert made.program.exists() is not refused and (refused or _sound(made.program))
+
+
+def test_a_data_folder_with_too_long_a_path_is_refused_before_anything_is_copied(made: Installation) -> None:
+    made.home = made.home.parent / ("h" * 230)
+    assert made.install("1.0.0") == 2 and not made.program.exists() and not made.registered()
