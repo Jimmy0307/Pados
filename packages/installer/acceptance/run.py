@@ -39,6 +39,7 @@ import limits_and_costs  # noqa: E402
 import loaded_modules  # noqa: E402
 import variants  # noqa: E402
 from error_windows import ErrorWindowGuard, run_limited  # noqa: E402
+from processes import running  # noqa: E402
 
 # Seconds for each kind of command; far more than it needs. At the limit its processes are ended and the run fails.
 LIMITS = {"setup": 1200, "open": 1800, "start": 1800, "command": 1800}
@@ -79,11 +80,8 @@ def machine_state() -> dict[str, str]:
 
 
 def processes_below(folder: Path) -> list[str]:
-    script = "Get-Process | Where-Object { $_.Path } | ForEach-Object { $_.Id.ToString() + '|' + $_.Path }"
-    listed = subprocess.run([POWERSHELL, "-NoProfile", "-Command", script], capture_output=True, text=True, encoding="mbcs",
-                            check=True).stdout.splitlines()
-    marker = folder.name.casefold()  # the folder's name is random, so its short and long forms both hold it
-    return [line for line in listed if marker in line.casefold()]
+    marker = folder.name.casefold()
+    return [f"{process.pid}|{path}" for process, _, path in running() if marker in path.casefold()]
 
 
 class Browser:

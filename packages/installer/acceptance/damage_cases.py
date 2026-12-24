@@ -70,7 +70,9 @@ def refused(run: Any, name: str, code: str) -> None:
 
 def every_kind(run: Any) -> dict[str, Any]:
     """Five files, five kinds of damage, three doors: nothing starts, the file is named, no window appears."""
-    if run.registered():
+    used = run.registered()
+    projects = run.browser.projects() if used else []
+    if used:
         run.desktop("stop")
     for name in FILES:
         path = run.program / name
@@ -80,6 +82,9 @@ def every_kind(run: Any) -> dict[str, Any]:
             refused(run, name, code)
             path.write_bytes(whole)
     check(_sound(run), "the installation is as before")
+    if used:
+        run.browser.follow(run.open()["address"])
+        check(run.browser.projects() == projects, "all data is there")
     return {"files": len(FILES), "kinds": list(KINDS), "doors": ["PADOS.exe", "pados.cmd", "pados-run.exe"]}
 
 
@@ -115,7 +120,7 @@ def at_upgrade_and_uninstall(run: Any) -> dict[str, Any]:
 
 
 def in_the_home(run: Any) -> dict[str, Any]:
-    """The copy of the runtime in PADOS_HOME that the server runs from."""
+    """The copy of the runtime in PADOS_HOME that the server runs from: a command that needs it repairs it, and so does a start."""
     projects = run.browser.projects()
     run.desktop("stop")
     record = json.loads((run.home / "runtime" / "current.json").read_text(encoding="utf-8"))
@@ -125,11 +130,14 @@ def in_the_home(run: Any) -> dict[str, Any]:
         path = runtime / name
         whole = path.read_bytes()
         damage(path)
-        done = run.call([str(run.program / "pados.cmd"), "status", "--json"], 300)
+        done = run.call([str(run.program / "pados.cmd"), "secret", "list"], 300)
         check(done.returncode == 0 and name.encode() in done.stderr, f"{name}: {done.stdout[-400:]!r} {done.stderr[-400:]!r}")
         check(path.read_bytes() == whole, f"{name}: the copy is whole again")
+    library = runtime / names[0]
+    whole = library.read_bytes()
+    cut(library)
     run.browser.follow(run.open()["address"])
-    check(run.browser.projects() == projects, "all data is there")
+    check(run.browser.projects() == projects and library.read_bytes() == whole, "the start repaired it, and all data is there")
     return {"repaired": list(names)}
 
 

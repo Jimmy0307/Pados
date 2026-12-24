@@ -10,7 +10,7 @@ from typing import Any
 
 import psutil
 from native_files import NATIVE, read_native
-from processes import running
+from processes import long_path, running
 
 # Programs install these into System32; a new Windows has none of them. (msvcp_win.dll and msvcp110_win.dll are parts of Windows.)
 REDISTRIBUTABLE = re.compile(r"(?!.*_win\.dll)(msvcp1|vcruntime1|concrt1|vcomp1|vccorlib1|mfc1|python\d)")
@@ -94,7 +94,7 @@ def of_running(run: Any, windows: Path) -> dict[str, Any]:
         if run.app_id.casefold() not in path.casefold():
             continue
         try:
-            loaded = [item.path for item in process.memory_maps()]
+            loaded = [long_path(item.path) for item in process.memory_maps()]
         except psutil.Error:
             continue  # it ended in this moment
         found[program] = judge([path, *loaded], roots, windows, needed)
