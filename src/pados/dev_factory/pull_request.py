@@ -247,11 +247,16 @@ def _refuse_steering(repository: Repository, base: str, commit: str) -> None:
             raise FactoryError("CHANGE_STEERS_GITHUB")
 
 
-def _target(github: GitHub, repository: Repository, plan: Plan, level: DataClassification) -> dict[str, Any]:
-    origin = _ORIGIN.fullmatch(repository.origin(Path(plan.repository)))
+def origin_name(repository: Repository, checkout: Path) -> str:
+    """``owner/name`` on github.com that the repository's ``origin`` stands for. Nothing is contacted."""
+    origin = _ORIGIN.fullmatch(repository.origin(checkout))
     if origin is None:
         raise FactoryError("ORIGIN_IS_NOT_GITHUB")
-    about = github.about(f"{origin['owner']}/{origin['name']}")
+    return f"{origin['owner']}/{origin['name']}"
+
+
+def _target(github: GitHub, repository: Repository, plan: Plan, level: DataClassification) -> dict[str, Any]:
+    about = github.about(origin_name(repository, Path(plan.repository)))
     if about["archived"]:
         raise FactoryError("GITHUB_REPOSITORY_IS_ARCHIVED")
     _readers_may_see(about["visibility"], level)

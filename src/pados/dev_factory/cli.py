@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""``pados factory``: draft, show, start, approve, run, status, decide, pr.
+"""``pados factory``: draft, issue, show, start, approve, run, status, decide, pr.
 
 ``start``, ``approve``, ``decide`` and ``pr`` are a person's decisions: they need a real terminal and a typed confirmation, so neither a
 script nor an agent with piped input can give them. ``run`` needs neither and may be left alone overnight.
@@ -23,6 +23,7 @@ from pados.config import get_settings
 from pados.connectivity.storage import atomic_write_json
 from pados.dev_factory.draft import draft_plan, ollama_chat
 from pados.dev_factory.draft_store import ASKED, STARTED, DraftStore, drafts_beside
+from pados.dev_factory.github_issue import draft_from_issue
 from pados.dev_factory.plan import Check, FactoryError, Plan, load_plan
 from pados.dev_factory.process import programs
 from pados.dev_factory.pull_request import Offer, publish
@@ -108,6 +109,28 @@ def factory_draft(
         _show({"draft": str(out), **describe(plan)})
     except (FactoryError, ValueError) as exc:
         raise _refuse(exc) from None
+
+
+@factory_app.command("issue")
+def factory_issue(
+    issue: Annotated[str, typer.Argument(help="The issue's number, or its address on github.com.")],
+    project: Annotated[str | None, typer.Option("--project", help="The project id. Without it: the project of the current folder.")] = None,
+    task: Annotated[str, typer.Option("--task", help="In your own words, what should be changed.")] = "",
+    comments: Annotated[bool, typer.Option("--comments", help="Quote the comments too.")] = False,
+) -> None:
+    """Quote one GitHub issue of the project in a new plan draft. Nothing runs, and nothing is written on GitHub."""
+    try:
+        made = draft_from_issue(issue, settings=get_settings(), store=DraftStore(drafts_beside(_runs())), project_id=project,
+                                here=Path.cwd(), comments=comments, task=task)
+    except FactoryError as exc:
+        raise _refuse(exc) from None
+    typer.echo(escaped(made.quoted.goal) + "\n")
+    _show({"draft": made.draft.draft_id, "project": made.draft.project_id, "source": made.quoted.source,
+           "issue_state": made.state, "repository_is": made.visibility, "classification": made.draft.plan["classification"], "comments": made.comments,
+           "invisible_characters_removed": made.quoted.characters_removed, "characters_left_out": made.quoted.characters_cut,
+           "holds_text_that_github_hides": made.quoted.hidden_on_github, "a_run_would_be_refused_now": made.refusal,
+           "trust": "Somebody else wrote the quoted lines. If you approve the plan, Codex and Claude Code read them.",
+           "next": "Open the draft on the Development factory page, say what should be changed and in which files, and ask for approval."})
 
 
 @factory_app.command("show")

@@ -26,6 +26,8 @@ from pados.extensions.text import visible
 DRAFT_SCHEMA = "pados.dev-factory.draft.v1"
 OPEN, ASKED, STARTED = "DRAFT", "WAITING_FOR_APPROVAL", "STARTED"
 DRAFTS_MAX = 100
+# The task of a draft whose goal only quotes somebody else. A person has to say what should be done.
+NOT_WRITTEN = "Not written yet: say here in your own words what should be changed."
 EDITABLE = frozenset({"goal", "tasks", "checks", "max_repairs", "max_agent_calls", "agent_timeout_seconds", "check_memory_mib"})
 _ID = re.compile(r"^[0-9a-f]{12}$")
 
@@ -37,7 +39,7 @@ class Draft:
     plan: dict[str, Any]
     status: str = OPEN
     revision: int = 1
-    written_by: str = "PERSON"  # or MODEL: who proposed the tasks first
+    written_by: str = "PERSON"  # or MODEL: who proposed the tasks first; ISSUE: the goal quotes a GitHub issue
     model: str = ""
     created_at: str = ""
     changed_at: str = ""
@@ -138,7 +140,8 @@ class DraftStore:
                     raise FactoryError("PLAN_FIELD_NOT_EDITABLE")
                 now = replace(now, plan=_checked({**now.plan, **plan}), status=OPEN)
             if status == ASKED:
-                _checked(now.plan)
+                if any(item["objective"].strip() == NOT_WRITTEN for item in _checked(now.plan)["tasks"]):
+                    raise FactoryError("PLAN_TASK_NOT_WRITTEN")
             return self._write(replace(now, status=status or now.status, revision=now.revision + 1, changed_at=_now()))
 
     def _current(self, draft_id: str, revision: int) -> Draft:

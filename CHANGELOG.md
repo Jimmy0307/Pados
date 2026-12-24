@@ -9,6 +9,9 @@
 - `pados machine allow NAME` and `pados machine disallow NAME`: the permission to sign in to a registered computer, without writing
   `machine_credential_policy.json` by hand. It shows the address, host key, account and credential reference, asks for typed words at
   a terminal, and ends when one of them changes. `machine add`, `machine test` and `machine remove` now say what to do next.
+- `pados factory issue NUMBER`: a plan draft of the development factory from one GitHub issue of the project. The issue's text is quoted
+  as somebody else's, cut to a size and cleaned of invisible characters; a person writes the task and approves the plan as before.
+  Tested with a stand-in for `gh`, not against GitHub (NOT_LIVE_VALIDATED).
 
 ### Checks of a project, Python outline, long plans
 
