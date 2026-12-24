@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   packaging:
-    name: packaging (TRIAL on a throwaway branch: no gates, no RC artifact)
+    name: packaging (TRIAL on a throwaway branch, no gates and no RC artifact)
     permissions:
       contents: read
     uses: ./.github/workflows/packaging.yml
