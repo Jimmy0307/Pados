@@ -53,7 +53,7 @@ class Quoted:
     characters_removed: int
     characters_cut: int
     html_comment: bool  # GitHub does not show these
-    holds_a_key: bool  # looked for in the whole text, also in what was left out
+    holds_a_key: bool  # looked for in the title, the body and the comments given, also in what the size cut off
 
 
 @dataclass(frozen=True)

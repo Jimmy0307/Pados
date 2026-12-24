@@ -66,6 +66,12 @@ def readable(document: Any) -> Any:
     return [readable(item) for item in document] if isinstance(document, list | tuple) else document
 
 
+def _say_origin(started_from: object) -> None:
+    """The last words before a person types: whether the plan began as the text of a stranger."""
+    if started_from == ISSUE:
+        say(FROM_ISSUE)
+
+
 def _refuse(exc: Exception) -> typer.Exit:
     typer.echo(f"REFUSED {getattr(exc, 'code', type(exc).__name__)}", err=True)
     return typer.Exit(1)
@@ -147,10 +153,8 @@ def factory_show(plan: PlanArgument) -> None:
 
 def _approved(loaded: Plan, project_id: str | None = None, started_from: str | None = None) -> tuple[str, Callable[[], None]]:
     """Show the whole plan and take a person's approval of its digest. Returns the new run's id and what creates it."""
-    notice = [FROM_ISSUE] if started_from == ISSUE else []
-    _show({**({"started_from": FROM_ISSUE} if notice else {}), **describe(loaded), "skills": chosen_skills(loaded, get_settings())})
-    for line in notice:  # again below the plan, which can be longer than the screen
-        say(line)
+    _show({**({"started_from": FROM_ISSUE} if started_from == ISSUE else {}), **describe(loaded), "skills": chosen_skills(loaded, get_settings())})
+    _say_origin(started_from)  # again below the plan, which can be longer than the screen
     word = loaded.digest[:8]
     person = confirmed(f"Type {word} to approve this plan: ", word)
     run_id = f"{datetime.now(UTC):%Y%m%d}-{uuid4().hex[:8]}"
@@ -212,6 +216,7 @@ def factory_pr(run_id: RunArgument) -> None:
     """Send a finished run to GitHub as a DRAFT pull request, after you confirmed it at this terminal."""
     def confirm(offer: Offer) -> str:
         _show(offer.shown())
+        _say_origin(run.journal.state().get("started_from"))
         word = f"{offer.repository} {offer.commit[:8]}"
         return confirmed(f"Type '{word}' to push this branch and open the draft: ", word)
 
@@ -235,6 +240,7 @@ def factory_decide(
         if request is None:
             raise FactoryError("DECISION_NOT_OPEN")
         _show(readable(request))
+        _say_origin(factory.journal.state().get("started_from"))
         word = f"{answer} {decision_id[:4]}"
         person = confirmed(f"Type '{word}' to record this decision: ", word)
         _show(readable(factory.decide(decision_id, answer, decided_by=person, reason=reason)))

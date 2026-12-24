@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -29,6 +29,7 @@ OPEN, ASKED, STARTED = "DRAFT", "WAITING_FOR_APPROVAL", "STARTED"
 DRAFTS_MAX = 100
 # The task of a draft whose goal only quotes somebody else. The placeholder must be replaced before approval is asked for.
 NOT_WRITTEN = "Not written yet: say here in your own words what should be changed."
+ORIGINS = ("PERSON", "MODEL", ISSUE)  # who proposed the tasks first; ISSUE: the draft started from a GitHub issue
 EDITABLE = frozenset({"goal", "tasks", "checks", "max_repairs", "max_agent_calls", "agent_timeout_seconds", "check_memory_mib"})
 _ID = re.compile(r"^[0-9a-f]{12}$")
 
@@ -40,11 +41,15 @@ class Draft:
     plan: dict[str, Any]
     status: str = OPEN
     revision: int = 1
-    written_by: str = "PERSON"  # or MODEL: who proposed the tasks first; ISSUE: it started from a GitHub issue. Never changed
+    written_by: str = field(kw_only=True)  # one of ORIGINS, never changed. No default: every version wrote it, so a file without it was altered
     model: str = ""
     created_at: str = ""
     changed_at: str = ""
     run_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.written_by not in ORIGINS:
+            raise FactoryError("DRAFT_UNREADABLE")
 
     def parsed(self) -> Plan:
         return parse_plan(self.plan)

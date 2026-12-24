@@ -4,10 +4,30 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(sys.argv[0]).parent
+# When nothing ends these, they end themselves, so that a missing limit fails a test and does not hang it.
+STAYS_SECONDS = 25
+
+
+def _child_that_stays() -> None:
+    """It inherits standard output and keeps it open."""
+    child = subprocess.Popen([sys.executable, "-c", f"import time; time.sleep({STAYS_SECONDS})"], stdin=subprocess.DEVNULL)
+    (HERE / "child.pid").write_text(str(child.pid), encoding="utf-8")
+
+
+def _endless() -> None:
+    (HERE / "endless.pid").write_text(str(os.getpid()), encoding="utf-8")
+    until, block = time.monotonic() + STAYS_SECONDS, "x" * 65536
+    for _ in range(128):
+        sys.stdout.write(block)
+    while time.monotonic() < until:
+        sys.stdout.write(block)
+        time.sleep(0.05)
 
 
 def main() -> int:
@@ -19,9 +39,13 @@ def main() -> int:
     if answer is None:
         return 1
     if answer == "ENDLESS":
-        (HERE / "endless.pid").write_text(str(os.getpid()), encoding="utf-8")
-        while True:
-            sys.stdout.write("x" * 65536)
+        _endless()
+        return 0
+    if answers.get("child") == "STAYS":
+        _child_that_stays()
+    if answer == "SILENT":
+        time.sleep(STAYS_SECONDS)
+        return 0
     print(answer if isinstance(answer, str) else json.dumps(answer))
     return 0
 

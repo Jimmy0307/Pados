@@ -17,7 +17,7 @@ from typing import Any
 
 from pados.connectivity.storage import read_json
 from pados.dev_factory import control
-from pados.dev_factory.journal import DONE, Journal
+from pados.dev_factory.journal import DONE, ISSUE, Journal
 from pados.dev_factory.plan import FactoryError
 from pados.dev_factory.shown import escaped, hide_keys
 from pados.install.home import HomeError, resolve_home
@@ -76,6 +76,7 @@ def _read(directory: Path) -> dict[str, Any]:
     # Only the folder's name: the full path would show the person's home directory.
     repository = re.split(r"[\\/]", str(plan.get("repository") or "").rstrip("\\/"))[-1]
     return {"kind": "FACTORY", "id": run_id, "status": status, "goal": _shown(plan.get("goal"), 500),
+            "started_from": ISSUE if state.get("started_from") == ISSUE else None,  # a run from before 2026-12-24 has no such field
             "repository": _shown(repository, 120), "classification": _shown(plan.get("classification"), 40),
             "branch": _shown(state["branch"], 200) or None, "agent_calls": int(state["agent_calls"]), "tasks": tasks,
             "tasks_done": sum(task["status"] == DONE for task in tasks), "decisions": pending,

@@ -16,7 +16,6 @@ import re
 import shlex
 import subprocess
 import tempfile
-import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,7 +25,7 @@ from pados.connectivity.storage import StoreLockTimeout, atomic_write_json, read
 from pados.dev_factory import control
 from pados.dev_factory.journal import DONE, Journal
 from pados.dev_factory.plan import FactoryError, Plan
-from pados.dev_factory.process import trusted_program
+from pados.dev_factory.process import bounded, trusted_program
 from pados.dev_factory.project_level import ProjectGate
 from pados.dev_factory.shown import escaped, hide_keys
 from pados.dev_factory.tree import Repository, secret_shaped
@@ -86,20 +85,6 @@ def _address(full_name: str) -> str:
     return f"https://github.com/{full_name}.git"
 
 
-def _limited(program: subprocess.Popen[bytes]) -> bytes | None:
-    """What the program writes, or None when that is more than ``ANSWER_MAX``. It is ended then, and when its time is over."""
-    late = threading.Timer(ANSWER_SECONDS, program.kill)
-    late.start()
-    try:
-        with program:  # closes the pipe and waits
-            said = program.stdout.read(ANSWER_MAX + 1) if program.stdout is not None else b""
-            if len(said) > ANSWER_MAX:
-                program.kill()
-    finally:
-        late.cancel()
-    return said if len(said) <= ANSWER_MAX else None
-
-
 class GitHub:
     """The installed ``gh``, called without a prompt and outside any checkout."""
 
@@ -112,17 +97,18 @@ class GitHub:
         return {**kept, "PATH": search_path(kept.get("PATH", ""), project), "GH_HOST": "github.com", "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1", "NO_COLOR": "1"}
 
     def call(self, *arguments: str, code: str) -> str:
-        try:
-            program = subprocess.Popen([self.program, *arguments], cwd=self._folder, env=self.environment(self._project),
-                                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        except OSError:
-            raise FactoryError(code) from None
-        said = _limited(program)
-        if said is None:
+        """The answer. ``gh`` and everything that it started are over afterwards, also when one of them keeps the output open."""
+        with tempfile.TemporaryDirectory(dir=self._folder, ignore_cleanup_errors=True) as logs:
+            try:
+                done = bounded([self.program, *arguments], cwd=self._folder, env=self.environment(self._project), data=b"",
+                               timeout=ANSWER_SECONDS, logs=Path(logs), end_when=lambda said: len(said) > ANSWER_MAX)
+            except FactoryError as exc:
+                raise FactoryError(code) if exc.code == "AGENT_START_FAILED" else exc from None
+        if len(done.output) > ANSWER_MAX:
             raise FactoryError("GITHUB_ANSWER_TOO_LARGE")
-        if program.returncode != 0:
+        if done.stopped is not None or done.exit_code != 0:
             raise FactoryError(code)
-        return said.decode("utf-8", "replace")
+        return done.output.decode("utf-8", "replace")
 
     def about(self, full_name: str) -> dict[str, Any]:
         said = self.call("repo", "view", full_name, "--json", "id,nameWithOwner,visibility,isArchived,defaultBranchRef",

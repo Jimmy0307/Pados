@@ -174,7 +174,12 @@ OTHER_VALUES: dict[str, Any] = {
     "identity_alert": "another alert"}
 
 
-@pytest.mark.parametrize("field", access._SHOWN_FIELDS)
+def test_the_cases_are_exactly_the_shown_fields() -> None:
+    """A field that is taken out of the tuple must fail here, not take its own case away with it."""
+    assert set(OTHER_VALUES) == set(access._SHOWN_FIELDS)
+
+
+@pytest.mark.parametrize("field", sorted(OTHER_VALUES))
 def test_every_shown_field_counts_when_the_machine_is_read_again(store: InventoryStore, probe: FakeProbe, typing: Callable[..., None],
                                                                  monkeypatch: pytest.MonkeyPatch, field: str) -> None:
     profile = _key_machine(store, probe)
