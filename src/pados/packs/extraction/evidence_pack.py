@@ -1,19 +1,19 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """An evidence pack: facts a person read in the documents, each with the exact place of its quote, and what disagrees.
 
-A fact counts only when its quote stands in the named version of the document, letter for letter apart from white space
-(a PDF breaks lines anywhere). Two facts about the same topic with different values are a conflict; nothing here decides
+A fact counts only when its quote stands in the named version of the document as whole words and whole numbers, letter for
+letter (``matching.py``). The report shows the words around it. Two facts about the same topic with different values are a conflict; nothing here decides
 which of them is right.
 """
 from __future__ import annotations
 
 import hashlib
-import re
 import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from pados.packs.extraction.matching import CUTS, NEGATED, Found, search
 from pados.packs.extraction.places import import_notes, place
 from pados.work_kinds.contract import (
     Choice,
@@ -35,19 +35,22 @@ from pados.work_kinds.writing import LANGUAGE, csv_file, json_file, markdown_tab
 
 DOCUMENTS_MAX, FACTS_MAX, QUOTE_MIN, QUOTE_MAX = 10, 40, 6, 400
 _WORDS: dict[str, dict[str, Any]] = {
-    "zh": {"title": "證據包", "method": "每項事實由使用者填寫。程式只確認引文一字不差地出現在所列的文件版本中，並比較同一主題的內容；沒有使用 AI，也不判斷哪一個來源正確。",
+    "zh": {"title": "證據包", "method": "每項事實由使用者填寫。程式只確認引文以完整的字詞與數字、一字不差地出現在所列的文件版本中，並比較同一主題的內容；沒有使用 AI，也不判斷哪一個來源正確。",
            "conflicts": "互相衝突的事實", "facts": "有來源的事實", "missing": "沒有來源、不算數的事實", "sources": "來源文件", "notes": "匯入時的說明",
-           "head": ("主題", "內容", "引文", "來源"), "missing_head": ("主題", "內容", "引文", "原因"), "source_head": ("編號", "文件", "版本", "SHA-256"),
-           "none": "（無）", "topic": "主題", "QUOTE_NOT_FOUND": "在該文件版本中找不到這段引文", "QUOTE_TOO_SHORT": "引文太短，無法確認位置",
+           "head": ("主題", "內容", "引文在文件中的前後文", "來源"), "missing_head": ("主題", "內容", "引文", "原因"), "source_head": ("編號", "文件", "版本", "SHA-256"),
+           "none": "（無）", "topic": "主題", "QUOTE_NOT_FOUND": "在該文件版本中找不到這段引文", "QUOTE_TOO_SHORT": "引文太短，無法確認位置", CUTS: "這些字只出現在更長的字或數字之中",
+           NEGATED: "引文前面緊接著否定的字，請把它包含在引文中", "LINE_BREAK_IN_WORD": "文件中有一個字被換行分開",
            "DOCUMENT_NOT_CHOSEN": "沒有選擇這份文件"},
-    "en": {"title": "Evidence pack", "method": "A person entered every fact. The program only confirmed that each quote stands word for word in the "
+    "en": {"title": "Evidence pack", "method": "A person entered every fact. The program only confirmed that each quote stands in whole words and numbers in the "
            "listed version of the document, and compared what is said about the same topic. No AI was used, and nothing here decides which source "
            "is right.",
            "conflicts": "Facts that disagree", "facts": "Facts with a source", "missing": "Facts without a source, not counted",
-           "sources": "Source documents", "notes": "Notes of the import", "head": ("Topic", "What it says", "Quote", "Source"),
+           "sources": "Source documents", "notes": "Notes of the import", "head": ("Topic", "What it says", "Quote with the words around it", "Source"),
            "missing_head": ("Topic", "What it says", "Quote", "Reason"), "source_head": ("No.", "Document", "Version", "SHA-256"), "none": "(none)",
            "topic": "Topic", "QUOTE_NOT_FOUND": "The quote is not in this version of the document",
-           "QUOTE_TOO_SHORT": "The quote is too short to fix its place", "DOCUMENT_NOT_CHOSEN": "This document was not chosen"},
+           "QUOTE_TOO_SHORT": "The quote is too short to fix its place",
+           CUTS: "These letters are only inside a longer word or number", NEGATED: "A word that negates it stands directly before the quote: include it",
+           "LINE_BREAK_IN_WORD": "a line break divides a word in the document", "DOCUMENT_NOT_CHOSEN": "This document was not chosen"},
 }
 
 
@@ -61,14 +64,12 @@ class Fact:
     problem: str | None = None  # why it has no place; then it is never counted
     place: str = ""
     passage_sha256: str = ""
+    around: str = ""  # the quote in brackets, as it stands in the document
+    note: str = ""
 
 
 def _line(value: object) -> str:
     return " ".join(str(value or "").split())
-
-
-def _bare(value: str) -> str:
-    return re.sub(r"\s+", "", value)
 
 
 def _same(value: str) -> str:
@@ -76,8 +77,15 @@ def _same(value: str) -> str:
     return _line(unicodedata.normalize("NFKC", value)).casefold()
 
 
-def _passage(document: Document, quote: str) -> Passage | None:
-    return next((item for item in document.passages if _bare(quote) in _bare(item.text)), None)
+def _passage(document: Document, quote: str) -> tuple[Passage, Found] | str:
+    """Where the quote stands, or why it proves nothing."""
+    reason = None
+    for item in document.passages:
+        found = search(quote, item.text)
+        if isinstance(found, Found):
+            return item, found
+        reason = reason or found
+    return reason or "QUOTE_NOT_FOUND"
 
 
 def read_facts(rows: Sequence[Mapping[str, str]], documents: Sequence[Document]) -> tuple[Fact, ...]:
@@ -87,12 +95,14 @@ def read_facts(rows: Sequence[Mapping[str, str]], documents: Sequence[Document])
         fact = (f"F{number}", _line(row["topic"]), _line(row["value"]), quote, chosen)
         if chosen > len(documents):
             found.append(Fact(*fact, problem="DOCUMENT_NOT_CHOSEN"))
-        elif len(_bare(quote)) < QUOTE_MIN:
+        elif len(quote.replace(" ", "")) < QUOTE_MIN:
             found.append(Fact(*fact, problem="QUOTE_TOO_SHORT"))
-        elif (passage := _passage(documents[chosen - 1], quote)) is None:
-            found.append(Fact(*fact, problem="QUOTE_NOT_FOUND"))
+        elif isinstance(hit := _passage(documents[chosen - 1], quote), str):
+            found.append(Fact(*fact, problem=hit))
         else:
-            found.append(Fact(*fact, place=place(passage), passage_sha256=hashlib.sha256(passage.text.encode("utf-8")).hexdigest()))
+            passage, at = hit
+            found.append(Fact(*fact, place=place(passage), passage_sha256=hashlib.sha256(passage.text.encode("utf-8")).hexdigest(),
+                              around=at.around, note=at.note))
     return tuple(found)
 
 
@@ -106,8 +116,8 @@ def conflicts(facts: Sequence[Fact]) -> tuple[tuple[Fact, ...], ...]:
 
 
 def _rows(facts: Sequence[Fact], words: Mapping[str, Any]) -> list[tuple[str, str, str, str]]:
-    return [(fact.topic, fact.value, fact.quote, words[fact.problem] if fact.problem else f"{fact.fact_id} [{fact.document}] {fact.place}")
-            for fact in facts]
+    return [(fact.topic, fact.value, fact.around or fact.quote, words[fact.problem] if fact.problem else
+             f"{fact.fact_id} [{fact.document}] {fact.place}" + (f"; {words[fact.note]}" if fact.note else "")) for fact in facts]
 
 
 def _report(given: ToolInput, facts: Sequence[Fact], disagree: Sequence[Sequence[Fact]], documents: Sequence[Document]) -> bytes:
@@ -129,13 +139,14 @@ def _report(given: ToolInput, facts: Sequence[Fact], disagree: Sequence[Sequence
 
 def _table(facts: Sequence[Fact], disagree: Sequence[Sequence[Fact]], documents: Sequence[Document]) -> bytes:
     in_conflict = {fact.fact_id for group in disagree for fact in group}
-    head = ("id", "topic", "value", "quote", "state", "document", "version", "place", "document_sha256", "passage_sha256")
+    head = ("id", "topic", "value", "quote", "state", "document", "version", "place", "document_sha256", "passage_sha256",
+            "in_the_document", "note")
     rows: list[tuple[object, ...]] = []
     for fact in facts:
         source = documents[fact.document - 1] if fact.problem is None else None
         state = fact.problem or ("CONFLICT" if fact.fact_id in in_conflict else "WITH_SOURCE")
         rows.append((fact.fact_id, fact.topic, fact.value, fact.quote, state, source.title if source else "", source.version if source else "",
-                     fact.place, source.sha256 if source else "", fact.passage_sha256))
+                     fact.place, source.sha256 if source else "", fact.passage_sha256, fact.around, fact.note))
     return csv_file([head, *rows])
 
 
