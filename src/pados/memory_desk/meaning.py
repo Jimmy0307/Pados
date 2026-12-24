@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Finding memories by meaning on the Memory page, with the same local model and the same merge as the document search.
+
+The vectors are a cache (``memory_text_embeddings``): one for each memory text and model, used only while the text is
+still the one it was made from. States, promotion and what a worker is given do not know this table. Without the model the
+page says why and the words alone are searched.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from pados.project_knowledge.indexing import BATCH, Embedder, query_vector, vector_literal
+from pados.project_knowledge.search import DENSE_LIMIT, Hit, fuse
+from pados.project_knowledge.tools import ToolError
+
+NO_KNOWLEDGE = "EMBEDDING_DISABLED"
+_TEXT = "(m.title || E'\\n' || m.content_summary)"
+_HASH = f"encode(sha256(convert_to({_TEXT}, 'UTF8')), 'hex')"
+_CURRENT = ("memory_text_embeddings e ON e.memory_id = m.id AND e.model = :m AND e.text_hash = " + _HASH)
+
+
+@dataclass(frozen=True)
+class Meaning:
+    """A question as the model reads it, or the reason why it could not."""
+
+    model: str
+    minimum: float
+    vector: tuple[float, ...] | None
+    reason: str | None
+
+
+def ask(embedder: Embedder | None, query: str) -> Meaning | None:
+    if embedder is None:
+        return None
+    vector, reason = query_vector(embedder, query)
+    return Meaning(embedder.model, embedder.minimum_similarity, vector, reason)
+
+
+def _related(session: Session, project_id: str, asked: Meaning) -> list[Hit]:
+    rows = session.execute(text(
+        f"SELECT m.id, {_TEXT}, 1 - (e.embedding <=> CAST(:v AS vector)) AS similarity FROM memory_records m JOIN {_CURRENT} "
+        "WHERE m.project_id = CAST(:p AS uuid) ORDER BY 3 DESC, m.id LIMIT :n"),
+        {"v": vector_literal(asked.vector or ()), "m": asked.model, "p": project_id, "n": DENSE_LIMIT})
+    return [Hit(UUID(str(row[0])), row[1], float(row[2])) for row in rows if row[2] >= asked.minimum]
+
+
+def joined(session: Session, project_id: str, words: Sequence[str], asked: Meaning) -> list[str]:
+    """The ids of both rankings, best first. ``words`` is the order of the word search."""
+    if asked.vector is None:
+        return list(words)
+    related = _related(session, project_id, asked)
+    if not related:
+        return list(words)
+    ranked = [Hit(UUID(item), item, 1.0 / (place + 1)) for place, item in enumerate(words)]
+    return [str(identity) for identity, _ in fuse(ranked, related)]
+
+
+def _counts(session: Session, project_id: str, model: str) -> tuple[int, int]:
+    row = session.execute(text(f"SELECT count(e.memory_id), count(*) FROM memory_records m LEFT JOIN {_CURRENT} "
+                               "WHERE m.project_id = CAST(:p AS uuid)"), {"m": model, "p": project_id}).one()
+    return int(row[0]), int(row[1])
+
+
+def state(session: Session, project_id: str, embedder: Embedder | None, asked: Meaning | None = None) -> dict[str, Any]:
+    """How memories are searched now: with the model or by words only, why, and how many the model has read."""
+    if embedder is None:
+        return {"mode": "KEYWORD", "reason": NO_KNOWLEDGE, "indexed": 0, "total": 0}
+    indexed, total = _counts(session, project_id, embedder.model)
+    reason = asked.reason if asked else embedder.unavailable()
+    return {"mode": "HYBRID" if reason is None and indexed else "KEYWORD", "reason": reason, "indexed": indexed,
+            "total": total}
+
+
+def index_some(session_of: Callable[[], AbstractContextManager[Session]], project_id: str,
+               embedder: Embedder | None) -> dict[str, Any]:
+    """Let the model read the next few texts it has not read. The page asks again until all are done."""
+    if embedder is None:
+        return {"mode": "KEYWORD", "reason": NO_KNOWLEDGE, "indexed": 0, "total": 0}
+    reason = embedder.unavailable()
+    if reason is None:
+        with session_of() as session:
+            rows = session.execute(text(
+                f"SELECT m.id, {_TEXT}, {_HASH} FROM memory_records m LEFT JOIN {_CURRENT} WHERE e.memory_id IS NULL "
+                "AND m.project_id = CAST(:p AS uuid) ORDER BY m.created_at DESC, m.id LIMIT :n"),
+                {"m": embedder.model, "p": project_id, "n": BATCH}).all()
+        try:  # no transaction is open while the model computes
+            vectors = embedder.embed([row[1] for row in rows]) if rows else []
+        except ToolError as exc:
+            vectors, reason = [], exc.code
+        if vectors:
+            with session_of() as session:
+                _store(session, embedder.model, [(row[0], row[2]) for row in rows], vectors)
+    with session_of() as session:
+        return {**state(session, project_id, embedder), "reason": reason}
+
+
+def _store(session: Session, model: str, texts: Sequence[tuple[Any, str]], vectors: Sequence[Sequence[float]]) -> None:
+    session.execute(text(  # a memory deleted meanwhile is skipped
+        "INSERT INTO memory_text_embeddings(memory_id, model, text_hash, embedding) "
+        "SELECT m.id, :m, :h, CAST(:v AS vector) FROM memory_records m WHERE m.id = :i "
+        "ON CONFLICT (memory_id, model) DO UPDATE SET text_hash = excluded.text_hash, embedding = excluded.embedding, "
+        "created_at = now()"),
+        [{"i": identity, "m": model, "h": digest, "v": vector_literal(vector)}
+         for (identity, digest), vector in zip(texts, vectors, strict=True)])

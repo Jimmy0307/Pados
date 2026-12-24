@@ -20,6 +20,12 @@
 - **取代**：新文字確認之後，舊文字才停用。
 - **停用** 後無法復原，只能新增記憶。歷程中，停用的執行者顯示為 PADOS 的記憶服務，不會記錄是誰按的。
 
+### 依語意搜尋
+
+已安裝本機語意模型時（`pados model embedding install`，見 [KNOWLEDGE_BASE.md](KNOWLEDGE_BASE.md)），記憶也會依語意搜尋，並與文字
+搜尋的結果合併。清單上方會說明目前的方式；沒有模型時會寫出原因，並只依文字搜尋。第一次使用請按 **讓模型讀取其餘記憶**：
+向量存在 PADOS 的資料庫裡，不會送到其他地方。這只影響人的搜尋；提供給 worker 的記憶仍依文字挑選，確認與停用的規則不變。
+
 ### 來源變更
 
 來自檔案、證據檔或已接受結果的記憶，會保存來源的雜湊。搜尋、開啟記憶或組成 worker 的內容時，PADOS 會再比對一次；
@@ -46,6 +52,8 @@ vault 即可；之後若設定了資料夾，匯出會接續同一批筆記。
 **更新 vault 資料夾**（需要 control token）會寫入 `PADOS/<專案>/`：專案首頁、目標、任務與相依、決定、記憶、證據清單、
 文件清單。每則筆記有 frontmatter，彼此以 wikilink 連結。
 
+- `Project map.canvas` 是專案地圖（JSON Canvas 1.0），可在 Obsidian 的 Canvas 開啟。它和筆記一樣：您移動或改過之後，PADOS
+  不會再覆寫；刪除檔案後再匯出，就會得到新的地圖。
 - 不是 PADOS 寫的檔案不會被取代或刪除。
 - 您改過的筆記不會被取代；它會列在 **未更動**。
 - 在每則筆記最後一行標記之後可以寫自己的內容，更新時會保留。
@@ -91,7 +99,7 @@ title: 備份規則
 `127.0.0.1`。PADOS 若不是使用 8088 埠，請在該外掛資料夾的 `data.json` 設定 `{"apiBaseUrl": "http://127.0.0.1:<埠>"}`。
 請注意：同一個 vault 的其他外掛與它在同一個程式中執行；只在您信任的 vault 中使用。
 
-尚未提供：Canvas 圖、在 Obsidian 內核准或預覽匯入、行動版。
+尚未提供：在 Obsidian 內核准或預覽匯入、行動版。
 
 ## English summary
 
@@ -101,6 +109,9 @@ title: 備份規則
 - An accepted result proposes one memory with its evidence. If that fails, the acceptance stands, and the result is listed
   with **Propose again**.
 - A memory whose source file, evidence file or result changed is marked out of date and is no longer given to workers.
+- With the installed local model, memory search also works by meaning, joined with the word search; the page says which way is
+  used and why. Workers still get memories chosen by words.
+- The export has a project map, `Project map.canvas` (JSON Canvas 1.0). Once you have changed it, PADOS leaves it alone.
 - **Obsidian** page: download a project's notes as a ZIP, or update the folder in `PADOS_OBSIDIAN_VAULT`. Files PADOS did not
   write and notes you edited are left alone. Edits and new notes in `Inbox` come back as proposals, after a preview;
   a text that changed in PADOS meanwhile is a conflict and is not imported.
