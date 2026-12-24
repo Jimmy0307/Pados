@@ -190,7 +190,10 @@ def _write_set(settings: Settings, client: Tools, root: Path, stores: dict[str, 
     for lane, database in lanes.items():
         dump = root / f"{lane}.dump"
         revision = revision_of(settings, database)
-        client.run(settings, "pg_dump", ["--dbname", database, "--format", "custom", "--file", str(dump)])
+        # Through a pipe: on Windows pg_dump cannot open a file in a folder whose name the code page lacks.
+        with dump.open("xb") as file:
+            for block in client.output(settings, "pg_dump", ["--dbname", database, "--format", "custom"]):
+                file.write(block)
         databases.append({"lane": lane, "database": database, "revision": revision, **_entry(root, dump)})
     files, links = [], dict[str, list[str]]()
     for name, source in saved_files(settings, stores, links):

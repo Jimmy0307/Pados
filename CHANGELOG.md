@@ -30,6 +30,8 @@
   themselves, but not while an update, a backup or a restore is at work. The database is shut down in order. A setup that was killed while
   it replaced the program is undone at the next start, also when a part of it still works on.
 - The setup refuses a folder whose name the database cannot read on this Windows, before it changes anything.
+- A backup without encryption, and so the backup inside `pados update`, also works in a folder whose name has letters outside the code page
+  of Windows. `pg_dump` could not open its file there.
 - The uninstaller of a second installation that shares its data with another one stops PADOS first, instead of refusing.
 - `install.txt` that was cut short no longer makes PADOS start with another data folder. Every refusal of the setup is in its log.
 - The uninstaller says when a part of the program could not be deleted (exit code 2) and can be repeated.

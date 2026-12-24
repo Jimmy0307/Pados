@@ -359,6 +359,8 @@ of the private database.
 **Folder names.** Everything uses UTF-16 paths except PostgreSQL, which reads them in the code page of Windows. `usable_path`
 (`pados.install.local_postgres`) gives it the short name of a folder with other characters. Not every disk makes short names, so the setup
 asks `PADOS.exe names` before a new installation writes anything (`launcher/names.c`): it makes and removes an empty folder with such a name.
+A backup never gives `pg_dump` a path: PADOS reads the dump through a pipe and writes the file. The script that a restore needs for an older
+server gets the short name, or `BACKUP_PATH_NOT_SUPPORTED`.
 
 **Rights.** Setup, uninstaller and `stop` never switch on a privilege. Started as administrator they can also end programs of this
 installation that the normal account may not end; they look only at programs of PADOS in this program folder and in its runtime folder.

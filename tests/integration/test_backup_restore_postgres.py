@@ -89,6 +89,19 @@ def test_a_set_round_trips_into_new_databases_and_a_new_directory(installation: 
         backup.create(installation, tmp_path / "artifacts" / "set", tools=TOOLS)
 
 
+def test_a_set_round_trips_in_folders_that_the_code_page_cannot_name(installation: Settings, tmp_path: Path,
+                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    """No code page of Windows has Thai and Korean letters. The second restore goes through a script, as for an older server."""
+    folder = tmp_path / "ไทย 한글"
+    folder.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(folder))
+    backup.create(installation, folder / "set", tools=TOOLS)
+    for suffix, since in (("u1", 0), ("u2", 10**9)):
+        monkeypatch.setattr(backup_targets, "_TRANSACTION_TIMEOUT_SINCE", since)
+        restored = backup.restore(installation, folder / "set", suffix=suffix, files_to=folder / suffix, tools=TOOLS)
+        assert _sql(installation, restored["databases"]["operational"], "select body from notes") == ["memory 0"]
+
+
 def test_kept_original_files_come_back_byte_for_byte(installation: Settings, tmp_path: Path) -> None:
     name = installation.corpus_database_name
     _sql(installation, name, "drop table alembic_version")

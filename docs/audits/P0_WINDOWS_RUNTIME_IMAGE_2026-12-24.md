@@ -189,7 +189,8 @@ The start programs have UTF-16 paths everywhere. PostgreSQL does not: it reads i
 such a folder, but not every disk makes short names. The setup now asks this before it writes anything (`launcher/names.c`) and refuses
 such a folder in words. Trials in a folder with Thai and Korean letters also showed that PostgreSQL is then listed by its short path. The
 setup and "stop" understood that, except for a program that runs with other rights; this is changed (`launcher/halt.c`), and the
-acceptance test compares long paths, too. The limit of a command begins when its program starts; the check of the files before it has a limit of its own.
+acceptance test compares long paths, too. The same trials found that an update failed in such a folder with `UPDATE_BACKUP_FAILED`: `pg_dump`
+got the path of the backup file and could not open it. Nothing was changed by that update. The dump now goes through a pipe. The limit of a command begins when its program starts; the check of the files before it has a limit of its own.
 
 **Started as administrator**, the setup, the uninstaller and "stop" can end programs that the normal account may not end. PADOS never
 switches on a privilege; it has those of the program that started it. It ends only programs with a name of PADOS that run from this very

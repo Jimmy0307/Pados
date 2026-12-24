@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 
 import pytest
 
 from pados.config import Settings
-from pados.install import backup, backup_archive
+from pados.install import backup, backup_archive, backup_places, backup_targets
 from pados.install.backup import BackupError
 from pados.owner_settings import SCHEMA
 
@@ -41,6 +42,45 @@ def test_the_restore_suffix_is_checked_before_anything_else(tmp_path: Path) -> N
 def test_missing_postgres_tools_are_named(tmp_path: Path) -> None:
     with pytest.raises(BackupError, match="^POSTGRES_CLIENT_TOOLS_NOT_FOUND$"):
         backup.Tools(str(tmp_path)).path("pg_dump")
+
+
+class RecordingTools(backup.Tools):
+    """Answers like the PostgreSQL programs and keeps every word that they were given."""
+
+    words: list[str] = []  # noqa: RUF012 - one list for a frozen class; each test empties it
+
+    def output(self, settings: Settings, name: str, arguments: Sequence[str]) -> Iterator[bytes]:
+        self.words.extend(arguments)
+        yield from (b"PGDMP", b" and the rest")
+
+    def feed(self, settings: Settings, name: str, arguments: Sequence[str], blocks: Iterable[bytes]) -> None:
+        self.words.extend(arguments)
+
+    def run(self, settings: Settings, name: str, arguments: Sequence[str]) -> str:
+        self.words.extend(arguments)
+        return ""
+
+
+def test_the_dump_program_never_gets_the_name_of_the_backup_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """On Windows pg_dump reads only the letters of the system's code page: it could not open a file in such a folder."""
+    RecordingTools.words.clear()
+    monkeypatch.setattr(backup, "lanes_of", lambda *_: ({"operational": "op"}, []))
+    monkeypatch.setattr(backup, "databases_of", lambda _: frozenset({"op"}))
+    monkeypatch.setattr(backup, "revision_of", lambda *_: "rev")
+    monkeypatch.setattr(backup_places, "folders_elsewhere", lambda *_: [])
+    folder = tmp_path / "ไทย 한글"
+    folder.mkdir()
+    backup._write_set(Settings(_env_file=None), RecordingTools(), folder, {}, [], None)
+    assert (folder / "operational.dump").read_bytes() == b"PGDMP and the rest"
+    assert RecordingTools.words == ["--dbname", "op", "--format", "custom"]
+
+
+def test_the_script_of_a_restore_has_a_name_that_the_programs_can_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    RecordingTools.words.clear()
+    monkeypatch.setattr(backup_targets, "server_version", lambda *_: 160000)
+    monkeypatch.setattr(backup_targets, "readable", lambda path: f"short:{path.name}")
+    backup_targets.load(RecordingTools(), Settings(_env_file=None), "op", [b"PGDMP"])
+    assert [word for word in RecordingTools.words if word.endswith("restore.sql")] == ["short:restore.sql"] * 2
 
 
 def test_an_edited_manifest_is_noticed(tmp_path: Path) -> None:

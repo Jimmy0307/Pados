@@ -15,6 +15,7 @@ import threading
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import IO
 
 from pados.config import Settings
@@ -42,6 +43,16 @@ def _own_programs() -> str | None:
         return str(local_postgres.component().bin)
     except local_postgres.PostgresError:
         return None
+
+
+def readable(path: Path) -> str:
+    """The path of a file for these programs, which on Windows know only the characters of the system's code page."""
+    from pados.install import local_postgres
+
+    try:
+        return local_postgres.usable_path(path)
+    except local_postgres.PostgresError:
+        raise BackupError("BACKUP_PATH_NOT_SUPPORTED") from None
 
 
 @dataclass(frozen=True)

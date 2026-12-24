@@ -42,6 +42,8 @@ KEY_MESSAGES: Mapping[str, str] = MappingProxyType({
     "RESTORE_PATHS_NOT_UPDATED": "The restored databases could not be pointed at the restored files. Nothing was kept.",
     "BACKUP_TOO_MANY_FILES": "There are too many files for one encrypted backup. Nothing was saved. Try --without-projects.",
     "BACKUP_FOLDER_NAME": "The name of a data folder has a character that a backup cannot restore. Nothing was saved. Rename the folder.",
+    "BACKUP_PATH_NOT_SUPPORTED": "PostgreSQL cannot read the name of the folder for temporary files. Set TEMP to a folder with "
+                                 "plain letters and try again.",
     "BACKUP_BUSY": "Another program changes or moves this backup now. Try again when it is done.",
     "RESTORED_COPY_NOT_USABLE": "The copy was restored but this PADOS cannot use it: it was made by a newer version. PADOS goes on "
                                 "using what it used before. Install the newer version first.",
