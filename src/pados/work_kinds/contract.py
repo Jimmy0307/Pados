@@ -114,6 +114,16 @@ class Passage:
     source: Any = None  # with ``InputField.exact``: the cells (``pados.work_kinds.cells``) or the lines as they are in the file
 
 
+def drawing_label(anchor: Mapping[str, Any]) -> str:
+    """Where a passage of a drawing is, for people: ``model space, layer NOTES, handles 2F to 3A``."""
+    if anchor["part"] != "texts":
+        return f"names of {anchor['part']}"
+    place = {"MODEL": "model space", "PAPER": "paper space"}.get(anchor["place"], str(anchor["place"]).replace("BLOCK ", "block ", 1))
+    first, last = anchor.get("first"), anchor.get("last")
+    handles = "" if not first else f", handle {first}" if first == last else f", handles {first} to {last}"
+    return f"{place}, layer {anchor['layer']}{handles}"
+
+
 @dataclass(frozen=True)
 class Document:
     """One exact version of a project document, as it was imported. ``sha256`` is the digest of the original file."""
