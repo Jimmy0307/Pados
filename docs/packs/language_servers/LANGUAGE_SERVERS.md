@@ -45,8 +45,10 @@ These four reasons come from how the programs work. Only the first was tried in 
 
 ## What a server can reach
 
-It runs only in the sandbox of the development factory: AppContainer and Job Object on Windows, namespaces and a cgroup on Linux. No network, 16 programs,
-4 GiB of memory, 300 seconds, and every program it started is ended. Without a working sandbox nothing runs.
+It runs only in the sandbox of the development factory: AppContainer and Job Object on Windows, namespaces and a cgroup on Linux. No network, 128 programs
+at a time, 4 GiB of memory, 300 seconds, and every program it started is ended. Without a working sandbox nothing runs. On Linux each **thread** counts as a
+program. TypeScript 7 starts more of them on a computer with more processors: on 32 processors it needs more than 24. When a server says that the system
+refused it another one, the result or the refusal names this limit.
 
 What a run leaves is removed before the next one. A program can close a folder so that only an administrator can open it. Such a folder stays,
 does not stop new work, and is tried again each time. When more than 8 of them stay, nothing runs until they are gone, because each may be large;

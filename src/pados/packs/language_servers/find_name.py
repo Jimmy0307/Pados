@@ -14,7 +14,7 @@ from pados.packs.language_servers import words as say
 from pados.packs.language_servers.answer import Outside, Place, clean
 from pados.packs.language_servers.project import Project, SourceFile, read_project
 from pados.packs.language_servers.servers import SERVERS
-from pados.packs.language_servers.session import Allowed, Asked, allowed_of, ask
+from pados.packs.language_servers.session import Allowed, Asked, allowed_of, ask, no_answer
 from pados.work_kinds.contract import Outcome, ToolInput, ToolRefused, ToolResult
 from pados.work_kinds.writing import csv_file, json_file, plain
 
@@ -216,7 +216,7 @@ def find_name(given: ToolInput) -> ToolResult:
     found = _found(asked, named)
     unfinished = say.unfinished_of(asked, len(project.left_out), found.unusable)
     if not (found.definitions or found.outside or found.uses or found.uses_outside) and asked.answer.state != "DONE":
-        raise ToolRefused("LANGUAGE_SERVER_GAVE_NO_ANSWER", asked.answer.state)
+        raise no_answer(asked.answer)
     if not found.definitions and not found.outside:
         unfinished.append(("NO_DEFINITION", 1))
     if len(others) > OPEN_MAX:

@@ -7,9 +7,11 @@ checks the answer outside again (``answer.py``) and believes nothing in it but w
 """
 from __future__ import annotations
 
+import errno
 import json
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -34,8 +36,11 @@ else:
 ANSWER_MAX = 6 * 1024 * 1024  # characters of the answer that are kept
 MESSAGE_CHARS, URI_CHARS, ERROR_TAIL = 2000, 4096, 2000
 QUIET_SECONDS, ROUNDS_MAX = 0.4, 8
+TOO_MANY = "TOO_MANY_PROGRAMS"
 _PASSED = ("SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "LANG",
            "NUMBER_OF_PROCESSORS")
+# How Go, Node.js, Python and the C library say that the system refused another program or thread.
+_REFUSED = re.compile(rb"Resource temporarily unavailable|errno=11\b|\bEAGAIN\b|can't start new thread|failed to create new OS thread")
 _LATER = {"diagnosticProvider": "textDocument/diagnostic"}  # what a server may announce after the start
 _ASK_AGAIN = frozenset({-32800, -32801, -32802})  # cancelled, content modified, server cancelled
 
@@ -68,16 +73,21 @@ class Server:
     def __init__(self, job: dict[str, Any], folder: Path) -> None:
         self.job, self.folder, self.deadline = job, folder, time.monotonic() + float(job["seconds"])
         self.number, self.working, self.asked_to_edit = 0, set[str](), 0
-        self.errors, self.registered = b"", set[str]()
+        self.errors, self.registered, self.too_many = b"", set[str](), False
         self._inbox: queue.Queue[tuple[str, Any]] = queue.Queue(maxsize=1000)
         self._outbox: queue.Queue[bytes] = queue.Queue()
         try:
             self.process = subprocess.Popen(job["server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                             cwd=folder, env=_environment(), bufsize=0)
-        except OSError:
-            raise Ended("DIED", "NOT_STARTED") from None
-        for work in (self._read, self._write, self._drain):
-            threading.Thread(target=work, daemon=True).start()
+        except OSError as exc:
+            raise Ended("DIED", TOO_MANY if exc.errno == errno.EAGAIN else "NOT_STARTED") from None
+        self._threads = [threading.Thread(target=work, daemon=True) for work in (self._drain, self._read, self._write)]
+        try:
+            for thread in self._threads:
+                thread.start()
+        except RuntimeError:
+            self.process.kill()
+            raise Ended("DIED", TOO_MANY) from None
 
     # -- threads -----------------------------------------------------------------------------------------------------
     def _read(self) -> None:
@@ -109,9 +119,15 @@ class Server:
         assert stream is not None
         try:
             while chunk := os.read(stream.fileno(), 65536):
-                self.errors = (self.errors + chunk)[-ERROR_TAIL:]
+                seen = self.errors + chunk
+                self.too_many = self.too_many or _REFUSED.search(seen) is not None  # the first lines say it, and only the last are kept
+                self.errors = seen[-ERROR_TAIL:]
         except OSError:
             return
+
+    def end(self) -> None:
+        self.process.kill()
+        self._threads[0].join(1.0)  # the last words of a server that ended by itself
 
     # -- messages ----------------------------------------------------------------------------------------------------
     def say(self, method: str, params: dict[str, Any]) -> None:
@@ -407,7 +423,9 @@ def converse(job: dict[str, Any], folder: Path) -> dict[str, Any]:
     except Ended as exc:
         out["state"], out["detail"] = exc.state, exc.detail
     if server is not None:
-        server.process.kill()
+        server.end()
+        if out["state"] == "DIED" and server.too_many:
+            out["detail"] = TOO_MANY
         out["asked_to_edit"] = min(server.asked_to_edit, 1_000_000)
         out["errors"] = server.errors.decode("utf-8", "replace") if out["state"] != "DONE" else ""
     return {**out, "full": kept.full}

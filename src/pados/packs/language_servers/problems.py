@@ -12,7 +12,7 @@ from pados.packs.files.python_outline import places as typed_places
 from pados.packs.language_servers import words as say
 from pados.packs.language_servers.answer import Place, clean
 from pados.packs.language_servers.project import Project, read_project
-from pados.packs.language_servers.session import Allowed, Asked, allowed_of, ask
+from pados.packs.language_servers.session import Allowed, Asked, allowed_of, ask, no_answer
 from pados.work_kinds.contract import Outcome, ToolInput, ToolRefused, ToolResult
 from pados.work_kinds.writing import csv_file, json_file
 
@@ -106,7 +106,7 @@ def find_problems(given: ToolInput) -> ToolResult:
         raise ToolRefused("LANGUAGE_SERVER_CANNOT_DO_THIS", allowed.server.label)
     found, answered, bad = _problems(asked, allowed, wanted)
     if not answered:
-        raise ToolRefused("LANGUAGE_SERVER_GAVE_NO_ANSWER", asked.answer.state)
+        raise no_answer(asked.answer)
     # A file that is only needed by a checked one counts too: without it the messages can be wrong.
     left_out = [*dict.fromkeys((*left_out, *project.left_out)), *((path, "NOT_ANSWERED") for path in wanted if path not in asked.answer.problems)]
     unfinished = say.unfinished_of(asked, len(left_out), bad)

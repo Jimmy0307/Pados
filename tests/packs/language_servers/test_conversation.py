@@ -67,6 +67,11 @@ def test_a_server_that_dies_or_can_not_do_it_says_so(folder: Path) -> None:
     assert (talk(folder, "not-able")["state"], talk(folder, "not-able", problems=True)["detail"]) == ("NOT_SUPPORTED", "diagnosticProvider")
 
 
+def test_a_server_that_was_refused_another_thread_is_told_apart(folder: Path) -> None:
+    out = talk(folder, "no-more-programs")
+    assert (out["state"], out["detail"]) == ("DIED", "TOO_MANY_PROGRAMS")
+
+
 def test_an_answer_counts_only_when_it_comes_twice(folder: Path) -> None:
     out = talk(folder, "growing")  # the first answers know only a part of the uses
     assert len(out["references"]) == 2 and out["unsettled"] == []

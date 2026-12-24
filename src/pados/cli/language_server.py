@@ -40,6 +40,7 @@ _HELP = {
     "LANGUAGE_SERVER_NO_SANDBOX": "This computer cannot provide the sandbox, so the language server is not allowed. PADOS never runs one without it.",
     "LANGUAGE_SERVER_DOES_NOT_WORK": "The server ran in the sandbox but gave a wrong answer to a small example, so it is not allowed.",
     "LANGUAGE_SERVER_GAVE_NO_ANSWER": "The server gave no answer in the sandbox, so it is not allowed.",
+    "LANGUAGE_SERVER_TOO_MANY_PROGRAMS": "The system refused the server another program or thread, so it is not allowed. The number is what the sandbox allows at a time; on Linux each thread counts.",
     "LANGUAGE_SERVER_BUSY": "Another language server is running. Try again when it is over.",
     "LANGUAGE_SERVER_LEFTOVER_STAYS": "Many folders of earlier runs cannot be removed. The first is named above. " + LEFTOVER_HELP,
     "LANGUAGE_SERVER_NOT_ALLOWED": "This language server is not allowed on this computer.",

@@ -6,8 +6,9 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from typing import Any
 
+from pados.packs.language_servers import inside
 from pados.packs.language_servers.project import Project
-from pados.packs.language_servers.session import Allowed, Asked
+from pados.packs.language_servers.session import LIMITS, Allowed, Asked
 from pados.packs.language_servers.answer import clean
 from pados.work_kinds.writing import markdown_table, plain
 
@@ -60,6 +61,8 @@ _REASONS = {
     "NOT_ANSWERED": ("伺服器沒有回答", "the server gave no answer")}
 _UNFINISHED = {
     "DIED": ("語言伺服器中途結束，之後的部分沒有結果。", "The language server ended before it was done. What came after that has no result."),
+    "TOO_MANY_PROGRAMS": ("語言伺服器表示系統拒絕再啟動程式或執行緒。沙箱同時最多允許 {n} 個；在 Linux 上，每個執行緒都算一個。",
+                          "The language server says that the system refused it another program or thread. The sandbox allows {n} at a time; on Linux each thread counts."),
     "TIMEOUT": ("時間已到，之後的部分沒有結果。", "The time was over. What came after that has no result."),
     "PROTOCOL": ("語言伺服器送出無法解讀的訊息，因此停止。", "The language server sent something that cannot be read, so it was stopped."),
     "UNSETTLED": ("語言伺服器的回答直到最後仍在變動，結果可能不完整。", "The answers of the language server still changed at the end, so the result can be incomplete."),
@@ -82,7 +85,7 @@ def unfinished_of(asked: Asked, left_out: int, unusable: int) -> list[tuple[str,
     """Closed codes with a number, for everything that keeps the result from being whole."""
     answer = asked.answer
     found = [(answer.state, 1 if answer.state != "DONE" else 0), ("UNSETTLED", len(answer.unsettled)), ("NOT_CONFIRMED", answer.unconfirmed), ("FULL", int(answer.full)),
-             ("UNUSABLE", unusable), *((f"{name.upper()}_FAILED", 1) for name in answer.failed), ("FILES", left_out)]
+             (inside.TOO_MANY, LIMITS.processes if answer.detail == inside.TOO_MANY else 0), ("UNUSABLE", unusable), *((f"{name.upper()}_FAILED", 1) for name in answer.failed), ("FILES", left_out)]
     return [(code, number) for code, number in found if number]
 
 

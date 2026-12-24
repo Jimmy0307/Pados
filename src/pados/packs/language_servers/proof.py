@@ -5,8 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from pados.packs.language_servers import inside
 from pados.packs.language_servers.project import read_project
-from pados.packs.language_servers.session import ask, allowed_of
+from pados.packs.language_servers.session import allowed_of, ask, no_answer
 from pados.work_kinds.language_servers import AllowedServer, ServerNotUsable
 
 _PYTHON = {"one.py": "# 你好 😀\ndef greet(name: str) -> str:\n    return name\n", "two.py": "from one import greet\n\ncount: int = greet('a')\n"}
@@ -26,6 +27,9 @@ def prove(server: AllowedServer, copy: Path, area: Path) -> None:
         before = files[f"two{ending}"].split("\n")[2].partition("greet")[0]
         places = ask(root, given, project, {"places": {"file": f"two{ending}", "line": 2, "before": before, "open": [f"one{ending}"]}})
         problems = ask(root, given, project, {"problems": {"files": sorted(files)}})
+    for answer in (places.answer, problems.answer):
+        if answer.detail == inside.TOO_MANY:
+            raise no_answer(answer)
     defined, _, bad = places.reader.places(places.answer.definition)
     used, _, _ = places.reader.places(places.answer.references)
     reported = {path: len(found) for path, found in problems.answer.problems.items()}

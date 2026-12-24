@@ -32,7 +32,7 @@ from pados.work_kinds.contract import ToolRefused
 from pados.work_kinds.language_servers import ServerNotUsable
 
 SECONDS = 300  # for the conversation; the kind of work itself may take 600
-LIMITS = Limits(processes=16)
+LIMITS = Limits()  # on Linux every thread counts as a program, and a server starts more of them on a computer with more processors
 BUSY_SECONDS = 30.0
 
 
@@ -113,6 +113,13 @@ def _answer(done: SandboxResult, tree: Path, files: Mapping[str, bytes]) -> Answ
         return read_answer(tree / "answer.json")
     except AnswerInvalid:
         raise ToolRefused("LANGUAGE_SERVER_GAVE_NO_ANSWER", "ANSWER_INVALID") from None
+
+
+def no_answer(answer: Answer) -> ToolRefused:
+    """Why a conversation that came to nothing did."""
+    if answer.detail == inside.TOO_MANY:
+        return ToolRefused("LANGUAGE_SERVER_TOO_MANY_PROGRAMS", str(LIMITS.processes))
+    return ToolRefused("LANGUAGE_SERVER_GAVE_NO_ANSWER", answer.state)
 
 
 def _checked(allowed: Allowed) -> None:

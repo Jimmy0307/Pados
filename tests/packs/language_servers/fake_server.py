@@ -13,6 +13,7 @@ import socket
 import stat
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -198,6 +199,13 @@ def answer(number: object, method: str, params: dict[str, dict[str, str]]) -> No
         send({"method": "$/progress", "params": {"token": 1, "value": {"kind": "begin", "title": "reading"}}})
         if HOW == "never":
             return
+    if HOW == "no-more-programs":  # as a Go program ends when the system refuses a thread; what matters comes first
+        sys.stderr.write("runtime: failed to create new OS thread (have 13 already; errno=11)\n" + "goroutine 1 [running]\n" * 400)
+        sys.exit(2)
+    if HOW == "threads" and answers == 1:
+        go = threading.Event()
+        for _ in range(60):
+            threading.Thread(target=go.wait, daemon=True).start()
     if HOW == "dies":
         sys.stderr.write("Traceback: \u001b[31mboom " + str(Path.cwd()))
         sys.stderr.flush()

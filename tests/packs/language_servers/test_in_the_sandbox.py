@@ -155,6 +155,14 @@ def test_a_server_that_dies_leaves_the_rest_named(ask: Ask, root: Path) -> None:
     assert record["left_out"] == [{"path": "sub/b.py", "reason": "NOT_ANSWERED"}] and "ended before it was done" in done.files["problems.md"].decode()
 
 
+def test_a_server_with_many_threads_works_and_the_limit_is_named_when_it_is_the_reason(ask: Ask) -> None:
+    """On Linux the sandbox counts threads. TypeScript 7 starts more than 24 on 32 processors."""
+    assert ask("threads").outcome is Outcome.COMPLETE
+    with pytest.raises(ToolRefused, match="LANGUAGE_SERVER_TOO_MANY_PROGRAMS") as refused:
+        ask("no-more-programs")
+    assert refused.value.where == "128"
+
+
 def test_a_file_that_could_not_be_used_keeps_the_result_partial(ask: Ask, root: Path) -> None:
     (root / "big5.py").write_bytes("# 中文 target".encode("big5"))
     for kind in ("places", "problems"):
