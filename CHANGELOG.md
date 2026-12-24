@@ -52,6 +52,10 @@
   report names the sign. Reports also say that formula values are as last saved, and how many hidden rows and columns they include.
 - **Fixed:** the 0 that some programs write for a formula they never calculated was taken for its value. Such a file is now
   refused with the cell. Files that an earlier PADOS imported have to be imported once more before tools can use them.
+- **Fixed:** merged cells in an Excel table were counted as empty cells, so groups and rules came out wrong. Such a table is now
+  refused with the place; a merged title above the table is left out and named. A length of time (`[h]:mm`) was read as a number
+  of days; it is now shown as `36:00:00` and is no number. A lone `1.234` in a file with semicolons is refused as ambiguous.
+  **Files imported before have to be imported once more** before tools can use them.
 - **Fixed:** a fuzzy cognitive map that settles in ever smaller swings was called a cycle, and one that starts to move very slowly
   was called converged (method version 5).
 - `markdown-it-py` (MIT, already installed through another package) is now a direct dependency.

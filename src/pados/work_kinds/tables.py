@@ -8,17 +8,20 @@ from __future__ import annotations
 
 import csv
 import hashlib
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
 
 from pados.work_kinds.cells import (
+    TEXT,
     UNSAVED,
+    Area,
     Cell,
     Marks,
     ambiguous,
     checked_cells,
+    checked_merged,
     checked_text,
     marks_of,
     separated,
@@ -38,6 +41,7 @@ _LONE = {
     ("zh", True): "本表中單獨的 1,234 讀作一千二百三十四。", ("zh", False): "單獨的 1,234 在本表中有兩種讀法，若用於計算會停止並指出儲存格。",
     ("en", True): "In this table a lone 1,234 is read as one thousand two hundred and thirty-four.",
     ("en", False): "In this table a lone 1,234 can be read in two ways; a calculation that needs it stops and names the cell."}
+_POINT_OPEN = {"zh": "單獨的 1.234 也是如此。", "en": " The same holds for a lone 1.234."}
 
 _SIGNS = {"COMMA": ",", "SEMICOLON": ";", "TAB": "\t"}
 SEPARATOR = InputField(
@@ -67,6 +71,7 @@ class SheetRow:
     sheet: str
     number: int  # as a person counts the rows of the file, empty ones included
     cells: tuple[Cell, ...]  # from the first column to the last with content
+    merged: tuple[Area, ...] = ()  # merged areas of the sheet that the import stored with this row
 
     @property
     def texts(self) -> tuple[str, ...]:
@@ -114,7 +119,7 @@ def column_letters(number: int) -> str:
 
 def number_rule(marks: Marks, language: str) -> str:
     """How numbers were read, for every report."""
-    return _NUMBER_RULE[language].format(lone=_LONE[language, marks.thousands])
+    return _NUMBER_RULE[language].format(lone=_LONE[language, marks.thousands]) + (_POINT_OPEN[language] if marks.open_point else "")
 
 
 # --- what the import stored -------------------------------------------------------------------------------------------
@@ -157,6 +162,7 @@ def _sheet_rows(document: Document) -> list[SheetRow]:
     rows: list[SheetRow] = []
     wide = 0
     for item in document.passages:
+        merged = checked_merged(item.source)
         for number, cells in checked_cells(item.source):
             if unsaved := next((column for column, cell in cells if cell.kind == UNSAVED), 0):
                 raise ToolRefused("TABLE_FORMULA_NOT_SAVED", f"{column_letters(unsaved)}{number}")
@@ -165,8 +171,47 @@ def _sheet_rows(document: Document) -> list[SheetRow]:
                 raise ToolRefused("TABLE_TOO_LARGE")
             places = dict(cells)
             rows.append(SheetRow(str(item.anchor.get("sheet") or ""), number, tuple(
-                places.get(column, Cell("")) for column in range(1, max(places, default=0) + 1))))
+                places.get(column, Cell("")) for column in range(1, max(places, default=0) + 1)), merged))
+            merged = ()
     return rows
+
+
+# --- merged cells -----------------------------------------------------------------------------------------------------
+def title_rows(rows: Sequence[SheetRow]) -> tuple[int, ...]:
+    """The numbers of the leading rows that hold nothing but a title merged across columns. Any other merged area that
+    reaches the table is refused: which of its rows and columns the one value belongs to can not be said."""
+    areas = sorted(area for row in rows for area in row.merged)
+    filled = [row for row in rows if any(text.strip() for text in row.texts)]
+    if not areas or not filled:
+        return ()
+    wide = {area[:2] for area in areas if area[3] > area[1]}
+    titles = next((place for place, row in enumerate(filled) if not _is_title(row, wide)), len(filled))
+    if titles < len(filled) and not _names_columns(filled[titles]):
+        titles = 0  # "Team" merged above "a | 1" is a heading, not a title
+    table = [(row.number, _filled(row)) for row in filled[titles:]]
+    if table:
+        left, right = min(places[0] for _, places in table), max(places[-1] for _, places in table)
+        for top, first, bottom, last in areas:
+            if top <= table[-1][0] and bottom >= table[0][0] and first <= right and last >= left:
+                raise ToolRefused("TABLE_CELLS_MERGED", f"{column_letters(first)}{top}:{column_letters(last)}{bottom}")
+    return tuple(row.number for row in filled[:titles])
+
+
+def _filled(row: SheetRow) -> list[int]:
+    return [place for place, text in enumerate(row.texts, start=1) if text.strip()]
+
+
+def _is_title(row: SheetRow, wide: Collection[tuple[int, ...]]) -> bool:
+    places = _filled(row)
+    return len(places) == 1 and (row.number, places[0]) in wide
+
+
+def _names_columns(row: SheetRow) -> bool:
+    """Words, or whole numbers that are years."""
+    cells = [Cell(cell.text.strip(), cell.kind) for cell in row.cells if cell.text.strip()]
+    values = [value_of(cell) for cell in cells]
+    return all(cell.kind == TEXT if value is None else value.denominator == 1 and 1900 <= value <= 2100
+               for cell, value in zip(cells, values, strict=True)) and None in values
 
 
 # --- one table for a tool ---------------------------------------------------------------------------------------------
@@ -233,7 +278,8 @@ def _from_document(document: Document, values: Mapping[str, Any], corner: bool) 
 
 
 def _table(raw: Sequence[SheetRow], separator: str, source: Mapping[str, Any], corner: bool) -> Table:
-    lines = [(row.number, cells) for row in raw if (cells := _trimmed(row.cells))]
+    titles = title_rows(raw)
+    lines = [(row.number, cells) for row in raw if row.number not in titles and (cells := _trimmed(row.cells))]
     if len(lines) < 2:
         raise ToolRefused("TABLE_TOO_FEW_ROWS")
     top, *body = lines
@@ -242,6 +288,8 @@ def _table(raw: Sequence[SheetRow], separator: str, source: Mapping[str, Any], c
         header = ("", *header)
     if wide := next((number for number, cells in body if len(cells) > len(header)), 0):
         raise ToolRefused("TABLE_ROW_LENGTH", str(wide))
+    if titles:
+        source = {**source, "title_rows": list(titles), "header_row": top[0]}
     if len(header) * len(body) > CELLS_MAX:
         raise ToolRefused("TABLE_TOO_LARGE")
     rows = [(*cells, *[Cell("")] * (len(header) - len(cells))) for _, cells in body]

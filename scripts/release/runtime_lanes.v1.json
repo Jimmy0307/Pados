@@ -202,7 +202,7 @@
         ],
         "min_passed": {
           "d1-binding": 272,
-          "d4-handoff": 145,
+          "d4-handoff": 146,
           "residual": 25,
           "proof-lane": 30,
           "p6-11": 7,

@@ -91,6 +91,20 @@ def deck() -> bytes:
     return made.getvalue()
 
 
+def merged_workbook() -> bytes:
+    """Team A stands in A2:A4, which are merged, beside 10, 20 and 30."""
+    lines = [("team", "score"), ("A", 10), ("", 20), ("", 30), ("B", 5)]
+    rows = "".join(f'<row r="{at}">' + (f'<c r="A{at}" t="str"><v>{name}</v></c>' if name else "")
+                   + (f'<c r="B{at}" t="str"><v>{value}</v></c>' if at == 1 else f'<c r="B{at}"><v>{value}</v></c>') + "</row>"
+                   for at, (name, value) in enumerate(lines, start=1))
+    return knowledge.package({
+        "xl/workbook.xml": f'<workbook {knowledge.S} {knowledge.R}><sheets><sheet name="Scores" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        "xl/_rels/workbook.xml.rels": f'<Relationships xmlns="{knowledge.RELS}"><Relationship Id="rId1" Type="t" '
+                                      'Target="worksheets/sheet1.xml"/></Relationships>',
+        "xl/worksheets/sheet1.xml": f'<worksheet {knowledge.S}><sheetData>{rows}</sheetData><mergeCells count="1">'
+                                    '<mergeCell ref="A2:A4"/></mergeCells></worksheet>'})
+
+
 class Runner:
     def __init__(self, ctx: identity.Context, browser: identity.Browser, work: work_e2e.Work) -> None:
         self.ctx, self.browser, self.requests = ctx, browser, background.Requests(work)
@@ -227,6 +241,15 @@ def exact_cells(run: dogfood.Run, runner: Runner) -> None:
         status=status, cells=cells, notes=notes)
 
 
+def merged_cells(run: dogfood.Run, runner: Runner) -> None:
+    """One team merged over three rows: refused with the place, never counted as three rows without a team."""
+    outcome = runner.upload("merged.xlsx", merged_workbook())
+    asked, refused, none = runner.make("DATA_SUMMARY", {"document": runner.ref("merged.xlsx"), "language": "en"})
+    cancelled = runner.requests.work.call("POST", f"/control/loops/{runner.requests.run(runner.last)['loop_id']}/cancel", {})[0]
+    run.record("merged_cells_are_refused_with_their_place", outcome == "SUCCEEDED" and asked and "TABLE_CELLS_MERGED" in refused
+               and "A2:A4" in refused and not none and cancelled == 200, imported=outcome, status=refused, cancelled=cancelled)
+
+
 def closing(run: dogfood.Run, runner: Runner) -> None:
     """A result with a remark keeps the project busy until a person has seen it and closes the run."""
     start = [{"concept": name, "value": "0.8", "fixed": "NO"} for name in ("A", "B")]
@@ -285,6 +308,7 @@ def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[s
         office(run, runner, args.office)
         quotes(run, runner)
         exact_cells(run, runner)
+        merged_cells(run, runner)
         closing(run, runner)
         if args.playwright:
             playwright(ctx, args, name)

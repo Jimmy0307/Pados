@@ -178,7 +178,7 @@ def _choices(*items: tuple[str, str, str]) -> tuple[Choice, ...]:
 
 
 KIND = WorkKind(
-    "FCM_SIMULATION", "3", Label("模糊認知圖模擬", "Fuzzy cognitive map"),
+    "FCM_SIMULATION", "4", Label("模糊認知圖模擬", "Fuzzy cognitive map"),
     Label("由概念之間的影響權重（-1 到 1）與起始狀態，計算整個系統最後會停在哪裡。第一列與第一欄都是概念名稱，對角線填 0；列影響欄。",
           "From weights between concepts (-1 to 1) and a start state, computes where the whole system settles. The first row "
           "and the first column hold the concepts; the diagonal is 0; a row influences a column."), Runs.TOOL,

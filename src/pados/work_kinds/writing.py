@@ -72,6 +72,8 @@ _SAID = {"TEXT_FROM_OCR": ("文字由 OCR 辨識，可能有誤", "the text was 
          "HIDDEN_SHEET_INCLUDED": ("包含隱藏的工作表", "hidden sheets are included"),
          "HIDDEN_SLIDE_INCLUDED": ("包含隱藏的投影片", "hidden slides are included")}
 _COUNTED = {"PAGES_WITHOUT_TEXT": ("{n} 頁沒有可讀的文字", "{n} pages without readable text"),
+            "MERGED_CELLS_FOUND": ("檔案有 {n} 處合併儲存格，值只在每處的第一格",
+                                   "{n} merged areas in the file; the value is only in the first cell of each"),
             "HIDDEN_ROWS_INCLUDED": ("包含 {n} 個隱藏的列（整份檔案）", "{n} hidden rows are included (in the whole file)"),
             "HIDDEN_COLUMNS_INCLUDED": ("包含 {n} 個隱藏的欄（整份檔案）", "{n} hidden columns are included (in the whole file)")}
 _SIGNS = {",": ("逗號", "comma"), ";": ("分號", "semicolon"), "\t": ("Tab", "tab")}
@@ -97,6 +99,10 @@ def input_notes(source: Mapping[str, Any], language: str) -> list[str]:
     if sign := _SIGNS.get(str(source.get("separator") or "")):
         how = ("由您選擇" if zh else "chosen by you") if source.get("separator_chosen") else ("由內容判斷" if zh else "found in the text")
         notes.append(f"儲存格的分隔符號：{sign[0]}（{how}）" if zh else f"The cells are separated by: {sign[1]} ({how})")
+    if titles := source.get("title_rows"):
+        rows, header = ", ".join(map(str, titles)), source["header_row"]
+        notes.append(f"第 {rows} 列是合併的標題，不屬於表格；欄位名稱在第 {header} 列" if zh else
+                     f"Row {rows} is a merged title and is not part of the table; row {header} holds the column names")
     return [*notes, *warning_notes(source.get("warnings") or (), language)]
 
 

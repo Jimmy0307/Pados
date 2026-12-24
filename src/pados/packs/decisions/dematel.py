@@ -141,7 +141,7 @@ def dematel(given: ToolInput) -> ToolResult:
 
 
 KIND = WorkKind(
-    "DEMATEL_ANALYSIS", "3", Label("DEMATEL 因素影響分析", "DEMATEL analysis of influence"),
+    "DEMATEL_ANALYSIS", "4", Label("DEMATEL 因素影響分析", "DEMATEL analysis of influence"),
     Label("由「誰影響誰」的評分表，找出哪些因素是原因、哪些是結果，以及最強的影響。第一列與第一欄都是因素名稱，對角線填 0。",
           "From a table of who influences whom, finds which factors are causes, which are effects, and the strongest "
           "influences. The first row and the first column hold the factors; the diagonal is 0."), Runs.TOOL,

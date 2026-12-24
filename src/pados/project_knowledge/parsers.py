@@ -20,6 +20,7 @@ from pados.work_kinds.cells import (
     BOOLEAN,
     DATE,
     ERROR,
+    LENGTH,
     NUMBER,
     TEXT,
     UNSAVED,
@@ -204,6 +205,10 @@ def _office(data: bytes, media_type: str) -> dict[str, Any]:
     raise ParseRefused(code)
 
 
+def _merged(count: int) -> list[str]:
+    return [f"MERGED_CELLS_FOUND:{count}"] if count else []
+
+
 def _not_read(result: dict[str, Any]) -> list[str]:
     return [f"NOT_READ:{name}" for name in result.get("not_read", [])]
 
@@ -232,7 +237,7 @@ def parse_docx(data: bytes) -> Parsed:
             anchor = {"kind": "blocks", "block_start": block[0].position, "block_end": block[-1].position,
                       **({"heading": block[0].section} if block[0].section else {})}
             units.append(Unit(anchor, text, block[0].section))
-    return Parsed(units, titles[0] if titles else None, _not_read(result))
+    return Parsed(units, titles[0] if titles else None, [*_not_read(result), *_merged(result["merged"])])
 
 
 def parse_pptx(data: bytes) -> Parsed:
@@ -240,7 +245,7 @@ def parse_pptx(data: bytes) -> Parsed:
     result = _office(data, PPTX)
     if result["format"] != "pptx":
         raise ParseRefused("KNOWLEDGE_CONTENT_MISMATCH")
-    units, warnings = [], _not_read(result)
+    units, warnings = [], [*_not_read(result), *_merged(result["merged"])]
     for block in result["blocks"]:
         anchor, section = {"kind": "slide", "slide": int(str(block["at"]).split()[1])}, block["title"][:200] or None
         units += [Unit(anchor, block["text"], section)] if block["text"].strip() else []
@@ -295,8 +300,17 @@ def _cell_units(rows: Iterator[_Row], sheet: str | None, section: str | None,
             yield Unit({"kind": "cells", "range": area, **({"sheet": sheet} if sheet else {})}, text, section, source(members))
 
 
-def _sheet_source(rows: list[_Row]) -> dict[str, Any]:
-    return cells_source([(row.number, row.cells) for row in rows])
+def _sheet_source(merged: list[list[int]]) -> Callable[[list[_Row]], dict[str, Any]]:
+    """Each merged area goes with the first rows that reach it, and what is left with nothing below: no tool needs it."""
+    left = sorted(merged, reverse=True)
+
+    def source(rows: list[_Row]) -> dict[str, Any]:
+        here = []
+        while left and left[-1][0] <= rows[-1].number:
+            here.append(left.pop())
+        return cells_source([(row.number, row.cells) for row in rows], here)
+
+    return source
 
 
 def _sheet_cell(cell: dict[str, Any]) -> Cell:
@@ -304,6 +318,8 @@ def _sheet_cell(cell: dict[str, Any]) -> Cell:
         return Cell("", UNSAVED)
     if "date" in cell:
         return Cell(cell["date"], DATE)
+    if "length" in cell:
+        return Cell(cell["length"], LENGTH)
     kind, value = {"number": NUMBER, "boolean": BOOLEAN, "error": ERROR}.get(cell["type"], TEXT), str(cell["value"])
     if kind == BOOLEAN:
         if value.strip() not in _BOOLEANS:
@@ -319,7 +335,7 @@ def _sheet_rows(cells: list[dict[str, Any]]) -> Iterator[_Row]:
         at = re.fullmatch(r"([A-Z]{1,3})([1-9][0-9]{0,6})", str(cell["at"]))
         if at is None:
             raise ParseRefused("KNOWLEDGE_FILE_MALFORMED")
-        value = cell["value"] if cell["value"] is not None else "(formula without a saved value)"
+        value = cell.get("length", cell["value"]) if cell["value"] is not None else "(formula without a saved value)"
         if str(value).strip():
             rows.setdefault(int(at[2]), []).append((_column_index(at[1]), str(value), _sheet_cell(cell)))
     for number in sorted(rows):
@@ -336,12 +352,13 @@ def parse_xlsx(data: bytes) -> Parsed:
     units: list[Unit] = []
     warnings = _not_read(result)
     for sheet in result["sheets"]:
-        units.extend(_cell_units(_sheet_rows(sheet["cells"]), sheet["sheet"], sheet["sheet"], _sheet_source))
+        units.extend(_cell_units(_sheet_rows(sheet["cells"]), sheet["sheet"], sheet["sheet"], _sheet_source(sheet["merged"])))
         if sheet["hidden"]:
             warnings.append("HIDDEN_SHEET_INCLUDED")
     if any("formula" in cell for sheet in result["sheets"] for cell in sheet["cells"]):
         warnings.append("FORMULAS_NOT_EVALUATED")
-    return Parsed(units, None, sorted({*warnings, *_unseen(result["sheets"])}))
+    return Parsed(units, None, sorted({
+        *warnings, *_unseen(result["sheets"]), *_merged(sum(len(sheet["merged"]) for sheet in result["sheets"]))}))
 
 
 def _unseen(sheets: list[dict[str, Any]]) -> list[str]:
@@ -427,7 +444,10 @@ PARSERS: dict[str, Callable[[bytes], Parsed]] = {
 
 
 def parse(kind: str, data: bytes) -> Parsed:
-    parsed = PARSERS[kind](data)
+    try:
+        parsed = PARSERS[kind](data)
+    except RecursionError:
+        raise ParseRefused("KNOWLEDGE_EXPANSION_LIMIT") from None
     size = sum(len(unit.text) for unit in parsed.units)
     if len(parsed.units) > MAX_UNITS or size > MAX_TEXT_CHARS:
         raise ParseRefused("KNOWLEDGE_EXPANSION_LIMIT")

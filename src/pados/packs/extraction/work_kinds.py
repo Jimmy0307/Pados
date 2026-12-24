@@ -22,7 +22,7 @@ from pados.work_kinds.contract import (
     ToolResult,
     WorkKind,
 )
-from pados.work_kinds.tables import SEPARATOR, read_document, separator_record
+from pados.work_kinds.tables import SEPARATOR, read_document, separator_record, sheets_of, title_rows
 from pados.work_kinds.writing import csv_file, input_notes, text_cell, warning_notes
 
 def _markdown(document: Document) -> str:
@@ -55,7 +55,9 @@ def to_csv(given: ToolInput) -> ToolResult:
     rows, sign = read_document(documents[0], chosen)
     if not rows:
         raise ToolRefused("WORK_DOCUMENT_HAS_NO_TABLE")
-    sheets = list(dict.fromkeys(row.sheet for row in rows))
+    sheets = sheets_of(rows)
+    for sheet in sheets.values():
+        title_rows(sheet)  # refuses merged cells inside a table; a title stays a row of the CSV file
     width = max(len(row.cells) for row in rows)
     lines = [[*([row.sheet] if len(sheets) > 1 else []), *row.texts, *[""] * (width - len(row.cells))] for row in rows]
     changed = sum(text_cell(cell) != cell for row in rows for cell in row.texts)
@@ -76,7 +78,7 @@ WORK_KINDS = (
              inputs=(InputField("documents", FieldKind.DOCUMENTS, Label("文件", "Documents"), 5, exact=("Markdown", "Text")),),
              outputs=(OutputFile("documents.md", "text/markdown", Label("Markdown 檔", "Markdown file")),),
              tool=to_markdown),
-    WorkKind("SPREADSHEET_TO_CSV", "4", Label("把試算表轉成 CSV", "Turn a spreadsheet into CSV"),
+    WorkKind("SPREADSHEET_TO_CSV", "5", Label("把試算表轉成 CSV", "Turn a spreadsheet into CSV"),
              Label("把 Excel 或 CSV 文件的儲存格寫成一個 CSV 檔。公式只取上次儲存的值；完全空白的列不寫入。",
                    "Writes the cells of an Excel or CSV document into one CSV file. A formula gives its last saved "
                    "value; rows that are completely empty are left out."),

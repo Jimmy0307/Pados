@@ -168,7 +168,7 @@ WORK_KINDS = (
         outputs=(OutputFile("slides.pptx", f"{_TYPES}presentationml.presentation", Label("簡報", "Slides")),),
         tool=to_slides, check=_check_text),
     WorkKind(
-        "TABLE_TO_EXCEL", "3", Label("把表格轉成 Excel 檔", "Turn a table into an Excel file"),
+        "TABLE_TO_EXCEL", "4", Label("把表格轉成 Excel 檔", "Turn a table into an Excel file"),
         Label("把貼上的表格、CSV 文件，或 Markdown 文件中的每個表格做成 .xlsx。數字成為數字；像 007、1.10、1E5 這樣的寫法，以及看不出是千分位還是小數的 1,234，保持為文字；公式也是文字。",
               "Makes a .xlsx from a pasted table, a CSV document, or every table of a Markdown document. Numbers become "
               "numbers. What would change stays text: 007, 1.10, 1E5, a 1,234 that could mean two numbers, and formulas."),

@@ -111,22 +111,23 @@ def test_the_exact_cells_and_lines_are_stored_and_never_shown_as_an_anchor(engin
     assert len(hits) == 2 and "source_record" not in str([hits, shown, pages])
 
 
-def _as_an_earlier_parser_left_it(engine: Engine, project: str, change: str = "") -> None:
+def _as_an_earlier_parser_left_it(engine: Engine, project: str, change: str = "", version: int = 1) -> None:
     with engine.begin() as connection:
         connection.execute(text(
             f"UPDATE corpus_pages x SET anchor = x.anchor - 'source_record' {change} FROM corpus_project_document_versions m "
             "WHERE m.document_version_id = x.document_version_id AND m.project_id = :p"), {"p": project})
-        connection.execute(text("UPDATE corpus_project_document_versions SET parser_version = 'pados-knowledge-1', warnings = '[]' "
-                                "WHERE project_id = :p"), {"p": project})
+        connection.execute(text("UPDATE corpus_project_document_versions SET parser_version = :v, warnings = '[]' "
+                                "WHERE project_id = :p"), {"p": project, "v": f"pados-knowledge-{version}"})
 
 
-def test_importing_an_old_file_again_adds_its_cells_and_changes_nothing_else(engine: Engine, tmp_path: Path) -> None:
+@pytest.mark.parametrize("version", [1, 2])
+def test_importing_an_old_file_again_adds_its_cells_and_changes_nothing_else(engine: Engine, tmp_path: Path, version: int) -> None:
     knowledge, project, other = service(engine, tmp_path), new_project(engine), new_project(engine)
     data = xlsx(f'<row r="1">{cell("A1", str(uuid4()))}</row><row r="2" hidden="1">{cell("A2", "2")}</row>')
     first = add(knowledge, project, "t.xlsx", data)["document_id"]
     whole = knowledge.exact_version(project, first, 1)
     assert whole["warnings"] == ["HIDDEN_ROWS_INCLUDED:1"]
-    _as_an_earlier_parser_left_it(engine, project)
+    _as_an_earlier_parser_left_it(engine, project, version=version)
     before = knowledge.exact_version(project, first, 1)
     assert before["source_sha256"] is None and before["text_sha256"] == whole["text_sha256"]
     # Another project imports the same file. The first one must not see that, not even through its own old version.

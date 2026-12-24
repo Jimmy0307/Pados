@@ -98,7 +98,7 @@ What is read, and what never happens:
 - **Word, PowerPoint and Excel:** at most 10,000 parts, 64 MiB for one part and 128 MiB in total after unpacking. Document type
   declarations and entities in XML are refused. Macros are never run; the macro formats `.docm`, `.pptm` and `.xlsm` are not
   accepted. Formulas are not evaluated: the value saved in the file is shown, with a note. A workbook that was
-  never calculated has no such value, and the text says so. Hidden sheets, rows, columns and slides are read and marked. A workbook
+  never calculated has no such value, and the text says so. Hidden sheets, rows, columns and slides are read and marked, and merged cells are counted. A workbook
   with two sheets of the same name is refused. The text of a slide and its speaker notes are separate passages, so a quotation
   shows which of the two it comes from. Slide numbers, dates and footers are left out; text inside pictures, charts and
   diagrams is not read, and the import says so.

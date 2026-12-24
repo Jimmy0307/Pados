@@ -102,7 +102,10 @@ def read_office(data: bytes, media_type: str) -> dict[str, Any]:
     package = _Package(data)
     for part, reader in (("word/document.xml", _docx), ("ppt/presentation.xml", _pptx), ("xl/workbook.xml", _xlsx)):
         if part in package.names:
-            result = reader(package, part)
+            try:
+                result = reader(package, part)
+            except RecursionError:  # parts nested in each other thousands of times
+                raise ReadError("FILES_INPUT_TOO_LARGE") from None
             read = set(result.pop("read", ()))
             return {**result, "not_read": [label for label in package.not_read() if label not in read]}
     raise ReadError("OFFICE_FORMAT_UNSUPPORTED")
@@ -137,7 +140,9 @@ def _docx(package: _Package, part: str) -> dict[str, Any]:
             rows = [["\n".join(_word_text(line) for line in cell.iter(f"{_W}p")) for cell in row.findall(f"{_W}tc")]
                     for row in node.findall(f"{_W}tr")]
             blocks.append({"at": f"block {index}", "rows": rows})
-    return {"format": "docx", "blocks": blocks}
+    merged = sum(node.tag == f"{_W}gridSpan" and node.get(f"{_W}val") not in ("0", "1")
+                 or node.tag == f"{_W}vMerge" and node.get(f"{_W}val") == "restart" for node in body.iter()) if body is not None else 0
+    return {"format": "docx", "blocks": blocks, "merged": merged}
 
 
 # -- PowerPoint ----------------------------------------------------------------------------------------------------
@@ -181,19 +186,20 @@ def _slide(root: ET.Element) -> tuple[str, str]:
 
 
 def _pptx(package: _Package, part: str) -> dict[str, Any]:
-    targets, blocks, noted = package.targets(part), [], set()
+    targets, blocks, noted, merged = package.targets(part), [], set(), 0
     for number, slide in enumerate(package.xml(part).iter(f"{_P}sldId"), start=1):
         name = targets.get(str(slide.get(f"{_R}id")))
         if name is None:
             raise ReadError("OFFICE_FILE_DAMAGED")
         root = package.xml(name, MAX_SLIDE_TAGS)
         title, text = _slide(root)
+        merged += sum(cell.get("gridSpan", "1") != "1" or cell.get("rowSpan", "1") != "1" for cell in root.iter(f"{_A}tc"))
         pages = [target for target in package.targets(name).values() if "/notesSlides/" in f"/{target}"]
         noted.update(pages)
         blocks.append({"at": f"slide {number}", "text": text, "title": title, "hidden": root.get("show") in ("0", "false"),
                        "notes": "\n".join(notes for page in pages if (notes := _slide(package.xml(page, MAX_SLIDE_TAGS))[1]))})
     all_notes = {item for item in package.names if "/notesSlides/" in f"/{item}" and not item.endswith(".rels")}
-    return {"format": "pptx", "blocks": blocks, "read": ["speaker_notes"] if all_notes <= noted else []}
+    return {"format": "pptx", "blocks": blocks, "merged": merged, "read": ["speaker_notes"] if all_notes <= noted else []}
 
 
 # -- Excel ---------------------------------------------------------------------------------------------------------
@@ -209,30 +215,46 @@ def _plain(item: ET.Element) -> str:
     return "".join(node.text or "" for node in (*item.findall(f"{_S}t"), *item.findall(f"{_S}r/{_S}t")))
 
 
-_DATE_FORMATS = {*range(14, 23), *range(27, 37), *range(45, 48), *range(50, 59)} - {46}  # 46 is a length of time
+DAY, CLOCK, LENGTH = "day", "clock", "length"  # what a number format shows: a date, a time of day, a length of time
+_BUILT_IN = {**dict.fromkeys((*range(14, 18), 22, *range(27, 32), *range(34, 37), *range(50, 59)), DAY),
+             **dict.fromkeys((18, 19, 20, 21, 32, 33, 45, 47), CLOCK), 46: LENGTH}
 _NOT_CODE = re.compile(r'"[^"]*"|\\.|[_*].|\[[^\]]*\]')
 
 
-def _date_styles(package: _Package, targets: dict[str, str]) -> list[bool]:
-    """For every cell style: does it show a number as a date or a time of day?"""
+def _shown_as(code: str) -> str:
+    if re.search(r"\[(?:h+|m+|s+)\]", code.lower()):  # [h] counts the hours beyond a day
+        return LENGTH
+    letters = _NOT_CODE.sub("", code).lower().replace("general", "")
+    return DAY if re.search("[dy]", letters) or "m" in letters and not re.search("[hs]", letters) else \
+        CLOCK if re.search("[hs]", letters) else ""
+
+
+def _time_styles(package: _Package, targets: dict[str, str]) -> list[str]:
+    """For every cell style: DAY, CLOCK, LENGTH, or "" for an ordinary number."""
     name = next((item for item in targets.values() if item.endswith("styles.xml")), None)
     if name is None or name not in package.names:
         return []
     root = package.xml(name)
     codes = {str(item.get("numFmtId")): str(item.get("formatCode")) for item in root.iter(f"{_S}numFmt")}
 
-    def dated(number: str) -> bool:
-        code = codes.get(number)
-        if code is None:
-            return number.isdecimal() and int(number) in _DATE_FORMATS
-        # [h] counts hours beyond a day: a length of time, which stays a number
-        return bool(re.search("[dmyhs]", _NOT_CODE.sub("", code).lower().replace("general", ""))) \
-            and not re.search(r"\[(?:h+|m+|s+)\]", code.lower())
+    def style(number: str) -> str:
+        return _shown_as(codes[number]) if number in codes else _BUILT_IN.get(int(number), "") if number.isdecimal() else ""
 
-    return [dated(str(item.get("numFmtId", "0"))) for item in root.findall(f"{_S}cellXfs/{_S}xf")]
+    return [style(str(item.get("numFmtId", "0"))) for item in root.findall(f"{_S}cellXfs/{_S}xf")]
 
 
-def _date(value: str, since_1904: bool) -> str | None:
+def _length(value: str) -> str | None:
+    """36:00:00 for one and a half days: Excel stores a length of time in days, which nobody sees there."""
+    try:
+        thousandths = round(abs(float(value)) * 86_400_000)
+    except (ValueError, OverflowError):
+        return None
+    seconds, rest = divmod(thousandths, 1000)
+    return (f"{'-' if thousandths and float(value) < 0 else ''}{seconds // 3600}:{seconds // 60 % 60:02d}:{seconds % 60:02d}"
+            + (f".{rest:03d}" if rest else ""))
+
+
+def _date(value: str, since_1904: bool, clock_only: bool) -> str | None:
     """The day and time that a serial number stands for, or None when it stands for none."""
     try:
         serial = float(value)
@@ -246,15 +268,19 @@ def _date(value: str, since_1904: bool) -> str | None:
     except OverflowError:
         return None
     clock = moment.strftime("%H:%M:%S") + (f".{moment.microsecond // 1000:03d}" if moment.microsecond else "")
-    if serial < 1 and not since_1904:
+    if serial < 1 and (clock_only or not since_1904):  # day 0 of a workbook that counts from 1904 is a real day
         return clock
     return moment.date().isoformat() + ("" if clock == "00:00:00" else f" {clock}")
+
+
+_AREA = re.compile(r"([A-Z]{1,3})([1-9][0-9]{0,6})(?::([A-Z]{1,3})([1-9][0-9]{0,6}))?")
+_COLUMNS_MAX, _MERGED_MAX = 16_384, 100_000
 
 
 @dataclass(frozen=True)
 class _Book:
     shared: list[str]
-    dates: list[bool]
+    styles: list[str]
     since_1904: bool
     calculated: bool  # False: the program that wrote the file left a placeholder (0) where a formula has no value yet
 
@@ -278,8 +304,11 @@ def _cell(node: ET.Element, book: _Book) -> dict[str, Any] | None:
     result: dict[str, Any] = {"at": node.get("r", ""), "value": value, "type": {"n": "number", "b": "boolean", "e": "error"}
                               .get(kind, "text")}
     style = node.get("s", "0")
-    dated = kind == "n" and value and style.isdecimal() and int(style) < len(book.dates) and book.dates[int(style)]
-    if kind == "d" or dated and (value := _date(str(value), book.since_1904)) is not None:
+    shown = book.styles[int(style)] if kind == "n" and value and style.isdecimal() and int(style) < len(book.styles) else ""
+    if shown == LENGTH:
+        if (length := _length(str(value))) is not None:
+            result["length"] = length
+    elif kind == "d" or shown and (value := _date(str(value), book.since_1904, shown == CLOCK)) is not None:
         result["date"] = value
     return result if formula is None else {**result, "formula": formula.text or "(shared)"}
 
@@ -301,9 +330,34 @@ def _hidden(content: ET.Element) -> dict[str, Any]:
         raise ReadError("OFFICE_FILE_DAMAGED") from None
 
 
+def _merged(content: ET.Element) -> list[list[int]]:
+    """[first row, first column, last row, last column] of every merged area. Only its first cell holds the value that a
+    person sees across all of it."""
+    areas = []
+    for item in content.iter(f"{_S}mergeCell"):
+        found = _AREA.fullmatch(item.get("ref", ""))
+        if found is None:
+            raise ReadError("OFFICE_FILE_DAMAGED")
+        left, top, right, bottom = _column(found[1]), int(found[2]), _column(found[3] or found[1]), int(found[4] or found[2])
+        if left > right or top > bottom or right > _COLUMNS_MAX:
+            raise ReadError("OFFICE_FILE_DAMAGED")
+        if (left, top) != (right, bottom):
+            areas.append([top, left, bottom, right])
+    if len(areas) > _MERGED_MAX:
+        raise ReadError("FILES_INPUT_TOO_LARGE")
+    return areas
+
+
+def _column(letters: str) -> int:
+    number = 0
+    for letter in letters:
+        number = number * 26 + ord(letter) - 64
+    return number
+
+
 def _xlsx(package: _Package, part: str) -> dict[str, Any]:
     targets, sheets, root = package.targets(part), [], package.xml(part)
-    book = _Book(_shared(package, targets), _date_styles(package, targets), any(
+    book = _Book(_shared(package, targets), _time_styles(package, targets), any(
         item.get("date1904") in _YES for item in root.iter(f"{_S}workbookPr")), not any(
         item.get("fullCalcOnLoad") in _YES or item.get("calcCompleted") in ("0", "false") for item in root.iter(f"{_S}calcPr")))
     names = [sheet.get("name", "").casefold() for sheet in root.iter(f"{_S}sheet")]
@@ -318,9 +372,10 @@ def _xlsx(package: _Package, part: str) -> dict[str, Any]:
         if len({cell["at"] for cell in cells}) != len(cells):
             raise ReadError("OFFICE_FILE_DAMAGED")
         sheets.append({"sheet": sheet.get("name", ""), "hidden": sheet.get("state", "visible") != "visible", "cells": cells,
-                       **_hidden(content)})
+                       "merged": _merged(content), **_hidden(content)})
     return {"format": "xlsx", "sheets": sheets, "notes": ["values are as last saved by the spreadsheet program",
-                                                           "dates are serial numbers; the day is given as date"]}
+                                                           "dates and lengths of time are serial numbers; what a person "
+                                                           "sees is given as date or length"]}
 
 
 # -- CSV -----------------------------------------------------------------------------------------------------------

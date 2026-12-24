@@ -89,10 +89,16 @@ A table is never rebuilt from the text. Numbers follow one rule (`pados.work_kin
 |---|---|
 | `0.5`, `-3`, `1e3`, `1,234,567`, `1,234.5` | a number |
 | `1,234` | 1234 when commas separate the cells or another cell settles it; otherwise `TABLE_NUMBER_AMBIGUOUS` with the cell |
-| `1.234` | 1.234; `TABLE_NUMBER_AMBIGUOUS` when the table also has `0,5` or `1.234.567` |
-| `0,5`, `007`, `１２`, more than 10 to the power 15 | text; the data summary says so |
+| `1.234` | 1.234; `TABLE_NUMBER_AMBIGUOUS` when the table also has `0,5` or `1.234.567`, or when semicolons separate its cells and no other cell (`1.5`) shows that the point is the decimal sign |
+| `0,5`, `007`, `１２`, `1'234`, `$100`, `5%`, more than 10 to the power 15 | text; the data summary says why |
+| a length of time of Excel (`[h]:mm`) | text such as `36:00:00`, no number: Excel stores it in days |
 | `TRUE`, a date of Excel | text, without a mean |
 | a formula of Excel | its saved value; without one `TABLE_FORMULA_NOT_SAVED` with the cell |
+
+**Merged cells.** Only the first cell of a merged area holds the value. An area that reaches the table is refused with its place
+(`TABLE_CELLS_MERGED`): nothing says which of its rows and columns the value belongs to, and nothing is filled in. A title merged
+across columns above the row of column names is left out, and the report says so. An area beside or below the table does not
+matter. Merged cells of a Word or PowerPoint table are only counted in a warning of the import, because these are read as text.
 
 A CSV file is kept as its lines, so what separates its cells is decided when the tool runs. A comma, semicolon or tab is certain
 only when every line has it outside quotation marks and no other sign gives a plausible table. Otherwise the request is refused

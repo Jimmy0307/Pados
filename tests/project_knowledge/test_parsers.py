@@ -135,7 +135,7 @@ def test_the_cells_and_lines_are_kept_as_they_are_next_to_the_text() -> None:
 
 @pytest.mark.parametrize(("serial", "style", "shown"), [
     ("45000", 1, ["d", "2023-03-15"]), ("45000.75", 2, ["d", "2023-03-15 18:00:00"]), ("0.5", 3, ["d", "12:00:00"]),
-    ("1", 1, ["d", "1900-01-01"]), ("60", 1, ["n", "60"]), ("45000", 0, ["n", "45000"]), ("1.5", 4, ["n", "1.5"]),
+    ("1", 1, ["d", "1900-01-01"]), ("60", 1, ["n", "60"]), ("45000", 0, ["n", "45000"]), ("1.5", 4, ["h", "36:00:00"]),
     ("7", 5, ["n", "7"]), ("-3", 1, ["n", "-3"])])
 def test_a_date_is_a_day_and_no_number(serial: str, style: int, shown: list[str]) -> None:
     formats = ('<numFmts><numFmt numFmtId="170" formatCode="yyyy&quot;年&quot;m/d\\ hh:mm"/><numFmt numFmtId="171" formatCode="[h]:mm"/>'
@@ -144,7 +144,7 @@ def test_a_date_is_a_day_and_no_number(serial: str, style: int, shown: list[str]
         f'<xf numFmtId="{number}"/>' for number in (0, 14, 170, 20, 171, 172)) + "</cellXfs></styleSheet>"
     data = xlsx(f'<row r="1"><c r="A1" s="{style}"><v>{serial}</v></c></row>', **{"xl__styles_dot_xml": styles})
     [unit] = parse("xlsx", data).units
-    assert unit.text == f"A1: {serial}" and unit.source["rows"][0][1] == [[1, *shown]]
+    assert unit.text == f"A1: {shown[1] if shown[0] == 'h' else serial}" and unit.source["rows"][0][1] == [[1, *shown]]
 
 
 @pytest.mark.parametrize("source", [5, "x", {}, {"rows": [[1, [[2, "t", "a"], [1, "t", "b"]]]]}, {"rows": [[1, [[1, "z", "a"]]]]},
