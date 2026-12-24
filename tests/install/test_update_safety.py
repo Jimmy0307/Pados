@@ -256,6 +256,24 @@ def test_the_way_to_the_original_data_outlives_a_second_restore(tmp_path: Path) 
     assert config_edit.read_config(config_file(tmp_path))["PADOS_DB_NAME"] == "first"
 
 
+def test_the_way_back_is_on_the_disk_before_the_configuration_changes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stopped in between, the record is there; an error in between puts the earlier record back."""
+    ensure_layout(tmp_path)
+    config_file(tmp_path).write_text("PADOS_DB_NAME=first\n", encoding="utf-8")
+    activation.activate(tmp_path, {"PADOS_DB_NAME": "second"})
+    record = tmp_path / "config" / activation.RECORD
+    kept, seen = record.read_text(encoding="utf-8"), []
+
+    def full(*_: object, **__: object) -> None:
+        seen.append(json.loads(record.read_text(encoding="utf-8"))["before"])
+        raise OSError("disk full")
+
+    monkeypatch.setattr(activation, "update_config", full)
+    with pytest.raises(OSError, match="disk full"):
+        activation.activate(tmp_path, {"PADOS_DB_NAME": "third"})
+    assert seen == [{"PADOS_DB_NAME": "second"}] and record.read_text(encoding="utf-8") == kept
+
+
 def test_nothing_to_switch_back(tmp_path: Path) -> None:
     with pytest.raises(BackupError, match="NOTHING_TO_SWITCH_BACK"):
         activation.switch_back(tmp_path)
