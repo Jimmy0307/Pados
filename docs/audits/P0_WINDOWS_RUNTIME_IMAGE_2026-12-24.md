@@ -258,6 +258,11 @@ hosted runner by the coordinator, with folders of the three kinds.
   PADOS makes and uses its database, but PostgreSQL then renews no lost password. The answer is `POSTGRES_NEEDS_NORMAL_RIGHTS`, and nothing changes.
 - PostgreSQL also cannot read its own programs in a folder that only administrators can open. What the setup makes gets its rights from the
   folder above, so this needs a program folder that was put into such a folder. The failure now names the exit code of `initdb`.
+- Trial 51646340790 on the hosted Windows (73fe51c with one changed line in `hosted_run.ps1`) passed 5 elevated tests and 35 tests with the
+  private PostgreSQL under the standard account, none skipped. It settles why `initdb` had failed there in a folder named
+  "with space 使用者": the test had put the programs into a folder of pytest that only the administrators could open. The same letters in
+  the path work on that English Windows, for an administrator and for a standard account. No fault of PADOS. This was a trial: the run of
+  the final commit must repeat it.
 
 The acceptance itself could not run there under the account of the runner either, for reasons that are no faults of PADOS: the setup refuses
 a folder that other accounts can change (`D:\a`), and a process with administrator rights reads no files on purpose. The workflow now makes
