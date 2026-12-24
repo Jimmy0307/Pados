@@ -7,6 +7,8 @@ const { PadosError } = require('../errors');
 const { layout } = require('../home');
 const { cliPackage, platformKey, resolveRuntimePackage } = require('../platform');
 const { activeRuntime, readCurrent, runPython } = require('../runtime');
+const { withLifecycle } = require('../lifecycle-lock');
+const { interrupted } = require('../recovery');
 const services = require('../services');
 const { write } = require('../output');
 
@@ -78,11 +80,16 @@ function uninstallPlan(home, { allData = false } = {}) {
 }
 
 async function uninstall(ctx) {
+  return ctx.flags.apply ? withLifecycle(ctx, 'uninstall', () => remove(ctx)) : remove(ctx);
+}
+
+async function remove(ctx) {
   const plan = uninstallPlan(ctx.home, { allData: Boolean(ctx.flags.allData) });
   const apply = Boolean(ctx.flags.apply) && !ctx.flags.allData;
   if (apply) {
     const state = services.readState(ctx.home);
     if (state && services.isOwned(state)) throw new PadosError('SERVICES_RUNNING');
+    if (interrupted(ctx.home)) throw new PadosError('UPDATE_NOT_FINISHED');
     const left = ownerFilesInRuntime(ctx.home);
     if (left.length) throw new PadosError('OWNER_FILES_IN_RUNTIME', { cause: `Your files are still in the program directory: ${left.join(', ')}` });
     for (const item of plan.remove) fs.rmSync(item.path, { recursive: true, force: true });

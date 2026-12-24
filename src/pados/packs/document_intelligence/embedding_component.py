@@ -17,7 +17,6 @@ import os
 import platform
 import shutil
 import sys
-import tempfile
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,6 +25,7 @@ from typing import Final
 import httpx
 
 from pados.connectivity.storage import StoreLockTimeout, store_lock
+from pados.identity.private_folders import new_private_folder, private_temporary_folder
 from pados.lifecycle.atomic_replace import replace_with_retry
 from pados.packs.document_intelligence import engine_bundle
 from pados.packs.document_intelligence.engine_bundle import EngineError
@@ -268,7 +268,7 @@ class EmbeddingComponent:
     def _install_engine(self, wheels: list[PinnedFile], source: Path | None, progress: Progress) -> None:
         assert self._engine is not None
         received = [self._receive(item, source, progress) for item in wheels]
-        with tempfile.TemporaryDirectory(prefix=_NEW, dir=self.root) as staging:
+        with private_temporary_folder(_NEW, self.root) as staging:
             staged = Path(staging, "e")
             staged.mkdir()
             engine_bundle.unpack(received, staged)
@@ -278,7 +278,7 @@ class EmbeddingComponent:
 
     def _install_model(self, files: list[PinnedFile], source: Path | None, progress: Progress) -> None:
         received = [self._receive(item, source, progress) for item in files]  # all of them, so a complete one is kept
-        with tempfile.TemporaryDirectory(prefix=_NEW, dir=self.root) as staging:
+        with private_temporary_folder(_NEW, self.root) as staging:
             staged = Path(staging, "m")
             for item, part in zip(files, received, strict=True):
                 target = staged.joinpath(*item.name.split("/"))
@@ -325,7 +325,7 @@ class EmbeddingComponent:
         """Take the folder away under another name first: it is then gone at once or, when it is in use, untouched."""
         if folder.is_symlink():
             raise DownloadError("COMPONENT_FOLDER_UNSAFE")
-        trash = Path(tempfile.mkdtemp(prefix=_TRASH, dir=self.root))
+        trash = new_private_folder(_TRASH, self.root)
         try:
             os.replace(folder, trash / "x")
         except OSError:

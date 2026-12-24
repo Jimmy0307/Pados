@@ -1,0 +1,5 @@
+{
+  "schema": "pados.released_versions.v1",
+  "note": "Versions that were given to someone. packages/scripts/pack.js never builds one of them again: another content needs another version (docs/product/VERSIONING_POLICY.md).",
+  "versions": ["0.1.0-alpha.1"]
+}

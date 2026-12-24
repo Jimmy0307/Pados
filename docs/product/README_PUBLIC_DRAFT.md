@@ -1,6 +1,6 @@
 # PADOS
 
-**Intelligent Mindmap-driven Portable Cognitive & Execution Operating System**. Status: `0.1.0a1` (alpha, draft README; not yet published).
+**Intelligent Mindmap-driven Portable Cognitive & Execution Operating System**. Status: `0.1.0a2` (alpha, draft README; not yet published).
 
 ## 1. What PADOS is
 

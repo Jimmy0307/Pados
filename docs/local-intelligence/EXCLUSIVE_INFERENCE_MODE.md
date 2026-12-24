@@ -92,6 +92,9 @@ what this interrupts. Both routes only read.
 A paused program does not give its memory back at once: Windows trims it when the model needs the space. Network
 connections of a paused program can time out.
 
+**One session for each PADOS, not for the computer.** The record that refuses a second session belongs to one installation, or to one
+checkout of the source. Two of them on one computer do not see each other's session; do not start one in each at the same time.
+
 ## Measured on 2026-12-23
 
 Lenovo Legion, RTX 5070 Laptop (8151 MiB), 32 GB RAM, llama.cpp build 13412 (CUDA), 8192 context, nothing paused.

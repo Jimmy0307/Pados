@@ -24,6 +24,7 @@ from pados.compute_node.dispatch import (
     DispatchState,
     DispatchStore,
 )
+from pados.compute_node.failures import RecordsAway
 from pados.compute_node.permission import Standing
 from pados.compute_node.targets import (
     DEVICE_WORKER,
@@ -37,6 +38,7 @@ from pados.control.approval_subject import APPROVAL_EXPIRED, APPROVAL_NOT_APPROV
 from pados.corpus.associations import project_classification
 from pados.enterprise.classification import DataClassification
 from pados.logging_config import get_logger
+from pados.project_knowledge.errors import KnowledgeError
 from pados.work_kinds.inputs import document_ids, job_holds_pictures, request_shows_pictures
 from pados.worker.router import RoutingDecision
 from pados.worker.schemas import WorkerSpec
@@ -98,10 +100,10 @@ def _still_wanted(settings: Any, job_id: str) -> Callable[[], bool]:
     def cancelled() -> bool:
         if time.monotonic() - last[0] < _CANCEL_CHECK_SECONDS:
             return False
-        last[0] = time.monotonic()
         with session_scope(settings) as session:
             status = session.execute(text("SELECT status FROM worker_jobs WHERE id = CAST(:id AS uuid)"),
                                      {"id": job_id}).scalar_one_or_none()
+        last[0] = time.monotonic()  # only an answer counts as read
         return status in {"CANCELLED", "TIMED_OUT"}
 
     return cancelled
@@ -116,8 +118,13 @@ def _level(settings: Settings, project_id: str, folder: Path) -> DataClassificat
     wanted = document_ids(folder)
     if not wanted:
         return level
-    with knowledge_reader(settings) as reader:
-        found = reader.levels(project_id, document_ids=wanted, hashes=())
+    try:
+        with knowledge_reader(settings) as reader:
+            found = reader.levels(project_id, document_ids=wanted, hashes=())
+    except KnowledgeError as exc:
+        if exc.code != "KNOWLEDGE_UNAVAILABLE":
+            raise
+        raise RecordsAway from None  # the documents have a database of their own
     if set(found) != set(wanted):
         raise DeviceInputRefused("WORK_DOCUMENT_NOT_FOUND")
     return max([level, *found.values()], key=lambda item: item.rank)

@@ -1,0 +1,249 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""The launcher behind the Start menu entries, with a program folder whose ``pados`` answers from a list."""
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import os
+import threading
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from pados.install import control_token, desktop, desktop_data, home_marker
+from pados.install.desktop import DesktopError, Program
+from pados.install.desktop_page import ProgressPage
+from pados.install.envfile import read_config
+from pados.install.home import config_file, ensure_layout
+from tests.install.memory_keys import use_memory
+
+Answers = dict[str, Any]
+
+
+class FakeProgram(Program):
+    """Answers per command, the last one again and again; an answer that is an error is raised."""
+
+    def pados(self, home: Path, *arguments: str) -> dict[str, Any]:
+        CALLS.append(arguments)
+        waiting = ANSWERS.get(arguments[0], [{}])
+        answer = waiting.pop(0) if len(waiting) > 1 else waiting[0]
+        if arguments[0] == "init" and "--managed-database" in arguments:
+            ensure_layout(home)
+            config_file(home).write_text("PADOS_API_PORT=8088\n", encoding="utf-8")
+        if isinstance(answer, Exception):
+            raise answer
+        return dict(answer)
+
+
+CALLS: list[tuple[str, ...]] = []
+ANSWERS: dict[str, list[Any]] = {}
+UP = {"endpoint": "http://127.0.0.1:8088", "ui": "http://localhost:8088/ui/operator.html"}
+ADDRESS = desktop.Address.of(UP)
+
+
+@pytest.fixture
+def program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeProgram:
+    CALLS.clear()
+    ANSWERS.clear()
+    ANSWERS.update({"init": [{"database": {"status": "CURRENT"}}], "up": [UP]})
+    use_memory(monkeypatch)
+    (tmp_path / "program").mkdir()
+    (tmp_path / "program" / "install.txt").write_text(f"home={tmp_path / 'home'}\n", encoding="utf-16")
+    return FakeProgram(tmp_path / "program")
+
+
+def _runtime(folder: Path, digest: str) -> None:
+    manifest = folder / "app" / "runtime-manifest.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(json.dumps({"files": {"digest": digest}}), encoding="utf-8")
+
+
+def _installed(program: Program, active: str, offered: str, **current: Any) -> Path:
+    home = program.home()
+    ensure_layout(home)
+    config_file(home).write_text("PADOS_API_PORT=8088\n", encoding="utf-8")
+    _runtime(home / "runtime" / "1", active)
+    _runtime(program.root / "package" / "runtime", offered)
+    (home / "runtime" / "current.json").write_text(json.dumps({"version": "1", "directory": "1", **current}), encoding="utf-8")
+    return home
+
+
+def _go(program: Program, ask: bool = True) -> tuple[str, str | None]:
+    return desktop.bring_up(program, program.home(), lambda _: None, lambda _: ask)
+
+
+def test_the_first_click_sets_up_and_the_next_only_starts(program: FakeProgram) -> None:
+    assert _go(program) == (ADDRESS, None)
+    assert [call[0] for call in CALLS] == ["init", "up"]
+    assert {"--managed-database", "--create-databases", "--browser-pairing", "--yes"} <= set(CALLS[0])
+    token = control_token.read(program.home())
+    assert token and token not in str(CALLS)
+    CALLS.clear()
+    _go(program)
+    assert [call[0] for call in CALLS] == ["up"] and control_token.read(program.home()) == token
+
+
+def test_a_setup_that_was_interrupted_is_finished(program: FakeProgram) -> None:
+    home = _installed(program, "a", "a")
+    (home / home_marker.UNFINISHED).touch()  # PADOS has not run here yet
+    ANSWERS["up"] = [DesktopError("MIGRATIONS_PENDING"), UP]
+    assert _go(program)[0] == ADDRESS
+    assert [call[0] for call in CALLS] == ["up", "init", "up"] and "--migrate" not in str(CALLS)
+
+
+def test_a_port_that_another_program_took_is_replaced(program: FakeProgram) -> None:
+    home = _installed(program, "a", "a")
+    config_file(home).write_text("PADOS_API_PORT=8088\nPADOS_IDENTITY_ALLOWED_ORIGINS=http://127.0.0.1:8088\n", encoding="utf-8")
+    ANSWERS["up"] = [DesktopError("PORT_IN_USE"), UP]
+    _go(program)
+    values = read_config(config_file(home))
+    port = values["PADOS_API_PORT"]
+    assert port != "8088"
+    assert values["PADOS_IDENTITY_ALLOWED_ORIGINS"] == f"http://127.0.0.1:{port},http://localhost:{port}"
+
+
+def test_a_new_version_is_put_to_use_and_asks_before_a_migration(program: FakeProgram) -> None:
+    _installed(program, "a", "b")
+    ANSWERS["update"] = [DesktopError("MIGRATION_CONSENT_REQUIRED"), {"status": "UPDATED"}]
+    assert _go(program) == (ADDRESS, None)
+    assert CALLS == [("down",), ("update",), ("update", "--migrate"), ("up", "--timeout", "240")]
+
+
+def test_no_to_the_migration_and_a_failed_update_go_on_with_the_old_version(program: FakeProgram) -> None:
+    _installed(program, "a", "b")
+    ANSWERS["update"] = [DesktopError("MIGRATION_CONSENT_REQUIRED")]
+    assert _go(program, ask=False) == (ADDRESS, "UPDATE_POSTPONED")
+    ANSWERS["update"] = [DesktopError("UPDATE_ROLLED_BACK")]
+    assert _go(program) == (ADDRESS, "UPDATE_ROLLED_BACK")
+    ANSWERS["update"] = [DesktopError("UPDATE_NOT_UNDONE")]
+    CALLS.clear()
+    with pytest.raises(DesktopError, match="UPDATE_NOT_UNDONE"):
+        _go(program)
+    assert ("up", "--timeout", "240") not in CALLS
+
+
+def test_a_version_that_failed_here_is_not_tried_at_every_start(program: FakeProgram) -> None:
+    home = _installed(program, "a", "b", refused=["b"])
+    assert not desktop.update_waits(program, home)
+
+
+def test_sign_in_starts_nothing_that_needs_the_owner(program: FakeProgram) -> None:
+    options = argparse.Namespace()
+    assert desktop.cmd_start(program, options)["status"] == "WAITS_FOR_THE_OWNER"
+    _installed(program, "a", "b")
+    assert desktop.cmd_start(program, options)["status"] == "WAITS_FOR_THE_OWNER"
+    assert CALLS == []
+
+
+def test_the_command_gets_no_settings_that_change_what_it_loads(program: FakeProgram, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("NODE_OPTIONS", "PYTHONPATH", "PADOS_CLI_DEV", "PADOS_RUNTIME_PACKAGE_DIR", "node_path"):
+        monkeypatch.setenv(name, "planted")
+    environment = program.environment(program.home())
+    assert "planted" not in environment.values() and environment["PADOS_HOME"] == str(program.home())
+
+
+def test_the_pairing_code_is_behind_the_hash_and_a_refusal_opens_the_plain_page(
+        program: FakeProgram, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = _installed(program, "a", "a")
+    assert desktop.page_address(ADDRESS, home) == UP["ui"]  # no token yet
+    control_token.rotate(home)
+    assert desktop.page_address(desktop.Address("http://127.0.0.1:1", UP["ui"]), home) == UP["ui"]  # nobody answers
+
+
+def test_the_token_goes_to_the_number_and_the_person_to_the_name(program: FakeProgram, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[str] = []
+
+    class Opener:
+        def open(self, request: Any, timeout: float) -> io.BytesIO:
+            asked.append(request.full_url)
+            return io.BytesIO(b'{"pairing_code": "one-time"}')
+
+    home = _installed(program, "a", "a")
+    control_token.rotate(home)
+    monkeypatch.setattr(desktop.urllib.request, "build_opener", lambda *_: Opener())
+    assert desktop.page_address(ADDRESS, home) == UP["ui"] + "#pair=one-time"
+    assert asked == ["http://127.0.0.1:8088/identity/v1/pairing-codes"]
+    # Another program may hold the name: `pados` then answers with the number, and nobody is sent to the name.
+    assert desktop.Address.of({"endpoint": UP["endpoint"]}).page == UP["endpoint"] + desktop.PAGE
+
+
+def _get(address: str, host: str | None = None) -> tuple[int, str]:
+    request = urllib.request.Request(address, headers={"Host": host} if host else {})
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return response.status, response.read().decode("utf-8")
+    except urllib.error.HTTPError as error:
+        return error.code, ""
+
+
+def test_the_progress_page_answers_only_its_own_address(tmp_path: Path) -> None:
+    with ProgressPage(tmp_path / "stop") as page:
+        assert _get(page.address)[0] == 200
+        origin = page.address.rsplit("/", 1)[0]
+        assert _get(origin + "/")[0] == _get(origin + "/state")[0] == 404
+        assert _get(page.address, host="evil.example")[0] == 404
+        page.step("setup")
+        assert json.loads(_get(page.address + "/state")[1]) == {"state": "WORKING", "step": "setup"}
+        page.finish("http://127.0.0.1:1/x", None)
+        assert json.loads(_get(page.address + "/state")[1])["address"] == "http://127.0.0.1:1/x"
+
+
+def test_stop_ends_a_page_that_nobody_looks_at(tmp_path: Path) -> None:
+    ensure_layout(tmp_path)
+    entered = threading.Event()
+
+    def show() -> None:
+        with ProgressPage(desktop_data.stop_file(tmp_path)) as page:
+            page.fail("X", "", "")
+            entered.set()
+
+    thread = threading.Thread(target=show, daemon=True)
+    thread.start()
+    assert entered.wait(5)
+    desktop_data.ask_pages_to_end(tmp_path)
+    thread.join(10)
+    assert not thread.is_alive()
+
+
+def test_deleting_the_data_leaves_what_is_not_ours(program: FakeProgram) -> None:
+    home_marker.claim(program.home())
+    home = _installed(program, "a", "a")
+    control_token.rotate(home)
+    (home / "my notes.txt").write_text("keep", encoding="utf-8")
+    assert desktop_data.delete(home) == ["my notes.txt"]
+    assert (home / "my notes.txt").read_text(encoding="utf-8") == "keep"
+
+
+def test_a_folder_that_is_not_a_pados_home_is_not_deleted(tmp_path: Path) -> None:
+    (tmp_path / "data").mkdir()
+    with pytest.raises(desktop_data.NotAPadosHome):
+        desktop_data.delete(tmp_path)
+    assert (tmp_path / "data").is_dir() and desktop_data.delete(tmp_path / "missing") == []
+
+
+def test_delete_needs_a_clear_yes(program: FakeProgram) -> None:
+    with pytest.raises(DesktopError, match="CONSENT_REQUIRED"):
+        desktop.cmd_delete_data(program, argparse.Namespace(yes=False))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the start program exists on Windows only")
+def test_the_start_program_is_told_that_the_server_runs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import ctypes
+
+    kernel32, name = ctypes.WinDLL("kernel32"), f"Local\\pados-test-{os.getpid()}"
+    kernel32.CreateEventW.restype = ctypes.c_void_p
+    event = ctypes.c_void_p(kernel32.CreateEventW(None, True, False, name))
+    monkeypatch.setenv("PADOS_LAUNCHER_EVENT", name)
+    try:
+        assert kernel32.WaitForSingleObject(event, 0) == 258  # not signalled
+        desktop._tell_launcher_that_it_runs()
+        assert kernel32.WaitForSingleObject(event, 0) == 0
+        assert "PADOS_LAUNCHER_EVENT" not in Program(tmp_path).environment(tmp_path), "no other program may say so"
+    finally:
+        kernel32.CloseHandle(event)
+    monkeypatch.setenv("PADOS_LAUNCHER_EVENT", name + "-gone")
+    desktop._tell_launcher_that_it_runs()  # an older or missing start program is no error

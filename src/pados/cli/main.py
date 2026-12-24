@@ -47,6 +47,7 @@ from pados.cli.runtime import runtime_app
 from pados.dev_factory.cli import factory_app
 from pados.exclusive_inference.cli import exclusive_app
 from pados.external_runtimes.cli import external_app
+from pados.install.secrets_cli import secret_app
 from pados.logging_config import configure_logging, get_logger, resolve_log_level
 from pados.operability.context import bind_context, context_from_headers
 from pados.operability.host_program import find_program, host_environment
@@ -88,6 +89,7 @@ app.add_typer(factory_app, name="factory")
 app.add_typer(model_app, name="model")
 app.add_typer(knowledge_app, name="knowledge")
 app.add_typer(runtime_app, name="runtime")
+app.add_typer(secret_app, name="secret")
 app.add_typer(provider_key_app, name="provider-key")
 register_mcp_gateway(mcp_app)
 app.add_typer(mcp_app, name="mcp")

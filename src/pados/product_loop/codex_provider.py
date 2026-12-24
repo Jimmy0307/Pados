@@ -19,6 +19,7 @@ from pados.execution.context import redact
 from pados.execution.handoff import task_envelope
 from pados.execution.receipts import execution_receipt
 from pados.execution.safe_fs import split_relative, workspace_fs
+from pados.identity.private_folders import make_private_folder
 from pados.operability.host_program import find_program, host_environment, lies_in
 from pados.product_loop.provider_selection import select_product_loop_provider
 from pados.product_loop.schemas import (
@@ -112,7 +113,7 @@ class CodexCliMaker:
             prompt = self._prompt(contract, envelope)
             with tempfile.TemporaryDirectory(prefix=f".pados-{self.runtime_name}-", dir=root) as directory:
                 workspace = Path(directory) / "workspace"
-                workspace.mkdir(mode=0o700)
+                make_private_folder(workspace)
                 self._seed_allowlisted_files(root, workspace, expected)
                 argv = self._argv(workspace)
                 if Path(argv[0]).is_absolute() and lies_in(Path(argv[0]), (root,)):  # a program of the project, outside any sandbox

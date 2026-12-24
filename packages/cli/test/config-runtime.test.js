@@ -32,6 +32,8 @@ test('browser pairing is written only when the owner asks for it', () => {
   const dir = home();
   assert.equal(Object.fromEntries(buildConfig(dir, {})).PADOS_IDENTITY_SESSIONS_ENABLED, undefined);
   assert.equal(Object.fromEntries(buildConfig(dir, { browserPairing: true })).PADOS_IDENTITY_SESSIONS_ENABLED, 'true');
+  assert.equal(Object.fromEntries(buildConfig(dir, { browserPairing: true, apiPort: 9001 })).PADOS_IDENTITY_ALLOWED_ORIGINS,
+    'http://127.0.0.1:9001,http://localhost:9001');
 });
 
 test('credentials and secret-shaped values are refused', () => {

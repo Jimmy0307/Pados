@@ -24,6 +24,7 @@ from pados.execution.bounded_process import (
     minimal_environment,
     run_bounded,
 )
+from pados.execution.rlimit_exec import runs_as_administrator
 from pados.project_knowledge.errors import KnowledgeError
 from pados.project_knowledge.formats import DXF, Format
 from pados.project_knowledge.parsers import MAX_UNITS
@@ -65,6 +66,13 @@ class Extraction:
     warnings: tuple[str, ...] = ()
 
 
+def _refused(code: str) -> KnowledgeError:
+    """No file is read by a process with administrator rights. Then the person must hear that, and not that something did not start."""
+    if code in {"KNOWLEDGE_ISOLATION_UNAVAILABLE", "OCR_FAILED"} and runs_as_administrator():
+        return KnowledgeError("KNOWLEDGE_RUNS_AS_ADMINISTRATOR")
+    return KnowledgeError(code)
+
+
 def _worker_reply(item: Format, data: bytes) -> dict[str, Any]:
     command = [sys.executable, "-I", "-B", "-m", WORKER_MODULE, limits_token(BUDGET)]
     if not _SLOTS.acquire(timeout=_QUEUE_SECONDS):
@@ -73,7 +81,7 @@ def _worker_reply(item: Format, data: bytes) -> dict[str, Any]:
         run = run_bounded(command, stdin=item.kind.encode("ascii") + b"\n" + data, env=minimal_environment(),
                           budget=BUDGET, self_limiting=True, confined=True)
     except BoundedRunError as exc:
-        raise KnowledgeError(_RUN_CODES.get(exc.reason, "KNOWLEDGE_PARSE_RESOURCE_LIMIT")) from None
+        raise _refused(_RUN_CODES.get(exc.reason, "KNOWLEDGE_PARSE_RESOURCE_LIMIT")) from None
     finally:
         _SLOTS.release()
     if run.returncode != 0:
@@ -149,7 +157,7 @@ def _recognized(ocr: OcrSettings, read: Callable[[OcrReader], tuple[PageText, ..
     try:
         pages = read(load_tools().ocr)
     except ToolError as exc:
-        raise KnowledgeError(exc.code) from None
+        raise _refused(exc.code) from None
     return Extraction(_ocr_units(pages), f"tesseract-{ocr.engine_version}", warnings=("TEXT_FROM_OCR",))
 
 
@@ -168,7 +176,7 @@ def _scanned_pdf(data: bytes, pages: int, ocr: OcrSettings) -> Extraction:
 def _pdf(data: bytes, ocr: OcrSettings) -> Extraction:
     parsed = parse_pdf_bytes(data)
     if code := failure_code(parsed):
-        raise KnowledgeError(_PDF_CODES.get(code, "KNOWLEDGE_FILE_MALFORMED"))
+        raise _refused(_PDF_CODES.get(code, "KNOWLEDGE_FILE_MALFORMED"))
     if parsed.extraction_status == "UNSUPPORTED":
         raise KnowledgeError("KNOWLEDGE_PDF_ENCRYPTED")
     if parsed.extraction_status == "OCR_REQUIRED":

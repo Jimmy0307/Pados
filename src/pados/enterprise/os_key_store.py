@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Protocol
 from uuid import uuid4
 
+from pados.identity.private_folders import make_private_folder
 from pados.lifecycle.atomic_replace import replace_with_retry
 from pados.lifecycle.fswalk import FsPolicyError
 from pados.lifecycle.locking import exclusive_lock
@@ -201,7 +202,7 @@ class SecretService:
     def _write(self, known: Mapping[str, Mapping[str, str]]) -> None:
         temporary = self._index.with_name(f".{self._index.name}.{uuid4().hex}")
         try:
-            self._index.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            make_private_folder(self._index.parent, parents=True, exist_ok=True)
             with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as handle:
                 json.dump(known, handle, sort_keys=True)
             replace_with_retry(temporary, self._index)
@@ -213,7 +214,7 @@ class SecretService:
     def _changing(self) -> Iterator[None]:
         """No other process changes the list meanwhile."""
         try:
-            self._index.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            make_private_folder(self._index.parent, parents=True, exist_ok=True)
             with exclusive_lock(self._index.with_name(f"{self._index.name}.lock")):
                 yield
         except (OSError, FsPolicyError):

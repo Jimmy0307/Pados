@@ -18,6 +18,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
+from pados.acceptance_keys import cli
 from pados.acceptance_keys.actors import ActorsWithKeys
 from pados.acceptance_keys.registry import REGISTRY_FILE, KeyRegistry
 from pados.acceptance_keys.service import KeyService
@@ -69,6 +70,76 @@ def test_the_remote_console_reads_the_shared_keys_at_once(tmp_path: Path) -> Non
     assert ids(ActorsWithKeys(configured(), service.registry, "console.example")) == set()  # another name, another key
     service.revoke("owner", key_id)
     assert ids(actors) == {by_hand.descriptor()["credential_id"]}
+
+
+def _reset(monkeypatch: pytest.MonkeyPatch, service: KeyService, path: Path) -> str:
+    monkeypatch.setattr(cli, "_service", lambda: service)
+    monkeypatch.setattr(cli, "get_settings", lambda: Settings(_env_file=None, PADOS_REMOTE_CONFIG=str(path)))
+    monkeypatch.setattr(person, "_at_terminal", lambda: True)
+    monkeypatch.setattr(person, "_typed", lambda _prompt: cli.RESET_WORD)
+    done = CliRunner().invoke(app, ["key", "reset"])
+    assert done.exit_code == 0, done.output
+    return done.output
+
+
+def test_reset_also_revokes_the_keys_that_stand_in_the_remote_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    service, by_hand, registered = key_service(tmp_path / "id"), SoftwareAuthenticator(), SoftwareAuthenticator()
+    path = tmp_path / "remote.json"
+    path.write_text(json.dumps({
+        "bind_host": "127.0.0.1", "staging_root": str(tmp_path), "ledger_path": str(tmp_path / "ledger"),
+        "presence": {"rp_id": "localhost", "origins": ["http://localhost:8443"]},
+        "actors": [{"actor_id": "owner", "credential_hash": "A" * 64, "projects": [PROJECT], "may_approve": True,
+                    "presence_credentials": [by_hand.descriptor()]}]}), encoding="utf-8")
+    actors = ActorsWithKeys(RemoteConfig.load(str(path)).registry, service.registry, "localhost")
+    service.confirm(service.waiting(hold(service, registered)), "tester")
+    assert len(ids(actors)) == 2
+    assert "No key counts now" in _reset(monkeypatch, service, path) and ids(actors) == set()
+    service.registry.path.write_text("{", encoding="utf-8")  # with it, the list of revoked keys is lost
+    _reset(monkeypatch, service, path)
+    assert ids(actors) == set()
+    path.write_text("{", encoding="utf-8")
+    said = _reset(monkeypatch, service, path)
+    assert "are not revoked" in said and "No key counts now" not in said
+
+
+ROW = {"actor_id": "owner", "credential_hash": "A" * 64, "projects": [], "presence_credentials": []}
+FILE = {"bind_host": "127.0.0.1", "staging_root": "s", "ledger_path": "l", "actors": [ROW]}
+DAMAGED: dict[str, object] = {
+    "a list": [], "null": None, "a number": 3, "a text": "x", "no actors": {**FILE, "actors": None}, "actors are a text": {**FILE, "actors": "x"},
+    "an actor is null": {**FILE, "actors": [None]}, "an actor is a list": {**FILE, "actors": [[]]}, "an empty actor": {**FILE, "actors": [{}]},
+    "no hash": {**FILE, "actors": [{key: value for key, value in ROW.items() if key != "credential_hash"}]},
+    "no id": {**FILE, "actors": [{key: value for key, value in ROW.items() if key != "actor_id"}]},
+    "projects are a number": {**FILE, "actors": [{**ROW, "projects": 1}]}, "keys are null": {**FILE, "actors": [{**ROW, "presence_credentials": None}]},
+    "a key is null": {**FILE, "actors": [{**ROW, "presence_credentials": [None]}]},
+    "a key is empty": {**FILE, "actors": [{**ROW, "presence_credentials": [{}]}]}, "presence is a list": {**FILE, "presence": [1]},
+    "a port is a text": {**FILE, "port": "x"}, "workspaces are a number": {**FILE, "project_workspaces": 7},
+    "raw: nothing": b"", "raw: cut": b'{"actors": [{"act', "raw: no text": b"\xff\xfe\x00\x80", "raw: too deep": b"[" * 200_000}
+
+
+@pytest.mark.parametrize("shape", [*DAMAGED, "a folder", "no file"])
+def test_reset_revokes_the_keys_whatever_is_wrong_with_the_remote_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shape: str) -> None:
+    service, registered, path = key_service(tmp_path / "id"), SoftwareAuthenticator(), tmp_path / "remote.json"
+    service.confirm(service.waiting(hold(service, registered)), "tester")
+    content = DAMAGED.get(shape)
+    if shape == "a folder":
+        path.mkdir()
+    elif shape != "no file":
+        path.write_bytes(content if isinstance(content, bytes) else json.dumps(content).encode())
+    said = _reset(monkeypatch, service, path)
+    assert "are not revoked" in said and str(path) in said.replace("\n", "") and "No key counts now" not in said
+    assert "does not start with this file" in said
+    assert [item.status for item in service.registry.load()] == ["REVOKED"]
+
+
+def test_reset_warns_when_the_console_starts_with_keys_that_it_cannot_revoke(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fails(*_: object) -> None:
+        raise ValueError("a text of the file")
+
+    service, path = key_service(tmp_path / "id"), tmp_path / "remote.json"
+    path.write_text(json.dumps({**FILE, "actors": []}), encoding="utf-8")
+    monkeypatch.setattr("pados.acceptance_keys.cli.revoked_records", fails)
+    said = _reset(monkeypatch, service, path)
+    assert "still count there" in said and "ValueError" in said and "a text of the file" not in said and "does not start" not in said
 
 
 def test_keys_of_localhost_count_only_in_the_listener_that_holds_the_name(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -206,6 +277,12 @@ def test_init_writes_a_configuration_that_the_server_accepts(owned: Settings, tm
     again = RemoteConfig.load(str(path))
     assert code == 0 and "Access code" not in output and again.port == 9001
     assert again.registry.authenticate("owner", access).actor.projects == {PROJECTS[0][0]}
+    # A new code only when it is asked for; the old one ends.
+    new = run("init", "--new-code")[1].split("Access code: ")[1].split()[0]
+    last = RemoteConfig.load(str(path)).registry
+    assert new != access and last.authenticate("owner", new).actor.may_approve
+    with pytest.raises(PermissionError):
+        last.authenticate("owner", access)
 
 
 def test_init_needs_a_person_and_a_known_project(owned: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

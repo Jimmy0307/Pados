@@ -33,6 +33,11 @@ def test_a_worker_sees_no_screen_no_window_and_no_clipboard_and_finds_no_way_bac
     assert [name for name, reached in json.loads(_run(TRIES)).items() if reached] == []
 
 
+def test_a_program_that_windows_can_not_load_shows_no_window() -> None:
+    """A window on a desktop that nobody sees would hold the run until its time is over."""
+    assert int(_run("import ctypes; print(ctypes.windll.kernel32.GetErrorMode())")) & 0x8003 == 0x8003
+
+
 def test_the_same_tries_succeed_outside() -> None:
     """Otherwise the test above would prove nothing. A computer without a person at it shows no screen to compare with."""
     found = json.loads(subprocess.run([sys.executable, "-c", TRIES], capture_output=True, check=True).stdout)

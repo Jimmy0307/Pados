@@ -1,0 +1,204 @@
+# PADOS on Windows: the setup program
+
+[繁體中文](WINDOWS_INSTALLER.zh-TW.md)
+
+One file installs PADOS for your own Windows account. You need no administrator rights, and no Node.js, Python or
+PostgreSQL. PADOS brings its own copies and does not touch the ones you may have.
+
+You need Windows 10 or 11 (64-bit) and about 1 GB of free space for the program, plus your data and 2 GB in reserve.
+
+## Install
+
+1. Get `PADOS-Setup-<version>-x64.exe` and the SHA-256 value published with it.
+2. **Check the file. It is not signed.** Windows shows "Windows protected your PC" (SmartScreen) with an unknown publisher,
+   because PADOS has no code-signing certificate yet. That message says nothing about the content; the SHA-256 does. Open
+   the Terminal app in the folder of the file and compare:
+
+   ```
+   certutil -hashfile PADOS-Setup-<version>-x64.exe SHA256
+   ```
+
+   If the value differs, delete the file. If it is the same, start the file and choose **More info**, then **Run anyway**.
+3. Follow the setup. It asks for the folder, and whether PADOS starts when you sign in to Windows (off unless you choose it).
+   Keep the proposed folder if you can. Outside your user profile the setup accepts only a new folder directly on a disk of
+   this computer, for example `D:\PADOS`, and only if no other account can exchange the folders above it.
+4. Leave **Start PADOS now** checked.
+
+On a computer that an organization manages, SmartScreen or another rule can forbid unsigned programs. Ask the people who
+manage it; do not go around the rule.
+
+**Start the setup program with a double click, not with "Run as administrator".** PADOS needs no administrator rights. If you did
+start it as administrator:
+
+- With your own account, PADOS is installed for that account, as usual, and later normal starts can use the same data. But the
+  PADOS that the setup starts at its end keeps administrator rights until it is stopped, and a normal program may not stop it.
+  It also reads no files and starts no MCP servers then: every import ends with `KNOWLEDGE_RUNS_AS_ADMINISTRATOR`. Restart Windows,
+  then start PADOS from the Start menu.
+- If Windows asked for the name and password of **another** account, PADOS was installed for that other account, and your Start menu
+  does not show it. Uninstall it there, and run the setup with a double click.
+- `FOLDER_OF_ADMINISTRATORS`: folders of an older version can be opened by administrators only.
+  To repair this, start PADOS once as administrator: right-click PADOS in the Start menu and choose “Run as administrator”, or run “pados up” in a terminal that you opened as administrator. Then restart Windows and start PADOS normally.
+  That start gives your account its right on the folders; the setup program alone does not.
+
+## First start
+
+A page opens in your browser and shows what happens. The first start takes one or two minutes: PADOS makes its private
+database, its passwords and its settings. Then the page changes to PADOS, and this browser is already connected (paired).
+There is no code to copy.
+
+PADOS makes its data folder itself. If the folder exists already and has files of something else, PADOS changes nothing and says
+`HOME_NOT_EMPTY`.
+
+The connection link works once and only for five minutes. For another browser on this computer, choose **PADOS** in the Start
+menu while that browser is your default browser, or open the **PADOS terminal** and run `pados device pair`.
+
+## Every day
+
+| Start menu | What it does |
+|---|---|
+| PADOS | starts PADOS if necessary and opens it |
+| PADOS status | says whether it runs, its address, version and data folder |
+| Stop PADOS | stops PADOS and its database. During an update, a backup or a command in a terminal it waits a moment and then refuses |
+| PADOS terminal | a window where the `pados` commands work, for example `pados doctor` |
+| Uninstall PADOS | see below |
+
+PADOS keeps running when you close the browser. It is reachable only from this computer.
+
+## A new version
+
+1. Start the new setup program. It stops PADOS, replaces the program and keeps your data.
+2. Choose **PADOS** in the Start menu. If the new version changes the format of your data, PADOS asks first. It then makes a
+   backup, reads it again to check it, changes the data and starts once as a test.
+3. If the migration or the test start fails, PADOS puts your data back from that backup and goes on with the version you had.
+   The page shows the code. This also holds when the update is killed or the power fails: the next start of PADOS first puts the
+   data back. Should that fail (`UPDATE_NOT_UNDONE`, for example with a full disk), PADOS does not start, keeps the backup and
+   tries again at the next start.
+
+To go back later, stop PADOS and run one of these in the PADOS terminal:
+
+```
+pados update --rollback
+pados update --rollback --with-backup
+```
+
+The second one is for an update that changed your data: it also takes the databases back to the backup of that update. What
+you added since is kept in databases with another name, but PADOS no longer shows it. The backups of updates are in
+`%LOCALAPPDATA%\PADOS\backups`. PADOS does not delete them; delete old ones yourself when you need the space.
+
+## Backup and restore
+
+Stop PADOS, then in the PADOS terminal:
+
+```
+pados backup --to D:\Backups\pados-2026-12-24 --encrypt
+pados restore --from D:\Backups\pados-2026-12-24 --activate
+pados restore --switch-back
+```
+
+`restore --activate` puts the backup into new databases and a new folder, then uses those. Nothing you have now is deleted, and
+`--switch-back` returns to it. After several restores, `--switch-back --original` returns to what you used before the first one. If
+that data has the format of an older version, PADOS asks at the next start before it converts it, and makes a backup first. More: [Backup and restore](../operations/BACKUP_RESTORE.md).
+
+## Keys and passwords
+
+The password of the private database, the control token and the keys that you store are in the Windows Credential Manager
+(Control Panel, Credential Manager, Windows Credentials), under names that begin with `PADOS/`. They are encrypted for your
+account. A program that runs under your account can read them, as with every program that uses this store.
+
+```
+pados provider-key set OPENAI_API_KEY --for https://api.openai.com    asks for the key twice; it is not shown
+pados provider-key list                                               names, addresses and times only
+pados provider-key delete OPENAI_API_KEY
+pados secret rotate database                                          a new password for the private database
+pados secret rotate control-token                                     a new control token
+```
+
+A key goes only to the address you saved it for. An environment variable with the same name still comes first. The keys belong to this
+installation: they go when you uninstall PADOS and choose to delete the data, and stay when you keep the data. More:
+[OS_KEY_STORE.md](../security/OS_KEY_STORE.md).
+
+## Approve results with this computer's Windows Hello
+
+Accepting a result needs a security key: Windows Hello, a passkey or a USB key. Register it on the page **This browser & devices**. The
+page shows a check code. For the first key, open the PADOS terminal, run `pados key confirm` and type that code. A web page alone can
+never give the first key; that is on purpose. Later keys are approved with a key you have. `pados key list`, `pados key revoke` and
+`pados key reset` manage the keys. More: [ACCEPTANCE_KEYS.md](../identity/ACCEPTANCE_KEYS.md).
+
+PADOS opens at `http://localhost:<port>`, because browsers give no key to an address that is a number. If another program uses that name
+on the port, PADOS opens at `http://127.0.0.1:<port>`: everything works there, except keys.
+
+## Uninstall
+
+Use **Uninstall PADOS**, or the list of installed apps in Windows. Your data stays in `%LOCALAPPDATA%\PADOS`, and a later
+installation uses it again. The uninstaller deletes your data only if you check the box for it and confirm a second question.
+It then deletes what PADOS itself makes in the data folder, including the backups of updates and the records of the development factory, and the keys and passwords that this installation saved in Windows. Your own files in that folder stay,
+and so do backups in other folders and the folder `models`: local AI models, also the one for search by meaning. To remove that
+one, run `pados model embedding remove` before you uninstall, or delete the folder afterwards.
+
+The uninstaller keeps the data and says so, even if you checked the box, when another PADOS installation of your account uses the
+same data, when PADOS did not make the data folder itself (for example an earlier npm installation), or when the program is damaged.
+
+## Damaged program files
+
+Every start first compares all program files with the list that the build made (size and SHA-256; this takes about a second). When a
+file is missing or was changed, for example by a full disk, a disk error or a virus scanner, nothing starts. PADOS names the file and
+says what to do. The reason is also in `pados-start.log` in the program folder.
+
+- **Stop:** `Stop PADOS` and `pados down` also stop a damaged PADOS that is still running, and tell you which file is damaged.
+- **Repair:** run the setup program again. It stops PADOS, copies all files, checks every one, and only then replaces the program. Your data is
+  not touched. You can also uninstall a damaged installation directly.
+- PADOS runs from a copy of the program in its data folder. If a file of that copy is damaged, the next command replaces the copy.
+- If the damaged file is `PADOS.exe` or `pados-run.exe` itself, Windows cannot start the check and shows a message of its own. The
+  repair is the same.
+- **You replaced a library on purpose** (the licenses of psycopg, libintl and libiconv allow it): the check refuses it until you
+  accept the file. In a terminal: `"<program folder>\package\runtime\python\python.exe" -I -B -m pados.install.program_files "<file>"`
+
+## Folders
+
+A folder name can have letters of any language on a disk with short names; drive C: usually has them. Where the database could not read the
+name, the setup says so before it changes anything. Then choose a name in English letters.
+
+Names with blanks and Chinese characters work. Windows limits the length of a path to 259 characters. PADOS adds up to about 140 of
+them itself, so the program folder and the data folder may have only a little more than 100 each. The setup says the exact limit and
+refuses a longer path before it copies anything.
+
+## The portable ZIP
+
+`PADOS-<version>-windows-x64.zip` holds the same files. Unpack it into a folder of your user profile (other
+accounts of the computer can often change files elsewhere) and start `PADOS.exe`. Stop with
+`Stop PADOS.cmd`. To repair damaged files, unpack the ZIP into a new folder. It makes no entry in the Start menu or the list of programs. Your data is also in `%LOCALAPPDATA%\PADOS`, so
+do not run it next to an installed PADOS.
+
+## Without questions
+
+```
+PADOS-Setup-<version>-x64.exe /S [/AUTOSTART=yes] [/HOME=data folder] [/D=program folder]
+"<program folder>\uninstall.exe" /S [/DELETEDATA=yes]
+```
+
+`/D` must be last and takes no quotation marks. The setup returns 0 when it is done and 2 when it refused; then the version you
+had is still there. The uninstaller returns 2, too, when a part of the program could not be deleted: close the program that uses it and
+run it again. 2 also stands for a second setup on the same folder, and a file that did not arrive correctly. The unfinished copy
+then stays in a folder `new-<8 characters>` in the program folder (up to about 320 MB, one for each setup version that failed). The same
+setup uses it again. What an interrupted deletion left of an earlier version is in `node.old`, `cli.old`, `package.old`, `postgres.old`
+or `old-<8 characters>`. PADOS never uses these folders, and neither the setup nor the uninstaller deletes them; both name them with
+their size at the end and in the log. **You may delete them by hand.** Neither program
+shows a window with `/S`; the reason of a refusal is at the end of `%TEMP%\PADOS-setup.log`. The uninstaller returns 3 when it removed the program but kept data that it was told to delete, also when
+only files stay in the data folder that PADOS did not make, or models; the message names them.
+When 2 and 3 are both true, it returns 2, and the log also says that the data was kept. With `/DELETEDATA=yes` the data goes first. If a
+file of the program then stays, the message says that the data has already been deleted, and the second run needs no such option. If only a
+part of the data could be deleted, the program stays, the answer is 2, and the message names the data folder: run it again with the option.
+If the data folder cannot be reached (its disk or network share is missing), nothing of it is deleted: the program goes, the answer is 3,
+and the log says where the data was. If only the folder is missing, for example because you renamed it, nothing is deleted either and the answer is 3. The log then
+says how to remove the passwords and keys that PADOS saved in Windows for this folder.
+
+`PADOS.exe` and `pados-run.exe` pass on the exit code of the command, or return 40 (a file is damaged), 41 (a program could not run or
+crashed), 42 (no answer in time; its processes were ended), 43 (a setup works on this folder, or `setup.switch` in it is held by another program; the message says which), 44 (path too long), 45 (wrong use), 49 (only for the setup: PostgreSQL cannot read the name of the folder) or
+48 (PADOS is damaged and could not be stopped completely; the message names what still runs). While an update, a backup or a restore is at
+work, a damaged PADOS is not stopped: the exit code is 4, or 1 for `pados down`.
+`PADOS.exe` with `--quiet` shows no window; `pados-run.exe` never shows one.
+
+Use a disk with NTFS, as Windows itself does. On FAT32 or exFAT an upgrade that loses power can leave PADOS without its start program;
+run the setup again to repair it.
+
+If something does not work: [Troubleshooting](TROUBLESHOOTING.md).

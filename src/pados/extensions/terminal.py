@@ -13,15 +13,20 @@ import typer
 from pados.config import get_settings
 from pados.control.service import append_sync_event
 from pados.db.engine import session_scope
-from pados.extensions.store import ExtensionError
+from pados.extensions.store import RUNS_AS_ADMINISTRATOR, ExtensionError
 from pados.extensions.text import visible
 from pados.identity.person import NotConfirmed, confirmed
 
 JsonOption = Annotated[bool, typer.Option("--json", help="Print one JSON document.")]
 
 
+_ADVICE = {RUNS_AS_ADMINISTRATOR: "PADOS runs as administrator. End it and start it normally.\nPADOS 正以系統管理員身分執行。請結束它，再以一般方式啟動。"}
+
+
 def fail(code: str) -> NoReturn:
     typer.echo(code, err=True)
+    if code in _ADVICE:
+        typer.echo(_ADVICE[code], err=True)
     raise typer.Exit(code=1)
 
 

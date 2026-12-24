@@ -1,0 +1,295 @@
+# P0: "pythonw.exe - Bad Image", 0xc000007b, in the Windows setup acceptance (2026-12-24)
+
+Status: cause proved, changed. **The full acceptance is open**: the runs that passed all steps (18b2b2d, 9bb6455) were of commits
+that were changed after a review and the hosted run. It stays open until a passing run of the accepted commit is in the table "The complete acceptance runs". The run on a
+second, clean Windows is open, too.
+
+## What happened
+
+During an acceptance run of the setup program, Windows showed this window and waited for a click:
+
+> pythonw.exe - Bad Image: ...\package\runtime\python\python312.dll is either not designed to run on Windows or it contains an error.
+> Error status 0xc000007b.
+
+The setup (and once the uninstaller) waited behind the window without a limit. A person had to choose OK, several times (events
+"Application Popup" 26). The run was the step "a damaged program is repaired, never while it runs" of
+`packages/installer/acceptance/hard_cases.py`.
+
+## The file was damaged on purpose
+
+The test cuts `python312.dll` to 1,000 bytes to see whether the setup repairs it. The released file is good: an audit of its own compared
+all 61 native files of the runtime with the official archive of python-build-standalone (release 20261003, CPython 3.12.15, SHA-256
+`6fba7f2ae506facf41d457ea8293c7497910a675c69a4e954875169410a50402`). All are x64, whole and equal, also in the installed copy. So this was
+not a wrong Python, a mix of 32 and 64 bit, or a damaged package.
+
+The defects are in what PADOS did with a damaged file. A full disk, a disk error or a virus scanner can damage a file as well.
+
+## Real defects
+
+| # | Defect | Effect |
+|---|---|---|
+| 1 | The setup, the uninstaller and the shortcuts started Python without a look at the files | Windows' own message, in the words of Windows, with no way to repair |
+| 2 | The setup tried to switch that window off in a way that has no effect (below) | a silent setup waits for a click |
+| 3 | The setup waited for its children without a limit | it can hang for ever |
+| 4 | New files were copied over the place of the old ones and not checked | a half copy could be started; two setups could mix |
+| 5 | The test had no guard for windows and no limit | a click by a person let it pass |
+| 6 | `greenlet` needs `msvcp140.dll`, which the package did not have. The build took every DLL in System32 of the build computer for a part of Windows | on a clean Windows this module does not load; the optional search engine needs the DLL, too |
+
+## Cause of defect 2
+
+`pados.nsi` called `SetErrorMode(0x8003)`. A child inherits that mode, **unless** it is started with `CREATE_DEFAULT_ERROR_MODE`. The
+commands `Exec` and `ExecWait` of NSIS 3.12 always set this flag (`Source/exehead/util.c`, `myCreateProcess`). Reproduction with a cut DLL
+and the same parent mode:
+
+| Start | Window of Windows | Result |
+|---|---|---|
+| `CreateProcess` without the flag | none | ends at once with 0xc000007b |
+| `CreateProcess` with `CREATE_DEFAULT_ERROR_MODE` | yes (event 26) | hangs |
+| NSIS `ExecWait` | yes (event 26) | hangs |
+| `CreateProcess` without the flag, again | none | ends at once with 0xc000007b |
+
+## Why the earlier statement was wrong
+
+The report of the review before this said that the setup repairs a damaged installation "unattended". The run had passed, but only because
+somebody had closed the windows. The evidence held exit codes, not the time waited or the windows. The statement is withdrawn. It is
+true only since the guard below watches every step.
+
+## Fix
+
+1. **Check before every start.** `PADOS.exe` and `pados-run.exe` are small C programs that need only Windows. They compare presence, size,
+   SHA-256 and machine type of every file with the list of the build and look for the Windows DLLs that the programs name. Only then
+   Python or Node.js starts, without the flag above, in a job object with a time limit. A program or library in the folder that is not in
+   the list is refused, too: Windows would load a `version.dll` beside `python.exe` before its own. Every door uses them: setup, uninstaller, Start menu,
+   sign-in, `pados.cmd`, the ZIP. No cache, so every change is noticed.
+2. **The setup checks first and replaces after that.** It copies into a new folder, checks it, moves the old folders aside and the new ones
+   in, and goes back if that fails. A lock refuses a second setup.
+3. **Copies.** The command line checks the runtime in the data folder and makes a damaged copy again. The development factory does the same
+   with its copy of Python.
+4. **Limits.** Every wait on a child in the setup, the start programs, the launcher and the command line has a limit and ends only its own
+   processes. A command that a person types in the terminal has none.
+5. **Build.** Every import (also delay-load) must be in the package or on an explicit list of DLLs that every Windows 10 and 11 x64 has.
+   `msvcp140.dll` now comes from the pinned Visual C++ runtime component. Digests are compared from the archives to the installed folder.
+6. **Tests.** A guard watches the event log and the windows of its own processes; one error window fails the run and names the file.
+
+## Findings of the trial runs after the fix
+
+**Correction.** An earlier version of this document said here that the acceptance "failed four times before it passed". That was wrong.
+Until the correction was written, no run of the acceptance with the new damage steps had passed as a whole; see
+[the runs](#the-complete-acceptance-runs). The four trials below ended at the failures that the table names. What was changed after
+each, and why no change is a loosening:
+
+| Trial | Failure | Change |
+|---|---|---|
+| 1 | Two test modules of `greenlet` did not import: they need `objgraph`, a test tool that is not shipped | These two native files are loaded directly, without the package of tests around them. Before, all other native files were imported and these two were a failure; now all of them, these two included, must load |
+| 2 | `AudioDevProps2.dll` was loaded in Python from a folder that is neither of PADOS nor of Windows. It belongs to A-Volute Nahimic, the sound driver of this computer, which puts it into nearly every process (browsers, terminals, Explorer) | A foreign DLL passes only if **both** hold: no native file of PADOS has or names a file of that name, and a process that is not of PADOS has the very same file loaded at that moment. Its name is written into the evidence. Every other foreign DLL fails; tests cover both sides (`test_loaded_modules.py`) |
+| 3 | `msvcp_win.dll` in System32 was taken for the Visual C++ redistributable, because the rule looked for names that begin with `msvcp` | The rule now names the redistributable files (`msvcp1..`, `vcruntime1..`, `concrt1..`, `vcomp1..`, `vccorlib1..`, `mfc1..`, `python3..`) and leaves out names that end in `_win.dll`, which are parts of every Windows. `msvcp140.dll` from System32 still fails; a test covers it |
+| 4 | After a damaged program was uninstalled, the setup refused to install again: the uninstaller file was still in the folder | A defect of the product, not of the test: the setup now accepts a folder that holds only what a PADOS setup or uninstaller left. A folder with any other file is refused as before; tests cover both |
+
+One more failure was seen once and could not be repeated: a setup refused to work a moment after an uninstallation (one setup in one
+test run; then 60 of 60 and four more test runs without it). A silent refusal gave no reason at that time. The review below found that the uninstaller did not report a file that it could not delete, and that a refusal did not name the
+foreign file. Both are fixed. But tests that hold `setup.lock`, `pados.ico` or `install.txt` for two seconds pass on the old build as well,
+so they do not reproduce the refusal. The second review found the best candidate (N2 below): one way out of the setup wrote no reason,
+and it was taken whenever Windows did not answer which programs run. A test that makes this answer fail reproduces such a refusal. **It
+is not proved that this is what happened that one time**, because nothing was written down then.
+
+## What the independent review of bbab76a found
+
+The first build that had all of the above (commit bbab76a) was reviewed and refused. The check itself held; the exchange of the folders,
+the stopping of a damaged installation and the CI job did not. The acceptance run on that build failed, too (last row).
+
+| Finding | What was wrong | What it is now |
+|---|---|---|
+| H1 | After a failed exchange of the folders, every folder `<name>.old` went back into place, also the half-deleted rest of an earlier upgrade. It could replace a program that worked | `launcher/switch.c` does the exchange by renaming only. `setup.pending` names what this very exchange moves; older leftovers are put aside first. A kill after each single step, forth and back, and a held file in each part leave a complete version that starts. A person who starts PADOS after a killed setup gets the version before without another setup |
+| H2 | With one changed file, a PADOS that was running could be stopped by nobody: every way to stop led through the check. So it could be neither repaired nor removed. **The acceptance test hid this: it wrote the good file back before it stopped PADOS** | `launcher/halt.c` stops it without Python, Node.js or `pg_ctl`: the server is asked to end, other programs of this installation are ended, and the database gets the usual signal for an orderly shutdown. It works from the Start menu, the terminal, the setup and the uninstaller. The test leaves the file damaged until the setup repairs it |
+| H3 | On a clean CI computer NSIS was not there yet, so all tests of the setup were skipped, and the job stayed green | The tools are fetched first; `required_tests.py` fails the job when one of these tests was skipped or a file had none |
+| M1 | A left `setup.lock` stopped the next setup; failed deletions of the uninstaller were ignored | Both are handled; the uninstaller tries again, names what stayed, returns 2 and can be repeated. A later test run showed the same for an entry of the Start menu that was held; it is in the same loop now |
+| M2 | `pados down` said "stopped" and left the database running when the runtime was damaged | It stops the database by itself, or says that it still runs |
+| M3 | The second foreign library of the same name was not put aside, and nobody checked the folder after the exchange | Each gets a name of its own; the folder is checked in its place, and a bad result takes the exchange back |
+| M4 | The guard looked only for error windows that name the folder of the test. The window for a missing DLL names only the program | Such a window counts when the test had just started a program of that name which never got to work. Other runs are told apart by their folder, or because no such program was started here (`acceptance/popup_events.py`). One test shows a real window |
+| M5 | The evidence was not kept when the acceptance failed | It is written after every step and always uploaded |
+| M6 | Deleting an old folder went through a junction in it and deleted the files behind it | `launcher/links.c` takes away links first; if that fails, nothing is deleted |
+| Low | Search order for DLLs in the start program; an error while reading a folder counted as "nothing found"; the check had no limit; scripts (`.pth`, `.py`) beside Python were not looked at; new files were not written out before the old ones went; the limit of a start could end a healthy server | All changed, each with a test except the first two and the writing-out |
+| Own acceptance | A start that was ended at its limit was reported as ended while a `python.exe` of it still ran | See below |
+
+30 of the new tests fail on bbab76a and 4 end in an error there, because the file that they test did not exist. Tests that also pass there
+are the ones that hold a file for a moment (above), and checks of behaviour that was right before.
+
+### The process that was still there after the limit
+
+Two explanations were possible: the process was started outside the job, or the job had ended it and Windows was not done yet. The exit
+code tells them apart, because a job gives its own code (42) to every member that it ends. In 36 starts of the build bbab76a that were
+ended after 1 to 3 seconds, all 124 processes ended with 42. So none was outside the job. The child is also put into the job before
+its first instruction. In two of the 36 a process (`node.exe`;
+`python.exe` in the acceptance) was still there when the start program came back: it had waited for its own child only.
+
+A first fix waited until the job counted no more members. The test `test_the_limit_ends_the_whole_job_before_it_is_reported` showed that
+this is not enough: the job no longer counts a process that Windows is still taking away. Now the job takes no new member, the start
+program holds a handle of each one, ends the job and waits for every handle. The test uses a grandchild whose end takes long; it fails
+on bbab76a and with the first fix.
+
+## What the second independent review found (8324c50)
+
+It closed all points above and found a new one of high weight. All of this is changed. 23 of the new test cases fail on 8324c50. These pass
+there, too: the one that kills the real setup and lets a start and a second setup work (the same with the start program alone fails, so
+the defect needs the right moment), the one for 6 (the log was right, only the window was wrong; the script is checked instead) and the
+one for 7.
+
+| Finding | What was wrong | What it is now |
+|---|---|---|
+| N1 | Only the setup itself held a lock. When only the setup was killed, the program that it had started went on moving folders, while a start or a second setup moved them back: a mixture of two versions, without a note that something is unfinished. The older test killed both programs, so it could not see this | Whoever moves folders holds `setup.switch` open (`launcher/locks.c`). Others wait up to 30 seconds, then refuse with a reason and change nothing. A move whose setup has ended does not begin. Tests kill only the setup and let a start and a second setup work at the same time |
+| N2 | One silent way out: "still running" was also assumed when `guard.ps1` gave no answer, for example because one unrelated process could not be read | One such process no longer ends the guard; without an answer it is asked once more; its answer is in the log. A test reads the script: no way out without a line in the log |
+| 1 | A `setup.pending` that could not be deleted was ignored, and the next start took a successful setup back | The setup tries for 10 seconds, then restores the version before and says so |
+| 2 | Stopping a damaged PADOS ended an update, a backup or a restore that was at work | It takes the lock that these commands take, and answers `PADOS_BUSY` |
+| 3 | `pados --json down` did not stop a damaged PADOS | It does. (An undamaged PADOS does not accept an option before the command, and says so) |
+| 4 | A program that may not be ended (started as administrator) was left out, and the answer was "stopped" | The answer is 48 and names the program |
+| 5 | `install.txt` was written in place. Cut short, it named no data folder, and PADOS started with the usual one | It is replaced in one step and has a last line `complete=yes`. Without that line nothing starts; the setup takes the data folder from the registry, or asks for it |
+| 6 | The message about too long a data path showed the size of a leftover folder | The text is made first |
+| 7 | On a disk without hard links (FAT32, exFAT) `PADOS.exe` is away for a moment during an upgrade | Stated in the guide; the setup repairs it. Tested by taking the hard link out of the program, not on such a disk |
+| 8 | Unpacking into an unfinished copy went through a junction in it | Links in that folder are taken away first |
+| 9 | CI did not keep the logs of a failed acceptance | It uploads them, with the log of the setup |
+
+The acceptance run of 8324c50 itself failed at the first start. The product had worked; the test program had not: two of its threads
+shared the answers of `psutil.process_iter`. `acceptance/processes.py` asks each process itself.
+
+## What the third independent review found (52b325d)
+
+It closed the points above and named four smaller ones. All are changed, each with a test that fails without the change.
+
+| What was wrong | What it is now |
+|---|---|
+| A `setup.switch` that is a folder, read-only, or held by another program led to "a setup is at work" after 30 seconds, each time, and PADOS could not even be stopped | A read-only file is taken as the lock. A folder of that name cannot be a lock: PADOS starts and stops as usual, and only what must move folders is refused, at once. When the file is held, the message names it, and stopping works without it. The setup and the uninstaller name the file, too, instead of "another setup". The same is true for `setup.lock` |
+| Stopping a damaged PADOS did not ask for `state\data-work.lock`, which is all that a backup has when it was started from the pages | It takes that lock, too, and answers `PADOS_BUSY` when it stays taken for 30 seconds |
+| When the acceptance reached the time limit of its CI step, its logs were lost | `run.py --limit MINUTES` keeps the logs, the evidence and the place where it was, and ends by itself. CI: 80 minutes in a step of 90 |
+| A start that was comparing files when a setup began and was killed could report damage that was none | Damage counts when it is found twice, and each time the locks and `setup.pending` are looked at first |
+
+## The complete acceptance runs
+
+| Commit | Result | Cause |
+|---|---|---|
+| bbab76a | failed at step 12 | product: a process was still there after the limit (above) |
+| 8324c50 | failed at step 6 | test program: two threads shared the answers of `psutil` (above) |
+| 639fb3a | failed at step 1 | test program: it had the names of the newest migrations fixed. It now reads them from the package |
+| 26be59d | failed at step 18 of 24 | test program: "every kind of damage through every door" stops PADOS and left it stopped, and the next step asked the server |
+| 18b2b2d | 24 of 24 passed | not the accepted commit: a review found two errors in it that no step looked at (below) |
+| 9bb6455, first run | failed at step 24 | tests of another agent wrote into the data folder of this account's own PADOS during the run. The comparison was right |
+| 9bb6455, second run | 24 of 24 passed | nothing else at work; 2,175.5 s |
+| 9bb6455, three at once, first attempt | one passed, two refused at step 3 | the folder names of the two runs gave data folders of 112 and 104 characters. The setup allows 99 and said so before it wrote anything |
+| 9bb6455, two more beside the one that passed | 24 of 24 passed, both | the three overlapped but did not start together, so they are no proof of "three at once" |
+
+So the steps after "every kind of damage through every door" had never run in this order, and everything that was said about them before
+rested on the single tests of `tests/release_supply_chain`, not on the acceptance. These steps are: damage in the copy in the data folder,
+damage at upgrade and uninstallation, two installations with the same data, uninstallation with and without the data, the portable ZIP,
+and the comparison of the rest of the computer. Trials of them found an error in PADOS and one more in the test program. PADOS: the
+uninstaller of a second installation with the same data kept the data, as it should, but did not stop PADOS before, and then refused to
+remove the program because it ran. Nothing was lost; now it stops PADOS first. Test program: to show that the copy in the data
+folder is repaired, it used `pados status`. That command starts no Python when PADOS is stopped, so it needs and repairs nothing. The step
+now uses a command that does, and a normal start.
+
+## What the first hosted Windows run found (639fb3a)
+
+| Failure | Cause | What it is now |
+|---|---|---|
+| Three tests of the time limit got no answer from the stand-in program | Not the speed of the computer. The stand-in asked for its own path in the code page of Windows. The hosted Windows has a Western one, which does not know the Chinese name of the test folder, so its child was never started. A name outside the code page gives the same failure here with a limit of 2 and of 20 seconds | The stand-in uses UTF-16. The test folders have a name that no code page knows as a whole. The limit in these tests grows until the stand-in has answered |
+| Two tests of a program that may not be ended: it was ended | Probably the privilege `SeDebugPrivilege`, which is on in every program of an administrator account without UAC. With it Windows opens every program. The account here does not have it, so this is not proved | The test starts PADOS without this privilege on every computer |
+
+**The run of c41d1d6** proved these five tests on the hosted Windows and found one more error, in PADOS: the uninstaller answered 0 while
+`install.txt` stayed. Another program held the file for two seconds. The folders and the files of the program were deleted in a loop that
+waits and checks, but `install.txt`, `install.txt.new`, `pados-start.log`, `uninstall.exe` and the entry for the start of Windows were
+deleted once, after it, and nobody looked at the result. On the computer here the file was probably free again by then. Now all of them are
+waited for and checked. `install.txt` and `uninstall.exe` go together or not at all, because `uninstall.exe` does not start without the
+record. When a file stays, the message and the log name it, the answer is 2, the entry in the list of programs stays, and a second start
+finishes. Two files need no second start: `setup.lock` belongs to the running uninstaller and goes with it, and `uninstall.exe` stays when
+a script starts it with `_?=`, for a program cannot delete its own file. The tests hold each file until everything else is gone, so they do
+not depend on the speed of a computer; with the uninstaller before, they fail here, too.
+
+The start programs have UTF-16 paths everywhere. PostgreSQL does not: it reads its paths in the code page. PADOS gives it the short name of
+such a folder, but not every disk makes short names. The setup now asks this before it writes anything (`launcher/names.c`) and refuses
+such a folder in words. Trials in a folder with Thai and Korean letters also showed that PostgreSQL is then listed by its short path. The
+setup and "stop" understood that, except for a program that runs with other rights; this is changed (`launcher/halt.c`), and the
+acceptance test compares long paths, too. The same trials found that an update failed in such a folder with `UPDATE_BACKUP_FAILED`: `pg_dump`
+got the path of the backup file and could not open it. Nothing was changed by that update. The dump now goes through a pipe. The limit of a command begins when its program starts; the check of the files before it has a limit of its own.
+
+**Started as administrator**, the setup, the uninstaller and "stop" can end programs that the normal account may not end. PADOS never
+switches on a privilege; it has those of the program that started it. It ends only programs with a name of PADOS that run from this very
+program folder, or from the runtime in its data folder. This is intended: a person with these rights asked to stop this installation, and a
+part of it that goes on running could damage the exchange of the files.
+
+## What the review of 18b2b2d found
+
+| What was wrong | What it is now |
+|---|---|
+| The uninstaller deletes the data first when that is chosen. If a file of the program then stayed, it said "Your data is not affected". The second start found the program damaged, said that the data is kept, and answered 3. The data was gone | `config\pados.env` is the first file that a deletion takes. Whether it is there says if a deletion has begun, also after a crash. The result (`all` or `part`) is kept in the entry of the list of programs, and every message uses it (`packages/installer/removal.nsh`) |
+| "Data kept" was only in a window, and 2 hid 3 | It is in the log in every case |
+| A deletion that ended half way was called "PADOS could not be stopped" | It says that a part is deleted and where the rest is; the program stays for a second try |
+| `pados key reset` crashed on some damaged forms of `remote.json` and then revoked nothing | Whatever is wrong with that file, the keys of the key file are revoked, and the text says that those of `remote.json` are not |
+| `<file>.old` was neither waited for nor known to the next setup, which then refused the folder | Both |
+| The entry for the start of Windows was deleted by its name, and also when the uninstaller then refused | Only when it starts this program, and after everything else |
+
+The acceptance step "uninstall with the data" now holds a file of the program while the real data with its database is deleted, reads the
+message, and starts the uninstaller a second time.
+
+## What the review of 9bb6455 found
+
+| What was wrong | What it is now |
+|---|---|
+| The result of a deletion was written only after it. An uninstaller that was killed in between left no word, and the next one said that the data is not affected | "part" is written before the deletion begins and is on the disk by then |
+| A data folder that could not be reached (disk or share missing) counted as deleted | `delete-data` answers `NOT_REACHABLE` (5). The program goes, the answer is 3, and the message says where the data was. A folder that is only missing is called missing, never deleted |
+| An empty data folder left the credentials of the installation in Windows | They go, when no other installation uses that folder. A missing folder may have been moved: its credentials stay, the answer is 6 (`NOT_FOUND`), and the uninstaller says how to remove them |
+| "The rest is still in the folder" was also said when the folder was gone, or when there was data again | It looks at both |
+| A part of the data that another installation uses, or that cannot be reached, led to "choose to delete it again" for ever | The program goes and the message says what stays |
+| A start entry that cannot be read stayed without a word | It is named |
+
+## What the hosted run of 9bb6455 found
+
+The hosted runner works with an elevated administrator. There 18 tests of the private PostgreSQL failed: `initdb` could not read the file
+with its first key. Since 3.12.4 Python writes an access list for mode `0o700` that names SYSTEM, the administrators and the owner. What an
+elevated program makes can belong to the group of administrators, and `initdb` gives up that group first. The cause was proven on the
+hosted runner by the coordinator, with folders of the three kinds.
+
+- `pados.identity.private_folders` makes these folders now, with a right for the SID of the account. A test refuses mode `0o700` elsewhere.
+- What an earlier elevated run left is repaired by one start of PADOS as administrator, from the Start menu or with `pados up`. A review of
+  7e65fcb found that the first version advised the setup program for this, and that nothing but `pados init` made the repair. The tests go
+  the advised way now, from the refusal to a start that works (`tests/install/test_closed_folders.py`).
+- The folder of a new cluster and its key file name the account (and SYSTEM) themselves and need nothing from the folder above.
+- `packages/cli/lib/home.js` gives the data folder to the SID, not to a name that `icacls` may not find.
+- Not shown on this computer: everything that needs an elevated process. `tests/install/test_folders_of_administrators.py` has these tests.
+  They run in the step "Tests of the start programs and of the setup" of `packaging.yml`, which fails when one is skipped.
+- The tests with the private PostgreSQL run there under the standard account, like the acceptance, and are counted. As an administrator
+  PADOS makes and uses its database, but PostgreSQL then renews no lost password. The answer is `POSTGRES_NEEDS_NORMAL_RIGHTS`, and nothing changes.
+- PostgreSQL also cannot read its own programs in a folder that only administrators can open. What the setup makes gets its rights from the
+  folder above, so this needs a program folder that was put into such a folder. The failure now names the exit code of `initdb`.
+- Trial 51646340790 on the hosted Windows (73fe51c with one changed line in `hosted_run.ps1`) passed 5 elevated tests and 35 tests with the
+  private PostgreSQL under the standard account, none skipped. It settles why `initdb` had failed there in a folder named
+  "with space 使用者": the test had put the programs into a folder of pytest that only the administrators could open. The same letters in
+  the path work on that English Windows, for an administrator and for a standard account. No fault of PADOS. This was a trial: the run of
+  the final commit must repeat it.
+
+The acceptance itself could not run there under the account of the runner either, for reasons that are no faults of PADOS: the setup refuses
+a folder that other accounts can change (`D:\a`), and a process with administrator rights reads no files on purpose. The workflow now makes
+a standard account and runs it there (`hosted_as_standard_account.ps1`). PADOS did not say why an import failed for an administrator; now it
+does (`KNOWLEDGE_RUNS_AS_ADMINISTRATOR`, `MCP_RUNS_AS_ADMINISTRATOR`, `pados doctor`).
+
+A window of our own test reached the user of the computer: "python.exe - System Error ... part.dll was not found". The test makes it
+on purpose, to show that the guard finds it. But Windows leaves such a window on the screen when its program has ended, until somebody
+closes it, and the guard ended only the program. Now the guard closes the window, too, about 1.5 seconds after it appeared (8 of 8 trials),
+and the missing file is called `PADOS-TEST-harmless-this-window-closes-by-itself.dll`. A desktop of its own does not hide the window:
+Windows shows it on the one of the person.
+
+## Limits that stay
+
+- The portable version has no setup. In a folder that PostgreSQL cannot read, its first start stops with `POSTGRES_PATH_NOT_SUPPORTED`.
+
+- If `PADOS.exe` or `pados-run.exe` itself is damaged, Windows shows its own message when a person starts it: no program can check itself
+  before it runs. The setup and the uninstaller have a copy of their own and are not affected.
+- The list finds damage. It is no protection against a program that runs under the same account and can rewrite the list.
+- The programs are not signed.
+- A copy that failed or was killed stays in `new-<build>` in the program folder. The same setup uses it again; it is not deleted by another
+  setup or by the uninstaller. The same is true for `old-<number>`: the rest of an earlier version that could not be deleted.
+- While an old and a new folder change their names, a power failure leaves a mixture. It is never started: the next start or setup first
+  puts the version before back.
+- A hard link that somebody puts into an unfinished copy of a setup is not looked for; the setup would write into the linked file. Only a
+  program of the same account can make one.
+
+## Proof
+
+None yet for the accepted commit. The hashes and the result of every step are entered here from its complete run.

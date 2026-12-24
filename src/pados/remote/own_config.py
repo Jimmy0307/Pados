@@ -22,6 +22,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from pados.acceptance_keys.service import OWNER
 from pados.config import Settings, lane_settings
 from pados.control.security import token_hash
+from pados.identity.private_folders import make_private_folder
 from pados.identity.store import replace_private_bytes
 from pados.remote.config import RemoteConfig
 from pados.remote.deployment import classify_bind_address
@@ -145,5 +146,5 @@ def document_for(directory: Path, before: Mapping[str, Any] | None, place: Place
 
 
 def write_document(path: Path, document: Mapping[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    make_private_folder(path.parent, parents=True, exist_ok=True)
     replace_private_bytes(path, (json.dumps(document, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))

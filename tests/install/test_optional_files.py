@@ -119,6 +119,7 @@ def test_every_place_that_asks_for_the_folder_of_an_installation_is_known() -> N
     assert {path.relative_to(source).as_posix() for path in source.rglob("*.py") if words.search(path.read_text(encoding="utf-8"))} == {
         "install/home.py",  # the rule itself
         "install/cli.py", "install/backup_cli.py", "install/envfile.py",  # commands whose object is an installation
+        "install/desktop.py", "install/data_work.py",  # the launcher of an installation, and its work on its own databases
         "identity/cli.py",  # reads the control token of an installation when the checkout has none; writes nothing
         "packs/document_intelligence/local_models.py",  # reads the owner's own models; writes nothing
         "execution/app_container.py", "execution/container_leftovers.py", "dev_factory/sandbox/windows.py",  # the folders of Windows for a container

@@ -7,10 +7,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline/promises');
 const { PadosError } = require('../errors');
-const { ensureLayout, layout } = require('../home');
+const { claimHome, ensureLayout, layout } = require('../home');
+const { withLifecycle } = require('../lifecycle-lock');
+const { openFolders } = require('../private-folders');
+const recovery = require('../recovery');
 const { resolveRuntimePackage } = require('../platform');
-const { activeRuntime, installRuntime, readCurrent, runPython, runtimeAt, writeCurrent } = require('../runtime');
+const { activeRuntime, directoryOf, installRuntime, readCurrent, readManifest, runPython, runtimeAt, versionDir, writeCurrent } = require('../runtime');
+const { call: privateDatabase, withDatabase } = require('../database');
 const { buildConfig, ensureControlToken, writeConfig } = require('../config');
+const { databaseCode } = require('../database-codes');
 const { humanBytes, renderDoctor, write } = require('../output');
 
 const STORAGE_MODES = ['LIGHTWEIGHT', 'STANDARD', 'FULL_LOCAL'];
@@ -18,7 +23,7 @@ const LARGE_DISK_BYTES = 1024 ** 3;
 
 const SPEC = {
   booleans: ['reconfigure', 'create-databases', 'skip-database', 'rotate-control-token', 'migrate', 'adopt-runtime',
-    'browser-pairing'],
+    'browser-pairing', 'managed-database'],
   values: ['storage', 'min-free-bytes', 'db-host', 'db-port', 'db-user', 'db-name', 'db-password-ref',
     'db-passfile', 'db-password', 'api-port'],
 };
@@ -96,8 +101,9 @@ function installPlatformRuntime(ctx, minFree) {
     });
   }
   ensureLayout(ctx.home);
-  const result = installRuntime(ctx.home, pkg);
   const current = readCurrent(ctx.home);
+  const same = current && current.version === pkg.version; // a damaged copy is replaced where it is
+  const result = installRuntime(ctx.home, pkg, same ? directoryOf(current) : pkg.version);
   if (!current || current.version !== pkg.version) {
     writeCurrent(ctx.home, {
       schema: 'pados.cli.runtime-current.v1', version: pkg.version,
@@ -112,14 +118,23 @@ function installPlatformRuntime(ctx, minFree) {
 // (and its data migrated) only by `pados update`, which checks compatibility first and asks before migrating.
 // A configuration with no readable runtime record (deleted or corrupt) is not a fresh install: activating this CLI's
 // runtime there needs the explicit --adopt-runtime consent.
-function assertNoUnconsentedUpgrade(existing, previous, version, flags = {}) {
+function assertNoUnconsentedUpgrade(existing, previous, version, flags = {}, builds = {}) {
   if (!existing || !version) return;
   if (!previous || !previous.version) {
     if (flags.adoptRuntime) return;
     throw new PadosError('RUNTIME_RECORD_MISSING', { details: { cli: version } });
   }
-  if (previous.version === version) return;
+  if (previous.version === version && (!builds.installed || builds.installed === builds.shipped)) return;
   throw new PadosError('UPDATE_REQUIRED', { details: { installed: previous.version, cli: version } });
+}
+
+// The build in use, or null when its manifest cannot be read (then init repairs it).
+function installedDigest(home, current) {
+  try {
+    return readManifest(versionDir(home, directoryOf(current))).files.digest;
+  } catch {
+    return null;
+  }
 }
 
 // Lanes whose existing data would be migrated forward without consent (RC2 INST-1). Empty or missing databases hold no
@@ -133,7 +148,7 @@ function unconsentedMigration(check, flags) {
 }
 
 // Flags that only take effect when the configuration is written (INST-2: never silently ignore them).
-const CONFIG_FLAGS = ['dbHost', 'dbPort', 'dbUser', 'dbName', 'dbPasswordRef', 'dbPassfile', 'apiPort', 'browserPairing'];
+const CONFIG_FLAGS = ['dbHost', 'dbPort', 'dbUser', 'dbName', 'dbPasswordRef', 'dbPassfile', 'apiPort', 'browserPairing', 'managedDatabase'];
 
 function ignoredConfigFlags(flags, existing) {
   if (!existing || flags.reconfigure) return [];
@@ -148,7 +163,27 @@ function laneLines(database) {
     + `${lane.target_revision && lane.state !== 'CURRENT' ? ` (target ${lane.target_revision})` : ''}`);
 }
 
-function writeConfiguration(ctx, existing) {
+// The private PostgreSQL is made before the configuration, which then names its port. Its password never comes here.
+function databaseOptions(ctx, runtime) {
+  if (!ctx.flags.managedDatabase) {
+    return { dbHost: ctx.flags.dbHost, dbPort: ctx.flags.dbPort, dbUser: ctx.flags.dbUser, dbPasswordRef: ctx.flags.dbPasswordRef,
+      dbPassfile: ctx.flags.dbPassfile };
+  }
+  for (const name of ['dbHost', 'dbPort', 'dbUser', 'dbPasswordRef', 'dbPassfile']) {
+    if (ctx.flags[name] !== undefined) throw new PadosError('USAGE', { cause: '--managed-database chooses the server itself.', exitCode: 2 });
+  }
+  const made = privateDatabase(ctx, runtime, 'create');
+  return { dbHost: '127.0.0.1', dbPort: made.port, dbUser: made.user, dbPasswordRef: made.password_ref, dbManaged: true };
+}
+
+// An installation with its private PostgreSQL also keeps the control token in the credential store of the system.
+function finishConfiguration(ctx, runtime, config) {
+  if (!config.written || !ctx.flags.managedDatabase) return;
+  const { json } = python(ctx, runtime, ['control-token']);
+  if (json.ok !== true) throw new PadosError('RUNTIME_COMMAND_FAILED', { cause: `${json.message} (${json.code})`, details: json });
+}
+
+function writeConfiguration(ctx, existing, runtime) {
   const paths = layout(ctx.home);
   const ignored = ignoredConfigFlags(ctx.flags, existing);
   if (ignored.length) {
@@ -157,11 +192,10 @@ function writeConfiguration(ctx, existing) {
   }
   if (existing && !ctx.flags.reconfigure) return { written: false, file: paths.configFile };
   const entries = buildConfig(ctx.home, {
-    dbHost: ctx.flags.dbHost, dbPort: ctx.flags.dbPort, dbUser: ctx.flags.dbUser, dbName: ctx.flags.dbName,
-    dbPasswordRef: ctx.flags.dbPasswordRef, dbPassfile: ctx.flags.dbPassfile, apiPort: ctx.flags.apiPort,
+    ...databaseOptions(ctx, runtime), dbName: ctx.flags.dbName, apiPort: ctx.flags.apiPort,
     dbPassword: ctx.flags.dbPassword, browserPairing: ctx.flags.browserPairing,
   });
-  const controlTokenHash = ensureControlToken(ctx.home, { rotate: Boolean(ctx.flags.rotateControlToken) });
+  const controlTokenHash = ctx.flags.managedDatabase ? undefined : ensureControlToken(ctx.home, { rotate: Boolean(ctx.flags.rotateControlToken) });
   for (const sub of ['workspace', 'objects']) fs.mkdirSync(path.join(paths.data, sub), { recursive: true });
   return { written: true, file: writeConfig(ctx.home, entries, { force: true, controlTokenHash }) };
 }
@@ -174,7 +208,7 @@ function configureDatabase(ctx, runtime) {
   if (ctx.flags.skipDatabase) return { status: 'SKIPPED' };
   const check = python(ctx, runtime, ['migrate', '--check']).json;
   const states = new Set((check.lanes || []).map((lane) => lane.state));
-  if (check.error) return { status: 'BLOCKED', code: check.error === 'DATABASE_DRIVER_UNAVAILABLE' ? check.error : 'DATABASE_TARGET_REFUSED', check };
+  if (check.error) return { status: 'BLOCKED', code: databaseCode(check.error), check };
   if (states.has('UNREACHABLE')) return { status: 'BLOCKED', code: 'DATABASE_UNREACHABLE', check };
   if (states.has('AUTHENTICATION_FAILED')) return { status: 'BLOCKED', code: 'DATABASE_AUTHENTICATION_FAILED', check };
   if (states.has('INCOMPATIBLE')) return { status: 'BLOCKED', code: 'MIGRATIONS_INCOMPATIBLE', check };
@@ -201,15 +235,26 @@ async function run(ctx) {
   const plan = { storage, reason: storage === 'FULL_LOCAL' ? 'FULL_LOCAL keeps artifacts locally' : 'runtime size', runtimeBytes: 0 };
   if (!(ctx.env.PADOS_CLI_DEV_PYTHON && ctx.env.PADOS_CLI_DEV_APP)) {
     const pkg = resolveRuntimePackage({ env: ctx.env });
-    assertNoUnconsentedUpgrade(existing || Boolean(previous), previous, pkg.version, ctx.flags);
+    assertNoUnconsentedUpgrade(existing || Boolean(previous), previous, pkg.version, ctx.flags,
+      { installed: installedDigest(ctx.home, previous), shipped: pkg.manifest.files.digest });
     plan.runtimeBytes = pkg.manifest.files.bytes;
   }
   await confirmDisk(ctx, plan);
   ctx.flags.browserPairing = await choosePairing(ctx, !existing || Boolean(ctx.flags.reconfigure));
+  if (ctx.flags.managedDatabase && !existing) claimHome(ctx.home);
+  fs.mkdirSync(ctx.home, { recursive: true });
+  return withLifecycle(ctx, 'init', () => install(ctx, { existing, storage, minFree, report }));
+}
+
+async function install(ctx, { existing, storage, minFree, report }) {
+  const paths = layout(ctx.home);
+  if (existing && await recovery.recover(ctx) === 'NO_BACKUP') throw new PadosError('UPDATE_NOT_FINISHED');
   const runtimeResult = installPlatformRuntime(ctx, minFree);
   ensureLayout(ctx.home);
   report.runtime = { version: runtimeResult.runtime.version, newly_installed: runtimeResult.installed, bytes: runtimeResult.bytes };
-  report.config = writeConfiguration(ctx, existing);
+  openFolders(ctx, runtimeResult.runtime);
+  report.config = writeConfiguration(ctx, existing, runtimeResult.runtime);
+  finishConfiguration(ctx, runtimeResult.runtime, report.config);
 
   const profileExists = fs.existsSync(paths.storageProfile);
   if (!profileExists || ctx.flags.reconfigure || ctx.flags.storage || minFree !== undefined) {
@@ -222,9 +267,16 @@ async function run(ctx) {
   if (validation.status !== 0) {
     throw new PadosError('CONFIG_INVALID', { details: validation.json, action: 'pados doctor; fix the configuration file or re-run pados init --reconfigure' });
   }
-  report.database = configureDatabase(ctx, runtimeResult.runtime);
-  const doctor = python(ctx, runtimeResult.runtime, ['doctor']).json;
+  const doctor = await withDatabase(ctx, runtimeResult.runtime, () => {
+    report.database = configureDatabase(ctx, runtimeResult.runtime);
+    return python(ctx, runtimeResult.runtime, ['doctor']).json;
+  });
   report.doctor = doctor;
+  return show(ctx, report, storage);
+}
+
+function show(ctx, report, storage) {
+  const { doctor } = report;
   if (ctx.json) {
     write(JSON.stringify(report, null, 2));
   } else {
@@ -236,7 +288,7 @@ async function run(ctx) {
       for (const line of laneLines(report.database)) write(line);
     }
     if (report.database.code === 'MIGRATION_CONSENT_REQUIRED') {
-      write('Nothing was migrated. Back up both PADOS databases (pg_dump), then run: pados init --migrate');
+      write('Nothing was migrated. Back up first (pados backup --to DIR), then run: pados init --migrate');
     }
     write('');
     write(renderDoctor(doctor));

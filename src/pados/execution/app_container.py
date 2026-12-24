@@ -35,6 +35,7 @@ ALL_CONTAINERS: Final = "S-1-15-2-1"
 CONTAINER_UNAVAILABLE: Final = "SANDBOX_CONTAINER_UNAVAILABLE"
 START_FAILED: Final = "SANDBOX_START_FAILED"
 NOT_STARTED: Final = "CHECK_COMMAND_NOT_STARTED"
+_NO_ERROR_WINDOWS: Final = 0x0001 | 0x0002 | 0x8000  # critical errors, faults, files that cannot be opened
 _ATTRIBUTE_HANDLES, _ATTRIBUTE_CONTAINER, _ATTRIBUTE_JOB = 0x20002, 0x20009, 0x2000D
 _FLAGS: Final = 0x00080000 | 0x00000400 | 0x08000000  # extended startup info, Unicode environment, no window
 _USE_STANDARD_HANDLES: Final = 0x100
@@ -317,6 +318,8 @@ def start(api: Any, sid: ContainerSid, job: int | None, argv: Sequence[str], fol
         block = ctypes.create_unicode_buffer("\0".join(f"{key}={env[key]}" for key in sorted(env, key=str.upper)) + "\0")
         line = ctypes.create_unicode_buffer(subprocess.list2cmdline(argv))
         made = StartedProcess()
+        # The child inherits this: a program that Windows cannot load ends with an error and shows no window.
+        api.SetErrorMode(api.GetErrorMode() | _NO_ERROR_WINDOWS)
         if not api.CreateProcessW(None, line, None, None, 1, _FLAGS | flags, block, str(folder), ctypes.byref(startup),
                                   ctypes.byref(made)):
             raise ContainmentError(NOT_STARTED)

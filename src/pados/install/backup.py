@@ -24,6 +24,7 @@ from pathlib import Path, PurePosixPath
 from typing import IO, Any
 
 from pados.config import Settings, artifact_root
+from pados.identity.private_folders import make_private_folder
 from pados.install import backup_places, backup_targets
 from pados.install.backup_errors import BackupError
 from pados.install.backup_process import Tools, disk_code
@@ -74,6 +75,9 @@ def candidates_of(settings: Settings) -> dict[str, Path]:
     staging = os.environ.get("PADOS_CORPUS_APPROVED_STAGING_ROOT")
     if staging:
         candidates["corpus-staging"] = (app_root() / staging).resolve()
+    extensions = Path(settings.extensions_dir).expanduser().resolve()
+    if extensions.is_dir():  # made by the first MCP server, client or skill. It holds digests of tokens, never a token
+        candidates["extensions"] = extensions
     return candidates
 
 
@@ -157,20 +161,21 @@ def created(manifest: dict[str, Any], path: Path) -> dict[str, Any]:
             "bytes": sum(int(item["bytes"]) for item in (*databases, *files))}
 
 
-def create(settings: Settings, destination: Path, *, tools: Tools | None = None) -> dict[str, Any]:
-    """Write a new backup set. A killed run leaves a directory without a manifest, which ``verify`` refuses."""
+def create(settings: Settings, destination: Path, *, tools: Tools | None = None,
+           lanes: frozenset[str] | None = None) -> dict[str, Any]:
+    """Write a new backup set. ``lanes`` limits it to databases that have a schema (``pados.install.update_safety``). A killed run leaves a directory without a manifest, which ``verify`` refuses."""
     client, root = tools or Tools(), destination.resolve()
     stores, missing = stores_of(settings)
     if any(root.is_relative_to(path) for path in stores.values()):
         raise BackupError("BACKUP_INSIDE_A_STORE")
     try:
-        root.mkdir(parents=True, mode=0o700)
+        make_private_folder(root, parents=True)
     except FileExistsError:
         raise BackupError("BACKUP_DESTINATION_EXISTS") from None
     except OSError as error:
         raise BackupError(disk_code(error, "BACKUP_NOT_WRITTEN")) from None
     try:
-        return _write_set(settings, client, root, stores, missing)
+        return _write_set(settings, client, root, stores, missing, lanes)
     except BaseException as error:
         shutil.rmtree(root, ignore_errors=True)  # this run created it; half a set is of no use to anyone
         if isinstance(error, OSError):
@@ -179,13 +184,19 @@ def create(settings: Settings, destination: Path, *, tools: Tools | None = None)
 
 
 def _write_set(settings: Settings, client: Tools, root: Path, stores: dict[str, Path],
-               missing: list[str]) -> dict[str, Any]:
+               missing: list[str], only: frozenset[str] | None) -> dict[str, Any]:
     databases = []
     lanes, absent = lanes_of(settings, databases_of(settings))
+    lanes = {lane: name for lane, name in lanes.items() if only is None or lane in only}
     for lane, database in lanes.items():
         dump = root / f"{lane}.dump"
         revision = revision_of(settings, database)
-        client.run(settings, "pg_dump", ["--dbname", database, "--format", "custom", "--file", str(dump)])
+        # Through a pipe: on Windows pg_dump cannot open a file in a folder whose name the code page lacks.
+        with dump.open("xb") as file:
+            for block in client.output(settings, "pg_dump", ["--dbname", database, "--format", "custom"]):
+                file.write(block)
+            file.flush()
+            os.fsync(file.fileno())  # as pg_dump does for a file of its own. The copied files are not: ``verify`` finds what a power failure took
         databases.append({"lane": lane, "database": database, "revision": revision, **_entry(root, dump)})
     files, links = [], dict[str, list[str]]()
     for name, source in saved_files(settings, stores, links):

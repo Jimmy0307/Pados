@@ -297,12 +297,13 @@ their staged copy under the artifact root.
 | `KNOWLEDGE_ORIGINAL_NOT_KEPT` | See "Original files" |
 | `KNOWLEDGE_NO_TEXT`, `KNOWLEDGE_PDF_ENCRYPTED` | Use a file with text, or remove the encryption |
 | `KNOWLEDGE_MALWARE_FOUND`, `KNOWLEDGE_MALWARE_SCAN_UNAVAILABLE` | Do not use the file; check the scanner |
+| `KNOWLEDGE_RUNS_AS_ADMINISTRATOR` | PADOS runs as administrator and then reads no files. End it, start it normally, then retry |
 | `KNOWLEDGE_PARSE_TIMEOUT`, `KNOWLEDGE_PARSE_RESOURCE_LIMIT`, `KNOWLEDGE_PARSE_BUSY`, `KNOWLEDGE_INTERRUPTED` | Retry |
 | `KNOWLEDGE_TOOLS_NOT_INSTALLED` | Install PADOS again (source checkout: `pip install -e .`) and restart it |
 | `KNOWLEDGE_TOOLS_REFUSED` | Another package registers itself as `pados.knowledge_tools`. Remove it and restart PADOS |
 | `ENGINE_NOT_INSTALLED`, `MODEL_DIR_MISSING` | Search is by keyword. See "Search by meaning" |
 | `ENGINE_FILES_CHANGED`, `MODEL_FILE_DIGEST_MISMATCH` | Run `pados model embedding install` again: it replaces the changed files |
-| `ENGINE_NEEDS_VC_RUNTIME` | Install the Microsoft Visual C++ Redistributable (x64) and restart PADOS |
+| `ENGINE_NEEDS_VC_RUNTIME` | A part of the PADOS program is missing: run the setup program again. Only with a Python of your own: install the Microsoft Visual C++ Redistributable (x64) and restart PADOS |
 | `LOCAL_MODEL_MEMORY_LOW` | Close other programs, then retry |
 | `OCR_ENGINE_NOT_INSTALLED`, `OCR_RASTER_ENGINE_NOT_INSTALLED`, `OCR_FAILED` | See "Scans and pictures" |
 

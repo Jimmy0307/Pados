@@ -49,6 +49,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from pados.enterprise.secrets import EnvironmentSecretResolver, SecretBoundary, SecretResolver
+from pados.identity.private_folders import make_private_folder
 from pados.machines.connection import AuthOutcome, ProbeObservation
 from pados.machines.errors import MachineError
 from pados.machines.fsguard import replace_owner_only
@@ -315,7 +316,7 @@ class OpenSshProbe:
     def _agent_key_files(directory: Path, public_keys: Sequence[str]) -> list[Path]:
         """Write each pinned agent public key to an owner-only file for ``IdentityFile``."""
         folder = directory / "agent_keys"
-        folder.mkdir(mode=0o700, exist_ok=True)
+        make_private_folder(folder, exist_ok=True)
         files = []
         for public_key in public_keys:
             path = folder / f"{hashlib.sha256(public_key.encode('ascii')).hexdigest()[:24]}.pub"

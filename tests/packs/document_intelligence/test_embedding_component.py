@@ -381,3 +381,16 @@ def test_an_engine_that_cannot_be_imported_is_a_refusal(tmp_path: Path, monkeypa
     (tmp_path / "pados_broken_engine.py").write_text("raise OSError('a path')\n", encoding="utf-8")
     assert _refusal(lambda: engine_bundle.activate(tmp_path, tree_state(tmp_path).digest)) == "ENGINE_LOAD_FAILED"
     assert str(tmp_path) not in sys.path and not engine_bundle.active(tmp_path)
+
+
+def test_the_cpp_runtime_beside_the_packaged_python_is_enough(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A clean Windows has no msvcp140.dll; the packaged PADOS brings it. ONNX Runtime needs all three."""
+    monkeypatch.setattr(engine_bundle.sys, "platform", "win32")
+    monkeypatch.setattr(engine_bundle.sys, "base_prefix", str(tmp_path))
+    monkeypatch.setenv("SYSTEMROOT", str(tmp_path / "clean-windows"))
+    for name in ("vcruntime140_1.dll", "msvcp140.dll"):
+        assert engine_bundle.runtime_library_missing()
+        (tmp_path / name).touch()
+    assert engine_bundle.runtime_library_missing()
+    (tmp_path / "msvcp140_1.dll").touch()
+    assert not engine_bundle.runtime_library_missing()

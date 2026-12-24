@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from pados.compute_node.backends import safe_detail
+from pados.operability.database_away import DATABASE_UNAVAILABLE
 
 NOT_PLAIN_TEXT = "DEVICE_ANSWER_NOT_PLAIN_TEXT"
 
@@ -26,6 +27,14 @@ class NodeExecutionError(RuntimeError):
 
 class NotAllowed(NodeExecutionError):
     """The work must not go to the device, or must end there (``permission.still_allowed``). ``code`` is closed."""
+
+
+class RecordsAway(NotAllowed):
+    """Our own records can not be reached now, so neither the permission nor a cancellation is known. Nothing may be sent
+    and no answer taken, as for every ``NotAllowed``; only a caller that waits for a while may ask again."""
+
+    def __init__(self, *, failure: dict[str, Any] | None = None) -> None:
+        super().__init__(DATABASE_UNAVAILABLE, failure=failure)
 
 
 def plain_text(answer: bytes) -> str:

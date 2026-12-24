@@ -110,7 +110,7 @@ implemented in `build_runtime.py` and `packages/cli/lib/runtime.js`.
 
 `PADOS_HOME` overrides the default and must be absolute. The whole home is owner-only on every platform: POSIX
 `0700` on the root and `config/`; on Windows `pados init` gives the root an explicit, non-inherited ACL for the
-current user (`icacls /inheritance:r /grant:r <user>:(OI)(CI)F`) that `data/`, `logs/`, `state/`, `runtime/` and
+current user (`icacls /inheritance:r /grant:r *<SID of the user>:(OI)(CI)F`) that `data/`, `logs/`, `state/`, `runtime/` and
 `cache/` inherit, wherever `PADOS_HOME` points, and `config/` gets its own explicit ACL. On Windows "owner-only"
 is the explicit contract in `packages/cli/lib/home.js` (`classifyWindowsAcl`): the exact current account
 (`DOMAIN\user`) must be present; the OS-trusted principals `NT AUTHORITY\SYSTEM` (S-1-5-18) and
@@ -202,11 +202,22 @@ returns coded JSON (`{"ok": false, "code": ...}`) with the same rule.
    shows the pending lanes and the `pg_dump` backup advice. Without it (for example in a script) update refuses
    with `MIGRATION_CONSENT_REQUIRED`: nothing is migrated and the previous runtime stays active. `--no-migrate`
    always refuses;
-4. records `{version, previous, history}` in `runtime/current.json`.
+4. before a migration makes a backup of the databases in `PADOS_HOME/backups` and reads it again
+   (`pados.install.update_safety.save`); without a good backup nothing is migrated;
+5. starts the new version once on the configured port and stops it (skipped if another program has the port);
+6. records `{version, directory, previous, backup, refused, history}` in `runtime/current.json`.
+
+If the migration or the start fails, `update_safety.undo` restores the backup into new databases, exchanges the names, and keeps
+the changed ones as `<name>_later<time>`. The old runtime stays active and the digest of the refused one is remembered, so that
+the launcher does not try it at every start (`pados update` by hand does).
+
+**Same version, other content.** `update` compares the digest in the runtime manifest, not only the version. Another build with the
+same version is installed in `runtime/<version>+<digest>`. A lower version is refused (`DOWNGRADE_REFUSED`). The rule for numbers is
+in `docs/product/VERSIONING_POLICY.md`; `pack.js` enforces it with `packages/released-versions.json`.
 
 `pados update --rollback` re-activates the previous runtime only if its own `migrate --check` says the database is
 `CURRENT` for it; if the newer version migrated the schema forward, rollback is refused with
-`ROLLBACK_INCOMPATIBLE` and the instruction to restore a database backup. Database, semantic state, receipts,
+`ROLLBACK_INCOMPATIBLE`. `--with-backup` first takes the databases back to the backup of that update. Semantic state, receipts,
 configuration and artifacts are never modified by update except through the Alembic upgrade.
 
 ## 9. Licensing of the bundles (PC-H07)
@@ -262,3 +273,96 @@ line on stderr while one is set. Do not set them for normal use.
 |---|---|
 | `PADOS_CLI_DEV_PYTHON` + `PADOS_CLI_DEV_APP` | run PADOS with any interpreter and app directory instead of the installed, digest-verified runtime |
 | `PADOS_RUNTIME_PACKAGE_DIR` | use an extracted runtime package directory instead of the npm-installed one (its manifest is self-attested) |
+
+## 14. Windows setup program and portable ZIP
+
+`packages/installer/` builds both from the two npm packages, unchanged, plus three parts:
+
+```
+%LOCALAPPDATA%\Programs\PADOS\          chosen in the setup; the ZIP has the same content
+  package/     @pados-ai/runtime-win32-x64    cli/   @pados-ai/cli    node/   node.exe and its license
+  postgres/    PostgreSQL 18 with pgvector (component.json: pins and digest)
+  pados.cmd, PADOS Terminal.cmd, Start PADOS.cmd, Stop PADOS.cmd, pados.ico, README.txt, licenses
+  install.txt  version, app id and a PADOS_HOME other than the default, and complete=yes as the last line; written by the setup, absent in the ZIP
+```
+
+**Parts.** `components.json` pins each download by address and SHA-256; none is in git. `build_postgres.py` takes the EnterpriseDB
+Windows archive (its programs must carry a valid signature of EnterpriseDB), removes what PADOS does not use, compiles pgvector from
+its pinned source with MSVC, and adds the Visual C++ runtime next to the programs. EnterpriseDB publishes no digest, so that pin was
+computed from the first download. The compiled `vector.dll` is not bit-identical between two builds; `component.json` records it.
+**A new part** gets an entry in `components.json`, a build script that writes
+`build/<name>/component.json` with its pins and tree digest, its name in `FOLDERS` of `build_installer.py`, and its folder in the
+four lists of `pados.nsi`. No such part exists yet. The engine and model for
+search by meaning are not a part of the package: `pados model embedding install` downloads them, when a person asks for it, into the
+model folder (`docs/product/KNOWLEDGE_BASE.md`). A package that brings them along would use this slot and `install --from`.
+
+**Private database** (`pados.install.local_postgres`). One cluster per PADOS_HOME in `data/postgres/<major>`, listening on 127.0.0.1
+only, on a free port that is written to `pados.env`, `scram-sha-256` for every connection, with a random password for a role that is no
+superuser. `PADOS_DB_MANAGED=true` marks it. Every command that needs it starts it and stops it again; `up` leaves it running and
+`down` stops it. PADOS stops only the server whose data folder is its own; it never looks for a service. A server that a crash left
+behind is recovered by PostgreSQL itself. An update to another major version of PostgreSQL is not automatic yet.
+
+**One change at a time.** Commands that start, stop, update, restore or delete take one lock per PADOS_HOME: a named pipe on Windows,
+an abstract socket on Linux, which the system releases when its owner dies (`packages/cli/lib/lifecycle-lock.js`,
+`pados.install.lifecycle_lock`). `migrate`, `update-data`, `restore` and the stop of the private server also take `state/data-work`,
+and Alembic holds `state/migration` in its own process, so an orphaned migration is ended before anything else touches the data. The
+programs that use the private server are listed in `state/postgres-users`; it stops only when none is left.
+
+**Interrupted update.** After the backup and before the migration, `runtime/current.json` gets `pending` (backup, version that can
+undo it), written to disk first. Activation removes it. While it exists no command uses the databases; `up`, `update`, `backup --to`
+and `restore --activate` first take the update back, or complete a rollback (`packages/cli/lib/recovery.js`). The exchange of the
+databases is written to `state/database-exchange.json` before the first rename and completed after a crash.
+
+**Data folder.** `pados-home.json` marks a folder that PADOS made itself in an empty place and names the program folders that use it.
+Only a marked folder is ever deleted, by known names. `state/setup-unfinished` exists until PADOS ran once: only then may the launcher
+create databases. Later a missing database is an error.
+
+**The server on the port.** For the private database libpq gets `require_auth=scram-sha-256`, so a program that took the port cannot
+ask for the password. The API proves its instance id with an HMAC at `/health/instance` before the launcher sends a token.
+
+**Start programs** (`packages/installer/launcher`). `PADOS.exe` (no console) and `pados-run.exe` (console) are the only doors: Start menu,
+sign-in, `pados.cmd`, the setup and the uninstaller use them. They are small C programs with the C runtime inside, because the check must
+work when Python, Node.js or any other file is damaged. Windows PowerShell could do it too, but it needs about a second to start and a
+policy can forbid it. They compare every file with `pados-files.txt` (size, SHA-256; the list ends with its own hash), check that Windows
+has the DLLs that the programs name, and only then start Python or Node. There is no cache: 8,000 files take well under a second with
+several threads, and a cache could hide a change. The setup and the uninstaller bring their own copy, so a damaged one does no harm.
+Children never get `CREATE_DEFAULT_ERROR_MODE`, so a program that Windows cannot load ends with an error code and shows no window. (`Exec` and
+`ExecWait` of NSIS set that flag; that is why the setup uses them only for `PADOS.exe`.) The Python side has limits for its own steps; the
+start programs have one more for each command, and end exactly the processes of that command (a job object; without one nothing starts).
+A command that a person types in the terminal has none, and the setup and the uninstaller use no such command. A program or library in the
+folder that is not in the list is refused as well. The Node command line compares the runtime in PADOS_HOME with its manifest before Python starts from it, and copies
+it again when the program folder has the same version. The list finds damage. It is not a signature: who can write in the folder can also
+write the list.
+
+**Launcher** (`pados.install.desktop`). `PADOS.exe` runs the packaged `pythonw.exe -I -B -m pados.install.desktop`. It does
+the first setup, the update after a new setup, the start and the pairing by running the `pados` command beside it, without
+`NODE_*`, `PYTHON*` and the development overrides. The pairing link is `/ui/operator.html#pair=<code>`: the code is valid once, for
+five minutes, needs the control token to be made, and is not sent to a server as part of the address; the page removes it from the
+address. The progress page is a loopback server with a random path that checks `Host` and accepts no input.
+
+**Setup** (`pados.nsi`, NSIS). For one account; it writes only its folder, the Start menu folder, one uninstall key below `HKCU`, and
+the optional shortcut for sign-in. It refuses a folder with foreign files, stops PADOS before an upgrade and
+copies the new version into the folder `new-<build>`. `PADOS.exe` compares every copied file with the list. Only then the old folders are
+moved aside and the new ones into their place, and back if that fails (`launcher/switch.c`; it only renames). `setup.pending` lists what
+this exchange moves; after an interruption the next setup, or the next start of PADOS, first restores the complete old version. Before old
+folders are deleted, junctions in them are taken away (`launcher/links.c`). `setup.lock` is open for the setup alone, so a second one on the same folder is refused and nothing starts from it. The program that moves
+folders has `setup.switch` open in the same way, because it can outlive a killed setup (`launcher/locks.c`). If the
+program is damaged, the copy of `PADOS.exe` in the setup stops it (`launcher/halt.c`): it asks the server to end, ends the programs that
+run from the program folder or from the runtime in the data folder (not while an update, a backup or a restore is at work), and sends PostgreSQL the signal of `pg_ctl stop -m fast`. Then
+`guard.ps1` looks whether anything still runs there or with the data, and the setup goes on only if nothing does. Outside the user profile it also checks the owners and rights of all folders above. The uninstaller deletes only what the setup made, and data only on request. Neither the setup nor
+the programs are signed by PADOS. Signing needs a certificate of the owner and is not part of the build.
+
+**Passwords and keys** (`pados.enterprise.key_store`, [OS_KEY_STORE.md](../security/OS_KEY_STORE.md)). Windows Credential Manager, or the
+Secret Service of a Linux desktop. Entries belong to one PADOS_HOME. The configuration refers to the password as `secretref://os/database`. Environment variables come first, except for the password
+of the private database.
+
+**Folder names.** Everything uses UTF-16 paths except PostgreSQL, which reads them in the code page of Windows. `usable_path`
+(`pados.install.local_postgres`) gives it the short name of a folder with other characters. Not every disk makes short names, so the setup
+asks `PADOS.exe names` before a new installation writes anything (`launcher/names.c`): it makes and removes an empty folder with such a name.
+A backup never gives `pg_dump` a path: PADOS reads the dump through a pipe and writes the file. The script that a restore needs for an older
+server gets the short name, or `BACKUP_PATH_NOT_SUPPORTED`.
+
+**Rights.** Setup, uninstaller and `stop` never switch on a privilege. Started as administrator they can also end programs of this
+installation that the normal account may not end; they look only at programs of PADOS in this program folder and in its runtime folder.
+
+**Acceptance.** `packages/installer/acceptance/run.py` installs into a new folder under a random app id and writes an evidence file.

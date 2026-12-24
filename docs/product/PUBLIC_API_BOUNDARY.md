@@ -1,4 +1,4 @@
-# Public API boundary (0.1.0a1)
+# Public API boundary (0.1.0a2)
 
 Every externally visible name is classified as one of:
 
@@ -34,7 +34,7 @@ Before 1.0 nothing is frozen by semver, but PUBLIC_STABLE items change only with
 | Surface | Class |
 |---|---|
 | `GET /health`, `GET /ready` | PUBLIC_STABLE |
-| `POST /product-loop/runs`, `GET /product-loop/runs/{id}` | PUBLIC_EXPERIMENTAL (governed execution entry point) |
+| `POST /product-loop/runs`, `GET /product-loop/runs/{id}` | INTERNAL: off by default, no page uses them ([list](../architecture/UNREACHED_MODULES.md)). See below for what holds when they are on |
 | `GET /api/mission-control`, `GET /api/decision-inbox`, `GET /api/projects` | PUBLIC_EXPERIMENTAL (projections; `projection_only: true`) |
 | `mission-control.enterprise`, `mission-control.compute_nodes` blocks | PUBLIC_EXPERIMENTAL (optional; absent when not configured) |
 | `/control/*` (approvals, jobs, loops, …) | PUBLIC_EXPERIMENTAL |

@@ -168,6 +168,11 @@ def privilege_refusal() -> str | None:
     return privilege_refusal_for(uid, euid, _proc_status() if linux else None, linux=linux)
 
 
+def runs_as_administrator() -> bool:
+    """For the words of a refusal only: this process has the rights of an administrator (or root), and so nothing is contained here."""
+    return (privilege_refusal() or "").startswith("PRIVILEGED")
+
+
 # --- the executable an engine launch execs ---------------------------------------------------------------------
 
 if sys.platform == "win32":

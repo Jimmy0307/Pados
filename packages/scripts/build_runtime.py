@@ -35,6 +35,7 @@ import tomllib
 import urllib.request
 from pathlib import Path
 
+import cpp_runtime
 from runtime_sbom import FILE as SBOM_FILE, runtime_sbom
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -395,6 +396,20 @@ def postgres_copyright() -> bytes:
     return data
 
 
+# LGPL-3.0 adds to GPL-3.0 and refers to its text, so both are there. From the GNU project (www.gnu.org/licenses, and
+# COPYING of libiconv 1.19); LGPL-2.1.txt beside them is for packages/installer/build_postgres.py.
+LICENSE_TEXTS = {"LGPL-3.0.txt": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118",
+                 "GPL-3.0.txt": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"}
+
+
+def add_license_texts(licenses: Path) -> None:
+    for name, digest in LICENSE_TEXTS.items():
+        data = (SCRIPTS / "vendor" / "licenses" / name).read_bytes().replace(b"\r\n", b"\n")
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise SystemExit(f"SHA256_MISMATCH {name}")
+        (licenses / name).write_bytes(data)
+
+
 def native_library_notices(site: Path, licenses: Path) -> list[str]:
     """Native libraries vendored inside binary wheels (delvewheel/auditwheel) do not ship their license texts."""
     native = licenses / "native"
@@ -427,7 +442,7 @@ def distribution_license(dist: Path) -> str:
 
 
 def write_notices(runtime: Path, spec: dict[str, str | None], installed: list[dict[str, str]],
-                  lgpl: list[dict[str, str]], platform: str, notes: list[str]) -> Path:
+                  lgpl: list[dict[str, str]], platform: str, notes: list[str], cpp: dict[str, object] | None = None) -> Path:
     site = runtime / str(spec["site"])
     licenses = {re.sub(r"[-_.]+", "-", d.name.split("-")[0]).lower(): distribution_license(d)
                 for d in site.glob("*.dist-info")}
@@ -442,6 +457,7 @@ def write_notices(runtime: Path, spec: dict[str, str | None], installed: list[di
         f"- CPython {PBS_PYTHON} (PSF-2.0 and the component licenses in `runtime/licenses/CPython-LICENSE.txt` and",
         f"  `runtime/licenses/python-build-standalone/`), built by python-build-standalone {PBS_RELEASE}",
         "  (https://github.com/astral-sh/python-build-standalone). Tk/Tcl, IDLE, ensurepip and pip were removed.",
+        *cpp_runtime.notice(cpp),
         "",
         "## Python distributions (exact pins from requirements.lock)",
         "",
@@ -462,7 +478,8 @@ def write_notices(runtime: Path, spec: dict[str, str | None], installed: list[di
         "",
         "- The LGPL-3.0-only distributions below are shipped as separate, unmodified, replaceable modules inside",
         "  `runtime/python` and are used only through their public Python API. Their complete corresponding",
-        "  source is included in `runtime/sources/`:",
+        "  source is included in `runtime/sources/`; the license texts are `runtime/licenses/LGPL-3.0.txt` and",
+        "  `runtime/licenses/GPL-3.0.txt`:",
     ]
     lines += [f"  - `{row['sdist']}` (sha256 `{row['sha256']}`) for {row['for']}" for row in lgpl]
     if any(row["for"] == "psycopg-binary" for row in lgpl):
@@ -477,7 +494,8 @@ def write_notices(runtime: Path, spec: dict[str, str | None], installed: list[di
             "  operating system's own libpq (install your distribution's libpq package; PADOS never installs it).",
         ]
     lines += [
-        "  You may replace these modules with your own builds.",
+        "  You may replace these modules with your own builds. The Windows setup version checks its files before each start: accept",
+        "  yours with `python -I -B -m pados.install.program_files FILE`.",
         "- certifi is MPL-2.0. Its covered files are shipped in source form (Python source and `cacert.pem`).",
         "",
         "## Known gaps (to be closed before any public distribution)",
@@ -492,7 +510,7 @@ def write_notices(runtime: Path, spec: dict[str, str | None], installed: list[di
 
 
 def write_sbom(runtime: Path, spec: dict[str, str | None], package: dict[str, str], installed: list[dict[str, str]], *,
-               web: bool, archive_sha256: str) -> None:
+               web: bool, archive_sha256: str, cpp: dict[str, object] | None = None) -> None:
     from pados.release.sbom import render
     from pados.release.supply_chain import build_timestamp
 
@@ -501,7 +519,7 @@ def write_sbom(runtime: Path, spec: dict[str, str | None], package: dict[str, st
     document = runtime_sbom(
         package, {"version": PBS_PYTHON, "sha256": archive_sha256, "distribution": f"python-build-standalone {PBS_RELEASE}"},
         installed, {row["name"]: found[normalize(row["name"])] for row in installed if normalize(row["name"]) in found},
-        web=web, timestamp=build_timestamp(ROOT, os.environ))
+        web=web, timestamp=build_timestamp(ROOT, os.environ), cpp=cpp)
     (runtime / "licenses" / SBOM_FILE).write_bytes(render(document))
 
 
@@ -559,12 +577,13 @@ def tree_digest(root: Path) -> dict[str, object]:
                 continue
             entries.append(relative)
     index = hashlib.sha256()
-    total = 0
+    total, each = 0, {}
     for relative in sorted(entries):
         data = (root / relative).read_bytes()
         total += len(data)
-        index.update(f"{relative}\0{len(data)}\0{hashlib.sha256(data).hexdigest()}\n".encode())
-    return {"count": len(entries), "bytes": total, "digest": index.hexdigest()}
+        each[relative] = [len(data), hashlib.sha256(data).hexdigest()]
+        index.update(f"{relative}\0{len(data)}\0{each[relative][1]}\n".encode())
+    return {"count": len(entries), "bytes": total, "digest": index.hexdigest(), "each": each}
 
 
 def main() -> int:
@@ -616,9 +635,13 @@ def main() -> int:
             web = (app / "web-dist" / "index.html").is_file()
         notes = collect_licenses(runtime, spec, full, work)
         lgpl = fetch_lgpl_sources(runtime, installed, args.cache)
-        write_notices(runtime, spec, installed, lgpl, args.platform, notes)
-        write_sbom(runtime, spec, package_json, installed, web=web, archive_sha256=str(spec["sha256"]))
+        add_license_texts(runtime / "licenses")
+        cpp = cpp_runtime.add(runtime, work) if args.platform == "win32-x64" else None
+        write_notices(runtime, spec, installed, lgpl, args.platform, notes, cpp)
+        write_sbom(runtime, spec, package_json, installed, web=web, archive_sha256=str(spec["sha256"]), cpp=cpp)
     links += remove_symlinks(runtime)
+    if cpp is not None:
+        cpp_runtime.check(runtime, archive)
     compile_bytecode(python, runtime, spec)
     version_check = run([str(python), "-I", "-B", "-c", "import pados.install, sys; print(sys.version.split()[0])"]).strip()
     run([str(python), "-I", "-B", "-c", "from pados.project_knowledge.tools import load_tools; load_tools()"])
@@ -628,11 +651,12 @@ def main() -> int:
         "python": {"version": version_check, "distribution": f"python-build-standalone {PBS_RELEASE}",
                    "archive": name, "sha256": spec["sha256"]},
         "source": source, "dependencies": installed, "lgpl_sources": lgpl, "web_ui": web,
-        "removed_components": removed, "symlinks": links, "license_notes": notes,
+        "removed_components": removed, "symlinks": links, "license_notes": notes, "cpp_runtime": cpp,
         "files": tree_digest(runtime),
     }
-    (app / "runtime-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps({"platform": args.platform, "files": manifest["files"], "dependencies": len(installed),
+    (app / "runtime-manifest.json").write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
+    files = {key: value for key, value in manifest["files"].items() if key != "each"}
+    print(json.dumps({"platform": args.platform, "files": files, "dependencies": len(installed),
                       "web_ui": web, "license_notes": notes}, indent=2))
     return 0
 

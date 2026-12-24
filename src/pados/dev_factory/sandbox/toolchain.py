@@ -4,13 +4,15 @@
 On Windows the container cannot open an interpreter in the user's profile, and changing the access list of the user's
 own installation is out of the question. The factory therefore keeps a merged, read-only copy: the base installation
 plus the environment's packages. ``.pth`` files are left out: an editable install would point back at the real
-repository. On Linux the original directories are mounted read-only at the same paths.
+repository. The size and hash of every copied file are kept beside the copy and compared before each run: a damaged
+program or library is copied again instead of being started. On Linux the original directories are mounted read-only at the same paths.
 
 Neither the interpreter nor anything else of the project is started for this (``interpreter.py``).
 """
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import shutil
 import stat
@@ -31,7 +33,7 @@ def mkdir(path, mode=0o777, *, dir_fd=None):
     return _mkdir(path, 0o777 if mode == 0o700 else mode, dir_fd=dir_fd)
 os.mkdir = mkdir
 """
-_FORMAT = "2"  # of the copy itself
+_FORMAT = "3"  # of the copy itself
 _SKIP_BASE = ("site-packages", "__pycache__", "test", "tests", "idlelib", "turtledemo")
 _REPARSE_POINT = 0x400  # symbolic links, junctions and the like
 
@@ -107,6 +109,39 @@ def _copy(base: Path, prefix: Path, packages: tuple[Path, ...], target: Path) ->
     (target / "Lib" / "sitecustomize.py").write_text(_SITE, encoding="utf-8")
 
 
+def _record(target: Path) -> Path:
+    return target.with_name(f"{target.name}.files.json")
+
+
+def _files(root: Path) -> dict[str, list[object]]:
+    """Path, size and SHA-256 of every file; what Python itself adds (its caches) is left out."""
+    found: dict[str, list[object]] = {}
+    for folder, names, files in os.walk(root):
+        names[:] = [name for name in names if name != "__pycache__"]
+        for name in files:
+            path = Path(folder, name)
+            with path.open("rb") as handle:
+                found[path.relative_to(root).as_posix()] = [path.stat().st_size, hashlib.file_digest(handle, "sha256").hexdigest()]
+    return found
+
+
+def _sound(target: Path) -> bool:
+    try:
+        return bool(json.loads(_record(target).read_text(encoding="utf-8")) == _files(target))
+    except (OSError, ValueError):
+        return False
+
+
+def _put_aside(target: Path) -> None:
+    """A damaged copy. When a check still runs from it, it cannot be moved, and this run does not start."""
+    aside = target.with_name(f"{target.name}.{os.getpid()}.damaged")
+    try:
+        target.rename(aside)
+    except OSError:
+        raise FactoryError("TOOLCHAIN_DAMAGED") from None
+    shutil.rmtree(aside, ignore_errors=True)
+
+
 def prepare(python: str, cache: Path, *, project: Sequence[Path]) -> Toolchain:
     """``project``: the folders whose content the project controls. An interpreter from there is refused."""
     found = locate(python, project)
@@ -116,11 +151,16 @@ def prepare(python: str, cache: Path, *, project: Sequence[Path]) -> Toolchain:
     if sys.platform != "win32":
         return Toolchain(python, tuple(dict.fromkeys((prefix, base, base.resolve()))), str(found.program))
     target = cache / _key(base, prefix, packages)
+    if target.is_dir() and not _sound(target):
+        _put_aside(target)
     if not target.is_dir():
         building = target.with_name(f"{target.name}.{os.getpid()}.building")
         shutil.rmtree(building, ignore_errors=True)
         _copy(base, prefix, packages, building)
+        written = building.with_name(f"{building.name}.json")
+        written.write_text(json.dumps(_files(building)), encoding="utf-8")
         try:
+            os.replace(written, _record(target))
             building.rename(target)
         except OSError:
             if not target.is_dir():

@@ -8,6 +8,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { PadosError } = require('./errors');
 
+const SYSTEM_TOOL_MS = 60000; // programs of Windows that answer at once
 const LAYOUT = Object.freeze(['config', 'runtime', 'data', 'logs', 'cache', 'state']);
 
 function resolveHome(platform = process.platform, env = process.env, userHome = os.homedir()) {
@@ -54,12 +55,21 @@ function layout(home) {
   };
 }
 
+// Windows programs by their full path: a program of the same name in the current directory or on PATH is never run.
+function systemProgram(...parts) {
+  const root = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
+  return path.win32.join(path.win32.isAbsolute(root) ? root : 'C:\\Windows', 'System32', ...parts);
+}
+
+// The account by its SID ("*S-1-5-21-..." for icacls). A name does not do: whoami writes it in another code page than Node
+// reads, so icacls would not find an account with, say, a Chinese name; and a bare name can mean another account.
 let cachedWindowsPrincipal;
 function windowsPrincipal() {
   if (cachedWindowsPrincipal !== undefined) return cachedWindowsPrincipal;
-  const result = spawnSync('whoami', [], { encoding: 'utf8', windowsHide: true });
-  const name = result.status === 0 ? result.stdout.trim() : '';
-  cachedWindowsPrincipal = name || os.userInfo().username;
+  const result = spawnSync(systemProgram('whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'latin1', windowsHide: true, timeout: SYSTEM_TOOL_MS });
+  const found = result.status === 0 ? /,"(S-1-[0-9-]+)"\s*$/.exec(result.stdout) : null;
+  if (!found) throw new PadosError('INTERNAL_ERROR', { cause: 'Windows did not say which account this is.' });
+  cachedWindowsPrincipal = `*${found[1]}`;
   return cachedWindowsPrincipal;
 }
 
@@ -86,7 +96,7 @@ const WINDOWS_BROAD_PRINCIPALS = Object.freeze([
 ]);
 
 // Classifies icacls principals (e.g. "NT AUTHORITY\SYSTEM", "HOST\user", "*S-1-5-18") against the contract.
-// `owner` is the fully qualified account PADOS grants (windowsPrincipal(), i.e. `whoami`: "DOMAIN\user"); it is
+// `owner` is the fully qualified account that has the SID PADOS grants (`whoami`: "DOMAIN\user", as icacls shows it); it is
 // matched exactly, so a same-named account of another domain or host ("OTHER\user") is not the owner.
 function classifyWindowsAcl(principals, owner) {
   const me = String(owner).trim().toLowerCase();
@@ -109,7 +119,8 @@ function restrictToOwner(target, { directory = false, platform = process.platfor
     return { method: 'chmod', mode: directory ? '0700' : '0600' };
   }
   const grant = directory ? `${windowsPrincipal()}:(OI)(CI)F` : `${windowsPrincipal()}:F`;
-  const result = spawnSync('icacls', [target, '/inheritance:r', '/grant:r', grant], { encoding: 'utf8', windowsHide: true });
+  const result = spawnSync(systemProgram('icacls.exe'), [target, '/inheritance:r', '/grant:r', grant],
+    { encoding: 'utf8', windowsHide: true, timeout: SYSTEM_TOOL_MS });
   if (result.status !== 0) throw new PadosError('INTERNAL_ERROR', { cause: 'Could not restrict file permissions.', details: result.stderr });
   return { method: 'icacls', grant };
 }
@@ -125,4 +136,16 @@ function ensureLayout(home, { platform = process.platform } = {}) {
   restrictToOwner(path.join(home, 'config'), { directory: true, platform });
 }
 
-module.exports = { LAYOUT, resolveHome, layout, ensureLayout, restrictToOwner, classifyWindowsAcl };
+// The first setup with a private database takes an empty or a new folder and marks it. Only a marked folder is ever deleted
+// by the uninstaller. src/pados/install/home_marker.py does the same for the launcher.
+function claimHome(home) {
+  const marker = path.join(home, 'pados-home.json');
+  if (fs.existsSync(marker) || fs.existsSync(layout(home).configFile)) return;
+  // Local models may lie here before PADOS is installed; they are never deleted.
+  if (fs.existsSync(home) && fs.readdirSync(home).some((name) => name.toLowerCase() !== 'models')) throw new PadosError('HOME_NOT_EMPTY');
+  fs.mkdirSync(layout(home).state, { recursive: true });
+  fs.writeFileSync(path.join(layout(home).state, 'setup-unfinished'), '');
+  fs.writeFileSync(marker, `${JSON.stringify({ schema: 'pados.home.v1', programs: [] })}\n`);
+}
+
+module.exports = { claimHome, LAYOUT, resolveHome, layout, ensureLayout, restrictToOwner, classifyWindowsAcl, systemProgram, SYSTEM_TOOL_MS };

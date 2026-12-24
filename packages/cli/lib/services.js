@@ -10,8 +10,9 @@ const net = require('node:net');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { PadosError } = require('./errors');
-const { layout } = require('./home');
+const { layout, systemProgram, SYSTEM_TOOL_MS } = require('./home');
 const { pageUrl } = require('./config');
+const { replaceFile } = require('./replace');
 const { childEnv, pythonArgs, workingDirectory } = require('./runtime');
 
 function readState(home) {
@@ -26,7 +27,7 @@ function writeState(home, state) {
   const file = layout(home).services;
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(`${file}.tmp`, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-  fs.renameSync(`${file}.tmp`, file);
+  replaceFile(`${file}.tmp`, file);
 }
 
 function clearState(home) {
@@ -45,12 +46,12 @@ function commandLineOf(pid, platform = process.platform) {
   }
   if (platform === 'win32') {
     const script = `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${pid}"; if ($p) { $p.CommandLine }`;
-    const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
+    const result = spawnSync(systemProgram('WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', script],
       { encoding: 'utf8', windowsHide: true, timeout: 20000 });
     const text = (result.stdout || '').trim();
     return result.status === 0 && text ? text : null;
   }
-  const result = spawnSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' });
+  const result = spawnSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: SYSTEM_TOOL_MS });
   const text = (result.stdout || '').trim();
   return result.status === 0 && text ? text : null;
 }
@@ -144,10 +145,29 @@ function startApi(home, runtime, endpoint, env = process.env) {
   const state = {
     schema: 'pados.cli.services.v1', service: 'api', pid: child.pid, instance_id: instanceId,
     started_at: new Date().toISOString(), runtime_version: runtime.version, endpoint: endpoint.base,
-    logs: { stdout: stdoutLog, stderr: stderrLog },
+    logs: { stdout: stdoutLog, stderr: stderrLog }, proves: canProve(runtime),
   };
   writeState(home, state);
   return state;
+}
+
+// Whether this version answers GET /health/instance (src/pados/install/serve.py).
+function canProve(runtime) {
+  try {
+    return fs.readFileSync(path.join(runtime.appDir, 'src', 'pados', 'install', 'serve.py'), 'utf8').includes('/health/instance');
+  } catch {
+    return false;
+  }
+}
+
+// Another program could have taken the port. Only our server knows the instance id, so nothing secret is sent before this.
+async function isInstance(state) {
+  if (!state.proves) return true;
+  const challenge = crypto.randomBytes(24).toString('hex');
+  const answer = await getJson(`${state.endpoint}/health/instance?challenge=${challenge}`);
+  const expected = crypto.createHmac('sha256', state.instance_id).update(challenge).digest();
+  const given = Buffer.from(String((answer.json && answer.json.proof) || ''), 'hex');
+  return given.length === expected.length && crypto.timingSafeEqual(given, expected);
 }
 
 async function waitHealthy(state, { timeoutMs = 90000, intervalMs = 500 } = {}) {
@@ -156,7 +176,7 @@ async function waitHealthy(state, { timeoutMs = 90000, intervalMs = 500 } = {}) 
   while (Date.now() < deadline) {
     if (!isAlive(state.pid)) return { healthy: false, exited: true, last };
     last = await getJson(`${state.endpoint}/health`);
-    if (last.ok && last.status === 200 && last.json && last.json.status === 'ok') return { healthy: true, last };
+    if (last.ok && last.status === 200 && last.json && last.json.status === 'ok' && await isInstance(state)) return { healthy: true, last };
     await sleep(intervalMs);
   }
   return { healthy: false, exited: false, last };
@@ -183,7 +203,7 @@ async function stopProcess(pid, { timeoutMs = 15000, gracefulMs = 10000, platfor
       fs.rmSync(stopFile, { force: true });
       if (graceful) return { stopped: true, forced: false };
     }
-    spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, encoding: 'utf8' });
+    spawnSync(systemProgram('taskkill.exe'), ['/PID', String(pid), '/T', '/F'], { windowsHide: true, encoding: 'utf8', timeout: SYSTEM_TOOL_MS });
     if (await waitExit(pid, timeoutMs)) return { stopped: true, forced: true };
   } else {
     try { process.kill(pid, 'SIGTERM'); } catch { /* already gone */ }
@@ -214,7 +234,7 @@ async function stopApi(home, { lookup = commandLineOf } = {}) {
 }
 
 module.exports = {
-  dropOldStartLogs,
+  dropOldStartLogs, isInstance,
   stopProcess,
   readState, writeState, clearState, commandLineOf, isOwned, portIsFree, personUrl, getJson, startApi, waitHealthy,
   stopApi, isAlive, sleep,
