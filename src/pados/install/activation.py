@@ -15,6 +15,8 @@ from pados.config import Settings
 from pados.install import database
 from pados.install.backup_errors import BackupError
 from pados.install.config_edit import update_config, write_text
+from pados.install.envfile import read_config
+from pados.install.home import config_file
 
 RECORD = "activation.json"
 SCHEMA = "pados.install.activation.v1"
@@ -57,12 +59,26 @@ def _record(home: Path) -> dict[str, Any] | None:
 
 
 def activate(home: Path, settings: dict[str, str | None]) -> dict[str, Any]:
-    """``original`` is what was used before the first ``--activate``; a later one does not replace it."""
+    """``original`` is what was used before the first ``--activate``; a later one does not replace it.
+
+    The record is written first: whatever stops in between, the way back is on disk. If the configuration then can not
+    be changed, the record is put back too."""
     earlier = _record(home) or {}
-    before = update_config(home, settings, keep_copy=True)
+    used = read_config(config_file(home))
+    before = {key: used.get(key) for key in settings}
     original = {**before, **earlier.get("original", earlier.get("before", {}))}
     record = {"schema": SCHEMA, "activated_at": datetime.now(UTC).isoformat(), "before": before, "now": settings, "original": original}
-    write_text(home / "config" / RECORD, json.dumps(record, indent=1, sort_keys=True) + "\n")
+    path = home / "config" / RECORD
+    kept = path.read_text(encoding="utf-8") if path.is_file() else None
+    write_text(path, json.dumps(record, indent=1, sort_keys=True) + "\n")
+    try:
+        update_config(home, settings, keep_copy=True)
+    except BaseException:
+        if kept is None:
+            path.unlink(missing_ok=True)
+        else:
+            write_text(path, kept)
+        raise
     return {"status": "ACTIVATED", "before": before}
 
 

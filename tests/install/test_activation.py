@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from pados.install import activation, backup_cli
+from pados.install import activation, backup_cli, config_edit
 from pados.install.backup_errors import BackupError
 from pados.install.envfile import ConfigFileError, parse_env_text
 from pados.install.home import config_file
@@ -42,6 +42,42 @@ def test_it_can_be_undone_and_done_again(home: Path) -> None:
     assert parse_env_text(_text(home)) == parse_env_text(OLD)
     activation.switch_back(home)
     assert parse_env_text(_text(home))["PADOS_DB_NAME"] == "pados_moved"
+
+
+def _failing_on(name: str) -> Any:
+    def write(path: Path, text: str) -> None:
+        if path.name == name:
+            raise OSError("disk full")
+        config_edit_write(path, text)
+
+    config_edit_write = config_edit.write_text
+    return write
+
+
+@pytest.mark.parametrize("name", ["pados.env", activation.RECORD])
+def test_a_write_that_fails_changes_nothing_and_keeps_the_way_back(home: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                   name: str) -> None:
+    activation.activate(home, NEW)
+    record, used = (home / "config" / activation.RECORD).read_text(encoding="utf-8"), _text(home)
+    with monkeypatch.context() as patch:
+        patch.setattr(activation, "write_text", _failing_on(name))
+        patch.setattr(config_edit, "write_text", _failing_on(name))
+        with pytest.raises(OSError, match="disk full"):
+            activation.activate(home, {"PADOS_DB_NAME": "pados_third"})
+    assert _text(home) == used and (home / "config" / activation.RECORD).read_text(encoding="utf-8") == record
+    activation.switch_back(home)
+    assert parse_env_text(_text(home)) == parse_env_text(OLD)
+
+
+def test_the_way_back_is_written_before_the_change(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """If the computer stops in between, the record is there and leads to the configuration in use."""
+    def stops(*_args: Any, **_kwargs: Any) -> None:
+        kept.append((home / "config" / activation.RECORD).read_text(encoding="utf-8"))
+
+    kept: list[str] = []
+    monkeypatch.setattr(activation, "update_config", stops)
+    activation.activate(home, NEW)
+    assert '"PADOS_DB_NAME": "pados"' in kept[0]
 
 
 @pytest.mark.parametrize("value", ["a\nPADOS_API_HOST=0.0.0.0", " a", "'a'", "sk-ant-api03-" + "a" * 40])
