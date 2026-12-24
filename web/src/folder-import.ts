@@ -23,7 +23,7 @@ export type Folder = { name: string; files: FolderFile[]; hidden: number };
 export type FileResult = { path: string; state: "DONE" | "FAILED"; code: string | null; warnings: string[] };
 /** ``stopped``: send nothing more. ``closed``: the page is gone, so nobody waits for results. */
 export type Control = { stopped: () => boolean; closed: () => boolean };
-type Target = { auth: ControlAuth; project: string; folder: string; levelOf: (path: string) => Classification };
+type Target = { auth: ControlAuth; project: string; folder: string; levelOf: (path: string) => Classification; digestOf: (path: string) => string };
 export type Transport = { send: typeof importFolderFile; look: typeof getJob; wait: (ms: number) => Promise<void> };
 
 const REAL: Transport = { send: importFolderFile, look: getJob, wait: (ms) => new Promise((done) => { setTimeout(done, ms); }) };
@@ -67,12 +67,23 @@ function stops(error: unknown): boolean {
   return isSessionLost(error) || !(error instanceof HttpError) || error.status === 0 || error.status >= 500 || error.status === 401 || error.status === 403;
 }
 
+/** The bytes are read before the request. A browser refuses a chosen file that changed since, and during an upload that looks like a lost connection. */
+async function currentBytes(file: File): Promise<Blob | null> {
+  try {
+    return new Blob([await file.arrayBuffer()]);
+  } catch {
+    return null;
+  }
+}
+
 async function one(target: Target, item: FolderFile, transport: Transport, control: Control): Promise<FileResult | null> {
+  const bytes = await currentBytes(item.file);
+  if (!bytes) return { path: item.path, state: "FAILED", code: "KNOWLEDGE_FILE_CHANGED", warnings: [] };
   let job: Job | null = null;
   while (!job) {
     if (control.stopped()) return null;
     try {
-      job = (await transport.send(target.auth, target.project, target.folder, item.path, item.file, target.levelOf(item.path))).job;
+      job = (await transport.send(target.auth, target.project, target.folder, item.path, bytes, target.levelOf(item.path), target.digestOf(item.path))).job;
     } catch (error) {
       if (!(error instanceof HttpError)) throw error;
       if (error.code === "KNOWLEDGE_QUEUE_FULL") await transport.wait(FULL_WAIT_MS);

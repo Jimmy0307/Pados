@@ -170,7 +170,9 @@ digests with this project and shows a list before anything is sent:
   in the preview.
 - The level applies to new documents. A changed file keeps the level of its document. If you choose a level that is stricter
   than such a document has, the page names those files and asks: raise the documents (with all their versions), or keep their
-  level. Nothing is sent before you decide.
+  level. Nothing is sent before you decide. Raising needs the control token; a paired browser asks for it once.
+- Each file is sent with the digest of the comparison. A file that changed since then is refused for itself
+  (`KNOWLEDGE_FILE_CHANGED`) and the others go on; choose the folder again for it.
 
 At a terminal, for a path that you type (it asks after the preview; `--yes` does not ask, `--json` prints one object):
 
@@ -216,9 +218,10 @@ are already there.
   - PADOS searches again when the versions are locked. If anything changed since the preview, nothing is removed
     (`KNOWLEDGE_PREVIEW_STALE`). If an import holds the same content for more than 15 seconds, it answers
     `KNOWLEDGE_DOCUMENT_BUSY`.
-  - One gap stays: answers and results are in another database than the documents, and in files. A reference that is written
-    in the short time after the second search and before the removal is stored can then name a version that is gone. To
-    exclude this, remove old versions while no chat or task runs.
+  - One gap stays: answers and results are in another database than the documents, and in files. The second search reads one
+    place after another, so a reference that is written to a place it has already read, at any time until the removal is
+    stored, is not seen and can then name a version that is gone. With much stored data this can take minutes. To exclude
+    it, remove old versions while no chat or task runs.
 
 ## The older import page
 

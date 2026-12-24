@@ -278,6 +278,19 @@ def test_a_redacted_or_deleted_memory_leaves_no_vector(session: Session, project
     assert (_vectors(session, memory), _vectors(session, kept)) == (0, 1)
 
 
+def test_a_redacted_memory_keeps_no_number_made_from_its_old_text(session: Session, project: str) -> None:
+    """``memory_records.embedding`` holds three bytes of the SHA-256 of title and text; nothing reads it."""
+    memory = remember(session, project, "Nightly backup", "Runs at ten.")
+
+    def stored() -> Any:
+        return session.execute(text("SELECT embedding::text FROM memory_records WHERE id = CAST(:i AS uuid)"), {"i": memory}).scalar()
+
+    session.execute(text("UPDATE memory_records SET updated_at = now() WHERE id = CAST(:i AS uuid)"), {"i": memory})
+    assert stored() is not None
+    session.execute(text("UPDATE memory_records SET content_summary = '[REDACTED]' WHERE id = CAST(:i AS uuid)"), {"i": memory})
+    assert stored() is None
+
+
 def test_a_memory_redacted_while_the_model_reads_gets_no_vector(session: Session, project: str) -> None:
     memory = remember(session, project, "Nightly backup", "Runs at ten.")
 

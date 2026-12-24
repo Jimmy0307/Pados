@@ -4,6 +4,8 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { chosenFolder, levelOf, listed, lowerFiles, MAX_FILES, sendFiles, tooLarge, type FileResult, type Folder, type LowerChoice } from "./folder-import";
 import { useT } from "./i18n";
+import type { ControlAuth } from "./control-auth";
+import { isOperatorAuth } from "./control-auth";
 import { isSessionLost } from "./identity";
 import { classifyDocument, type KnowledgeAccess, type KnowledgeStatus } from "./knowledge-api";
 import { LevelSelect } from "./knowledge-import";
@@ -69,6 +71,7 @@ function Comparison({ access, status, compared, onDocuments, onAgain }: Comparis
   const [name, setName] = useState(plan.folder);
   const [level, setLevel] = useState<Classification>(status.project_classification);
   const [choice, setChoice] = useState<LowerChoice | null>(null);
+  const [typed, setTyped] = useState("");  // the control token of a paired browser, for raising documents only
   const [results, setResults] = useState<ReadonlyMap<string, FileResult>>(new Map());
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -76,6 +79,7 @@ function Comparison({ access, status, compared, onDocuments, onAgain }: Comparis
   const stop = useRef(false);
   const interrupted = useRef(false);
   const closed = useRef(false);
+  const raised = useRef(false);
   useEffect(() => { closed.current = false; return () => { closed.current = true; }; }, []);
   const wanted = plan.files.filter((item) => SENT.has(item.state)).map((item) => item.path);
   const done = [...results.values()].filter((item) => item.state === "DONE").length;
@@ -83,6 +87,8 @@ function Comparison({ access, status, compared, onDocuments, onAgain }: Comparis
   const left = wanted.filter((path) => results.get(path)?.state !== "DONE");
 
   const lower = lowerFiles(plan.files, level);
+  const operator: ControlAuth = isOperatorAuth(access.auth) ? access.auth : typed.trim();
+  const undecided = lower.length > 0 && !results.size && (!choice || (choice === "RAISE" && !operator));
 
   const keepResult = (result: FileResult): void => setResults((before) => new Map(before).set(result.path, result));
   /** After an interruption the server may hold a file whose answer never arrived. Marks those as done and returns the others. */
@@ -99,13 +105,16 @@ function Comparison({ access, status, compared, onDocuments, onAgain }: Comparis
       const again = interrupted.current;
       const missing = again ? await notStored(left) : left;
       interrupted.current = true;
+      const digests = new Map(files.map((item) => [item.path, item.sha256]));
       const byPath = new Map(folder.files.map((item) => [item.path, item]));
       const send = missing.flatMap((path) => byPath.get(path) ?? []);
       const twice: string[] = [];
-      for (const item of choice === "RAISE" ? lower : []) {
-        if (item.document_id && missing.includes(item.path)) await classifyDocument(access.auth, access.project, item.document_id, level);
+      if (choice === "RAISE" && !raised.current) {
+        for (const item of lower) if (item.document_id) await classifyDocument(operator, access.project, item.document_id, level);
+        raised.current = true;
       }
-      await sendFiles({ auth: access.auth, project: access.project, folder: plan.folder, levelOf: levelOf(lower, level, choice) }, send,
+      setTyped("");
+      await sendFiles({ auth: access.auth, project: access.project, folder: plan.folder, levelOf: levelOf(lower, level, choice), digestOf: (path) => digests.get(path) ?? "" }, send,
         (result) => { if (result.code === "KNOWLEDGE_ALREADY_IN_PROJECT") twice.push(result.path); keepResult(result); }, { stopped: () => stop.current || closed.current, closed: () => closed.current });
       if (again && twice.length) await notStored(twice);  // sent again while the first one was still being read
     } catch (caught) {
@@ -125,9 +134,10 @@ function Comparison({ access, status, compared, onDocuments, onAgain }: Comparis
     {!results.size && !running && <form className="control-form" onSubmit={(event) => { event.preventDefault(); if (name.trim() && name.trim() !== plan.folder) onAgain(name.trim()); }}>
       <label>{t("library.folder.name")}<input className="control-input" value={name} maxLength={100} onChange={(event) => setName(event.target.value)} /></label>
       {name.trim() !== plan.folder && <button className="control-button" type="submit" disabled={!name.trim()}>{t("library.folder.compare")}</button>}
-      <LevelSelect label={t("library.folder.level")} value={level} options={allowedLevels(status.project_classification)} onChange={(next) => { setLevel(next); setChoice(null); }} />
-      {lower.length > 0 && <LowerDocuments files={lower} level={level} choice={choice} onChoice={setChoice} />}</form>}
-    {(left.length > 0 || !linked) && !running && <button className="control-button product-primary" type="button" disabled={name.trim() !== plan.folder || (lower.length > 0 && !choice)} onClick={() => { void run(); }}>
+      <LevelSelect label={t("library.folder.level")} value={level} options={allowedLevels(status.project_classification)} onChange={(next) => { setLevel(next); setChoice(null); raised.current = false; }} />
+      {lower.length > 0 && <LowerDocuments files={lower} level={level} choice={choice} onChoice={setChoice} />}
+      {lower.length > 0 && choice === "RAISE" && !isOperatorAuth(access.auth) && <label>{t("knowledge.operatorOnly")}<input className="control-input" type="password" autoComplete="off" value={typed} onChange={(event) => setTyped(event.target.value)} /></label>}</form>}
+    {(left.length > 0 || !linked) && !running && <button className="control-button product-primary" type="button" disabled={name.trim() !== plan.folder || undecided} onClick={() => { void run(); }}>
       {results.size ? t("library.folder.continue", { count: left.length }) : left.length ? t("library.folder.start", { count: left.length }) : t("library.folder.link")}</button>}
     {(running || results.size > 0) && <div aria-live="polite"><progress value={results.size - (running ? 0 : failed.length)} max={wanted.length} aria-label={t("library.folder.progress", { done, total: wanted.length })} />
       <p>{t("library.folder.progress", { done, total: wanted.length })}{failed.length > 0 && <> {t("library.folder.failed", { count: failed.length })}</>}</p></div>}

@@ -5,7 +5,8 @@ The newest version of a document always stays, and so do the ``keep`` newest one
 age. A version also stays when a relationship, an answer, a work input, a result or anything else in PADOS names it
 (``references``). The confirmation is the hash of the exact list. The list is computed again when every lock is held; if it
 differs, nothing is deleted. What names versions lives in other databases and in files, which no lock here covers: a
-reference that is committed after that last search, in the moment before this transaction ends, is not seen.
+reference that is committed to a place the last search has already read, until this transaction ends, is not seen. That
+search can take minutes.
 """
 from __future__ import annotations
 

@@ -25,8 +25,8 @@ export const planFolder = (auth: ControlAuth, project: string, folder: string, f
 export const linkFolder = (auth: ControlAuth, project: string, folder: string, files: readonly ListedFile[], f?: Fetcher): Promise<{ linked: number }> =>
   controlRequest(`${base(project)}/folder/links`, auth, post({ folder, files }), f);
 
-export function importFolderFile(auth: ControlAuth, project: string, folder: string, path: string, file: File, classification: Classification, f?: Fetcher): Promise<{ job: Job }> {
-  const query = new URLSearchParams({ file_name: path.split("/").pop() ?? path, folder, folder_path: path, classification });
+export function importFolderFile(auth: ControlAuth, project: string, folder: string, path: string, file: Blob, classification: Classification, sha256: string, f?: Fetcher): Promise<{ job: Job }> {
+  const query = new URLSearchParams({ file_name: path.split("/").pop() ?? path, folder, folder_path: path, classification, sha256 });
   return controlRequest(`${base(project)}/imports?${query.toString()}`, auth, { method: "POST", body: file, headers: { "Content-Type": "application/octet-stream" } }, f);
 }
 export const getJob = (auth: ControlAuth, project: string, job: string, f?: Fetcher): Promise<{ job: Job }> =>

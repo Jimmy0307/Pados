@@ -36,9 +36,22 @@ def upgrade() -> None:
         CREATE TRIGGER memory_text_changed AFTER UPDATE ON memory_records FOR EACH ROW
         WHEN (OLD.title IS DISTINCT FROM NEW.title OR OLD.content_summary IS DISTINCT FROM NEW.content_summary)
         EXECUTE FUNCTION forget_memory_text_embeddings()""")
+    # The older column holds three bytes of the SHA-256 of title and text. Nothing reads it, and it may be empty.
+    op.execute("""
+        CREATE FUNCTION forget_memory_text_hash() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          NEW.embedding := NULL;
+          RETURN NEW;
+        END $$""")
+    op.execute("""
+        CREATE TRIGGER memory_text_hash_changed BEFORE UPDATE ON memory_records FOR EACH ROW
+        WHEN (OLD.title IS DISTINCT FROM NEW.title OR OLD.content_summary IS DISTINCT FROM NEW.content_summary)
+        EXECUTE FUNCTION forget_memory_text_hash()""")
 
 
 def downgrade() -> None:
+    op.execute("DROP TRIGGER IF EXISTS memory_text_hash_changed ON memory_records")
+    op.execute("DROP FUNCTION IF EXISTS forget_memory_text_hash()")
     op.execute("DROP TRIGGER IF EXISTS memory_text_changed ON memory_records")
     op.execute("DROP FUNCTION IF EXISTS forget_memory_text_embeddings()")
     op.execute("DROP TABLE IF EXISTS memory_text_embeddings")

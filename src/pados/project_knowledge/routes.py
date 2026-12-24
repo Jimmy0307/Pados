@@ -158,12 +158,13 @@ def _register_jobs(app: FastAPI, knowledge: KnowledgeService, ControlAuth: Any) 
                                classification: DataClassification | None = None,
                                document_id: str | None = None,
                                folder: Annotated[str | None, Query(max_length=400)] = None,
-                               folder_path: Annotated[str | None, Query(max_length=1000)] = None) -> object:
+                               folder_path: Annotated[str | None, Query(max_length=1000)] = None,
+                               sha256: Annotated[str | None, Query(pattern="^[0-9a-f]{64}$")] = None) -> object:
         """The body is the file itself, streamed: a multipart form would first be collected by the framework."""
         try:
             job = await knowledge.start_import(project_id, ImportRequest(
                 file_name, actor_of(request), title=title, classification=classification, target=document_id,
-                folder=folder, path=folder_path),
+                folder=folder, path=folder_path, sha256=sha256),
                 request.stream())
         except KnowledgeError as exc:
             raise declared(exc) from None

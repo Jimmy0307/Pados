@@ -62,7 +62,10 @@ function answer(world: World, url: URL, request: Request): Answer {
   return { status: 404, json: { error: { code: "KNOWLEDGE_NOT_FOUND", retryable: false, write_occurred: "NO" } } };
 }
 
-async function open(page: Page, value: Partial<World> = {}): Promise<World> {
+const paired = { enabled: true, authenticated: true, device_id: "dev_0123456789abcdef", device_label: "Test browser", auth_method: "device_pairing",
+  expires_at: "2027-12-24T10:00:00Z", idle_expires_at: "2027-12-23T12:00:00Z", csrf_token: "synthetic-csrf-value", providers: [] };
+
+async function open(page: Page, value: Partial<World> = {}, session = false): Promise<World> {
   const world: World = { review: null, keep: false, linked: false, stored: new Set(), refuse: null, changed: null, writes: [], ...value };
   await page.route("**/api/**", (route) => route.fulfill({ json: {} }));
   await page.route(/\/api\/projects\?/, (route) => route.fulfill({ json: { projects: [{ id: project, name: "示範專案" }], pagination: { total: 1 } } }));
@@ -72,9 +75,12 @@ async function open(page: Page, value: Partial<World> = {}): Promise<World> {
     if (request.method() === "POST") world.writes.push(request);
     return route.fulfill(answer(world, new URL(request.url()), request));
   });
+  if (session) await page.route("**/identity/v1/session", (route) => route.fulfill({ json: paired }));
   await page.goto("/operator.html#/knowledge");
-  await page.locator("input[name=control-token]").fill("synthetic-control-value");
-  await page.getByRole("button", { name: "使用 token" }).click();
+  if (!session) {
+    await page.locator("input[name=control-token]").fill("synthetic-control-value");
+    await page.getByRole("button", { name: "使用 token" }).click();
+  }
   await page.locator("select[name=knowledge-project]").selectOption(project);
   return world;
 }
@@ -138,6 +144,41 @@ for (const [choice, level, raised] of [["把這些文件提高到「RESTRICTED�
     expect(changes.map((item) => item.postDataJSON())).toEqual(Array.from({ length: raised }, () => ({ classification: "RESTRICTED" })));
   });
 }
+
+test("a paired browser raises a document only with the control token", async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const world = await open(page, { changed: "a.md" }, true);
+  await page.getByTestId("folder-import").locator("input[type=file]").setInputFiles(folder(info));
+  const plan = page.getByTestId("folder-plan");
+  await plan.getByLabel("新文件的機密等級").selectOption("RESTRICTED");
+  await plan.getByTestId("folder-lower").getByLabel(/把這些文件提高到/).check();
+  const start = plan.getByRole("button", { name: "匯入 3 個檔案" });
+  await expect(start).toBeDisabled();
+  const field = plan.getByLabel(/已配對的瀏覽器不能執行此動作/);
+  expect(await fits(page)).toBe(true);
+  await field.fill("synthetic-control-value");
+  await start.click();
+  await expect(plan).toContainText("已匯入 3 個檔案。");
+  const token = (part: string): (string | undefined)[] => world.writes.filter((item) => item.url().includes(part)).map((item) => item.headers()["x-pados-control-token"]);
+  expect(token("/classification")).toEqual(["synthetic-control-value"]);
+  expect(token("/imports")).toEqual([undefined, undefined, undefined]);  // the rest goes with the session's own rights
+});
+
+test("a file that changes after the comparison fails alone", async ({ page }, info) => {
+  const world = await open(page);
+  const root = folder(info);
+  await page.getByTestId("folder-import").locator("input[type=file]").setInputFiles(root);
+  const plan = page.getByTestId("folder-plan");
+  await expect(plan).toContainText("新增：3");
+  writeFileSync(join(root, "a.md"), "another program wrote something much longer here");
+  await plan.getByRole("button", { name: "匯入 3 個檔案" }).click();
+  await expect(plan.getByTestId("folder-failed")).toContainText("a.md");
+  await expect(plan.getByTestId("folder-failed")).toContainText("請重新選擇資料夾");
+  await expect(plan).toContainText("已匯入 2 / 3。");
+  expect(sentPaths(world)).toEqual(["b.md", "sub/c.md"]);
+  const digests = world.writes.filter((item) => item.url().includes("/imports")).map((item) => new URL(item.url()).searchParams.get("sha256") ?? "");
+  expect(digests.every((item) => /^[0-9a-f]{64}$/.test(item))).toBe(true);
+});
 
 test("a file whose answer was lost is not sent again", async ({ page }, info) => {
   const world = await open(page, { refuse: "b.md" });

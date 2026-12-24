@@ -16,7 +16,7 @@ function picked(path: string, body = "x"): File {
 const at = (path: string): FolderFile => ({ path, file: new File(["x"], path) });
 const job = (value: Partial<Job>): Job => ({ id: "j", status: "SUCCEEDED", error_code: null, warnings: [], ...value }) as Job;
 const refusal = (status: number, code: string): HttpError => new HttpError("SERVER_ERROR", status, code, "r", false, "NO", null);
-const target = { auth: "token", project: "p", folder: "F", levelOf: () => "INTERNAL" as const };
+const target = { auth: "token", project: "p", folder: "F", levelOf: () => "INTERNAL" as const, digestOf: (path: string) => `digest of ${path}` };
 
 async function run(files: FolderFile[], transport: Partial<Transport>, stopped = (): boolean => false, closed = stopped): Promise<{ results: FileResult[]; error: unknown }> {
   const results: FileResult[] = [];
@@ -86,6 +86,20 @@ describe("a chosen folder", () => {
       send: async (_a, _p, _f, path) => { if (path === "b.md") throw refusal(503, "KNOWLEDGE_UNAVAILABLE"); return { job: job({ status: "QUEUED" }) }; } });
     expect(results.map((item) => item.path)).toEqual(["a.md"]);
     expect(error).toBeInstanceOf(HttpError);
+  });
+
+  it("sends each file with the digest of the preview; one that changed fails alone", async () => {
+    const digests: (string | undefined)[] = [];
+    const changed = at("b.md");
+    Object.defineProperty(changed.file, "arrayBuffer", { value: async () => { throw new DOMException("changed", "NotReadableError"); } });
+    const { results, error } = await run([at("a.md"), changed, at("c.md"), at("d.md")], { send: async (_a, _p, _f, path, _file, _level, digest) => {
+      digests.push(digest);
+      if (path === "c.md") throw refusal(409, "KNOWLEDGE_FILE_CHANGED");
+      return { job: job({}) };
+    } });
+    expect(error).toBeNull();
+    expect(digests.sort()).toEqual(["digest of a.md", "digest of c.md", "digest of d.md"]);
+    expect(Object.fromEntries(results.map((item) => [item.path, item.code]))).toEqual({ "a.md": null, "b.md": "KNOWLEDGE_FILE_CHANGED", "c.md": "KNOWLEDGE_FILE_CHANGED", "d.md": null });
   });
 
   it("sends nothing after it was stopped", async () => {
