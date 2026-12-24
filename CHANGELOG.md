@@ -13,7 +13,8 @@
 - `pados restore --from BACKUP --activate` uses the restored copy at once; `--switch-back` returns to what was used before.
 - The password of the private database and the control token are in the Windows Credential Manager, not in a file:
   `pados secret rotate database | control-token`. Existing installations are unchanged. The uninstaller deletes them, and the keys saved with
-  `pados provider-key`, together with the data, and keeps them when the data is kept.
+  `pados provider-key`, together with the data, and keeps them when the data is kept. Deleting the data also removes the records of the development factory, of
+  the checks of projects and of exclusive inference. Files that PADOS did not make, and models, stay and are named; the uninstaller then returns 3.
 - The Start menu entry opens PADOS at `http://localhost:<port>`, where a security key can be used, when no other program holds that name.
 - A PostgreSQL server without pgvector is reported as `PGVECTOR_MISSING` with instructions.
 - A version that was given out cannot be built again (`packages/released-versions.json`).

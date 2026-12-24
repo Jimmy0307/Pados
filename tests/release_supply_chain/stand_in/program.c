@@ -20,7 +20,8 @@ static void start_grandchild(const char *does) {
 
 /* What the uninstaller asks PADOS for: "delete all" deletes TEST_HOME, "delete part" fails after its first file, "delete held" before it,
  * "delete slow" waits after it, "delete kept" and "delete away" answer that the data stays or cannot be reached. Without the folder the answer is 6;
- * "delete old" says "deleted" all the same, as versions before did, and "delete empty" for a folder that is there and has nothing. */
+ * "delete old" says "deleted" all the same, as versions before did, and "delete empty" for a folder that is there and has nothing.
+ * "delete rest" deletes the data and answers that something of the owner stays. */
 static int delete_data(const char *how) {
     wchar_t home[MAX_PATH], path[MAX_PATH];
     GetEnvironmentVariableW(L"TEST_HOME", home, MAX_PATH);
@@ -35,6 +36,7 @@ static int delete_data(const char *how) {
     if (strcmp(how, "slow") == 0) Sleep(5000);
     swprintf_s(path, MAX_PATH, L"%s\\config", home);
     RemoveDirectoryW(path);
+    if (strcmp(how, "rest") == 0) return 7;
     RemoveDirectoryW(home);
     return 0;
 }

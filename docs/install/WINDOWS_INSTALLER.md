@@ -131,7 +131,7 @@ on the port, PADOS opens at `http://127.0.0.1:<port>`: everything works there, e
 
 Use **Uninstall PADOS**, or the list of installed apps in Windows. Your data stays in `%LOCALAPPDATA%\PADOS`, and a later
 installation uses it again. The uninstaller deletes your data only if you check the box for it and confirm a second question.
-It then deletes what PADOS itself makes in the data folder, including the backups of updates, and the keys and passwords that this installation saved in Windows. Your own files in that folder stay,
+It then deletes what PADOS itself makes in the data folder, including the backups of updates and the records of the development factory, and the keys and passwords that this installation saved in Windows. Your own files in that folder stay,
 and so do backups in other folders and the folder `models`: local AI models, also the one for search by meaning. To remove that
 one, run `pados model embedding remove` before you uninstall, or delete the folder afterwards.
 
@@ -183,7 +183,8 @@ then stays in a folder `new-<8 characters>` in the program folder (up to about 3
 setup uses it again. What an interrupted deletion left of an earlier version is in `node.old`, `cli.old`, `package.old`, `postgres.old`
 or `old-<8 characters>`. PADOS never uses these folders, and neither the setup nor the uninstaller deletes them; both name them with
 their size at the end and in the log. **You may delete them by hand.** Neither program
-shows a window with `/S`; the reason of a refusal is at the end of `%TEMP%\PADOS-setup.log`. The uninstaller returns 3 when it removed the program but kept data that it was told to delete.
+shows a window with `/S`; the reason of a refusal is at the end of `%TEMP%\PADOS-setup.log`. The uninstaller returns 3 when it removed the program but kept data that it was told to delete, also when
+only files stay in the data folder that PADOS did not make, or models; the message names them.
 When 2 and 3 are both true, it returns 2, and the log also says that the data was kept. With `/DELETEDATA=yes` the data goes first. If a
 file of the program then stays, the message says that the data has already been deleted, and the second run needs no such option. If only a
 part of the data could be deleted, the program stays, the answer is 2, and the message names the data folder: run it again with the option.
