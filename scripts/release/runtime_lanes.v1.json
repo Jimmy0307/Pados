@@ -201,7 +201,7 @@
           "migration"
         ],
         "min_passed": {
-          "d1-binding": 327,
+          "d1-binding": 328,
           "d4-handoff": 248,
           "residual": 25,
           "proof-lane": 76,
@@ -217,6 +217,7 @@
             "tests/integration/test_control_work_request_capture_postgres.py",
             "tests/integration/test_n1_schema_guard_postgres.py",
             "tests/integration/test_work_management_postgres.py",
+            "tests/integration/test_replan_postgres.py",
             "tests/integration/test_work_overviews_postgres.py",
             "tests/integration/test_everyday_use_postgres.py",
             "tests/integration/test_request_runs_postgres.py",
