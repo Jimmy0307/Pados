@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""``pados provider-key``: the key of a cloud model in the key store of Windows, instead of an environment variable.
+"""``pados provider-key``: the key of a cloud model in the key store of the operating system, instead of an environment variable.
 
 The key is typed at the terminal and is never shown. No command prints a stored key.
 """
@@ -17,16 +17,22 @@ from pados.enterprise.key_store import KeyStore, KeyStoreError, address_of, chec
 from pados.enterprise.secrets import SecretValue
 from pados.identity.person import NotConfirmed, at_terminal, confirmed
 
-provider_key_app = typer.Typer(no_args_is_help=True, help="Keys of cloud models in the key store of this account (Windows).")
+provider_key_app = typer.Typer(no_args_is_help=True, help="Keys of cloud models in the key store of this account.")
 Name = Annotated[str, typer.Argument(help="The name the provider uses for its key, for example ACME_API_KEY. Not the key.")]
 Address = Annotated[str, typer.Option("--for", help="The address of the provider, for example https://api.example.com. PADOS gives the "
                                                     "key to no other address.")]
 _HELP = {
     "PROVIDER_KEY_ADDRESS_INVALID": "Give the address of the provider as on the Models page, for example https://api.example.com. A key "
                                     "saved without one: delete it and save it again.",
-    "KEY_STORE_NOT_ON_THIS_SYSTEM": "PADOS can use the key store of Windows only. Here, set the environment variable of this name "
-                                    "for the PADOS service instead.",
-    "KEY_STORE_NOT_AVAILABLE": "The Windows Credential Manager did not answer for this account.",
+    "KEY_STORE_NOT_ON_THIS_SYSTEM": "PADOS can use the key stores of Windows and of a Linux desktop. Here, set the environment variable "
+                                    "of this name for the PADOS service instead.",
+    "KEY_STORE_NO_SECRET_SERVICE": "PADOS found no Secret Service: it needs a desktop session and the program secret-tool (package "
+                                   "libsecret-tools). A server without a desktop has none. PADOS does not write a key into a file "
+                                   "instead: set the environment variable of this name for the PADOS service.",
+    "KEY_STORE_NOT_AVAILABLE": "The key store did not answer for this account, or it is locked. Nothing is certain about this key: look "
+                               "with pados provider-key list.",
+    "KEY_STORE_INDEX_DAMAGED": "The list of names, config/key-names.json in the folder of PADOS, can not be read. It holds no key. Move it "
+                               "away and save your keys again.",
     "PROVIDER_KEY_INVALID": "A key has no spaces and only plain characters. Copy it again.",
     "PROVIDER_KEYS_DIFFER": "The two entries were not the same. Nothing was saved.",
     "PROVIDER_KEY_ALREADY_SAVED": "A key with this name is saved. To replace it: pados provider-key rotate NAME",

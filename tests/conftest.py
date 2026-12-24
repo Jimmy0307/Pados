@@ -35,10 +35,10 @@ def no_key_store(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test reads or writes the key store of the person who runs it. ``tests/enterprise/test_key_store.py`` opens it."""
     from pados.enterprise import key_store
 
-    def _closed() -> None:
+    def _closed(*_scope: object) -> None:
         raise key_store.KeyStoreError("KEY_STORE_NOT_ON_THIS_SYSTEM")
 
-    monkeypatch.setattr(key_store, "_api", _closed)
+    monkeypatch.setattr(key_store, "backend", _closed)
 
 
 @pytest.fixture(scope="session", autouse=True)

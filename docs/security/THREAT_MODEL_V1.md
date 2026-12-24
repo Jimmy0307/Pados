@@ -185,6 +185,7 @@ its record says `enforced: false`, and no product code uses the package. The bou
 
 ## 9. Secrets, retention, backup, reconnect, notification retry
 
+- **Key store of the operating system.** Ways to a key, answers and what remains: [OS_KEY_STORE.md](OS_KEY_STORE.md).
 - **Secrets.** SecretRef only. `SecretValue` never renders (`enterprise/secrets.py:46`). Resolution
   happens only for authorized refs (`secrets.py:75-90`). Observability uses an attribute allowlist
   (`observability.py:48`). Memory used a weaker detector than execution context, so GitHub, Slack and

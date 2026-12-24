@@ -1,84 +1,68 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Provider keys in the key store of the operating system, as an option beside environment variables.
+"""What PADOS keeps in the key store of the operating system (``os_key_store``), and the one way to get it back.
 
-A provider names its key (``ACME_API_KEY``). At a call, an environment variable with that name is used first; without one,
-the key saved here under the same name, and only for the address it was saved for: a contract that names the same key but
-another host does not get it. Only ``pados provider-key`` writes, for a person at the terminal. A value is read
-inside one call and is never shown, logged, written to a file or put into a backup or an export.
+* **Keys of providers**, as an option beside environment variables. A provider names its key (``ACME_API_KEY``). At a call,
+  an environment variable with that name is used first; without one, the key saved here under the same name, and only for
+  the address it was saved for: a contract that names the same key but another host does not get it. Only
+  ``pados provider-key`` writes one, for a person at the terminal.
+* **Secrets of an installation** that PADOS made or was given for itself: the password of its database and the control
+  token. They are bound to the installation, not to an address, and no provider can name them.
 
-* Windows: the Credential Manager of the signed-in account (DPAPI protects it at rest). It stays on this computer.
-* Other systems: refused. The Secret Service of Linux would need a D-Bus library that PADOS does not carry.
+One installation is one scope: two installations of one account never share or overwrite a key. A value is read inside one
+call and is never shown, logged, written to a file or put into a backup, an export or the environment of a child process.
 """
 from __future__ import annotations
 
-import ctypes
+import hashlib
+import os
 import re
-import sys
 from collections.abc import Mapping
-from dataclasses import dataclass, field
-from datetime import UTC, datetime
-from typing import Any
+from pathlib import Path
 from urllib.parse import urlsplit
 
+from pados.enterprise.os_key_store import (
+    VALUE_MAX,
+    Backend,
+    KeyStoreError,
+    StoredKey,
+    backend,
+)
 from pados.enterprise.secrets import EnvironmentSecretResolver, SecretValue, reserved_env_name
 from pados.logging_config import get_logger
 
+__all__ = ["DATABASE", "CONTROL_TOKEN", "InstallationSecrets", "KeyStore", "KeyStoreError", "ProviderKeyResolver", "StoredKey",
+           "address_of", "checked_key", "checked_name", "delete_everything", "key_present", "scope_of"]
 _LOG = get_logger("pados.enterprise.key_store")
-PREFIX = "PADOS/provider-key/"
-KEY_MAX = 1200  # characters; the Credential Manager holds 2,560 bytes
+KEY_MAX = 1200  # characters
+DATABASE, CONTROL_TOKEN = "database", "control-token"
+_PROVIDER = "provider-key/"
+_THIS_INSTALLATION = "PADOS"  # stands where a provider key has its address: these are never sent to a provider
+_CHECKOUT = "checkout"
 _NAME = re.compile(r"[A-Z][A-Z0-9_]{1,63}")
 _ENV_REF = "secretref://env/"
 _PORTS = {"https": 443, "http": 80}
-_GENERIC, _THIS_COMPUTER, _NOT_FOUND = 1, 2, 1168
 
 
-class KeyStoreError(ValueError):
-    def __init__(self, code: str) -> None:
-        super().__init__(code)
-        self.code = code
+def scope_of(home: Path | None) -> str:
+    """One installation is its normalized folder. A moved folder has other entries: its keys are typed again."""
+    if home is None:
+        return _CHECKOUT
+    return hashlib.sha256(os.path.normcase(os.path.abspath(home)).encode("utf-8")).hexdigest()[:16]
 
 
-@dataclass(frozen=True)
-class StoredKey:
-    name: str
-    saved_at: datetime
-    address: str  # the only one this key is given to, such as https://api.example.com
+def _installed_home() -> Path | None:
+    """The installation this process belongs to; None when PADOS runs from its source."""
+    home = os.environ.get("PADOS_HOME", "").strip()
+    return Path(home) if home and os.environ.get("PADOS_CONFIG_FILE", "").strip() else None
 
 
-class _FileTime(ctypes.Structure):
-    _fields_ = [("low", ctypes.c_uint32), ("high", ctypes.c_uint32)]
+def _backend(home: Path | None) -> Backend:
+    from pados.install.home import HomeError, resolve_home  # local import: the installer imports this module
 
-    def moment(self) -> datetime:
-        ticks = (int(self.high) << 32) | int(self.low)  # 100 ns since 1601
-        return datetime.fromtimestamp(ticks / 10_000_000 - 11_644_473_600, UTC)
-
-
-class _Credential(ctypes.Structure):
-    _fields_ = [("flags", ctypes.c_uint32), ("type", ctypes.c_uint32), ("target", ctypes.c_wchar_p), ("comment", ctypes.c_wchar_p),
-                ("written", _FileTime), ("size", ctypes.c_uint32), ("blob", ctypes.c_void_p), ("persist", ctypes.c_uint32),
-                ("attribute_count", ctypes.c_uint32), ("attributes", ctypes.c_void_p), ("alias", ctypes.c_wchar_p),
-                ("user", ctypes.c_wchar_p)]
-
-
-def _api() -> Any:
-    loader = getattr(ctypes, "WinDLL", None)
-    if sys.platform != "win32" or loader is None:
-        raise KeyStoreError("KEY_STORE_NOT_ON_THIS_SYSTEM")
-    api = loader("advapi32", use_last_error=True)
-    api.CredWriteW.argtypes = [ctypes.POINTER(_Credential), ctypes.c_uint32]
-    api.CredReadW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.POINTER(ctypes.POINTER(_Credential))]
-    api.CredDeleteW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32]
-    api.CredEnumerateW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32),
-                                   ctypes.POINTER(ctypes.POINTER(ctypes.POINTER(_Credential)))]
-    api.CredFree.argtypes = [ctypes.c_void_p]
-    api.CredFree.restype = None
-    return api
-
-
-def _failed() -> KeyStoreError | None:
-    """The refusal for the last error, or None when the entry simply does not exist."""
-    get_last_error = getattr(ctypes, "get_last_error", lambda: 0)
-    return None if get_last_error() == _NOT_FOUND else KeyStoreError("KEY_STORE_NOT_AVAILABLE")
+    try:
+        return backend(scope_of(home), lambda: home or resolve_home())
+    except HomeError:
+        raise KeyStoreError("KEY_STORE_NOT_AVAILABLE") from None
 
 
 def checked_name(name: str) -> str:
@@ -108,59 +92,77 @@ def checked_key(value: str) -> str:
     return value
 
 
-@dataclass(frozen=True)
 class KeyStore:
-    prefix: str = field(default=PREFIX)
+    """The provider keys of this installation. ``store`` is for tests."""
+
+    def __init__(self, store: Backend | None = None) -> None:
+        self._given = store
+
+    @property
+    def _store(self) -> Backend:
+        return self._given or _backend(_installed_home())
+
+    @property
+    def kind(self) -> str:
+        return self._store.kind
 
     def save(self, name: str, value: SecretValue, address: str) -> None:
         """Save or replace. The old value is gone afterwards."""
-        api, data = _api(), checked_key(value.reveal()).encode("ascii")
-        buffer = ctypes.create_string_buffer(data, len(data))
-        entry = _Credential(type=_GENERIC, target=self.prefix + checked_name(name), comment="Key of an AI provider, saved by PADOS",
-                            size=len(data), blob=ctypes.cast(buffer, ctypes.c_void_p), persist=_THIS_COMPUTER, user=address_of(address))
-        try:
-            if not api.CredWriteW(ctypes.byref(entry), 0):
-                raise KeyStoreError("KEY_STORE_NOT_AVAILABLE")
-        finally:
-            ctypes.memset(buffer, 0, len(data))
+        self._store.save(_PROVIDER + checked_name(name), checked_key(value.reveal()).encode("ascii"), address_of(address))
 
     def read(self, name: str, address: str) -> SecretValue | None:
         """The key, if one is saved. Refused for every address but the one it was saved for."""
-        wanted = address_of(address)
-        api, found = _api(), ctypes.POINTER(_Credential)()
-        if not api.CredReadW(self.prefix + checked_name(name), _GENERIC, 0, ctypes.byref(found)):
-            if (problem := _failed()) is not None:
-                raise problem
+        wanted, found = address_of(address), None
+        found = self._store.read(_PROVIDER + checked_name(name), wanted)
+        if found is None:
             return None
-        try:
-            if found.contents.user != wanted:
-                raise KeyStoreError("PROVIDER_KEY_FOR_ANOTHER_ADDRESS")
-            return SecretValue(ctypes.string_at(found.contents.blob, found.contents.size).decode("ascii"))
-        except UnicodeDecodeError:  # somebody else wrote the entry
-            raise KeyStoreError("PROVIDER_KEY_INVALID") from None
-        finally:
-            api.CredFree(found)
+        if not found.isascii():  # somebody else wrote the entry
+            raise KeyStoreError("PROVIDER_KEY_INVALID")
+        return SecretValue(found.decode("ascii"))
 
     def delete(self, name: str) -> bool:
-        if _api().CredDeleteW(self.prefix + checked_name(name), _GENERIC, 0):
-            return True
-        if (problem := _failed()) is not None:
-            raise problem
-        return False
+        return self._store.delete(_PROVIDER + checked_name(name))
 
     def names(self) -> tuple[StoredKey, ...]:
-        """Names and times only; a value never leaves this module this way."""
-        api, count, found = _api(), ctypes.c_uint32(), ctypes.POINTER(ctypes.POINTER(_Credential))()
-        if not api.CredEnumerateW(self.prefix + "*", 0, ctypes.byref(count), ctypes.byref(found)):
-            if (problem := _failed()) is not None:
-                raise problem
-            return ()
-        try:
-            entries = [found[index].contents for index in range(count.value)]
-            return tuple(sorted((StoredKey(str(item.target).removeprefix(self.prefix), item.written.moment(), str(item.user or "")) for item in entries),
-                                key=lambda item: item.name))
-        finally:
-            api.CredFree(found)
+        """Names, addresses and times; a value never leaves this module this way."""
+        return tuple(sorted((StoredKey(item.name.removeprefix(_PROVIDER), item.saved_at, item.address)
+                             for item in self._store.entries() if item.name.startswith(_PROVIDER)), key=lambda item: item.name))
+
+
+class InstallationSecrets:
+    """The database password and the control token of the installation at ``home``. For the installer's own code only."""
+
+    def __init__(self, home: Path, store: Backend | None = None) -> None:
+        self._store = store or _backend(home)
+
+    @property
+    def kind(self) -> str:
+        return self._store.kind
+
+    @staticmethod
+    def _checked(name: str) -> str:
+        if name not in {DATABASE, CONTROL_TOKEN}:
+            raise KeyStoreError("INSTALLATION_SECRET_UNKNOWN")
+        return name
+
+    def get(self, name: str) -> str | None:
+        found = self._store.read(self._checked(name), _THIS_INSTALLATION)
+        return None if found is None else found.decode("utf-8", "replace")
+
+    def set(self, name: str, value: str) -> None:
+        raw = value.encode("utf-8")
+        if not raw or len(raw) > VALUE_MAX or any(ord(character) < 32 for character in value):
+            raise KeyStoreError("INSTALLATION_SECRET_INVALID")
+        self._store.save(self._checked(name), raw, _THIS_INSTALLATION)
+
+    def remove(self, name: str) -> bool:
+        return self._store.delete(self._checked(name))
+
+
+def delete_everything(home: Path, store: Backend | None = None) -> int:
+    """Every entry of the installation at ``home``, its provider keys too: for deleting that installation."""
+    found = store or _backend(home)
+    return sum(found.delete(item.name) for item in found.entries())
 
 
 class ProviderKeyResolver:

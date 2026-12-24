@@ -8,10 +8,12 @@
   `pados project check add` (exact arguments, no shell). It runs only in the sandbox of the development factory, on a copy of
   the files of the last commit, without a network. The approval shows the exact command and the commit; when either changed
   afterwards, the step is refused. Without a working sandbox nothing runs and the reason is shown.
-- **Keys of cloud models in the Windows Credential Manager**: `pados provider-key set NAME --for ADDRESS`, `rotate`, `list`, `delete`.
+- **Keys of cloud models in the key store of the operating system** (Windows Credential Manager, or the Secret Service of a Linux desktop): `pados provider-key set NAME --for ADDRESS`, `rotate`, `list`, `delete`.
   A saved key goes only to the address it was saved for. The key is typed
   at the terminal, is not shown, and is in no file, page, log, backup or export. A provider still names its key; an environment
-  variable with that name comes first. On Linux the commands refuse and the environment variable is the way.
+  variable with that name comes first. A Linux server without a desktop has no such
+  store: the commands refuse, nothing is written into a file, and the environment variable is the way. Each installation has its own entries.
+  See [OS_KEY_STORE.md](docs/security/OS_KEY_STORE.md).
 - `pados abilities`: one list of what PADOS can do now (kinds of work, skills, MCP tools, models), read from the registries that decide it.
 - `pados goal list | show | add`, `pados schedule list | show | pause | resume`, `pados research list | show`. Confirming, approving and
   accepting stay in the Control Center.

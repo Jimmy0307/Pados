@@ -13,11 +13,13 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from tests.identity.oidc.oidc_harness import (
+    ENTRA_CLIENT_CREDENTIAL,
+    ENTRA_ENV,
     ENTRA_PROVIDER,
     OIDC_CONFIG,
+    OidcHarness,
     PROJECT_A,
     PROJECT_B,
-    OidcHarness,
     write_headers,
 )
 from tests.identity.oidc.oidc_support import (
@@ -193,6 +195,25 @@ def test_missing_client_credential_environment(make_oidc: Callable[..., OidcHarn
     client = harness.client()
     assert _error(harness.sign_in(client, "entra-sub-alice")) == "OIDC_CLIENT_CREDENTIAL_UNAVAILABLE"
     assert harness.entra.token_requests == []
+
+
+@pytest.mark.parametrize(("address", "found"), [(ENTRA_ISSUER, True), ("https://evil.example.net", False)])
+def test_the_client_credential_can_come_from_the_key_store_for_the_address_of_the_issuer(
+        address: str, found: bool, make_oidc: Callable[..., OidcHarness], monkeypatch: pytest.MonkeyPatch) -> None:
+    from pados.enterprise import key_store
+    from pados.enterprise.secrets import SecretValue
+
+    def read(_store: object, name: str, asked: str) -> SecretValue | None:
+        if key_store.address_of(asked) != key_store.address_of(address):
+            raise key_store.KeyStoreError("PROVIDER_KEY_FOR_ANOTHER_ADDRESS")
+        return SecretValue(ENTRA_CLIENT_CREDENTIAL) if name == ENTRA_ENV else None
+
+    monkeypatch.setattr(key_store.KeyStore, "read", read)
+    harness = make_oidc(environ={})
+    signed_in = harness.sign_in(harness.client(), "entra-sub-alice")
+    assert len(harness.entra.token_requests) == int(found)
+    if not found:
+        assert _error(signed_in) == "OIDC_CLIENT_CREDENTIAL_UNAVAILABLE"
 
 
 # --- ID token validation ------------------------------------------------------------------------------------------
