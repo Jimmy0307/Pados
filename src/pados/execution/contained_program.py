@@ -47,7 +47,7 @@ Sources = dict[str, Path]  # place in the copy: the file it comes from
 
 
 def cache_folder() -> Path:
-    return own_folder("cache") / "contained"
+    return own_folder("cache/contained")
 
 
 def _files(root: Path, place: str) -> Iterator[tuple[str, Path]]:

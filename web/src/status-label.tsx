@@ -77,6 +77,11 @@ export function ServerText({ value }: { value: string }): ReactElement {
   return known ? <span data-code={value} title={value}>{t(known)}</span> : <code>{value}</code>;
 }
 
+/** The state of a computer that was checked. A check that is too old says nothing about now, whatever it found. */
+export function checkedState(node: { state: string; stale: boolean }): string {
+  return node.stale ? "UNKNOWN" : node.state;
+}
+
 /** The words alone, for a place that has its own look (the Remote console's tags). */
 export function Tagged({ value }: { value: string | null | undefined }): ReactElement {
   const t = useT();

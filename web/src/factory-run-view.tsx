@@ -46,6 +46,7 @@ function NextSteps({ auth, onSessionLost, run, supervisor, onRun }: NextStepsPro
   const begun = run.tasks.some((task) => task.attempts > 0 || task.status === "DONE");
   return <Section title={run.goal || run.id} testId="factory-next">
     <p><span className="work-chip" data-code={run.status}>{codeText(t, "factory.status", run.status)}</span> <small className="control-muted">{[run.id, run.repository, run.branch].filter(Boolean).join(" · ")}</small></p>
+    {run.started_from === "ISSUE" && <p className="work-note" data-testid="factory-run-origin">{t("factory.run.fromIssue")}</p>}
     <h3>{t("factory.run.next")}</h3><p>{codeText(t, "factory.next", run.next.code)} {run.next.reason && codeText(t, "error", run.next.reason)}</p>
     {run.drive && <p className="control-muted" role="status" data-testid="factory-drive">{codeText(t, "factory.drive", run.drive)}</p>}
     {run.refusal && <p className="work-note" data-testid="factory-refusal">{t("factory.run.refusal")} {codeText(t, "error", run.refusal)}</p>}

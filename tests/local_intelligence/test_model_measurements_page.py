@@ -59,9 +59,11 @@ class Page:
         return self.client.post(ROOT + path, json=body)
 
     def until(self, *states: str) -> dict[str, Any]:
+        """The record in one of these states. A final state is written just before the GPU and the own lock are given back:
+        wait for that too, or the measurement still changes files while a test compares them."""
         for _ in range(3000):
             found = self.last()
-            if found and found["state"] in states:
+            if found and found["state"] in states and (found["state"] == "RUNNING" or not self.desk._working()):
                 return dict(found)
             time.sleep(0.02)
         raise AssertionError(found)

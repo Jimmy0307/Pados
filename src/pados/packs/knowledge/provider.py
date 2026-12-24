@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""``TOOLS``: the OCR, files and document intelligence packs as the tools of project knowledge.
+"""``TOOLS``: the OCR, files, drawings and document intelligence packs as the tools of project knowledge.
 
 Registered in ``pyproject.toml`` under ``pados.knowledge_tools``. Each pack is imported when its tool is first used, so
 the contained document worker loads the Office reader and nothing else. Pack errors leave as ``ToolError`` with a
@@ -105,6 +105,18 @@ class OfficeFiles:
         try:
             return read_office(data, media_type)
         except ReadError as exc:
+            code = exc.code
+        raise ToolError(code)
+
+
+class DrawingFiles:
+    def read(self, data: bytes) -> dict[str, Any]:
+        from pados.packs.drawings.errors import DrawingError
+        from pados.packs.drawings.passages import read_document
+
+        try:
+            return read_document(data)
+        except DrawingError as exc:
             code = exc.code
         raise ToolError(code)
 
@@ -251,4 +263,4 @@ def _factory(component: EmbeddingComponent) -> Callable[[ModelPin, Path], Any]:
     return load
 
 
-TOOLS = KnowledgeTools(ocr=TesseractReader(), office=OfficeFiles(), models=PinnedModels())
+TOOLS = KnowledgeTools(ocr=TesseractReader(), office=OfficeFiles(), drawings=DrawingFiles(), models=PinnedModels())

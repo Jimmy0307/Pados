@@ -83,7 +83,7 @@ INVENTORY: tuple[PersistencePoint, ...] = (
         may_hold_prohibited=False, risks=(),
     ),
     PersistencePoint(
-        "machine_credential_policy", "operator-written CredentialPolicy file (pados.machines.policy)",
+        "machine_credential_policy", "CredentialPolicy file, written by a person or by `pados machine allow` (pados.machines.policy)",
         (DataKind.MACHINE_INVENTORY,), "owner-only JSON next to the machine inventory", Guard.STRUCTURAL,
         may_hold_prohibited=False, risks=(),
     ),

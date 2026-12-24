@@ -4,7 +4,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 
 function env(name: string): string {
   const value = process.env[name];
@@ -38,16 +38,21 @@ async function ask(page: Page, kind: string, title: string, fill: () => Promise<
 }
 
 test.use({ actionTimeout: 30_000 });
-test("a table becomes a report with a chart, and a text becomes a Word file", async ({ page }) => {
-  test.skip(!process.env.PADOS_E2E_KINDS_LIVE, "run by scripts/dogfood/kinds_e2e.py");
-  test.setTimeout(300_000);
+test.skip(!process.env.PADOS_E2E_KINDS_LIVE, "run by scripts/dogfood/kinds_e2e.py");
+
+async function pair(page: Page, label: string): Promise<void> {
   await page.goto("/operator.html");
   await page.getByRole("button", { name: "Control Center" }).click();
   await menu(page, "工作需求 → 執行");
   await page.locator("input[name=pairing-code]").fill(mintPairingCode());
-  await page.locator("input[name=device-label]").fill("Playwright kinds");
+  await page.locator("input[name=device-label]").fill(label);
   await page.getByRole("button", { name: "配對這個瀏覽器", exact: true }).click();
-  await expect(page.getByText("已配對為 Playwright kinds（裝置 dev_").first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText(`已配對為 ${label}（裝置 dev_`).first()).toBeVisible({ timeout: 20_000 });
+}
+
+test("a table becomes a report with a chart, and a text becomes a Word file", async ({ page }) => {
+  test.setTimeout(300_000);
+  await pair(page, "Playwright kinds");
 
   await ask(page, "DATA_SUMMARY", "溫度紀錄", () => page.locator("textarea[name=input-table]").fill(`機台,溫度\n${Array.from({ length: 24 }, (_, n) => `${n % 3 ? "甲" : "乙"},${180 + (n % 6)}`).join("\n")}`));
   const viewer = page.getByTestId("file-viewer");
@@ -70,4 +75,49 @@ test("a table becomes a report with a chart, and a text becomes a Word file", as
   const file = readFileSync(path);
   expect(file.subarray(0, 4)).toEqual(Buffer.from("PK\u0003\u0004"));
   expect(file.toString("utf8")).toContain("通知維修");
+});
+
+test("a drawing is imported, reported and compared with its next version", async ({ page }) => {
+  test.setTimeout(300_000);
+  await pair(page, "Playwright drawings");
+  const [first, second] = env("PADOS_E2E_DRAWINGS").split(delimiter);
+  await menu(page, "知識庫 (Knowledge)");
+  await page.locator("select[name=knowledge-project]").selectOption({ label: env("PADOS_E2E_PROJECT_NAME") });
+  const files = page.getByTestId("knowledge-import").locator("input[type=file]");
+  await files.setInputFiles({ name: "底座.dwg", mimeType: "application/octet-stream", buffer: Buffer.from("AC1032") });
+  await expect(page.getByRole("alert").filter({ hasText: "PADOS 不讀取 DWG" })).toBeVisible();
+  await shot(page, "drawing-dwg-refused");
+  await files.setInputFiles(first);
+  await page.getByTestId("knowledge-import").getByRole("button", { name: "匯入", exact: true }).click();
+  const documents = page.getByTestId("knowledge-documents");
+  await documents.getByRole("button", { name: /底座/ }).first().click({ timeout: 60_000 });
+  await documents.getByText("加入新版本").click();
+  await documents.locator("input[type=file]").setInputFiles(second);
+  await documents.getByRole("button", { name: "匯入為新版本" }).click();
+  await expect(documents.getByTestId("knowledge-version")).toHaveCount(2, { timeout: 60_000 });
+  await shot(page, "drawing-imported");
+
+  const viewer = page.getByTestId("file-viewer");
+  await ask(page, "DRAWING_REPORT", "讀取底座圖面", () => page.getByTestId("input-drawing").getByRole("checkbox", { name: /底座/ }).check());
+  await page.getByRole("button", { name: "檢視 report.md" }).click();
+  await expect(viewer.getByRole("cell", { name: "120 G6", exact: true })).toBeVisible();
+  await expect(viewer).toContainText("3DSOLID");
+  await shot(page, "drawing-report");
+  await viewer.getByRole("button", { name: "關閉" }).click();
+  await page.getByRole("button", { name: "檢視 preview.svg" }).click();
+  await expect.poll(() => viewer.getByRole("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(100);
+  await shot(page, "drawing-preview");
+  await viewer.getByRole("button", { name: "關閉" }).click();
+
+  await ask(page, "DRAWING_COMPARE", "比較底座的兩個版本", async () => {
+    for (const name of ["before", "after"]) await page.getByTestId(`input-${name}`).getByRole("checkbox", { name: /底座/ }).check();
+    await page.getByTestId("input-before").getByRole("combobox").selectOption("1");
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await shot(page, "drawing-compare-form-390");
+    await page.setViewportSize({ width: 1280, height: 800 });
+  });
+  await page.getByRole("button", { name: "檢視 comparison.md" }).click();
+  await expect(viewer.getByRole("cell", { name: "底座 C", exact: true })).toBeVisible();
+  await shot(page, "drawing-comparison");
 });

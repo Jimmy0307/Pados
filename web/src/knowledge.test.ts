@@ -25,6 +25,13 @@ describe("knowledge rules", () => {
     expect(refusedFile({ name: "a.pdf.exe", size: 1 }, formats)).toBe("error.KNOWLEDGE_FORMAT_UNSUPPORTED");
   });
 
+  it("names what to do with a drawing that is not read", () => {
+    expect(["A.DWG", "a.dwt", "a.step", "a.STP"].map((name) => refusedFile({ name, size: 1 }, formats))).toEqual([
+      "error.KNOWLEDGE_DWG_NOT_READ", "error.KNOWLEDGE_DWG_NOT_READ", "error.KNOWLEDGE_STEP_NOT_READ", "error.KNOWLEDGE_STEP_NOT_READ"]);
+    expect(t("error.KNOWLEDGE_DWG_NOT_READ")).toContain("DXF");
+    expect(warningText("DRAWING_TEXT_DAMAGED:3", t)).toBe("Texts with characters that could not be read (3)");
+  });
+
   it("offers a reindex only when the usable model has not read every passage", () => {
     const embedding = (value: Partial<Embedding>): Embedding => ({ model: "m", state: "READY", component: null, index: { passages: 5, indexed: 5, other_model: 0 }, ...value });
     expect(indexOffer(embedding({}))).toBeNull();

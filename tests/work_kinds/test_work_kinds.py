@@ -37,10 +37,10 @@ INTERNAL = DataClassification.INTERNAL
 def document(name: str, data: str | bytes) -> Document:
     """The document as a tool gets it: read by the real parser and with the white space that the import really stores."""
     raw = data.encode() if isinstance(data, str) else data
-    kind = {"csv": "csv", "xlsx": "xlsx", "md": "markdown", "txt": "text"}[name.rsplit(".", 1)[1]]
+    kind = {"csv": "csv", "xlsx": "xlsx", "md": "markdown", "txt": "text", "dxf": "dxf"}[name.rsplit(".", 1)[1]]
     parsed = parsers.parse(kind, raw)
     units = _units([[unit.anchor, unit.section, unit.text, unit.source] for unit in parsed.units])  # as the worker sends it
-    label = {"csv": "CSV", "xlsx": "Excel", "markdown": "Markdown", "text": "Text"}[kind]
+    label = {"csv": "CSV", "xlsx": "Excel", "markdown": "Markdown", "text": "Text", "dxf": "DXF"}[kind]
     return Document("d-1", 1, name, name, label, hashlib.sha256(raw).hexdigest(),
                     tuple(Passage(number, unit.anchor, unit.section, normalized(unit), kept(unit))
                           for number, unit in enumerate(units, start=1)), tuple(parsed.warnings))
@@ -140,6 +140,9 @@ def test_the_step_gets_exactly_what_was_bound_or_a_refusal(tmp_path: Path) -> No
     assert write(tmp_path, text, Reader())["documents"]["documents"][0]["version"] == 2
     assert write(tmp_path, text, Reader(text_sha256="c" * 64))["refused"] == "WORK_DOCUMENT_CHANGED"
     assert write(tmp_path, text, Reader(source_sha256="c" * 64))["refused"] == "WORK_DOCUMENT_CHANGED"
+    # The same bytes and text, but stored by an earlier parser: nobody changed the document.
+    assert write(tmp_path, text, Reader(source_sha256=None))["refused"] == "WORK_DOCUMENT_IMPORT_AGAIN"
+    assert write(tmp_path, text, Reader(source_sha256=None, text_sha256="c" * 64))["refused"] == "WORK_DOCUMENT_CHANGED"
     assert write(tmp_path, text, Reader(classification="RESTRICTED"))["refused"] == "WORK_DOCUMENT_ABOVE_PROJECT_LEVEL"
     assert write(tmp_path, text.replace('"version": 2', '"version": 3'), Reader())["refused"] == "WORK_INPUT_DIGEST_MISMATCH"
     assert inputs.write_job_inputs(tmp_path, "plain text", 1, project_id="p", level=INTERNAL, reader=Reader) is None

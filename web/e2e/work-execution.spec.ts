@@ -186,6 +186,28 @@ test("a pasted table and a number go to the server, and a refusal names the cell
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
+test("two versions of one document are compared; only versions that are still there are offered", async ({ page }) => {
+  const server = new Server();
+  const version = (ordinal: number, format = "DXF") => ({ id: `v${ordinal}`, ordinal, format, text_status: "READY" });
+  const plate = { id: "d-1", title: "底板", version_count: 3, latest_version: version(4) };
+  await open(page, server, "工作需求 → 執行");
+  await page.route("**/knowledge/documents?*", (route) => route.fulfill({ json: { documents: [plate], total: 1 } }));
+  await page.route("**/knowledge/documents/d-1", (route) => route.fulfill({ json: { document: { ...plate, versions: [version(4), version(3, "PDF"), version(1)] } } }));
+  await page.locator("select[name=project]").selectOption(projectId);
+  await page.locator("select[name=work-kind]").selectOption("DRAWING_COMPARE");
+  for (const name of ["before", "after"]) await page.getByTestId(`input-${name}`).getByRole("checkbox").check();
+  const before = page.getByTestId("input-before").getByRole("combobox", { name: "「底板」的版本" });
+  await expect(before.getByRole("option")).toHaveText(["第 4 版", "第 1 版"]);
+  await before.selectOption("1");
+  await expect(page.getByTestId("input-before")).toContainText("已有較新的第 4 版");
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.getByLabel("標題", { exact: true }).fill("比較底板");
+  await page.getByRole("button", { name: "產生計畫", exact: true }).click();
+  await expect.poll(() => server.writes.length).toBe(1);
+  expect(server.writes[0].postDataJSON()).toMatchObject({ inputs: { before: [{ document_id: "d-1", version: 1 }], after: [{ document_id: "d-1", version: 4 }] } });
+});
+
 test("an open page steps the run only when the server says that it does not", async ({ page }) => {
   const server = new Server();
   server.drives = false;

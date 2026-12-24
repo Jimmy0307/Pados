@@ -11,6 +11,9 @@
 - **B5:** Workspace filesystem (SafeWorkspaceFS).
 - **B6:** Databases: the operational lane, and the proof lane for CAS and audit.
 
+**Read again.** The whole document was compared with the code on 2026-12-24. Lines that were no longer true were corrected in place;
+the line numbers in sections 1 to 9 are those of the commit that each section names, and may have moved.
+
 **Status column.** ACCEPTED means the residual risk is accepted for alpha; DEFERRED means the mitigation is planned.
 
 | # | Threat | Asset | Attacker | Boundary | Mitigation (evidence) | Residual risk | Status |
@@ -19,15 +22,15 @@
 | 2 | Compromised compute node | Artifacts, evidence confidentiality | Node owner or malware | B3 | Registration, authorization and capability allowlist. Classification ceilings. Record MAC. Independent SHA-256 verification. Core re-verification of workspace bytes (slice steps 8, 15) | A compromised authorized node sees the evidence sent to it and can return wrong (but hashed) output | ACCEPTED (route sensitive data only to trusted nodes) |
 | 3 | Prompt injection in repository or evidence text | Authority chain | Content author | B2, B4 | Context is marked `instructions_are_data_not_permission`. Grants come only from PADOS. Agent role labels are ignored. Repository text cannot authorize (tests) | Injected text can still influence model output quality | ACCEPTED |
 | 4 | Artifact tampering (node store, transit, workspace) | Artifact integrity | Local attacker | B3, B5 | Content-addressed read-only node store with integrity check. PADOS hash verification. Core receipt re-verification (`ARTIFACT_HASH_MISMATCH`, `ARTIFACT_TAMPERED`, validation failure) | An attacker with DB and file write access on the PADOS host is out of scope | ACCEPTED |
-| 5 | Source poisoning | Evidence quality | Source author | B4 | Content-hash source identity, lineage, classification, revocation (dry-run plus projection mask). Evidence is never promoted to truth | Poisoned but authorized sources can mislead models; no content trust scoring | DEFERRED (source trust scoring) |
+| 5 | Source poisoning | Evidence quality | Source author | B4 | Content-hash source identity and classification for documents of a project. Evidence is never promoted to truth. Lineage and revocation exist only in `pados.enterprise.lineage`. `enterprise.pipeline`, `enterprise.authorization`, `enterprise.retrieval`, `pados.lifecycle.propagation` and `pados.packs.ocr.lineage` use it; the product runs none of these (it reads one version number from `enterprise.retrieval`) | Poisoned but authorized sources can mislead models; no content trust scoring | DEFERRED (source trust scoring) |
 | 6 | Stale ScopeVersion | Semantic consistency | Concurrent writer | B6 | Expected-ScopeVersion CAS on every commit (STALE_CANDIDATE tests) | None known | ACCEPTED |
 | 7 | Replayed receipt | Semantic state | Local attacker | B6, B3 | Receipts are bound to run id, attempt, contract hash and artifacts. Node records are bound to request id, run id, input hash and manifest hash via MAC. Idempotency keys | Node records have no expiry or nonce beyond request binding | DEFERRED (receipt freshness window) |
-| 8 | Unauthorized MCP/tool | Execution scope | Misconfigured tool | B2 | MCP_TOOL is denied by default. Installed ≠ authorized. Project-bound grants | Tool behaviour inside an authorized grant is trusted | ACCEPTED |
-| 9 | Classification leakage | RESTRICTED data | Insider or model | B2, B3, B4 | Two-stage authorization. Ceilings enforced before rerank and routing. Restricted-exposure budget. `WITHHELD_EVIDENCE_LEAK` guard. RESTRICTED routes only to explicitly RESTRICTED local registrations | Paraphrased leakage is not detected by the shingle guard | ACCEPTED (documented limit) |
+| 8 | Unauthorized MCP/tool | Execution scope | Misconfigured or hostile server | B2 | Only a terminal registers a server, which starts nothing. A person approves the digest of each tool; a changed description, schema or program closes it. Every call needs its own approval (`mcp_gateway/registry.py`, `fabric.py`) | A server that runs can read the owner's files and use the network (`mcp_gateway/containment.py`) | ACCEPTED |
+| 9 | Classification leakage | RESTRICTED data | Insider or model | B2, B3, B4 | The level of a project and its documents is checked before each request to a model, a node or a cloud agent. RESTRICTED routes only to explicitly RESTRICTED local registrations. Two-stage authorization, the exposure budget and the `WITHHELD_EVIDENCE_LEAK` guard belong to `pados.enterprise.pipeline`, which nothing in the product calls (SH-E01 to SH-E04) | What a permitted model writes is not compared with the text it was given | ACCEPTED (documented limit) |
 | 10 | SecretRef exposure | Credentials | Log reader | All | SecretRefs only. `SecretValue` never renders. Redaction. Observability allowlist. Secret scans (gates X02; release scanner) | The resolved secret exists in process memory during the call | ACCEPTED |
-| 11 | Malicious retrieval result | Context integrity | Backend | B4 | Backends are scope-filtered before scoring. Presentation filter. Evidence has provenance and a package hash | A compromised in-process backend is trusted code | ACCEPTED |
-| 12 | Node impersonation | Node identity | LAN attacker | B3 | Registration pins `node_id`. HMAC identity proof over a PADOS nonce. Credential via SecretRef | HMAC shares one secret per node; no revocation list; the LAN is assumed trusted | ACCEPTED for TRUSTED_LAN; DEFERRED to asymmetric identity for hardened profiles |
-| 13 | Compromised local network (MITM, sniffing) | Evidence confidentiality | LAN attacker | B3 | Private networks only, and public binds refused. Integrity is protected by MAC and hashes | **No transport encryption in V1**: evidence and prompts cross the LAN in cleartext unless the operator adds TLS | DEFERRED (TLS/mTLS, hardened profile) |
+| 11 | Malicious retrieval result | Context integrity | Backend | B4 | The search of the product reads only entries of the asked project, in PADOS's own database (`project_knowledge/search.py`). Exchangeable backends exist only in `pados.enterprise`, which nothing in the product calls | PADOS's own process and database are trusted | ACCEPTED |
+| 12 | Node impersonation | Node identity | LAN attacker | B3 | Registration pins `node_id`. HMAC identity proof over a PADOS nonce, with a key that never travels. Credential via SecretRef. https off loopback, pinned for devices added with a join code (row 13) | HMAC shares one secret per node. There is no revocation list: `pados node revoke` ends the authorization here, `pados node rotate` replaces the credential on the node | ACCEPTED for TRUSTED_LAN; DEFERRED to asymmetric identity for hardened profiles |
+| 13 | Compromised local network (MITM, sniffing) | Evidence confidentiality | LAN attacker | B3 | Private networks only, and public binds refused. Off loopback PADOS and the node use only https (`compute_node/config.py:209`, `compute_node/transport.py:124`). A device added with its join code is pinned to the one certificate that the code names. A registration written by hand without `tls_certificate` accepts any certificate that the certificate authorities of this computer's system vouch for; `pados node list` names it `NOT_PINNED`. Records are protected by a MAC and hashes. This is the way between PADOS and the node, not the way from the node to its model server | An unpinned registration trusts every authority of the system. Loopback uses plain http. The model server of a node can be another computer of the local network (`compute_node/config.py:39`, only in a configuration written by hand: `pados node init` takes a server of the node's own computer). Its address may be plain http, and then questions, documents and answers cross that network readable for others. The node does not check a certificate of PADOS (no mTLS) | TLS: done (2026-12-24). mTLS: DEFERRED (hardened profile) |
 | 14 | Path traversal | Workspace or host files | Provider or request | B5 | FileChange paths must be relative with no `..`. Declared-path allowlist. Approved-root checks | None known | ACCEPTED |
 | 15 | Symlink / reparse-point attacks | Host files | Local attacker | B5 | SafeWorkspaceFS: POSIX `O_NOFOLLOW`/dir-fd; Windows handle-based checks rejecting reparse points, short names, ADS and hard links (W01) | Windows symlink-creation privilege was not available for testing; covered with junctions | ACCEPTED |
 | 16 | Cross-project data leakage | Project isolation | Other project | B4, B6 | Project-scoped scopes, grants, registrations (`project_ids`), memory isolation tests, per-project Mission Control grouping | Single-user deployments share one OS account | ACCEPTED |
@@ -109,11 +112,10 @@ one semantic commit path, one audit authority.
   a non-loopback DB, wildcard/public/hostname binds, using an explicit overlay allowlist instead of
   `is_private` (`deployment.py:33`, `deployment.py:70-92`); a failed guard returns 503 on every route
   (`routes.py:61`).
-- **F-05 (HIGH, FIXED in CR-05).** Original gap: the guard validates `RemoteConfig.bind_host`, but
-  nothing made the ASGI server bind there. `create_remote_app` is a factory, and `uvicorn --host 0.0.0.0` passes the guard.
-  Required (REQUIRED_FOR_CONNECTIVITY: owner of `remote/app.py` and the CLI): a single launcher that
-  binds `config.bind_host`, plus a per-request check that `request.scope["server"]` is that address
-  or loopback.
+- **F-05 (HIGH, FIXED in CR-05).** Original gap: the guard validated `RemoteConfig.bind_host`, but
+  nothing made the ASGI server bind there: `uvicorn --host 0.0.0.0` passed the guard. Now one launcher
+  (`remote/serve.py`) binds the configured address and attests the socket, and a request from beyond loopback needs that
+  attestation (see the CR-05 table at the end).
 
 ## 3. Local Compute Node (`src/pados/compute_node`)
 
@@ -123,13 +125,13 @@ one semantic commit path, one audit authority.
 
 | STRIDE | Threat | Existing control (evidence) | Gap / required control |
 |---|---|---|---|
-| S | Identity by hostname/IP | Registration pins `node_id`; `verified()` requires the `node_id` and an HMAC over a PADOS nonce (`registry.py:181-190`, `identity.py:50`); the node id derives from a random key (`identity.py:46`) | The bearer credential that keys the HMAC is sent in cleartext on every request (`registry.py:150`). One sniffed request lets an on-path attacker forge proofs, and the descriptor is not MAC-bound (F-04) |
+| S | Identity by hostname/IP | Registration pins `node_id`; `verified()` requires the `node_id` and an HMAC over a PADOS nonce (`registry.py:181-190`, `identity.py:50`); the node id derives from a random key (`identity.py:46`) | **FIXED** (F-04, 2026-12-24): the credential itself is never sent. The sign-in token, the proof and the records each have a key of their own (`identity.py:67`), so a token that was read proves nothing. Off loopback PADOS and the node use only https (`compute_node/config.py:209`, `compute_node/transport.py:124`). A device added with its join code is pinned to the one certificate that the code names. A registration written by hand without `tls_certificate` accepts any certificate that the certificate authorities of this computer's system vouch for; `pados node list` names it `NOT_PINNED`. Whoever holds a sign-in token can still use the node with it until the credential is rotated. Open: the descriptor is not MAC-bound (SH-N10). Open: the https rule does not cover the way from the node to a model server on another computer, which may be plain http (row 13) |
 | T | Tampered job record or artifact | `record_mac` over the full record, request binding, SHA-256 and size checks (`provider.py:199`, `provider.py:228-252`) | — |
 | I | SSRF / arbitrary probe target | Registration and backend endpoints must be http(s), carry no userinfo and be private. **FIXED**: an explicit allowlist replaces `is_private`, which admitted 6to4/Teredo/NAT64 and reserved ranges (`config.py:104-128`) | Link-local `169.254.169.254` (cloud metadata) is still accepted, as documented (F-17, ACCEPTED_RISK) |
 | I | Credential echoed into probe evidence, logs or Mission Control | **FIXED**: `_error_code` drops details that are over-long or contain the credential (`registry.py:172`); the observability reason is bounded (`registry.py:287`) | — |
 | D | Malformed node text crashing probes or routing | **FIXED** as above (an over-long reason raised `OBSERVABILITY_ATTRIBUTE_TOO_LONG`) | — |
 | E | Unregistered, unauthorized or out-of-scope node or capability executes | `_registration_gate` (`provider.py:254`); routing re-probes live (`provider.py:120`) and selects via `select_worker` (`provider.py:154`); the node rejects capabilities and classifications it does not serve (`jobs.py:122`) | — |
-| T | Stale telemetry presented as live | `stale` flag from `probe_max_age_seconds` (`visibility.py:30`). **FIXED**: future, naive or unparseable timestamps count as stale (`visibility.py:52-62`) | The `state` field keeps the last value next to `stale: true`. Clients must render stale as unknown (REQUIRED_FOR_CONNECTIVITY, SH-N11) |
+| T | Stale telemetry presented as live | When the last check is older than `probe_max_age_seconds`, `stale` is true and the state is `UNKNOWN`, without load or available models (`visibility.py:59`; SH-N11). Future, naive or unparseable timestamps count as stale. Routing checks again itself | The time of the last successful check stays visible |
 
 ## 4. Sandbox Fabric (`src/pados/sandbox`)
 
@@ -158,10 +160,14 @@ its record says `enforced: false`, and no product code uses the package. The bou
   Executable suffixes and over-ceiling classifications are quarantined (`staging.py:48`).
 - **FIXED F-03 (MEDIUM).** `BulkInbox.register` checked `lstat`/`resolve` and then read by path. An
   inbox writer could swap in a symlink and stage any file the PADOS process can read.
-  `_read_checked_file` (`staging.py:229-244`) opens with `O_NOFOLLOW` and requires the opened inode to
-  be the checked one.
+  `_snapshot_checked_file` (`staging.py:332`) opens with `O_NOFOLLOW`, requires the opened inode to
+  be the checked one and copies it into a file of PADOS. No product code makes a `BulkInbox` today.
 
-## 6. Machine Connection (future) — required design controls (REQUIRED_FOR_MACHINE_CONNECTION)
+## 6. Machine Connection (`src/pados/machines`)
+
+In use: `pados machine list/show/add/test/allow/disallow/remove`. They sign in and disconnect; no command runs on the machine and no
+file is copied. The password bootstrap and the privileged operations below are tested contracts that no command offers
+(SH-M01; `docs/architecture/UNREACHED_MODULES.md`).
 
 - Credentials only as `secretref://` (SSH key file reference, ssh-agent socket, OS credential store).
   A bootstrap password may be typed once, but it is never persisted, logged or ledgered. Every
@@ -169,12 +175,17 @@ its record says `enforced: false`, and no product code uses the package. The bou
   recorded.
 - Identity is a pinned host key fingerprint (or an mTLS key), never a hostname or IP. A changed host
   key fails closed (`HOST_KEY_MISMATCH`) and requires a human re-pin.
+- The permission to use a credential is a file of its own. Only a person at a terminal writes it (`pados machine allow`,
+  `machines/access.py`), for one machine as shown: address, port, host key, account and credential reference. A rule written by
+  hand may leave out address, port and host key, and is then not bound to them.
 - Privileged shell operations are not remote intents. Any shell capability is a registered command
   with an argument schema (the `worker/command.py` model, with the F-10 fix), gated by a project grant
   and human approval. No PTY or scrollback ever enters Memory: `memory/security.py:36` rejects
   terminal control sequences (FIXED F-07).
 
-## 7. Herdr (future) — telemetry substrate only (REQUIRED_FOR_HERDR)
+## 7. Herdr (`src/pados/herdr`) — telemetry substrate only
+
+The contract is implemented (SH-H01). It was never tried with a real Herdr: `HERDR_LIVE_UAT = PENDING`.
 
 - Herdr output is R0/R1 operational telemetry. It never feeds `add_memory_record` or semantic state,
   and never becomes a ResultReceipt. Pane content and scrollback are prohibited fields
@@ -183,23 +194,22 @@ its record says `enforced: false`, and no product code uses the package. The bou
 
 ## 8. GitHub, CI, release artifacts, dependencies (B10)
 
-- **Current workflow** (`.github/workflows/ci.yml`): `permissions: contents: read`, GitHub-hosted
-  runners, no `secrets.*`, no `pull_request_target`. Verified statically by
+- **Current workflows** (`ci`, `packaging`, `rc-ci`, `release-candidate`, `security`): no permission by default and named ones for
+  each job, GitHub-hosted runners, no `secrets.*`, no `pull_request_target`. Verified statically by
   `test_hardening_ci_static.py`.
 - **Required (REQUIRED_FOR_CICD).** Pin actions by commit SHA (F-08, done). Install with
   `--require-hashes` from a hash-locked lock file (F-09, done). Never run PR code on self-hosted runners or
   with secrets. Release signing and publishing go in a separate, manually approved job on protected
   tags only. CI output is evidence, not authority: no CI job may import authority modules or call
   `commit_result` / `decide_approval` (static test SH-C03/SH-C04).
-- **Release scanner.** `pados.release.package._scan_secret` fails at base `973957e` on
-  `src/pados/lifecycle/retention.py` and `tests/lifecycle/test_retention_contract.py` (F-06). It must
-  be fixed in those files, not by weakening the scanner.
+- **Release scanner.** `pados.release.package._scan_secret` failed at base `973957e` on two lifecycle files (F-06). It was
+  fixed in those files; the scanner was not weakened.
 
 ## 9. Secrets, retention, backup, reconnect, notification retry
 
 - **Secrets.** SecretRef only. `SecretValue` never renders (`enterprise/secrets.py:46`). Resolution
   happens only for authorized refs (`secrets.py:75-90`). Observability uses an attribute allowlist
-  (`observability.py:48`). Memory used a weaker detector than execution context, so GitHub, Slack and
+  (`observability.py:48`). Memory once used a weaker detector than execution context, so GitHub, Slack and
   AWS key shapes were accepted. **FIXED** for memory candidates and events
   (`memory/security.py:36`), and since 2026-12-24 for `record_decision`, `register_markdown_source`, project
   documents, project names and work items (F-18).
@@ -215,7 +225,7 @@ its record says `enforced: false`, and no product code uses the package. The bou
 
 ## 10. Development factory (`src/pados/dev_factory`)
 
-Two untrusted parties: the cloud agents (their answers may be wrong or steered by text in the repository) and the code
+Three untrusted parties: whoever wrote a GitHub issue that a plan starts from, the cloud agents (their answers may be wrong or steered by text in the repository), and the code
 they write, which the checks execute. Protected: the real repository and its other branches, the user's files and
 credentials, the run's records, and the claim that what was checked and reviewed is what was committed.
 
@@ -248,6 +258,8 @@ credentials, the run's records, and the claim that what was checked and reviewed
 | A page registers a lower project near a stricter one to lower the level | Every project around, at or inside the folder counts, by name and by where links lead | `test_a_project_made_by_a_browser_session_cannot_lower_the_level`, `test_a_folder_inside_that_became_a_link_still_counts` |
 | A discard comes while a decision is carried out, or while its file is being replaced | The discard ends the check or review and the request stays open; no call begins; a file in use is read again | `test_a_discard_ends_a_decision_too`, `test_a_wish_that_is_just_being_written_is_read_a_moment_later` |
 | The server is killed while a run works | The closed input ends the process and everything below it | `test_nothing_survives_a_server_that_is_killed` |
+| The text of a GitHub issue gives orders, hides something or passes for the person's words | `pados factory issue`: cut to a size, invisible characters removed, only as quoted lines of the goal. Paths, checks, level and commit never come from it; a key in the title, the body or one of the first 20 comments (read only with `--comments`) refuses the draft, also in a part that the size cuts off; later comments are neither quoted nor searched. The placeholder in the task must be replaced before approval can be asked for, which is a reminder and no proof that a person wrote the task. The plan needs the normal approval; that it came from an issue is shown there, at each decision and before a pull request, and kept in the run, also when the quotation marks were edited away. **Remaining:** that quoted lines are data is a request to the agents, not a barrier | `test_github_issue.py` |
+| A program that answers for GitHub never stops writing | One answer of `gh` has at most 4 MB and two minutes; the program is ended then | `test_a_program_that_never_stops_writing_is_ended`, `test_an_answer_of_github_has_a_limit` |
 | A pull request merges, overwrites or speaks for somebody | Draft only, no force, never the default branch, typed confirmation; text of a plan is a code block | `test_pull_request.py` |
 
 A session can use the local model, write plan drafts and start or stop **approved** runs. A stolen session can thus spend
@@ -351,8 +363,8 @@ listener offers only the Remote console, not the pages of the Control Center.
 |---|---|---|---|---|---|
 | F-01 | MEDIUM | Remote upload | Chunked body (no Content-Length) buffered fully before any size check | `routes.py` pre-fix `await request.body()` | FIXED: `bounded_body` (`routes.py:32`); test `test_chunked_upload_cannot_bypass_the_body_cap` |
 | F-02 | HIGH | Sandbox | Output names `../..`/absolute wrote outside the outbox, onto the host. Input names allowed drive/ADS/device/empty forms | pre-fix `adapter.py:101-112` | FIXED: `_plain_name` (`adapter.py:38`); `test_sandbox_output_*`, `test_sandbox_input_names_*` |
-| F-03 | MEDIUM | Bulk inbox | TOCTOU: a symlink swapped in after `lstat`/`resolve` was followed by `read_bytes` | pre-fix `staging.py:213-219` | FIXED: `_read_checked_file` (`staging.py:229`); `test_bulk_inbox_symlink_swapped_in_after_the_check_is_not_followed` |
-| F-04 | MEDIUM | Compute node | The node credential is sent as a cleartext Bearer value and is also the HMAC identity key, so one sniffed request defeats identity proof. The descriptor is not covered by the proof | `registry.py:150`, `identity.py:50` | FIXED (2026-12-24): HKDF-SHA256 derives one key per purpose; the node sees only `v2.<derived>` for sign-in, never the shared secret or the proof key (`compute_node/identity.py:67`); no fallback to v1. `tests/security/test_node_key_separation.py`. Still open: the response body is not covered by the proof (SH-N10) |
+| F-03 | MEDIUM | Bulk inbox | TOCTOU: a symlink swapped in after `lstat`/`resolve` was followed by `read_bytes` | pre-fix `staging.py:213-219` | FIXED: now `_snapshot_checked_file` (`staging.py:332`); `test_bulk_inbox_symlink_swapped_in_after_the_check_is_not_followed` |
+| F-04 | MEDIUM | Compute node | The node credential is sent as a cleartext Bearer value and is also the HMAC identity key, so one sniffed request defeats identity proof. The descriptor is not covered by the proof | `registry.py:150`, `identity.py:50` | FIXED (2026-12-24): HKDF-SHA256 derives one key per purpose; the node sees only `v2.<derived>` for sign-in, never the shared secret or the proof key (`compute_node/identity.py:67`); no fallback to v1. `tests/security/test_node_key_separation.py`. Off loopback PADOS and the node use only https (`compute_node/config.py:209`, `compute_node/transport.py:124`). A device added with its join code is pinned to the one certificate that the code names. A registration written by hand without `tls_certificate` accepts any certificate that the certificate authorities of this computer's system vouch for; `pados node list` names it `NOT_PINNED`. Still open: the response body is not covered by the proof (SH-N10) |
 | F-05 | HIGH | Home Base | Deployment guard checks the configured bind host, not the actual listening socket | `app.py:140`, `deployment.py:70` | FIXED (cc13fa0 + CR-05): guarded launcher `remote/serve.py:31-100` binds and attests the socket (`deployment.py:114`). Non-loopback requests require the attestation and the attested address and port (`deployment.py:145`, `routes.py:57`) |
 | F-06 | MEDIUM | Release | Release secret scan fails at base on lifecycle files (enum value literals) | `release/package.py:75`; `tests/security/test_p6_6_adversarial.py -k release_zip` | FIXED for the packages built from this repository: secret scan and public export check pass; `ALLOWED_LOCAL_DEFAULTS` was not widened |
 | F-07 | MEDIUM | Memory | Raw terminal output (ANSI/OSC/C0/C1) and GitHub/Slack/AWS token shapes accepted by memory candidate/event writes | pre-fix `memory/security.py:13-32` | FIXED: `assert_memory_content` (`memory/security.py:36`); `test_raw_terminal_output_cannot_enter_memory`, `test_secret_material_cannot_enter_memory` |
@@ -378,7 +390,7 @@ listener offers only the Remote console, not the pages of the Control Center.
 | F-27 | LOW | Remote auth | Actor registry silently ignored plaintext credential fields | pre-fix `auth.py:52-66` | FIXED: `REMOTE_PLAINTEXT_CREDENTIAL_FORBIDDEN` |
 | F-28 | MEDIUM | Enterprise | Revoked text was not part of `unauthorized_texts`, so the output leak guard passed copies of revoked evidence | pre-fix `pipeline.py:228-232` | FIXED (`pipeline.py:228`); `test_revoked_text_is_part_of_the_output_leak_guard` |
 | F-29 | LOW | Enterprise | `HttpReranker` accepts any endpoint (no private/userinfo check); not constructed from config today | `rerank.py:105-120` | FIXED (2026-12-24): the constructor refuses an endpoint that is not private or carries credentials (`enterprise/rerank.py:124`). It still has no caller |
-| F-30 | INFO | Repo | `ruff check src tests` fails at base on `tests/consolidation/test_phase2_context_resolver.py:150` (E731) | ruff output | Owner of that test |
+| F-30 | INFO | Repo | `ruff check src tests` fails at base on `tests/consolidation/test_phase2_context_resolver.py:150` (E731) | ruff output | FIXED: `ruff check src tests` finds nothing (2026-12-24) |
 
 ### Fixer round 1: independent review CR-05 (all ten findings accepted)
 
@@ -395,7 +407,7 @@ listener offers only the Remote console, not the pages of the Control Center.
 | LEDGER-LOCK-PATH | MEDIUM | No-follow opens with a regular-file check (`ledger.py:61`); lock is 0600, owned by the uid, `nlink==1` (`ledger.py:120-140`); world-writable non-sticky directory refused (`ledger.py:98`). Protected directory documented in `docs/remote/REMOTE_OPERATIONS_V1.md` | `test_cr05_ledger_and_lock_links_are_refused`, `test_cr05_lock_is_private_and_unreplaceable` |
 | ACTOR-PLAINTEXT | LOW | Recursive plaintext check over the whole config, with project-id-keyed maps treated as data (`auth.py:45`); closed actor-row schema (`auth.py:57`) | `test_cr05_nested_plaintext_*`, `test_cr05_actor_rows_have_a_closed_schema`, `test_cr05_project_ids_used_as_keys_*` |
 
-Residual. Probe freshness tolerates up to 60 s of forward clock skew (`visibility.py:52`); only
+Residual. Probe freshness tolerates up to 60 s of forward clock skew (`visibility.py:78`); only
 timestamps further in the future count as stale. On Windows the inbox has no `O_NOFOLLOW` or
 `O_NONBLOCK`, so it relies on the lstat, inode and size/mtime checks. The ledger lock owner check is
 POSIX-only.

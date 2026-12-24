@@ -147,3 +147,5 @@ def test_core_knowledge_loads_no_pack_and_the_worker_loads_only_the_office_reade
     assert _modules_after("from pados.project_knowledge.parsers import parse\nparse('csv', b'a,b')") == {
         "pados.packs", "pados.packs.knowledge", "pados.packs.knowledge.provider", "pados.packs.files",
         "pados.packs.files.errors", "pados.packs.files.office"}
+    drawing = _modules_after("from pados.project_knowledge.parsers import ParseRefused, parse\ntry:\n    parse('dxf', b'0')\nexcept ParseRefused:\n    pass")
+    assert "pados.packs.drawings.passages" in drawing and not any(".files" in name or name.endswith(("work_kinds", ".pack")) for name in drawing)

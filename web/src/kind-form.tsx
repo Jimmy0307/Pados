@@ -3,7 +3,7 @@
 import { useContext, useState, type ReactElement } from "react";
 import type { ControlAuth } from "./control-auth";
 import { LocaleContext, useT } from "./i18n";
-import { listDocuments, type KnowledgeDocument } from "./knowledge-api";
+import { getDocument, listDocuments, type KnowledgeDocument, type Version } from "./knowledge-api";
 import { pictureFiles } from "./pictures-api";
 import { useLoad } from "./product-load";
 import { Loading } from "./product-ui";
@@ -67,7 +67,7 @@ function DocumentsField({ auth, projectId, field, value, onChange }: FieldProps 
   const [offset, setOffset] = useState(0);
   const found = useLoad(projectId ? () => listDocuments(auth, projectId, false, offset, PAGE) : null, [auth, projectId, offset]);
   const chosen = documentsOf(value);
-  const usable = (item: KnowledgeDocument): boolean => item.latest_version?.text_status === "READY" && (!field.formats.length || field.formats.includes(item.latest_version.format));
+  const usable = (item: KnowledgeDocument): boolean => fits(field, item.latest_version);
   const list = (found.data?.documents ?? []).filter(usable);
   const total = found.data?.total ?? 0;
   const toggle = (item: KnowledgeDocument): void => {
@@ -75,6 +75,7 @@ function DocumentsField({ auth, projectId, field, value, onChange }: FieldProps 
     const added = { document_id: item.id, version: item.latest_version?.ordinal ?? 1, title: item.title };
     onChange(field.maximum === 1 ? [added] : [...chosen, added]);
   };
+  const pick = (item: KnowledgeDocument, version: number): void => onChange(chosen.map((one) => one.document_id === item.id ? { ...one, version } : one));
   return <fieldset className="product-capabilities" data-testid={`input-${field.name}`}><legend>{labelText(field.label, locale)} <small>{t("kind.documents.count", { count: chosen.length, max: field.maximum })}</small></legend>
     {field.help && <small className="control-muted">{labelText(field.help, locale)}</small>}
     {!projectId && <small className="control-muted">{t("work.cap.summarize.chooseProject")}</small>}
@@ -82,13 +83,29 @@ function DocumentsField({ auth, projectId, field, value, onChange }: FieldProps 
     {Boolean(found.error) && <WorkFailed error={found.error} onRetry={found.reload} />}
     {found.data && !list.length && <small className="control-muted">{t(field.formats.length ? "kind.documents.noneOf" : "kind.documents.none", { formats: field.formats })}</small>}
     <div className="kind-documents">{list.map((item) => { const mine = chosen.find((one) => one.document_id === item.id);
-      return <label key={item.id}><input type="checkbox" checked={Boolean(mine)} disabled={!mine && field.maximum > 1 && chosen.length >= field.maximum} onChange={() => toggle(item)} />
-        {item.title} <small className="control-muted">{item.latest_version?.format} · {t("kind.documents.version", { version: mine?.version ?? item.latest_version?.ordinal ?? 1 })}{mine && mine.version !== item.latest_version?.ordinal && ` · ${t("kind.documents.newer", { version: item.latest_version?.ordinal ?? 1 })}`}</small></label>; })}</div>
+      const latest = item.latest_version?.ordinal ?? 1;
+      return <div key={item.id}><label><input type="checkbox" checked={Boolean(mine)} disabled={!mine && field.maximum > 1 && chosen.length >= field.maximum} onChange={() => toggle(item)} />
+        {item.title} <small className="control-muted">{item.latest_version?.format} · {t("kind.documents.version", { version: mine?.version ?? latest })}{mine && mine.version !== latest && ` · ${t("kind.documents.newer", { version: latest })}`}</small></label>
+        {mine && item.version_count > 1 && <VersionSelect auth={auth} projectId={projectId} field={field} item={item} version={mine.version} onChange={(version) => pick(item, version)} />}</div>; })}</div>
     {chosen.filter((one) => !list.some((item) => item.id === one.document_id)).map((one) => <label key={one.document_id}><input type="checkbox" checked onChange={() => onChange(chosen.filter((item) => item.document_id !== one.document_id))} />
       {one.title ?? one.document_id} <small className="control-muted">{t("kind.documents.version", { version: one.version })}</small></label>)}
     {total > PAGE && <div className="product-actions"><button className="control-button" type="button" disabled={!offset} onClick={() => setOffset(offset - PAGE)}>{t("kind.documents.previous")}</button>
       <button className="control-button" type="button" disabled={offset + PAGE >= total} onClick={() => setOffset(offset + PAGE)}>{t("kind.documents.next")}</button></div>}
   </fieldset>;
+}
+
+const fits = (field: KindField, version: Version | null): boolean => version?.text_status === "READY" && (!field.formats.length || field.formats.includes(version.format));
+
+type VersionSelectProps = { auth: ControlAuth; projectId: string; field: KindField; item: KnowledgeDocument; version: number; onChange: (version: number) => void };
+
+/** The versions that the project still has: an older one may have been removed, so the numbers can have gaps. */
+function VersionSelect({ auth, projectId, field, item, version, onChange }: VersionSelectProps): ReactElement {
+  const t = useT();
+  const found = useLoad(() => getDocument(auth, projectId, item.id), [auth, projectId, item.id]);
+  const kept = (found.data?.document.versions ?? []).filter((one) => fits(field, one)).map((one) => one.ordinal);
+  if (found.error) return <WorkFailed error={found.error} onRetry={found.reload} />;
+  return <select className="control-input" aria-label={t("kind.documents.chooseVersion", { title: item.title })} value={version} disabled={!found.data} onChange={(event) => onChange(Number(event.target.value))}>
+    {(kept.includes(version) ? kept : [version, ...kept]).map((one) => <option key={one} value={one}>{t("kind.documents.version", { version: one })}</option>)}</select>;
 }
 
 /** Pictures of the project folder. The request keeps the exact file: one that changes later ends the step. */
