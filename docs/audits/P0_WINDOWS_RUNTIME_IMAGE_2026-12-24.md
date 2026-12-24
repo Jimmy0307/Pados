@@ -1,7 +1,7 @@
 # P0: "pythonw.exe - Bad Image", 0xc000007b, in the Windows setup acceptance (2026-12-24)
 
-Status: cause proved, changed. **The full acceptance is open**: the one run that passed all steps (18b2b2d) was of a commit that a
-review then changed. It stays open until a passing run of the accepted commit is in the table "The complete acceptance runs". The run on a
+Status: cause proved, changed. **The full acceptance is open**: the runs that passed all steps (18b2b2d, 9bb6455) were of commits
+that were changed after a review and the hosted run. It stays open until a passing run of the accepted commit is in the table "The complete acceptance runs". The run on a
 second, clean Windows is open, too.
 
 ## What happened
@@ -171,6 +171,10 @@ It closed the points above and named four smaller ones. All are changed, each wi
 | 639fb3a | failed at step 1 | test program: it had the names of the newest migrations fixed. It now reads them from the package |
 | 26be59d | failed at step 18 of 24 | test program: "every kind of damage through every door" stops PADOS and left it stopped, and the next step asked the server |
 | 18b2b2d | 24 of 24 passed | not the accepted commit: a review found two errors in it that no step looked at (below) |
+| 9bb6455, first run | failed at step 24 | tests of another agent wrote into the data folder of this account's own PADOS during the run. The comparison was right |
+| 9bb6455, second run | 24 of 24 passed | nothing else at work; 2,175.5 s |
+| 9bb6455, three at once, first attempt | one passed, two refused at step 3 | the folder names of the two runs gave data folders of 112 and 104 characters. The setup allows 99 and said so before it wrote anything |
+| 9bb6455, two more beside the one that passed | 24 of 24 passed, both | the three overlapped but did not start together, so they are no proof of "three at once" |
 
 So the steps after "every kind of damage through every door" had never run in this order, and everything that was said about them before
 rested on the single tests of `tests/release_supply_chain`, not on the acceptance. These steps are: damage in the copy in the data folder,
@@ -223,6 +227,34 @@ part of it that goes on running could damage the exchange of the files.
 
 The acceptance step "uninstall with the data" now holds a file of the program while the real data with its database is deleted, reads the
 message, and starts the uninstaller a second time.
+
+## What the review of 9bb6455 found
+
+| What was wrong | What it is now |
+|---|---|
+| The result of a deletion was written only after it. An uninstaller that was killed in between left no word, and the next one said that the data is not affected | "part" is written before the deletion begins and is on the disk by then |
+| A data folder that could not be reached (disk or share missing) counted as deleted | `delete-data` answers `NOT_REACHABLE` (5). The program goes, the answer is 3, and the message says where the data was. A folder that is only missing is called missing, never deleted |
+| An empty data folder left the credentials of the installation in Windows | They go |
+| "The rest is still in the folder" was also said when the folder was gone, or when there was data again | It looks at both |
+| A part of the data that another installation uses, or that cannot be reached, led to "choose to delete it again" for ever | The program goes and the message says what stays |
+| A start entry that cannot be read stayed without a word | It is named |
+
+## What the hosted run of 9bb6455 found
+
+The hosted runner works with an elevated administrator. There 18 tests of the private PostgreSQL failed: `initdb` could not read the file
+with its first key. Since 3.12.4 Python writes an access list for mode `0o700` that names SYSTEM, the administrators and the owner. What an
+elevated program makes can belong to the group of administrators, and `initdb` gives up that group first. The cause was proven on the
+hosted runner by the coordinator, with folders of the three kinds.
+
+- `pados.identity.private_folders` makes these folders now, with a right for the SID of the account. A test refuses mode `0o700` elsewhere.
+- The folder of a new cluster and its key file name the account (and SYSTEM) themselves and need nothing from the folder above.
+- `packages/cli/lib/home.js` gives the data folder to the SID, not to a name that `icacls` may not find.
+- Not shown on this computer: everything that needs an elevated process. Two tests for that run on the hosted runner only.
+
+The acceptance itself could not run there under the account of the runner either, for reasons that are no faults of PADOS: the setup refuses
+a folder that other accounts can change (`D:\a`), and a process with administrator rights reads no files on purpose. The workflow now makes
+a standard account and runs it there (`hosted_as_standard_account.ps1`). PADOS did not say why an import failed for an administrator; now it
+does (`KNOWLEDGE_RUNS_AS_ADMINISTRATOR`, `MCP_RUNS_AS_ADMINISTRATOR`, `pados doctor`).
 
 ## Limits that stay
 

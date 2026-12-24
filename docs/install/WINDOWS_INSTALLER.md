@@ -27,6 +27,18 @@ You need Windows 10 or 11 (64-bit) and about 1 GB of free space for the program,
 On a computer that an organization manages, SmartScreen or another rule can forbid unsigned programs. Ask the people who
 manage it; do not go around the rule.
 
+**Start the setup program with a double click, not with "Run as administrator".** PADOS needs no administrator rights. If you did
+start it as administrator:
+
+- With your own account, PADOS is installed for that account, as usual, and later normal starts can use the same data. But the
+  PADOS that the setup starts at its end keeps administrator rights until it is stopped, and a normal program may not stop it.
+  It also reads no files and starts no MCP servers then: every import ends with `KNOWLEDGE_RUNS_AS_ADMINISTRATOR`. Restart Windows,
+  then start PADOS from the Start menu.
+- If Windows asked for the name and password of **another** account, PADOS was installed for that other account, and your Start menu
+  does not show it. Uninstall it there, and run the setup with a double click.
+- `FOLDER_OF_ADMINISTRATORS`: folders of an older version can be opened by administrators only. Run the setup once as administrator;
+  it gives your account its right on them. Then restart Windows and start PADOS normally.
+
 ## First start
 
 A page opens in your browser and shows what happens. The first start takes one or two minutes: PADOS makes its private
@@ -115,7 +127,7 @@ on the port, PADOS opens at `http://127.0.0.1:<port>`: everything works there, e
 
 Use **Uninstall PADOS**, or the list of installed apps in Windows. Your data stays in `%LOCALAPPDATA%\PADOS`, and a later
 installation uses it again. The uninstaller deletes your data only if you check the box for it and confirm a second question.
-It then deletes what PADOS itself makes in the data folder, including the backups of updates. Your own files in that folder stay,
+It then deletes what PADOS itself makes in the data folder, including the backups of updates, and the keys and passwords that this installation saved in Windows. Your own files in that folder stay,
 and so do backups in other folders and the folder `models`: local AI models, also the one for search by meaning. To remove that
 one, run `pados model embedding remove` before you uninstall, or delete the folder afterwards.
 
@@ -171,6 +183,9 @@ shows a window with `/S`; the reason of a refusal is at the end of `%TEMP%\PADOS
 When 2 and 3 are both true, it returns 2, and the log also says that the data was kept. With `/DELETEDATA=yes` the data goes first. If a
 file of the program then stays, the message says that the data has already been deleted, and the second run needs no such option. If only a
 part of the data could be deleted, the program stays, the answer is 2, and the message names the data folder: run it again with the option.
+If the data folder cannot be reached (its disk or network share is missing), nothing of it is deleted: the program goes, the answer is 3,
+and the log says where the data was. If only the folder is missing, for example because you renamed it, the log says that there was no data
+to delete.
 
 `PADOS.exe` and `pados-run.exe` pass on the exit code of the command, or return 40 (a file is damaged), 41 (a program could not run or
 crashed), 42 (no answer in time; its processes were ended), 43 (a setup works on this folder, or `setup.switch` in it is held by another program; the message says which), 44 (path too long), 45 (wrong use), 49 (only for the setup: PostgreSQL cannot read the name of the folder) or

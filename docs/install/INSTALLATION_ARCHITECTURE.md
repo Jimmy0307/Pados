@@ -110,7 +110,7 @@ implemented in `build_runtime.py` and `packages/cli/lib/runtime.js`.
 
 `PADOS_HOME` overrides the default and must be absolute. The whole home is owner-only on every platform: POSIX
 `0700` on the root and `config/`; on Windows `pados init` gives the root an explicit, non-inherited ACL for the
-current user (`icacls /inheritance:r /grant:r <user>:(OI)(CI)F`) that `data/`, `logs/`, `state/`, `runtime/` and
+current user (`icacls /inheritance:r /grant:r *<SID of the user>:(OI)(CI)F`) that `data/`, `logs/`, `state/`, `runtime/` and
 `cache/` inherit, wherever `PADOS_HOME` points, and `config/` gets its own explicit ACL. On Windows "owner-only"
 is the explicit contract in `packages/cli/lib/home.js` (`classifyWindowsAcl`): the exact current account
 (`DOMAIN\user`) must be present; the OS-trusted principals `NT AUTHORITY\SYSTEM` (S-1-5-18) and

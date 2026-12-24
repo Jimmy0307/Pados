@@ -35,6 +35,7 @@ Add `--debug` (or set `PADOS_DEBUG=1`) to see details and stack traces. Logs of 
 | `DATABASE_MISSING` | the PADOS databases do not exist | at the first setup: `pados init --create-databases`, or create `<name>`, `<name>_corpus` and `<name>_proof` yourself. **If PADOS worked here before, do not create empty ones.** Look at the database names in `config/pados.env`; restore a backup with `pados restore --from <backup> --activate` (the backups of updates are in `backups` of the data folder) |
 | `PADOS_BUSY` / `DATABASE_WORK_RUNS` / `DATABASE_IN_USE` | another command starts, stops, updates or saves PADOS, or uses its database; this one did nothing | wait until it has finished, then try again |
 | `UPDATE_NOT_FINISHED` | an update runs, or it was interrupted | if none runs: `pados up`. It first puts the data back as it was before the update |
+| `FOLDER_OF_ADMINISTRATORS` | PADOS ran once as administrator (an older version made folders then that only administrators can open) | run the setup program once with "Run as administrator", restart Windows, then start PADOS normally |
 | `HOME_NOT_EMPTY` | the data folder has files that PADOS did not make; nothing was changed | choose an empty or a new folder with `PADOS_HOME`, or `/HOME=` of the setup program |
 | `API_NOT_ANSWERING` | PADOS runs, but its address is answered by something else | `pados down`, then `pados up` |
 | `DATABASE_DRIVER_UNAVAILABLE` | Linux: libpq is not installed | install `libpq5` (Debian/Ubuntu) or `libpq` (Fedora/RHEL); PADOS never installs it for you |
