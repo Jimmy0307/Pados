@@ -2,6 +2,7 @@
 """The project is read again before anything of it is sent: every task, every round, every retry, every start."""
 from __future__ import annotations
 
+import subprocess
 import sys
 from collections.abc import Callable
 from dataclasses import replace
@@ -148,13 +149,13 @@ def test_an_allowed_raise_goes_on(repository: Path, known: Registered) -> None:
     assert project_level.allowed(plan(repository, task("one", "a.py")), {}, known.projects, settings)[0] == Level.INTERNAL
 
 
-def test_the_nearest_project_owns_the_repository_and_a_folder_inside_counts_too(repository: Path) -> None:
+def test_every_project_around_the_repository_and_inside_it_counts(repository: Path) -> None:
     approved = plan(repository, task("one", "a.py"))
     around = Project("around", str(repository.parent), Level.INTERNAL, False)
     here = Project("here", str(repository), Level.PUBLIC, False)
     inside = Project("inside", str(repository / "part"), Level.CONFIDENTIAL, False)
     beside = Project("beside", str(repository) + "2", Level.RESTRICTED, False)
-    for projects, level, own in (((around, beside), Level.INTERNAL, {"around"}), ((around, here), Level.PUBLIC, {"here"}),
+    for projects, level, own in (((around, beside), Level.INTERNAL, {"around"}), ((around, here), Level.INTERNAL, {"around", "here"}),
                                  ((here, inside), Level.CONFIDENTIAL, {"here", "inside"})):
         found = project_level.current(approved, {}, projects)
         assert (found[0], set(found[1])) == (level, own)
@@ -217,3 +218,26 @@ def test_the_run_remembers_a_project_that_was_registered_later(tmp_path: Path, r
     made = factory(tmp_path, plan(repository, task("one", "a.py")), agents, projects=known, sandbox=lambda _plan, _work: NoBoundary())
     made.advance()
     assert made.journal.state()["projects"] == {"p1": str(repository)} and git(repository, "show", f"{made.summary()['branch']}:a.py") == "A = 1"
+
+
+def test_a_folder_inside_that_became_a_link_still_counts(tmp_path: Path, repository: Path) -> None:
+    """Its files are still in the commit, so an agent can still ask for them."""
+    inside, moved = repository / "client", tmp_path / "moved"
+    moved.mkdir()
+    if sys.platform == "win32":
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(inside), str(moved)], check=True, capture_output=True)
+    else:
+        inside.symlink_to(moved, target_is_directory=True)
+    held = Project("inside", str(inside), Level.RESTRICTED, False)
+    assert project_level.current(plan(repository, task("one", "a.py")), {}, (held,))[0] == Level.RESTRICTED
+
+
+def test_a_repository_reached_through_a_link_belongs_to_both_places(tmp_path: Path, repository: Path) -> None:
+    link = tmp_path / "area" / "repo"
+    link.parent.mkdir()
+    if sys.platform == "win32":
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(repository)], check=True, capture_output=True)
+    else:
+        link.symlink_to(repository, target_is_directory=True)
+    area = Project("area", str(link.parent), Level.CONFIDENTIAL, False)
+    assert project_level.current(plan(repository, task("one", "a.py"), repository=str(link)), {}, (area,))[0] == Level.CONFIDENTIAL

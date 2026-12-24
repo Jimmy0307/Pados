@@ -27,7 +27,7 @@ from pados.dev_factory.plan import Check, FactoryError, Plan, load_plan
 from pados.dev_factory.process import programs
 from pados.dev_factory.pull_request import Offer, publish
 from pados.dev_factory.runner import Factory, chosen_skills
-from pados.dev_factory.shown import escaped
+from pados.dev_factory.shown import escaped, hide_keys
 from pados.dev_factory.tree import Repository
 from pados.identity.person import NotConfirmed, confirmed
 from pados.install.home import resolve_home
@@ -52,6 +52,15 @@ def _show(document: Any) -> None:
     """Print JSON. Characters that would steer the terminal, reorder the text or stay unseen are escaped."""
     text = json.dumps(document, indent=2, ensure_ascii=False)
     typer.echo(escaped(text))
+
+
+def readable(document: Any) -> Any:
+    """What the page would show of it: text that an agent wrote can hold a key. A plan before its approval is not changed."""
+    if isinstance(document, str):
+        return hide_keys(document)
+    if isinstance(document, dict):
+        return {key: readable(item) for key, item in document.items()}
+    return [readable(item) for item in document] if isinstance(document, list | tuple) else document
 
 
 def _refuse(exc: Exception) -> typer.Exit:
@@ -155,7 +164,7 @@ def factory_approve(draft_id: Annotated[str, typer.Argument(help="The draft's id
 def factory_run(run_id: RunArgument) -> None:
     """Work until everything is finished or waits for you. Safe to stop and start again."""
     try:
-        _show(_factory(run_id).advance())
+        _show(readable(_factory(run_id).advance()))
     except (FactoryError, NotConfirmed) as exc:
         raise _refuse(exc) from None
 
@@ -165,7 +174,7 @@ def factory_status(run_id: Annotated[str | None, typer.Argument(help="One run; w
     """Task states and open Decision Requests."""
     try:
         found = [run_id] if run_id else sorted(item.name for item in _runs().glob("*") if _RUN_ID.fullmatch(item.name))
-        _show([_factory(item).summary() for item in found])
+        _show(readable([_factory(item).summary() for item in found]))
     except (FactoryError, NotConfirmed) as exc:
         raise _refuse(exc) from None
 
@@ -197,9 +206,9 @@ def factory_decide(
         request = next((item for item in factory.summary()["decisions"] if item["decision_id"] == decision_id), None)
         if request is None:
             raise FactoryError("DECISION_NOT_OPEN")
-        _show(request)
+        _show(readable(request))
         word = f"{answer} {decision_id[:4]}"
         person = confirmed(f"Type '{word}' to record this decision: ", word)
-        _show(factory.decide(decision_id, answer, decided_by=person, reason=reason))
+        _show(readable(factory.decide(decision_id, answer, decided_by=person, reason=reason)))
     except (FactoryError, NotConfirmed) as exc:
         raise _refuse(exc) from None
