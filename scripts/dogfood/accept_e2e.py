@@ -154,7 +154,7 @@ class Journey(continuous.Journey):
     def terminal(self, typed: str, *words: str) -> subprocess.CompletedProcess[str]:
         """Its output is not kept as evidence: ``remote init`` prints the access code."""
         line, env = self.command(typed, *words)
-        return subprocess.run(line, env=env, capture_output=True, text=True, encoding="utf-8", timeout=300)
+        return subprocess.run(line, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
 
     def remote(self) -> None:
         """The Remote console with the same key registry, on this computer only."""
@@ -167,7 +167,8 @@ class Journey(continuous.Journey):
         with socket.socket(socket.AF_INET6) as foreign:  # another program at the name localhost
             foreign.bind(("::1", port))
             foreign.listen(1)
-            beside = subprocess.run(line, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+            beside = subprocess.run(line, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                    encoding="utf-8", errors="replace", timeout=120)
         listener = subprocess.Popen(line, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             state: dict[str, Any] = {}
@@ -233,8 +234,18 @@ class Journey(continuous.Journey):
         self.restart("keys")
         self.check("16_after_a_restart_another_request_is_executed", "再次檢查連結")
         self.accept("17_accepted_with_the_same_key_after_the_restart")
-        listed = self.app.pados("key_list", "key", "list", "--json", check=False)
-        self.must("18_the_terminal_lists_the_key", listed[0] == 0, exit=listed[0])
+        api, second = self.browser, next(item for item in self.keys() if "Second" in item["label"])["key_id"]
+        port = self.args.api_port
+        alone = [api.send("POST", f"/identity/v1/keys/{second}/{act}", body, origin=f"http://localhost:{port}").code
+                 for act, body in (("discard", {}), ("rename", {"label": "x"}))]
+        done = self.chromium.do("revoke", label="Second software authenticator")
+        after = {item["key_id"]: item["status"] for item in self.keys()}
+        self.must("18_a_ready_key_is_revoked_only_with_a_signature", alone == ["KEY_SIGNATURE_REQUIRED"] * 2
+                  and done.get("http") == 200 and after.pop(second) == "REVOKED" and list(after.values()) == ["ACTIVE"],
+                  by_session_alone=alone, revoked=done)
+
+    def keys(self) -> list[dict[str, Any]]:
+        return list(self.app.pados("key_list", "key", "list", "--json")[1]["keys"])
 
     def end(self) -> None:
         self.chromium.stop()

@@ -80,6 +80,16 @@ const steps = {
     await shot("two-keys-ready");
     return { http: response.status(), asked: asked.at(-1) };
   },
+  async revoke({ label }) {
+    await open("localhost", "#/identity");
+    const row = page.locator("[data-testid=security-key]").filter({ hasText: label });
+    const answer = page.waitForResponse((response) => response.url().endsWith("/change"));
+    await row.getByRole("button", { name: "撤銷" }).click();
+    const response = await answer;
+    await page.locator('[data-testid=security-key][data-status=REVOKED]').filter({ hasText: label }).waitFor({ timeout: 15_000 });
+    await shot("second-key-revoked-with-the-first");
+    return { http: response.status(), asked: asked.at(-1) };
+  },
   async console({ port: listener }) {
     const response = await page.goto(`http://localhost:${listener}/ui/remote.html`);
     await page.locator("input[name=actor]").waitFor();
