@@ -233,7 +233,7 @@ class GatewayBackend:
         self.contract = contract
         self.provider_id = contract.provider_id
         self.recorder = recorder or AttemptRecorder()
-        self._resolver = resolver or ProviderKeyResolver()
+        self._resolver = resolver or ProviderKeyResolver(contract.base_url)
         self._client_factory = client_factory or self._default_client
         self._sleep, self._rand = sleep, rand
         self.circuit: CircuitBreaker = circuit_for(contract.provider_id,

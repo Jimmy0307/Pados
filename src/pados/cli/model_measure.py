@@ -43,7 +43,7 @@ def provider_entry(settings: Settings, provider_id: str) -> ProviderSettings:
 def measurement_target(item: ProviderSettings, model: str, models_dir: Path | None) -> MeasurementTarget:
     if item.endpoint is None:
         raise ModelCommandError("GATEWAY_CANNOT_BE_MEASURED")
-    credential = ProviderKeyResolver().resolve(item.auth_ref) if item.auth_ref else None
+    credential = ProviderKeyResolver(item.endpoint).resolve(item.auth_ref) if item.auth_ref else None
     if item.auth_ref and credential is None:
         raise ModelCommandError("PROVIDER_KEY_NOT_SET")
     endpoint = RuntimeEndpoint(runtime_id="measured-runtime", runtime_type=item.kind, endpoint=item.endpoint,

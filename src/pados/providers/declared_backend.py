@@ -46,7 +46,7 @@ class DeclaredBackend:
             raise BackendError("EXECUTION_CONFIG_REQUIRED")
         chosen, schema, credential = self._selection, item.get("response_schema"), None
         if chosen.auth_ref is not None and (
-                credential := ProviderKeyResolver().resolve(chosen.auth_ref)) is None:
+                credential := ProviderKeyResolver(self._bound.endpoint).resolve(chosen.auth_ref)) is None:
             raise BackendError("PROVIDER_KEY_NOT_SET")
         result = stream_chat(StreamRequest(
             family=self.kind, endpoint=self._bound.endpoint, model=backend_model, messages=item["messages"],

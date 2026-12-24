@@ -67,7 +67,7 @@ def _request(plan: CallPlan, messages: Messages) -> StreamRequest:
     assert bound is not None and bound.selection is not None
     item, credential = plan.provider, None
     if bound.selection.auth_ref is not None:
-        credential = ProviderKeyResolver().resolve(bound.selection.auth_ref)
+        credential = ProviderKeyResolver(bound.endpoint).resolve(bound.selection.auth_ref)
         if credential is None:
             raise CallFailed(CREDENTIAL_MISSING)
     execution = bound.execution.model_copy(update={"max_output_tokens": plan.max_output_tokens})

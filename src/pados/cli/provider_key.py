@@ -13,20 +13,24 @@ from typing import Annotated, Any
 
 import typer
 
-from pados.enterprise.key_store import KeyStore, KeyStoreError, checked_key, checked_name
+from pados.enterprise.key_store import KeyStore, KeyStoreError, address_of, checked_key, checked_name
 from pados.enterprise.secrets import SecretValue
 from pados.identity.person import NotConfirmed, at_terminal, confirmed
 
 provider_key_app = typer.Typer(no_args_is_help=True, help="Keys of cloud models in the key store of this account (Windows).")
 Name = Annotated[str, typer.Argument(help="The name the provider uses for its key, for example ACME_API_KEY. Not the key.")]
+Address = Annotated[str, typer.Option("--for", help="The address of the provider, for example https://api.example.com. PADOS gives the "
+                                                    "key to no other address.")]
 _HELP = {
+    "PROVIDER_KEY_ADDRESS_INVALID": "Give the address of the provider as on the Models page, for example https://api.example.com. A key "
+                                    "saved without one: delete it and save it again.",
     "KEY_STORE_NOT_ON_THIS_SYSTEM": "PADOS can use the key store of Windows only. Here, set the environment variable of this name "
                                     "for the PADOS service instead.",
     "KEY_STORE_NOT_AVAILABLE": "The Windows Credential Manager did not answer for this account.",
     "PROVIDER_KEY_INVALID": "A key has no spaces and only plain characters. Copy it again.",
     "PROVIDER_KEYS_DIFFER": "The two entries were not the same. Nothing was saved.",
     "PROVIDER_KEY_ALREADY_SAVED": "A key with this name is saved. To replace it: pados provider-key rotate NAME",
-    "PROVIDER_KEY_NOT_SAVED": "No key with this name is saved. To save one: pados provider-key set NAME",
+    "PROVIDER_KEY_NOT_SAVED": "No key with this name is saved. To save one: pados provider-key set NAME --for ADDRESS",
     "PROVIDER_AUTH_ENV_NAME_INVALID": "Give the NAME of the key in capitals, for example ACME_API_KEY. If you typed the key itself, "
                                       "it is now in the history of your terminal: replace it at the provider.",
     "PROVIDER_AUTH_ENV_RESERVED": "This name belongs to a setting of PADOS. Choose another.",
@@ -63,35 +67,37 @@ def _typed_key() -> SecretValue:
     return first
 
 
-def _save(name: str, *, replace: bool) -> None:
+def _save(name: str, *, address: str | None) -> None:
+    """``address`` None: replace the key and keep the address it is for."""
     store = KeyStore()
     try:
-        saved = checked_name(name) in {item.name for item in store.names()}
-        if saved != replace:
+        saved = next((item for item in store.names() if item.name == checked_name(name)), None)
+        if (saved is None) == (address is None):
             raise KeyStoreError("PROVIDER_KEY_ALREADY_SAVED" if saved else "PROVIDER_KEY_NOT_SAVED")
-        store.save(name, _typed_key())
-        _show({"saved": name, "note": "An environment variable with this name is used first, if one is set."})
+        bound = address_of(saved.address if saved is not None else address or "")
+        store.save(name, _typed_key(), bound)
+        _show({"saved": name, "only_for": bound, "note": "An environment variable with this name is used first, if one is set."})
     except (KeyStoreError, NotConfirmed) as exc:
         raise _refuse(exc) from None
 
 
 @provider_key_app.command("set")
-def key_set(name: Name) -> None:
-    """Save a new key. You type it twice; it is not shown."""
-    _save(name, replace=False)
+def key_set(name: Name, address: Address) -> None:
+    """Save a new key for one address. You type it twice; it is not shown."""
+    _save(name, address=address)
 
 
 @provider_key_app.command("rotate")
 def key_rotate(name: Name) -> None:
-    """Replace a saved key. The next call uses the new one. Take the old key back at the provider yourself."""
-    _save(name, replace=True)
+    """Replace a saved key; the address it is for stays. The next call uses the new one. Take the old key back at the provider yourself."""
+    _save(name, address=None)
 
 
 @provider_key_app.command("list")
 def key_list() -> None:
-    """Names and times of the saved keys, never a key."""
+    """Names, addresses and times of the saved keys, never a key."""
     try:
-        _show({"keys": [{"name": item.name, "saved_at": item.saved_at.isoformat(timespec="seconds")} for item in KeyStore().names()]})
+        _show({"keys": [{"name": item.name, "only_for": item.address, "saved_at": item.saved_at.isoformat(timespec="seconds")} for item in KeyStore().names()]})
     except KeyStoreError as exc:
         raise _refuse(exc) from None
 
