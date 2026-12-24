@@ -19,12 +19,13 @@ from pados.work_kinds.cells import (
     Marks,
     ambiguous,
     checked_cells,
+    checked_text,
     marks_of,
     separated,
     separator_of,
     value_of,
 )
-from pados.work_kinds.contract import Document, FieldKind, InputField, Label, ToolInput, ToolRefused
+from pados.work_kinds.contract import Choice, Document, FieldKind, InputField, Label, ToolInput, ToolRefused
 
 TYPED_MAX_CHARS = 15_000
 CELLS_MAX = 200_000
@@ -38,6 +39,14 @@ _LONE = {
     ("en", True): "In this table a lone 1,234 is read as one thousand two hundred and thirty-four.",
     ("en", False): "In this table a lone 1,234 can be read in two ways; a calculation that needs it stops and names the cell."}
 
+_SIGNS = {"COMMA": ",", "SEMICOLON": ";", "TAB": "\t"}
+SEPARATOR = InputField(
+    "separator", FieldKind.CHOICE, Label("儲存格的分隔符號", "What separates the cells"), 1,
+    Label("選填，只用於 CSV 與貼上的表格。留空時由內容判斷；無法確定時會請您選擇。",
+          "Optional, for a CSV file or a pasted table. When it is empty it is found in the text, and you are asked when that is "
+          "not certain."), required=False,
+    choices=(Choice("COMMA", Label("逗號 ,", "Comma ,")), Choice("SEMICOLON", Label("分號 ;", "Semicolon ;")),
+             Choice("TAB", Label("Tab", "Tab"))))
 TABLE_INPUTS = (
     InputField("document", FieldKind.DOCUMENTS, Label("表格文件（Excel 或 CSV）", "Table document (Excel or CSV)"), 1,
                Label("請選一份已匯入的文件，或在下方貼上表格，兩者擇一。",
@@ -49,6 +58,7 @@ TABLE_INPUTS = (
                Label("可直接從 Excel 複製貼上，或每行一列並以逗號分隔。第一列是欄位名稱。",
                      "Copy it from Excel, or write one row on each line with commas. The first row holds the column names."),
                required=False),
+    SEPARATOR,
 )
 
 
@@ -108,18 +118,46 @@ def number_rule(marks: Marks, language: str) -> str:
 
 
 # --- what the import stored -------------------------------------------------------------------------------------------
-def read_document(document: Document) -> tuple[list[SheetRow], str]:
-    """The rows with content, and the sign between the cells of a CSV file ("" for a workbook)."""
+def read_document(document: Document, chosen: str = "") -> tuple[list[SheetRow], str]:
+    """The rows with content, and the sign between the cells of a CSV file ("" for a workbook). ``chosen``: the value of the
+    input ``separator``, which decides for a CSV file."""
+    try:
+        if document.format == "CSV":
+            return _csv_rows([checked_text(item.source) for item in document.passages], chosen)
+        return _sheet_rows(document), ""
+    except ToolRefused:
+        raise
+    except ValueError:
+        raise ToolRefused("WORK_DOCUMENT_IMPORT_AGAIN", document.title[:80]) from None
+
+
+def _csv_rows(parts: Sequence[tuple[str, str, bool]], chosen: str) -> tuple[list[SheetRow], str]:
+    if not parts:
+        return [], ","
+    _, found, certain = parts[0]
+    rows, separator = _split("".join(lines for lines, _, _ in parts), chosen, found, certain)
+    return [SheetRow("", row.number, row.cells[:max(place for place, text in enumerate(row.texts, start=1) if text)])
+            for row in rows if any(text.strip() for text in row.texts)], separator
+
+
+def _split(text: str, chosen: str, found: str, certain: bool) -> tuple[list[SheetRow], str]:
+    if not chosen and not certain:
+        raise ToolRefused("TABLE_SEPARATOR_NOT_CERTAIN")
+    separator = _SIGNS[chosen] if chosen else found
+    try:
+        rows = separated(text, separator)
+    except csv.Error:
+        raise ToolRefused("TABLE_NOT_READABLE") from None
+    if sum(map(len, rows)) > WIDE_MAX:
+        raise ToolRefused("TABLE_TOO_LARGE")
+    return [SheetRow("", number, tuple(map(Cell, row))) for number, row in enumerate(rows, start=1)], separator
+
+
+def _sheet_rows(document: Document) -> list[SheetRow]:
     rows: list[SheetRow] = []
-    separator, wide = "", 0
+    wide = 0
     for item in document.passages:
-        try:
-            separator, certain, found = checked_cells(item.source)
-        except ValueError:
-            raise ToolRefused("WORK_DOCUMENT_IMPORT_AGAIN", document.title[:80]) from None
-        if not certain:
-            raise ToolRefused("TABLE_SEPARATOR_NOT_CERTAIN")
-        for number, cells in found:
+        for number, cells in checked_cells(item.source):
             if unsaved := next((column for column, cell in cells if cell.kind == UNSAVED), 0):
                 raise ToolRefused("TABLE_FORMULA_NOT_SAVED", f"{column_letters(unsaved)}{number}")
             wide += cells[-1][0] if cells else 0
@@ -128,7 +166,7 @@ def read_document(document: Document) -> tuple[list[SheetRow], str]:
             places = dict(cells)
             rows.append(SheetRow(str(item.anchor.get("sheet") or ""), number, tuple(
                 places.get(column, Cell("")) for column in range(1, max(places, default=0) + 1))))
-    return rows, separator
+    return rows
 
 
 # --- one table for a tool ---------------------------------------------------------------------------------------------
@@ -139,7 +177,7 @@ def check_table(values: Mapping[str, Any], *, corner: bool = False) -> Table | N
         raise ToolRefused("TABLE_GIVEN_TWICE")
     if not typed and not chosen:
         raise ToolRefused("TABLE_MISSING")
-    return _typed(typed, corner) if typed else None
+    return _typed(typed, str(values.get("separator") or ""), corner) if typed else None
 
 
 def read_table(given: ToolInput, *, corner: bool = False) -> Table:
@@ -147,24 +185,23 @@ def read_table(given: ToolInput, *, corner: bool = False) -> Table:
     them may be empty or left out, as in a matrix."""
     documents = given.documents.get("document", ())
     typed = check_table({**given.values, "document": documents}, corner=corner)
-    return typed if typed is not None else _from_document(documents[0], str(given.values.get("sheet") or ""), corner)
+    return typed if typed is not None else _from_document(documents[0], given.values, corner)
 
 
-def typed_rows(text: str) -> tuple[list[SheetRow], str]:
+def typed_rows(text: str, chosen: str = "") -> tuple[list[SheetRow], str]:
     """The cells of a pasted table, and the sign between them: a tab (as copied from a spreadsheet), comma or semicolon."""
-    separator, certain = separator_of(text)
-    if not certain:
-        raise ToolRefused("TABLE_SEPARATOR_NOT_CERTAIN")
-    try:
-        rows = separated(text, separator)
-    except csv.Error:
-        raise ToolRefused("TABLE_NOT_READABLE") from None
-    return [SheetRow("", number, tuple(map(Cell, row))) for number, row in enumerate(rows, start=1)], separator
+    return _split(text, chosen, *separator_of(text))
 
 
-def _typed(text: str, corner: bool) -> Table:
-    rows, separator = typed_rows(text)
-    return _table(rows, separator, {"kind": "typed", "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}, corner)
+def _typed(text: str, chosen: str, corner: bool) -> Table:
+    rows, separator = typed_rows(text, chosen)
+    return _table(rows, separator, {"kind": "typed", "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                                    **separator_record(separator, chosen)}, corner)
+
+
+def separator_record(separator: str, chosen: str) -> dict[str, Any]:
+    """What separated the cells and who said so, for a report, a result or the evidence. Empty for a workbook."""
+    return {"separator": separator, "separator_chosen": bool(chosen)} if separator else {}
 
 
 def sheets_of(rows: Sequence[SheetRow]) -> dict[str, list[SheetRow]]:
@@ -184,12 +221,14 @@ def chosen_sheet(sheets: Mapping[str, list[SheetRow]], sheet: str) -> str:
     return sheet or next(iter(sheets))
 
 
-def _from_document(document: Document, sheet: str, corner: bool) -> Table:
-    rows, separator = read_document(document)
+def _from_document(document: Document, values: Mapping[str, Any], corner: bool) -> Table:
+    chosen = str(values.get("separator") or "")
+    rows, separator = read_document(document, chosen)
     sheets = sheets_of(rows)
-    name = chosen_sheet(sheets, sheet)
+    name = chosen_sheet(sheets, str(values.get("sheet") or ""))
     source = {"kind": "document", "title": document.title, "version": document.version, "file_name": document.file_name,
-              "format": document.format, "sha256": document.sha256, "sheet": name}
+              "format": document.format, "sha256": document.sha256, "sheet": name,
+              "warnings": list(document.warnings), **separator_record(separator, chosen)}
     return _table(sheets[name], separator, source, corner)
 
 

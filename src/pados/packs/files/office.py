@@ -30,6 +30,7 @@ _P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
 _MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
 _S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+_YES = ("1", "true")
 _REL = "{http://schemas.openxmlformats.org/package/2006/relationships}Relationship"
 _DECLARATION = re.compile(r"^\s*<\?xml[^>]*\?>")
 _NOT_READ: dict[str, str | tuple[str, ...]] = {"macros": "vbaProject", "embedded_objects": "/embeddings/", "media": "/media/", "charts": "/charts/",
@@ -255,6 +256,7 @@ class _Book:
     shared: list[str]
     dates: list[bool]
     since_1904: bool
+    calculated: bool  # False: the program that wrote the file left a placeholder (0) where a formula has no value yet
 
 
 def _cell(node: ET.Element, book: _Book) -> dict[str, Any] | None:
@@ -269,6 +271,8 @@ def _cell(node: ET.Element, book: _Book) -> dict[str, Any] | None:
             raise ReadError("OFFICE_FILE_DAMAGED") from None
     if formula is not None and not value and kind != "str":
         value = None  # an empty <v> is what some programs write for "not calculated"; an empty text has the type str
+    if formula is not None and not book.calculated:
+        value = None
     if value is None and formula is None:
         return None
     result: dict[str, Any] = {"at": node.get("r", ""), "value": value, "type": {"n": "number", "b": "boolean", "e": "error"}
@@ -280,18 +284,41 @@ def _cell(node: ET.Element, book: _Book) -> dict[str, Any] | None:
     return result if formula is None else {**result, "formula": formula.text or "(shared)"}
 
 
+def _unseen(node: ET.Element, size: str) -> bool:
+    try:
+        return node.get("hidden") in _YES or float(node.get(size, "1")) == 0
+    except ValueError:
+        raise ReadError("OFFICE_FILE_DAMAGED") from None
+
+
+def _hidden(content: ET.Element) -> dict[str, Any]:
+    """The rows and the ranges of columns that a person does not see: hidden, filtered out, or without any height or width."""
+    try:
+        return {"hidden_rows": [int(row.get("r", "0")) for row in content.iter(f"{_S}row") if _unseen(row, "ht")],
+                "hidden_columns": [(int(item.get("min", "0")), int(item.get("max", "0"))) for item in content.iter(f"{_S}col")
+                                   if _unseen(item, "width")]}
+    except ValueError:
+        raise ReadError("OFFICE_FILE_DAMAGED") from None
+
+
 def _xlsx(package: _Package, part: str) -> dict[str, Any]:
     targets, sheets, root = package.targets(part), [], package.xml(part)
     book = _Book(_shared(package, targets), _date_styles(package, targets), any(
-        item.get("date1904") in ("1", "true") for item in root.iter(f"{_S}workbookPr")))
+        item.get("date1904") in _YES for item in root.iter(f"{_S}workbookPr")), not any(
+        item.get("fullCalcOnLoad") in _YES or item.get("calcCompleted") in ("0", "false") for item in root.iter(f"{_S}calcPr")))
+    names = [sheet.get("name", "").casefold() for sheet in root.iter(f"{_S}sheet")]
+    if len(set(names)) != len(names):  # which of the two a person means can not be said
+        raise ReadError("OFFICE_FILE_DAMAGED")
     for sheet in root.iter(f"{_S}sheet"):
         name = targets.get(str(sheet.get(f"{_R}id")))
         if name is None:
             raise ReadError("OFFICE_FILE_DAMAGED")
-        cells = [cell for node in package.xml(name).iter(f"{_S}c") if (cell := _cell(node, book)) is not None]
+        content = package.xml(name)
+        cells = [cell for node in content.iter(f"{_S}c") if (cell := _cell(node, book)) is not None]
         if len({cell["at"] for cell in cells}) != len(cells):
             raise ReadError("OFFICE_FILE_DAMAGED")
-        sheets.append({"sheet": sheet.get("name", ""), "hidden": sheet.get("state", "visible") != "visible", "cells": cells})
+        sheets.append({"sheet": sheet.get("name", ""), "hidden": sheet.get("state", "visible") != "visible", "cells": cells,
+                       **_hidden(content)})
     return {"format": "xlsx", "sheets": sheets, "notes": ["values are as last saved by the spreadsheet program",
                                                            "dates are serial numbers; the day is given as date"]}
 

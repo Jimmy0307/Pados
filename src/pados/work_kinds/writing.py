@@ -62,6 +62,44 @@ def markdown_table(header: Sequence[object], rows: Iterable[Sequence[object]]) -
             for line in (header, None, *rows)] + [""]
 
 
+# --- what a report says about its input -------------------------------------------------------------------------------
+_PARTS = {"macros": ("巨集", "macros"), "embedded_objects": ("內嵌物件", "embedded objects"), "media": ("圖片與影音", "pictures and media"),
+          "charts": ("圖表", "charts"), "comments": ("註解", "comments"), "headers_footers": ("頁首與頁尾", "headers and footers"),
+          "footnotes": ("註腳", "footnotes"), "speaker_notes": ("備忘稿", "speaker notes"), "diagrams": ("SmartArt 圖", "diagrams"),
+          "external_links": ("外部連結", "external links"), "pivot_tables": ("樞紐分析表", "pivot tables")}
+_SAID = {"TEXT_FROM_OCR": ("文字由 OCR 辨識，可能有誤", "the text was recognized by OCR and can contain errors"),
+         "FORMULAS_NOT_EVALUATED": ("公式未重新計算，使用上次儲存的值", "formulas were not calculated again; their values are as last saved"),
+         "HIDDEN_SHEET_INCLUDED": ("包含隱藏的工作表", "hidden sheets are included"),
+         "HIDDEN_SLIDE_INCLUDED": ("包含隱藏的投影片", "hidden slides are included")}
+_COUNTED = {"PAGES_WITHOUT_TEXT": ("{n} 頁沒有可讀的文字", "{n} pages without readable text"),
+            "HIDDEN_ROWS_INCLUDED": ("包含 {n} 個隱藏的列（整份檔案）", "{n} hidden rows are included (in the whole file)"),
+            "HIDDEN_COLUMNS_INCLUDED": ("包含 {n} 個隱藏的欄（整份檔案）", "{n} hidden columns are included (in the whole file)")}
+_SIGNS = {",": ("逗號", "comma"), ";": ("分號", "semicolon"), "\t": ("Tab", "tab")}
+
+
+def warning_notes(warnings: Iterable[str], language: str) -> list[str]:
+    """The warnings of the import in words; an unknown code is shown as it is."""
+    column, notes = int(language == "en"), []
+    for warning in warnings:
+        code, _, detail = warning.partition(":")
+        if code == "NOT_READ":
+            notes.append(("匯入時未讀取：", "not read by the import: ")[column] + _PARTS.get(detail, (detail, detail))[column])
+        elif code in _COUNTED:
+            notes.append(_COUNTED[code][column].format(n=detail))
+        else:
+            notes.append(_SAID.get(code, (warning, warning))[column])
+    return notes
+
+
+def input_notes(source: Mapping[str, Any], language: str) -> list[str]:
+    """What a person must know about the input of a report: what separated the cells, and the warnings of the import."""
+    zh, notes = language == "zh", []
+    if sign := _SIGNS.get(str(source.get("separator") or "")):
+        how = ("由您選擇" if zh else "chosen by you") if source.get("separator_chosen") else ("由內容判斷" if zh else "found in the text")
+        notes.append(f"儲存格的分隔符號：{sign[0]}（{how}）" if zh else f"The cells are separated by: {sign[1]} ({how})")
+    return [*notes, *warning_notes(source.get("warnings") or (), language)]
+
+
 def source_line(source: Mapping[str, Any], language: str) -> str:
     """Where a table came from, in words, with its digest."""
     zh = language == "zh"

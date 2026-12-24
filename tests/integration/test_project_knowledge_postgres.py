@@ -18,7 +18,7 @@ from pados.enterprise.classification import DataClassification
 from pados.project_knowledge import search as search_module
 from pados.project_knowledge import service as service_module
 from pados.project_knowledge.errors import KnowledgeError
-from pados.project_knowledge.extraction import OcrSettings
+from pados.project_knowledge.extraction import PARSER_VERSION, OcrSettings
 from pados.project_knowledge.extraction import extract as real_extract
 from pados.project_knowledge.relationships import NewRelationship, RelationshipType
 from pados.project_knowledge.service import KnowledgeService
@@ -98,8 +98,8 @@ def test_the_same_bytes_twice_in_one_project_point_at_the_own_document(engine: E
 def test_the_exact_cells_and_lines_are_stored_and_never_shown_as_an_anchor(engine: Engine, tmp_path: Path) -> None:
     knowledge, project, word = service(engine, tmp_path), new_project(engine), f"w{uuid4().hex}"
     for name, data, source in (
-            ("t.csv", f'a,b\n"{word} | b: 7",\n', {"separator": ",", "certain": True, "rows": [
-                [1, [[1, "t", "a"], [2, "t", "b"]]], [2, [[1, "t", f"{word} | b: 7"]]]]}),
+            ("t.csv", f'a,b\n"{word} | b: 7",\n', {"separator": ",", "certain": True,
+                                                         "lines": f'a,b\n"{word} | b: 7",\n'}),
             ("t.md", f"\n# T\n\n    {word}  x\n", f"# T\n\n    {word}  x\n")):
         document = add(knowledge, project, name, data)["document_id"]
         found = knowledge.exact_version(project, document, 1)
@@ -111,24 +111,62 @@ def test_the_exact_cells_and_lines_are_stored_and_never_shown_as_an_anchor(engin
     assert len(hits) == 2 and "source_record" not in str([hits, shown, pages])
 
 
+def _as_an_earlier_parser_left_it(engine: Engine, project: str, change: str = "") -> None:
+    with engine.begin() as connection:
+        connection.execute(text(
+            f"UPDATE corpus_pages x SET anchor = x.anchor - 'source_record' {change} FROM corpus_project_document_versions m "
+            "WHERE m.document_version_id = x.document_version_id AND m.project_id = :p"), {"p": project})
+        connection.execute(text("UPDATE corpus_project_document_versions SET parser_version = 'pados-knowledge-1', warnings = '[]' "
+                                "WHERE project_id = :p"), {"p": project})
+
+
 def test_importing_an_old_file_again_adds_its_cells_and_changes_nothing_else(engine: Engine, tmp_path: Path) -> None:
     knowledge, project, other = service(engine, tmp_path), new_project(engine), new_project(engine)
-    body = f"a,b\n{uuid4()},2\n"
-    first = add(knowledge, project, "t.csv", body)["document_id"]
+    data = xlsx(f'<row r="1">{cell("A1", str(uuid4()))}</row><row r="2" hidden="1">{cell("A2", "2")}</row>')
+    first = add(knowledge, project, "t.xlsx", data)["document_id"]
     whole = knowledge.exact_version(project, first, 1)
-    with engine.begin() as connection:
-        connection.execute(text("UPDATE corpus_pages x SET anchor = x.anchor - 'source_record' FROM corpus_project_document_versions m "
-                                "WHERE m.document_version_id = x.document_version_id AND m.project_document_id = :d"), {"d": first})
+    assert whole["warnings"] == ["HIDDEN_ROWS_INCLUDED:1"]
+    _as_an_earlier_parser_left_it(engine, project)
     before = knowledge.exact_version(project, first, 1)
     assert before["source_sha256"] is None and before["text_sha256"] == whole["text_sha256"]
-    again = add(knowledge, project, "t.csv", body)
-    assert (again["status"], again["outcome"], again["document_id"], again["warnings"][0]) == (
-        "SUCCEEDED", "READ_AGAIN", first, "READ_AGAIN")
-    assert knowledge.exact_version(project, first, 1) == whole
-    assert add(knowledge, project, "t.csv", body)["error_code"] == "KNOWLEDGE_ALREADY_IN_PROJECT"
-    second = add(knowledge, other, "t.csv", body)
-    assert second["outcome"] == "NEW_DOCUMENT"
+    # Another project imports the same file. The first one must not see that, not even through its own old version.
+    second = add(knowledge, other, "t.xlsx", data)
+    assert (second["outcome"], second["warnings"][0]) == ("NEW_DOCUMENT", "HIDDEN_ROWS_INCLUDED:1")
     assert knowledge.exact_version(other, second["document_id"], 1)["source_sha256"] == whole["source_sha256"]
+    assert knowledge.exact_version(project, first, 1) == before
+    again = add(knowledge, project, "t.xlsx", data)
+    assert (again["status"], again["outcome"], again["document_id"], again["warnings"][:2]) == (
+        "SUCCEEDED", "READ_AGAIN", first, ["HIDDEN_ROWS_INCLUDED:1", "READ_AGAIN"])
+    assert knowledge.exact_version(project, first, 1) == whole
+    assert knowledge.document(project, first)["versions"][0]["parser_version"] == PARSER_VERSION
+    assert add(knowledge, project, "t.xlsx", data)["error_code"] == "KNOWLEDGE_ALREADY_IN_PROJECT"
+
+
+def test_a_file_that_is_read_differently_now_becomes_a_new_version(engine: Engine, tmp_path: Path) -> None:
+    knowledge, project, other = service(engine, tmp_path), new_project(engine), new_project(engine)
+    word = f"w{uuid4().hex}"
+    data = xlsx(f'<row r="1">{cell("A1", word)}</row>')
+    first = add(knowledge, project, "t.xlsx", data)["document_id"]
+    evidence = _find(knowledge, project, word)["results"][0]["evidence_id"]
+    _as_an_earlier_parser_left_it(engine, project, ", normalized_text = x.normalized_text || ' 0'")
+    again = add(knowledge, project, "t.xlsx", data)
+    assert (again["status"], again["outcome"], again["document_id"], again["warnings"][0]) == (
+        "SUCCEEDED", "NEW_VERSION", first, "READ_DIFFERENTLY")
+    old, new = (knowledge.exact_version(project, first, number) for number in (1, 2))
+    assert (old["source_sha256"], old["units"][0]["text"], old["sha256"]) == (None, f"A1: {word} 0", new["sha256"])
+    assert new["source_sha256"] and new["units"][0]["text"] == f"A1: {word}"
+    assert knowledge.evidence(project, evidence)["version"] == 1
+    assert add(knowledge, project, "t.xlsx", data)["error_code"] == "KNOWLEDGE_ALREADY_IN_PROJECT"
+    third = add(knowledge, other, "t.xlsx", data)  # gets the new reading, never the old one
+    assert third["outcome"] == "NEW_DOCUMENT" and "READ_DIFFERENTLY" not in third["warnings"]
+    assert knowledge.exact_version(other, third["document_id"], 1)["source_sha256"] == new["source_sha256"]
+
+
+def test_the_digest_of_the_cells_names_the_sheet(engine: Engine, tmp_path: Path) -> None:
+    knowledge, project, word = service(engine, tmp_path), new_project(engine), f"w{uuid4().hex}"
+    digests = [knowledge.exact_version(project, add(knowledge, project, f"{sheet}.xlsx", xlsx(
+        f'<row r="1">{cell("A1", word)}</row>', sheet=sheet))["document_id"], 1)["source_sha256"] for sheet in ("Data", "Other")]
+    assert all(digests) and len(set(digests)) == 2
 
 
 @pytest.mark.parametrize(("name", "data", "code"), [

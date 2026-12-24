@@ -74,20 +74,32 @@ See "Exact tables and lines". `pados.work_kinds.writing` writes CSV that starts 
 Markdown tables and XML text. A kind should use them instead of its own.
 
 **Exact tables and lines.** The text of a document is made for search: white space is collapsed and cells are joined. An import
-therefore also stores, next to that text, the cells of an Excel or CSV file (row, column, kind, text) and the lines of a text or
-Markdown file. `tables.read_document` and `Passage.source` give exactly these, with their own SHA-256 in the request. A document
-imported before this existed is refused with `WORK_DOCUMENT_IMPORT_AGAIN`: importing the same file again adds what is missing.
+therefore also stores, next to that text, the cells of an Excel file (row, column, kind, text) and the lines of a CSV, text or
+Markdown file. `tables.read_document` and `Passage.source` give exactly these, with their own SHA-256 in the request, which also covers
+the names of the sheets and the places. A version that the project imported with an earlier parser (`PARSER_VERSION`) is refused with
+`WORK_DOCUMENT_IMPORT_AGAIN`: importing the same file again adds what is missing, or a new version when the text is read
+differently now.
 A table is never rebuilt from the text. Numbers follow one rule (`pados.work_kinds.cells`), which `number_rule` puts in a report:
 
 | Written | Read as |
 |---|---|
 | `0.5`, `-3`, `1e3`, `1,234,567`, `1,234.5` | a number |
 | `1,234` | 1234 when commas separate the cells or another cell settles it; otherwise `TABLE_NUMBER_AMBIGUOUS` with the cell |
+| `1.234` | 1.234; `TABLE_NUMBER_AMBIGUOUS` when the table also has `0,5` or `1.234.567` |
 | `0,5`, `007`, `１２`, more than 10 to the power 15 | text; the data summary says so |
 | `TRUE`, a date of Excel | text, without a mean |
 | a formula of Excel | its saved value; without one `TABLE_FORMULA_NOT_SAVED` with the cell |
 
-When the first line of a CSV or a pasted table allows two separators, it is refused (`TABLE_SEPARATOR_NOT_CERTAIN`).
+A CSV file is kept as its lines, so what separates its cells is decided when the tool runs. A comma, semicolon or tab is certain
+only when every line has it outside quotation marks and no other sign gives a plausible table. Otherwise the request is refused
+(`TABLE_SEPARATOR_NOT_CERTAIN`) and the person names it in the input `separator` (`tables.SEPARATOR`, part of `TABLE_INPUTS`).
+`writing.input_notes` puts the sign and who named it into a report, with the warnings of the import: formula values are as last
+saved, and how many hidden rows and columns are included. `SPREADSHEET_TO_CSV` writes them into `notes.txt`.
+
+A workbook that asks to be calculated when it is opened (`fullCalcOnLoad`, as XlsxWriter and openpyxl write it) holds only
+placeholders: each of its formulas counts as one without a saved value.
+LibreOffice saves such a file without calculating it and drops the mark, unless the person presses Ctrl+Shift+F9 first. PADOS can
+not see that afterwards; the note "as last saved" is then all that a report can say.
 
 **Outcome.** `COMPLETE` only when the whole request was met; only then can the person submit the result for acceptance.
 `PARTIAL` and `UNRESOLVED` stop the run and wait for the person. Raise `ToolRefused("A_CLOSED_CODE")` for input the tool

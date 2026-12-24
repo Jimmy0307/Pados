@@ -11,6 +11,7 @@ import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import text
@@ -114,16 +115,36 @@ def _new_version(session: Session, document: UUID, key: str, content: NewContent
     return version
 
 
+def _exact(content: NewContent) -> bool:
+    """The reading keeps the cells or lines of the file for tools (``Unit.source``)."""
+    return all(unit.source is not None for unit in content.extraction.units)
+
+
+def _stored_units(session: Session, key: str) -> list[tuple[UUID, str, dict[str, Any], Any]]:
+    """(page id, text, anchor, source) of every unit that is stored under a key."""
+    rows = session.execute(text(
+        "SELECT x.id, x.normalized_text, x.anchor FROM corpus_pages x JOIN corpus_document_versions v "
+        "ON v.id = x.document_version_id WHERE v.content_hash = :h ORDER BY x.page_number"), {"h": key}).all()
+    return [(row[0], row[1], {name: value for name, value in (row[2] or {}).items() if name != SOURCE_KEY},
+             (row[2] or {}).get(SOURCE_KEY)) for row in rows]
+
+
 def _stored_key(session: Session, content: NewContent) -> str:
-    """The digest, or digest:kind when the same bytes were already stored as another format.
+    """The digest, or digest:name when the same bytes were already stored with another reading.
 
     ``notes.txt`` and ``notes.md`` with equal bytes have different units and anchors. Handing the second project the
-    first one's reading would be wrong for it, and would show that somebody else had imported the bytes.
+    first one's reading would be wrong for it, and would show that somebody else had imported the bytes. The same holds for
+    a spreadsheet that an earlier parser read differently: citations point at the old text, so it stays as it is.
     """
     taken = session.execute(text("SELECT mime_type FROM corpus_document_versions WHERE content_hash = :h"),
                             {"h": content.content_hash}).scalar()
     same = taken is None or taken == content.item.media_type
-    return content.content_hash if same else f"{content.content_hash}:{content.item.kind}"
+    key = content.content_hash if same else f"{content.content_hash}:{content.item.kind}"
+    stored = _stored_units(session, key) if _exact(content) else []
+    now = [(normalized(unit), unit.anchor) for unit in content.extraction.units]
+    if not stored or [(words, anchor) for _, words, anchor, _ in stored] == now:
+        return key
+    return f"{content.content_hash}:{content.item.kind}{content.extraction.parser_version.rpartition('-')[2]}"
 
 
 def _existing_version(session: Session, key: str, content: NewContent) -> UUID | None:
@@ -141,39 +162,47 @@ def _existing_version(session: Session, key: str, content: NewContent) -> UUID |
     return UUID(str(row[0]))
 
 
-def _add_source(session: Session, project: UUID, key: str, units: Sequence[Unit]) -> bool:
-    """Give a version of this project that was imported before ``Unit.source`` was kept what it lacks.
+def _keep_source(session: Session, key: str, content: NewContent) -> None:
+    """Store the cells and lines of this reading next to the same text. An earlier parser kept none, or other ones."""
+    if not _exact(content):
+        return
+    changed = [{"i": page, "a": json.dumps({SOURCE_KEY: unit.source})} for (page, _, _, source), unit in
+               zip(_stored_units(session, key), content.extraction.units, strict=True) if source != unit.source]
+    if changed:
+        session.execute(text("UPDATE corpus_pages SET anchor = anchor || CAST(:a AS jsonb) WHERE id = :i"), changed)
 
-    Only when the text read now is the text stored then, so that nothing a citation points at changes.
+
+_OWN = """
+    SELECT m.id, m.project_document_id, m.parser_version, v.content_hash FROM corpus_project_document_versions m
+    JOIN corpus_document_versions v ON v.id = m.document_version_id
+    WHERE m.project_id = :p AND left(v.content_hash, 64) = :h AND v.mime_type = :m ORDER BY m.ordinal DESC"""
+
+
+def read_again(session: Session, project: UUID, content: NewContent, provenance: Provenance) -> tuple[UUID, str] | None:
+    """(document, outcome) when this project imported these bytes with an earlier parser and tools need a new reading.
+
+    Only the project's own rows decide, so it never learns that another project imported the file again. The same text gets
+    its cells and lines (READ_AGAIN); a text that the parser now reads differently is a new version of the document.
     """
-    rows = session.execute(text(
-        "SELECT x.id, x.normalized_text, x.anchor FROM corpus_pages x "
-        "JOIN corpus_document_versions v ON v.id = x.document_version_id WHERE v.content_hash = :h AND EXISTS (SELECT 1 FROM "
-        "corpus_project_document_versions m WHERE m.document_version_id = v.id AND m.project_id = :p) ORDER BY x.page_number"),
-        {"h": key, "p": project}).all()
-    if (not rows or all(SOURCE_KEY in (row[2] or {}) for row in rows) or any(unit.source is None for unit in units)
-            or [(row[1], row[2]) for row in rows] != [(normalized(unit), unit.anchor) for unit in units]):
-        return False
-    session.execute(text("UPDATE corpus_pages SET anchor = anchor || CAST(:a AS jsonb) WHERE id = :i"),
-                    [{"i": row[0], "a": json.dumps({SOURCE_KEY: unit.source})} for row, unit in zip(rows, units, strict=True)])
-    return True
-
-
-def complete(session: Session, project: UUID, content: NewContent) -> UUID | None:
-    """The project's own document with these bytes when this reading added what an earlier import did not keep."""
     lock_content(session, content.content_hash)
-    held = association_holding(session, project, content.content_hash)
-    return held if held and _add_source(session, project, _stored_key(session, content), content.extraction.units) else None
+    own = session.execute(text(_OWN), {"p": project, "h": content.content_hash, "m": content.item.media_type}).all()
+    version = content.extraction.parser_version
+    if not own or not _exact(content) or any(row[2] == version for row in own):
+        return None
+    key, document = _stored_key(session, content), UUID(str(own[0][1]))
+    mine = next((row for row in own if row[3] == key), None)
+    if mine is None:
+        canonical = association(session, project, document, lock=True)["document_id"]
+        _attach(session, project, content, provenance, document, canonical, key)
+        return document, "NEW_VERSION"
+    _keep_source(session, key, content)
+    session.execute(text("UPDATE corpus_project_document_versions SET parser_version = :r, warnings = CAST(:w AS jsonb) "
+                         "WHERE id = :i"), {"r": version, "w": json.dumps(list(provenance.warnings)), "i": mine[0]})
+    return UUID(str(mine[1])), "READ_AGAIN"
 
 
-def publish(session: Session, project: UUID, content: NewContent, provenance: Provenance,
-            target: UUID | None) -> UUID:
-    """Store the content (once), give the project its version, and return the project's document id."""
-    lock_content(session, content.content_hash)
-    if held := association_holding(session, project, content.content_hash):
-        raise KnowledgeError("KNOWLEDGE_ALREADY_IN_PROJECT", document_id=str(held))
-    canonical = association(session, project, target, lock=True)["document_id"] if target else None
-    key = _stored_key(session, content)
+def _attach(session: Session, project: UUID, content: NewContent, provenance: Provenance, target: UUID | None,
+            canonical: UUID | None, key: str) -> UUID:
     version = _existing_version(session, key, content)
     if canonical is None:
         # The canonical title is the document's own, never the file name one project happened to use.
@@ -184,5 +213,15 @@ def publish(session: Session, project: UUID, content: NewContent, provenance: Pr
         version = _new_version(session, canonical, key, content)
     document = target or associate(session, project, canonical, provenance)
     add_version(session, project, document, version, provenance)
-    _add_source(session, project, key, content.extraction.units)  # another project may have stored it before it was kept
+    _keep_source(session, key, content)  # another project may have stored the same text before it was kept
     return document
+
+
+def publish(session: Session, project: UUID, content: NewContent, provenance: Provenance,
+            target: UUID | None) -> UUID:
+    """Store the content (once), give the project its version, and return the project's document id."""
+    lock_content(session, content.content_hash)
+    if held := association_holding(session, project, content.content_hash):
+        raise KnowledgeError("KNOWLEDGE_ALREADY_IN_PROJECT", document_id=str(held))
+    canonical = association(session, project, target, lock=True)["document_id"] if target else None
+    return _attach(session, project, content, provenance, target, canonical, _stored_key(session, content))

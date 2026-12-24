@@ -36,7 +36,15 @@ from pados.work_kinds.contract import (
     WorkKind,
 )
 from pados.work_kinds.tables import TABLE_INPUTS, Table, check_table, number_rule, read_table
-from pados.work_kinds.writing import LANGUAGE, csv_file, json_file, markdown_table, plain, source_line
+from pados.work_kinds.writing import (
+    LANGUAGE,
+    csv_file,
+    input_notes,
+    json_file,
+    markdown_table,
+    plain,
+    source_line,
+)
 
 COLUMNS_MAX, CHARTS_MAX, LISTED, VALUES_MAX, VALUE_CHARS = 200, 12, 10, 1000, 200
 _CHARTS = tuple(f"chart-{number:02d}.svg" for number in range(1, CHARTS_MAX + 1))
@@ -241,7 +249,8 @@ def _report(title: str, table: Table, columns: Sequence[ColumnSummary], pairs: S
         names = [item.name for item in columns if charts.worth_a_chart(item)]
         lines += [f"## {text['charts']}", "",
                   *(f"- `{file}`: {plain(name)}" for file, name in zip(pictures, names, strict=False)), ""]
-    lines += [f"## {text['method']}", "", text["how"], "", number_rule(table.marks, language), "", f"- {text['input']}: {source_line(table.source, language)}", ""]
+    lines += [f"## {text['method']}", "", text["how"], "", number_rule(table.marks, language), "", f"- {text['input']}: {source_line(table.source, language)}",
+              *(f"- {plain(note)}" for note in input_notes(table.source, language)), ""]
     return "\n".join(lines).encode("utf-8")
 
 
@@ -277,7 +286,7 @@ def summarize(given: ToolInput) -> ToolResult:
 
 WORK_KINDS = (
     WorkKind(
-        "DATA_SUMMARY", "2", Label("資料摘要與圖表", "Data summary with charts"),
+        "DATA_SUMMARY", "3", Label("資料摘要與圖表", "Data summary with charts"),
         Label("計算一個表格中每一欄的個數、缺值、平均、中位數、四分位數與次數，可依一欄分組，並附上簡單圖表。",
               "Counts, missing values, mean, median, quartiles and frequencies for every column of one table, grouped by a "
               "column if you like, with simple charts."), Runs.TOOL,

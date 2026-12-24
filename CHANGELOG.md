@@ -28,7 +28,12 @@
   PADOS asks for it. `0,5` is not a number, and a `1,234` that can be read in two ways is refused with its cell.
 - A run that made files but has a remark can be closed as seen. Its files stay, it does not count as completed, and the next run
   of the project can start.
-- **Fixed:** a fuzzy cognitive map that settles in ever smaller swings was called a cycle (method version 4).
+- **What separates the cells** of a CSV file or a pasted table is no longer guessed. When it is not certain PADOS asks, and the
+  report names the sign. Reports also say that formula values are as last saved, and how many hidden rows and columns they include.
+- **Fixed:** the 0 that some programs write for a formula they never calculated was taken for its value. Such a file is now
+  refused with the cell. Files that an earlier PADOS imported have to be imported once more before tools can use them.
+- **Fixed:** a fuzzy cognitive map that settles in ever smaller swings was called a cycle, and one that starts to move very slowly
+  was called converged (method version 5).
 - `markdown-it-py` (MIT, already installed through another package) is now a direct dependency.
 
 ### Memory and Obsidian

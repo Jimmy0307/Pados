@@ -122,9 +122,12 @@ def test_a_hostile_or_damaged_file_gives_one_closed_code(kind: str, data: bytes,
 
 
 def test_the_cells_and_lines_are_kept_as_they_are_next_to_the_text() -> None:
-    [unit] = parse("csv", b'a;b\n\n"x | b: 7";"two\nlines"\n1\n').units
-    assert unit.source == {"separator": ";", "certain": True, "rows": [
-        [1, [[1, "t", "a"], [2, "t", "b"]]], [3, [[1, "t", "x | b: 7"], [2, "t", "two\nlines"]]], [4, [[1, "t", "1"]]]]}
+    data = b'a;b\n\n"x | b: 7";"two\nlines"\n1;\r\n;;\n'
+    [unit] = parse("csv", data).units
+    assert unit.source == {"separator": ";", "certain": True, "lines": data.decode()}
+    many = "k,v\n" + ",,\n\n" + "".join(f'"{number}\n",{"x" * 400}\n' for number in range(50)) + "\n,\n"
+    units = parse("csv", many.encode()).units
+    assert len(units) > 5 and "".join(unit.source["lines"] for unit in units) == many
     [text] = parse("markdown", b"\n\n  indented\n\n").units
     assert (text.source, text.anchor["line_start"], text.text) == (2, 1, "  indented")
     assert parse("html", b"<p>x</p>").units[0].source is None
@@ -144,8 +147,9 @@ def test_a_date_is_a_day_and_no_number(serial: str, style: int, shown: list[str]
     assert unit.text == f"A1: {serial}" and unit.source["rows"][0][1] == [[1, *shown]]
 
 
-@pytest.mark.parametrize("source", [5, "x", {"rows": []}, {"separator": ",", "certain": True, "rows": [[1, [[2, "t", "a"], [1, "t", "b"]]]]},
-                                    {"separator": "|", "certain": True, "rows": []}, {"separator": ",", "certain": True, "rows": [[1, [[1, "z", "a"]]]]}])
+@pytest.mark.parametrize("source", [5, "x", {}, {"rows": [[1, [[2, "t", "a"], [1, "t", "b"]]]]}, {"rows": [[1, [[1, "z", "a"]]]]},
+                                    {"separator": "|", "certain": True, "lines": "a"}, {"separator": ",", "certain": 1, "lines": "a"},
+                                    {"separator": ",", "certain": True, "lines": ["a"]}, {"separator": ",", "lines": "a"}])
 def test_cells_in_another_shape_are_not_taken_from_the_worker(source: Any) -> None:
     with pytest.raises(KnowledgeError):
         extraction._units([[{"kind": "cells", "range": "A1:A1"}, None, "a", source]])

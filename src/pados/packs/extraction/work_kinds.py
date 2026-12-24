@@ -7,7 +7,7 @@ and never COMPLETE.
 """
 from __future__ import annotations
 
-from pados.packs.extraction.places import import_notes, place
+from pados.packs.extraction.places import place
 from pados.packs.extraction.quotes import QUOTE_REPORT
 from pados.work_kinds.contract import (
     Document,
@@ -22,13 +22,13 @@ from pados.work_kinds.contract import (
     ToolResult,
     WorkKind,
 )
-from pados.work_kinds.tables import read_document
-from pados.work_kinds.writing import csv_file, text_cell
+from pados.work_kinds.tables import SEPARATOR, read_document, separator_record
+from pados.work_kinds.writing import csv_file, input_notes, text_cell, warning_notes
 
 def _markdown(document: Document) -> str:
     lines = [f"# {document.title}", "",
              f"> {document.file_name}, version {document.version}, SHA-256 `{document.sha256}`",
-             *(f"> {zh} / {en}" for zh, en in zip(import_notes(document, "zh"), import_notes(document, "en"), strict=True)), ""]
+             *(f"> {zh} / {en}" for zh, en in zip(warning_notes(document.warnings, "zh"), warning_notes(document.warnings, "en"), strict=True)), ""]
     for passage in document.passages:
         lines += [f"<!-- {place(passage).replace('--', '- -')} -->", passage.source if isinstance(passage.source, str) else passage.text, ""]
     return "\n".join(lines)
@@ -51,32 +51,39 @@ def to_csv(given: ToolInput) -> ToolResult:
     documents = given.documents.get("document", ())
     if len(documents) != 1:
         raise ToolRefused("WORK_INPUT_MISSING")
-    rows, _ = read_document(documents[0])
+    chosen = str(given.values.get("separator") or "")
+    rows, sign = read_document(documents[0], chosen)
     if not rows:
         raise ToolRefused("WORK_DOCUMENT_HAS_NO_TABLE")
     sheets = list(dict.fromkeys(row.sheet for row in rows))
     width = max(len(row.cells) for row in rows)
     lines = [[*([row.sheet] if len(sheets) > 1 else []), *row.texts, *[""] * (width - len(row.cells))] for row in rows]
     changed = sum(text_cell(cell) != cell for row in rows for cell in row.texts)
-    return ToolResult(Outcome.COMPLETE, {"table.csv": csv_file(lines)},
-                      {"rows": len(rows), "columns": width, "sheets": len(sheets), "guarded_cells": changed})
+    separator = separator_record(sign, chosen)
+    files = {"table.csv": csv_file(lines)}
+    if any(notes := [input_notes({"warnings": documents[0].warnings, **separator}, language) for language in ("zh", "en")]):
+        files["notes.txt"] = "\n".join([documents[0].title, *(f"- {note}" for part in notes for note in part), ""]).encode("utf-8")
+    return ToolResult(Outcome.COMPLETE, files, {
+        "rows": len(rows), "columns": width, "sheets": len(sheets), "guarded_cells": changed, **separator})
 
 
 WORK_KINDS = (
     QUOTE_REPORT,
-    WorkKind("DOCUMENT_TO_MARKDOWN", "2", Label("把文件轉成 Markdown", "Turn documents into Markdown"),
+    WorkKind("DOCUMENT_TO_MARKDOWN", "3", Label("把文件轉成 Markdown", "Turn documents into Markdown"),
              Label("把專案知識中的文件（PDF、Word、Excel、HTML 等）的文字整理成一個 Markdown 檔，並標出每段的出處。",
                    "Writes the text of project documents (PDF, Word, Excel, HTML and others) into one Markdown file, "
                    "with the place of every passage."), Runs.TOOL,
              inputs=(InputField("documents", FieldKind.DOCUMENTS, Label("文件", "Documents"), 5, exact=("Markdown", "Text")),),
              outputs=(OutputFile("documents.md", "text/markdown", Label("Markdown 檔", "Markdown file")),),
              tool=to_markdown),
-    WorkKind("SPREADSHEET_TO_CSV", "3", Label("把試算表轉成 CSV", "Turn a spreadsheet into CSV"),
+    WorkKind("SPREADSHEET_TO_CSV", "4", Label("把試算表轉成 CSV", "Turn a spreadsheet into CSV"),
              Label("把 Excel 或 CSV 文件的儲存格寫成一個 CSV 檔。公式只取上次儲存的值；完全空白的列不寫入。",
                    "Writes the cells of an Excel or CSV document into one CSV file. A formula gives its last saved "
                    "value; rows that are completely empty are left out."),
              Runs.TOOL,
              inputs=(InputField("document", FieldKind.DOCUMENTS, Label("試算表", "Spreadsheet"), 1,
-                                formats=("Excel", "CSV"), exact=("Excel", "CSV")),),
-             outputs=(OutputFile("table.csv", "text/csv", Label("CSV 檔", "CSV file")),), tool=to_csv),
+                                formats=("Excel", "CSV"), exact=("Excel", "CSV")), SEPARATOR),
+             outputs=(OutputFile("table.csv", "text/csv", Label("CSV 檔", "CSV file")),
+                      OutputFile("notes.txt", "text/plain", Label("關於來源檔案", "About the source file"), always=False)),
+             tool=to_csv),
 )

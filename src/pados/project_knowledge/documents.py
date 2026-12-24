@@ -54,7 +54,7 @@ def base_name(path: str) -> str:
 
 def _digest(stored: str) -> str | None:
     """Rows of a failed operator import carry a placeholder instead of a digest."""
-    return stored[:64] if re.fullmatch(r"[0-9a-f]{64}(:[a-z]+)?", stored) else None
+    return stored[:64] if re.fullmatch(r"[0-9a-f]{64}(:[a-z]+[0-9]*)?", stored) else None
 
 
 def _version_view(row: Any) -> dict[str, Any]:

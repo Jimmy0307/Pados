@@ -72,8 +72,9 @@ def test_excel_values_formulas_and_hidden_sheets() -> None:
     result = office.read_office(_zip(**parts), OFFICE)
     assert result["sheets"] == [
         {"sheet": "Data", "hidden": False, "cells": [{"at": "A1", "value": "東京", "type": "text"},
-                                                    {"at": "B1", "value": "2", "type": "number", "formula": "1+1"}]},
-        {"sheet": "Old", "hidden": True, "cells": []}]
+                                                    {"at": "B1", "value": "2", "type": "number", "formula": "1+1"}],
+         "hidden_rows": [], "hidden_columns": []},
+        {"sheet": "Old", "hidden": True, "cells": [], "hidden_rows": [], "hidden_columns": []}]
 
 
 def test_slides_come_in_presentation_order() -> None:
