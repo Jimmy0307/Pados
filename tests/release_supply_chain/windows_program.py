@@ -32,13 +32,18 @@ def can_build() -> bool:
     return sys.platform == "win32" and module("build_postgres").VSWHERE.is_file()
 
 
-def compile_stand_in(target: Path) -> Path:
-    """``program.exe`` and the ``part.dll`` that it needs."""
+# In a window that a test makes on purpose, this name tells whoever sits there that nothing is wrong.
+HARMLESS = "PADOS-TEST-harmless-this-window-closes-by-itself.dll"
+
+
+def compile_stand_in(target: Path, library: str = "part.dll") -> Path:
+    """``program.exe`` and the DLL that it needs."""
     builder, postgres = module("build_launcher"), module("build_postgres")
     shutil.copytree(SOURCE, target)
     environment = postgres.compiler_environment(postgres.visual_studio())
-    builder._run(["cl.exe", "/nologo", "/MT", "/O2", "/LD", "part.c"], target, environment)
-    builder._run(["cl.exe", "/nologo", "/MT", "/O2", "/D_CRT_SECURE_NO_WARNINGS", "program.c", "part.lib"], target, environment)
+    builder._run(["cl.exe", "/nologo", "/MT", "/O2", "/LD", "part.c", f"/Fe:{library}"], target, environment)
+    builder._run(["cl.exe", "/nologo", "/MT", "/O2", "/D_CRT_SECURE_NO_WARNINGS", "program.c",
+                  Path(library).with_suffix(".lib").name], target, environment)
     return target
 
 

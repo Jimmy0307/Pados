@@ -4,6 +4,8 @@ who starts a damaged program; so this also shows that the message appears when n
 from __future__ import annotations
 
 import json
+import re
+import shutil
 import subprocess
 import sys
 import time
@@ -18,7 +20,10 @@ pytestmark = pytest.mark.skipif(not made.can_build(), reason="needs Windows and 
 
 def test_a_window_ends_the_program_and_fails_the_test(tmp_path: Path) -> None:
     program = made.make_stage(tmp_path / "stage", made.compile_stand_in(tmp_path / "stand-in"))
-    (program / made.PYTHON / "part.dll").write_bytes(b"")
+    damaged = program / made.PYTHON / made.HARMLESS
+    damaged.write_bytes(b"x")
+    made.module("file_list").write(program, {"kernel32.dll"})
+    damaged.write_bytes(b"")
     guard = made.module("error_windows").ErrorWindowGuard(tmp_path.name + "\\")
     started = time.monotonic()
     with pytest.raises(made.module("error_windows").ErrorWindow, match=r"'PADOS' of PADOS\.exe"), guard:
@@ -62,11 +67,16 @@ def test_which_error_windows_belong_to_a_test() -> None:
 
 def test_a_window_of_windows_that_names_no_folder_is_found(tmp_path: Path) -> None:
     """A real one: the DLL of the program is not there, and the program is started without the error mode that prevents the window."""
-    program = made.make_stage(tmp_path / "stage", made.compile_stand_in(tmp_path / "stand-in")) / made.PYTHON / "python.exe"
-    (program.parent / "part.dll").unlink()
-    guard = made.module("error_windows").ErrorWindowGuard(tmp_path.name + "\\", dialogs_too=False)
-    with pytest.raises(made.module("error_windows").ErrorWindow, match=r"event 26.*python\.exe.*part\.dll"), guard:
+    tools, stand_in = made.module("error_windows"), made.compile_stand_in(tmp_path / "stand-in", made.HARMLESS)
+    program = tmp_path / "program" / "python.exe"  # without its DLL
+    program.parent.mkdir()
+    shutil.copyfile(stand_in / "program.exe", program)
+    before, guard = {window for window, _, _ in tools.dialogs()}, tools.ErrorWindowGuard(tmp_path.name + "\\", dialogs_too=False)
+    with pytest.raises(tools.ErrorWindow, match=rf"event 26.*python\.exe.*{re.escape(made.HARMLESS)}") as raised, guard:
         subprocess.Popen([str(program)], env=made.CLEAN, creationflags=0x04000000).wait(60)  # CREATE_DEFAULT_ERROR_MODE
+    left = [title for window, _, title in tools.dialogs() if window not in before and made.HARMLESS in tools._words_in(window)]
+    assert not left and "by hand" not in str(raised.value), "Windows leaves the window there when its program has ended"
+    assert len(guard.stood) == 1 and guard.stood[0] < 5, guard.stood
 
 
 _AT_THE_LIMIT = """

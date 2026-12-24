@@ -256,6 +256,12 @@ a folder that other accounts can change (`D:\a`), and a process with administrat
 a standard account and runs it there (`hosted_as_standard_account.ps1`). PADOS did not say why an import failed for an administrator; now it
 does (`KNOWLEDGE_RUNS_AS_ADMINISTRATOR`, `MCP_RUNS_AS_ADMINISTRATOR`, `pados doctor`).
 
+A window of our own test reached the user of the computer: "python.exe - System Error ... part.dll was not found". The test makes it
+on purpose, to show that the guard finds it. But Windows leaves such a window on the screen when its program has ended, until somebody
+closes it, and the guard ended only the program. Now the guard closes the window, too, about 1.5 seconds after it appeared (8 of 8 trials),
+and the missing file is called `PADOS-TEST-harmless-this-window-closes-by-itself.dll`. A desktop of its own does not hide the window:
+Windows shows it on the one of the person.
+
 ## Limits that stay
 
 - The portable version has no setup. In a folder that PostgreSQL cannot read, its first start stops with `POSTGRES_PATH_NOT_SUPPORTED`.

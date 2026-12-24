@@ -4,6 +4,8 @@
 Windows shows a window for a program that it cannot load (0xc000007b) and waits for a click, so that a silent setup hangs. It also
 writes event 26 (Application Popup) to the System log. The guard looks at both, all the time. When it finds one that belongs to the
 test it ends the processes of the test at once, and ``check`` raises with the file name. It never touches other processes.
+A window of Windows itself outlives its program: it stands on the screen of whoever sits there until somebody closes it. So the guard
+closes it, and only a window with exactly the title and the text of the event that belongs to the test.
 
 Which events are ours, when several runs work at the same time (popup_events.py)? The text names the folder of the test: ours. It names
 another folder: not ours. It names only a program (a missing DLL, 0xc0000142): ours when this test had just started a program of that
@@ -25,6 +27,9 @@ from processes import running
 
 _DIALOG = "#32770"
 _WINDOWS_EVERY, _LOG_EVERY, _PROGRAMS_EVERY = 0.2, 3.0, 0.4
+_HURRY = 3.0  # seconds after a new window of another program: the log is read each time, for it can be one of Windows about us
+_CLOSE, _CLOSE_SECONDS = 0x0010, 5.0  # WM_CLOSE
+_DRAWN = 1.0  # seconds; the event can be in the log before its window is on the screen
 
 
 class ErrorWindow(ValueError):
@@ -56,6 +61,29 @@ def dialogs() -> list[tuple[int, int, str]]:
     return found
 
 
+def _words_in(window: int) -> str:
+    """The text in a message box of any program."""
+    user32, found = ctypes.WinDLL("user32"), []
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.EnumChildWindows.argtypes = [wintypes.HWND, ctypes.c_void_p, wintypes.LPARAM]
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def each(child: int, _: int) -> bool:
+        buffer = ctypes.create_unicode_buffer(4096)
+        user32.GetWindowTextW(child, buffer, 4096)
+        found.append(buffer.value)
+        return True
+
+    user32.EnumChildWindows(window, each, 0)
+    return " ".join(" ".join(found).split())
+
+
+def windows_of(popup: Popup) -> list[int]:
+    """The windows that stand there now with exactly the title and the text of this event."""
+    message = " ".join(popup.message.split())
+    return [window for window, _, title in dialogs() if message and title == popup.caption and message in _words_in(window)]
+
+
 class ErrorWindowGuard:
     """``marker``: a random part of the folder of the test; it is in the path of everything that the test installs."""
 
@@ -63,6 +91,9 @@ class ErrorWindowGuard:
         self.marker, self.dialogs_too = marker.casefold(), dialogs_too
         self.started, self.found = time.time(), ""
         self._known = {window for window, _, _ in dialogs()}
+        self._before, self._hurry_until = frozenset(self._known), 0.0
+        self._ours: list[Popup] = []
+        self.stood: list[float] = []  # seconds that each window of Windows was on the screen
         self.of_others: list[Popup] = []  # seen, and judged not to be ours; part of the evidence
         self._seen: dict[tuple[int, float], Started] = {}
         self._stop = threading.Event()
@@ -76,6 +107,9 @@ class ErrorWindowGuard:
         self._stop.set()
         self._thread.join(timeout=60)
         self._look_at_log()
+        if self.found:
+            self._end_own()
+            self._close_windows()
         if self.found and kind is None:
             self.check()
 
@@ -98,11 +132,12 @@ class ErrorWindowGuard:
             if time.monotonic() >= next_programs:
                 self._look_at_programs()
                 next_programs = time.monotonic() + _PROGRAMS_EVERY
-            if time.monotonic() >= next_log:
+            if time.monotonic() >= next_log or time.monotonic() < self._hurry_until:
                 self._look_at_log()
                 next_log = time.monotonic() + _LOG_EVERY
             if self.found:
                 self._end_own()
+                self._close_windows()
 
     def _look_at_windows(self) -> None:
         new = [item for item in dialogs() if item[0] not in self._known]
@@ -114,11 +149,13 @@ class ErrorWindowGuard:
                 self.found = f"A window appeared: {title!r} of {_name(process)}"
             elif process not in family:
                 self._known.add(window)  # of another program; an error window of Windows itself is in the log
+                self._hurry_until = time.monotonic() + _HURRY
 
     def _look_at_log(self) -> None:
         found, seen = popups(self.started), tuple(self._seen.values())
         mine = [popup for popup in found if is_ours(popup, self.marker, seen)]
         self.of_others = [popup for popup in found if popup not in mine]
+        self._ours = mine
         if mine and not self.found:
             self.found = f"Windows showed an error window (event 26): {mine[0].caption}: {mine[0].message[-600:]}"
 
@@ -130,6 +167,27 @@ class ErrorWindowGuard:
                     self._seen[key] = Started(process.name().casefold(), key[1], process.pid)
             except psutil.Error:
                 continue
+
+    def _close_windows(self) -> None:
+        """Those of ``_ours`` that came after this guard began. What cannot be closed is named, for a person has to do it."""
+        user32 = ctypes.WinDLL("user32")
+        user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        for popup in self._ours:
+            began = time.monotonic()
+            until = began + _CLOSE_SECONDS
+            first = still = set(windows_of(popup)) - self._before
+            while not first and not self.stood and time.monotonic() < began + _DRAWN:
+                time.sleep(0.05)
+                first = still = set(windows_of(popup)) - self._before
+            while still and time.monotonic() < until:
+                for window in still:
+                    user32.PostMessageW(window, _CLOSE, 0, 0)
+                time.sleep(0.05)
+                still = set(windows_of(popup)) - self._before
+            if first and not still:
+                self.stood.append(round(time.time() - popup.at, 1))
+            if still and "stands there" not in self.found:
+                self.found += " The window still stands there: close it by hand."
 
     def _end_own(self) -> None:
         for process in self.own().values():
