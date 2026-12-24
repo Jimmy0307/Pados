@@ -13,7 +13,7 @@ database is missing or older, the page shows the reason and the command; the bro
 | Installation | Command |
 |---|---|
 | Installed package (`pados init`) | `python -m pados.install migrate --create-databases` (new) or `python -m pados.install migrate` (older) |
-| Source checkout with `.env` | `PADOS_DB_NAME=pados_corpus_runtime python -m alembic upgrade 20261224_library_corpus` |
+| Source checkout with `.env` | `PADOS_DB_NAME=pados_corpus_runtime python -m alembic upgrade 20261224_0022_library` |
 
 Make a backup before you migrate (`python -m pados.install backup`): see "Going back".
 
@@ -287,8 +287,8 @@ works while the new tables hold nothing that the old schema cannot hold. Otherwi
 `KNOWLEDGE_DOWNGRADE_REFUSED` and changes nothing, because one document could then belong to one project only, without
 its title, tags and level.
 
-Migration `20261224_library_corpus` adds the folder list, review dates and original files. Its downgrade stops in the same way
-while one of them holds something. The operational migration `20261224_library_memory` holds only a cache.
+Migration `20261224_0022_library` adds the folder list, review dates and original files. Its downgrade stops in the same way
+while one of them holds something. The operational migration `20261224_0029_library` holds only a cache.
 
 To go back in that case:
 

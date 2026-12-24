@@ -138,7 +138,8 @@ class Generation:
         return run_call(self.plan, self.prompt.messages, book=self.book, cancel=self.cancel,
                         purpose=purpose_of(self.prompt.context),
                         call_id=self.message_id, on_start=self._begin, on_text=self._append,
-                        on_sent=self._mark_sent, before_send=self._check, spending=self.spending)
+                        on_sent=self._mark_sent, before_send=self._check, spending=self.spending,
+                        pictures=self.prompt.pictures)
 
     def _save_loop(self) -> None:
         saved: tuple[str, str] | None = None

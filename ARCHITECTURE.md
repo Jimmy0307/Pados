@@ -126,7 +126,7 @@ An optional provider being unavailable does not block the platform. REA (capabil
 
 ## Project Knowledge
 
-`src/pados/project_knowledge` keeps the documents of a project in the corpus database (`20261224_library_corpus`, a lineage beside
+`src/pados/project_knowledge` keeps the documents of a project in the corpus database (`20261224_0022_library`, a lineage beside
 the operational head). Content is stored once; a project owns only its association, with its own title, tags, level,
 versions and relationships. Every read starts from the association of the asking project, so a shared document is not
 visible as shared, and the content is purged only with its last association. Files are parsed in a contained process.

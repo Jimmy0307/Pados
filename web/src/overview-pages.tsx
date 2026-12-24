@@ -11,9 +11,10 @@ import { hasControlAuth, type ControlAuth } from "./control-auth";
 import { EnterprisePanel } from "./enterprise-panel";
 import { hasMessage, useT } from "./i18n";
 import { useFormatDate } from "./i18n/page-locale";
+import type { StartLinks } from "./where-it-starts";
 import { formatCell, Header, Metric, SearchCard, StatePanel, Table, useJson, useLastData, useSettled } from "./overview-parts";
 import { inboxAction } from "./page-links";
-import { ServerText, StatusLabel, statusText } from "./status-label";
+import { NameLabel, ServerText, StatusLabel, statusText } from "./status-label";
 
 const BAD_WHEN_TRUE: ReadonlySet<string> = new Set(["degraded", "blocked"]);
 const HEALTH_FLAGS = ["alive", "configured", "usable", "ready", "degraded", "blocked"] as const;
@@ -38,7 +39,7 @@ export function DashboardPage(): ReactElement {
     <div className="control-metrics"><Metric label={t("dash.runtime")} value={<StatusLabel value={status} />} /><Metric label={t("dash.database")} value={database.name} />
       <Metric label={t("dash.projects")} value={metrics.projects} /><Metric label={t("dash.memory")} value={metrics.memories} /></div>
     <div className="control-grid">
-      <section className="control-card"><h2>{t("dash.readiness")}</h2>{checks.map((check) => <div className="control-row" key={check.name}><span>{check.name}</span><StatusLabel value={check.status} /></div>)}</section>
+      <section className="control-card"><h2>{t("dash.readiness")}</h2>{checks.map((check) => <div className="control-row" key={check.name}><NameLabel group="check" name={check.name} /><StatusLabel value={check.status} /></div>)}</section>
       <section className="control-card"><h2>{t("dash.dataMap")}</h2>{overview.data.data_map.map((item) => <div className="control-row" key={item.entity}><strong>{item.entity}</strong><span>{item.tables.join(" · ")}</span></div>)}</section>
       <RecentActivity events={events.data?.events ?? null} loading={events.loading} error={events.error} />
     </div>
@@ -67,7 +68,7 @@ export function MissionControlPage(): ReactElement {
       <div className="control-metrics">
         {HEALTH_FLAGS.map((key) => <Metric key={key} label={t(`mission.health.${key}`)} value={<StatusLabel value={health[key] !== BAD_WHEN_TRUE.has(key) ? "OK" : "WARNING"} />} />)}
       </div>
-      {health.checks.map((check) => <div className="control-row" key={check.name}><span>{check.name}</span><StatusLabel value={check.status} /><small>{check.detail}</small></div>)}
+      {health.checks.map((check) => <div className="control-row" key={check.name}><NameLabel group="check" name={check.name} /><StatusLabel value={check.status} /><small className="control-long">{check.detail}</small></div>)}
     </section>
     <EnterprisePanel enterprise={enterprise} />
     <ComputeNodesPanel computeNodes={nodes} />
@@ -119,7 +120,7 @@ export function DecisionInboxPage({ onReview }: OnReview): ReactElement {
   </>;
 }
 
-export function RegisteredProjectsPage(): ReactElement {
+export function RegisteredProjectsPage({ onOpenProject }: { onOpenProject: (projectId: string) => void }): ReactElement {
   const t = useT();
   const formatDate = useFormatDate();
   const [query, setQuery] = useState("");
@@ -130,7 +131,7 @@ export function RegisteredProjectsPage(): ReactElement {
     <SearchCard label={t("registered.search")} placeholder={t("registered.search")} query={query} onQuery={setQuery} read={read}>
       {!data ? <StatePanel loading={true} error={null} /> : data.projects.length === 0 ? <StatePanel loading={false} error={null} />
         : <Table label={t("registered.title")} columns={columns}>{data.projects.map((project) => <tr key={project.id}>
-          <td><strong>{project.name || project.slug || shortId(project.id)}</strong><small>{project.root_path || t("registered.noRoot")}</small></td>
+          <td><button className="link-button work-open" type="button" aria-label={t("registered.open", { name: project.name || project.slug || shortId(project.id) })} onClick={() => onOpenProject(project.id)}>{project.name || project.slug || shortId(project.id)}</button><small>{project.root_path || t("registered.noRoot")}</small></td>
           <td><StatusLabel value={project.status} /></td><td>{project.memory_count ?? 0}</td><td>{project.task_count ?? 0}</td><td>{project.run_count ?? 0}</td><td>{formatDate(project.updated_at)}</td></tr>)}</Table>}
     </SearchCard></>;
 }
@@ -172,10 +173,10 @@ export function SystemPage(): ReactElement {
 
 export type WriteAccess = { auth: ControlAuth; pairingOffered: boolean; onSessionLost: (error: unknown) => void };
 
-export function ApprovalsSurface({ access, focus }: { access: WriteAccess; focus: string | null }): ReactElement {
+export function ApprovalsSurface({ access, focus, links }: { access: WriteAccess; focus: string | null; links: StartLinks }): ReactElement {
   const t = useT();
   const inbox = useJson<DecisionInbox>("/api/decision-inbox");
   // Without a session or token the page stays, empty: what it said about the last decision must outlive an ended session.
   if (hasControlAuth(access.auth) && (inbox.loading || inbox.error || !inbox.data)) return <StatePanel loading={inbox.loading} error={inbox.error} />;
-  return <><Header title={t("approvals.title")} detail={t("approvals.detail")} /><ApprovalsPage {...access} items={inbox.data?.items ?? []} focus={focus} /></>;
+  return <><Header title={t("approvals.title")} detail={t("approvals.detail")} /><ApprovalsPage {...access} items={inbox.data?.items ?? []} focus={focus} links={links} /></>;
 }

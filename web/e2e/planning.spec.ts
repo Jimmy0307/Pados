@@ -26,6 +26,14 @@ class Backend {
       conflicts: [{ code: "DUE_BEFORE_PREREQUISITE", goal_id: goalId, task_id: "t2", other: "列印手冊" }] };
   }
 
+  order = [projectId, otherId];
+
+  portfolio(): Row[] {
+    const row = { last_activity_at: "2026-12-01T08:00:00Z", quiet_for_days: 0, quiet: false, goals_open: 1, goals_reached: 0, tasks_done: 1, tasks_total: 4, overdue: 1 };
+    const rows: Row[] = [{ ...row, id: projectId, name: "示範專案" }, { ...row, id: otherId, name: "安靜專案", quiet: true, quiet_for_days: 23, overdue: 0 }];
+    return this.order.flatMap((id) => rows.filter((item) => item.id === id));
+  }
+
   today(): Row {
     const item = { kind: "TASK", project_id: projectId, project_name: "示範專案", goal_id: goalId, goal_objective: "整理使用手冊", state: "READY" };
     return { today: day(0), soon_days: 7, accepted_days: 14, projects: 2, truncated: false, counts: { decisions: 1, overdue: 1, due_soon: 0, running: 0, blocked: 1, accepted: 0 },
@@ -33,7 +41,9 @@ class Backend {
         { ...item, task_id: "t1", title: "列印手冊", due_date: day(-1), rule: 2, reasons: [{ code: "OVERDUE", days: 1 }, { code: "UNLOCKS", count: 1 }] }],
       decisions: [{ id: "d1", kind: "PLAN", where: "CONTROL_CENTER", title: "整理使用手冊的計畫", project_id: projectId, project_name: "示範專案", goal_id: goalId }], overdue: [{ ...item, task_id: "t1", title: "列印手冊", due_date: day(-1) }], due_soon: [], running: [], accepted: [],
       blocked: [{ ...item, state: "BLOCKED", task_id: "t2", title: "寄送手冊", due_date: null, waiting_for: ["列印手冊"], waiting_outside: [{ withheld: true, title: null, project_name: null }] }],
-      goals: [{ id: goalId, project_id: projectId, project_name: "示範專案", objective: "整理使用手冊", status: "ACTIVE", due_date: null, done: 1, total: 4, overdue: false }] };
+      goals: [{ id: goalId, project_id: projectId, project_name: "示範專案", objective: "整理使用手冊", status: "ACTIVE", due_date: null, done: 1, total: 4, overdue: false }],
+      quiet_days: 14, portfolio: this.portfolio(), conflicts: { count: 2, ahead_days: 60, too_early: [{ project_id: projectId, project_name: "示範專案", goal_id: goalId, task_id: "t1", title: "列印手冊", due_date: day(1), other: { withheld: true, title: null, project_name: null, due_date: null } }],
+        same_day: [{ date: day(3), items: [{ project_id: projectId, project_name: "示範專案", goal_id: goalId, task_id: "t2", title: "寄送手冊" }, { project_id: otherId, project_name: "安靜專案", goal_id: goalId, task_id: null, title: "收尾" }] }] } };
   }
 
   goalPage(): Row {
@@ -49,9 +59,19 @@ class Backend {
       groups: { projects: [], goals: [], tasks: [{ ...hit, id: "t1", goal_id: goalId, title: "列印手冊" }], files: [], documents: [], results: [], memory: [] } };
   }
 
+  searchText(url: URL): Row {
+    const hit = { project_id: projectId, project_name: "示範專案", project_archived: false, classification: "INTERNAL" };
+    return { query: url.searchParams.get("q"), ceiling: url.searchParams.get("ceiling"), documents: [{ ...hit, id: "e1", document_id: "doc1", title: "印刷規格", text: "列印時使用再生紙。", place: "L3-5", version: 2, by: "WORDS" }],
+      memories: [{ ...hit, id: "m1", title: "紙張", text: "列印用 A4。", state: "CONFIRMED", freshness: "CURRENT" }], withheld: { documents: url.searchParams.get("ceiling") === "RESTRICTED" ? 0 : 2, projects: 0 }, more: [], not_reached: [], unavailable: {} };
+  }
+
+  progress(): Row {
+    return { quiet_days: 14, project: this.portfolio().find((row) => row.id === projectId), goals: [{ id: goalId, objective: "整理使用手冊", status: "ACTIVE", closed: false, due_date: day(8), done: 1, total: 4 }] };
+  }
+
   read(url: URL): unknown {
     const root = `/control/projects/${projectId}`;
-    const reads: Record<string, () => unknown> = { "/control/today": () => this.today(), "/control/search": () => this.search(url), [`${root}/planning`]: () => this.planning(), [`${root}/goals/${goalId}`]: () => this.goalPage(),
+    const reads: Record<string, () => unknown> = { "/control/today": () => this.today(), "/control/search": () => this.search(url), "/control/search/text": () => this.searchText(url), [`${root}/progress`]: () => this.progress(), [`${root}/planning`]: () => this.planning(), [`${root}/goals/${goalId}`]: () => this.goalPage(),
       "/control/projects": () => ({ projects: [{ id: projectId, name: "示範專案", status: "ACTIVE" }, { id: otherId, name: "舊專案", status: "ARCHIVED" }] }), [`${root}/goal-map`]: () => ({ project_id: projectId, goals: [], closed_goals: 0, truncated: false }),
       [`${root}/work`]: () => ({ project: { id: projectId, name: "示範專案", status: "ACTIVE", description: "" }, goals: [], work_requests: [], plans: [], loops: [], candidates: [], events: [] }), [`${root}/export/tasks-csv`]: () => ({ file_name: "pados-demo-tasks.csv", content: "\ufeffgoal\r\n" }),
       [`${root}/context-summary`]: () => ({ context: { memory_counts: [] } }), [`${root}/messages`]: () => ({ messages: [] }),
@@ -66,6 +86,7 @@ class Backend {
     const body = (request.postDataJSON() ?? {}) as Row;
     this.sent.push({ path: url.pathname, body });
     if (this.refusal) return route.fulfill({ status: 409, json: { detail: this.refusal } });
+    if (url.pathname === "/control/project-order") { this.order = body.order as string[]; return route.fulfill({ json: this.today() }); }
     if (url.pathname.endsWith("/report")) this.cards = this.cards.map((row) => url.pathname.includes(`/${String(row.id)}/`) ? { ...row, state: "DONE", source: "PERSON" } : row);
     if (url.pathname.endsWith("/import/preview")) return route.fulfill({ json: { goals: [{ objective: "搬遷", tasks: 2, dependencies: 1, same_name_exists: true }], milestones_new: 1, milestones_reused: 0, digest: "e".repeat(64), source_project: "來源", left_out: { links_to_other_goals: 1, closed_goals: 0 } } });
     return route.fulfill({ json: this.goalPage() });
@@ -135,6 +156,45 @@ test("today explains its order and only opens things", async ({ page }) => {
   await page.getByTestId("today-suggested").getByRole("button", { name: "列印手冊" }).click();
   await expect(page.getByTestId("task-state")).toBeVisible();
   expect(backend.sent).toEqual([]);
+});
+
+test("today shows every project, says which is quiet and why, and keeps the order the person sets", async ({ page }) => {
+  const backend = await open(page, "今天");
+  const rows = page.getByTestId("today-portfolio").locator("[data-project]");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(1)).toContainText("23 天沒有動靜");
+  await expect(page.getByTestId("today-portfolio")).toContainText("14 天內沒有任何紀錄");
+  await expect(page.getByTestId("today-summary")).toContainText("不是 AI 撰寫");
+  await expect(page.getByTestId("today-conflicts").locator("[data-clash]")).toHaveCount(2);
+  await page.getByRole("button", { name: "將 安靜專案 往上移" }).press("Enter");
+  await expect(rows.first()).toContainText("安靜專案");
+  expect(backend.sent).toEqual([{ path: "/control/project-order", body: { order: [otherId, projectId], expected: [projectId, otherId] } }]);
+  await expect(page.getByRole("button", { name: "將 安靜專案 往下移" })).toBeFocused();
+});
+
+test("a search is in the address, finds text, and its hits open the item itself", async ({ page }) => {
+  await open(page, "搜尋");
+  await page.locator("input[name=search-query]").fill("列印");
+  expect(page.url()).not.toContain("q=");  // typed is not searched
+  await page.locator("input[name=search-query]").press("Enter");
+  await expect(page.getByTestId("search-text-documents")).toContainText("列印時使用再生紙");
+  await expect(page.getByTestId("search-text-documents")).toContainText("內部");
+  await page.locator("select[name=search-level]").selectOption("INTERNAL");
+  await expect(page.getByTestId("search-withheld")).toContainText("2 份文件");
+  await page.getByTestId("search-text-memories").getByRole("button", { name: "紙張" }).click();
+  await expect(page).toHaveURL(new RegExp(`#/memory\\?project=${projectId}&memory=m1$`));
+  await page.goBack();
+  await expect(page.locator("input[name=search-query]")).toHaveValue("列印");
+  await page.getByTestId("search-text-documents").getByRole("button", { name: "印刷規格" }).click();
+  await expect(page).toHaveURL(/#\/knowledge\?.*document=doc1/);
+});
+
+test("a goal on the project page opens", async ({ page }) => {
+  await open(page, "專案 Projects");
+  await expect(page.getByTestId("project-list").getByRole("progressbar").first()).toBeVisible();
+  await page.getByRole("button", { name: "開啟 示範專案" }).click();
+  await page.getByTestId("project-progress").getByRole("button", { name: "整理使用手冊" }).click();
+  await expect(page).toHaveURL(new RegExp(`#/goals\\?project=${projectId}&goal=${goalId}`));
 });
 
 test("the task editor sends the planning with the revision, and a withheld link has no name", async ({ page }) => {

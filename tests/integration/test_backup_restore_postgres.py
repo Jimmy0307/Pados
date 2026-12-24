@@ -92,7 +92,7 @@ def test_a_set_round_trips_into_new_databases_and_a_new_directory(installation: 
 def test_kept_original_files_come_back_byte_for_byte(installation: Settings, tmp_path: Path) -> None:
     name = installation.corpus_database_name
     _sql(installation, name, "drop table alembic_version")
-    done = _alembic(name, "upgrade", "20261224_library_corpus")
+    done = _alembic(name, "upgrade", "20261224_0022_library")
     assert done.returncode == 0, done.stderr[-2000:]
     content = bytes(range(256)) * 3
     digest = hashlib.sha256(content).hexdigest()

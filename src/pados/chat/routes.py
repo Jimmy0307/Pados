@@ -25,8 +25,10 @@ from starlette.concurrency import run_in_threadpool
 
 from pados.chat import store
 from pados.chat.continuation import MAX_SUMMARY_CHARS
+from pados.chat.picture_routes import register_picture_routes
 from pados.chat.service import ChatRefused, ChatService
 from pados.control.product_errors import ProductControlError
+from pados.pictures.contract import MAX_PICTURES
 
 LIVE_SECONDS, SAVED_SECONDS, BEAT_SECONDS = 0.08, 0.5, 10.0
 MAX_STREAM_SECONDS = 60.0  # then the browser reconnects, which checks its session again
@@ -78,7 +80,10 @@ class UseSummary(BaseModel):
 
 
 class Question(ModelRequest):
+    """``pictures`` are ids of pictures attached to the conversation. They go to the model with this question only."""
+
     question: str = Field(min_length=1, max_length=32_000)
+    pictures: list[UUID] = Field(default_factory=list, max_length=MAX_PICTURES)
     idempotency_key: str = Field(min_length=8, max_length=80)
 
 
@@ -92,6 +97,7 @@ class CloudQuestion(BaseModel):
     mode: Literal["OFF", "SELECTED", "SEARCH"] = "OFF"
     documents: list[Annotated[str, Field(max_length=400)]] = Field(default_factory=list, max_length=20)
     knowledge_documents: list[UUID] = Field(default_factory=list, max_length=20)
+    pictures: list[UUID] = Field(default_factory=list, max_length=MAX_PICTURES)  # of a new question; an old one has its own
     task: Task | None = None
 
 
@@ -163,6 +169,7 @@ def register_chat_routes(app: FastAPI, service: ChatService, *, control_auth: An
     ControlAuth = Annotated[None, control_auth]
     run = _answer
     _register_continuation(app, service, control_auth=control_auth)
+    register_picture_routes(app, service, control_auth=control_auth, run=run)
 
     @app.get("/control/chat/models")
     def chat_models(project_id: Annotated[str, Query(max_length=40)], _: ControlAuth) -> object:
@@ -206,9 +213,10 @@ def register_chat_routes(app: FastAPI, service: ChatService, *, control_auth: An
 
     @app.post("/control/chat/conversations/{conversation_id}/messages")
     def chat_ask(conversation_id: str, payload: Question, _: ControlAuth) -> object:
-        request = payload.model_dump(mode="json", exclude={"question", "idempotency_key"})
+        request = payload.model_dump(mode="json", exclude={"question", "idempotency_key", "pictures"})
         return run(lambda: {"message": service.ask(conversation_id, question=payload.question,
-                                                   client_key=payload.idempotency_key, request=request)})
+                                                   client_key=payload.idempotency_key, request=request,
+                                                   pictures=[str(item) for item in payload.pictures])})
 
     @app.post("/control/chat/messages/{message_id}/cancel")
     def chat_cancel(message_id: str, _: ControlAuth) -> object:

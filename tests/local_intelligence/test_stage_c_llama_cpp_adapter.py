@@ -409,6 +409,12 @@ def test_runtime_probe_describes_the_server_and_binds_by_digest_not_name(server:
     binding = bind_live(profile, (observation,), device, now=NOW + timedelta(seconds=1), policy=BindingPolicy())
     assert binding.bindable and binding.runtime_ref == ALIAS and not binding.reasons
     assert binding.headroom is not None and binding.headroom.model_resident
+    seeing = root / "mmproj.gguf"
+    seeing.write_bytes(b"GGUF projector")
+    swapped = describe_runtime(target.model_copy(update={"projector": str(seeing)}), now=NOW)
+    assert "MODEL_ARTIFACT_NOT_PRESENT" in bind_live(profile, (runtime_observation(swapped),), device, now=NOW,
+                                                     policy=BindingPolicy()).reasons  # another projector, another model
+    assert str(seeing) not in swapped.model_dump_json()
     unrooted = describe_runtime(target.model_copy(update={"artifact_root": None}), now=NOW)
     assert unrooted.models[0].digest is None
     assert "MODEL_ARTIFACT_NOT_PRESENT" in bind_live(profile, (runtime_observation(unrooted),), device, now=NOW,

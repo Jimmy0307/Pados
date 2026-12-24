@@ -23,11 +23,11 @@ pgvector). `pados init` leaves `PADOS_DB_PASSWORD=CHANGE_ME` and port 5432. Crea
 PowerShell, an environment variable is set with `$env:`:
 
 ```powershell
-$env:PADOS_DB_NAME="pados_dogfood_operational"; .\.venv\Scripts\alembic upgrade 20261224_library_memory
+$env:PADOS_DB_NAME="pados_dogfood_operational"; .\.venv\Scripts\alembic upgrade 20261224_0029_library
 $env:PADOS_DB_NAME="pados_dogfood_proof";       .\.venv\Scripts\alembic upgrade 20260730_0011
 $env:PADOS_DB_NAME="pados_dogfood_proof";       .\.venv\Scripts\alembic upgrade 20260808_0013
 $env:PADOS_DB_NAME="pados_dogfood_proof";       .\.venv\Scripts\alembic -c alembic_p6_19b.ini upgrade head
-$env:PADOS_DB_NAME="pados_dogfood_corpus";      .\.venv\Scripts\alembic upgrade 20261224_library_corpus
+$env:PADOS_DB_NAME="pados_dogfood_corpus";      .\.venv\Scripts\alembic upgrade 20261224_0022_library
 Remove-Item Env:PADOS_DB_NAME
 .\.venv\Scripts\pados doctor        # "status": "ok" is the Core readiness verdict
 ```
@@ -64,7 +64,7 @@ The manual way still works:
   including `corpus_database`, are optional. `chat_provider` is `NOT_CONFIGURED` by default, which is expected.
 - Web console: `cd web; npm ci; npm run dev`, then open **`http://127.0.0.1:5173/operator.html`**. That is the local
   Control Center. It opens on goals and tasks; the document workspace (Corpus Operator), Mission Control, the Decision
-  Inbox, Approvals and New work request are in the folded **Advanced** group. Every page has its own address
+  Inbox and Approvals are in the folded **Advanced** group. Every page has its own address
   (`/operator.html#/goals`). The root page `http://127.0.0.1:5173/` is the **Remote console sign-in**, which needs Remote
   Operations configured; it links to the local console. In a build served under a sub-path (for example `/Pados/`),
   every page link stays under that sub-path.
@@ -95,7 +95,7 @@ With the draft PR #35 to #36 stack, the **工作需求 → 執行** page runs th
 approve, run, Evidence and candidate. A paired browser needs no control token for it; see
 [`OPERATING_GUIDE_zh-TW.md`](OPERATING_GUIDE_zh-TW.md) §2 to §8. The steps below are the path without that stack.
 
-1. **Work request (web):** Control Center → **New work request**. Paste the control token into the masked field
+1. **Work request (web):** Control Center → **Work request → run**. Paste the control token into the masked field
    (it stays in that page's memory only; reloading forgets it), choose the project, give a title, the capability the
    work needs (for this probe, **Run a static check**) and what should be done, **Create work request**. Or
    `POST /control/work-requests` with `requested_capability` (for example `RUN_STATIC_ANALYSIS`). Naming the

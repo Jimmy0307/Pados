@@ -14,25 +14,32 @@ import {
   contextSummary, createProject, listAllProjects, listDocuments, projectMessages, projectWork, readDocument, writeDocument,
   type DocumentReceipt, type DocumentReconciliation, type ProjectWork,
 } from "./product-api";
+import type { OpenItem } from "./item-links";
+import { localDay } from "./planning";
+import { todayView } from "./planning-api";
+import { ProjectGoals } from "./project-progress";
 import { isArchived, ProjectTools } from "./project-tools";
+import { ProgressBar } from "./today-projects";
 import { RequestKeys, candidateState } from "./product-flow";
 import { useLoad } from "./product-load";
 import { Blocked, Chip, Completed, Disabled, Empty, Failed, Loading, MarkdownPreview, Section } from "./product-ui";
 import { CapabilityLabel, EventName, ServerText, statusText } from "./status-label";
 
 type Access = { auth: ControlAuth; onSessionLost?: (error: unknown) => void };
-type Navigation = { selected: string | null; onSelect: (projectId: string | null) => void; onOpenWork: (projectId: string, loopId?: string) => void; onOpenRequest: (projectId: string, requestId: string) => void };
+type Navigation = { selected: string | null; document: string | null; onDocument: (path: string | null) => void; onOpenGoal: OpenItem; onGoals: (projectId: string) => void; onSelect: (projectId: string | null) => void; onOpenWork: (projectId: string, loopId?: string) => void; onOpenRequest: (projectId: string, requestId: string) => void };
 
-export function ProjectsPage({ auth, onSessionLost, selected, onSelect, onOpenWork, onOpenRequest }: Access & Navigation): ReactElement {
+export function ProjectsPage({ auth, onSessionLost, selected, onSelect, ...open }: Access & Navigation): ReactElement {
   const t = useT();
   if (!hasControlAuth(auth)) return <Disabled reason={t("auth.required")} />;
-  if (selected) return <ProjectDetail auth={auth} onSessionLost={onSessionLost} projectId={selected} onBack={() => onSelect(null)} onOpenWork={onOpenWork} onOpenRequest={onOpenRequest} />;
+  if (selected) return <ProjectDetail auth={auth} onSessionLost={onSessionLost} projectId={selected} onBack={() => onSelect(null)} {...open} />;
   return <ProjectList auth={auth} onSessionLost={onSessionLost} onSelect={onSelect} />;
 }
 
 function ProjectList({ auth, onSessionLost, onSelect }: Access & { onSelect: (projectId: string) => void }): ReactElement {
   const t = useT();
   const projects = useLoad(() => listAllProjects(auth), [auth], onSessionLost);
+  const today = useLoad(() => todayView(auth, localDay()), [auth], onSessionLost);
+  const progress = new Map((today.data?.portfolio ?? []).map((row) => [row.id, row]));
   const [showArchived, setShowArchived] = useState(false);
   const every = projects.data?.projects ?? [];
   const archived = every.filter(isArchived).length;
@@ -44,11 +51,11 @@ function ProjectList({ auth, onSessionLost, onSelect }: Access & { onSelect: (pr
       {Boolean(projects.error) && <Failed error={projects.error} onRetry={projects.reload} />}
       {projects.data && shown.length === 0 && <Empty messageKey="projects.empty" />}
       {shown.length > 0 && <div className="control-table-wrap" tabIndex={0}><table className="control-table product-table">
-        <thead><tr><th>{t("projects.name")}</th><th>{t("projects.status")}</th><th>{t("projects.updated")}</th><th /></tr></thead>
-        <tbody>{shown.map((project) => <tr key={project.id}>
-          <td><strong>{project.name}</strong></td><td><Chip value={project.status} /></td><td>{formatDate(project.updated_at)}</td>
+        <thead><tr><th>{t("projects.name")}</th><th>{t("projects.status")}</th><th>{t("project.progress")}</th><th>{t("projects.updated")}</th><th /></tr></thead>
+        <tbody>{shown.map((project) => { const row = progress.get(project.id); return <tr key={project.id}>
+          <td><button className="link-button work-open" type="button" onClick={() => onSelect(project.id)}>{project.name}</button></td><td><Chip value={project.status} /></td><td>{row ? <ProgressBar name={project.name} done={row.tasks_done} total={row.tasks_total} /> : "—"}</td><td>{formatDate(project.updated_at)}</td>
           <td><button className="control-button" type="button" onClick={() => onSelect(project.id)} aria-label={`${t("projects.open")} ${project.name}`}>{t("projects.open")}</button></td>
-        </tr>)}</tbody></table></div>}
+        </tr>; })}</tbody></table></div>}
       {archived > 0 && <label className="work-check"><input type="checkbox" name="show-archived" checked={showArchived} onChange={(event) => setShowArchived(event.target.checked)} />{t("tools.showArchived", { count: archived })}</label>}
     </Section>
     <CreateProject auth={auth} onSessionLost={onSessionLost} onCreated={(id) => { projects.reload(); onSelect(id); }} />
@@ -88,7 +95,7 @@ function CreateProject({ auth, onSessionLost, onCreated }: Access & { onCreated:
   </Section>;
 }
 
-function ProjectDetail({ auth, onSessionLost, projectId, onBack, onOpenWork, onOpenRequest }: Access & Pick<Navigation, "onOpenRequest"> & { projectId: string; onBack: () => void; onOpenWork: (projectId: string, loopId?: string) => void }): ReactElement {
+function ProjectDetail({ auth, onSessionLost, projectId, onBack, onOpenWork, onOpenRequest, onOpenGoal, onGoals, document, onDocument }: Access & Omit<Navigation, "selected" | "onSelect"> & { projectId: string; onBack: () => void }): ReactElement {
   const t = useT();
   const work = useLoad(() => projectWork(auth, projectId), [auth, projectId], onSessionLost);
   const project = work.data?.project;
@@ -101,8 +108,9 @@ function ProjectDetail({ auth, onSessionLost, projectId, onBack, onOpenWork, onO
       <button className="control-button product-primary" type="button" onClick={() => onOpenWork(projectId)}>{t("projects.ask")}</button></div>
     {work.loading && !work.data && <Loading />}
     {Boolean(work.error) && <Failed error={work.error} onRetry={work.reload} />}
+    <ProjectGoals auth={auth} onSessionLost={onSessionLost} projectId={projectId} onOpenGoal={onOpenGoal} onGoals={() => onGoals(projectId)} />
     {work.data && <WorkSummary work={work.data} onOpenRun={(loopId) => onOpenWork(projectId, loopId)} onOpenRequest={(requestId) => onOpenRequest(projectId, requestId)} />}
-    <Documents auth={auth} onSessionLost={onSessionLost} projectId={projectId} onSaved={work.reload} />
+    <Documents auth={auth} onSessionLost={onSessionLost} projectId={projectId} viewing={document} onViewing={onDocument} onSaved={work.reload} />
     {project && <ProjectTools auth={auth} onSessionLost={onSessionLost} project={project} onChanged={work.reload} />}
     {work.data && <Knowledge auth={auth} projectId={projectId} work={work.data} />}
   </>;
@@ -115,7 +123,7 @@ function WorkSummary({ work, onOpenRun, onOpenRequest }: { work: ProjectWork; on
     <Section title={t("project.goals")} testId="project-goals">
       {work.goals.length === 0 ? <Empty messageKey="project.goals.empty" /> : work.goals.map((goal) => {
         const plan = stepsByGoal.get(goal.id);
-        return <div className="control-row product-row" key={goal.id}><div><strong>{goal.objective}</strong>
+        return <div className="control-row product-row" key={goal.id}><div><button className="link-button work-open" type="button" onClick={() => onOpenRequest(goal.request_id)}>{goal.objective}</button>
           {plan?.steps.map((step) => <small key={step.sequence}>{step.sequence}. {step.title} · <CapabilityLabel id={step.required_capability} />{step.command_id && <> · <code>{step.command_id}</code></>} · {t("work.plan.risk")} {statusText(t, step.risk_level)} · <Chip value={step.status} /></small>)}</div>
           <Chip value={goal.status} /></div>;
       })}
@@ -127,7 +135,7 @@ function WorkSummary({ work, onOpenRun, onOpenRequest }: { work: ProjectWork; on
     </Section>
     <Section title={t("project.history")} testId="project-history">
       {work.loops.length === 0 ? <Empty messageKey="project.history.empty" /> : work.loops.map((loop) => <div className="control-row product-row" key={loop.id}>
-        <div><strong>TaskLoop {shortId(loop.id)}</strong><small>{formatDate(loop.created_at)} · {t("work.run.progress", { current: loop.current_iteration ?? 0, max: loop.max_iterations ?? 0 })}</small></div>
+        <div><strong>{t("project.run", { id: shortId(loop.id) })}</strong><small>{formatDate(loop.created_at)} · {t("work.run.progress", { current: loop.current_iteration ?? 0, max: loop.max_iterations ?? 0 })}</small></div>
         <Chip value={loop.status} /><button className="control-button" type="button" onClick={() => onOpenRun(loop.id)}>{t("project.openRun")}</button></div>)}
     </Section>
     <Section title={t("project.candidates")} testId="project-candidates">
@@ -169,12 +177,11 @@ function Reconciliation({ status }: { status: DocumentReconciliation }): ReactEl
   </Blocked>;
 }
 
-function Documents({ auth, onSessionLost, projectId, onSaved }: Access & { projectId: string; onSaved: () => void }): ReactElement {
+function Documents({ auth, onSessionLost, projectId, viewing, onViewing, onSaved }: Access & { projectId: string; viewing: string | null; onViewing: (path: string | null) => void; onSaved: () => void }): ReactElement {
   const t = useT();
   const docs = useLoad(() => listDocuments(auth, projectId), [auth, projectId], onSessionLost);
   const [editing, setEditing] = useState<{ path: string; content: string; sha: string | null } | null>(null);
   const [loadError, setLoadError] = useState<unknown>(null);
-  const [viewing, setViewing] = useState<string | null>(null);
   const [lastSaved, setLastSaved] = useState<DocumentReceipt | null>(null);
   async function edit(path: string): Promise<void> {
     setLoadError(null);
@@ -193,10 +200,10 @@ function Documents({ auth, onSessionLost, projectId, onSaved }: Access & { proje
     {docs.data && docs.data.documents.length === 0 && <Empty messageKey="docs.empty" />}
     {docs.data && docs.data.documents.length > 0 && <ul className="product-doc-list">{docs.data.documents.map((doc) => <li key={doc.path}>
       <code>{doc.path}</code> <small>{doc.size} B · SHA-256 {(doc.sha256 || "—").slice(0, 12)}</small>
-      <button className="control-button" type="button" onClick={() => setViewing(doc.path)} aria-label={t("viewer.openNamed", { name: doc.path })}>{t("viewer.open")}</button>
+      <button className="control-button" type="button" onClick={() => onViewing(doc.path)} aria-label={t("viewer.openNamed", { name: doc.path })}>{t("viewer.open")}</button>
       {writable && <button className="control-button" type="button" onClick={() => void edit(doc.path)} aria-label={`${t("docs.edit")} ${doc.path}`}>{t("docs.edit")}</button>}
     </li>)}</ul>}
-    {viewing && <FileViewer title={viewing} onClose={() => setViewing(null)}
+    {viewing && <FileViewer title={viewing} onClose={() => onViewing(null)}
       load={() => readDocument(auth, projectId, viewing).then(({ document }) => textFile(document.path, document.content, document.sha256 ?? ""))} />}
     {docs.data?.reconciliation && <Reconciliation status={docs.data.reconciliation} />}
     {Boolean(loadError) && <Failed error={loadError} />}

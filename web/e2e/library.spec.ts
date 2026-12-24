@@ -159,9 +159,9 @@ test("a paired browser raises a document only with the control token", async ({ 
   await field.fill("synthetic-control-value");
   await start.click();
   await expect(plan).toContainText("已匯入 3 個檔案。");
-  const token = (part: string): (string | undefined)[] => world.writes.filter((item) => item.url().includes(part)).map((item) => item.headers()["x-pados-control-token"]);
-  expect(token("/classification")).toEqual(["synthetic-control-value"]);
-  expect(token("/imports")).toEqual([undefined, undefined, undefined]);  // the rest goes with the session's own rights
+  const sentWith = (part: string): (string | undefined)[] => world.writes.filter((item) => item.url().includes(part)).map((item) => item.headers()["x-pados-control-token"]);
+  expect(sentWith("/classification")).toEqual(["synthetic-control-value"]);
+  expect(sentWith("/imports")).toEqual([undefined, undefined, undefined]);  // the rest goes with the session's own rights
 });
 
 test("a file that changes after the comparison fails alone", async ({ page }, info) => {

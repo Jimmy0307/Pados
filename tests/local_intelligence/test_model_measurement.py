@@ -113,6 +113,19 @@ def test_a_manifest_that_is_not_the_served_one_is_refused(world: Any) -> None:
     assert "REFUSED" in measure(models).output
 
 
+def test_the_publishers_manifest_that_newer_ollama_versions_keep_apart_is_found(world: Any) -> None:
+    """Ollama 0.40 rewrites the manifest below ``manifests`` and reports the digest of the original."""
+    settings, _, models = world
+    rewritten = ollama_manifest_path(models, "qwen3:8b")
+    original = models / "manifests-v2" / "ollama.com" / "library" / "qwen3" / "8b"
+    original.parent.mkdir(parents=True)
+    original.write_bytes(rewritten.read_bytes())
+    rewritten.write_bytes(rewritten.read_bytes() + b" ")
+    assert measure(models).exit_code == 0 and list(measurements_dir(settings).glob(f"*/{REPORT_FILE}"))
+    original.write_bytes(original.read_bytes() + b"\n")  # neither is the one the runtime reports
+    assert "REFUSED" in measure(models).output
+
+
 def test_a_server_that_names_no_weights_needs_the_owners_window() -> None:
     with FakeRuntime() as runtime:
         endpoint = RuntimeEndpoint(runtime_id="test-runtime", runtime_type="openai_compatible", endpoint=runtime.url)

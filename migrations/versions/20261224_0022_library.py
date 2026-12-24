@@ -18,7 +18,7 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "20261224_library_corpus"
+revision: str = "20261224_0022_library"
 down_revision: str | None = "20261223_0021"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

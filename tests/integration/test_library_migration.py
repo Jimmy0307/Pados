@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # ruff: noqa: F811 - the engine fixture is imported by name
-"""Migrations 20261224_library_corpus and 20261224_library_memory: additive, and a downgrade that never drops a choice.
+"""Migrations 20261224_0022_library and 20261224_0029_library: additive, and a downgrade that never drops a choice.
 
 Creates its own databases next to the one PADOS_FC_MIGRATION_TEST_DATABASE names (loopback only) and drops them again.
 """
@@ -15,7 +15,7 @@ from pados.config import get_settings, lane_settings
 from tests.integration.test_knowledge_migration_0021 import BASE, _alembic, _rows, _seed
 
 pytestmark = pytest.mark.skipif(not BASE, reason="set PADOS_FC_MIGRATION_TEST_DATABASE")
-CORPUS, OPERATIONAL = ("20261223_0021", "20261224_library_corpus"), ("20261224_0027_schedules", "20261224_library_memory")
+CORPUS, OPERATIONAL = ("20261223_0021", "20261224_0022_library"), ("20261224_0028_pictures", "20261224_0029_library")
 
 
 @pytest.fixture

@@ -11,7 +11,8 @@ SOURCES = {path.name: path.read_text(encoding="utf-8") for path in PACKAGE.glob(
 ALLOWED = ("pados.project_knowledge.errors", "pados.chat", "pados.runtime_plane", "pados.compute_node.line_stream", "pados.config", "pados.logging_config",
            "pados.control.product_errors", "pados.control.project_documents", "pados.enterprise.classification",
            "pados.memory.security", "pados.enterprise.secrets", "pados.execution.context",  # credential detectors
-           "pados.providers.execution_binding", "pados.providers.setup")
+           "pados.providers.execution_binding", "pados.providers.setup",
+           "pados.pictures", "pados.file_response")
 
 
 def _imports(source: str) -> set[str]:
@@ -36,10 +37,10 @@ def test_it_uses_only_the_reading_half_of_the_document_module() -> None:
     assert used == {"resolve_project_root", "list_documents", "read_document", "ProjectRoot"}
 
 
-def test_it_writes_only_its_own_two_tables() -> None:
+def test_it_writes_only_its_own_tables() -> None:
     written = {table for source in SOURCES.values()
                for table in re.findall(r"(?:INSERT INTO|UPDATE|DELETE FROM)\s+([a-z_]+)", source)}
-    assert written == {"chat_conversations", "chat_messages"}
+    assert written == {"chat_conversations", "chat_messages", "chat_pictures"}
 
 
 def test_no_tool_is_offered_to_a_model() -> None:

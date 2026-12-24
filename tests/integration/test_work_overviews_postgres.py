@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from pados.factory_desk.routes import register_factory_routes
 from pados.loop import service as loop_service
 from pados.memory import service as memory_service
-from pados.work_management import factory_view, routes, runs
+from pados.work_management import factory_view, http, routes, runs
 from pados.work_management.decisions import decision_queue
 from pados.work_management.recovery import recovery_items
 from pados.work_management.runs import list_runs
@@ -158,7 +158,7 @@ def test_a_shortened_list_of_factory_runs_is_said(desk: Desk, tmp_path: Path, mo
 # --- routes -----------------------------------------------------------------------------------------------------------
 @pytest.fixture
 def client(desk: Desk, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> TestClient:
-    monkeypatch.setattr(routes, "model_ready", lambda _settings, _project_id: False)
+    monkeypatch.setattr(http, "model_ready", lambda _settings, _project_id: False)
     monkeypatch.setenv("PADOS_HOME", str(tmp_path))
     app = FastAPI()
 
@@ -230,7 +230,7 @@ def test_a_proposed_decision_is_answered_once_and_stays_in_the_ledger(desk: Desk
         desk.session, project_id=desk.project_id, run_id=None, decision_type="architecture", question="Which store?",
         decision="PostgreSQL", rationale="one authority", status="PROPOSED")
     (item,) = waiting(desk)
-    assert item["where"] == "TERMINAL" and len(item["commands"]) == 2 and proposed in item["commands"][0]
+    assert item["where"] == "MEMORY_PAGE" and item["memory_id"] and item["id"] == f"proposal:{proposed}"
     answer = memory_service.answer_proposed_decision(desk.session, proposed, approve=approve, rationale="agreed on Monday",
                                                      decided_by="cli")
     assert waiting(desk) == []

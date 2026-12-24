@@ -5,6 +5,7 @@
 // work-request and approval routes; a ResultCandidate decision links to the Remote console's WebAuthn step-up.
 import { useMemo, useState, type ReactElement } from "react";
 import { formatDate } from "./api";
+import { ArtifactButton } from "./artifact-button";
 import { hasControlAuth, type ControlAuth } from "./control-auth";
 import { GoalMapView } from "./goal-map-view";
 import { useT, type MessageKey } from "./i18n";
@@ -15,15 +16,16 @@ import { useLoad } from "./product-load";
 import { goalMap } from "./work-api";
 import { Chip, Disabled, Empty, Failed, Loading, Section } from "./product-ui";
 import {
-  allIds, buildWorkTree, expandedSet, searchNodes, selectNode, selectedNode, toggleNode, withExpanded, type MapMemory, type MapNode, type WorkMapData,
+  allIds, buildWorkTree, expandedSet, searchNodes, selectNode, selectedNode, toggleNode, withExpanded, type MapMemory, type MapNode, type NextTarget, type WorkMapData,
 } from "./work-map";
 import { StatusLabel } from "./status-label";
 
 export { textOf };
 export type OpenWork = (projectId: string, loopId?: string, draft?: { title: string; text: string }) => void;
-type Props = { auth: ControlAuth; onSessionLost?: (error: unknown) => void; memory: MapMemory; onMemory: (memory: MapMemory) => void; onOpenWork: OpenWork; onOpenGoal: (projectId: string, goalId: string, taskId?: string) => void };
+export type NodeLinks = { onOpenWork: OpenWork; onOpenRequest: (projectId: string, requestId: string) => void; onOpenApproval: (approvalId: string) => void };
+type Props = { auth: ControlAuth; onSessionLost?: (error: unknown) => void; memory: MapMemory; onMemory: (memory: MapMemory) => void; onOpenGoal: (projectId: string, goalId: string, taskId?: string) => void } & NodeLinks;
 
-export function WorkMapPage({ auth, onSessionLost, memory, onMemory, onOpenWork, onOpenGoal }: Props): ReactElement {
+export function WorkMapPage({ auth, onSessionLost, memory, onMemory, onOpenGoal, ...links }: Props): ReactElement {
   const t = useT();
   const allowed = hasControlAuth(auth);
   const projects = useLoad(allowed ? () => listProjects(auth) : null, [auth, allowed], onSessionLost);
@@ -53,12 +55,12 @@ export function WorkMapPage({ auth, onSessionLost, memory, onMemory, onOpenWork,
     {view === "goals" && project && goals.data && <GoalMapView key={project.id} auth={auth} onSessionLost={onSessionLost} project={project} data={goals.data} memory={memory} onMemory={onMemory} onOpenGoal={onOpenGoal} onRefresh={goals.reload} />}
     {(work.loading && !work.data || !settled) && <Loading />}
     {view === "records" && Boolean(work.error) && <Failed error={work.error} onRetry={work.reload} />}
-    {settled && view === "records" && work.data && work.data.project.id === projectId && <WorkMapView data={work.data} memory={memory} onMemory={onMemory} onOpenWork={onOpenWork} onRefresh={work.reload} />}
+    {settled && view === "records" && work.data && work.data.project.id === projectId && <WorkMapView auth={auth} data={work.data} memory={memory} onMemory={onMemory} {...links} onRefresh={work.reload} />}
   </>;
 }
 
-export function WorkMapView({ data, memory, onMemory, onOpenWork, onRefresh }: {
-  data: WorkMapData; memory: MapMemory; onMemory: (memory: MapMemory) => void; onOpenWork: OpenWork; onRefresh?: () => void;
+export function WorkMapView({ auth, data, memory, onMemory, onRefresh, ...links }: NodeLinks & {
+  auth: ControlAuth; data: WorkMapData; memory: MapMemory; onMemory: (memory: MapMemory) => void; onRefresh?: () => void;
 }): ReactElement {
   const t = useT();
   const root = useMemo(() => buildWorkTree(data), [data]);
@@ -88,39 +90,55 @@ export function WorkMapView({ data, memory, onMemory, onOpenWork, onRefresh }: {
       </div>
       {data.execution.truncated && <p className="control-muted">{t("map.truncated")}</p>}
       {root.children.length === 0 && <><Empty messageKey="map.empty" />
-        <div className="product-actions"><button className="control-button product-primary" type="button" onClick={() => onOpenWork(root.refs.projectId)}>{t("map.createWork")}</button></div></>}
+        <div className="product-actions"><button className="control-button product-primary" type="button" onClick={() => links.onOpenWork(root.refs.projectId)}>{t("map.createWork")}</button></div></>}
       {root.children.length > 0 && (memory.mode === "map"
         ? <MindMap root={root} expanded={expanded} selectedId={selected?.id || null} hits={new Set(hits)} onSelect={select} onToggle={toggle} />
         : <TreeList root={root} expanded={expanded} selectedId={selected?.id || null} hits={new Set(hits)} onSelect={select} onToggle={toggle} />)}
     </Section>
-    <NodeDetail node={selected} onOpenWork={onOpenWork} />
+    <NodeDetail key={selected?.id} auth={auth} node={selected} {...links} />
   </div>;
 }
 
 const DATE_FACT = /^map\.fact\.\w+At$/;
 
-function NodeDetail({ node, onOpenWork }: { node: MapNode | null; onOpenWork: OpenWork }): ReactElement {
+function NodeDetail({ auth, node, ...links }: NodeLinks & { auth: ControlAuth; node: MapNode | null }): ReactElement {
   const t = useT();
   if (!node) return <Section title={t("map.details")} testId="work-map-detail"><p className="control-muted">{t("map.selectHint")}</p></Section>;
   const canCreate = node.kind === "project" || node.kind === "goal" || node.kind === "task";
   const draft = node.refs.draftTitle ? { title: node.refs.draftTitle, text: node.refs.draftText || node.refs.draftTitle } : undefined;
-  const remote = pageHref("remote", import.meta.env.BASE_URL, { view: "actions" });
+  const { projectId, loopId, jobId, artifact } = node.refs;
   return <Section title={t("map.details")} testId="work-map-detail">
     <p className="map-detail-kind"><small className="map-kind">{t(`map.kind.${node.kind}` as MessageKey)}</small></p>
     <h3 className="map-detail-title" data-testid="map-detail-title">{textOf(t, node.title)}</h3>
     <dl className="control-details map-detail">
       <div><dt>{t("map.status")}</dt><dd data-testid="map-detail-status"><Chip value={node.status} /></dd></div>
       <div><dt>{t("map.blocking")}</dt><dd data-testid="map-detail-blocking">{node.blocking ? textOf(t, node.blocking) : t("map.none")}</dd></div>
-      <div><dt>{t("map.next")}</dt><dd data-testid="map-detail-next">{node.next ? textOf(t, node.next) : t("map.none")}</dd></div>
+      <div><dt>{t("map.next")}</dt><dd data-testid="map-detail-next">{node.next ? textOf(t, node.next) : t("map.none")}{node.nextTo && <> <NextLink to={node.nextTo} projectId={projectId} draft={draft} {...links} /></>}</dd></div>
       <div><dt>{t("map.dependencies")}</dt><dd>{node.dependencies.length ? <ul className="map-plain">{node.dependencies.map((d, i) => <li key={i}>{textOf(t, d)}</li>)}</ul> : t("map.none")}</dd></div>
       <div><dt>{t("map.history")}</dt><dd data-testid="map-detail-history">{node.history.length
         ? <ul className="map-plain">{node.history.map((h, i) => <li key={i}>{textOf(t, h.title)} · <StatusLabel value={h.status} /> <small>{formatDate(h.at || undefined)}</small></li>)}</ul> : t("map.none")}</dd></div>
       {node.facts.map((fact) => <div key={fact.term}><dt>{t(fact.term)}</dt><dd>{DATE_FACT.test(fact.term) ? formatDate(fact.value === "—" ? undefined : fact.value) : <code className="map-fact">{fact.value}</code>}</dd></div>)}
     </dl>
     <div className="product-actions">
-      {canCreate && <button className="control-button product-primary" type="button" onClick={() => onOpenWork(node.refs.projectId, undefined, draft)}>{t("map.createWork")}</button>}
-      {node.refs.loopId && node.kind !== "evidence" && <button className="control-button" type="button" onClick={() => onOpenWork(node.refs.projectId, node.refs.loopId)}>{t("map.openRun")}</button>}
-      {node.kind === "decision" && node.status === "WAITING_STEP_UP" && <a className="control-button" href={remote}>{t("map.openDecision")}</a>}
+      {canCreate && <button className="control-button product-primary" type="button" onClick={() => links.onOpenWork(projectId, undefined, draft)}>{t("map.createWork")}</button>}
+      {jobId && artifact && <ArtifactButton auth={auth} jobId={jobId} artifact={artifact} />}
+      {loopId && <button className="control-button" type="button" onClick={() => links.onOpenWork(projectId, loopId)}>{t("map.openRun")}</button>}
     </div>
   </Section>;
+}
+
+const NEXT_LABEL = { approval: "map.approve", request: "map.request", run: "map.follow", new: "map.createWork", remote: "map.openDecision" } as const;
+type NextLinkProps = NodeLinks & { to: NextTarget; projectId: string; draft?: { title: string; text: string } };
+
+/** The place where the advice beside it can be followed. The page only opens it: nothing is approved or started here. */
+function NextLink({ to, projectId, draft, onOpenWork, onOpenRequest, onOpenApproval }: NextLinkProps): ReactElement {
+  const t = useT();
+  if (to.open === "remote") return <a className="control-button" href={pageHref("remote", import.meta.env.BASE_URL, { view: "actions" })}>{t("map.openDecision")}</a>;
+  const open = (): void => {
+    if (to.open === "approval") onOpenApproval(to.id);
+    else if (to.open === "request") onOpenRequest(projectId, to.id);
+    else if (to.open === "run") onOpenWork(projectId, to.id);
+    else onOpenWork(projectId, undefined, draft);
+  };
+  return <button className="control-button" type="button" data-testid="map-next-open" onClick={open}>{t(NEXT_LABEL[to.open])}</button>;
 }

@@ -1,6 +1,6 @@
 """Vectors of memory texts, for the search by meaning on the Memory page (operational lineage).
 
-Revision ID: 20261224_library_memory
+Revision ID: 20261224_0029_library
 
 A cache next to ``memory_records``: one vector for each memory and model, with the hash of the text it was made from.
 Nothing in the memory authority refers to it, and it can be computed again at any time. Downgrade drops it.
@@ -10,8 +10,8 @@ from collections.abc import Sequence
 
 from alembic import op
 
-revision: str = "20261224_library_memory"
-down_revision: str | None = "20261224_0027_schedules"
+revision: str = "20261224_0029_library"
+down_revision: str | None = "20261224_0028_pictures"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
