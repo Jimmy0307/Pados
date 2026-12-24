@@ -115,11 +115,13 @@ def _drop_caches(root: Path) -> None:
 
 
 def runtime_library_missing() -> bool:
-    """ONNX Runtime on Windows needs Microsoft's C++ runtime, which is not part of the wheel."""
+    """ONNX Runtime on Windows needs Microsoft's C++ runtime, which is not part of the wheel. The packaged PADOS has it beside
+    its Python, where Windows looks first; a source checkout needs it in Windows."""
     if sys.platform != "win32":
         return False
-    system = Path(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32")
-    return not all((system / name).is_file() for name in ("msvcp140.dll", "msvcp140_1.dll", "vcruntime140_1.dll"))
+    folders = (Path(sys.base_prefix), Path(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32"))
+    return not all(any((folder / name).is_file() for folder in folders)
+                   for name in ("msvcp140.dll", "msvcp140_1.dll", "vcruntime140_1.dll"))
 
 
 def installed_elsewhere() -> bool:

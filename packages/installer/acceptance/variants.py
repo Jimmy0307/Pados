@@ -13,6 +13,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import file_list  # noqa: E402
 from components import sha256_file, tree_digest  # noqa: E402
 
 HEAD, BEFORE = "20261224_0027_schedules", "20261224_0026"
@@ -73,7 +74,9 @@ def _repack(source: Path, target: Path, version: str, change: Callable[[Path], N
             manifest_file = app / "runtime-manifest.json"
             manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
             manifest["package_version"] = version
-            manifest["files"] = {**manifest["files"], **tree_digest(package / "runtime", frozenset({"app/runtime-manifest.json"}))}
+            runtime, own = package / "runtime", "app/runtime-manifest.json"
+            each = {name: [size, digest] for name, (size, digest) in file_list.entries(runtime).items() if name != own}
+            manifest["files"] = {**tree_digest(runtime, frozenset({own})), "each": each}
             manifest_file.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
         else:
             document["optionalDependencies"] = {name: version for name in document["optionalDependencies"]}

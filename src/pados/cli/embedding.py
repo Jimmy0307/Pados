@@ -23,7 +23,8 @@ MIB = 1024 * 1024
 WORD = "install"
 HINTS = {
     "ENGINE_PLATFORM_UNSUPPORTED": "The engine is available for 64-bit Windows and glibc Linux with the Python of the PADOS package.",
-    "ENGINE_NEEDS_VC_RUNTIME": "Install the Microsoft Visual C++ Redistributable (x64), then start PADOS again.",
+    "ENGINE_NEEDS_VC_RUNTIME": "A part of the PADOS program is missing. Run the setup program again. With your own Python: install the "
+                               "Microsoft Visual C++ Redistributable (x64).",
     "DOWNLOAD_INTERRUPTED": "Run the command again: it goes on where it stopped.",
     "OFFLINE_FILE_MISSING": "`pados model embedding status --json` lists every file name and address.",
     "COMPONENT_IN_USE": "Stop PADOS (pados down) and try again. Nothing was removed.",

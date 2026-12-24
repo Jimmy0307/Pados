@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -22,6 +21,7 @@ import zipfile
 from pathlib import Path
 
 from components import HERE, fetch, pinned, sha256_file, tree_digest, unpack_conda
+from native_files import NativeFileError, check_native_files
 
 OUTPUT = HERE / "build" / "postgres"
 LGPL_TEXT = HERE.parent / "scripts" / "vendor" / "licenses" / "LGPL-2.1.txt"
@@ -33,8 +33,6 @@ MODULES = ("dict_snowball", "libpqwalreceiver", "pgcrypto", "pgoutput", "plpgsql
 EXTENSIONS = ("pgcrypto", "plpgsql")
 CRT = ("msvcp140", "vcruntime140", "vcruntime140_1")
 SHARE_LEFT_OUT = {"doc", "locale", "extension"}  # messages stay English; codes and logs do not depend on them
-WINDOWS_OWN = re.compile(r"^(api-ms-win-|(kernel32|user32|advapi32|ws2_32|shell32|crypt32|bcrypt|secur32|wldap32|"
-                         r"netapi32|dbghelp|ole32|gdi32)\.dll$)")
 VSWHERE = Path("C:/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe")
 
 
@@ -107,16 +105,11 @@ def add_licenses(postgres: Path, pgvector: Path, crt: Path, target: Path) -> Non
     shutil.copy2(HERE / "POSTGRES_NOTICES.md", licenses / "NOTICES.md")
 
 
-def check_dependencies(target: Path, studio: Path) -> None:
-    (dumpbin, *_) = sorted((studio / "VC" / "Tools" / "MSVC").glob("*/bin/Hostx64/x64/dumpbin.exe"), reverse=True)
-    present = {path.name.lower() for path in (target / "bin").iterdir()}
-    for path in [*(target / "bin").iterdir(), *(target / "lib").glob("*.dll")]:
-        listing = subprocess.run([str(dumpbin), "/nologo", "/dependents", str(path)], capture_output=True, text=True,
-                                 check=True).stdout
-        needed = {line.strip().lower() for line in listing.splitlines() if re.match(r"^\s+\S+\.(dll|exe)\s*$", line, re.I)}
-        missing = {name for name in needed - present if not WINDOWS_OWN.match(name)}
-        if missing:
-            raise SystemExit(f"LIBRARY_MISSING {path.name} needs {', '.join(sorted(missing))}")
+def check_dependencies(target: Path) -> None:
+    try:
+        check_native_files(target, ("bin",))
+    except NativeFileError as error:
+        raise SystemExit(f"LIBRARY_MISSING\n{error}") from None
 
 
 def check_signature(program: Path) -> str:
@@ -167,7 +160,7 @@ def build(output: Path = OUTPUT) -> dict[str, object]:
         for name in CRT:
             shutil.copy2(crt / f"{name}.dll", output / "bin")
         add_licenses(postgres, pgvector, crt, output)
-    check_dependencies(output, studio)
+    check_dependencies(output)
     return write_manifest(output, signer)
 
 

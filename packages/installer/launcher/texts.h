@@ -1,0 +1,40 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* What the start program says. UTF-8 source (cl /utf-8). %1 = the file or the number, %2 = what is wrong. */
+#pragma once
+
+typedef struct {
+    const wchar_t *english, *chinese;
+} Said;
+
+static const Said SAY_DAMAGED = {
+    L"PADOS did not start, because a file of the program is damaged.\n\nFile: %1\nProblem: %2\n\nYour data is not affected. To repair PADOS, "
+    L"run its setup program again. With the portable version, unpack the ZIP into a new folder.",
+    L"PADOS 沒有啟動，因為程式檔案已損壞。\n\n檔案：%1\n問題：%2\n\n您的資料沒有受到影響。修復方式：重新執行 PADOS 安裝程式；免安裝版請把 ZIP 解壓縮到新的資料夾。"};
+static const Said SAY_WINDOWS = {
+    L"PADOS did not start, because this Windows does not have a part that it needs.\n\nPart: %1\n\nInstall the Windows updates, then try again.",
+    L"PADOS 沒有啟動，因為這部電腦的 Windows 缺少必要的元件。\n\n元件：%1\n\n請先安裝 Windows 更新，再試一次。"};
+static const Said SAY_LONG = {
+    L"PADOS did not start, because its folder has too long a name for Windows.\n\nFile: %1\n\nMove or install PADOS to a folder with a shorter path.",
+    L"PADOS 沒有啟動，因為資料夾路徑太長，超過 Windows 的限制。\n\n檔案：%1\n\n請把 PADOS 移動或安裝到路徑較短的資料夾。"};
+static const Said SAY_NOT_STARTED = {
+    L"A program of PADOS could not run (Windows error %1).\n\nTry again. If it happens again, run the PADOS setup program again. Your data is not affected.",
+    L"PADOS 的程式無法執行（Windows 錯誤 %1）。\n\n請再試一次。如果仍然發生，請重新執行 PADOS 安裝程式。您的資料沒有受到影響。"};
+static const Said SAY_TIMED_OUT = {
+    L"PADOS did not answer within %1 seconds, so this step was ended.\n\nTry again, or restart the computer.",
+    L"PADOS 在 %1 秒內沒有回應，因此已結束這個步驟。\n\n請再試一次，或重新啟動電腦。"};
+static const Said SAY_BUSY = {
+    L"The PADOS setup program is working on this installation. Wait until it has finished, then try again.",
+    L"PADOS 安裝程式正在處理這份安裝。請等它完成後再試一次。"};
+
+/* In the order of Problem in check.h. */
+static const Said SAY_PROBLEM[] = {
+    {L"", L""},
+    {L"the list of the program files is missing or damaged", L"程式檔案清單遺失或損壞"},
+    {L"the file is missing", L"檔案遺失"},
+    {L"the file does not have its full size", L"檔案大小不正確"},
+    {L"the file is not for 64-bit Windows", L"檔案不是 64 位元 Windows 的版本"},
+    {L"the content of the file was changed", L"檔案內容已改變"},
+    {L"the file cannot be read", L"無法讀取檔案"},
+    {L"a part of Windows is missing", L"缺少 Windows 元件"},
+    {L"the path is too long", L"路徑太長"},
+};

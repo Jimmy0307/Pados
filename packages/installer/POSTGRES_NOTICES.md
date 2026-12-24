@@ -18,6 +18,7 @@ adds the line `trusted = true` to `vector.control`, so that a database owner who
 | Microsoft Visual C++ runtime | 14.44.35211 | Microsoft redistributable terms | conda-forge `vc14_runtime` |
 
 `libintl-9.dll` and `libiconv-2.dll` are separate, unmodified library files: you may replace them with your own build.
+PADOS checks its files before each start; accept your file with `python.exe -I -B -m pados.install.program_files FILE` (see the guide).
 Their license is `LGPL-2.1.txt`. The GNU project publishes the source of exactly these versions:
 
 - <https://ftp.gnu.org/gnu/gettext/gettext-0.19.8.tar.xz>

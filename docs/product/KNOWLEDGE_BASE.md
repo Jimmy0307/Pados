@@ -179,7 +179,7 @@ their staged copy under the artifact root.
 | `KNOWLEDGE_TOOLS_REFUSED` | Another package registers itself as `pados.knowledge_tools`. Remove it and restart PADOS |
 | `ENGINE_NOT_INSTALLED`, `MODEL_DIR_MISSING` | Search is by keyword. See "Search by meaning" |
 | `ENGINE_FILES_CHANGED`, `MODEL_FILE_DIGEST_MISMATCH` | Run `pados model embedding install` again: it replaces the changed files |
-| `ENGINE_NEEDS_VC_RUNTIME` | Install the Microsoft Visual C++ Redistributable (x64) and restart PADOS |
+| `ENGINE_NEEDS_VC_RUNTIME` | A part of the PADOS program is missing: run the setup program again. Only with a Python of your own: install the Microsoft Visual C++ Redistributable (x64) and restart PADOS |
 | `LOCAL_MODEL_MEMORY_LOW` | Close other programs, then retry |
 | `OCR_ENGINE_NOT_INSTALLED`, `OCR_RASTER_ENGINE_NOT_INSTALLED`, `OCR_FAILED` | See "Scans and pictures" |
 

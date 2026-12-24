@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""A small program folder with the real start programs and stand-ins for Python and Node, for tests on Windows."""
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from types import ModuleType
+
+ROOT = Path(__file__).resolve().parents[2]
+INSTALLER = ROOT / "packages" / "installer"
+SOURCE = Path(__file__).parent / "stand_in"
+WINDOWS = Path(os.environ.get("SystemRoot", "C:/Windows"))
+FOLDERS = ("node", "cli", "package", "postgres")
+PYTHON = "package/runtime/python"
+CLEAN = {"SystemRoot": str(WINDOWS), "PATH": str(WINDOWS / "System32"), "TEMP": os.environ.get("TEMP", ""), "TMP": os.environ.get("TMP", "")}
+
+
+def module(name: str) -> ModuleType:
+    folders = [str(INSTALLER), str(INSTALLER / "acceptance")]
+    sys.path[:0] = folders
+    try:
+        return __import__(name)
+    finally:
+        for folder in folders:
+            sys.path.remove(folder)
+
+
+def can_build() -> bool:
+    return sys.platform == "win32" and module("build_postgres").VSWHERE.is_file()
+
+
+def compile_stand_in(target: Path) -> Path:
+    """``program.exe`` and the ``part.dll`` that it needs."""
+    builder, postgres = module("build_launcher"), module("build_postgres")
+    shutil.copytree(SOURCE, target)
+    environment = postgres.compiler_environment(postgres.visual_studio())
+    builder._run(["cl.exe", "/nologo", "/MT", "/O2", "/LD", "part.c"], target, environment)
+    builder._run(["cl.exe", "/nologo", "/MT", "/O2", "/D_CRT_SECURE_NO_WARNINGS", "program.c", "part.lib"], target, environment)
+    return target
+
+
+def make_stage(stage: Path, stand_in: Path, version: str = "1.0.0") -> Path:
+    for name in FOLDERS:
+        (stage / name).mkdir(parents=True)
+        (stage / name / "version.txt").write_text(version, encoding="ascii")
+    python = stage / PYTHON
+    python.mkdir(parents=True)
+    for name in ("python.exe", "pythonw.exe"):
+        shutil.copyfile(stand_in / "program.exe", python / name)
+    shutil.copyfile(stand_in / "program.exe", stage / "node" / "node.exe")
+    for folder in (python, stage / "node"):
+        shutil.copyfile(stand_in / "part.dll", folder / "part.dll")
+    (stage / "cli" / "bin").mkdir()
+    (stage / "cli" / "bin" / "pados.js").write_text("//", encoding="ascii")
+    (stage / "LICENSE").write_text("x", encoding="ascii")
+    module("build_installer").write_icon(stage / "pados.ico")
+    module("build_installer").seal(stage)
+    return stage
+
+
+def run(program: Path, *arguments: str, seconds: float = 60, **more: str) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run([str(program), *arguments], env={**CLEAN, **more}, stdin=subprocess.DEVNULL, capture_output=True,
+                          timeout=seconds, check=False)
