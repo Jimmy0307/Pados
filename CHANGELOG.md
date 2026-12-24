@@ -5,15 +5,18 @@
 ### Accept results with your own key
 
 - **Accept or reject a result in the Control Center** with Windows Hello, a passkey or a USB security key, on **Waiting for
-  me** and on the run. No remote configuration is needed any more. Register a key on **This browser & devices**; it counts
-  after you type a code at a terminal (`pados key confirm`). `pados key list | revoke | reset` manage the keys. See
+  me** and on the run. No remote configuration is needed any more. Register a key on **This browser & devices**; the
+  first one counts after you type a code at a terminal (`pados key confirm`), every later one after you approve it with a key
+  you have. `pados key list | revoke | reset` manage the keys; `reset` revokes all of them. See
   `docs/identity/ACCEPTANCE_KEYS.md`. Tested with a software authenticator only: `NOT_LIVE_VALIDATED` with real devices.
 - `pados remote init | serve | status` set up, start and show the Remote console. This computer only by default; another
-  address needs a private address and https. It accepts the same keys.
+  address needs a private address and https. It accepts the same keys. It does not start while another program answers at
+  `localhost` on its port, and behind https it gives nothing over plain http.
 - **Changed:** `pados up` prints `http://localhost:<port>` instead of `127.0.0.1`, because browsers give no key to a number.
   Both work, but a pairing belongs to one of them: pair again once. The server also listens on `[::1]`.
-- **Changed:** `pados init` asks whether a browser may be paired; Enter means yes. With `--non-interactive` it stays off
-  unless `--browser-pairing` is given.
+- **Changed:** `pados init` asks whether a browser may be paired; Enter means yes. With `--non-interactive` or `--yes` it stays
+  off unless `--browser-pairing` is given.
+- **Changed:** no other page can show the pages of PADOS in a frame.
 - **Changed:** a proof of a key that was revoked in the meantime no longer accepts anything.
 
 ### Development factory, suggested tasks and memories in work

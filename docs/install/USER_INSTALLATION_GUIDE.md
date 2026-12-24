@@ -81,7 +81,7 @@ npm install -g --offline pados-ai-runtime-linux-x64-0.1.0-alpha.1.tgz pados-ai-c
 
 ## Work in the browser and use a local AI model
 
-A browser needs either the control token or a pairing. If you answered no, or used `--non-interactive`, pairing is off:
+A browser needs either the control token or a pairing. If you answered no, or used `--non-interactive` or `--yes`, pairing is off:
 turn it on with `pados init --browser-pairing` (on an existing installation add `--reconfigure` and your other options, or put `PADOS_IDENTITY_SESSIONS_ENABLED=true` in
 `config/pados.env`), then `pados down`, `pados up` and:
 

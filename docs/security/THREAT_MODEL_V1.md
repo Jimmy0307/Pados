@@ -288,8 +288,8 @@ by default, refuses connections inside Python, and on Linux a system-call filter
 ## Accepting results on this computer (2026-12-24)
 
 The Control Center can now accept a result with a security key of the owner. The decision path did not change; new are the
-key registry, the confirmation at a terminal and the page at `http://localhost:<port>`. Attacks, answers and what remains:
-[identity threat model, K1 to K11](../identity/THREAT_MODEL.md#security-keys-2026-12-24).
+key registry, the confirmation at a terminal (first key) or with an active key (every other one), and the page at `http://localhost:<port>`. Attacks, answers and what remains:
+[identity threat model, K1 to K13](../identity/THREAT_MODEL.md#security-keys-2026-12-24).
 
 `pados remote init` listens on this computer only. Another address must be named, must be private, and needs an https
 origin with a host name; a public address or plain http is refused. The file holds the hash of the access code. The console

@@ -68,25 +68,34 @@ are under `tests/identity/`, and E2E steps come from `scripts/dogfood/identity_e
 ## Security keys (2026-12-24)
 
 How they work: [ACCEPTANCE_KEYS.md](ACCEPTANCE_KEYS.md). Tests are in `tests/acceptance_keys/` (`test_keys.py`,
-`test_local_acceptance.py`, `test_remote_console.py`), `tests/integration/test_local_result_acceptance_postgres.py`,
+`test_key_approval.py`, `test_local_acceptance.py`, `test_remote_console.py`), `tests/integration/test_local_result_acceptance_postgres.py`,
 `web/e2e/security-keys.spec.ts` and `scripts/dogfood/accept_e2e.py`.
 
 | # | Attack | What stops it |
 | --- | --- | --- |
 | K1 | A page of another site or another localhost port asks for a decision | `Origin` must be exactly `http://localhost:<port>`, plus CSRF value and `Sec-Fetch-Site`. The signed client data must name the same origin |
-| K2 | Stolen session cookie (cookies are shared between ports) | It cannot accept: that needs the key. It cannot confirm a key and cannot revoke the last one. It can rename keys and revoke all but one |
-| K3 | An agent with a browser session registers its own software key | The key stays `PENDING`. The check code is shown only to the browser that made it, and `pados key confirm` shows name, time and device before it asks |
+| K2 | Stolen session cookie (cookies are shared between ports) | It cannot accept: that needs the key. It cannot confirm a key and cannot revoke the last one. It can register a key that waits beside the person's own one, but no list tells it a code. It can rename keys and revoke all but one |
+| K3 | An agent with a browser session registers its own software key | The key stays `PENDING` and the page shows it as unknown. The first key needs the terminal, which shows actor, name, device and every other waiting key with its time. A later key needs an assertion of an active key |
 | K4 | Replayed or swapped assertion | A challenge belongs to one session and one decision, is used once and expires after 120 s. A sign counter that goes back is refused |
 | K5 | Assertion for another candidate, project or action | The challenge is a hash over the exact binding; the binding is calculated again when the proof is spent |
 | K6 | The result changes between display and signature | The page sends the digest that it showed: `RESULT_CHANGED`. A changed ScopeVersion is refused later by the same recalculation |
-| K7 | Two tabs, or two registrations at once | Each decision has its own challenge, and one result is decided once. One browser has at most one waiting key, the newest; the older code no longer works |
-| K8 | A revoked key | It is not offered, not accepted, and a proof that it gave just before is refused (`APPROVAL_PROOF_KEY_REVOKED`). It cannot be registered again |
+| K7 | Two tabs, or two registrations at once | Each decision has its own challenge, and one result is decided once. No registration replaces a waiting key; at most 5 wait, and both page and terminal say that several do |
+| K8 | A revoked key | It is not offered, not accepted, and a proof that it gave just before is refused (`APPROVAL_PROOF_KEY_REVOKED`): the registry is read again between the check and the decision. It cannot be registered again |
 | K9 | A local program with the control token | The routes refuse the token. The old approval route answers `RESULT_ACCEPTANCE_REQUIRES_STEP_UP`. The token can pair a browser, which leads to K3 |
-| K10 | Edited or replaced key file | Seal and access list are checked at every use: no key counts, `KEY_REGISTRY_TAMPERED` or `IDENTITY_STORE_INSECURE` |
-| K11 | A program listens on `[::1]` with our port and serves a false page as our origin | `pados serve` takes that address itself. If it cannot, all key routes refuse (`LOCALHOST_NAME_NOT_OURS`) |
+| K10 | Edited, replaced or deleted key file | Seal and access list are checked at every use: no key counts, `KEY_REGISTRY_TAMPERED` or `IDENTITY_STORE_INSECURE` |
+| K11 | A program listens on `[::1]` with our port and serves a false page as our origin | `pados serve` takes that address itself. If it cannot, all key routes refuse until the next start (`LOCALHOST_NAME_NOT_OURS`), and the launcher prints the number address. `pados remote serve` does not start (`REMOTE_LOCALHOST_NAME_TAKEN`) |
+| K12 | Another page puts the Control Center in a frame below its own buttons | `frame-ancestors 'none'` and `X-Frame-Options: DENY` on all pages of both servers |
+| K13 | A person opens the private address of the Remote console over plain http and types the access code | The listener answers only what a TLS proxy forwards (`X-Forwarded-Proto: https`); it gives no page. It cannot take back a code that a program already sent |
 
 What remains:
 
+- **The session cookie alone is a full browser session.** Browsers send it to every port of `localhost`, and with it a program
+  gets the CSRF value from `GET /identity/v1/session`; a *page* of another port cannot read that answer. The `__Host-` prefix
+  does not separate ports, and neither does `Path`. A secret that stays in the page would end this, but it would be lost at
+  every reload, and the project keeps nothing in browser storage. So whoever reads the cookie can use the session until it is
+  revoked. It still cannot make a key count and cannot accept a result. A signing key of the browser that no script can
+  export would be the real answer; it is not built.
+- **A page that a foreign program served before PADOS started** may still be open under our origin. Close such pages.
 - **A program that runs as the owner** can read `server.key` and seal its own file, put back an older sealed file, or drive
   a terminal window as if a person typed. It can also ask Windows for a signature under a false origin; Windows Hello then
   still asks the person, who should refuse a prompt that they did not start. PADOS has no boundary against its own account.

@@ -25,7 +25,7 @@ RECEIPT + VALIDATION + CAS = ACCEPTANCE
 | Human presence | `POST /remote/v1/approvals/{ref}/step-up/{challenge_id}/verify` | WebAuthn assertion with user verification -> single-use proof |
 | Approve / reject | `POST /remote/v1/approvals/{ref}/{approve,reject}` | consumed step-up proof -> `control_approvals` decision -> ResultReceipt -> `StateProofService.commit_result` (CAS) |
 | Lineage graph | `GET /remote/v1/jobs/{run_id}/graph` | rebuildable Work Graph projection (never authority) |
-| Device enrolment | `POST /remote/v1/presence/enrollment-options`, `/presence/enrollment-descriptor` | returns a public descriptor and stores the key as waiting; it counts after `pados key confirm` at a terminal of Home Base |
+| Device enrolment | `POST /remote/v1/presence/enrollment-options`, `/presence/enrollment-descriptor` | returns a public descriptor and stores the key as waiting; it counts after `pados key confirm` at a terminal of Home Base (first key) or after the approval with an active key there |
 | Upload | `POST /remote/v1/uploads`, `GET /remote/v1/uploads/{id}` | PADOS staging area (STAGED / QUARANTINED) |
 | Node status | `GET /remote/v1/nodes` | compute-node visibility projection (health only) |
 | Home Base summary | `GET /remote/v1/home-base` | version, network model, guard status |
@@ -45,11 +45,12 @@ pados remote status    # NOT_SET_UP, CONFIGURATION_INVALID, BLOCKED, STOPPED or 
 
 For another device, name a private address of this computer and the https address under which the device opens it:
 `pados remote init --address 100.64.0.10 --origin https://pados.example.com`. PADOS does not provide https itself: your
-overlay network or a reverse proxy does. A public address, `0.0.0.0`, a number as origin and plain http are refused.
+overlay network or a reverse proxy does, and it must set `X-Forwarded-Proto: https`: without it the listener on a private
+address with an https origin answers `HTTPS_REQUIRED` and gives no page. A public address, `0.0.0.0`, a number as origin and plain http are refused.
 
 Run `init` again after you add a project (`--project` limits it, `--new-code` replaces the access code). It keeps the other
 actors and settings of the file. The console runs at `/ui/remote.html` of the listener. Register a key there and confirm it
-with `pados key confirm`: [ACCEPTANCE_KEYS.md](../identity/ACCEPTANCE_KEYS.md).
+with `pados key confirm`, or approve it on Home Base with a key you have: [ACCEPTANCE_KEYS.md](../identity/ACCEPTANCE_KEYS.md).
 
 An installation reads the file from `data/local/remote/remote.json` of the PADOS home. A checkout needs
 `PADOS_REMOTE_CONFIG`. The file can also be written by hand:
@@ -92,7 +93,11 @@ Run the overlay-facing process through the guarded launcher. Only the remote sur
 pados remote serve
 ```
 
-`python -m pados.remote.serve --port 8089` does the same without the pages.
+`python -m pados.remote.serve` does the same without the pages.
+
+For keys at `localhost` the listener also holds `[::1]` and `127.0.0.1` on its port. It does not start when another program is
+there (`REMOTE_LOCALHOST_NAME_TAKEN`) or on another port than the configured one (`REMOTE_PORT_DIFFERS`). Decisions with a key
+work at the port of the listener only, not at `/ui/remote.html` of the Control Center.
 
 The launcher loads `PADOS_REMOTE_CONFIG` and runs the deployment guard. It then creates the one
 listening socket itself, bound to exactly `bind_host` (a literal loopback or private-overlay IP,
