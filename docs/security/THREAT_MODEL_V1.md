@@ -240,7 +240,9 @@ credentials, the run's records, and the claim that what was checked and reviewed
 | A check leaves something for the next | New export, new temporary directory, new container profile | `test_second_2_*`, `test_high_3_*` |
 | Processes outlive a check or exhaust the computer | Job Object; cgroup and PID namespace | `test_no_process_outlives_its_check`, `test_memory_and_processes_are_bounded_for_the_whole_tree` |
 | A check rewrites the sources it tests | Every file of the candidate is compared after the check | `test_a_check_that_changes_the_sources_it_tests_does_not_pass` |
-| A check uses pipes, COM, devices, the registry or other processes | AppContainer | `test_windows_boundary.py` |
+| A check uses pipes, COM, devices or other processes, or writes to the registry | AppContainer | `test_windows_boundary.py` |
+| A check looks at the screen, the windows or the clipboard | A window station of its own and the limits of the Job Object (Windows, 2026-12-25; before, a check could copy the screen) | `test_a_check_sees_no_screen_no_window_and_no_clipboard_and_finds_no_way_back` |
+| A check reads the user's part of the registry, environment variables of the account included | **Not stopped on Windows** (see the document workers below). A check has no network; what it prints is evidence of the run and goes to the agents when the check fails | OPEN (medium) |
 | An agent program's child leaves its process group | Job Object; on Linux all descendants are adopted and ended | `test_a_program_that_leaves_its_process_group_still_ends_with_the_call` |
 | Another repository or program than the approved one | Only the top directory of a repository; program paths are part of the approval | `test_a_directory_inside_another_repository_is_refused`, `test_the_approval_names_the_programs_and_a_run_uses_no_other` |
 | An agent approves its own work | The other provider reviews; HIGH risk and every plan need a person at a console | `test_dev_factory.py` |
@@ -326,14 +328,24 @@ of the development factory, moved to `pados.execution.app_container`.
 | read or list the user's files, PADOS's records, another document | the access lists: a container opens only what names it | same |
 | write to the user's files or to its own program | the same; the program copies are read-only for containers | same |
 | start a program | one process in the Job Object | same |
-| leave something for the next document | each run has a container of its own, deleted with its folder | same |
+| see the screen, the windows or the clipboard | a window station of its own without a screen, whose clipboard is empty, and the limits of the Job Object; the station of the person refuses it (2026-12-25) | `tests/unit/test_contained_screen.py`, with a control |
+| fill the disk | the run ends above 256 MB of written data or 2000 files, checked four times a second (2026-12-25) | same |
+| leave something for the next document | each run has a container of its own, deleted with its folder; what a killed PADOS left goes at its next start | same |
 
 - A container cannot read a Python or Tesseract in a user profile. PADOS copies the program files once to `cache/contained` in
   its home, or in the checkout when it runs from its source (about 70 MB for Python, plus Tesseract and the chosen languages). Every container of this user's computer can read
   them; they hold no user data. An update makes a new copy, and a copy that no running PADOS
   uses is then removed.
+- The copy holds the SHA-256 of its files. PADOS checks them once in each start, and again when a program of the copy does not
+  start; a damaged copy is made again.
 - Where Windows makes no container, or the copy cannot be made, **no document is read**. The import says so. There is no way to
   go on without the container. An elevated PADOS starts no reader, as before.
+- **The worker can read the user's part of the registry** (`HKEY_CURRENT_USER`), except keys that a program closed: the
+  environment variables of the account (`HKEY_CURRENT_USER\Environment`, where some people keep access keys), and settings and names of installed
+  programs. Windows opens these keys to every container. Its stricter kind of container needs the right to read exactly these keys
+  before Python starts in it, so it closes nothing here (tried 2026-12-25). The worker has no network, so what it reads can leave only inside the
+  text that it answers, which is then stored as text of that document. Keep no secret in the environment variables of the account. Status: OPEN (low).
+  It can write nothing there.
 - What the worker can still do: use its memory, time and processor share, write into the folder of its own container during the
   run, and answer wrong text. Its answer is checked data, never an instruction.
 - Not in a container: an OCR engine binding that an operator configures in code (it may need its own files or a GPU), MCP
@@ -342,10 +354,11 @@ of the development factory, moved to `pados.execution.app_container`.
   the network and the file system. Status: OPEN (medium) for Linux.
 
 **The model of search by meaning runs in a worker (2026-12-24, DI-1).** Before, it ran inside the server. It gets the pinned model
-files and texts, and an environment without the user's settings. The kernel limits its memory, a text without an answer within
+files and texts, and an environment without the user's settings. On Windows it is not in a container: it could read what the user can read, the registry and the screen included. The kernel limits its memory, a text without an answer within
 60 seconds ends it (a start has up to 10 minutes), and it ends with PADOS. It answers one request at a time by number; any other line ends it, and PADOS waits for
 no pipe that it holds. It starts again with the next text, but after three failures within ten minutes search
-goes on by words for a while. On Linux a system-call filter denies new sockets and new processes. On Windows connections are refused only inside
+goes on by words for a while. Passages have a count of their own, and a text that ends the worker twice is skipped from then on, so a
+hostile document does not take the search by meaning from the others. On Linux a system-call filter denies new sockets and new processes. On Windows connections are refused only inside
 Python, and it can read what the user can read: native code of ONNX Runtime that a text takes over could still connect.
 Status: OPEN (medium) for Windows. An AppContainer is possible with the same code but needs readable copies of the engine and of
 the model (some 0.4 GB), and long-lived processes in it are not tested.

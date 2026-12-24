@@ -2,8 +2,9 @@
 """Windows container profiles that an interrupted run left behind.
 
 Whoever makes a profile deletes it at the end: a sandbox of the development factory, a document worker. A process that was
-killed can not, so the next one removes what is left: only profiles named by the pattern of PADOS, only when no process holds
-the name, and only after a day, because an older PADOS that runs beside this one does not hold it.
+killed can not, so the next one removes what is left: only profiles named by the pattern of PADOS and only when no process
+holds the name. That of a document worker goes at once, because it may hold text of the document. The others stay a day,
+because an older PADOS that runs beside this one does not hold them.
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ from typing import Any
 from pados.execution.windows_job import ContainmentError
 
 OWN = re.compile(r"pados\.(?:check\.[0-9a-f]{16}|factory\.[0-9]{8}-[0-9a-f]{8}|test\.[0-9a-f]{12}|document\.[0-9a-f]{16})")
+DOCUMENT = "pados.document."  # every version of PADOS that makes these holds them
 MIN_AGE = 24 * 3600.0
 _MAPPINGS = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppContainer\Mappings"
 _SYNCHRONIZE = 0x00100000
@@ -93,7 +95,7 @@ def clear(unregister: Callable[[str], None], *, min_age: float = MIN_AGE,
     """Removes what is left and names it. One that Windows does not give up stays for the next time."""
     gone: list[str] = []
     for name in registered():
-        if _age(name) < min_age or in_use(name):
+        if (not name.startswith(DOCUMENT) and _age(name) < min_age) or in_use(name):
             continue
         try:
             unregister(name)

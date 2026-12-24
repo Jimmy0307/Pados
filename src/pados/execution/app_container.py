@@ -28,6 +28,7 @@ from typing import IO, Any, Final
 from uuid import uuid4
 
 from pados.execution import container_leftovers
+from pados.execution.private_desktop import private_desktop
 from pados.execution.windows_job import _TOKEN_QUERY, ContainedChild, ContainmentError, Launch, _kernel32, _library, _Token, interpreter_command
 
 ALL_CONTAINERS: Final = "S-1-15-2-1"
@@ -195,8 +196,8 @@ class ContainedProcess:
         return code
 
 
-def _launch(sid: ContainerSid, argv: Sequence[str], env: Mapping[str, str]) -> ContainedChild | None:
-    """Suspended, with three pipes. The caller adds the job before the first instruction.
+def _launch(sid: ContainerSid, argv: Sequence[str], env: Mapping[str, str], job: int) -> ContainedChild | None:
+    """In the job from its creation, suspended, with three pipes.
 
     Windows starts no container process without ``LOCALAPPDATA`` and replaces it, and the temporary folder, by folders of
     this container alone. Tesseract needs one: its library writes a JPEG to a file before it reads it. They are deleted
@@ -214,7 +215,7 @@ def _launch(sid: ContainerSid, argv: Sequence[str], env: Mapping[str, str]) -> C
         handles = [msvcrt.get_osfhandle(end) for end in theirs]
         for handle in handles:
             os.set_handle_inheritable(handle, True)
-        made = start(api, sid, None, argv, Path(argv[0]).parent, {**env, "SYSTEMROOT": root, "LOCALAPPDATA": os.environ.get("LOCALAPPDATA", root)},
+        made = start(api, sid, job, argv, Path(argv[0]).parent, {**env, "SYSTEMROOT": root, "LOCALAPPDATA": os.environ.get("LOCALAPPDATA", root)},
                      StandardHandles(*handles), flags=_SUSPENDED)
     except (ContainmentError, OSError):
         for end in ours:
@@ -235,26 +236,41 @@ def _launch(sid: ContainerSid, argv: Sequence[str], env: Mapping[str, str]) -> C
         raise
 
 
+def _own_folder(sid: ContainerSid) -> Path:
+    """The folder that Windows made for the container: the only place it may write to."""
+    ask = _library("userenv").GetAppContainerFolderPath
+    ask.restype, ask.argtypes = ctypes.c_long, [ctypes.c_wchar_p, ctypes.c_void_p]
+    found = ctypes.c_wchar_p()
+    if ask(sid.text(), ctypes.byref(found)) != 0 or found.value is None:
+        raise ContainmentError(CONTAINER_UNAVAILABLE)
+    folder = Path(found.value)
+    free = _library("ole32").CoTaskMemFree
+    free.restype, free.argtypes = None, [ctypes.c_void_p]
+    free(found)
+    return folder
+
+
 @contextmanager
 def one_run() -> Iterator[Launch]:
     """A container for one run, with a profile of its own, so that nothing stays from one document to the next."""
     name = f"pados.document.{uuid4().hex[:16]}"
-    register(name, "PADOS document worker")
-    try:
-        with ContainerSid(name) as sid:
-            yield lambda argv, env: _launch(sid, argv, env)
-    finally:
+    with container_leftovers.held(name):  # before it exists, so that no other process takes it for a leftover
+        register(name, "PADOS document worker")
         try:
-            unregister(name)
-        except ContainmentError:  # it stays for ``container_leftovers``
-            pass
+            with ContainerSid(name) as sid:
+                yield Launch(lambda argv, env, job: _launch(sid, argv, env, job), _own_folder(sid))
+        finally:
+            try:
+                unregister(name)
+            except ContainmentError:  # it stays for ``container_leftovers``
+                pass
 
 
 _CLEARED = threading.Event()
 
 
-def _clear_leftovers() -> None:
-    """Once in each process: remove what a killed one left more than a day ago."""
+def clear_leftovers() -> None:
+    """Once in each process: remove what a killed one left."""
     if not _CLEARED.is_set():
         _CLEARED.set()
         container_leftovers.clear(unregister)
@@ -271,23 +287,22 @@ def boundary(argv: Sequence[str], env: Mapping[str, str], *, interpreter: bool,
     from pados.execution.contained_program import python
 
     command = [str(python()), *argv[1:]] if interpreter else list(argv)
-    _clear_leftovers()
+    clear_leftovers()
     with one_run() as launch:
         yield command, dict(env), launch
 
 
 def start(api: Any, sid: ContainerSid, job: int | None, argv: Sequence[str], folder: Path, env: Mapping[str, str],
           handles: StandardHandles, *, flags: int = 0) -> StartedProcess:
-    """Create the process already inside the container and the job, with only its three standard handles. Without a job
-    it must be suspended, and the caller puts it into one before it runs."""
-    if job is None and not flags & _SUSPENDED:
+    """Create the process already inside the container and the job, with only its three standard handles and on a
+    desktop that is not the person's."""
+    if not job:
         raise ContainmentError(START_FAILED)
     capabilities = _Capabilities(sid.pointer, None, 0, 0)
     passed = sorted({handles.stdin, handles.stdout, handles.stderr})
     inherited = (ctypes.c_void_p * len(passed))(*passed)
-    wanted: list[tuple[int, Any]] = [(_ATTRIBUTE_HANDLES, inherited), (_ATTRIBUTE_CONTAINER, capabilities)]
-    if job is not None:
-        wanted.append((_ATTRIBUTE_JOB, (ctypes.c_void_p * 1)(job)))
+    wanted: list[tuple[int, Any]] = [(_ATTRIBUTE_HANDLES, inherited), (_ATTRIBUTE_CONTAINER, capabilities),
+                                     (_ATTRIBUTE_JOB, (ctypes.c_void_p * 1)(job))]
     size = ctypes.c_size_t()
     api.InitializeProcThreadAttributeList(None, 3, 0, ctypes.byref(size))
     attributes = ctypes.create_string_buffer(size.value)
@@ -298,7 +313,7 @@ def start(api: Any, sid: ContainerSid, job: int | None, argv: Sequence[str], fol
             if not api.UpdateProcThreadAttribute(attributes, 0, kind, ctypes.byref(value), ctypes.sizeof(value), None, None):
                 raise ContainmentError(START_FAILED)
         startup = _Startup(cb=ctypes.sizeof(_Startup), flags=_USE_STANDARD_HANDLES, stdin=handles.stdin, stdout=handles.stdout,
-                           stderr=handles.stderr, attributes=ctypes.addressof(attributes))
+                           stderr=handles.stderr, attributes=ctypes.addressof(attributes), desktop=private_desktop())
         block = ctypes.create_unicode_buffer("\0".join(f"{key}={env[key]}" for key in sorted(env, key=str.upper)) + "\0")
         line = ctypes.create_unicode_buffer(subprocess.list2cmdline(argv))
         made = StartedProcess()

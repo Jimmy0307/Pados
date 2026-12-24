@@ -134,10 +134,13 @@ with Chinese on Windows, it is NOT_LIVE_VALIDATED.**
 
 ### Who reads a document
 
-Every document is read by a process of its own with limits of memory and time. On Windows it also has no network and cannot open
-your files: PADOS gives it the document and nothing else. For that PADOS copies its own Python, and Tesseract if you use it, to
+Every document is read by a process of its own with limits of memory and time. On Windows it also has no network, cannot open
+your files and sees neither your screen nor your clipboard. It can still read settings that Windows opens to every program in such a container: the
+environment variables of your account and settings of programs in the registry. So keep no password or access key in an
+environment variable of your account. For this protection PADOS copies its own Python, and Tesseract if you use it, to
 `cache/contained` in its home, or in `runtime/local` when it runs from its source (some 70 MB each); the first import after an installation or an update therefore takes a few seconds
-longer. If Windows does not allow this protection, PADOS reads no document and the import says so. On Linux the process has the
+longer. If Windows does not allow this protection, PADOS reads no document and the import says so. If this stays after a restart, close PADOS and
+delete that folder; PADOS makes it again. On Linux the process has the
 limits, but no separation from the network and from your files.
 
 ## Who sees what

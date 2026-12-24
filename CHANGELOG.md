@@ -66,12 +66,14 @@
 
 - **Windows: documents are read without a network and without access to your files.** The readers of all formats, the page
   renderer and Tesseract run in an AppContainer. Without it nothing is read, and the import says so. The first import after an
-  installation takes some seconds longer, because PADOS copies its program files to `cache/contained`.
+  installation takes some seconds longer, because PADOS copies its program files to `cache/contained`. A damaged copy is made again.
+  The readers, and the checks of the development factory, see neither your screen nor your windows or clipboard. They can still read the
+  environment variables of your account and settings of programs in the registry: keep no access key there.
 - **The model of search by meaning runs in a process of its own.** A crash, a hang or too much memory no longer touches the server;
-  search then uses words and the page says why. The process ends after five minutes without a search and gives back about 1 GB.
+  search then uses words and the page says why. A text that ends it again and again is left out, and the import says so. The process ends after five minutes without a search and gives back about 1 GB.
   The vectors are the same, so nothing has to be indexed again.
 - **Linux: nothing goes on without PADOS.** A check in the sandbox, a document reader or Tesseract used to run on when PADOS was
-  killed from outside. Now it ends at once, and systemd ends a check soon after its time limit in any case.
+  killed from outside. Now it ends with PADOS, and systemd ends a check soon after its time limit in any case.
 - Tesseract reads JPEG pictures on Windows. Before, each of them was refused with `OCR_FAILED`.
 - Tesseract works on Windows when PADOS or its languages lie in a folder with a Chinese name.
 
