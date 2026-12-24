@@ -2,12 +2,12 @@
 """Where the log settings lead: the directory, the limits, and what is in the directory now."""
 from __future__ import annotations
 
-import os
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
 
 from pados.config import Settings, artifact_root
+from pados.install.home import installed_home
 from pados.operability.logfiles import LogPolicy, Segment, SegmentWriter, captured_output, segments
 
 # Files that earlier versions and the launchers wrote. They are listed and can be removed by a confirmed cleanup
@@ -25,9 +25,9 @@ class LogStatus:
 
 def log_policy(settings: Settings) -> LogPolicy:
     """The configured directory, else the ``logs`` directory of the installation, else ``runtime/logs``."""
-    home = os.environ.get("PADOS_HOME", "").strip()
+    home = installed_home()
     directory = (Path(settings.log_dir).expanduser() if settings.log_dir else
-                 Path(home) / "logs" if home else artifact_root(settings).parent / "logs")
+                 home / "logs" if home is not None else artifact_root(settings).parent / "logs")
     return LogPolicy(directory.resolve(), settings.log_max_bytes, settings.log_files)
 
 

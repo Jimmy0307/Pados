@@ -17,6 +17,7 @@ These are commands of the Python `pados` program (`.venv\Scripts\pados.exe` in a
 `plan_id` you reviewed. It covers the configuration and the set of programs, so a changed plan needs a new review.
 `--probe-only` measures one generation and restores; `--evaluate FILE` also runs the 22 fixed quality tasks.
 Without `--config` the commands read `<PADOS_HOME>/exclusive-inference/config.json`, the file that the web page checks.
+PADOS started from its source uses `runtime/local/exclusive-inference/` of its own folder instead of `<PADOS_HOME>/exclusive-inference/`.
 
 ```json
 {

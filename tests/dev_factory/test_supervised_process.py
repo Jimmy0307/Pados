@@ -56,7 +56,6 @@ def servers() -> Iterator[list[FactorySupervisor]]:
 def fakes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     folder = install_fakes(tmp_path / "programs")
     monkeypatch.setenv("PATH", os.pathsep.join([str(folder), os.environ["PATH"]]))
-    monkeypatch.setenv("PADOS_HOME", str(tmp_path / "home"))
     monkeypatch.setattr(supervisor, "PROGRAM", (str(Path(__file__).with_name("supervised_without_database.py")),))
     return folder
 

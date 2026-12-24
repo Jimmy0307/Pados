@@ -176,7 +176,8 @@ def commands(ctx: identity.Context, project_id: str) -> None:
 
 
 def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[str, str]) -> None:
-    env.update({"PADOS_HOME": str(root / "home"), "PADOS_PROJECT_CHECKS": str(root / "runtime" / "local" / "project-checks.json"),
+    env.update({"PADOS_PROVIDERS_SETUP": str(root / "runtime" / "local" / "providers.json"),  # what a checkout writes stays in this run
+                "PADOS_HOME": str(root / "home"), "PADOS_PROJECT_CHECKS": str(root / "runtime" / "local" / "project-checks.json"),
                 "PADOS_EXTENSIONS_DIR": str(root / "runtime" / "local" / "extensions")})
     control_value = (root / "runtime" / "local" / "control.token").read_text(encoding="utf-8").strip()
     ctx = identity.Context(run, env, root, identity.Http(args.api_port), args.api_port, f"http://127.0.0.1:{args.web_port}", control_value)

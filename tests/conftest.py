@@ -41,6 +41,19 @@ def no_key_store(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(key_store, "backend", _closed)
 
 
+@pytest.fixture(scope="session")
+def _checkout_of_the_tests(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("checkout")
+
+
+@pytest.fixture(autouse=True)
+def own_checkout(_checkout_of_the_tests: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """What a command of a checkout writes beside its source never lands in the source these tests run from."""
+    from pados.install import home
+
+    monkeypatch.setattr(home, "checkout_root", lambda: _checkout_of_the_tests)
+
+
 @pytest.fixture(scope="session", autouse=True)
 def tracked_evidence_is_not_mutated():
     before = tracked_evidence_digests()

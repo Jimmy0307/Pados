@@ -9,7 +9,7 @@
   the files of the last commit, without a network. The approval shows the exact command and the commit; when either changed
   afterwards, the step is refused. Without a working sandbox nothing runs and the reason is shown.
 - **Keys of cloud models in the key store of the operating system** (Windows Credential Manager, or the Secret Service of a Linux desktop): `pados provider-key set NAME --for ADDRESS`, `rotate`, `list`, `delete`.
-  A saved key goes only to the address it was saved for. The key is typed
+  A saved key goes only to the address it was saved for; the secret of a sign-in service (`--issuer`) only to that whole issuer. The key is typed
   at the terminal, is not shown, and is in no file, page, log, backup or export. A provider still names its key; an environment
   variable with that name comes first. A Linux server without a desktop has no such
   store: the commands refuse, nothing is written into a file, and the environment variable is the way. Each installation has its own entries.
@@ -22,7 +22,11 @@
 - The settings `PADOS_EMBED_PROVIDER` and `PADOS_EMBED_MODEL` are gone: they were shown and changed nothing. PADOS now shows the
   installed model of the search by meaning. A line with the old names in a configuration file is ignored.
 - `pados storage delete-records REJECTED_ARTIFACT_PAYLOAD` deletes the stored content of results that failed or had the wrong form, after
-  the retention window. The record of the result and a tombstone stay.
+  the retention window. The record of the result and a tombstone stay. It refuses while work is running, and sets the files aside first: a new
+  result that uses the same content gets its file back.
+- **Changed for PADOS started from its source:** runs of the development factory, the record and configuration of the exclusive model session, working
+  copies of project checks, logs and backups are in `runtime` of its own folder, not in the folder of an installed PADOS. End an exclusive session before you update. To keep earlier
+  runs, move `factory` and `exclusive-inference` from the installed folder to `runtime/local`. An installation changes nothing.
 - `pados storage records` and `pados storage delete-records KIND`: old records of the connection history, of the last checks of compute
   nodes and of Herdr can be deleted after their retention window, with a preview and the typed name. Each deletion is recorded in a file
   that no command deletes, before it happens; a file that PADOS did not write is refused. Evidence, receipts, approvals and

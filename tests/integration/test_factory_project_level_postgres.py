@@ -100,7 +100,6 @@ def test_the_process_of_the_server_reads_the_servers_database(session: Session, 
     made.start(approved, approved_digest=approved.digest, approved_by="test", project_id=project)
     assert made.journal.state()["projects"] == {project: str(tmp_path / "repo")}
     set_to(session, project, **change)
-    monkeypatch.setenv("PADOS_HOME", str(home))
     monkeypatch.setenv("PADOS_DB_NAME", "no_such_database")
     process = supervisor.spawn(made.journal.directory, settings)
     process.wait(120)

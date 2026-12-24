@@ -26,6 +26,7 @@ __all__ = ["config"]
 @pytest.fixture
 def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> StateStore:
     monkeypatch.setenv("PADOS_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("PADOS_CONFIG_FILE", str(tmp_path / "home" / "pados.env"))
     return live.session_store()
 
 

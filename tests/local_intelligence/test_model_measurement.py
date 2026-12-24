@@ -61,6 +61,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Set
     models = tmp_path / "models"
     digest = store_with(models, "qwen3:8b")
     monkeypatch.setenv("PADOS_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("PADOS_CONFIG_FILE", str(tmp_path / "home" / "pados.env"))
     monkeypatch.setattr(measurement, "ResourceSampler", QuietSampler)
     with FakeOllama(present=True, digest_hex=digest) as runtime:
         settings = Settings(_env_file=None, PADOS_MODEL_CATALOG=str(tmp_path / "local" / "catalog.json"),
