@@ -148,6 +148,21 @@ describe("remote console", () => {
     for (const shown of ["結果已接受", "撰寫報告", "檔名留在家中的電腦"]) expect(chinese).toContain(shown);
   });
 
+  it("says of a project whose level keeps its texts at home that they stay there, and shows no empty line for them", () => {
+    const names = { "proj-a": null, "proj-abcdefgh": "Open work" };
+    const closed: RemoteTaskProjection = { ...accepted, original_intent: null, artifacts: [{ name: null, sha256: "b".repeat(64) }],
+      assignments: [{ ...accepted.assignments[0], step: null }], more_not_listed: true };
+    const map = { projection: { ...workMap, project_names: names, tasks: [closed] }, selectedId: "task-2", onSelect: () => undefined };
+    const html = renderEn(createElement(WorkMapView, map));
+    for (const words of ["Words kept at the home computer", "Project proj-a… (name kept at the home computer)", "Not all listed"]) expect(html).toContain(words);
+    expect(renderToStaticMarkup(createElement(WorkMapView, map))).toContain("文字留在家中的電腦");
+    const jobs = renderEn(createElement(JobsView, { view: { ...view, project_names: names, running: [{ ...running, goal: null }] } }));
+    expect(jobs).toContain("Title kept at the home computer");
+    expect(jobs).toContain("name kept at the home computer");
+    expect(renderEn(createElement(TaskAssignmentView, { tasks: [closed], projects: ["proj-a"], names, onCreate: async () => true }))).toContain("Words kept at the home computer");
+    expect(renderEn(createElement(WorkMapView, { ...map, projection: { ...map.projection, tasks: [accepted] } }))).not.toContain("Not all listed");
+  });
+
   it("offers intent, project, priority, and optional deadline in task creation, and says it arrives as a draft", () => {
     const html = renderEn(createElement(TaskAssignmentView, { tasks: workMap.tasks, projects: workMap.projects, names: workMap.project_names, onCreate: async () => true }));
     for (const shown of ["What should be done?", "Project", "Priority", "Deadline", "Library work", "arrives as a draft"]) expect(html).toContain(shown);

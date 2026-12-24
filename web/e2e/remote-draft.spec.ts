@@ -7,7 +7,7 @@ import { answerWork, requestId, requestRun } from "./work-fixtures";
 const projectId = "11111111-1111-4111-8111-111111111111";
 const draftId = "88888888-0000-4000-8000-000000000008";
 type Row = Record<string, unknown>;
-const remote = { priority: "HIGH", deadline: "2026-12-30T09:00:00Z", attachments: 0, continued_by: null as string | null, dismissed: false };
+const remote = { written_by: "owner-phone", priority: "HIGH", deadline: "2026-12-30T09:00:00Z", attachments: 0, continued_by: null as string | null, dismissed: false };
 
 async function open(page: Page, writes: Request[], change: Row = {}): Promise<void> {
   let draft: Row = requestRun({ id: draftId, project_id: projectId, title: "Check the manual", text: "Check the links in the manual", state: "DRAFT", step: null, approval: null, remote, draft_id: null, ...change });
@@ -16,7 +16,7 @@ async function open(page: Page, writes: Request[], change: Row = {}): Promise<vo
   await page.route("**/api/mission-control", (route) => route.fulfill({ json: { projects: [], system_health: { checks: [], state: "ready" } } }));
   await page.route(/\/control\//, (route) => route.fulfill({ json: {} }));
   await page.route("**/control/decisions*", (route) => route.fulfill({ json: { truncated: false, items: draft.state === "DRAFT" ? [{ id: `draft:${draftId}`, kind: "DRAFT", where: "REQUEST_PAGE", project_id: projectId,
-    project_name: "Synthetic", goal_id: null, approval_id: null, request_id: draftId, created_at: "2026-12-24T01:00:00Z", title: "Check the manual", evidence: { request_text: "Check the links in the manual", priority: "HIGH", deadline: null } }] : [] } }));
+    project_name: "Synthetic", goal_id: null, approval_id: null, request_id: draftId, created_at: "2026-12-24T01:00:00Z", title: "Check the manual", evidence: { request_text: "Check the links in the manual", written_by: "owner-phone", priority: "HIGH", deadline: null } }] : [] } }));
   await answerWork(page, projectId, writes, (route) => { draft = { ...draft, remote: { ...remote, continued_by: requestId } }; return route.fulfill({ json: { run: requestRun({ project_id: projectId, draft_id: draftId }) } }); });
   await page.route(`**/control/work-requests/${requestId}/run`, (route) => route.fulfill({ json: { run: requestRun({ project_id: projectId, draft_id: draftId }) } }));
   await page.route(`**/control/work-requests/${draftId}/**`, (route) => {
@@ -28,6 +28,7 @@ async function open(page: Page, writes: Request[], change: Row = {}): Promise<vo
   await page.locator("input[name=control-token]").fill("synthetic-control-value");
   await page.getByRole("button", { name: "使用 token" }).click();
   await page.goto("/operator.html#/decisions");
+  await expect(page.getByTestId("decision").getByTestId("phone-quote")).toContainText("由 owner-phone 在手機上撰寫，PADOS 未經查核。");
   await page.getByTestId("decision").filter({ hasText: "手機送來的任務" }).getByRole("button", { name: "選擇工作類型" }).click();
 }
 
@@ -37,6 +38,8 @@ test("a task from the phone gets its kind of work and becomes a request with its
   await open(page, writes);
   await expect(page.getByTestId("remote-draft")).toContainText("這是草稿");
   await expect(page.getByTestId("remote-draft")).toContainText("高");
+  await expect(page.getByTestId("phone-quote").locator("blockquote")).toHaveText("Check the links in the manual");
+  await expect(page.getByTestId("phone-quote")).toContainText("由 owner-phone 在手機上撰寫");
   await expect(page.getByRole("button", { name: "核准", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "選擇工作類型" }).click();
   const form = page.getByRole("form");

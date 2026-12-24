@@ -10,7 +10,7 @@
 | `project_id` | client | must be in the actor's allowlist |
 | `actor_id`, `session_id` | **server** (authenticated request) | forbidden in payload |
 | `intent_type` | client | `START_TASK`, `UPLOAD_AND_INGEST`, `QUERY_STATUS`, `APPROVE`, `REJECT`, `PAUSE`, `RESUME`, `CANCEL` |
-| `human_message` | client | at most 2,000 characters; required for `START_TASK` |
+| `human_message` | client | at most 2,000 characters; required for `START_TASK`. Control and invisible format characters are removed; a NUL or half a character is refused with `HUMAN_MESSAGE_INVALID` |
 | `attachment_refs` | client | `staged:<id>` references only (at most 16); the files must be STAGED and bound to the same project |
 | `requested_capability` | client | optional identifier |
 | `target_run_id` | client | required for approve/reject/pause/resume/cancel |
@@ -32,7 +32,8 @@
 
 * `START_TASK` names no kind of work, so it arrives as a draft. A person at the Home Base chooses the kind and its
   inputs; that makes a new request with its own approval. The sent request is never changed, and no Remote route
-  completes, approves or starts it.
+  completes, approves or starts it. More than 20 open drafts of one actor in one project are refused with
+  `TOO_MANY_OPEN_DRAFTS`; the same `intent_id` can be sent again later.
 * `PAUSE` and `CANCEL` act on the task loops of the actor's projects and need `may_control_jobs`. `RESUME` stays in the
   protocol, but no task loop accepts it: a stopped run is continued at the Home Base.
 

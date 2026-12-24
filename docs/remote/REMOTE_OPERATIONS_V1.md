@@ -60,7 +60,9 @@ Remote mode is off unless `PADOS_REMOTE_CONFIG` points to a JSON file:
 ```
 
 `project_workspaces` is optional: a project made in the Control Center is read from its registered folder. An entry here
-goes first. `may_control_jobs` lets the actor pause and cancel the runs of its projects.
+goes first. **The `projects` list of an actor is the only opt-in for tasks from the phone:** every project named there accepts
+them, so list only those the phone needs. The configuration is read when the server starts; restart it after a change.
+`may_control_jobs` lets the actor pause and cancel the runs of its projects.
 
 `presence` names the WebAuthn relying party (RP ID and the exact origins the browser may present).
 Without it, every approval and rejection fails closed (`APPROVAL_PRESENCE_NOT_CONFIGURED`).
@@ -196,8 +198,17 @@ One request at a time can continue a draft. Another is allowed only after the fi
 failed for good. Attachments are counted on the draft but are not inputs: import the file and choose it.
 
 The task view shows only stored values: `stage`, the kind of work, jobs with worker and times, file names with SHA-256, and
-receipt ids. Something that is not recorded has no line. For a project above INTERNAL, the words, step titles and file names
-stay at the home computer and the console says so. File contents, paths, commands and prompts are never sent.
+receipt ids. Something that is not recorded has no line, and a list that is cut says so. File contents, paths, commands and
+prompts are never sent.
+
+For a project above INTERNAL every text stays at the home computer and the console says so: the name of the project, the words
+that were sent, titles, file names and notifications. The level of the project now counts, and also the level it had when the
+work was made. Ids, states, times and digests stay visible.
+
+An actor can have 20 open drafts in a project. The next one is refused with `TOO_MANY_OPEN_DRAFTS` until a draft was completed or
+put aside. The Control Center shows the words as a quote "written on the phone by <actor>", and the approval repeats that note.
+
+Cancel also ends a step that is running. A pause waits for the step up to four seconds and then answers `JOB_BUSY`.
 
 ## When an answer is lost
 

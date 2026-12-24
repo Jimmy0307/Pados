@@ -27,6 +27,7 @@ from pados.control import work_request_capture
 from pados.control.product_errors import require_uuid
 from pados.control.schemas import WorkRequestCreate
 from pados.loop import service as loop_service
+from pados.remote.phone_text import one_line
 from pados.work_kinds import inputs, registry
 from pados.work_kinds.contract import Runs
 from pados.work_management import launch, remote_drafts
@@ -144,7 +145,7 @@ def _remote(session: Session, row: Mapping[str, Any]) -> tuple[str | None, dict[
     if intent is None:
         return None, None
     child = remote_drafts.newest(session, str(row["project_id"]), str(row["id"]))
-    return str(intent.get("human_message") or ""), remote_drafts.view(intent, row, child["id"] if child else None)
+    return remote_drafts.words_of(intent), remote_drafts.view(intent, row, child["id"] if child else None)
 
 
 def view(session: Session, request_id: str) -> dict[str, Any]:
@@ -153,7 +154,8 @@ def view(session: Session, request_id: str) -> dict[str, Any]:
     words, remote = _remote(session, row)
     kind = registry.work_kind(step["work_kind"]) if step else None
     return {
-        "id": row["id"], "project_id": row["project_id"], "project_name": row["project_name"], "title": row["title"],
+        "id": row["id"], "project_id": row["project_id"], "project_name": row["project_name"],
+        "title": row["title"] if remote is None else one_line(str(row["title"])),
         "text": _parsed(row).get("request_text") if remote is None else words, "created_at": row["created_at"],
         "state": _state(step, approval, loop, remote), "remote": remote,
         "draft_id": remote_drafts.draft_of(str(row["idempotency_key"])),
@@ -174,9 +176,23 @@ def _summary(step: Mapping[str, Any]) -> str:
 
 
 def _approve_request(session: Session, row: Mapping[str, Any], step: Mapping[str, Any], key: str, note: str = "") -> None:
+    draft_id = remote_drafts.draft_of(str(row["idempotency_key"]))
+    phone = remote_drafts.note_of(_read(session, draft_id)) if draft_id else ""
     control_service.create_approval(session, {
-        "project_id": row["project_id"], "proposal_summary": "\n".join(filter(None, (note, _summary(step)))),
+        "project_id": row["project_id"], "proposal_summary": "\n".join(filter(None, (note, _summary(step), phone))),
         "proposal_hash": None, "idempotency_key": key, "subject": launch.subject(str(row["project_id"]), str(row["id"]), [step])})
+
+
+def _lock_current(session: Session, request_id: str) -> dict[str, Any]:
+    """The locked request. One that completes a draft is refused when a later one took its place; the draft is locked
+    first, in the order of ``ask``, so the two can not pass each other."""
+    draft_id = remote_drafts.draft_of(str(_read(session, request_id)["idempotency_key"]))
+    if draft_id:
+        draft = _read(session, draft_id, lock=True)
+        newest = remote_drafts.newest(session, draft["project_id"], draft["id"])
+        if newest is not None and newest["id"] != str(request_id):
+            raise WorkRefused("REQUEST_SUPERSEDED", detail=str(newest["id"]))
+    return _read(session, request_id, lock=True)
 
 
 def _origin(session: Session, project_id: str, payload: WorkAsk) -> remote_drafts.Origin:
@@ -238,7 +254,7 @@ def _again(session: Session, row: Mapping[str, Any], state: str) -> None:
 
 
 def propose(session: Session, request_id: str) -> dict[str, Any]:
-    row = _read(session, request_id, lock=True)
+    row = _lock_current(session, request_id)
     state = str(view(session, row["id"])["state"])
     _runnable(row)
     if state in {"NO_APPROVAL", "APPROVAL_EXPIRED", "REFUSED"}:
@@ -250,7 +266,7 @@ def propose(session: Session, request_id: str) -> dict[str, Any]:
 
 
 def start(session: Session, request_id: str, *, settings: Any) -> dict[str, Any]:
-    row = _read(session, request_id, lock=True)
+    row = _lock_current(session, request_id)
     found = view(session, row["id"])
     if found["state"] == "STARTED":
         if found["loop_status"] == "READY":  # made, and its page closed before the start

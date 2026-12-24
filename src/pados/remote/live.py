@@ -16,6 +16,7 @@ Binds the remote service to existing PADOS authority only:
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from collections.abc import Awaitable, Callable, Sequence
@@ -44,8 +45,11 @@ from pados.remote.approval import (
     pending_from_read,
 )
 from pados.remote.context import ReconstructedContext
-from pados.remote.intent import RemoteIntentEnvelope
+from pados.remote.disclosure import FROZEN
+from pados.remote.intent import RemoteIntentEnvelope, RemoteIntentError
 from pados.remote.loop_control import LOOP_PREFIX, loop_id_of
+from pados.remote.phone_text import one_line
+from pados.work_management import remote_drafts
 from pados.work_management.common import ARCHIVED_PROJECT
 from pados.work_protocol.intake import capture_task_envelope, project_create_task_intent
 from pados.work_protocol.compatibility import parse_protocol
@@ -99,14 +103,20 @@ class LiveRemotePorts:
         serialized_body = json.dumps(body, sort_keys=True, ensure_ascii=False)
         if len(serialized_body) > _MAX_CAPTURED_TASK_BODY_CHARS:
             raise ValueError("TASK_ENVELOPE_STORAGE_SIZE_EXCEEDED")
+        return await asyncio.to_thread(self._store_task, envelope, serialized_body)
+
+    def _store_task(self, envelope: RemoteIntentEnvelope, body: str) -> str:
+        key = f"remote:{envelope.intent_id}"[:120]
         with Session(self.operational_engine) as session, session.begin():
+            if not remote_drafts.admits(session, envelope.project_id, envelope.actor_id, key):
+                raise RemoteIntentError("TOO_MANY_OPEN_DRAFTS")
             row = control_service.create_work_request(
                 session,
                 {
                     "project_id": envelope.project_id,
-                    "title": (envelope.human_message or envelope.intent_type.value)[:300],
-                    "body": serialized_body,
-                    "idempotency_key": f"remote:{envelope.intent_id}"[:120],
+                    "title": one_line(envelope.human_message or envelope.intent_type.value),
+                    "body": body,
+                    "idempotency_key": key,
                 },
             )
         return str(row["id"])
@@ -128,7 +138,7 @@ class LiveRemotePorts:
         row: dict[str, Any] = {
             "run_id": read.run_id,
             "project_id": scope_id,
-            "goal": read.goal,
+            "goal": live_tasks.words(read.goal),
             "status": read.status,
             "progress_status": read.progress_status.value,
             "semantic_commit_status": read.semantic_commit_status,
@@ -185,7 +195,9 @@ class LiveRemotePorts:
             "kind": "RESULT_CANDIDATE",
             "project_id": str(row["project_ref"]),
             "task_id": str(row["task_id"]),
-            "goal": live_tasks.words(row["title"], row["classification"]),
+            "goal": live_tasks.words(row["title"]),
+            "classification": str(row["classification"]),
+            FROZEN: live_tasks.frozen_level(row["body"]),
             "status": status,
             "progress_status": progress,
             "semantic_commit_status": semantic,
@@ -207,9 +219,9 @@ class LiveRemotePorts:
         row = result_acceptance.candidate_row(session, candidate_id=candidate_id)
         if row is None:
             return None
-        title = session.execute(text("SELECT title FROM control_work_requests WHERE id = :id"),
-                                {"id": row["request_id"]}).scalar_one_or_none()
-        return {**row, "title": title}
+        request = session.execute(text("SELECT title, body FROM control_work_requests WHERE id = :id"),
+                                  {"id": row["request_id"]}).mappings().one_or_none()
+        return {**row, "title": request and request["title"], "body": request and request["body"]}
 
     def _candidate_rows(self, project_ids: Sequence[str]) -> list[dict[str, Any]]:
         with Session(self.operational_engine) as session:
@@ -329,18 +341,17 @@ class LiveRemotePorts:
 
     def _with_progress(self, summaries: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Add what became of every sent task (``live_tasks.progress``)."""
-        levels = {row["request_id"]: row["classification"] for row in summaries}
         with Session(self.operational_engine) as session:
-            found = live_tasks.loops_of(session, list(levels))
+            found = live_tasks.loops_of(session, [row["request_id"] for row in summaries])
             accepted = [str(row["candidate_id"]) for row in found[1].values() if row["decision"] == "APPROVE"]
-            progress = live_tasks.progress(session, levels, self._commits(accepted), found)
+            progress = live_tasks.progress(session, self._commits(accepted), found)
         return [{**row, **progress[row["request_id"]]} for row in summaries]
 
-    def project_names(self, project_ids: Sequence[str]) -> dict[str, str]:
+    def projects(self, project_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
         with Session(self.operational_engine) as session:
-            rows = session.execute(text("SELECT id::text AS id, name FROM projects WHERE id::text = ANY(:ids)"),
-                                   {"ids": list(project_ids)}).mappings().all()
-        return {str(row["id"]): str(row["name"]) for row in rows}
+            rows = session.execute(text("SELECT id::text AS project_id, name, classification FROM projects "
+                                        "WHERE id::text = ANY(:ids)"), {"ids": list(project_ids)}).mappings().all()
+        return {str(row["project_id"]): dict(row) for row in rows}
 
     def project_folder(self, project_id: str) -> Path | None:
         """The folder registered for a project that is not archived; None when it has none that exists."""
@@ -365,7 +376,7 @@ class LiveRemotePorts:
             graph = result_acceptance.rebuild_task_work_graph(
                 session, self.gateway.proof_service, str(row["loop_ref"])
             )
-        return {"project_id": str(row["project_ref"]), **graph.model_dump(mode="json")}
+        return {"project_id": str(row["project_ref"]), FROZEN: [str(row["classification"])], **graph.model_dump(mode="json")}
 
     # -- decisions ----------------------------------------------------------
     def _present(self, pending: PendingDecision) -> str:

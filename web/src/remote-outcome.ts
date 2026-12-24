@@ -27,8 +27,10 @@ export function settled(lost: Unanswered, attention: AttentionProjection, workMa
   const { label, run, task } = lost;
   if (task) {
     const words = task.words.trim();
-    const arrived = workMap.tasks.some((item) => item.project_id === task.project && item.original_intent.trim() === words);
-    return { done: false, text: message((t) => t(arrived ? "remote.notice.taskArrived" : "remote.notice.taskNotSeen")) };
+    const there = workMap.tasks.filter((item) => item.project_id === task.project);
+    const arrived = there.some((item) => item.original_intent?.trim() === words);
+    const hidden = there.some((item) => item.original_intent === null);  // it could be any of these
+    return { done: false, text: message((t) => t(arrived ? "remote.notice.taskArrived" : hidden ? "remote.notice.taskUnknown" : "remote.notice.taskNotSeen")) };
   }
   const now = runsOf(attention).find((item) => item.run_id === run?.run_id);
   return { done: false, text: message((t) => {

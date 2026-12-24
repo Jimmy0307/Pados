@@ -46,9 +46,9 @@ class ExecutionBackend(Protocol):
 
     def exists(self, run_id: str) -> bool: ...
     def is_terminal(self, run_id: str) -> bool: ...
-    def pause(self, run_id: str) -> bool: ...
+    def pause(self, run_id: str, actor_id: str) -> bool: ...
     def resume(self, run_id: str) -> bool: ...
-    def request_cancel(self, run_id: str) -> bool: ...
+    def request_cancel(self, run_id: str, actor_id: str) -> bool: ...
 
 
 @dataclass
@@ -109,7 +109,7 @@ class RemoteJobController:
             else:
                 record.advance(ControlState.PAUSE_REQUESTED)
                 record.advance(
-                    ControlState.PAUSED if self._backend.pause(run_id) else ControlState.PAUSE_UNSUPPORTED
+                    ControlState.PAUSED if self._backend.pause(run_id, record.actor_id) else ControlState.PAUSE_UNSUPPORTED
                 )
         elif action is ControlAction.RESUME:
             ok = self._backend.supports_pause and self._backend.resume(run_id)
@@ -118,7 +118,7 @@ class RemoteJobController:
             record.advance(ControlState.CANCEL_REQUESTED)
             if not self._backend.supports_cancel:
                 record.advance(ControlState.CANCEL_UNSUPPORTED)
-            elif self._backend.request_cancel(run_id):
+            elif self._backend.request_cancel(run_id, record.actor_id):
                 record.advance(ControlState.CANCEL_ACKNOWLEDGED)
                 if self._backend.is_terminal(run_id):
                     record.advance(ControlState.CANCEL_COMPLETED)

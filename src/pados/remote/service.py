@@ -15,7 +15,8 @@ ids plus a digest, never the projection rows (goal text) themselves.
 """
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+import asyncio
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -30,6 +31,7 @@ from pados.remote.approval import (
 )
 from pados.remote.auth import RemoteActorRegistry, RemoteSession, authorize_project, may_approve
 from pados.remote.context import CONTEXT_SUMMARY_KEYS, ReconstructedContext, RemoteContextReconstructor
+from pados.remote.disclosure import shown
 from pados.remote.intent import (
     RemoteIntentEnvelope,
     RemoteIntentError,
@@ -51,7 +53,9 @@ class RemoteAuthorityPorts(Protocol):
     ) -> str: ...
     def run_summaries(self, project_ids: Sequence[str]) -> list[dict[str, Any]]: ...
     def task_summaries(self, project_ids: Sequence[str]) -> list[dict[str, Any]]: ...
-    def project_names(self, project_ids: Sequence[str]) -> dict[str, str]: ...
+    def projects(self, project_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        """Of each known project its ``project_id``, ``name`` and ``classification`` now."""
+        ...
     def run_summary(self, run_id: str) -> dict[str, Any] | None: ...
     def run_graph(self, run_id: str) -> dict[str, Any] | None: ...
     def presented_decision(self, approval_ref: str) -> PendingDecision | None: ...
@@ -191,6 +195,16 @@ class RemoteOperationsService:
             raise RemoteIntentError("TARGET_RUN_NOT_FOUND")
         return run
 
+    def _shown(self, rows: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+        """Every row that leaves passes here. The levels are read after the rows, so a level raised in between counts."""
+        held = list(rows)
+        found = self.ports.projects(sorted({str(row.get("project_id")) for row in held}))
+        return [shown(row, found.get(str(row.get("project_id")), {}).get("classification")) for row in held]
+
+    def _names(self, project_ids: Sequence[str]) -> dict[str, str | None]:
+        found = self.ports.projects(project_ids)
+        return {item: shown(row, row.get("classification")).get("name") for item, row in found.items()}
+
     async def submit(self, session: RemoteSession, payload: Mapping[str, Any]) -> dict[str, Any]:
         envelope = parse_client_intent(
             payload, actor_id=session.actor.actor_id, session_id=session.session_id
@@ -230,10 +244,13 @@ class RemoteOperationsService:
         kind = envelope.intent_type
         if kind in {RemoteIntentType.START_TASK, RemoteIntentType.UPLOAD_AND_INGEST}:
             self._check_attachments(envelope)
-            context = self.reconstructor.reconstruct(envelope)
+            context = await asyncio.to_thread(self.reconstructor.reconstruct, envelope)
             effects.append("submit_task")
             try:
                 run_id = await self.ports.submit_task(envelope, context)
+            except RemoteIntentError:  # refused before anything was stored: the same id may be sent again
+                effects.pop()
+                raise
             except ValueError as exc:
                 if str(exc) != "TASK_ENVELOPE_STORAGE_SIZE_EXCEEDED":
                     raise
@@ -242,16 +259,18 @@ class RemoteOperationsService:
             return self._record(envelope, "SUBMITTED", run_id=run_id, context=context.summary())
         if kind is RemoteIntentType.QUERY_STATUS:
             if envelope.target_run_id is None:
-                rows = self.ports.run_summaries([envelope.project_id])
+                rows = self._shown(self.ports.run_summaries([envelope.project_id]))
                 return self._record(envelope, "READ", runs=[compact(r) for r in rows])
-            return self._record(envelope, "READ", run=compact(self._owned_run(envelope)))
+            return self._record(envelope, "READ", run=compact(self._shown([self._owned_run(envelope)])[0]))
         if kind in {RemoteIntentType.APPROVE, RemoteIntentType.REJECT}:
             return await self._decide(session, envelope, effects)
         if not session.actor.may_control_jobs:
             raise PermissionError("REMOTE_JOB_CONTROL_NOT_ALLOWED")
-        self._owned_run(envelope)
+        await asyncio.to_thread(self._owned_run, envelope)
         effects.append("job_control")
-        record = self.jobs.control(
+        # Off the event loop: it waits for a row lock and for a running command to end.
+        record = await asyncio.to_thread(
+            self.jobs.control,
             run_id=str(envelope.target_run_id),
             action=ControlAction(kind.value),
             actor_id=envelope.actor_id,
@@ -275,7 +294,14 @@ class RemoteOperationsService:
         row = self.ports.run_summary(run_id)
         if row is None or row.get("project_id") not in session.actor.projects:
             return None
+        row = self._shown([row])[0]
         return {**_controllable(session, row), "artifacts": list(row.get("artifacts") or [])}
+
+    def upload(self, session: RemoteSession, staged_id: str) -> dict[str, Any] | None:
+        record = self.staging.get(staged_id)
+        if record is None or record["project_id"] not in session.actor.projects:
+            return None
+        return {**self._shown([record])[0], "integrity_verified": self.staging.verify(staged_id)}
 
     def _step_up_service(self) -> StepUpService:
         if self.step_up is None:
@@ -339,7 +365,7 @@ class RemoteOperationsService:
         graph = self.ports.run_graph(run_id)
         if graph is None or graph.get("project_id") not in session.actor.projects:
             return None
-        return {**graph, "projection": "REBUILDABLE_PADOS_PROJECTION_NOT_AUTHORITY"}
+        return {**self._shown([graph])[0], "projection": "REBUILDABLE_PADOS_PROJECTION_NOT_AUTHORITY"}
 
     async def _decide(
         self, session: RemoteSession, envelope: RemoteIntentEnvelope, effects: list[str]
@@ -393,12 +419,12 @@ class RemoteOperationsService:
 
     def attention(self, session: RemoteSession) -> dict[str, Any]:
         project_ids = sorted(session.actor.projects)
-        rows = [_controllable(session, r) for r in self.ports.run_summaries(project_ids)]
+        rows = [_controllable(session, r) for r in self._shown(self.ports.run_summaries(project_ids))]
         buckets: dict[str, list[dict[str, Any]]] = {name: [] for name in BUCKETS}
         for row in rows:
             buckets[row["bucket"]].append(row)
         return {
-            "project_names": self.ports.project_names(project_ids),
+            "project_names": self._names(project_ids),
             "needs_attention": buckets["WAITING_APPROVAL"] + buckets["STOPPED"] + buckets["FAILED"],
             "running": buckets["RUNNING"],
             "waiting_approval": buckets["WAITING_APPROVAL"],
@@ -411,17 +437,17 @@ class RemoteOperationsService:
 
     def notifications(self, session: RemoteSession) -> dict[str, Any]:
         projects = session.actor.projects
-        runs = [compact(row) for row in self.ports.run_summaries(sorted(projects))]
-        return notification_feed(runs, self.staging.uploads_of(session.actor.actor_id, projects))
+        runs = [compact(row) for row in self._shown(self.ports.run_summaries(sorted(projects)))]
+        return notification_feed(runs, self._shown(self.staging.uploads_of(session.actor.actor_id, projects)))
 
     def work_map(self, session: RemoteSession) -> dict[str, Any]:
         """Return authorized task and run projections for the Work Map UI."""
         project_ids = sorted(session.actor.projects)
         return {
             "projects": project_ids,
-            "project_names": self.ports.project_names(project_ids),
-            "tasks": self.ports.task_summaries(project_ids),
-            "runs": [_controllable(session, row) for row in self.ports.run_summaries(project_ids)],
+            "project_names": self._names(project_ids),
+            "tasks": self._shown(self.ports.task_summaries(project_ids)),
+            "runs": [_controllable(session, row) for row in self._shown(self.ports.run_summaries(project_ids))],
             "projection": "REBUILDABLE_PADOS_PROJECTION_NOT_AUTHORITY",
             "semantic_authority": "PADOS_HOME_BASE",
         }

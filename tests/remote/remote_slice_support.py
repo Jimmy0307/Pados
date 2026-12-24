@@ -49,13 +49,13 @@ class NoControl:
         row = self.ports.run_summary(run_id)
         return bool(row and row.get("finished_at"))
 
-    def pause(self, run_id: str) -> bool:
+    def pause(self, run_id: str, actor_id: str) -> bool:
         return False
 
     def resume(self, run_id: str) -> bool:
         return False
 
-    def request_cancel(self, run_id: str) -> bool:
+    def request_cancel(self, run_id: str, actor_id: str) -> bool:
         return False
 
 

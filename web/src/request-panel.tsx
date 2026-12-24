@@ -7,6 +7,7 @@ import type { ControlAuth } from "./control-auth";
 import { isSessionLost } from "./identity";
 import { useT } from "./i18n";
 import { useFormatDate } from "./i18n/page-locale";
+import { PhoneQuote } from "./phone-quote";
 import { decide } from "./product-api";
 import { useLoad } from "./product-load";
 import { Blocked, Chip, Completed, Loading, Section } from "./product-ui";
@@ -95,8 +96,9 @@ function RequestFacts({ run }: { run: RequestRun }): ReactElement {
       <p className="control-muted">{t(step.draft ? "work.plan.sourceModelHelp" : "work.plan.sourceHelp")}</p></>}
     {approval && <pre className="product-pre" data-testid="plan-approval">{approval.proposal_summary}</pre>}
     {step && Object.keys(step.inputs).length > 0 && <details className="product-receipts"><summary>{t("request.inputs")}</summary><pre className="product-pre" data-testid="request-inputs">{JSON.stringify(step.inputs, null, 2)}</pre></details>}
+    {run.remote && run.text && <PhoneQuote actor={run.remote.written_by} words={run.text} />}
     <dl className="control-details">
-      {run.text && <div><dt>{t("decisions.request")}</dt><dd className="product-draft">{run.text}</dd></div>}
+      {!run.remote && run.text && <div><dt>{t("decisions.request")}</dt><dd className="product-draft">{run.text}</dd></div>}
       {step && <div><dt>{t("work.plan.actions")}</dt><dd>{step.work_kind}{step.command_id && <> · <code>{step.command_id}</code></>}</dd></div>}
       {step && <div><dt>{t("work.plan.risk")}</dt><dd><Chip value="LOW" /> {t("request.readOnly")}</dd></div>}
       {approval && <div><dt>{t("work.plan.approvalTitle")}</dt><dd>{t("work.plan.approval", { status: codeText(t, "request.state", run.state) })} · <small>{shortId(approval.id)}{approval.expires_at && ` · ${t("plan.expires", { at: date(approval.expires_at) })}`}</small></dd></div>}

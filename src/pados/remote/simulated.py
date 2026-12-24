@@ -109,8 +109,9 @@ class InMemoryRemotePorts:
             )
         return summaries
 
-    def project_names(self, project_ids: Sequence[str]) -> dict[str, str]:
-        return {item: f"Project {item}" for item in project_ids}
+    def projects(self, project_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        return {item: {"project_id": item, "name": f"Project {item}", "classification": DataClassification.INTERNAL.value}
+                for item in project_ids}
 
     def _present(self, pending: PendingDecision) -> str:
         payload = {

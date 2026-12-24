@@ -59,6 +59,9 @@ async def bounded_body(request: Request) -> bytes:
     return bytes(body)
 
 
+_CONTROLS = frozenset({"PAUSE", "RESUME", "CANCEL"})
+
+
 def register_remote_routes(
     app: FastAPI,
     settings: Settings,
@@ -141,10 +144,11 @@ def register_remote_routes(
     async def dispatch(svc: RemoteOperationsService, session: RemoteSession, body: dict[str, Any]) -> dict[str, Any]:
         try:
             return await svc.submit(session, body)
-        except RemoteIntentError as exc:
-            raise HTTPException(status_code=422, detail=exc.code) from exc
-        except PermissionError as exc:
-            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except (RemoteIntentError, PermissionError) as exc:
+            if str(body.get("intent_type")) in _CONTROLS:
+                note_refusal(EventType.REMOTE_JOB_CONTROL, str(getattr(exc, "code", exc)), session.actor.actor_id)
+            raise HTTPException(status_code=422 if isinstance(exc, RemoteIntentError) else 403,
+                                detail=str(getattr(exc, "code", exc))) from exc
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=getattr(exc, "code", str(exc))) from exc
 
@@ -335,10 +339,10 @@ def register_remote_routes(
     @app.get(f"{PREFIX}/uploads/{{staged_id}}")
     def upload_status(staged_id: str, actor: Actor = None, credential: Credential = None) -> dict[str, Any]:
         svc, session = session_for(actor, credential)
-        record = svc.staging.get(staged_id)
-        if record is None or record["project_id"] not in session.actor.projects:
+        record = svc.upload(session, staged_id)
+        if record is None:
             raise HTTPException(status_code=404, detail="STAGED_FILE_NOT_FOUND")
-        return {**record, "integrity_verified": svc.staging.verify(staged_id)}
+        return record
 
     @app.get(f"{PREFIX}/nodes")
     def node_status(actor: Actor = None, credential: Credential = None) -> dict[str, Any]:

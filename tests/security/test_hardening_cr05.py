@@ -198,8 +198,10 @@ def test_cr05_two_instances_sharing_a_ledger_dispatch_an_intent_once(tmp_path: P
 
     async def scenario() -> tuple[Any, Any, Any]:
         first = asyncio.create_task(s.service.submit(session(s.service), body))
-        for _ in range(5):
-            await asyncio.sleep(0)
+        for _ in range(500):  # the context is read in a thread first
+            if dispatched:
+                break
+            await asyncio.sleep(0.01)
         assert dispatched == ["i-x"]
         with pytest.raises(RemoteIntentError) as in_flight:
             await other.submit(session(other), body)

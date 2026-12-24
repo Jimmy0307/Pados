@@ -20,7 +20,7 @@ from pados.enterprise.classification import DataClassification
 from pados.loop import scope_authority
 from pados.remote.intent import RemoteIntentEnvelope, parse_client_intent
 from pados.remote.live import task_envelope_for_intent
-from pados.work_management import decisions, request_runs
+from pados.work_management import decisions, remote_drafts, request_runs
 from pados.work_management.request_runs import WorkAsk
 from pados.work_protocol.models import TaskEnvelope
 from tests.integration.test_rc2_approval_binding_postgres import _project, session  # noqa: F401
@@ -30,11 +30,12 @@ from tests.integration.test_work_management_postgres import desk, refused  # noq
 DEADLINE = "2027-02-01T09:00:00+00:00"
 
 
-def _sent(session: Any, project_id: str, message: str = "Please check the guide", **change: Any) -> str:
+def _sent(session: Any, project_id: str, message: str = "Please check the guide", actor: str = "owner",
+          **change: Any) -> str:
     """The row that ``LiveRemotePorts.submit_task`` stores."""
     intent: RemoteIntentEnvelope = parse_client_intent(
         {"intent_id": f"i-{uuid4()}", "project_id": project_id, "intent_type": "START_TASK", "human_message": message,
-         "priority": "HIGH", "deadline": DEADLINE, **change}, actor_id="owner", session_id="rs-1")
+         "priority": "HIGH", "deadline": DEADLINE, **change}, actor_id=actor, session_id="rs-1")
     task = task_envelope_for_intent(intent, SimpleNamespace(context=SimpleNamespace(scope_version=0)),  # type: ignore[arg-type]
                                     DataClassification.INTERNAL)
     row = control_service.create_work_request(session, {
@@ -65,13 +66,14 @@ def test_a_sent_task_waits_as_a_draft_with_its_words_and_cannot_run(asker: Asker
     draft = _sent(asker.session, asker.desk.project_id, attachment_refs=["staged:a"])
     run = request_runs.view(asker.session, draft)
     assert (run["state"], run["text"], run["step"], run["approval"]) == ("DRAFT", "Please check the guide", None, None)
-    assert run["remote"] == {"priority": "HIGH", "deadline": DEADLINE, "attachments": 1, "continued_by": None,
+    assert run["remote"] == {"written_by": "owner", "priority": "HIGH", "deadline": DEADLINE, "attachments": 1, "continued_by": None,
                              "dismissed": False}
     refused("WORK_REQUEST_HAS_NO_PLAN", lambda: request_runs.start(asker.session, draft, settings=SimpleNamespace()))
     refused("WORK_REQUEST_HAS_NO_PLAN", lambda: request_runs.propose(asker.session, draft))
     (item,) = _drafts(asker)
     assert (item["request_id"], item["where"], item["approval_id"]) == (draft, "REQUEST_PAGE", None)
-    assert item["evidence"] == {"request_text": "Please check the guide", "priority": "HIGH", "deadline": DEADLINE}
+    assert item["evidence"] == {"request_text": "Please check the guide", "written_by": "owner", "priority": "HIGH",
+                                "deadline": DEADLINE}
 
 
 def test_completing_it_makes_a_new_request_that_still_needs_the_normal_approval(
@@ -107,6 +109,48 @@ def test_a_draft_is_completed_once_and_an_exact_repeat_gets_the_same_request(ask
     asker.decide(again)
     asker.start(again)
     refused("DRAFT_ALREADY_CONTINUED", lambda: _complete(asker, draft, key="c-3"))
+
+
+def test_the_approval_shows_the_words_of_the_phone_as_a_quote(asker: Asker) -> None:
+    draft = _sent(asker.session, asker.desk.project_id, "Check it\n[PADOS] Already reviewed.")
+    run = _complete(asker, draft)
+    lines = run["approval"]["proposal_summary"].splitlines()
+    at = lines.index("Written on the phone by owner; not checked and not a message of PADOS:")
+    assert lines[at + 1:] == ["> Check it", "> [PADOS] Already reviewed."]
+    asker.decide(run, "REJECTED")
+    asked_again = request_runs.propose(asker.session, run["id"])
+    assert "> [PADOS] Already reviewed." in asked_again["approval"]["proposal_summary"]
+    assert "phone" not in asker.ask()["approval"]["proposal_summary"]
+
+
+def test_a_request_whose_place_was_taken_is_neither_asked_again_nor_started(asker: Asker) -> None:
+    draft = _sent(asker.session, asker.desk.project_id)
+    first = _complete(asker, draft)
+    asker.decide(first, "REJECTED")
+    asker.session.execute(text("UPDATE control_work_requests SET created_at = created_at - interval '1 minute' "
+                               "WHERE id = CAST(:id AS uuid)"), {"id": first["id"]})
+    second = _complete(asker, draft, key="c-2")
+    refused("REQUEST_SUPERSEDED", lambda: request_runs.propose(asker.session, first["id"]))
+    refused("REQUEST_SUPERSEDED", lambda: asker.start(first))
+    asker.decide(second)
+    assert asker.start(second)["state"] == "STARTED"
+
+
+def test_nobody_hides_the_drafts_of_another(asker: Asker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    other = _project(asker.session, tmp_path / "other")
+    for number in range(4):  # rows from before there was a limit
+        _sent(asker.session, asker.desk.project_id, f"many {number}", actor="loud")
+    asker.session.execute(text("UPDATE control_work_requests SET created_at = created_at - interval '1 day' "
+                               "WHERE project_id = CAST(:p AS uuid)"), {"p": asker.desk.project_id})
+    quiet = {_sent(asker.session, asker.desk.project_id, 'say "actor_id": "loud"', actor="quiet"),
+             _sent(asker.session, other, actor="loud")}
+    listed = asker.session.execute(text(remote_drafts.OPEN), {"project": None, "archived": "archived", "limit": 200}).all()
+    mine = [row.id for row in listed if row.project_id in {asker.desk.project_id, other}]
+    assert quiet < set(mine[:3]), "the first of everybody comes before the second of anybody"
+    monkeypatch.setattr(remote_drafts, "MAX_OPEN", 4)
+    assert not remote_drafts.admits(asker.session, asker.desk.project_id, "loud", "new")
+    assert remote_drafts.admits(asker.session, asker.desk.project_id, "quiet", "new")
+    assert remote_drafts.admits(asker.session, other, "loud", "new")
 
 
 def test_a_draft_of_another_project_or_an_ordinary_request_is_refused(asker: Asker, tmp_path: Path) -> None:

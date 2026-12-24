@@ -8,7 +8,11 @@ import { useFormatDate } from "./i18n/page-locale";
 import { projectsOf, runsOf, type AttentionProjection, type ProjectNames, type RemoteJob, type RemoteNodes, type RemoteRun, type RemoteTaskProjection, type RunAction, type WorkMapProjection } from "./remote-api";
 import { CapabilityLabel, statusText, Tagged } from "./status-label";
 
-export const projectName = (names: ProjectNames | undefined, id: string): string => names?.[id] ?? id;
+/** The name of a project; when its level keeps the name at home, the start of its id tells it from the others. */
+export function projectName(names: ProjectNames | undefined, id: string, t: Translate): string {
+  return names?.[id] === null ? t("remote.project.withheld", { id: id.slice(0, 8) }) : names?.[id] ?? id;
+}
+export const taskWords = (task: RemoteTaskProjection, t: Translate): string => task.original_intent ?? t("remote.task.withheld");
 /** The words of a run, or that the level of its project keeps them at the home computer. */
 export const runTitle = (run: RemoteRun, t: Translate): string => run.goal || t("remote.run.withheld");
 
@@ -44,7 +48,7 @@ export function RunFacts({ run, names }: { run: RemoteRun; names?: ProjectNames 
   const date = useFormatDate();
   const at = run.finished_at ? t("remote.run.finished", { at: date(run.finished_at) }) : run.started_at && t("remote.run.started", { at: date(run.started_at) });
   return <><div className="rc-run-head"><strong>{runTitle(run, t)}</strong><span className="rc-tag"><Tagged value={run.bucket} /></span></div>
-    <small>{[projectName(names, run.project_id), run.status && runStatusText(t, run.status), at].filter(Boolean).join(" · ")}</small></>;
+    <small>{[projectName(names, run.project_id, t), run.status && runStatusText(t, run.status), at].filter(Boolean).join(" · ")}</small></>;
 }
 
 /** The details beside the page: the focus goes in, Escape closes it, and Tab may leave it. */
@@ -82,7 +86,7 @@ function TaskDetail({ task, names }: { task: RemoteTaskProjection; names?: Proje
   return <dl>
     <Fact name={t("remote.detail.status")}><Stage stage={task.stage} /></Fact>
     <Fact name={t("remote.detail.next")}>{nextText(t, task.stage)}</Fact>
-    <Fact name={t("remote.tasks.project")}>{projectName(names, task.project_id)}</Fact>
+    <Fact name={t("remote.tasks.project")}>{projectName(names, task.project_id, t)}</Fact>
     <Fact name={t("remote.detail.kind")}>{kindLabel(task, locale)}</Fact>
     <Fact name={t("remote.tasks.priority")}>{t(`remote.tasks.priority.${task.priority}`)}</Fact>
     <Fact name={t("remote.tasks.deadline")}>{task.deadline && date(task.deadline)}</Fact>
@@ -90,6 +94,7 @@ function TaskDetail({ task, names }: { task: RemoteTaskProjection; names?: Proje
     <Fact name={t("remote.detail.jobs")}>{task.assignments.length > 0 && <ul className="rc-lines">{task.assignments.map((job) => <li key={job.job_id}><JobLine job={job} /></li>)}</ul>}</Fact>
     <Fact name={t("remote.detail.files")}>{task.artifacts.length > 0 && <ul className="rc-lines">{task.artifacts.map((file) => <li key={`${file.name}${file.sha256}`}>{file.name ?? t("remote.detail.fileWithheld")} <small>SHA-256 <code title={file.sha256}>{file.sha256.slice(0, 12)}…</code></small></li>)}</ul>}</Fact>
     <Fact name={t("remote.detail.receipts")}>{task.receipts.length > 0 && <ul className="rc-lines">{task.receipts.map((item) => <li key={item.receipt_id}><code>{item.receipt_id}</code></li>)}</ul>}</Fact>
+    <Fact name={t("remote.detail.more")}>{task.more_not_listed && t("remote.detail.more.help")}</Fact>
   </dl>;
 }
 
@@ -98,7 +103,7 @@ function RunDetail({ run, names }: { run: RemoteRun; names?: ProjectNames }): Re
   const date = useFormatDate();
   return <dl>
     <Fact name={t("remote.detail.status")}>{run.status && runStatusText(t, run.status)}</Fact>
-    <Fact name={t("remote.tasks.project")}>{projectName(names, run.project_id)}</Fact>
+    <Fact name={t("remote.tasks.project")}>{projectName(names, run.project_id, t)}</Fact>
     <Fact name={t("remote.detail.started")}>{run.started_at && date(run.started_at)}</Fact>
     <Fact name={t("remote.detail.finished")}>{run.finished_at && date(run.finished_at)}</Fact>
     <Fact name={t("remote.detail.commit")}>{run.semantic_commit_status && runStatusText(t, run.semantic_commit_status)}</Fact>
@@ -111,8 +116,8 @@ function TaskCard({ task, names, zoom, selected, onSelect }: { task: RemoteTaskP
   const { assignments: jobs } = task;
   return <article className="rc-map-task" style={{ transform: `scale(${zoom / 100})`, transformOrigin: "top left" }}>
     <button className={`rc-map-origin ${selected ? "is-selected" : ""}`} type="button" onClick={() => onSelect(task.task_id)}>
-      <span className="rc-node-kicker">{t("remote.map.original")}</span><strong>{task.original_intent}</strong>
-      <small>{projectName(names, task.project_id)} · {t(`remote.tasks.priority.${task.priority}`)} · {stageText(t, task.stage)}</small>
+      <span className="rc-node-kicker">{t("remote.map.original")}</span><strong>{taskWords(task, t)}</strong>
+      <small>{projectName(names, task.project_id, t)} · {t(`remote.tasks.priority.${task.priority}`)} · {stageText(t, task.stage)}</small>
     </button>
     {nextText(t, task.stage) && <p className="rc-note rc-next">{nextText(t, task.stage)}</p>}
     {jobs.length > 0 && <div className="rc-map-task-controls"><span>{t(jobs.length === 1 ? "remote.map.jobs.one" : "remote.map.jobs.many", { count: jobs.length })}</span>
@@ -170,7 +175,7 @@ export function WorkMapView({ projection, selectedId, onSelect, nodes }: WorkMap
       </section>}
       <NodesView nodes={nodes} />
     </section>
-    {task ? <Drawer key={task.task_id} title={task.original_intent} onClose={() => onSelect(null)}><TaskDetail task={task} names={names} /></Drawer>
+    {task ? <Drawer key={task.task_id} title={taskWords(task, t)} onClose={() => onSelect(null)}><TaskDetail task={task} names={names} /></Drawer>
       : run && <Drawer key={run.run_id} title={runTitle(run, t)} onClose={() => onSelect(null)}><RunDetail run={run} names={names} /></Drawer>}
   </div>;
 }
@@ -188,7 +193,7 @@ export function JobsView({ view, onControl, busy = false, offline = false, proje
     <h2>{t("remote.jobs")} <span className="rc-count">{runs.length}</span></h2>
     <p className="rc-note">{t("remote.jobs.help")}</p>
     {onProject && ids.length > 1 && <label className="rc-filter">{t("remote.tasks.project")}<select value={project} onChange={(event) => onProject(event.target.value)}>
-      <option value="">{t("remote.jobs.allProjects")}</option>{ids.map((id) => <option key={id} value={id}>{projectName(names, id)}</option>)}</select></label>}
+      <option value="">{t("remote.jobs.allProjects")}</option>{ids.map((id) => <option key={id} value={id}>{projectName(names, id, t)}</option>)}</select></label>}
     {runs.length === 0 ? <p className="rc-empty">{t("remote.jobs.none")}</p> : <ul>{runs.map((run) => <li key={run.run_id} className={`rc-run rc-${run.bucket.toLowerCase()}`} data-run={run.run_id}>
       <RunFacts run={run} names={names} />
       {run.bucket === "STOPPED" && <p className="rc-note">{t(run.status === "PAUSED" ? "remote.jobs.pausedHelp" : "remote.jobs.stoppedHelp")}</p>}
@@ -204,8 +209,8 @@ export function ProjectsView({ view, projects, onOpen }: { view: AttentionProjec
   return <section className="rc-section" aria-label={t("remote.projects")}>
     <h2>{t("remote.projects")} <span className="rc-count">{rows.length}</span></h2>
     {rows.length === 0 ? <p className="rc-empty">{t("remote.projects.none")}</p> :
-      <ul>{rows.map(({ project_id: id, counts }) => <li key={id} className="rc-run"><strong>{projectName(view.project_names, id)}</strong>
+      <ul>{rows.map(({ project_id: id, counts }) => <li key={id} className="rc-run"><strong>{projectName(view.project_names, id, t)}</strong>
         <small>{t("remote.projects.counts", { waiting: counts.WAITING_APPROVAL, stopped: counts.STOPPED, failed: counts.FAILED, running: counts.RUNNING, completed: counts.COMPLETED, cancelled: counts.CANCELLED })}</small>
-        {onOpen && <div className="rc-actions"><button type="button" aria-label={`${t("remote.projects.open")}: ${projectName(view.project_names, id)}`} onClick={() => onOpen(id)}>{t("remote.projects.open")}</button></div>}</li>)}</ul>}
+        {onOpen && <div className="rc-actions"><button type="button" aria-label={`${t("remote.projects.open")}: ${projectName(view.project_names, id, t)}`} onClick={() => onOpen(id)}>{t("remote.projects.open")}</button></div>}</li>)}</ul>}
   </section>;
 }

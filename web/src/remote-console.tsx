@@ -13,7 +13,7 @@ import { useT, type MessageKey } from "./i18n";
 import { useFormatDate } from "./i18n/page-locale";
 import { RichText } from "./i18n/page-locale";
 import { pageHref } from "./page-links";
-import { projectName, RunFacts, runStatusText, stageText } from "./remote-work";
+import { projectName, RunFacts, runStatusText, stageText, taskWords } from "./remote-work";
 
 export type RemoteView = "map" | "tasks" | "jobs" | "projects" | "attention" | "actions";
 /** On the Remote sign-in: a local operator on this computer uses the local console, which needs no access proof. */
@@ -67,7 +67,7 @@ export function NotificationList({ items, fresh, names }: { items: RemoteNotific
       <li key={item.notification_id} className="rc-run">
         <div className="rc-run-head"><strong>{t(NOTIFICATION_TEXT[item.kind])}</strong>
           {fresh.has(item.notification_id) && <span className="rc-tag">{t("remote.notification.new")}</span>}</div>
-        <small>{[item.detail.title, projectName(names, item.project_id), item.created_at && formatDate(item.created_at)].filter(Boolean).join(" · ")}</small>
+        <small>{[item.detail.title, projectName(names, item.project_id, t), item.created_at && formatDate(item.created_at)].filter(Boolean).join(" · ")}</small>
       </li>)}</ul>}
     <p className="rc-note">{t("remote.notifications.help")}</p>
   </section>;
@@ -153,7 +153,7 @@ export function TaskAssignmentView({
     <form className="rc-task-form" aria-label={t("remote.tasks.form")} onSubmit={(event) => void submit(event)}>
       <label>{t("remote.tasks.intent")}<textarea aria-label={t("remote.tasks.intent")} maxLength={1600} value={intent} onChange={(event) => setIntent(event.target.value)} required /></label>
       <label>{t("remote.tasks.project")}<select aria-label={t("remote.tasks.project")} value={project} onChange={(event) => setProject(event.target.value)} required>
-        <option value="" disabled>{t("remote.tasks.chooseProject")}</option>{projects.map((projectId) => <option key={projectId} value={projectId}>{projectName(names, projectId)}</option>)}
+        <option value="" disabled>{t("remote.tasks.chooseProject")}</option>{projects.map((projectId) => <option key={projectId} value={projectId}>{projectName(names, projectId, t)}</option>)}
       </select></label>
       {projects.length === 0 && <p className="rc-note">{t("remote.tasks.noProjects")}</p>}
       <div className="rc-form-row">
@@ -167,8 +167,8 @@ export function TaskAssignmentView({
     </form>
     <div className="rc-task-list"><h2>{t("remote.tasks.recent")} <span className="rc-count">{tasks.length}</span></h2>
       {tasks.length === 0 ? <p className="rc-empty">{t("remote.tasks.none")}</p> : <ul>{tasks.map((task) => <li className="rc-run" key={task.task_id}>
-        <div className="rc-run-head"><strong>{task.original_intent}</strong><span className="rc-tag">{stageText(t, task.stage)}</span></div>
-        <small>{projectName(names, task.project_id)} · {t(`remote.tasks.priority.${task.priority}`)}</small>
+        <div className="rc-run-head"><strong>{taskWords(task, t)}</strong><span className="rc-tag">{stageText(t, task.stage)}</span></div>
+        <small>{projectName(names, task.project_id, t)} · {t(`remote.tasks.priority.${task.priority}`)}</small>
       </li>)}</ul>}
     </div>
   </section>;

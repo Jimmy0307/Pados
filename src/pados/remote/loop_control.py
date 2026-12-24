@@ -5,11 +5,13 @@ Only narrowing. PAUSE works on a RUNNING loop alone: a loop that waits for a per
 keeps the state that says so. There is no RESUME: it returns a loop to RUNNING past the stop, so it stays with the
 control token on the home computer (``pados.identity.scopes``). Who may ask (``may_control_jobs`` and the project) is
 decided before this module (``RemoteOperationsService``). The status is checked under the row lock, in one transaction
-with the change. While a step holds the loop the answer is ``JobBusy`` after a short wait, never a guess.
+with the change. A pause while a step holds the loop is answered with ``JobBusy`` after a short wait, never a guess.
+A cancel stops that step first (``step_driver.run_watch``).
 """
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 from uuid import UUID
 
@@ -19,11 +21,14 @@ from sqlalchemy.orm import Session
 
 from pados.loop import service as loop_service
 from pados.remote.jobs import JobBusy
+from pados.step_driver import run_watch
 
 LOOP_PREFIX = "loop:"
 FINISHED = frozenset({"COMPLETED", "PARTIALLY_COMPLETED", "FAILED_TERMINAL", "CANCELLED", "TIMED_OUT"})
 _PAUSABLE = "RUNNING"
-_LOCK_WAIT = "4s"
+_PAUSE_WAIT = "4s"
+_CANCEL_WAIT = "15s"  # a stopped command or model call lets go of the loop within seconds
+ACTOR_PREFIX = "REMOTE:"
 _LOCK_NOT_AVAILABLE = "55P03"
 
 
@@ -39,6 +44,10 @@ def loop_id_of(run_id: str) -> str | None:
         return str(UUID(run_id.removeprefix(LOOP_PREFIX))) if run_id.startswith(LOOP_PREFIX) else None
     except ValueError:
         return None
+
+
+class _NotAllowed(Exception):
+    """The status of the loop does not allow the action. Nothing was changed."""
 
 
 class LoopControlBackend:
@@ -58,28 +67,45 @@ class LoopControlBackend:
         row = self._run_summary(run_id)
         return bool(row and row.get("finished_at"))
 
-    def pause(self, run_id: str) -> bool:
-        return self._change(run_id, lambda status: status == _PAUSABLE, loop_service.pause_loop)
+    def pause(self, run_id: str, actor_id: str) -> bool:
+        def change(loop_id: str) -> None:
+            with self._held(loop_id, lambda status: status == _PAUSABLE, _PAUSE_WAIT) as session:
+                loop_service.pause_loop(session, loop_id, actor=f"{ACTOR_PREFIX}{actor_id}")
+
+        return self._change(run_id, change)
 
     def resume(self, run_id: str) -> bool:
         return False
 
-    def request_cancel(self, run_id: str) -> bool:
-        return self._change(run_id, lambda status: status not in FINISHED, loop_service.cancel_loop)
+    def request_cancel(self, run_id: str, actor_id: str) -> bool:
+        """The cancel of the home computer (``cancel_run``): a command or a model call that runs now is stopped."""
+        def change(loop_id: str) -> None:
+            run_watch.cancel_run(None, loop_id, engine=self._engine, actor=f"{ACTOR_PREFIX}{actor_id}",
+                                 session_factory=lambda _s: self._held(loop_id, lambda status: status not in FINISHED,
+                                                                       _CANCEL_WAIT))
 
-    def _change(self, run_id: str, allowed: Callable[[str], bool], change: Callable[[Session, str], object]) -> bool:
+        return self._change(run_id, change)
+
+    @contextmanager
+    def _held(self, loop_id: str, allowed: Callable[[str], bool], wait: str) -> Iterator[Session]:
+        """One transaction with the loop's row locked and its status checked."""
+        with Session(self._engine) as session, session.begin():
+            session.execute(text(f"SET LOCAL lock_timeout = '{wait}'"))
+            if not allowed(str(loop_service.get_loop_for_update(session, loop_id)["status"])):
+                raise _NotAllowed
+            yield session
+
+    @staticmethod
+    def _change(run_id: str, change: Callable[[str], None]) -> bool:
         loop_id = loop_id_of(run_id)
         if loop_id is None:
             return False
         try:
-            with Session(self._engine) as session, session.begin():
-                session.execute(text(f"SET LOCAL lock_timeout = '{_LOCK_WAIT}'"))
-                status = str(loop_service.get_loop_for_update(session, loop_id)["status"])
-                if not allowed(status):
-                    return False
-                change(session, loop_id)
-                return True
+            change(loop_id)
+        except _NotAllowed:
+            return False
         except OperationalError as exc:
             if getattr(exc.orig, "sqlstate", None) == _LOCK_NOT_AVAILABLE:
                 raise JobBusy(run_id) from exc
             raise
+        return True

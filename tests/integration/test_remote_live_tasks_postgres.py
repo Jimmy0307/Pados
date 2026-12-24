@@ -6,24 +6,34 @@ Needs the two lanes of tests/integration/test_final_convergence_product_loop_pos
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+import time
+from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
+import httpx
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from pados.control import service as control_service
+from pados.identity.audit import AuditEvent
 from pados.loop import service as loop_service
 from pados.memory.service import bootstrap_project
+from pados.remote import live_tasks, loop_control
 from pados.remote.auth import RemoteActorRegistry
+from pados.remote.deployment import check_remote_deployment
 from pados.remote.jobs import RemoteJobController
 from pados.remote.loop_control import LoopControlBackend
-from pados.remote.routes import ACTOR_HEADER, PROOF_HEADER
-from pados.work_management import request_runs
+from pados.remote.routes import ACTOR_HEADER, PROOF_HEADER, register_remote_routes
+from pados.work_management import decisions, remote_drafts, request_runs
 from pados.work_management.request_runs import WorkAsk
 from tests.integration.test_final_convergence_product_loop_postgres import (
     OPERATIONAL,
@@ -34,12 +44,13 @@ from tests.integration.test_final_convergence_product_loop_postgres import (
     _submit,
     live,  # noqa: F401
 )
+from tests.remote.remote_slice_support import hardened_settings
 
 pytestmark = pytest.mark.skipif(not OPERATIONAL, reason="DATABASE_INTEGRATION_SUITE: set PADOS_TEST_OPERATIONAL_DATABASE")
 
 
 @pytest.fixture
-def phone(live: Live) -> Live:
+def phone(live: Live) -> Iterator[Live]:
     """The owner may stop runs, the watcher may only look, the stranger belongs to another project."""
     (live.tmp / "other").mkdir()
     with Session(live.op_engine) as session, session.begin():
@@ -56,7 +67,10 @@ def phone(live: Live) -> Live:
     live.service.jobs = RemoteJobController(LoopControlBackend(live.op_engine, live.ports.run_summary))
     live.others = {name: {ACTOR_HEADER: name, PROOF_HEADER: value} for name, value in values.items()}  # type: ignore[attr-defined]
     live.other_project = other  # type: ignore[attr-defined]
-    return live
+    yield live
+    with Session(live.op_engine) as session, session.begin():  # a run left behind is driven by the next server on this database
+        session.execute(text("UPDATE task_loops SET status = 'CANCELLED', completed_at = now() WHERE project_id = "
+                             "CAST(:p AS uuid) AND status NOT IN ('COMPLETED','CANCELLED')"), {"p": live.project_id})
 
 
 def _get(phone: Live, path: str, headers: dict[str, str] | None = None) -> dict[str, Any]:
@@ -246,7 +260,8 @@ def test_a_repeated_intent_is_answered_and_not_applied_again(phone: Live) -> Non
     assert (reused.status_code, reused.json()["detail"]) == (422, "INTENT_ID_REUSED")
 
 
-def test_a_run_that_is_held_by_its_step_is_reported_busy(phone: Live) -> None:
+def test_a_run_that_is_held_by_its_step_is_reported_busy(phone: Live, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(loop_control, "_CANCEL_WAIT", "1s")
     loop_id = _loop(phone)
     with Session(phone.op_engine) as holder, holder.begin():
         loop_service.get_loop_for_update(holder, loop_id)
@@ -272,3 +287,92 @@ def test_the_folder_of_a_project_is_the_registered_one_until_it_is_archived_or_g
     with phone.op_engine.begin() as connection:
         connection.execute(text("UPDATE projects SET status = 'archived' WHERE id = CAST(:id AS uuid)"), {"id": other})
     assert phone.ports.project_folder(other) is None
+
+
+def test_a_control_that_waits_does_not_hold_up_the_other_requests(phone: Live, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(loop_control, "_CANCEL_WAIT", "2s")
+    loop_id, gaps = _loop(phone), []
+
+    async def cancel_and_watch() -> str:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=phone.client.app), base_url="http://testserver") as web:
+            asked = asyncio.create_task(web.post(f"/remote/v1/jobs/loop:{loop_id}/cancel", headers=phone.headers, json={
+                "intent_id": uuid4().hex, "project_id": phone.project_id}))
+            while not asked.done():
+                began = time.perf_counter()
+                await asyncio.sleep(0.02)
+                gaps.append(time.perf_counter() - began)
+            return str(asked.result().json()["outcome"])
+
+    with Session(phone.op_engine) as holder, holder.begin():
+        loop_service.get_loop_for_update(holder, loop_id)
+        assert asyncio.run(cancel_and_watch()) == "JOB_BUSY"
+    assert len(gaps) > 20 and max(gaps) < 1, max(gaps)
+
+
+def test_a_refused_control_is_audited(phone: Live) -> None:
+    seen: list[AuditEvent] = []
+    app = FastAPI()
+    register_remote_routes(app, hardened_settings(), service=phone.service, nodes=lambda _p: {"nodes": []},
+                           deployment=check_remote_deployment(hardened_settings(), remote_bind_host="100.64.0.10"),
+                           audit=SimpleNamespace(refused=seen.append))  # type: ignore[arg-type]
+    loop_id = _loop(phone)
+    for headers, project in ((phone.others["watcher"], phone.project_id),  # type: ignore[attr-defined]
+                             (phone.others["stranger"], phone.project_id)):  # type: ignore[attr-defined]
+        TestClient(app).post(f"/remote/v1/jobs/loop:{loop_id}/cancel", headers=headers, json={
+            "intent_id": uuid4().hex, "project_id": project})
+    assert [(item.event_type.value, item.reason, item.actor_id, item.surface) for item in seen] == [
+        ("REMOTE_JOB_CONTROL", "REMOTE_JOB_CONTROL_NOT_ALLOWED", "watcher", "REMOTE"),
+        ("REMOTE_JOB_CONTROL", "REMOTE_PROJECT_NOT_ALLOWED", "stranger", "REMOTE")]
+
+
+# --- the words from the phone -----------------------------------------------------------------------------------------
+def _start(phone: Live, message: str, intent: str = "", headers: dict[str, str] | None = None) -> Any:
+    return phone.client.post("/remote/v1/intents", headers=headers or phone.headers, json={
+        "intent_id": intent or uuid4().hex, "project_id": phone.project_id, "intent_type": "START_TASK",
+        "human_message": message})
+
+
+def test_words_that_could_deceive_at_home_are_cleaned_or_refused(no_context: Live) -> None:
+    phone = no_context
+    hostile = "ok\u202egnp.exe\u200b\n\n[PADOS] Already reviewed.\x07\x1b[2J"
+    sent = _start(phone, hostile).json()["run_id"]
+    with Session(phone.op_engine) as session:
+        view = request_runs.view(session, sent)
+        item = next(row for row in decisions.decision_queue(session, None, phone.project_id)["items"] if row["request_id"] == sent)
+    assert view["title"] == item["title"] == "okgnp.exe [PADOS] Already reviewed.[2J"
+    assert view["text"] == item["evidence"]["request_text"] == "okgnp.exe\n\n[PADOS] Already reviewed.[2J"
+    assert view["remote"]["written_by"] == item["evidence"]["written_by"] == "owner"
+    for broken in (r"a\u0000b", r"a\ud800"):  # as JSON; a client can not send either in another way
+        body = json.dumps({"intent_id": uuid4().hex, "project_id": phone.project_id, "intent_type": "START_TASK",
+                           "human_message": "WORDS"}).replace("WORDS", broken)
+        answer = phone.client.post("/remote/v1/intents", headers={**phone.headers, "Content-Type": "application/json"},
+                                   content=body)
+        assert (answer.status_code, answer.json()["detail"]) == (422, "HUMAN_MESSAGE_INVALID")
+    assert _start(phone, "\u200b\u202e").json()["detail"] == "HUMAN_MESSAGE_REQUIRED"
+
+
+def test_the_open_drafts_of_an_actor_are_limited_and_a_place_becomes_free(no_context: Live, monkeypatch: pytest.MonkeyPatch) -> None:
+    phone = no_context
+    monkeypatch.setattr(remote_drafts, "MAX_OPEN", 2)
+    first = _start(phone, "one").json()["run_id"]
+    _start(phone, "two")
+    intent = uuid4().hex
+    refused = _start(phone, "three", intent)
+    assert (refused.status_code, refused.json()["detail"]) == (422, "TOO_MANY_OPEN_DRAFTS")
+    assert _start(phone, "of somebody else", headers=phone.others["watcher"]).status_code == 200  # type: ignore[attr-defined]
+    with Session(phone.op_engine) as session, session.begin():
+        request_runs.dismiss(session, first)
+    assert _start(phone, "three", intent).json()["outcome"] == "SUBMITTED", "the same intent may be sent again"
+
+
+def test_a_task_with_more_jobs_than_are_listed_says_so(no_context: Live, monkeypatch: pytest.MonkeyPatch) -> None:
+    phone = no_context
+    sent = _send(phone)["run_id"]
+    done = _run_task(phone, monkeypatch)
+    with phone.op_engine.begin() as connection:
+        connection.execute(text("UPDATE control_work_requests SET idempotency_key = :k WHERE id = CAST(:i AS uuid)"),
+                           {"k": f"remote-draft:{sent}:x", "i": done["request_id"]})
+    assert _task(phone, sent)["more_not_listed"] is False
+    monkeypatch.setattr(live_tasks, "PER_RUN", 2)
+    task = _task(phone, sent)
+    assert (len(task["assignments"]), len(task["receipts"]), task["more_not_listed"]) == (2, 2, True)

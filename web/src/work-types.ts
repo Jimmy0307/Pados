@@ -47,7 +47,7 @@ export type GoalMapData = { project_id: string; goals: Array<{ id: string; objec
 
 export type RequestState = "WAITING_APPROVAL" | "APPROVED" | "APPROVAL_EXPIRED" | "REFUSED" | "NO_APPROVAL" | "STARTED" | "NOT_RUNNABLE" | "DRAFT" | "DISMISSED";
 /** A task sent from the Remote console: words without a kind of work. ``continued_by`` is the request made from it. */
-export type RemoteDraft = { priority: string; deadline: string | null; attachments: number; continued_by: string | null; dismissed: boolean };
+export type RemoteDraft = { written_by: string; priority: string; deadline: string | null; attachments: number; continued_by: string | null; dismissed: boolean };
 /** One work request as the server knows it: enough to approve, start, ask again or repeat it from any page. */
 export type RequestRun = {
   id: string; project_id: string; project_name: string; title: string; text: string | null; created_at?: string; state: RequestState;

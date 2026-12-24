@@ -8,6 +8,7 @@ import { PlanSteps } from "./goal-plan";
 import { useT } from "./i18n";
 import { useFormatDate } from "./i18n/page-locale";
 import { pageHref } from "./page-links";
+import { PhoneQuote } from "./phone-quote";
 import { decide } from "./product-api";
 import { useLoad } from "./product-load";
 import { Disabled, Empty, Loading, Section } from "./product-ui";
@@ -73,7 +74,7 @@ function DecisionEvidence({ item }: { item: DecisionItem }): ReactElement | null
   const t = useT();
   if (item.kind === "PLAN") return <><PlanSteps steps={rowsIn<PlanStep>(item, "steps")} leftOut={rowsIn<LeftOut>(item, "left_out")} /><Request text={textIn(item, "request_text")} /></>;
   if (item.kind === "APPROVAL") return <><ScheduleNote item={item} /><p className="product-draft">{textIn(item, "summary")}</p><Request text={textIn(item, "request_text")} /></>;
-  if (item.kind === "DRAFT") return <><p className="product-draft">{textIn(item, "request_text")}</p><DraftTerms item={item} /></>;
+  if (item.kind === "DRAFT") return <><PhoneQuote actor={textIn(item, "written_by")} words={textIn(item, "request_text")} /><DraftTerms item={item} /></>;
   const facts = ["verification_status", "status", "code", "reason", "goal", "task_id", "kind", "problem", "branch", "candidate_id", "candidate_digest", "loop_id", "detail"]
     .map((key) => [key, textIn(item, key)] as const).filter(([, value]) => value);
   return <dl className="work-facts">{facts.map(([key, value]) => <div key={key}><dt>{codeText(t, "fact", key)}</dt><dd>{key === "code" ? codeText(t, "cause", value) : value}</dd></div>)}</dl>;

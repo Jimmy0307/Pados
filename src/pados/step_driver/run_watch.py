@@ -134,7 +134,7 @@ def _announced(engine: Engine, loop_id: str) -> Iterator[None]:
 
 
 def cancel_run(settings: Any, loop_id: str, *, session_factory: SessionFactory,
-               engine: Engine | None = None) -> dict[str, Any]:
+               engine: Engine | None = None, actor: str | None = None) -> dict[str, Any]:
     """Stop what the run is doing now, then the existing governed cancel."""
     with _engine(settings, engine) as chosen, _announced(chosen, loop_id), session_factory(settings) as session:
-        return loop_service.cancel_loop(session, loop_id)
+        return loop_service.cancel_loop(session, loop_id, actor=actor)

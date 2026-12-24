@@ -7,7 +7,7 @@ export type Bucket = "WAITING_APPROVAL" | "FAILED" | "STOPPED" | "RUNNING" | "CO
 /** What the console may ask of a run. There is no resume: a stopped run goes on at the home computer only. */
 export type RunAction = "pause" | "cancel";
 /** Project id to its name, for the projects of this actor. */
-export type ProjectNames = Readonly<Record<string, string>>;
+export type ProjectNames = Readonly<Record<string, string | null>>;  // null: the level of the project keeps the name at home
 
 export interface RemoteRun {
   run_id: string;
@@ -70,7 +70,8 @@ export interface RemoteTaskProjection {
   request_id: string;
   task_id: string;
   project_id: string;
-  original_intent: string;
+  /** The words that were sent; null when the level of the project keeps them at home. */
+  original_intent: string | null;
   classification: string;
   priority: "LOW" | "NORMAL" | "HIGH";
   deadline: string | null;
@@ -83,6 +84,8 @@ export interface RemoteTaskProjection {
   /** Names and digests of the files a job made. Their content stays at the home computer. */
   artifacts: { name: string | null; sha256: string }[];
   receipts: { receipt_id: string }[];
+  /** There are more jobs, files or receipts than are listed. */
+  more_not_listed?: boolean;
 }
 
 export interface WorkMapProjection {
@@ -234,6 +237,7 @@ export function outcomeText(outcome: string, t: Translate): string {
 export function describeRemoteFailure(error: unknown, t: Translate): string {
   if (!(error instanceof RemoteApiError)) return t("remote.failure.generic");
   const reference = error.requestId ? t("failure.reference", { id: error.requestId }) : "";
+  const refusal = `remote.refusal.${error.detail}`;
   switch (error.outcome) {
     case "REQUEST_TIMEOUT":
       return `${t("remote.failure.timeout")}${reference}`;
@@ -244,7 +248,7 @@ export function describeRemoteFailure(error: unknown, t: Translate): string {
     case "NETWORK_ERROR":
       return `${t("remote.failure.network")}${reference}`;
     default:
-      return `${t("remote.failure.refused", { code: error.detail || `HTTP ${error.status}` })}${reference}`;
+      return `${hasMessage(refusal) ? t(refusal) : t("remote.failure.refused", { code: error.detail || `HTTP ${error.status}` })}${reference}`;
   }
 }
 

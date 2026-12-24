@@ -1555,11 +1555,11 @@ def _transitioned(session: Session, statement: str, loop_id: str) -> dict[str, A
     return dict(row)
 
 
-def pause_loop(session: Session, loop_id: str) -> dict[str, Any]:
+def pause_loop(session: Session, loop_id: str, *, actor: str | None = None) -> dict[str, Any]:
     row = _transitioned(session, "UPDATE task_loops SET status = 'PAUSED', paused_at = now() "
                         f"WHERE id = CAST(:id AS uuid) AND status NOT IN {_TERMINAL_LOOP_SQL} "
                         "AND status <> 'PAUSED' RETURNING *", loop_id)
-    _event(session, loop_id, str(row["project_id"]), "LOOP_PAUSED", {})
+    _event(session, loop_id, str(row["project_id"]), "LOOP_PAUSED", {"actor": actor} if actor else {})
     return row
 
 
@@ -1577,7 +1577,8 @@ def resume_loop(session: Session, loop_id: str) -> dict[str, Any]:
     return row
 
 
-def cancel_loop(session: Session, loop_id: str) -> dict[str, Any]:
+def cancel_loop(session: Session, loop_id: str, *, actor: str | None = None) -> dict[str, Any]:
+    """``actor``: who asked, when it is not the person at the home computer. It is recorded, never an authority."""
     row = _transitioned(session, "UPDATE task_loops SET status = 'CANCELLED', completed_at = now() "
                         f"WHERE id = CAST(:id AS uuid) AND status NOT IN {_TERMINAL_LOOP_SQL} RETURNING *", loop_id)
     cancelled_jobs = session.execute(
@@ -1631,5 +1632,5 @@ def cancel_loop(session: Session, loop_id: str) -> dict[str, Any]:
             text("UPDATE task_plan_steps SET status = 'CANCELLED' WHERE id = CAST(:id AS uuid)"),
             {"id": str(step_id)},
         )
-    _event(session, loop_id, str(row["project_id"]), "LOOP_CANCELLED", {})
+    _event(session, loop_id, str(row["project_id"]), "LOOP_CANCELLED", {"actor": actor} if actor else {})
     return dict(row)
