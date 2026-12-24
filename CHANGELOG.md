@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### The Remote console on the phone
+
+- A task sent from the phone arrives as a **draft** in "Waiting for me". Choose the kind of work and its inputs in the Control Center:
+  that makes a normal request with its own approval. Before, such a task could never run. A draft can also be put aside.
+- The task view shows what is stored: the stage and the next step, jobs with their worker, file names with SHA-256, and
+  receipts. The fixed texts "not assigned" and "not recorded" are gone. Paths, commands and file contents are never sent.
+- New views **Jobs** and **Projects**, with pause and cancel for an actor with `may_control_jobs`. A run is continued only at
+  the home computer. Projects are shown by name.
+- An action whose answer was lost is said to be unknown; after the reconnect the console names the state of the Home Base. The
+  same task sent again makes no second one.
+- **Changed:** a remote actor now sees every task loop of its projects, also those started at the home computer. Titles are
+  withheld for projects above INTERNAL. A result is named by the title of its request.
+- **Changed:** `POST /remote/v1/jobs/{run_id}/pause` and `/cancel` now act on task loops; before, they were always refused.
+- **Changed:** `GET /remote/v1/nodes` lists only authorized nodes that the actor's projects may use.
+- Tasks sent before this version appear as drafts.
+
 ### Development factory, suggested tasks and memories in work
 
 - New page **Development factory**: write a plan from words with the local model or by hand, edit it, ask for approval; follow a
