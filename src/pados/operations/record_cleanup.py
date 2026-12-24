@@ -10,6 +10,7 @@ named with the reason why there is nothing to delete here. Evidence, receipts, a
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,10 +21,12 @@ from pados.config import Settings
 from pados.connectivity.config import ConnectivityConfig
 from pados.connectivity.history import ConnectivityHistory
 from pados.control.resource_summary import load_policy, storage_locations
+from pados.install.home import optional_file
 from pados.lifecycle.fswalk import FsPolicyError
 from pados.lifecycle.purge import ItemStatus, PurgeError, PurgePlan, PurgeScope, apply_purge, plan_purge, scopes_from_locations
 from pados.lifecycle.retention import CATALOG, DataKind, PurgeRule
 from pados.logging_config import get_logger
+from pados.operations.deletion_record import FILE, DeletionRecord, DeletionRecordError
 
 _LOG = get_logger("pados.operations.records")
 _CLEANUP = frozenset({DataKind.CACHE_ENTRY, DataKind.OPERATIONAL_LOG, DataKind.SANDBOX_WORKING_DATA, DataKind.TEMPORARY_UPLOAD,
@@ -43,6 +46,7 @@ class RecordStore:
     place: Path
     expired: Callable[[], int]
     delete: Callable[[], int]
+    recognized: Callable[[], bool] = lambda: True  # False: the file at that place was not written by this store
 
 
 def _connectivity(settings: Settings) -> RecordStore | None:
@@ -50,7 +54,7 @@ def _connectivity(settings: Settings) -> RecordStore | None:
     if path is None:
         return None
     history = ConnectivityHistory(path)
-    return RecordStore(DataKind.CONNECTIVITY_HISTORY, path, history.expired, history.prune)
+    return RecordStore(DataKind.CONNECTIVITY_HISTORY, path, history.expired, history.prune, history.recognized)
 
 
 def _node_checks(settings: Settings) -> RecordStore | None:
@@ -88,6 +92,8 @@ def _store(settings: Settings, kind: DataKind, stores: Stores) -> RecordStore | 
 
 def _expired(store: RecordStore) -> int:
     try:
+        if not store.recognized():
+            raise RecordsRefused("RECORDS_FILE_NOT_RECOGNIZED")
         return store.expired()
     except (PurgeError, FsPolicyError, OSError, ValueError) as error:
         raise RecordsRefused(getattr(error, "code", "RECORDS_UNREADABLE")) from error
@@ -125,10 +131,27 @@ def preview(settings: Settings, name: str, stores: Stores = STORES) -> RecordSto
     return store
 
 
-def delete(store: RecordStore) -> int:
+def deletions() -> DeletionRecord:
+    return DeletionRecord(optional_file(FILE))
+
+
+def delete(store: RecordStore, book: DeletionRecord | None = None) -> int:
+    """Deletes the expired records. The book holds the start before the deletion and the result after it."""
+    book, kind = book or deletions(), store.kind.value
+    try:
+        deletion_id = book.started(kind, _expired(store))
+    except DeletionRecordError as error:
+        raise RecordsRefused(error.code) from error
     try:
         removed = store.delete()
     except (PurgeError, FsPolicyError, OSError, ValueError) as error:
-        raise RecordsRefused(getattr(error, "code", "RECORDS_UNREADABLE")) from error
+        code = str(getattr(error, "code", "RECORDS_UNREADABLE"))
+        with suppress(DeletionRecordError):  # the start is on record, without a result
+            book.failed(deletion_id, kind, code)
+        raise RecordsRefused(code) from error
+    try:
+        book.completed(deletion_id, kind, removed)
+    except DeletionRecordError as error:
+        raise RecordsRefused("RECORDS_DELETED_WITHOUT_RESULT_ON_RECORD") from error
     _LOG.info("operations.records.deleted", kind=store.kind.value, records=removed)
     return removed

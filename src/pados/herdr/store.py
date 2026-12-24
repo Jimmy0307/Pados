@@ -369,6 +369,13 @@ class HerdrTelemetryStore:
             self._persist(rows + new_rows, [*collections, checked], digest, now)
             return outcome
 
+    def recognized(self) -> bool:
+        """Whether the file is a store this class wrote, or does not exist. Another file must not be rewritten."""
+        if not self.path.exists():
+            return True
+        data = self._read_document()
+        return data is not None and data.get("schema_id") == SCHEMA_ID and isinstance(data.get("records"), list)
+
     def expired(self) -> int:
         """How many rows ``prune`` would remove for their age or form now. Changes nothing."""
         data = self._read_document()

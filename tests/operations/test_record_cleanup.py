@@ -7,6 +7,7 @@ import os
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
@@ -27,7 +28,7 @@ def _entry(age: timedelta) -> dict[str, str]:
 @pytest.fixture
 def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Settings]:
     history = tmp_path / "connectivity-history.json"
-    history.write_text(json.dumps({"entries": [_entry(OLD), _entry(OLD), _entry(NEW)]}), encoding="utf-8")
+    history.write_text(json.dumps({"kind": "CONNECTIVITY_HISTORY", "retention_class": "R1_OPERATIONAL", "entries": [_entry(OLD), _entry(OLD), _entry(NEW)]}), encoding="utf-8")
     link = tmp_path / "connectivity.json"
     link.write_text(json.dumps({"wan_probe": {"host": "1.1.1.1", "port": 443}, "history_path": str(history)}), encoding="utf-8")
     state = tmp_path / "nodes"
@@ -43,7 +44,7 @@ def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Settin
     nodes = tmp_path / "compute-nodes.json"
     nodes.write_text(json.dumps({"state_dir": str(state), "nodes": []}), encoding="utf-8")
     for name, value in (("PADOS_CONNECTIVITY_CONFIG", str(link)), ("PADOS_COMPUTE_NODES_CONFIG", str(nodes)), ("PADOS_HERDR_CONFIG", ""),
-                        ("PADOS_ARTIFACT_ROOT", str(tmp_path / "runtime" / "artifacts"))):
+                        ("PADOS_HOME", str(tmp_path / "home")), ("PADOS_ARTIFACT_ROOT", str(tmp_path / "runtime" / "artifacts"))):
         monkeypatch.setenv(name, value)
     get_settings.cache_clear()
     yield get_settings()
@@ -75,6 +76,35 @@ def test_only_expired_records_go_and_only_after_the_typed_name(settings: Setting
     assert "RECORDS_NOTHING_EXPIRED" in _run("delete-records", "CONNECTIVITY_HISTORY")
     assert "deleted 1" in _run("delete-records", "MACHINE_CONNECTION_HISTORY")
     assert sorted(path.name for path in (tmp_path / "nodes").rglob("*.json")) == ["evidence.json", "new.json"]
+
+
+def test_a_deletion_is_on_record_before_it_happens_and_with_its_result(settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(command, "confirmed", lambda _prompt, expected: expected)
+    book = record_cleanup.deletions()
+    assert tmp_path in book.path.parents and book.entries() == []
+    assert str(book.path) in _run("delete-records", "CONNECTIVITY_HISTORY").replace("\n", "")
+    found = book.entries()
+    assert [(item["state"], item["kind"]) for item in found] == [("STARTED", "CONNECTIVITY_HISTORY"), ("COMPLETED", "CONNECTIVITY_HISTORY")]
+    assert found[0]["expired"] == 2 and found[1]["removed"] == 2 and found[0]["deletion_id"] == found[1]["deletion_id"]
+
+
+@pytest.mark.parametrize("damage", [lambda path: path.write_text(path.read_text(encoding="utf-8").replace('"removed": 2', '"removed": 1'), encoding="utf-8"),
+                                    lambda path: (path.unlink(), path.mkdir())])
+def test_without_a_sound_record_nothing_is_deleted(settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: Any) -> None:
+    monkeypatch.setattr(command, "confirmed", lambda _prompt, expected: expected)
+    _run("delete-records", "CONNECTIVITY_HISTORY")
+    damage(record_cleanup.deletions().path)
+    assert "RECORDS_AUDIT_DAMAGED" in _run("delete-records", "MACHINE_CONNECTION_HISTORY")
+    assert (tmp_path / "nodes" / "probes" / "old.json").exists()
+
+
+@pytest.mark.parametrize("content", ['{"entries": [1, 2]}', '{"my": "notes"}', "not json", '[1]'])
+def test_a_file_of_somebody_else_is_never_rewritten(settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: str) -> None:
+    monkeypatch.setattr(command, "confirmed", lambda _prompt, expected: expected)
+    history = tmp_path / "connectivity-history.json"
+    history.write_text(content, encoding="utf-8")
+    assert "RECORDS_FILE_NOT_RECOGNIZED" in _run("records") and "RECORDS_FILE_NOT_RECOGNIZED" in _run("delete-records", "CONNECTIVITY_HISTORY")
+    assert history.read_text(encoding="utf-8") == content
 
 
 @pytest.mark.parametrize("kind", ["AUDIT_CHAIN", "CAPABILITY_STAGE_EVIDENCE", "PROJECT_EVIDENCE", "EXECUTION_RECEIPT_SUMMARY", "DECISION_IDENTITY",

@@ -1251,7 +1251,7 @@ def _herdr_records(settings: Any) -> RecordStore | None:
     if not settings.herdr_config:
         return None
     store = HerdrConfig.load(settings.herdr_config).store()
-    return RecordStore(DataKind.HERDR_TELEMETRY, store.path, store.expired, store.prune)
+    return RecordStore(DataKind.HERDR_TELEMETRY, store.path, store.expired, store.prune, store.recognized)
 
 
 register_record_commands(storage_app, {**STORES, DataKind.HERDR_TELEMETRY: _herdr_records})
