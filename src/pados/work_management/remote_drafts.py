@@ -1,0 +1,128 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""A task sent from the Remote console: words, a priority and a deadline, but no kind of work. It is a draft.
+
+The sent request is never changed. A person completes it in the Control Center: they choose the kind and its inputs, and
+that makes a new request with a fresh envelope and its own approval (``request_runs.ask``). The new request names its
+draft in its idempotency key, so the phone can follow the task it sent. Nothing here approves or runs anything, and no
+Remote route reaches this module's writes.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from pados.control.product_errors import require_uuid
+from pados.execution.context import redact
+from pados.work_management.common import WorkRefused, rows
+from pados.work_protocol.models import TaskPriority
+
+CONTINUES = "remote-draft:"
+DISMISSED = "CANCELLED"
+# A new request may take the place of one that led nowhere; never of one that waits, runs or is done.
+_LED_NOWHERE = frozenset({"NO_APPROVAL", "APPROVAL_EXPIRED", "REFUSED"})
+_LOOP_LED_NOWHERE = frozenset({"PARTIALLY_COMPLETED", "FAILED_TERMINAL", "CANCELLED", "TIMED_OUT"})
+_NEWEST = """
+    SELECT id::text AS id, idempotency_key FROM control_work_requests
+    WHERE project_id = CAST(:project AS uuid) AND idempotency_key LIKE :prefix ORDER BY created_at DESC, id DESC LIMIT 1"""
+OPEN = """
+    SELECT r.id::text AS id, r.project_id::text AS project_id, p.name AS project_name, r.title, r.body, r.created_at
+    FROM control_work_requests r JOIN projects p ON p.id = r.project_id
+    WHERE r.idempotency_key LIKE 'remote:%' AND r.body LIKE '%"remote_intent"%' AND r.status <> 'CANCELLED'
+      AND p.status <> :archived AND (CAST(:project AS uuid) IS NULL OR r.project_id = CAST(:project AS uuid))
+      AND NOT EXISTS (SELECT 1 FROM control_work_requests c WHERE c.project_id = r.project_id
+                      AND c.idempotency_key LIKE 'remote-draft:' || r.id::text || ':%')
+      AND NOT EXISTS (SELECT 1 FROM task_loops l WHERE l.request_id = r.id)
+    ORDER BY r.created_at LIMIT :limit"""
+
+
+@dataclass(frozen=True)
+class Origin:
+    """What the new request takes over: only its own key when it completes no draft."""
+
+    key: str
+    priority: TaskPriority = TaskPriority.NORMAL
+    deadline: datetime | None = None
+
+
+def intent_of(body: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """The sent intent of a draft; None for every other request."""
+    intent = body.get("remote_intent")
+    return intent if isinstance(intent, dict) and "work" not in body and "requested_capability" not in body else None
+
+
+def draft_of(idempotency_key: str) -> str | None:
+    """The draft a request continues."""
+    return idempotency_key.split(":")[1] if idempotency_key.startswith(CONTINUES) else None
+
+
+def newest(session: Session, project_id: str, draft_id: str) -> dict[str, Any] | None:
+    found = rows(session, _NEWEST, {"project": project_id, "prefix": f"{CONTINUES}{draft_id}:%"})
+    return found[0] if found else None
+
+
+def led_nowhere(run: Mapping[str, Any]) -> bool:
+    """``run``: a ``request_runs.view``."""
+    return run["state"] in _LED_NOWHERE or run["loop_status"] in _LOOP_LED_NOWHERE
+
+
+def _deadline(value: object) -> datetime | None:
+    return datetime.fromisoformat(value) if isinstance(value, str) else None
+
+
+def origin(draft: Mapping[str, Any], project_id: str, key: str) -> Origin:
+    """``draft``: the locked row of the sent request, ``key``: the caller's idempotency key."""
+    try:
+        body = json.loads(str(draft["body"]))
+    except ValueError:
+        body = None
+    intent = intent_of(body) if isinstance(body, dict) else None
+    if intent is None:
+        raise WorkRefused("WORK_REQUEST_IS_NOT_A_DRAFT")
+    if draft["project_id"] != project_id:
+        raise WorkRefused("DRAFT_BELONGS_TO_ANOTHER_PROJECT")
+    if draft["status"] == DISMISSED:
+        raise WorkRefused("DRAFT_DISMISSED")
+    short = hashlib.sha256(key.encode("utf-8")).hexdigest()[:32]
+    return Origin(f"{CONTINUES}{draft['id']}:{short}", TaskPriority(str(intent["priority"])),
+                  _deadline(intent.get("deadline")))
+
+
+def view(intent: Mapping[str, Any], row: Mapping[str, Any], continued_by: str | None) -> dict[str, Any]:
+    return {"priority": str(intent["priority"]), "deadline": intent.get("deadline"),
+            "attachments": len(intent.get("attachment_refs") or []), "continued_by": continued_by,
+            "dismissed": row["status"] == DISMISSED}
+
+
+def dismiss(session: Session, draft: Mapping[str, Any]) -> None:
+    """``draft``: the locked row. A draft that was completed is decided at its approval, not here."""
+    origin(draft, str(draft["project_id"]), "")
+    if newest(session, str(draft["project_id"]), str(draft["id"])) is not None:
+        raise WorkRefused("DRAFT_ALREADY_CONTINUED")
+    session.execute(text("UPDATE control_work_requests SET status = 'CANCELLED', updated_at = now() "
+                         "WHERE id = CAST(:id AS uuid)"), {"id": require_uuid(str(draft["id"]))})
+
+
+def waiting(found: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Drafts nobody completed yet (the rows of ``OPEN``), as items of the decision queue."""
+    items = []
+    for row in found:
+        try:
+            body = json.loads(str(row["body"]))
+        except ValueError:
+            continue
+        intent = intent_of(body) if isinstance(body, dict) else None
+        if intent is not None:
+            items.append({"id": f"draft:{row['id']}", "kind": "DRAFT", "where": "REQUEST_PAGE",
+                          "project_id": row["project_id"], "project_name": row["project_name"], "goal_id": None,
+                          "approval_id": None, "request_id": row["id"], "created_at": row["created_at"],
+                          "title": redact(str(row["title"])),
+                          "evidence": {"request_text": redact(str(intent.get("human_message") or ""))[:2000],
+                                       "priority": str(intent["priority"]), "deadline": intent.get("deadline")}})
+    return items

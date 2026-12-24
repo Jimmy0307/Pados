@@ -8,6 +8,8 @@ The plan of a single request is one step and follows from the stored request alo
 ``propose``  asks for a new approval when the last one expired, was refused or withdrawn. It never approves;
 ``start``    needs an approval in force. It makes the task goal, plan and loop once; asked again, it answers with the
              loop that exists. Two pages that start at the same moment get the same loop (the request row is locked).
+
+A task sent from the Remote console names no kind: it is a DRAFT (``remote_drafts``). ``ask`` with its id completes it.
 """
 from __future__ import annotations
 
@@ -27,7 +29,7 @@ from pados.control.schemas import WorkRequestCreate
 from pados.loop import service as loop_service
 from pados.work_kinds import inputs, registry
 from pados.work_kinds.contract import Runs
-from pados.work_management import launch
+from pados.work_management import launch, remote_drafts
 from pados.work_management.common import WorkRefused, clean_text, rows
 from pados.work_management.tasks import InputBinder, bind_plain
 
@@ -35,7 +37,7 @@ TITLE_MAX, TEXT_MAX = 300, 1600
 _OPEN = {"PENDING": "WAITING_APPROVAL", "APPROVED": "APPROVED"}
 _REQUEST = """
     SELECT r.id::text AS id, r.project_id::text AS project_id, p.name AS project_name, r.title, r.body, r.status,
-           r.created_at,
+           r.created_at, r.idempotency_key,
            EXISTS (SELECT 1 FROM project_plans g WHERE g.task_graph->>'request_id' = r.id::text) AS of_goal
     FROM control_work_requests r JOIN projects p ON p.id = r.project_id WHERE r.id = CAST(:id AS uuid)"""
 _APPROVAL = """
@@ -71,9 +73,10 @@ class WorkAsk(BaseModel):
     work_kind: str = Field(max_length=40)
     inputs: dict[str, Any] = Field(default_factory=dict)
     idempotency_key: str = Field(min_length=1, max_length=100)
+    draft_id: str | None = Field(default=None, max_length=36)  # the task from the phone that this completes
 
 
-def _kind_id(body: Mapping[str, Any]) -> str | None:
+def kind_id(body: Mapping[str, Any]) -> str | None:
     """The stored kind; a request from before kinds existed names only its capability."""
     steps = body.get("work", {}).get("steps", {}) if isinstance(body.get("work"), dict) else {}
     if steps:
@@ -93,12 +96,12 @@ def _parsed(row: Mapping[str, Any]) -> dict[str, Any]:
 def _step(row: Mapping[str, Any]) -> dict[str, Any] | None:
     """The one step the stored request stands for; None when it does not name one kind of work."""
     body = _parsed(row)
-    kind_id = _kind_id(body) if body and not row["of_goal"] else None
-    if kind_id is None or registry.work_kind(kind_id) is None:
+    found = kind_id(body) if body and not row["of_goal"] else None
+    if found is None or registry.work_kind(found) is None:
         return None
     frozen = inputs.frozen_step(str(row["body"]), 1)
     return {"sequence": 1, "title": str(row["title"]), "description": str(body.get("request_text") or "")[:2000],
-            "work_kind": kind_id, "inputs": frozen["values"] if frozen else {}, "depends_on": []}
+            "work_kind": found, "inputs": frozen["values"] if frozen else {}, "depends_on": []}
 
 
 def _read(session: Session, request_id: str, *, lock: bool = False) -> dict[str, Any]:
@@ -120,9 +123,12 @@ def _latest(session: Session, sql: str, row: Mapping[str, Any]) -> dict[str, Any
     return found[0] if found else None
 
 
-def _state(step: Mapping[str, Any] | None, approval: Mapping[str, Any] | None, loop: Mapping[str, Any] | None) -> str:
+def _state(step: Mapping[str, Any] | None, approval: Mapping[str, Any] | None, loop: Mapping[str, Any] | None,
+           remote: Mapping[str, Any] | None = None) -> str:
     if loop is not None:
         return "STARTED"
+    if remote is not None:
+        return "DISMISSED" if remote["dismissed"] else "DRAFT"
     if step is None:
         return "NOT_RUNNABLE"
     if approval is None:
@@ -132,14 +138,25 @@ def _state(step: Mapping[str, Any] | None, approval: Mapping[str, Any] | None, l
     return _OPEN.get(str(approval["status"]), "REFUSED")
 
 
+def _remote(session: Session, row: Mapping[str, Any]) -> tuple[str | None, dict[str, Any] | None]:
+    """The words and the draft facts of a task sent from the Remote console."""
+    intent = remote_drafts.intent_of(_parsed(row))
+    if intent is None:
+        return None, None
+    child = remote_drafts.newest(session, str(row["project_id"]), str(row["id"]))
+    return str(intent.get("human_message") or ""), remote_drafts.view(intent, row, child["id"] if child else None)
+
+
 def view(session: Session, request_id: str) -> dict[str, Any]:
     row = _read(session, request_id)
     step, approval, loop = _step(row), _latest(session, _APPROVAL, row), _latest(session, _LOOP, row)
+    words, remote = _remote(session, row)
     kind = registry.work_kind(step["work_kind"]) if step else None
     return {
         "id": row["id"], "project_id": row["project_id"], "project_name": row["project_name"], "title": row["title"],
-        "text": _parsed(row).get("request_text"), "created_at": row["created_at"],
-        "state": _state(step, approval, loop),
+        "text": _parsed(row).get("request_text") if remote is None else words, "created_at": row["created_at"],
+        "state": _state(step, approval, loop, remote), "remote": remote,
+        "draft_id": remote_drafts.draft_of(str(row["idempotency_key"])),
         "step": None if step is None or kind is None else {
             "work_kind": step["work_kind"], "command_id": registry.command_id(kind), "inputs": step["inputs"],
             "input_lines": launch.input_lines(step), "draft": kind.runs is Runs.LOCAL_MODEL},
@@ -162,6 +179,32 @@ def _approve_request(session: Session, row: Mapping[str, Any], step: Mapping[str
         "proposal_hash": None, "idempotency_key": key, "subject": launch.subject(str(row["project_id"]), str(row["id"]), [step])})
 
 
+def _origin(session: Session, project_id: str, payload: WorkAsk) -> remote_drafts.Origin:
+    """The request completes a draft: once, unless the request made from it led nowhere."""
+    if not payload.draft_id:
+        return remote_drafts.Origin(payload.idempotency_key)
+    draft = _read(session, str(payload.draft_id), lock=True)
+    found = remote_drafts.origin(draft, require_uuid(project_id), payload.idempotency_key)
+    child = remote_drafts.newest(session, draft["project_id"], draft["id"])
+    if _latest(session, _LOOP, draft) is not None:
+        raise WorkRefused("DRAFT_ALREADY_CONTINUED")
+    if child is not None and child["idempotency_key"] != found.key and not remote_drafts.led_nowhere(
+            view(session, child["id"])):
+        raise WorkRefused("DRAFT_ALREADY_CONTINUED", detail=str(child["id"]))
+    return found
+
+
+def dismiss(session: Session, request_id: str) -> dict[str, Any]:
+    """Only a draft from the phone can be put aside; a request with an approval is refused at that approval."""
+    row = _read(session, request_id, lock=True)
+    found = view(session, row["id"])
+    if found["state"] != "DISMISSED":
+        if found["approval"] is not None or found["loop_id"] is not None:
+            raise WorkRefused("DRAFT_ALREADY_CONTINUED")
+        remote_drafts.dismiss(session, row)
+    return view(session, row["id"])
+
+
 def ask(session: Session, project_id: str, payload: WorkAsk, *, scope_version: int | None, model_ready: bool,
         bind: InputBinder | None, note: str = "") -> dict[str, Any]:
     """``note``: a line for the approval that says who asks, when it is not the person at the page."""
@@ -174,10 +217,11 @@ def ask(session: Session, project_id: str, payload: WorkAsk, *, scope_version: i
     text = clean_text(payload.text, limit=TEXT_MAX, code="WORK_TEXT_INVALID", lines=True) or title
     step = {"sequence": 1, "title": title, "description": text, "work_kind": kind.kind_id,
             "inputs": (bind or bind_plain)(kind, payload.inputs), "depends_on": []}
+    origin = _origin(session, project_id, payload)
     request = work_request_capture.create_captured_work_request(session, WorkRequestCreate(
-        project_id=require_uuid(project_id), title=title, body=text, idempotency_key=payload.idempotency_key,
+        project_id=require_uuid(project_id), title=title, body=text, idempotency_key=origin.key,
         requested_capability=launch.main_capability([step])), scope_version=scope_version, now=datetime.now(UTC),
-        work=launch.frozen_work([step], text=text))
+        work=launch.frozen_work([step], text=text), priority=origin.priority, deadline=origin.deadline)
     row = _read(session, str(request["id"]), lock=True)
     if _latest(session, _APPROVAL, row) is None:
         _approve_request(session, row, _runnable(row), f"work-request:{row['id']}", note)

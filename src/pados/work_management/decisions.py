@@ -7,6 +7,7 @@
 * REMOTE_CONSOLE  a verified result; only a fresh WebAuthn step-up decides it, the control API refuses
 * TERMINAL        a factory Decision Request or a proposed project decision; a person answers at a terminal (``commands``)
 * RECOVERY        a run that stopped and needs a direction (recovery page)
+* REQUEST_PAGE    a task from the phone that still needs its kind of work (``remote_drafts``)
 * NO_PAGE         a gate of the project-goal engine. No product flow opens one; if one exists it is shown, not hidden
 """
 from __future__ import annotations
@@ -19,9 +20,10 @@ from sqlalchemy.orm import Session
 
 from pados.execution.context import redact
 from pados.work_kinds.registry import labelled
-from pados.work_management.common import rows
+from pados.work_management.common import ARCHIVED_PROJECT, rows
 from pados.work_management.factory_view import list_factory_runs
 from pados.work_management.recovery import recovery_items
+from pados.work_management.remote_drafts import OPEN, waiting
 
 _LIMIT = 200
 _APPROVALS = """
@@ -128,6 +130,8 @@ def decision_queue(session: Session, factory: Path | None, project_id: str | Non
         items += _factory(factory)
     items += [_recovery(item) for item in recovery_items(session, None, project_id)["items"]
               if item["kind"] == "LOOP" and item["status"] in {"WAITING_HUMAN", "PAUSED", "FAILED_RECOVERABLE"}]
+    drafts = waiting(rows(session, OPEN, {**values, "archived": ARCHIVED_PROJECT}))
+    items += drafts
     gates = rows(session, _GATES, values)
     items += [{"id": f"gate:{row['id']}", "kind": "PROJECT", "where": "NO_PAGE", "project_id": row["project_id"],
                "project_name": row["project_name"], "goal_id": row["goal_id"], "approval_id": None,
@@ -136,4 +140,4 @@ def decision_queue(session: Session, factory: Path | None, project_id: str | Non
     proposals = rows(session, _PROPOSALS, values)
     items += [_proposal(row) for row in proposals]
     return {"projection": "pados.work.decisions.v1", "authority": "PROJECTION_ONLY", "items": items,
-            "truncated": max(len(approvals), len(gates), len(proposals)) >= _LIMIT}
+            "truncated": max(len(approvals), len(drafts), len(gates), len(proposals)) >= _LIMIT}

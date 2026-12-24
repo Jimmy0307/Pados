@@ -104,6 +104,7 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     ("POST", "/control/work-requests"): _KEY,
     # One request with its approval; asked again while that approval is open, or started again, it answers with what is there.
     ("POST", "/control/projects/{project_id}/work-requests"): _KEY,
+    ("POST", "/control/work-requests/{request_id}/dismiss"): _STATE,
     ("POST", "/control/work-requests/{request_id}/plan"): _STATE,
     ("POST", "/control/work-requests/{request_id}/start"): _STATE,
     # A research campaign and its steps (pados.research_campaigns); an edit names the revision it was made on.
