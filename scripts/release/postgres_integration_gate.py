@@ -40,7 +40,7 @@ PROOF = "pados_ci_rc2_proof"
 MIGRATION = "pados_fc_migration_ci"   # migration suites require a pados_fc_migration_* database
 DATABASES = (OPS, D4, RESIDUAL, PROOF, MIGRATION)
 # Minimum passing tests per suite (the RC2 acceptance counts), so a silently shrunken suite fails the gate.
-MIN_TESTS = {"d1-binding": 282, "d4-handoff": 139, "residual": 25, "proof-lane": 30, "p6-11": 7, "migration": 45}
+MIN_TESTS = {"d1-binding": 296, "d4-handoff": 140, "residual": 25, "proof-lane": 30, "p6-11": 7, "migration": 49}
 # The pytest paths of each suite. The runtime lane registry repeats them (``suite_paths``) and the lane reader
 # checks every suite report against them, so one suite's report cannot stand in for another's.
 SUITE_PATHS: dict[str, tuple[str, ...]] = {
@@ -56,6 +56,7 @@ SUITE_PATHS: dict[str, tuple[str, ...]] = {
                    "tests/integration/test_everyday_use_postgres.py",
                    "tests/integration/test_request_runs_postgres.py",
                    "tests/integration/test_chat_postgres.py",
+                   "tests/integration/test_chat_pictures_postgres.py",
                    "tests/integration/test_memory_search_postgres.py",
                    "tests/integration/test_memory_desk_postgres.py",
                    "tests/integration/test_vault_postgres.py",
@@ -96,8 +97,10 @@ SUITE_PATHS: dict[str, tuple[str, ...]] = {
                   "tests/integration/test_workspace_planning_migration_0025.py",
                   "tests/integration/test_work_inputs_migration_0026.py",
                   "tests/integration/test_schedules_migration_0027.py",
+                  "tests/integration/test_chat_pictures_migration.py",
                   "tests/integration/test_final_convergence_migration_0017.py",
                   "tests/integration/test_backup_restore_postgres.py",
+                  "tests/integration/test_chat_pictures_storage_postgres.py",
                   "tests/integration/test_knowledge_migration_0021.py",
                   "tests/integration/test_identity_audit_postgres.py",
                   "tests/integration/test_storage_usage_postgres.py",

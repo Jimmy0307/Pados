@@ -29,6 +29,7 @@ from pados.db.relations import relation_visible
 from pados.identity.cli import device_app
 from pados.cli.model import model_app
 from pados.cli.model_measure import model_measure as _model_measure  # noqa: F401 - adds commands to model_app
+from pados.cli.model_pull import model_pull as _model_pull  # noqa: F401 - adds a command to model_app
 from pados.cli.runtime import runtime_app
 from pados.dev_factory.cli import factory_app
 from pados.exclusive_inference.cli import exclusive_app

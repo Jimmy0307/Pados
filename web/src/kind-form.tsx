@@ -4,9 +4,10 @@ import { useContext, useState, type ReactElement } from "react";
 import type { ControlAuth } from "./control-auth";
 import { LocaleContext, useT } from "./i18n";
 import { listDocuments, type KnowledgeDocument } from "./knowledge-api";
+import { pictureFiles } from "./pictures-api";
 import { useLoad } from "./product-load";
 import { Loading } from "./product-ui";
-import { documentsOf, emptyRow, labelText, rowsOf, type KindColumn, type KindField, type KindInputs, type KindValue, type TableRow, type WorkKindView } from "./work-kinds";
+import { documentsOf, emptyRow, labelText, picturesOf, rowsOf, type KindColumn, type KindField, type KindInputs, type KindValue, type TableRow, type WorkKindView } from "./work-kinds";
 import { codeText, WorkFailed } from "./work-ui";
 
 const PAGE = 100;  // the most documents the server lists at once
@@ -38,6 +39,7 @@ export function KindFields({ auth, projectId, kind, values, onValues }: KindFiel
     const value = values[field.name];
     const text = typeof value === "string" ? value : "";
     if (field.kind === "DOCUMENTS") return <DocumentsField key={field.name} auth={auth} projectId={projectId} field={field} value={value} onChange={change} />;
+    if (field.kind === "PICTURES") return <PicturesField key={field.name} auth={auth} projectId={projectId} field={field} value={value} onChange={change} />;
     if (field.kind === "TABLE") return <TableField key={field.name} field={field} value={value} onChange={change} />;
     return <label key={field.name} className="work-field">{labelText(field.label, locale)}
       {field.kind === "CHOICE" ? <select className="control-input" name={`input-${field.name}`} value={text} onChange={(event) => change(event.target.value)}>
@@ -76,6 +78,27 @@ function DocumentsField({ auth, projectId, field, value, onChange }: FieldProps 
       {one.title ?? one.document_id} <small className="control-muted">{t("kind.documents.version", { version: one.version })}</small></label>)}
     {total > PAGE && <div className="product-actions"><button className="control-button" type="button" disabled={!offset} onClick={() => setOffset(offset - PAGE)}>{t("kind.documents.previous")}</button>
       <button className="control-button" type="button" disabled={offset + PAGE >= total} onClick={() => setOffset(offset + PAGE)}>{t("kind.documents.next")}</button></div>}
+  </fieldset>;
+}
+
+/** Pictures of the project folder. The request keeps the exact file: one that changes later ends the step. */
+function PicturesField({ auth, projectId, field, value, onChange }: FieldProps & { auth: ControlAuth; projectId: string }): ReactElement {
+  const t = useT();
+  const locale = useContext(LocaleContext);
+  const found = useLoad(projectId ? () => pictureFiles(auth, projectId) : null, [auth, projectId]);
+  const chosen = picturesOf(value).map((item) => item.path);
+  const files = found.data?.files ?? [];
+  const lost = found.data ? chosen.filter((path) => !files.some((file) => file.path === path)) : [];
+  const toggle = (path: string): void => onChange((chosen.includes(path) ? chosen.filter((item) => item !== path) : [...chosen, path]).map((item) => ({ path: item })));
+  return <fieldset className="product-capabilities" data-testid={`input-${field.name}`}><legend>{labelText(field.label, locale)} <small>{t("kind.documents.count", { count: chosen.length, max: field.maximum })}</small></legend>
+    {field.help && <small className="control-muted">{labelText(field.help, locale)}</small>}
+    {!projectId && <small className="control-muted">{t("work.cap.summarize.chooseProject")}</small>}
+    {found.loading && !found.data && <Loading />}
+    {Boolean(found.error) && <WorkFailed error={found.error} onRetry={found.reload} />}
+    {found.data && !files.length && <small className="control-muted">{t("picture.noFiles")}</small>}
+    <div className="kind-documents">{files.map((file) => <label key={file.path}><input type="checkbox" checked={chosen.includes(file.path)} disabled={!chosen.includes(file.path) && (file.too_large || chosen.length >= field.maximum)} onChange={() => toggle(file.path)} />
+      {file.path}{file.too_large && <small className="control-muted"> {t("error.PICTURE_TOO_LARGE")}</small>}</label>)}
+      {lost.map((path) => <label key={path}><input type="checkbox" checked onChange={() => toggle(path)} />{path} <small className="control-muted">{t("error.PICTURE_NOT_FOUND")}</small></label>)}</div>
   </fieldset>;
 }
 

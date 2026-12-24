@@ -98,9 +98,9 @@ def _clean(payload: TaskText, bind: InputBinder | None) -> dict[str, Any]:
 
 
 def bind_plain(kind: WorkKind, raw: Mapping[str, Any]) -> dict[str, Any]:
-    """For a caller without project knowledge: every input except documents."""
+    """For a caller without project knowledge: every input except documents and pictures, whose level it would decide."""
     cleaned = clean(kind, raw)
-    if any(field.kind is FieldKind.DOCUMENTS and cleaned.get(field.name) for field in kind.inputs):
+    if any(field.kind in (FieldKind.DOCUMENTS, FieldKind.PICTURES) and cleaned.get(field.name) for field in kind.inputs):
         raise WorkRefused("KNOWLEDGE_NOT_CONFIGURED", 503)
     return cleaned
 

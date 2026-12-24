@@ -35,6 +35,8 @@ from pados.compute_node.artifact_identity import LocalArtifactIdentity
 from pados.compute_node.manifest import NodeCapability
 from pados.corpus.ingestion import deterministic_embedding
 from pados.enterprise.secrets import SecretValue, redact
+from pados.pictures.contract import Picture, PictureRefused
+from pados.pictures.wire import checked, ollama_messages, openai_messages
 from pados.resources.capability_profile import ExecutionConfig, OutputConstraint, ReasoningMode
 
 if TYPE_CHECKING:
@@ -115,6 +117,14 @@ def _messages(item: dict[str, Any]) -> Messages:
     return messages
 
 
+def pictures_of(item: Mapping[str, Any]) -> tuple[Picture, ...]:
+    """The pictures of a call. Every adapter asks here, so none sends a picture that was not prepared."""
+    try:
+        return checked(item.get("pictures"))
+    except PictureRefused as exc:
+        raise BackendError(exc.code) from None
+
+
 def _response_schema(item: dict[str, Any], execution: ExecutionConfig | None) -> dict[str, Any] | None:
     """The caller's JSON schema when the configuration demands schema-constrained output (required then)."""
     if execution is None or execution.output_constraint is OutputConstraint.UNCONSTRAINED:
@@ -183,6 +193,8 @@ class DeterministicBackend:
             content = json.dumps({"label": best, "scores": scores}, sort_keys=True)
         elif capability is NodeCapability.LOCAL_INFERENCE:
             prompt = "\n".join(m["content"] for m in _messages(item) if m["role"] != "system")
+            if pictures_of(item):  # nothing here can look at one, so it does not pretend to
+                raise BackendError("MODEL_CANNOT_SEE_PICTURES")
             tokens = _WORD.findall(prompt)[:max_output_tokens]
             digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:16]
             content = f"Deterministic local completion {digest}: " + " ".join(tokens)
@@ -272,7 +284,7 @@ class OpenAICompatibleBackend:
         if capability is not NodeCapability.LOCAL_INFERENCE:
             raise BackendError("CAPABILITY_UNSUPPORTED")
         status, body = self._call("POST", f"{self.endpoint}/v1/chat/completions", {
-            "model": backend_model, "messages": _messages(item), "max_tokens": max_output_tokens,
+            "model": backend_model, "messages": openai_messages(_messages(item), pictures_of(item)), "max_tokens": max_output_tokens,
             "temperature": 0, "stream": False}, timeout_seconds)
         _raise_for(status, body)
         try:
@@ -351,7 +363,7 @@ class OllamaBackend:
         _check_budget(max_output_tokens, execution)
         status, body = self._call("POST", f"{self.endpoint}/api/chat", ollama_chat_body(
             backend_model, _messages(item), max_output_tokens=max_output_tokens, execution=execution,
-            schema=_response_schema(item, execution)), timeout_seconds)
+            schema=_response_schema(item, execution), pictures=pictures_of(item)), timeout_seconds)
         _raise_for(status, body)
         try:
             message = body["message"]
@@ -381,20 +393,22 @@ class OllamaBackend:
 
 
 def ollama_chat_body(backend_model: str, messages: Messages, *, max_output_tokens: int,
-                     execution: ExecutionConfig | None, schema: dict[str, Any] | None) -> dict[str, Any]:
+                     execution: ExecutionConfig | None, schema: dict[str, Any] | None,
+                     pictures: Sequence[Picture] = ()) -> dict[str, Any]:
     """Generic execution configuration -> Ollama ``/api/chat`` request (the only place its field names appear).
 
     Field placement follows the installed runtime's API exactly as the benchmark that produced the evidence used
     it (``pados.local_intelligence.benchmark.OllamaClient.chat``): ``think`` and ``format`` at the top level;
     ``num_ctx``, ``num_predict``, ``temperature`` and ``seed`` under ``options``."""
+    sent = ollama_messages(messages, pictures)
     if execution is None:
-        return {"model": backend_model, "messages": messages, "stream": False,
+        return {"model": backend_model, "messages": sent, "stream": False,
                 "options": {"num_predict": max_output_tokens, "temperature": 0}}
     options: dict[str, Any] = {"num_ctx": execution.context_window, "num_predict": execution.max_output_tokens,
                                "temperature": execution.temperature}
     if execution.seed is not None:
         options["seed"] = execution.seed
-    body: dict[str, Any] = {"model": backend_model, "messages": messages, "stream": False,
+    body: dict[str, Any] = {"model": backend_model, "messages": sent, "stream": False,
                             "think": execution.reasoning_mode is ReasoningMode.ENABLED, "options": options}
     if schema is not None:
         body["format"] = schema
@@ -422,6 +436,7 @@ class LlamaCppServerState:
     version: str | None
     total_slots: int | None
     props_available: bool
+    vision: bool | None = None  # ``modalities.vision``: whether a projector file is loaded; None when not reported
 
 
 def llama_cpp_version(build_info: object) -> str | None:
@@ -448,10 +463,11 @@ def llama_cpp_server_state(models: object, props: object) -> LlamaCppServerState
         return LlamaCppServerState(ids, None, None, None, None, False)
     settings = props.get("default_generation_settings")
     context = _positive_int(settings.get("n_ctx")) if isinstance(settings, dict) else None
-    path = props.get("model_path")
+    path, modalities = props.get("model_path"), props.get("modalities")
+    vision = modalities.get("vision") if isinstance(modalities, dict) else None
     return LlamaCppServerState(ids, context, path if isinstance(path, str) and path else None,
                                llama_cpp_version(props.get("build_info")), _positive_int(props.get("total_slots")),
-                               True)
+                               True, vision if isinstance(vision, bool) else None)
 
 
 class LlamaCppServerBackend:
@@ -484,13 +500,13 @@ class LlamaCppServerBackend:
     kind = LLAMA_CPP_NATIVE
 
     def __init__(self, backend_id: str, endpoint: str, *, transport: Transport | None = None,
-                 probe_timeout: float = 3.0, artifact_root: str | None = None,
+                 probe_timeout: float = 3.0, artifact_root: str | None = None, projector: str | None = None,
                  pinned_digests: Mapping[str, str | None] | None = None) -> None:
         self.backend_id = backend_id
         self.endpoint = endpoint.rstrip("/")
         self._call = transport or http_transport()
         self._probe_timeout = probe_timeout
-        self._identity = LocalArtifactIdentity(artifact_root) if artifact_root else None
+        self._identity = LocalArtifactIdentity(artifact_root, projector) if artifact_root else None
         # backend model -> pinned manifest digest (None: declared without a pin, or with conflicting pins)
         self._pinned = dict(pinned_digests or {})
 
@@ -560,8 +576,8 @@ class LlamaCppServerBackend:
         messages, schema = _messages(item), _response_schema(item, execution)
         served = self._verified_window(backend_model, execution) if execution is not None else None
         status, body = self._call("POST", f"{self.endpoint}/v1/chat/completions", llama_cpp_chat_body(
-            backend_model, messages, max_output_tokens=max_output_tokens, execution=execution, schema=schema),
-            timeout_seconds)
+            backend_model, messages, max_output_tokens=max_output_tokens, execution=execution, schema=schema,
+            pictures=pictures_of(item)), timeout_seconds)
         _raise_for(status, body)
         try:
             choice = body["choices"][0]
@@ -603,14 +619,16 @@ class LlamaCppServerBackend:
 
 
 def llama_cpp_chat_body(backend_model: str, messages: Messages, *, max_output_tokens: int,
-                        execution: ExecutionConfig | None, schema: dict[str, Any] | None) -> dict[str, Any]:
+                        execution: ExecutionConfig | None, schema: dict[str, Any] | None,
+                        pictures: Sequence[Picture] = ()) -> dict[str, Any]:
     """Generic execution configuration -> llama.cpp server ``/v1/chat/completions`` request (the only place these
     field names appear). The context window has no request field on this runtime; the adapter verifies it."""
+    sent = openai_messages(messages, pictures)
     if execution is None:
-        return {"model": backend_model, "messages": messages, "max_tokens": max_output_tokens, "temperature": 0,
+        return {"model": backend_model, "messages": sent, "max_tokens": max_output_tokens, "temperature": 0,
                 "stream": False}
     body: dict[str, Any] = {
-        "model": backend_model, "messages": messages, "stream": False, "max_tokens": execution.max_output_tokens,
+        "model": backend_model, "messages": sent, "stream": False, "max_tokens": execution.max_output_tokens,
         "temperature": execution.temperature,
         "chat_template_kwargs": {"enable_thinking": execution.reasoning_mode is ReasoningMode.ENABLED}}
     if execution.seed is not None:

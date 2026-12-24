@@ -62,7 +62,7 @@ DEFAULT_TOKEN_PLAINTEXT = "pados-local-control-" + "token"  # the publicly known
 LANES = {"operational": "pados_dogfood_operational", "proof": "pados_dogfood_proof", "corpus": "pados_dogfood_corpus"}
 ACCEPT_LANES = {"operational": "pados_dogfood_accept_operational", "proof": "pados_dogfood_accept_proof"}
 # docs/product/QUICKSTART.md, verbatim explicit revisions (never the plural heads target on the proof lane)
-MIGRATIONS = [("operational", "alembic.ini", "20261224_0027_schedules"), ("proof", "alembic.ini", "20260730_0011"),
+MIGRATIONS = [("operational", "alembic.ini", "20261224_0028_pictures"), ("proof", "alembic.ini", "20260730_0011"),
               ("proof", "alembic.ini", "20260808_0013"), ("proof", "alembic_p6_19b.ini", "head"),
               ("corpus", "alembic.ini", "20261223_0021")]
 SUBJECT_SCHEMA = "pados.approval-subject.v1"

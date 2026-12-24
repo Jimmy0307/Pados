@@ -79,6 +79,9 @@ def input_lines(step: Step) -> list[str]:
     lines = inputs.summary(kind, values)
     if kind.runs is Runs.LOCAL_MODEL:
         lines += [f"The model reads only the beginning of: {title}" for title in inputs.left_out(values)]
+    if kind.kind_id == registry.DESCRIBE:
+        lines.append("No model is named here: when the step runs, PADOS takes a model on this computer that is authorized "
+                     "for this project and known to see pictures. The result names it.")
     return lines
 
 
@@ -92,7 +95,7 @@ def _plan_step(step: Step, bound: int | None, root_goal_id: str) -> PlanStepCrea
     kind = kind_of(step)
     capability, worker = _authority(kind)
     model = kind.runs is Runs.LOCAL_MODEL
-    title = f"Summarize briefly, in the language of the text: {step['title']}" if model else str(step["title"])
+    title = f"{registry.MODEL_TASK[kind.kind_id]}: {step['title']}" if model else str(step["title"])
     return PlanStepCreate(
         sequence=step["sequence"], product_goal_id=root_goal_id if step["sequence"] == bound else None,
         title=title[:200], description=step["description"], required_capability=capability,

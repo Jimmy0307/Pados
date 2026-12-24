@@ -120,7 +120,8 @@ def _open_work(session: Session, project_id: str) -> tuple[WorkSet, int]:
 
 def _portable_inputs(row: Mapping[str, Any]) -> dict[str, Any]:
     kind = registry.work_kind(str(row["work_kind"]))
-    names = {field.name for field in kind.inputs if field.kind is not FieldKind.DOCUMENTS} if kind else set()
+    bound_here = (FieldKind.DOCUMENTS, FieldKind.PICTURES)  # they name what only this project has
+    names = {field.name for field in kind.inputs if field.kind not in bound_here} if kind else set()
     return {name: value for name, value in row["work_inputs"].items() if name in names}
 
 
