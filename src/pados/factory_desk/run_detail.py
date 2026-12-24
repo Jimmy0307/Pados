@@ -14,7 +14,7 @@ from typing import Any
 
 from pados.connectivity.storage import read_json
 from pados.dev_factory import control
-from pados.dev_factory.journal import DONE, PENDING, REJECTED, WORKING, Journal
+from pados.dev_factory.journal import DONE, ISSUE, PENDING, REJECTED, WORKING, Journal
 from pados.dev_factory.plan import FactoryError, Plan, high_risk, reviewer_of
 from pados.dev_factory.pull_request import created
 from pados.dev_factory.runner import OPTIONS
@@ -126,7 +126,8 @@ def run_detail(root: Path | None, run_id: str, *, drive: str | None = None) -> d
         journal = Journal(directory)
         state, plan, wish = journal.state(), journal.plan(), control.read(directory)
         blocked = blocked_code(plan, state)
-        return {**view, "goal": _shown(plan.goal, TEXT_MAX), "tasks": _tasks(plan, state), "receipts": _receipts(directory),
+        origin = ISSUE if state.get("started_from") == ISSUE else None  # a run from before 2026-12-24 has no such field
+        return {**view, "started_from": origin, "goal": _shown(plan.goal, TEXT_MAX), "tasks": _tasks(plan, state), "receipts": _receipts(directory),
                 "skills": [{"name": _shown(item.name, 64), "sha256": item.sha256} for item in plan.skills], "plan_digest": plan.digest, "base": plan.base, "checkpoint": _shown(state["checkpoint"], 64),
                 "commands": {check.name: [_shown(part, 400) for part in check.argv] for check in plan.checks},
                 "limits": {"max_agent_calls": plan.max_agent_calls, "max_attempts_per_task": plan.max_repairs + 1},

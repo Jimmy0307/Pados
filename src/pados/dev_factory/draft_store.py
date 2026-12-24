@@ -20,13 +20,14 @@ from typing import Any
 from uuid import uuid4
 
 from pados.connectivity.storage import atomic_write_json, read_json, store_lock
+from pados.dev_factory.journal import ISSUE
 from pados.dev_factory.plan import MAX_PLAN_BYTES, FactoryError, Plan, parse_plan
 from pados.extensions.text import visible
 
 DRAFT_SCHEMA = "pados.dev-factory.draft.v1"
 OPEN, ASKED, STARTED = "DRAFT", "WAITING_FOR_APPROVAL", "STARTED"
 DRAFTS_MAX = 100
-# The task of a draft whose goal only quotes somebody else. A person has to say what should be done.
+# The task of a draft whose goal only quotes somebody else. The placeholder must be replaced before approval is asked for.
 NOT_WRITTEN = "Not written yet: say here in your own words what should be changed."
 EDITABLE = frozenset({"goal", "tasks", "checks", "max_repairs", "max_agent_calls", "agent_timeout_seconds", "check_memory_mib"})
 _ID = re.compile(r"^[0-9a-f]{12}$")
@@ -39,7 +40,7 @@ class Draft:
     plan: dict[str, Any]
     status: str = OPEN
     revision: int = 1
-    written_by: str = "PERSON"  # or MODEL: who proposed the tasks first; ISSUE: the goal quotes a GitHub issue
+    written_by: str = "PERSON"  # or MODEL: who proposed the tasks first; ISSUE: it started from a GitHub issue. Never changed
     model: str = ""
     created_at: str = ""
     changed_at: str = ""
@@ -78,6 +79,17 @@ def _checked(plan: Mapping[str, Any]) -> dict[str, Any]:
     if len(json.dumps(made).encode()) > MAX_PLAN_BYTES:
         raise FactoryError("PLAN_INVALID")
     return made
+
+
+def _plain(text: str) -> str:
+    return re.sub(r"[\s.\u3002\uff0e]+", "", text).casefold()
+
+
+def _is_written(objective: str, goal: str, written_by: str) -> bool:
+    """Whether the placeholder was replaced by something else than the text of the issue. No proof that a person wrote it."""
+    if _plain(objective) == _plain(NOT_WRITTEN) or all(line.lstrip().startswith(">") for line in objective.splitlines() if line.strip()):
+        return False
+    return written_by != ISSUE or _plain(objective) != _plain(goal)  # in a person's own draft the task may be the goal
 
 
 class DraftStore:
@@ -140,7 +152,8 @@ class DraftStore:
                     raise FactoryError("PLAN_FIELD_NOT_EDITABLE")
                 now = replace(now, plan=_checked({**now.plan, **plan}), status=OPEN)
             if status == ASKED:
-                if any(item["objective"].strip() == NOT_WRITTEN for item in _checked(now.plan)["tasks"]):
+                asked = _checked(now.plan)
+                if not all(_is_written(item["objective"], asked["goal"], now.written_by) for item in asked["tasks"]):
                     raise FactoryError("PLAN_TASK_NOT_WRITTEN")
             return self._write(replace(now, status=status or now.status, revision=now.revision + 1, changed_at=_now()))
 

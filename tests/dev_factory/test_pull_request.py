@@ -158,6 +158,16 @@ def test_it_needs_a_person_and_the_right_words(hub: Hub, typing: Callable[..., N
     refused("CONFIRMATION_MISMATCH", hub)
 
 
+def test_an_answer_of_github_has_a_limit(hub: Hub, typing: Callable[..., None], monkeypatch: pytest.MonkeyPatch) -> None:
+    hub.run()
+    typing()
+    hub.say("repo view", "ENDLESS")
+    refused("GITHUB_ANSWER_TOO_LARGE", hub)  # nothing was pushed
+    hub.about()
+    hub.say("pr list", "ENDLESS")  # asked after the push; the next attempt goes on from there
+    assert "REFUSED GITHUB_ANSWER_TOO_LARGE" in ask().output and not [item for item in hub.calls() if item["arguments"][:2] == ["pr", "create"]]
+
+
 def test_a_run_discarded_while_the_person_reads_is_not_pushed(hub: Hub, typing: Callable[..., None]) -> None:
     made = hub.run()
     typing(before=lambda: control.want(made.journal.directory, control.DISCARDED))

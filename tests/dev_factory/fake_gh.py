@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -17,6 +18,10 @@ def main() -> int:
     answer = answers.get(" ".join(arguments[:2]))
     if answer is None:
         return 1
+    if answer == "ENDLESS":
+        (HERE / "endless.pid").write_text(str(os.getpid()), encoding="utf-8")
+        while True:
+            sys.stdout.write("x" * 65536)
     print(answer if isinstance(answer, str) else json.dumps(answer))
     return 0
 

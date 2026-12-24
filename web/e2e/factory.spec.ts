@@ -44,7 +44,7 @@ class Backend {
   write(path: string, body: Row): unknown {
     const draft = this.drafts[0];
     if (path.endsWith("/factory-drafts")) this.drafts = [{ id: draftId, status: "DRAFT", revision: 1, written_by: body.use_model ? "MODEL" : "PERSON", model: body.use_model ? "small-model" : null, changed_at: "2026-12-24T01:00:00Z", refusal: null, command: null, plan: { ...plan, goal: body.goal } }];
-    if (path.endsWith("/edit")) this.drafts = [{ ...draft, revision: 2, written_by: "PERSON", plan: { ...plan, ...body } }];
+    if (path.endsWith("/edit")) this.drafts = [{ ...draft, revision: 2, plan: { ...plan, ...body } }];
     if (path.endsWith("/submit")) this.drafts = [{ ...draft, revision: 3, status: "WAITING_FOR_APPROVAL", command: `pados factory approve ${draftId}` }];
     if (path.includes("/factory-drafts")) return { draft: this.drafts[0] };
     if (path.endsWith("/start")) { this.drive = "WORKING"; this.next = { code: "WORKING", actions: ["stop", "discard"], commands: [] }; }
@@ -103,10 +103,17 @@ test("a draft from a GitHub issue says that somebody else wrote it, and is not s
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.getByTestId("factory-draft").getByRole("button").click();
   const view = page.getByTestId("factory-draft-view");
-  await expect(view.getByTestId("factory-draft-author")).toContainText("是別人寫的");
+  await expect(view.getByTestId("factory-draft-author")).toContainText("這份計畫是從 GitHub issue 開始的，可能含有陌生人寫的文字");
   await expect(view.locator("textarea[name=plan-goal]")).toHaveValue(goal);
   await view.getByRole("button", { name: "請求核准" }).click();
   await expect(view).toContainText("有任務尚未撰寫");
+  backend.refuse = {};
+  await view.locator("textarea[name=plan-goal]").fill("Text without a quote");
+  await view.locator("button[type=submit]").click();
+  await expect(view.locator("textarea[name=plan-goal]")).toHaveValue("Text without a quote");
+  await view.getByRole("button", { name: "請求核准" }).click();
+  await expect(view.getByTestId("factory-approve")).toBeVisible();
+  await expect(view.getByTestId("factory-draft-author")).toContainText("可能含有陌生人寫的文字");
   expect(await violations(page)).toEqual([]);
 });
 
@@ -159,6 +166,13 @@ test("a run shows its evidence, is started, stopped and discarded, and its chang
   await next.getByRole("button", { name: /捨棄/ }).last().click();
   await expect(next).toContainText(`git branch -D pados-factory/${runId}/main`);
   expect(backend.sent.map((item) => item.path.split("/").at(-1))).toEqual(["start", "stop", "discard"]);
+});
+
+test("a run that was started from an issue says so", async ({ page }) => {
+  const backend = new Backend();
+  backend.change = { started_from: "ISSUE" };
+  await open(page, backend, `factory?run=${runId}`);
+  await expect(page.getByTestId("factory-run-origin")).toContainText("可能含有陌生人寫的文字");
 });
 
 test("without a starter there is a reason and a command instead of a button", async ({ page }) => {

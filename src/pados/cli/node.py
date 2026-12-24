@@ -42,6 +42,7 @@ from pados.compute_node.node_setup import (
     rotate_node,
 )
 from pados.compute_node.node_server import server_options
+from pados.compute_node.registry import NodeRegistration
 from pados.compute_node.targets import approval_notice
 from pados.config import Settings, get_settings
 from pados.enterprise.classification import DataClassification
@@ -306,6 +307,12 @@ def node_approval_line(
         raise _refuse(exc) from None
 
 
+def _certificate(node: NodeRegistration) -> str:
+    if not node.endpoint.startswith("https://"):
+        return "NONE: plain http"
+    return "PINNED" if node.tls_certificate else "NOT_PINNED: any certificate that this computer's system trusts is accepted"
+
+
 @node_app.command("list")
 def node_list() -> None:
     """The registered devices, what they may do, and when they last answered. Asks no device; see 'probe'."""
@@ -317,7 +324,7 @@ def node_list() -> None:
         view = compute_node_visibility(str(path)) if path.is_file() else {"nodes": []}
         _show({"devices": [{
             "node_id": item["node_id"], "name": item["node_name"], "address": registered[item["node_id"]].endpoint,
-            "state": "STALE" if item["stale"] else item["state"], "last_seen": item["last_successful_check"],
+            "certificate": _certificate(registered[item["node_id"]]), "state": "STALE" if item["stale"] else item["state"], "last_seen": item["last_successful_check"],
             "authorized": item["authorized"], "projects": registered[item["node_id"]].project_ids,
             "models": registered[item["node_id"]].allowed_models}
             for item in view["nodes"] if item["node_id"] in registered]})

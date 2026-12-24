@@ -21,7 +21,7 @@ export type FactoryTaskState = FactoryTaskPlan & { status: string; attempts: num
 export type FactoryNext = { code: string; reason?: string; actions: string[]; commands: string[] };
 export type FactoryRunPage = Omit<FactoryRunDetail, "tasks"> & {
   tasks: FactoryTaskState[]; receipts: FactoryReceipt[]; skills?: Array<{ name: string; sha256: string }>; plan_digest: string; base: string; limits: { max_agent_calls: number; max_attempts_per_task: number };
-  wanted: string; refusal: string | null; drive: string | null; next: FactoryNext; pull_request: { url: string; repository: string; branch: string; commit: string } | null;
+  started_from?: "ISSUE" | null; wanted: string; refusal: string | null; drive: string | null; next: FactoryNext; pull_request: { url: string; repository: string; branch: string; commit: string } | null;
 };
 export type FactoryDiff = { files: string[]; commit: string; tree: string; characters: number; truncated: boolean; withheld: string | null; sha256: string; text: string };
 export type RunAnswer = { run: FactoryRunPage; supervisor: string };

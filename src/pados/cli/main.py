@@ -1356,7 +1356,7 @@ def machine_test(
     store = _machine_store()
     result = _machine_call(lambda: check_machine(store, name, _machine_probe(store, credential_policy)))
     typer.echo(f"state={result.connection_state.value} code={result.code}")
-    say_next(store, result.machine_id, result.code)
+    say_next(store, result.machine_id, result.code, credential_policy)
 
 
 @machine_app.command("remove")

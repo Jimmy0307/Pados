@@ -16,6 +16,7 @@ import re
 import shlex
 import subprocess
 import tempfile
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,6 +36,8 @@ from pados.operability.host_program import search_path
 RECORD = "pull_request.json"
 RECORD_SCHEMA = "pados.dev-factory.pull-request.v1"
 TITLE_MAX = 120
+ANSWER_MAX = 4_000_000  # bytes of one answer of gh; the program is ended when it writes more
+ANSWER_SECONDS = 120
 BODY_TEXT_MAX = 20_000
 # GitHub, or a service that listens to it, reads these from the pushed branch and acts on them before anybody reviewed it:
 # what runs, with which keys, who has to approve, where parts and large files come from, what a review does not show.
@@ -83,6 +86,20 @@ def _address(full_name: str) -> str:
     return f"https://github.com/{full_name}.git"
 
 
+def _limited(program: subprocess.Popen[bytes]) -> bytes | None:
+    """What the program writes, or None when that is more than ``ANSWER_MAX``. It is ended then, and when its time is over."""
+    late = threading.Timer(ANSWER_SECONDS, program.kill)
+    late.start()
+    try:
+        with program:  # closes the pipe and waits
+            said = program.stdout.read(ANSWER_MAX + 1) if program.stdout is not None else b""
+            if len(said) > ANSWER_MAX:
+                program.kill()
+    finally:
+        late.cancel()
+    return said if len(said) <= ANSWER_MAX else None
+
+
 class GitHub:
     """The installed ``gh``, called without a prompt and outside any checkout."""
 
@@ -96,13 +113,16 @@ class GitHub:
 
     def call(self, *arguments: str, code: str) -> str:
         try:
-            done = subprocess.run([self.program, *arguments], cwd=self._folder, env=self.environment(self._project), stdin=subprocess.DEVNULL,
-                                  capture_output=True, check=False, timeout=120)
-        except (OSError, subprocess.TimeoutExpired):
+            program = subprocess.Popen([self.program, *arguments], cwd=self._folder, env=self.environment(self._project),
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError:
             raise FactoryError(code) from None
-        if done.returncode != 0:
+        said = _limited(program)
+        if said is None:
+            raise FactoryError("GITHUB_ANSWER_TOO_LARGE")
+        if program.returncode != 0:
             raise FactoryError(code)
-        return done.stdout.decode("utf-8", "replace")
+        return said.decode("utf-8", "replace")
 
     def about(self, full_name: str) -> dict[str, Any]:
         said = self.call("repo", "view", full_name, "--json", "id,nameWithOwner,visibility,isArchived,defaultBranchRef",

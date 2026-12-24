@@ -32,6 +32,7 @@ LOCK_SECONDS = 5.0
 MAX_PUBLIC_KEY_BYTES = 16 * 1024
 _PREFIX = "CREDENTIAL_POLICY"
 _PLAIN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+_PLAIN_PATH = re.compile(r"[A-Za-z0-9_.:/~+-]+")
 _ENV_REF = "secretref://env/"
 Show = Callable[[str], None]
 # What a permission covers. A change of one of these while the person reads makes the answer worthless.
@@ -43,6 +44,15 @@ WHAT_IT_ALLOWS = ("a sign-in test with 'pados machine test': connect, check the 
 def command_name(profile: MachineProfile) -> str:
     """How a command names the machine. A name that a shell could act on is replaced by the id."""
     return profile.display_name if _PLAIN_NAME.fullmatch(profile.display_name) else profile.machine_id
+
+
+def policy_option(policy_path: str | None) -> str:
+    """The option that a hint must repeat. A path that a shell would read differently is replaced by a placeholder."""
+    if not policy_path:
+        return ""
+    if any(ch in policy_path for ch in "\"'`$%!\n\r"):
+        return " --credential-policy PATH/TO/POLICY.json"
+    return f" --credential-policy {policy_path}" if _PLAIN_PATH.fullmatch(policy_path) else f' --credential-policy "{policy_path}"'
 
 
 def _policy_place(store: InventoryStore, policy_path: str | None) -> tuple[Path, Path | None]:
@@ -122,7 +132,8 @@ def _uses(rule: dict[str, Any]) -> str:
     return ", ".join([*rule.get("allowed_auth_refs", ()), *rule.get("allowed_agent_key_fingerprints", ())])
 
 
-def _described(profile: MachineProfile, rule: dict[str, Any], before: dict[str, Any] | None) -> str:
+def _described(profile: MachineProfile, rule: dict[str, Any], before: dict[str, Any] | None,
+               policy_path: str | None = None) -> str:
     keys = rule.get("allowed_agent_key_fingerprints", ())
     source = f"the key {keys[0]} in your ssh-agent" if keys else "the key file that this reference names; ssh reads it, PADOS does not"
     lines = [
@@ -134,7 +145,7 @@ def _described(profile: MachineProfile, rule: dict[str, Any], before: dict[str, 
         f"  Credential: {profile.auth_ref} ({source})",
         f"  Allows:     {WHAT_IT_ALLOWS}.",
         "  Ends:       when the address, port, host key, account or credential reference changes, or with "
-        f"'pados machine disallow {command_name(profile)}'."]
+        f"'pados machine disallow {command_name(profile)}{policy_option(policy_path)}'."]
     if before is not None:
         lines.append(f"  Replaces:   the present rule for account {before['username']} with {_uses(before) or 'no credential'}")
     return "\n".join(lines)
@@ -150,7 +161,7 @@ def allow(store: InventoryStore, name_or_id: str, show: Show, *, public_key: Pat
             "host": profile.host, "port": profile.port, "host_key_fingerprint": profile.host_key_fingerprint}
     path, root = _policy_place(store, policy_path)
     before = _document(path, root)["machines"].get(profile.machine_id)
-    show(_described(profile, rule, before))
+    show(_described(profile, rule, before, policy_path))
     word = f"allow {profile.machine_id.removeprefix('mach-')[:8]}"
     confirmed(f"Type '{word}' to allow this: ", word)
 
@@ -192,13 +203,13 @@ def has_rule(store: InventoryStore, machine_id: str) -> bool:
         return False
 
 
-def next_step(profile: MachineProfile, code: str) -> str:
+def next_step(profile: MachineProfile, code: str, policy_path: str | None = None) -> str:
     """What a person can do about the result ``code``, or nothing for a code that needs no step or is not known here."""
     name = command_name(profile)
     if code.startswith(_PREFIX):
         key = " --public-key PATH/TO/YOUR_KEY.pub" if profile.effective_auth_method is AuthMethod.SSH_AGENT else ""
         return (f"PADOS is not allowed to sign in to this machine as it is registered now.\n"
-                f"Next: pados machine allow {name}{key}")
+                f"Next: pados machine allow {name}{key}{policy_option(policy_path)}")
     variable = profile.auth_ref.removeprefix(_ENV_REF)
     return {
         "MACHINE_ONLINE": "PADOS signed in and disconnected. Nothing else is needed.",

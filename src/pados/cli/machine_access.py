@@ -12,6 +12,8 @@ from pados.identity.person import NotConfirmed
 from pados.machines import access
 from pados.machines.errors import MachineError
 from pados.machines.inventory import InventoryStore
+from pados.machines.profile import MachineProfile
+from pados.operability.say import say
 
 Name = Annotated[str, typer.Argument(help="Display name or machine id.")]
 Policy = Annotated[str | None, typer.Option(
@@ -37,6 +39,10 @@ def _refuse(exc: MachineError | NotConfirmed) -> typer.Exit:
     return typer.Exit(1)
 
 
+def _test_it(profile: MachineProfile, policy_path: str | None) -> str:
+    return f"Next: pados machine test {access.command_name(profile)}{access.policy_option(policy_path)}"
+
+
 def say_next(store: InventoryStore, name_or_id: str, code: str | None = None, policy_path: str | None = None) -> None:
     """After ``machine add`` (no ``code``: what the policy says) and ``machine test`` (its result): what a person does next."""
     try:
@@ -44,9 +50,9 @@ def say_next(store: InventoryStore, name_or_id: str, code: str | None = None, po
         found = access.permission(store, profile, policy_path) if code is None else code
     except MachineError:
         return
-    text = access.next_step(profile, found) if found else f"Next: pados machine test {access.command_name(profile)}"
+    text = access.next_step(profile, found, policy_path) if found else _test_it(profile, policy_path)
     if text:
-        typer.echo(text)
+        say(text)
 
 
 def say_permission_left(store: InventoryStore, machine_id: str) -> None:
@@ -65,10 +71,10 @@ def register_access_commands(machine_app: typer.Typer, store: Callable[[], Inven
     ) -> None:
         """Let PADOS sign in to this machine as it is registered now. You confirm it by typing at this terminal."""
         try:
-            profile = access.allow(store(), name, typer.echo, public_key=public_key, policy_path=credential_policy)
+            profile = access.allow(store(), name, say, public_key=public_key, policy_path=credential_policy)
         except (MachineError, NotConfirmed) as exc:
             raise _refuse(exc) from None
-        typer.echo(f"Allowed. Next: pados machine test {access.command_name(profile)}")
+        say(f"Allowed. {_test_it(profile, credential_policy)}")
 
     @machine_app.command("disallow")
     def machine_disallow(name: Name, credential_policy: Policy = None) -> None:

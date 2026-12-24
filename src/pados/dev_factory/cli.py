@@ -24,6 +24,7 @@ from pados.connectivity.storage import atomic_write_json
 from pados.dev_factory.draft import draft_plan, ollama_chat
 from pados.dev_factory.draft_store import ASKED, STARTED, DraftStore, drafts_beside
 from pados.dev_factory.github_issue import draft_from_issue
+from pados.dev_factory.journal import FROM_ISSUE, ISSUE
 from pados.dev_factory.plan import Check, FactoryError, Plan, load_plan
 from pados.dev_factory.process import programs
 from pados.dev_factory.pull_request import Offer, publish
@@ -32,6 +33,7 @@ from pados.dev_factory.shown import escaped, hide_keys
 from pados.dev_factory.tree import Repository, project_folders
 from pados.identity.person import NotConfirmed, confirmed
 from pados.install.home import resolve_home
+from pados.operability.say import say
 
 factory_app = typer.Typer(no_args_is_help=True, help="Unattended development runs over one approved plan.")
 PlanArgument = Annotated[Path, typer.Argument(help="The plan (JSON).")]
@@ -52,7 +54,7 @@ def _factory(run_id: str) -> Factory:
 def _show(document: Any) -> None:
     """Print JSON. Characters that would steer the terminal, reorder the text or stay unseen are escaped."""
     text = json.dumps(document, indent=2, ensure_ascii=False)
-    typer.echo(escaped(text))
+    say(escaped(text))
 
 
 def readable(document: Any) -> Any:
@@ -124,11 +126,11 @@ def factory_issue(
                                 here=Path.cwd(), comments=comments, task=task)
     except FactoryError as exc:
         raise _refuse(exc) from None
-    typer.echo(escaped(made.quoted.goal) + "\n")
+    say(escaped(made.quoted.goal) + "\n")
     _show({"draft": made.draft.draft_id, "project": made.draft.project_id, "source": made.quoted.source,
            "issue_state": made.state, "repository_is": made.visibility, "classification": made.draft.plan["classification"], "comments": made.comments,
            "invisible_characters_removed": made.quoted.characters_removed, "characters_left_out": made.quoted.characters_cut,
-           "holds_text_that_github_hides": made.quoted.hidden_on_github, "a_run_would_be_refused_now": made.refusal,
+           "holds_an_html_comment": made.quoted.html_comment, "a_run_would_be_refused_now": made.refusal,
            "trust": "Somebody else wrote the quoted lines. If you approve the plan, Codex and Claude Code read them.",
            "next": "Open the draft on the Development factory page, say what should be changed and in which files, and ask for approval."})
 
@@ -143,16 +145,19 @@ def factory_show(plan: PlanArgument) -> None:
         raise _refuse(exc) from None
 
 
-def _approved(loaded: Plan, project_id: str | None = None) -> tuple[str, Callable[[], None]]:
+def _approved(loaded: Plan, project_id: str | None = None, started_from: str | None = None) -> tuple[str, Callable[[], None]]:
     """Show the whole plan and take a person's approval of its digest. Returns the new run's id and what creates it."""
-    _show({**describe(loaded), "skills": chosen_skills(loaded, get_settings())})
+    notice = [FROM_ISSUE] if started_from == ISSUE else []
+    _show({**({"started_from": FROM_ISSUE} if notice else {}), **describe(loaded), "skills": chosen_skills(loaded, get_settings())})
+    for line in notice:  # again below the plan, which can be longer than the screen
+        say(line)
     word = loaded.digest[:8]
     person = confirmed(f"Type {word} to approve this plan: ", word)
     run_id = f"{datetime.now(UTC):%Y%m%d}-{uuid4().hex[:8]}"
 
     def create() -> None:
         Factory(_runs() / run_id, get_settings()).start(loaded, approved_digest=loaded.digest, approved_by=person,
-                                                      project_id=project_id)
+                                                      project_id=project_id, started_from=started_from)
 
     return run_id, create
 
@@ -176,7 +181,7 @@ def factory_approve(draft_id: Annotated[str, typer.Argument(help="The draft's id
         seen = store.read(draft_id)
         if seen.status != ASKED:
             raise FactoryError("DRAFT_ALREADY_STARTED" if seen.status == STARTED else "DRAFT_NOT_SUBMITTED")
-        run_id, create = _approved(seen.parsed(), seen.project_id)
+        run_id, create = _approved(seen.parsed(), seen.project_id, seen.written_by)
         store.started(seen, run_id, create)
         _show({"run_id": run_id, "next": f"Press start on the factory page, or type: pados factory run {run_id}"})
     except (FactoryError, NotConfirmed) as exc:

@@ -23,7 +23,7 @@ from pados.machines import access
 from pados.machines.errors import MachineError
 from pados.machines.inventory import InventoryStore
 from pados.machines.policy import CREDENTIAL_POLICY_SCHEMA, CredentialPolicy, agent_key_fingerprint, default_policy_path
-from pados.machines.profile import MachineProfile, validated
+from pados.machines.profile import AuthMethod, MachineProfile, validated
 
 CLI = CliRunner()
 KEY_REF = "secretref://env/PADOS_MAC_KEY"
@@ -166,6 +166,74 @@ def test_a_machine_or_rule_that_changes_while_it_is_read_is_not_allowed(store: I
     ruled = CLI.invoke(app, ["machine", "allow", "Mac"])
     assert ruled.exit_code == 1 and "CREDENTIAL_POLICY_CHANGED_SINCE_SHOWN" in ruled.output
     assert _stored(store)["machines"] == {profile.machine_id: OTHER_RULE}
+
+
+OTHER_VALUES: dict[str, Any] = {
+    "machine_id": OTHER, "host": lan(77), "port": 2222, "username": "root", "auth_method": AuthMethod.SSH_AGENT,
+    "key_auth_method": AuthMethod.SSH_AGENT, "auth_ref": "secretref://env/ANOTHER_KEY", "host_public_key": "another key",
+    "identity_alert": "another alert"}
+
+
+@pytest.mark.parametrize("field", access._SHOWN_FIELDS)
+def test_every_shown_field_counts_when_the_machine_is_read_again(store: InventoryStore, probe: FakeProbe, typing: Callable[..., None],
+                                                                 monkeypatch: pytest.MonkeyPatch, field: str) -> None:
+    profile = _key_machine(store, probe)
+    changed = profile.model_copy(update={field: OTHER_VALUES[field]})
+    assert getattr(changed, field) != getattr(profile, field)
+    real = InventoryStore.load
+    seen: list[str] = []
+
+    def load(self: InventoryStore) -> Any:
+        now = real(self)
+        return now.model_copy(update={"machines": (changed,)}) if seen else now
+
+    monkeypatch.setattr(InventoryStore, "load", load)
+    typing(before=lambda: seen.append("shown"))
+    result = CLI.invoke(app, ["machine", "allow", "Mac"])
+    assert result.exit_code == 1 and "MACHINE_CHANGED_SINCE_SHOWN" in result.output and not _policy_path(store).exists()
+
+
+def test_a_name_that_would_steer_the_terminal_is_shown_as_escapes(store: InventoryStore, probe: FakeProbe) -> None:
+    """The inventory refuses such a name; the question to the person does not rely on that."""
+    profile = _key_machine(store, probe).model_copy(update={"display_name": "Mac\u202e\x1b[2J\u200b"})
+    text = access._described(profile, {"username": "operator"}, None)
+    assert "Mac\\u202e\\u001b[2J\\u200b (mach-" in text and not any(ch in text for ch in "\u202e\x1b\u200b")
+
+
+def test_a_deeply_nested_policy_is_invalid_and_not_a_crash(store: InventoryStore, probe: FakeProbe, typing: Callable[..., None]) -> None:
+    _key_machine(store, probe)
+    typing()
+    path = _policy_path(store)
+    path.write_text("[" * 30_000, encoding="utf-8")
+    path.chmod(0o600)
+    result = CLI.invoke(app, ["machine", "allow", "Mac"])
+    assert result.exit_code == 1 and "REFUSED CREDENTIAL_POLICY_INVALID" in result.output, repr(result.exception)
+
+
+@pytest.mark.parametrize(("name", "option"), [("policy.json", "{path}"), ("my policy.json", '"{path}"'), ("a$b.json", "PATH/TO/POLICY.json")])
+def test_the_hints_keep_the_policy_file_that_was_named(store: InventoryStore, probe: FakeProbe, typing: Callable[..., None], name: str,
+                                                      option: str) -> None:
+    probe.place(lan(20), host_key("mac"))
+    path = store.path.parent / name
+    if option == "{path}" and "\\" in str(path):
+        option = '"{path}"'  # a shell of Git for Windows would drop the backslashes
+    named = f"--credential-policy {option.format(path=path)}"
+    added = CLI.invoke(app, ["machine", "add", "--name", "Mac", "--host", lan(20), "--user", "operator", "--auth", "ssh-key",
+                             "--auth-ref", KEY_REF, "--fingerprint", host_key("mac").fingerprint, "--credential-policy", str(path)])
+    assert f"pados machine allow Mac {named}" in added.output, added.output
+    typing()
+    allowed = CLI.invoke(app, ["machine", "allow", "Mac", "--credential-policy", str(path)])
+    assert f"pados machine test Mac {named}" in allowed.output and f"pados machine disallow Mac {named}" in allowed.output
+    assert path.exists() and not _policy_path(store).exists()
+
+
+def test_a_console_with_a_small_character_set_does_not_break_the_question(store: InventoryStore, probe: FakeProbe,
+                                                                         typing: Callable[..., None]) -> None:
+    _key_machine(store, probe)
+    typing()
+    path = store.path.parent / "\u00ef \U0001f41b.json"
+    result = CliRunner(charset="cp950").invoke(app, ["machine", "allow", "Mac", "--credential-policy", str(path)])
+    assert result.exit_code == 0 and path.exists(), repr(result.exception)
 
 
 def test_a_policy_that_cannot_be_read_is_never_overwritten(store: InventoryStore, probe: FakeProbe,

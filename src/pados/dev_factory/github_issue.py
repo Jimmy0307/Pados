@@ -3,8 +3,9 @@
 
 The text of an issue comes from a stranger. It is cut to a size, loses every character that draws nothing or reorders the
 text, and is put into the draft's goal as quoted lines (``> ``) under a source that PADOS wrote itself. It names no task,
-path, check, level or commit: those come from the registered project or from the person. The task starts as
-``draft_store.NOT_WRITTEN``, and nobody can be asked to approve a draft that still says that.
+path, check, level or commit: those come from the registered project or from the person. The task starts as the placeholder
+``draft_store.NOT_WRITTEN``, which must be replaced before approval can be asked for. That is a reminder and no proof that a
+person wrote the task. ``Draft.written_by`` stays ISSUE, whatever is edited; the approval shows it and the run keeps it.
 
 The repository must be the one that the registered project came from (its ``origin``). Only the name of that repository and
 the number of the issue are sent to GitHub.
@@ -23,6 +24,7 @@ from typing import Any
 from pados.config import Settings
 from pados.dev_factory import project_level
 from pados.dev_factory.draft_store import NOT_WRITTEN, Draft, DraftStore
+from pados.dev_factory.journal import ISSUE
 from pados.dev_factory.plan import PLAN_SCHEMA, FactoryError, parse_plan
 from pados.dev_factory.project_level import Project, current, egress_allowed
 from pados.dev_factory.pull_request import GitHub, origin_name
@@ -30,11 +32,9 @@ from pados.dev_factory.shown import hide_keys
 from pados.dev_factory.tree import Repository
 from pados.extensions.text import visible
 
-ISSUE = "ISSUE"  # ``Draft.written_by``: the goal quotes an issue
 GOAL_MAX = 7600  # a goal may hold 8000 characters
 TITLE_MAX = 300
 COMMENTS_MAX = 20
-ANSWER_MAX = 4_000_000
 DEFAULT_CHECK = {"name": "tests", "argv": ["{python}", "-m", "pytest", "-q"], "timeout_seconds": 600}
 _NUMBER = re.compile(r"#?([1-9][0-9]{0,9})")
 _ADDRESS = re.compile(r"https://github\.com/([A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100})/issues/([1-9][0-9]{0,9})/?(?:#[A-Za-z0-9_-]{0,80})?")
@@ -52,7 +52,8 @@ class Quoted:
     source: str
     characters_removed: int
     characters_cut: int
-    hidden_on_github: bool
+    html_comment: bool  # GitHub does not show these
+    holds_a_key: bool  # looked for in the whole text, also in what was left out
 
 
 @dataclass(frozen=True)
@@ -113,7 +114,8 @@ def quoted(repository: str, number: int, issue: dict[str, Any], comments: Sequen
         cut += len(block) - len(shown)
         goal += "\n\n" + (f"{head}\n" if head and shown else "") + shown
     note = f"\n\n(PADOS left out the last {cut} characters of the issue. Read them on GitHub.)" if cut else ""
-    return Quoted(goal.rstrip() + note, source, removed, cut, any("<!--" in text for _head, text in parts))
+    return Quoted(goal.rstrip() + note, source, removed, cut, any("<!--" in text for _head, text in parts),
+                  any(hide_keys(text) != text for text in (title, goal, *(text for _head, text in parts))))
 
 
 def _project(projects: Sequence[Project], project_id: str | None, here: Path) -> Project:
@@ -137,8 +139,6 @@ def _same_folder(root: str, here: Path) -> bool:
 def _read(github: GitHub, name: str, number: int, comments: bool) -> dict[str, Any]:
     fields = "number,title,body,url,state,author,createdAt" + (",comments" if comments else "")
     said = github.call("issue", "view", str(number), "--repo", name, "--json", fields, code="ISSUE_UNAVAILABLE")
-    if len(said) > ANSWER_MAX:
-        raise FactoryError("ISSUE_TOO_LARGE")
     try:
         found = json.loads(said)
         same = found["number"] == number and str(found["url"]).casefold() == f"https://github.com/{name}/issues/{number}".casefold()
@@ -189,7 +189,7 @@ def draft_from_issue(given: str, *, settings: Settings, store: DraftStore, proje
         issue = _read(github, name, number, comments)
     listed = issue.get("comments", [])
     text = quoted(name, number, issue, listed[:COMMENTS_MAX])
-    if hide_keys(text.goal) != text.goal:
+    if text.holds_a_key:
         raise FactoryError("ISSUE_TEXT_HOLDS_A_KEY")
     draft = store.create(project.project_id, _plan(project, root, base, text.goal, task.strip() or NOT_WRITTEN, projects), written_by=ISSUE)
     said = f"{min(len(listed), COMMENTS_MAX)} of {len(listed)}" if comments else "not read; --comments reads them"
