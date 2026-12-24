@@ -37,6 +37,7 @@ from contextlib import contextmanager
 from typing import Any
 
 from pados.execution import windows_job
+from pados.execution.rlimit_exec import end_with_parent
 
 if sys.platform != "win32":
     import resource
@@ -129,7 +130,7 @@ def enter_limits(argv: Sequence[str]) -> bool:
     if len(argv) != 1:
         return False
     limits = parse_limits(argv[0])
-    return limits is not None and apply_limits(*limits)
+    return limits is not None and apply_limits(*limits) and end_with_parent()
 
 
 # --- bounded parsing ------------------------------------------------------------------------------------

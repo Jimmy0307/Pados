@@ -258,6 +258,7 @@ credentials, the run's records, and the claim that what was checked and reviewed
 | A page registers a lower project near a stricter one to lower the level | Every project around, at or inside the folder counts, by name and by where links lead | `test_a_project_made_by_a_browser_session_cannot_lower_the_level`, `test_a_folder_inside_that_became_a_link_still_counts` |
 | A discard comes while a decision is carried out, or while its file is being replaced | The discard ends the check or review and the request stays open; no call begins; a file in use is read again | `test_a_discard_ends_a_decision_too`, `test_a_wish_that_is_just_being_written_is_read_a_moment_later` |
 | The server is killed while a run works | The closed input ends the process and everything below it | `test_nothing_survives_a_server_that_is_killed` |
+| The process that watches a check is killed or frozen, so that nobody keeps the time limit | Windows: closing the Job Object ends the check. Linux: the kernel ends it with its parent, and systemd ends the scope some 30 seconds after the limit in any case. Without systemd no check runs at all | `tests/unit/test_end_with_parent.py` |
 | The text of a GitHub issue gives orders, hides something or passes for the person's words | `pados factory issue`: cut to a size, invisible characters removed, only as quoted lines of the goal. Paths, checks, level and commit never come from it; a key in the title, the body or one of the first 20 comments (read only with `--comments`) refuses the draft, also in a part that the size cuts off; later comments are neither quoted nor searched. The placeholder in the task must be replaced before approval can be asked for, which is a reminder and no proof that a person wrote the task. The plan needs the normal approval; that it came from an issue is shown there, at each decision and before a pull request, and kept in the run, also when the quotation marks were edited away. **Remaining:** that quoted lines are data is a request to the agents, not a barrier | `test_github_issue.py` |
 | A program that answers for GitHub never stops writing | One answer of `gh` has at most 4 MB and two minutes; the program is ended then | `test_a_program_that_never_stops_writing_is_ended`, `test_an_answer_of_github_has_a_limit` |
 | A pull request merges, overwrites or speaks for somebody | Draft only, no force, never the default branch, typed confirmation; text of a plan is a code block | `test_pull_request.py` |
@@ -336,7 +337,7 @@ of the development factory, moved to `pados.execution.app_container`.
   run, and answer wrong text. Its answer is checked data, never an instruction.
 - Not in a container: an OCR engine binding that an operator configures in code (it may need its own files or a GPU), MCP
   servers, and the model worker below. They keep the Job Object.
-- Linux is unchanged: limits of the kernel, no new process, no new privileges. There, a document worker has **no** boundary for
+- Linux: limits of the kernel, no new process, no new privileges, and since 2026-12-24 the end with a killed PADOS. There, a document worker has **no** boundary for
   the network and the file system. Status: OPEN (medium) for Linux.
 
 **The model of search by meaning runs in a worker (2026-12-24, DI-1).** Before, it ran inside the server. It gets the pinned model

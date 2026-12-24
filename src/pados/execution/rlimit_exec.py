@@ -61,6 +61,7 @@ _MAX_ARG_CHARS = 4096
 CAP_SYS_ADMIN = 21
 CAP_SYS_RESOURCE = 24
 _CAPABILITY_SETS = ("CapEff", "CapPrm", "CapAmb")  # effective, permitted (can be raised), ambient (kept on exec)
+_PR_SET_PDEATHSIG, _PR_GET_PDEATHSIG, _SIGKILL = 1, 2, 9
 _PR_SET_NO_NEW_PRIVS, _PR_GET_NO_NEW_PRIVS = 38, 39
 
 
@@ -309,14 +310,29 @@ else:
             return False
 
 
+def end_with_parent() -> bool:
+    """Linux: the kernel kills this process when the thread that started it ends, so a killed PADOS leaves no worker behind that
+    nobody watches. The setting survives the exec of an engine. Windows: closing the job does it. Elsewhere nothing does."""
+    if not sys.platform.startswith("linux"):
+        return True
+    import ctypes  # in the child only
+
+    try:
+        libc, found = ctypes.CDLL(None, use_errno=True), ctypes.c_int()
+        return bool(libc.prctl(_PR_SET_PDEATHSIG, _SIGKILL, 0, 0, 0) == 0
+                    and libc.prctl(_PR_GET_PDEATHSIG, ctypes.byref(found), 0, 0, 0) == 0 and found.value == _SIGKILL)
+    except (OSError, AttributeError):
+        return False
+
+
 def enter_limits(argv: Sequence[str]) -> bool:
     """A child's first action: ``argv`` must be exactly one limits token, the process must be
-    unprivileged, every limit must apply, and (Linux) no-new-privileges must be set."""
+    unprivileged, every limit must apply, and (Linux) no-new-privileges and the end with the parent must be set."""
     if len(argv) != 1:
         return False
     limits = parse_limits(argv[0])
     return (limits is not None and privilege_refusal() is None and apply_limits(limits)
-            and lock_privileges())
+            and lock_privileges() and end_with_parent())
 
 
 def launcher_argv(limits: Limits, command: Sequence[str]) -> list[str]:
