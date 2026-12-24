@@ -80,7 +80,7 @@ project without private data and write down the result of every line, with the W
 | 7 | `pados down`, `pados up`, accept a second result | It works without registering again |
 | 8 | Register a USB key that has a PIN, then **Approve with a key I have** | Windows Hello is asked, not the terminal. The USB key is "Ready" and accepts a result. A USB key without a PIN is refused |
 | 9 | Register another key and run `pados key confirm` for it | `KEY_NEEDS_ACTIVE_KEY`. Discard the key on the page |
-| 10 | Revoke the USB key on the page, try to accept with it | It is not offered |
+| 10 | Revoke the USB key on the page: first cancel the Windows prompt, then complete it with Windows Hello. Try to accept with the USB key | Cancelled: the key stays ready. Completed: it is revoked and not offered any more |
 | 11 | Repeat 6 in Edge, Chrome and Firefox | The same, or write down the difference |
 
 ## What a live result does not say

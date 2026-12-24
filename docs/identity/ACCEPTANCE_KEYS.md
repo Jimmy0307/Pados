@@ -25,12 +25,19 @@ browsers and pair again.
 
 | You want to | Where |
 | --- | --- |
-| See, rename or revoke keys | **This browser & devices** → **Security keys**, or `pados key list` |
+| See the keys | **This browser & devices** → **Security keys**, or `pados key list` |
+| Rename or revoke a ready key | The same place: one of your ready keys is asked. Without a key at hand: `pados key revoke KEY_ID` |
+| Discard a waiting key, also one of the Remote console | The same place, no key needed |
 | Replace a key that still works | Register the new one, approve it with the old one, then revoke the old one |
 | Approve a key of the Remote console | **Security keys** on this computer: type the code that the other device shows |
 | Revoke the last key | `pados key revoke KEY_ID` in a terminal; the browser refuses it |
 | Start again after all keys were lost | `pados key reset` in a terminal: it revokes every key. Then register a first key |
 | Start again after `KEY_REGISTRY_TAMPERED` | Find the cause first, then `pados key reset` |
+
+**`KEY_NEEDS_ACTIVE_KEY`** means: a key counts already, so the terminal gives no other one, but you cannot use the one that
+counts (it is lost, or it belongs only to the Remote console under another host name). The way out: `pados key list`, then
+`pados key revoke KEY_ID` for every key that is `ACTIVE`, or `pados key reset` for all at once. After that `pados key confirm`
+gives a first key again. A key that waited in the meantime may be over: register it again.
 
 A revoked key never counts again. The same device can be registered as a new key. `pados key reset` keeps the list of
 revoked keys, unless the file was damaged or deleted: then that list is lost.
@@ -51,8 +58,9 @@ A stolen session cookie remains useful until it ends: see [the threat model](THR
 Browsers give no key to a page whose address is a number. `http://127.0.0.1:<port>` keeps working for everything else and
 shows a link to `http://localhost:<port>`. A pairing belongs to one address, so pair again after you follow the link.
 
-`pados serve` listens on `127.0.0.1` and on `[::1]`, because a browser asks `[::1]` first for `localhost`. If another program
-already holds `[::1]` on that port, keys are refused (`LOCALHOST_NAME_NOT_OURS`) and everything else works. This is decided at
+Both ways to start the Control Center (`pados up` and `pados serve` from a checkout) listen on `127.0.0.1` and on `[::1]`,
+because a browser asks `[::1]` first for `localhost`. A server that was started in another way, for example with `uvicorn`
+directly, does not listen there and refuses keys. If another program already holds `[::1]` on that port, keys are refused (`LOCALHOST_NAME_NOT_OURS`) and everything else works. This is decided at
 the start and stays so until the next start, because a page of that program may still be open. `pados up` and `pados status`
 then print the number address. `pados remote serve` does not start at all in that case (`REMOTE_LOCALHOST_NAME_TAKEN`).
 Neither address can be reached from another computer.
@@ -63,18 +71,23 @@ Neither address can be reached from another computer.
   sealed with an HMAC under `server.key`. An edited, damaged, deleted or readable file gives no keys at all.
 - **States.** `PENDING` (made by a browser, counts for nothing) → `ACTIVE` (the first by the terminal, others by an active key) → `REVOKED` (final).
 - **Check code.** 40 bits of a hash over the key id, owner, host name, credential id and public key. Only the
-  answer to the registration has it; the page keeps it in memory, and no list repeats it. At most 5 keys wait, none replaces
-  another one, and the page and the terminal say when more than one waits.
+  answer to the registration has it; the page keeps it in memory, and no list repeats it. At most 5 keys wait for each paired
+  browser and for each person of the Remote console, so neither can block the other. None replaces another one, and the page and the terminal say when more than one waits.
 - **First key.** `pados key confirm` needs an interactive terminal and refuses as soon as one key is active.
-- **Later keys.** An active key of this computer signs a challenge that commits to the whole record of the new key. It belongs
+- **Later keys, and changes of a ready key.** An active key of this computer signs a challenge that commits to the act
+  (approve, rename, revoke), the new name and the whole record of the key. It belongs
   to one session, is used up by the first attempt and ends after 120 seconds. User verification, origin, host name and
-  counter are checked as for a decision. The code of the new key is needed too.
+  counter are checked as for a decision, and the registry is read again before the change. To approve, the code of the new
+  key is needed too.
 - **Decision.** The unchanged path of the Remote console: a challenge that commits to the candidate digest, project,
   ScopeVersion, action and session; one assertion with user verification; a single-use proof; then the CAS. The page sends
   the digest that it showed; another one is refused (`RESULT_CHANGED`).
 - **One registry.** The Remote console on `localhost` uses the same keys. A console under another host name needs a key
   registered there, because a key belongs to a host name. It waits for the same confirmation, or for the approval on this computer.
-- **Audit.** Registered, confirmed, renamed and revoked keys, step-ups and refusals are in the identity audit. Registering,
+- **Audit.** Registered, confirmed, renamed and revoked keys, step-ups and refusals are in the identity audit. A decision on
+  this computer names its action and candidate (`owner/APPROVE/candidate:…`), and `RESULT_DECIDED` says how it ended: when two
+  people decide at once, one is `SUCCEEDED` and the other `REFUSED`. `OUTCOME_UNKNOWN` means that something failed in that
+  moment, for example the database: look at the result itself. Decisions in the Remote console are only in its own ledger so far. Registering,
   renaming, confirming and deciding are refused when the audit cannot be written; revoking is not.
 
 ## Routes
@@ -86,7 +99,8 @@ All need a paired browser session, its CSRF value for changes, and an allowed or
 | `GET /identity/v1/keys` | List the keys and say whether this address can use one |
 | `POST /identity/v1/keys/registration-options`, `POST /identity/v1/keys` | Register; the key is `PENDING` |
 | `POST /identity/v1/keys/{key_id}/approval/challenge`, `/approval` | Let a waiting key count, with an assertion of an active one |
-| `POST /identity/v1/keys/{key_id}/rename`, `/revoke` | Rename; revoke, except the last active key |
+| `POST /identity/v1/keys/{key_id}/change/challenge`, `/change` | Rename or revoke an active key, with an assertion of an active one; never the last |
+| `POST /identity/v1/keys/{key_id}/rename`, `/discard` | Rename or drop a key that waits |
 | `POST /identity/v1/results/{candidate_id}/challenge`, `/decision` | Accept or reject one result |
 
 ## Changes in the approval core
@@ -105,6 +119,10 @@ The rules for a decision did not change. These lines of `src/pados/remote` did:
 
 ## Limits
 
+- If somebody deletes the key file **and** the marker beside it (`.acceptance-keys.made`), PADOS cannot tell this from a new
+  installation: the list of revoked keys is lost. It takes write access to the identity store. No key counts afterwards.
+- Behind a TLS proxy, the console on a private address trusts the header `X-Forwarded-Proto`. Any program can write it. The
+  check only keeps a person's browser from using plain http; it does not authenticate the proxy.
 - Attestation is not checked, so PADOS cannot tell a physical key from a software one.
 - A key device shows no text of PADOS. What you accept is what the page shows; the signature covers its digest.
 - Backups leave the identity store out. After a restore on another computer, register a key again.

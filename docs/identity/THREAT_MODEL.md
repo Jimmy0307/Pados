@@ -74,18 +74,18 @@ How they work: [ACCEPTANCE_KEYS.md](ACCEPTANCE_KEYS.md). Tests are in `tests/acc
 | # | Attack | What stops it |
 | --- | --- | --- |
 | K1 | A page of another site or another localhost port asks for a decision | `Origin` must be exactly `http://localhost:<port>`, plus CSRF value and `Sec-Fetch-Site`. The signed client data must name the same origin |
-| K2 | Stolen session cookie (cookies are shared between ports) | It cannot accept: that needs the key. It cannot confirm a key and cannot revoke the last one. It can register a key that waits beside the person's own one, but no list tells it a code. It can rename keys and revoke all but one |
+| K2 | Stolen session cookie (cookies are shared between ports) | It cannot accept: that needs the key. It cannot confirm, rename or revoke a key that counts: each needs an assertion. It can register a key that waits beside the person's own one, but no list tells it a code, and it can discard keys that wait |
 | K3 | An agent with a browser session registers its own software key | The key stays `PENDING` and the page shows it as unknown. The first key needs the terminal, which shows actor, name, device and every other waiting key with its time. A later key needs an assertion of an active key |
 | K4 | Replayed or swapped assertion | A challenge belongs to one session and one decision, is used once and expires after 120 s. A sign counter that goes back is refused |
 | K5 | Assertion for another candidate, project or action | The challenge is a hash over the exact binding; the binding is calculated again when the proof is spent |
 | K6 | The result changes between display and signature | The page sends the digest that it showed: `RESULT_CHANGED`. A changed ScopeVersion is refused later by the same recalculation |
-| K7 | Two tabs, or two registrations at once | Each decision has its own challenge, and one result is decided once. No registration replaces a waiting key; at most 5 wait, and both page and terminal say that several do |
+| K7 | Two tabs, or two registrations at once | Each decision has its own challenge, and one result is decided once. No registration replaces a waiting key; at most 5 wait for each paired browser or remote person, and both page and terminal say that several do |
 | K8 | A revoked key | It is not offered, not accepted, and a proof that it gave just before is refused (`APPROVAL_PROOF_KEY_REVOKED`): the registry is read again between the check and the decision. It cannot be registered again |
 | K9 | A local program with the control token | The routes refuse the token. The old approval route answers `RESULT_ACCEPTANCE_REQUIRES_STEP_UP`. The token can pair a browser, which leads to K3 |
-| K10 | Edited, replaced or deleted key file | Seal and access list are checked at every use: no key counts, `KEY_REGISTRY_TAMPERED` or `IDENTITY_STORE_INSECURE` |
-| K11 | A program listens on `[::1]` with our port and serves a false page as our origin | `pados serve` takes that address itself. If it cannot, all key routes refuse until the next start (`LOCALHOST_NAME_NOT_OURS`), and the launcher prints the number address. `pados remote serve` does not start (`REMOTE_LOCALHOST_NAME_TAKEN`) |
+| K10 | Edited, replaced or deleted key file | Seal and access list are checked at every use: no key counts, `KEY_REGISTRY_TAMPERED` or `IDENTITY_STORE_INSECURE`. A marker file tells a deleted key file from a new installation. If both are deleted together, it is not noticed: no key counts, but the revocations are forgotten |
+| K11 | A program listens on `[::1]`, or on every address, with our port and serves a false page as our origin | `pados up` and `pados serve` listen on that address themselves; a process that does not listen there never offers keys. If it cannot, all key routes refuse until the next start (`LOCALHOST_NAME_NOT_OURS`), and the launcher prints the number address. `pados remote serve` does not start (`REMOTE_LOCALHOST_NAME_TAKEN`) |
 | K12 | Another page puts the Control Center in a frame below its own buttons | `frame-ancestors 'none'` and `X-Frame-Options: DENY` on all pages of both servers |
-| K13 | A person opens the private address of the Remote console over plain http and types the access code | The listener answers only what a TLS proxy forwards (`X-Forwarded-Proto: https`); it gives no page. It cannot take back a code that a program already sent |
+| K13 | A person opens the private address of the Remote console over plain http and types the access code | The listener answers only what a TLS proxy forwards (`X-Forwarded-Proto: https`); it gives no page. This protects only a person's browser: any client can set that header. It cannot take back a code that was already sent |
 
 What remains:
 
