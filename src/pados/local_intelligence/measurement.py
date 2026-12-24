@@ -87,12 +87,19 @@ def _manifest_parts(model: str, host: str) -> list[str]:
     return [*{1: [host, "library"], 2: [host]}.get(len(parts), []), *parts, tag]
 
 
+def _manifest_places(models_dir: Path, model: str) -> tuple[Path, Path]:
+    return (ollama_manifest_path(models_dir, model),
+            models_dir.joinpath("manifests-v2", *_manifest_parts(model, "ollama.com")))
+
+
+def has_manifest(models_dir: Path, model: str) -> bool:
+    return any(path.is_file() for path in _manifest_places(models_dir, model))
+
+
 def _stored_manifest(models_dir: Path, model: str, digest: str) -> bytes:
     """The publisher's manifest. Newer Ollama versions rewrite the one below ``manifests`` and keep the original, whose
     digest they report, below ``manifests-v2``. Only a file with the reported digest is taken."""
-    places = (ollama_manifest_path(models_dir, model),
-              models_dir.joinpath("manifests-v2", *_manifest_parts(model, "ollama.com")))
-    found = [path.read_bytes() for path in places if path.is_file()]
+    found = [path.read_bytes() for path in _manifest_places(models_dir, model) if path.is_file()]
     if not found:
         raise BenchmarkRefused("MODEL_STORE_NOT_FOUND")
     return next((item for item in found if f"sha256:{hashlib.sha256(item).hexdigest()}" == digest), found[0])
@@ -192,12 +199,14 @@ def code_identity() -> tuple[str, str]:
     return f"pados-{package_version('pados')}", canonical_hash({name: sha256_file(here / name) for name in names})
 
 
-def _benchmark(target: MeasurementTarget, identity: Identity, out: Path, log: Callable[[str], None]) -> None:
+def _benchmark(target: MeasurementTarget, identity: Identity, out: Path, log: Callable[[str], None],
+               checkpoint: Callable[[], None]) -> None:
     raw = out / "BENCHMARK_RAW.jsonl"
 
     def record(entry: dict[str, object]) -> None:
         with raw.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps({"at": time.time(), **entry}, ensure_ascii=False, default=str) + "\n")
+        checkpoint()
 
     manifest = identity.digest.removeprefix("sha256:")
     record({"record_type": "pull", "model": target.model, "skipped": "ALREADY_PRESENT", "identity_refusal": None,
@@ -226,16 +235,17 @@ def _license(spdx: str, version: str) -> LicenseInfo:
 
 
 def measure(target: MeasurementTarget, out: Path, *, spdx: str = UNKNOWN_LICENSE,
-            log: Callable[[str], None] = lambda _: None) -> tuple[ModelCapabilityProfile, Path]:
+            log: Callable[[str], None] = lambda _: None, checkpoint: Callable[[], None] = lambda: None) -> tuple[ModelCapabilityProfile, Path]:
     """Run the benchmark and write evidence and report into ``out``, a new directory. Raises ``BenchmarkRefused`` or
-    ``EvidenceRefused``; a refused run leaves its evidence and no report."""
+    ``EvidenceRefused``; a refused run leaves its evidence and no report. ``checkpoint`` is called after each recorded
+    answer; an exception of its own kind raised there ends the run."""
     identity = identify(target)
     license_info = _license(spdx, identity.version)  # a wrong SPDX name must not cost a whole run
     out.mkdir(parents=True, exist_ok=False)
     (out / "logs").mkdir()
     blobs = _blobs(target, identity)
     _capture(target, out, "before")
-    _benchmark(target, identity, out, log)
+    _benchmark(target, identity, out, log, checkpoint)
     _capture(target, out, "after")
     if identify(target) != identity:
         raise BenchmarkRefused("RUNTIME_CHANGED_DURING_MEASUREMENT")

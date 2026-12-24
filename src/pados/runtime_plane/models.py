@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Where every discovered local model stands on the way to being usable, and the exact next step.
 
-Four separate steps, none of which follows from another: discovered, measured, registered, authorized. The commands are
-shown, not run: measuring occupies the machine for minutes and authorizing is a person's decision at the terminal.
+Four separate steps, none of which follows from another: discovered, measured, registered, authorized. Measuring and
+registering can be started from the page (``pados.model_measurements``) or by the shown command; authorizing is a
+person's decision at the terminal and has only the command.
 """
 from __future__ import annotations
 
@@ -72,7 +73,7 @@ def next_step(provider_id: str, kind: str, runtime_version: str | None, row: dic
     report = next((r for r in measured if r["kind"] == kind and r["digest"] == normalize_digest(row["digest"])
                    and r["runtime_version"] == runtime_version and r["profile_id"] != row["profile_id"]), None)
     if report is not None:
-        return {"step": REGISTER, "code": None,
+        return {"step": REGISTER, "code": None, "profile_id": report["profile_id"],
                 "command": f"pados model register {_quoted(report['path'])} --profile-id {report['profile_id']}"}
     return {"step": MEASURE, "command": measure, "code": reasons[0] if reasons else None}
 

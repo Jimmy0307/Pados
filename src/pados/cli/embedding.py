@@ -3,7 +3,7 @@
 
 ``status`` only looks. ``install`` names every file, its size, source and licence, asks a person, and then fetches
 exactly those files (or takes them from a folder, without a network). ``remove`` deletes them again. The web page shows
-the same state and these commands; it cannot start a download.
+the same state and these commands, and starts the same installation with the control token (``pados.model_downloads``).
 """
 from __future__ import annotations
 

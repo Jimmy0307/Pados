@@ -84,18 +84,38 @@ test("a database that is not ready is explained with the command to run", async 
   await expect(page.getByTestId("knowledge-import")).toHaveCount(0);
 });
 
-test("search by meaning names its download and shows the command, and never starts it", async ({ page }) => {
+test("search by meaning is installed after its files and licences were accepted, and can be cancelled", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const state = world();
+  const sha = "c".repeat(64);
+  const offer = { offer_id: "f".repeat(64), model: "multilingual", download_bytes: component.download_bytes, unfinished_bytes: 0, installed_bytes: component.installed_bytes, parts: [{ ...part, sha256: sha }],
+    disk: { needed_bytes: 7e8, free_bytes: 9e10, enough: true } };
+  const sent: Request[] = [];
+  let install: object | null = null;
+  await page.route("**/control/embedding-model**", (route) => {
+    const request = route.request();
+    const row = { model: "multilingual", code: null, file: "onnx/model.onnx", done_bytes: 87843328, size_bytes: 175686656, updated_at: at };
+    if (request.method() === "POST") { sent.push(request); install = { ...row, state: request.url().endsWith("/cancel") ? "CANCELLED" : "RUNNING" }; }
+    return route.fulfill({ json: { embedding: { state: "ENGINE_NOT_INSTALLED", offer, install }, install } });
+  });
   await open(page, state);
   const meaning = page.getByTestId("knowledge-meaning");
   await expect(meaning).toContainText("尚未安裝引擎與模型。");
   await expect(meaning).toContainText("168 MiB");
   await expect(page.getByTestId("knowledge-meaning-command")).toHaveText("pados model embedding install");
-  await expect(meaning.getByRole("button")).toHaveCount(0);
-  await meaning.getByText("檔案、來源與授權").click();
+  const start = meaning.getByRole("button", { name: "下載並安裝" });
+  await expect(start).toBeDisabled();
+  await meaning.locator("summary").click();
   await expect(meaning).toContainText("授權 MIT");
   await expect(meaning).toContainText(part.source);
+  await expect(meaning).toContainText(sha);
+  await meaning.getByRole("checkbox").check();
+  await start.click();
+  await expect(meaning).toContainText("50%");
+  await meaning.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(meaning).toContainText("已由您取消");
+  expect(sent.map((item) => new URL(item.url()).pathname)).toEqual(["/control/embedding-model/install", "/control/embedding-model/cancel"]);
+  expect(sent[0].postDataJSON()).toEqual({ offer_id: offer.offer_id, accept_licenses: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   expect(state.writes).toHaveLength(0);
 });

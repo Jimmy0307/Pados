@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import { hasMessage, LocaleContext, translator } from "./i18n";
 import { codesEn, codesZhTW } from "./i18n/codes";
 import { ServerText, StatusLabel, statusText, statusTone } from "./status-label";
+import { workerReasonKey } from "./worker-reason";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -102,6 +103,20 @@ describe("the status label", () => {
 // A status that a page puts on the screen by itself: {x.status}, `… ${x.state}`.
 const RAW = />\s*\{[\w.?!]*\.(?:status|state|decision|severity|risk_level|classification|outcome|event_type|verification_status|approval_status|pressure|policy_status)\}|\? [^{}<>]*(?:<[^<>]*>)? : [\w.]*\.(?:status|state|decision|severity)\}/;
 
+// What a call is for and why something is so are codes or English texts of the server as well, wherever they stand in a
+// line: ``<small>{x.provider} · {x.purpose}</small>``. An attribute (``title={x.reason}``) and ``<code>`` beside the words
+// are the places for the raw text.
+const RAW_TEXT = /(?<![=$\w(]|<code>)\{[^{}"'`]*\.(?:purpose|reason|error_code)\}/;
+const isRaw = (line: string): boolean => RAW.test(line) || RAW_TEXT.test(line);
+
+/** What the server says a model call is for: ``PURPOSE = "…"``, ``purpose="…"``, a measurement and the measured intents. */
+function purposeCodes(): Set<string> {
+  const sources = ["chat", "factory_desk", "graph", "model_measurements", "runtime_plane", "work_management", "cli", "providers"].flatMap((name) => pythonFiles(`src/pados/${name}`));
+  const named = sources.flatMap((source) => [...source.matchAll(/^(?:\w+, )?\w*PURPOSE = (.+)$|purpose=("[A-Z_]+")|Demand\([^()]*?("[A-Z_]+"), hold/gm)].flatMap((found) => quoted(found[1] ?? found[2] ?? found[3])));
+  const intents = sources.flatMap((source) => [.../class ExecutionIntent\(StrEnum\):([\s\S]*?)(?=\n\S)/.exec(source)?.[1].matchAll(/= "([A-Z_]+)"/g) ?? []].map((found) => found[1]));
+  return new Set([...named, ...intents]);
+}
+
 describe("the pages", () => {
   const sources = import.meta.glob(["./*.tsx", "!./*.test.tsx"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 
@@ -111,9 +126,31 @@ describe("the pages", () => {
     expect(RAW.test("<StatusLabel value={approval.status} />")).toBe(false);
   });
 
+  it("find a raw purpose or reason, also in the middle of a line", () => {
+    expect(isRaw("<small>{ticket.provider_id} · {ticket.purpose}{ticket.gpu ? `x` : ``}</small>")).toBe(true);
+    expect(isRaw("<small>{item.reason}</small>")).toBe(true);
+    expect(isRaw("<small>{x.known ? t(x.known) : x.reason}</small>")).toBe(true);
+    expect(isRaw("<small>{item.reason && item.reason}</small>")).toBe(true);
+    expect(isRaw("<span title={ticket.purpose}>{purposeText(t, ticket.purpose)}</span>")).toBe(false);
+    expect(isRaw("{t(reasonKey(item.code))} <code>{item.error_code}</code>")).toBe(false);
+  });
+
+  it("have words for everything a model call is for", () => {
+    const codes = purposeCodes();
+    expect([...codes]).toEqual(expect.arrayContaining(["CHAT", "CHAT_SUMMARY", "MEASUREMENT", "MAKE_PICTURE", "TEXT_SUMMARY", "TASK_SUGGESTION"]));
+    expect(without(codes, "usage.purpose")).toEqual([]);
+  });
+
+  it("put the reason why a program is not there into words, whatever it is", () => {
+    const words = (reason: string) => { const key = workerReasonKey(reason); return key && translator("en")(key); };
+    expect(words("executable not found")).toBe("The program was not found on this computer.");
+    expect(words("[WinError 5] D:/tools/x.cmd")).toBe("The check of the program failed.");
+    expect(words("")).toBeNull();
+  });
+
   it("put no server status on the screen without its words", () => {
     expect(Object.keys(sources).length).toBeGreaterThan(50);
-    const found = Object.entries(sources).flatMap(([name, source]) => source.split("\n").flatMap((line, index) => (RAW.test(line) ? [`${name}:${index + 1}`] : [])));
+    const found = Object.entries(sources).flatMap(([name, source]) => source.split("\n").flatMap((line, index) => (isRaw(line) ? [`${name}:${index + 1}`] : [])));
     expect(found).toEqual([]);
   });
 

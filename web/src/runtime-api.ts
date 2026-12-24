@@ -12,7 +12,7 @@ const id = (value: string) => encodeURIComponent(value);
 export type ModelStep = "MEASURE" | "REGISTER" | "AUTHORIZE" | "READY" | "BLOCKED";
 export type ModelRow = ProviderModel & {
   provider_id: string; provider_kind: string; provider_name: string; identity: string; checked_at: string | null; pictures?: Sight;
-  next: { step: ModelStep; command: string | null; code: string | null };
+  next: { step: ModelStep; command: string | null; code: string | null; profile_id?: string };
 };
 export type RuntimeStatus = { managed: boolean; state: "RUNNING" | "STARTING" | "STOPPED" | null; started_at: number | null; model: string | null };
 export type ModelsOverview = { models: ModelRow[]; runtimes: Record<string, RuntimeStatus>; authorizations: { status: string; registrations: RegistrationRow[] } };
