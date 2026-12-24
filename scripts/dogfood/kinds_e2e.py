@@ -213,11 +213,18 @@ def quotes(run: dogfood.Run, runner: Runner) -> None:
 
 
 def exact_cells(run: dogfood.Run, runner: Runner) -> None:
-    gate, status, files = runner.make("SPREADSHEET_TO_CSV", {"document": runner.ref("nasty.csv")})
+    """One of its lines has no separator, so PADOS does not guess: a person has to say what separates the cells."""
+    given = {"document": runner.ref("nasty.csv")}
+    asked, refused, none = runner.make("SPREADSHEET_TO_CSV", given)
+    cancelled = runner.requests.work.call("POST", f"/control/loops/{runner.requests.run(runner.last)['loop_id']}/cancel", {})[0]
+    run.record("an_uncertain_separator_is_refused", asked and refused.startswith("WAITING_HUMAN")
+               and "TABLE_SEPARATOR_NOT_CERTAIN" in refused and not none and cancelled == 200, status=refused, cancelled=cancelled)
+    gate, status, files = runner.make("SPREADSHEET_TO_CSV", {**given, "separator": "SEMICOLON"})
+    notes = files.get("notes.txt", b"").decode("utf-8")
     cells = list(csv.reader(io.StringIO(files.get("table.csv", b"").decode("utf-8-sig"), newline="")))
     run.record("the_cells_of_a_difficult_file_come_back_exactly", gate and status == "COMPLETED" and cells == [
-        ["name", "value", "note"], ["x | B2: 77", "0,125", "two\nlines"], ["short", "", ""], ["", "007", "'=1+1"]],
-        status=status, cells=cells)
+        ["name", "value", "note"], ["x | B2: 77", "0,125", "two\nlines"], ["short", "", ""], ["", "007", "'=1+1"]] and "chosen by you" in notes,
+        status=status, cells=cells, notes=notes)
 
 
 def closing(run: dogfood.Run, runner: Runner) -> None:
