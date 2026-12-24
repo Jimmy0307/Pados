@@ -19,12 +19,16 @@ Every line needs a record (a CI run, an evidence file or a name with a date). A 
 - [ ] A damaged PADOS that runs is stopped from the Start menu, the terminal, the setup and the uninstaller **while the file stays damaged**.
 - [ ] `required_tests.py` in the CI job: no test of the setup was skipped.
 - [ ] Folders with blanks and with Chinese characters; a path that is too long is refused before anything is copied.
+- [ ] The setup program alone is ended while it replaces the program; a start and a second setup at that moment leave one whole version.
+- [ ] Stop, setup and uninstaller refuse with `PADOS_BUSY` while an update, a backup or a restore is at work.
+- [ ] The page opens at `localhost`, and at `127.0.0.1` when another program holds that name on the port.
 - [ ] Three runs at the same time, and a second setup on the same folder is refused.
 - [ ] The loaded files of the running processes come from PADOS or Windows only. DLLs that other software pushes in are listed.
 
 ## By hand
 
 - [ ] A person installs it on a computer without developer tools, starts it from the Start menu and uses it.
+- [ ] A real security key (Windows Hello or USB) is registered, confirmed with `pados key confirm` and accepts a result.
 - [ ] The messages are readable in Chinese and English.
 - [ ] SmartScreen and the virus scanner: what they say is written in the guide. The files are **not signed** until the owner has a certificate.
 

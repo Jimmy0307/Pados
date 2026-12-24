@@ -167,7 +167,7 @@ their size at the end and in the log. **You may delete them by hand.** Neither p
 shows a window with `/S`; the reason of a refusal is at the end of `%TEMP%\PADOS-setup.log`. The uninstaller returns 3 when it removed the program but kept data that it was told to delete.
 
 `PADOS.exe` and `pados-run.exe` pass on the exit code of the command, or return 40 (a file is damaged), 41 (a program could not run or
-crashed), 42 (no answer in time; its processes were ended), 43 (a setup works on this folder), 44 (path too long), 45 (wrong use) or
+crashed), 42 (no answer in time; its processes were ended), 43 (a setup works on this folder, or `setup.switch` in it is held by another program; the message says which), 44 (path too long), 45 (wrong use) or
 48 (PADOS is damaged and could not be stopped completely; the message names what still runs). While an update, a backup or a restore is at
 work, a damaged PADOS is not stopped: the exit code is 4, or 1 for `pados down`.
 `PADOS.exe` with `--quiet` shows no window; `pados-run.exe` never shows one.

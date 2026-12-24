@@ -146,6 +146,17 @@ one for 7.
 The acceptance run of 8324c50 itself failed at the first start. The product had worked; the test program had not: two of its threads
 shared the answers of `psutil.process_iter`. `acceptance/processes.py` asks each process itself.
 
+## What the third independent review found (52b325d)
+
+It closed the points above and named four smaller ones. All are changed, each with a test that fails without the change.
+
+| What was wrong | What it is now |
+|---|---|
+| A `setup.switch` that is a folder, read-only, or held by another program led to "a setup is at work" after 30 seconds, each time, and PADOS could not even be stopped | A read-only file is taken as the lock. A folder of that name cannot be a lock: PADOS starts and stops as usual, and only what must move folders is refused, at once. When the file is held, the message names it, and stopping works without it. The setup and the uninstaller name the file, too, instead of "another setup". The same is true for `setup.lock` |
+| Stopping a damaged PADOS did not ask for `state\data-work.lock`, which is all that a backup has when it was started from the pages | It takes that lock, too, and answers `PADOS_BUSY` when it stays taken for 30 seconds |
+| When the acceptance reached the time limit of its CI step, its logs were lost | `run.py --limit MINUTES` keeps the logs, the evidence and the place where it was, and ends by itself. CI: 80 minutes in a step of 90 |
+| A start that was comparing files when a setup began and was killed could report damage that was none | Damage counts when it is found twice, and each time the locks and `setup.pending` are looked at first |
+
 ## Limits that stay
 
 - If `PADOS.exe` or `pados-run.exe` itself is damaged, Windows shows its own message when a person starts it: no program can check itself
