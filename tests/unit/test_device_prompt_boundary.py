@@ -18,7 +18,7 @@ from pados.worker.schemas import WorkerHandoff
 OBJECTIVE, REQUEST_TEXT, DOCUMENT = "Summarize the approved note", "The approved request words", "Words of the document"
 DEVICE = "device:lcn-" + "0" * 20
 PACKET_KEYS = ("verified_facts", "locked_decisions", "known_failures", "relevant_artifacts", "provenance",
-               "confirmed_memories", "project_memory", "conversation", "a_field_of_next_year")
+               "procedural_memory", "confirmed_memories", "project_memory", "conversation", "a_field_of_next_year")
 
 
 class Recorder:
@@ -72,6 +72,7 @@ def test_only_the_objective_and_the_request_text_reach_a_device(tmp_path: Path) 
 def test_the_model_of_this_computer_still_gets_its_context(tmp_path: Path) -> None:
     sent = _asked(tmp_path, "ollama-local")
     assert _mark("verified_facts") in sent and _mark("locked_decisions") in sent
+    assert _mark("procedural_memory") in sent
 
 
 def test_the_documents_of_the_request_are_approved_material(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -174,6 +174,16 @@ class Repository:
             return None
         return made.decode("utf-8").strip()
 
+    def commits_between(self, base: str, commit: str) -> tuple[str, ...]:
+        return tuple(self._git("rev-list", "--reverse", f"{base}..{commit}").decode().split())
+
+    def message(self, commit: str) -> bytes:
+        return self._git("log", "-1", "--format=%B", "--end-of-options", commit)
+
+    def origin(self, checkout: Path) -> str:
+        """The address of the remote ``origin``, as text. Nothing is contacted."""
+        return self._git("config", "--local", "--get", "remote.origin.url", at=checkout, ok=(0, 1)).decode("utf-8", "replace").strip()
+
     def ref(self, name: str) -> str | None:
         found = self._git("rev-parse", "--verify", "--quiet", f"refs/heads/{name}", ok=(0, 1)).decode().strip()
         return found or None

@@ -43,6 +43,8 @@ class Server {
       [`/control/projects/${projectId}/documents`]: { documents: [], writable: true, truncated: false }, [`/control/projects/${projectId}/context-summary`]: { context: { memory_counts: [] } },
       [`/control/projects/${projectId}/messages`]: { messages: [] }, [`/control/projects/${projectId}/goals`]: { goals: [(this.goalPage().goal)] }, [`/control/projects/${projectId}/goals/${goalId}`]: this.goalPage(),
       "/control/runs": { loops: this.runs, jobs: [], truncated: false, silent_after_seconds: 600 }, "/control/factory-runs": { runs: [], truncated: false },
+      [`/control/loops/${loopId}/memories`]: { project_id: projectId, used: [{ step: "8D", iteration: 1, memories: [{ title: "連結規則", memory_id: "m-1" }] }],
+        offered: { memory_id: "m-2", title: "已接受：8D", content_summary: "8D 報告完成", evidence_ref: `task-loop:${loopId}`, result_ref: null, authority_state: "CANDIDATE" } },
       "/control/recovery": { truncated: false, recent_days: 14, items: this.recovery }, "/control/decisions": { items: [], truncated: false },
     };
     return answers[path] ?? {};
@@ -104,6 +106,11 @@ test("a request is opened from its project, approved and started; the page then 
   await expect(page.getByTestId("loop-status").locator("[data-code]")).toHaveAttribute("data-code", "COMPLETED", { timeout: 10_000 });
   await page.getByTestId("run-output").getByRole("button", { name: "顯示文字" }).click();
   await expect(page.getByTestId("output-text")).toContainText("D1 團隊");
+  await expect(page.getByTestId("run-memories")).toContainText("連結規則");
+  const offer = page.getByTestId("memory-offer");  // a candidate with its evidence, and a way to the page that decides
+  await expect(offer).toContainText(`task-loop:${loopId}`);
+  await expect(offer.getByRole("link")).toHaveAttribute("href", `#/memory?project=${projectId}`);
+  await expect(offer.getByRole("button")).toHaveCount(0);
 });
 
 test("an open page steps the run only when the server says that it does not", async ({ page }) => {

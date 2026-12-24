@@ -1,8 +1,8 @@
 # Development factory
 
 `pados factory` works through an approved development plan without supervision, using the Codex and Claude Code
-command lines already signed in on this computer. It produces a branch for a person to review. It never merges,
-pushes, or changes a branch it did not create.
+command lines already signed in on this computer. It produces a branch for a person to review. It never merges, never
+changes a branch it did not create, and pushes only when a person confirms `pados factory pr` at a terminal.
 
 It is a development tool beside the P7 Authority Core, not part of it. It imports no scheduler, approval, CAS or
 memory code, and "finished" means *ready for human review*, not accepted.
@@ -15,12 +15,98 @@ Diagram: `docs/architecture/public/development-factory-2026-12-23.mmd`.
 pados factory draft "goal" --out plan.json ...     a local model proposes tasks; nothing runs
 pados factory start plan.json                      shows the plan and what leaves the computer; a person types the digest
 pados factory show plan.json                       shows everything the plan would allow
+pados factory approve DRAFT                        the same approval for a plan written in the Control Center
 pados factory run | status | decide                work or continue, inspect, answer a Decision Request
+pados factory pr RUN                               opens a DRAFT pull request on GitHub from a finished run
 ```
 
 `--help` on each command lists the options. A plan names its goal, base commit, tasks (objective, writable paths, checks,
 risk, worker, dependencies), the exact check commands, and limits for repairs, agent calls, time and memory. Any change
 to a plan after approval stops the run.
+
+## In the Control Center
+
+The page **Development factory** lists plan drafts and runs. One run shows its tasks, worker and reviewer, attempts,
+checks, review findings, receipts (file, SHA-256, Git tree, hash of the exported files), the change as text, the log, why
+it stopped or was refused, and what a person can do next.
+
+| From the page | At a terminal only |
+| --- | --- |
+| Write a plan (from words with the admitted local model, or by hand), edit it, ask for approval, delete it | Approve it (`approve`) |
+| Start or continue an approved run, stop it, discard it | Answer a Decision Request (`decide`) |
+| Read the change of the run, or of one candidate that waits for a decision | Open a pull request (`pr`) |
+
+- A plan from the page names a registered project. The server reads repository, commit, classification and interpreter
+  itself; the page cannot choose a path. A changed draft is a new question: an earlier request for approval ends.
+- The plan keeps the level that the project had, and the project is read again before anything is sent: see
+  [The project's level](#the-projects-level). The page does not ask for approval of a plan with a lower level than its
+  project has now.
+- Folders of this computer in the output of a check are replaced by `<pados>` and `<home>` before it is stored.
+- Drafts hold no invisible characters. The terminal and the page show any in another plan as escapes; the worker gets the
+  text unchanged.
+- A change with text shaped like a key is withheld as a whole. A long change is cut at 200,000 characters and says so.
+- Stopping ends the running agent call or check; that attempt does not count. The run's own sandbox test is not cut
+  short, so a stop can take some minutes. Discarding is final; the branch and the records stay on the disk.
+
+**One starter.** The page writes only a wish (`control.json`). A supervisor in the server starts one process
+(`pados.dev_factory.supervised`), which does what `pados factory run` does and holds the same lock, so a second one is
+refused. The server works on one run at a time; the others wait in line. The process ends when the server ends, because
+its standard input closes. Over the same input it is told once where the server's database is; the password is in no
+environment variable and no file. The wish stays, and the next server goes on. After three failed starts the wish is taken back
+with a reason. The supervisor is off when the step driver is off (`PADOS_STEP_DRIVER_ENABLED`); the page then shows the
+command.
+
+## The project's level
+
+A project can be raised, archived or deleted after a plan was approved, also while a run works. PADOS therefore reads the
+projects in the database **right before every call** of a worker or a reviewer (each task, round, retry and repair, after a
+restart, and the review after a decision), and before a push to GitHub. This holds for the page and for the terminal.
+
+- The strictest of the plan's level and the project's level decides. A lower level of the project does not widen a plan.
+- The repository belongs to the project registered for its folder, else to the nearest one around it. Projects registered
+  for folders inside it count too, because an agent may ask for any file. So does the project that a skill of the plan was
+  enabled for, because its text is in every prompt to the worker. One of them that is archived stops the run.
+- A run remembers these projects. One that was deleted is therefore not taken for one that never existed, and no other
+  project stands in for it. When its folder is registered again, the new project decides. A run from before this version
+  begins to remember with its next call.
+
+| Code | Meaning | What a person can do |
+| --- | --- | --- |
+| `PROJECT_LEVEL_RAISED` | The level is above what may go to the cloud agents | Lower it if that is right, or write a new plan |
+| `PROJECT_IS_ARCHIVED` | The project is archived | Restore it |
+| `PROJECT_DELETED` | The run's project is not registered any more | Register it again, or discard the run |
+| `PROJECT_LEVEL_UNREADABLE` | The database did not answer | Nothing for a run started on the page: the server tries again every 30 seconds. At a terminal, type the command again |
+
+In each case nothing is sent and the attempt does not count. The run stops at its last checkpoint. After the change,
+start it on the page or with `pados factory run`.
+
+**Without a project.** A plan file can name a repository that no project is registered for. Then the plan's own level stays,
+and the person who approves the plan answers for it. The database must still answer, because otherwise nobody can say that
+there is no project. So `start`, `run`, `pr` and the review after `decide` need the database now. A clone or a Git worktree in
+another folder is not recognised as the project's repository.
+
+What was sent before the change was sent. A call that is already running is not ended by a raised level; press stop for that.
+
+PADOS keeps no statistics about which worker does better, so the page shows none.
+
+## A draft pull request
+
+`pados factory pr RUN` uses the installed `gh` and its own sign-in. It shows repository, visibility, branch, commit, files,
+title and text, and a person types `owner/repository` and the first eight characters of the commit. Then it pushes one new
+branch, `pados-factory/<run>/main`, and opens one draft. It never merges, never forces and never writes to the default
+branch. It refuses when:
+
+- a task is unfinished, the run was discarded, or the branch no longer points to the accepted commit;
+- `origin` is not on github.com, the repository is archived, or it is public and the plan or the project is not `PUBLIC`;
+- the project may not be sent out any more. This is read first and again after the confirmation, right before the push and right before the draft is opened;
+- the base commit is not yet in the default branch on GitHub, because older private commits would be sent too;
+- any of the commits, including text that a later commit removed, holds text shaped like a key;
+- GitHub already has the branch with other content.
+
+The push is made from an empty temporary repository that borrows the objects, so hooks, Git configuration, other branches
+and tags of the real repository take no part. A plan's text is written into the pull request as a code block and is not in
+the commit messages, which the confirmation shows: no mention or issue reference in them takes effect. The title is the
+beginning of the goal as it is; read it before you confirm.
 
 ## How one task is done
 
@@ -72,4 +158,13 @@ separate mechanism with its own test.
 
 `tests/dev_factory/`: run logic (`test_dev_factory.py`), regressions for the findings of the security reviews
 (`test_adversarial.py`) and escape attempts against the real sandbox (`test_sandbox.py`). Findings and results:
-`docs/security/DEVELOPMENT_FACTORY_SECURITY_REVIEW_2026-12-23.md`.
+`docs/security/DEVELOPMENT_FACTORY_SECURITY_REVIEW_2026-12-23.md`. The pages and their routes: `test_run_pages.py`,
+`test_draft_store.py`, `test_control.py`, `tests/factory_desk/`, and `test_supervised_process.py` (a real process, sandbox and
+Git with scripted agents: ended by a stopping server, continued by the next one). Pull requests: `test_pull_request.py`
+(a scripted `gh` and a local bare repository; no request was ever sent to GitHub). The project's level:
+`test_project_level.py` and `tests/integration/test_factory_project_level_postgres.py`.
+
+`scripts/dogfood/factory_e2e.py --out DIR` does the whole way once with the **real Claude Code** as the worker, on a
+throwaway repository. The confirmations are typed by the script, the review by Codex is a fixed answer unless
+`--real-review` is given, and GitHub is a local bare repository with a scripted `gh`; the result file names each of these.
+Without a usable `claude` it says `NOT_LIVE_VALIDATED`.

@@ -7,6 +7,7 @@ results, and nothing here is read as one.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -43,10 +44,11 @@ class Journal:
     def lock(self) -> Path:
         return self.directory / "run"
 
-    def create(self, plan: Plan, approval: dict[str, Any]) -> None:
+    def create(self, plan: Plan, approval: dict[str, Any], projects: Mapping[str, str] | None = None) -> None:
         self.directory.mkdir(parents=True)
         atomic_write_json(self.directory / "plan.json", plan.model_dump(mode="json", by_alias=True))
         self.save({"schema": STATE_SCHEMA, "plan_digest": plan.digest, "approval": approval, "agent_calls": 0,
+                   "projects": dict(projects or {}),
                    "branch": None, "checkpoint": plan.base, "tasks": {task.task_id: {"status": PENDING, "attempts": 0, "problem": None}
                                                 for task in plan.tasks}, "decisions": []})
         self.event("RUN_CREATED", detail=plan.digest)

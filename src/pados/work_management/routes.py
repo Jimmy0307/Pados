@@ -30,6 +30,7 @@ from pados.work_management import (
     recovery,
     runs,
     settings_page,
+    suggestions,
     tasks,
 )
 from pados.work_management.common import load_goal
@@ -188,6 +189,17 @@ def _register_tasks(app: FastAPI, desk: _Desk, control_auth: Any) -> None:
         ids = str(project_id), str(goal_id)
         return desk.changed(*ids, lambda session: tasks.create_task(session, *ids, payload, desk.binder(ids[0])))
 
+    @app.post(GOAL + "/tasks/suggest")
+    def work_task_suggest(project_id: UUID, goal_id: UUID, _: ControlAuth) -> object:
+        """A draft of the local model, shown and not stored."""
+        return run(lambda: suggestions.suggest(desk.settings, desk.session_scope, str(project_id), str(goal_id)))
+
+    @app.post(GOAL + "/tasks/save-suggestions")
+    def work_task_save_suggestions(project_id: UUID, goal_id: UUID, payload: suggestions.SaveSuggestions,
+                                   _: ControlAuth) -> object:
+        ids = str(project_id), str(goal_id)
+        return desk.changed(*ids, lambda session: suggestions.save(session, *ids, payload, desk.binder(ids[0])))
+
     @app.post(TASK + "/edit")
     def work_task_edit(project_id: UUID, goal_id: UUID, task_id: UUID, payload: tasks.TaskEdit,
                        _: ControlAuth) -> object:
@@ -290,14 +302,6 @@ def _register_overviews(app: FastAPI, settings: Any, *, control_auth: Any, sessi
         driver = getattr(app.state, "pados_step_driver", None)
         seen = None if driver is None else driver.view()
         return read(lambda session, project: runs.list_runs(session, project, driver=seen), project_id)
-
-    @app.get("/control/factory-runs")
-    def work_factory_runs(_: ControlAuth) -> object:
-        return run(lambda: factory_view.list_factory_runs(factory_view.factory_root()))
-
-    @app.get("/control/factory-runs/{run_id}")
-    def work_factory_run(run_id: str, _: ControlAuth) -> object:
-        return run(lambda: {"run": factory_view.factory_run(factory_view.factory_root(), run_id)})
 
     @app.get("/control/decisions")
     def work_decisions(_: ControlAuth, project_id: UUID | None = None) -> object:

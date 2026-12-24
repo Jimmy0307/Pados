@@ -14,6 +14,7 @@ import { listProjects } from "./product-api";
 import { useLoad } from "./product-load";
 import { Chip, Disabled, Empty, Loading, Section } from "./product-ui";
 import { requestKey } from "./request-key";
+import { TaskSuggestions } from "./task-suggestions-panel";
 import { createGoal, goalClient, listGoals, type GoalClient } from "./work-api";
 import type { Goal, GoalPage, TaskText } from "./work-types";
 import { PageTitle, ProjectSelect, useAction, WorkFailed, type Access } from "./work-ui";
@@ -124,6 +125,7 @@ function TaskSection({ page, auth, linkPanel, client, selectedId, onSelect, onPa
         <span className={`work-chip work-chip-${task.state.toLowerCase()}`}>{t(`task.state.${task.state}`)}</span></li>)}</ul>
       {Boolean(action.error) && <WorkFailed error={action.error} onRetry={() => { action.clear(); onReload(); }} />}
       {!goal.closed && <NewTask key={childOf ?? "top"} auth={auth} projectId={goal.project_id} heading={parent ? t("tasks.newChild", { title: parent.title }) : t("tasks.new")} busy={action.busy} milestones={page.milestones} onCreate={create} onCancel={parent ? () => setChildOf(null) : undefined} />}
+      {!goal.closed && <TaskSuggestions auth={auth} onSessionLost={onSessionLost} projectId={goal.project_id} client={client} onPage={onPage} />}
       {page.archived_tasks.length > 0 && <details className="product-audit" data-testid="archived-tasks"><summary>{t("tasks.archived", { count: page.archived_tasks.length })}</summary><ul className="product-doc-list">{page.archived_tasks.map((task) => <li key={task.id}><span>{task.title}</span>
         {!goal.closed && <button className="control-button" type="button" disabled={action.busy} aria-label={t("tasks.restoreNamed", { title: task.title })} onClick={() => restore(task.id, task.revision)}>{t("tasks.restore")}</button>}</li>)}</ul></details>}
     </Section>

@@ -20,6 +20,7 @@ import psutil  # type: ignore[import-untyped]  # no stubs are pinned
 from pados.dev_factory.plan import FactoryError
 from pados.dev_factory.sandbox.base import SandboxResult
 from pados.execution.windows_job import ContainmentError, EndsWithParent
+from pados.operability.stop_signal import POLL_SECONDS, is_watched, stop_reason
 
 MAX_READ = 16 * 1024 * 1024
 _SUSPENDED = 0x4
@@ -56,7 +57,7 @@ def programs() -> dict[str, str | None]:
 
 def bounded(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str], data: bytes, timeout: float, logs: Path,
             end_when: Callable[[bytes], bool] | None = None) -> SandboxResult:
-    """``end_when`` reads the output so far and can end the program before it does more."""
+    """``end_when`` reads the output so far and can end the program before it does more. A person's stop ends it too."""
     source, log = logs / "input", logs / "output"
     source.write_bytes(data)
     job = EndsWithParent() if sys.platform == "win32" else None
@@ -84,13 +85,16 @@ def bounded(argv: Sequence[str], *, cwd: Path, env: Mapping[str, str], data: byt
 def _wait(process: subprocess.Popen[bytes], timeout: float, log: Path,
           end_when: Callable[[bytes], bool] | None) -> tuple[int | None, str | None]:
     deadline, seen = time.monotonic() + timeout, -1
+    longest = min(0.2 if end_when else timeout, POLL_SECONDS if is_watched() else timeout)
     while True:
         left = deadline - time.monotonic()
         if left <= 0:
             return None, "TIMEOUT"
         try:
-            return process.wait(left if end_when is None else min(left, 0.2)), None
+            return process.wait(min(left, longest)), None
         except subprocess.TimeoutExpired:
+            if stop_reason() is not None:
+                return None, "STOPPED"
             if end_when is not None and (size := log.stat().st_size) != seen:
                 seen = size
                 with log.open("rb") as stream:
@@ -152,3 +156,9 @@ def _end(process: subprocess.Popen[bytes], job: EndsWithParent | None, others: s
     process.wait(10)
     if sys.platform.startswith("linux"):
         _end_descendants(others)
+
+
+def end_all_children() -> None:
+    """For a process that must end now: nothing it started outlives it. On Windows the job objects do that."""
+    if sys.platform.startswith("linux"):
+        _end_descendants(set())

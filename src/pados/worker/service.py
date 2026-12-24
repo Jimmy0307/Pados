@@ -42,6 +42,7 @@ from pados.loop import scope_authority
 from pados.memory import packet as context_packet
 from pados.memory.retrieval import RetrievalRequest
 from pados.memory.security import assert_memory_content, assert_no_secret
+from pados.memory.task_query import task_query
 from pados.operability.context import operation_scope, trace_fields
 from pados.operability.metrics import METRICS
 from pados.operability.resilience import DeadlineExceeded, capped_timeout
@@ -469,7 +470,7 @@ def _route_work_request(
         session,
         request=RetrievalRequest(
             project_id=str(request["project_id"]),
-            query=route.context_query,
+            query=task_query(route.context_query, request.get("body")),
             purpose="worker-job",
             max_tokens=min(worker.max_context_tokens, 2400),
         ),
@@ -1060,6 +1061,8 @@ def _call_model(call: _ModelCall, *, job: Mapping[str, Any], handoff_path: Path,
         evidence = {"measured_execution": getattr(provider, "last_evidence", None)}
         if (limited := prompt.record()) is not None:
             evidence["prompt_budget"] = limited
+        if prompt.memories:
+            evidence["memories_used"] = list(prompt.memories)
         stdout_path = artifact_dir / "stdout.txt"
         stdout_path.write_text(stable_json(_model_stdout_contract(str(model_text))), encoding="utf-8")
         if problem := _output_contract_problem(provider, str(model_text)):

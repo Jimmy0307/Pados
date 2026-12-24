@@ -7,6 +7,7 @@ import { CorpusOperator } from "./corpus-operator";
 import { DecisionsPage } from "./decisions-page";
 import { DevicesPage } from "./devices-page";
 import { ExtensionsPage } from "./extensions-page";
+import { FactoryPage } from "./factory-page";
 import { GoalsPage } from "./goals-page";
 import { IdentityPage, type Identity } from "./identity-panel";
 import { useT } from "./i18n";
@@ -93,6 +94,7 @@ export function PageContent(props: ContentProps): ReactElement {
     decisions: () => <DecisionsPage {...shared} onOpenGoal={openGoal} onReview={review} onRecovery={page("recovery")} onOpenRequest={openRequest} />,
     workloop: () => <Work {...props} />,
     monitor: () => <MonitorPage {...shared} onSchedules={page("schedules")} onOpenRequest={openRequest} onOpenRun={openWork} onOpenGoal={openGoal} />,
+    factory: () => <FactoryPage {...shared} target={{ run: route.run, draft: route.draft }} onTarget={(target) => { go({ page: "factory", ...target }); }} />,
     recovery: () => <RecoveryPage {...shared} onOpenRun={openWork} onOpenGoal={openGoal} onNewRequest={(project) => openWork(project)} onOpenRequest={openRequest} />,
     chat: () => <ChatPage {...shared} onOpenWork={openWork} onOpenModels={page("models")} />,
     knowledge: () => <KnowledgePage {...shared} selected={route.project ?? null} onSelect={(project) => { go({ page: "knowledge", project: project ?? undefined }); }}
