@@ -12,9 +12,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from pados.connectivity.storage import atomic_write_json, read_json
+from pados.connectivity.storage import atomic_write_json
 from pados.dev_factory.plan import FactoryError, Plan, parse_plan
-from pados.execution.context import redact
+from pados.dev_factory.records import read_record
+from pados.dev_factory.shown import hide_keys
 from pados.lifecycle.minimization import DataMinimizationViolation, assert_no_credentials
 from pados.training._chain import CHAIN_FIELDS, ChainedLogError, HashChainedLog
 
@@ -26,7 +27,7 @@ PENDING, WORKING, WAITING, DONE, REJECTED = "PENDING", "WORKING", "WAITING_DECIS
 
 def _recordable(detail: str) -> str:
     """Text for the log. An agent can put anything into a file name; the log refuses text shaped like a credential."""
-    shown = redact(detail)[:400]
+    shown = hide_keys(detail)[:400]
     try:
         assert_no_credentials({"detail": shown})
     except DataMinimizationViolation:
@@ -55,13 +56,16 @@ class Journal:
 
     def plan(self) -> Plan:
         """The plan as approved: a file changed afterwards is refused."""
-        plan = parse_plan(read_json(self.directory / "plan.json"))
+        plan = parse_plan(read_record(self.directory / "plan.json"))
         if plan.digest != self.state()["plan_digest"]:
             raise FactoryError("PLAN_CHANGED_AFTER_APPROVAL")
         return plan
 
     def state(self) -> dict[str, Any]:
-        document = read_json(self.directory / "state.json")
+        try:
+            document = read_record(self.directory / "state.json")
+        except OSError:
+            raise FactoryError("RUN_STATE_UNREADABLE") from None
         if not isinstance(document, dict) or document.get("schema") != STATE_SCHEMA:
             raise FactoryError("RUN_STATE_UNREADABLE")
         return document

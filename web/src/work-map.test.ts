@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { LocaleContext, translate } from "./i18n";
 import {
   EMPTY_MEMORY, LAYOUT, allIds, buildWorkTree, defaultExpanded, edgePath, expandedSet, findNode, layoutTree, pathTo, searchNodes,
-  selectNode, selectedNode, stateOf, toggleNode, visibleRows, withExpanded, type MapNode, type WorkMapData,
+  selectNode, selectedNode, stateOf, toggleNode, treeKey, visibleRows, walk, withExpanded, type MapNode, type WorkMapData,
 } from "./work-map";
 import { WorkMapView, textOf } from "./work-map-page";
 
@@ -70,7 +70,7 @@ describe("work map tree", () => {
     const step = findNode(root, "subtask:step-1")!;
     expect(step.children.map((c) => c.id)).toEqual(["execution:iteration:it-1", "execution:iteration:it-2"]);
     const run = findNode(root, "execution:iteration:it-2")!;
-    expect(run.children.map((c) => [c.kind, textOf(t, c.title)])).toEqual([["evidence", "stdout"], ["evidence", "stderr"]]);
+    expect(run.children.map((c) => [c.kind, textOf(t, c.title)])).toEqual([["evidence", "Output (stdout)"], ["evidence", "Error output (stderr)"]]);
     expect(run.children[0].facts.find((f) => f.term === "map.fact.sha256")?.value).toBe(SHA);
     const decision = findNode(root, "decision:candidate:cand-1")!;
     expect(pathTo(root, decision.id)).toEqual([root.id, "goal:req-done", "task:plan-1", "execution:loop:loop-completed"]);
@@ -169,13 +169,61 @@ describe("layout and view memory", () => {
   });
 });
 
+describe("where the advice of a node leads", () => {
+  const empty = { ...fixture(), plans: [], loops: [], candidates: [], goals: [], execution: { iterations: [], jobs: [], artifacts: [] } };
+  const request = (data: WorkMapData): MapNode => buildWorkTree(data).children[0];
+
+  it("opens the approval that waits, and the request whose approved work was not started", () => {
+    expect(request(empty).nextTo).toEqual({ open: "approval", id: "ap-wait" });
+    expect(request({ ...empty, approvals: empty.approvals.map((row) => ({ ...row, status: "APPROVED" })) }).nextTo).toEqual({ open: "request", id: "req-wait" });
+    expect(request({ ...empty, approvals: [] }).nextTo).toEqual({ open: "request", id: "req-wait" });
+  });
+
+  it("has a link for every advice except a step that only has not run yet and a run without evidence", () => {
+    const without: string[] = [];
+    walk(buildWorkTree(fixture()), (node) => { if (node.next && !node.nextTo && "key" in node.next) without.push(node.next.key); });
+    expect(without.filter((key) => !["map.next.notRunYet", "map.next.noEvidence"].includes(key))).toEqual([]);
+  });
+
+  it("an evidence node knows its file and its run", () => {
+    const evidence = findNode(buildWorkTree(fixture()), "evidence:job-2:stdout:0");
+    expect(evidence?.refs).toMatchObject({ jobId: "job-2", artifact: { artifact_type: "stdout" } });
+    expect(evidence?.refs.loopId).toBeTruthy();
+  });
+});
+
+describe("the keys of the list", () => {
+  const root = buildWorkTree(fixture());
+  const rows = visibleRows(root, new Set([root.id]));
+  const [top, first, second] = rows.map((row) => row.node.id);
+
+  it("moves over the visible rows and stops at both ends", () => {
+    expect(treeKey(rows, top, "ArrowDown")).toEqual({ focus: first });
+    expect(treeKey(rows, first, "ArrowUp")).toEqual({ focus: top });
+    expect(treeKey(rows, top, "ArrowUp")).toEqual({});
+    expect(treeKey(rows, top, "End")).toEqual({ focus: rows[rows.length - 1].node.id });
+    expect(treeKey(rows, second, "Home")).toEqual({ focus: top });
+  });
+
+  it("opens and closes a row, and goes to the parent of a closed one", () => {
+    expect(treeKey(rows, first, "ArrowRight")).toEqual({ toggle: first });
+    const open = visibleRows(root, new Set([root.id, first]));
+    expect(treeKey(open, first, "ArrowRight")).toEqual({ focus: open[2].node.id });
+    expect(treeKey(open, first, "ArrowLeft")).toEqual({ toggle: first });
+    expect(treeKey(rows, first, "ArrowLeft")).toEqual({ focus: top });
+    expect(treeKey(rows, top, "ArrowLeft")).toEqual({});  // the root is always open
+    expect(treeKey(rows, first, "Enter")).toEqual({ select: first });
+    expect(treeKey(rows, first, "x")).toBeNull();
+  });
+});
+
 function countNodes(node: MapNode): number {
   return 1 + node.children.reduce((sum, child) => sum + countNodes(child), 0);
 }
 
 function render(data: WorkMapData, memory = EMPTY_MEMORY, locale: "zh-TW" | "en" = "zh-TW"): string {
   return renderToStaticMarkup(createElement(LocaleContext.Provider, { value: locale },
-    createElement(WorkMapView, { data, memory, onMemory: () => undefined, onOpenWork: () => undefined })));
+    createElement(WorkMapView, { auth: "synthetic", data, memory, onMemory: () => undefined, onOpenWork: () => undefined, onOpenRequest: () => undefined, onOpenApproval: () => undefined })));
 }
 
 describe("work map page states", () => {

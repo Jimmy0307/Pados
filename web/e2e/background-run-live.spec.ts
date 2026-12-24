@@ -69,8 +69,9 @@ test.describe("a run without a page", () => {
     await page.getByRole("button", { name: new RegExp(env("PADOS_E2E_PROJECT_NAME")) }).first().click();
     await page.getByTestId("project-requests").locator(".control-row", { hasText: TITLE }).getByRole("button", { name: "開啟需求" }).click();
     await expect(page.getByTestId("loop-status").locator("[data-code]")).toHaveAttribute("data-code", "COMPLETED", { timeout: 60_000 });
-    await page.getByTestId("run-output").filter({ hasText: "8d-report.md" }).getByRole("button", { name: "顯示文字" }).click();
-    await expect(page.getByTestId("output-text")).toContainText("第 8 項已記錄的事實");
+    await page.getByTestId("run-output").filter({ hasText: "8d-report.md" }).getByRole("button", { name: "檢視 8d-report.md" }).click();
+    await expect(page.getByTestId("file-viewer").getByTestId("markdown-preview")).toContainText("第 8 項已記錄的事實");
+    await page.getByTestId("file-viewer").getByRole("button", { name: "關閉" }).click();
     await expect(page.getByRole("button", { name: "提交候選結果" })).toBeEnabled();
     await shot(page, "02-result-after-restart");
     await page.setViewportSize({ width: 390, height: 844 });

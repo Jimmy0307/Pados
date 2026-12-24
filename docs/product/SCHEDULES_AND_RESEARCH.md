@@ -27,7 +27,8 @@ inputs. To change the work, make another schedule.
 Local time stays the same when the clocks change. A time that does not exist that day moves forward by the change; a time
 that comes twice is used once, the first time. Two servers on one database ask once. All of it is in the database, so a
 restart loses nothing. When something that a request needs is away (a database, the local model), the schedule stays due
-and asks when it is back.
+and asks when it is back. A draft from pictures also needs a local model that sees; each request names the picture files as they
+are at that time, with their SHA-256.
 
 Schedules work only while PADOS runs. `PADOS_SCHEDULES_ENABLED=false` switches them off (default `true`). A project can
 have 50. A project export does not contain them. An archived project asks for nothing.
@@ -57,7 +58,9 @@ Every step is a request with its own approval. A step that was rejected or expir
 stays closed; ask for the step again on the research page.
 
 A step that found something for you to look at (a quote that is not there, a gap, a sentence left out) stops and waits. Its
-files are ready. A project has one unfinished run, so open that run and cancel it before the next step starts.
+files are ready. A project has one unfinished run, so
+open that run, look at the files and choose **Seen: close the run, keep the files**. The next step, or a scheduled request that
+you approved, can then start.
 
 **Stop rules.** No step after the budget is used. The last step is kept for the report. After the last day only the report
 is possible. When every hypothesis has enough judged quotes, finding more is refused until you raise the number.

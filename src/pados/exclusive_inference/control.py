@@ -42,6 +42,7 @@ class Served:
     model: str  # the name the server lists
     model_path: str
     context_tokens: int
+    projector: str | None = None
 
 
 @dataclass(frozen=True)
@@ -68,7 +69,8 @@ def _served(item: Any) -> Served | None:
         return None
     if not all(isinstance(item[name], str) for name in ("endpoint", "model", "model_path")):
         raise ValueError
-    return Served(item["endpoint"], item["model"], item["model_path"], int(item["context_tokens"]))
+    return Served(item["endpoint"], item["model"], item["model_path"], int(item["context_tokens"]),
+                  item.get("projector"))
 
 
 def _parse(document: Any) -> SessionState:

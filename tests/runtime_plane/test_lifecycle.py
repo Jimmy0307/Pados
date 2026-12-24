@@ -239,3 +239,30 @@ def test_a_server_is_only_started_at_an_exact_address() -> None:
     """``localhost`` can lead to ``[::1]``, where a program of somebody else may listen on the same port."""
     assert loopback_port("http://127.0.0.1:8080") == 8080
     assert [loopback_port(text) for text in ("http://localhost:8080", "http://[::1]:8080", "http://127.0.0.2:8080", None)] == [None] * 4
+
+
+def test_a_projector_is_given_to_the_server_and_counts_as_memory(world: World) -> None:
+    projector = world.model.with_name("mmproj.gguf")
+    projector.write_bytes(b"GGUF" + b"\0" * (3 * 2**20))
+    launch = {"executable": sys.executable, "model": str(world.model), "projector": str(projector)}
+
+    def use(entry: dict[str, Any]) -> None:
+        world.store.update(world.store.load().revision, lambda setup: set_enabled(
+            configure_launch(setup, "tiny", world.port, entry), "tiny", True))
+
+    use(launch)
+    tight = Resources(ram_total_mib=32000, ram_available_mib=2050, vram_total_mib=None, vram_used_mib=None,
+                      gpu_utilization_percent=None)
+    assert code(lambda: world.make(resources=lambda: tight).start("tiny")) == "MODEL_DOES_NOT_FIT"
+    use({**launch, "projector": None})
+    world.make(resources=lambda: tight).start("tiny")
+    world.lifecycle.stop("tiny")
+    use(launch)
+    world.lifecycle.start("tiny")
+    assert "--mmproj" not in world.commands[0]
+    assert world.commands[1][world.commands[1].index("--mmproj") + 1] == str(projector)
+    world.lifecycle.stop("tiny")
+    projector.unlink()
+    assert code(lambda: world.lifecycle.start("tiny")) == "PROJECTOR_NOT_FOUND"
+    with pytest.raises(SetupError, match="PROVIDER_LAUNCH_PATH_MUST_BE_LOCAL_ABSOLUTE"):
+        use({**launch, "projector": "mmproj.gguf"})

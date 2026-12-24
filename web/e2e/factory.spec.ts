@@ -164,6 +164,17 @@ for (const [code, words] of [["PROJECT_LEVEL_RAISED", "分級高於"], ["PROJECT
   });
 }
 
+for (const finished of [true, false]) {
+  test(`a run that is ${finished ? "" : "not "}finished ${finished ? "says" : "does not say"} that GitHub runs the code of a pull request`, async ({ page }) => {
+    const backend = new Backend();
+    if (finished) backend.change = { next: { code: "REVIEW_BRANCH", actions: ["discard"], commands: [`pados factory pr ${runId}`] } };
+    await open(page, backend, `factory?run=${runId}`);
+    await expect(page.getByTestId("factory-next")).toBeVisible();
+    await expect(page.getByTestId("factory-ci")).toHaveCount(finished ? 1 : 0);
+    if (finished) await expect(page.getByTestId("factory-ci")).toContainText("機密");
+  });
+}
+
 test("suggested tasks are a draft: nothing is saved before rows are chosen", async ({ page }) => {
   const backend = new Backend();
   await open(page, backend, `goals?project=${projectId}&goal=${goalId}`);

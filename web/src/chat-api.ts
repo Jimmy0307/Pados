@@ -5,6 +5,7 @@ import { controlRequest, LOCAL_ONLY } from "./control-actions";
 import { authorizedInit, type ControlAuth } from "./control-auth";
 import { HttpError, newRequestId, REQUEST_ID_HEADER } from "./http";
 import { isLocalPage } from "./local-page";
+import type { MadeBy, Sight } from "./pictures-api";
 import type { Classification } from "./providers-api";
 
 type Fetcher = typeof fetch | undefined;
@@ -17,6 +18,7 @@ export type ContextMode = "OFF" | "SEARCH" | "SELECTED";
 export type ChatModel = {
   provider_id: string; provider_kind: string; provider_name: string; model: string; model_ref: string; usable: boolean;
   code: string | null; reasons: string[]; measured?: boolean; streaming?: boolean; identity?: string; context_window?: number;
+  pictures?: Sight | null;
 };
 export type Conversation = { id: string; project_id: string; title: string; created_at: string; updated_at: string; questions?: number };
 export type ChatSource = { id: string; document: string; sha256: string; first_line: number; last_line: number; tokens: number; snippet: string;
@@ -28,6 +30,7 @@ export type ChatContext = {
   // The first row of a conversation that continues another one, and the answers that draft its summary.
   kind?: "CARRIED_SUMMARY" | "SUMMARY"; status?: "DRAFT" | "USED"; method?: SummaryMethod; edited?: boolean;
   model?: string | null; from?: string; from_title?: string; fallback?: string;
+  pictures?: { id: string; name: string; width: number; height: number; tokens: number; made_by?: MadeBy | null }[];
 };
 export type SummaryMethod = "MODEL" | "LAST_TURNS";
 export type Citation = { reference: string; status: "GIVEN" | "UNVERIFIED"; source: string | null };
@@ -60,9 +63,9 @@ export const applySummary = (auth: ControlAuth, conversationId: string, text: st
   controlRequest<ConversationView>(`/control/chat/conversations/${id(conversationId)}/summary`, auth, json("POST", { text, method }), f);
 export const deleteConversation = (auth: ControlAuth, conversationId: string, f?: Fetcher) =>
   controlRequest<{ deleted: string }>(`/control/chat/conversations/${id(conversationId)}`, auth, { method: "DELETE" }, f);
-export const askQuestion = (auth: ControlAuth, conversationId: string, question: string, choice: ModelChoice, key: string, f?: Fetcher) =>
+export const askQuestion = (auth: ControlAuth, conversationId: string, question: string, pictures: string[], choice: ModelChoice, key: string, f?: Fetcher) =>
   controlRequest<{ message: ChatMessage }>(`/control/chat/conversations/${id(conversationId)}/messages`, auth,
-    json("POST", { question, idempotency_key: key, ...choice }), f);
+    json("POST", { question, pictures, idempotency_key: key, ...choice }), f);
 export const cancelAnswer = (auth: ControlAuth, messageId: string, f?: Fetcher) =>
   controlRequest<{ message: ChatMessage }>(`/control/chat/messages/${id(messageId)}/cancel`, auth, { method: "POST" }, f);
 export const askAgain = (auth: ControlAuth, messageId: string, choice: ModelChoice | null, key: string, f?: Fetcher) =>

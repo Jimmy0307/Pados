@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEve
 import { useT, type MessageKey, type Translate } from "./i18n";
 import { clampZoom, drawn, fitZoom, keyMove, linkPath, LIST_PAGE, ZOOM, type Link, type Viewport } from "./map-view";
 import { Chip } from "./product-ui";
-import { LAYOUT, edgePath, layoutTree, visibleRows, type MapNode, type Text } from "./work-map";
+import { LAYOUT, edgePath, layoutTree, treeKey, visibleRows, type MapNode, type Text } from "./work-map";
 import { statusText, Tagged } from "./status-label";
 
 export type TreeProps = {
@@ -151,14 +151,32 @@ export function TreeList({ root, expanded, selectedId, hits, onSelect, onToggle 
   const t = useT();
   const [limit, setLimit] = useState(LIST_PAGE);
   const rows = visibleRows(root, expanded);
-  return <><ul className="map-list" role="tree" aria-label={t("map.title")} data-testid="work-map-list">
-    {rows.slice(0, limit).map(({ node, depth, expanded: open }) => <li key={node.id} role="treeitem" aria-level={depth + 1}
+  const shown = rows.slice(0, limit);
+  const list = useRef<HTMLUListElement>(null);
+  // One row is in the tab order: the one the keys were on, else the selected one, else the first.
+  const [active, setActive] = useState<string | null>(null);
+  const at = [active, selectedId, root.id].find((id) => shown.some((row) => row.node.id === id));
+  const press = (event: KeyboardEvent<HTMLUListElement>): void => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const onToggleButton = event.target instanceof Element && event.target.closest(".map-toggle") !== null;
+    if (onToggleButton && (event.key === "Enter" || event.key === " ")) return;
+    const step = treeKey(shown, at ?? root.id, event.key);
+    if (!step) return;
+    event.preventDefault();
+    if (step.toggle) onToggle(step.toggle);
+    if (step.select) onSelect(step.select);
+    if (!step.focus) return;
+    setActive(step.focus);
+    [...(list.current?.children ?? [])].find((item): item is HTMLElement => item instanceof HTMLElement && item.dataset.nodeId === step.focus)?.focus();
+  };
+  return <><p className="control-muted">{t("tree.keys")}</p><ul className="map-list" role="tree" aria-label={t("map.title")} data-testid="work-map-list" ref={list} onKeyDown={press}>
+    {shown.map(({ node, depth, expanded: open }) => <li key={node.id} role="treeitem" aria-level={depth + 1} tabIndex={node.id === at ? 0 : -1}
       aria-expanded={node.children.length ? open : undefined} aria-selected={node.id === selectedId} data-node-id={node.id} data-state={node.state}
       className={`map-row map-state-${node.state}${node.id === selectedId ? " map-selected" : ""}${hits.has(node.id) ? " map-hit" : ""}`} style={{ paddingLeft: depth * 18 }}>
       {node.children.length > 0 && depth > 0
-        ? <button type="button" className="map-toggle" aria-label={t(open ? "map.collapse" : "map.expand", { name: textOf(t, node.title) })} onClick={() => onToggle(node.id)}>{open ? "−" : "+"}</button>
+        ? <button type="button" className="map-toggle" tabIndex={-1} aria-label={t(open ? "map.collapse" : "map.expand", { name: textOf(t, node.title) })} onClick={() => { setActive(node.id); onToggle(node.id); }}>{open ? "−" : "+"}</button>
         : <span className="map-toggle-space" />}
-      <button type="button" className="map-row-main" onClick={() => onSelect(node.id)}><NodeLabel node={node} /></button>
+      <button type="button" className="map-row-main" tabIndex={-1} onClick={() => { setActive(node.id); onSelect(node.id); }}><NodeLabel node={node} /></button>
       {node.statusText ? <span className="work-chip">{textOf(t, node.statusText)}</span> : <Chip value={node.status} />}
     </li>)}
   </ul>{rows.length > limit && <button type="button" className="control-button" onClick={() => setLimit(limit + LIST_PAGE)}>{t("map.showMore", { shown: limit, total: rows.length })}</button>}</>;

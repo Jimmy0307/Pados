@@ -14,13 +14,13 @@ from pados.install import database
 
 def _lane(name: str, state: str, current: str | None) -> dict[str, Any]:
     return {"lane": name, "database": f"pados_{name}", "state": state, "current_revision": current,
-            "target_revision": "20261224_0027_schedules"}
+            "target_revision": "20261224_0028_pictures"}
 
 
 def test_a_failed_lane_reports_the_partial_state_of_every_lane(monkeypatch: pytest.MonkeyPatch) -> None:
     before = {"status": "UPGRADE_REQUIRED", "lanes": [_lane("operational", "UPGRADE_AVAILABLE", "20261010_0019"),
                                                       _lane("corpus", "UNINITIALIZED", None)]}
-    after = {"status": "UPGRADE_REQUIRED", "lanes": [_lane("operational", "CURRENT", "20261224_0027_schedules"),
+    after = {"status": "UPGRADE_REQUIRED", "lanes": [_lane("operational", "CURRENT", "20261224_0028_pictures"),
                                                      _lane("corpus", "UNINITIALIZED", None)]}
     checks = iter([before, after])
     monkeypatch.setattr(database, "check", lambda _settings: next(checks))

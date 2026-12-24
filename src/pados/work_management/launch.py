@@ -21,7 +21,7 @@ from pados.loop import service as loop_service
 from pados.loop.schemas import LoopCreate, PlanStepCreate, StepType, StopPolicy, TaskGoalCreate, TaskPlanCreate
 from pados.work_kinds import inputs, registry
 from pados.work_kinds.contract import Runs, WorkKind
-from pados.work_management.common import WorkRefused
+from pados.work_management.common import WorkRefused, rows
 from pados.work_protocol.models import TaskEnvelope
 from pados.worker.schemas import CapabilityId, WorkerType
 
@@ -79,6 +79,9 @@ def input_lines(step: Step) -> list[str]:
     lines = inputs.summary(kind, values)
     if kind.runs is Runs.LOCAL_MODEL:
         lines += [f"The model reads only the beginning of: {title}" for title in inputs.left_out(values)]
+    if kind.kind_id == registry.DESCRIBE:
+        lines.append("No model is named here: when the step runs, PADOS takes a model on this computer that is authorized "
+                     "for this project and known to see pictures. The result names it.")
     return lines
 
 
@@ -92,7 +95,7 @@ def _plan_step(step: Step, bound: int | None, root_goal_id: str) -> PlanStepCrea
     kind = kind_of(step)
     capability, worker = _authority(kind)
     model = kind.runs is Runs.LOCAL_MODEL
-    title = f"Summarize briefly, in the language of the text: {step['title']}" if model else str(step["title"])
+    title = f"{registry.MODEL_TASK[kind.kind_id]}: {step['title']}" if model else str(step["title"])
     return PlanStepCreate(
         sequence=step["sequence"], product_goal_id=root_goal_id if step["sequence"] == bound else None,
         title=title[:200], description=step["description"], required_capability=capability,
@@ -117,8 +120,24 @@ class Launch:
     key: str
 
 
+def _one_run_at_a_time(session: Session, plan: Launch) -> None:
+    """A project has one unfinished loop (index ``ux_task_loops_one_mutable_per_project``); say which, before the index refuses.
+
+    This is the only such check: a request, a goal, a schedule and a research step all start here. The project's row is
+    locked, so two starts at the same moment are answered one after the other.
+    """
+    project = {"project": plan.project_id}
+    rows(session, "SELECT id FROM projects WHERE id = CAST(:project AS uuid) FOR UPDATE", project)
+    busy = rows(session, "SELECT id::text AS id FROM task_loops WHERE project_id = CAST(:project AS uuid) AND idempotency_key <> :key AND "
+                     "status IN ('READY', 'RUNNING', 'VALIDATING', 'WAITING_HUMAN', 'PAUSED', 'FAILED_RECOVERABLE')",
+                {**project, "key": plan.key})
+    if busy:
+        raise WorkRefused("PROJECT_HAS_ACTIVE_RUN", detail=str(busy[0]["id"]))
+
+
 def launch(session: Session, plan: Launch, settings: Any) -> str:
     """Create and start the loop under the approval that is in force. The same key gives the same loop."""
+    _one_run_at_a_time(session, plan)
     request = control_service.get_work_request(session, plan.request_id)
     root_goal, bound, count = _root_goal(str(request["body"])), bound_sequence(plan.steps), len(plan.steps)
     limits = StopPolicy(max_iterations=min(100, 2 * count + 4), max_execution_seconds=max(1800, 240 * count))

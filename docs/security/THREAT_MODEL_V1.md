@@ -128,7 +128,7 @@ its record says `enforced: false`, and no product code uses the package. The bou
   on Windows), ADS `a:b`, device names and empty or `.` names. `_plain_name` (`adapter.py:38`) now
   validates both directions.
 - **Shell.** The worker runs only registered commands with `shell=False`. A `target` value beginning
-  with `-` is passed as an option (`worker/command.py:84`), for example `ruff check --fix` (F-10).
+  with `-` was passed as an option, for example `ruff check --fix`; it is now passed as `./<path>` (F-10, fixed).
 
 ## 5. File staging and bulk transfer (`remote/staging.py`)
 
@@ -221,6 +221,11 @@ credentials, the run's records, and the claim that what was checked and reviewed
 | A stop is lost because the process was not ready yet | A stop that is there when the process begins counts | `test_a_stop_before_the_process_was_ready_counts_for_work_that_the_page_asked_for` |
 | The page shows a key from a change | A change with text shaped like a key is withheld as a whole | `test_a_change_that_holds_a_key_is_withheld` |
 | A pull request sends more than the person saw | One commit to one new branch from an empty repository; the base must already be on GitHub; every commit is searched for keys; a public repository takes only a `PUBLIC` plan of a `PUBLIC` project | `test_pull_request.py` |
+| GitHub changes between the confirmation and the push (public, renamed, replaced, archived) | Read again right before the push and right before the draft: same id, name and default branch | `test_a_repository_that_changes_while_the_person_reads_gets_nothing` |
+| The pushed branch steers GitHub, or runs there with the repository's secrets | Files that GitHub or a build service obeys are refused in every commit. The confirmation and the page say that existing workflows can run the code | `test_a_change_of_what_github_runs_is_not_sent`, `test_what_steers_github_is_named` |
+| A page registers a lower project near a stricter one to lower the level | Every project around, at or inside the folder counts, by name and by where links lead | `test_a_project_made_by_a_browser_session_cannot_lower_the_level`, `test_a_folder_inside_that_became_a_link_still_counts` |
+| A discard comes while a decision is carried out, or while its file is being replaced | The discard ends the check or review and the request stays open; no call begins; a file in use is read again | `test_a_discard_ends_a_decision_too`, `test_a_wish_that_is_just_being_written_is_read_a_moment_later` |
+| The server is killed while a run works | The closed input ends the process and everything below it | `test_nothing_survives_a_server_that_is_killed` |
 | A pull request merges, overwrites or speaks for somebody | Draft only, no force, never the default branch, typed confirmation; text of a plan is a code block | `test_pull_request.py` |
 
 A session can use the local model, write plan drafts and start or stop **approved** runs. A stolen session can thus spend
@@ -229,7 +234,8 @@ GitHub sign-in and is trusted like the two agent programs. Tasks a model suggest
 shown as a draft and stored only when a person saves the row; memories given to a model step are confirmed ones of the
 same project within the model's classification ceiling, and the run lists them.
 
-Remaining risk of the level: a call that already runs is not ended when the level is raised, and a repository that no
+Remaining risk of a pull request: workflows that exist in the repository run the pushed code; what they may do is decided
+there. Remaining risk of the level: a call that already runs is not ended when the level is raised, and a repository that no
 project is registered for (also a clone or worktree of a registered one in another folder) goes by the plan's own level,
 which the approving person sees.
 
@@ -304,7 +310,7 @@ listener offers only the Remote console, not the pages of the Control Center.
 | F-03 | MEDIUM | Bulk inbox | TOCTOU: a symlink swapped in after `lstat`/`resolve` was followed by `read_bytes` | pre-fix `staging.py:213-219` | FIXED: `_read_checked_file` (`staging.py:229`); `test_bulk_inbox_symlink_swapped_in_after_the_check_is_not_followed` |
 | F-04 | MEDIUM | Compute node | The node credential is sent as a cleartext Bearer value and is also the HMAC identity key, so one sniffed request defeats identity proof. The descriptor is not covered by the proof | `registry.py:150`, `identity.py:50` | FIXED (2026-12-24): HKDF-SHA256 derives one key per purpose; the node sees only `v2.<derived>` for sign-in, never the shared secret or the proof key (`compute_node/identity.py:67`); no fallback to v1. `tests/security/test_node_key_separation.py`. Still open: the response body is not covered by the proof (SH-N10) |
 | F-05 | HIGH | Home Base | Deployment guard checks the configured bind host, not the actual listening socket | `app.py:140`, `deployment.py:70` | FIXED (cc13fa0 + CR-05): guarded launcher `remote/serve.py:31-100` binds and attests the socket (`deployment.py:114`). Non-loopback requests require the attestation and the attested address and port (`deployment.py:145`, `routes.py:57`) |
-| F-06 | MEDIUM | Release | Release secret scan fails at base on lifecycle files (enum value literals) | `release/package.py:75`; `tests/security/test_p6_6_adversarial.py -k release_zip` | REQUIRED_FOR_LIFECYCLE: restructure those literals; never widen `ALLOWED_LOCAL_DEFAULTS` |
+| F-06 | MEDIUM | Release | Release secret scan fails at base on lifecycle files (enum value literals) | `release/package.py:75`; `tests/security/test_p6_6_adversarial.py -k release_zip` | FIXED for the packages built from this repository: secret scan and public export check pass; `ALLOWED_LOCAL_DEFAULTS` was not widened |
 | F-07 | MEDIUM | Memory | Raw terminal output (ANSI/OSC/C0/C1) and GitHub/Slack/AWS token shapes accepted by memory candidate/event writes | pre-fix `memory/security.py:13-32` | FIXED: `assert_memory_content` (`memory/security.py:36`); `test_raw_terminal_output_cannot_enter_memory`, `test_secret_material_cannot_enter_memory` |
 | F-08 | MEDIUM | CI | Actions pinned by mutable tag (`@v4`, `@v5`) | `.github/workflows/ci.yml:17-27` | CLOSED: every external action is pinned by commit SHA; `release/workflow_policy.py` refuses anything else |
 | F-09 | MEDIUM | Dependencies | `pip install -c requirements.lock` is not hash-checked | `ci.yml:20` | FIXED (2026-12-24): every workflow installs from `requirements-ci.lock` with `--require-hashes`; `scripts/release/hashed_lock.py --check` keeps it equal to the plain lock; `python-audit` in `security.yml` scans the locks |

@@ -25,6 +25,11 @@ export async function mockShell(page: Page, { paired = true, projects = true }: 
   await page.route(/\/control\/projects(\?.*)?$/, (route) => route.fulfill({ json: { projects: list } }));
   await page.route("**/control/projects/*/goals", (route) => route.fulfill({ json: { status: "ok", goals: projects ? [goal] : [] } }));
   await page.route("**/control/models", (route) => route.fulfill({ json: { models: [], runtimes: {}, authorizations: { status: "ok", registrations: [] } } }));
+  await page.route("**/control/model-downloads", (route) => route.fulfill({ json: { downloads: [{ id: "d1", kind: "OLLAMA", name: "small-vision:1b", source: "https://registry.example", digest: "a".repeat(64), licence: "MIT",
+    size_bytes: 1000, done_bytes: 400, state: "INTERRUPTED", code: "DOWNLOAD_INTERRUPTED", updated_at: "2026-12-24T00:00:00Z" }] } }));
+  await page.route("**/control/picture-features", (route) => route.fulfill({ json: { features: {
+    CHAT_PICTURES: { state: "NOT_HERE", code: "NO_LOCAL_MODEL_SEES_PICTURES", with: [] }, PICTURE_DRAFTS: { state: "NOT_HERE", code: "NO_LOCAL_MODEL_SEES_PICTURES", with: [] },
+    OLLAMA_DOWNLOADS: { state: "WORKS", code: null, with: [] }, FILE_DOWNLOADS: { state: "WORKS", code: null, with: [], folder: "~/models" }, MAKE_PICTURES: { state: "NOT_HERE", code: "NO_IMAGE_PROVIDER", with: [] } } } }));
   await page.route("**/identity/v1/session", (route) => route.fulfill({ json: paired ? pairedSession : { enabled: true, authenticated: false, providers: [] } }));
   await page.route("**/identity/v1/keys", (route) => route.fulfill({ json: keyList() }));
   await page.route("**/identity/v1/devices", (route) => route.fulfill({ json: { devices: [] } }));

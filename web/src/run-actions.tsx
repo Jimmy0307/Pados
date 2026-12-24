@@ -10,7 +10,7 @@ import type { RunAction } from "./work-types";
 import { useAction, WorkFailed } from "./work-ui";
 
 const LABELS: Readonly<Record<string, MessageKey>> = {
-  start: "action.start", step: "action.step", reconcile: "action.reconcile", pause: "action.pause", resume: "action.resume", cancel: "action.cancel",
+  start: "action.start", step: "action.step", reconcile: "action.reconcile", pause: "action.pause", resume: "action.resume", cancel: "action.cancel", close: "outputs.close",
 };
 const CLI_LOOP: Readonly<Record<string, string>> = { pause: "pause", resume: "resume" };
 

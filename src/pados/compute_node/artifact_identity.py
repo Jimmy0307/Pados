@@ -42,14 +42,19 @@ _CACHE_LIMIT = 64
 class LocalArtifact:
     manifest_digest: str  # sha256:<hex> of the canonical manifest
     layer_digest: str  # sha256:<hex> of the file bytes (of the first part when the model is split)
-    size_bytes: int  # of all parts
-    layers: tuple[tuple[str, int], ...] = ()  # (digest, size) of every file, in part order
+    size_bytes: int  # of all files
+    layers: tuple[tuple[str, int], ...] = ()  # (digest, size) of every file, in part order, then the projector
 
 
-def manifest_digest_of(layers: tuple[tuple[str, int], ...]) -> str:
-    """The canonical manifest digest of a local artifact (reproducible without PADOS)."""
-    document = {"schema": ARTIFACT_MANIFEST_SCHEMA, "media_type": GGUF_MEDIA_TYPE,
-                "layers": [{"digest": digest, "size_bytes": size} for digest, size in layers]}
+def manifest_digest_of(layers: tuple[tuple[str, int], ...], projector: tuple[str, int] | None = None) -> str:
+    """The canonical manifest digest of a local artifact (reproducible without PADOS).
+
+    ``projector`` is the file with which the model sees pictures. It is named apart from the parts of the model, so
+    that the same model without one keeps its digest and another projector gives another one."""
+    document: dict[str, object] = {"schema": ARTIFACT_MANIFEST_SCHEMA, "media_type": GGUF_MEDIA_TYPE,
+                                   "layers": [{"digest": digest, "size_bytes": size} for digest, size in layers]}
+    if projector is not None:
+        document["projector"] = {"digest": projector[0], "size_bytes": projector[1]}
     encoded = json.dumps(document, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return "sha256:" + hashlib.sha256(encoded).hexdigest()
 
@@ -65,13 +70,16 @@ _cache_lock = threading.Lock()
 
 
 class LocalArtifactIdentity:
-    """Derives ``LocalArtifact`` identities for files under ONE operator-configured root (absolute path)."""
+    """Derives ``LocalArtifact`` identities for files under ONE operator-configured root (absolute path).
 
-    def __init__(self, root: str | Path) -> None:
-        path = Path(root)
-        if not path.is_absolute():
+    ``projector`` is the one file the operator named for pictures. The runtime does not report it."""
+
+    def __init__(self, root: str | Path, projector: str | Path | None = None) -> None:
+        path, seeing = Path(root), Path(projector) if projector is not None else None
+        if not path.is_absolute() or (seeing is not None and not seeing.is_absolute()):
             raise ValueError("ARTIFACT_ROOT_MUST_BE_ABSOLUTE")
         self.root = path.resolve()
+        self.projector = seeing
 
     def identify(self, reported_path: object) -> LocalArtifact | None:
         """The identity of the file a runtime reported it serves, or ``None`` (never a guessed digest)."""
@@ -83,22 +91,26 @@ class LocalArtifactIdentity:
             return None
         try:
             parts = split_parts(candidate)
-            hashed = [self._layer(path, index, len(parts)) for index, path in enumerate(parts)]
+            hashed = [self._layer(path, index, len(parts), self.root) for index, path in enumerate(parts)]
+            if self.projector is not None:
+                hashed.append(self._layer(self.projector, 0, 1, self.projector.parent.resolve()))
             # Hashing a large model takes minutes: every part must still be the file that was hashed.
             if any(not _same_file(Path(key[0]), key) for key, _ in hashed):
                 return None
         except (OSError, ValueError, RuntimeError):
             return None
         layers = tuple((digest, key[1]) for key, digest in hashed)
-        return LocalArtifact(manifest_digest=manifest_digest_of(layers), layer_digest=layers[0][0],
+        own, seeing = (layers, None) if self.projector is None else (layers[:-1], layers[-1])
+        return LocalArtifact(manifest_digest=manifest_digest_of(own, seeing), layer_digest=layers[0][0],
                              size_bytes=sum(size for _, size in layers), layers=layers)
 
-    def _layer(self, path: Path, index: int, count: int) -> tuple[_CacheKey, str]:
+    @staticmethod
+    def _layer(path: Path, index: int, count: int, root: Path) -> tuple[_CacheKey, str]:
         """The signature and digest of one file; raises for anything that is not a verified part of this model."""
         if stat.S_ISLNK(path.lstat().st_mode):
             raise ValueError("ARTIFACT_IS_A_LINK")
         resolved = path.resolve(strict=True)
-        if not resolved.is_relative_to(self.root) or not stat.S_ISREG(resolved.stat().st_mode):
+        if not resolved.is_relative_to(root) or not stat.S_ISREG(resolved.stat().st_mode):
             raise ValueError("ARTIFACT_OUTSIDE_ROOT")
         with resolved.open("rb") as handle:
             key = _signature(resolved, os.fstat(handle.fileno()))

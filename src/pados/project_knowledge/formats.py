@@ -12,7 +12,7 @@ from types import MappingProxyType
 from typing import Final
 
 from pados.project_knowledge.errors import KnowledgeError
-from pados.project_knowledge.parsers import DOCX, XLSX
+from pados.project_knowledge.parsers import DOCX, PPTX, XLSX
 
 MIB = 1024 * 1024
 MAX_FILE_NAME = 200
@@ -42,6 +42,7 @@ FORMATS: Final[tuple[Format, ...]] = (
     Format("text", "Text", "text/plain", (".txt",), 10 * MIB, "lines"),
     Format("html", "HTML", "text/html", (".html", ".htm"), 10 * MIB, "lines"),
     Format("docx", "Word", DOCX, (".docx",), 50 * MIB, "blocks", (_ZIP,)),
+    Format("pptx", "PowerPoint", PPTX, (".pptx",), 50 * MIB, "slide", (_ZIP,)),
     Format("xlsx", "Excel", XLSX, (".xlsx",), 50 * MIB, "cells", (_ZIP,)),
     Format("csv", "CSV", "text/csv", (".csv", ".tsv"), 20 * MIB, "cells"),
     Format("json", "JSON", "application/json", (".json",), 10 * MIB, "json"),

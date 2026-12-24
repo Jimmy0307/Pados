@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AchieveForm, GoalNumbers, openWork } from "./goal-achieve";
 import { LocaleContext, type Locale } from "./i18n";
 import { KindFields, KindSelect } from "./kind-form";
-import { loopOutputs, readOutput } from "./run-outputs";
+import { chartAddress, outputFile } from "./files";
+import { loopOutputs } from "./run-outputs";
 import { emptyInputs, inputsReady, sentInputs, type KindField, type WorkKindView } from "./work-kinds";
 import type { Goal } from "./work-types";
 
@@ -36,6 +37,12 @@ describe("typed inputs", () => {
     expect(sentInputs(report, values)).toEqual({ facts: [{ section: "D1", fact: "Ann leads" }], language: "zh" });
     expect(inputsReady(report, values)).toBe(true);
     expect(sentInputs(report, { ...values, documents: [{ document_id: "a", version: 2, title: "Plan" }] }).documents).toEqual([{ document_id: "a", version: 2 }]);
+  });
+
+  it("keep the empty first cell of a pasted table and the indentation of Markdown", () => {
+    const paste = kind("PASTE", [field("table", "TEXT", { maximum: 60_000 }), field("group", "TEXT", { maximum: 80 })]);
+    expect(sentInputs(paste, { table: "\tA\tB\nx\t1\t2\n", group: " A " })).toEqual({ table: "\tA\tB\nx\t1\t2", group: "A" });
+    expect(sentInputs(paste, { table: " \n ", group: "" })).toEqual({});
   });
 
   it("keep a row that lacks a required cell from being sent", () => {
@@ -70,9 +77,36 @@ describe("files of a run", () => {
     }) as unknown as typeof fetch;
     const files = await loopOutputs("token", "l1", f);
     expect(files).toEqual([{ job_id: "j1", name: "table.csv", sha256: "a" }]);
-    expect(await (await readOutput("token", files[0], f)).text()).toBe("a,b");
+    vi.stubGlobal("fetch", f);
+    expect(new TextDecoder().decode((await outputFile("token", files[0].job_id, files[0].name)).data)).toBe("a,b");
     expect(asked).toEqual(["/control/loops/l1/iterations", "/control/jobs/j1/outputs", "/control/jobs/j1/outputs/table.csv"]);
-    await expect(readOutput("token", { ...files[0], name: "gone" }, f)).rejects.toMatchObject({ code: "OUTPUT_NOT_FOUND", status: 404 });
+    await expect(outputFile("token", files[0].job_id, "gone")).rejects.toMatchObject({ code: "OUTPUT_NOT_FOUND", status: 404 });
+  });
+});
+
+it("shows a file that a second try made again only once, and a different one of the same name too", async () => {
+  vi.stubGlobal("location", { hostname: "127.0.0.1" });
+  const f = (async (url: string) => Response.json(url.endsWith("iterations") ? { iterations: ["j1", "j2", "j3"].map((job_id) => ({ job_id })) }
+    : { outputs: [{ name: "a.md", sha256: url.includes("j3") ? "new" : "old" }] })) as unknown as typeof fetch;
+  expect(await loopOutputs("token", "l1", f)).toEqual([{ job_id: "j2", name: "a.md", sha256: "old" }, { job_id: "j3", name: "a.md", sha256: "new" }]);
+});
+
+describe("the parts for new kinds", () => {
+  const number = field("top", "NUMBER", { minimum: 1, maximum: 50 });
+  it("draws a number field, a short line and a large text", () => {
+    const text = (maximum: number) => field(`t${maximum}`, "TEXT", { maximum, required: false });
+    const html = show(createElement(KindFields, { auth: "token", projectId: "p", kind: kind("K", [number, text(100), text(20_000)]), values: {}, onValues: () => undefined }));
+    expect(html).toMatch(/type="number"[^>]*min="1"[^>]*max="50"/);
+    expect(html).toMatch(/<input[^>]*name="input-t100"/);
+    expect(html).toMatch(/<textarea[^>]*name="input-t20000"/);
+  });
+  it("sends a number only inside its range", () => {
+    const ready = (top: string): boolean => inputsReady(kind("K", [number]), { top });
+    expect(["1", "50", "2.5"].map(ready)).toEqual([true, true, true]);
+    expect(["", "0", "51", "1e1", "abc"].map(ready)).toEqual(Array(5).fill(false));
+  });
+  it("shows a chart from an address without an origin", () => {
+    expect(chartAddress(new TextEncoder().encode("<svg>#</svg>"))).toBe("data:image/svg+xml;charset=utf-8,%3Csvg%3E%23%3C%2Fsvg%3E");
   });
 });
 

@@ -84,6 +84,6 @@ describe("files and hits", () => {
     openHit("memory", hit(), open);
     expect(open.onOpenGoal.mock.calls).toEqual([["p", "g", "i"]]);
     expect(open.onOpenProject.mock.calls).toEqual([["p"]]);
-    expect([open.onOpenRun.mock.calls, open.onOpenKnowledge.mock.calls, open.onOpenMemory.mock.calls.length]).toEqual([[["p", "l"]], [["p"]], 1]);
+    expect([open.onOpenRun.mock.calls, open.onOpenKnowledge.mock.calls, open.onOpenMemory.mock.calls]).toEqual([[["p", "l"]], [["p", "i"]], [["p", "i"]]]);
   });
 });

@@ -135,14 +135,13 @@ def spreadsheet_to_csv(ctx: identity.Context, browser: identity.Browser, work: w
     started, reply = requests.start(asked["id"])
     status = wait_for(lambda: requests.run(asked["id"])["loop_status"])
     files = requests.outputs(asked["id"])
-    text, digest = "", ""
-    if files:
-        answer = browser.send("GET", f"/control/jobs/{files[0]['job_id']}/outputs/{files[0]['name']}")
-        text, digest = answer.text, hashlib.sha256(answer.text.encode("utf-8")).hexdigest()
+    texts = {item["name"]: browser.send("GET", f"/control/jobs/{item['job_id']}/outputs/{item['name']}").text for item in files}
+    digests = {name: hashlib.sha256(text.encode("utf-8")).hexdigest() for name, text in texts.items()}
     ctx.run.record("a_spreadsheet_becomes_csv_with_evidence", job["status"] == "SUCCEEDED" and http == 200 and early == 409
-                   and approved == 200 and started == 200 and status == "COMPLETED" and "otterscell" in text
-                   and [(item["name"], item["sha256"]) for item in files] == [("table.csv", digest)], job=job["status"], early=early, status=status,
-                   files=files, digest_of_answer=digest, reply=str(reply)[:200])
+                   and approved == 200 and started == 200 and status == "COMPLETED" and "otterscell" in texts.get("table.csv", "")
+                   and "last saved" in texts.get("notes.txt", "")  # the sheet has a formula
+                   and {item["name"]: item["sha256"] for item in files} == digests and len(digests) == 2, job=job["status"], early=early, status=status,
+                   files=files, digests_of_answers=digests, reply=str(reply)[:200])
 
 
 def approved_request_is_found_again(ctx: identity.Context, work: work_e2e.Work,

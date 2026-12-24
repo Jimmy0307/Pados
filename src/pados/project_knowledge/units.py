@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """A unit: a piece of a document that a person can find again in the original file.
 
-``anchor`` is structured data for one of five kinds: ``page`` (PDF, OCR), ``lines`` (text, Markdown, HTML source),
-``blocks`` (Word paragraphs and tables), ``cells`` (spreadsheet or CSV range) and ``json`` (path). ``anchor_label``
-turns it into the short text shown next to a quotation.
+``anchor`` is structured data for one of six kinds: ``page`` (PDF, OCR), ``lines`` (text, Markdown, HTML source),
+``blocks`` (Word paragraphs and tables), ``slide`` (PowerPoint; ``part`` is ``notes`` for the speaker
+notes), ``cells`` (spreadsheet or CSV range) and ``json`` (path). ``anchor_label`` turns it into the short text shown next to a quotation.
 """
 from __future__ import annotations
 
@@ -19,6 +19,10 @@ class Unit:
     anchor: dict[str, Any]
     text: str
     section: str | None = None
+    # What a tool needs to read the part exactly as it is in the file, because ``text`` is made for people and search.
+    # ``cells``: ``pados.work_kinds.cells.cells_source``. ``lines`` of text and Markdown: how many empty lines stand before
+    # ``text``. None: the format has nothing of the kind, or the document is too long for a tool.
+    source: Any = None
 
 
 @dataclass(frozen=True)
@@ -49,6 +53,8 @@ def anchor_label(anchor: dict[str, Any]) -> str:
     kind = anchor.get("kind")
     if kind == "page":
         return f"p. {anchor['page']}"
+    if kind == "slide":
+        return f"slide {anchor['slide']}{' (speaker notes)' if anchor.get('part') == 'notes' else ''}"
     if kind == "cells":
         sheet = f"{anchor['sheet']}!" if anchor.get("sheet") else ""
         first, _, last = str(anchor["range"]).partition(":")

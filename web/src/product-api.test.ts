@@ -106,7 +106,7 @@ describe("product states", () => {
 
   it("shows a failure in plain words with the technical code on demand", () => {
     const html = render(createElement(Failed, { error: new HttpError("SERVER_ERROR", 403, "RESULT_ACCEPTANCE_REQUIRES_STEP_UP", "req-9", false, "NO") }));
-    expect(html).toContain("接受結果需要 Remote WebAuthn step-up");
+    expect(html).toContain("接受結果需要您的安全金鑰");
     expect(html).toContain("<code>RESULT_ACCEPTANCE_REQUIRES_STEP_UP</code>");
     expect(html).toContain("req-9");
   });

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// One run (TaskLoop): its state, its evidence, and 提交候選結果 with the decision that only the Remote WebAuthn step-up can
+// One run (TaskLoop): its state, its evidence, and 提交候選結果 with the decision that only a WebAuthn step-up can
 // make. The server steps a started run by itself (pados.step_driver), so this page only looks; it steps the run only when
 // the server says that it does not. A result is shown as accepted only when the backend recorded that decision.
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
@@ -64,7 +64,7 @@ export function RunPanel({ auth, onSessionLost, loopId, onCheckAgain, onOpenProj
     }, STEP_DELAY_MS);
     return () => clearTimeout(timer);
   }, [auth, loopId, loop, running, driver, busy, error, refresh]);
-  async function control(verb: "pause" | "resume" | "cancel"): Promise<void> {
+  async function control(verb: "pause" | "resume" | "cancel" | "close"): Promise<void> {
     setError(null);
     try {
       await controlLoop(auth, loopId, verb);
@@ -80,12 +80,12 @@ export function RunPanel({ auth, onSessionLost, loopId, onCheckAgain, onOpenProj
   return <>
     <Section title={t("work.run")} testId="work-run">
       <div className="control-row"><span>{t("work.run.status")}</span><span data-testid="loop-status"><Chip value={loop.status} /></span></div>
-      <div className="control-row"><span>TaskLoop {shortId(loop.id)}</span><span>{t("work.run.progress", { current: loop.current_iteration ?? 0, max: loop.max_iterations ?? 0 })}</span></div>
+      <div className="control-row"><span>{t("project.run", { id: shortId(loop.id) })}</span><span>{t("work.run.progress", { current: loop.current_iteration ?? 0, max: loop.max_iterations ?? 0 })}</span></div>
       {phase === "running" && <Loading label={t("work.run.running")} />}
       {phase === "running" && driver && <p className={driver.code ? "work-note" : "control-muted"} data-testid="run-driver">{t(driver.drives ? "work.run.background" : "work.run.foreground")}
         {driver.code && <> {codeText(t, "driver.loop", driver.state || "RETRYING")} <code>{driver.code}</code></>}</p>}
       {phase === "paused" && <Blocked message={t("work.run.paused")} />}
-      {phase === "cancelled" && <Completed message={t("work.run.cancelled")} />}
+      {phase === "cancelled" && <Completed message={t(events.some((event) => event.event_type === "RUN_CLOSED_FILES_KEPT") ? "outputs.closed" : "work.run.cancelled")} />}
       <div className="product-actions">
         {isOperatorAuth(auth) && <>
           <button className="control-button" type="button" disabled={phase !== "running"} onClick={() => void control("pause")}>{t("work.run.pause")}</button>
@@ -97,7 +97,7 @@ export function RunPanel({ auth, onSessionLost, loopId, onCheckAgain, onOpenProj
       <ul className="product-log" data-testid="loop-log">{events.map((event, index) => <li key={index}><EventName value={event.event_type} /> <small>{formatDate(event.event_time)}</small></li>)}</ul>
       {Boolean(error) && <Failed error={error} onRetry={() => { setError(null); steps.current = 0; void refresh(); }} />}
     </Section>
-    {isStopped(loop.status) && <RunOutputs auth={auth} loopId={loopId} />}
+    {isStopped(loop.status) && <RunOutputs auth={auth} loopId={loopId} onClose={loop.status === "WAITING_HUMAN" ? () => control("close") : undefined} />}
     {isStopped(loop.status) && phase !== "cancelled" && <EvidencePanel auth={auth} loopId={loopId} completed={phase === "completed"} />}
     {isStopped(loop.status) && projectId && <ResultPanel auth={auth} onSessionLost={onSessionLost} loop={loop} projectId={projectId}
       onCheckAgain={() => onCheckAgain(projectId, loop.request_id || null)} onOpenProject={() => onOpenProject(projectId)} />}
@@ -119,7 +119,7 @@ function EvidencePanel({ auth, loopId, completed }: { auth: ControlAuth; loopId:
       <ul>{report.broken.map((item) => <li key={`${item.file}->${item.target}`}><code>{t("work.evidence.brokenItem", item)}</code></li>)}</ul></div>}
     {report && report.filesChecked !== null && report.broken.length === 0 && !report.error && <Completed message={t("work.evidence.none", { count: report.referencesChecked ?? 0, files: report.filesChecked ?? 0 })} />}
     {!completed && stopped && <p className="control-muted" data-testid="stop-reason">{t("outputs.reason", { reason: codeText(t, "error", stopped) })}</p>}
-    {report?.error && <Blocked message={codeText(t, "error", report.error)} />}
+    {report?.error && <Blocked message={[codeText(t, "error", report.error), report.where].filter(Boolean).join(" ")} />}
     {evidence.data?.stderr && report?.filesChecked === null && <details className="product-receipts"><summary>{t("outputs.report")}</summary><pre className="product-pre" data-testid="tool-report">{evidence.data.stderr.content}</pre></details>}
     {evidence.data && <details className="product-receipts" open><summary>{t("work.evidence.receipts")}</summary>
       <p className="control-muted">{t("work.evidence.job", { id: shortId(evidence.data.jobId) })} · {t("work.evidence.integrity", { integrity: (evidence.data.stderr || evidence.data.stdout)?.integrity || "—" })}</p>

@@ -27,7 +27,7 @@ from pados.dev_factory.journal import DONE, Journal
 from pados.dev_factory.plan import FactoryError, Plan
 from pados.dev_factory.process import trusted_program
 from pados.dev_factory.project_level import ProjectGate
-from pados.dev_factory.shown import escaped
+from pados.dev_factory.shown import escaped, hide_keys
 from pados.dev_factory.tree import Repository, secret_shaped
 from pados.enterprise.classification import DataClassification
 
@@ -35,6 +35,15 @@ RECORD = "pull_request.json"
 RECORD_SCHEMA = "pados.dev-factory.pull-request.v1"
 TITLE_MAX = 120
 BODY_TEXT_MAX = 20_000
+# GitHub, or a service that listens to it, reads these from the pushed branch and acts on them before anybody reviewed it:
+# what runs, with which keys, who has to approve, where parts and large files come from, what a review does not show.
+_STEERING_FOLDERS = frozenset({".github", ".devcontainer", ".circleci", ".buildkite", ".woodpecker"})
+_STEERING_FILES = frozenset({
+    "action.yml", "action.yaml", "codeowners", ".gitmodules", ".gitattributes", ".lfsconfig", ".devcontainer.json", ".travis.yml",
+    ".gitlab-ci.yml", ".drone.yml", ".woodpecker.yml", ".woodpecker.yaml", ".cirrus.yml", ".appveyor.yml", "appveyor.yml", "azure-pipelines.yml", "azure-pipelines.yaml",
+    "bitbucket-pipelines.yml", "jenkinsfile", ".pre-commit-config.yaml", "cloudbuild.yaml", "cloudbuild.yml"})
+CI_NOTICE = ("GitHub can run this code as soon as the branch is there, before anybody reviewed it there: workflows that start on a "
+             "push or a pull request run its tests and build scripts, with the secrets that they are given.")
 PROTOCOL = "https"  # the only way out
 _ORIGIN = re.compile(r"(?:https://(?:[^/@\s]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)"
                      r"(?P<owner>[A-Za-z0-9][A-Za-z0-9-]{0,38})/(?P<name>[A-Za-z0-9._-]{1,100}?)(?:\.git)?/?")
@@ -61,11 +70,12 @@ class Offer:
     title: str
     body: str
     program: str
+    repository_id: str
 
     def shown(self) -> dict[str, Any]:
         return {"repository": self.repository, "visibility": self.visibility, "draft_pull_request_into": self.into, "new_branch": self.branch,
                 "commit": self.commit, "commits": list(self.commits), "files": list(self.files), "title": self.title, "text": self.body,
-                "program": self.program, "what_happens": "One branch is pushed and one DRAFT pull request is opened. Nothing is merged."}
+                "program": self.program, "before_you_confirm": CI_NOTICE, "what_happens": "One branch is pushed and one DRAFT pull request is opened. Nothing is merged."}
 
 
 def _address(full_name: str) -> str:
@@ -94,12 +104,12 @@ class GitHub:
         return done.stdout.decode("utf-8", "replace")
 
     def about(self, full_name: str) -> dict[str, Any]:
-        said = self.call("repo", "view", full_name, "--json", "nameWithOwner,visibility,isArchived,defaultBranchRef",
+        said = self.call("repo", "view", full_name, "--json", "id,nameWithOwner,visibility,isArchived,defaultBranchRef",
                          code="GITHUB_REPOSITORY_UNAVAILABLE")
         try:
             document = json.loads(said)
             name, default = str(document["nameWithOwner"]), str(document["defaultBranchRef"]["name"])
-            found = {"name": name, "visibility": str(document["visibility"]).upper(), "archived": document["isArchived"] is not False,
+            found = {"id": str(document["id"]), "name": name, "visibility": str(document["visibility"]).upper(), "archived": document["isArchived"] is not False,
                      "default": default}
         except (ValueError, KeyError, TypeError):
             raise FactoryError("GITHUB_ANSWER_UNREADABLE") from None
@@ -218,6 +228,22 @@ def _without_keys(repository: Repository, base: str, commit: str) -> tuple[str, 
     return tuple(item.decode("utf-8", "replace").strip() for item in messages)
 
 
+def steering(files: Sequence[str]) -> tuple[str, ...]:
+    """The files that GitHub or a build service obeys. In any spelling, at any depth: too many are named rather than too few."""
+    def steers(path: str) -> bool:
+        *folders, name = path.casefold().split("/")
+        return name in _STEERING_FILES or bool(_STEERING_FOLDERS.intersection(folders))
+
+    return tuple(item for item in files if steers(item))
+
+
+def _refuse_steering(repository: Repository, base: str, commit: str) -> None:
+    """Every commit is looked at: a branch or a tag can be made from an earlier one."""
+    for item in repository.commits_between(base, commit):
+        if steering(repository.changed(repository.tree_of(f"{item}^"), repository.tree_of(item))):
+            raise FactoryError("CHANGE_STEERS_GITHUB")
+
+
 def _target(github: GitHub, repository: Repository, plan: Plan, level: DataClassification) -> dict[str, Any]:
     origin = _ORIGIN.fullmatch(repository.origin(Path(plan.repository)))
     if origin is None:
@@ -236,22 +262,38 @@ def _readers_may_see(visibility: str, level: DataClassification) -> None:
         raise FactoryError("REPOSITORY_IS_PUBLIC_AND_THE_CODE_IS_NOT")
 
 
+def _still_there(github: GitHub, offer: Offer, gate: ProjectGate, plan: Plan) -> None:
+    """Right before something is sent: the same repository as the person saw, and its readers may still see the project."""
+    now = github.about(offer.repository)
+    if (now["id"], now["name"], now["default"]) != (offer.repository_id, offer.repository, offer.into):
+        raise FactoryError("GITHUB_REPOSITORY_CHANGED")
+    if now["archived"]:
+        raise FactoryError("GITHUB_REPOSITORY_IS_ARCHIVED")
+    _readers_may_see(now["visibility"], gate.level(plan))
+    if now["visibility"] != offer.visibility:  # the person said yes to other readers
+        raise FactoryError("GITHUB_REPOSITORY_CHANGED")
+
+
 def prepare(journal: Journal, plan: Plan, folder: Path, level: DataClassification) -> tuple[Offer, GitHub, Outbox]:
     """Everything that can be refused before a person is asked. Reads GitHub and changes nothing there."""
     repository = Repository.open(Path(plan.repository), journal.directory.name, journal.directory)
     commit = _accepted(journal, repository)
     messages = _without_keys(repository, plan.base, commit)
+    _refuse_steering(repository, plan.base, commit)
     github = GitHub(folder)
     about = _target(github, repository, plan, level)
     files = repository.changed(repository.tree_of(plan.base), repository.tree_of(commit))
+    title, body = _title(plan), _body(plan, commit, files)
+    if any(hide_keys(item) != item for item in (" ".join(plan.goal.split()), title, body)):
+        raise FactoryError("PULL_REQUEST_TEXT_HOLDS_A_KEY")
     address = _address(about["name"])
     outbox = Outbox(folder, repository, github.program)
     outbox.require_base(address, about["default"], plan.base)
     if outbox.remote(address, repository.branch) not in (None, commit):
         raise FactoryError("BRANCH_EXISTS_ON_GITHUB")
     return Offer(repository=about["name"], visibility=about["visibility"], address=address, into=about["default"], branch=repository.branch,
-                 commit=commit, commits=messages, files=files, title=_title(plan), body=_body(plan, commit, files),
-                 program=github.program), github, outbox
+                 commit=commit, commits=messages, files=files, title=title, body=body,
+                 program=github.program, repository_id=about["id"]), github, outbox
 
 
 def created(directory: Path) -> dict[str, str] | None:
@@ -275,12 +317,13 @@ def publish(journal: Journal, gate: ProjectGate, confirm: Callable[[Offer], str]
             plan = journal.plan()
             offer, github, outbox = prepare(journal, plan, Path(name), gate.level(plan))
             person = confirm(offer)
-            control.refuse_discarded(directory)  # the page may have discarded it while the person was reading
             journal.event("PULL_REQUEST_CONFIRMED", detail=f"{offer.repository} {offer.commit} by {person}")
-            _readers_may_see(offer.visibility, gate.level(plan))  # reading and typing take time
+            _still_there(github, offer, gate, plan)  # reading and typing take time
+            control.refuse_discarded(directory)  # the page may have discarded it meanwhile
             outbox.push(offer.address, offer.commit, offer.branch)
             journal.event("BRANCH_PUSHED", detail=f"{offer.repository} {offer.branch}")
-            _readers_may_see(offer.visibility, gate.level(plan))  # the text of the draft goes out too, and a push can take minutes
+            _still_there(github, offer, gate, plan)  # the text of the draft goes out too, and a push can take minutes
+            control.refuse_discarded(directory)
             url = github.open_request(offer) or github.create_draft(offer)
             record = {"url": url, "repository": offer.repository, "branch": offer.branch, "commit": offer.commit}
             atomic_write_json(directory / RECORD, {"schema": RECORD_SCHEMA, **record})
