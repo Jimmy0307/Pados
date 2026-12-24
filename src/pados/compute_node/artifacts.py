@@ -1,12 +1,17 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Node-local immutable, content-addressed artifact store."""
+"""Node-local immutable, content-addressed artifact store. Nothing stays long: see ``jobs.JobManager``."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
+import secrets
+import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
+
+from pados.identity import fs_security
 
 
 @dataclass(frozen=True)
@@ -25,19 +30,43 @@ class ArtifactIntegrityError(RuntimeError):
     pass
 
 
+def private_directory(path: Path) -> Path:
+    """``path`` as a folder that only this account can open; one that others can open is refused with a code."""
+    if not path.exists():
+        fs_security.make_private_directory(path)
+    elif os.name != "nt":
+        with contextlib.suppress(PermissionError):  # not ours: the check below refuses it
+            path.chmod(0o700)
+    try:
+        reason = fs_security.problem(path)
+    except (OSError, fs_security.StoreInsecure):
+        reason = "unreadable"
+    if reason is not None:
+        raise PermissionError("NODE_STATE_NOT_PRIVATE")
+    return path
+
+
 class ArtifactStore:
     def __init__(self, root: Path) -> None:
-        self.root = root.resolve()
-        self.root.mkdir(parents=True, exist_ok=True)
+        self.root = private_directory(root.resolve())
 
     def put(self, payload: bytes, *, media_type: str, path: str) -> ArtifactRef:
         digest = hashlib.sha256(payload).hexdigest()
         target = self.root / digest
-        if not target.exists():
-            tmp = self.root / f".{digest}.tmp-{os.getpid()}"
-            tmp.write_bytes(payload)
-            os.chmod(tmp, 0o444)
-            os.replace(tmp, target)
+        if target.is_file():  # the same bytes again: the file stays and its age starts anew
+            target.chmod(0o600)
+            os.utime(target)
+            target.chmod(0o400)
+            return self._ref(payload, digest, media_type, path)
+        tmp = self.root / f".{digest}.{secrets.token_hex(6)}.tmp"
+        with os.fdopen(fs_security.create_private_file(tmp), "wb") as stream:
+            stream.write(payload)
+        os.chmod(tmp, 0o400)
+        os.replace(tmp, target)
+        return self._ref(payload, digest, media_type, path)
+
+    @staticmethod
+    def _ref(payload: bytes, digest: str, media_type: str, path: str) -> ArtifactRef:
         return ArtifactRef(artifact_id=f"sha256:{digest}", sha256=digest, size_bytes=len(payload),
                            media_type=media_type, path=path)
 
@@ -52,3 +81,20 @@ class ArtifactStore:
         if hashlib.sha256(payload).hexdigest() != digest:
             raise ArtifactIntegrityError("ARTIFACT_INTEGRITY_FAILED")
         return payload
+
+    def delete(self, digest: str) -> None:
+        self._unlink(self.root / digest)
+
+    def delete_older_than(self, seconds: float) -> int:
+        """Also what an earlier run of the node left behind."""
+        limit = time.time() - seconds
+        old = [path for path in self.root.iterdir() if path.is_file() and path.stat().st_mtime < limit]
+        for path in old:
+            self._unlink(path)
+        return len(old)
+
+    @staticmethod
+    def _unlink(path: Path) -> None:
+        with contextlib.suppress(FileNotFoundError):
+            path.chmod(0o600)  # Windows deletes no read-only file
+            path.unlink()

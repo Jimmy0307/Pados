@@ -5,8 +5,8 @@ import type { MessageKey } from "./i18n";
 
 export const ALL_PAGES = [
   "today", "board", "timeline", "search", "goals", "chat", "workmap", "decisions", "monitor", "factory", "recovery", "schedules", "research",
-  "product", "workloop", "work", "approvals", "inbox",
-  "knowledge", "memory", "obsidian", "providers", "models", "usage",
+  "product", "workloop", "approvals", "inbox",
+  "knowledge", "memory", "obsidian", "providers", "models", "devices", "usage",
   "mission", "operations", "resources", "dashboard", "runs", "projects", "database", "system",
   "settings", "integrations", "extensions", "identity", "corpus",
 ] as const;
@@ -26,18 +26,18 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   { id: "work", label: "nav.group.work", pages: [
     { id: "decisions", label: "nav.decisions" }, { id: "workloop", label: "nav.work" }, { id: "monitor", label: "nav.monitor" }, { id: "factory", label: "nav.factory" }, { id: "schedules", label: "nav.schedules" }, { id: "recovery", label: "nav.recovery" }] },
   { id: "knowledge", label: "nav.group.knowledge", pages: [{ id: "chat", label: "nav.chat" }, { id: "knowledge", label: "nav.knowledge" }, { id: "research", label: "nav.research" }, { id: "memory", label: "nav.memory" }, { id: "obsidian", label: "nav.obsidian" }] },
-  { id: "ai", label: "nav.group.ai", pages: [{ id: "providers", label: "nav.providers" }, { id: "models", label: "nav.models" }, { id: "usage", label: "nav.usage" }] },
+  { id: "ai", label: "nav.group.ai", pages: [{ id: "providers", label: "nav.providers" }, { id: "models", label: "nav.models" }, { id: "devices", label: "nav.devices" }, { id: "usage", label: "nav.usage" }] },
   { id: "system", label: "nav.group.system", pages: [
     { id: "settings", label: "nav.settings" }, { id: "identity", label: "nav.identity" }, { id: "integrations", label: "nav.integrations" }, { id: "extensions", label: "nav.extensions" },
     { id: "operations", label: "nav.operations" }, { id: "resources", label: "nav.resources" }] },
   { id: "advanced", label: "nav.group.advanced", folded: true, pages: [
     { id: "mission", label: "nav.mission" }, { id: "dashboard", label: "nav.dashboard" }, { id: "runs", label: "nav.runs" }, { id: "system", label: "nav.system" },
-    { id: "inbox", label: "nav.inbox" }, { id: "approvals", label: "nav.approvals" }, { id: "work", label: "nav.newWork" },
+    { id: "inbox", label: "nav.inbox" }, { id: "approvals", label: "nav.approvals" },
     { id: "projects", label: "nav.registered" }, { id: "database", label: "nav.database" }, { id: "corpus", label: "corpus.surface.operator" }] },
 ];
 
 /** Pages whose calls need this browser's session or the control token (writes, and the /control read projections). */
-export const CONTROL_PAGES: ReadonlySet<Page> = new Set<Page>(["goals", "schedules", "research", "chat", "models", "usage", "workmap", "decisions", "monitor", "factory", "recovery", "product", "workloop", "work",
+export const CONTROL_PAGES: ReadonlySet<Page> = new Set<Page>(["goals", "schedules", "research", "chat", "models", "devices", "usage", "workmap", "decisions", "monitor", "factory", "recovery", "product", "workloop",
   "approvals", "knowledge", "memory", "obsidian", "today", "board", "timeline", "search", "providers", "resources", "operations", "settings", "integrations", "extensions"]);
 
 export function pageLabel(page: Page): MessageKey {

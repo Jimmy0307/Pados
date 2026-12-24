@@ -296,3 +296,12 @@ def test_a_word_in_the_first_row_that_does_not_fit_is_named(cell: str, code: str
     criteria = [{"column": "q", "direction": "GAIN" if order else "NONE", "order": order}]
     assert refused("DRSA_RULES", table=f"n,q,d\nA,{cell},lo\nB,good,hi", decision="d", classes="lo, hi", criteria=criteria,
                    missing="REJECT", language="en") == code
+
+
+def test_fcm_does_not_call_a_slow_start_converged() -> None:
+    values = {**FCM, "transfer": "TANH", "table": "x,A,B\nA,0,1\nB,1,0"}
+    slow = run("FCM_SIMULATION", start=start(A="0.0015", B="0.0015"), steepness="1.0001", **values)
+    assert slow.outcome is Outcome.PARTIAL and "Undecided after 100 iterations" in slow.files["report.md"].decode()
+    fast = run("FCM_SIMULATION", start=start(A="0.0000001", B="0.0000001"), steepness="5", **values)
+    assert fast.outcome is Outcome.COMPLETE and "| A | 0.0000 | 0.9999 |" in fast.files["report.md"].decode()
+    assert refused("FCM_SIMULATION", start=start(A="0.0000000001", B="0"), **values) == "TABLE_VALUE_TOO_PRECISE: A"

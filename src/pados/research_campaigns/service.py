@@ -224,8 +224,11 @@ def _step_inputs(kind: WorkKind, found: _Campaign) -> dict[str, Any]:
 
 
 def ask_step(session: Session, project_id: str, goal_id: str, payload: StepAsk, *, scope_version: int | None,
-             model_ready: bool, bind: tasks.InputBinder | None) -> dict[str, Any]:
-    """An ordinary work request for the dossier the person saw. The goal is locked, so steps can not pass the budget."""
+             model_ready: bool, bind: tasks.InputBinder | None, settings: Any = None) -> dict[str, Any]:
+    """An ordinary work request for the dossier the person saw. The goal is locked, so steps can not pass the budget.
+
+    A draft stays here, so its approval names no other computer: its text holds quotes, and a quote does not say how
+    strict the document is that it came from."""
     found = _campaign(session, project_id, load_goal(session, project_id, goal_id, lock=True))
     known = next((step for step in found.steps if step["key"] == payload.idempotency_key), None)
     if known is not None:
@@ -246,7 +249,7 @@ def ask_step(session: Session, project_id: str, goal_id: str, payload: StepAsk, 
         text=_evidence_text(found.task["work_inputs"], question) if kind.kind_id == SUMMARY else question,
         work_kind=kind.kind_id, inputs=_step_inputs(kind, found),
         idempotency_key=f"research:{found.goal.root_id}:{payload.idempotency_key}"[:100]),
-        scope_version=scope_version, model_ready=model_ready, bind=bind)
+        scope_version=scope_version, model_ready=model_ready, bind=bind, settings=settings, stays_here=True)
     record(session, found.goal, STEP_ASKED, {"request_id": made["id"], "kind": kind.kind_id, "key": payload.idempotency_key,
                                              "dossier_revision": found.task["revision"]}, f"research-step:{made['id']}")
     return made

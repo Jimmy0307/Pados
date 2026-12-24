@@ -104,7 +104,7 @@ def test_remote_connectivity_route_and_home_base(tmp_path: Path) -> None:
     app = FastAPI()
     register_remote_routes(app, settings, service=s.service,
                            deployment=check_remote_deployment(settings, remote_bind_host="100.64.0.10"),
-                           nodes=lambda: {"nodes": []}, connectivity=monitor.observe)
+                           nodes=lambda _projects: {"nodes": []}, connectivity=monitor.observe)
     client = TestClient(app)
     view = client.get("/remote/v1/connectivity", headers=s.owner_headers).json()
     assert view["links"]["WAN"]["state"] == "OFFLINE" and view["links"]["REMOTE_TRANSPORT"]["state"] == "CONNECTED"

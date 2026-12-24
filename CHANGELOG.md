@@ -38,7 +38,7 @@
 - The commands `ruff_check` and `pytest_targeted` no longer run directly on this computer, where they ran code of the project. The
   kind of work "Run this project's own checks" does that in the sandbox.
 - New kind of work **List the classes and functions of Python files**: reads the project folder, runs nothing.
-- **Changed:** the report of exact quotes finds whole words and numbers only: `part` no longer finds `parts`. It has version 3; a
+- **Changed:** the report of exact quotes finds whole words and numbers only: `part` no longer finds `parts`. It has version 4; a
   request approved for the earlier version has to be asked again.
 - **Security, development factory:** PADOS started the Python of the project's environment outside the sandbox to ask where it lies.
   A `.pth` file, `sitecustomize.py` or a prepared interpreter in the project could run code there. It is no longer started: PADOS
@@ -52,6 +52,103 @@
 - **Changed:** Codex and Claude Code are no longer listed as workers of work requests, which always refused them. They are
   listed as programs of the development factory.
 
+### The Remote console on the phone
+
+- A task sent from the phone arrives as a **draft** in "Waiting for me". Choose the kind of work and its inputs in the Control Center:
+  that makes a normal request with its own approval. Before, such a task could never run. A draft can also be put aside.
+- The task view shows what is stored: the stage and the next step, jobs with their worker, file names with SHA-256, and
+  receipts. The fixed texts "not assigned" and "not recorded" are gone. Paths, commands and file contents are never sent.
+- New views **Jobs** and **Projects**, with pause and cancel for an actor with `may_control_jobs`. A run is continued only at
+  the home computer. Projects are shown by name.
+- An action whose answer was lost is said to be unknown; after the reconnect the console names the state of the Home Base. The
+  same task sent again makes no second one.
+- **Changed:** a remote actor now sees every task loop of its projects, also those started at the home computer. A result is
+  named by the title of its request.
+- **Changed:** for a project above INTERNAL no text reaches the phone: project name, sent words, titles, file names, notifications.
+  The level now and the level at the time of the work both count. Before, some of these were shown.
+- **Changed:** the `projects` list of a remote actor is the only opt-in for tasks from the phone; `project_workspaces` is optional.
+- An actor can have 20 open drafts in a project. Words from the phone are cleaned of invisible characters and shown as a quote that
+  names the actor, also in the approval. Cancel ends a step that is running. Refused pause and cancel requests are in the audit.
+- A second pause or cancel while the same one still waits for the run is refused at once, also in the Control Center.
+- **Changed:** `POST /remote/v1/jobs/{run_id}/pause` and `/cancel` now act on task loops; before, they were always refused.
+- **Changed:** `GET /remote/v1/nodes` lists only authorized nodes that the actor's projects may use.
+- Tasks sent before this version appear as drafts.
+
+### Tools that write Chinese on Windows
+
+- A step no longer breaks when its tool writes UTF-8 on a computer with another code page (cp950 on a Traditional Chinese Windows).
+  The output is kept as evidence; a byte that cannot be read becomes a mark.
+
+### Accept results with your own key
+
+- **Accept or reject a result in the Control Center** with Windows Hello, a passkey or a USB security key, on **Waiting for
+  me** and on the run. No remote configuration is needed any more. Register a key on **This browser & devices**; the
+  first one counts after you type a code at a terminal (`pados key confirm`), every later one after you approve it with a key
+  you have, and so is renaming or revoking a ready key in the browser. `pados key list | revoke | reset` manage the keys; `reset` revokes all of them. See
+  `docs/identity/ACCEPTANCE_KEYS.md`. Tested with a software authenticator only: `NOT_LIVE_VALIDATED` with real devices.
+- `pados remote init | serve | status` set up, start and show the Remote console. This computer only by default; another
+  address needs a private address and https. It accepts the same keys. It does not start while another program answers at
+  `localhost` on its port, and behind https it gives nothing over plain http.
+- **Changed:** `pados up` prints `http://localhost:<port>` instead of `127.0.0.1`, because browsers give no key to a number.
+  Both work, but a pairing belongs to one of them: pair again once. The server also listens on `[::1]`.
+- **Changed:** `pados init` asks whether a browser may be paired; Enter means yes. With `--non-interactive` or `--yes` it stays
+  off unless `--browser-pairing` is given.
+- **Changed:** no other page can show the pages of PADOS in a frame.
+- **Changed:** a proof of a key that was revoked in the meantime no longer accepts anything.
+
+### A document collection for years
+
+- **Knowledge** page: import a whole folder. PADOS shows first what is new, changed, unchanged or refused; choosing the same
+  folder again brings only new and changed files, as new versions. It goes on after an interruption and deletes nothing. The
+  same at a terminal: `pados knowledge import-folder <path> --project <id>`.
+- Original files can be kept for each project (off by default). A quotation then opens at its place in the PDF or text. Kept
+  files are in the backup and on the storage page, respect the storage budget, and go with the last version that needs them.
+- Review dates with a "Needs review" filter, search by title, and removal of old versions that nothing refers to, after a preview.
+  The search for references is repeated under locks; a change since the preview removes nothing.
+- A changed file never ignores a stricter level that was chosen for the import: a person raises the document or keeps its level.
+- The old corpus page leads to Knowledge. Documents that belong to no project can be added to one, with a level you choose.
+- **Memory** page: search by meaning with the installed local model, joined with the word search. A vector goes when the text
+  of its memory changes or the memory is deleted.
+- Relationships: both documents are found by title instead of from the first 100. The Obsidian export has a project map
+  (`Project map.canvas`, JSON Canvas 1.0).
+- Migrations `20261224_0022_library` (corpus) and `20261224_0029_library` (operational), both additive. **The corpus
+  database has to be migrated** before the Knowledge page works again.
+
+### Finding the way back, search in texts, whole projects
+
+- The open conversation, memory record and search are in the page address: reload, back and a link on the same computer bring
+  them back. The address holds ids and the words of a search that was run, never text of a conversation, memory or document.
+- Search also finds passages inside knowledge documents and memory records, project by project, up to a level that you choose.
+  It says what it left out. A result opens the item itself.
+- After an approval the page leads to where the work starts. A proposed project decision is answered on the Memory page
+  instead of at a terminal. Factory entries open their run.
+- **Today** shows a summary from counted facts (no AI), every project with its progress, projects without any record for 14
+  days, date conflicts between projects, and keeps the order that you set. The project pages show the progress of a project.
+- After a failed run the goal offers a new plan from what is left. It needs its own approval.
+- Work map: the advice "approve", "start" and "make a plan" has a button, evidence opens, and the list works with arrow keys.
+- **Changed:** "New work request" and "Work request → run" are one page; old addresses still work. Records of the older
+  project-goal engine that nothing can answer no longer count as decisions that wait for you.
+
+### Pictures and model downloads
+
+- **Pictures in AI Chat**, from this computer or from the project folder, for models that are known to see them: the runtime says
+  so, or the model named the digits of a picture made for the check. Place, camera and author are removed before a picture is
+  stored. A photograph that is stored on its side is drawn upright first, so the model gets the pixels you see. A cloud model gets
+  a picture as it gets text: by an approved offer, or because you chose that model yourself.
+- **Describe or read pictures with a local model**: a new kind of work request. The approval names each file and is bound to its SHA-256.
+  It makes a draft, never a result to accept. A schedule can ask for it too.
+- **`pados model pull`** and the Models page download a model from Ollama's registry, or a GGUF file from an https address with a
+  SHA-256. Size, licence and disk space come first; a download can be cancelled and resumed. Starting one needs a person at the
+  terminal or the control token. A downloaded model is not measured and not authorized.
+- **Pictures made by a model**, with a server on this computer that speaks the OpenAI images endpoint. Off until you add one.
+  Tested with a simulated server only.
+- `pados runtime configure --projector` starts llama.cpp with a projector file, and counts its memory. The file is part of the
+  model's digest: another projector needs a new measurement and authorization.
+- The Models page says which of these work on this computer and why the others do not.
+- **Fixed:** no model that a newer Ollama (seen with 0.40) had downloaded could be measured (`LOCAL_MANIFEST_DIGEST_MISMATCH`).
+  That version keeps the publisher's manifest in another folder.
+- Migration `20261224_0028_pictures` (one new table).
+
 ### Development factory, suggested tasks and memories in work
 
 - New page **Development factory**: write a plan from words with the local model or by hand, edit it, ask for approval; follow a
@@ -63,6 +160,8 @@
 - The factory reads the project's level and state again before every call of a worker or reviewer and before a push. A project
   that was raised, archived or deleted, or a database that does not answer, stops the run without sending anything; it can go
   on later. **Changed:** `pados factory start`, `run` and `pr` therefore need the database.
+- `pados factory pr` reads the repository on GitHub again right before the push and before the draft, refuses changes to files
+  that GitHub or a build service obeys and keys in the title or text, and says that GitHub can run the code at once.
 - **Suggest tasks** on a goal: the local model proposes tasks, kinds and dependencies. Only the rows that you choose are saved.
 - **Changed:** steps that use a model get the confirmed memories that fit the task instead of only the 12 newest, and memories
   of the kind "procedure" too. The run lists what its model was given and offers the memory candidate of an accepted result.
@@ -79,17 +178,6 @@
   used any more:** install the new model and choose Reindex. The Knowledge page offers it. No database migration.
 - A model that fails during a search no longer ends it with an error; the search goes on by keyword and says why. A search
   no longer waits for a whole import that is being indexed.
-### Schedules and research
-
-- **Schedules** page: ask for the same work again at a time (once, daily, weekly, with a time zone) or when a document gets a
-  new version. A schedule only asks; every request needs its own approval and then starts by itself. At most one request of
-  a schedule waits; an unanswered one closes after the chosen hours. Migration `20261224_0027_schedules` (additive), setting
-  `PADOS_SCHEDULES_ENABLED` (default `true`). Today, Live runs and Waiting for me show scheduled requests.
-- **Research** page: a question with hypotheses, exact document versions, a step budget and stop rules. Four work kinds find
-  passages, check quotes word for word, compare hypotheses and write a report. A citation without a checked source never
-  reaches the report. Experiments are not run. See `docs/product/SCHEDULES_AND_RESEARCH.md`.
-- **Changed:** starting a request while another run of the project is unfinished answers `PROJECT_HAS_ACTIVE_RUN` (409)
-  instead of an internal error.
 
 ### Analysis, charts and Office files
 
@@ -107,8 +195,27 @@
   PADOS asks for it. `0,5` is not a number, and a `1,234` that can be read in two ways is refused with its cell.
 - A run that made files but has a remark can be closed as seen. Its files stay, it does not count as completed, and the next run
   of the project can start.
-- **Fixed:** a fuzzy cognitive map that settles in ever smaller swings was called a cycle (method version 4).
+- **What separates the cells** of a CSV file or a pasted table is no longer guessed. When it is not certain PADOS asks, and the
+  report names the sign. Reports also say that formula values are as last saved, and how many hidden rows and columns they include.
+- **Fixed:** the 0 that some programs write for a formula they never calculated was taken for its value. Such a file is now
+  refused with the cell. Files that an earlier PADOS imported have to be imported once more before tools can use them.
+- **Fixed:** merged cells in an Excel table were counted as empty cells, so groups and rules came out wrong. Such a table is now
+  refused with the place; a merged title above the table is left out and named. A length of time (`[h]:mm`) was read as a number
+  of days; it is now shown as `36:00:00` and is no number. A lone `1.234` in a file with semicolons is refused as ambiguous.
+  **Files imported before have to be imported once more** before tools can use them.
+- **Fixed:** a fuzzy cognitive map that settles in ever smaller swings was called a cycle, and one that starts to move very slowly
+  was called converged (method version 5).
 - `markdown-it-py` (MIT, already installed through another package) is now a direct dependency.
+
+### Schedules and research
+
+- **Schedules** page: ask for the same work again at a time (once, daily, weekly, with a time zone) or when a document gets a
+  new version. A schedule only asks; every request needs its own approval and then starts by itself. At most one request of
+  a schedule waits; an unanswered one closes after the chosen hours. Migration `20261224_0027_schedules` (additive), setting
+  `PADOS_SCHEDULES_ENABLED` (default `true`). Today, Live runs and Waiting for me show scheduled requests.
+- **Research** page: a question with hypotheses, exact document versions, a step budget and stop rules. Four work kinds find
+  passages, check quotes word for word, compare hypotheses and write a report. A citation without a checked source never
+  reaches the report. Experiments are not run. See `docs/product/SCHEDULES_AND_RESEARCH.md`.
 
 ### Memory and Obsidian
 
@@ -197,6 +304,37 @@
 - **Fixed:** "New work request" made a request that nothing could run. It now opens the working path.
 - Work requests: the web no longer builds the plan. `POST /control/projects/{id}/work-requests` does, on the server.
 - Migration `20261224_0026` (one column with a default).
+
+### Second computer
+
+- **Devices.** `pados node init`, `add`, `authorize`, `revoke`, `remove`, `list` and the page **裝置 (Devices)**: add another
+  computer without editing JSON, see its models, measured RAM/VRAM and last contact, and let it work for named projects.
+  Authorizing needs a terminal on the home computer. See `docs/local-compute/ADD_A_SECOND_COMPUTER.md`.
+- Approved model steps (**summarize**, also with project documents) can run on a device, by a rule per project that explains itself. `CONFIDENTIAL` and
+  `RESTRICTED` work stays at home. `PADOS_PRODUCT_LOOP_PROVIDER=COMPUTE_NODE` uses a device for the product loop.
+- **Lost connection:** the page says 連線中斷，等待裝置, PADOS asks again for the same request, and one result is recorded. A
+  device that was restarted reports `INTERRUPTED`; a step of a plan is then tried once more.
+  Waiting work can be cancelled, a cancelled run ends its job on the device, and a restarted server finds the job again.
+- **An approval names the devices** that the project's rule allows at that moment, each by its id and the SHA-256 of its
+  certificate. If the rule is widened afterwards, nothing is sent for that work (`DEVICE_NOT_COVERED_BY_APPROVAL`). Approvals
+  from before name no device. The product loop holds to the same: `pados node approval-line` prints the text that its approval
+  needs. That text says that the work goes to the device in any case; one that allows a device only if this computer has no
+  ready model does not cover a product run.
+- **Taking back counts at once,** also for work a device already has: revoke, remove, the rule, the approval and the levels
+  are read again before every send, while the device works, and before its answer is accepted.
+- Only the objective, the request and its documents go to a device; no facts, decisions, failures or memories. A schedule's
+  approval names the devices too; drafts of a research campaign stay on this computer.
+- **Pictures never go to a device,** whatever the rule says (`DEVICE_TAKES_NO_PICTURES`): a device gets text only and would
+  describe what it never saw. The approval of such a step names no device.
+- A device deletes an answer when it is recorded at home, and after an hour in any case. A join code that nobody used ends after an hour;
+  `pados node rotate` makes a new one and refuses the old one at once. Size, form and time of a device's answer and the connections to a device are limited.
+- The page of a plan and "Waiting for me" show the whole text of an approval; before, a plan was approved without it.
+- **Changed:** a device is reached with TLS and its own pinned certificate. Plain HTTP is refused beyond this computer, so a
+  device of an earlier version at a LAN address must be set up again with `pados node init` and `pados node add`.
+- A model server at a LAN address is now marked as not usable when it is added; it was saved without a word and never called.
+- `pados restore --activate` switches an installation to what was restored and lists what is left to do by hand; `--switch-back` undoes it.
+- `scripts/acceptance/device_acceptance.py` and `docs/operations/DEVICE_ACCEPTANCE_RUNBOOK.md` for two physical computers.
+  Not yet done with real hardware, and exo was not tested either: `NOT_LIVE_VALIDATED`.
 
 ### Installed package
 

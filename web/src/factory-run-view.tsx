@@ -56,6 +56,7 @@ function NextSteps({ auth, onSessionLost, run, supervisor, onRun }: NextStepsPro
       {may("stop") && (run.drive || run.wanted === "RUN" || begun) && <button className="control-button" type="button" disabled={action.busy} onClick={() => press("stop")}>{t("factory.run.stop")}</button>}
       {may("discard") && <AskFirst label={t("factory.run.discard")} question={t("factory.run.discard.ask")} yes={t("factory.run.discard.yes")} no={t("factory.no")} busy={action.busy} onConfirm={() => press("discard")} />}</div>
     {run.next.commands.length > 0 && <><p className="control-muted">{t("factory.run.terminal")}</p>{run.next.commands.map((command) => <Command key={command} text={command} />)}</>}
+    {run.next.code === "REVIEW_BRANCH" && !run.pull_request && <p className="work-note" data-testid="factory-ci">{t("factory.run.ci")}</p>}
     {run.pull_request && <p data-testid="factory-pull-request">{t("factory.run.pullRequest")} <a href={run.pull_request.url} target="_blank" rel="noreferrer">{run.pull_request.url}</a></p>}
   </Section>;
 }

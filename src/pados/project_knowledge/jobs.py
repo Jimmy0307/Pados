@@ -21,7 +21,7 @@ from pados.project_knowledge.documents import iso
 from pados.project_knowledge.errors import CODES, KnowledgeError
 
 MAX_OPEN_JOBS = 20
-STALE_SECONDS = 180
+STALE_SECONDS = 180  # several heartbeats of the process that owns the job (``service.HEARTBEAT_SECONDS``)
 # Copies kept for waiting, running and retryable imports of the whole installation. A person frees room with "cancel".
 MAX_STAGED_BYTES = 1024 * 1024 * 1024
 
@@ -36,6 +36,8 @@ class NewJob:
     title: str | None = None
     classification: DataClassification | None = None
     target: UUID | None = None
+    folder: str | None = None  # of a file that came from a chosen folder (``folders``), with its path there
+    path: str | None = None
 
 
 def view(row: Any) -> dict[str, Any]:
@@ -44,7 +46,7 @@ def view(row: Any) -> dict[str, Any]:
     return {"id": str(row["id"]), "kind": row["kind"], "status": row["status"], "stage": row["stage"],
             "progress": {"done": row["progress_done"], "total": row["progress_total"]}, "file_name": row["file_name"],
             "size_bytes": row["file_size"], "document_id": str(document) if document else None,
-            "outcome": row["outcome"], "warnings": list(row["warnings"]), "error_code": code,
+            "outcome": row["outcome"], "source_path": row["source_path"], "warnings": list(row["warnings"]), "error_code": code,
             "retryable": bool(row["retryable"]) and row["status"] == "FAILED", "attempts": row["attempts"],
             "created_by": row["created_by"], "created_at": iso(row["created_at"]),
             "finished_at": iso(row["finished_at"])}
@@ -73,11 +75,11 @@ def insert(session: Session, project: UUID, job: NewJob, *, identity: UUID | Non
     identity = identity or uuid4()
     session.execute(text(
         "INSERT INTO corpus_knowledge_jobs(id, project_id, kind, status, stage, file_name, file_size, content_hash, "
-        "title, classification, target_document_id, created_by, heartbeat_at) VALUES (:i, :p, :k, 'QUEUED', 'QUEUED', "
-        ":f, :z, :h, :t, :c, :d, :a, now())"),
+        "title, classification, target_document_id, source_folder, source_path, created_by, heartbeat_at) VALUES (:i, :p, :k, 'QUEUED', 'QUEUED', "
+        ":f, :z, :h, :t, :c, :d, :sf, :sp, :a, now())"),
         {"i": identity, "p": project, "k": job.kind, "f": job.file_name, "z": job.file_size, "h": job.content_hash,
          "t": job.title, "c": job.classification.value if job.classification else None, "d": job.target,
-         "a": job.actor})
+         "sf": job.folder, "sp": job.path, "a": job.actor})
     return identity
 
 
@@ -96,12 +98,19 @@ def recent(session: Session, project: UUID, *, limit: int = 50) -> list[dict[str
 
 
 def mark_interrupted(session: Session, project: UUID, active: Collection[UUID]) -> None:
-    """Open jobs that no thread of this process runs and that stopped reporting: their process ended."""
+    """Open jobs that are not of this process and whose process no longer refreshes them (``beat``): it ended."""
     session.execute(text(
         "UPDATE corpus_knowledge_jobs SET status = 'FAILED', error_code = 'KNOWLEDGE_INTERRUPTED', retryable = true, "
         "finished_at = now() WHERE project_id = :p AND status IN ('QUEUED', 'RUNNING') AND NOT id = ANY(:a) "
         "AND heartbeat_at < now() - make_interval(secs => :s)"),
         {"p": project, "a": list(active), "s": STALE_SECONDS})
+
+
+def beat(session: Session, owned: Collection[UUID]) -> None:
+    """The process that will run or runs these jobs is alive. A row that is being written just now needs no beat."""
+    session.execute(text(
+        "UPDATE corpus_knowledge_jobs SET heartbeat_at = now() WHERE id IN (SELECT id FROM corpus_knowledge_jobs "
+        "WHERE id = ANY(:o) AND status IN ('QUEUED', 'RUNNING') ORDER BY id FOR UPDATE SKIP LOCKED)"), {"o": list(owned)})
 
 
 def _advance(session: Session, identity: UUID, assignment: str, state: str, **values: Any) -> bool:
@@ -121,9 +130,12 @@ def report(session: Session, identity: UUID, stage: str, done: int = 0, total: i
         raise KnowledgeError("KNOWLEDGE_INTERRUPTED")
 
 
-def published(session: Session, identity: UUID, document: UUID) -> None:
-    """Runs in the transaction that stores the document: both are visible, or neither is."""
-    if not _advance(session, identity, "result_document_id = :d, stage = 'STORED'", "RUNNING", d=document):
+def published(session: Session, identity: UUID, document: UUID, *, existed: bool, outcome: str, warnings: list[str]) -> None:
+    """Runs in the transaction that stores the document: both are visible, or neither is. ``existed``: the document was
+    there before, which for a file of a folder is known only now. A later attempt that only embeds ends with this outcome."""
+    if not _advance(session, identity, "result_document_id = :d, target_document_id = :t, stage = 'STORED', outcome = :o, "
+                                       "warnings = CAST(:w AS jsonb)", "RUNNING",
+                    d=document, t=document if existed else None, o=outcome, w=json.dumps(warnings)):
         raise KnowledgeError("KNOWLEDGE_INTERRUPTED")
 
 

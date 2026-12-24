@@ -297,7 +297,7 @@ def drsa(given: ToolInput) -> ToolResult:
 
 
 KIND = WorkKind(
-    "DRSA_RULES", "2", Label("從案例歸納決策規則（DRSA）", "Learn decision rules from cases (DRSA)"),
+    "DRSA_RULES", "4", Label("從案例歸納決策規則（DRSA）", "Learn decision rules from cases (DRSA)"),
     Label("由已知結果的案例表，找出確定的「若…則…」規則，並指出互相矛盾的案例。第一欄是案例名稱，每列一個案例。",
           "From a table of cases with a known result, finds certain \"if ... then ...\" rules and names the cases that "
           "contradict each other. The first column holds the name of the case; one row for each case."), Runs.TOOL,

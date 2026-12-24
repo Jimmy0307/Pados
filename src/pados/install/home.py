@@ -27,7 +27,8 @@ CONTROL_TOKEN_FILE = "control.token"
 
 
 COMPUTE_NODES, MACHINES, CONNECTIVITY = "compute-nodes.json", "machines.json", "connectivity.json"
-_OPTIONAL = {"PADOS_COMPUTE_NODES_CONFIG": COMPUTE_NODES, "PADOS_MACHINES_CONFIG": MACHINES, "PADOS_CONNECTIVITY_CONFIG": CONNECTIVITY}
+_OPTIONAL = {"PADOS_COMPUTE_NODES_CONFIG": COMPUTE_NODES, "PADOS_MACHINES_CONFIG": MACHINES, "PADOS_CONNECTIVITY_CONFIG": CONNECTIVITY,
+             "PADOS_REMOTE_CONFIG": "remote/remote.json"}
 
 
 class HomeError(ValueError):
@@ -83,7 +84,10 @@ def owner_paths(home: Path) -> dict[str, str]:
              "PADOS_PROVIDERS_SETUP": local / "providers.json", "PADOS_SETTINGS_FILE": local / "settings.json",
              "PADOS_IDENTITY_STORE_DIR": local / "identity", "PADOS_EXTENSIONS_DIR": local / "extensions",
              "PADOS_MODEL_CATALOG": local / "model-catalog.json", "PADOS_PROJECT_CHECKS": local / "project-checks.json"}
-    for setting, name in _OPTIONAL.items():  # a configured file must exist; a command of PADOS writes it
+    # A configured file must exist, so each of these counts from the moment its command wrote it: ``pados model authorize``
+    # or ``pados node add``, ``pados machine add``, ``pados connectivity configure``, and ``pados remote init``, without
+    # which the console stays off.
+    for setting, name in _OPTIONAL.items():
         if (local / name).is_file():
             paths[setting] = local / name
     return {key: str(path) for key, path in paths.items()}

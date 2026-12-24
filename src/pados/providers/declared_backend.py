@@ -14,6 +14,7 @@ from pados.compute_node.backends import (
     BackendOutput,
     DiscoveredModel,
     OpenAICompatibleBackend,
+    pictures_of,
     safe_detail,
     schema_sha256,
 )
@@ -51,7 +52,7 @@ class DeclaredBackend:
         result = stream_chat(StreamRequest(
             family=self.kind, endpoint=self._bound.endpoint, model=backend_model, messages=item["messages"],
             execution=execution, timeout_seconds=timeout_seconds, credential=credential,
-            declared_context=chosen.declared_context, schema=schema), cancel=CancelToken(), on_text=lambda _: None)
+            declared_context=chosen.declared_context, schema=schema, pictures=pictures_of(item)), cancel=CancelToken(), on_text=lambda _: None)
         counts = {name: value for name, value in (("prompt_eval_count", result.input_tokens),
                                                   ("eval_count", result.output_tokens)) if value is not None}
         if result.finish == "length":

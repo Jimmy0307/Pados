@@ -34,9 +34,9 @@ import { useT, type MessageKey } from "./i18n";
 import { projectPlaceholder } from "./project-placeholder";
 import { StatusLabel, statusText, Tagged } from "./status-label";
 
-type CorpusOperatorProps = { auth: ControlAuth; loadingSession: boolean; onPair: () => void };
+type CorpusOperatorProps = { auth: ControlAuth; loadingSession: boolean; onPair: () => void; onOpenKnowledge: () => void };
 
-export function CorpusOperator({ auth, loadingSession, onPair }: CorpusOperatorProps): ReactElement {
+export function CorpusOperator({ auth, loadingSession, onPair, onOpenKnowledge }: CorpusOperatorProps): ReactElement {
   const t = useT();
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectsState, setProjectsState] = useState({ loaded: false, failed: false });
@@ -167,7 +167,9 @@ export function CorpusOperator({ auth, loadingSession, onPair }: CorpusOperatorP
   return (
     <div className="corpus-operator">
       <div className="control-heading"><div><span className="control-eyebrow">{t("corpus.eyebrow")}</span><h1>{t("corpus.title")}</h1><p>{t("corpus.localhostOnly")} · <Tagged value={status?.embedding_policy || "KEYWORD_ONLY"} /></p></div></div>
-      <div className="workspace">
+      <section className="panel" data-testid="corpus-moved"><h2>{t("library.moved.title")}</h2><p>{t("library.moved.help")}</p>
+        <button className="button primary" type="button" onClick={onOpenKnowledge}>{t("library.moved.open")}</button></section>
+      <details className="corpus-old" open><summary>{t("library.moved.old")}</summary><div className="workspace">
         <aside className="sidebar panel">
           <label className="field-label" htmlFor="project">{t("corpus.project")}</label>
           <select id="project" value={projectId} onChange={(event) => setProjectId(event.target.value)}>
@@ -250,7 +252,7 @@ export function CorpusOperator({ auth, loadingSession, onPair }: CorpusOperatorP
             <div className="document-grid">{documents.map((document) => <div className="document-card" key={document.id}><span className="doc-type">PDF</span><strong>{document.canonical_title || t("corpus.docs.untitled")}</strong><small>{t("corpus.docs.size", { pages: document.pages || 0, chunks: document.chunks || 0 })}</small><StatusLabel value={document.status || "PUBLISHED"} /></div>)}{unpaired && <PairFirst onOpen={onPair} />}{session && !documents.length && <p className="empty">{t("corpus.docs.empty")}</p>}</div>
           </section>
         </section>
-      </div>
+      </div></details>
       {evidence && <EvidenceDrawer evidence={evidence} onClose={() => setEvidence(null)} />}
     </div>
   );

@@ -188,7 +188,7 @@ class ChatSpec(BaseModel):
     def template(self) -> ChatSpec:
         if self.route.method != "POST":
             raise ValueError("GATEWAY_CHAT_MUST_BE_POST")
-        used = set(_placeholders(self.request_template))
+        used = set(placeholders(self.request_template))
         if "model" not in used or not used & {"messages", "prompt"} or "max_output_tokens" not in used:
             raise ValueError("GATEWAY_TEMPLATE_REQUIRES_MODEL_INPUT_AND_BUDGET")
         if len(self.error_codes) > 32 or any(len(key) > 80 for key in self.error_codes):
@@ -196,13 +196,13 @@ class ChatSpec(BaseModel):
         return self
 
 
-def _placeholders(value: Any, depth: int = 0) -> list[str]:
+def placeholders(value: Any, depth: int = 0) -> list[str]:
     if depth > 8:
         raise ValueError("GATEWAY_TEMPLATE_TOO_DEEP")
     if isinstance(value, dict):
-        return [name for item in value.values() for name in _placeholders(item, depth + 1)]
+        return [name for item in value.values() for name in placeholders(item, depth + 1)]
     if isinstance(value, list):
-        return [name for item in value for name in _placeholders(item, depth + 1)]
+        return [name for item in value for name in placeholders(item, depth + 1)]
     if isinstance(value, str) and "{{" in value:
         match = _PLACEHOLDER.fullmatch(value)
         if match is None or match.group(1) not in PLACEHOLDERS:

@@ -6,6 +6,7 @@ import csv
 import hashlib
 import io
 import json
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -188,3 +189,16 @@ def test_chinese_sentences_and_their_citations() -> None:
 def test_what_can_not_be_read_is_refused(change: dict[str, Any]) -> None:
     with pytest.raises(ToolRefused):
         report(given(GOOD, **change))
+
+
+@pytest.mark.parametrize("language, said", [("en", "last saved"), ("zh", "上次儲存")])
+def test_every_research_file_says_what_the_import_warned_of(language: str, said: str) -> None:
+    warned = replace(DOCUMENTS[0], warnings=("FORMULAS_NOT_EVALUATED",))
+    asked = replace(given(GOOD, language=language), documents={"documents": (warned, DOCUMENTS[1])})
+    for tool in (find_passages, evidence_table, comparison, report):
+        files = tool(asked).files
+        markdown = next(data.decode() for name, data in files.items() if name.endswith(".md"))
+        [source] = [line for line in markdown.splitlines() if line.startswith("- D1: ")]
+        assert said in source, tool.__name__
+        record = json.loads(next(data for name, data in files.items() if name.endswith(".json")))
+        assert [item["warnings"] for item in record["documents"]] == [["FORMULAS_NOT_EVALUATED"], []]

@@ -26,7 +26,14 @@ from pados.work_kinds.contract import (
     WorkKind,
 )
 from pados.work_kinds.cells import Cell, Marks, marks_of
-from pados.work_kinds.tables import TYPED_MAX_CHARS, SheetRow, read_document, typed_rows
+from pados.work_kinds.tables import (
+    SEPARATOR,
+    TYPED_MAX_CHARS,
+    SheetRow,
+    read_document,
+    separator_record,
+    typed_rows,
+)
 from pados.work_kinds.writing import LANGUAGE
 
 _TYPES = "application/vnd.openxmlformats-officedocument."
@@ -56,7 +63,7 @@ def _check_text(values: Mapping[str, Any]) -> None:
 def _check_table(values: Mapping[str, Any]) -> None:
     _one(values, "table")
     if values.get("table"):
-        typed_rows(str(values["table"]))
+        typed_rows(str(values["table"]), str(values.get("separator") or ""))
 
 
 def _check_places(values: Mapping[str, Any]) -> None:
@@ -118,16 +125,16 @@ def _sheet(name: str, rows: Sequence[SheetRow], separator: str) -> excel.Sheet:
     return excel.Sheet(name, tuple(placed), marks_of((cell for row in placed[1:] for cell in row), separator))
 
 
-def _sheets(given: ToolInput) -> list[excel.Sheet]:
-    documents = given.documents.get("document", ())
+def _sheets(given: ToolInput) -> tuple[list[excel.Sheet], dict[str, Any]]:
+    """The sheets, and what separated the cells of a CSV file or a pasted table."""
+    documents, chosen = given.documents.get("document", ()), str(given.values.get("separator") or "")
     _one({**given.values, "document": documents}, "table")
-    if not documents:
-        return [_sheet(given.title, *typed_rows(str(given.values["table"])))]
-    if documents[0].format == "CSV":
-        return [_sheet(documents[0].title, *read_document(documents[0]))]
+    if not documents or documents[0].format == "CSV":
+        found, sign = read_document(documents[0], chosen) if documents else typed_rows(str(given.values["table"]), chosen)
+        return [_sheet(documents[0].title if documents else given.title, found, sign)], separator_record(sign, chosen)
     grids = [block for block in blocks.parse(original(documents[0])).blocks if isinstance(block, blocks.Grid)]
     return [excel.Sheet(f"Table {number}", rows := tuple(tuple(Cell(blocks.words(cell)) for cell in row) for row in grid.rows),
-                        _marks(rows)) for number, grid in enumerate(grids, start=1)]
+                        _marks(rows)) for number, grid in enumerate(grids, start=1)], {}
 
 
 def _marks(rows: Sequence[Sequence[Cell]]) -> Marks:
@@ -135,7 +142,8 @@ def _marks(rows: Sequence[Sequence[Cell]]) -> Marks:
 
 
 def to_excel(given: ToolInput) -> ToolResult:
-    sheets = [sheet for sheet in _sheets(given) if any(cell.text for row in sheet.rows for cell in row)]
+    found, separator = _sheets(given)
+    sheets = [sheet for sheet in found if any(cell.text for row in sheet.rows for cell in row)]
     if not sheets:
         raise ToolRefused("WORK_DOCUMENT_HAS_NO_TABLE")
     cells = [cell.text for sheet in sheets for row in sheet.rows for cell in row]
@@ -144,7 +152,7 @@ def to_excel(given: ToolInput) -> ToolResult:
         raise ToolRefused("TABLE_TOO_LARGE")
     numbers = sum(excel.as_number(cell, sheet.marks) is not None for sheet in sheets for row in sheet.rows[1:] for cell in row)
     return _made("table.xlsx", excel.xlsx(given.title, sheets), {
-        "sheets": len(sheets), "rows": sum(len(sheet.rows) for sheet in sheets), "number_cells": numbers})
+        "sheets": len(sheets), "rows": sum(len(sheet.rows) for sheet in sheets), "number_cells": numbers, **separator})
 
 
 WORK_KINDS = (
@@ -165,7 +173,7 @@ WORK_KINDS = (
         outputs=(OutputFile("slides.pptx", f"{_TYPES}presentationml.presentation", Label("簡報", "Slides")),),
         tool=to_slides, check=_check_text),
     WorkKind(
-        "TABLE_TO_EXCEL", "2", Label("把表格轉成 Excel 檔", "Turn a table into an Excel file"),
+        "TABLE_TO_EXCEL", "4", Label("把表格轉成 Excel 檔", "Turn a table into an Excel file"),
         Label("把貼上的表格、CSV 文件，或 Markdown 文件中的每個表格做成 .xlsx。數字成為數字；像 007、1.10、1E5 這樣的寫法，以及看不出是千分位還是小數的 1,234，保持為文字；公式也是文字。",
               "Makes a .xlsx from a pasted table, a CSV document, or every table of a Markdown document. Numbers become "
               "numbers. What would change stays text: 007, 1.10, 1E5, a 1,234 that could mean two numbers, and formulas."),
@@ -176,7 +184,7 @@ WORK_KINDS = (
                            formats=("CSV", "Markdown"), exact=("CSV", "Markdown")),
                 InputField("table", FieldKind.TEXT, Label("或貼上表格", "Or paste the table"), TYPED_MAX_CHARS,
                            Label("每行一列，以 Tab、逗號或分號分隔。", "One row on each line, with tabs, commas or semicolons."),
-                           required=False)),
+                           required=False), SEPARATOR),
         outputs=(OutputFile("table.xlsx", f"{_TYPES}spreadsheetml.sheet", Label("Excel 檔", "Excel file")),),
         tool=to_excel, check=_check_table),
     WorkKind(

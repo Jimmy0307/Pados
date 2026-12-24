@@ -20,6 +20,7 @@ class FieldKind(StrEnum):
     TEXT = "TEXT"
     CHOICE = "CHOICE"
     TABLE = "TABLE"  # rows of text, one value for each column
+    PICTURES = "PICTURES"  # PNG or JPEG files in the folder of the project, as they are now
     NUMBER = "NUMBER"  # a plain decimal, kept as the text the person typed
     PROJECT_CHECK = "PROJECT_CHECK"  # the name of a command the owner registered for the project; the tool gets the command
 
@@ -70,7 +71,7 @@ class Column:
 
 @dataclass(frozen=True)
 class InputField:
-    """One typed input. ``maximum`` counts documents, characters or rows, by ``kind``; it is the largest NUMBER."""
+    """One typed input. ``maximum`` counts documents, pictures, characters or rows, by ``kind``; it is the largest NUMBER."""
 
     name: str
     kind: FieldKind

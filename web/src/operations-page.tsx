@@ -17,7 +17,7 @@ import { Answer, Command, Status, type SectionProps } from "./operations-parts";
 import { useLoad } from "./product-load";
 import { Completed, Disabled, Failed, Loading, Section } from "./product-ui";
 import { formatBytes } from "./resources";
-import { ServerText } from "./status-label";
+import { NameLabel, ServerText } from "./status-label";
 
 export function OperationsPage({ auth, onSessionLost }: SectionProps): ReactElement {
   const t = useT();
@@ -48,7 +48,7 @@ export function HealthView({ health }: { health: Health }): ReactElement {
   const t = useT();
   return <>
     <div className="control-row"><span>{t("ops.health.overall")} · {health.version}</span><span><Status value={health.status} /></span></div>
-    <ul className="res-list">{health.checks.map((check) => <li key={check.name}><strong>{check.name}</strong>
+    <ul className="res-list">{health.checks.map((check) => <li key={check.name}><strong><NameLabel group="check" name={check.name} /></strong>
       <small>{check.required ? t("ops.health.required") : t("ops.health.optional")}</small><Status value={check.status} />{check.reason && <ServerText value={check.reason} />}</li>)}</ul>
     <p className="control-muted">{t("ops.health.doctor")}</p>
     <Command lines={[["pados", "doctor"].join(" ")]} />
@@ -66,11 +66,11 @@ function StorageSection({ auth, onSessionLost }: SectionProps): ReactElement {
 
 export function StorageView({ usage }: { usage: StorageUsage }): ReactElement {
   const t = useT();
-  const columns: MessageKey[] = ["ops.storage.project", "ops.storage.documents", "ops.storage.evidence", "ops.storage.used", "ops.storage.budget", "ops.storage.state"];
+  const columns: MessageKey[] = ["ops.storage.project", "ops.storage.documents", "library.storage.originals", "ops.storage.evidence", "ops.storage.used", "ops.storage.budget", "ops.storage.state"];
   return <>
     {usage.projects.length === 0 ? <p className="product-empty">{t("ops.storage.none")}</p>
       : <div className="control-table-wrap" tabIndex={0}><table className="control-table"><thead><tr>{columns.map((key) => <th key={key}>{t(key)}</th>)}</tr></thead>
-        <tbody>{usage.projects.map((project) => <tr key={project.project_id}><td>{project.name}</td><td>{formatBytes(project.document_bytes)}</td><td>{formatBytes(project.evidence_bytes)}</td>
+        <tbody>{usage.projects.map((project) => <tr key={project.project_id}><td>{project.name}</td><td>{formatBytes(project.document_bytes)}</td><td>{formatBytes(project.original_bytes ?? null)}</td><td>{formatBytes(project.evidence_bytes)}</td>
           <td>{formatBytes(project.used_bytes)}</td><td>{formatBytes(project.budget_bytes)}</td><td><Status value={project.state} /></td></tr>)}</tbody></table></div>}
     {usage.projects.some((project) => project.budget_bytes === null) && <p className="control-muted">{t("ops.storage.noBudget")}</p>}
     {Boolean(usage.evidence_without_known_job_bytes) && <p className="control-muted">{t("ops.storage.orphans", { size: formatBytes(usage.evidence_without_known_job_bytes) })}</p>}

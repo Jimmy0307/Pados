@@ -236,7 +236,8 @@ def _upgrade_lane(lane: Lane, base: Path) -> subprocess.CompletedProcess[str]:
     for graph, revision in lane.steps:
         completed = subprocess.run(
             [sys.executable, "-B", "-m", "alembic", "-c", str(base / graph), "upgrade", revision],
-            cwd=base, env={**os.environ, "PADOS_DB_NAME": lane.database}, capture_output=True, text=True, errors="replace", check=False, timeout=600)
+            cwd=base, env={**os.environ, "PADOS_DB_NAME": lane.database, "PYTHONIOENCODING": "utf-8"}, capture_output=True,
+            text=True, encoding="utf-8", errors="replace", check=False, timeout=600)
         if completed.returncode != 0:
             break
     return completed

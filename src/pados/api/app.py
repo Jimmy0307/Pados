@@ -10,8 +10,10 @@ from sqlalchemy.exc import DataError, NoResultFound, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from pados import __version__
+from pados.acceptance_keys.routes import mount_acceptance_keys
 from pados.api.project_surfaces import register_project_surfaces
 from pados.local_request import LoopbackHostGuard, is_local_request
+from pados.compute_node.targets import refresh_devices
 from pados.config import artifact_root, get_settings
 from pados.control import projections
 from pados.chat.routes import register_chat_routes
@@ -59,7 +61,7 @@ from pados.project_knowledge.background import knowledge_lifespan
 from pados.schedules.runner import schedules_lifespan
 from pados.step_driver.background import step_driver_lifespan
 from pados.step_driver.driver import StepDriver
-from pados.step_driver.run_watch import cancel_run, step_loop
+from pados.step_driver.run_watch import cancel_run, pause_run, step_loop
 from pados.project_knowledge.routes import register_knowledge_routes
 from pados.providers.routes import register_provider_routes
 from pados.runtime_plane.plan import ModelPlanner
@@ -75,14 +77,17 @@ def create_app() -> FastAPI:
     settings = get_settings()
     configure_logging(settings.log_level)
     logger = get_logger("pados.api")
+    from pados.compute_node.monitor import device_lifespan
     from pados.connectivity.runtime import connectivity_lifespan
     from pados.identity.audit_store import audit_lifespan
+    from pados.worker.device_jobs import release_orphan
 
     # Background connectivity probe only when configured; unset starts nothing.
     driver = StepDriver(settings, lambda chosen: session_scope(chosen))  # started by the lifespan, not here
     app = FastAPI(title="Personal Autonomous Development OS", version=__version__,
                   lifespan=schedules_lifespan(settings, lambda chosen: session_scope(chosen), step_driver_lifespan(
-                      driver, knowledge_lifespan(audit_lifespan(settings, connectivity_lifespan(settings.connectivity_config))))))
+                      driver, knowledge_lifespan(audit_lifespan(settings, device_lifespan(
+                          settings, release_orphan, connectivity_lifespan(settings.connectivity_config)))))))
     app.state.pados_step_driver = driver
 
     def control_auth(
@@ -409,6 +414,7 @@ def create_app() -> FastAPI:
         route = payload.model_copy(update={"surface": "CONTROL_API", "step_sequence": None})
 
         def _route() -> dict[str, Any]:
+            refresh_devices(settings)  # before the transaction: a slow device must not hold its locks
             with session_scope(settings) as session:
                 routed = worker_service.route_work_request(
                     session,
@@ -661,11 +667,7 @@ def create_app() -> FastAPI:
 
     @app.post("/control/loops/{loop_id}/pause")
     def control_pause_loop(loop_id: str, _: ControlAuth) -> object:
-        def _pause() -> dict[str, Any]:
-            with session_scope(settings) as session:
-                return loop_service.pause_loop(session, loop_id)
-
-        return guarded(lambda: {"status": "ok", "loop": _pause()})
+        return guarded(lambda: {"status": "ok", "loop": pause_run(settings, loop_id, session_factory=session_scope)})
 
     @app.post("/control/loops/{loop_id}/resume")
     def control_resume_loop(loop_id: str, _: ControlAuth) -> object:
@@ -785,6 +787,7 @@ def create_app() -> FastAPI:
     # Unified Identity & Session: /identity/v1 (IDENTITY_DISABLED unless PADOS_IDENTITY_SESSIONS_ENABLED). Phase 2
     # adds OIDC sign-in and the actor surface, whose one write delegates to the work-request entry above.
     mount_identity(app, settings, create_work_request=create_work_request_entry)
+    mount_acceptance_keys(app, settings)  # the owner's security keys; accepting a result on this computer
     app.add_middleware(LoopbackHostGuard, origins=settings.identity_origins)  # DNS rebinding: before every route
     # OP-001: outermost layer, so the request context and error envelope also cover every route above.
     install_operability(app, component="api")

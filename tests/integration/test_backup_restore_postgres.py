@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -19,6 +20,7 @@ from pados.install import backup, backup_cli, backup_crypto, backup_encrypted, b
 from pados.install.backup import BackupError, Tools
 from pados.install.backup_crypto import KdfCost
 from pados.owner_settings import SCHEMA, stored_values
+from tests.integration.test_knowledge_migration_0021 import _alembic
 
 # Characters that are ordinary in a Linux file name must not make a finished backup impossible to restore.
 EVIDENCE = "evidence.json" if os.name == "nt" else "evidence 10:30 a\\\\b.json"
@@ -85,6 +87,23 @@ def test_a_set_round_trips_into_new_databases_and_a_new_directory(installation: 
         backup.create(installation, tmp_path / "set", tools=TOOLS)
     with pytest.raises(BackupError, match="^BACKUP_INSIDE_A_STORE$"):
         backup.create(installation, tmp_path / "artifacts" / "set", tools=TOOLS)
+
+
+def test_kept_original_files_come_back_byte_for_byte(installation: Settings, tmp_path: Path) -> None:
+    name = installation.corpus_database_name
+    _sql(installation, name, "drop table alembic_version")
+    done = _alembic(name, "upgrade", "20261224_0022_library")
+    assert done.returncode == 0, done.stderr[-2000:]
+    content = bytes(range(256)) * 3
+    digest = hashlib.sha256(content).hexdigest()
+    _sql(installation, name, "INSERT INTO corpus_originals(content_hash, size_bytes, content) VALUES "
+                             f"('{digest}', {len(content)}, decode('{content.hex()}', 'hex'))")
+    backup.create(installation, tmp_path / "set", tools=TOOLS)
+    _sql(installation, name, "DELETE FROM corpus_originals")
+    restored = backup.restore(installation, tmp_path / "set", suffix="o1", files_to=tmp_path / "back", tools=TOOLS)
+    assert _sql(installation, restored["databases"]["corpus"],
+                "SELECT encode(sha256(content), 'hex') FROM corpus_originals WHERE content_hash = "
+                f"'{digest}' AND size_bytes = octet_length(content)") == [digest]
 
 
 @pytest.mark.parametrize("encrypted", [False, True])

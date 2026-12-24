@@ -154,7 +154,7 @@ def test_lane_status_classification(clean_env: None) -> None:
     (database.PROOF_MAIN_REVISIONS, (PROOF_REVISION_HEAD,), "CURRENT"),
     (database.PROOF_MAIN_REVISIONS, None, "UPGRADE_AVAILABLE"),  # stopped between its two graphs
     (database.PROOF_MAIN_REVISIONS[:1], None, "UPGRADE_AVAILABLE"),
-    (("20261224_0027_schedules",), None, "INCOMPATIBLE"),  # an operational database under the name of the proof database
+    (("20261224_0029_library",), None, "INCOMPATIBLE"),  # an operational database under the name of the proof database
     (database.PROOF_MAIN_REVISIONS, ("p6_99_9999",), "INCOMPATIBLE"),
     (None, ("p6_99_9999",), "INCOMPATIBLE"),  # a proof schema without its base: nothing may be migrated into it
 ])
@@ -331,3 +331,13 @@ def test_a_core_command_runs_with_the_configuration_of_the_installation(
         cli.main(["core", "--home", str(home), "model", "list"])
     assert ended.value.code in (0, None)
     assert json.loads(capsys.readouterr().out) == {"models": [], "authorized_without_measurement": [], "add_to_env": []}
+
+
+def test_a_file_the_owner_made_counts_from_the_moment_it_exists(tmp_path: Path) -> None:
+    local = tmp_path / "data" / "local"
+    local.mkdir(parents=True)
+    names = {"PADOS_MACHINES_CONFIG": "machines.json", "PADOS_CONNECTIVITY_CONFIG": "connectivity.json"}
+    assert not names.keys() & owner_paths(tmp_path).keys()  # a configured file that is missing would be an error
+    for name in names.values():
+        (local / name).write_text("{}", encoding="utf-8")
+    assert {key: owner_paths(tmp_path)[key] for key in names} == {key: str(local / name) for key, name in names.items()}

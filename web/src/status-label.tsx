@@ -16,6 +16,13 @@ export function statusText(t: Translate, value: string | null | undefined): stri
   return hasMessage(key) ? t(key) : t("code.other");
 }
 
+/** A name the server uses for a health check or a kept file, in words with the name in the tooltip; an unknown name stays as it is. */
+export function NameLabel({ group, name }: { group: "check" | "file"; name: string }): ReactElement {
+  const t = useT();
+  const key = `${group}.${name}`;
+  return hasMessage(key) ? <span title={name} data-code={name}>{t(key)}</span> : <span>{name}</span>;
+}
+
 /** What a step may do, in words (its id in the tooltip), or the id itself when it has none. */
 export function CapabilityLabel({ id }: { id: string }): ReactElement {
   const t = useT();

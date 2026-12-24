@@ -32,6 +32,7 @@ Usage: pados <command> [options]
              --without-projects leaves the project folders out
              --change-passphrase FILE  give an encrypted backup another passphrase
   restore    --from PATH --suffix NAME --files-to DIR  into new databases and a new directory
+             --activate  then use them here: changes config/pados.env, keeps the old file and lists what is left to do
              both: --pg-bin DIR when pg_dump / pg_restore are not on PATH; the passphrase is asked for at the terminal
              or read from --passphrase-file FILE / --passphrase-fd N; --use-recovery-key [--recovery-key-file FILE]
   version    show CLI, runtime and PADOS versions
@@ -41,6 +42,8 @@ Usage: pados <command> [options]
 
 Commands of PADOS itself (each explains itself with --help):
   device     pair this computer's browser, list and revoke paired devices
+  key        security keys (Windows Hello, passkey, USB key) that accept results: confirm, list, revoke
+  remote     open PADOS from another device of yours: init, serve, status
   model      measure, register and authorize local AI models        runtime    model servers that PADOS starts and stops
   exclusive  run one large local model alone                         node       the local compute node
   mcp        let Claude Code, Codex or an IDE ask PADOS, and use the tools of MCP servers with approval

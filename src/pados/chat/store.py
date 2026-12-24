@@ -8,6 +8,8 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from pados.pictures.contract import Picture
+
 ACTIVE = ("QUEUED", "STREAMING")
 FINAL = ("COMPLETE", "TRUNCATED", "CANCELLED", "FAILED", "INTERRUPTED")
 MAX_CONVERSATIONS = 200
@@ -86,12 +88,13 @@ def _next_seq(session: Session, conversation_id: str) -> int:
                                     "WHERE conversation_id = CAST(:c AS uuid)"), {"c": conversation_id}).scalar_one())
 
 
-def add_question(session: Session, conversation_id: str, content: str, client_key: str) -> str:
+def add_question(session: Session, conversation_id: str, content: str, client_key: str,
+                 context: dict[str, Any] | None = None) -> str:
     return str(session.execute(text(
-        "INSERT INTO chat_messages(conversation_id, seq, role, state, content, client_key, finished_at) "
-        "VALUES (CAST(:c AS uuid), :seq, 'user', 'COMPLETE', :content, :key, now()) RETURNING id::text"),
+        "INSERT INTO chat_messages(conversation_id, seq, role, state, content, client_key, context, finished_at) "
+        "VALUES (CAST(:c AS uuid), :seq, 'user', 'COMPLETE', :content, :key, CAST(:x AS jsonb), now()) RETURNING id::text"),
         {"c": conversation_id, "seq": _next_seq(session, conversation_id), "content": content,
-         "key": client_key}).scalar_one())
+         "key": client_key, "x": json.dumps(context or {})}).scalar_one())
 
 
 def add_carrier(session: Session, conversation_id: str, context: dict[str, Any]) -> str:
@@ -183,3 +186,64 @@ def usage_of(session: Session, message_ids: list[str]) -> dict[str, dict[str, An
         "duration_ms, duration_basis, cost::text, currency, cost_basis FROM model_usage "
         "WHERE chat_message_id = ANY(CAST(:ids AS uuid[])) ORDER BY recorded_at"), {"ids": message_ids}).mappings()
     return {row["message_id"]: {k: v for k, v in row.items() if k != "message_id"} for row in rows}
+
+
+# --- pictures (see ``pictures``) --------------------------------------------------------------------------------------
+_PICTURE = ("id::text, conversation_id::text, name, origin, made_by, media_type, width, height, size_bytes, sha256, source_sha256, "
+            "created_at")
+
+
+def add_picture(session: Session, conversation_id: str, *, name: str, origin: str, picture: Picture,
+                source_sha256: str, made_by: dict[str, Any] | None = None) -> dict[str, Any]:
+    return dict(session.execute(text(
+        "INSERT INTO chat_pictures(conversation_id, name, origin, media_type, width, height, size_bytes, sha256, "
+        "source_sha256, data, made_by) VALUES (CAST(:c AS uuid), :name, :origin, :type, :width, :height, :size, :sha, "
+        f":source, :data, CAST(:made AS jsonb)) RETURNING {_PICTURE}"),
+        {"made": json.dumps(made_by) if made_by else None, "c": conversation_id, "name": name, "origin": origin, "type": picture.media_type, "width": picture.width,
+         "height": picture.height, "size": len(picture.data), "sha": picture.sha256, "source": source_sha256,
+         "data": picture.data}).mappings().one())
+
+
+def same_picture(session: Session, conversation_id: str, sha256: str, source_sha256: str) -> dict[str, Any] | None:
+    row = session.execute(text(f"SELECT {_PICTURE} FROM chat_pictures WHERE conversation_id = CAST(:c AS uuid) "
+                               "AND sha256 = :sha AND source_sha256 = :source"),
+                          {"c": conversation_id, "sha": sha256, "source": source_sha256}).mappings().first()
+    return dict(row) if row else None
+
+
+def list_pictures(session: Session, conversation_id: str) -> list[dict[str, Any]]:
+    """Without their bytes, the oldest first."""
+    return [dict(row) for row in session.execute(text(
+        f"SELECT {_PICTURE} FROM chat_pictures WHERE conversation_id = CAST(:c AS uuid) ORDER BY created_at, id"),
+        {"c": conversation_id}).mappings()]
+
+
+def pictures_kept(session: Session, conversation_id: str) -> tuple[int, int]:
+    row = session.execute(text("SELECT count(*), coalesce(sum(size_bytes), 0) FROM chat_pictures "
+                               "WHERE conversation_id = CAST(:c AS uuid)"), {"c": conversation_id}).one()
+    return int(row[0]), int(row[1])
+
+
+def picture(session: Session, picture_id: str) -> dict[str, Any] | None:
+    row = session.execute(text(f"SELECT {_PICTURE}, data FROM chat_pictures WHERE id = CAST(:id AS uuid)"),
+                          {"id": picture_id}).mappings().first()
+    return dict(row) if row else None
+
+
+def pictures_there(session: Session, conversation_id: str, picture_ids: list[str]) -> bool:
+    if not picture_ids:
+        return True
+    return int(session.execute(text("SELECT count(*) FROM chat_pictures WHERE conversation_id = CAST(:c AS uuid) "
+                                    "AND id = ANY(CAST(:ids AS uuid[]))"),
+                               {"c": conversation_id, "ids": picture_ids}).scalar_one()) == len(picture_ids)
+
+
+def picture_used(session: Session, conversation_id: str, picture_id: str) -> bool:
+    return bool(session.execute(text(
+        "SELECT EXISTS (SELECT 1 FROM chat_messages WHERE conversation_id = CAST(:c AS uuid) AND role = 'user' "
+        "AND context->'pictures' @> CAST(:wanted AS jsonb))"),
+        {"c": conversation_id, "wanted": json.dumps([{"id": picture_id}])}).scalar_one())
+
+
+def delete_picture(session: Session, picture_id: str) -> None:
+    session.execute(text("DELETE FROM chat_pictures WHERE id = CAST(:id AS uuid)"), {"id": picture_id})

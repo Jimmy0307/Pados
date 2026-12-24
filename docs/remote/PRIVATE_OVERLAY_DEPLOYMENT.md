@@ -15,7 +15,7 @@ PADOS adds actor authentication, project allowlists, and the fail-closed deploym
 ## Rules
 
 * Do not configure router port forwarding. V1 never requires it.
-* Start the overlay process only with `python -m pados.remote.serve`. It binds exactly the configured
+* Start the overlay process only with `pados remote serve` (or `python -m pados.remote.serve`). It binds exactly the configured
   overlay address, never `0.0.0.0` or `::`, and attests the listening socket. A plain
   `uvicorn --factory pados.remote.app:create_remote_app --host <overlay-ip>` launch is no longer
   supported for overlay access: without the launcher's attestation, remote routes answer only on

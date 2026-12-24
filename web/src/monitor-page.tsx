@@ -77,7 +77,7 @@ function RunCard({ run, auth, onSessionLost, onDone, onOpenRequest, onOpenRun, o
       <div><dt>{t("monitor.elapsed")}</dt><dd>{durationText(run.elapsed_seconds)}</dd></div>
       <div><dt>{t("monitor.last")}</dt><dd>{date(run.last_activity_at ?? undefined)}</dd></div>
       {run.worker_type && <div><dt>{t("monitor.worker")}</dt><dd>{run.worker_type}{run.job_status ? ` · ${codeText(t, "run.status", run.job_status)}` : ""}</dd></div>}
-      {run.driven && <div><dt>{t("driver.label")}</dt><dd>{codeText(t, "driver.loop", run.driven.state)}{run.driven.code && <> <code>{run.driven.code}</code></>}</dd></div>}
+      {run.driven && <div><dt>{t("driver.label")}</dt><dd>{codeText(t, "driver.loop", run.driven.state)}{run.driven.code && <> <ServerText value={run.driven.code} /></>}</dd></div>}
       {run.code && <div><dt>{t("monitor.cause")}</dt><dd>{codeText(t, "cause", run.code)} <code>{run.code}</code></dd></div>}
     </dl>
     <RunActions id={run.id} actions={run.actions} auth={auth} onDone={onDone} onSessionLost={onSessionLost} />

@@ -26,8 +26,11 @@ from pados.project_knowledge.errors import KnowledgeError
 from pados.work_kinds import kept_plan
 from pados.work_kinds.contract import Choice, FieldKind, InputField, ToolRefused, WorkKind
 from pados.work_kinds.project_checks import CheckError, RegisteredChecks
+from pados.work_kinds.pictures import ProjectPictures
+from pados.work_kinds.refusal import InputRefused
 from pados.work_kinds.registry import work_kind
 
+__all__ = ["InputRefused"]  # raised here, defined beside the pictures it is shared with
 INPUTS_FILE = "inputs.json"
 SCHEMA = "pados.work-inputs.v1"
 REGISTERED = "_registered"  # beside the inputs: what a chosen name stood for when the person asked
@@ -39,13 +42,6 @@ SHOWN_MAX = 120  # of one value in a summary
 _NUMBER = re.compile(r"-?[0-9]{1,12}(\.[0-9]{1,9})?")
 _BOUND = ("document_id", "version", "title", "file_name", "format", "sha256", "text_sha256", "characters")
 
-
-class InputRefused(ValueError):
-    """``code`` is closed; ``detail`` names the field or document it is about."""
-
-    def __init__(self, code: str, detail: str = "") -> None:
-        super().__init__(f"{code}: {detail}" if detail else code)
-        self.code, self.detail = code, detail
 
 
 KeptWork = Callable[[Mapping[str, Any]], Mapping[str, Any]]
@@ -115,6 +111,14 @@ def _documents(field: InputField, value: object) -> list[dict[str, Any]]:
     return chosen
 
 
+def _pictures(field: InputField, value: object) -> list[dict[str, Any]]:
+    paths = [item.get("path") if isinstance(item, dict) else None for item in value] if isinstance(value, list) else []
+    if not paths or len(paths) > field.maximum or len(set(map(str, paths))) != len(paths) \
+            or not all(isinstance(path, str) and path for path in paths):
+        raise InputRefused("WORK_INPUT_INVALID", field.name)
+    return [{"path": path} for path in paths]
+
+
 def clean(kind: WorkKind, raw: Mapping[str, Any]) -> dict[str, Any]:
     if unknown := set(raw) - {field.name for field in kind.inputs}:
         raise InputRefused("WORK_INPUT_INVALID", ", ".join(sorted(map(str, unknown))))
@@ -128,6 +132,8 @@ def clean(kind: WorkKind, raw: Mapping[str, Any]) -> dict[str, Any]:
         found: Any
         if field.kind is FieldKind.DOCUMENTS:
             found = _documents(field, value)
+        elif field.kind is FieldKind.PICTURES:
+            found = _pictures(field, value)
         elif field.kind is FieldKind.TABLE:
             found = _table(field, value)
         elif field.kind is FieldKind.CHOICE:
@@ -164,9 +170,20 @@ def _fixed(field: InputField, item: Mapping[str, Any]) -> tuple[str, ...]:
     return (*_BOUND, "source_sha256") if item["format"] in field.exact else _BOUND
 
 
-def _named(kind: WorkKind, values: Mapping[str, Any]) -> list[tuple[InputField, list[dict[str, Any]]]]:
-    return [(field, values[field.name]) for field in kind.inputs
-            if field.kind is FieldKind.DOCUMENTS and field.name in values]
+def _named(kind: WorkKind, values: Mapping[str, Any],
+           wanted: FieldKind = FieldKind.DOCUMENTS) -> list[tuple[InputField, list[dict[str, Any]]]]:
+    return [(field, values[field.name]) for field in kind.inputs if field.kind is wanted and field.name in values]
+
+
+def _bound_pictures(kind: WorkKind, values: Mapping[str, Any], level: Callable[[], DataClassification],
+                    pictures: Callable[[], ProjectPictures] | None) -> dict[str, Any]:
+    chosen = _named(kind, values, FieldKind.PICTURES)
+    if not chosen:
+        return {}
+    if pictures is None:
+        raise InputRefused("WORK_PICTURES_NOT_AVAILABLE")
+    source, permitted = pictures(), level()
+    return {field.name: [source.found(str(item["path"]), permitted) for item in items] for field, items in chosen}
 
 
 def _checks_of(kind: WorkKind, values: Mapping[str, Any]) -> list[str]:
@@ -187,10 +204,11 @@ def _registered(kind: WorkKind, values: Mapping[str, Any], project_id: str, chec
 
 
 def bind(kind: WorkKind, raw: Mapping[str, Any], *, project_id: str, level: Callable[[], DataClassification],
-         reader: DocumentReader, checks: RegisteredChecks | None = None) -> dict[str, Any]:
-    """The values to freeze. Reads the corpus database only when a document is named."""
+         reader: DocumentReader, checks: RegisteredChecks | None = None,
+         pictures: Callable[[], ProjectPictures] | None = None) -> dict[str, Any]:
+    """The values to freeze. Reads the corpus database only when a document or picture is named."""
     values = clean(kind, raw)
-    bound = {**values, **_registered(kind, values, project_id, checks)}
+    bound = {**values, **_registered(kind, values, project_id, checks), **_bound_pictures(kind, values, level, pictures)}
     characters = 0
     for field, chosen in _named(kind, values):
         found = [_load(reader, project_id, level(), item) for item in chosen]
@@ -211,8 +229,10 @@ def bind(kind: WorkKind, raw: Mapping[str, Any], *, project_id: str, level: Call
 def raw_values(kind: WorkKind, bound: Mapping[str, Any]) -> dict[str, Any]:
     """What a person chose, without what ``bind`` added; to bind the same choice again."""
     names = {field.name for field, _ in _named(kind, bound)}
+    pictures = {field.name for field, _ in _named(kind, bound, FieldKind.PICTURES)}
     return {name: [{"document_id": item["document_id"], "version": item["version"]} for item in value]
-            if name in names else value for name, value in bound.items() if name != REGISTERED}
+            if name in names else [{"path": item["path"]} for item in value] if name in pictures else value
+            for name, value in bound.items() if name != REGISTERED}
 
 
 def digest(kind_id: str, values: Mapping[str, Any]) -> str:
@@ -244,6 +264,8 @@ def summary(kind: WorkKind, values: Mapping[str, Any], *, complete: bool = False
             continue
         if field.kind is FieldKind.DOCUMENTS:
             lines += [f"{item['title']} (v{item['version']}, sha256 {item['sha256'][:12]})" for item in value]
+        elif field.kind is FieldKind.PICTURES:
+            lines += [f"{item['path']} ({item['width']} x {item['height']}, sha256 {item['sha256'][:12]})" for item in value]
         elif field.kind is FieldKind.TABLE:
             lines += _table_lines(field.label.en, value, complete)
         elif field.kind is FieldKind.PROJECT_CHECK:
@@ -293,8 +315,8 @@ def _commands(kind: WorkKind, values: dict[str, Any], project_id: str, checks: C
         raise InputRefused(exc.code, exc.detail) from None
 
 
-def _payload(step: Mapping[str, Any], *, project_id: str, level: DataClassification,
-             reader: DocumentReader, checks: Callable[[], RegisteredChecks] | None = None) -> dict[str, Any]:
+def _payload(step: Mapping[str, Any], *, project_id: str, level: DataClassification, reader: DocumentReader, folder: Path,
+             checks: Callable[[], RegisteredChecks] | None, pictures: Callable[[], ProjectPictures] | None) -> dict[str, Any]:
     kind = work_kind(str(step["kind"]))
     if kind is None or kind.version != step["kind_version"]:
         raise InputRefused("WORK_KIND_NOT_AVAILABLE")
@@ -311,20 +333,65 @@ def _payload(step: Mapping[str, Any], *, project_id: str, level: DataClassificat
                                                           "sha256", "warnings")}, "passages": passages})
         documents[field.name] = loaded
         del values[field.name]
+    shown = [item for field, items in _named(kind, values, FieldKind.PICTURES) for item in items]
+    for field, _ in _named(kind, values, FieldKind.PICTURES):
+        del values[field.name]
+    if shown and pictures is None:
+        raise InputRefused("WORK_PICTURES_NOT_AVAILABLE")
     # A model step of a kept plan reads the text made for it (``plan_text.step_text``): the request only names the plan.
     return {"title": step["title"], "text": step["text"], "values": values, "documents": documents,
-            **({"own_text": True} if step.get("own_text") else {})}
+            **({"own_text": True} if step.get("own_text") else {}),
+            **({"pictures": pictures().stored(folder, shown, level)} if shown and pictures else {})}
+
+
+def shows_pictures(kind_id: str) -> bool:
+    """Whether a step of this kind works with pictures. An unknown kind counts as one, so it is kept here too."""
+    kind = work_kind(kind_id)
+    return kind is None or any(field.kind is FieldKind.PICTURES for field in kind.inputs)
+
+
+def request_shows_pictures(body: str, sequence: int | None, kept: KeptWork | None = None) -> bool:
+    """The same for one step of a stored request, or for any of its steps when none is named. A step without typed
+    inputs is only the text of the request. What can not be read counts as pictures, also a plan that the body only
+    names when ``kept`` can not read it."""
+    try:
+        document = json.loads(body)
+    except ValueError:
+        return False  # plain text, as before typed inputs existed
+    if not isinstance(document, dict) or document.get("work") is None:
+        return False
+    try:
+        named = kept_plan.reference_in(body)
+        steps = (document["work"] if named is None or kept is None else kept(named))["steps"]
+        wanted = [steps.get(str(sequence))] if sequence is not None else list(steps.values())
+        return any(step is not None and shows_pictures(str(step["kind"])) for step in wanted)
+    except (AttributeError, KeyError, TypeError, kept_plan.KeptPlanChanged):
+        return True
+
+
+def job_holds_pictures(folder: Path) -> bool:
+    """Whether the frozen input of a job names pictures, whatever kind it says it is."""
+    path = folder / INPUTS_FILE
+    if not path.is_file():
+        return False
+    try:
+        return bool(json.loads(path.read_text(encoding="utf-8")).get("pictures"))
+    except (OSError, ValueError, AttributeError):
+        return True
 
 
 def write_job_inputs(folder: Path, body: str, sequence: int, *, project_id: str, level: DataClassification,
                      reader: Callable[[], DocumentReader], kept: KeptWork | None = None,
-                     checks: Callable[[], RegisteredChecks] | None = None) -> Path | None:
-    """``inputs.json`` for one job, or None for a step without typed inputs. ``checks`` is read only for a step that has one."""
+                     checks: Callable[[], RegisteredChecks] | None = None,
+                     pictures: Callable[[], ProjectPictures] | None = None) -> Path | None:
+    """``inputs.json`` for one job, or None for a step without typed inputs. ``checks`` and ``pictures`` are read only for
+    a step that has one."""
     try:
         step = frozen_step(body, sequence, kept)
         if step is None:
             return None
-        payload = _payload(step, project_id=project_id, level=level, reader=reader(), checks=checks)
+        payload = _payload(step, project_id=project_id, level=level, reader=reader(), folder=folder, checks=checks,
+                           pictures=pictures)
     except InputRefused as exc:
         payload = {"refused": exc.code}
     path = folder / INPUTS_FILE
@@ -352,6 +419,15 @@ def model_material(folder: Path, request_text: str) -> str:
         cut = f" (only the first {share} of {len(whole)} characters)" if len(whole) > share else ""
         parts.append(f"Document: {item['title']}, version {item['version']}{cut}\n{whole[:share]}")
     return "\n\n".join(parts)
+
+
+def document_ids(folder: Path) -> list[str]:
+    """The documents one job's frozen input holds the text of."""
+    path = folder / INPUTS_FILE
+    if not path.is_file():
+        return []
+    given = json.loads(path.read_text(encoding="utf-8"))
+    return sorted({str(item["document_id"]) for items in given.get("documents", {}).values() for item in items})
 
 
 def left_out(values: Mapping[str, Any]) -> list[str]:

@@ -112,6 +112,15 @@ def test_the_session_is_a_provider_only_while_it_runs(config: ExclusiveConfig, s
     assert "exclusive-session" not in {item.provider_id for item, _ in diagnostics.providers(ProvidersSetup())}
 
 
+def test_the_projector_of_a_session_is_recorded() -> None:
+    served = Served("http://127.0.0.1:1", "m", "/models/m.gguf", 8192, "/models/mmproj.gguf")
+    found = control._served(vars(served))
+    assert found == served
+    old = {key: value for key, value in vars(served).items() if key != "projector"}
+    earlier = control._served(old)  # written by an earlier version
+    assert earlier is not None and earlier.projector is None
+
+
 def test_nobody_can_take_the_name_of_the_session_provider() -> None:
     with pytest.raises(SetupError, match="^PROVIDER_ID_RESERVED$"):
         parse_settings({"provider_id": "exclusive-session", "kind": "ollama", "endpoint": "http://127.0.0.1:11434"})

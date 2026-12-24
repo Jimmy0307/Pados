@@ -2,6 +2,7 @@
 """The supervisor: one process for each started run, again after a restart, and never one that nobody asked for."""
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import time
@@ -10,7 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from pados.dev_factory import control
+from pados.config import Settings
+from pados.dev_factory import control, supervised
+from pados.dev_factory.plan import FactoryError
 from pados.factory_desk import supervisor as module
 from pados.factory_desk.supervisor import PROCESS_FAILED, FactorySupervisor
 
@@ -165,3 +168,44 @@ def test_the_process_does_not_get_the_servers_secrets(monkeypatch: pytest.Monkey
     monkeypatch.setenv("PADOS_HOME", "/srv/home")
     passed = module._environment()
     assert passed["PADOS_HOME"] == "/srv/home" and not {"PADOS_DB_PASSWORD", "PADOS_CONTROL_TOKEN", "SOME_API_KEY"} & set(passed)
+
+
+def test_the_process_works_with_the_settings_of_the_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The server may have them from a file in its own folder, and a relative folder means the server's."""
+    server, elsewhere = tmp_path / "server", tmp_path / "elsewhere"
+    server.mkdir()
+    elsewhere.mkdir()
+    monkeypatch.chdir(server)
+    settings = Settings(_env_file=None, PADOS_EXTENSIONS_DIR="local/ext", PADOS_PRODUCT_LOOP_CLOUD_MAX_CLASSIFICATION="INTERNAL",
+                        PADOS_DB_PASSWORD="synthetic")
+    line = supervised.handover(settings)
+    monkeypatch.chdir(elsewhere)
+    reading, writing = os.pipe()
+    try:
+        os.write(writing, line)
+        told = supervised._told(reading)
+    finally:
+        os.close(reading)
+        os.close(writing)
+    assert Path(told.extensions_dir) == server / "local" / "ext" and told.product_loop_cloud_max_classification == "INTERNAL"
+    assert told.db_password == "synthetic" and b"TOKEN" not in line.upper()  # nothing of the server's other secrets
+
+
+def test_an_input_line_that_cannot_be_used_is_a_refusal() -> None:
+    for line in (b"", b"{}\n", b"[]\n", b"text\n"):
+        reading, writing = os.pipe()
+        os.write(writing, line)
+        os.close(writing)
+        with pytest.raises(FactoryError, match="^PROJECT_LEVEL_UNREADABLE$"):
+            supervised._told(reading)
+        os.close(reading)
+
+
+def test_a_relative_home_means_the_folder_of_the_server(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PADOS_HOME", "home")
+    monkeypatch.setattr(module, "PROGRAM", ("-c", "import os; print(os.environ['PADOS_HOME'])"))
+    directory = Path("home") / "factory" / RUN
+    directory.mkdir(parents=True)
+    process = module.spawn(directory, Settings(_env_file=None))
+    assert Path(process.communicate(timeout=60)[0].decode().strip()) == tmp_path / "home"

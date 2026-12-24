@@ -29,7 +29,7 @@ from pados.config import Settings, get_settings
 from pados.dev_factory import control
 from pados.dev_factory.plan import FactoryError
 from pados.dev_factory.project_level import UNREADABLE
-from pados.dev_factory.supervised import RUN_ID, connection
+from pados.dev_factory.supervised import RUN_ID, handover
 from pados.logging_config import get_logger
 
 _LOG = get_logger("pados.factory_desk.supervisor")
@@ -65,17 +65,18 @@ def _environment() -> dict[str, str]:
 
 
 def spawn(directory: Path, settings: Settings | None = None) -> subprocess.Popen[bytes]:
-    """The process reads the project's level before every dispatch, so it is told where the database is. That goes through
+    """The process reads the project's level before every dispatch, so it is told where the database is
+    and what else a run reads. That goes through
     its standard input and not into its environment, where a program it starts could inherit it."""
-    flags = 0
+    flags, directory = 0, directory.resolve()
     if sys.platform == "win32":
         flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
     process = subprocess.Popen([sys.executable, "-P", *PROGRAM, directory.name], cwd=directory,
-                               env=_environment(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                               env={**_environment(), "PADOS_HOME": str(directory.parent.parent)}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                creationflags=flags, start_new_session=sys.platform != "win32")
     assert process.stdin is not None
     try:
-        process.stdin.write(connection(settings or get_settings()))
+        process.stdin.write(handover(settings or get_settings()))
         process.stdin.flush()
     except OSError:  # it ended already; the next look says why
         _LOG.warning("factory_supervisor.process_took_no_input")

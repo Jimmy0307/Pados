@@ -14,7 +14,7 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 from pados.packs.extraction.matching import CUTS, DIVIDED, NEGATED, Found, search
-from pados.packs.extraction.places import import_notes, place
+from pados.packs.extraction.places import place
 from pados.work_kinds.contract import (
     Choice,
     Column,
@@ -31,7 +31,7 @@ from pados.work_kinds.contract import (
     ToolResult,
     WorkKind,
 )
-from pados.work_kinds.writing import LANGUAGE, csv_file, json_file, markdown_table, plain
+from pados.work_kinds.writing import LANGUAGE, csv_file, json_file, markdown_table, plain, warning_notes
 
 DOCUMENTS_MAX, FACTS_MAX, QUOTE_MIN, QUOTE_MAX = 10, 40, 6, 400
 _WORDS: dict[str, dict[str, Any]] = {
@@ -132,7 +132,7 @@ def _report(given: ToolInput, facts: Sequence[Fact], disagree: Sequence[Sequence
     for name, chosen in (("facts", [item for item in facts if not item.problem]), ("missing", [item for item in facts if item.problem])):
         head = words["head" if name == "facts" else "missing_head"]
         lines += [f"## {words[name]}", "", *(markdown_table(head, _rows(chosen, words)) if chosen else [str(words["none"]), ""])]
-    notes = [f"- [{number}] {plain(note)}" for number, item in enumerate(documents, start=1) for note in import_notes(item, language)]
+    notes = [f"- [{number}] {plain(note)}" for number, item in enumerate(documents, start=1) for note in warning_notes(item.warnings, language)]
     lines += [f"## {words['sources']}", "", *markdown_table(words["source_head"], [
         (number, item.title, item.version, item.sha256) for number, item in enumerate(documents, start=1)])]
     lines += [f"### {words['notes']}", "", *notes, ""] if notes else []

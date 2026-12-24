@@ -56,6 +56,15 @@ async function chooseStorage(flags, interactive) {
   return mode;
 }
 
+// Asked only where a person can answer; without a terminal and with --yes, the option --browser-pairing decides: off when it is not given.
+async function choosePairing(ctx, writes, question = ask) {
+  if (!writes || !ctx.interactive || ctx.flags.yes || ctx.flags.browserPairing) return ctx.flags.browserPairing;
+  write('Browser pairing: you type a one-time code once, and then this browser can work with PADOS and accept results');
+  write('with Windows Hello or a security key. Without it, every change needs the control token. Only this computer can pair.');
+  const answer = await question('Turn browser pairing on? [Y/n] ', 'y');
+  return /^n(o)?$/i.test(answer) ? undefined : true;
+}
+
 async function confirmDisk(ctx, plan) {
   const large = plan.runtimeBytes > LARGE_DISK_BYTES || plan.storage === 'FULL_LOCAL';
   if (!large || ctx.flags.yes) return;
@@ -196,6 +205,7 @@ async function run(ctx) {
     plan.runtimeBytes = pkg.manifest.files.bytes;
   }
   await confirmDisk(ctx, plan);
+  ctx.flags.browserPairing = await choosePairing(ctx, !existing || Boolean(ctx.flags.reconfigure));
   const runtimeResult = installPlatformRuntime(ctx, minFree);
   ensureLayout(ctx.home);
   report.runtime = { version: runtimeResult.runtime.version, newly_installed: runtimeResult.installed, bytes: runtimeResult.bytes };
@@ -238,4 +248,4 @@ async function run(ctx) {
   return 0;
 }
 
-module.exports = { SPEC, run, STORAGE_MODES, freeBytes, ask, ignoredConfigFlags, laneLines, unconsentedMigration };
+module.exports = { SPEC, run, choosePairing, STORAGE_MODES, freeBytes, ask, ignoredConfigFlags, laneLines, unconsentedMigration };

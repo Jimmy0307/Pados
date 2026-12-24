@@ -24,7 +24,7 @@ _DIGITS = 15  # Excel keeps no more
 class Sheet:
     name: str
     rows: tuple[tuple[Cell, ...], ...]
-    marks: Marks = Marks(thousands=False, decimal_comma=False)
+    marks: Marks = Marks(thousands=False, open_point=False)
 
 
 def as_number(cell: Cell, marks: Marks) -> str | None:

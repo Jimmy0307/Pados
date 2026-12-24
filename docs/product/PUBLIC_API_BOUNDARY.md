@@ -40,7 +40,7 @@ Before 1.0 nothing is frozen by semver, but PUBLIC_STABLE items change only with
 | `/control/*` (approvals, jobs, loops, …) | PUBLIC_EXPERIMENTAL |
 | `/api/graph/*`, `/context/assemble`, `/control/projections/render`, `/control/sync/events` | INTERNAL: no page uses them ([list](../architecture/UNREACHED_MODULES.md)) |
 | `/api/corpus/*`, `/memory/*`, other `/api/*` | INTERNAL until reviewed individually |
-| `/control/chat/*`, `/control/projects/{id}/knowledge/*`, `/control/providers/*`, `/control/models/*`, `/control/projects/{id}/goals/*`, `/control/projects/{id}/{planning,milestones,rename,archive,restore,export,import}`, `/control/today`, `/control/search`, `/control/decisions`, `/control/recovery`, `/control/settings`, `/control/operations/*`, `GET /control/extensions` | PUBLIC_EXPERIMENTAL |
+| `/control/chat/*`, `/control/projects/{id}/knowledge/*`, `/control/providers/*`, `/control/models/*`, `/control/projects/{id}/goals/*`, `/control/projects/{id}/{planning,milestones,rename,archive,restore,export,import,progress}`, `/control/today`, `/control/project-order`, `/control/search`, `/control/search/text`, `/control/decisions`, `/control/recovery`, `/control/settings`, `/control/operations/*`, `GET /control/extensions` | PUBLIC_EXPERIMENTAL |
 | `/docs`, `/redoc`, `/openapi.json` | INTERNAL (developer aids) |
 
 **What needs no credential.** Only the health checks and the static files of the web pages. Since 2026-12-24 every other

@@ -59,3 +59,13 @@ def test_cli_lifecycle_with_pinned_host_key(store: InventoryStore, probe: FakePr
     assert wrong.exit_code == 1 and lan(21) not in wrong.output  # codes only, never hosts
     assert runner.invoke(app, ["machine", "remove", "Mac"]).exit_code == 0
     assert scan_tree_for(tmp_path, "operator-password") == []
+
+
+def test_an_installation_has_a_place_for_its_machines(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    config = tmp_path / "pados.env"
+    config.write_text("", encoding="utf-8")
+    monkeypatch.setenv("PADOS_CONFIG_FILE", str(config))
+    monkeypatch.setenv("PADOS_PROVIDERS_SETUP", str(tmp_path / "local" / "providers.json"))
+    get_settings.cache_clear()
+    result = CliRunner().invoke(app, ["machine", "list", "--json"])
+    assert (result.exit_code, json.loads(result.output)) == (0, [])

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Sequence
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -17,6 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from pados.lifecycle.minimization import assert_minimized
+from pados.project_knowledge import originals
 from pados.project_knowledge.documents import association, iso, lock_document_content
 from pados.project_knowledge.errors import KnowledgeError
 
@@ -61,8 +63,9 @@ def _purge_version(session: Session, version: UUID, content_hash: str, actor: st
     session.execute(text("DELETE FROM corpus_document_versions WHERE id = :v"), {"v": version})
 
 
-def _purge_unused(session: Session, versions: list[tuple[UUID, str]], canonical: UUID, actor: str) -> None:
-    owners = {canonical}
+def purge_unused(session: Session, versions: Sequence[tuple[UUID, str]], canonical: Sequence[UUID], actor: str) -> None:
+    """Delete the stored content of versions that no project holds any more. The caller holds their content locks."""
+    owners = set(canonical)
     for version, content_hash in versions:
         row = session.execute(text(
             "SELECT document_id FROM corpus_document_versions v WHERE id = :v AND NOT EXISTS (SELECT 1 FROM "
@@ -81,6 +84,17 @@ def _purge_unused(session: Session, versions: list[tuple[UUID, str]], canonical:
         {"s": [source for source in sources if source]})
 
 
+def remember_levels(session: Session, project: UUID, memberships: Sequence[UUID]) -> None:
+    """The same content may also lie in the project folder: removing it here must not lower its level."""
+    session.execute(text(
+        "INSERT INTO corpus_project_removed_levels(project_id, content_hash, classification) "
+        "SELECT DISTINCT a.project_id, left(v.content_hash, 64), a.classification FROM corpus_project_documents a "
+        "JOIN corpus_project_document_versions m ON m.project_document_id = a.id "
+        "JOIN corpus_document_versions v ON v.id = m.document_version_id WHERE m.id = ANY(:m) AND a.project_id = :p "
+        "ON CONFLICT (project_id, content_hash) DO UPDATE SET classification = excluded.classification, recorded_at = now()"),
+        {"m": list(memberships), "p": project})
+
+
 def remove(session: Session, project: UUID, document: UUID, *, confirmation: str, actor: str) -> dict[str, Any]:
     versions = lock_document_content(session, project, document)
     canonical = association(session, project, document, lock=True)["document_id"]
@@ -92,14 +106,11 @@ def remove(session: Session, project: UUID, document: UUID, *, confirmation: str
         "AND :d IN (target_document_id, result_document_id)"), {"p": project, "d": document}).first()
     if busy:
         raise KnowledgeError("KNOWLEDGE_DOCUMENT_BUSY")
-    session.execute(text(  # the same content may also lie in the project folder: removal must not lower its level
-        "INSERT INTO corpus_project_removed_levels(project_id, content_hash, classification) "
-        "SELECT DISTINCT a.project_id, left(v.content_hash, 64), a.classification FROM corpus_project_documents a "
-        "JOIN corpus_project_document_versions m ON m.project_document_id = a.id "
-        "JOIN corpus_document_versions v ON v.id = m.document_version_id WHERE a.id = :d AND a.project_id = :p "
-        "ON CONFLICT (project_id, content_hash) DO UPDATE SET classification = excluded.classification, recorded_at = now()"),
-        {"d": document, "p": project})
+    remember_levels(session, project, list(session.execute(text(
+        "SELECT id FROM corpus_project_document_versions WHERE project_id = :p AND project_document_id = :d"),
+        {"p": project, "d": document}).scalars()))
     session.execute(text("DELETE FROM corpus_project_documents WHERE id = :d AND project_id = :p"),
                     {"d": document, "p": project})
-    _purge_unused(session, versions, canonical, actor)
+    purge_unused(session, versions, [canonical], actor)
+    originals.release(session, [content_hash for _, content_hash in versions])
     return {"document_id": str(document), "status": "REMOVED", "removed": seen["removes"]}

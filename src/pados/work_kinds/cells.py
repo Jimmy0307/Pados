@@ -6,7 +6,8 @@ not be turned back into cells without a guess. ``checked_cells`` reads that reco
 
 The number rule: digits with a decimal point. A comma counts only between groups of three digits. ``1,234`` alone is one
 thousand in some countries and one and a quarter in others: it is a number only when commas separate the cells of the file, or when
-another cell (``1,234,567`` or ``1,234.5``) settles it. ``007`` is a code, ``0,125`` is text.
+another cell (``1,234,567`` or ``1,234.5``) settles it. ``1.234`` is the mirror case where semicolons separate the cells, as in
+countries with a decimal comma: another cell (``1.5``) has to settle it. ``007`` is a code, ``0,125`` is text.
 """
 from __future__ import annotations
 
@@ -19,7 +20,8 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any, NamedTuple
 
-TEXT, NUMBER, BOOLEAN, ERROR, DATE, UNSAVED = "tnbedf"  # UNSAVED: a formula without a saved value
+TEXT, NUMBER, BOOLEAN, ERROR, DATE, UNSAVED, LENGTH = "tnbedfh"  # UNSAVED: a formula without a saved value; LENGTH: of time
+KINDS = (TEXT, NUMBER, BOOLEAN, ERROR, DATE, UNSAVED, LENGTH)
 SEPARATORS = (",", ";", "\t")
 COLUMNS_MAX = 16_384
 NUMBER_MAX = 10**15
@@ -29,6 +31,11 @@ _STORED = re.compile(r"[+-]?(?=\.?[0-9])[0-9]{0,40}(?:\.[0-9]{0,40})?(?:[eE][+-]
 _LONE_GROUP = re.compile(r"[+-]?[1-9][0-9]{0,2},[0-9]{3}")
 _LONE_POINT = re.compile(r"[+-]?[1-9][0-9]{0,2}\.[0-9]{3}")
 _DECIMAL_COMMA = re.compile(r"[+-]?(?:[0-9]{1,16}|[0-9]{1,3}(?:\.[0-9]{3})+),[0-9]+(?:[eE][+-]?[0-9]{1,2})?")
+_POINT_GROUPS = re.compile(r"[+-]?[1-9][0-9]{0,2}(?:\.[0-9]{3}){2,}")
+_POINT = re.compile(r"[+-]?[0-9]{0,16}\.[0-9]+(?:[eE][+-]?[0-9]{1,2})?")
+_SIGN = r"(?:(?:NT|US|HK)?\$|[€£¥￥])"
+_GROUPS = r"[0-9]{1,3}(?:[ \u00a0\u202f'’][0-9]{3})+(?:[.,][0-9]+)?"
+_MARKED = re.compile(rf"\(?[+\-−]?{_SIGN}?[ \u00a0]?[+\-−]?(?:{_GROUPS}|[0-9][0-9.,]*)[ \u00a0]?(?:{_SIGN}|[%％‰元])?\)?")
 _SETTLED_GROUPS = re.compile(r"[+-]?[1-9][0-9]{0,2}(?:(?:,[0-9]{3}){2,}|(?:,[0-9]{3})+\.[0-9]+)")
 
 
@@ -39,10 +46,12 @@ class Cell(NamedTuple):
 
 @dataclass(frozen=True)
 class Marks:
-    """What the commas and points of one table mean. ``thousands``: a lone ``1,234`` is one thousand."""
+    """What the commas and points of one table mean. ``thousands``: a lone ``1,234`` is one thousand. ``open_point``: a
+    lone ``1.234`` can be one thousand too, because the table has a decimal comma or a point between groups (``1.234.567``), or
+    because semicolons separate its cells and no other cell shows that the point is the decimal sign."""
 
     thousands: bool
-    decimal_comma: bool
+    open_point: bool
 
 
 # --- numbers ----------------------------------------------------------------------------------------------------------
@@ -70,14 +79,16 @@ def _decimal_comma(text: str) -> bool:
 
 def marks_of(cells: Iterable[Cell], separator: str) -> Marks:
     texts = [cell.text for cell in cells if cell.kind == TEXT and ("," in cell.text or "." in cell.text)]
-    decimal = any(map(_decimal_comma, texts))
+    decimal = any(_decimal_comma(text) or _POINT_GROUPS.fullmatch(text) for text in texts)
     settled = separator == "," or any(_SETTLED_GROUPS.fullmatch(text) for text in texts)
-    return Marks(settled and not decimal, decimal)
+    pointed = any(_POINT.fullmatch(text) and not _LONE_POINT.fullmatch(text) or "." in text and _SETTLED_GROUPS.fullmatch(text)
+                  for text in texts)
+    return Marks(settled and not decimal, decimal or separator == ";" and not pointed)
 
 
 def ambiguous(cell: Cell, marks: Marks) -> bool:
     return cell.kind == TEXT and bool(not marks.thousands and _LONE_GROUP.fullmatch(cell.text)
-                                      or marks.decimal_comma and _LONE_POINT.fullmatch(cell.text))
+                                      or marks.open_point and _LONE_POINT.fullmatch(cell.text))
 
 
 def looks_numeric(cell: Cell) -> str:
@@ -88,11 +99,13 @@ def looks_numeric(cell: Cell) -> str:
     if cell.kind == NUMBER or cell.kind == TEXT and re.fullmatch(r"[+-]?[1-9][0-9]{15,}", text):
         return "LARGE"
     if cell.kind != TEXT:
-        return ""
+        return "LENGTH" if cell.kind == LENGTH else ""
     if _decimal_comma(text):
         return "COMMA"
     if re.fullmatch(r"[+-]?0[0-9]+(?:\.[0-9]+)?", text):
         return "ZERO"
+    if _MARKED.fullmatch(text) and re.search(r"[^0-9.,+-]", text):
+        return "SIGN"
     return "WIDE" if not text.isascii() and number_of(unicodedata.normalize("NFKC", text)) is not None else ""
 
 
@@ -108,6 +121,7 @@ def _outside_quotes(text: str) -> str:
             kept.append('"')
             start = opening + 1
             continue
+        kept.append('"')  # so that a line with nothing but quoted cells still counts as a line
         end = opening + 1
         while (end := text.find('"', end)) >= 0 and text[end + 1:end + 2] == '"':
             end += 2
@@ -118,20 +132,31 @@ def _outside_quotes(text: str) -> str:
 def separator_of(text: str) -> tuple[str, bool]:
     """What separates the cells, and whether that is certain.
 
-    A sign counts when it is in the first row outside quotation marks. When several are, the one that gives every row
-    the same number of cells is taken, or the only one with which the quotation marks close; when that does not settle it, the most frequent one is returned as not certain.
+    A sign is certain when every line has it outside quotation marks and no other sign gives a table that a person could have
+    meant (``_plausible``). A text without any of the signs is one column. Otherwise a person has to say it. Either way the
+    report names the sign.
     """
-    lines = [line for line in _outside_quotes(text).splitlines() if line.strip()]
-    found = [sign for sign in SEPARATORS if lines and sign in lines[0]]
-    if len(found) < 2:
-        return (found[0] if found else ","), True
-    found = [sign for sign in found if _splits(text, sign)] or found
-    if len(found) == 1:
-        return found[0], True
-    even = [sign for sign in found if len({line.count(sign) for line in lines}) == 1]
-    if len(even) == 1:
-        return even[0], True
-    return max(found, key=lines[0].count), False
+    outside = _outside_quotes(text)
+    lines = [line for line in re.split(r"\r\n|\r|\n", outside) if line.strip(" ,;\t")]
+    counts = {sign: [line.count(sign) for line in lines] for sign in SEPARATORS}
+    present = [sign for sign in SEPARATORS if any(counts[sign])]
+    if not present:
+        return ",", True
+    readable = [sign for sign in present if _splits(text, sign)] or present
+    even = [sign for sign in readable if len(set(counts[sign])) == 1]
+    if even == ["\t"] and len(lines) > 1:  # nobody types the same number of tabs into the text of every line
+        return "\t", True
+    decimals = not counts[","][:1][0] and not re.search(r"(?<![0-9]),|,(?![0-9])", outside)
+    for sign in readable:
+        others = [other for other in readable if other != sign and _plausible(counts[other]) and not (other == "," and decimals)]
+        if all(counts[sign]) and not others:
+            return sign, True
+    return max(readable, key=lambda sign: counts[sign][0]), False
+
+
+def _plausible(counts: Sequence[int]) -> bool:
+    """A sign may separate cells: it is in the first line and in another, or in half of the lines, as below a title."""
+    return bool(counts[0] and any(counts[1:])) or 2 * sum(map(bool, counts)) >= len(counts)
 
 
 def _splits(text: str, separator: str) -> bool:
@@ -146,13 +171,32 @@ def separated(text: str, separator: str) -> list[list[str]]:
     return list(csv.reader(io.StringIO(text, newline=""), delimiter=separator, strict=True))
 
 
+def separated_lines(text: str, separator: str) -> list[tuple[list[str], str]]:
+    """Every row with the lines of the text it was made from; the lines of all rows together are the text."""
+    lines, found, start = list(io.StringIO(text, newline="")), [], 0
+    reader = csv.reader(iter(lines), delimiter=separator, strict=True)
+    for row in reader:
+        found.append((row, "".join(lines[start:reader.line_num])))
+        start = reader.line_num
+    return found
+
+
 # --- the record of the import -----------------------------------------------------------------------------------------
 Row = tuple[int, tuple[tuple[int, Cell], ...]]  # row number, then (column number, cell) of every cell with content
 
 
-def cells_source(rows: Sequence[Row], separator: str = "", certain: bool = True) -> dict[str, Any]:
-    return {"separator": separator, "certain": certain,
-            "rows": [[number, [[column, cell.kind, cell.text] for column, cell in cells]] for number, cells in rows]}
+Area = tuple[int, int, int, int]  # of merged cells: first row, first column, last row, last column
+
+
+def cells_source(rows: Sequence[Row], merged: Iterable[Sequence[int]] = ()) -> dict[str, Any]:
+    """The cells of a sheet, and its merged areas that start in or above these rows."""
+    return {"rows": [[number, [[column, cell.kind, cell.text] for column, cell in cells]] for number, cells in rows],
+            "merged": [list(area) for area in merged]}
+
+
+def text_source(lines: str, separator: str, certain: bool) -> dict[str, Any]:
+    """The lines of a CSV file as they are, so that a person can still say what separates the cells."""
+    return {"lines": lines, "separator": separator, "certain": certain}
 
 
 def _number(value: Any, most: int) -> bool:
@@ -165,16 +209,37 @@ def _row(value: Any) -> Row:
     last, cells = 0, []
     for item in value[1]:
         if not (isinstance(item, list) and len(item) == 3 and _number(item[0], 10**8) and item[0] > last
-                and isinstance(item[1], str) and item[1] in tuple("tnbedf") and isinstance(item[2], str)):
+                and isinstance(item[1], str) and item[1] in KINDS and isinstance(item[2], str)):
             raise ValueError("CELLS_INVALID")
         last = item[0]
         cells.append((last, Cell(item[2], item[1])))
     return value[0], tuple(cells)
 
 
-def checked_cells(value: Any) -> tuple[str, bool, tuple[Row, ...]]:
-    """(separator, certain, rows) of what ``cells_source`` made; ``ValueError`` for anything else."""
-    if not (isinstance(value, Mapping) and set(value) == {"separator", "certain", "rows"} and isinstance(value["rows"], list)
-            and value["separator"] in ("", *SEPARATORS) and isinstance(value["certain"], bool)):
+def checked_cells(value: Any) -> tuple[Row, ...]:
+    """The rows of what ``cells_source`` made; ``ValueError`` for anything else."""
+    if not (isinstance(value, Mapping) and set(value) == {"rows", "merged"} and isinstance(value["rows"], list)):
         raise ValueError("CELLS_INVALID")
-    return value["separator"], value["certain"], tuple(map(_row, value["rows"]))
+    return tuple(map(_row, value["rows"]))
+
+
+def _area(value: Any) -> Area:
+    if not (isinstance(value, list) and len(value) == 4 and all(_number(item, 10**7) for item in value)
+            and value[0] <= value[2] and value[1] <= value[3] and value[:2] != value[2:]):
+        raise ValueError("CELLS_INVALID")
+    return value[0], value[1], value[2], value[3]
+
+
+def checked_merged(value: Any) -> tuple[Area, ...]:
+    """The merged areas of what ``cells_source`` made; ``ValueError`` for anything else."""
+    if not (isinstance(value, Mapping) and isinstance(value.get("merged"), list)):
+        raise ValueError("CELLS_INVALID")
+    return tuple(map(_area, value["merged"]))
+
+
+def checked_text(value: Any) -> tuple[str, str, bool]:
+    """(lines, separator, certain) of what ``text_source`` made; ``ValueError`` for anything else."""
+    if not (isinstance(value, Mapping) and set(value) == {"lines", "separator", "certain"} and isinstance(value["lines"], str)
+            and value["separator"] in SEPARATORS and isinstance(value["certain"], bool)):
+        raise ValueError("CELLS_INVALID")
+    return value["lines"], value["separator"], value["certain"]

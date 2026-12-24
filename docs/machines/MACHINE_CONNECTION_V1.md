@@ -318,7 +318,8 @@ client that honours `PermitLocalCommand` with `-N` (otherwise the result fails c
 
 ## Operator commands
 
-Set `PADOS_MACHINES_CONFIG` to the inventory file (owner-only), write the credential policy next to it (or pass
+In an installation the inventory is `PADOS_HOME/data/local/machines.json` unless you set another one. In a checkout,
+set `PADOS_MACHINES_CONFIG` to the inventory file (owner-only), write the credential policy next to it (or pass
 `--credential-policy`), then:
 
 ```bash

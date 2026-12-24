@@ -10,7 +10,7 @@ export type Label = { zh: string; en: string };
 export type KindChoice = { value: string; label: Label };
 export type KindColumn = { name: string; label: Label; choices: KindChoice[]; required: boolean; maximum: number };
 export type KindField = {
-  name: string; kind: "DOCUMENTS" | "TEXT" | "CHOICE" | "TABLE" | "NUMBER"; label: Label; maximum: number; minimum?: number; help: Label | null; required: boolean;
+  name: string; kind: "DOCUMENTS" | "TEXT" | "CHOICE" | "TABLE" | "PICTURES" | "NUMBER"; label: Label; maximum: number; minimum?: number; help: Label | null; required: boolean;
   formats: string[]; choices: KindChoice[]; columns: KindColumn[];
 };
 export type WorkKindView = {
@@ -18,8 +18,9 @@ export type WorkKindView = {
   inputs: KindField[]; outputs: Array<{ name: string; media_type: string; label: Label }>; refusal: string | null;
 };
 export type DocumentRef = { document_id: string; version: number; title?: string };
+export type PictureRef = { path: string };
 export type TableRow = Record<string, string>;
-export type KindValue = string | DocumentRef[] | TableRow[];
+export type KindValue = string | DocumentRef[] | PictureRef[] | TableRow[];
 export type KindInputs = Record<string, KindValue>;
 
 export const CHECK_KIND = "CHECK_LINKS";
@@ -29,6 +30,7 @@ export const SUMMARY_KIND = "SUMMARIZE";
 export const labelText = (label: Label | null | undefined, locale: Locale): string => label ? (locale === "en" ? label.en : label.zh) : "";
 export const emptyRow = (field: KindField): TableRow => Object.fromEntries(field.columns.map((column) => [column.name, column.choices[0]?.value ?? ""]));
 export const documentsOf = (value: KindValue | undefined): DocumentRef[] => Array.isArray(value) ? (value as DocumentRef[]).filter((item) => typeof item.document_id === "string") : [];
+export const picturesOf = (value: KindValue | undefined): PictureRef[] => Array.isArray(value) ? (value as PictureRef[]).filter((item) => typeof item.path === "string") : [];
 export const rowsOf = (value: KindValue | undefined): TableRow[] => Array.isArray(value) ? value as TableRow[] : [];
 
 /** What a new form starts with: the first choice, and one empty row in a table. */
@@ -45,6 +47,7 @@ export function sentInputs(kind: WorkKindView | undefined, values: KindInputs): 
   const found = (kind?.inputs ?? []).map((field): [string, KindValue] => {
     const value = values[field.name];
     if (field.kind === "DOCUMENTS") return [field.name, documentsOf(value).map(({ document_id, version }) => ({ document_id, version }))];
+    if (field.kind === "PICTURES") return [field.name, picturesOf(value).map(({ path }) => ({ path }))];
     if (field.kind === "TABLE") return [field.name, rowsOf(value).filter((row) => typed(field, row))
       .map((row) => Object.fromEntries(field.columns.filter((column) => row[column.name]?.trim()).map((column) => [column.name, row[column.name].trim()])))];
     if (typeof value !== "string" || !value.trim()) return [field.name, ""];
@@ -77,11 +80,19 @@ export const listKinds = (auth: ControlAuth, projectId: string, f?: Fetcher): Pr
   controlRequest<{ kinds?: WorkKindView[]; problems?: string[] }>(`/control/work-kinds${projectId ? `?project_id=${id(projectId)}` : ""}`, auth, {}, f)
     .then(({ kinds, problems }) => ({ kinds: kinds ?? [], problems: problems ?? [] }));
 
-export type WorkAsk = { title: string; text: string; work_kind: string; inputs: KindInputs };
+export type WorkAsk = { title: string; text: string; work_kind: string; inputs: KindInputs; draft_id?: string };
 /** Stores the request and asks for its approval, in one step on the server; the same key is the same request. */
 export const askForWork = (auth: ControlAuth, projectId: string, ask: WorkAsk, key: string, f?: Fetcher): Promise<{ run: RequestRun }> =>
   post(auth, `/control/projects/${id(projectId)}/work-requests`, { ...ask, idempotency_key: key }, f);
 export const requestRun = (auth: ControlAuth, requestId: string, f?: Fetcher): Promise<{ run: RequestRun }> =>
   controlRequest(`/control/work-requests/${id(requestId)}/run`, auth, {}, f);
+/** Puts a task from the phone aside; the server refuses it for a request that has an approval. */
+export const dismissDraft = (auth: ControlAuth, requestId: string, f?: Fetcher): Promise<{ run: RequestRun }> => post(auth, `/control/work-requests/${id(requestId)}/dismiss`, {}, f);
+
+const LED_NOWHERE: ReadonlySet<string> = new Set(["REFUSED", "APPROVAL_EXPIRED", "NO_APPROVAL", "PARTIALLY_COMPLETED", "FAILED_TERMINAL", "CANCELLED", "TIMED_OUT"]);
+/** The task from the phone that a copy of this request may still complete: only when this request led nowhere. */
+export const openDraftOf = (run: RequestRun): string | undefined =>
+  run.draft_id && (LED_NOWHERE.has(run.state) || LED_NOWHERE.has(run.loop_status ?? "")) ? run.draft_id : undefined;
+
 export const askAgain = (auth: ControlAuth, requestId: string, f?: Fetcher): Promise<{ run: RequestRun }> => post(auth, `/control/work-requests/${id(requestId)}/plan`, {}, f);
 export const startRequest = (auth: ControlAuth, requestId: string, f?: Fetcher): Promise<{ run: RequestRun }> => post(auth, `/control/work-requests/${id(requestId)}/start`, {}, f);

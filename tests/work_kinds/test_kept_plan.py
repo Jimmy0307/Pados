@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from pados.compute_node.approval_notice import approved_devices
 from pados.enterprise.classification import DataClassification
 from pados.work_kinds import inputs, kept_plan
 from pados.work_management import launch, plan_text
@@ -85,3 +86,28 @@ def test_work_inside_the_request_is_read_as_before() -> None:
     assert kept_plan.reference_in(body) is None
     found = inputs.frozen_step(body, 1)
     assert found is not None and "own_text" not in found
+
+
+def _unreadable(_named: object) -> dict[str, Any]:
+    raise kept_plan.KeptPlanChanged("PLAN_CONTENT_CHANGED")
+
+
+def test_a_kept_plan_says_whether_its_step_shows_pictures_and_an_unreadable_one_counts_as_pictures() -> None:
+    graph = _graph()
+    body = _body(graph)
+
+    def kept(named: Any) -> Any:
+        return kept_plan.content(named, graph, goal_hash="hash")["work"]
+
+    assert inputs.request_shows_pictures(body, 1, kept) is False  # so a device the approval names can get this step
+    assert inputs.request_shows_pictures(body, 1) is True
+    assert inputs.request_shows_pictures(body, 1, _unreadable) is True
+
+
+def test_the_devices_an_approval_names_stay_the_last_line_of_a_long_plan() -> None:
+    line = f"other computers allowed (DEVICE_FIRST): lcn-{'a' * 20} certificate sha256 {'b' * 64}"
+    steps = [{**STEPS[0], "sequence": number, "title": "T" * 290} for number in range(1, 41)]
+    text = plan_text.summary(GOAL, steps, "0" * 64, f"\nThe text is sent to another computer first: Second.\n{line}")
+    assert len(text) <= 4000 and "more steps" in text and text.endswith(line)
+    assert approved_devices(text).names
+    assert approved_devices(plan_text.summary(GOAL, steps, "0" * 64)).names == frozenset()

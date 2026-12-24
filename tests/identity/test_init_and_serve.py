@@ -27,9 +27,11 @@ def test_serve_disables_proxy_headers_only_with_identity_on(monkeypatch: pytest.
 
     from pados.cli import main as cli
     from pados.config import Settings
+    from pados.install import serve
 
     started: list[dict[str, Any]] = []
     monkeypatch.setattr(uvicorn, "run", lambda *args, **kwargs: started.append(kwargs))
+    monkeypatch.setattr(serve, "loopback_sockets", lambda *_: None)  # takes no real port
     settings = Settings(PADOS_CONTROL_API_TOKEN_HASH=hashlib.sha256(b"serve-unique").hexdigest().upper(),
                         PADOS_IDENTITY_SESSIONS_ENABLED=enabled)
     monkeypatch.setattr(cli, "get_settings", lambda: settings)

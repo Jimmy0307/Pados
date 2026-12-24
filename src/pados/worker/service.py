@@ -13,6 +13,7 @@ from typing import Any, NoReturn
 
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import DataError
 from sqlalchemy.orm import Session
 
 from pados.control.approval_subject import (
@@ -51,11 +52,12 @@ from pados.providers.factory import build_chat_provider
 from pados.providers.ollama import MeasuredChatProvider
 from pados.resources.capability_profile import OutputConstraint
 from pados.runtime_plane.usage import record_measured_call
+from pados.worker import device_jobs
 from pados.work_kinds.inputs import model_material
 from pados.worker.command import run_registered_command
 from pados.worker.handoff import build_handoff, stable_json, write_handoff_artifacts
 from pados.worker import step_inputs
-from pados.worker.prompt import ModelPrompt, ModelWindow, build_model_prompt
+from pados.worker.prompt import ModelPrompt, ModelWindow, build_device_prompt, build_model_prompt
 from pados.worker.registry import capability_registry, discover_workers
 from pados.worker.router import select_worker
 from pados.worker.schemas import (
@@ -70,6 +72,7 @@ from pados.worker.schemas import (
 LOGGER = logging.getLogger("pados.worker.service")
 _LOG = get_logger("pados.worker")
 NON_TERMINAL_JOB_STATUSES = frozenset({"ROUTED", "QUEUED", "RUNNING", "VALIDATING"})
+_JOB_ENDED = frozenset({"JOB_SUCCEEDED", "JOB_FAILED", "JOB_BLOCKED", "JOB_TIMED_OUT", "JOB_CANCELLED"})
 # RC2 EXEC-1: a selected worker this process cannot execute for the route is refused, never left ROUTED.
 ROUTE_HAS_NO_EXECUTOR = "ROUTE_HAS_NO_EXECUTOR"
 
@@ -92,6 +95,8 @@ def _event(session: Session, job_id: str, project_id: str, event_type: str, payl
             "payload_json": json.dumps(payload, sort_keys=True),
         },
     )
+    if event_type in _JOB_ENDED:
+        step_inputs.forget_pictures(session, job_id)
 
 
 def record_job_event(
@@ -436,7 +441,10 @@ def _route_work_request(
     authorization = _assert_ready(session, request_id, route, settings=settings)
     request = authorization.request
     project_id = str(request["project_id"])
-    workers = discover_workers(settings, project_id=project_id)
+    arranged = device_jobs.candidates(session, discover_workers(settings, project_id=project_id), settings,
+                                      project_id=project_id, request_id=request_id, approval_id=route.approval_id,
+                                      body=str(request.get("body") or ""), sequence=route.step_sequence)
+    workers = arranged.workers
     # Only worker types the approval names are candidates; an unapproved (cloud) worker never is.
     decision = select_worker(
         workers,
@@ -444,12 +452,15 @@ def _route_work_request(
         risk_level=route.risk_level,
         allowed_worker_types=frozenset(authorization.subject.actor.worker_types),
     )
+    if arranged.explanation:
+        decision = replace(decision, explanation=f"{decision.explanation} {arranged.explanation}")
     if decision.selected_worker_id is None:
         session.execute(
             text("UPDATE control_work_requests SET status = 'BLOCKED', updated_at = now() WHERE id = CAST(:id AS uuid)"),
             {"id": request_id},
         )
-        raise PermissionError(decision.error_code or ErrorCode.NO_ELIGIBLE_WORKER.value)
+        raise PermissionError(device_jobs.refusal(decision) or decision.error_code
+                              or ErrorCode.NO_ELIGIBLE_WORKER.value)
 
     worker = workers[decision.selected_worker_id]
     if worker.availability != WorkerAvailability.AVAILABLE:
@@ -470,7 +481,8 @@ def _route_work_request(
         request_id=request_id,
     )
     packet_id = context["context_packet"]["packet_id"]
-    timeout = route.timeout_seconds or capability_registry()[route.capability_id].default_timeout
+    timeout = (route.timeout_seconds or capability_registry()[route.capability_id].default_timeout) \
+        + device_jobs.extra_seconds(settings, worker.worker_id)
     row = session.execute(
         text(
             """
@@ -565,7 +577,8 @@ def _route_work_request(
         artifact_dir=handoff_dir,
         timeout_seconds=timeout,
     )
-    if worker.worker_type == WorkerType.OLLAMA and not defer_model_execution:
+    # A device is never called here, with the caller's transaction open: its job stays ROUTED for the deferred call.
+    if worker.worker_type == WorkerType.OLLAMA and not defer_model_execution and not device_jobs.is_device_job(job):
         final_job = _execute_model_if_requested(
             session,
             job=final_job,
@@ -743,6 +756,8 @@ def _captured_request_text(handoff: Mapping[str, Any]) -> str:
 
 
 def _model_window(provider: Any) -> ModelWindow:
+    if isinstance(own := getattr(provider, "window", None), ModelWindow):
+        return own
     execution = getattr(getattr(provider, "bound", None), "execution", None)
     context, output = getattr(execution, "context_window", None), getattr(execution, "max_output_tokens", None)
     if context is None or output is None:  # a binding that does not state its window gets the cautious default
@@ -750,12 +765,33 @@ def _model_window(provider: Any) -> ModelWindow:
     return ModelWindow(int(context), int(output))
 
 
+def _route_payload(job: Mapping[str, Any]) -> dict[str, Any]:
+    payload = job.get("route_payload") or {}
+    return dict(json.loads(payload) if isinstance(payload, str) else payload)
+
+
+def _approved_text(handoff: Mapping[str, Any], job: Mapping[str, Any], folder: Path) -> tuple[str, str]:
+    """The objective and the request text with its documents. The objective of a plan step is its approved title."""
+    objective = str(_route_payload(job).get("context_query") or handoff.get("request", {}).get("title", ""))
+    if request_text := model_material(folder, _captured_request_text(handoff)):
+        assert_memory_content(request_text, field_name="worker_model_prompt")
+    return objective, request_text
+
+
+def _device_prompt(handoff_path: Path, job: Mapping[str, Any], window: ModelWindow | None = None) -> ModelPrompt:
+    """What leaves this computer. Nothing of the context packet is read here, so nothing of it can be sent."""
+    handoff = json.loads(handoff_path.read_text(encoding="utf-8"))
+    objective, request_text = _approved_text(handoff, job, handoff_path.parent)
+    if _route_payload(job).get("surface") != "TASK_LOOP":  # free words of a direct route; the approval shows the title
+        objective = str(handoff.get("request", {}).get("title", ""))
+    prompt = build_device_prompt(objective=objective, request_text=request_text, window=window or ModelWindow())
+    assert_no_secret(prompt.text, field_name="worker_model_prompt")
+    return prompt
+
+
 def _model_prompt(handoff_path: Path, job: Mapping[str, Any], window: ModelWindow | None = None) -> ModelPrompt:
     handoff = json.loads(handoff_path.read_text(encoding="utf-8"))
-    route_payload = job.get("route_payload", {})
-    if isinstance(route_payload, str):
-        route_payload = json.loads(route_payload)
-    objective = str(route_payload.get("context_query") or handoff.get("request", {}).get("title", ""))
+    objective, request_text = _approved_text(handoff, job, handoff_path.parent)
     context = {
         "success_criteria": handoff.get("success_criteria", ""),
         "relevant_facts": handoff.get("relevant_facts", []),
@@ -763,10 +799,10 @@ def _model_prompt(handoff_path: Path, job: Mapping[str, Any], window: ModelWindo
         "recent_failures": handoff.get("recent_failures", []),
         "constraints": handoff.get("constraints", []),
     }
-    if request_text := model_material(handoff_path.parent, _captured_request_text(handoff)):
-        assert_memory_content(request_text, field_name="worker_model_prompt")
+    pictures = step_inputs.step_pictures(handoff_path)
     prompt = build_model_prompt(objective=objective, context=context, request_text=request_text,
-                                window=window or ModelWindow())
+                                window=step_inputs.room_beside(window or ModelWindow(), pictures),
+                                pictures=bool(pictures))
     assert_no_secret(prompt.text, field_name="worker_model_prompt")
     return prompt
 
@@ -972,7 +1008,7 @@ class _ModelCall:
 
 
 def _plan_model_call(
-    job: Mapping[str, Any], *, settings: Any, timeout_seconds: int
+    job: Mapping[str, Any], *, settings: Any, timeout_seconds: int, handoff_path: Path
 ) -> _ModelCall | dict[str, Any]:
     """Resolve the measured provider for a model job: a call to make, or the terminal result to persist."""
     intent = _execution_intent_for_capability(str(job["capability_id"]))
@@ -988,7 +1024,12 @@ def _plan_model_call(
         }
     timeout = min(int(job["timeout_seconds"]), int(settings.local_inference_timeout_seconds), timeout_seconds)
     try:
-        provider = build_chat_provider(settings, intent=intent, project_id=str(job["project_id"]))
+        if device_jobs.is_device_job(job):
+            device, timeout = device_jobs.device_call(settings, job, handoff_path.parent)
+            return _ModelCall(provider=device, intent=intent, timeout=timeout)
+        project_id, shown = str(job["project_id"]), step_inputs.step_pictures(handoff_path)
+        provider = build_chat_provider(settings, intent=intent, project_id=project_id, pictures=shown) if shown \
+            else build_chat_provider(settings, intent=intent, project_id=project_id)
     except ExecutionBindingRefused as exc:
         return {
             "status": "BLOCKED",
@@ -1026,7 +1067,8 @@ def _call_model(call: _ModelCall, *, job: Mapping[str, Any], handoff_path: Path,
                 "usage_metadata": {"measured_execution": None},
                 "result_summary": "The caller's deadline had passed; the model was not called."}
     try:
-        prompt = _model_prompt(handoff_path, job, _model_window(provider))
+        write = _device_prompt if device_jobs.is_device_job(job) else _model_prompt
+        prompt = write(handoff_path, job, _model_window(provider))
         model_text = _run_model_chat(provider, prompt.text, timeout)
         evidence = {"measured_execution": getattr(provider, "last_evidence", None)}
         if (limited := prompt.record()) is not None:
@@ -1070,7 +1112,7 @@ def _execute_model_once(
     """Run one measured local-model call inside the caller's transaction and persist its bounded result."""
     if job.get("worker_type") != WorkerType.OLLAMA.value:
         return job
-    planned = _plan_model_call(job, settings=settings, timeout_seconds=timeout_seconds)
+    planned = _plan_model_call(job, settings=settings, timeout_seconds=timeout_seconds, handoff_path=handoff_path)
     if isinstance(planned, dict):
         return _finish_model_job(session, job=job, **planned)
     _event(session, str(job["id"]), str(job["project_id"]), "JOB_STARTED", {"intent": planned.intent.value})
@@ -1140,20 +1182,41 @@ def _execute_routed_model_job(settings: Any, job_id: str, *, session_factory: An
         ).scalar_one()
         _event(session, job_id, str(job["project_id"]), "JOB_STARTED", {"deferred": True})
     handoff_path = Path(str(handoff))
-    planned = _plan_model_call(job, settings=settings, timeout_seconds=int(job["timeout_seconds"]))
+    planned = _plan_model_call(job, settings=settings, timeout_seconds=int(job["timeout_seconds"]),
+                               handoff_path=handoff_path)
     try:
         outcome = planned if isinstance(planned, dict) else _call_model(
             planned, job=job, handoff_path=handoff_path, artifact_dir=handoff_path.parent
         )
     except StepStopped as stopped:  # a cancelled job keeps its state; one the stopping server ran is queued again
         with scope(settings) as session:
-            _release_fenced_claim(session, job, stopped.code)
+            release_claim(session, job, stopped.code)
         raise
+    try:
+        recorded, kept = _record_outcome(scope, settings, job, outcome, fence)
+    except DataError:  # the database refuses the text itself: the job ends with a code instead of staying RUNNING
+        recorded, kept = _record_outcome(scope, settings, job, _NOT_STORABLE, fence)
+    stdout_path = outcome.get("stdout_path")
+    if isinstance(stdout_path, Path) and not kept:
+        stdout_path.unlink(missing_ok=True)  # an unrecorded late result must not look like evidence later
+    if kept and isinstance(planned, _ModelCall):
+        device_jobs.answer_recorded(planned.provider)
+    return recorded
+
+
+_NOT_STORABLE: dict[str, Any] = {
+    "status": "FAILED", "error_code": "MODEL_RESULT_NOT_STORABLE", "validation_status": "FAILED",
+    "usage_metadata": {"measured_execution": None}, "result_summary": "The model's result cannot be stored."}
+
+
+def _record_outcome(scope: Any, settings: Any, job: Mapping[str, Any], outcome: Mapping[str, Any],
+                    fence: Callable[[Session], str | None] | None) -> tuple[dict[str, Any], bool]:
+    """Record the result in one short transaction. The second value says whether the output file was recorded."""
     stdout_path = outcome.get("stdout_path")
     with scope(settings) as session:
         lost = fence(session) if fence is not None else None
         if lost is not None:
-            recorded = _release_fenced_claim(session, job, lost)
+            recorded = release_claim(session, job, lost)
         else:
             recorded = _finish_model_job(session, job=job, require_running=True, **outcome)
         kept = isinstance(stdout_path, Path) and session.execute(
@@ -1161,14 +1224,12 @@ def _execute_routed_model_job(settings: Any, job_id: str, *, session_factory: An
                 "SELECT 1 FROM worker_job_artifacts WHERE job_id = CAST(:id AS uuid) "
                 "AND artifact_type = 'stdout' AND path = :path"
             ),
-            {"id": job_id, "path": stdout_path.as_posix()},
+            {"id": str(job["id"]), "path": stdout_path.as_posix()},
         ).first() is not None
-    if isinstance(stdout_path, Path) and not kept:
-        stdout_path.unlink(missing_ok=True)  # an unrecorded late result must not look like evidence later
-    return recorded
+    return recorded, kept
 
 
-def _release_fenced_claim(session: Session, job: Mapping[str, Any], code: str) -> dict[str, Any]:
+def release_claim(session: Session, job: Mapping[str, Any], code: str) -> dict[str, Any]:
     """Hand a job this caller claimed back to ROUTED without a result (OP-004); a job in any other state is left."""
     job_id = str(job["id"])
     released = session.execute(

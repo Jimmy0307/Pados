@@ -36,7 +36,15 @@ from pados.work_kinds.contract import (
     WorkKind,
 )
 from pados.work_kinds.tables import TABLE_INPUTS, Table, check_table, number_rule, read_table
-from pados.work_kinds.writing import LANGUAGE, csv_file, json_file, markdown_table, plain, source_line
+from pados.work_kinds.writing import (
+    LANGUAGE,
+    csv_file,
+    input_notes,
+    json_file,
+    markdown_table,
+    plain,
+    source_line,
+)
 
 COLUMNS_MAX, CHARTS_MAX, LISTED, VALUES_MAX, VALUE_CHARS = 200, 12, 10, 1000, 200
 _CHARTS = tuple(f"chart-{number:02d}.svg" for number in range(1, CHARTS_MAX + 1))
@@ -48,9 +56,10 @@ _TEXT: Mapping[str, Mapping[str, Any]] = {
         "texts": "文字欄", "text_head": ("欄", "個數", "缺值", "不同值", "最常見", "次數"), "none": "沒有。",
         "notes": "請注意", "mixed": "「{name}」有 {count} 個數值，但也有不是數值的儲存格（第一個在 {cell}），因此當作文字處理，沒有計算平均等數值。",
         "like": "「{name}」有 {count} 個儲存格看起來像數字，但當作文字：{why}（第一個在 {cell}）。",
-        "why": {"COMMA": "以逗號作為小數點", "LARGE": "超過 10 的 15 次方，無法精確計算", "ZERO": "以 0 開頭，像是編號", "WIDE": "使用全形或其他文字的數字"},
+        "why": {"COMMA": "以逗號作為小數點", "LARGE": "超過 10 的 15 次方，無法精確計算", "ZERO": "以 0 開頭，像是編號", "WIDE": "使用全形或其他文字的數字",
+                "SIGN": "數字旁有其他符號，例如 $、% 或 '", "LENGTH": "時間長度，以「時:分:秒」顯示"},
         "counters": "「{name}」只是逐列加一的編號，因此沒有計算相關係數，也沒有圖表。", "cut": "「{name}」有超過 {max} 個字元的值；frequencies.csv 只列出前 {max} 個字元。",
-        "empty": "「{name}」沒有任何值。", "dates": "「{name}」有 {count} 個 Excel 日期，以「年-月-日」顯示並當作文字計數。",
+        "empty": "「{name}」沒有任何值。", "dates": "「{name}」有 {count} 個 Excel 日期或時間，以「年-月-日」與「時:分:秒」顯示並當作文字計數。",
         "charts_left": "圖表只包含前 {max} 個適合的欄；另有 {left} 欄沒有圖表。", "values_left": "「{name}」有 {count} 種值，frequencies.csv 只列出最常見的 {max} 種。",
         "correlated_left": "相關係數只計算前 {max} 個適合的數值欄；另有 {left} 欄未計算。",
         "frequency": "次數", "value": "值", "times": "次數", "share": "比例", "more": "（另有 {n} 種值，見 frequencies.csv）",
@@ -72,11 +81,12 @@ _TEXT: Mapping[str, Mapping[str, Any]] = {
                  "text, without a mean or other numbers.",
         "like": "\"{name}\" has {count} cells that look like numbers but were read as text: {why} (the first is {cell}).",
         "why": {"COMMA": "a decimal comma", "LARGE": "above 10 to the power 15, too large to compute exactly",
-                "ZERO": "a leading zero, as in a code", "WIDE": "full-width or other digits"},
+                "ZERO": "a leading zero, as in a code", "WIDE": "full-width or other digits",
+                "SIGN": "a sign beside the digits, such as $, % or '", "LENGTH": "a length of time, shown as hours:minutes:seconds"},
         "counters": "\"{name}\" only numbers the rows, so it has no correlation and no chart.",
         "cut": "\"{name}\" has values longer than {max} characters; frequencies.csv lists the first {max} characters of them.",
         "empty": "\"{name}\" has no value at all.", "dates": "\"{name}\" has {count} Excel "
-        "dates. They are shown as year-month-day and counted as text.",
+        "dates or times. They are shown as year-month-day and hours:minutes:seconds and counted as text.",
         "charts_left": "Charts cover the first {max} suitable columns; {left} more have no chart.",
         "values_left": "\"{name}\" has {count} different values; frequencies.csv lists the {max} most common.",
         "correlated_left": "Correlation covers the first {max} suitable columns; {left} more are not included.",
@@ -241,7 +251,8 @@ def _report(title: str, table: Table, columns: Sequence[ColumnSummary], pairs: S
         names = [item.name for item in columns if charts.worth_a_chart(item)]
         lines += [f"## {text['charts']}", "",
                   *(f"- `{file}`: {plain(name)}" for file, name in zip(pictures, names, strict=False)), ""]
-    lines += [f"## {text['method']}", "", text["how"], "", number_rule(table.marks, language), "", f"- {text['input']}: {source_line(table.source, language)}", ""]
+    lines += [f"## {text['method']}", "", text["how"], "", number_rule(table.marks, language), "", f"- {text['input']}: {source_line(table.source, language)}",
+              *(f"- {plain(note)}" for note in input_notes(table.source, language)), ""]
     return "\n".join(lines).encode("utf-8")
 
 
@@ -277,7 +288,7 @@ def summarize(given: ToolInput) -> ToolResult:
 
 WORK_KINDS = (
     WorkKind(
-        "DATA_SUMMARY", "2", Label("資料摘要與圖表", "Data summary with charts"),
+        "DATA_SUMMARY", "4", Label("資料摘要與圖表", "Data summary with charts"),
         Label("計算一個表格中每一欄的個數、缺值、平均、中位數、四分位數與次數，可依一欄分組，並附上簡單圖表。",
               "Counts, missing values, mean, median, quartiles and frequencies for every column of one table, grouped by a "
               "column if you like, with simple charts."), Runs.TOOL,

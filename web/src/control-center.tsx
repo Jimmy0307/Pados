@@ -19,7 +19,7 @@ const MAIN_ID = "main";
 /** Where a new person starts: the page an installation opens on, and the projects. */
 const FIRST_STEPS_PAGES: ReadonlySet<Page> = new Set<Page>([HOME_PAGE, "product"]);
 /** Pages about one project: the navigation opens them on the project that was open last. */
-const PROJECT_PAGES: ReadonlySet<Page> = new Set<Page>(["goals", "knowledge", "workmap", "workloop", "board", "timeline", "memory", "obsidian"]);
+const PROJECT_PAGES: ReadonlySet<Page> = new Set<Page>(["goals", "chat", "knowledge", "workmap", "workloop", "board", "timeline", "memory", "obsidian"]);
 
 /** The control token is held in memory only (never in browser storage) and only sent to /control; a session replaces it. */
 function useControlAuth(identity: Identity): { auth: ControlAuth; controlValue: string; setControlValue: (value: string) => void } {

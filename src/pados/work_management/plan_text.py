@@ -76,14 +76,15 @@ def _fixed(step: Mapping[str, Any]) -> str:
     return "".join(f" (commit {command['commit']})" for command in commands if command.get("commit"))
 
 
-def summary(goal: GoalLineage, steps: Sequence[Mapping[str, Any]], digest: str) -> str:
+def summary(goal: GoalLineage, steps: Sequence[Mapping[str, Any]], digest: str, devices: str = "") -> str:
+    """``devices``: the lines of the approval that name other computers. They stay the last ones and are never cut."""
     lines = [f"{step['sequence']}. [{step['work_kind']}] {step['title']}{_fixed(step)}" for step in steps]
     listed: list[str] = []
     for line in lines:
-        if sum(len(one) + 1 for one in listed) + len(line) > SUMMARY_STEPS_MAX:
+        if sum(len(one) + 1 for one in listed) + len(line) > SUMMARY_STEPS_MAX - len(devices):
             listed.append(f"... and {len(lines) - len(listed)} more steps; read the complete plan on the goal page or under Decisions")
             break
         listed.append(line)
     shown = "\n".join(listed)
     return (f"{title(goal)}\n{shown}\nEvery step only reads; a failed step runs at most once more.\n"
-            f"plan sha256 {digest}")
+            f"plan sha256 {digest}{devices}")

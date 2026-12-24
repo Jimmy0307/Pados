@@ -11,6 +11,7 @@ import hashlib
 import json
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -18,14 +19,21 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from pados.enterprise.classification import parse_classification
+from pados.logging_config import get_logger
+from pados.pictures.contract import Picture
+from pados.pictures.cost import estimate_pictures
 from pados.project_knowledge.service import KnowledgeService
 from pados.work_kinds import inputs, kept_plan
+from pados.work_kinds.pictures import ProjectPictures, discard, of_job
 from pados.work_kinds.project_checks import registered_checks
 from pados.work_kinds.registry import kind_of_command
 from pados.work_kinds.runner import OUTPUTS
+from pados.worker.prompt import ModelWindow
 
+_LOG = get_logger("pados.worker.step_inputs")
 OUTPUT_PREFIX = "output:"
 MANIFEST = "output_manifest.json"
+MIN_TEXT_TOKENS = 1_000  # beside pictures, for the objective and the request
 
 
 @contextmanager
@@ -45,7 +53,7 @@ def _register(session: Session, job: Mapping[str, Any], artifact_type: str, path
          "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
 
 
-def _kept_work(session: Session, request_id: str) -> inputs.KeptWork:
+def kept_work(session: Session, request_id: str) -> inputs.KeptWork:
     """Reads the work of a plan that is kept with its goal, for the request that names it."""
     def _read(named: Mapping[str, Any]) -> Mapping[str, Any]:
         row = session.execute(text(
@@ -64,15 +72,40 @@ def prepare_inputs(session: Session, settings: Any, *, job: Mapping[str, Any], b
                    folder: Path) -> None:
     if sequence is None:
         return
-    level = session.execute(text("SELECT classification FROM projects WHERE id = CAST(:id AS uuid)"),
-                            {"id": str(job["project_id"])}).scalar_one()
+    level, root = session.execute(text("SELECT classification, root_path FROM projects WHERE id = CAST(:id AS uuid)"),
+                                  {"id": str(job["project_id"])}).one()
     with knowledge_reader(settings) as reader:
         path = inputs.write_job_inputs(folder, body, sequence, project_id=str(job["project_id"]),
                                        level=parse_classification(level), reader=lambda: reader,
-                                       kept=_kept_work(session, str(job["request_id"])),
-                                       checks=lambda: registered_checks(settings))
+                                       kept=kept_work(session, str(job["request_id"])),
+                                       checks=lambda: registered_checks(settings),
+                                       pictures=lambda: ProjectPictures(settings, str(job["project_id"]),
+                                                                        Path(str(root)), reader))
     if path is not None:
         _register(session, job, "inputs", path)
+
+
+def step_pictures(handoff_path: Path) -> tuple[Picture, ...]:
+    """The pictures of the step whose handoff this is, each checked against its digest."""
+    return of_job(handoff_path.parent / inputs.INPUTS_FILE)
+
+
+def forget_pictures(session: Session, job_id: str) -> None:
+    """A job that ended needs its copies no more. Its record of inputs keeps their paths and digests."""
+    path = session.execute(text("SELECT path FROM worker_job_artifacts WHERE job_id = CAST(:id AS uuid) "
+                                "AND artifact_type = 'inputs' ORDER BY created_at LIMIT 1"), {"id": job_id}).scalar()
+    if path is not None and not discard(Path(str(path))):
+        _LOG.warning("worker.pictures_not_removed", job_id=job_id)
+
+
+def room_beside(window: ModelWindow, pictures: tuple[Picture, ...]) -> ModelWindow:
+    """What is left of the window for text once the pictures are in it."""
+    if not pictures:
+        return window
+    left = replace(window, context_tokens=window.context_tokens - estimate_pictures(pictures))
+    if left.input_tokens < MIN_TEXT_TOKENS:
+        raise inputs.InputRefused("WORK_PICTURES_DO_NOT_FIT")
+    return left
 
 
 def _reported(evidence: str) -> list[dict[str, Any]]:

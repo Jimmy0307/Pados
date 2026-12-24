@@ -15,7 +15,7 @@ from pados.packs.algorithms.contracts import DATASET_SCHEMA, AlgorithmError, Dat
 from pados.packs.algorithms.registry import AlgorithmSpec
 from pados.work_kinds.contract import ToolRefused
 from pados.work_kinds.tables import Table, number_rule
-from pados.work_kinds.writing import json_file, markdown_table, plain, source_line
+from pados.work_kinds.writing import input_notes, json_file, markdown_table, plain, source_line
 
 RESULT_SCHEMA = "pados.decision-report.v1"
 SHOWN = 4  # decimals in the report; the JSON file has all of them
@@ -133,5 +133,6 @@ def report(title: str, spec: AlgorithmSpec, table: Table, data: Dataset, languag
         f"- {'文獻' if zh else 'Reference'}: {reference}",
         f"- {'數字的讀法' if zh else 'How numbers are read'}: {number_rule(table.marks, language)}",
         f"- {'輸入' if zh else 'Input'}: {source_line(table.source, language)}",
+        *(f"- {note}" for note in input_notes(table.source, language)),
         f"- {'計算所用數值的 SHA-256' if zh else 'SHA-256 of the values used'}: `{dataset_hash(data)}`", ""]
     return "\n".join(lines).encode("utf-8")

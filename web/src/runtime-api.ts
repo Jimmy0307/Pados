@@ -3,6 +3,7 @@
 import type { Basis } from "./chat-api";
 import { controlRequest } from "./control-actions";
 import type { ControlAuth } from "./control-auth";
+import type { Sight } from "./pictures-api";
 import type { ProviderModel, RegistrationRow } from "./providers-api";
 
 type Fetcher = typeof fetch | undefined;
@@ -10,7 +11,7 @@ const id = (value: string) => encodeURIComponent(value);
 
 export type ModelStep = "MEASURE" | "REGISTER" | "AUTHORIZE" | "READY" | "BLOCKED";
 export type ModelRow = ProviderModel & {
-  provider_id: string; provider_kind: string; provider_name: string; identity: string; checked_at: string | null;
+  provider_id: string; provider_kind: string; provider_name: string; identity: string; checked_at: string | null; pictures?: Sight;
   next: { step: ModelStep; command: string | null; code: string | null };
 };
 export type RuntimeStatus = { managed: boolean; state: "RUNNING" | "STARTING" | "STOPPED" | null; started_at: number | null; model: string | null };

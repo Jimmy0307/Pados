@@ -9,6 +9,7 @@ reported as interrupted later, when it can be tried again.
 from __future__ import annotations
 
 import threading
+import time
 from collections import deque
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
@@ -74,6 +75,36 @@ class WorkerPool:
             self._waiting.clear()
             self._change.notify_all()
         return dropped
+
+
+class Heartbeat:
+    """Calls ``beat`` again and again while it returns true. ``ensure`` starts it, once, when there is work."""
+
+    def __init__(self, beat: Callable[[], bool], name: str) -> None:
+        self._beat, self._name = beat, name
+        self._lock = threading.Lock()
+        self._running, self._asked = False, False
+
+    def ensure(self, seconds: float) -> None:
+        with self._lock:
+            self._asked = True  # also seen by a thread that is just about to end
+            if self._running:
+                return
+            self._running = True
+        threading.Thread(target=self._work, args=(seconds,), name=self._name, daemon=True).start()
+
+    def _work(self, seconds: float) -> None:
+        while True:
+            time.sleep(seconds)
+            try:
+                going_on = self._beat()
+            except Exception as exc:  # noqa: BLE001 - the database may be back at the next beat
+                _LOG.warning("knowledge.heartbeat_missed", error_type=type(exc).__name__)
+                continue
+            with self._lock:
+                self._running, self._asked = going_on or self._asked, False
+                if not self._running:
+                    return
 
 
 def knowledge_lifespan(inner: Lifespan | None) -> Lifespan:

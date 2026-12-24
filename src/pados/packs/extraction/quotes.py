@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 from pados.packs.extraction.matching import whole
-from pados.packs.extraction.places import import_notes, place
+from pados.packs.extraction.places import place
 from pados.work_kinds.contract import (
     Document,
     FieldKind,
@@ -28,7 +28,14 @@ from pados.work_kinds.contract import (
     ToolResult,
     WorkKind,
 )
-from pados.work_kinds.writing import LANGUAGE, csv_file, json_file, markdown_table, plain
+from pados.work_kinds.writing import (
+    LANGUAGE,
+    csv_file,
+    json_file,
+    markdown_table,
+    plain,
+    warning_notes,
+)
 
 TERMS_MAX, QUOTES_MAX, QUOTE_CHARS = 20, 500, 400
 _WORDS = {
@@ -94,7 +101,7 @@ def _report(title: str, terms: Sequence[str], documents: Sequence[Document], quo
     counts = [(term, sum(quote.term == term for quote in quotes), sum(quote.times for quote in quotes if quote.term == term))
               for term in terms]
     language = "en" if words is _WORDS["en"] else "zh"
-    notes = [f"- [{number}] {plain(note)}" for number, item in enumerate(documents, start=1) for note in import_notes(item, language)]
+    notes = [f"- [{number}] {plain(note)}" for number, item in enumerate(documents, start=1) for note in warning_notes(item.warnings, language)]
     lines = [f"# {words['title']}: {plain(title)}", "", words["method"], "",
              *markdown_table(words["head"], counts), f"## {words['sources']}", "",
              *markdown_table(words["source_head"], [(number, item.title, item.version, item.sha256)
@@ -136,7 +143,7 @@ def quote_report(given: ToolInput) -> ToolResult:
 
 
 QUOTE_REPORT = WorkKind(
-    "QUOTE_REPORT", "3", Label("從文件找出引文", "Find quotes in documents"),
+    "QUOTE_REPORT", "4", Label("從文件找出引文", "Find quotes in documents"),
     Label("列出所選文件中含有指定詞語的每一處原文，附上位置與雜湊值。只找相同的字，不判斷意思；有詞語找不到時，結果會標示為不完整。",
           "Lists every place where the chosen documents contain your words: the exact text, where it is, and its digest. It "
           "finds the same words, not the same meaning. When a word is not found, the result is marked as not complete."),

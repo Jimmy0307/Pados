@@ -30,11 +30,11 @@ from pados.project_knowledge.errors import KnowledgeError
 from pados.schedules import store
 from pados.schedules.rules import due_now
 from pados.work_kinds import inputs, registry
-from pados.work_kinds.contract import FieldKind, Runs
+from pados.work_kinds.contract import FieldKind
 from pados.work_kinds.inputs import InputRefused
 from pados.work_management import request_runs
 from pados.work_management.common import ARCHIVED_PROJECT, require_live_project, rows
-from pados.work_management.http import model_ready
+from pados.work_management.http import models_ready
 from pados.work_management.request_routes import input_binder
 
 _LOG = get_logger("pados.schedules")
@@ -70,7 +70,7 @@ class Ready:
     """What a request needs from elsewhere, read before the schedule is locked. ``away``: what is missing just now."""
 
     scope_version: int | None
-    model: bool
+    model: bool | frozenset[str]
     away: str | None
 
 
@@ -220,10 +220,9 @@ class Firing:
     def _ready(self, found: Mapping[str, Any]) -> Ready:
         kind = registry.work_kind(str(found["work_kind"]))
         version = scope_authority.read_current_scope_version(self.settings, str(found["project_id"]))
-        local = kind is not None and kind.runs is Runs.LOCAL_MODEL
-        model = local and model_ready(self.settings, str(found["project_id"]))
+        model = models_ready(self.settings, str(found["project_id"]), [str(found["work_kind"])]) or False
         away = "TASK_ENVELOPE_SCOPE_VERSION_UNAVAILABLE" if version is None else (
-            "LOCAL_MODEL_NOT_READY" if local and not model else None)
+            registry.model_refusal(kind, model) if kind is not None else None)
         return Ready(version, model, away)
 
     @staticmethod
@@ -244,6 +243,7 @@ class Firing:
                     title=str(row["title"]), text=str(row["body"]), work_kind=str(row["work_kind"]),
                     inputs=_choice(row, version), idempotency_key=f"schedule:{row['id']}:{moment}"),
                     scope_version=ready.scope_version, model_ready=ready.model, bind=self._binder(row, version),
+                    settings=self.settings,
                     note=f"Asked by a schedule ({row['title']}). It starts by itself once you approve it.")
                 request_id = str(made["id"])
         except _CLOSED as exc:

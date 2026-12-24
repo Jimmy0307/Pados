@@ -16,6 +16,7 @@ from pados.compute_node.line_stream import BACKEND_TIMEOUT, CANCELLED, CancelTok
 from pados.compute_node.streaming import StreamRequest, StreamResult, stream_chat
 from pados.enterprise.key_store import ProviderKeyResolver
 from pados.operability.resilience import RetryPolicy, retry_call
+from pados.pictures.contract import Picture
 from pados.runtime_plane.capacity import demand_of
 from pados.runtime_plane.plan import CallPlan
 from pados.runtime_plane.reservations import Demand, ReservationBook, ReservationRefused
@@ -29,6 +30,7 @@ RETRY = RetryPolicy(max_attempts=2, base_delay_s=0.5, max_delay_s=2.0)
 _DOWN = (BACKEND_TIMEOUT, "ENDPOINT_FAILURE:", "BACKEND_HTTP_5")  # the runtime itself failed
 _RETRYABLE = ("ENDPOINT_FAILURE:", "BACKEND_HTTP_5")
 Messages = list[dict[str, str]]
+Pictures = tuple[Picture, ...]
 
 
 class CallFailed(Exception):
@@ -62,7 +64,7 @@ class _Watch:
         self.on_text(piece)
 
 
-def _request(plan: CallPlan, messages: Messages) -> StreamRequest:
+def _request(plan: CallPlan, messages: Messages, pictures: Pictures) -> StreamRequest:
     bound = plan.bound
     assert bound is not None and bound.selection is not None
     item, credential = plan.provider, None
@@ -73,8 +75,9 @@ def _request(plan: CallPlan, messages: Messages) -> StreamRequest:
     execution = bound.execution.model_copy(update={"max_output_tokens": plan.max_output_tokens})
     return StreamRequest(family=item.kind, endpoint=bound.endpoint, model=bound.runtime_ref, messages=messages,
                          execution=execution, timeout_seconds=float(bound.timeout_seconds), credential=credential,
-                         artifact_root=bound.selection.artifact_root, pinned_digest=bound.manifest_digest,
-                         declared_context=bound.selection.declared_context)
+                         artifact_root=bound.selection.artifact_root, projector=bound.selection.projector,
+                         pinned_digest=bound.manifest_digest,
+                         declared_context=bound.selection.declared_context, pictures=pictures)
 
 
 def _nothing() -> None:
@@ -104,9 +107,8 @@ def _attempt(request: StreamRequest, cancel: CancelToken, on_text: _Watch, on_se
     return result
 
 
-def _stream(plan: CallPlan, messages: Messages, cancel: CancelToken, on_text: _Watch,
-            on_sent: Callable[[], None], before_send: Callable[[], None]) -> StreamResult:
-    request = _request(plan, messages)
+def _stream(request: StreamRequest, cancel: CancelToken, on_text: _Watch, on_sent: Callable[[], None],
+            before_send: Callable[[], None]) -> StreamResult:
 
     def retryable(exc: BaseException) -> bool:
         return isinstance(exc, BackendError) and exc.code.startswith(_RETRYABLE) and not on_text.seen \
@@ -120,14 +122,14 @@ def _stream(plan: CallPlan, messages: Messages, cancel: CancelToken, on_text: _W
 
 
 def _gateway(plan: CallPlan, messages: Messages, on_text: _Watch, key: str, on_sent: Callable[[], None],
-             before_send: Callable[[], None], spending: SpendingGuard | None) -> StreamResult:
+             before_send: Callable[[], None], spending: SpendingGuard | None, pictures: Pictures) -> StreamResult:
     """The gateway adapter retries by its own contract, answers in one piece and cannot be stopped half way."""
     assert plan.gateway is not None
     if spending is None:  # a caller that forgot the limit must not be able to spend
         raise CallFailed(NO_SPENDING_CHECK)
     output = spending.run(plan.gateway, plan.provider.provider_id, plan.model, messages,
                           max_output=plan.max_output_tokens, classification=plan.classification, idempotency_key=key,
-                          on_sent=on_sent, before_send=before_send)
+                          on_sent=on_sent, before_send=before_send, pictures=pictures)
     on_text(output.content)
     usage = output.runtime.get("usage") or {}
     return StreamResult(output.content, "length" if output.runtime.get("truncated") else "stop",
@@ -148,7 +150,7 @@ def _demand(plan: CallPlan, purpose: str) -> Demand:
 def run_call(plan: CallPlan, messages: Messages, *, book: ReservationBook, cancel: CancelToken, purpose: str,
              call_id: str, on_start: Callable[[], None], on_text: Callable[[str], None],
              on_sent: Callable[[], None] = _nothing, before_send: Callable[[], None] = _nothing,
-             spending: SpendingGuard | None = None) -> CallResult:
+             spending: SpendingGuard | None = None, pictures: Pictures = ()) -> CallResult:
     """Make the call. ``on_start`` runs once the call has its place, ``on_sent`` whenever a request has left for the
     model: having a place is not a call yet. ``before_send`` may still refuse by raising ``CallFailed``.
     ``spending`` is required for a gateway. Raises ``CallFailed``."""
@@ -158,8 +160,9 @@ def run_call(plan: CallPlan, messages: Messages, *, book: ReservationBook, cance
         with book.reserve(_demand(plan, purpose), cancel):
             on_start()
             started = time.monotonic()
-            result = _stream(plan, messages, cancel, watch, on_sent, before_send) if plan.bound is not None \
-                else _gateway(plan, messages, watch, call_id, on_sent, before_send, spending)
+            result = _stream(_request(plan, messages, pictures), cancel, watch, on_sent, before_send) \
+                if plan.bound is not None \
+                else _gateway(plan, messages, watch, call_id, on_sent, before_send, spending, pictures)
             if cancel.reason == CANCELLED:
                 raise CallFailed(CANCELLED)
             ended = time.monotonic()

@@ -84,6 +84,7 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     ("POST", "/control/projects/{project_id}/goals/{goal_id}/links"): _STATE,
     ("POST", "/control/projects/{project_id}/goals/{goal_id}/links/remove"): _STATE,
     ("POST", "/control/projects/{project_id}/rename"): _STATE,
+    ("POST", "/control/project-order"): _STATE,  # names the order it was made from
     ("POST", "/control/projects/{project_id}/archive"): _STATE,
     ("POST", "/control/projects/{project_id}/restore"): _STATE,
     ("POST", "/control/projects/{project_id}/import/preview"): _NO_WRITE,
@@ -104,6 +105,7 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     ("POST", "/control/work-requests"): _KEY,
     # One request with its approval; asked again while that approval is open, or started again, it answers with what is there.
     ("POST", "/control/projects/{project_id}/work-requests"): _KEY,
+    ("POST", "/control/work-requests/{request_id}/dismiss"): _STATE,
     ("POST", "/control/work-requests/{request_id}/plan"): _STATE,
     ("POST", "/control/work-requests/{request_id}/start"): _STATE,
     # A research campaign and its steps (pados.research_campaigns); an edit names the revision it was made on.
@@ -175,6 +177,17 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     ("POST", "/identity/v1/logout"): _STATE,  # a revoked session stays revoked
     ("POST", "/identity/v1/actor/logout"): _STATE,  # an ended actor session stays ended
     ("POST", "/identity/v1/devices/{device_id}/revoke"): _STATE,  # a revoked device stays revoked
+    # Security keys (pados.acceptance_keys): a challenge is used once; a new key waits beside the others.
+    ("POST", "/identity/v1/keys/registration-options"): _NO_WRITE,
+    ("POST", "/identity/v1/keys"): _RECONCILE,
+    ("POST", "/identity/v1/keys/{key_id}/rename"): _STATE,
+    ("POST", "/identity/v1/keys/{key_id}/discard"): _STATE,  # only a key that waits; a discarded one is gone
+    ("POST", "/identity/v1/keys/{key_id}/change/challenge"): _NO_WRITE,
+    ("POST", "/identity/v1/keys/{key_id}/change"): _STATE,  # one assertion for one act on an active key
+    ("POST", "/identity/v1/keys/{key_id}/approval/challenge"): _NO_WRITE,
+    ("POST", "/identity/v1/keys/{key_id}/approval"): _STATE,  # one assertion, and only a waiting key becomes active
+    ("POST", "/identity/v1/results/{candidate_id}/challenge"): _RECONCILE,
+    ("POST", "/identity/v1/results/{candidate_id}/decision"): _STATE,  # one proof, one decision for each candidate
     # Phase 2 (design §4): an actor's work request, keyed as actor:<actor_id>:<key> on the control creation path.
     ("POST", "/identity/v1/projects/{project_id}/work-requests"): _KEY,
     # AI providers (pados.providers.routes). Setup writes carry the setup revision: a stale revision is a conflict and a
@@ -185,6 +198,11 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     # Probes only (health, discovery, an optional fixed PUBLIC probe prompt); it changes no state and appends only
     # content-free attempt receipts, so a repeat is safe.
     ("POST", "/control/providers/{provider_id}/diagnostics"): _NO_WRITE,
+    # Devices (pados.compute_node.routes). A check asks the device and replaces its last answer; taking an
+    # authorization back and choosing a rule end in the same state when repeated.
+    ("POST", "/control/devices/{node_id}/check"): _STATE,
+    ("POST", "/control/devices/{node_id}/revoke"): _STATE,
+    ("POST", "/control/devices/rule"): _STATE,
     # Project knowledge (pados.project_knowledge.routes).
     ("POST", "/control/projects/{project_id}/knowledge/documents/{document_id}/classification"): _STATE,
     ("POST", "/control/projects/{project_id}/knowledge/documents/{document_id}/metadata"): _STATE,  # replaces the whole set
@@ -199,6 +217,14 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     ("POST", "/control/projects/{project_id}/knowledge/relationships/{relationship_id}/reject"): _STATE,
     ("POST", "/control/projects/{project_id}/knowledge/relationships/{relationship_id}/delete"): _STATE,
     ("POST", "/control/projects/{project_id}/knowledge/search"): _NO_WRITE,
+    ("POST", "/control/projects/{project_id}/knowledge/folder/plan"): _NO_WRITE,
+    ("POST", "/control/projects/{project_id}/knowledge/folder/links"): _STATE,  # the same listing again finds nothing left to link
+    ("POST", "/control/projects/{project_id}/knowledge/originals"): _STATE,  # sets the choice, whatever it was
+    ("POST", "/control/projects/{project_id}/knowledge/originals/delete"): _STATE,
+    ("POST", "/control/projects/{project_id}/knowledge/documents/{document_id}/review"): _STATE,
+    ("POST", "/control/projects/{project_id}/knowledge/versions/cleanup"): _STATE,  # needs the fingerprint of the current preview
+    ("POST", "/control/projects/{project_id}/knowledge/unlinked/{document_id}/link"): _STATE,  # a linked document is not in the list any more
+    ("POST", "/control/projects/{project_id}/memory/index"): _STATE,  # fills missing vectors only
     ("DELETE", "/control/providers/{provider_id}"): _STATE,  # needs the setup revision; a repeat finds nothing to remove
     # A started server is recorded with its process identity: a second start or stop is refused.
     ("POST", "/control/providers/{provider_id}/start"): _STATE,
@@ -215,6 +241,14 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     ("POST", "/control/chat/conversations/{conversation_id}/cloud-approval"): _KEY,  # one approval, one call
     ("POST", "/control/chat/conversations/{conversation_id}/continue"): _KEY,
     ("POST", "/control/chat/conversations/{conversation_id}/summary"): _STATE,  # once; the same text again changes nothing
+    ("POST", "/control/chat/conversations/{conversation_id}/pictures"): _STATE,  # the same picture again is the same row
+    ("POST", "/control/chat/conversations/{conversation_id}/picture-files"): _STATE,
+    ("POST", "/control/chat/conversations/{conversation_id}/made-pictures"): _RECONCILE,  # each asks the model again
+    ("POST", "/control/chat/pictures/{picture_id}/discard"): _STATE,
+    ("POST", "/control/model-downloads/offer"): _NO_WRITE,  # asks the publisher
+    ("POST", "/control/model-downloads"): _STATE,  # one at a time; the same start continues the same download
+    ("POST", "/control/model-downloads/{download_id}/cancel"): _STATE,
+    ("POST", "/control/chat/picture-check"): _RECONCILE,  # each check asks the model again
     ("POST", "/control/chat/messages/{message_id}/cancel"): _STATE,
     ("POST", "/control/chat/messages/{message_id}/retry"): _KEY,
     # A limit is one value per gateway: the same limit again, or removing one that is gone, changes nothing.

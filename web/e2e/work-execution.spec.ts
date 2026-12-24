@@ -113,12 +113,11 @@ test("a request is opened from its project, approved and started; the page then 
   await expect(page.getByTestId("loop-status").locator("[data-code]")).toHaveAttribute("data-code", "COMPLETED", { timeout: 10_000 });
   await page.getByTestId("run-output").getByRole("button", { name: "檢視 8d-report.md" }).click();
   await expect(page.getByTestId("file-viewer").getByTestId("markdown-preview")).toContainText("D1 團隊");
-  await page.getByTestId("file-viewer").getByRole("button", { name: "關閉" }).click();
   await expect(page.getByTestId("run-memories")).toContainText("連結規則");
   const offer = page.getByTestId("memory-offer");  // a candidate with its evidence, and a way to the page that decides
   await expect(offer).toContainText(`task-loop:${loopId}`);
   await expect(offer.getByRole("link")).toHaveAttribute("href", `#/memory?project=${projectId}`);
-  await expect(offer.getByRole("button")).toHaveCount(0);
+  await expect(offer.getByRole("button")).toHaveCount(0);
 });
 
 test("a report with a table, a chart and an Office file of a run, on a phone", async ({ page }) => {

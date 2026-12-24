@@ -8,6 +8,8 @@ import { Command } from "./command-text";
 import { hasControlAuth, isOperatorAuth, type ControlAuth } from "./control-auth";
 import { hasMessage, useT } from "./i18n";
 import { ExclusivePanel } from "./exclusive-panel";
+import { ModelDownloads } from "./model-downloads";
+import { PictureFeatures } from "./picture-features";
 import { useLoad } from "./product-load";
 import { Disabled, Empty, Failed, Loading, Section } from "./product-ui";
 import { diagnoseProvider, listProviders, type RegistrationRow } from "./providers-api";
@@ -44,6 +46,8 @@ export function ModelsPage({ auth, onSessionLost }: Access): ReactElement {
     {models.data && !rows.length && <Empty messageKey="models.empty" />}
     {rows.map((row) => <ModelCard key={`${row.provider_id}${row.model}`} row={row} registrations={models.data?.authorizations.registrations ?? []} />)}
     {models.data && <Runtimes auth={auth} runtimes={models.data.runtimes} onChanged={models.reload} />}
+    <ModelDownloads auth={auth} onDone={() => void discover()} />
+    <PictureFeatures auth={auth} version={models.data} />
     <ExclusivePanel auth={auth} />
     <Workers auth={auth} />
   </>;
@@ -55,6 +59,7 @@ export function ModelCard({ row, registrations }: { row: ModelRow; registrations
   return <section className="control-card product-section" data-testid={`model-card-${row.model}`} aria-label={row.model}>
     <div className="control-row"><h2>{row.model}</h2><span className="control-muted">{row.provider_name} · {row.provider_kind}</span></div>
     <p><span className={`control-status control-status-${governanceTone(row.governance)}`}>{t(governanceKey(row.governance))}</span> <code>{shortDigest(row.digest)}</code></p>
+    {row.pictures && <p className="control-muted" data-testid="model-sight">{t(row.pictures.supported === null ? "picture.sight.unknown" : row.pictures.supported ? "picture.sight.yes" : "picture.sight.no")}{row.pictures.basis === "CHECK" && ` ${t("picture.sight.checked")}`}</p>}
     {row.identity === "OWNER_DECLARED" && <p className="provider-rule control-muted" data-testid="declared-identity">{t("models.identity.OWNER_DECLARED")}</p>}
     <div className="model-next" data-step={row.next.step}><strong>{t("models.next")}</strong><p>{t(`models.next.${row.next.step}`)}</p>
       {row.next.code && <p className="control-muted">{t(reasonKey(row.next.code))} <code>{row.next.code}</code></p>}

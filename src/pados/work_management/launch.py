@@ -25,6 +25,7 @@ from pados.work_kinds.contract import Runs, ToolRefused, WorkKind
 from pados.work_kinds.inputs import REGISTERED
 from pados.work_management.common import WorkRefused, rows
 from pados.work_protocol.models import TaskEnvelope
+from pados.worker import device_jobs
 from pados.worker.schemas import CapabilityId, WorkerType
 
 Step = Mapping[str, Any]
@@ -86,6 +87,9 @@ def input_lines(step: Step, *, complete: bool = False) -> list[str]:
     lines = inputs.summary(kind, values, complete=complete)
     if kind.runs is Runs.LOCAL_MODEL:
         lines += [f"The model reads only the beginning of: {title}" for title in inputs.left_out(values)]
+    if kind.kind_id == registry.DESCRIBE:
+        lines.append("No model is named here: when the step runs, PADOS takes a model on this computer that is authorized "
+                     "for this project and known to see pictures. The result names it.")
     return lines
 
 
@@ -109,6 +113,17 @@ def fixed(session: Session, project_id: str, steps: Sequence[Step]) -> list[dict
     return made
 
 
+def device_notice(session: Session, settings: Any, project_id: str, request_id: str, steps: Sequence[Step]) -> str:
+    """The end of the approval's summary: which other computers may get the text of a model step. Empty when none.
+    A step with pictures never leaves this computer; beside other model steps the text says so."""
+    asked = [kind.kind_id for step in steps if (kind := kind_of(step)).runs is Runs.LOCAL_MODEL]
+    seeing = [kind_id for kind_id in asked if inputs.shows_pictures(kind_id)]
+    if len(seeing) == len(asked):
+        return ""
+    found = device_jobs.notice(session, settings, project_id=project_id, request_id=request_id)
+    return f"\nSteps with pictures stay on this computer. For the other model steps:{found}" if found and seeing else found
+
+
 def bound_sequence(steps: Sequence[Step]) -> int | None:
     """The step that answers for the request's root goal: the last deterministic one. A model never does."""
     found = [int(step["sequence"]) for step in steps if kind_of(step).runs is not Runs.LOCAL_MODEL]
@@ -119,7 +134,7 @@ def _plan_step(step: Step, bound: int | None, root_goal_id: str) -> PlanStepCrea
     kind = kind_of(step)
     capability, worker = _authority(kind)
     model = kind.runs is Runs.LOCAL_MODEL
-    title = f"Summarize briefly, in the language of the text: {step['title']}" if model else str(step["title"])
+    title = f"{registry.MODEL_TASK[kind.kind_id]}: {step['title']}" if model else str(step["title"])
     return PlanStepCreate(
         sequence=step["sequence"], product_goal_id=root_goal_id if step["sequence"] == bound else None,
         title=title[:200], description=step["description"], required_capability=capability,
@@ -145,13 +160,18 @@ class Launch:
 
 
 def _one_run_at_a_time(session: Session, plan: Launch) -> None:
-    """A project has one unfinished loop (index ``ux_task_loops_one_mutable_per_project``); say so before the index does."""
+    """A project has one unfinished loop (index ``ux_task_loops_one_mutable_per_project``); say which, before the index refuses.
+
+    This is the only such check: a request, a goal, a schedule and a research step all start here. The project's row is
+    locked, so two starts at the same moment are answered one after the other.
+    """
     project = {"project": plan.project_id}
     rows(session, "SELECT id FROM projects WHERE id = CAST(:project AS uuid) FOR UPDATE", project)
-    if rows(session, "SELECT id FROM task_loops WHERE project_id = CAST(:project AS uuid) AND idempotency_key <> :key AND "
+    busy = rows(session, "SELECT id::text AS id FROM task_loops WHERE project_id = CAST(:project AS uuid) AND idempotency_key <> :key AND "
                      "status IN ('READY', 'RUNNING', 'VALIDATING', 'WAITING_HUMAN', 'PAUSED', 'FAILED_RECOVERABLE')",
-            {**project, "key": plan.key}):
-        raise WorkRefused("PROJECT_HAS_ACTIVE_RUN")
+                {**project, "key": plan.key})
+    if busy:
+        raise WorkRefused("PROJECT_HAS_ACTIVE_RUN", detail=str(busy[0]["id"]))
 
 
 def launch(session: Session, plan: Launch, settings: Any) -> str:

@@ -25,15 +25,20 @@ from pados.config import (
 )
 from pados.db import check_database, get_engine, session_scope
 from pados.db.relations import relation_visible
+from pados.acceptance_keys.cli import key_app
+from pados.remote.commands import remote_app
 from pados.identity.cli import device_app
 from pados.cli.abilities import abilities
 from pados.cli.connectivity import connectivity_app
-from pados.cli.work import goal_app, research_app, schedule_app
+from pados.cli.knowledge import knowledge_app
 from pados.cli.model import model_app
 from pados.cli.model_measure import model_measure as _model_measure  # noqa: F401 - adds commands to model_app
+from pados.cli.model_pull import model_pull as _model_pull  # noqa: F401 - adds a command to model_app
+from pados.cli.node import node_app
 from pados.cli.project_check import check_app
 from pados.cli.provider_key import provider_key_app
 from pados.cli.records import register_record_commands
+from pados.cli.work import goal_app, research_app, schedule_app
 from pados.lifecycle.retention import DataKind
 from pados.operations.record_cleanup import STORES, RecordStore
 from pados.cli.runtime import runtime_app
@@ -61,7 +66,6 @@ memory_app = typer.Typer(no_args_is_help=True)
 context_app = typer.Typer(no_args_is_help=True)
 worker_app = typer.Typer(no_args_is_help=True)
 loop_app = typer.Typer(no_args_is_help=True)
-node_app = typer.Typer(no_args_is_help=True, help="Local Compute Node (optional execution substrate).")
 storage_app = typer.Typer(no_args_is_help=True, help="Storage report, cleanup and cold storage. Nothing is deleted without a confirmed preview.")
 machine_app = typer.Typer(no_args_is_help=True, help="Machine connections (SSH key / ssh-agent / OS credential refs).")
 app.add_typer(memory_app, name="memory")
@@ -75,9 +79,12 @@ app.add_typer(storage_app, name="storage")
 app.add_typer(machine_app, name="machine")
 app.add_typer(connectivity_app, name="connectivity")
 app.add_typer(device_app, name="device")
+app.add_typer(key_app, name="key")
+app.add_typer(remote_app, name="remote")
 app.add_typer(exclusive_app, name="exclusive")
 app.add_typer(factory_app, name="factory")
 app.add_typer(model_app, name="model")
+app.add_typer(knowledge_app, name="knowledge")
 app.add_typer(runtime_app, name="runtime")
 app.add_typer(provider_key_app, name="provider-key")
 register_mcp_gateway(mcp_app)
@@ -892,12 +899,11 @@ def _replace_private_text(path: Path, text: str) -> None:
 
 @app.command()
 def serve() -> None:
-    """Run the PADOS API on the configured loopback address."""
-    import uvicorn
-
+    """Run the PADOS API on the configured loopback address, and on [::1] as well, where browsers look for localhost."""
     from pados.control.security import assert_localhost_binding, assert_unique_control_token
 
     from pados.identity.http import assert_session_transport
+    from pados.install.serve import run_on_loopback
     from pados.operability.log_settings import server_log
 
     settings = get_settings()
@@ -910,42 +916,7 @@ def serve() -> None:
     options: dict[str, bool] = ({"proxy_headers": False, "access_log": False}
                                 if settings.identity_sessions_enabled else {})
     with server_log("api", settings):
-        uvicorn.run("pados.api.app:app", host=settings.api_host, port=settings.api_port, log_level="info",
-                    **options)  # type: ignore[arg-type]
-
-
-@node_app.command("serve")
-def node_serve(
-    config: Annotated[Path, typer.Option("--config", help="Node config (pados.compute-node.config.v1).")],
-) -> None:
-    """Run this host as a Local Compute Node (loopback/private network only)."""
-    import uvicorn
-
-    from pados.compute_node.config import NodeConfig, validate_bind
-    from pados.compute_node.service import NodeRuntime, create_node_app
-    from pados.operability.log_settings import server_log
-
-    node_config = NodeConfig.model_validate(json.loads(config.read_text(encoding="utf-8")))
-    validate_bind(node_config)
-    runtime = NodeRuntime(node_config)
-    typer.echo(json.dumps({"node_id": runtime.identity.node_id, "endpoint": node_config.endpoint}))
-    with server_log("node", get_settings()):
-        uvicorn.run(create_node_app(runtime), host=node_config.bind_host, port=node_config.port, log_level="warning")
-
-
-@node_app.command("probe")
-def node_probe(json_output: Annotated[bool, typer.Option("--json")] = False) -> None:
-    """Probe registered nodes and persist evidence-derived state (PADOS_COMPUTE_NODES_CONFIG)."""
-    from pados.compute_node.status import compute_nodes_status
-
-    payload = compute_nodes_status(get_settings().compute_nodes_config, core_ready=False)
-    payload.pop("core", None)
-    if json_output:
-        typer.echo(json.dumps(payload, indent=2, sort_keys=True))
-    else:
-        for node in payload["nodes"]:
-            typer.echo(f"{node['node_id']} {node['state']} {','.join(node['reasons'][:2])}")
-        typer.echo(f"compute_nodes={payload['status']}")
+        run_on_loopback("pados.api.app:app", settings.api_host, settings.api_port, log_level="info", **options)
 
 
 @worker_app.command("list")
@@ -1056,6 +1027,9 @@ def loop_step(
         "--owner", help="Hold the loop's lease as this owner; refused while another owner holds it.")] = None,
     json_output: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
+    from pados.compute_node.targets import refresh_devices
+
+    refresh_devices(get_settings())  # before any transaction: a slow device must not hold a lock
     # A local-model call runs after the routing transaction commits (RC2 SEC-9).
     result = loop_service.run_step(
         get_settings(),

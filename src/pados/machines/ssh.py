@@ -238,7 +238,7 @@ class OpenSshProbe:
 
     def _run(self, argv: list[str]) -> subprocess.CompletedProcess[str] | None:
         try:
-            return self._runner(argv, shell=False, capture_output=True, text=True, check=False,
+            return self._runner(argv, shell=False, capture_output=True, text=True, errors="replace", check=False,
                                 stdin=subprocess.DEVNULL, timeout=self.timeout_seconds + 5, env=self._env())
         except (subprocess.TimeoutExpired, OSError):
             return None

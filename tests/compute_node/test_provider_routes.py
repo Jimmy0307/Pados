@@ -134,3 +134,21 @@ def test_chat_probes_are_rate_limited_with_a_closed_code(world: Any) -> None:
     still = client.post("/control/providers/sim-gw/diagnostics", headers=HEADERS, json={})
     assert still.status_code == 200
     assert len(still.json()["provider"]["recent_attempts"]) >= attempts  # the refused probe added no attempt
+
+
+def test_a_server_on_another_computer_is_refused_and_an_older_entry_says_that_nothing_can_call_it(world: Any, tmp_path: Path) -> None:
+    client, *_ = world
+
+    def put(address: str) -> Any:
+        revision = client.get("/control/providers", headers=HEADERS).json()["setup_revision"]
+        return client.put("/control/providers/box", headers=HEADERS, json={
+            "expected_revision": revision, "kind": "openai_compatible", "display_name": "box", "endpoint": address})
+
+    refused = put("http://192.168.1.20:1234")
+    assert (refused.status_code, refused.json()["detail"]) == (422, "PROVIDER_ENDPOINT_ON_ANOTHER_COMPUTER")
+    here = put("http://127.0.0.1:1234")
+    assert here.status_code == 200 and here.json()["provider"]["callable"] is True
+    setup = tmp_path / "local" / "providers.json"  # an entry that was saved before such an address was refused
+    setup.write_text(setup.read_text(encoding="utf-8").replace("127.0.0.1:1234", "192.168.1.20:1234"), encoding="utf-8")
+    (shown,) = [item for item in client.get("/control/providers", headers=HEADERS).json()["providers"] if item["provider_id"] == "box"]
+    assert shown["callable"] is False

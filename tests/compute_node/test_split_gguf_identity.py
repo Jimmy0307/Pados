@@ -52,6 +52,23 @@ def test_a_single_file_keeps_its_digest(tmp_path: Path) -> None:
     assert artifact.manifest_digest == manifest_digest_for(artifact.layer_digest, 104)
 
 
+def test_the_projector_belongs_to_the_identity(tmp_path: Path) -> None:
+    model, seeing = tmp_path / "one.gguf", tmp_path / "other-folder" / "mmproj.gguf"
+    model.write_bytes(b"GGUF" + b"x" * 100)
+    seeing.parent.mkdir()
+    seeing.write_bytes(b"GGUF first")
+    alone, first = (LocalArtifactIdentity(tmp_path, one).identify(str(model)) for one in (None, seeing))
+    assert alone is not None and first is not None and first.manifest_digest != alone.manifest_digest
+    assert first.layer_digest == alone.layer_digest and first.size_bytes == 104 + 10
+    seeing.write_bytes(b"GGUF second one")
+    swapped = LocalArtifactIdentity(tmp_path, seeing).identify(str(model))
+    assert swapped is not None and swapped.manifest_digest not in {alone.manifest_digest, first.manifest_digest}
+    seeing.unlink()
+    assert LocalArtifactIdentity(tmp_path, seeing).identify(str(model)) is None  # no doubt becomes an identity
+    with pytest.raises(ValueError, match="ABSOLUTE"):
+        LocalArtifactIdentity(tmp_path, "mmproj.gguf")
+
+
 def test_a_changed_part_changes_the_identity(tmp_path: Path) -> None:
     paths = write_split(tmp_path)
     identity = LocalArtifactIdentity(tmp_path)

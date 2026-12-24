@@ -6,9 +6,9 @@ after that, also while a run works. So the projects are read right before each c
 a push to GitHub. The strictest of the plan's level and the levels that are found decides. When the answer is no, or
 there is no answer, nothing is sent; the attempt does not count and the run can go on after a person changed that.
 
-A repository belongs to the project that is registered for its folder, else to the nearest one around it. Projects in
-folders inside it count too, because an agent may ask for any file, and so do those that a skill of the plan was enabled
-for. The run remembers all of them, so that one that was deleted is not taken for one that never was. Without a project the plan's own level stays: then the person
+Every project counts that is registered for the repository's folder, for one around it, or for one inside it, because an
+agent may ask for any file, and every one that a skill of the plan was enabled for. The run remembers all of them, so
+that one that was deleted is not taken for one that never was. Without a project the plan's own level stays: then the person
 who approved the plan answers for it. A clone or a worktree in another folder is not recognised.
 """
 from __future__ import annotations
@@ -86,31 +86,29 @@ def _folder(path: Path) -> _Folder:
     return _Folder(os.path.normcase(path), (found.st_dev, found.st_ino) if found.st_ino else None)
 
 
-def _up(path: str) -> list[_Folder]:
-    """The folder and all around it, the nearest first."""
+def _ways(path: str) -> list[list[_Folder]]:
+    """The folder and all around it, once as the path is written and once with every link followed. A folder that became a
+    link is still a part of what is around its name, because the commit has its files."""
     if not Path(path).is_absolute():
         return []
-    real = Path(os.path.realpath(path))
-    return [_folder(item) for item in (real, *real.parents)]
+    ways = {Path(os.path.abspath(path)): None, Path(os.path.realpath(path)): None}
+    return [[_folder(item) for item in (way, *way.parents)] for way in ways]
 
 
 def _concerned(plan: Plan, projects: Sequence[Project]) -> list[Project]:
-    """Projects whose material a run of this plan can send: of its folder (else the nearest around it), of folders inside
-    it, and those that its skills were enabled for."""
-    here = _up(plan.repository)
+    """Projects whose material a run of this plan can send: every one of its folder, around it or inside it, and those that
+    its skills were enabled for. A nearer project does not replace one around it: a page can register a new one, and that
+    must not take the stricter level away."""
+    here = _ways(plan.repository)
     if not here:
         raise FactoryError("REPOSITORY_PATH_NOT_ABSOLUTE")
-    around, inside = list[tuple[int, Project]](), list[Project]()
-    for project in projects:
-        up = _up(project.root)
-        steps = next((index for index, item in enumerate(here) if up and item.same(up[0])), None)
-        if steps is not None:
-            around.append((steps, project))
-        elif any(item.same(here[0]) for item in up):
-            inside.append(project)
-    nearest = min((steps for steps, _ in around), default=0)
     skilled = {item.project_id for item in plan.skills}
-    return [*(item for steps, item in around if steps == nearest), *inside, *(item for item in projects if item.project_id in skilled)]
+
+    def within(inner: Sequence[Sequence[_Folder]], outer: Sequence[Sequence[_Folder]]) -> bool:
+        return any(item.same(way[0]) for way in outer for chain in inner for item in chain)
+
+    return [item for item in projects
+            if item.project_id in skilled or within(here, place := _ways(item.root)) or within(place, here)]
 
 
 def current(plan: Plan, known: Mapping[str, str], projects: Sequence[Project]) -> tuple[DataClassification, dict[str, str]]:

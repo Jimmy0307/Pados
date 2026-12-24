@@ -19,7 +19,7 @@ export type ProviderSettings = {
   provider_id: string; kind: ProviderKind; display_name: string; enabled: boolean; endpoint: string | null;
   contract_path: string | null; timeout_seconds: number; context_window: number | null;
   capability_requirement: Requirement | null; project_ids: string[]; max_classification: Classification;
-  limits: { max_concurrent_calls: number; max_output_tokens: number }; auth_env: string | null; artifact_root?: string | null;
+  limits: { max_concurrent_calls: number; max_output_tokens: number }; auth_env: string | null; artifact_root?: string | null; projector?: string | null; image_model?: string | null;
   launch?: { model?: string } | null;
 };
 export type ProviderModel = {
@@ -36,6 +36,8 @@ export type Provider = {
   reachability: { state: ReachState; code: string | null; explanation: string | null; runtime_version?: string | null };
   models: ProviderModel[]; checks: ProviderCheck[]; checked_at: string | null; circuit: Circuit | null;
   recent_attempts: Attempt[];
+  /** false: the address is another computer, which no call goes to (an older server does not say). */
+  callable?: boolean;
   gateway?: { contract: string; code?: string; base_url?: string; auth_env?: string | null; auth_env_present?: boolean | null; contract_max_classification?: Classification; contract_execution_enabled?: boolean; idempotency_honoured?: boolean };
 };
 export type ProfileRow = { profile_id: string; runtime_family: string; artifact_ref: string; manifest_digest: string; model_ref: string; runtime_version: string; device_profile_id: string };

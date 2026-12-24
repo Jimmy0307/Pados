@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Collection, Sequence
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import Engine, text
+from sqlalchemy.orm import Session
 
 from pados.config import get_settings
 from pados.enterprise.classification import DataClassification
+from pados.project_knowledge import references
 from pados.project_knowledge.errors import KnowledgeError
 from pados.project_knowledge.service import ImportRequest, KnowledgeService
 from pados.project_knowledge.terms import tokens
@@ -46,6 +48,14 @@ class WordEmbedder:
 class DatabaseProjects:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
+        self.left: int | None = None
+
+    def storage_left(self, _project: UUID) -> int | None:
+        return self.left
+
+    def mentioned(self, project: UUID, names: Collection[str]) -> set[str]:
+        with Session(self._engine) as session:
+            return references.mentioned(session, project, names).found
 
     def level(self, project: UUID) -> DataClassification:
         with self._engine.connect() as connection:

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactElement } from "react";
 import { createRoot } from "react-dom/client";
-import { RemoteApiError, RemoteClient, describeRemoteFailure, deriveBanner, homeBaseUnreachable, unseen, type AttentionProjection, type ConnectivityProjection, type RemoteNodes, type RemoteNotification, type RemoteRun, type StepUpBinding, type WorkMapProjection } from "./remote-api";
+import { RemoteApiError, RemoteClient, answerLost, describeRemoteFailure, deriveBanner, homeBaseUnreachable, unseen, type AttentionProjection, type ConnectivityProjection, type RemoteNodes, type RemoteNotification, type RemoteRun, type RunAction, type StepUpBinding, type WorkMapProjection } from "./remote-api";
 import { LocaleContext, hasMessage, useT, type Locale, type MessageKey, type Translate } from "./i18n";
-import { message, say, type Message } from "./i18n/message";
+import { message, say } from "./i18n/message";
 import { LocaleSwitch, usePageLocale } from "./i18n/page-locale";
-import { ActionsSignInHint, ActionsView, AttentionView, ConnectivityBanner, LocalConsoleHint, REMOTE_VIEWS, TaskAssignmentView, WorkMapView, type RemoteView } from "./remote-console";
+import { ActionsSignInHint, ActionsView, AttentionView, ConnectivityBanner, LocalConsoleHint, REMOTE_VIEWS, TaskAssignmentView, type RemoteView } from "./remote-console";
+import { answered, failed, plain, settled, type Notice, type Unanswered } from "./remote-outcome";
+import { JobsView, ProjectsView, runTitle, WorkMapView } from "./remote-work";
 import { remoteInitialView } from "./page-links";
 import "./remote.css";
 import "./theme.css";
@@ -47,7 +49,11 @@ function RemoteApp({ locale, onLocale }: { locale: Locale; onLocale: (locale: Lo
   const [nodes, setNodes] = useState<RemoteNodes | undefined>();
   const [notifications, setNotifications] = useState<RemoteNotification[]>([]);
   const [seen, setSeen] = useState(readSeen);
-  const [notice, setNotice] = useState<Message | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [project, setProject] = useState("");
+  const [busy, setBusy] = useState(false);
+  // The last action whose answer did not arrive; the next answer of the Home Base says what became of it.
+  const unanswered = useRef<Unanswered | null>(null);
   const [selectedNode, setSelectedNode] = useState<string | null>(null);
   const [reachable, setReachable] = useState(true);
   const [browserOnline, setBrowserOnline] = useState(typeof navigator === "undefined" ? true : navigator.onLine);
@@ -56,7 +62,8 @@ function RemoteApp({ locale, onLocale }: { locale: Locale; onLocale: (locale: Lo
 
   // Reconnect = authenticate + fetch current authoritative projections.
   // Browser history is never used to reconstruct job state.
-  const refresh = useCallback(async () => {
+  // ``quiet``: the regular look for news, which leaves the messages on the page alone.
+  const refresh = useCallback(async (quiet = false) => {
     if (!client) return;
     try {
       const [nextAttention, nextWorkMap, nextNodes] = await Promise.all([
@@ -69,14 +76,17 @@ function RemoteApp({ locale, onLocale }: { locale: Locale; onLocale: (locale: Lo
       setConnectivity(await client.connectivity().catch(() => null));
       setNotifications(await client.notifications().catch(() => []));
       setReachable(true);
-      setNotice(null);
       setLastSync(new Date());
+      const lost = unanswered.current;
+      unanswered.current = null;
+      if (lost) setNotice(settled(lost, nextAttention, nextWorkMap));
+      else if (!quiet) setNotice(null);
     } catch (error) {
       if (homeBaseUnreachable(error)) {
         setReachable(false);  // OFFLINE / RECONNECTING, never an answer from the Home Base
       } else {
         setReachable(true);
-        setNotice(message((translate) => describeRemoteFailure(error, translate)));
+        setNotice({ done: false, text: message((translate) => describeRemoteFailure(error, translate)) });
       }
     }
   }, [client]);
@@ -91,9 +101,9 @@ function RemoteApp({ locale, onLocale }: { locale: Locale; onLocale: (locale: Lo
   }, [refresh]);
   useEffect(() => {
     if (!client) return;
-    // Connected: look for news once a minute while the page is visible, and leave the messages on the page alone.
+    // Connected: read the lists again once a minute while the page is visible, so a run is not shown in an old state.
     // Disconnected: try to get back sooner.
-    const news = () => { if (!document.hidden) void client.notifications().then(setNotifications).catch(() => undefined); };
+    const news = () => { if (!document.hidden) void refresh(true); };
     const timer = window.setInterval(() => (reachable ? news() : void refresh()), reachable ? 60_000 : 5000);
     return () => window.clearInterval(timer);
   }, [client, reachable, refresh]);
@@ -109,7 +119,7 @@ function RemoteApp({ locale, onLocale }: { locale: Locale; onLocale: (locale: Lo
     const data = new FormData(event.currentTarget);
     const remoteEndpoint = String(data.get("endpoint") || "");
     if (!endpointConfirmed) {
-      setNotice(say("remote.notice.confirmOrigin"));
+      setNotice(plain(say("remote.notice.confirmOrigin")));
       return;
     }
     try {
@@ -122,26 +132,42 @@ function RemoteApp({ locale, onLocale }: { locale: Locale; onLocale: (locale: Lo
       setClient(next);
       setNotice(null);
     } catch {
-      setNotice(say("remote.notice.endpointInvalid"));
+      setNotice(plain(say("remote.notice.endpointInvalid")));
     }
   }
 
-  async function act(label: MessageKey, run: () => Promise<{ outcome: string }>): Promise<{ outcome: string } | null> {
+  async function act(about: Unanswered, run: () => Promise<{ outcome: string }>): Promise<{ outcome: string } | null> {
     try {
       const result = await run();
       // Refresh first: a successful refresh clears notices, and the outcome must stay visible.
       await refresh();
-      setNotice(message((translate) => translate("remote.notice.outcome", { action: translate(label), outcome: result.outcome })));
+      setNotice(answered(about.label, result.outcome));
       return result;
     } catch (error) {
-      setNotice(message((translate) => translate("remote.notice.outcome", { action: translate(label), outcome: describeRemoteFailure(error, translate) })));
+      setNotice(failed(about.label, error));
+      if (answerLost(error)) {
+        unanswered.current = about;
+        await refresh();
+      }
       return null;
     }
   }
 
-  async function createTask(project: string, intent: string, priority: "LOW" | "NORMAL" | "HIGH", deadline?: string): Promise<boolean> {
+  async function createTask(target: string, intent: string, priority: "LOW" | "NORMAL" | "HIGH", deadline?: string): Promise<boolean> {
     if (!client) return false;
-    return (await act("remote.act.createTask", () => client.startTask(project, intent, priority, deadline))) !== null;
+    return (await act({ label: "remote.act.createTask", task: { project: target, words: intent } }, () => client.startTask(target, intent, priority, deadline))) !== null;
+  }
+
+  /** The Home Base decides again whether this actor may do it; the button is only what it offered. */
+  async function control(run: RemoteRun, action: RunAction): Promise<void> {
+    if (!client || busy) return;
+    if (action === "cancel" && !window.confirm(t("remote.notice.confirmCancel", { title: runTitle(run, t) }))) return;
+    setBusy(true);
+    try {
+      await act({ label: action === "cancel" ? "remote.act.cancel" : "remote.act.pause", run }, () => client.control(run, action));
+    } finally {
+      setBusy(false);
+    }
   }
 
   if (!client) {
@@ -156,7 +182,7 @@ function RemoteApp({ locale, onLocale }: { locale: Locale; onLocale: (locale: Lo
         <label>{t("remote.proof")}<input name="proof" type="password" autoComplete="current-password" required /></label>
         <button type="submit">{t("remote.connect")}</button>
       </form>
-      {notice && <p className="rc-notice" role="alert">{notice.render(t)}</p>}
+      {notice && <p className="rc-notice" role="alert">{notice.text.render(t)}</p>}
       <p className="rc-note">{t("remote.memoryOnly")}</p>
       {view === "actions" && <ActionsSignInHint />}
       <LocalConsoleHint />
@@ -164,15 +190,17 @@ function RemoteApp({ locale, onLocale }: { locale: Locale; onLocale: (locale: Lo
   }
 
   // Every decision runs a fresh WebAuthn step-up bound to the exact candidate the server presents.
-  const onDecide = (run: RemoteRun, decision: "approve" | "reject") => void act(decision === "approve" ? "remote.act.approve" : "remote.act.reject", () => client.decide(
+  const onDecide = (run: RemoteRun, decision: "approve" | "reject") => void act({ label: decision === "approve" ? "remote.act.approve" : "remote.act.reject", run }, () => client.decide(
     run, decision, undefined, (binding) => window.confirm(decisionText(binding, t))));
   const onEnroll = () => void (async () => {
     try {
       const descriptor = await client.presenceDescriptor("pados-remote-device");
-      setNotice(say("remote.notice.descriptor", { descriptor: JSON.stringify(descriptor) }));
+      const waiting = descriptor.key;  // the Home Base keeps the key; it counts after the confirmation at a terminal there
+      setNotice(plain(waiting?.confirm_command && waiting.check_code ? say("remote.notice.keyWaiting", { command: waiting.confirm_command, code: waiting.check_code })
+        : waiting?.check_code ? say("remote.notice.keyApproval", { code: waiting.check_code }) : say("remote.notice.descriptor", { descriptor: JSON.stringify(descriptor) })));
     } catch (error) {
-      setNotice(message((translate) => translate("remote.notice.outcome", { action: translate("remote.act.register"),
-        outcome: error instanceof RemoteApiError ? describeRemoteFailure(error, translate) : translate("remote.notice.webauthnUnavailable") })));
+      setNotice({ done: false, text: message((translate) => translate("remote.notice.outcome", { action: translate("remote.act.register"),
+        outcome: error instanceof RemoteApiError ? describeRemoteFailure(error, translate) : translate("remote.notice.webauthnUnavailable") })) });
     }
   })();
 
@@ -180,11 +208,13 @@ function RemoteApp({ locale, onLocale }: { locale: Locale; onLocale: (locale: Lo
     <header className="rc-header"><div><p className="rc-eyebrow">{t("remote.eyebrow")}</p><h1>PADOS</h1></div>
       <div className="rc-header-actions"><span className="rc-endpoint-label">{endpoint || t("remote.thisHost")}</span><LocaleSwitch locale={locale} onChange={onLocale} /><button type="button" onClick={() => void refresh()}>{t("remote.refresh")}</button></div></header>
     <ConnectivityBanner banner={deriveBanner({ browserOnline, reachable, connectivity }, t)} lastSync={lastSync?.toLocaleTimeString(locale)} />
-    {notice && <p className="rc-notice" role="status">{notice.render(t)}</p>}
+    {notice && <p className={notice.done ? "rc-notice" : "rc-notice rc-notice-open"} role="status">{notice.text.render(t)}</p>}
     {!reachable && <p className="rc-offline-message" role="alert">{t("remote.offline")}</p>}
     {attention && workMap && <>
       {view === "map" && <WorkMapView projection={workMap} selectedId={selectedNode} onSelect={setSelectedNode} nodes={nodes} />}
-      {view === "tasks" && <TaskAssignmentView tasks={workMap.tasks} projects={workMap.projects} onCreate={createTask} />}
+      {view === "tasks" && <TaskAssignmentView tasks={workMap.tasks} projects={workMap.projects} names={workMap.project_names} onCreate={createTask} />}
+      {view === "jobs" && <JobsView view={attention} onControl={(run, action) => void control(run, action)} busy={busy} offline={!reachable || !browserOnline} project={project} onProject={setProject} />}
+      {view === "projects" && <ProjectsView view={attention} projects={workMap.projects} onOpen={(id) => { setProject(id); openView("jobs"); }} />}
       {view === "attention" && <AttentionView view={attention} notifications={notifications} fresh={fresh} />}
       {view === "actions" && <ActionsView view={attention} onDecide={onDecide} onEnroll={onEnroll} />}
     </>}

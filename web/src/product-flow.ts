@@ -97,10 +97,10 @@ export function isDraftRun(plans: readonly PlanRow[] | null | undefined, planId:
   return steps.length > 0 && steps.every((step) => step.required_capability === SUMMARY_CAPABILITY);
 }
 
-export type CandidateRow = { candidate_id?: string; loop_id?: string; verification_status?: string; approval_status?: string | null; decision?: string | null };
+export type CandidateRow = { candidate_id?: string; loop_id?: string; candidate_digest?: string; verification_status?: string; approval_status?: string | null; decision?: string | null };
 export type CandidateState = "VERIFICATION_FAILED" | "WAITING_STEP_UP" | "ACCEPTED" | "REJECTED";
 
-/** ACCEPTED only when the backend recorded an APPROVE decision (made with the Remote WebAuthn step-up). */
+/** ACCEPTED only when the backend recorded an APPROVE decision (made with a WebAuthn step-up). */
 export function candidateState(row: CandidateRow | null | undefined): CandidateState | null {
   if (!row) return null;
   if (row.verification_status && row.verification_status !== "PASSED") return "VERIFICATION_FAILED";
@@ -110,12 +110,6 @@ export function candidateState(row: CandidateRow | null | undefined): CandidateS
 }
 
 export type StepUp = { remote_console?: string; presence_device?: string; presence_verifier?: string; approvers?: number };
-export type StepUpState = "remote_not_configured" | "no_presence_device" | "ready";
-
-export function stepUpState(stepUp: StepUp | null | undefined): StepUpState {
-  if (!stepUp || stepUp.remote_console !== "CONFIGURED") return "remote_not_configured";
-  return stepUp.presence_device === "ENROLLED" ? "ready" : "no_presence_device";
-}
 
 export type FailureView = { key: MessageKey; code: string; requestId: string; status: number };
 

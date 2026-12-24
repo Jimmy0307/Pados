@@ -29,7 +29,8 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 NUMBERS = {"0": 0, "7": 7, "-3": -3, "12.50": 12.5, "0.125": 0.125, "1.10": 1.1, "1E5": 100000, "2024": 2024, ".5": 0.5,
            "123456789012345": 123456789012345, "1,234,567": 1234567, "1,234.5": 1234.5}
 # What each means depends on the rest of the table, so a tool may only read it when the table settles it, else refuse.
-OPEN = {"1,234": 1234, "1.234": 1.234}
+OPEN = {"1,234": 1234, "1.234": 1.234, "1.234.567": None}
+SIGNS = {",": "COMMA", ";": "SEMICOLON", "\t": "TAB"}
 TEXTS = ["0,125", "3,5", "007", "00123", "x | B2: 77", "a\nb", "B2: 5", "A3:", "name: x", "a;b", "a,b", "a\tb", 'say "no"', "=1+1",
          "2026-12-24", "TRUE", "１２", "9" * 20, "|", " | ", "地區", "a | b\nC4: 9", "\u00adsoft", "12%", "-", "_x0041_"]
 
@@ -64,8 +65,8 @@ def sheet_cell(rng: random.Random) -> Truth:
         day = datetime.date(1901, 1, 1) + datetime.timedelta(days=rng.randrange(60_000))
         return Truth(str((day - datetime.date(1899, 12, 30)).days), day.isoformat(), None, "date")
     if way < 0.52:
-        flag = rng.choice("01")
-        return Truth(flag, "TRUE" if flag == "1" else "FALSE", None, "boolean")
+        flag = rng.choice(["0", "1", "false", "true"])
+        return Truth(flag, "TRUE" if flag in ("1", "true") else "FALSE", None, "boolean")
     if way < 0.55:
         return Truth("#DIV/0!", "#DIV/0!", None, "error")
     if way < 0.57:
@@ -195,14 +196,23 @@ def test_a_tool_gives_exactly_the_cells_or_refuses(way: str) -> None:
         header, rows = table_of(rng, sheet_cell if way == "xlsx" else text_cell)
         if way.startswith("pasted"):
             typed = as_csv(header, rows, way[-1], rng)
-            codes[attempt(lambda: read_table(given(**inputs.clean(kind("DATA_SUMMARY"), {"language": "en", "table": typed}))),
-                          check_table, header, rows)] += 1
+            chosen = {"separator": SIGNS[way[-1]]}
+
+            def pasted(**more: str) -> Table:
+                values = {"language": "en", "table": typed, **more}  # noqa: B023 - called in this round
+                return read_table(given(**inputs.clean(kind("DATA_SUMMARY"), values)))
+
+            codes[attempt(pasted, check_table, header, rows)] += 1
+            assert attempt(lambda: pasted(**chosen), check_table, header, rows) in ("", "TABLE_TOO_FEW_ROWS", "WORK_INPUT_INVALID")
             attempt(lambda: summary(table=typed), check_summary, header, rows)
         else:
             source = document("t.xlsx", as_xlsx(header, rows, rng)) if way == "xlsx" else document(
                 "t.csv", as_csv(header, rows, way, rng))
             codes[attempt(lambda: read_table(given("document", source)), check_table, header, rows)] += 1
             attempt(lambda: summary(source), check_summary, header, rows)
+            if way != "xlsx":  # with the separator that a person names nothing is left to guess
+                assert attempt(lambda: read_table(given("document", source, separator=SIGNS[way])), check_table, header,
+                               rows) in ("", "TABLE_TOO_FEW_ROWS")
     assert codes[""] > 120, codes  # the truth, most of the time; a reader that refuses everything is no reader
     assert set(codes) <= {"", "TABLE_FORMULA_NOT_SAVED", "TABLE_SEPARATOR_NOT_CERTAIN", "TABLE_TOO_FEW_ROWS",
                           "WORK_INPUT_INVALID"}  # the last: a pasted text with an invisible sign

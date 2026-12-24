@@ -190,6 +190,8 @@ def _git(*args: str) -> str:
         check=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=10,
     )
     if completed.returncode != 0:

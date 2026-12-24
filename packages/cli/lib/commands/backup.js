@@ -14,7 +14,7 @@ const BACKUP_SPEC = {
   booleans: ['encrypt', 'recovery-key', 'use-recovery-key', 'without-projects'],
   values: ['to', 'verify', 'change-passphrase', 'new-passphrase-file', ...KEY_VALUES],
 };
-const RESTORE_SPEC = { booleans: ['use-recovery-key'], values: ['from', 'suffix', 'files-to', ...KEY_VALUES] };
+const RESTORE_SPEC = { booleans: ['use-recovery-key', 'activate'], values: ['from', 'suffix', 'files-to', ...KEY_VALUES] };
 const TIMEOUT_MS = 4 * 3600 * 1000;
 
 function usage(cause) {
@@ -76,14 +76,26 @@ async function backup(ctx) {
   return 0;
 }
 
+function activationText(activation) {
+  if (activation === undefined) return '';
+  if (activation.status !== 'ACTIVATED') {
+    return `\nThe data is restored, but it is not in use (${activation.code}). Put the lines above into config/pados.env yourself.`;
+  }
+  const steps = activation.checklist.map((item, index) => `  ${index + 1}. ${item.text}${item.command ? ` [${item.command}]` : ''}`);
+  return `\nconfig/pados.env uses the restored data now. The file as it was: ${activation.previous_config}\nStill to do here:\n${steps.join('\n')}`;
+}
+
 async function restore(ctx) {
-  const { from, suffix, filesTo } = ctx.flags;
+  const { from, suffix, filesTo, activate } = ctx.flags;
   if (!from || !suffix || !filesTo) throw usage('Give --from PATH, --suffix NAME and --files-to DIR.');
-  const result = call(ctx, ['restore', '--from', path.resolve(from), '--suffix', suffix, '--files-to', path.resolve(filesTo)]);
+  const state = services.readState(ctx.home);
+  if (activate && state && services.isOwned(state)) throw new PadosError('SERVICES_RUNNING');
+  const result = call(ctx, ['restore', '--from', path.resolve(from), '--suffix', suffix, '--files-to', path.resolve(filesTo),
+    ...(activate ? ['--activate'] : [])]);
   write(ctx.json ? JSON.stringify(result, null, 2)
     : `Restored into ${Object.values(result.databases).join(', ')} and ${result.files_to}.\n`
-      + `${Object.entries(result.settings).map(([key, value]) => `  ${key}=${value}`).join('\n')}\n${result.next}`);
+      + `${Object.entries(result.settings).map(([key, value]) => `  ${key}=${value}`).join('\n')}\n${result.next}${activationText(result.activation)}`);
   return 0;
 }
 
-module.exports = { BACKUP_SPEC, RESTORE_SPEC, backup, restore, keyArguments };
+module.exports = { BACKUP_SPEC, RESTORE_SPEC, activationText, backup, restore, keyArguments };

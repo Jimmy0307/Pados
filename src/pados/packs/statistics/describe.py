@@ -77,6 +77,12 @@ def quantile(ordered: Sequence[Fraction], part: Fraction) -> Fraction:
     return ordered[low] + (ordered[high] - ordered[low]) * (place - low)
 
 
+def root(value: Fraction) -> float:
+    """The square root, also of a value too small or too large for a double."""
+    half = (value.numerator.bit_length() - value.denominator.bit_length()) // 2
+    return math.ldexp(math.sqrt(value / Fraction(4) ** half), half)
+
+
 def numbers(values: Sequence[Fraction]) -> Numbers | None:
     if not values:
         return None
@@ -85,7 +91,7 @@ def numbers(values: Sequence[Fraction]) -> Numbers | None:
     spread = sum(((value - mean) ** 2 for value in ordered), Fraction(0))
     return Numbers(count, ordered[0], quantile(ordered, Fraction(1, 4)), quantile(ordered, Fraction(1, 2)),
                    quantile(ordered, Fraction(3, 4)), ordered[-1], mean,
-                   math.sqrt(spread / (count - 1)) if count > 1 else None)
+                   root(spread / (count - 1)) if count > 1 else None)
 
 
 def column_name(table: Table, index: int) -> str:
@@ -126,12 +132,20 @@ def comparable(columns: Sequence[ColumnSummary]) -> list[ColumnSummary]:
             and not counts_rows(item.values)]
 
 
-def pearson(first: Sequence[float], second: Sequence[float]) -> float | None:
-    count = len(first)
-    left, right = math.fsum(first) / count, math.fsum(second) / count
-    a, b = [value - left for value in first], [value - right for value in second]
-    size = math.sqrt(math.fsum(value * value for value in a)) * math.sqrt(math.fsum(value * value for value in b))
-    return None if not size else max(-1.0, min(1.0, math.fsum(x * y for x, y in zip(a, b, strict=True)) / size))
+def _centred(values: Sequence[Fraction]) -> list[int]:
+    """Whole numbers in proportion to the distances from the mean: far from zero a double would lose exactly these."""
+    scale = math.lcm(*(value.denominator for value in values))
+    whole = [value.numerator * (scale // value.denominator) for value in values]
+    total = sum(whole)
+    return [len(whole) * value - total for value in whole]
+
+
+def pearson(first: Sequence[Fraction], second: Sequence[Fraction]) -> float | None:
+    """Exact up to the last step."""
+    a, b = _centred(first), _centred(second)
+    size = sum(value * value for value in a) * sum(value * value for value in b)
+    both = sum(x * y for x, y in zip(a, b, strict=True))
+    return None if not size else max(-1.0, min(1.0, math.copysign(root(Fraction(both * both, size)), both)))
 
 
 def correlations(columns: Sequence[ColumnSummary]) -> list[Correlation]:
@@ -139,7 +153,7 @@ def correlations(columns: Sequence[ColumnSummary]) -> list[Correlation]:
     usable = comparable(columns)[:CORRELATED_MAX]
     for number, first in enumerate(usable):
         for second in usable[number + 1:]:
-            pairs = [(float(x), float(y)) for x, y in zip(first.values, second.values, strict=True)
+            pairs = [(x, y) for x, y in zip(first.values, second.values, strict=True)
                      if x is not None and y is not None]
             enough = len(pairs) >= PAIRS_MIN and min(len({x for x, _ in pairs}), len({y for _, y in pairs})) >= DIFFERENT_MIN
             r = pearson([x for x, _ in pairs], [y for _, y in pairs]) if enough else None

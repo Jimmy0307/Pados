@@ -41,7 +41,7 @@ from typing import Any
 
 import httpx
 
-from pados.compute_node.backends import BackendError, BackendOutput, DiscoveredModel, _messages
+from pados.compute_node.backends import BackendError, BackendOutput, DiscoveredModel, _messages, pictures_of
 from pados.compute_node.circuit import CircuitBreaker, circuit_for
 from pados.compute_node.gateway_contract import (
     AuthScheme,
@@ -50,6 +50,7 @@ from pados.compute_node.gateway_contract import (
     fill_template,
     json_path_one,
     json_path_values,
+    placeholders,
 )
 from pados.compute_node.manifest import NodeCapability
 from pados.compute_node.receipts import canonical_hash
@@ -58,6 +59,8 @@ from pados.enterprise.key_store import ProviderKeyResolver
 from pados.enterprise.secrets import SecretResolver
 from pados.operability.errors import WriteOutcome
 from pados.operability.resilience import RetryPolicy, capped_timeout, retry_call
+from pados.pictures.cost import estimate_pictures
+from pados.pictures.wire import openai_messages
 from pados.resources.capability_profile import ExecutionConfig
 
 GATEWAY_KIND = "enterprise_gateway"
@@ -472,12 +475,15 @@ class GatewayBackend:
         refused = self.authorize(classification)
         if refused is not None:
             raise self._refusal("chat", refused, backend_model)
-        messages = _messages(item)
+        messages, pictures = _messages(item), pictures_of(item)
+        if pictures and "messages" not in placeholders(self.contract.chat.request_template):
+            raise BackendError("GATEWAY_CONTRACT_HAS_NO_PLACE_FOR_PICTURES")  # else it would be dropped in silence
         prompt = "\n".join(m["content"] for m in messages if m["role"] != "system")
-        if (sum(len(m["content"]) for m in messages) // 4) + max_output_tokens > self.contract.max_context_tokens:
+        if (sum(len(m["content"]) for m in messages) // 4) + max_output_tokens + estimate_pictures(pictures) \
+                > self.contract.max_context_tokens:
             raise BackendError("INPUT_BUDGET_EXCEEDED")
         body = fill_template(self.contract.chat.request_template, {
-            "model": backend_model, "messages": messages, "prompt": prompt, "max_output_tokens": max_output_tokens,
+            "model": backend_model, "messages": openai_messages(messages, pictures), "prompt": prompt, "max_output_tokens": max_output_tokens,
             "temperature": 0})
         honoured = self.contract.idempotency.honoured
         key = (idempotency_key or f"pados-{uuid.uuid4().hex}") if honoured else None

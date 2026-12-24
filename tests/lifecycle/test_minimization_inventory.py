@@ -52,6 +52,9 @@ class _Ports:
     def run_summaries(self, project_ids: Sequence[str]) -> list[dict[str, Any]]:
         return [{"run_id": "run-1", "project_id": PROJECT, "goal": "Refactor billing module", "status": "RUNNING"}]
 
+    def projects(self, project_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        return {item: {"project_id": item, "name": item, "classification": "internal"} for item in project_ids}
+
     def run_summary(self, run_id: str) -> dict[str, Any] | None:
         return None
 

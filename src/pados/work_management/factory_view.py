@@ -19,8 +19,7 @@ from pados.connectivity.storage import read_json
 from pados.dev_factory import control
 from pados.dev_factory.journal import DONE, Journal
 from pados.dev_factory.plan import FactoryError
-from pados.dev_factory.shown import escaped
-from pados.execution.context import redact
+from pados.dev_factory.shown import escaped, hide_keys
 from pados.install.home import HomeError, resolve_home
 from pados.training._chain import ChainedLogError
 from pados.work_management.common import WorkRefused
@@ -42,7 +41,7 @@ def factory_root(environ: Mapping[str, str] | None = None) -> Path | None:
 
 def _shown(value: object, limit: int = 1000) -> str:
     """An agent can write this text: what cannot be seen is shown as its escape, and no credential-shaped text."""
-    text = redact(str(value or ""))
+    text = hide_keys(str(value or ""))
     return escaped(text if len(text) <= limit else f"{text[:limit]} …", keep="\n\t")
 
 

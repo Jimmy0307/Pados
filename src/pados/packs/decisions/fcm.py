@@ -43,9 +43,9 @@ _TRANSFER = {"SIGMOID": "f(x) = 1 / (1 + e^(−λx))", "TANH": "f(x) = tanh(λx)
 _TEXT: Mapping[str, Mapping[str, Any]] = {
     "zh": {
         "method": "模糊認知圖從起始狀態開始，依概念之間的權重反覆計算，直到狀態不再改變、開始循環，或達到計算次數上限。",
-        "FIXED_POINT": "計算 {n} 次後已收斂：最後一步中每個數值的改變都不超過 {e}。",
+        "FIXED_POINT": "計算 {n} 次後已收斂：最後一步中每個數值的改變都不超過 {e}；繼續計算檢查後，狀態仍停在同一處（相差不超過 {t}）。",
         "LIMIT_CYCLE": "計算 {n} 次後，狀態每 {p} 步完全重複一次（循環），沒有單一的最終狀態。下表是最後一步。",
-        "MAX_ITERATIONS": "計算 {n} 次後仍無法判定：狀態還在改變，可能會收斂、循環或兩者皆非。下表不是最終答案；可提高計算次數上限再試。",
+        "MAX_ITERATIONS": "計算 {n} 次後仍無法判定：狀態還在改變（也可能只是改變得很慢），可能會收斂、循環或兩者皆非。下表不是最終答案；可提高計算次數上限再試。",
         "head": ("概念", "起始", "結束", "改變", "固定"), "yes": "是", "no": "",
         "facts": ("公式", "轉換函數", "更新規則", "陡峭度 λ", "計算次數上限", "收斂誤差"),
         "formula": {"KOSKO": "A(t+1) = f(Σ A_j(t)·w_ji)，j ≠ i", "MODIFIED_KOSKO": "A(t+1) = f(A_i(t) + Σ A_j(t)·w_ji)，j ≠ i",
@@ -56,10 +56,11 @@ _TEXT: Mapping[str, Mapping[str, Any]] = {
     "en": {
         "method": "A fuzzy cognitive map starts from the start state and applies the weights between the concepts again and "
                   "again, until the state no longer changes, repeats, or the limit of iterations is reached.",
-        "FIXED_POINT": "Converged after {n} iterations: in the last step no value changed by more than {e}.",
+        "FIXED_POINT": "Converged after {n} iterations: in the last step no value changed by more than {e}, and in further steps, "
+                       "computed as a check, the state stayed there (within {t}).",
         "LIMIT_CYCLE": "After {n} iterations the state repeats exactly every {p} steps (a cycle). There is no single final state; the table "
                        "shows the last step.",
-        "MAX_ITERATIONS": "Undecided after {n} iterations: the state still changes. It may settle, repeat or do neither. The "
+        "MAX_ITERATIONS": "Undecided after {n} iterations: the state still changes, if only slowly. It may settle, repeat or do neither. The "
                           "table is not a final answer; a higher limit of iterations may decide it.",
         "head": ("Concept", "Start", "End", "Change", "Fixed"), "yes": "yes", "no": "",
         "facts": ("Formula", "Transfer function", "Update rule", "Steepness λ", "Limit of iterations", "Convergence tolerance"),
@@ -97,6 +98,8 @@ def _start(values: Mapping[str, Any]) -> dict[str, tuple[float, bool]]:
             raise ToolRefused("TABLE_VALUE_NOT_A_NUMBER", name[:80])
         if not low <= value <= 1:
             raise ToolRefused("FCM_START_OUT_OF_RANGE", f"{name[:80]} ({low} - 1)")
+        if value * 10**9 % 1:  # the calculation rounds to ten decimals; a smaller start would silently become 0
+            raise ToolRefused("TABLE_VALUE_TOO_PRECISE", name[:80])
         found[name] = (float(value), row["fixed"] == "YES")
     return found
 
@@ -152,7 +155,7 @@ def fcm(given: ToolInput) -> ToolResult:
     rows = [(name, shown(value), shown(end), shown(end - value), text["yes"] if fixed else text["no"])
             for (value, fixed), (name, end) in zip(start, result["final_state"].items(), strict=True)]
     used = parameters.model_dump(mode="json")
-    words = text[result["status"]].format(n=result["iterations"], p=result["period"], e=f"{used['epsilon']:g}")
+    words = text[result["status"]].format(n=result["iterations"], p=result["period"], e=f"{used['epsilon']:g}", t=f"{10 * used['epsilon']:g}")
     facts = list(zip(text["facts"], (
         f"{text['formula'][used['update_rule']]}; {text['with']} {_TRANSFER[used['transfer']]}", used["transfer"], used["update_rule"], used["steepness"], used["max_iterations"],
                                      used["epsilon"]), strict=True))
@@ -175,7 +178,7 @@ def _choices(*items: tuple[str, str, str]) -> tuple[Choice, ...]:
 
 
 KIND = WorkKind(
-    "FCM_SIMULATION", "2", Label("模糊認知圖模擬", "Fuzzy cognitive map"),
+    "FCM_SIMULATION", "4", Label("模糊認知圖模擬", "Fuzzy cognitive map"),
     Label("由概念之間的影響權重（-1 到 1）與起始狀態，計算整個系統最後會停在哪裡。第一列與第一欄都是概念名稱，對角線填 0；列影響欄。",
           "From weights between concepts (-1 to 1) and a start state, computes where the whole system settles. The first row "
           "and the first column hold the concepts; the diagonal is 0; a row influences a column."), Runs.TOOL,

@@ -13,7 +13,7 @@ export type OperationsSummary = {
     components: Array<{ component: string; files: number; bytes: number }>; settings: string[] };
   metrics: { endpoint: string; format: string; declared: number; samples: number; rejected: number };
 };
-export type ProjectUsage = { project_id: string; name: string; document_bytes: number | null; evidence_bytes: number | null;
+export type ProjectUsage = { project_id: string; name: string; document_bytes: number | null; original_bytes?: number | null; evidence_bytes: number | null;
   used_bytes: number | null; budget_bytes: number | null; state: string };
 export type ModelCache = { cache: string; source: string; status: string; bytes: number | null };
 export type StorageUsage = { policy_status: string; projects: ProjectUsage[]; evidence_without_known_job_bytes: number | null;
@@ -34,7 +34,7 @@ export type AuditPage = { available: boolean; events: AuditEvent[]; waiting_byte
 export type AuditFilter = { eventType: string; outcome: string; subject: string; since: string };
 
 export const AUDIT_EVENT_TYPES = ["PAIRING_CODE_CREATED", "DEVICE_PAIRED", "DEVICE_REVOKED", "SESSION_CREATED", "SESSION_REVOKED",
-  "SESSION_EXPIRED", "SSO_SIGN_IN", "REMOTE_SIGN_IN", "REMOTE_SESSION_CREATED", "STEP_UP_REQUESTED", "STEP_UP_VERIFIED",
+  "SESSION_EXPIRED", "SSO_SIGN_IN", "REMOTE_SIGN_IN", "REMOTE_SESSION_CREATED", "REMOTE_JOB_CONTROL", "STEP_UP_REQUESTED", "STEP_UP_VERIFIED",
   "ENROLLMENT_STARTED", "ENROLLMENT_DESCRIBED", "AUDIT_SPOOL_DAMAGED"] as const;
 export const AUDIT_OUTCOMES = ["SUCCEEDED", "REFUSED", "FAILED"] as const;
 export const NO_FILTER: AuditFilter = { eventType: "", outcome: "", subject: "", since: "" };
