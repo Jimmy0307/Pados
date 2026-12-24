@@ -262,7 +262,7 @@ export const productEn = {
   "providers.code.GATEWAY_DNS_FAILED": "The gateway's host name could not be resolved. The VPN DNS may be unavailable.",
   "providers.code.GATEWAY_TLS_FAILED": "The secure connection failed (untrusted, expired or wrong certificate).",
   "providers.code.GATEWAY_AUTH_FAILED": "The gateway refused the key. Check the referenced key and its permissions.",
-  "providers.code.GATEWAY_AUTH_NOT_CONFIGURED": "The environment variable named for the key is not set on this computer.",
+  "providers.code.GATEWAY_AUTH_NOT_CONFIGURED": "The environment variable named for the key is not set on this computer, and no key is saved under this name. On Windows you can also save the key at the terminal: pados provider-key set NAME.",
   "providers.code.GATEWAY_MODEL_NOT_LOADED": "The model exists on the gateway but is not loaded right now.",
   "providers.code.GATEWAY_MODEL_NOT_FOUND": "The gateway does not offer this model.",
   "providers.code.GATEWAY_MODEL_IDENTITY_MISMATCH": "The gateway answered with a different model; the answer was discarded.",

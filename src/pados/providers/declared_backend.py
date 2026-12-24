@@ -20,7 +20,7 @@ from pados.compute_node.backends import (
 from pados.compute_node.line_stream import CancelToken
 from pados.compute_node.manifest import NodeCapability
 from pados.compute_node.streaming import StreamRequest, stream_chat
-from pados.enterprise.secrets import EnvironmentSecretResolver
+from pados.enterprise.key_store import ProviderKeyResolver
 from pados.providers.execution_binding import BoundExecution
 from pados.resources.capability_profile import ExecutionConfig
 
@@ -46,7 +46,7 @@ class DeclaredBackend:
             raise BackendError("EXECUTION_CONFIG_REQUIRED")
         chosen, schema, credential = self._selection, item.get("response_schema"), None
         if chosen.auth_ref is not None and (
-                credential := EnvironmentSecretResolver().resolve(chosen.auth_ref)) is None:
+                credential := ProviderKeyResolver().resolve(chosen.auth_ref)) is None:
             raise BackendError("PROVIDER_KEY_NOT_SET")
         result = stream_chat(StreamRequest(
             family=self.kind, endpoint=self._bound.endpoint, model=backend_model, messages=item["messages"],

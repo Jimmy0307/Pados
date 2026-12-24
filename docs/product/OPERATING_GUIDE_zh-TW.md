@@ -331,6 +331,24 @@ RESTRICTED 絕不送出，預設不執行（只做健康檢查與模型探索）
 
 ---
 
+### 10.3 把金鑰存放在 Windows 認證管理員
+
+雲端模型的設定只寫金鑰的**名稱**，例如 `ACME_API_KEY`。金鑰本身可以放在同名的環境變數，或在 Windows 上存入認證管理員：
+
+```powershell
+pados provider-key set ACME_API_KEY      # 輸入兩次，畫面不顯示
+pados provider-key rotate ACME_API_KEY   # 更換；下一次呼叫就使用新的金鑰
+pados provider-key list                  # 只列出名稱與時間
+pados provider-key delete ACME_API_KEY   # 輸入名稱確認後刪除
+```
+
+- 有同名的環境變數時，優先使用環境變數。
+- 金鑰只保存在這台電腦、目前的 Windows 帳戶。執行 PADOS 的帳戶必須是同一個帳戶。它不會出現在頁面、記錄、備份或匯出檔中；
+  還原備份到另一台電腦後，請重新輸入。
+- 以同一個 Windows 帳戶執行的其他程式也能讀取認證管理員，這與環境變數相同。
+- 更換或刪除後，請到供應商網站停用舊的金鑰。
+- Linux 沒有這項功能，指令會說明並拒絕；請使用環境變數。
+
 ## 11. 資源與儲存（Resources）
 
 左側 **資源與儲存 (Resources)**，按 **重新量測**。每個數字都標示 **來源**、單位與 **量測時間**。

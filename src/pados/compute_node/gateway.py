@@ -54,7 +54,8 @@ from pados.compute_node.gateway_contract import (
 from pados.compute_node.manifest import NodeCapability
 from pados.compute_node.receipts import canonical_hash
 from pados.enterprise.classification import DataClassification
-from pados.enterprise.secrets import EnvironmentSecretResolver, SecretResolver
+from pados.enterprise.key_store import ProviderKeyResolver
+from pados.enterprise.secrets import SecretResolver
 from pados.operability.errors import WriteOutcome
 from pados.operability.resilience import RetryPolicy, capped_timeout, retry_call
 from pados.resources.capability_profile import ExecutionConfig
@@ -232,7 +233,7 @@ class GatewayBackend:
         self.contract = contract
         self.provider_id = contract.provider_id
         self.recorder = recorder or AttemptRecorder()
-        self._resolver = resolver or EnvironmentSecretResolver()
+        self._resolver = resolver or ProviderKeyResolver()
         self._client_factory = client_factory or self._default_client
         self._sleep, self._rand = sleep, rand
         self.circuit: CircuitBreaker = circuit_for(contract.provider_id,

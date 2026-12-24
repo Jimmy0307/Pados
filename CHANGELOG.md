@@ -8,6 +8,9 @@
   `pados project check add` (exact arguments, no shell). It runs only in the sandbox of the development factory, on a copy of
   the files of the last commit, without a network. The approval shows the exact command; when the owner changes it afterwards,
   the step is refused. Without a working sandbox nothing runs and the reason is shown.
+- **Keys of cloud models in the Windows Credential Manager**: `pados provider-key set | rotate | list | delete NAME`. The key is typed
+  at the terminal, is not shown, and is in no file, page, log, backup or export. A provider still names its key; an environment
+  variable with that name comes first. On Linux the commands refuse and the environment variable is the way.
 - New kind of work **A3 problem solving report**: like the 8D report, from facts a person enters; what is missing stays open.
 - New kind of work **Evidence pack**: facts with a quote whose place in the exact document version is checked, and facts that
   say different things about one topic. It uses no AI and never decides which source is right.

@@ -264,7 +264,7 @@ export const productZhTW: Record<keyof typeof productEn, string> = {
   "providers.code.GATEWAY_DNS_FAILED": "無法解析閘道的主機名稱，可能是 VPN 的 DNS 無法使用。",
   "providers.code.GATEWAY_TLS_FAILED": "安全連線失敗（憑證不受信任、已過期或主機不符）。",
   "providers.code.GATEWAY_AUTH_FAILED": "閘道拒絕了金鑰。請檢查所參照的金鑰與其權限。",
-  "providers.code.GATEWAY_AUTH_NOT_CONFIGURED": "金鑰所指定的環境變數尚未在這台電腦上設定。",
+  "providers.code.GATEWAY_AUTH_NOT_CONFIGURED": "金鑰所指定的環境變數尚未在這台電腦上設定，也沒有以此名稱儲存的金鑰。在 Windows 上也可在終端機儲存金鑰：pados provider-key set 名稱。",
   "providers.code.GATEWAY_MODEL_NOT_LOADED": "閘道上有這個模型，但目前尚未載入。",
   "providers.code.GATEWAY_MODEL_NOT_FOUND": "閘道沒有提供這個模型。",
   "providers.code.GATEWAY_MODEL_IDENTITY_MISMATCH": "閘道以不同的模型回應，回應已被捨棄。",

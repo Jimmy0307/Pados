@@ -28,6 +28,7 @@ from pados.db import check_database, get_engine, session_scope
 from pados.db.relations import relation_visible
 from pados.identity.cli import device_app
 from pados.cli.model import model_app
+from pados.cli.provider_key import provider_key_app
 from pados.cli.model_measure import model_measure as _model_measure  # noqa: F401 - adds commands to model_app
 from pados.cli.project_check import check_app
 from pados.cli.runtime import runtime_app
@@ -70,6 +71,7 @@ app.add_typer(exclusive_app, name="exclusive")
 app.add_typer(factory_app, name="factory")
 app.add_typer(model_app, name="model")
 app.add_typer(runtime_app, name="runtime")
+app.add_typer(provider_key_app, name="provider-key")
 register_mcp_gateway(mcp_app)
 app.add_typer(mcp_app, name="mcp")
 app.add_typer(skill_app, name="skill")
