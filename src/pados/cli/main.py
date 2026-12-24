@@ -29,6 +29,7 @@ from pados.db.relations import relation_visible
 from pados.acceptance_keys.cli import key_app
 from pados.remote.commands import remote_app
 from pados.identity.cli import device_app
+from pados.cli.knowledge import knowledge_app
 from pados.cli.model import model_app
 from pados.cli.model_measure import model_measure as _model_measure  # noqa: F401 - adds commands to model_app
 from pados.cli.model_pull import model_pull as _model_pull  # noqa: F401 - adds a command to model_app
@@ -72,6 +73,7 @@ app.add_typer(remote_app, name="remote")
 app.add_typer(exclusive_app, name="exclusive")
 app.add_typer(factory_app, name="factory")
 app.add_typer(model_app, name="model")
+app.add_typer(knowledge_app, name="knowledge")
 app.add_typer(runtime_app, name="runtime")
 register_mcp_gateway(mcp_app)
 app.add_typer(mcp_app, name="mcp")

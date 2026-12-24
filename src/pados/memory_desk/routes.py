@@ -5,6 +5,7 @@ SESSION SCOPES (enforced by ``pados.identity.scopes``; the project is always par
   every GET                                      -> allowed for sessions (this project only)
   POST notes, decisions, results/{id}/propose    -> allowed: writes a CANDIDATE or a PROPOSED decision, nothing more
   POST {memory_id}/decline                       -> allowed: closes a candidate; no worker was ever given it
+  POST index                                     -> allowed: fills missing search vectors of this project's memories
   POST check                                     -> allowed: compares sources; can only mark a memory STALE
   POST {memory_id}/confirm, {memory_id}/retire   -> control token only: changes what workers are given
   POST decisions/{decision_id}/answer            -> control token only: an answer in the decision ledger
@@ -19,7 +20,7 @@ from fastapi import FastAPI, Query, Request
 from sqlalchemy.orm import Session
 
 from pados.control.security import CONTROL_TOKEN_HEADER
-from pados.memory_desk import accepted_results, changes, reads
+from pados.memory_desk import accepted_results, changes, meaning, reads
 from pados.work_management.http import run
 
 SessionFactory = Callable[[Any], AbstractContextManager[Session]]
@@ -34,13 +35,26 @@ def actor_of(request: Request) -> str:
     return "operator:control-token" if request.headers.get(CONTROL_TOKEN_HEADER) else "operator:session"
 
 
-def register_memory_routes(app: FastAPI, settings: Any, *, control_auth: Any, session_scope: SessionFactory) -> None:
-    _register_reads(app, settings, control_auth, session_scope)
+def register_memory_routes(app: FastAPI, settings: Any, *, control_auth: Any, session_scope: SessionFactory,
+                           knowledge: Any = None) -> None:
+    """``knowledge`` lends its local embedding model; without it memories are searched by their words."""
+    _register_reads(app, settings, control_auth, session_scope, knowledge)
+    _register_index(app, settings, control_auth, session_scope, knowledge)
     _register_proposals(app, settings, control_auth, session_scope)
     _register_authority(app, settings, control_auth, session_scope)
 
 
-def _register_reads(app: FastAPI, settings: Any, control_auth: Any, session_scope: SessionFactory) -> None:
+def _register_index(app: FastAPI, settings: Any, control_auth: Any, session_scope: SessionFactory, knowledge: Any) -> None:
+    ControlAuth = Annotated[None, control_auth]
+
+    @app.post(BASE + "/index")
+    def memory_index(project_id: UUID, _: ControlAuth) -> object:
+        return run(lambda: {"search": meaning.index_some(
+            lambda: session_scope(settings), str(project_id), knowledge.embedder if knowledge else None)})
+
+
+def _register_reads(app: FastAPI, settings: Any, control_auth: Any, session_scope: SessionFactory,
+                    knowledge: Any) -> None:
     ControlAuth = Annotated[None, control_auth]
 
     @app.get(BASE)
@@ -49,9 +63,12 @@ def _register_reads(app: FastAPI, settings: Any, control_auth: Any, session_scop
                     limit: Annotated[int, Query(ge=1, le=100)] = 30,
                     offset: Annotated[int, Query(ge=0, le=100_000)] = 0) -> object:
         def _list() -> dict[str, Any]:
+            chosen = reads.Filter(query=q, state=state, freshness=freshness, limit=limit, offset=offset)
+            embedder = knowledge.embedder if knowledge else None
+            asked = meaning.ask(embedder, q) if q.strip() else None  # before a transaction is open
             with session_scope(settings) as session:
-                return reads.list_memories(session, str(project_id), reads.Filter(
-                    query=q, state=state, freshness=freshness, limit=limit, offset=offset))
+                found = reads.list_memories(session, str(project_id), chosen, asked)
+                return {**found, "search": meaning.state(session, str(project_id), embedder, asked)}
 
         return run(_list)
 

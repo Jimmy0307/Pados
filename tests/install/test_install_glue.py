@@ -154,7 +154,7 @@ def test_lane_status_classification(clean_env: None) -> None:
     (database.PROOF_MAIN_REVISIONS, (PROOF_REVISION_HEAD,), "CURRENT"),
     (database.PROOF_MAIN_REVISIONS, None, "UPGRADE_AVAILABLE"),  # stopped between its two graphs
     (database.PROOF_MAIN_REVISIONS[:1], None, "UPGRADE_AVAILABLE"),
-    (("20261224_0028_pictures",), None, "INCOMPATIBLE"),  # an operational database under the name of the proof database
+    (("20261224_0029_library",), None, "INCOMPATIBLE"),  # an operational database under the name of the proof database
     (database.PROOF_MAIN_REVISIONS, ("p6_99_9999",), "INCOMPATIBLE"),
     (None, ("p6_99_9999",), "INCOMPATIBLE"),  # a proof schema without its base: nothing may be migrated into it
 ])

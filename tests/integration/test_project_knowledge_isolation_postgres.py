@@ -251,8 +251,8 @@ def test_two_versions_imported_at_once_as_two_files_stay_two_documents_with_thei
 
     def store(index: int) -> UUID:
         with Session(engine) as session:
-            found = publish(session, UUID(project), contents[index],
-                            Provenance(f"{index}.md", f"file {index}", "t", levels[index]), None)
+            found, _ = publish(session, UUID(project), contents[index],
+                               Provenance(f"{index}.md", f"file {index}", "t", levels[index]), None)
             time.sleep(0.5)  # both are inside their transaction at the same time
             session.commit()
             return found

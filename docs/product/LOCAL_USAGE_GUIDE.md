@@ -23,11 +23,11 @@ pgvector). `pados init` leaves `PADOS_DB_PASSWORD=CHANGE_ME` and port 5432. Crea
 PowerShell, an environment variable is set with `$env:`:
 
 ```powershell
-$env:PADOS_DB_NAME="pados_dogfood_operational"; .\.venv\Scripts\alembic upgrade 20261224_0028_pictures
+$env:PADOS_DB_NAME="pados_dogfood_operational"; .\.venv\Scripts\alembic upgrade 20261224_0029_library
 $env:PADOS_DB_NAME="pados_dogfood_proof";       .\.venv\Scripts\alembic upgrade 20260730_0011
 $env:PADOS_DB_NAME="pados_dogfood_proof";       .\.venv\Scripts\alembic upgrade 20260808_0013
 $env:PADOS_DB_NAME="pados_dogfood_proof";       .\.venv\Scripts\alembic -c alembic_p6_19b.ini upgrade head
-$env:PADOS_DB_NAME="pados_dogfood_corpus";      .\.venv\Scripts\alembic upgrade 20261223_0021
+$env:PADOS_DB_NAME="pados_dogfood_corpus";      .\.venv\Scripts\alembic upgrade 20261224_0022_library
 Remove-Item Env:PADOS_DB_NAME
 .\.venv\Scripts\pados doctor        # "status": "ok" is the Core readiness verdict
 ```

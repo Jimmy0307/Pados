@@ -41,6 +41,24 @@
 - **Changed:** no other page can show the pages of PADOS in a frame.
 - **Changed:** a proof of a key that was revoked in the meantime no longer accepts anything.
 
+### A document collection for years
+
+- **Knowledge** page: import a whole folder. PADOS shows first what is new, changed, unchanged or refused; choosing the same
+  folder again brings only new and changed files, as new versions. It goes on after an interruption and deletes nothing. The
+  same at a terminal: `pados knowledge import-folder <path> --project <id>`.
+- Original files can be kept for each project (off by default). A quotation then opens at its place in the PDF or text. Kept
+  files are in the backup and on the storage page, respect the storage budget, and go with the last version that needs them.
+- Review dates with a "Needs review" filter, search by title, and removal of old versions that nothing refers to, after a preview.
+  The search for references is repeated under locks; a change since the preview removes nothing.
+- A changed file never ignores a stricter level that was chosen for the import: a person raises the document or keeps its level.
+- The old corpus page leads to Knowledge. Documents that belong to no project can be added to one, with a level you choose.
+- **Memory** page: search by meaning with the installed local model, joined with the word search. A vector goes when the text
+  of its memory changes or the memory is deleted.
+- Relationships: both documents are found by title instead of from the first 100. The Obsidian export has a project map
+  (`Project map.canvas`, JSON Canvas 1.0).
+- Migrations `20261224_0022_library` (corpus) and `20261224_0029_library` (operational), both additive. **The corpus
+  database has to be migrated** before the Knowledge page works again.
+
 ### Finding the way back, search in texts, whole projects
 
 - The open conversation, memory record and search are in the page address: reload, back and a link on the same computer bring

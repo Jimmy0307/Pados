@@ -21,11 +21,11 @@ export PADOS_DB_NAME=pados_demo_operational PADOS_OPERATIONAL_DATABASE_NAME=pado
 export PADOS_PRODUCT_DATABASE_NAME=pados_demo_proof PADOS_CORPUS_DATABASE_NAME=pados_demo_corpus
 export PADOS_PRODUCT_WORKSPACE_ROOT="$ROOT/workspace" PADOS_PRODUCT_OBJECT_ROOT="$ROOT/objects"
 # Documented lane migrations (explicit revisions; never "upgrade heads").
-PADOS_DB_NAME=pados_demo_operational alembic upgrade 20261224_0028_pictures >/dev/null
+PADOS_DB_NAME=pados_demo_operational alembic upgrade 20261224_0029_library >/dev/null
 PADOS_DB_NAME=pados_demo_proof alembic upgrade 20260730_0011 >/dev/null
 PADOS_DB_NAME=pados_demo_proof alembic upgrade 20260808_0013 >/dev/null
 PADOS_DB_NAME=pados_demo_proof alembic -c alembic_p6_19b.ini upgrade head >/dev/null
-PADOS_DB_NAME=pados_demo_corpus alembic upgrade 20261223_0021 >/dev/null
+PADOS_DB_NAME=pados_demo_corpus alembic upgrade 20261224_0022_library >/dev/null
 pados doctor >/dev/null 2>&1 && echo "doctor: ok" || echo "doctor: see 'pados doctor --json'"
 OUT=${PADOS_DEMO_OUT:-$ROOT/DEMO_UAT.json}
 python examples/demo/public_demo.py $LOCAL_AI --root "$ROOT" --out "$OUT"

@@ -41,7 +41,8 @@ _BY_KIND: dict[DataKind, tuple[str, ...]] = {
         "file_registry", "file_chunks", "context_sources", "corpus_sources", "corpus_documents",
         "corpus_document_versions", "corpus_pages", "corpus_chunks", "corpus_evidence_spans",
         "corpus_document_relationships", "corpus_project_documents", "corpus_project_document_versions",
-        "corpus_project_relationships", "corpus_chunk_embeddings", "wiki_pages", "wiki_sources",
+        "corpus_project_relationships", "corpus_chunk_embeddings", "corpus_originals", "corpus_project_originals",
+        "corpus_project_files", "corpus_project_knowledge_settings", "wiki_pages", "wiki_sources",
     ),
     _K.ACTIVE_ARTIFACT: ("artifacts", "worker_job_artifacts"),
     _K.PROJECT_EVIDENCE: ("memory_artifacts", "development_artifacts", "development_change_sets",
@@ -60,7 +61,7 @@ _BY_KIND: dict[DataKind, tuple[str, ...]] = {
         "model_usage", "work_schedule_runs",
     ),
     # R0 rebuildable projections / caches
-    _K.CACHE_ENTRY: ("context_packets", "context_packet_items", "p6_21h_product_read_index",
+    _K.CACHE_ENTRY: ("memory_text_embeddings", "context_packets", "context_packet_items", "p6_21h_product_read_index",
                      "state_proof_projections"),
 }
 

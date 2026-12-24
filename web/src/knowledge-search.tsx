@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Search over the project's passages. Every result opens its evidence: the exact quotation inside the unit it came
 // from, with the anchor (page, lines, cells, JSON path) and the version.
-import { useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 import { useT } from "./i18n";
 import { useAction } from "./knowledge-action";
 import { getEvidence, searchKnowledge, type Evidence, type Hit, type KnowledgeAccess, type KnowledgeStatus, type SearchAnswer } from "./knowledge-api";
 import { LevelSelect } from "./knowledge-import";
 import { allowedLevels, quoteParts } from "./knowledge-view";
+import { KeptOriginal, LocalOriginal } from "./local-original";
 import { useLoad } from "./product-load";
 import { Chip, Empty, Failed, Loading, Section } from "./product-ui";
 import type { Classification } from "./providers-api";
@@ -55,16 +56,24 @@ export function EvidenceView({ access, id }: { access: KnowledgeAccess; id: stri
   const loaded = useLoad(() => getEvidence(access.auth, access.project, id), [access.auth, id], access.onSessionLost);
   if (loaded.loading && !loaded.data) return <Loading />;
   if (loaded.error || !loaded.data) return <Failed error={loaded.error} onRetry={loaded.reload} />;
-  return <EvidenceCard evidence={loaded.data.evidence} />;
+  return <EvidenceCard access={access} evidence={loaded.data.evidence} />;
 }
 
-function EvidenceCard({ evidence }: { evidence: Evidence }): ReactElement {
+function EvidenceCard({ access, evidence }: { access: KnowledgeAccess; evidence: Evidence }): ReactElement {
   const t = useT();
   const { before, quote, after } = quoteParts(evidence);
+  const mark = useRef<HTMLElement>(null);
+  useEffect(() => {  // a long page of text opens at the quotation, without moving the page around it
+    const text = mark.current?.parentElement;
+    if (text && mark.current) text.scrollTop = Math.max(0, mark.current.offsetTop - text.offsetTop - text.clientHeight / 3);
+  }, []);
+  const place = { quote, label: evidence.anchor_label, page: evidence.anchor?.kind === "page" ? evidence.anchor.page : undefined };
   return <figure className="knowledge-evidence" data-testid="knowledge-evidence">
     <figcaption><strong>{evidence.title}</strong> · {evidence.file_name} · {evidence.anchor_label} · {t("knowledge.version.number", { number: evidence.version })}
       {!evidence.is_latest_version && <> · {t("knowledge.evidence.older")}</>}</figcaption>
-    <pre>{before}<mark>{quote}</mark>{after}</pre>
+    <pre tabIndex={0}>{before}<mark ref={mark}>{quote}</mark>{after}</pre>
     {evidence.content_hash && <small>{t("knowledge.hash")} <code>{evidence.content_hash}</code></small>}
+    {evidence.original_kept ? <KeptOriginal access={access} document={evidence.document_id} version={evidence.version} name={evidence.file_name} place={place} />
+      : evidence.content_hash && <LocalOriginal contentHash={evidence.content_hash} place={place} />}
   </figure>;
 }
