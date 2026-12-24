@@ -6,11 +6,14 @@ the same Core API on the same loopback origin. Binding is checked by Core's ``as
 """
 from __future__ import annotations
 
+import socket
+import sys
 import threading
 import time
 from pathlib import Path
 from typing import Any
 
+from pados.acceptance_keys.origins import take_ipv6_loopback
 from pados.install.database import app_root
 
 UI_MOUNT = "/ui"
@@ -100,4 +103,25 @@ def _serve(settings: Any, instance_id: str, home: Path | None) -> None:
                                            log_level="info"))
     if home is not None:
         start_stop_watcher(server, home, instance_id, process_started_at=psutil.Process().create_time())
-    server.run()  # uvicorn skips its main loop if the request arrives during startup, and still shuts down cleanly
+    # uvicorn skips its main loop if the request arrives during startup, and still shuts down cleanly
+    server.run(sockets=loopback_sockets(settings.api_host, settings.api_port))
+
+
+def loopback_sockets(host: str, port: int) -> list[socket.socket] | None:
+    """``127.0.0.1`` and ``[::1]``: browsers ask the second first for ``localhost``, so no other program may be there.
+
+    ``None`` leaves the address to uvicorn, which reports a port in use as before."""
+    if host not in {"127.0.0.1", "localhost"}:
+        return None
+    first = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if sys.platform == "win32":  # no other program may bind the same address beside us
+            first.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            first.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        first.bind(("127.0.0.1", port))
+    except OSError:
+        first.close()
+        return None
+    second = take_ipv6_loopback(port)
+    return [first] if second is None else [first, second]

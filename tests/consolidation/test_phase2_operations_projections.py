@@ -92,8 +92,8 @@ class ResultAcceptanceInboxTests(unittest.TestCase):
         decisions = [{"project_id": "p1", "id": "d1", "question": "Which?"}]
         items = {i["id"]: i for i in decision_inbox_projection(projects, decisions, [], [], approvals)}
         self.assertEqual(items["approval:ap9"]["open"], {
-            "surface": "REMOTE_CONSOLE", "view": "actions", "approval_id": "ap9",
-            "needs": ["REMOTE_SIGN_IN", "ENROLLED_WEBAUTHN_DEVICE"]})
+            "surface": "CONTROL_CENTER", "view": "decisions", "approval_id": "ap9",
+            "needs": ["PAIRED_BROWSER", "SECURITY_KEY"]})
         self.assertEqual(items["approval:ap8"]["open"]["surface"], "CONTROL_CENTER")
         self.assertEqual(items["decision:d1"]["open"], {"surface": "API", "path": "/control/projects/p1",
                                                         "needs": ["CONTROL_TOKEN"]})

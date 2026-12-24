@@ -344,7 +344,7 @@ class RemoteOperationsService:
         step_up_binding = self._binding(session, action, presented)
         # Atomic single-use consumption against the binding recomputed from current authority. It commits on its
         # own; the decision is recorded later, in a separate transaction (ports.decide), and is not atomic with it.
-        consumed = step_up.consume(envelope.step_up_proof, step_up_binding)
+        consumed = step_up.consume(envelope.step_up_proof, step_up_binding, session.actor.presence_credentials)
         effects.append("decision")
         binding = bind_remote_decision(
             envelope,

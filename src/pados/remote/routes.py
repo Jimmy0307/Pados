@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.cors import CORSMiddleware
 
 from pados import __version__
+from pados.acceptance_keys.service import KeyService
 from pados.config import Settings
 from pados.identity.audit import AuditEvent, EventType, IdentityAudit
 from pados.identity.errors import IdentityError
@@ -70,6 +71,7 @@ def register_remote_routes(
     allowed_origins: tuple[str, ...] = (),
     audit: IdentityAudit | None = None,
     budget: SignInBudget | None = None,
+    keys: KeyService | None = None,
 ) -> None:
     sign_ins = budget or SignInBudget()
 
@@ -226,7 +228,17 @@ def register_remote_routes(
             note_refusal(EventType.ENROLLMENT_DESCRIBED, exc.code, session.actor.actor_id)
             raise HTTPException(status_code=403 if isinstance(exc, StepUpError) else 422, detail=exc.code) from exc
         note_grant(EventType.ENROLLMENT_DESCRIBED, session.actor.actor_id)
-        return {"actor_id": session.actor.actor_id, "descriptor": descriptor}
+        return {"actor_id": session.actor.actor_id, "descriptor": descriptor,
+                **waiting_key(descriptor, step_up.verifier.rp_id, session.actor.actor_id)}
+
+    def waiting_key(descriptor: dict[str, Any], rp_id: str, actor: str) -> dict[str, Any]:
+        """The same key in the shared registry: it counts after `pados key confirm` at a terminal of this computer."""
+        if keys is None:
+            return {}
+        try:
+            return {"key": keys.hold(descriptor, rp_id=rp_id, actor_id=actor, place=f"REMOTE:{actor}"[:64], surface="REMOTE")}
+        except IdentityError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.code) from exc
 
     def control_route(action: str) -> Callable[..., Any]:
         async def handler(

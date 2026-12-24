@@ -18,9 +18,8 @@ import sys
 from collections.abc import Callable, Sequence
 from typing import Any
 
+from pados.remote.config import DEFAULT_PORT
 from pados.remote.deployment import attest_listener, check_remote_deployment, classify_bind_address
-
-DEFAULT_PORT = 8089
 
 
 class LaunchRefused(PermissionError):

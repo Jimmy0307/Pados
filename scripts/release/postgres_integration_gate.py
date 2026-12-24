@@ -40,7 +40,7 @@ PROOF = "pados_ci_rc2_proof"
 MIGRATION = "pados_fc_migration_ci"   # migration suites require a pados_fc_migration_* database
 DATABASES = (OPS, D4, RESIDUAL, PROOF, MIGRATION)
 # Minimum passing tests per suite (the RC2 acceptance counts), so a silently shrunken suite fails the gate.
-MIN_TESTS = {"d1-binding": 268, "d4-handoff": 139, "residual": 25, "proof-lane": 30, "p6-11": 7, "migration": 45}
+MIN_TESTS = {"d1-binding": 268, "d4-handoff": 139, "residual": 25, "proof-lane": 34, "p6-11": 7, "migration": 45}
 # The pytest paths of each suite. The runtime lane registry repeats them (``suite_paths``) and the lane reader
 # checks every suite report against them, so one suite's report cannot stand in for another's.
 SUITE_PATHS: dict[str, tuple[str, ...]] = {
@@ -86,7 +86,8 @@ SUITE_PATHS: dict[str, tuple[str, ...]] = {
                    "tests/integration/test_external_acceptance_webauthn_postgres.py",
                    "tests/integration/test_final_closure_approval_binding.py",
                    "tests/integration/test_remote_live_ports.py",
-                   "tests/integration/test_accepted_result_memory_postgres.py"),
+                   "tests/integration/test_accepted_result_memory_postgres.py",
+                   "tests/integration/test_local_result_acceptance_postgres.py"),
     "p6-11": ("tests/integration/test_p6_11_controller_postgres.py", "tests/integration/test_p6_11_gap_postgres.py",
               "tests/integration/test_p6_11_human_gate_postgres.py", "tests/integration/test_p6_11_outcome_postgres.py"),
     "migration": ("tests/integration/test_mcp_postgres.py",

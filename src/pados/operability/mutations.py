@@ -174,6 +174,13 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     ("POST", "/identity/v1/logout"): _STATE,  # a revoked session stays revoked
     ("POST", "/identity/v1/actor/logout"): _STATE,  # an ended actor session stays ended
     ("POST", "/identity/v1/devices/{device_id}/revoke"): _STATE,  # a revoked device stays revoked
+    # Security keys (pados.acceptance_keys): a challenge is used once, and a new waiting key replaces the previous one.
+    ("POST", "/identity/v1/keys/registration-options"): _NO_WRITE,
+    ("POST", "/identity/v1/keys"): _RECONCILE,
+    ("POST", "/identity/v1/keys/{key_id}/rename"): _STATE,
+    ("POST", "/identity/v1/keys/{key_id}/revoke"): _STATE,  # a revoked key stays revoked
+    ("POST", "/identity/v1/results/{candidate_id}/challenge"): _RECONCILE,
+    ("POST", "/identity/v1/results/{candidate_id}/decision"): _STATE,  # one proof, one decision for each candidate
     # Phase 2 (design §4): an actor's work request, keyed as actor:<actor_id>:<key> on the control creation path.
     ("POST", "/identity/v1/projects/{project_id}/work-requests"): _KEY,
     # AI providers (pados.providers.routes). Setup writes carry the setup revision: a stale revision is a conflict and a

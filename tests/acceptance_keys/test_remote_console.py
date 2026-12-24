@@ -1,0 +1,277 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""The Remote console with the same keys: ``pados remote init|serve|status`` and the shared registry."""
+from __future__ import annotations
+
+import json
+import secrets
+import socket
+from pathlib import Path
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from typer.testing import CliRunner
+
+from pados.acceptance_keys.actors import ActorsWithKeys
+from pados.acceptance_keys.registry import REGISTRY_FILE, KeyRegistry
+from pados.acceptance_keys.service import KeyService
+from pados.cli.main import app
+from pados.config import Settings, get_settings
+from pados.identity import person
+from pados.identity.audit import IdentityAudit
+from pados.remote import commands, own_config
+from pados.remote.auth import RemoteActorRegistry
+from pados.remote.config import RemoteConfig
+from pados.remote.own_config import RemoteSetupError, place_for
+from pados.remote.step_up import StepUpError
+from tests.remote.presence_support import SoftwareAuthenticator, verifier
+from tests.remote.remote_slice_support import PROJECT, build_slice, hardened_settings
+
+PROJECTS = (("11111111-1111-1111-1111-111111111111", "Garden"), ("22222222-2222-2222-2222-222222222222", "Kitchen"))
+
+
+def key_service(directory: Path) -> KeyService:
+    registry = KeyRegistry.at(directory)
+    return KeyService(registry, IdentityAudit(directory))
+
+
+def hold(service: KeyService, key: SoftwareAuthenticator, *, rp_id: str = "localhost") -> str:
+    made = service.hold(key.descriptor(), rp_id=rp_id, actor_id="owner", place="REMOTE:owner", surface="REMOTE")
+    return str(made["key_id"])
+
+
+def configured(*keys: SoftwareAuthenticator) -> RemoteActorRegistry:
+    return RemoteActorRegistry.from_mapping({"actors": [{
+        "actor_id": "owner", "credential_hash": "A" * 64, "projects": [PROJECT], "may_approve": True,
+        "presence_credentials": [item.descriptor() for item in keys]}]})
+
+
+def ids(actors: RemoteActorRegistry) -> set[str]:
+    owner = actors.get("owner")
+    assert owner is not None
+    return {item.credential_id for item in owner.presence_credentials}
+
+
+def test_the_remote_console_reads_the_shared_keys_at_once(tmp_path: Path) -> None:
+    service, by_hand, registered = key_service(tmp_path / "id"), SoftwareAuthenticator(), SoftwareAuthenticator()
+    actors = ActorsWithKeys(configured(by_hand), service.registry, "localhost")
+    key_id = hold(service, registered)
+    assert ids(actors) == {by_hand.descriptor()["credential_id"]}  # a waiting key counts nowhere
+    service.confirm(service.waiting(key_id), "tester")
+    assert ids(actors) == {item.descriptor()["credential_id"] for item in (by_hand, registered)}
+    assert ids(ActorsWithKeys(configured(), service.registry, "console.example")) == set()  # another name, another key
+    service.revoke("owner", key_id, at_terminal=True)
+    assert ids(actors) == {by_hand.descriptor()["credential_id"]}
+
+
+def test_a_key_revoked_here_does_not_come_back_through_the_configuration(tmp_path: Path) -> None:
+    service, key = key_service(tmp_path / "id"), SoftwareAuthenticator()
+    key_id = hold(service, key)
+    service.confirm(service.waiting(key_id), "tester")
+    service.revoke("owner", key_id, at_terminal=True)
+    assert ids(ActorsWithKeys(configured(key), service.registry, "localhost")) == set()
+
+
+def test_a_changed_key_file_takes_every_key_away(tmp_path: Path) -> None:
+    service, key = key_service(tmp_path / "id"), SoftwareAuthenticator()
+    hold(service, SoftwareAuthenticator())
+    (tmp_path / "id" / REGISTRY_FILE).write_text("{}", encoding="utf-8")
+    assert ids(ActorsWithKeys(configured(key), service.registry, "localhost")) == set()
+
+
+def test_registering_in_the_remote_console_also_waits_for_the_terminal(tmp_path: Path) -> None:
+    from pados.remote.deployment import check_remote_deployment
+    from pados.remote.routes import register_remote_routes
+
+    remote, service = build_slice(tmp_path), key_service(tmp_path / "id")
+    settings = hardened_settings()
+    site = FastAPI()
+    register_remote_routes(site, settings, service=remote.service, nodes=lambda: {}, keys=service,
+                           deployment=check_remote_deployment(settings, remote_bind_host="127.0.0.1"))
+    client = TestClient(site)
+    options = client.post("/remote/v1/presence/enrollment-options", headers=remote.owner_headers).json()["public_key"]
+    made = client.post("/remote/v1/presence/enrollment-descriptor", headers=remote.owner_headers, json={
+        "registration": SoftwareAuthenticator().registration(options), "challenge": options["challenge"], "label": "Phone"})
+    assert made.status_code == 200, made.text
+    key = made.json()["key"]
+    assert key["status"] == "PENDING" and key["confirm_command"] == f"pados key confirm {key['key_id']}"
+    assert service.waiting(key["key_id"]).registered_from == "REMOTE:owner"
+
+
+def test_a_proof_of_a_key_that_was_revoked_since_is_not_spent(tmp_path: Path) -> None:
+    from pados.remote.step_up import ApprovalTarget, InMemoryStepUpStore, StepUpAction, StepUpBinding, StepUpService
+
+    key = SoftwareAuthenticator()
+    step_up = StepUpService(InMemoryStepUpStore(), verifier())
+    session = step_up.open_session("owner")["session_id"]
+    binding = StepUpBinding("owner", session, StepUpAction.APPROVE, ApprovalTarget(
+        "a", "RESULT_CANDIDATE", "p", "t", None, "candidate:x", "d", "INTERNAL", 1, "candidate:x"))
+    known = RemoteActorRegistry.from_mapping({"actors": [{"actor_id": "owner", "credential_hash": "A" * 64,
+                                                         "presence_credentials": [key.descriptor()]}]}).get("owner")
+    assert known is not None
+    issued = step_up.issue_challenge(binding, known.presence_credentials)
+    proof = step_up.verify_presence(challenge_id=issued["challenge_id"], actor_id="owner", session_id=session, approval_ref="a",
+                                    assertion=key.assertion(issued["public_key"]), credentials=known.presence_credentials)
+    with pytest.raises(StepUpError, match="APPROVAL_PROOF_KEY_REVOKED"):
+        step_up.consume(proof["proof_ref"], binding, ())
+    assert step_up.consume(proof["proof_ref"], binding, known.presence_credentials).status == "CONSUMED"
+
+
+# --- where it may listen -------------------------------------------------------------------------------------------
+
+def test_only_this_computer_by_default() -> None:
+    place = place_for("127.0.0.1", 8089, None, 8088)
+    assert (place.address, place.rp_id) == ("127.0.0.1", "localhost")
+    assert place.origins == ("http://localhost:8089", "http://localhost:8088")
+
+
+@pytest.mark.parametrize(("address", "origin", "refusal"), [
+    ("0.0.0.0", "https://a.example", "ADDRESS_NOT_PRIVATE"), ("::", "https://a.example", "ADDRESS_NOT_PRIVATE"),
+    ("8.8.8.8", "https://a.example", "ADDRESS_NOT_PRIVATE"), ("my-pc", None, "ADDRESS_INVALID"),
+    ("100.64.0.10", None, "HTTPS_ORIGIN_REQUIRED"), ("100.64.0.10", "http://a.example", "HTTPS_ORIGIN_REQUIRED"),
+    ("100.64.0.10", "http://localhost:8089", "HTTPS_ORIGIN_REQUIRED"), ("127.0.0.1", "http://a.example", "HTTPS_ORIGIN_REQUIRED"),
+    ("127.0.0.1", "http://127.0.0.1:8089", "ORIGIN_NEEDS_A_NAME"), ("100.64.0.10", "https://100.64.0.10", "ORIGIN_NEEDS_A_NAME"),
+    ("127.0.0.1", "https://a.example/path", "ORIGIN_INVALID"), ("127.0.0.1", "https://u:p@a.example", "ORIGIN_INVALID"),
+    ("127.0.0.1", "https://a.example:99999", "ORIGIN_INVALID"), ("127.0.0.1", "ftp://a.example", "ORIGIN_INVALID")])
+def test_unsafe_places_are_refused(address: str, origin: str | None, refusal: str) -> None:
+    with pytest.raises(RemoteSetupError, match=f"^{refusal}$"):
+        place_for(address, 8089, origin, 8088)
+
+
+def test_a_private_address_behind_https() -> None:
+    place = place_for("100.64.0.10", 9000, "https://Home.example:8443", 8088)
+    assert (place.address, place.port, place.origins, place.rp_id) == (
+        "100.64.0.10", 9000, ("https://home.example:8443",), "home.example")
+
+
+# --- the commands --------------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def owned(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
+    settings = hardened_settings().model_copy(update={"identity_store_dir": str(tmp_path / "local" / "identity")})
+    monkeypatch.setattr(commands, "get_settings", lambda: settings)
+    monkeypatch.setattr(own_config, "project_ids", lambda _settings: PROJECTS)
+    monkeypatch.setattr(person, "_at_terminal", lambda: True)
+    monkeypatch.setattr(person, "_typed", lambda _prompt: "yes")
+    return settings
+
+
+def run(*words: str) -> tuple[int, str]:
+    done = CliRunner().invoke(app, ["remote", *words])
+    return done.exit_code, done.output
+
+
+def test_init_writes_a_configuration_that_the_server_accepts(owned: Settings, tmp_path: Path) -> None:
+    code, output = run("init")
+    assert code == 0, output
+    path = tmp_path / "local" / "remote" / "remote.json"
+    config = RemoteConfig.load(str(path))
+    assert (config.bind_host, config.port, config.presence_rp_id) == ("127.0.0.1", 8089, "localhost")
+    access = output.split("Access code: ")[1].split()[0]
+    session = config.registry.authenticate("owner", access)
+    assert session.actor.may_approve and session.actor.projects == {item[0] for item in PROJECTS}
+    assert access not in path.read_text(encoding="utf-8")
+    # A second run keeps the access code and does not show it again.
+    code, output = run("init", "--port", "9001", "--project", PROJECTS[0][0])
+    again = RemoteConfig.load(str(path))
+    assert code == 0 and "Access code" not in output and again.port == 9001
+    assert again.registry.authenticate("owner", access).actor.projects == {PROJECTS[0][0]}
+
+
+def test_init_needs_a_person_and_a_known_project(owned: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert "PROJECT_NOT_FOUND" in run("init", "--project", "nope")[1]
+    assert "HTTPS_ORIGIN_REQUIRED" in run("init", "--address", "100.64.0.10")[1]
+    monkeypatch.setattr(person, "_at_terminal", lambda: False)
+    code, output = run("init")
+    assert code == 1 and "A_PERSON_AT_A_TERMINAL_IS_REQUIRED" in output
+    assert not (tmp_path / "local" / "remote").exists()
+
+
+def test_status_says_how_it_stands(owned: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert json.loads(run("status", "--json")[1]) == {"state": "NOT_SET_UP", "next": "pados remote init"}
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        free = probe.getsockname()[1]
+    run("init", "--port", str(free))
+    path = tmp_path / "local" / "remote" / "remote.json"
+    with_config = owned.model_copy(update={"remote_config": str(path)})
+    state = commands.remote_state(with_config)
+    assert (state["state"], state["keys"], state["next"]) == ("STOPPED", 0, "pados remote serve")
+    weak = with_config.model_copy(update={"db_password": Settings.model_fields["db_password"].default})
+    assert commands.remote_state(weak)["state"] == "BLOCKED"
+    path.write_text("{}", encoding="utf-8")
+    assert commands.remote_state(with_config)["state"] == "CONFIGURATION_INVALID"
+
+
+def test_serve_without_a_configuration_says_what_to_run(owned: Settings) -> None:
+    code, output = run("serve")
+    assert code == 1 and "pados remote init" in output
+
+
+def test_an_installation_uses_the_file_that_init_wrote(tmp_path: Path) -> None:
+    from pados.install.home import owner_paths
+
+    assert "PADOS_REMOTE_CONFIG" not in owner_paths(tmp_path)
+    path = tmp_path / "data" / "local" / "remote" / "remote.json"
+    path.parent.mkdir(parents=True)
+    path.write_text("{}", encoding="utf-8")
+    assert owner_paths(tmp_path)["PADOS_REMOTE_CONFIG"] == str(path)
+
+
+def test_the_listener_offers_only_the_console(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pados.install import serve
+    from pados.remote import app as remote_app
+
+    for name in ("remote.html", "operator.html", "index.html", "assets/a.js"):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_text(name, encoding="utf-8")
+    monkeypatch.setattr(serve, "ui_directory", lambda: tmp_path)
+    monkeypatch.setattr(remote_app, "create_remote_app", FastAPI)
+    client = TestClient(commands.console_app())
+    assert client.get("/ui/remote.html").status_code == client.get("/ui/assets/a.js").status_code == 200
+    for hidden in ("/ui/operator.html", "/ui/", "/ui/OPERATOR.HTML", "/ui/./operator.html", "/ui/index.html"):
+        assert client.get(hidden).status_code == 404, hidden
+
+
+# --- localhost -----------------------------------------------------------------------------------------------------
+
+def test_the_server_takes_both_loopback_addresses_and_nothing_else() -> None:
+    from pados.acceptance_keys.origins import localhost_is_ours
+    from pados.install.serve import loopback_sockets
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    sockets = loopback_sockets("127.0.0.1", port)
+    assert sockets is not None
+    try:
+        assert {item.getsockname()[0] for item in sockets} <= {"127.0.0.1", "::1"}
+        assert localhost_is_ours(port)
+        assert loopback_sockets("127.0.0.1", port) is None  # uvicorn then reports the port in use
+        assert loopback_sockets("192.168.0.10", port) is None
+    finally:
+        for item in sockets:
+            item.close()
+
+
+@pytest.mark.skipif(not socket.has_ipv6, reason="no IPv6 on this computer")
+def test_a_foreign_listener_on_the_ipv6_loopback_is_noticed() -> None:
+    from pados.acceptance_keys.origins import localhost_is_ours, take_ipv6_loopback
+
+    with socket.socket(socket.AF_INET6) as foreign:
+        foreign.bind(("::1", 0))
+        foreign.listen(1)
+        port = foreign.getsockname()[1]
+        assert take_ipv6_loopback(port) is None and not localhost_is_ours(port)
+    assert localhost_is_ours(port)
+
+
+def test_keys_belong_to_the_own_port_unless_the_owner_names_another(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pados.acceptance_keys.origins import key_origins
+
+    monkeypatch.delenv("PADOS_IDENTITY_ALLOWED_ORIGINS", raising=False)
+    monkeypatch.setenv("PADOS_CONTROL_API_TOKEN_HASH", secrets.token_hex(32))
+    assert key_origins(Settings(PADOS_API_PORT=9000)) == ("http://localhost:9000",)
+    named = Settings(PADOS_API_PORT=9000, PADOS_IDENTITY_ALLOWED_ORIGINS="http://127.0.0.1:9000,http://localhost:5173")
+    assert key_origins(named) == ("http://localhost:9000", "http://localhost:5173")
+    get_settings.cache_clear()

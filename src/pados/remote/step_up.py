@@ -353,8 +353,12 @@ class StepUpService:
         return stored[0]
 
     # -- consumption --------------------------------------------------------
-    def consume(self, proof_ref: object, binding: StepUpBinding) -> ChallengeRecord:
-        """Atomically consume a proof for exactly ``binding`` (recomputed from authority)."""
+    def consume(self, proof_ref: object, binding: StepUpBinding,
+                credentials: Iterable[PresenceCredential] | None = None) -> ChallengeRecord:
+        """Atomically consume a proof for exactly ``binding`` (recomputed from authority).
+
+        ``credentials``: the keys that count now. A proof of a key that was revoked since then is refused.
+        """
         proof_id = _proof_uuid(proof_ref)
         record = self.store.get_by_proof(proof_id)
         if record is None:
@@ -386,6 +390,8 @@ class StepUpService:
         for ok, code in checks:
             if not ok:
                 raise StepUpError(code)
+        if credentials is not None and record.credential_id not in {item.credential_id for item in credentials}:
+            raise StepUpError("APPROVAL_PROOF_KEY_REVOKED")
         if not self.store.consume_proof(proof_id=proof_id, binding_digest=record.binding_digest, now=now):
             raise StepUpError("APPROVAL_PROOF_REPLAYED")  # lost the atomic race
         return replace(record, status="CONSUMED", proof_consumed_at=now)

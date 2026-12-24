@@ -26,6 +26,8 @@ from pados.config import (
 )
 from pados.db import check_database, get_engine, session_scope
 from pados.db.relations import relation_visible
+from pados.acceptance_keys.cli import key_app
+from pados.remote.commands import remote_app
 from pados.identity.cli import device_app
 from pados.cli.model import model_app
 from pados.cli.model_measure import model_measure as _model_measure  # noqa: F401 - adds commands to model_app
@@ -64,6 +66,8 @@ app.add_typer(loop_app, name="loop")
 app.add_typer(storage_app, name="storage")
 app.add_typer(machine_app, name="machine")
 app.add_typer(device_app, name="device")
+app.add_typer(key_app, name="key")
+app.add_typer(remote_app, name="remote")
 app.add_typer(exclusive_app, name="exclusive")
 app.add_typer(factory_app, name="factory")
 app.add_typer(model_app, name="model")
