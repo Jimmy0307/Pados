@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from pados.enterprise.classification import parse_classification
 from pados.project_knowledge.service import KnowledgeService
-from pados.work_kinds import inputs
+from pados.work_kinds import inputs, kept_plan
 from pados.work_kinds.registry import kind_of_command
 from pados.work_kinds.runner import OUTPUTS
 
@@ -44,6 +44,21 @@ def _register(session: Session, job: Mapping[str, Any], artifact_type: str, path
          "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
 
 
+def _kept_work(session: Session, request_id: str) -> inputs.KeptWork:
+    """Reads the work of a plan that is kept with its goal, for the request that names it."""
+    def _read(named: Mapping[str, Any]) -> Mapping[str, Any]:
+        row = session.execute(text(
+            "SELECT p.task_graph, g.content_hash FROM project_plans p JOIN project_goals g ON g.id = p.project_goal_id "
+            "WHERE p.project_goal_id = CAST(:goal AS uuid) AND p.task_graph->>'request_id' = :request LIMIT 1"),
+            {"goal": str(named["goal_version_id"]), "request": request_id}).mappings().first()
+        if row is None:
+            raise kept_plan.KeptPlanChanged("PLAN_CONTENT_CHANGED")
+        work: Mapping[str, Any] = kept_plan.content(named, row["task_graph"], goal_hash=str(row["content_hash"]))["work"]
+        return work
+
+    return _read
+
+
 def prepare_inputs(session: Session, settings: Any, *, job: Mapping[str, Any], body: str, sequence: int | None,
                    folder: Path) -> None:
     if sequence is None:
@@ -52,7 +67,8 @@ def prepare_inputs(session: Session, settings: Any, *, job: Mapping[str, Any], b
                             {"id": str(job["project_id"])}).scalar_one()
     with knowledge_reader(settings) as reader:
         path = inputs.write_job_inputs(folder, body, sequence, project_id=str(job["project_id"]),
-                                       level=parse_classification(level), reader=lambda: reader)
+                                       level=parse_classification(level), reader=lambda: reader,
+                                       kept=_kept_work(session, str(job["request_id"])))
     if path is not None:
         _register(session, job, "inputs", path)
 

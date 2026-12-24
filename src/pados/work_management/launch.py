@@ -60,16 +60,21 @@ def subject(project_id: str, request_id: str, steps: Sequence[Step]) -> dict[str
                            for step, kind in zip(steps, kinds, strict=True)]}
 
 
-def frozen_work(steps: Sequence[Step], *, text: str | None = None) -> dict[str, Any] | None:
-    """The typed inputs of the steps that have any; None keeps the stored body as it was before kinds existed."""
+def frozen_work(steps: Sequence[Step], *, text: str | None = None, own_text: bool = False) -> dict[str, Any] | None:
+    """The typed inputs of the steps that have any; None keeps the stored body as it was before kinds existed.
+
+    ``own_text``: every model step reads its own description, because the request does not hold the text of the plan.
+    """
     frozen: dict[str, Any] = {}
     for step in steps:
         kind, values = kind_of(step), dict(step.get("inputs") or {})
-        if kind.runs is not Runs.TOOL and not values:
+        reads_own = own_text and kind.runs is Runs.LOCAL_MODEL
+        if kind.runs is not Runs.TOOL and not values and not reads_own:
             continue
         frozen[str(step["sequence"])] = {
             "kind": kind.kind_id, "kind_version": kind.version, "title": step["title"], "values": values,
-            "text": text if text is not None else step["description"], "digest": inputs.digest(kind.kind_id, values)}
+            "text": text if text is not None else step["description"], "digest": inputs.digest(kind.kind_id, values),
+            **({"own_text": True} if reads_own else {})}
     return {"schema": inputs.SCHEMA, "steps": frozen} if frozen else None
 
 

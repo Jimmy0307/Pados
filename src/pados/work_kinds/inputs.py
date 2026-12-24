@@ -23,6 +23,7 @@ from pados.enterprise.classification import DataClassification
 from pados.execution.context import canonical_hash
 from pados.memory.security import contains_secret
 from pados.project_knowledge.errors import KnowledgeError
+from pados.work_kinds import kept_plan
 from pados.work_kinds.contract import Choice, FieldKind, InputField, ToolRefused, WorkKind
 from pados.work_kinds.registry import work_kind
 
@@ -42,6 +43,9 @@ class InputRefused(ValueError):
     def __init__(self, code: str, detail: str = "") -> None:
         super().__init__(f"{code}: {detail}" if detail else code)
         self.code, self.detail = code, detail
+
+
+KeptWork = Callable[[Mapping[str, Any]], Mapping[str, Any]]
 
 
 class DocumentReader(Protocol):
@@ -212,10 +216,18 @@ def summary(kind: WorkKind, values: Mapping[str, Any]) -> list[str]:
 
 
 # --- at the step ------------------------------------------------------------------------------------------------------
-def frozen_step(body: str, sequence: int) -> dict[str, Any] | None:
-    """The kind and values of one step from the stored request body, checked against their digest."""
+def frozen_step(body: str, sequence: int, kept: KeptWork | None = None) -> dict[str, Any] | None:
+    """The kind and values of one step from the stored request body, checked against their digest.
+
+    ``kept`` reads the work of a plan that the body only names (``pados.work_kinds.kept_plan``).
+    """
+    named = kept_plan.reference_in(body)
+    if named is not None and kept is None:
+        raise InputRefused("PLAN_CONTENT_CHANGED")
     try:
-        steps = json.loads(body)["work"]["steps"]
+        steps = (json.loads(body)["work"] if named is None or kept is None else kept(named))["steps"]
+    except kept_plan.KeptPlanChanged as exc:
+        raise InputRefused(str(exc)) from None
     except (ValueError, KeyError, TypeError):
         return None
     step = steps.get(str(sequence)) if isinstance(steps, dict) else None
@@ -244,14 +256,16 @@ def _payload(step: Mapping[str, Any], *, project_id: str, level: DataClassificat
                                                           "sha256", "warnings")}, "passages": passages})
         documents[field.name] = loaded
         del values[field.name]
-    return {"title": step["title"], "text": step["text"], "values": values, "documents": documents}
+    # A model step of a kept plan reads its own text: the request only names the plan.
+    return {"title": step["title"], "text": step["text"], "values": values, "documents": documents,
+            **({"own_text": True} if step.get("own_text") else {})}
 
 
 def write_job_inputs(folder: Path, body: str, sequence: int, *, project_id: str, level: DataClassification,
-                     reader: Callable[[], DocumentReader]) -> Path | None:
+                     reader: Callable[[], DocumentReader], kept: KeptWork | None = None) -> Path | None:
     """``inputs.json`` for one job, or None for a step without typed inputs."""
     try:
-        step = frozen_step(body, sequence)
+        step = frozen_step(body, sequence, kept)
         if step is None:
             return None
         payload = _payload(step, project_id=project_id, level=level, reader=reader())
@@ -270,6 +284,8 @@ def model_material(folder: Path, request_text: str) -> str:
     given = json.loads(path.read_text(encoding="utf-8"))
     if given.get("refused"):
         raise InputRefused(str(given["refused"]))
+    if given.get("own_text"):
+        request_text = str(given["text"] or given["title"])
     documents = [item for items in given["documents"].values() for item in items]
     if not documents:
         return request_text

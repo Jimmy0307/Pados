@@ -26,10 +26,10 @@ export type ArchivedTask = Pick<Task, "id" | "parent_id" | "title" | "revision" 
 
 export type PlanStep = { sequence: number; task_id: string; title: string; description?: string; work_kind: WorkKind; kind_label?: Label | null; status?: string | null };
 export type LeftOut = { task_id: string; title: string; reason: string; waiting_for: string[] };
-export type PlanPreview = { steps: PlanStep[]; left_out: LeftOut[]; digest: string; can_submit: boolean; refusal: string | null; differs_from_plan: boolean | null };
+export type PlanPreview = { steps: PlanStep[]; left_out: LeftOut[]; text?: string; digest: string; can_submit: boolean; refusal: string | null; differs_from_plan: boolean | null };
 export type PlanState = "WAITING_APPROVAL" | "APPROVED" | "APPROVAL_EXPIRED" | "REJECTED" | "RUNNING" | "FINISHED" | "REPLACED" | string;
 export type GoalPlan = {
-  id: string; version: number; goal_version: number; state: PlanState; created_at?: string; steps: PlanStep[]; left_out: LeftOut[];
+  id: string; version: number; goal_version: number; state: PlanState; created_at?: string; steps: PlanStep[]; left_out: LeftOut[]; text?: string | null;
   approval: { id: string; status: string; version: number; expires_at: string | null };
   loop_id: string | null; loop_status: string | null; result: string | null;
 };

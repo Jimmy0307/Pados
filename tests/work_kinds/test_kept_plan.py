@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""A plan kept with its goal: a step gets exactly the approved content, or a refusal."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from pados.enterprise.classification import DataClassification
+from pados.work_kinds import inputs, kept_plan
+from pados.work_management import launch
+
+STEPS = [{"sequence": 1, "title": "Draft", "description": "Text of the first step", "work_kind": "SUMMARIZE", "inputs": {},
+          "acceptance_criteria": [], "depends_on": []},
+         {"sequence": 2, "title": "Links", "description": "", "work_kind": "CHECK_LINKS", "inputs": {},
+          "acceptance_criteria": [], "depends_on": []}]
+
+
+def _graph() -> dict[str, Any]:
+    return {"steps": STEPS, "text": "the whole plan", "work": launch.frozen_work(STEPS, own_text=True)}
+
+
+def _body(graph: dict[str, Any]) -> str:
+    named = kept_plan.reference(goal_version_id="g-1", digest=kept_plan.plan_digest("hash", graph["steps"]),
+                                steps=len(graph["steps"]), text=graph["text"], work=graph["work"])
+    return json.dumps({"request_text": "names the plan", "work": named})
+
+
+def _write(folder: Path, body: str, graph: dict[str, Any]) -> dict[str, Any]:
+    path = inputs.write_job_inputs(
+        folder, body, 1, project_id="p", level=DataClassification.INTERNAL, reader=lambda: None,  # type: ignore[arg-type,return-value]
+        kept=lambda named: kept_plan.content(named, graph, goal_hash="hash")["work"])
+    assert path is not None
+    return dict(json.loads(path.read_text(encoding="utf-8")))
+
+
+def test_a_model_step_of_a_kept_plan_reads_its_own_text(tmp_path: Path) -> None:
+    assert _write(tmp_path, _body(_graph()), _graph())["text"] == "Text of the first step"
+    assert inputs.model_material(tmp_path, "names the plan") == "Text of the first step"
+
+
+@pytest.mark.parametrize("change", [{"text": "other"}, {"steps": STEPS[:1]}, {"work": {"schema": inputs.SCHEMA, "steps": {}}},
+                                    {"text": None}])
+def test_a_changed_plan_is_refused_at_the_step(tmp_path: Path, change: dict[str, Any]) -> None:
+    given = _write(tmp_path, _body(_graph()), {**_graph(), **change})
+    assert given["refused"] == "PLAN_CONTENT_CHANGED"
+
+
+def test_a_body_that_only_names_a_plan_is_never_read_as_a_step_without_inputs() -> None:
+    with pytest.raises(inputs.InputRefused, match="PLAN_CONTENT_CHANGED"):
+        inputs.frozen_step(_body(_graph()), 1)
+
+
+def test_work_inside_the_request_is_read_as_before() -> None:
+    work = launch.frozen_work([{**STEPS[0], "inputs": {"documents": []}}])
+    body = json.dumps({"request_text": "x", "work": work})
+    assert kept_plan.reference_in(body) is None
+    found = inputs.frozen_step(body, 1)
+    assert found is not None and "own_text" not in found

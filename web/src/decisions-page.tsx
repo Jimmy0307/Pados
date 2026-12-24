@@ -4,7 +4,7 @@
 // typed confirmation at a terminal. This page never offers a shorter way.
 import type { ReactElement } from "react";
 import { authDescription, hasControlAuth } from "./control-auth";
-import { PlanSteps } from "./goal-plan";
+import { PlanSteps, PlanText } from "./goal-plan";
 import { useT } from "./i18n";
 import { useFormatDate } from "./i18n/page-locale";
 import { pageHref } from "./page-links";
@@ -70,7 +70,7 @@ function DecisionCard({ item, auth, onSessionLost, onOpenGoal, onReview, onRecov
 
 function DecisionEvidence({ item }: { item: DecisionItem }): ReactElement | null {
   const t = useT();
-  if (item.kind === "PLAN") return <><PlanSteps steps={rowsIn<PlanStep>(item, "steps")} leftOut={rowsIn<LeftOut>(item, "left_out")} /><Request text={textIn(item, "request_text")} /></>;
+  if (item.kind === "PLAN") return <><PlanSteps steps={rowsIn<PlanStep>(item, "steps")} leftOut={rowsIn<LeftOut>(item, "left_out")} /><PlanText text={textIn(item, "request_text")} /></>;
   if (item.kind === "APPROVAL") return <><ScheduleNote item={item} /><p className="product-draft">{textIn(item, "summary")}</p><Request text={textIn(item, "request_text")} /></>;
   const facts = ["verification_status", "status", "code", "reason", "goal", "task_id", "kind", "problem", "branch", "candidate_id", "candidate_digest", "loop_id", "detail"]
     .map((key) => [key, textIn(item, key)] as const).filter(([, value]) => value);
