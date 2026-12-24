@@ -257,6 +257,40 @@ def test_a_memory_is_found_by_its_meaning(session: Session, project: str, tmp_pa
     assert find("safety copy")[0] == [], "a vector of an older text is not used"
 
 
+def _vectors(session: Session, memory: str) -> int:
+    return int(session.execute(text("SELECT count(*) FROM memory_text_embeddings WHERE memory_id = CAST(:i AS uuid)"),
+                               {"i": memory}).scalar_one())
+
+
+@pytest.mark.parametrize("change", [
+    "UPDATE memory_records SET content_summary = '[REDACTED]' WHERE id = CAST(:i AS uuid)",
+    "UPDATE memory_records SET title = '[REDACTED]' WHERE id = CAST(:i AS uuid)",
+    "DELETE FROM memory_records WHERE id = CAST(:i AS uuid)"])
+def test_a_redacted_or_deleted_memory_leaves_no_vector(session: Session, project: str, change: str) -> None:
+    memory, kept = remember(session, project, "Nightly backup", "Runs at ten."), remember(session, project, "Lunch", "Noon.")
+    client = _desk(session, Related())
+    client.post(f"/control/projects/{project}/memory/index")
+    session.execute(text("UPDATE memory_records SET updated_at = now(), title = title WHERE project_id = CAST(:p AS uuid)"),
+                    {"p": project})
+    assert (_vectors(session, memory), _vectors(session, kept)) == (1, 1), "only a change of the text matters"
+    session.execute(text("ALTER TABLE memory_authority_events DISABLE TRIGGER USER"))  # rolled back; history is append-only
+    session.execute(text(change), {"i": memory})
+    assert (_vectors(session, memory), _vectors(session, kept)) == (0, 1)
+
+
+def test_a_memory_redacted_while_the_model_reads_gets_no_vector(session: Session, project: str) -> None:
+    memory = remember(session, project, "Nightly backup", "Runs at ten.")
+
+    class Slow(Related):
+        def embed(self, texts: Any) -> list[tuple[float, ...]]:
+            session.execute(text("UPDATE memory_records SET content_summary = '[REDACTED]' WHERE id = CAST(:i AS uuid)"),
+                            {"i": memory})
+            return super().embed(texts)
+
+    _desk(session, Slow()).post(f"/control/projects/{project}/memory/index")
+    assert _vectors(session, memory) == 0
+
+
 def test_without_the_model_the_words_are_searched_and_the_reason_is_given(session: Session, project: str) -> None:
     kept = remember(session, project, "Nightly backup", "Runs at ten.")
     root = f"/control/projects/{project}/memory"

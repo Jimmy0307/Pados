@@ -26,7 +26,19 @@ def upgrade() -> None:
           created_at timestamptz NOT NULL DEFAULT now(),
           PRIMARY KEY (memory_id, model)
         )""")
+    op.execute("""
+        CREATE FUNCTION forget_memory_text_embeddings() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+          DELETE FROM memory_text_embeddings WHERE memory_id = OLD.id;
+          RETURN NULL;
+        END $$""")
+    op.execute("""
+        CREATE TRIGGER memory_text_changed AFTER UPDATE ON memory_records FOR EACH ROW
+        WHEN (OLD.title IS DISTINCT FROM NEW.title OR OLD.content_summary IS DISTINCT FROM NEW.content_summary)
+        EXECUTE FUNCTION forget_memory_text_embeddings()""")
 
 
 def downgrade() -> None:
+    op.execute("DROP TRIGGER IF EXISTS memory_text_changed ON memory_records")
+    op.execute("DROP FUNCTION IF EXISTS forget_memory_text_embeddings()")
     op.execute("DROP TABLE IF EXISTS memory_text_embeddings")

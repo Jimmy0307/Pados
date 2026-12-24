@@ -2,7 +2,8 @@
 """Finding memories by meaning on the Memory page, with the same local model and the same merge as the document search.
 
 The vectors are a cache (``memory_text_embeddings``): one for each memory text and model, used only while the text is
-still the one it was made from. States, promotion and what a worker is given do not know this table. Without the model the
+still the one it was made from. A trigger removes them with the text: a vector says something about the text it was made
+from, so none stays behind when a memory is redacted, and a foreign key removes them with the memory. States, promotion and what a worker is given do not know this table. Without the model the
 page says why and the words alone are searched.
 """
 from __future__ import annotations
@@ -102,9 +103,9 @@ def index_some(session_of: Callable[[], AbstractContextManager[Session]], projec
 
 
 def _store(session: Session, model: str, texts: Sequence[tuple[Any, str]], vectors: Sequence[Sequence[float]]) -> None:
-    session.execute(text(  # a memory deleted meanwhile is skipped
+    session.execute(text(  # a memory deleted or changed meanwhile is skipped; the row lock lets a change wait for this
         "INSERT INTO memory_text_embeddings(memory_id, model, text_hash, embedding) "
-        "SELECT m.id, :m, :h, CAST(:v AS vector) FROM memory_records m WHERE m.id = :i "
+        f"SELECT m.id, :m, CAST(:h AS text), CAST(:v AS vector) FROM memory_records m WHERE m.id = :i AND {_HASH} = CAST(:h AS text) FOR UPDATE "
         "ON CONFLICT (memory_id, model) DO UPDATE SET text_hash = excluded.text_hash, embedding = excluded.embedding, "
         "created_at = now()"),
         [{"i": identity, "m": model, "h": digest, "v": vector_literal(vector)}
