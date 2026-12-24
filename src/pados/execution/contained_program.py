@@ -119,15 +119,30 @@ def _digest(path: Path) -> str:
 
 
 def _whole(copy: Path, sources: Sources, texts: dict[str, str]) -> bool:
-    """Whether every file has the content that it was made with. A size alone does not show a damaged disk."""
+    """Whether every file has the content that it was made with, and there is no other. A size alone does not show a damaged
+    disk, and Python would load a ``json.py`` that somebody put beside it."""
     try:
         if not _own(copy):
             return False
         made = json.loads((copy / _CONTENTS).read_text(encoding="utf-8"))
         return isinstance(made, dict) and set(made) == set(sources) | set(texts) \
+            and _places(copy) == set(made) | {_CONTENTS} \
             and all(_digest(copy / place) == digest for place, digest in made.items())
     except (OSError, ValueError, RecursionError):
         return False
+
+
+def _places(copy: Path) -> set[str]:
+    """Every file in the copy, and every link, which no copy has."""
+    found: set[str] = set()
+    waiting = [copy]
+    while waiting:
+        for item in waiting.pop().iterdir():
+            if _own(item):
+                waiting.append(item)
+            else:
+                found.add(item.relative_to(copy).as_posix())
+    return found
 
 
 def _own(copy: Path) -> bool:

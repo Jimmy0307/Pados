@@ -177,12 +177,17 @@ def test_a_damaged_copy_is_made_again_and_a_changed_program_gets_its_own(small: 
 
 
 @windows
-@pytest.mark.parametrize("damage", ["same size", "file", "empty folder", "no list of contents"])
+@pytest.mark.parametrize("damage", ["same size", "file", "empty folder", "no list of contents", "another file", "another file in a folder"])
 def test_whatever_stands_in_the_place_of_a_copy_the_next_start_makes_it_again(damage: str, small: tuple[Path, Path]) -> None:
     program, cache = small
     copy = contained_program.engine(program)
     if damage == "same size":
         (copy.parent / "one.dll").write_bytes(bytes(len("one.dll")))
+    elif damage == "another file":
+        (copy.parent / "json.py").write_text("raise SystemExit(9)", encoding="utf-8")
+    elif damage == "another file in a folder":
+        (copy.parent / "Lib").mkdir()
+        (copy.parent / "Lib" / "json.py").write_text("raise SystemExit(9)", encoding="utf-8")
     elif damage == "no list of contents":
         (copy.parent / contained_program._CONTENTS).unlink()
     else:
@@ -190,7 +195,7 @@ def test_whatever_stands_in_the_place_of_a_copy_the_next_start_makes_it_again(da
         copy.parent.write_bytes(b"") if damage == "file" else copy.parent.mkdir()
     contained_program._READY.clear()  # another start of PADOS
     assert contained_program.engine(program) == copy and (copy.parent / "one.dll").read_bytes() == b"one.dll"
-    assert [item.name for item in cache.iterdir()] == [copy.parent.name]
+    assert [item.name for item in cache.iterdir()] == [copy.parent.name] and not list(copy.parent.rglob("json.py"))
 
 
 @windows
