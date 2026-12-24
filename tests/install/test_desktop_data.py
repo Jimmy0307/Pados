@@ -149,7 +149,7 @@ def test_data_that_another_installation_uses_is_not_deleted(program: Scripted, t
         home_marker.register(home, item.root)
     result = desktop.cmd_delete_data(program, YES)
     assert result["code"] == "DATA_USED_BY_ANOTHER_INSTALLATION" and result["others"] == [str(other.root)]
-    assert config_file(home).is_file()
+    assert config_file(home).is_file() and ("down",) in CALLS, "PADOS is stopped, for its program is removed next"
     other.starter().unlink()  # the other one was uninstalled
     assert desktop.cmd_delete_data(program, YES)["status"] == "DELETED" and not home.exists()
 

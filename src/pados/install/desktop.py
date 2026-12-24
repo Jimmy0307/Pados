@@ -254,7 +254,7 @@ def _tell_launcher_that_it_runs() -> None:
     """From now on the time limit of PADOS.exe ends only this program, which can wait for a person, and not the healthy server
     (packages/installer/launcher/launcher.c)."""
     name = os.environ.get(_LAUNCHER_EVENT)
-    if os.name != "nt" or not name:
+    if sys.platform != "win32" or not name:
         return
     import ctypes
 
@@ -332,12 +332,13 @@ def cmd_delete_data(program: Program, options: argparse.Namespace) -> dict[str, 
     home = program.home()
     if not home.exists():
         return {"status": "DELETED", "left": []}
-    if home_marker.read(home) is None:
+    marked = home_marker.read(home) is not None
+    others = _still_used(program, home) if marked else []
+    cmd_stop(program, options)  # also when the data stays: the program is removed next
+    if not marked:
         return {"status": "KEPT", "code": desktop_data.NotAPadosHome.code, "home": str(home)}
-    others = _still_used(program, home)
     if others:
         return {"status": "KEPT", "code": "DATA_USED_BY_ANOTHER_INSTALLATION", "others": others, "home": str(home)}
-    cmd_stop(program, options)
     with lifecycle(home, wait=_STOP_SECONDS):
         if (home / "state" / "services.json").exists():
             raise DesktopError("PADOS_BUSY")  # started again in this moment
