@@ -240,8 +240,9 @@ pados model pull https://<address>/model.gguf --sha256 <64 digits>
 follow-up question, a summary that starts a new conversation, stop, a killed server, a reload in mid-answer and an instruction hidden in a document. The authorization in that script
 is a test fixture. Not checked with a real server: an enterprise gateway in AI Chat, more than one GPU, Linux.
 
-`scripts/dogfood/picture_e2e.py` with `qwen3-vl:2b-instruct`: 12 of 12 steps, among them the digits of a made picture, a picture
+`scripts/dogfood/picture_e2e.py` with `qwen3-vl:2b-instruct`: 14 of 14 steps, among them the digits of a made picture, a picture
 with an order painted into it (nothing happened, the question was answered), an approved draft, and a picture that changed after the
-approval. The model came through PADOS' own download service, with a cancel and a resume, as did a 104 MB GGUF file from
-Hugging Face. Simulated only: a server that makes pictures, pictures through a gateway. Not run: llama.cpp with a projector file,
+approval. A JPEG that is stored on its side was refused in the chat and for a draft; the model then read the digits of the copy that
+the page's own code drew of it in Chromium. In an earlier run the model came through PADOS' own download service, with a cancel and
+a resume, as did a 104 MB GGUF file from Hugging Face. Simulated only: a server that makes pictures, pictures through a gateway. Not run: llama.cpp with a projector file,
 and the typed confirmation of `pados model pull`, which needs a person.
