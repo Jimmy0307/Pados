@@ -16,6 +16,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 from pados.config import Settings
+from pados.control.product_projects import ProjectCreate, create_project
 from pados.dev_factory import project_level
 from pados.dev_factory.plan import PLAN_SCHEMA, FactoryError, Plan, parse_plan
 from pados.dev_factory.runner import Factory
@@ -105,3 +106,21 @@ def test_the_process_of_the_server_reads_the_servers_database(session: Session, 
     process.wait(120)
     assert json.loads(process.communicate()[0]) == {"outcome": "REFUSED", "code": code}
     assert made.journal.state()["agent_calls"] == 0
+
+
+def test_a_project_made_by_a_browser_session_cannot_lower_the_level(session: Session, settings: Settings, tmp_path: Path) -> None:
+    """A session can register a new project inside the workspace of a stricter one. The stricter one still counts."""
+    workspace = tmp_path / "workspace"
+    outer = _project(session, workspace)
+    session.execute(text("UPDATE projects SET classification = 'restricted' WHERE id = CAST(:id AS uuid)"), {"id": outer})
+    made = create_project(session, settings.model_copy(update={"product_workspace_root": str(workspace)}),
+                          ProjectCreate(name=f"inner-{uuid4()}", classification="PUBLIC", idempotency_key=str(uuid4())))
+    projects = project_level.projects_in(session)
+    [inner] = [item for item in projects if item.project_id == made["project_id"]]
+    root = Path(inner.root)
+    plan = parse_plan({"schema": PLAN_SCHEMA, "goal": "g", "repository": str(root), "base": "0" * 40, "classification": "PUBLIC",
+                       "python": sys.executable, "checks": [{"name": "c", "argv": ["{python}"]}],
+                       "tasks": [{"task_id": "one", "objective": "x", "paths": ["a.py"], "checks": ["c"]}]})
+    assert inner.level == Level.PUBLIC
+    with pytest.raises(FactoryError, match="^PROJECT_LEVEL_RAISED$"):
+        project_level.allowed(plan, {}, projects, settings)

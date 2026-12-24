@@ -51,7 +51,7 @@ class Hub:
         self.about()
 
     def about(self, **change: Any) -> None:
-        self.say("repo view", {"nameWithOwner": "acme/tool", "visibility": "PRIVATE", "isArchived": False,
+        self.say("repo view", {"id": "R_1", "nameWithOwner": "acme/tool", "visibility": "PRIVATE", "isArchived": False,
                                "defaultBranchRef": {"name": "trunk"}, **change})
         self.say("pr list", [])
         self.say("pr create", URL)
@@ -135,11 +135,11 @@ def test_a_finished_run_becomes_one_branch_and_one_draft(hub: Hub, typing: Calla
     result = ask()
     assert result.exit_code == 0, result.output
     commit = made.journal.state()["checkpoint"]
-    for shown in ("acme/tool", "PRIVATE", "trunk", BRANCH, commit, '"a.py"', "Nothing is merged"):
+    for shown in ("acme/tool", "PRIVATE", "trunk", BRANCH, commit, '"a.py"', "Nothing is merged", "GitHub can run this code"):
         assert shown in result.output
     assert hub.branches() == {"refs/heads/trunk": trunk, f"refs/heads/{BRANCH}": commit}
     calls = hub.calls()
-    assert [item["arguments"][:2] for item in calls] == [["repo", "view"], ["pr", "list"], ["pr", "create"]]
+    assert [item["arguments"][:2] for item in calls] == [["repo", "view"]] * 3 + [["pr", "list"], ["pr", "create"]]
     sent = calls[-1]["arguments"]
     assert "--draft" in sent and sent[sent.index("--base") + 1] == "trunk" and sent[sent.index("--head") + 1] == BRANCH
     assert "```text\nFix the value for @somebody, closes #12\n```" in calls[-1]["body"]  # inside a code block nobody is notified
@@ -310,3 +310,76 @@ def test_a_project_that_changes_during_the_push_gets_no_pull_request(hub: Hub, t
     monkeypatch.setattr(pull_request.Outbox, "push", slow)
     assert "REFUSED PROJECT_LEVEL_RAISED" in ask().output
     assert not [item for item in hub.calls() if item["arguments"][:2] == ["pr", "create"]]
+
+
+CHANGED_THERE = [({"visibility": "PUBLIC"}, "REPOSITORY_IS_PUBLIC_AND_THE_CODE_IS_NOT"), ({"isArchived": True}, "GITHUB_REPOSITORY_IS_ARCHIVED"),
+                 ({"nameWithOwner": "acme/other"}, "GITHUB_REPOSITORY_CHANGED"), ({"id": "R_2"}, "GITHUB_REPOSITORY_CHANGED"),
+                 ({"defaultBranchRef": {"name": "main"}}, "GITHUB_REPOSITORY_CHANGED")]
+
+
+def internal(hub: Hub, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PADOS_PRODUCT_LOOP_CLOUD_MAX_CLASSIFICATION", "INTERNAL")
+    monkeypatch.setattr(cli, "get_settings", lambda: Settings(_env_file=None))
+    hub.run(classification="INTERNAL")
+
+
+@pytest.mark.parametrize(("about", "code"), CHANGED_THERE)
+def test_a_repository_that_changes_while_the_person_reads_gets_nothing(hub: Hub, typing: Callable[..., None], monkeypatch: pytest.MonkeyPatch,
+                                                                      about: dict[str, Any], code: str) -> None:
+    internal(hub, monkeypatch)
+    typing(before=lambda: hub.about(**about))
+    refused(code, hub)
+
+
+@pytest.mark.parametrize(("about", "code"), CHANGED_THERE)
+def test_a_repository_that_changes_during_the_push_gets_no_pull_request(hub: Hub, typing: Callable[..., None], monkeypatch: pytest.MonkeyPatch,
+                                                                       about: dict[str, Any], code: str) -> None:
+    internal(hub, monkeypatch)
+    typing()
+    push = pull_request.Outbox.push
+
+    def slow(*arguments: Any) -> None:
+        push(*arguments)
+        hub.about(**about)
+
+    monkeypatch.setattr(pull_request.Outbox, "push", slow)
+    assert f"REFUSED {code}" in ask().output
+    assert not [item for item in hub.calls() if item["arguments"][:2] == ["pr", "create"]]
+
+
+def test_public_code_is_not_sent_either_when_the_person_saw_a_private_repository(hub: Hub, typing: Callable[..., None]) -> None:
+    hub.run()
+    typing(before=lambda: hub.about(visibility="PUBLIC"))
+    refused("GITHUB_REPOSITORY_CHANGED", hub)
+
+
+@pytest.mark.parametrize("path", [".github/workflows/x.yml", ".GitHub/actions/a/run.sh", "tools/action.yaml", "CODEOWNERS", "docs/CODEOWNERS",
+                                  ".gitmodules", "sub/.gitattributes", ".lfsconfig", ".devcontainer/setup.sh", ".circleci/config.yml", "ci/Jenkinsfile"])
+def test_what_steers_github_is_named(path: str) -> None:
+    assert pull_request.steering((path, "src/a.py")) == (path,)
+    assert pull_request.steering(("src/github/workflows.py", "docs/action.md", "tests/a.py")) == ()
+
+
+def test_a_change_of_what_github_runs_is_not_sent(hub: Hub, typing: Callable[..., None], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Also when a later commit of the run took it out again."""
+    made = Factory(hub.folder / "home" / "factory" / RUN, Settings(_env_file=None), sandbox=lambda _plan, _work: NoBoundary(),
+                   agent=Agents([edit(".github/workflows/x.yml", "on: push\n"), edit(".github/workflows/x.yml", None), edit("a.py", "A = 1\n")]))
+    approved = plan(hub.repository, task("one", ".github/workflows/x.yml"), task("two", ".github/workflows/x.yml", depends_on=["one"]),
+                    task("three", "a.py", depends_on=["two"]))
+    made.start(approved, approved_digest=approved.digest, approved_by="someone")
+    assert made.advance()["status"] == "FINISHED_FOR_HUMAN_REVIEW"
+    typing()
+    refused("CHANGE_STEERS_GITHUB", hub)
+
+
+@pytest.mark.parametrize("where", ["goal", "objective"])
+def test_a_key_in_the_text_of_the_request_is_not_sent(hub: Hub, typing: Callable[..., None], where: str) -> None:
+    key = "ghp_" + "A1b2" * 10
+    made = Factory(hub.folder / "home" / "factory" / RUN, Settings(_env_file=None), sandbox=lambda _plan, _work: NoBoundary(),
+                   agent=Agents([edit("a.py", "A = 1\n")]))
+    approved = plan(hub.repository, task("one", "a.py", **({"objective": f"Use {key}"} if where == "objective" else {})),
+                    **({"goal": f"Use {key}"} if where == "goal" else {}))
+    made.start(approved, approved_digest=approved.digest, approved_by="someone")
+    made.advance()
+    typing()
+    refused("PULL_REQUEST_TEXT_HOLDS_A_KEY", hub)
