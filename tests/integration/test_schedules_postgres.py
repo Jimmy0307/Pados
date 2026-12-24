@@ -22,11 +22,11 @@ from pados.control import service as control_service
 from pados.loop import scope_authority
 from pados.loop import service as loop_service
 from pados.project_knowledge.errors import KnowledgeError
-from pados.schedules import firing, store
+from pados.schedules import store
 from pados.schedules.firing import Firing, TryLater
 from pados.schedules.runner import ScheduleRunner
 from pados.schedules.store import ScheduleCreate
-from pados.work_management import decisions, recovery, request_runs
+from pados.work_management import decisions, http, recovery, request_runs
 from pados.work_management.common import ARCHIVED_PROJECT, WorkRefused
 from pados.work_management.request_routes import input_binder
 from tests.integration.test_rc2_approval_binding_postgres import _project
@@ -292,8 +292,24 @@ def test_a_model_that_is_not_ready_yet_costs_no_time(desk: Desk, monkeypatch: py
     with desk.scope() as session:
         session.execute(text("UPDATE work_schedules SET work_kind = 'SUMMARIZE' WHERE id = CAST(:id AS uuid)"),
                         {"id": schedule["id"]})
-    monkeypatch.setattr(firing, "model_ready", lambda *_: False)
+    monkeypatch.setattr(http, "model_ready", lambda *_: False)
     with pytest.raises(TryLater, match="LOCAL_MODEL_NOT_READY"):
+        desk.look(FIRST)
+    assert desk.states(schedule) == [] and desk.view(schedule)["next_run_at"] == FIRST
+
+
+def test_a_picture_draft_waits_for_a_model_that_sees(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    schedule = desk.make()
+    with desk.scope() as session:
+        session.execute(text("UPDATE work_schedules SET work_kind = 'DESCRIBE_PICTURE' WHERE id = CAST(:id AS uuid)"),
+                        {"id": schedule["id"]})
+        with pytest.raises(WorkRefused, match="NO_LOCAL_MODEL_SEES_PICTURES"):  # a model that only reads text is ready
+            store.create(session, desk.project, ScheduleCreate(
+                title="Read the sign", work_kind="DESCRIBE_PICTURE", trigger="TIME", repeat="DAILY", at="08:00",
+                time_zone="Asia/Taipei", idempotency_key="sees-1"), now=NOW, model_ready=frozenset(), bind=None, lookup=None)
+    monkeypatch.setattr(http, "model_ready", lambda *_: True)
+    monkeypatch.setattr(http.governed, "model_that_sees", lambda *_: None)
+    with pytest.raises(TryLater, match="NO_LOCAL_MODEL_SEES_PICTURES"):
         desk.look(FIRST)
     assert desk.states(schedule) == [] and desk.view(schedule)["next_run_at"] == FIRST
 

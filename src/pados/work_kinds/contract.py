@@ -19,6 +19,7 @@ class FieldKind(StrEnum):
     TEXT = "TEXT"
     CHOICE = "CHOICE"
     TABLE = "TABLE"  # rows of text, one value for each column
+    PICTURES = "PICTURES"  # PNG or JPEG files in the folder of the project, as they are now
 
 
 class Runs(StrEnum):
@@ -64,7 +65,7 @@ class Column:
 
 @dataclass(frozen=True)
 class InputField:
-    """One typed input. ``maximum`` counts documents, characters or rows, by ``kind``."""
+    """One typed input. ``maximum`` counts documents, pictures, characters or rows, by ``kind``."""
 
     name: str
     kind: FieldKind

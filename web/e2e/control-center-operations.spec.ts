@@ -123,7 +123,7 @@ test("one failing section says so and can be retried while the rest stays", asyn
   await openOperations(page, server);
   const backups = page.getByTestId("ops-backups");
   await expect(backups.getByRole("alert")).toBeVisible();
-  await expect(page.getByTestId("ops-health")).toContainText("operational_database");
+  await expect(page.getByTestId("ops-health").locator('[data-code="operational_database"]')).toHaveText("PADOS 資料庫");
   server.backupsDown = false;
   await backups.getByRole("button", { name: "再試一次" }).click();
   await expect(backups).toContainText("sealed.padosbak");

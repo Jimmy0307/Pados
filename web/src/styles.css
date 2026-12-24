@@ -203,4 +203,6 @@ code { color: var(--accent); font-size: 11px; }
 .model-next { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; margin: 10px 0; padding: 12px; }.model-next p { margin: 6px 0; }
 .model-command { align-items: start; display: grid; gap: 6px; justify-items: start; }.model-command code { background: var(--inset); border-radius: 6px; max-width: 100%; overflow-wrap: anywhere; padding: 8px 10px; }
 .chat-summary { border: 1px dashed var(--line-strong); border-radius: 10px; display: grid; gap: 8px; margin-bottom: 14px; min-width: 0; padding: 12px 14px; }.chat-summary textarea { width: 100%; }.chat-summary .product-md-preview { min-height: 0; overflow-wrap: anywhere; }.chat-passage { margin: 4px 0; }
+.chat-pictures { display: grid; gap: 8px; margin: 12px 0; min-width: 0; }.chat-picture-list { display: flex; flex-wrap: wrap; gap: 10px; }
+.chat-picture { border: 1px solid var(--line-strong); border-radius: 10px; display: grid; gap: 6px; margin: 0; max-width: 220px; min-width: 0; padding: 8px; }.chat-picture img { border-radius: 6px; max-height: 160px; max-width: 100%; object-fit: contain; }.chat-picture figcaption { display: grid; font-size: 12px; gap: 4px; overflow-wrap: anywhere; }.chat-picture .product-badge { margin: 0; white-space: normal; }
 @media (max-width: 900px) { .chat-layout { grid-template-columns: minmax(0, 1fr); } }

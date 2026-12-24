@@ -26,6 +26,8 @@ class FakeRuntime:
     model_path: str = ""
     context: int = 8192
     failures: int = 0  # answer this many chat calls with 503 first
+    abilities: list[str] | None = None  # what Ollama's /api/show lists; None as an old version answers
+    modalities: dict[str, bool] | None = None  # what llama.cpp's /props says about a projector file
     requests: list[dict[str, Any]] = field(default_factory=list)
     client_left: threading.Event = field(default_factory=threading.Event)
 
@@ -49,7 +51,8 @@ class FakeRuntime:
                                           "details": {"family": "tiny", "format": "gguf"}}]},
                 "/api/ps": {"models": []}, "/health": {"status": "ok"}, "/v1/models": {"data": [{"id": self.model}]},
                 "/props": {"model_path": self.model_path, "default_generation_settings": {"n_ctx": self.context},
-                           "total_slots": 1, "build_info": "b13412-4fd791031"}}
+                           "total_slots": 1, "build_info": "b13412-4fd791031",
+                           **({"modalities": self.modalities} if self.modalities is not None else {})}}
 
     def lines(self, ollama: bool) -> list[bytes]:
         if ollama:
@@ -86,6 +89,9 @@ class FakeRuntime:
 
             def do_POST(self) -> None:  # noqa: N802
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path == "/api/show":
+                    self._json(200, {"details": {}, **({"capabilities": runtime.abilities} if runtime.abilities is not None else {})})
+                    return
                 runtime.requests.append({"path": self.path, "body": body, "headers": dict(self.headers)})
                 if runtime.failures > 0:
                     runtime.failures -= 1

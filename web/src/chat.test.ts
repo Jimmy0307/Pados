@@ -121,10 +121,10 @@ describe("a message", () => {
 
 it("asks with the session's CSRF header and deletes with the token", async () => {
   const fetcher = vi.fn(async () => new Response("{}", { status: 200 }));
-  await askQuestion(session, "c1", "Why?", { provider_id: "p", model_ref: "r", mode: "OFF", documents: [], knowledge_documents: [], fallback: false }, "key-12345", fetcher as typeof fetch);
+  await askQuestion(session, "c1", "Why?", ["i1"], { provider_id: "p", model_ref: "r", mode: "OFF", documents: [], knowledge_documents: [], fallback: false }, "key-12345", fetcher as typeof fetch);
   await deleteConversation("value", "c1", fetcher as typeof fetch);
   const calls = fetcher.mock.calls as unknown as [string, RequestInit][];
-  expect(JSON.parse(String(calls[0][1].body))).toEqual({ question: "Why?", idempotency_key: "key-12345", provider_id: "p", model_ref: "r", mode: "OFF", documents: [], knowledge_documents: [], fallback: false });
+  expect(JSON.parse(String(calls[0][1].body))).toEqual({ question: "Why?", pictures: ["i1"], idempotency_key: "key-12345", provider_id: "p", model_ref: "r", mode: "OFF", documents: [], knowledge_documents: [], fallback: false });
   expect(new Headers(calls[0][1].headers).get(CSRF_HEADER)).toBe("csrf-9");
   expect(calls[1][1].method).toBe("DELETE");
   expect(new Headers(calls[1][1].headers).get(CONTROL_TOKEN_HEADER)).toBe("value");

@@ -10,7 +10,7 @@ export type Label = { zh: string; en: string };
 export type KindChoice = { value: string; label: Label };
 export type KindColumn = { name: string; label: Label; choices: KindChoice[]; required: boolean; maximum: number };
 export type KindField = {
-  name: string; kind: "DOCUMENTS" | "TEXT" | "CHOICE" | "TABLE"; label: Label; maximum: number; help: Label | null; required: boolean;
+  name: string; kind: "DOCUMENTS" | "TEXT" | "CHOICE" | "TABLE" | "PICTURES"; label: Label; maximum: number; help: Label | null; required: boolean;
   formats: string[]; choices: KindChoice[]; columns: KindColumn[];
 };
 export type WorkKindView = {
@@ -18,8 +18,9 @@ export type WorkKindView = {
   inputs: KindField[]; outputs: Array<{ name: string; media_type: string; label: Label }>; refusal: string | null;
 };
 export type DocumentRef = { document_id: string; version: number; title?: string };
+export type PictureRef = { path: string };
 export type TableRow = Record<string, string>;
-export type KindValue = string | DocumentRef[] | TableRow[];
+export type KindValue = string | DocumentRef[] | PictureRef[] | TableRow[];
 export type KindInputs = Record<string, KindValue>;
 
 export const CHECK_KIND = "CHECK_LINKS";
@@ -28,6 +29,7 @@ export const SUMMARY_KIND = "SUMMARIZE";
 export const labelText = (label: Label | null | undefined, locale: Locale): string => label ? (locale === "en" ? label.en : label.zh) : "";
 export const emptyRow = (field: KindField): TableRow => Object.fromEntries(field.columns.map((column) => [column.name, column.choices[0]?.value ?? ""]));
 export const documentsOf = (value: KindValue | undefined): DocumentRef[] => Array.isArray(value) ? (value as DocumentRef[]).filter((item) => typeof item.document_id === "string") : [];
+export const picturesOf = (value: KindValue | undefined): PictureRef[] => Array.isArray(value) ? (value as PictureRef[]).filter((item) => typeof item.path === "string") : [];
 export const rowsOf = (value: KindValue | undefined): TableRow[] => Array.isArray(value) ? value as TableRow[] : [];
 
 /** What a new form starts with: the first choice, and one empty row in a table. */
@@ -44,6 +46,7 @@ export function sentInputs(kind: WorkKindView | undefined, values: KindInputs): 
   const found = (kind?.inputs ?? []).map((field): [string, KindValue] => {
     const value = values[field.name];
     if (field.kind === "DOCUMENTS") return [field.name, documentsOf(value).map(({ document_id, version }) => ({ document_id, version }))];
+    if (field.kind === "PICTURES") return [field.name, picturesOf(value).map(({ path }) => ({ path }))];
     if (field.kind === "TABLE") return [field.name, rowsOf(value).filter((row) => typed(field, row))
       .map((row) => Object.fromEntries(field.columns.filter((column) => row[column.name]?.trim()).map((column) => [column.name, row[column.name].trim()])))];
     return [field.name, typeof value === "string" ? value.trim() : ""];

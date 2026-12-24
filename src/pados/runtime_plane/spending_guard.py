@@ -3,7 +3,8 @@
 
 The most an attempt can cost needs no tokenizer: a token is at least one byte of the text, and the answer has a fixed
 limit. So the input is counted as its UTF-8 bytes plus a margin for the message frame, which is far more than it will
-be. Without a price of the owner there is no number, and with a limit such a call is refused, never guessed.
+be. Without a price of the owner there is no number, and with a limit such a call is refused, never guessed. A picture
+has no such proof; it is counted with a fixed high number (``pados.pictures.cost``).
 """
 from __future__ import annotations
 
@@ -27,6 +28,8 @@ from pados.config import Settings
 from pados.enterprise.classification import DataClassification
 from pados.logging_config import get_logger
 from pados.operability.errors import WriteOutcome
+from pados.pictures.contract import Picture
+from pados.pictures.cost import most_picture_tokens
 from pados.runtime_plane.spending import (
     COST_UNKNOWN,
     CURRENCY_MISMATCH,
@@ -55,8 +58,8 @@ class Rate:
         return (tokens_in * self.input_per_million + tokens_out * self.output_per_million) / MILLION
 
 
-def most_input_tokens(messages: Sequence[Mapping[str, str]]) -> int:
-    return sum(len(item["content"].encode("utf-8")) + FRAME_TOKENS for item in messages)
+def most_input_tokens(messages: Sequence[Mapping[str, str]], pictures: Sequence[Picture] = ()) -> int:
+    return sum(len(item["content"].encode("utf-8")) + FRAME_TOKENS for item in messages) + most_picture_tokens(pictures)
 
 
 def record_audit(session: Session, *, entity: str, name: str, event: str, actor: str, before: Mapping[str, Any] | None = None,
@@ -159,7 +162,8 @@ class SpendingGuard:
         self.ledger.take_over(provider_id, tuple(
             Spent(provider_id, month, row["currency"], Decimal(row["measured"]), Decimal(row["estimated"])) for row in rows))
 
-    def charge(self, provider_id: str, model: str, messages: Sequence[Mapping[str, str]], max_output: int) -> Charge:
+    def charge(self, provider_id: str, model: str, messages: Sequence[Mapping[str, str]], max_output: int,
+               pictures: Sequence[Picture] = ()) -> Charge:
         """Raises ``SpendingRefused`` when there is a limit and the price can not be read. Without a limit the cost of
         such a call is unknown, as its usage record says."""
         rate = None
@@ -169,14 +173,15 @@ class SpendingGuard:
         except SQLAlchemyError:
             if provider_id in self.ledger.read().limits:
                 raise SpendingRefused(PRICE_UNREADABLE) from None
-        most = None if rate is None else rate.cost(most_input_tokens(messages), max_output)
+        most = None if rate is None else rate.cost(most_input_tokens(messages, pictures), max_output)
         return Charge(self.ledger, provider_id, rate, most, lambda code: self._audit_refusal(provider_id, model, code, most))
 
     def run(self, gateway: GatewayBackend, provider_id: str, model: str, messages: Sequence[Mapping[str, str]], *,
             max_output: int, classification: DataClassification, idempotency_key: str | None = None,
-            on_sent: Callable[[], None] = lambda: None, before_send: Callable[[], None] = lambda: None) -> BackendOutput:
+            on_sent: Callable[[], None] = lambda: None, before_send: Callable[[], None] = lambda: None,
+            pictures: Sequence[Picture] = ()) -> BackendOutput:
         """The gateway call inside its limit. Every attempt is held before it leaves and settled afterwards."""
-        charge = self.charge(provider_id, model, messages, max_output)
+        charge = self.charge(provider_id, model, messages, max_output, pictures)
 
         def permitted() -> None:
             before_send()
@@ -188,7 +193,7 @@ class SpendingGuard:
 
         usage: dict[str, int] = {}
         try:
-            output = gateway.run(NodeCapability.LOCAL_INFERENCE, model, {"messages": list(messages)},
+            output = gateway.run(NodeCapability.LOCAL_INFERENCE, model, {"messages": list(messages), "pictures": tuple(pictures)},
                                  max_output_tokens=max_output, timeout_seconds=gateway.contract.timeouts.read_seconds,
                                  classification=classification, idempotency_key=idempotency_key, on_sent=sent,
                                  before_send=permitted)
@@ -211,7 +216,7 @@ class SpendingGuard:
             _LOG.warning("spending.refusal_not_audited", provider_id=provider_id, error=type(exc).__name__)
 
     def outlook(self, provider_id: str, model: str, messages: Sequence[Mapping[str, str]], likely_in: int,
-                max_output: int) -> dict[str, Any]:
+                max_output: int, pictures: Sequence[Picture] = ()) -> dict[str, Any]:
         """What a call would cost and whether the limit allows it, without holding anything."""
         try:
             rate = self.rate(provider_id, model)
@@ -225,7 +230,7 @@ class SpendingGuard:
         if rate is None:
             return {**shown, "basis": UNKNOWN, "currency": None, "likely": None, "most": None, "used": None,
                     "refusal": COST_UNKNOWN if limit is not None else None}
-        most, used = rate.cost(most_input_tokens(messages), max_output), book.used(provider_id, month, rate.currency)
+        most, used = rate.cost(most_input_tokens(messages, pictures), max_output), book.used(provider_id, month, rate.currency)
         refusal = None
         if limit is not None:
             refusal = CURRENCY_MISMATCH if limit.currency != rate.currency else \

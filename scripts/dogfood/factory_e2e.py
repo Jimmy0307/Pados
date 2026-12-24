@@ -104,7 +104,7 @@ def _stand_in_for_github(folder: Path) -> Path:
         (programs / "gh").write_text(f'#!/bin/sh\nexec "{sys.executable}" "$(dirname "$0")/fake_gh.py" "$@"\n', encoding="utf-8")
         (programs / "gh").chmod(0o755)
     (programs / "gh.json").write_text(json.dumps({"repo view": {
-        "nameWithOwner": "acme/tool", "visibility": "PRIVATE", "isArchived": False, "defaultBranchRef": {"name": "trunk"}},
+        "id": "R_1", "nameWithOwner": "acme/tool", "visibility": "PRIVATE", "isArchived": False, "defaultBranchRef": {"name": "trunk"}},
         "pr list": [], "pr create": URL}), encoding="utf-8")
     return programs
 

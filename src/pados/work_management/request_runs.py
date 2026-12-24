@@ -30,6 +30,7 @@ from pados.loop import service as loop_service
 from pados.remote.phone_text import one_line
 from pados.work_kinds import inputs, registry
 from pados.work_kinds.contract import Runs
+from pados.work_kinds.pictures import ProjectPictures
 from pados.work_management import launch, remote_drafts
 from pados.work_management.common import WorkRefused, clean_text, rows
 from pados.work_management.tasks import InputBinder, bind_plain
@@ -40,7 +41,7 @@ _OPEN = {"PENDING": "WAITING_APPROVAL", "APPROVED": "APPROVED"}
 _REQUEST = """
     SELECT r.id::text AS id, r.project_id::text AS project_id, p.name AS project_name, r.title, r.body, r.status,
            r.created_at, r.idempotency_key,
-           EXISTS (SELECT 1 FROM project_plans g WHERE g.task_graph->>'request_id' = r.id::text) AS of_goal
+           (SELECT g.project_goal_id::text FROM project_plans g WHERE g.task_graph->>'request_id' = r.id::text LIMIT 1) AS goal_id
     FROM control_work_requests r JOIN projects p ON p.id = r.project_id WHERE r.id = CAST(:id AS uuid)"""
 _APPROVAL = """
     SELECT id::text AS id, status, version, expires_at, created_at, proposal_summary,
@@ -98,7 +99,7 @@ def _parsed(row: Mapping[str, Any]) -> dict[str, Any]:
 def _step(row: Mapping[str, Any]) -> dict[str, Any] | None:
     """The one step the stored request stands for; None when it does not name one kind of work."""
     body = _parsed(row)
-    found = kind_id(body) if body and not row["of_goal"] else None
+    found = kind_id(body) if body and row["goal_id"] is None else None
     if found is None or registry.work_kind(found) is None:
         return None
     frozen = inputs.frozen_step(str(row["body"]), 1)
@@ -116,7 +117,7 @@ def _read(session: Session, request_id: str, *, lock: bool = False) -> dict[str,
 def _runnable(row: Mapping[str, Any]) -> dict[str, Any]:
     step = _step(row)
     if step is None:
-        raise WorkRefused("WORK_REQUEST_BELONGS_TO_A_GOAL" if row["of_goal"] else "WORK_REQUEST_HAS_NO_PLAN")
+        raise WorkRefused("WORK_REQUEST_BELONGS_TO_A_GOAL" if row["goal_id"] else "WORK_REQUEST_HAS_NO_PLAN")
     return step
 
 
@@ -155,7 +156,7 @@ def view(session: Session, request_id: str) -> dict[str, Any]:
     words, remote = _remote(session, row)
     kind = registry.work_kind(step["work_kind"]) if step else None
     return {
-        "id": row["id"], "project_id": row["project_id"], "project_name": row["project_name"],
+        "id": row["id"], "project_id": row["project_id"], "project_name": row["project_name"], "goal_id": row["goal_id"],
         "title": row["title"] if remote is None else one_line(str(row["title"])),
         "text": _parsed(row).get("request_text") if remote is None else words, "created_at": row["created_at"],
         "state": _state(step, approval, loop, remote), "remote": remote,
@@ -225,14 +226,14 @@ def dismiss(session: Session, request_id: str) -> dict[str, Any]:
     return view(session, row["id"])
 
 
-def ask(session: Session, project_id: str, payload: WorkAsk, *, scope_version: int | None, model_ready: bool,
+def ask(session: Session, project_id: str, payload: WorkAsk, *, scope_version: int | None, model_ready: bool | frozenset[str],
         bind: InputBinder | None, note: str = "") -> dict[str, Any]:
     """``note``: a line for the approval that says who asks, when it is not the person at the page."""
     kind = registry.work_kind(payload.work_kind)
     if kind is None:
         raise WorkRefused("WORK_KIND_NOT_AVAILABLE", 422)
-    if kind.runs is Runs.LOCAL_MODEL and not model_ready:
-        raise WorkRefused("LOCAL_MODEL_NOT_READY")
+    if (refusal := registry.model_refusal(kind, model_ready)) is not None:
+        raise WorkRefused(refusal)
     title = clean_text(payload.title, limit=TITLE_MAX, code="WORK_TITLE_INVALID", required=True)
     text = clean_text(payload.text, limit=TEXT_MAX, code="WORK_TEXT_INVALID", lines=True) or title
     step = {"sequence": 1, "title": title, "description": text, "work_kind": kind.kind_id,
@@ -293,8 +294,9 @@ def start(session: Session, request_id: str, *, settings: Any) -> dict[str, Any]
     return view(session, row["id"])
 
 
-def binder(project_id: str, *, level: Callable[[], Any], reader: inputs.DocumentReader) -> InputBinder:
+def binder(project_id: str, *, level: Callable[[], Any], reader: inputs.DocumentReader,
+           pictures: Callable[[], ProjectPictures] | None = None) -> InputBinder:
     def _bind(kind: Any, raw: Mapping[str, Any]) -> dict[str, Any]:
-        return inputs.bind(kind, raw, project_id=project_id, level=level, reader=reader)
+        return inputs.bind(kind, raw, project_id=project_id, level=level, reader=reader, pictures=pictures)
 
     return _bind

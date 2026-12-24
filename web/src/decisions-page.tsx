@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // 待我決定 (Decisions): everything that waits for a person, with its evidence and the one place where it is decided. Only a
 // work approval is decided here (the existing routes); a result needs WebAuthn in the Remote console, a factory request a
-// typed confirmation at a terminal. This page never offers a shorter way.
-import type { ReactElement } from "react";
+// typed confirmation at a terminal, and a proposed project decision is answered on the memory page. This page never offers a shorter way.
+import { useState, type ReactElement } from "react";
 import { authDescription, hasControlAuth } from "./control-auth";
 import { PlanSteps } from "./goal-plan";
 import { useT } from "./i18n";
@@ -11,27 +11,32 @@ import { pageHref } from "./page-links";
 import { PhoneQuote } from "./phone-quote";
 import { decide } from "./product-api";
 import { useLoad } from "./product-load";
+import { WhereItStarts } from "./where-it-starts";
 import { Disabled, Empty, Loading, Section } from "./product-ui";
 import { decisionQueue } from "./work-api";
 import type { DecisionItem, LeftOut, PlanStep } from "./work-types";
 import { codeText, PageTitle, useAction, WorkFailed, type Access } from "./work-ui";
 
-type DecisionsPageProps = Access & { onOpenGoal: (projectId: string, goalId: string) => void; onReview: (approvalId: string) => void; onRecovery: () => void; onOpenRequest: (projectId: string, requestId: string) => void };
+type DecisionsPageProps = Access & { onOpenGoal: (projectId: string, goalId: string) => void; onReview: (approvalId: string) => void; onRecovery: () => void; onOpenRequest: (projectId: string, requestId: string) => void; onOpenRun: (projectId: string, loopId: string) => void; onOpenMemory: (projectId: string, memoryId: string) => void; onOpenFactory: (runId: string) => void };
+type Approved = { title: string; projectId: string; requestId: string };
 
 export function DecisionsPage(props: DecisionsPageProps): ReactElement {
   const { auth, onSessionLost } = props;
   const t = useT();
   const allowed = hasControlAuth(auth);
   const queue = useLoad(allowed ? () => decisionQueue(auth) : null, [auth, allowed], onSessionLost);
+  // The approved plan leaves the list, so the way to its start is shown above it.
+  const [approved, setApproved] = useState<Approved | null>(null);
   if (!allowed) return <Disabled reason={t("auth.required")} />;
   const items = queue.data?.items ?? [];
   return <>
     <PageTitle title="decisions.title" detail="decisions.detail" onRefresh={queue.reload} />
+    {approved && <section aria-label={approved.title}><p role="status"><strong>{approved.title}</strong></p><WhereItStarts key={approved.requestId} {...props} projectId={approved.projectId} requestId={approved.requestId} /></section>}
     <Section title={t("decisions.count", { count: items.length })} testId="decision-queue">
       {queue.loading && !queue.data && <Loading />}
       {Boolean(queue.error) && <WorkFailed error={queue.error} onRetry={queue.reload} />}
       {queue.data && !items.length && <Empty messageKey="decisions.empty" />}
-      {items.map((item) => <DecisionCard key={item.id} item={item} {...props} onDone={queue.reload} />)}
+      {items.map((item) => <DecisionCard key={item.id} item={item} {...props} onDone={queue.reload} onApproved={setApproved} />)}
       {queue.data?.truncated && <p className="control-muted">{t("map.truncated")}</p>}
     </Section>
   </>;
@@ -40,7 +45,7 @@ export function DecisionsPage(props: DecisionsPageProps): ReactElement {
 const textIn = (item: DecisionItem, key: string): string => { const value = item.evidence[key]; return typeof value === "string" || typeof value === "number" ? String(value) : ""; };
 const rowsIn = <T,>(item: DecisionItem, key: string): T[] => { const value = item.evidence[key]; return Array.isArray(value) ? value as T[] : []; };
 
-function DecisionCard({ item, auth, onSessionLost, onOpenGoal, onReview, onRecovery, onOpenRequest, onDone }: DecisionsPageProps & { item: DecisionItem; onDone: () => void }): ReactElement {
+function DecisionCard({ item, auth, onSessionLost, onOpenGoal, onReview, onRecovery, onOpenRequest, onOpenMemory, onOpenFactory, onDone, onApproved }: DecisionsPageProps & { item: DecisionItem; onDone: () => void; onApproved: (approved: Approved) => void }): ReactElement {
   const t = useT();
   const date = useFormatDate();
   const action = useAction(onSessionLost);
@@ -49,7 +54,8 @@ function DecisionCard({ item, auth, onSessionLost, onOpenGoal, onReview, onRecov
     if (!approvalId || !window.confirm(t(`decisions.${verb}.ask`, { title: item.title, auth: authDescription(auth, t) }))) return;
     void action.run(async () => { await decide(auth, { id: approvalId, status: "PENDING", version: item.version ?? 0 }, verb, "");
       // An approved single request is not running yet: go where it is started.
-      if (verb === "approve" && projectId && requestId && !goalId && item.kind === "APPROVAL") onOpenRequest(projectId, requestId); else onDone(); });
+      if (verb === "approve" && projectId && requestId && !goalId && item.kind === "APPROVAL") onOpenRequest(projectId, requestId);
+      else { if (verb === "approve" && projectId && requestId) onApproved({ title: item.title, projectId, requestId }); onDone(); } });
   };
   return <article className="work-item" data-testid="decision" data-kind={item.kind} data-where={item.where}>
     <h3>{item.title}</h3><p><span className="work-chip work-chip-blocked">{t(`decisions.kind.${item.kind}`)}</span> <small className="control-muted">{item.project_name} · {date(item.created_at)}</small></p>
@@ -62,6 +68,8 @@ function DecisionCard({ item, auth, onSessionLost, onOpenGoal, onReview, onRecov
         <button className="control-button" type="button" disabled={action.busy} onClick={() => settle("reject")}>{t("plan.reject")}</button>
         {approvalId && <button className="control-button" type="button" onClick={() => onReview(approvalId)}>{t("decisions.review")}</button>}</>}
       {item.where === "REMOTE_CONSOLE" && <a className="control-button" href={pageHref("remote", import.meta.env.BASE_URL, { view: "actions" })}>{t("map.openDecision")}</a>}
+      {item.where === "MEMORY_PAGE" && projectId && item.memory_id && <button className="control-button product-primary" type="button" onClick={() => onOpenMemory(projectId, item.memory_id ?? "")}>{t("decisions.answer")}</button>}
+      {item.kind === "FACTORY" && textIn(item, "run_id") && <button className="control-button" type="button" onClick={() => onOpenFactory(textIn(item, "run_id"))}>{t("decisions.factoryRun")}</button>}
       {item.where === "RECOVERY" && <button className="control-button product-primary" type="button" onClick={onRecovery}>{t("decisions.recovery")}</button>}
       {projectId && requestId && item.kind === "DRAFT" && <button className="control-button product-primary" type="button" onClick={() => onOpenRequest(projectId, requestId)}>{t("draft.complete")}</button>}
       {projectId && requestId && !goalId && item.kind === "APPROVAL" && <button className="control-button" type="button" onClick={() => onOpenRequest(projectId, requestId)}>{t("request.open")}</button>}
@@ -75,7 +83,7 @@ function DecisionEvidence({ item }: { item: DecisionItem }): ReactElement | null
   if (item.kind === "PLAN") return <><PlanSteps steps={rowsIn<PlanStep>(item, "steps")} leftOut={rowsIn<LeftOut>(item, "left_out")} /><Request text={textIn(item, "request_text")} /></>;
   if (item.kind === "APPROVAL") return <><ScheduleNote item={item} /><p className="product-draft">{textIn(item, "summary")}</p><Request text={textIn(item, "request_text")} /></>;
   if (item.kind === "DRAFT") return <><PhoneQuote actor={textIn(item, "written_by")} words={textIn(item, "request_text")} /><DraftTerms item={item} /></>;
-  const facts = ["verification_status", "status", "code", "reason", "goal", "task_id", "kind", "problem", "branch", "candidate_id", "candidate_digest", "loop_id", "detail"]
+  const facts = ["proposal", "verification_status", "status", "code", "reason", "goal", "task_id", "kind", "problem", "branch", "candidate_id", "candidate_digest", "loop_id", "detail"]
     .map((key) => [key, textIn(item, key)] as const).filter(([, value]) => value);
   return <dl className="work-facts">{facts.map(([key, value]) => <div key={key}><dt>{codeText(t, "fact", key)}</dt><dd>{key === "code" ? codeText(t, "cause", value) : value}</dd></div>)}</dl>;
 }

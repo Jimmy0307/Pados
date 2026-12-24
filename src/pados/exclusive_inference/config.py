@@ -53,6 +53,7 @@ class RuntimeConfig(_Model):
 
     executable: str
     model: str
+    projector: str | None = None  # the file with which the model sees pictures
     port: int = Field(default=18080, ge=1024, le=65535)
     context_tokens: int = Field(default=8192, ge=512, le=262_144)
     gpu_layers: int | Literal["auto", "all"] = "auto"
@@ -63,9 +64,11 @@ class RuntimeConfig(_Model):
     # The digest 'pados exclusive identity' printed. When set, every part is hashed before each start.
     expected_manifest_digest: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
 
-    @field_validator("executable", "model")
+    @field_validator("executable", "model", "projector")
     @classmethod
-    def absolute(cls, value: str) -> str:
+    def absolute(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         if not os.path.isabs(value) or value.startswith(("\\\\", "//")):
             raise ValueError("LOCAL_ABSOLUTE_PATH_REQUIRED")
         return value
@@ -74,6 +77,8 @@ class RuntimeConfig(_Model):
         # Without an alias the server names the model by its full path, which would then appear in every record.
         argv = [self.executable, "--model", self.model, "--alias", PureWindowsPath(self.model).name, "--host", "127.0.0.1", "--port", str(self.port),
                 "--ctx-size", str(self.context_tokens), "--parallel", "1", "--gpu-layers", str(self.gpu_layers)]
+        if self.projector is not None:
+            argv += ["--mmproj", self.projector]
         if self.cpu_moe_layers is not None:
             argv += ["--n-cpu-moe", str(self.cpu_moe_layers)]
         if self.threads is not None:

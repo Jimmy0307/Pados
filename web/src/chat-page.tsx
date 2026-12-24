@@ -9,6 +9,7 @@ import { approveCloud, cloudOffers, type CloudOffer, type CloudOffers, type Clou
 import { Answer } from "./chat-answer";
 import { ContinueOffer, SummaryDraft, UsedSummary } from "./chat-continue";
 import { ChatForm, type Ask } from "./chat-form";
+import { usePictures } from "./chat-pictures";
 import { useAnswerStream } from "./chat-stream";
 import { applyEvent, continuedTitle, dropsHistory, isActive, isCarrier, isSummaryDraft, mergeSaved, titleFrom, workDraft } from "./chat-view";
 import { CloudPanel } from "./cloud-offer";
@@ -16,6 +17,7 @@ import { hasControlAuth, isOperatorAuth, type ControlAuth } from "./control-auth
 import { HttpError } from "./http";
 import { useT } from "./i18n";
 import { isSessionLost } from "./identity";
+import { PictureThumb } from "./picture-thumb";
 import { listProjects } from "./product-api";
 import { newKey } from "./product-flow";
 import { useLoad } from "./product-load";
@@ -23,39 +25,47 @@ import { Disabled, Empty, Failed, Loading, Section } from "./product-ui";
 
 type Access = { auth: ControlAuth; onSessionLost?: (error: unknown) => void };
 type Draft = { title: string; text: string };
-export type ChatPageProps = Access & { onOpenWork: (projectId: string, loopId: undefined, draft: Draft) => void; onOpenModels: () => void };
+/** The open project and conversation are in the page address. */
+export type ChatTarget = { projectId: string | null; conversationId: string | null };
+/** ``STARTED``: a first question made it, so its thread stays. ``CONTINUED``: made from the open one, which is already saved. */
+export type ChatOpening = "CHOSEN" | "STARTED" | "CONTINUED";
+export type ChatPageProps = Access & { target: ChatTarget; visit: number; onTarget: (target: ChatTarget, how: ChatOpening) => void;
+  onOpenWork: (projectId: string, loopId: undefined, draft: Draft) => void; onOpenModels: () => void };
 
-export function ChatPage({ auth, onSessionLost, onOpenWork, onOpenModels }: ChatPageProps): ReactElement {
+export function ChatPage({ auth, onSessionLost, target, visit, onTarget, onOpenWork, onOpenModels }: ChatPageProps): ReactElement {
   const t = useT();
-  const [chosen, setChosen] = useState("");
   const projects = useLoad(hasControlAuth(auth) ? () => listProjects(auth) : null, [auth], onSessionLost);
   if (!hasControlAuth(auth)) return <Disabled reason={t("auth.required")} />;
   const list = projects.data?.projects ?? [];
-  const projectId = chosen || (list.length === 1 ? list[0].id : "");
+  const projectId = list.find((item) => item.id === target.projectId)?.id ?? (!target.projectId && list.length === 1 ? list[0].id : "");
+  const conversationId = target.projectId === projectId ? target.conversationId : null;
   return <>
     <div className="control-heading"><div><span className="control-eyebrow">PADOS</span><h1>{t("chat.title")}</h1><p>{t("chat.detail")}</p></div></div>
     {projects.loading && !projects.data && <Loading />}
     {Boolean(projects.error) && <Failed error={projects.error} onRetry={projects.reload} />}
-    {projects.data && <label className="chat-field">{t("chat.project")}<select className="control-input" name="chat-project" value={projectId} onChange={(event) => setChosen(event.target.value)}>
+    {projects.data && <label className="chat-field">{t("chat.project")}<select className="control-input" name="chat-project" value={projectId} onChange={(event) => onTarget({ projectId: event.target.value || null, conversationId: null }, "CHOSEN")}>
       <option value="">{t("chat.project.choose")}</option>{list.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
-    {projectId && <ProjectChat key={projectId} auth={auth} onSessionLost={onSessionLost} projectId={projectId} onOpenModels={onOpenModels}
+    {projects.data && target.projectId && !projectId && <Disabled reason={t("chat.project.missing")} />}
+    {projectId && <ProjectChat key={projectId} auth={auth} onSessionLost={onSessionLost} projectId={projectId} conversationId={conversationId} visit={visit} onOpenModels={onOpenModels}
+      onConversation={(id, how) => onTarget({ projectId, conversationId: id }, how)}
       onWork={(draft) => onOpenWork(projectId, undefined, draft)} />}
   </>;
 }
 
-function ProjectChat({ auth, onSessionLost, projectId, onWork, onOpenModels }: Access & { projectId: string; onWork: (draft: Draft) => void; onOpenModels: () => void }): ReactElement {
+type ProjectChatProps = Access & { projectId: string; conversationId: string | null; visit: number; onConversation: (id: string | null, how: ChatOpening) => void; onWork: (draft: Draft) => void; onOpenModels: () => void };
+
+function ProjectChat({ auth, onSessionLost, projectId, conversationId, visit, onConversation, onWork, onOpenModels }: ProjectChatProps): ReactElement {
   const t = useT();
-  const [conversationId, setConversationId] = useState<string | null>(null);
-  const [opened, setOpened] = useState(0); // a new thread per opened conversation; a first question keeps its thread
   // The conversation of a first question that was refused. It is empty, so the next first question uses it.
   const [unused, setUnused] = useState<string | null>(null);
-  const shown = useRef(opened);
-  shown.current = opened;
+  // A new thread per opened entry; a first question keeps its thread. An answer that comes after the person left changes no address.
+  const shown = useRef<number | null>(visit);
+  useEffect(() => { shown.current = visit; return () => { shown.current = null; }; }, [visit]);
   const [error, setError] = useState<unknown>(null);
   const models = useLoad(() => chatModels(auth, projectId), [auth, projectId], onSessionLost);
   const conversations = useLoad(() => listConversations(auth, projectId), [auth, projectId], onSessionLost);
   const rows = conversations.data?.conversations ?? [];
-  function open(id: string | null): void { setConversationId(id); setOpened((now) => now + 1); setError(null); }
+  function open(id: string | null): void { onConversation(id, "CHOSEN"); setError(null); }
   async function removeConversation(id: string): Promise<void> {
     try { await deleteConversation(auth, id); setUnused((now) => now === id ? null : now); open(null); conversations.reload(); } catch (failure) { setError(failure); }
   }
@@ -72,21 +82,28 @@ function ProjectChat({ auth, onSessionLost, projectId, onWork, onOpenModels }: A
     <div>
       {models.loading && !models.data && <Loading />}
       {Boolean(models.error) && <><Failed error={models.error} onRetry={models.reload} /><p className="control-muted" data-testid="chat-asking-off">{t("chat.askingOff")}</p></>}
-      <Thread key={opened} auth={auth} onSessionLost={onSessionLost} projectId={projectId} conversationId={conversationId}
-        classification={models.data?.classification ?? ""} models={models.data?.models ?? null} onWork={onWork} onOpenModels={onOpenModels} unused={unused} onUnused={setUnused} onOpen={(id) => { open(id); conversations.reload(); }}
-        onStarted={(id) => { if (shown.current === opened) setConversationId(id); conversations.reload(); }} />
+      <Thread key={visit} auth={auth} onSessionLost={onSessionLost} projectId={projectId} conversationId={conversationId}
+        classification={models.data?.classification ?? ""} models={models.data?.models ?? null} onWork={onWork} onOpenModels={onOpenModels} unused={unused} onUnused={setUnused} onChecked={models.reload} onOpen={(id) => { onConversation(id, "CONTINUED"); conversations.reload(); }}
+        onStarted={(id) => { if (shown.current === visit) onConversation(id, "STARTED"); conversations.reload(); }} />
     </div>
   </div>;
 }
 
+/** An address can join a project with a conversation of another one; that is no conversation of this project. */
+async function conversationOf(auth: ControlAuth, projectId: string, conversationId: string): ReturnType<typeof readConversation> {
+  const found = await readConversation(auth, conversationId);
+  if (found.conversation.project_id !== projectId) throw new HttpError("SERVER_ERROR", 404, "CONVERSATION_NOT_FOUND", "", false, "NO");
+  return found;
+}
+
 type ThreadProps = Access & { projectId: string; conversationId: string | null; classification: string; models: ChatModel[] | null;  // null: not known, so nobody can ask
   unused: string | null; onUnused: (conversationId: string | null) => void;
-  onWork: (draft: Draft) => void; onOpenModels: () => void; onStarted: (conversationId: string) => void; onOpen: (conversationId: string) => void };
+  onWork: (draft: Draft) => void; onOpenModels: () => void; onStarted: (conversationId: string) => void; onOpen: (conversationId: string) => void; onChecked: () => void };
 
-function Thread({ auth, onSessionLost, projectId, conversationId, classification, models, unused, onUnused, onWork, onOpenModels, onStarted, onOpen }: ThreadProps): ReactElement {
+function Thread({ auth, onSessionLost, projectId, conversationId, classification, models, unused, onUnused, onWork, onOpenModels, onStarted, onOpen, onChecked }: ThreadProps): ReactElement {
   const t = useT();
   const usable = models?.filter((item) => item.usable) ?? [];
-  const saved = useLoad(conversationId ? () => readConversation(auth, conversationId) : null, [auth, conversationId], onSessionLost);
+  const saved = useLoad(conversationId ? () => conversationOf(auth, projectId, conversationId) : null, [auth, projectId, conversationId], onSessionLost);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [form, setForm] = useState<{ choice: ModelChoice | null; changed: boolean }>({ choice: null, changed: false });
   const [error, setError] = useState<unknown>(null);
@@ -99,6 +116,15 @@ function Thread({ auth, onSessionLost, projectId, conversationId, classification
   const active = messages.find((item) => item.role === "assistant" && isActive(item.state)) ?? null;
   const update = (event: StreamEvent) => setMessages((now) => now.map((item) => item.id === active?.id ? applyEvent(item, event) : item));
   const stream = useAnswerStream(auth, active, update);
+  const usedPictures = messages.flatMap((item) => item.role === "user" ? (item.context.pictures ?? []).map((one) => one.id) : []);
+  // A picture needs its conversation before the question exists; it stays empty until the question is asked.
+  const pictures = usePictures(auth, conversationId ?? unused, usedPictures, async () => {
+    const known = conversationId ?? unused;
+    if (known) return known;
+    const made = (await createConversation(auth, projectId, t("picture.conversation"))).conversation.id;
+    onUnused(made);
+    return made;
+  });
 
   function failed(failure: unknown): void {
     setError(failure);
@@ -117,7 +143,7 @@ function Thread({ auth, onSessionLost, projectId, conversationId, classification
     let target = conversationId ?? unused;
     try {
       target ??= (await createConversation(auth, projectId, titleFrom(ask.question))).conversation.id;
-      await askQuestion(auth, target, ask.question, ask.choice, keyFor(JSON.stringify(ask)));
+      await askQuestion(auth, target, ask.question, ask.pictures, ask.choice, keyFor(JSON.stringify(ask)));
       setAttempt(null);
       if (target === unused) onUnused(null);
       return true;
@@ -173,7 +199,7 @@ function Thread({ auth, onSessionLost, projectId, conversationId, classification
     } finally { setBusy(false); }
   }
   const cloudFor = (message: ChatMessage) => message.model.measured || message.model.escalation
-    ? () => void lookAtCloud({ question: "", message_id: message.id, mode: message.context.mode ?? "OFF", documents: [], knowledge_documents: [], task: null }) : undefined;
+    ? () => void lookAtCloud({ question: "", message_id: message.id, mode: message.context.mode ?? "OFF", documents: [], knowledge_documents: [], pictures: [], task: null }) : undefined;
   async function stop(message: ChatMessage): Promise<void> {
     setStopping(message.id);
     try { await cancelAnswer(auth, message.id); } catch (failure) { failed(failure); setStopping(""); }
@@ -210,7 +236,9 @@ function Thread({ auth, onSessionLost, projectId, conversationId, classification
     {Boolean(saved.error) && <Failed error={saved.error} onRetry={saved.reload} />}
     {carrier && !drafting && <UsedSummary carrier={carrier} onOpen={onOpen} />}
     <div className="chat-messages">{shown.map((message) => message.role === "user"
-      ? <div className="chat-question" key={message.id}><strong>{t("chat.you")}</strong><p>{message.content}</p></div>
+      ? <div className="chat-question" key={message.id}><strong>{t("chat.you")}</strong><p>{message.content}</p>
+        {Boolean(message.context.pictures?.length) && <div className="chat-picture-list">{message.context.pictures?.map((item) => <PictureThumb key={item.id} auth={auth} picture={item}>
+          {!pictures.chosen.includes(item.id) && <button className="control-button" type="button" disabled={busy} onClick={() => pictures.toggle(item.id)}>{t("picture.again")}</button>}</PictureThumb>)}</div>}</div>
       : <Answer key={message.id} message={message} access={access} link={stream.link} busy={busy || Boolean(active)} stopping={stopping === message.id} canAskAgain={usable.length > 0}
         onStop={() => void stop(message)} onAgain={() => void again(message)} onReload={() => { saved.reload(); stream.again(); }}
         onCloud={isSummaryDraft(message) ? undefined : cloudFor(message)}
@@ -219,7 +247,7 @@ function Thread({ auth, onSessionLost, projectId, conversationId, classification
     {conversationId && !drafting && !active && (full || dropsHistory(messages)) && <ContinueOffer full={full} model={local?.model ?? null} busy={busy} onContinue={(withModel) => void goOn(withModel)} />}
     {Boolean(error) && <Failed error={error} />}
     {cloud && <CloudPanel found={cloud.found} busy={busy} onApprove={(offer) => void approve(offer)} onClose={() => setCloud(null)} />}
-    {models && <ChatForm auth={auth} projectId={projectId} classification={classification} models={models} busy={busy} blocked={Boolean(active) || drafting || full} onSend={send}
+    {models && <ChatForm auth={auth} projectId={projectId} classification={classification} models={models} busy={busy} blocked={Boolean(active) || drafting || full} onSend={send} pictures={pictures} usedPictures={usedPictures} onChecked={onChecked}
       onChoice={(choice, changed) => setForm({ choice, changed })} onOpenModels={onOpenModels}
       onCloud={(ask) => void lookAtCloud({ ...ask, message_id: null })} />}
   </Section>;

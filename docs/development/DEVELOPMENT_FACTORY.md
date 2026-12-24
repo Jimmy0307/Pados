@@ -44,15 +44,17 @@ it stopped or was refused, and what a person can do next.
 - Folders of this computer in the output of a check are replaced by `<pados>` and `<home>` before it is stored.
 - Drafts hold no invisible characters. The terminal and the page show any in another plan as escapes; the worker gets the
   text unchanged.
-- A change with text shaped like a key is withheld as a whole. A long change is cut at 200,000 characters and says so.
-- Stopping ends the running agent call or check; that attempt does not count. The run's own sandbox test is not cut
+- Text of a run is searched with the same scanner as a push, on the page and in the answers of `run`, `status` and `decide`;
+  text with something shaped like a key is withheld. So is a change as a whole. A long change is cut at 200,000 characters and says so.
+- Stopping or discarding ends the running agent call or check, also one that a `decide` at a terminal started (its request
+  stays open); that attempt does not count. The run's own sandbox test is not cut
   short, so a stop can take some minutes. Discarding is final; the branch and the records stay on the disk.
 
 **One starter.** The page writes only a wish (`control.json`). A supervisor in the server starts one process
 (`pados.dev_factory.supervised`), which does what `pados factory run` does and holds the same lock, so a second one is
 refused. The server works on one run at a time; the others wait in line. The process ends when the server ends, because
-its standard input closes. Over the same input it is told once where the server's database is; the password is in no
-environment variable and no file. The wish stays, and the next server goes on. After three failed starts the wish is taken back
+its standard input closes. Over the same input it is told once the server's settings that a run needs (database, folder of skills, highest level for
+the cloud agents); the password is in no environment variable and no file. The wish stays, and the next server goes on. After three failed starts the wish is taken back
 with a reason. The supervisor is off when the step driver is off (`PADOS_STEP_DRIVER_ENABLED`); the page then shows the
 command.
 
@@ -63,9 +65,11 @@ projects in the database **right before every call** of a worker or a reviewer (
 restart, and the review after a decision), and before a push to GitHub. This holds for the page and for the terminal.
 
 - The strictest of the plan's level and the project's level decides. A lower level of the project does not widen a plan.
-- The repository belongs to the project registered for its folder, else to the nearest one around it. Projects registered
-  for folders inside it count too, because an agent may ask for any file. So does the project that a skill of the plan was
-  enabled for, because its text is in every prompt to the worker. One of them that is archived stops the run.
+- Every project counts that is registered for the repository's folder, for a folder around it, or for one inside it, because
+  an agent may ask for any file. A nearer project with a lower level does not replace a stricter one around it: a paired
+  browser can register a new project. A folder that became a link counts by its name and by where it leads.
+- The project that a skill of the plan was enabled for counts too, because the skill's text is in every prompt to the
+  worker. One of all these projects that is archived stops the run.
 - A run remembers these projects. One that was deleted is therefore not taken for one that never existed, and no other
   project stands in for it. When its folder is registered again, the new project decides. A run from before this version
   begins to remember with its next call.
@@ -98,10 +102,21 @@ branch. It refuses when:
 
 - a task is unfinished, the run was discarded, or the branch no longer points to the accepted commit;
 - `origin` is not on github.com, the repository is archived, or it is public and the plan or the project is not `PUBLIC`;
-- the project may not be sent out any more. This is read first and again after the confirmation, right before the push and right before the draft is opened;
+- the project may not be sent out any more, or the repository on GitHub was made public, archived, renamed, replaced or got
+  another default branch. Both are read first, again after the confirmation right before the push, and again right before
+  the draft is opened (`GITHUB_REPOSITORY_CHANGED` and the codes above);
+- a commit changes a file that **GitHub or a build service obeys** (`CHANGE_STEERS_GITHUB`): anything in `.github`,
+  `.devcontainer`, `.circleci`, `.buildkite` or `.woodpecker`, and `action.yml`, `CODEOWNERS`, `.gitmodules`, `.gitattributes`,
+  `.lfsconfig`, `Jenkinsfile` and the other usual build definitions, at any depth. Send such a change yourself after you read it;
+- the title or text holds something shaped like a key (`PULL_REQUEST_TEXT_HOLDS_A_KEY`);
 - the base commit is not yet in the default branch on GitHub, because older private commits would be sent too;
 - any of the commits, including text that a later commit removed, holds text shaped like a key;
 - GitHub already has the branch with other content.
+
+**GitHub can run this code at once.** Workflows that start on a push or a pull request run the tests and build scripts of
+the branch, with the secrets that they are given, before anybody reviewed the change on GitHub. PADOS cannot know what your
+workflows do. The refusal above keeps the change from altering the workflows, not from being run by them. The confirmation
+and the page say so. Read the change before you type the confirmation.
 
 The push is made from an empty temporary repository that borrows the objects, so hooks, Git configuration, other branches
 and tags of the real repository take no part. A plan's text is written into the pull request as a code block and is not in

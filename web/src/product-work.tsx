@@ -28,7 +28,7 @@ export type ShownWork = { run?: string; request?: string; project: string | null
 
 export type WorkPageProps = Access & {
   onShown?: (shown: ShownWork) => void;
-  initialProjectId: string | null; resumeLoopId: string | null; onOpenProject: (projectId: string) => void;
+  initialProjectId: string | null; resumeLoopId: string | null; onOpenProject: (projectId: string) => void; onOpenGoal?: (projectId: string, goalId: string) => void;
   resumeRequestId?: string | null; pairingOffered?: boolean;
   /** A title and text to start from (the Work Map's "new work request from here"); still a normal, governed request. */
   initialDraft?: { title: string; text: string } | null;
@@ -37,7 +37,7 @@ export type WorkPageProps = Access & {
 const firstStage = (loopId: string | null, requestId: string | null | undefined): Stage =>
   loopId ? { kind: "run", loopId } : requestId ? { kind: "request", requestId } : { kind: "compose" };
 
-export function WorkPage({ auth, onSessionLost, initialProjectId, resumeLoopId, resumeRequestId, initialDraft, pairingOffered = false, onOpenProject, onShown }: WorkPageProps): ReactElement {
+export function WorkPage({ auth, onSessionLost, initialProjectId, resumeLoopId, resumeRequestId, initialDraft, pairingOffered = false, onOpenProject, onOpenGoal, onShown }: WorkPageProps): ReactElement {
   const t = useT();
   const [stage, setStage] = useState<Stage>(() => firstStage(resumeLoopId, resumeRequestId));
   const [draft, setDraft] = useState<Draft>({ projectId: initialProjectId || "", kind: CHECK_KIND, inputs: {},
@@ -66,7 +66,7 @@ export function WorkPage({ auth, onSessionLost, initialProjectId, resumeLoopId, 
     <div className="control-heading"><div><span className="control-eyebrow">PADOS</span><h1>{t("work.title")}</h1><p>{t("work.detail")}</p></div>
       {stage.kind !== "compose" && <button className="control-button" type="button" onClick={() => compose()}>{t("work.newRequest")}</button>}</div>
     {stage.kind === "compose" && <Compose auth={auth} onSessionLost={sessionLost} draft={draft} onDraft={setDraft} notice={stage.notice} draftId={stage.draftId} onAsked={(run) => setStage({ kind: "request", requestId: run.id })} />}
-    {stage.kind === "request" && <RequestPanel key={stage.requestId} auth={auth} onSessionLost={sessionLost} requestId={stage.requestId} onStarted={(loopId) => setStage({ kind: "run", loopId })}
+    {stage.kind === "request" && <RequestPanel key={stage.requestId} auth={auth} onSessionLost={sessionLost} requestId={stage.requestId} onOpenGoal={onOpenGoal} onStarted={(loopId) => setStage({ kind: "run", loopId })}
       onRevised={(run) => { copy(run); compose("work.revised", run.draft_id ?? undefined); }} onAgain={(run) => { copy(run); compose(undefined, openDraftOf(run)); }}
       onComplete={complete} onOpen={(requestId) => setStage({ kind: "request", requestId })} />}
     {stage.kind === "run" && <RunPanel key={stage.loopId} auth={auth} onSessionLost={sessionLost} loopId={stage.loopId} onCheckAgain={(projectId, requestId) => void again(projectId, requestId)} onOpenProject={onOpenProject} />}

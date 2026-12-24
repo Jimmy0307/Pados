@@ -10,6 +10,7 @@ import { useLoad } from "./product-load";
 import { Chip, Empty, Failed, Loading, Section } from "./product-ui";
 import type { Classification } from "./providers-api";
 import { formatBytes } from "./resources";
+import { statusText } from "./status-label";
 
 export function ImportSection({ access, status, changes, onDocuments }: { access: KnowledgeAccess; status: KnowledgeStatus; changes: number; onDocuments: () => void }): ReactElement {
   const t = useT();
@@ -89,8 +90,9 @@ export function ImportForm({ access, status, documentId, onStarted }: { access: 
 }
 
 export function LevelSelect({ label, value, options, onChange }: { label: string; value: Classification; options: Classification[]; onChange: (value: Classification) => void }): ReactElement {
+  const t = useT();
   return <label>{label}<select className="control-input" value={value} onChange={(event) => onChange(event.target.value as Classification)}>
-    {options.map((option) => <option key={option} value={option}>{option}</option>)}</select></label>;
+    {options.map((option) => <option key={option} value={option}>{statusText(t, option)}</option>)}</select></label>;
 }
 
 function JobList({ access, jobs, error, onChanged }: { access: KnowledgeAccess; jobs: Job[]; error: unknown; onChanged: () => void }): ReactElement {

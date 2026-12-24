@@ -24,9 +24,8 @@ from pados.dev_factory.process import programs
 from pados.dev_factory.project_level import HELD, ProjectGate, Projects
 from pados.dev_factory.sandbox import Limits, Sandbox, SandboxResult, Toolchain
 from pados.dev_factory.sandbox.toolchain import prepare
-from pados.dev_factory.shown import without_places
+from pados.dev_factory.shown import hide_keys, without_places
 from pados.dev_factory.tree import MAX_DIFF_CHARS, Export, Repository, outside, secret_shaped
-from pados.execution.context import redact
 from pados.extensions.store import ExtensionError
 from pados.operability.stop_signal import StepStopped, StopCheck, raise_if_stopped, watching
 from pados.skills.store import SkillStore
@@ -207,7 +206,7 @@ class Factory:
             self.journal.save(with_task(self.journal.state(), task.task_id, status=PENDING, attempts=number - 1))
             raise
         except FactoryError as exc:
-            if exc.code in HELD:  # nothing was sent, so the attempt does not count
+            if exc.code in {*HELD, "RUN_DISCARDED"}:  # nothing was sent, so the attempt does not count
                 self.journal.save(with_task(self.journal.state(), task.task_id, status=PENDING, attempts=number - 1))
             raise
         commit = repository.commit(tree, checkpoint, self._message(task))
@@ -269,7 +268,7 @@ class Factory:
             if work.edits:
                 return work.edits
             if work.cannot or not (work.read or work.search):
-                raise _Rejected("The worker changed nothing. It said: " + redact(work.cannot or "nothing")[:1500])
+                raise _Rejected("The worker changed nothing. It said: " + hide_keys(work.cannot or "nothing")[:1500])
             shelf.supply(work.read, work.search)
         raise _Rejected("The worker kept asking for files and proposed nothing.")
 
@@ -299,7 +298,7 @@ class Factory:
                                    timeout=timeout)
                 raise_if_stopped()
                 unchanged = repository.unchanged(tree, export.directory)
-            output = redact(without_places(done.output.decode("utf-8", "replace"), {self._work.parent.parent: "<pados>", Path.home(): "<home>"}))
+            output = hide_keys(without_places(done.output.decode("utf-8", "replace"), {self._work.parent.parent: "<pados>", Path.home(): "<home>"}))
             self.journal.evidence(f"{name}-check-{position}", {
                 "check": check, "argv": argv, "tree": tree, "export_sha256": export.manifest, "exit_code": done.exit_code,
                 "sources_unchanged": unchanged, "stopped": done.stopped, "processes_ended": done.processes_ended, "output": output[-20_000:]})
@@ -340,6 +339,7 @@ class Factory:
             raise _BudgetSpent
         raise_if_stopped()
         self.gate.level(plan)
+        control.refuse_discarded(self.journal.directory)  # a person may have discarded it while the project was read
         state = self.journal.state()
         self.journal.save({**state, "agent_calls": state["agent_calls"] + 1})
         done = (self._agent or agents.call)(agent, prompt, timeout=plan.agent_timeout_seconds)
@@ -372,27 +372,34 @@ class Factory:
 
     def decide(self, decision_id: str, answer: str, *, decided_by: str, reason: str) -> dict[str, Any]:
         """Record a person's answer together with its effect. Only the operator command calls this, after a typed
-        confirmation. If it is interrupted, the request is still open."""
-        with self._active() as plan:
-            state = self.journal.state()
-            request = next((item for item in state["decisions"] if item["decision_id"] == decision_id), None)
-            if request is None or request["answer"] is not None:
-                raise FactoryError("DECISION_NOT_OPEN")
-            if answer not in request["options"]:
-                raise FactoryError("DECISION_OPTION_INVALID")
-            task = next(item for item in plan.tasks if item.task_id == request["task_id"])
-            answered = {**request, "answer": answer, "decided_by": decided_by, "reason": reason[:1000]}
-            state = {**state, "decisions": [answered if item is request else item for item in state["decisions"]]}
-            item = state["tasks"][task.task_id]
-            if answer == "ACCEPT":
-                self._take(plan, task, state, str(request["commit"]), str(request["tree"]))
-            elif answer == "RETRY":
-                note = f"A person asked for another attempt: {reason}" if reason else item["problem"]
-                self.journal.save(with_task(state, task.task_id, status=PENDING, attempts_before_retry=item["attempts"], problem=note))
-            else:
-                self.journal.save(with_task(state, task.task_id, status=REJECTED))
-            self.journal.event("DECISION_RECORDED", task_id=task.task_id, detail=f"{decision_id} {answer} {decided_by}")
-            return self.summary()
+        confirmation. If it is interrupted, also by a stop or a discard on the page, the request is still open."""
+        with self._active() as plan, watching(control.stop_check(self.journal.directory)):
+            try:
+                return self._decided(plan, decision_id, answer, decided_by, reason)
+            except StepStopped as exc:
+                control.refuse_discarded(self.journal.directory)
+                raise FactoryError(exc.code) from None
+
+    def _decided(self, plan: Plan, decision_id: str, answer: str, decided_by: str, reason: str) -> dict[str, Any]:
+        state = self.journal.state()
+        request = next((item for item in state["decisions"] if item["decision_id"] == decision_id), None)
+        if request is None or request["answer"] is not None:
+            raise FactoryError("DECISION_NOT_OPEN")
+        if answer not in request["options"]:
+            raise FactoryError("DECISION_OPTION_INVALID")
+        task = next(item for item in plan.tasks if item.task_id == request["task_id"])
+        answered = {**request, "answer": answer, "decided_by": decided_by, "reason": reason[:1000]}
+        state = {**state, "decisions": [answered if item is request else item for item in state["decisions"]]}
+        item = state["tasks"][task.task_id]
+        if answer == "ACCEPT":
+            self._take(plan, task, state, str(request["commit"]), str(request["tree"]))
+        elif answer == "RETRY":
+            note = f"A person asked for another attempt: {reason}" if reason else item["problem"]
+            self.journal.save(with_task(state, task.task_id, status=PENDING, attempts_before_retry=item["attempts"], problem=note))
+        else:
+            self.journal.save(with_task(state, task.task_id, status=REJECTED))
+        self.journal.event("DECISION_RECORDED", task_id=task.task_id, detail=f"{decision_id} {answer} {decided_by}")
+        return self.summary()
 
     def _take(self, plan: Plan, task: Task, state: dict[str, Any], commit: str, reviewed: str) -> None:
         """Put an accepted change on the newest checkpoint. If that gives a tree nobody has seen, it must pass its checks
@@ -419,6 +426,8 @@ class Factory:
         if problem or tree is None:
             self._ask(task, "RESULT_NO_LONGER_APPLIES", str(problem), state=state)
             return
+        raise_if_stopped()
+        control.refuse_discarded(self.journal.directory)
         self._accept(task, repository, repository.commit(tree, state["checkpoint"], self._message(task)),
                      decisions=state["decisions"])
 

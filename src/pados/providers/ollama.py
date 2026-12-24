@@ -37,6 +37,7 @@ from pados.compute_node.circuit import circuit_for
 from pados.compute_node.line_stream import CancelToken
 from pados.compute_node.manifest import NodeCapability
 from pados.operability.stop_signal import is_watched, stop_reason
+from pados.pictures.contract import Picture
 from pados.providers.declared_backend import DeclaredBackend
 from pados.providers.execution_binding import (
     MEASURED_EXECUTION_CONFIG_MISMATCH,
@@ -74,15 +75,17 @@ def _backend(bound: BoundExecution) -> InferenceBackend:
         return OllamaBackend("pados-chat", bound.endpoint)
     if chosen.family == LLAMA_CPP_NATIVE:
         return LlamaCppServerBackend("pados-chat", bound.endpoint, artifact_root=chosen.artifact_root,
-                                     pinned_digests={bound.runtime_ref: bound.manifest_digest})
+                                     projector=chosen.projector, pinned_digests={bound.runtime_ref: bound.manifest_digest})
     return DeclaredBackend(bound)
 
 
 class MeasuredChatProvider:
     def __init__(self, bound: BoundExecution, *, backend: InferenceBackend | None = None,
                  reservations: ReservationBook | None = None, alternatives: Alternatives | None = None,
-                 fallback_from: Mapping[str, Any] | None = None, chosen_by: str | None = None) -> None:
+                 fallback_from: Mapping[str, Any] | None = None, chosen_by: str | None = None,
+                 pictures: tuple[Picture, ...] = ()) -> None:
         self.bound = bound
+        self.pictures = pictures
         self.backend: InferenceBackend = backend or _backend(bound)
         self.reservations = reservations
         self._alternatives = alternatives
@@ -95,7 +98,8 @@ class MeasuredChatProvider:
         if constrained != bool(response_schema):  # never send unconstrained what was measured constrained
             raise refuse(MEASURED_EXECUTION_CONFIG_MISMATCH, ("output_constraint",))
         return {"messages": [{"role": "user", "content": prompt}],
-                "response_schema": dict(response_schema) if response_schema else None}
+                "response_schema": dict(response_schema) if response_schema else None,
+                **({"pictures": self.pictures} if self.pictures else {})}
 
     def _verify_applied(self, runtime: Mapping[str, Any]) -> None:
         try:
@@ -126,7 +130,8 @@ class MeasuredChatProvider:
             raise BackendError(exc.code) from None
 
     def _evidence(self) -> dict[str, Any]:
-        return {**self.bound.evidence(), **self._origin}
+        shown = {"pictures": [item.sha256 for item in self.pictures]} if self.pictures else {}
+        return {**self.bound.evidence(), **self._origin, **shown}
 
     def _switch(self, code: str, seconds_left: int) -> bool:
         """Take the next suitable model, if there is one and time is left for it."""

@@ -15,9 +15,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError
 
 from pados.config import Settings
-from pados.dev_factory import control
+from pados.dev_factory import cli, control
 from pados.dev_factory.plan import Plan
 from pados.dev_factory.runner import Factory
+from pados.dev_factory.tree import secret_shaped
 from pados.factory_desk import plans, routes
 from pados.factory_desk.run_detail import run_detail, run_diff
 from pados.identity.scopes import SESSION_ALLOWED
@@ -117,6 +118,19 @@ def test_a_repository_that_is_gone_is_a_plain_refusal(root: Path, repository: Pa
     repository.rename(tmp_path / "moved")
     with pytest.raises(WorkRefused, match="GIT_UNAVAILABLE"):
         run_diff(root, RUN)
+
+
+KEYS = ["AIza" + "A1b2C" * 7, "sk_" + "live_" + "A1b2" * 7, "ghp_" + "A1b2" * 9]
+
+
+@pytest.mark.parametrize("key", KEYS)
+def test_a_key_in_any_text_of_a_run_is_hidden(root: Path, repository: Path, key: str) -> None:
+    """Whatever the scanner of a push knows, the page and the terminal hide too."""
+    assert secret_shaped([key.encode()])
+    finding = {**CHANGES, "findings": [{**CHANGES["findings"][0], "problem": f"remove {key} here"}]}  # type: ignore[index]
+    run(root, plan(repository, task("one", "a.py", objective=f"Set {key}"), goal=f"Use {key}"), Agents([edit("a.py", "A = 1\n")], [finding]))
+    assert key not in json.dumps([run_detail(root, RUN), factory_view.list_factory_runs(root)], default=str)
+    assert key not in json.dumps(cli.readable(Factory(root / RUN, Settings(_env_file=None)).summary()))
 
 
 # --- the routes -------------------------------------------------------------------------------------------------------

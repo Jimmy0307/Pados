@@ -17,11 +17,11 @@ import { codeText, WorkFailed } from "./work-ui";
 
 type RequestPanelProps = {
   auth: ControlAuth; onSessionLost?: (error: unknown) => void; requestId: string;
-  onStarted: (loopId: string) => void; onRevised: (run: RequestRun) => void; onAgain: (run: RequestRun) => void;
+  onOpenGoal?: (projectId: string, goalId: string) => void; onStarted: (loopId: string) => void; onRevised: (run: RequestRun) => void; onAgain: (run: RequestRun) => void;
   onComplete: (run: RequestRun) => void; onOpen: (requestId: string) => void;
 };
 
-export function RequestPanel({ auth, onSessionLost, requestId, onStarted, onRevised, onAgain, onComplete, onOpen }: RequestPanelProps): ReactElement {
+export function RequestPanel({ auth, onSessionLost, requestId, onOpenGoal, onStarted, onRevised, onAgain, onComplete, onOpen }: RequestPanelProps): ReactElement {
   const t = useT();
   const found = useLoad(() => requestRun(auth, requestId), [auth, requestId], onSessionLost);
   const [busy, setBusy] = useState(false);
@@ -55,9 +55,11 @@ export function RequestPanel({ auth, onSessionLost, requestId, onStarted, onRevi
     {run.state === "REFUSED" && <Completed message={t("work.rejected")} />}
     {ready && <Blocked message={t("request.approved")} />}
     {run.state === "APPROVAL_EXPIRED" && <Blocked message={t("request.expired")} />}
-    {run.state === "NOT_RUNNABLE" && <Blocked message={t("request.notRunnable")} next={t("request.notRunnable.next")} />}
+    {run.state === "NOT_RUNNABLE" && run.goal_id && <Blocked message={t("request.ofGoal")} />}
+    {run.state === "NOT_RUNNABLE" && !run.goal_id && <Blocked message={t("request.notRunnable")} next={t("request.notRunnable.next")} />}
     {run.remote && <DraftFacts run={run} remote={run.remote} />}
     <div className="product-actions">
+      {run.goal_id && onOpenGoal && <button className="control-button product-primary" type="button" onClick={() => onOpenGoal(run.project_id, run.goal_id ?? "")}>{t("request.openGoal")}</button>}
       {run.state === "DRAFT" && !run.remote?.continued_by && <><button className="control-button product-primary" type="button" disabled={busy} onClick={() => onComplete(run)}>{t("draft.complete")}</button>
         <button className="control-button" type="button" disabled={busy} onClick={() => { if (window.confirm(t("draft.dismiss.ask"))) void act(async () => found.put(await dismissDraft(auth, run.id))); }}>{t("draft.dismiss")}</button></>}
       {run.remote?.continued_by && <button className="control-button product-primary" type="button" onClick={() => onOpen(run.remote?.continued_by ?? run.id)}>{t("draft.openContinued")}</button>}
@@ -99,7 +101,7 @@ function RequestFacts({ run }: { run: RequestRun }): ReactElement {
     {run.remote && run.text && <PhoneQuote actor={run.remote.written_by} words={run.text} />}
     <dl className="control-details">
       {!run.remote && run.text && <div><dt>{t("decisions.request")}</dt><dd className="product-draft">{run.text}</dd></div>}
-      {step && <div><dt>{t("work.plan.actions")}</dt><dd>{step.work_kind}{step.command_id && <> · <code>{step.command_id}</code></>}</dd></div>}
+      {step && <div><dt>{t("work.plan.actions")}</dt><dd>{codeText(t, "task.kind", step.work_kind)}{step.command_id && <> · <code>{step.command_id}</code></>}</dd></div>}
       {step && <div><dt>{t("work.plan.risk")}</dt><dd><Chip value="LOW" /> {t("request.readOnly")}</dd></div>}
       {approval && <div><dt>{t("work.plan.approvalTitle")}</dt><dd>{t("work.plan.approval", { status: codeText(t, "request.state", run.state) })} · <small>{shortId(approval.id)}{approval.expires_at && ` · ${t("plan.expires", { at: date(approval.expires_at) })}`}</small></dd></div>}
     </dl></>;

@@ -16,9 +16,8 @@ from sqlalchemy.orm import Session
 from pados.project_knowledge.errors import KnowledgeError
 from pados.project_knowledge.service import KnowledgeService
 from pados.schedules import store
-from pados.work_kinds.registry import SUMMARY
 from pados.work_management.common import WorkRefused
-from pados.work_management.http import model_ready, run
+from pados.work_management.http import models_ready, run
 from pados.work_management.request_routes import input_binder
 
 SessionFactory = Callable[[Any], AbstractContextManager[Session]]
@@ -80,7 +79,7 @@ def register_schedule_routes(app: FastAPI, settings: Any, *, control_auth: Any, 
         project = str(project_id)
 
         def _create() -> dict[str, Any]:
-            ready = payload.work_kind == SUMMARY and model_ready(settings, project)
+            ready = models_ready(settings, project, [payload.work_kind]) or False
             with session_scope(settings) as session:
                 return {"schedule": store.create(session, project, payload, now=store.utc_now(), model_ready=ready,
                                                  bind=input_binder(project, session_scope, settings, knowledge),

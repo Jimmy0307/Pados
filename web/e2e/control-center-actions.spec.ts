@@ -116,7 +116,7 @@ test("a result acceptance has no decide buttons in the Control Center", async ({
 test("the new work request entry leads into the working path", async ({ page }) => {
   const writes: Request[] = [];
   await openControlCenter(page, writes);
-  await nav(page, "新增工作需求").click();
+  await nav(page, "工作需求 → 執行").click();
   await expect(page.getByRole("button", { name: "請先輸入 control token" })).toBeDisabled();
   await page.locator("input[name=control-token]").fill("synthetic-control-value");
   await page.getByRole("button", { name: "使用 token" }).click();
