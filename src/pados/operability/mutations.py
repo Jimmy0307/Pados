@@ -84,6 +84,7 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     ("POST", "/control/projects/{project_id}/goals/{goal_id}/links"): _STATE,
     ("POST", "/control/projects/{project_id}/goals/{goal_id}/links/remove"): _STATE,
     ("POST", "/control/projects/{project_id}/rename"): _STATE,
+    ("POST", "/control/project-order"): _STATE,  # names the order it was made from
     ("POST", "/control/projects/{project_id}/archive"): _STATE,
     ("POST", "/control/projects/{project_id}/restore"): _STATE,
     ("POST", "/control/projects/{project_id}/import/preview"): _NO_WRITE,

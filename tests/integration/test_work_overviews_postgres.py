@@ -230,7 +230,7 @@ def test_a_proposed_decision_is_answered_once_and_stays_in_the_ledger(desk: Desk
         desk.session, project_id=desk.project_id, run_id=None, decision_type="architecture", question="Which store?",
         decision="PostgreSQL", rationale="one authority", status="PROPOSED")
     (item,) = waiting(desk)
-    assert item["where"] == "TERMINAL" and len(item["commands"]) == 2 and proposed in item["commands"][0]
+    assert item["where"] == "MEMORY_PAGE" and item["memory_id"] and item["id"] == f"proposal:{proposed}"
     answer = memory_service.answer_proposed_decision(desk.session, proposed, approve=approve, rationale="agreed on Monday",
                                                      decided_by="cli")
     assert waiting(desk) == []

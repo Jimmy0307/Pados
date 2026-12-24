@@ -54,7 +54,7 @@ async function fillWorkRequest(page: Page): Promise<void> {
 test("a paired browser writes with its session and CSRF header, never the control token, and survives a reload", async ({ page }) => {
   const server: Server = { session: unpaired, writes: [] };
   await openControlCenter(page, server);
-  await nav(page, "新增工作需求").click();
+  await nav(page, "工作需求 → 執行").click();
   await expect(page.getByRole("button", { name: "請先配對這個瀏覽器或輸入 control token" })).toBeDisabled();
   await expect(page.getByText("在這台電腦的終端機執行")).toBeVisible();
   await page.locator("input[name=pairing-code]").fill("abcde fghjk");
@@ -72,7 +72,7 @@ test("a paired browser writes with its session and CSRF header, never the contro
 
   await page.reload();
   await openAdvanced(page);
-  await nav(page, "新增工作需求").click();
+  await nav(page, "工作需求 → 執行").click();
   await expect(page.getByRole("button", { name: "登出", exact: true })).toBeVisible();
   await expect(page.locator("input[name=control-token]")).toHaveCount(0);
   const stored = await page.evaluate(() => [window.localStorage.length, window.sessionStorage.length, window.location.href]);
@@ -89,7 +89,7 @@ test("an expired session is reported, not retried, and the person is asked to pa
       message: "session expired", retryable: false, request_id: "srv-1", write_occurred: "NO" } } });
   };
   await openControlCenter(page, server);
-  await nav(page, "新增工作需求").click();
+  await nav(page, "工作需求 → 執行").click();
   await expect(page.getByRole("button", { name: "登出", exact: true })).toBeVisible();
   await fillWorkRequest(page);
   await expect(page.getByText("這個瀏覽器的工作階段已結束。請在上方重新配對。")).toBeVisible();
@@ -105,7 +105,7 @@ test("an expired session is reported, not retried, and the person is asked to pa
 test("with pairing off, the control token box is offered as before, with how to turn pairing on", async ({ page }) => {
   const server: Server = { session: { enabled: false, authenticated: false, providers: [] }, writes: [] };
   await openControlCenter(page, server);
-  await nav(page, "新增工作需求").click();
+  await nav(page, "工作需求 → 執行").click();
   await expect(page.getByText("請設定 PADOS_IDENTITY_SESSIONS_ENABLED=true 並重新啟動 pados serve")).toBeVisible();
   await expect(page.getByRole("button", { name: "請先輸入 control token" })).toBeDisabled();
   await page.locator("input[name=control-token]").fill("synthetic-control-value");

@@ -20,7 +20,7 @@ export function KindSelect({ kinds, value, onChange, name, manual, label }: Kind
   const chosen = kinds.find((kind) => kind.id === value);
   const refused = kinds.filter((kind) => kind.refusal);
   return <div className="work-field"><label className="work-field">{label}<select className="control-input" name={name} value={value} onChange={(event) => onChange(event.target.value)}>
-    {value && !chosen && <option value={value}>{value}</option>}
+    {value && !chosen && <option value={value}>{kinds.length ? value : t("kind.reading")}</option>}
     {kinds.map((kind) => <option key={kind.id} value={kind.id} disabled={Boolean(kind.refusal) && kind.id !== value}>{labelText(kind.label, locale)}</option>)}
     {manual && <option value="">{manual}</option>}</select></label>
     {chosen && <small className="control-muted" data-testid="kind-help">{labelText(chosen.help, locale)} {t(chosen.runs === "LOCAL_MODEL" ? "kind.runs.model" : "kind.runs.tool")}</small>}

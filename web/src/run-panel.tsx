@@ -80,7 +80,7 @@ export function RunPanel({ auth, onSessionLost, loopId, onCheckAgain, onOpenProj
   return <>
     <Section title={t("work.run")} testId="work-run">
       <div className="control-row"><span>{t("work.run.status")}</span><span data-testid="loop-status"><Chip value={loop.status} /></span></div>
-      <div className="control-row"><span>TaskLoop {shortId(loop.id)}</span><span>{t("work.run.progress", { current: loop.current_iteration ?? 0, max: loop.max_iterations ?? 0 })}</span></div>
+      <div className="control-row"><span>{t("project.run", { id: shortId(loop.id) })}</span><span>{t("work.run.progress", { current: loop.current_iteration ?? 0, max: loop.max_iterations ?? 0 })}</span></div>
       {phase === "running" && <Loading label={t("work.run.running")} />}
       {phase === "running" && driver && <p className={driver.code ? "work-note" : "control-muted"} data-testid="run-driver">{t(driver.drives ? "work.run.background" : "work.run.foreground")}
         {driver.code && <> {codeText(t, "driver.loop", driver.state || "RETRYING")} <code>{driver.code}</code></>}</p>}

@@ -13,11 +13,12 @@ import type { GoalProgress, Reason, Suggestion, TodayItem, TodayView } from "./p
 import { useLoad } from "./product-load";
 import { Disabled, Empty, Loading, Section } from "./product-ui";
 import { SoonScheduled } from "./schedule-view";
+import { DateClashes, Portfolio, ProgressBar, TodaySummary } from "./today-projects";
 import { codeText, PageTitle, WorkFailed, type Access } from "./work-ui";
 
-type TodayPageProps = Access & { onOpenGoal: OpenItem; onOpenRun: (projectId: string, loopId: string) => void; onDecisions: () => void; onSchedules: () => void; onOpenRequest: (projectId: string, requestId: string) => void };
+type TodayPageProps = Access & { onOpenGoal: OpenItem; onOpenRun: (projectId: string, loopId: string) => void; onDecisions: () => void; onSchedules: () => void; onOpenProject: (projectId: string) => void; onOpenRequest: (projectId: string, requestId: string) => void };
 
-export function TodayPage({ auth, onSessionLost, onOpenGoal, onOpenRun, onDecisions, onSchedules, onOpenRequest }: TodayPageProps): ReactElement {
+export function TodayPage({ auth, onSessionLost, onOpenGoal, onOpenRun, onDecisions, onSchedules, onOpenRequest, onOpenProject }: TodayPageProps): ReactElement {
   const t = useT();
   const allowed = hasControlAuth(auth);
   const [day, setDay] = useState(localDay);
@@ -30,10 +31,13 @@ export function TodayPage({ auth, onSessionLost, onOpenGoal, onOpenRun, onDecisi
     {view.loading && !view.data && <Loading />}
     {Boolean(view.error) && <WorkFailed error={view.error} onRetry={refresh} />}
     {view.data && <>
+      <TodaySummary view={view.data} />
       <Counts view={view.data} />
       {view.data.truncated && <p className="work-note">{t("planning.truncated")}</p>}
       <Suggested items={view.data.suggested} {...open} />
       <Lists view={view.data} {...open} />
+      <DateClashes conflicts={view.data.conflicts} onOpenGoal={onOpenGoal} />
+      <Portfolio auth={auth} onSessionLost={onSessionLost} view={view.data} onView={view.put} onReload={refresh} onOpenProject={onOpenProject} />
       <SoonScheduled key={view.data.today} auth={auth} onSessionLost={onSessionLost} onSchedules={onSchedules} onOpenRequest={onOpenRequest} />
       <Goals goals={view.data.goals} onOpenGoal={onOpenGoal} />
     </>}
@@ -102,8 +106,7 @@ function Goals({ goals, onOpenGoal }: { goals: readonly GoalProgress[]; onOpenGo
   const t = useT();
   return <Section title={t("today.goals")} testId="today-goals">
     {!goals.length && <Empty messageKey="today.goals.empty" />}
-    <ul className="product-doc-list">{goals.map((goal) => { const text = goal.total ? t("today.progress", { done: goal.done, total: goal.total }) : t("today.progress.none");
-      return <li key={goal.id}><span className="today-item"><button className="link-button work-open" type="button" onClick={() => onOpenGoal(goal.project_id, goal.id)}>{goal.objective}</button><small>{goal.project_name}</small> <DueMark due={goal.due_date} state={goal.total > 0 && goal.done === goal.total ? "DONE" : "OPEN"} /></span>
-        <span className="today-progress"><progress max={Math.max(goal.total, 1)} value={goal.done} aria-label={`${goal.objective}: ${text}`} /><small>{text}</small></span></li>; })}</ul>
+    <ul className="product-doc-list">{goals.map((goal) => <li key={goal.id}><span className="today-item"><button className="link-button work-open" type="button" onClick={() => onOpenGoal(goal.project_id, goal.id)}>{goal.objective}</button><small>{goal.project_name}</small> <DueMark due={goal.due_date} state={goal.total > 0 && goal.done === goal.total ? "DONE" : "OPEN"} /></span>
+        <ProgressBar name={goal.objective} done={goal.done} total={goal.total} /></li>)}</ul>
   </Section>;
 }

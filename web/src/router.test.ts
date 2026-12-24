@@ -26,11 +26,24 @@ describe("page addresses", () => {
     expect(parseRoute(`#/goals?goal=${"a".repeat(201)}`)).toEqual({ page: "goals" });
   });
 
+  it("hold an open conversation, an open memory and the words of a search, whatever is in the words", () => {
+    for (const route of [{ page: "chat", project: PROJECT, conversation: "c-1" }, { page: "memory", project: PROJECT, memory: "m-1", q: "備份 100% & \"done?\" #1" }, { page: "search", q: "a+b=c" }] as const) {
+      expect(parseRoute(routeHash(route))).toEqual(route);
+    }
+    for (const words of ["", "   ", "a\u0000b", "x".repeat(501)]) expect(parseRoute(`#/search?q=${encodeURIComponent(words)}`)).toEqual({ page: "search" });
+  });
+
+  it("the old address of the second work page opens the one work page", () => {
+    expect(parseRoute(`#/work?project=${PROJECT}`)).toEqual({ page: "workloop", project: PROJECT });
+  });
+
   it("selecting a task stays in the view; another goal or page leaves it", () => {
     const goal = { page: "goals", project: PROJECT, goal: "g" } as const;
     expect(leavesView(goal, { ...goal, task: "t" })).toBe(false);
     expect(leavesView(goal, { ...goal, goal: "h" })).toBe(true);
     expect(leavesView(goal, { page: "monitor" })).toBe(true);
+    expect(leavesView({ page: "memory", project: PROJECT }, { page: "memory", project: PROJECT, memory: "m" })).toBe(false);
+    expect(leavesView({ page: "chat", conversation: "a" }, { page: "chat", conversation: "b" })).toBe(true);
   });
 });
 
