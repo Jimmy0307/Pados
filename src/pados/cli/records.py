@@ -26,6 +26,8 @@ _REFUSED = {
     "RECORDS_AUDIT_NOT_WRITTEN": "PADOS could not record the deletion, so it deleted nothing.",
     "RECORDS_AUDIT_DAMAGED": "The record of earlier deletions is damaged, so nothing was deleted. Keep the file and look at it first.",
     "RECORDS_DELETED_WITHOUT_RESULT_ON_RECORD": "The records were deleted. Only the start of the deletion is on record.",
+    "RECORDS_WORK_IS_RUNNING": "Work is running, and its result may use the same content. Nothing was deleted. Try again when it is finished. "
+                               "A run that broke off counts for 24 hours.",
     "RECORDS_DATABASE_NOT_AVAILABLE": "The database that says which results were rejected did not answer, so nothing was deleted.",
     "RECORDS_CONFIGURATION_INVALID": "The configuration file of this part can not be read. Correct it first.",
 }

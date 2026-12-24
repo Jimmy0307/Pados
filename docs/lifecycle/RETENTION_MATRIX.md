@@ -80,8 +80,33 @@ deletes it, although its rule would allow it. For rejected results the command
 makes one plan (`plan_purge`), shows its count, and carries out exactly this plan after the typed name (`apply_purge`). An
 interrupted deletion leaves a `PENDING` tombstone; it is counted, and the next run finishes it first (`recover_pending`). A result that
 a person refused, or that waits for a decision, is not deleted. The tombstones are in `data/local/rejected-content.jsonl` in the folder
-of PADOS (from the source: `runtime/local`). Run it while no work is running: a result with the same content that is written in the same moment is not seen (F04 in
-[DATA_LIFECYCLE_V1.md](DATA_LIFECYCLE_V1.md)). `pados uninstall --all-data` prints a plan and deletes nothing.
+of PADOS (from the source: `runtime/local`). `pados uninstall --all-data` prints a plan and deletes nothing.
+
+**A new result with the same content.** A run that gives the same bytes as an old, rejected answer uses the file that is
+already there, a moment before its result is in the database. The command therefore works in two steps, and only one such
+command runs at a time:
+
+1. It refuses while a run is not finished (`RECORDS_WORK_IS_RUNNING`): a run has a row in the read index before it stores
+   an answer, and a report when it is over. A run whose row has not changed for 24 hours broke off and does not count.
+2. It sets every file of the plan aside in the same folder (a `PENDING` tombstone names it). A run that begins now finds no
+   file and writes its own, which is never overwritten or deleted.
+3. It waits 5 seconds. Then it waits for the open transactions of all writers (at most 5 seconds, a lock on
+   `state_proof_objects`) and looks for unfinished runs again.
+4. It asks the database again for each file. A file that a result uses goes back; the others are deleted.
+
+When step 3 can not be sure (a run, a transaction that stays open, no answer from the database, Ctrl+C), every file goes back and
+the command says so. A command that ended without this (power, a killed process) leaves the files aside; the next
+`pados storage delete-records REJECTED_ARTIFACT_PAYLOAD` finishes or takes back the same way. The tombstone of a finished deletion
+has the reason `RECOVERED_PENDING_PURGE`, also without an interruption.
+
+What remains:
+
+- After a killed command, a new result that used the old file can not be read until the command runs again. Nothing is lost.
+- A writer that is no run (the record of an accepted result in `pados.loop.acceptance`, a program that calls `StateProofService` itself)
+  has no row in the read index. It is protected by the wait and the lock, so not if it stands still for more than 5 seconds
+  between storing the bytes and opening its transaction. The same holds for a run that stands still there for more than 24 hours.
+- A run that starts between the first look and the setting aside can find the file and then not be able to read it. Its result
+  is recorded as failed; no file is lost.
 
 ## Database tables by category
 
