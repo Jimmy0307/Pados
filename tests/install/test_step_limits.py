@@ -19,6 +19,19 @@ FAMILY = ("import subprocess, sys, time, pathlib; "
           "pathlib.Path(sys.argv[1]).write_text(str(child.pid)); time.sleep(120)")
 
 
+def _ends(pid: int) -> bool:
+    """A process that was told to end can disappear between two looks at it, or be left for its new parent to collect."""
+    deadline = time.monotonic() + 5  # it would live for two minutes
+    while time.monotonic() < deadline:
+        try:
+            if psutil.Process(pid).status() == psutil.STATUS_ZOMBIE:
+                return True
+        except psutil.NoSuchProcess:
+            return True
+        time.sleep(0.05)
+    return False
+
+
 def test_a_command_without_an_end_is_ended_with_its_children(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(desktop, "_COMMAND_SECONDS", 5)
     started = time.monotonic()
@@ -26,4 +39,4 @@ def test_a_command_without_an_end_is_ended_with_its_children(tmp_path: Path, mon
         desktop._output([sys.executable, "-c", FAMILY, str(tmp_path / "pid")], tmp_path, dict(os.environ))
     assert time.monotonic() - started < 60
     child = int((tmp_path / "pid").read_text())
-    assert not psutil.pid_exists(child) or psutil.Process(child).status() == psutil.STATUS_ZOMBIE
+    assert _ends(child)
