@@ -20,7 +20,7 @@ NEVER_SHOWN = {"WORK_KIND_UNKNOWN", "WORK_KIND_HAS_NO_TOOL", "PROJECT_CHECK_ARGU
 
 def refused_codes() -> set[str]:
     codes = set(report._REFUSALS.values()) | {"ALGORITHM_INPUT_NOT_ACCEPTED", "PROJECT_CHECKS_NONE", "LANGUAGE_SERVERS_NONE"}
-    codes |= {sandboxed.NO_SANDBOX, sandboxed.NEEDS_GIT, sandboxed.FILES, sandboxed.PROGRAM, sandboxed.BUSY}
+    codes |= {sandboxed.NO_SANDBOX, sandboxed.NEEDS_GIT, sandboxed.FILES, sandboxed.PROGRAM, sandboxed.BUSY, sandboxed.LEFTOVER}
     for path in [*SOURCES, ROOT / "src" / "pados" / "work_management" / "outputs.py"]:
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in {"ToolRefused", "InputRefused", "CheckError", "WorkRefused"}

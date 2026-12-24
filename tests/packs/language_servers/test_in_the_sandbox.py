@@ -14,6 +14,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+from windows_links import create_link_or_skip
 
 from pados.dev_factory.sandbox import Sandbox, SandboxUnavailable
 from pados.dev_factory.sandbox.toolchain import prepare, readable_inside
@@ -58,9 +59,9 @@ def ask(root: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytes
     shutil.copyfile(Path(__file__).with_name("fake_server.py"), copy / "package" / "fake_server.py")
     digest = digest_of(copy)
 
-    def _ask(how: str, *secrets: Path, kind: str = "places", seconds: int = 60, **values: Any) -> ToolResult:
+    def _ask(how: str, *secrets: Path, kind: str = "places", seconds: int = 60, may_skip: bool = True, **values: Any) -> ToolResult:
         known = Scripted("scripted", "Scripted", "scripted", (), (1, 0, 0), {".py": "python"}, (), not_found=frozenset({"reportMissingImports"}),
-                         words=(how, *map(str, secrets)))
+                         words=(how, *map(str, secrets)), own_files=values.pop("own_files", {}))
         monkeypatch.setattr(session, "SERVERS", {"scripted": known})
         monkeypatch.setattr(session, "SECONDS", seconds)
         given = {"name": "scripted", "label": "Scripted", "version": "1.0.0", "sha256": digest, "folder": str(copy), "area": str(area)}
@@ -69,7 +70,7 @@ def ask(root: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytes
         try:
             return tool(ToolInput("Try *this*", "", {"server": given, "language": "en", **place, **values}, {}))
         except ToolRefused as exc:
-            if exc.code == "LANGUAGE_SERVER_NO_SANDBOX" and sys.platform != "win32":
+            if exc.code == "LANGUAGE_SERVER_NO_SANDBOX" and sys.platform != "win32" and may_skip:
                 pytest.skip(f"this Linux host cannot provide the sandbox: {exc.where}")
             raise
 
@@ -180,9 +181,70 @@ def test_without_a_sandbox_nothing_runs(ask: Ask, monkeypatch: pytest.MonkeyPatc
 
     monkeypatch.setattr(Sandbox, "__enter__", _none)
     monkeypatch.setattr(Sandbox, "run", lambda *_, **__: pytest.fail("ran"))
-    monkeypatch.setattr(sys, "platform", "win32")
-    with pytest.raises(ToolRefused, match="LANGUAGE_SERVER_NO_SANDBOX"):
-        ask("good")
+    with pytest.raises(ToolRefused, match="LANGUAGE_SERVER_NO_SANDBOX") as refused:
+        ask("good", may_skip=False)
+    assert refused.value.where == "SANDBOX_TOOLS_MISSING"
+
+
+# --- what the independent review proved ---------------------------------------------------------------------------------
+def test_what_a_server_leaves_does_not_stop_the_next_run(ask: Ask) -> None:
+    for _ in range(2):
+        assert ask("leaves").outcome is Outcome.COMPLETE
+    assert ask("good").outcome is Outcome.COMPLETE
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows takes the right to write in the copy away")
+@pytest.mark.parametrize("how", ["pipe", "zero", "same-file", "adds", "own-settings"])
+def test_a_copy_the_server_exchanged_is_refused_without_being_read(ask: Ask, tmp_path: Path, how: str) -> None:
+    same = tmp_path / "same.py"
+    same.write_bytes(FILES["a.py"].encode())
+    with pytest.raises(ToolRefused, match="LANGUAGE_SERVER_CHANGED_THE_COPY"):
+        ask(how, same, kind="problems", own_files={"tsconfig.json": b"{}"})
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="on Linux the comparison afterwards refuses it")
+@pytest.mark.parametrize("how", ["adds", "own-settings"])
+def test_windows_does_not_let_the_server_write_in_the_copy(ask: Ask, how: str) -> None:
+    with pytest.raises(ToolRefused, match="LANGUAGE_SERVER_GAVE_NO_ANSWER"):  # the scripted server ends at the refused write
+        ask(how, kind="problems", own_files={"tsconfig.json": b"{}"})
+
+
+def test_uses_outside_of_the_project_are_counted_and_shown(ask: Ask) -> None:
+    done = ask("outside-uses")
+    record, report = json.loads(done.files["result.json"]), done.files["name-places.md"].decode()
+    assert done.evidence["uses"] == 2 and done.evidence["uses_outside"] == 5  # the place of the definition is no use
+    assert [item["name"] for item in record["uses_outside"]] == [""] * 5 and "somewhere else, not named" in report
+    assert "Used outside of the project (5)" in report and "example.invalid" not in report + json.dumps(record)
+    assert [row["what"] for row in table(done, "name-places.csv")].count("use outside of the project") == 5
+
+
+def test_a_file_that_was_not_asked_again_keeps_the_result_partial(ask: Ask) -> None:
+    done = ask("slow-second", kind="problems", seconds=12)
+    assert done.outcome is Outcome.PARTIAL and done.evidence["not_finished"] == {"NOT_CONFIRMED": 3} and done.evidence["files_checked"] == 3
+    assert "Files that were not asked a second time: 3" in done.files["problems.md"].decode()
+
+
+def test_a_problem_that_comes_late_in_a_big_project_is_not_lost(ask: Ask, root: Path) -> None:
+    for number in range(25):
+        (root / f"f{number:02}.py").write_text("x = 1\n", encoding="utf-8")
+    (root / "z.py").write_text("x = 1\n", encoding="utf-8")
+    done = ask("late-problems", kind="problems")
+    assert {row["file"] for row in table(done, "problems.csv")} == {"z.py"}
+    assert done.outcome is Outcome.PARTIAL and done.evidence["not_finished"] == {"UNSETTLED": 1}
+
+
+def test_the_folder_of_the_copy_is_hidden_in_every_spelling(ask: Ask) -> None:
+    done = ask("encoded", kind="problems")
+    shown = "".join(item.decode("utf-8-sig") for item in done.files.values()).replace("\\", "")
+    assert "<project>" in shown and Path.home().name.lower() not in shown.lower() and "exports" not in shown.lower()
+
+
+def test_a_linked_folder_is_named_and_keeps_the_result_partial(ask: Ask, root: Path, tmp_path: Path) -> None:
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other" / "c.py").write_text("target = 3\n", encoding="utf-8")
+    create_link_or_skip(tmp_path / "other", root / "linked", directory=True)
+    done = ask("good")
+    assert done.outcome is Outcome.PARTIAL and json.loads(done.files["result.json"])["left_out"] == [{"path": "linked", "reason": "FOLDER_IS_A_LINK"}]
 
 
 def test_a_name_in_too_many_files_is_said(ask: Ask, root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -223,6 +285,8 @@ def test_a_name_that_stands_twice_on_a_line_needs_its_place(root: Path) -> None:
 
 @pytest.mark.parametrize(("change", "code"), [
     ({"file": "../a.py"}, "PROJECT_PATH_INVALID"), ({"file": "a.py\nb.py"}, "PROJECT_PATH_INVALID"), ({"name": "a b"}, "CODE_NAME_IS_NOT_ONE_WORD"),
+    *(({"name": name}, "CODE_NAME_IS_NOT_ONE_WORD") for name in ("p.total", "total(4)", "total(", "a-b", "4", "4a", "", " a", "a\n", "#", "##a", "#a", "$a", "a😀", "a[0]")),
+    *(({"name": name, "file": "a.ts", "server": "typescript"}, "CODE_NAME_IS_NOT_ONE_WORD") for name in ("a.b", "#", "a#b", "\u200da", "`a`")),
     ({"file": "a.ts"}, "LANGUAGE_SERVER_READS_OTHER_FILES"), ({"column": "1.5"}, "CODE_PLACE_NOT_A_WHOLE_NUMBER")])
 def test_a_mistake_is_said_when_a_person_asks(change: dict[str, str], code: str) -> None:
     with pytest.raises(ToolRefused, match=code):
@@ -236,3 +300,25 @@ def test_the_list_of_servers_is_closed_and_fixed() -> None:
         assert Path(command[0]).is_relative_to(Path("/copy")) and command[-1] == "--stdio" and replace(known) == known
     with pytest.raises(ToolRefused, match="LANGUAGE_SERVER_NOT_ALLOWED"):
         session.allowed_of({"name": "bash"})
+
+
+@pytest.mark.parametrize(("file", "name"), [("a.py", "名稱"), ("a.py", "_x1"), ("a.py", "été"), ("a.ts", "$x"), ("a.ts", "#private"), ("a.ts", "a$b"), ("a.ts", "名稱"), ("a.ts", "a\u200db")])
+def test_a_name_that_the_language_allows_is_accepted(file: str, name: str) -> None:
+    find_name.check({"server": "pyright" if file == "a.py" else "typescript", "file": file, "line": "1", "name": name})
+
+
+@pytest.mark.parametrize(("file", "line", "name", "columns"), [
+    ("w.py", "xtotal total total2", "total", [8]), ("w.py", "कि = क", "क", [6]), ("w.py", "e\u0301 = e", "e", [6]), ("w.py", "名稱字 名稱", "名稱", [5]),
+    ("w.ts", "this.#total + total + $total", "total", [15]), ("w.ts", "this.#total + total", "#total", [6]), ("w.ts", "a\u200db a", "a", [5])])
+def test_only_the_whole_word_is_the_name(root: Path, file: str, line: str, name: str, columns: list[int]) -> None:
+    (root / file).write_text(line + "\n", encoding="utf-8")
+    project = find_name.read_project(root, {Path(file).suffix})
+    assert [place.column for place in find_name.mentions(project, name)[0]] == columns
+    assert find_name.target_of({"file": file, "line": "1", "name": name}, project).column == columns[0]
+
+
+def test_the_step_checks_the_name_again(root: Path) -> None:
+    """The stored request reaches the step as data; a dotted name must not be asked about by whatever stands at its start."""
+    (root / "c.py").write_text("p.total\n", encoding="utf-8")
+    with pytest.raises(ToolRefused, match="CODE_NAME_IS_NOT_ONE_WORD"):
+        find_name.target_of({"file": "c.py", "line": "1", "name": "p.total"}, find_name.read_project(root, {".py"}))

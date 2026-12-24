@@ -21,6 +21,7 @@ from pados.work_kinds.writing import csv_file, json_file, plain
 OPEN_MAX, MENTIONS_MAX, TEXT_MAX = 500, 2000, 160
 PLACES_MAX = 50_000  # with the text of the name, held at a time: a hostile project could be made of nothing else
 _WHOLE = re.compile(r"[0-9]+")
+_JOINERS = "\u200c\u200d"
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,7 @@ class Found:
     definitions: tuple[Place, ...]
     uses: tuple[Place, ...]
     outside: tuple[Outside, ...]  # of the definition
+    uses_outside: tuple[Outside, ...]  # without the places of the definition
     mentions: tuple[Place, ...]
     mentions_cut: bool
     unusable: int
@@ -55,24 +57,52 @@ def _file(values: Mapping[str, Any]) -> str:
     return found[0]
 
 
-def name_pattern(name: str) -> re.Pattern[str]:
-    """The name as a whole word. ``$`` belongs to names of JavaScript."""
-    return re.compile(rf"(?<![\w$]){re.escape(name)}(?![\w$])")
+def _script(path: str) -> bool:
+    """JavaScript or TypeScript, where ``$`` and two joining characters belong to names and ``#`` begins a private one."""
+    return Path(path).suffix.lower() not in (".py", ".pyi")
+
+
+def _continues(char: str, script: bool) -> bool:
+    """Whether a name goes on with this character. Also marks that only change the letter before them."""
+    return f"a{char}".isidentifier() or (script and char in _JOINERS + "$")
+
+
+def one_name(name: str, path: str) -> str:
+    """``name`` when it is one identifier of the file's language, as ``total`` is and ``p.total`` or ``total(4)`` is not. The
+    server is asked about one position, so for anything longer its answer would be about another name than the report says."""
+    plain_name = name
+    if _script(path):
+        plain_name = name.removeprefix("#").replace("$", "_")
+        plain_name = plain_name[:1] + "".join(char for char in plain_name[1:] if char not in _JOINERS)
+    if not plain_name.isidentifier():
+        raise ToolRefused("CODE_NAME_IS_NOT_ONE_WORD", name[:80])
+    return name
+
+
+def whole_words(name: str, line: str, script: bool) -> Iterator[int]:
+    """Where the name stands in the line as a whole word, counted from 0."""
+    at = line.find(name)
+    while at >= 0:
+        before, after = line[at - 1:at] if at else "", line[at + len(name):at + len(name) + 1]
+        private = script and before == "#"  # ``#total`` is another name than ``total``
+        if not (before and _continues(before, script)) and not private and not (after and _continues(after, script)):
+            yield at
+        at = line.find(name, at + len(name))
 
 
 def check(values: Mapping[str, Any]) -> None:
     """Before anything is stored: the shape of the place, and whether the server reads such a file."""
     path, name = _file(values), str(values.get("name") or "")
     _whole(values.get("line")), _whole(values.get("column"))
-    if len(name.split()) != 1 or name != name.strip():
-        raise ToolRefused("CODE_NAME_IS_NOT_ONE_WORD", name[:80])
+    one_name(name, path)
     server = SERVERS.get(str(values.get("server")))
     if server is not None and Path(path).suffix.lower() not in server.languages:
         raise ToolRefused("LANGUAGE_SERVER_READS_OTHER_FILES", ", ".join(server.languages))
 
 
 def target_of(values: Mapping[str, Any], project: Project) -> Target:
-    path, name = _file(values), str(values["name"])
+    path = _file(values)
+    name = one_name(str(values["name"]), path)
     source = project.files.get(path)
     if source is None:
         why = dict(project.left_out).get(path)
@@ -80,7 +110,7 @@ def target_of(values: Mapping[str, Any], project: Project) -> Target:
     line, column = _whole(values["line"]), _whole(values.get("column"))
     if not 1 <= line <= len(source.lines):
         raise ToolRefused("CODE_LINE_NOT_IN_THE_FILE", str(len(source.lines)))
-    columns = [found.start() + 1 for found in name_pattern(name).finditer(source.lines[line - 1])]
+    columns = [at + 1 for at in whole_words(name, source.lines[line - 1], _script(path))]
     if column:
         columns = [start for start in columns if start <= column < start + len(name)]
     if not columns:
@@ -90,20 +120,19 @@ def target_of(values: Mapping[str, Any], project: Project) -> Target:
     return Target(path, line, columns[0], name)
 
 
-def _in_file(path: str, source: SourceFile, pattern: re.Pattern[str]) -> Iterator[Place]:
+def _in_file(path: str, source: SourceFile, name: str) -> Iterator[Place]:
     for row, line in enumerate(source.lines, start=1):
-        for found in pattern.finditer(line):
-            yield Place(path, row, found.start() + 1, row, found.end() + 1)
+        for at in whole_words(name, line, _script(path)):
+            yield Place(path, row, at + 1, row, at + len(name) + 1)
 
 
 def mentions(project: Project, name: str) -> tuple[list[Place], list[str]]:
     """The first places with the text of the name, whatever it means there, and every file that has one."""
-    pattern = name_pattern(name)
     places: list[Place] = []
     files: list[str] = []
     for path, source in sorted(project.files.items()):
         if name.encode("utf-8", "replace") in source.data:
-            found = list(islice(_in_file(path, source, pattern), max(1, PLACES_MAX + 1 - len(places))))
+            found = list(islice(_in_file(path, source, name), max(1, PLACES_MAX + 1 - len(places))))
             files += [path] if found else []
             places += found[:PLACES_MAX + 1 - len(places)]
     return places, files
@@ -117,11 +146,12 @@ def _question(target: Target, project: Project, others: Sequence[str]) -> dict[s
 
 def _found(asked: Asked, named: Sequence[Place]) -> Found:
     defined, outside, bad = asked.reader.places(asked.answer.definition)
-    used, _, bad_uses = asked.reader.places(asked.answer.references)
+    used, used_outside, bad_uses = asked.reader.places(asked.answer.references)
     known = {(place.path, place.line, place.column) for place in (*defined, *used)}
     starts = {(place.path, place.line, place.column) for place in defined}
     rest = [place for place in named if (place.path, place.line, place.column) not in known]
-    return Found(tuple(defined), tuple(place for place in used if (place.path, place.line, place.column) not in starts), tuple(outside),
+    return Found(tuple(defined), tuple(place for place in used if (place.path, place.line, place.column) not in starts), tuple(sorted(outside.values())),
+                 tuple(sorted(item for where, item in used_outside.items() if where not in outside)),
                  tuple(rest[:MENTIONS_MAX]), len(rest) > MENTIONS_MAX or len(named) > PLACES_MAX, asked.answer.unusable + bad + bad_uses)
 
 
@@ -137,6 +167,10 @@ def _table(project: Project, places: Sequence[Place], words: dict[str, str]) -> 
     return say.shown([_row(project, place) for place in places], [words[key] for key in ("file", "line", "column", "text")], words)
 
 
+def _outside_table(found: Sequence[Outside], words: dict[str, str]) -> list[str]:
+    return say.shown([(_outside_name(item, words), item.line) for item in found], (words["file"], words["line"]), words)
+
+
 def _report(given: ToolInput, allowed: Allowed, project: Project, target: Target, asked: Asked, found: Found, unfinished: list[tuple[str, int]]) -> bytes:
     language = str(given.values["language"])
     words = say.WORDS[language]
@@ -147,10 +181,12 @@ def _report(given: ToolInput, allowed: Allowed, project: Project, target: Target
         lines += _table(project, found.definitions, words)
     if found.outside:
         lines += [f"{words['outside']}. {words['outside_help']}", "",
-                  *say.shown([(_outside_name(item, words), item.line) for item in found.outside], (words["file"], words["line"]), words)]
+                  *_outside_table(found.outside, words)]
     if not found.definitions and not found.outside:
         lines += [words["no_definition"], ""]
     lines += [f"## {words['used']} ({len(found.uses)})", "", *(_table(project, found.uses, words) if found.uses else [words["no_use"], ""])]
+    if found.uses_outside:
+        lines += [f"## {words['used_outside']} ({len(found.uses_outside)})", "", words["outside_help"], "", *_outside_table(found.uses_outside, words)]
     if found.mentions:
         count = f"{len(found.mentions)}{'+' if found.mentions_cut else ''}"
         lines += [f"## {words['mentions']} ({count})", "", words["mentions_help"], "", *_table(project, found.mentions, words)]
@@ -162,7 +198,8 @@ def _csv(project: Project, found: Found) -> bytes:
     rows: list[Sequence[object]] = [("what", "file", "line", "column", "text", "end_line", "end_column", "file_sha256")]
     for what, places in (("definition", found.definitions), ("use", found.uses), ("same text only", found.mentions)):
         rows += [(what, *_row(project, place), place.end_line, place.end_column, project.files[place.path].sha256) for place in places]
-    rows += [("definition outside of the project", item.name, item.line, "", "", "", "", "") for item in found.outside]
+    for what, elsewhere in (("definition", found.outside), ("use", found.uses_outside)):
+        rows += [(f"{what} outside of the project", item.name, item.line, "", "", "", "", "") for item in elsewhere]
     return csv_file(rows)
 
 
@@ -178,7 +215,7 @@ def find_name(given: ToolInput) -> ToolResult:
         raise ToolRefused("LANGUAGE_SERVER_CANNOT_DO_THIS", allowed.server.label)
     found = _found(asked, named)
     unfinished = say.unfinished_of(asked, len(project.left_out), found.unusable)
-    if not (found.definitions or found.outside or found.uses) and asked.answer.state != "DONE":
+    if not (found.definitions or found.outside or found.uses or found.uses_outside) and asked.answer.state != "DONE":
         raise ToolRefused("LANGUAGE_SERVER_GAVE_NO_ANSWER", asked.answer.state)
     if not found.definitions and not found.outside:
         unfinished.append(("NO_DEFINITION", 1))
@@ -186,8 +223,10 @@ def find_name(given: ToolInput) -> ToolResult:
         unfinished.append(("NOT_OPENED", len(others) - OPEN_MAX))
     record = {**say.record(allowed, project, asked, unfinished, project.left_out), "asked": asdict(target),
               "definitions": [asdict(item) for item in found.definitions], "definitions_outside": [asdict(item) for item in found.outside],
-              "uses": [asdict(item) for item in found.uses], "same_text_only": [asdict(item) for item in found.mentions], "same_text_only_cut": found.mentions_cut}
+              "uses": [asdict(item) for item in found.uses], "uses_outside": [asdict(item) for item in found.uses_outside],
+              "same_text_only": [asdict(item) for item in found.mentions], "same_text_only_cut": found.mentions_cut}
     return ToolResult(Outcome.PARTIAL if unfinished else Outcome.COMPLETE,
                       {"name-places.md": _report(given, allowed, project, target, asked, found, unfinished), "name-places.csv": _csv(project, found),
                        "result.json": json_file(record)},
-                      {**say.facts(allowed, project, unfinished), "definitions": len(found.definitions) + len(found.outside), "uses": len(found.uses)})
+                      {**say.facts(allowed, project, unfinished), "definitions": len(found.definitions) + len(found.outside), "uses": len(found.uses),
+                       "uses_outside": len(found.uses_outside)})

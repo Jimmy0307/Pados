@@ -21,7 +21,7 @@ pados language-server list
 pados language-server remove pyright
 ```
 
-`allow` finds the installed npm package (never in the current folder or in a project), copies it with its Node.js under the PADOS home, tests the copy in
+`allow` needs a person at the terminal before it does anything. It finds the installed npm package (never in the current folder or in the checkout around it), copies it with its Node.js under the PADOS home, tests the copy in
 the sandbox with a small example and asks you to type its name. `--folder` names the package when it is not found. An update of the installed
 package changes nothing for PADOS until you run `allow` again. An approval names version and SHA-256; when you allow another version
 afterwards, the step is refused and you ask again. The list is in `language-servers.json` (setting `PADOS_LANGUAGE_SERVERS`).
@@ -48,7 +48,7 @@ It runs only in the sandbox of the development factory: AppContainer and Job Obj
 4 GiB of memory, 300 seconds, and every program it started is ended. Without a working sandbox nothing runs.
 
 - It sees a **copy** of the source files of its language: at most 4,000 files, 64 MiB and 2 million lines together, 1 MiB each. The copy is compared afterwards; when it was
-  changed, the answer is thrown away.
+  changed, or a file was added, the answer is thrown away.
 - It never sees `.git`, hidden folders, installed packages (`node_modules`, virtual environments), links, files that are not UTF-8, files with text shaped
   like a key, or **settings of the project** (`pyproject.toml`, `pyrightconfig.json`, `tsconfig.json`). Settings can name plugins and programs.
   PADOS uses fixed settings, so a result can differ from the one in your editor.
@@ -63,6 +63,11 @@ begins with what was not finished: files left out, the time was over, the server
 
 - A server may answer before it has read the whole project. PADOS opens every file that holds the name (at most 500; more is said), waits until the server is quiet, and accepts
   an answer only when it comes twice in a row.
+- For problems, every file is asked twice, because a server can say more after it has seen the others. Files for which the time was too short are
+  counted, and of two different answers the later one is shown.
+- The name must be one identifier, such as `total`. `p.total` and `total(4)` are refused, because a server is asked about one place in the line.
+- Uses outside of the project, for example in the library of the server, are counted and listed without being read.
+- A linked folder is not followed and makes the result "partly done", like a linked file.
 - **Other places with this name** lists the same word in files where the server did not link it: comments, texts, another thing with this name, or a use that
   the server could not see, such as `getattr`.
 - **Files that use packages which were not looked at** keeps apart the problems of files with an import that was not found. Installed packages are not

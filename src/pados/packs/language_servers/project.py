@@ -65,7 +65,11 @@ class _Reader:
         self.left_out.append((self._name(error.filename or self.root), "FOLDER_NOT_READABLE"))
 
     def _enters(self, folder: Path) -> bool:
-        if folder.name.startswith(".") or folder.name in SKIP_DIRS or is_link(folder) or os.path.lexists(folder / "pyvenv.cfg"):
+        never = folder.name.startswith(".") or folder.name in SKIP_DIRS
+        if not never and is_link(folder):
+            self.left_out.append((self._name(folder), "FOLDER_IS_A_LINK"))
+            return False
+        if never or os.path.lexists(folder / "pyvenv.cfg"):
             if folder.name != "__pycache__":  # holds no source files; naming it would hide the others
                 self.skipped.append(self._name(folder))
             return False

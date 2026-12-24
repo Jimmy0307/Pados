@@ -6,9 +6,7 @@ place is "outside of the project" and is not opened.
 """
 from __future__ import annotations
 
-import os
 import re
-import stat
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -19,6 +17,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from pados.dev_factory.shown import escaped, without_places
+from pados.packs.language_servers.copy_check import read_plain
 from pados.packs.language_servers.project import Project
 from pados.packs.language_servers.protocol import index_of
 
@@ -46,6 +45,7 @@ class Answer(BaseModel):
     problems: dict[str, list[Problem]]
     failed: list[Literal["definition", "references"]]
     unsettled: list[str]
+    unconfirmed: Count  # files that were not asked a second time
     unusable: Count
     full: bool
     asked_to_edit: Count
@@ -55,10 +55,7 @@ class Answer(BaseModel):
 def read_answer(path: Path) -> Answer:
     """Read after every process of the sandbox has ended, so nothing can change it any more."""
     try:
-        facts = os.lstat(path)
-        if not stat.S_ISREG(facts.st_mode) or path.is_junction() or facts.st_nlink != 1 or facts.st_size > ANSWER_FILE_MAX:
-            raise AnswerInvalid("ANSWER_INVALID")
-        return Answer.model_validate_json(path.read_bytes())
+        return Answer.model_validate_json(read_plain(path.parent, path.name, ANSWER_FILE_MAX))
     except (OSError, ValidationError, RecursionError):
         raise AnswerInvalid("ANSWER_INVALID") from None
 
@@ -146,20 +143,20 @@ class Reader:
         column, end_column = (index_of(lines[row], count, self.encoding) + 1 for row, count in ((line, start), (end_line, end)))
         return Place(path, line + 1, column, end_line + 1, end_column) if (line, column) <= (end_line, end_column) else None
 
-    def places(self, found: list[Where]) -> tuple[list[Place], list[Outside], int]:
-        """Places in the project, places outside, and how many can not be right."""
+    def places(self, found: list[Where]) -> tuple[list[Place], dict[tuple[str, int, int], Outside], int]:
+        """Places in the project, places outside by what the server called them, and how many can not be right."""
         within: set[Place] = set()
-        outside: set[Outside] = set()
+        outside: dict[tuple[str, int, int], Outside] = {}
         bad = 0
         for uri, *numbers in found:
             path = self.path_of(uri)
             if path is None:
-                outside.add(Outside(self._outside(uri), numbers[0] + 1))
+                outside[uri, numbers[0], numbers[1]] = Outside(self._outside(uri), numbers[0] + 1)
             elif (place := self.range_of(path, (numbers[0], numbers[1], numbers[2], numbers[3]))) is not None:
                 within.add(place)
             else:
                 bad += 1
-        return sorted(within), sorted(outside), bad
+        return sorted(within), outside, bad
 
 
 def clean(text: str, limit: int, places: Mapping[Path, str] = MappingProxyType({})) -> str:

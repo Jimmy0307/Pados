@@ -7,6 +7,7 @@ installed for this run (``npm install --prefix FOLDER --ignore-scripts pyright t
   1. without an allowed server, the form names the reason and a request is refused
   2. both servers are copied and proved in the real sandbox; the terminal command alone does not allow one
   3. definition and uses over several files, with Chinese and an emoji before the name; settings of the project are not used
+     and only one name can be asked about; a name of the library is shown as outside of the project
   4. problems of the project, of Python and of TypeScript
   5. a file that can not be read makes the result "partly done"
   6. a server that was changed after the approval does not run
@@ -94,6 +95,14 @@ def places(run: dogfood.Run, runner: kinds.Runner, folder: Path) -> None:
     found = [(row["what"], row["file"], row["line"], row["column"]) for row in rows(files, "name-places.csv")]
     run.record("definition_and_uses_of_typescript", gate and status == "COMPLETED" and ("definition", "web/price.ts", "1", "17") in found
                and ("use", "web/page.ts", "1", "10") in found, status=status[:300], found=found)
+    answers = [runner.requests.ask("dotted", "CODE_NAME_PLACES", {**PLACE, "file": "shop/late.py", "line": "5", "name": name})
+               for name in ("shop.prices.total", "total(4)")]
+    run.record("only_one_name_can_be_asked_about", all(code in {409, 422} and "CODE_NAME_IS_NOT_ONE_WORD" in json.dumps(said) for code, said in answers),
+               answers=str(answers)[:300])
+    gate, status, files = runner.make("CODE_NAME_PLACES", {**PLACE, "file": "shop/prices.py", "line": "2", "name": "int", "column": "18"})
+    found = [(row["what"], row["file"]) for row in rows(files, "name-places.csv") if "outside" in row["what"]]
+    run.record("a_name_of_the_library_is_outside_of_the_project", gate and status == "COMPLETED"
+               and any(what.startswith("definition") and place.endswith("builtins.pyi") for what, place in found), status=status[:300], found=found[:20])
     after = {path: path.read_bytes() for path in folder.rglob("*") if path.is_file()}
     run.record("no_file_of_the_project_was_changed", {path: data for path, data in after.items() if path in before} == before and not (folder / "ran.txt").exists())
 

@@ -30,6 +30,7 @@ _HELP = {
     "PROJECT_CHECK_FILES_NOT_USABLE": "The files of the last commit cannot be copied on this system.",
     "PROJECT_CHECK_PROGRAM_NOT_USABLE": "The Python named with --python cannot be used in the sandbox.",
     "PROJECT_CHECK_BUSY": "Another check of this project is running. Try again when it is over.",
+    "PROJECT_CHECK_LEFTOVER_STAYS": "A folder of an earlier check could not be removed. Delete the named folder below project-checks in the PADOS home.",
     "PROJECT_CHECK_PYTHON_NOT_ABSOLUTE": "Give the full path of the project's Python with --python.",
     "A_PERSON_AT_A_TERMINAL_IS_REQUIRED": "Run this command yourself in a terminal window.",
 }

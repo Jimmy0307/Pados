@@ -16,13 +16,15 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from uuid import uuid4
 
-from pados.connectivity.storage import StoreLockTimeout, store_lock
+from pados.connectivity.storage import StoreLockTimeout
 from pados.dev_factory.plan import FactoryError
 from pados.dev_factory.sandbox import Limits, Sandbox, SandboxResult
 from pados.dev_factory.sandbox.toolchain import prepare
+from pados.dev_factory.sandbox.workplace import LeftoverStays, working_folder
 from pados.dev_factory.tree import project_folders
 from pados.packs.language_servers import inside, protocol
 from pados.packs.language_servers.answer import Answer, AnswerInvalid, Reader, read_answer
+from pados.packs.language_servers.copy_check import untouched
 from pados.packs.language_servers.install import digest_of
 from pados.packs.language_servers.project import Project
 from pados.packs.language_servers.servers import SERVERS, KnownServer
@@ -61,18 +63,14 @@ def allowed_of(given: object) -> Allowed:
 
 @contextmanager
 def _place(area: Path) -> Iterator[Path]:
-    """The one working folder: two servers at a time would need too much memory. What an interrupted run left is removed."""
+    """Two servers at a time would need too much memory, so there is one working folder at a time."""
     try:
-        with store_lock(area / "run.lock", timeout=BUSY_SECONDS):
-            work = area / "work"
-            shutil.rmtree(work, ignore_errors=True)  # does not follow links or junctions
-            work.mkdir(parents=True)
-            try:
-                yield work
-            finally:
-                shutil.rmtree(work, ignore_errors=True)
+        with working_folder(area, timeout=BUSY_SECONDS) as work:
+            yield work
     except StoreLockTimeout:
         raise ToolRefused("LANGUAGE_SERVER_BUSY") from None
+    except LeftoverStays as exc:
+        raise ToolRefused("LANGUAGE_SERVER_LEFTOVER_STAYS", exc.name) from None
 
 
 def _private(root: Path) -> list[Path]:
@@ -82,7 +80,12 @@ def _private(root: Path) -> list[Path]:
     return [item for item in wanted if item.is_file()]
 
 
-def _write(sandbox: Sandbox, tree: Path, project: Project, own: Mapping[str, bytes], job: Mapping[str, Any]) -> None:
+def _files(project: Project, own: Mapping[str, bytes]) -> dict[str, bytes]:
+    """Everything that belongs in the copy: the settings of PADOS and the source files."""
+    return {**own, **{item.path: item.data for item in project.files.values()}}
+
+
+def _write(sandbox: Sandbox, tree: Path, files: Mapping[str, bytes], job: Mapping[str, Any]) -> None:
     client, copy = tree / "client", tree / "project"
     for folder in (client, copy):
         folder.mkdir()
@@ -91,7 +94,7 @@ def _write(sandbox: Sandbox, tree: Path, project: Project, own: Mapping[str, byt
         source = Path(str(module.__file__))
         shutil.copyfile(source, client / source.name)
     (client / "job.json").write_text(json.dumps(job), encoding="ascii")
-    for path, data in (*own.items(), *((item.path, item.data) for item in project.files.values())):
+    for path, data in files.items():
         place = copy / PurePosixPath(path)
         try:
             place.parent.mkdir(parents=True, exist_ok=True)
@@ -101,17 +104,10 @@ def _write(sandbox: Sandbox, tree: Path, project: Project, own: Mapping[str, byt
             raise ToolRefused("CODE_FILE_NOT_COPIED", path) from None
 
 
-def _unchanged(tree: Path, project: Project) -> bool:
-    try:
-        return all((tree / "project" / PurePosixPath(item.path)).read_bytes() == item.data for item in project.files.values())
-    except OSError:
-        return False
-
-
-def _answer(done: SandboxResult, tree: Path, project: Project) -> Answer:
+def _answer(done: SandboxResult, tree: Path, files: Mapping[str, bytes]) -> Answer:
     if done.exit_code != 0:
         raise ToolRefused("LANGUAGE_SERVER_GAVE_NO_ANSWER", done.stopped or "")
-    if not _unchanged(tree, project):
+    if not untouched(tree / "project", files):
         raise ToolRefused("LANGUAGE_SERVER_CHANGED_THE_COPY")
     try:
         return read_answer(tree / "answer.json")
@@ -142,11 +138,12 @@ def ask(root: Path, allowed: Allowed, project: Project, question: Mapping[str, A
                 sandbox.verify(_private(root))
                 tree = work / "exports" / "tree"
                 sandbox.prepare_tree(tree)
-                _write(sandbox, tree, project, known.own_files, {
+                files = _files(project, known.own_files)
+                _write(sandbox, tree, files, {
                     "server": known.command(allowed.folder), "settings": dict(known.settings), "options": {}, "seconds": seconds,
                     "languages": dict(known.languages), **question})
                 done = sandbox.run([toolchain.python, "-I", "client/inside.py"], tree, limits=LIMITS, timeout=seconds + 20)
-                answer = _answer(done, tree, project)
+                answer = _answer(done, tree, files)
                 copy = str(tree / "project") if sys.platform == "win32" else "/work/project"
                 hidden = {tree / "project": "<project>", Path(copy): "<project>", tree: "<sandbox>", allowed.folder: "<server>",
                           area.parent: "<pados>", Path.home(): "<home>"}

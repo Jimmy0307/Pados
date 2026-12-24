@@ -19,7 +19,7 @@ WORDS: dict[str, dict[str, str]] = {
         "server": "語言伺服器", "files": "查看的檔案", "state": "檔案狀態（SHA-256）", "asked": "查詢", "defined": "定義的位置", "used": "使用的位置",
         "outside": "專案以外的位置", "outside_help": "只列出伺服器所說的位置，PADOS 沒有開啟這些檔案。", "library": "伺服器自帶的程式庫", "elsewhere": "其他位置（未指明）",
         "file": "檔案", "line": "行", "column": "欄", "text": "內容", "reason": "原因", "count": "數量", "kind": "種類", "rule": "規則", "message": "說明",
-        "no_definition": "語言伺服器沒有回報定義。這不代表定義不存在。", "no_use": "語言伺服器沒有回報任何使用位置。",
+        "no_definition": "語言伺服器沒有回報定義。這不代表定義不存在。", "no_use": "語言伺服器沒有回報任何使用位置。", "used_outside": "專案以外的使用位置",
         "mentions": "其他出現這個名稱的地方", "mentions_help": "以下文字相同，但伺服器沒有把它們視為同一個名稱。可能是註解、字串、另一個同名的項目，或伺服器看不出來的使用。",
         "problems": "問題", "checked": "檢查的檔案", "no_problem": "語言伺服器在已檢查的檔案中沒有回報問題。",
         "no_sure_problem": "在匯入項目都找得到的檔案中，語言伺服器沒有回報問題。", "doubtful": "使用了未查看套件的檔案",
@@ -35,7 +35,7 @@ WORDS: dict[str, dict[str, str]] = {
         "outside": "Places outside of the project", "outside_help": "As the server names them. PADOS did not open these files.", "library": "library of the server",
         "elsewhere": "somewhere else, not named",
         "file": "File", "line": "Line", "column": "Column", "text": "Text", "reason": "Reason", "count": "Count", "kind": "Kind", "rule": "Rule", "message": "Message",
-        "no_definition": "The language server reported no definition. That does not mean there is none.", "no_use": "The language server reported no use.",
+        "no_definition": "The language server reported no definition. That does not mean there is none.", "no_use": "The language server reported no use.", "used_outside": "Used outside of the project",
         "mentions": "Other places with this name", "mentions_help": "The same text stands here, but the server does not take it for the same name: a comment, a string, "
                     "something else with that name, or a use the server cannot see.",
         "problems": "Problems", "no_problem": "The language server reported no problem in the files that were checked.", "checked": "Files checked", "no_sure_problem": "The language server reported no problem in files whose imports were all found.",
@@ -53,6 +53,7 @@ WORDS: dict[str, dict[str, str]] = {
 }
 _REASONS = {
     "FOLDER_NOT_READABLE": ("無法讀取資料夾", "the folder cannot be read"), "FILE_IS_A_LINK": ("是連結", "it is a link"),
+    "FOLDER_IS_A_LINK": ("是連結，不會跟隨", "the folder is a link, which is not followed"),
     "FILE_NOT_READABLE": ("無法讀取", "it cannot be read"), "FILE_TOO_LARGE": ("超過 1 MiB", "it is larger than 1 MiB"),
     "FILE_NOT_UTF8": ("不是 UTF-8 文字", "it is no UTF-8 text"), "FILE_NAME_NOT_USABLE": ("檔名無法使用", "its name cannot be used"),
     "FILE_LOOKS_LIKE_IT_HOLDS_A_KEY": ("內容看似含有金鑰", "it looks as if it holds a key"),
@@ -62,6 +63,7 @@ _UNFINISHED = {
     "TIMEOUT": ("時間已到，之後的部分沒有結果。", "The time was over. What came after that has no result."),
     "PROTOCOL": ("語言伺服器送出無法解讀的訊息，因此停止。", "The language server sent something that cannot be read, so it was stopped."),
     "UNSETTLED": ("語言伺服器的回答直到最後仍在變動，結果可能不完整。", "The answers of the language server still changed at the end, so the result can be incomplete."),
+    "NOT_CONFIRMED": ("有 {n} 個檔案沒有再次詢問，其中的問題可能不完整。", "Files that were not asked a second time: {n}. Their problems can be incomplete."),
     "FULL": ("結果太多，只保留前面的部分。", "There are too many results. Only the first ones were kept."),
     "UNUSABLE": ("有 {n} 項回答無法對應到檔案中的位置，未列入。", "Answers that name no real place in a file, left out: {n}."),
     "DEFINITION_FAILED": ("語言伺服器無法回答定義的位置。", "The language server could not answer where the name is defined."),
@@ -79,7 +81,7 @@ def reason(code: str, language: str) -> str:
 def unfinished_of(asked: Asked, left_out: int, unusable: int) -> list[tuple[str, int]]:
     """Closed codes with a number, for everything that keeps the result from being whole."""
     answer = asked.answer
-    found = [(answer.state, 1 if answer.state != "DONE" else 0), ("UNSETTLED", len(answer.unsettled)), ("FULL", int(answer.full)),
+    found = [(answer.state, 1 if answer.state != "DONE" else 0), ("UNSETTLED", len(answer.unsettled)), ("NOT_CONFIRMED", answer.unconfirmed), ("FULL", int(answer.full)),
              ("UNUSABLE", unusable), *((f"{name.upper()}_FAILED", 1) for name in answer.failed), ("FILES", left_out)]
     return [(code, number) for code, number in found if number]
 

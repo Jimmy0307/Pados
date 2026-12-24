@@ -7,6 +7,7 @@ it in the sandbox with a small example, and uses only that copy. Where the sandb
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -14,7 +15,7 @@ import typer
 
 from pados.config import get_settings
 from pados.dev_factory.tree import project_folders
-from pados.identity.person import NotConfirmed, confirmed
+from pados.identity.person import NotConfirmed, at_terminal, confirmed
 from pados.work_kinds.contract import ToolRefused
 from pados.work_kinds.language_servers import ServerNotUsable, ServerSource, language_servers
 from pados.work_kinds.project_checks import CheckError
@@ -32,13 +33,14 @@ _HELP = {
     "LANGUAGE_SERVER_TOO_OLD": "The installed version is older than PADOS needs. Update it.",
     "LANGUAGE_SERVER_PACKAGE_INVALID": "The folder does not hold this npm package, or a part of it is missing. Install it again.",
     "LANGUAGE_SERVER_PACKAGE_HAS_LINKS": "The package contains links. Install it with npm, not with pnpm or as a linked package.",
-    "LANGUAGE_SERVER_LIES_IN_A_PROJECT": "The program lies in the current project folder. Use one that is installed for you, outside of projects.",
+    "LANGUAGE_SERVER_LIES_IN_A_PROJECT": "The program lies in the current project folder. Use one that is installed for you, outside of projects, or type the command in a folder outside of the checkout.",
     "LANGUAGE_SERVER_FOLDER_NOT_ABSOLUTE": "Give the full path of the folder.",
     "LANGUAGE_SERVER_COPY_FAILED": "The program could not be copied.",
     "LANGUAGE_SERVER_NO_SANDBOX": "This computer cannot provide the sandbox, so the language server is not allowed. PADOS never runs one without it.",
     "LANGUAGE_SERVER_DOES_NOT_WORK": "The server ran in the sandbox but gave a wrong answer to a small example, so it is not allowed.",
     "LANGUAGE_SERVER_GAVE_NO_ANSWER": "The server gave no answer in the sandbox, so it is not allowed.",
     "LANGUAGE_SERVER_BUSY": "Another language server is running. Try again when it is over.",
+    "LANGUAGE_SERVER_LEFTOVER_STAYS": "A folder of an earlier run could not be removed. Delete the named folder below language-servers in the PADOS home.",
     "LANGUAGE_SERVER_NOT_ALLOWED": "This language server is not allowed on this computer.",
     "A_PERSON_AT_A_TERMINAL_IS_REQUIRED": "Run this command yourself in a terminal window.",
 }
@@ -48,6 +50,13 @@ def _source() -> ServerSource:
     if (found := language_server_source()) is None:
         raise ServerNotUsable("LANGUAGE_SERVER_PACK_MISSING")
     return found
+
+
+def _this_checkout() -> tuple[Path, ...]:
+    """The checkout the current folder lies in, from whichever folder of it the command was typed."""
+    here = Path.cwd().resolve()
+    top = next((folder for folder in (here, *here.parents) if os.path.lexists(folder / ".git")), None)
+    return project_folders(top) if top else ()
 
 
 def _show(document: Any) -> None:
@@ -72,7 +81,9 @@ def server_allow(
     servers = language_servers(get_settings())
     try:
         source = _source()
-        found = source.copy(name, folder, servers.area / "copies", project_folders(Path.cwd()) if (Path.cwd() / ".git").exists() else ())
+        if not at_terminal():  # before anything is copied or runs
+            raise NotConfirmed("A_PERSON_AT_A_TERMINAL_IS_REQUIRED")
+        found = source.copy(name, folder, servers.area / "copies", _this_checkout())
         try:
             source.prove(found.server, found.place, servers.area)
             _show({"name": name, "version": found.server.version, "copied_from": str(found.package), "node": str(found.node) if found.node else None,

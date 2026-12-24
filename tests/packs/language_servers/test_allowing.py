@@ -18,6 +18,7 @@ from windows_links import create_link_or_skip
 from pados.cli import language_server as cli
 from pados.config import get_settings
 from pados.enterprise.classification import DataClassification
+from pados.identity.person import NotConfirmed
 from pados.packs.language_servers import install, proof
 from pados.packs.language_servers.install import digest_of, discard, find, keep
 from pados.packs.language_servers.servers import GUARD, GUARD_SOURCE, NODE, SERVERS, platform_package
@@ -220,15 +221,26 @@ def command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, programs: Path) -> 
 
 
 def test_the_command_says_what_is_missing_and_needs_a_person(command: Any, programs: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli, "at_terminal", lambda: True)
     said = command("allow", "pyright")
     assert said.exit_code == 1 and "npm install -g pyright" in said.output and "PADOS installs nothing" in said.output
     assert "does not know this language server" in command("allow", "clangd").output
     package(modules_of(programs), "pyright")
     proved: list[Path] = []
     monkeypatch.setattr(proof, "prove", lambda _server, copy, _area: proved.append(copy))
-    said = command("allow", "pyright")  # no person sits at this terminal
-    assert said.exit_code == 1 and "A_PERSON_AT_A_TERMINAL_IS_REQUIRED" in said.output and len(proved) == 1
-    assert not proved[0].exists() and not (tmp_path / "allowed.json").exists()
+    monkeypatch.setattr(install, "keep", lambda *_: pytest.fail("copied"))
+    monkeypatch.setattr(cli, "at_terminal", lambda: False)
+    said = command("allow", "pyright")  # nothing is copied and nothing runs before a person is there
+    assert said.exit_code == 1 and "A_PERSON_AT_A_TERMINAL_IS_REQUIRED" in said.output and proved == []
+    assert not (tmp_path / "home" / "language-servers" / "copies").exists() and not (tmp_path / "allowed.json").exists()
+    monkeypatch.setattr(install, "keep", keep)
+    monkeypatch.setattr(cli, "at_terminal", lambda: True)
+
+    def _other(*_: object) -> None:
+        raise NotConfirmed("CONFIRMATION_MISMATCH")
+
+    monkeypatch.setattr(cli, "confirmed", _other)
+    assert command("allow", "pyright").exit_code == 1 and not proved[0].exists() and not (tmp_path / "allowed.json").exists()
     monkeypatch.setattr(cli, "confirmed", lambda *_: None)
     assert command("allow", "pyright").exit_code == 0 and proved[-1].is_dir()
     listed = {item["name"]: item for item in json.loads(command("list").output)["servers"]}
@@ -238,6 +250,7 @@ def test_the_command_says_what_is_missing_and_needs_a_person(command: Any, progr
 
 def test_a_server_that_fails_the_test_is_not_allowed(command: Any, programs: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     package(modules_of(programs), "pyright")
+    monkeypatch.setattr(cli, "at_terminal", lambda: True)
     monkeypatch.setattr(cli, "confirmed", lambda *_: pytest.fail("asked"))
 
     def _fails(*_: object) -> None:
@@ -246,3 +259,15 @@ def test_a_server_that_fails_the_test_is_not_allowed(command: Any, programs: Pat
     monkeypatch.setattr(proof, "prove", _fails)
     said = command("allow", "pyright")
     assert said.exit_code == 1 and "gave a wrong answer" in said.output and list((tmp_path / "home" / "language-servers" / "copies").iterdir()) == []
+
+
+@pytest.mark.parametrize("below", ["", "sub", "sub/deep"])
+def test_a_server_of_the_checkout_is_refused_from_every_folder_in_it(command: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, below: str) -> None:
+    project = tmp_path / "project"
+    (project / ".git").mkdir(parents=True)
+    (project / "sub" / "deep").mkdir(parents=True)
+    inside = package(project / "node_modules", "pyright")
+    monkeypatch.setattr(cli, "at_terminal", lambda: True)
+    monkeypatch.setattr(proof, "prove", lambda *_: pytest.fail("ran"))
+    monkeypatch.chdir(project / below)
+    assert "LANGUAGE_SERVER_LIES_IN_A_PROJECT" in command("allow", "pyright", "--folder", str(inside)).output

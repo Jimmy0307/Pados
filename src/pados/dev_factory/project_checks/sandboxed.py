@@ -6,7 +6,6 @@ person. The sandbox is tested against the real repository before every run.
 """
 from __future__ import annotations
 
-import shutil
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -14,19 +13,21 @@ from pathlib import Path, PurePath
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from pados.connectivity.storage import StoreLockTimeout, store_lock
+from pados.connectivity.storage import StoreLockTimeout
 from pados.dev_factory.plan import FactoryError
 from pados.dev_factory.sandbox import Limits, Sandbox, SandboxResult
 from pados.dev_factory.sandbox.toolchain import prepare
+from pados.dev_factory.sandbox.workplace import LeftoverStays, working_folder
 from pados.dev_factory.shown import without_places
 from pados.dev_factory.tree import Repository
 from pados.execution.context import redact
 from pados.work_kinds.project_checks import PYTHON
 
 OUTPUT_MAX_CHARS = 60_000
-NO_SANDBOX, NEEDS_GIT, FILES, PROGRAM, BUSY, CHANGED = (
+NO_SANDBOX, NEEDS_GIT, FILES, PROGRAM, BUSY, CHANGED, LEFTOVER = (
     "PROJECT_CHECK_NO_SANDBOX", "PROJECT_CHECK_NEEDS_GIT", "PROJECT_CHECK_FILES_NOT_USABLE",
-    "PROJECT_CHECK_PROGRAM_NOT_USABLE", "PROJECT_CHECK_BUSY", "PROJECT_CHECK_CHANGED")
+    "PROJECT_CHECK_PROGRAM_NOT_USABLE", "PROJECT_CHECK_BUSY", "PROJECT_CHECK_CHANGED",
+    "PROJECT_CHECK_LEFTOVER_STAYS")
 _GIT = {"REPOSITORY_IS_NOT_THE_TOP_DIRECTORY", "REPOSITORY_PATH_IS_A_LINK"}
 _FILES = {"TREE_PATH_UNSAFE", "TREE_TOO_LARGE", "EXPORT_NOT_WRITTEN", "EXPORT_NOT_THE_CANDIDATE", "EXPORT_NOT_EMPTY"}
 _PROGRAM = {"PROGRAM_LIES_IN_THE_PROJECT", "CHECK_COMMAND_NOT_STARTED", "CHECK_PROGRAM_NOT_FOUND"}
@@ -67,18 +68,14 @@ def _why(exc: FactoryError) -> NotRun:
 
 @contextmanager
 def _place(area: Path) -> Iterator[Path]:
-    """An empty folder of this project's checks. What an interrupted run left there is removed."""
+    """A new empty folder of this project's checks. What an interrupted run left there is removed."""
     try:
-        with store_lock(area / "run.lock", timeout=2.0):
-            work = area / "work"
-            shutil.rmtree(work, ignore_errors=True)  # does not follow links or junctions
-            work.mkdir(parents=True)
-            try:
-                yield work
-            finally:
-                shutil.rmtree(work, ignore_errors=True)
+        with working_folder(area, timeout=2.0) as work:
+            yield work
     except StoreLockTimeout:
         raise NotRun(BUSY) from None
+    except LeftoverStays as exc:
+        raise NotRun(LEFTOVER, exc.name) from None
 
 
 def _shown(done: SandboxResult, area: Path) -> str:

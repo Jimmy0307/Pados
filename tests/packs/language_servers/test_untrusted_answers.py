@@ -29,7 +29,7 @@ LIBRARY = "C:\\srv\\pyright-1" if sys.platform == "win32" else "/srv/pyright-1"
 BASE = "file:///" + quote(COPY.replace("\\", "/").lstrip("/"))
 FILES = ("a.py", "中文/檔 案.py", "pkg/b#1.py", "100%.py")
 GOOD: dict[str, Any] = {"state": "DONE", "detail": "", "encoding": "utf-16", "definition": [], "references": [], "problems": {}, "failed": [],
-                        "unsettled": [], "unusable": 0, "full": False, "asked_to_edit": 0, "errors": ""}
+                        "unsettled": [], "unconfirmed": 0, "unusable": 0, "full": False, "asked_to_edit": 0, "errors": ""}
 
 
 def reader(encoding: str = "utf-16") -> Reader:
@@ -56,13 +56,13 @@ def test_the_spellings_of_windows_mean_the_same_file() -> None:
     BASE.replace("file:///", "file:///%5C%5C%3F%5C") + "/a.py", BASE.replace("file:", "vscode:") + "/a.py"])
 def test_every_other_address_is_outside_and_is_not_named(uri: str) -> None:
     assert reader().path_of(uri) is None
-    assert reader().places([(uri, 4, 0, 4, 1)]) == ([], [Outside("", 5)], 0)
+    assert reader().places([(uri, 4, 0, 4, 1)]) == ([], {(uri, 4, 0): Outside("", 5)}, 0)
 
 
 def test_a_place_in_the_library_of_the_server_is_named_without_its_folder() -> None:
     library = "file:///" + LIBRARY.replace("\\", "/").lstrip("/")
     found = [(f"{library}/package/dist/typeshed/builtins.pyi", 0, 0, 0, 1), ("bundled:///libs/lib.\u202ees5.d.ts", 1, 0, 1, 1)]
-    assert reader().places(found)[1] == [Outside("dist/typeshed/builtins.pyi", 1), Outside("libs/lib.\\u202ees5.d.ts", 2)]
+    assert list(reader().places(found)[1].values()) == [Outside("dist/typeshed/builtins.pyi", 1), Outside("libs/lib.\\u202ees5.d.ts", 2)]
 
 
 def test_lines_and_characters_become_the_ones_a_person_counts() -> None:
@@ -70,7 +70,7 @@ def test_lines_and_characters_become_the_ones_a_person_counts() -> None:
     assert reader().places([(uri, 0, 3, 0, 4)])[0] == [Place("a.py", 1, 3, 1, 4)]  # the emoji is one character
     assert reader("utf-8").places([(uri, 0, 5, 0, 6)])[0] == [Place("a.py", 1, 3, 1, 4)]
     assert reader().places([(uri, 1, 0, 1, 500)])[0] == [Place("a.py", 2, 1, 2, 3)]  # past the end is the end
-    assert reader().places([(uri, 7, 0, 7, 1), (uri, 1, 1, 0, 0), (uri, 1, 2, 1, 1)]) == ([], [], 3)
+    assert reader().places([(uri, 7, 0, 7, 1), (uri, 1, 1, 0, 0), (uri, 1, 2, 1, 1)]) == ([], {}, 3)
 
 
 @pytest.mark.parametrize("change", [
@@ -120,8 +120,8 @@ def test_only_plain_source_files_of_the_language_are_taken(tmp_path: Path) -> No
     create_link_or_skip(outside, root / "linked", directory=True)
     found = read_project(root, {".py", ".pyi"})
     assert sorted(found.files) == ["a.py", "src/B.PY"]
-    assert dict(found.left_out) == {"key.py": "FILE_LOOKS_LIKE_IT_HOLDS_A_KEY", "big.py": "FILE_TOO_LARGE", "big5.py": "FILE_NOT_UTF8"}
-    assert set(found.skipped) == {".git", ".hidden", ".venv", "linked", "myenv", "node_modules"}
+    assert dict(found.left_out) == {"key.py": "FILE_LOOKS_LIKE_IT_HOLDS_A_KEY", "big.py": "FILE_TOO_LARGE", "big5.py": "FILE_NOT_UTF8", "linked": "FOLDER_IS_A_LINK"}
+    assert set(found.skipped) == {".git", ".hidden", ".venv", "myenv", "node_modules"}
 
 
 def test_a_linked_file_is_named_and_not_read(tmp_path: Path) -> None:

@@ -33,7 +33,7 @@ else:
 
 ANSWER_MAX = 6 * 1024 * 1024  # characters of the answer that are kept
 MESSAGE_CHARS, URI_CHARS, ERROR_TAIL = 2000, 4096, 2000
-QUIET_SECONDS, ROUNDS_MAX, AGAIN_MAX = 0.4, 8, 20
+QUIET_SECONDS, ROUNDS_MAX = 0.4, 8
 _PASSED = ("SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "LANG",
            "NUMBER_OF_PROCESSORS")
 _LATER = {"diagnosticProvider": "textDocument/diagnostic"}  # what a server may announce after the start
@@ -372,16 +372,34 @@ def find_problems(server: Server, out: dict[str, Any], kept: Kept) -> None:
         rows = kept.take(found[0])
         if kept.full:
             return
-        out["problems"][path], out["unusable"] = rows, out["unusable"] + found[1]
-    for path in files[:AGAIN_MAX]:  # does it still say the same, now that it has seen everything
-        again = _problems_of(server, path)
-        if path in out["problems"] and (again is None or again[0] != out["problems"][path]):
+        out["problems"][path] = rows
+        out["unusable"] += found[1]
+        out["unconfirmed"] += 1
+    _confirm(server, out, kept)
+
+
+def _confirm(server: Server, out: dict[str, Any], kept: Kept) -> None:
+    """Asks for every file again, now that the server has seen all of them. What the end of the time leaves stays counted as not
+    confirmed. Of two different answers the later one is kept, because the server knew more then."""
+    for path, first in list(out["problems"].items()):
+        try:
+            again = _problems_of(server, path)
+        except Ended as exc:
+            if exc.state != "TIMEOUT":
+                raise
+            return  # every file has an answer, so the time was not over for the question itself
+        if again is None or again[0] != first:
             out["unsettled"].append(path)
+            rows = kept.take(again[0]) if again is not None else first
+            if kept.full:
+                return
+            out["problems"][path] = rows
+        out["unconfirmed"] -= 1
 
 
 def converse(job: dict[str, Any], folder: Path) -> dict[str, Any]:
     out: dict[str, Any] = {"state": "DONE", "detail": "", "encoding": "utf-16", "definition": [], "references": [], "problems": {},
-                           "failed": [], "unsettled": [], "unusable": 0, "full": False, "asked_to_edit": 0, "errors": ""}
+                           "failed": [], "unsettled": [], "unconfirmed": 0, "unusable": 0, "full": False, "asked_to_edit": 0, "errors": ""}
     kept, server = Kept(), None
     try:
         server = Server(job, folder)

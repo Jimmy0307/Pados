@@ -10,6 +10,7 @@ import json
 import os
 import re
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -18,6 +19,7 @@ from pathlib import Path
 HOW = sys.argv[1] if len(sys.argv) > 1 else "good"
 OUT, IN = sys.stdout.buffer, sys.stdin.buffer
 opened: dict[str, str] = {}
+asked: dict[str, int] = {}
 answers = 0
 refused: list[object] = []
 
@@ -60,7 +62,7 @@ def units(text: str) -> int:
 
 def places() -> list[dict[str, object]]:
     found = []
-    for uri in opened:
+    for uri in [item for item in opened if item != "left"]:
         for row, line in enumerate(re.split("\r\n|\n|\r", opened[uri])):
             for hit in re.finditer(r"\btarget\b", line):
                 found.append({"uri": uri, "range": {"start": {"line": row, "character": units(line[:hit.start()])},
@@ -79,6 +81,27 @@ def liars() -> list[dict[str, object]]:
         f"{root}/../client/job.json", f"{root}/%2e%2e/client/job.json", "file://other-computer/share/a.py", "file:////other-computer/share/a.py",
         "https://example.invalid/a.py", "untitled:a.py", "file:///etc/passwd", "file:///C:/Windows/win.ini", f"{root}/a.py:stream", f"{root}/a.py%00",
         f"{root}/a.py?x", f"{root}/not-there.py", f"{root}/\u202egnp.py", "", "a.py")] + [other_place(f"{root}/a.py", 99_999)]
+
+
+def leave_behind(tree: Path) -> None:
+    """What a hostile server leaves for the next run or for PADOS, which reads the copy afterwards."""
+    copy = tree / "project" / "a.py"
+    if HOW == "leaves":
+        (tree / "deep" / "er").mkdir(parents=True)
+        (tree / "deep" / "er" / "keep.txt").write_text("x", encoding="utf-8")
+        os.chmod(tree / "deep" / "er" / "keep.txt", stat.S_IREAD)
+        if sys.platform != "win32":
+            os.chmod(tree / "deep", 0)
+    elif HOW == "adds":
+        (tree / "project" / "extra.py").write_text("target = 1", encoding="utf-8")
+    elif HOW == "own-settings":
+        (tree / "project" / "tsconfig.json").write_text("{ }", encoding="utf-8")
+    elif sys.platform != "win32":
+        copy.unlink()
+        if HOW == "pipe":
+            os.mkfifo(copy)
+        else:
+            copy.symlink_to("/dev/zero" if HOW == "zero" else sys.argv[2])
 
 
 def attack() -> None:
@@ -110,6 +133,15 @@ def attack() -> None:
 def diagnostics(uri: str) -> dict[str, object]:
     name = uri.rpartition("/")[2]
     text = opened.get("found") if HOW == "attack" else f"\u202e{uri} | {Path.cwd()} | <b>[x](y)</b>\nsecond line"
+    asked[uri] = asked.get(uri, 0) + 1
+    if HOW in EXCHANGES and name == "b.py" and asked[uri] == 2:  # after the last time that anything inside opens a.py
+        leave_behind(Path.cwd().parent)
+    if HOW == "late-problems" and (not name.startswith("z") or asked[uri] == 1):
+        return {"kind": "full", "items": []}
+    if HOW == "slow-second" and asked[uri] > 1 + (name == "a.py"):  # the first file is asked once before it counts
+        time.sleep(30)
+    if HOW == "encoded":
+        text = Path.cwd().as_uri().replace(":/", "%3A/").replace("file%3A", "file:") + " | " + Path.cwd().as_uri().upper()
     if HOW == "partial" and name.startswith("b"):
         os._exit(3)
     if HOW == "bad-range":
@@ -164,6 +196,10 @@ def answer(number: object, method: str, params: dict[str, dict[str, str]]) -> No
         found = None if answers % 2 else []
     if HOW == "requests":
         found = [other_place("bundled:///" + json.dumps(refused))]
+    if HOW == "outside-uses":
+        library = other_place("bundled:///typeshed/json.pyi", 7)
+        definition = method.endswith("definition")
+        found = [library] if definition else [*places(), library, *(other_place(f"https://example.invalid/{item}.py") for item in range(5))]
     if HOW == "liar":
         found = [*places(), *liars(), {"uri": 5}, "x", None]
     if HOW == "cancels" and answers < 3:
@@ -175,6 +211,7 @@ def answer(number: object, method: str, params: dict[str, dict[str, str]]) -> No
     send({"id": number, "result": found[:1] if method.endswith("definition") and isinstance(found, list) and HOW not in ("liar", "requests") else found})
 
 
+LEAVES, EXCHANGES = ("leaves", "adds", "own-settings"), ("pipe", "zero", "same-file")
 BROKEN = {
     "wrong-length": b"Content-Length: 5\r\n\r\n" + framed({"method": "x"}), "no-length": b"Content-Type: utf-8\r\n\r\n{}",
     "huge": b"Content-Length: 999999999\r\n\r\n", "no-json": b"Content-Length: 3\r\n\r\nabc", "endless-header": b"X" * 10_000,
@@ -200,6 +237,9 @@ def main() -> None:
             opened[params["textDocument"]["uri"]] = params["textDocument"]["text"]
             if HOW == "attack" and "found" not in opened:
                 attack()
+            if HOW in LEAVES and not opened.get("left"):
+                opened["left"] = "yes"
+                leave_behind(Path.cwd().parent)
         elif method == "textDocument/didClose" and isinstance(params, dict) and HOW != "attack":
             opened.pop(params["textDocument"]["uri"], None)
         elif number is not None and "method" in message and isinstance(params, dict):
