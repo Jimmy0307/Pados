@@ -320,15 +320,31 @@ create databases. Later a missing database is an error.
 **The server on the port.** For the private database libpq gets `require_auth=scram-sha-256`, so a program that took the port cannot
 ask for the password. The API proves its instance id with an HMAC at `/health/instance` before the launcher sends a token.
 
-**Launcher** (`pados.install.desktop`). The Start menu entries run the packaged `pythonw.exe -I -B -m pados.install.desktop`. It does
+**Start programs** (`packages/installer/launcher`). `PADOS.exe` (no console) and `pados-run.exe` (console) are the only doors: Start menu,
+sign-in, `pados.cmd`, the setup and the uninstaller use them. They are small C programs with the C runtime inside, because the check must
+work when Python, Node.js or any other file is damaged. Windows PowerShell could do it too, but it needs about a second to start and a
+policy can forbid it. They compare every file with `pados-files.txt` (size, SHA-256; the list ends with its own hash), check that Windows
+has the DLLs that the programs name, and only then start Python or Node. There is no cache: 8,000 files take well under a second with
+several threads, and a cache could hide a change. The setup and the uninstaller bring their own copy, so a damaged one does no harm.
+Children never get `CREATE_DEFAULT_ERROR_MODE`, so a program that Windows cannot load ends with an error code and shows no window. (`Exec` and
+`ExecWait` of NSIS set that flag; that is why the setup uses them only for `PADOS.exe`.) The Python side has limits for its own steps; the
+start programs have one more for each command, and end exactly the processes of that command (a job object; without one nothing starts).
+A command that a person types in the terminal has none, and the setup and the uninstaller use no such command. A program or library in the
+folder that is not in the list is refused as well. The Node command line compares the runtime in PADOS_HOME with its manifest before Python starts from it, and copies
+it again when the program folder has the same version. The list finds damage. It is not a signature: who can write in the folder can also
+write the list.
+
+**Launcher** (`pados.install.desktop`). `PADOS.exe` runs the packaged `pythonw.exe -I -B -m pados.install.desktop`. It does
 the first setup, the update after a new setup, the start and the pairing by running the `pados` command beside it, without
 `NODE_*`, `PYTHON*` and the development overrides. The pairing link is `/ui/operator.html#pair=<code>`: the code is valid once, for
 five minutes, needs the control token to be made, and is not sent to a server as part of the address; the page removes it from the
 address. The progress page is a loopback server with a random path that checks `Host` and accepts no input.
 
 **Setup** (`pados.nsi`, NSIS). For one account; it writes only its folder, the Start menu folder, one uninstall key below `HKCU`, and
-the optional shortcut for sign-in. It refuses a folder with foreign files, stops PADOS before an upgrade, moves the old program aside
-and puts it back if the copy fails. `setup.pending` marks that time; the next setup first restores the complete old folders. If the
+the optional shortcut for sign-in. It refuses a folder with foreign files, stops PADOS before an upgrade and
+copies the new version into the folder `new-<build>`. `PADOS.exe` compares every copied file with the list. Only then the old folders are
+moved aside and the new ones into their place, and back if that fails. `setup.pending` marks that time; the next setup first restores the
+complete old folders. `setup.lock` is open for the setup alone, so a second one on the same folder is refused and nothing starts from it. If the
 program is too damaged to stop itself, `guard.ps1` looks whether anything runs from the program folder or with the data, and the setup
 goes on only if nothing does. Outside the user profile it also checks the owners and rights of all folders above. The uninstaller deletes only what the setup made, and data only on request. Neither the setup nor
 the programs are signed by PADOS. Signing needs a certificate of the owner and is not part of the build.

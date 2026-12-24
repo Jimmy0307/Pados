@@ -14,6 +14,15 @@ Add `--debug` (or set `PADOS_DEBUG=1`) to see details and stack traces. Logs of 
 | `RUNTIME_VERSION_MISMATCH` | CLI and runtime package versions differ | reinstall both at the same version |
 | `RUNTIME_PACKAGE_INVALID` | the runtime package does not match its manifest (corrupted or incomplete download) | reinstall; compare the tarball with its `.sha256` file |
 | `RUNTIME_NOT_INSTALLED` | `init` has not run for this PADOS home | `pados init` |
+| `FILE_LIST_DAMAGED`, `FILE_MISSING`, `FILE_WRONG_SIZE`, `FILE_NOT_64_BIT`, `FILE_CHANGED`, `FILE_UNREADABLE` | a program file is not what the build made; nothing was started (setup program and ZIP; also in `pados-start.log`) | run the setup program again, or unpack the ZIP into a new folder. If it comes back, look at the disk and the virus scanner |
+| `FILE_NOT_OF_PADOS` | a program or library (`.exe`, `.dll`, `.pyd`, `.node`) that PADOS did not install lies in its folder. Windows could load it in place of its own | find out where it comes from. Move it out of the folder, or run the setup program again: it replaces its folders and gives a file beside `PADOS.exe` the ending `.not-of-pados` |
+| `WINDOWS_PART_MISSING` | Windows does not have a DLL that every Windows 10 and 11 has | install the Windows updates |
+| `PROGRAM_NOT_STARTED` | Windows could not start a program of PADOS, or it crashed; the number is the Windows error | try again, then run the setup program again; keep `pados-start.log` for a report |
+| `PROGRAM_TIMED_OUT` | a step did not end in time and was ended | try again; restart the computer |
+| `SETUP_IS_AT_WORK` | a setup program works on this folder | wait until it has finished |
+| `PATH_TOO_LONG` / `HOME_PATH_TOO_LONG` | the program or data folder has too long a path | use a shorter folder ([Folders](WINDOWS_INSTALLER.md#folders)) |
+| `RUNTIME_DAMAGED` | a file of the program copy in PADOS_HOME is damaged, and the installed package has another version, or the copy is in use | `pados down`; run the setup program (or install the npm package) of the version that you use; the next command repairs the copy |
+| `TOOLCHAIN_DAMAGED` | the copy of Python for the development factory is damaged and still in use | wait until the other run has ended, then start again |
 | `RUNTIME_VERIFY_FAILED` | files inside `PADOS_HOME/runtime/<version>` were changed | `pados init` reinstalls the runtime; data is kept |
 | `PLATFORM_UNSUPPORTED` | no runtime package for this OS/CPU | Windows x64 and Linux x64 are supported in this release |
 | `NOT_INITIALIZED` / `CONFIG_MISSING` | no `config/pados.env` | `pados init` |

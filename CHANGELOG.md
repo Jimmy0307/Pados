@@ -19,9 +19,17 @@
 - A version that was given out cannot be built again (`packages/released-versions.json`).
 - **Interrupted updates.** An update that is killed or loses power is taken back at the next start, from the backup it made. Commands that
   start, stop, update or restore wait for each other or refuse with `PADOS_BUSY`. A missing database is reported and never replaced by an
-  empty one. The setup program repairs and removes damaged installations. Deleting the data removes only what PADOS made, in a folder that
+  empty one. Deleting the data removes only what PADOS made, in a folder that
   PADOS made, and not data that another installation uses. `pados restore --switch-back --original` returns to the data before the first
   restore.
+- **Damaged program files.** `PADOS.exe` and `pados-run.exe` compare every program file with a list before Python or Node.js starts. A
+  missing or changed file is named in a PADOS message (or gives exit code 40 without a window); Windows' own error window no longer
+  appears and nothing waits for a click. Before this, a damaged file could stop the setup and the uninstaller behind such a window.
+- The setup copies a new version into a folder of its own, checks each file and only then replaces the program. A second setup on the same
+  folder is refused, and so are folders with too long a path, before anything is copied.
+- The command line checks the copy of the program in the data folder before each command and makes a damaged one again.
+- The Windows package now has `msvcp140.dll`, which one Python module and the optional search engine need. The build refuses a package that
+  needs a DLL that not every Windows 10 and 11 has. Report: `docs/audits/P0_WINDOWS_RUNTIME_IMAGE_2026-12-24.md`.
 - Backups also hold the settings of MCP servers, MCP clients and skills. Tokens are not in them, only their digests.
 - The private database password is never given to another program that took the port of the database.
 

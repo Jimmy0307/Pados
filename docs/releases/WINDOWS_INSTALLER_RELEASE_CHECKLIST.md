@@ -1,0 +1,33 @@
+# Release checklist: Windows setup program and portable ZIP
+
+Every line needs a record (a CI run, an evidence file or a name with a date). A line that nobody checked stays open; it is not "passed".
+
+## Build
+
+- [ ] Built from a clean commit: `installer-report.json` has the commit and `"dirty": false`.
+- [ ] The version is not in `packages/released-versions.json` yet, and is added after the release.
+- [ ] The gate for native files passed: all x64, whole, and every DLL is in the package or on the explicit list of Windows parts.
+- [ ] `digest_chain` in the report: archive, npm package, setup payload and ZIP are equal in every step.
+- [ ] `SHA256SUMS-windows-installer.txt`, the SBOM and the notices belong to this build.
+
+## Acceptance (`packages/installer/acceptance/run.py`)
+
+- [ ] `"result": "PASSED"` for the released files (compare the SHA-256 in the evidence), on a developer computer.
+- [ ] The same on a hosted Windows runner (the second, clean computer).
+- [ ] The guard found no Windows error window (event "Application Popup" 26) and no step reached its limit.
+- [ ] Damage: cut, empty, one byte changed, 32-bit and missing files; at first start, upgrade, uninstall and in the data folder.
+- [ ] Folders with blanks and with Chinese characters; a path that is too long is refused before anything is copied.
+- [ ] Three runs at the same time, and a second setup on the same folder is refused.
+- [ ] The loaded files of the running processes come from PADOS or Windows only. DLLs that other software pushes in are listed.
+
+## By hand
+
+- [ ] A person installs it on a computer without developer tools, starts it from the Start menu and uses it.
+- [ ] The messages are readable in Chinese and English.
+- [ ] SmartScreen and the virus scanner: what they say is written in the guide. The files are **not signed** until the owner has a certificate.
+
+## Publish
+
+- [ ] The SHA-256 values are published at another place than the files.
+- [ ] CHANGELOG, `docs/install/WINDOWS_INSTALLER.md` and the Chinese guide fit this version.
+- [ ] The owner approved the release.

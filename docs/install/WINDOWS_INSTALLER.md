@@ -119,14 +119,31 @@ one, run `pados model embedding remove` before you uninstall, or delete the fold
 The uninstaller keeps the data and says so, even if you checked the box, when another PADOS installation of your account uses the
 same data, when PADOS did not make the data folder itself (for example an earlier npm installation), or when the program is damaged.
 
-**A damaged or half-finished installation:** run the setup program again. It repairs the program and leaves the data alone. You can
-also uninstall it directly.
+## Damaged program files
+
+Every start first compares all program files with the list that the build made (size and SHA-256; this takes about a second). When a
+file is missing or was changed, for example by a full disk, a disk error or a virus scanner, nothing starts. PADOS names the file and
+says what to do. The reason is also in `pados-start.log` in the program folder.
+
+- **Repair:** run the setup program again. It copies all files, checks every one, and only then replaces the program. Your data is
+  not touched. You can also uninstall a damaged installation directly.
+- PADOS runs from a copy of the program in its data folder. If a file of that copy is damaged, the next command replaces the copy.
+- If the damaged file is `PADOS.exe` or `pados-run.exe` itself, Windows cannot start the check and shows a message of its own. The
+  repair is the same.
+- **You replaced a library on purpose** (the licenses of psycopg, libintl and libiconv allow it): the check refuses it until you
+  accept the file. In a terminal: `"<program folder>\package\runtime\python\python.exe" -I -B -m pados.install.program_files "<file>"`
+
+## Folders
+
+Names with blanks and Chinese characters work. Windows limits the length of a path to 259 characters. PADOS adds up to about 140 of
+them itself, so the program folder and the data folder may have only a little more than 100 each. The setup says the exact limit and
+refuses a longer path before it copies anything.
 
 ## The portable ZIP
 
 `PADOS-<version>-windows-x64.zip` holds the same files. Unpack it into a folder of your user profile (other
-accounts of the computer can often change files elsewhere) and start `Start PADOS.cmd`. Stop with
-`Stop PADOS.cmd`. It makes no entry in the Start menu or the list of programs. Your data is also in `%LOCALAPPDATA%\PADOS`, so
+accounts of the computer can often change files elsewhere) and start `PADOS.exe`. Stop with
+`Stop PADOS.cmd`. To repair damaged files, unpack the ZIP into a new folder. It makes no entry in the Start menu or the list of programs. Your data is also in `%LOCALAPPDATA%\PADOS`, so
 do not run it next to an installed PADOS.
 
 ## Without questions
@@ -137,6 +154,12 @@ PADOS-Setup-<version>-x64.exe /S [/AUTOSTART=yes] [/HOME=data folder] [/D=progra
 ```
 
 `/D` must be last and takes no quotation marks. The setup returns 0 when it is done and 2 when it refused; then the version you
-had is still there. The uninstaller returns 3 when it removed the program but kept data that it was told to delete.
+had is still there. That includes a second setup on the same folder, and a file that did not arrive correctly. The unfinished copy
+then stays in a folder `new-<8 characters>` in the program folder. The same setup uses it again; you may delete it. Neither program
+shows a window with `/S`; the reason of a refusal is the last line of `%TEMP%\PADOS-setup.log`. The uninstaller returns 3 when it removed the program but kept data that it was told to delete.
+
+`PADOS.exe` and `pados-run.exe` pass on the exit code of the command, or return 40 (a file is damaged), 41 (a program could not run or
+crashed), 42 (no answer in time; its processes were ended), 43 (a setup works on this folder), 44 (path too long) or 45 (wrong use).
+`PADOS.exe` with `--quiet` shows no window; `pados-run.exe` never shows one.
 
 If something does not work: [Troubleshooting](TROUBLESHOOTING.md).
