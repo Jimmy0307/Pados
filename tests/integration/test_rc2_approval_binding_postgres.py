@@ -145,6 +145,22 @@ def _approval(session: Session, project_id: str, subject: dict[str, Any] | None,
     return str(decided["id"])
 
 
+@pytest.mark.parametrize("bound", [True, False])
+def test_the_slower_of_two_decisions_is_refused_as_stale(
+        session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bound: bool) -> None:
+    """Both read the approval while it waits; the second update finds nothing. That is a refusal and no server error."""
+    project = _project(session, tmp_path)
+    subject = _subject(project, _request(session, project), RC1_OPERATIONS) if bound else None
+    approval = _approval(session, project, subject, status="PENDING")
+    waiting = control_service.get_approval(session, approval)
+    control_service.decide_approval(session, approval, version=1, status="APPROVED", reason="", idempotency_key="first")
+    monkeypatch.setattr(control_service, "get_approval", lambda _session, _id: waiting)
+    with pytest.raises(ValueError, match="stale approval version"):
+        control_service.decide_approval(session, approval, version=1, status="REJECTED", reason="", idempotency_key="second")
+    monkeypatch.undo()
+    assert control_service.get_approval(session, approval)["status"] == "APPROVED"
+
+
 def _route(approval_id: str, capability: str, *, command_id: str | None = None, risk: str = "LOW",
            surface: str = "CONTROL_API", step_sequence: int | None = None) -> RouteRequest:
     return RouteRequest(approval_id=approval_id, capability_id=CapabilityId(capability),
