@@ -199,6 +199,15 @@ def test_on_linux_a_value_is_in_no_argument_and_not_in_the_list_of_names(desktop
         keys.names()
 
 
+def test_deleting_an_installation_takes_entries_that_the_list_lost_and_no_others(desktop: Desktop, tmp_path: Path) -> None:
+    mine, other = (SecretService(scope, tmp_path / scope / "key-names.json", "secret-tool", desktop.run) for scope in ("mine", "other"))
+    for store in (mine, other):
+        KeyStore(store).save(NAME, SecretValue(FIRST), HOST)
+    (tmp_path / "mine" / "key-names.json").unlink()
+    key_store.delete_everything(tmp_path, mine)
+    assert [item[0]["scope"] for item in desktop.items] == ["other"] and len(KeyStore(other).names()) == 1
+
+
 def test_the_program_of_the_key_store_gets_no_key_of_the_owner_and_an_error_holds_no_value(monkeypatch: pytest.MonkeyPatch) -> None:
     given: dict[str, object] = {}
 

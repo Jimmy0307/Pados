@@ -116,8 +116,7 @@ class KeyStore:
 
     def read(self, name: str, address: str) -> SecretValue | None:
         """The key, if one is saved. Refused for every address but the one it was saved for."""
-        wanted, found = address_of(address), None
-        found = self._store.read(_PROVIDER + checked_name(name), wanted)
+        found = self._store.read(_PROVIDER + checked_name(name), address_of(address))
         if found is None:
             return None
         if not found.isascii():  # somebody else wrote the entry
@@ -165,8 +164,7 @@ class InstallationSecrets:
 
 def delete_everything(home: Path, store: Backend | None = None) -> int:
     """Every entry of the installation at ``home``, its provider keys too: for deleting that installation."""
-    found = store or _backend(home)
-    return sum(found.delete(item.name) for item in found.entries())
+    return (store or _backend(home)).clear()
 
 
 class ProviderKeyResolver:

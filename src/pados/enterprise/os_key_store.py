@@ -18,7 +18,8 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,6 +27,8 @@ from typing import Any, Protocol
 from uuid import uuid4
 
 from pados.lifecycle.atomic_replace import replace_with_retry
+from pados.lifecycle.fswalk import FsPolicyError
+from pados.lifecycle.locking import exclusive_lock
 from pados.operability.host_program import find_program
 
 VALUE_MAX = 2560  # bytes; what one entry of the Credential Manager holds
@@ -55,6 +58,7 @@ class Backend(Protocol):
     def read(self, name: str, address: str) -> bytes | None: ...
     def delete(self, name: str) -> bool: ...
     def entries(self) -> tuple[StoredKey, ...]: ...
+    def clear(self) -> int: ...
 
 
 # --- Windows ----------------------------------------------------------------------------------------------------------
@@ -142,6 +146,9 @@ class CredentialManager:
         finally:
             self._api.CredFree(found)
 
+    def clear(self) -> int:
+        return sum(self.delete(item.name) for item in self.entries())
+
 
 # --- Linux ------------------------------------------------------------------------------------------------------------
 Run = Callable[[list[str], bytes | None, int], "tuple[int, bytes]"]
@@ -202,8 +209,21 @@ class SecretService:
             temporary.unlink(missing_ok=True)
             raise KeyStoreError("KEY_STORE_NOT_AVAILABLE") from None
 
+    @contextmanager
+    def _changing(self) -> Iterator[dict[str, dict[str, str]]]:
+        """The list, while no other process changes it."""
+        try:
+            self._index.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            with exclusive_lock(self._index.with_name(f"{self._index.name}.lock")):
+                yield self._known()
+        except (OSError, FsPolicyError):
+            raise KeyStoreError("KEY_STORE_NOT_AVAILABLE") from None
+
     def save(self, name: str, value: bytes, address: str) -> None:
-        known = self._known()
+        with self._changing() as known:
+            self._save(known, name, value, address)
+
+    def _save(self, known: Mapping[str, Mapping[str, str]], name: str, value: bytes, address: str) -> None:
         if known.get(name, {}).get("address") != address:
             self._clear(name)  # an entry for another address would stay beside the new one
         self._write({**known, name: {"address": address, "saved_at": datetime.now(UTC).isoformat()}})
@@ -219,14 +239,24 @@ class SecretService:
         return found
 
     def delete(self, name: str) -> bool:
-        known = self._known()
-        address = known.get(name, {}).get("address")
-        existed = address is not None and self._lookup(name, address) is not None
-        self._clear(name)
-        if address is not None and self._lookup(name, address) is not None:
-            raise KeyStoreError("KEY_STORE_NOT_AVAILABLE")
-        self._write({other: item for other, item in known.items() if other != name})
-        return existed
+        with self._changing() as known:
+            address = known.get(name, {}).get("address")
+            existed = address is not None and self._lookup(name, address) is not None
+            self._clear(name)
+            if address is not None and self._lookup(name, address) is not None:
+                raise KeyStoreError("KEY_STORE_NOT_AVAILABLE")
+            self._write({other: item for other, item in known.items() if other != name})
+            return existed
+
+    def clear(self) -> int:
+        """Every entry of this scope, also one that the list does not name."""
+        with self._changing() as known:
+            there = [name for name, item in known.items() if self._lookup(name, item["address"]) is not None]
+            self._call([self._tool, "clear", "application", "pados", "scope", self._scope], None, _WRITE_SECONDS)
+            if any(self._lookup(name, known[name]["address"]) is not None for name in there):
+                raise KeyStoreError("KEY_STORE_NOT_AVAILABLE")
+            self._write({})
+            return len(there)
 
     def entries(self) -> tuple[StoredKey, ...]:
         """Names whose entry is really there: a restored folder can name keys that this computer never had."""
