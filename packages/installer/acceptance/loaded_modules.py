@@ -63,7 +63,8 @@ def virus_scanners() -> frozenset[str]:
         for index in range(winreg.QueryInfoKey(providers)[0]):
             with contextlib.suppress(OSError):
                 name = winreg.EnumKey(providers, index)
-                served = winreg.QueryValue(machine, rf"SOFTWARE\Classes\CLSID\{name}\InprocServer32")
+                with winreg.OpenKey(machine, rf"SOFTWARE\Classes\CLSID\{name}\InprocServer32") as server:
+                    served = str(winreg.QueryValueEx(server, "")[0])
                 found.add(os.path.normpath(os.path.expandvars(served.strip('"'))).casefold())
     return frozenset(found)
 
