@@ -190,7 +190,7 @@ type WriteProps = { auth: ControlAuth; pairingOffered?: boolean; onSessionLost?:
 /** What the person has to do, in the page's language by the item's type; the server's own sentence stays in the tooltip. */
 export function InboxNeeds({ item }: { item: DecisionInboxItem }): ReactElement {
   const t = useT();
-  const key = `inbox.needs.${item.open?.surface === "REMOTE_CONSOLE" ? "RESULT" : item.type}`;
+  const key = `inbox.needs.${item.open?.surface === "REMOTE_CONSOLE" || item.open?.view === "decisions" ? "RESULT" : item.type}`;
   return <span title={item.required_human_action}>{hasMessage(key) ? t(key) : item.required_human_action}</span>;
 }
 

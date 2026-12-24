@@ -89,7 +89,7 @@ def test_a_value_that_is_not_one_plain_line_is_refused(home: Path, value: str) -
 
 def test_the_checklist_names_what_a_person_has_to_do_again() -> None:
     steps = {item["step"]: item for item in checklist(parse_env_text(OLD))}
-    assert {"PAIRING", "MODELS", "DEVICES", "DEVICES_HERE", "API_KEYS", "OLD_COMPUTER"} <= steps.keys()
+    assert {"PAIRING", "SECURITY_KEYS", "REMOTE_CONSOLE", "MODELS", "DEVICES", "DEVICES_HERE", "API_KEYS", "OLD_COMPUTER"} <= steps.keys()
     assert "secretref://env/PADOS_DB_PASSWORD" in steps["DATABASE_PASSWORD"]["text"]
     assert steps["DEVICES"]["command"] == "pados node rotate"  # `node code` shows the code that the old computer has
 

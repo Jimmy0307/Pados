@@ -177,6 +177,17 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     ("POST", "/identity/v1/logout"): _STATE,  # a revoked session stays revoked
     ("POST", "/identity/v1/actor/logout"): _STATE,  # an ended actor session stays ended
     ("POST", "/identity/v1/devices/{device_id}/revoke"): _STATE,  # a revoked device stays revoked
+    # Security keys (pados.acceptance_keys): a challenge is used once; a new key waits beside the others.
+    ("POST", "/identity/v1/keys/registration-options"): _NO_WRITE,
+    ("POST", "/identity/v1/keys"): _RECONCILE,
+    ("POST", "/identity/v1/keys/{key_id}/rename"): _STATE,
+    ("POST", "/identity/v1/keys/{key_id}/discard"): _STATE,  # only a key that waits; a discarded one is gone
+    ("POST", "/identity/v1/keys/{key_id}/change/challenge"): _NO_WRITE,
+    ("POST", "/identity/v1/keys/{key_id}/change"): _STATE,  # one assertion for one act on an active key
+    ("POST", "/identity/v1/keys/{key_id}/approval/challenge"): _NO_WRITE,
+    ("POST", "/identity/v1/keys/{key_id}/approval"): _STATE,  # one assertion, and only a waiting key becomes active
+    ("POST", "/identity/v1/results/{candidate_id}/challenge"): _RECONCILE,
+    ("POST", "/identity/v1/results/{candidate_id}/decision"): _STATE,  # one proof, one decision for each candidate
     # Phase 2 (design §4): an actor's work request, keyed as actor:<actor_id>:<key> on the control creation path.
     ("POST", "/identity/v1/projects/{project_id}/work-requests"): _KEY,
     # AI providers (pados.providers.routes). Setup writes carry the setup revision: a stale revision is a conflict and a
@@ -206,6 +217,14 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     ("POST", "/control/projects/{project_id}/knowledge/relationships/{relationship_id}/reject"): _STATE,
     ("POST", "/control/projects/{project_id}/knowledge/relationships/{relationship_id}/delete"): _STATE,
     ("POST", "/control/projects/{project_id}/knowledge/search"): _NO_WRITE,
+    ("POST", "/control/projects/{project_id}/knowledge/folder/plan"): _NO_WRITE,
+    ("POST", "/control/projects/{project_id}/knowledge/folder/links"): _STATE,  # the same listing again finds nothing left to link
+    ("POST", "/control/projects/{project_id}/knowledge/originals"): _STATE,  # sets the choice, whatever it was
+    ("POST", "/control/projects/{project_id}/knowledge/originals/delete"): _STATE,
+    ("POST", "/control/projects/{project_id}/knowledge/documents/{document_id}/review"): _STATE,
+    ("POST", "/control/projects/{project_id}/knowledge/versions/cleanup"): _STATE,  # needs the fingerprint of the current preview
+    ("POST", "/control/projects/{project_id}/knowledge/unlinked/{document_id}/link"): _STATE,  # a linked document is not in the list any more
+    ("POST", "/control/projects/{project_id}/memory/index"): _STATE,  # fills missing vectors only
     ("DELETE", "/control/providers/{provider_id}"): _STATE,  # needs the setup revision; a repeat finds nothing to remove
     # A started server is recorded with its process identity: a second start or stop is refused.
     ("POST", "/control/providers/{provider_id}/start"): _STATE,

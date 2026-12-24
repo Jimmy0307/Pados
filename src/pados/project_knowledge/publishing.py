@@ -24,9 +24,12 @@ from pados.corpus.associations import (
     association_holding,
     canonical_for,
     lock_content,
+    lock_project,
     new_canonical_document,
 )
 from pados.corpus.ingestion import chunk_text_pages
+from pados.enterprise.classification import DataClassification
+from pados.project_knowledge import folders
 from pados.project_knowledge.documents import SOURCE_KEY, association
 from pados.project_knowledge.errors import KnowledgeError
 from pados.project_knowledge.extraction import Extraction
@@ -162,6 +165,31 @@ def _existing_version(session: Session, key: str, content: NewContent) -> UUID |
     return UUID(str(row[0]))
 
 
+@dataclass(frozen=True)
+class FolderPlace:
+    """Where a file of a chosen folder lies, and the level of its project now."""
+
+    folder: str
+    path: str
+    floor: DataClassification
+
+
+def _agree_on_level(session: Session, project: UUID, document: UUID, floor: DataClassification,
+                    chosen: DataClassification) -> None:
+    """Refuse a level that is stricter than the document has now; it is locked until the transaction ends."""
+    recorded = DataClassification(association(session, project, document, lock=True)["classification"])
+    folders.level_for(floor, recorded, chosen)
+
+
+def _target_of(session: Session, project: UUID, place: FolderPlace, chosen: DataClassification) -> UUID | None:
+    """The document of this file now: another import of the same path may have made it since this one was accepted."""
+    lock_project(session, project, "folder")
+    target = folders.target_of(session, project, place.folder, place.path)
+    if target:
+        _agree_on_level(session, project, target, place.floor, chosen)
+    return target
+
+
 def _keep_source(session: Session, key: str, content: NewContent) -> None:
     """Store the cells and lines of this reading next to the same text. An earlier parser kept none, or other ones."""
     if not _exact(content):
@@ -178,27 +206,37 @@ _OWN = """
     WHERE m.project_id = :p AND left(v.content_hash, 64) = :h AND v.mime_type = :m ORDER BY m.ordinal DESC"""
 
 
-def read_again(session: Session, project: UUID, content: NewContent, provenance: Provenance) -> tuple[UUID, str] | None:
+def read_again(session: Session, project: UUID, content: NewContent, provenance: Provenance, target: UUID | None,
+               floor: DataClassification, place: FolderPlace | None = None) -> tuple[UUID, str] | None:
     """(document, outcome) when this project imported these bytes with an earlier parser and tools need a new reading.
 
     Only the project's own rows decide, so it never learns that another project imported the file again. The same text gets
-    its cells and lines (READ_AGAIN); a text that the parser now reads differently is a new version of the document.
+    its cells and lines (READ_AGAIN); a text that the parser now reads differently is a new version of the document. The
+    level and the place in a folder count as in ``publish``; bytes that another document than ``target`` holds are left to it.
     """
     lock_content(session, content.content_hash)
     own = session.execute(text(_OWN), {"p": project, "h": content.content_hash, "m": content.item.media_type}).all()
     version = content.extraction.parser_version
     if not own or not _exact(content) or any(row[2] == version for row in own):
         return None
-    key, document = _stored_key(session, content), UUID(str(own[0][1]))
+    key = _stored_key(session, content)
     mine = next((row for row in own if row[3] == key), None)
+    document = UUID(str((mine or own[0])[1]))
+    if target and not place and target != document:
+        return None
+    if place:
+        lock_project(session, project, "folder")
+    _agree_on_level(session, project, document, floor, provenance.classification)
     if mine is None:
-        canonical = association(session, project, document, lock=True)["document_id"]
+        canonical = association(session, project, document)["document_id"]
         _attach(session, project, content, provenance, document, canonical, key)
-        return document, "NEW_VERSION"
-    _keep_source(session, key, content)
-    session.execute(text("UPDATE corpus_project_document_versions SET parser_version = :r, warnings = CAST(:w AS jsonb) "
-                         "WHERE id = :i"), {"r": version, "w": json.dumps(list(provenance.warnings)), "i": mine[0]})
-    return UUID(str(mine[1])), "READ_AGAIN"
+    else:
+        _keep_source(session, key, content)
+        session.execute(text("UPDATE corpus_project_document_versions SET parser_version = :r, warnings = CAST(:w AS jsonb) "
+                             "WHERE id = :i"), {"r": version, "w": json.dumps(list(provenance.warnings)), "i": mine[0]})
+    if place:
+        folders.record(session, project, place.folder, place.path, document)
+    return document, "NEW_VERSION" if mine is None else "READ_AGAIN"
 
 
 def _attach(session: Session, project: UUID, content: NewContent, provenance: Provenance, target: UUID | None,
@@ -217,11 +255,16 @@ def _attach(session: Session, project: UUID, content: NewContent, provenance: Pr
     return document
 
 
-def publish(session: Session, project: UUID, content: NewContent, provenance: Provenance,
-            target: UUID | None) -> UUID:
-    """Store the content (once), give the project its version, and return the project's document id."""
+def publish(session: Session, project: UUID, content: NewContent, provenance: Provenance, target: UUID | None,
+            place: FolderPlace | None = None) -> tuple[UUID, bool]:
+    """Store the content (once) and give the project its version. Returns (document, whether it existed before)."""
     lock_content(session, content.content_hash)
     if held := association_holding(session, project, content.content_hash):
         raise KnowledgeError("KNOWLEDGE_ALREADY_IN_PROJECT", document_id=str(held))
+    if place:
+        target = _target_of(session, project, place, provenance.classification)
     canonical = association(session, project, target, lock=True)["document_id"] if target else None
-    return _attach(session, project, content, provenance, target, canonical, _stored_key(session, content))
+    document = _attach(session, project, content, provenance, target, canonical, _stored_key(session, content))
+    if place:
+        folders.record(session, project, place.folder, place.path, document)
+    return document, target is not None

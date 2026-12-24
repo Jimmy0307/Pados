@@ -24,6 +24,41 @@
 - **Changed:** `GET /remote/v1/nodes` lists only authorized nodes that the actor's projects may use.
 - Tasks sent before this version appear as drafts.
 
+### Accept results with your own key
+
+- **Accept or reject a result in the Control Center** with Windows Hello, a passkey or a USB security key, on **Waiting for
+  me** and on the run. No remote configuration is needed any more. Register a key on **This browser & devices**; the
+  first one counts after you type a code at a terminal (`pados key confirm`), every later one after you approve it with a key
+  you have, and so is renaming or revoking a ready key in the browser. `pados key list | revoke | reset` manage the keys; `reset` revokes all of them. See
+  `docs/identity/ACCEPTANCE_KEYS.md`. Tested with a software authenticator only: `NOT_LIVE_VALIDATED` with real devices.
+- `pados remote init | serve | status` set up, start and show the Remote console. This computer only by default; another
+  address needs a private address and https. It accepts the same keys. It does not start while another program answers at
+  `localhost` on its port, and behind https it gives nothing over plain http.
+- **Changed:** `pados up` prints `http://localhost:<port>` instead of `127.0.0.1`, because browsers give no key to a number.
+  Both work, but a pairing belongs to one of them: pair again once. The server also listens on `[::1]`.
+- **Changed:** `pados init` asks whether a browser may be paired; Enter means yes. With `--non-interactive` or `--yes` it stays
+  off unless `--browser-pairing` is given.
+- **Changed:** no other page can show the pages of PADOS in a frame.
+- **Changed:** a proof of a key that was revoked in the meantime no longer accepts anything.
+
+### A document collection for years
+
+- **Knowledge** page: import a whole folder. PADOS shows first what is new, changed, unchanged or refused; choosing the same
+  folder again brings only new and changed files, as new versions. It goes on after an interruption and deletes nothing. The
+  same at a terminal: `pados knowledge import-folder <path> --project <id>`.
+- Original files can be kept for each project (off by default). A quotation then opens at its place in the PDF or text. Kept
+  files are in the backup and on the storage page, respect the storage budget, and go with the last version that needs them.
+- Review dates with a "Needs review" filter, search by title, and removal of old versions that nothing refers to, after a preview.
+  The search for references is repeated under locks; a change since the preview removes nothing.
+- A changed file never ignores a stricter level that was chosen for the import: a person raises the document or keeps its level.
+- The old corpus page leads to Knowledge. Documents that belong to no project can be added to one, with a level you choose.
+- **Memory** page: search by meaning with the installed local model, joined with the word search. A vector goes when the text
+  of its memory changes or the memory is deleted.
+- Relationships: both documents are found by title instead of from the first 100. The Obsidian export has a project map
+  (`Project map.canvas`, JSON Canvas 1.0).
+- Migrations `20261224_0022_library` (corpus) and `20261224_0029_library` (operational), both additive. **The corpus
+  database has to be migrated** before the Knowledge page works again.
+
 ### Finding the way back, search in texts, whole projects
 
 - The open conversation, memory record and search are in the page address: reload, back and a link on the same computer bring

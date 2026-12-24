@@ -177,7 +177,7 @@ Still open for local use (each needs a product or owner decision, not a code fix
 |---|---|---|
 | Approval requests (WORK_ROUTE subjects), goals, plans and loops have no form | Writing the subject (capability, command, worker, maximum risk) decides what work may run | A product decision on which commands a person may request from the console, then a form over `POST /control/approvals` **2026-12-24:** goals, tasks, plans and work requests have pages now; a person chooses from the offered kinds of work. |
 | Project creation is CLI-only | No API route creates a project | Decide whether projects are created from the web |
-| A result is accepted only in the Remote console | Needs `PADOS_REMOTE_CONFIG`, an actor and an enrolled WebAuthn device | The owner configures Remote Operations and enrols a device |
+| A result is accepted only in the Remote console | Needs `PADOS_REMOTE_CONFIG`, an actor and an enrolled WebAuthn device | The owner configures Remote Operations and enrols a device. **2026-12-24:** the Control Center accepts results with a security key registered on this computer (`docs/identity/ACCEPTANCE_KEYS.md`). |
 | The control token is pasted into the console each time | Kept in page memory only, by design | A local session exchange would be new authority design |
 | Graceful stop (Ctrl+C) was not exercised; only a hard stop and restart | Interactive | A manual check by the owner |
 | Real local model run (`qwen3:8b`) | Needs a new, exact, temporary `model_ref` authorization | The owner's decision (model, project, purpose, expiry, revocation) |

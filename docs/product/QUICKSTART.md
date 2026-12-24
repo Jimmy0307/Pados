@@ -15,11 +15,11 @@ docker compose up -d postgres            # or any PostgreSQL 16+ with pgvector; 
 # create databases pados_dogfood_operational, pados_dogfood_proof, pados_dogfood_corpus, then:
 # `pados init` keeps the separate legacy Product Loop routes disabled. The proof lane below is for the governed
 # P6.10 ResultCandidate acceptance flow only; enabling `/product-loop/*` is outside this dogfood scope.
-PADOS_DB_NAME=pados_dogfood_operational alembic upgrade 20261224_0028_pictures
+PADOS_DB_NAME=pados_dogfood_operational alembic upgrade 20261224_0029_library
 PADOS_DB_NAME=pados_dogfood_proof alembic upgrade 20260730_0011
 PADOS_DB_NAME=pados_dogfood_proof alembic upgrade 20260808_0013
 PADOS_DB_NAME=pados_dogfood_proof alembic -c alembic_p6_19b.ini upgrade head
-PADOS_DB_NAME=pados_dogfood_corpus alembic upgrade 20261223_0021
+PADOS_DB_NAME=pados_dogfood_corpus alembic upgrade 20261224_0022_library
 pados doctor                             # Core readiness plus optional extension and security-posture sections
 pados serve                              # API on 127.0.0.1:8088
 cd web && npm ci && npm run dev          # local console: http://127.0.0.1:5173/operator.html (the root page is the Remote sign-in)
@@ -58,7 +58,7 @@ port). Logs go to `runtime\logs\`. It never runs `pados init` and never edits `.
 **Pair the browser once (no more token copying).** With `PADOS_IDENTITY_SESSIONS_ENABLED=true` in `.env` (default
 `false`), run `.\.venv\Scripts\pados.exe device pair --base-url http://127.0.0.1:8088`. Then, in the Control Center,
 open **This browser & devices** → **Pair this browser** and type the code. Reloads keep the session, and changes need no
-control token. Accepting a result still needs the Remote WebAuthn step-up. The guided tour, in Traditional Chinese, is
+control token. Accepting a result needs your security key (open the page as `http://localhost:<port>`). The guided tour, in Traditional Chinese, is
 [`OPERATING_GUIDE_zh-TW.md`](OPERATING_GUIDE_zh-TW.md).
 
 **Verify the whole local path end to end (synthetic data, loopback, no provider credentials).**
@@ -105,10 +105,10 @@ the capability output must satisfy its declared semantic contract. A successful 
 output is not sufficient. If any verification check fails or no current proof ScopeVersion can be read, no approval is
 created. The same submission is available as `POST /control/loops/{loop_id}/result-candidate`.
 
-To decide a pending candidate, configure Remote Operations (`docs/remote/REMOTE_OPERATIONS_V1.md`): `pados serve`
-mounts `/remote/v1` on loopback when `PADOS_REMOTE_CONFIG` is set. Enroll your device from the PWA, add the descriptor
-to your actor row, restart, then approve or reject from the PWA's approval view; each decision needs a fresh WebAuthn
-step-up. Approval commits through the existing single CAS; rejection keeps the evidence and commits nothing.
+To decide a pending candidate, register a security key once and accept the result in the Control Center:
+[ACCEPTANCE_KEYS.md](../identity/ACCEPTANCE_KEYS.md). Each decision needs a fresh signature of the key. Approval commits
+through the existing single CAS; rejection keeps the evidence and commits nothing. For another device of yours use
+`pados remote init` ([REMOTE_OPERATIONS_V1.md](../remote/REMOTE_OPERATIONS_V1.md)).
 
 **Optional: a local compute node.**
 

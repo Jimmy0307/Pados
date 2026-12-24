@@ -1,6 +1,6 @@
 # Backup and recovery
 
-For the owner of a PADOS installation. A backup holds the databases, the stored documents and evidence, the settings
+For the owner of a PADOS installation. A backup holds the databases, the stored documents (also the kept original files) and evidence, the settings
 saved on the settings page, and the project folders below `PADOS_PRODUCT_WORKSPACE_ROOT` (`--without-projects` leaves them out). It does **not** hold
 passwords, tokens, the identity store, model files and their authorization, or project folders that you keep somewhere
 else; the command names what it left out.
@@ -81,7 +81,9 @@ Restore a readable backup only from a place that nobody else can write to. An en
    | What | How |
    |---|---|
    | Keys and passwords | Put them into the environment again; the checklist names the variables, never a value |
-   | Paired browsers, sign-ins, phone access | Pair again |
+   | Paired browsers, sign-ins | Pair again: `pados device pair` |
+   | Security keys that accept results | Register them again ([Security keys](../identity/ACCEPTANCE_KEYS.md)); a key of the old computer never counts here |
+   | The Remote console and its access code | `pados remote init`, then register the key of the other device again |
    | Models | `pados model register`, `pados model authorize` |
    | Devices | On the device `pados node rotate` (the old computer still has the old join code), then here `pados node add`, `pados node authorize` and new approvals |
 6. A backup made before this release has no record of where its files lay. It still restores, but evidence and project

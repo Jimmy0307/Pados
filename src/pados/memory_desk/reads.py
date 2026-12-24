@@ -12,6 +12,7 @@ from pados.control.product_errors import ProductControlError, require_uuid
 from pados.execution.context import redact
 from pados.memory.freshness import check_source, checked_status
 from pados.memory.retrieval import RetrievalRequest, search_memory
+from pados.memory_desk.meaning import Meaning, joined
 from pados.models.context_memory import MemoryType
 from pados.runtime_plane.tokens import estimate_tokens
 from pados.work_management.common import rows
@@ -100,7 +101,8 @@ def _fresh(session: Session, row: dict[str, Any]) -> dict[str, Any]:
         source_hash=row["source_hash"], status=str(row["freshness_status"]))}
 
 
-def list_memories(session: Session, project_id: str, chosen: Filter) -> dict[str, Any]:
+def list_memories(session: Session, project_id: str, chosen: Filter, by_meaning: Meaning | None = None) -> dict[str, Any]:
+    """With a query, ``by_meaning`` joins what the words find with what the local model finds related."""
     project = require_uuid(project_id)
     values: dict[str, Any] = {"p": project, "state": chosen.state, "freshness": chosen.freshness,
                               "limit": chosen.limit, "offset": chosen.offset}
@@ -108,7 +110,8 @@ def list_memories(session: Session, project_id: str, chosen: Filter) -> dict[str
         session, "SELECT COALESCE(a.authority_state, 'LEGACY_UNKNOWN') AS state, count(*) AS n" + _AUTHORITY
         + " GROUP BY 1", values)}
     if chosen.query.strip():
-        ids = _search_ids(session, project, chosen.query)
+        words = _search_ids(session, project, chosen.query)
+        ids = joined(session, project, words, by_meaning) if by_meaning else words
         found = {str(row["id"]): row for row in rows(
             session, _SELECT + _FILTER + " AND m.id::text = ANY(:ids)", {**values, "ids": ids})}
         matching = [found[item] for item in ids if item in found]

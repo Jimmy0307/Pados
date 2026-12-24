@@ -20,6 +20,9 @@ from urllib.parse import urlsplit
 from pados.remote.auth import RemoteActorRegistry
 
 
+DEFAULT_PORT = 8089  # of the listener that `pados remote serve` starts
+
+
 @dataclass(frozen=True)
 class RemoteConfig:
     bind_host: str
@@ -33,6 +36,7 @@ class RemoteConfig:
     allowed_origins: tuple[str, ...] = ()
     presence_rp_id: str | None = None
     presence_origins: tuple[str, ...] = ()
+    port: int = DEFAULT_PORT
 
     @property
     def notification_outbox_path(self) -> Path:
@@ -57,6 +61,9 @@ class RemoteConfig:
         if not isinstance(raw_origins, list):
             raise ValueError("REMOTE_CONFIG_ALLOWED_ORIGINS_INVALID")
         allowed_origins = _canonical_origins(raw_origins)
+        port = data.get("port", DEFAULT_PORT)
+        if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+            raise ValueError("REMOTE_CONFIG_PORT_INVALID")
         presence = data.get("presence")
         presence_rp_id: str | None = None
         presence_origins: tuple[str, ...] = ()
@@ -88,6 +95,7 @@ class RemoteConfig:
             allowed_origins=tuple(allowed_origins),
             presence_rp_id=presence_rp_id,
             presence_origins=presence_origins,
+            port=port,
         )
 
     @classmethod

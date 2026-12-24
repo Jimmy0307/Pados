@@ -124,7 +124,7 @@ export function PageContent(props: ContentProps): ReactElement {
     approvals: () => <ApprovalsSurface access={access} focus={route.approval ?? null} links={{ onOpenGoal: openGoal, onOpenRequest: openRequest, onOpenRun: openWork }} />,
     projects: () => <RegisteredProjectsPage onOpenProject={(project) => openProject(project)} />,
     database: () => <DatabasePage />,
-    corpus: () => <CorpusOperator auth={access.auth} loadingSession={identity.view.phase === "loading"} onPair={page("identity")} />,
+    corpus: () => <CorpusOperator auth={access.auth} loadingSession={identity.view.phase === "loading"} onPair={page("identity")} onOpenKnowledge={page("knowledge")} />,
   };
   return pages[route.page]();
 }

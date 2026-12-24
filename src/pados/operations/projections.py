@@ -104,13 +104,13 @@ def decision_inbox_projection(
         if not approval_id:
             continue
         if row.get("result_acceptance"):
-            # A verified result that is not accepted yet: only a fresh WebAuthn step-up in the Remote console decides
+            # A verified result that is not accepted yet: only a fresh WebAuthn step-up with the person's key decides
             # it (the control API refuses with RESULT_ACCEPTANCE_REQUIRES_STEP_UP).
-            action = ("Verified, not accepted yet: approve or reject it in the Remote console (Actions) with a fresh "
-                      "WebAuthn step-up. Needs a Remote sign-in and a WebAuthn device enrolled for your actor")
-            target = "/remote/v1/approvals"
-            ui = {"surface": "REMOTE_CONSOLE", "view": "actions", "approval_id": approval_id,
-                  "needs": ["REMOTE_SIGN_IN", "ENROLLED_WEBAUTHN_DEVICE"]}
+            action = ("Verified, not accepted yet: accept or reject it on the Decisions page with your security key, a WebAuthn step-up "
+                      "(or in the Remote console)")
+            target = "/identity/v1/results"
+            ui = {"surface": "CONTROL_CENTER", "view": "decisions", "approval_id": approval_id,
+                  "needs": ["PAIRED_BROWSER", "SECURITY_KEY"]}
         else:
             action, target = "Approve, reject, or revise the governed work package", f"/control/approvals/{approval_id}"
             ui = {"surface": "CONTROL_CENTER", "view": "approvals", "approval_id": approval_id,

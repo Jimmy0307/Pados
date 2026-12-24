@@ -441,6 +441,7 @@ scratch, temporary reasoning, raw HTTP bodies and duplicate uploads. Secrets are
 | product object store | `ObjectStore.put_json/put_bytes` | `ACTIVE_ARTIFACT`, `REJECTED_ARTIFACT_PAYLOAD` | none | yes: request context in run-context objects |
 | release / test evidence | gate runners -> `runtime/artifacts/reports` | `RELEASE_TEST_EVIDENCE` | none | yes: command output |
 | payload tombstones | `TombstoneLedger.append` | `PAYLOAD_TOMBSTONE` | `assert_minimized` | no |
+| kept original files | `project_knowledge.originals.keep` | `PROJECT_SOURCE` | none | no (the files the person imported) |
 | storage placement index | `PlacementIndexStore.save` | `STORAGE_PLACEMENT_INDEX` | `assert_minimized` | no (content-free) |
 
 These findings are for the owning components. They are outside the lifecycle package and are not
@@ -452,6 +453,9 @@ changed here:
   counts only) and the rest of the record by `assert_minimized`.
 - **RESOLVED LEDGER_UNGUARDED**: every ledger record passes the guard, and READ outcomes ledger run ids
   plus a digest instead of compact run rows (Security Hardening V1, F-19b).
+- **ORIGINALS_BY_CHOICE** (`pados.project_knowledge.originals.keep`): the bytes of imported files are stored in
+  `corpus_originals`, only for projects whose person turned this on. They are deleted with the last document version that
+  refers to them, or all at once by the operator.
 - **CLAIM_RECORDS**: `IntentLedger.claim`/`release` write intent id, actor, request fingerprint and
   claim state before dispatch (cross-process duplicate guard); they pass `assert_minimized`.
 - **STAGING_DUPLICATE_UPLOAD** (`pados.remote.staging.StagingArea.stage`): identical bytes staged

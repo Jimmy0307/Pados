@@ -10,6 +10,7 @@ is recognised as PADOS's own work by the next one.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -23,7 +24,7 @@ from typing import Any
 
 from pados.connectivity.storage import StoreLockTimeout, store_lock
 from pados.control.product_errors import ProductControlError
-from pados.vault import paths
+from pados.vault import canvas, paths
 from pados.vault.notes import FORMAT, NOTE_MAX_BYTES, ParsedNote, digest, parse, render
 from pados.vault.snapshot import Snapshot
 
@@ -48,6 +49,7 @@ class Listing:
     folder: str
     entries: Mapping[str, Entry] = field(default_factory=dict)
     exported_at: str = ""
+    canvas: tuple[str, ...] = ()  # the hash of the map as PADOS wrote it; two while an export is unfinished
 
 
 @dataclass(frozen=True)
@@ -64,6 +66,7 @@ class ExportReport:
     removed: int
     skipped: tuple[Skipped, ...]
     left_out: Mapping[str, int]
+    map: str = "UNCHANGED"  # or WRITTEN, or LEFT_ALONE: then ``skipped`` has the reason
 
 
 def _entry(value: object, folder: str) -> Entry:
@@ -86,7 +89,8 @@ def _load_listing(file: Path, folder: str) -> tuple[str, Listing] | None:
             raise ValueError("SIZE")
         data = json.loads(file.read_text(encoding="utf-8"))
         entries = {key: _entry(value, folder) for key, value in data["entries"].items() if _KEY.fullmatch(key)}
-        return str(data["project_id"]), Listing(folder, entries, str(data.get("exported_at") or "")[:40])
+        maps = tuple(item for item in data.get("canvas") or () if isinstance(item, str) and _SHA.fullmatch(item))
+        return str(data["project_id"]), Listing(folder, entries, str(data.get("exported_at") or "")[:40], maps[:2])
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise ProductControlError("VAULT_LIST_DAMAGED", 409) from exc
 
@@ -109,8 +113,8 @@ def read_listing(root: Path, project_id: str, folder: str) -> Listing:
 def listing_text(project_id: str, listing: Listing) -> str:
     entries = {key: {"path": item.path, "region": item.region, "text": item.text,
                      **({"before": item.before} if item.before else {})} for key, item in sorted(listing.entries.items())}
-    return json.dumps({"format": FORMAT, "project_id": project_id, "exported_at": listing.exported_at, "entries": entries},
-                      ensure_ascii=False, indent=1) + "\n"
+    return json.dumps({"format": FORMAT, "project_id": project_id, "exported_at": listing.exported_at,
+                       "canvas": list(listing.canvas), "entries": entries}, ensure_ascii=False, indent=1) + "\n"
 
 
 def read_note(path: Path) -> str | None:
@@ -121,6 +125,58 @@ def read_note(path: Path) -> str | None:
         return path.read_bytes().decode("utf-8-sig")
     except (OSError, UnicodeDecodeError):
         return None
+
+
+def canvas_path(folder: str) -> str:
+    return f"{paths.ROOT}/{folder}/{canvas.NAME}"
+
+
+def rendered_canvas(snapshot: Snapshot, notes: Mapping[str, tuple[str, str, str]]) -> str:
+    return canvas.render(snapshot.records, {key: path for key, (path, _region, _text) in notes.items()})
+
+
+def _canvas_hash(target: Path) -> str | None:
+    """Of the map as it lies in the vault; an empty text for something that is not a file of a sensible size."""
+    if not os.path.lexists(target):
+        return None
+    try:
+        usable = not paths.is_link(target) and target.is_file() and target.stat().st_size <= canvas.MAX_BYTES
+        return hashlib.sha256(target.read_bytes()).hexdigest() if usable else ""
+    except OSError:
+        return ""
+
+
+@dataclass(frozen=True)
+class _Canvas:
+    """What happens to the map: written, left as it is, or left alone because it is not PADOS's any more."""
+
+    path: str
+    content: str
+    seen: str | None
+    known: tuple[str, ...]
+
+    @property
+    def new(self) -> str:
+        return digest(self.content)
+
+    @property
+    def skipped(self) -> tuple[Skipped, ...]:
+        if self.seen is None or self.seen in (*self.known, self.new):
+            return ()
+        return (Skipped(self.path, "EDITED" if self.known else "NOT_WRITTEN_BY_PADOS"),)
+
+    @property
+    def during(self) -> tuple[str, ...]:
+        return self.known if self.skipped else tuple(dict.fromkeys((self.new, *((self.seen,) if self.seen else ()))))
+
+    def apply(self, root: Path) -> tuple[bool, tuple[Skipped, ...]]:
+        """(written, left alone)"""
+        if self.skipped or self.seen == self.new:
+            return False, self.skipped
+        if _canvas_hash(paths.inside(root, self.path)) != self.seen:  # saved in Obsidian since it was read
+            return False, (Skipped(self.path, "EDITED"),)
+        _write(root, self.path, self.content)
+        return True, ()
 
 
 def _write(root: Path, relative: str, content: str) -> None:
@@ -254,17 +310,24 @@ def export(root: Path, snapshot: Snapshot, *, taken: Mapping[str, str] | None = 
         listing = read_listing(root, snapshot.project_id, snapshot.folder)
         notes = rendered(snapshot, {key: item.path for key, item in listing.entries.items()}, folder)
         plan = _plan(root, listing, notes, taken or {})
+        place = canvas_path(folder)
+        drawn = _Canvas(place, rendered_canvas(snapshot, notes), _canvas_hash(paths.inside(root, place)), listing.canvas)
         manifest = f"{paths.ROOT}/{folder}/{paths.MANIFEST}"
         now = datetime.now(UTC).isoformat(timespec="seconds")
-        _write(root, manifest, listing_text(snapshot.project_id, replace(listing, folder=folder, entries=plan.during)))
+        _write(root, manifest, listing_text(snapshot.project_id, replace(listing, folder=folder, entries=plan.during, canvas=drawn.during)))
         after, late = _apply(root, plan, listing)
-        _write(root, manifest, listing_text(snapshot.project_id, Listing(folder, after, now)))
+        mapped, left_alone = drawn.apply(root)
+        ours = listing.canvas if left_alone else (drawn.new,)
+        _write(root, manifest, listing_text(snapshot.project_id, Listing(folder, after, now, ours)))
         paths.inside(root, f"{paths.ROOT}/{folder}/{paths.INBOX}").mkdir(exist_ok=True)
     return ExportReport(folder=f"{paths.ROOT}/{folder}", written=len(plan.writes) - _count(plan.writes, late),
-                        unchanged=plan.unchanged, removed=len(plan.removals) - _count(plan.removals, late), skipped=plan.skipped + late, left_out=snapshot.left_out)
+                        unchanged=plan.unchanged,
+                        removed=len(plan.removals) - _count(plan.removals, late),
+                        skipped=plan.skipped + late + left_alone, left_out=snapshot.left_out,
+                        map="WRITTEN" if mapped else "LEFT_ALONE" if left_alone else "UNCHANGED")
 
 
 def as_json(report: ExportReport) -> dict[str, Any]:
     return {"folder": report.folder, "written": report.written, "unchanged": report.unchanged, "removed": report.removed,
             "skipped": [{"path": item.path, "reason": item.reason} for item in report.skipped],
-            "left_out": dict(report.left_out)}
+            "left_out": dict(report.left_out), "map": report.map}

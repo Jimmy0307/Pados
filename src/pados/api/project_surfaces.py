@@ -29,5 +29,5 @@ def register_project_surfaces(app: FastAPI, settings: Settings, *, control_auth:
     register_research_routes(app, settings, control_auth=control_auth, session_scope=session_scope, knowledge=knowledge)
     # The development factory: plan drafts and runs. Approving and deciding stay at a terminal.
     register_factory_routes(app, settings, control_auth=control_auth, session_scope=session_scope)
-    register_memory_routes(app, settings, control_auth=control_auth, session_scope=session_scope)
+    register_memory_routes(app, settings, control_auth=control_auth, session_scope=session_scope, knowledge=knowledge)
     register_vault_routes(app, settings, control_auth=control_auth, session_scope=session_scope, knowledge=knowledge)

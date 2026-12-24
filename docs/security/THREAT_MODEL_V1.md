@@ -268,6 +268,8 @@ untrusted agents. Reviews and evidence:
 | A crafted document exhausts or escapes the reader | A contained process with memory and time limits; no entities, no extraction to disk | `tests/project_knowledge/test_extraction.py` |
 | A backup is read, changed or exchanged | Argon2id and AES-256-GCM in chunks bound to their order; checked bytes only go to PostgreSQL. An unencrypted backup is **not** authenticated | `tests/integration/test_backup_restore_postgres.py`, `docs/operations/BACKUP_FORMAT.md` |
 | A crafted backup writes outside its folder or points at the live installation | Names and places are checked for both kinds of path; all stored paths move into the restored files | `tests/install/test_backup_places.py` |
+| Removing old versions deletes one that an answer or result just began to name | The list is computed again when the content and version locks are held; a difference removes nothing. Files are searched before databases. **Remaining:** the references are in other databases and in files, and the second search reads them one after another. A reference that is committed (or, for a file, written) to a place already read, at any time until the removal commits, is not seen. This window covers the whole second search, which can take minutes with much data. It then names a version that is gone; no other project loses content | `tests/integration/test_library_safety_postgres.py` |
+| The list of versions that stay tells a project what another one holds | A file digest counts only in rows that belong to the asking project, by column or through their parents, and in files of its jobs and results; ids of evidence and documents belong to one project. A digest in a record without a project is not counted | the same, `tests/project_knowledge/test_mentions.py` |
 | Clean-up deletes something the owner did not see | Bound to the hash of the preview; links are not followed; artifacts are never in it | `tests/operations` |
 
 Accepted: programs of the same account of the operating system are not a boundary; on loopback only `/health`,
@@ -300,6 +302,16 @@ AppContainer of the development factory would, but using it here is not a small 
 
 Until then: the document worker runs only PADOS's own readers, which have no code that connects. The model worker is off
 by default, refuses connections inside Python, and on Linux a system-call filter denies new sockets. Status: OPEN (medium) for Windows.
+
+## Accepting results on this computer (2026-12-24)
+
+The Control Center can now accept a result with a security key of the owner. The decision path did not change; new are the
+key registry, the confirmation at a terminal (first key) or with an active key (every other one), and the page at `http://localhost:<port>`. Attacks, answers and what remains:
+[identity threat model, K1 to K13](../identity/THREAT_MODEL.md#security-keys-2026-12-24).
+
+`pados remote init` listens on this computer only. Another address must be named, must be private, and needs an https
+origin with a host name; a public address or plain http is refused. The file holds the hash of the access code. The console
+listener offers only the Remote console, not the pages of the Control Center.
 
 ## Findings
 

@@ -201,6 +201,120 @@ def client(session: Session) -> TestClient:
     return TestClient(app)
 
 
+class Related:
+    """A model for which a word of one list means the same as any other word of that list."""
+
+    model, minimum_similarity = "test-related", 0.5
+    groups = (("backup", "safety copy"), ("port", "socket"))
+
+    def __init__(self, reason: str | None = None) -> None:
+        self.reason, self.read = reason, 0
+
+    def unavailable(self) -> str | None:
+        return self.reason
+
+    def embed(self, texts: Any) -> list[tuple[float, ...]]:
+        self.read += len(texts)
+        known = [[any(word in text.lower() for word in group) for group in self.groups] for text in texts]
+        return [(*(float(hit) for hit in hits), float(not any(hits))) for hits in known]
+
+    def embed_query(self, text: str) -> tuple[float, ...]:
+        return self.embed([text])[0]
+
+
+def _desk(session: Session, embedder: Related | None) -> TestClient:
+    app = FastAPI()
+
+    @contextmanager
+    def shared(_settings: Any) -> Iterator[Session]:
+        with session.begin_nested():
+            yield session
+
+    register_memory_routes(app, SimpleNamespace(), control_auth=Depends(lambda: None), session_scope=shared,
+                           knowledge=SimpleNamespace(embedder=embedder) if embedder else None)
+    return TestClient(app)
+
+
+def test_a_memory_is_found_by_its_meaning(session: Session, project: str, tmp_path: Path) -> None:
+    wanted = remember(session, project, "Nightly backup", "Runs at ten.")
+    remember(session, project, "Lunch", "At noon.")
+    foreign = _project(session, tmp_path / "other")
+    remember(session, foreign, "Backup of the other project", "Runs at one.")
+    model, root = Related(), f"/control/projects/{project}/memory"
+    client = _desk(session, model)
+
+    def find(query: str) -> tuple[list[str], dict[str, Any]]:
+        answer = client.get(root, params={"q": query}).json()
+        return [row["id"] for row in answer["memories"]], answer["search"]
+
+    assert find("safety copy") == ([], {"mode": "KEYWORD", "reason": None, "indexed": 0, "total": 2})
+    assert client.post(f"{root}/index").json()["search"] == {"mode": "HYBRID", "reason": None, "indexed": 2, "total": 2}
+    assert find("safety copy") == ([wanted], {"mode": "HYBRID", "reason": None, "indexed": 2, "total": 2})
+    read = model.read
+    client.post(f"{root}/index")
+    assert model.read == read, "a text is read once"
+    session.execute(text("UPDATE memory_records SET content_summary = 'changed' WHERE id = CAST(:i AS uuid)"), {"i": wanted})
+    assert find("safety copy")[0] == [], "a vector of an older text is not used"
+
+
+def _vectors(session: Session, memory: str) -> int:
+    return int(session.execute(text("SELECT count(*) FROM memory_text_embeddings WHERE memory_id = CAST(:i AS uuid)"),
+                               {"i": memory}).scalar_one())
+
+
+@pytest.mark.parametrize("change", [
+    "UPDATE memory_records SET content_summary = '[REDACTED]' WHERE id = CAST(:i AS uuid)",
+    "UPDATE memory_records SET title = '[REDACTED]' WHERE id = CAST(:i AS uuid)",
+    "DELETE FROM memory_records WHERE id = CAST(:i AS uuid)"])
+def test_a_redacted_or_deleted_memory_leaves_no_vector(session: Session, project: str, change: str) -> None:
+    memory, kept = remember(session, project, "Nightly backup", "Runs at ten."), remember(session, project, "Lunch", "Noon.")
+    client = _desk(session, Related())
+    client.post(f"/control/projects/{project}/memory/index")
+    session.execute(text("UPDATE memory_records SET updated_at = now(), title = title WHERE project_id = CAST(:p AS uuid)"),
+                    {"p": project})
+    assert (_vectors(session, memory), _vectors(session, kept)) == (1, 1), "only a change of the text matters"
+    session.execute(text("ALTER TABLE memory_authority_events DISABLE TRIGGER USER"))  # rolled back; history is append-only
+    session.execute(text(change), {"i": memory})
+    assert (_vectors(session, memory), _vectors(session, kept)) == (0, 1)
+
+
+def test_a_redacted_memory_keeps_no_number_made_from_its_old_text(session: Session, project: str) -> None:
+    """``memory_records.embedding`` holds three bytes of the SHA-256 of title and text; nothing reads it."""
+    memory = remember(session, project, "Nightly backup", "Runs at ten.")
+
+    def stored() -> Any:
+        return session.execute(text("SELECT embedding::text FROM memory_records WHERE id = CAST(:i AS uuid)"), {"i": memory}).scalar()
+
+    session.execute(text("UPDATE memory_records SET updated_at = now() WHERE id = CAST(:i AS uuid)"), {"i": memory})
+    assert stored() is not None
+    session.execute(text("UPDATE memory_records SET content_summary = '[REDACTED]' WHERE id = CAST(:i AS uuid)"), {"i": memory})
+    assert stored() is None
+
+
+def test_a_memory_redacted_while_the_model_reads_gets_no_vector(session: Session, project: str) -> None:
+    memory = remember(session, project, "Nightly backup", "Runs at ten.")
+
+    class Slow(Related):
+        def embed(self, texts: Any) -> list[tuple[float, ...]]:
+            session.execute(text("UPDATE memory_records SET content_summary = '[REDACTED]' WHERE id = CAST(:i AS uuid)"),
+                            {"i": memory})
+            return super().embed(texts)
+
+    _desk(session, Slow()).post(f"/control/projects/{project}/memory/index")
+    assert _vectors(session, memory) == 0
+
+
+def test_without_the_model_the_words_are_searched_and_the_reason_is_given(session: Session, project: str) -> None:
+    kept = remember(session, project, "Nightly backup", "Runs at ten.")
+    root = f"/control/projects/{project}/memory"
+    for embedder, reason in ((Related("MODEL_FILE_MISSING"), "MODEL_FILE_MISSING"), (None, "EMBEDDING_DISABLED")):
+        client = _desk(session, embedder)
+        answer = client.get(root, params={"q": "nightly"}).json()
+        assert [row["id"] for row in answer["memories"]] == [kept]
+        assert (answer["search"]["mode"], answer["search"]["reason"]) == ("KEYWORD", reason)
+        assert client.post(f"{root}/index").json()["search"]["reason"] == reason
+
+
 def test_the_page_over_http(client: TestClient, project: str) -> None:
     root = f"/control/projects/{project}/memory"
     made = client.post(f"{root}/notes", json={"title": "備份", "text": "每天備份。", "idempotency_key": "http-note-1"}).json()

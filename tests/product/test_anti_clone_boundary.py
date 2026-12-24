@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import re
+from collections.abc import Iterable
 from pathlib import Path
 
 from pados.remote.intent import FORBIDDEN_CONTEXT_KEYS
@@ -18,9 +19,18 @@ SANDBOX = ROOT / "src" / "pados" / "sandbox"
 WEB_SRC = ROOT / "web" / "src"
 
 
+def _module_imports(module: str) -> set[str]:
+    path = ROOT / "src" / Path(*module.split("."))
+    return _imported_by([path.with_suffix(".py")] if path.with_suffix(".py").is_file() else [path / "__init__.py"])
+
+
 def _imports(package: Path) -> set[str]:
+    return _imported_by(package.glob("*.py"))
+
+
+def _imported_by(paths: Iterable[Path]) -> set[str]:
     found: set[str] = set()
-    for path in package.glob("*.py"):
+    for path in paths:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and node.module:
@@ -30,12 +40,25 @@ def _imports(package: Path) -> set[str]:
     return found
 
 
+CLIENTS = ("httpx", "requests", "urllib.request", "http.client", "aiohttp")
+# The one helper with an HTTP client that the remote package may use: `pados remote status` asks its own listener
+# whether it runs. The helper refuses every address that is neither loopback nor private.
+HELPERS_WITH_A_CLIENT = {"pados.install.listener_probe"}
+
+
 def test_remote_and_sandbox_never_call_model_providers_directly() -> None:
     for package in (REMOTE, SANDBOX):
         imported = _imports(package)
         banned = {m for m in imported if m.startswith(("pados.providers", "pados.worker", "pados.agents",
-                                                        "openai", "anthropic", "ollama", "httpx", "requests"))}
+                                                        "openai", "anthropic", "ollama", *CLIENTS))}
         assert banned == set(), (package.name, banned)
+
+
+def test_remote_and_sandbox_borrow_an_http_client_only_from_the_named_helper() -> None:
+    for package, allowed in ((REMOTE, HELPERS_WITH_A_CLIENT), (SANDBOX, set())):
+        helpers = {m for m in _imports(package) if m.startswith("pados.")}
+        with_client = {m for m in helpers if any(name.startswith(CLIENTS) for name in _module_imports(m))}
+        assert with_client == allowed, (package.name, with_client)
 
 
 def test_remote_routes_have_no_chat_completion_or_passthrough_surface() -> None:

@@ -50,7 +50,6 @@ function fixture(): WorkMapData {
         { job_id: "job-2", artifact_type: "stderr", sha256: "b".repeat(64), created_at: "2026-11-16T10:11:02Z" },
       ],
     },
-    step_up: { remote_console: "NOT_CONFIGURED", presence_device: "UNKNOWN", approvers: 0 },
   };
 }
 
@@ -81,7 +80,7 @@ describe("work map tree", () => {
     const decision = findNode(root, "decision:candidate:cand-1")!;
     expect(decision.status).toBe("WAITING_STEP_UP");
     expect(decision.state).toBe("waiting");
-    expect(textOf(t, decision.blocking!)).toContain("Remote console is not configured");
+    expect(textOf(t, decision.blocking!)).toContain("your security key");
     const goal = findNode(root, "goal:req-done")!;
     expect(goal.blocking).toEqual(decision.blocking);  // the goal surfaces the most urgent blocker below it
     const accepted = buildWorkTree({ ...fixture(), candidates: [{ ...fixture().candidates[0], decision: "APPROVE", approval_status: "APPROVED" }] });
@@ -245,8 +244,8 @@ describe("work map page states", () => {
     expect(html).toContain('data-testid="work-map-list"');
     expect(html).toContain('role="tree"');
     expect(html).toContain('data-code="WAITING_STEP_UP" title="WAITING_STEP_UP">等待您確認</span>');
-    expect(html).toContain("尚未設定 Remote 主控台");
-    expect(html).toContain("在 Remote 主控台決策");
+    expect(html).toContain("等待您用安全金鑰做出決定");
+    expect(html).toContain("決定這個結果");
     expect(html).not.toContain("ACCEPTED");
     expect(html).not.toContain("已接受");
   });

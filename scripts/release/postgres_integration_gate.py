@@ -40,7 +40,7 @@ PROOF = "pados_ci_rc2_proof"
 MIGRATION = "pados_fc_migration_ci"   # migration suites require a pados_fc_migration_* database
 DATABASES = (OPS, D4, RESIDUAL, PROOF, MIGRATION)
 # Minimum passing tests per suite (the RC2 acceptance counts), so a silently shrunken suite fails the gate.
-MIN_TESTS = {"d1-binding": 316, "d4-handoff": 195, "residual": 25, "proof-lane": 66, "p6-11": 7, "migration": 49}
+MIN_TESTS = {"d1-binding": 323, "d4-handoff": 248, "residual": 25, "proof-lane": 71, "p6-11": 7, "migration": 56}
 # The pytest paths of each suite. The runtime lane registry repeats them (``suite_paths``) and the lane reader
 # checks every suite report against them, so one suite's report cannot stand in for another's.
 SUITE_PATHS: dict[str, tuple[str, ...]] = {
@@ -80,6 +80,10 @@ SUITE_PATHS: dict[str, tuple[str, ...]] = {
                    "tests/integration/test_project_knowledge_isolation_postgres.py",
                    "tests/integration/test_device_live_postgres.py",
                    "tests/integration/test_device_permission_postgres.py",
+                   "tests/integration/test_project_library_postgres.py",
+                   "tests/integration/test_library_command_postgres.py",
+                   "tests/integration/test_library_safety_postgres.py",
+                   "tests/integration/test_library_read_again_postgres.py",
                    "tests/integration/test_schedules_postgres.py"),
     # The residual database also carries the OP-001 trace continuity suite (API -> TaskLoop -> job -> receipt).
     "residual": ("tests/integration/test_residual_plan_amendment_postgres.py",
@@ -94,7 +98,8 @@ SUITE_PATHS: dict[str, tuple[str, ...]] = {
                    "tests/integration/test_accepted_result_memory_postgres.py",
                    "tests/integration/test_remote_live_tasks_postgres.py",
                    "tests/integration/test_remote_level_gate_postgres.py",
-                   "tests/integration/test_remote_stop_postgres.py"),
+                   "tests/integration/test_remote_stop_postgres.py",
+                   "tests/integration/test_local_result_acceptance_postgres.py"),
     "p6-11": ("tests/integration/test_p6_11_controller_postgres.py", "tests/integration/test_p6_11_gap_postgres.py",
               "tests/integration/test_p6_11_human_gate_postgres.py", "tests/integration/test_p6_11_outcome_postgres.py"),
     "migration": ("tests/integration/test_mcp_postgres.py",
@@ -108,6 +113,7 @@ SUITE_PATHS: dict[str, tuple[str, ...]] = {
                   "tests/integration/test_backup_restore_postgres.py",
                   "tests/integration/test_chat_pictures_storage_postgres.py",
                   "tests/integration/test_knowledge_migration_0021.py",
+                  "tests/integration/test_library_migration.py",
                   "tests/integration/test_identity_audit_postgres.py",
                   "tests/integration/test_storage_usage_postgres.py",
                   "tests/integration/test_runtime_plane_migration_0022.py",

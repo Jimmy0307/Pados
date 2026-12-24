@@ -8,7 +8,8 @@ import { OperatorOnly, useAction } from "./knowledge-action";
 import { classifyDocument, getDocument, listDocuments, previewRemoval, reindex, removeDocument, saveMetadata, type KnowledgeAccess, type KnowledgeDocument, type KnowledgeStatus, type RemovalPreview, type Version } from "./knowledge-api";
 import { ImportForm, LevelSelect } from "./knowledge-import";
 import { allowedLevels, isLower, labelled, parseTags, warningText } from "./knowledge-view";
-import { LocalOriginal } from "./local-original";
+import { setReview } from "./knowledge-library-api";
+import { KeptOriginal, LocalOriginal } from "./local-original";
 import { useLoad } from "./product-load";
 import { Chip, Empty, Failed, Loading, Section } from "./product-ui";
 import { formatBytes } from "./resources";
@@ -21,18 +22,26 @@ export function KnowledgeDocuments({ access, status, changes, onChanged, documen
   const [offset, setOffset] = useState(0);
   const [open, setOpened] = useState<string | null>(document);
   const setOpen = (id: string | null): void => { setOpened(id); onDocument?.(id); };
-  const list = useLoad(() => listDocuments(access.auth, access.project, archived, offset), [access.auth, access.project, archived, offset, changes], access.onSessionLost);
+  const [words, setWords] = useState("");
+  const [title, setTitle] = useState("");
+  const [reviewDue, setReviewDue] = useState(false);
+  const list = useLoad(() => listDocuments(access.auth, access.project, archived, offset, 50, undefined, { title, reviewDue }), [access.auth, access.project, archived, offset, title, reviewDue, changes], access.onSessionLost);
+  const filter = (change: () => void): void => { change(); setOffset(0); setOpen(null); };
   const { documents = [], total = 0, limit = 50 } = list.data ?? {};
   return <Section title={t("knowledge.documents")} testId="knowledge-documents">
-    <label className="knowledge-check"><input type="checkbox" checked={archived} onChange={(event) => { setArchived(event.target.checked); setOffset(0); setOpen(null); }} /> {t("knowledge.documents.archived")}</label>
+    <form className="ops-filters" role="search" aria-label={t("library.find")} onSubmit={(event) => { event.preventDefault(); filter(() => setTitle(words.trim())); }}>
+      <label>{t("library.find.title")}<input className="control-input" type="search" name="document-title" maxLength={200} value={words} onChange={(event) => { setWords(event.target.value); if (!event.target.value && title) filter(() => setTitle("")); }} /></label>
+      <button className="control-button" type="submit">{t("library.find")}</button></form>
+    <label className="knowledge-check"><input type="checkbox" checked={reviewDue} onChange={(event) => filter(() => setReviewDue(event.target.checked))} /> {t("library.review.due")}</label>
+    <label className="knowledge-check"><input type="checkbox" checked={archived} onChange={(event) => filter(() => setArchived(event.target.checked))} /> {t("knowledge.documents.archived")}</label>
     {list.loading && !list.data && <Loading />}
     {Boolean(list.error) && <Failed error={list.error} onRetry={list.reload} />}
-    {list.data && !documents.length && <Empty messageKey="knowledge.documents.none" />}
+    {list.data && !documents.length && <Empty messageKey={title || reviewDue ? "library.find.none" : "knowledge.documents.none"} />}
     <ul className="knowledge-list">{documents.map((item) => <li key={item.id} className="knowledge-document">
       <button className="knowledge-title" type="button" aria-expanded={open === item.id} onClick={() => setOpen(open === item.id ? null : item.id)}>
         <strong>{item.title}</strong>
         <small>{item.latest_version ? `${item.latest_version.format} · ${t("knowledge.version.count", { count: item.version_count })} · ` : ""}{formatDate(item.updated_at)}</small></button>
-      <span><Chip value={item.classification} />{item.tags.map((tag) => <span className="product-badge" key={tag}>{tag}</span>)}</span>
+      <span><Chip value={item.classification} />{item.tags.map((tag) => <span className="product-badge" key={tag}>{tag}</span>)}{item.review_on && <span className="product-badge">{t("library.review.on", { day: item.review_on })}</span>}</span>
       {open === item.id && <DocumentDetail access={access} status={status} id={item.id} changes={changes} onChanged={onChanged} onRemoved={() => { setOpen(null); onChanged(); }} />}
     </li>)}</ul>
     {total > limit && <div className="product-actions">
@@ -53,17 +62,18 @@ function DocumentDetail({ access, status, id, changes, onChanged, onRemoved }: D
   const document = detail.data.document;
   return <div className="knowledge-detail">
     <h3>{t("knowledge.versions")}</h3>
-    <ul className="knowledge-list">{(document.versions ?? []).map((version) => <VersionRow key={version.id} version={version} />)}</ul>
+    <ul className="knowledge-list">{(document.versions ?? []).map((version) => <VersionRow key={version.id} access={access} document={id} version={version} />)}</ul>
     <details><summary>{t("knowledge.version.new")}</summary><ImportForm access={access} status={status} documentId={id} onStarted={onChanged} /></details>
     <button className="control-button" type="button" disabled={action.busy} onClick={() => action.run(() => reindex(access.auth, access.project, id), onChanged)}>{t("knowledge.reindex.document")}</button>
     {Boolean(action.error) && <Failed error={action.error} />}
     <MetadataForm key={document.updated_at} access={access} document={document} onSaved={onChanged} />
+    <ReviewForm key={document.review_on ?? "none"} access={access} document={document} onSaved={onChanged} />
     <LevelForm key={document.classification} access={access} status={status} document={document} onSaved={onChanged} />
     <Removal access={access} document={document} onRemoved={onRemoved} />
   </div>;
 }
 
-function VersionRow({ version }: { version: Version }): ReactElement {
+function VersionRow({ access, document, version }: { access: KnowledgeAccess; document: string; version: Version }): ReactElement {
   const t = useT();
   return <li data-testid="knowledge-version"><div>
     <strong>{t("knowledge.version.number", { number: version.ordinal })} · {version.file_name}</strong>
@@ -71,7 +81,8 @@ function VersionRow({ version }: { version: Version }): ReactElement {
     <small>{version.text_status === "READY" ? t("knowledge.version.index", { units: version.units, embedded: version.embedded_chunks, chunks: version.chunks }) : t("knowledge.version.noText")}</small>
     <small>{t("knowledge.version.parser", { parser: version.parser_version })} · {labelled("knowledge.scan", version.malware_scan, t)}</small>
     {version.content_hash && <small>{t("knowledge.hash")} <code>{version.content_hash}</code></small>}
-    {version.content_hash && <LocalOriginal contentHash={version.content_hash} />}
+    {version.original_kept ? <KeptOriginal access={access} document={document} version={version.ordinal} name={version.file_name} />
+      : version.content_hash && <LocalOriginal contentHash={version.content_hash} />}
     {version.warnings.map((warning) => <small key={warning}>{warningText(warning, t)}</small>)}
   </div></li>;
 }
@@ -91,6 +102,20 @@ function MetadataForm({ access, document, onSaved }: { access: KnowledgeAccess; 
     <label>{t("knowledge.metadata.notes")}<textarea className="control-input" rows={3} maxLength={10000} value={notes} onChange={(event) => setNotes(event.target.value)} /></label>
     <div className="product-actions"><button className="control-button" type="submit" disabled={action.busy}>{t("knowledge.metadata.save")}</button>
       <button className="control-button" type="button" disabled={action.busy} onClick={() => save(!archived)}>{t(archived ? "knowledge.unarchive" : "knowledge.archive")}</button></div>
+    {Boolean(action.error) && <Failed error={action.error} />}
+  </form>;
+}
+
+function ReviewForm({ access, document, onSaved }: { access: KnowledgeAccess; document: KnowledgeDocument; onSaved: () => void }): ReactElement {
+  const t = useT();
+  const action = useAction(access.onSessionLost);
+  const [day, setDay] = useState(document.review_on ?? "");
+  const save = (value: string | null): void => action.run(() => setReview(access.auth, access.project, document.id, value), onSaved);
+  return <form className="control-form" aria-label={t("library.review")} onSubmit={(event) => { event.preventDefault(); save(day || null); }}>
+    <label>{t("library.review")}<input className="control-input" type="date" value={day} onChange={(event) => setDay(event.target.value)} /></label>
+    <p className="control-muted">{t("library.review.help")}</p>
+    <div className="product-actions"><button className="control-button" type="submit" disabled={action.busy || day === (document.review_on ?? "")}>{t("library.review.save")}</button>
+      {document.review_on && <button className="control-button" type="button" disabled={action.busy} onClick={() => save(null)}>{t("library.review.clear")}</button>}</div>
     {Boolean(action.error) && <Failed error={action.error} />}
   </form>;
 }

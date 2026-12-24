@@ -16,6 +16,10 @@ def checklist(values: Mapping[str, str]) -> list[dict[str, str]]:
                                    f"{values.get(PASSWORD_REF_KEY) or 'the environment'}: set it on this computer.", "pados doctor"),
              ("START", "Start PADOS with the restored data and look at a few projects.", "pados up"),
              ("PAIRING", "Pair each browser and sign in again. Pairings of the old computer do not work here.", "pados device pair"),
+             ("SECURITY_KEYS", "Register your security key again on the page This browser & devices. The keys that accept results "
+                               "stay with the old computer, also Windows Hello.", "pados key list"),
+             ("REMOTE_CONSOLE", "If you used the Remote console: set it up again here, with a new access code.",
+              "pados remote init"),
              ("MODELS", "Connect, measure, register and authorize the models of this computer.", "pados model list"),
              ("DEVICES", "On each other computer that worked for the old one: make a new join code. This refuses the old one, "
                          "which the old computer still has. Stop and start its pados node serve.", "pados node rotate"),

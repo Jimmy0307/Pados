@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// One run (TaskLoop): its state, its evidence, and 提交候選結果 with the decision that only the Remote WebAuthn step-up can
+// One run (TaskLoop): its state, its evidence, and 提交候選結果 with the decision that only a WebAuthn step-up can
 // make. The server steps a started run by itself (pados.step_driver), so this page only looks; it steps the run only when
 // the server says that it does not. A result is shown as accepted only when the backend recorded that decision.
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
@@ -9,16 +9,16 @@ import { isOperatorAuth, type ControlAuth } from "./control-auth";
 import { isSessionLost } from "./identity";
 import { useT } from "./i18n";
 import { useFormatDate } from "./i18n/page-locale";
-import { pageHref } from "./page-links";
 import {
   controlLoop, getLoop, loadEvidence, loopEvents, projectWork, stepLoop, submitCandidate,
   type Candidate, type Evidence, type Loop, type LoopDriver,
 } from "./product-api";
-import { candidateState, isDraftRun, isKindRun, isModelAnswer, isStopped, loopPhase, parseDraft, parseProbeReport, stepUpState } from "./product-flow";
+import { candidateState, isDraftRun, isKindRun, isModelAnswer, isStopped, loopPhase, parseDraft, parseProbeReport } from "./product-flow";
 import { useLoad } from "./product-load";
 import { RunMemories } from "./run-memories";
 import { RunOutputs } from "./run-outputs";
 import { Blocked, Chip, Completed, Disabled, Failed, Loading, Section } from "./product-ui";
+import { ResultDecision } from "./result-decision";
 import { EventName, ServerText, statusText } from "./status-label";
 import { codeText } from "./work-ui";
 
@@ -156,8 +156,7 @@ function ResultPanel({ auth, onSessionLost, loop, projectId, onCheckAgain, onOpe
   const kindRun = isKindRun(work.data?.plans, loop.active_plan_id);
   const drafted = isDraftRun(work.data?.plans, loop.active_plan_id);
   const state = candidateState(row || (submitted ? { verification_status: submitted.verification_status, decision: null } : null));
-  const stepUp = stepUpState(work.data?.step_up);
-  const remote = pageHref("remote", import.meta.env.BASE_URL, { view: "actions" });
+  const requestTitle = work.data?.work_requests.find((request) => request.id === loop.request_id)?.title ?? shortId(loop.id);
   if (!work.data) return work.error ? <Failed error={work.error} onRetry={work.reload} /> : <Loading />;
   const memories = <RunMemories auth={auth} onSessionLost={onSessionLost} loopId={loop.id} version={state} />;
   if (drafted) return <><Section title={t("work.draft.next")} testId="work-draft">
@@ -188,11 +187,9 @@ function ResultPanel({ auth, onSessionLost, loop, projectId, onCheckAgain, onOpe
       <p><Chip value="WAITING_APPROVAL" /> <strong>{t("work.candidate.waiting")}</strong></p>
       <p>{t("work.candidate.verified", { status: statusText(t, row?.verification_status || submitted?.verification_status) })} · {t("work.candidate.approval")} <Chip value={row?.approval_status || "PENDING"} /></p>
       <p className="control-muted">{t("work.candidate.waitingHelp")}</p>
-      {stepUp === "remote_not_configured" && <Blocked message={t("work.stepup.notConfigured")} next={t("work.stepup.notConfiguredNext")} />}
-      {stepUp === "no_presence_device" && <Blocked message={t("work.stepup.noDevice")} next={t("work.stepup.noDeviceNext")} />}
-      {stepUp === "ready" && <p>{t("work.stepup.ready")}</p>}
-      <div className="product-actions"><a className="control-button" href={remote}>{t("work.candidate.open")}</a>
-        <button className="control-button" type="button" onClick={work.reload}>{t("work.candidate.refresh")}</button></div>
+      {row?.candidate_id && row.candidate_digest ? <ResultDecision auth={auth} onSessionLost={onSessionLost} onDone={work.reload}
+        result={{ id: row.candidate_id, digest: row.candidate_digest, title: requestTitle }} /> : <Loading />}
+      <div className="product-actions"><button className="control-button" type="button" onClick={work.reload}>{t("work.candidate.refresh")}</button></div>
     </div>}
     {work.data && <details className="product-audit"><summary>{t("work.audit")}</summary>
       <ul className="product-log">{work.data.events.slice(0, 30).map((event) => <li key={event.sequence_number}><EventName value={event.event_type} /> <small>{formatDate(event.event_time)}</small></li>)}</ul>

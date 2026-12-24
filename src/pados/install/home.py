@@ -79,10 +79,11 @@ def owner_paths(home: Path) -> dict[str, str]:
              "PADOS_PROVIDERS_SETUP": local / "providers.json", "PADOS_SETTINGS_FILE": local / "settings.json",
              "PADOS_IDENTITY_STORE_DIR": local / "identity", "PADOS_EXTENSIONS_DIR": local / "extensions",
              "PADOS_MODEL_CATALOG": local / "model-catalog.json"}
-    # A configured file must exist, so each of these counts from the moment its command wrote it:
-    # ``pados model authorize`` or ``pados node add``, ``pados machine add``, and the owner's own connectivity file.
-    for setting, name in (("PADOS_COMPUTE_NODES_CONFIG", "compute-nodes.json"),
-                          ("PADOS_MACHINES_CONFIG", "machines.json"), ("PADOS_CONNECTIVITY_CONFIG", "connectivity.json")):
+    # A configured file must exist, so each of these counts from the moment its command wrote it: ``pados model authorize``
+    # or ``pados node add``, ``pados machine add``, the owner's own connectivity file, and ``pados remote init``, without
+    # which the console stays off.
+    for setting, name in (("PADOS_COMPUTE_NODES_CONFIG", "compute-nodes.json"), ("PADOS_MACHINES_CONFIG", "machines.json"),
+                          ("PADOS_CONNECTIVITY_CONFIG", "connectivity.json"), ("PADOS_REMOTE_CONFIG", "remote/remote.json")):
         if (local / name).is_file():
             paths[setting] = local / name
     return {key: str(path) for key, path in paths.items()}

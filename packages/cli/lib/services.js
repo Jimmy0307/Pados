@@ -11,6 +11,7 @@ const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { PadosError } = require('./errors');
 const { layout } = require('./home');
+const { pageUrl } = require('./config');
 const { childEnv, pythonArgs, workingDirectory } = require('./runtime');
 
 function readState(home) {
@@ -68,6 +69,14 @@ function portIsFree(host, port) {
       server.close(() => resolve(true));
     });
   });
+}
+
+// The address for a person: a security key works only under the name localhost, and that name is given only while the
+// running server itself holds it (it records that at its start).
+function personUrl(home, state) {
+  let recorded = '';
+  try { recorded = fs.readFileSync(path.join(layout(home).state, 'api.localhost'), 'utf8').trim(); } catch { recorded = ''; }
+  return recorded === `${state.instance_id} ours` ? pageUrl(state.endpoint) : `${state.endpoint}/ui/operator.html`;
 }
 
 function getJson(url, timeoutMs = 3000) {
@@ -207,6 +216,6 @@ async function stopApi(home, { lookup = commandLineOf } = {}) {
 module.exports = {
   dropOldStartLogs,
   stopProcess,
-  readState, writeState, clearState, commandLineOf, isOwned, portIsFree, getJson, startApi, waitHealthy,
+  readState, writeState, clearState, commandLineOf, isOwned, portIsFree, personUrl, getJson, startApi, waitHealthy,
   stopApi, isAlive, sleep,
 };

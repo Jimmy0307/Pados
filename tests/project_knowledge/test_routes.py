@@ -86,6 +86,13 @@ def test_an_upload_reaches_the_service_as_the_raw_body(client: TestClient, recor
                                                        classification=DataClassification.RESTRICTED)
 
 
+def test_an_upload_names_the_digest_that_was_previewed(client: TestClient, recorder: Recorder) -> None:
+    query = {"file_name": "a.md", "folder": "F", "folder_path": "a.md"}
+    assert client.post(f"{BASE}/imports", params={**query, "sha256": "ab" * 32}, content=b"x").status_code == 202
+    assert recorder.calls[0][1][0].sha256 == "ab" * 32
+    assert client.post(f"{BASE}/imports", params={**query, "sha256": "AB"}, content=b"x").status_code == 422
+
+
 def test_only_the_control_token_may_lower_a_level(client: TestClient, recorder: Recorder) -> None:
     for headers, expected in ((OPERATOR, True), ({}, False)):
         client.post(f"{BASE}/documents/{uuid4()}/classification", json={"classification": "PUBLIC"}, headers=headers)

@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // 待我決定 (Decisions): everything that waits for a person, with its evidence and the one place where it is decided. Only a
-// work approval is decided here (the existing routes); a result needs WebAuthn in the Remote console, a factory request a
+// work approval is decided here (the existing routes); a result with the person's security key, a factory request with a
 // typed confirmation at a terminal, and a proposed project decision is answered on the memory page. This page never offers a shorter way.
 import { useState, type ReactElement } from "react";
 import { authDescription, hasControlAuth } from "./control-auth";
 import { PlanSteps } from "./goal-plan";
 import { useT } from "./i18n";
 import { useFormatDate } from "./i18n/page-locale";
-import { pageHref } from "./page-links";
 import { PhoneQuote } from "./phone-quote";
 import { decide } from "./product-api";
 import { useLoad } from "./product-load";
 import { WhereItStarts } from "./where-it-starts";
 import { Disabled, Empty, Loading, Section } from "./product-ui";
 import { decisionQueue } from "./work-api";
+import { ResultDecision } from "./result-decision";
 import type { DecisionItem, LeftOut, PlanStep } from "./work-types";
 import { ApprovalText } from "./approval-text";
 import { codeText, PageTitle, useAction, WorkFailed, type Access } from "./work-ui";
@@ -46,7 +46,7 @@ export function DecisionsPage(props: DecisionsPageProps): ReactElement {
 const textIn = (item: DecisionItem, key: string): string => { const value = item.evidence[key]; return typeof value === "string" || typeof value === "number" ? String(value) : ""; };
 const rowsIn = <T,>(item: DecisionItem, key: string): T[] => { const value = item.evidence[key]; return Array.isArray(value) ? value as T[] : []; };
 
-function DecisionCard({ item, auth, onSessionLost, onOpenGoal, onReview, onRecovery, onOpenRequest, onOpenMemory, onOpenFactory, onDone, onApproved }: DecisionsPageProps & { item: DecisionItem; onDone: () => void; onApproved: (approved: Approved) => void }): ReactElement {
+function DecisionCard({ item, auth, onSessionLost, onOpenGoal, onReview, onRecovery, onOpenRun, onOpenRequest, onOpenMemory, onOpenFactory, onDone, onApproved }: DecisionsPageProps & { item: DecisionItem; onDone: () => void; onApproved: (approved: Approved) => void }): ReactElement {
   const t = useT();
   const date = useFormatDate();
   const action = useAction(onSessionLost);
@@ -64,11 +64,13 @@ function DecisionCard({ item, auth, onSessionLost, onOpenGoal, onReview, onRecov
     <p className="control-muted">{t(`decisions.where.${item.where}`)}</p>
     {Boolean(action.error) && <WorkFailed error={action.error} onRetry={() => { action.clear(); onDone(); }} />}
     {item.where === "TERMINAL" && <ul className="map-plain">{(item.commands ?? []).map((command) => <li key={command}><code className="work-command">{command}</code></li>)}</ul>}
+    {item.where === "SECURITY_KEY" && <ResultDecision auth={auth} onSessionLost={onSessionLost} onDone={onDone}
+      result={{ id: textIn(item, "candidate_id"), digest: textIn(item, "candidate_digest"), title: item.title }} />}
     <div className="product-actions">
       {item.where === "CONTROL_CENTER" && <><button className="control-button product-primary" type="button" disabled={action.busy} onClick={() => settle("approve")}>{t("plan.approve")}</button>
         <button className="control-button" type="button" disabled={action.busy} onClick={() => settle("reject")}>{t("plan.reject")}</button>
         {approvalId && <button className="control-button" type="button" onClick={() => onReview(approvalId)}>{t("decisions.review")}</button>}</>}
-      {item.where === "REMOTE_CONSOLE" && <a className="control-button" href={pageHref("remote", import.meta.env.BASE_URL, { view: "actions" })}>{t("map.openDecision")}</a>}
+      {item.where === "SECURITY_KEY" && projectId && textIn(item, "loop_id") && <button className="control-button" type="button" onClick={() => onOpenRun(projectId, textIn(item, "loop_id"))}>{t("map.openRun")}</button>}
       {item.where === "MEMORY_PAGE" && projectId && item.memory_id && <button className="control-button product-primary" type="button" onClick={() => onOpenMemory(projectId, item.memory_id ?? "")}>{t("decisions.answer")}</button>}
       {item.kind === "FACTORY" && textIn(item, "run_id") && <button className="control-button" type="button" onClick={() => onOpenFactory(textIn(item, "run_id"))}>{t("decisions.factoryRun")}</button>}
       {item.where === "RECOVERY" && <button className="control-button product-primary" type="button" onClick={onRecovery}>{t("decisions.recovery")}</button>}
@@ -84,7 +86,7 @@ function DecisionEvidence({ item }: { item: DecisionItem }): ReactElement | null
   if (item.kind === "PLAN") return <><PlanSteps steps={rowsIn<PlanStep>(item, "steps")} leftOut={rowsIn<LeftOut>(item, "left_out")} /><ApprovalText text={textIn(item, "summary")} /><Request text={textIn(item, "request_text")} /></>;
   if (item.kind === "APPROVAL") return <><ScheduleNote item={item} /><ApprovalText text={textIn(item, "summary")} /><Request text={textIn(item, "request_text")} /></>;
   if (item.kind === "DRAFT") return <><PhoneQuote actor={textIn(item, "written_by")} words={textIn(item, "request_text")} /><DraftTerms item={item} /></>;
-  const facts = ["proposal", "verification_status", "status", "code", "reason", "goal", "task_id", "kind", "problem", "branch", "candidate_id", "candidate_digest", "loop_id", "detail"]
+  const facts = ["proposal", "verification_status", "status", "code", "reason", "goal", "task_id", "kind", "problem", "branch", "candidate_id", "loop_id", "detail"]
     .map((key) => [key, textIn(item, key)] as const).filter(([, value]) => value);
   return <dl className="work-facts">{facts.map(([key, value]) => <div key={key}><dt>{codeText(t, "fact", key)}</dt><dd>{key === "code" ? codeText(t, "cause", value) : value}</dd></div>)}</dl>;
 }

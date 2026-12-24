@@ -71,7 +71,7 @@ terminal failure states.
 Authorization receipts are JSON files under the artifact root (`authorizations/`).
 
 **The corpus lane** is `PADOS_CORPUS_DATABASE_NAME` (default `pados_corpus_runtime`).
-- It accepts exactly the corpus revision `PADOS_CORPUS_REVISION` (default `20261223_0021`).
+- It accepts exactly the corpus revision `PADOS_CORPUS_REVISION` (default `20261224_0022_library`).
 - The excluded revision `20260730_0012` is refused on every lane (`config.py`).
 - The operational and corpus databases must be different.
 

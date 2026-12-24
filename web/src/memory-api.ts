@@ -18,7 +18,9 @@ export type MemoryItem = {
   used_by_workers: boolean; source_type: string; origin: { type: string; actor: string | null }; model: string | null; tokens: number;
   replaces_id: string | null; created_at: string; updated_at: string; decision: { id: string; status: string; open: boolean } | null;
 };
-export type MemoryList = { memories: MemoryItem[]; total: number; counts: Partial<Record<MemoryState, number>>; limit: number; offset: number };
+export type MemoryList = { memories: MemoryItem[]; total: number; counts: Partial<Record<MemoryState, number>>; limit: number; offset: number; search?: MemorySearch };
+/** How memories are searched: ``reason`` says why only words are used; ``indexed`` of ``total`` texts were read by the model. */
+export type MemorySearch = { mode: "HYBRID" | "KEYWORD"; reason: string | null; indexed: number; total: number };
 export type ReplacedMemory = { id: string; title: string; text: string; state: MemoryState; version: number };
 export type MemoryEvent = { version: number; state: MemoryState; actor_type: string | null; actor_id: string | null; gate: string | null; reason: string | null; replaced_by: string | null; created_at: string };
 export type MemoryEvidence = { source: string; source_hash: string | null; evidence: string | null; status: string; result: string | null; run: string | null; contract: string | null; provider: string | null };
@@ -36,6 +38,7 @@ export function listMemories(auth: ControlAuth, projectId: string, filter: Memor
   for (const key of ["q", "state", "freshness"] as const) if (filter[key]) query.set(key, filter[key]);
   return controlRequest(`${base(projectId)}?${query.toString()}`, auth, {}, f);
 }
+export const indexMemories = (auth: ControlAuth, projectId: string, f?: Fetcher): Promise<{ search: MemorySearch }> => send(auth, `${base(projectId)}/index`, {}, f);
 export const readMemory = (auth: ControlAuth, projectId: string, memoryId: string, f?: Fetcher): Promise<MemoryDetail> => controlRequest(`${base(projectId)}/${id(memoryId)}`, auth, {}, f);
 export const resultsWithoutMemory = (auth: ControlAuth, projectId: string, f?: Fetcher): Promise<{ results: AcceptedResult[] }> => controlRequest(`${base(projectId)}/results`, auth, {}, f);
 export const proposeResult = (auth: ControlAuth, projectId: string, candidateId: string, f?: Fetcher): Promise<{ memory_id: string }> => send(auth, `${base(projectId)}/results/${id(candidateId)}/propose`, {}, f);
@@ -56,7 +59,7 @@ export type VaultEdit = {
   path: string; sha256: string; title: string; target: string; status: string; reason: string; replaces: string | null;
   changes: { name: string; before: string; after: string }[];
 };
-export type VaultExport = { folder: string; written: number; unchanged: number; removed: number; skipped: { path: string; reason: string }[]; left_out: Record<string, number> };
+export type VaultExport = { folder: string; written: number; unchanged: number; removed: number; skipped: { path: string; reason: string }[]; left_out: Record<string, number>; map?: string };
 export type VaultProposal = { path: string; target: string; id: string | null; status: string };
 
 export const vaultStatus = (auth: ControlAuth, projectId: string, f?: Fetcher): Promise<{ vault: VaultStatus }> => controlRequest(vault(projectId), auth, {}, f);

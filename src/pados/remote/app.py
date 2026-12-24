@@ -18,6 +18,9 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from pados import __version__
+from pados.acceptance_keys.actors import ActorsWithKeys, shared_name
+from pados.acceptance_keys.registry import KeyRegistry
+from pados.acceptance_keys.service import KeyService
 from pados.config import Settings, get_settings, lane_settings
 from pados.enterprise.classification import DataClassification, parse_classification
 from pados.product_loop.state import P6_19BStateGateway
@@ -92,7 +95,8 @@ def build_remote_components(
             return None
 
     service = RemoteOperationsService(
-        registry=config.registry,
+        registry=ActorsWithKeys(config.registry, KeyRegistry.at(settings.identity_store_dir),
+                                shared_name(config.presence_rp_id)),
         reconstructor=RemoteContextReconstructor(
             semantic_source=semantic, workspace_resolver=workspace
         ),
@@ -131,6 +135,7 @@ def mount_remote(app: FastAPI, settings: Settings) -> bool:
     register_remote_routes(
         app, settings, service=service, deployment=deployment, nodes=lambda projects: _nodes(settings, projects),
         connectivity=connectivity, allowed_origins=config.allowed_origins, audit=identity.audit,
+        keys=KeyService(KeyRegistry(identity.store, clock=identity.clock), identity.audit),
     )
     return True
 

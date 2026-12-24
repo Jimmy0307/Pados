@@ -121,9 +121,12 @@ _SESSION_READS: Final[tuple[str, ...]] = (
     "/control/projects/{project_id}/knowledge/documents/{document_id}",
     "/control/projects/{project_id}/knowledge/documents/{document_id}/removal-preview",
     "/control/projects/{project_id}/knowledge/documents/{document_id}/units/{number}",
+    "/control/projects/{project_id}/knowledge/documents/{document_id}/versions/{version}/original",  # a kept file, as a download
     "/control/projects/{project_id}/knowledge/evidence/{evidence_id}",
     "/control/projects/{project_id}/knowledge/jobs",
     "/control/projects/{project_id}/knowledge/jobs/{job_id}",
+    "/control/projects/{project_id}/knowledge/originals",  # whether files are kept, and how much
+    "/control/projects/{project_id}/knowledge/versions/cleanup",  # GET is the preview; the POST that deletes is denied below
     "/control/projects/{project_id}/knowledge/relationships",
     "/control/projects/{project_id}/export",  # the person's own text and dates; no id, state or result
     "/control/projects/{project_id}/export/tasks-csv",
@@ -219,6 +222,9 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/projects",  # bounded: a folder under the approved workspace root, no path or id typed
     "/control/projects/{project_id}/documents",  # .md only, inside the project root, no silent overwrite
     "/control/projects/{project_id}/knowledge/documents/{document_id}/metadata",  # title, tags, notes, archive; never the level
+    "/control/projects/{project_id}/knowledge/documents/{document_id}/review",  # a date to look at it again
+    "/control/projects/{project_id}/knowledge/folder/links",  # connects a renamed file to its own document
+    "/control/projects/{project_id}/knowledge/folder/plan",  # compares digests, writes nothing
     "/control/projects/{project_id}/knowledge/imports",  # adds the person's own file, bounded and contained
     "/control/projects/{project_id}/knowledge/jobs/{job_id}/cancel",
     "/control/projects/{project_id}/knowledge/jobs/{job_id}/retry",
@@ -249,6 +255,7 @@ _SESSION_WRITES: Final[tuple[str, ...]] = (
     "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/report",
     "/control/projects/{project_id}/goals/{goal_id}/tasks/{task_id}/restore",
     # Memory: a browser proposes and declines. What workers are given changes with the control token only (denied below).
+    "/control/projects/{project_id}/memory/index",  # fills missing search vectors only
     "/control/projects/{project_id}/memory/check",  # compares sources; can only mark a memory STALE
     "/control/projects/{project_id}/memory/decisions",  # a PROPOSED decision
     "/control/projects/{project_id}/memory/notes",  # a CANDIDATE
@@ -312,6 +319,13 @@ SESSION_DENIED: Final[Mapping[RouteKey, str]] = MappingProxyType({
         "can lower a document's level, which widens who and what may read it",
     ("POST", "/control/projects/{project_id}/knowledge/documents/{document_id}/remove"):
         "deletion: ends the project's hold on a document and purges content no project uses",
+    ("POST", "/control/projects/{project_id}/knowledge/originals"):
+        "decides whether whole original files of this project are stored on the server",
+    ("POST", "/control/projects/{project_id}/knowledge/originals/delete"): "deletion: removes every kept original file of the project",
+    ("POST", "/control/projects/{project_id}/knowledge/versions/cleanup"): "deletion: removes old versions of documents with their text",
+    ("POST", "/control/projects/{project_id}/knowledge/unlinked/{document_id}/link"):
+        "brings a document that no project held into this project, at a level the person chooses",
+    ("GET", "/control/knowledge/unlinked"): "lists documents outside every project; a session belongs to its project's pages",
     ("POST", "/control/projects/{project_id}/knowledge/relationships/{relationship_id}/delete"):
         "deletion: removes a recorded relationship together with its author and evidence",
     ("PUT", "/control/settings/{key}"): "changes how PADOS runs: it can lengthen how long an approval or a session is "

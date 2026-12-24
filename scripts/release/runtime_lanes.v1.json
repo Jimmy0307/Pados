@@ -201,12 +201,12 @@
           "migration"
         ],
         "min_passed": {
-          "d1-binding": 316,
-          "d4-handoff": 195,
+          "d1-binding": 323,
+          "d4-handoff": 248,
           "residual": 25,
-          "proof-lane": 66,
+          "proof-lane": 71,
           "p6-11": 7,
-          "migration": 49
+          "migration": 56
         },
         "suite_paths": {
           "d1-binding": [
@@ -246,6 +246,10 @@
             "tests/integration/test_project_knowledge_isolation_postgres.py",
             "tests/integration/test_device_live_postgres.py",
             "tests/integration/test_device_permission_postgres.py",
+            "tests/integration/test_project_library_postgres.py",
+            "tests/integration/test_library_command_postgres.py",
+            "tests/integration/test_library_safety_postgres.py",
+            "tests/integration/test_library_read_again_postgres.py",
             "tests/integration/test_schedules_postgres.py"
           ],
           "residual": [
@@ -263,7 +267,8 @@
             "tests/integration/test_accepted_result_memory_postgres.py",
             "tests/integration/test_remote_live_tasks_postgres.py",
             "tests/integration/test_remote_level_gate_postgres.py",
-            "tests/integration/test_remote_stop_postgres.py"
+            "tests/integration/test_remote_stop_postgres.py",
+            "tests/integration/test_local_result_acceptance_postgres.py"
           ],
           "p6-11": [
             "tests/integration/test_p6_11_controller_postgres.py",
@@ -283,6 +288,7 @@
             "tests/integration/test_backup_restore_postgres.py",
             "tests/integration/test_chat_pictures_storage_postgres.py",
             "tests/integration/test_knowledge_migration_0021.py",
+            "tests/integration/test_library_migration.py",
             "tests/integration/test_identity_audit_postgres.py",
             "tests/integration/test_storage_usage_postgres.py",
             "tests/integration/test_runtime_plane_migration_0022.py",
