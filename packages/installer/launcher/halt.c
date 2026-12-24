@@ -212,6 +212,23 @@ static BOOL lock_commands(const Family *family, HANDLE *lock) {
     }
 }
 
+/* state\\data-work.lock (src/pados/install/data_work.py): a backup or a migration that the pages or another program started has only this
+ * one. The first byte is locked as Python's msvcrt.locking does it. */
+static BOOL lock_data(const Family *family, HANDLE *lock) {
+    wchar_t path[MAX_PATH];
+    *lock = INVALID_HANDLE_VALUE;
+    if (!*family->home || FAILED(StringCchPrintfW(path, MAX_PATH, L"%sstate\\data-work.lock", family->home))) return TRUE;
+    *lock = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
+    if (*lock == INVALID_HANDLE_VALUE) return TRUE; /* no such work was ever done */
+    for (ULONGLONG end = GetTickCount64() + BUSY_SECONDS * 1000; !LockFile(*lock, 0, 0, 1, 0); Sleep(250))
+        if (GetTickCount64() > end) return FALSE;
+    return TRUE;
+}
+
+static void give_back(HANDLE lock) {
+    if (lock != INVALID_HANDLE_VALUE) CloseHandle(lock);
+}
+
 static Halt halt_family(Family *family) {
     if (!look(family)) return HALT_LEFT;
     ask_server(family);
@@ -224,16 +241,16 @@ static Halt halt_family(Family *family) {
 
 Halt halt_program(const wchar_t *root, wchar_t *left) {
     static Family family;
-    HANDLE lock;
+    HANDLE commands, data = INVALID_HANDLE_VALUE;
     *left = 0;
     family.left = left;
     if (!as_folder(root, family.root)) return HALT_LEFT;
     if (!find_home(root, family.home)) family.home[0] = 0;
     device_folder(family.root, family.root_device);
     device_folder(family.home, family.home_device);
-    if (!lock_commands(&family, &lock)) return HALT_BUSY;
-    Halt result = halt_family(&family);
+    Halt result = lock_commands(&family, &commands) && lock_data(&family, &data) ? halt_family(&family) : HALT_BUSY;
     let_go(&family);
-    if (lock != INVALID_HANDLE_VALUE) CloseHandle(lock);
+    give_back(data);
+    give_back(commands);
     return result;
 }

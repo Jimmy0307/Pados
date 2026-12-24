@@ -7,6 +7,7 @@ import contextlib
 import os
 import re
 import shutil
+import stat
 import subprocess
 import threading
 import time
@@ -99,6 +100,19 @@ def test_a_lock_that_somebody_still_looks_at_is_no_other_setup(one: Installation
     assert one.install("2.0.0") == 0, one.reason()
     waiting.join()
     assert not (one.program / "setup.lock").exists()
+
+
+@pytest.mark.parametrize("name", ["setup.switch", "setup.lock"])
+def test_a_lock_that_is_no_file_is_named_and_is_no_other_setup(one: Installation, name: str) -> None:
+    (one.program / name).mkdir()
+    started = time.monotonic()
+    assert one.install("2.0.0") == 2 and name in one.reason() and time.monotonic() - started < 60
+    assert one.uninstall() == 2 and name in one.reason() and one.versions() == {"1.0.0"}
+    (one.program / name).rmdir()
+    for lock in ("setup.switch", "setup.lock"):  # left by a computer that was switched off
+        (one.program / lock).touch()
+        (one.program / lock).chmod(stat.S_IREAD)
+    assert one.install("2.0.0") == 0 and one.versions() == {"2.0.0"}, one.reason()
 
 
 def test_the_foreign_file_is_named(made: Installation) -> None:

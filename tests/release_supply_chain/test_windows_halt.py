@@ -187,6 +187,26 @@ def test_an_update_or_backup_at_work_is_not_ended(program: Path, tmp_path: Path)
         running.wait()
 
 
+def test_a_backup_that_the_pages_started_is_not_ended(program: Path, tmp_path: Path) -> None:
+    """It holds only the lock of the data; the lock of the commands is free."""
+    from pados.install import data_work
+
+    home = tmp_path / "資料 home"
+    _takes(home)
+    running = _hanging(program / "node" / "node.exe")
+    try:
+        (program / "LICENSE").write_text("changed", encoding="ascii")
+        with data_work.changing(home):
+            done = made.run(program / "pados-run.exe", "stop", "--json", seconds=90)
+            assert (done.returncode, json.loads(done.stdout)["code"]) == (4, "PADOS_BUSY") and running.poll() is None
+        assert made.run(program / "pados-run.exe", "stop").returncode == 40 and running.poll() is not None
+        with data_work.changing(home, wait=0.0):  # and it was given back
+            pass
+    finally:
+        running.kill()
+        running.wait()
+
+
 def test_no_command_begins_while_a_damaged_program_is_stopped(program: Path, tmp_path: Path) -> None:
     from pados.install.lifecycle_lock import _take
 

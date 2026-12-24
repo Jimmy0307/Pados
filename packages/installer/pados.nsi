@@ -63,6 +63,7 @@ Var Leftovers
 Var Reason
 Var GuardSaid
 Var HomeKnown
+Var Held
 
 !define MUI_ICON "${ICON}"
 !define MUI_UNICON "${ICON}"
@@ -218,7 +219,7 @@ Function RefuseSecond
   ${If} ${FileExists} "$INSTDIR\setup.lock"
     Call LockFolder
     ${If} $Lock = -1
-      !insertmacro Refuse "$(TextSecond)"
+      !insertmacro RefuseLock
     ${EndIf}
     Call UnlockFolder
   ${EndIf}
@@ -474,7 +475,7 @@ Section "PADOS"
   CreateDirectory "$INSTDIR"
   Call LockFolder
   ${If} $Lock = -1
-    !insertmacro Refuse "$(TextSecond)"
+    !insertmacro RefuseLock
   ${EndIf}
   Call FinishInterrupted
   Call StopRunning
@@ -608,7 +609,7 @@ FunctionEnd
 Section "Uninstall"
   Call un.LockFolder
   ${If} $Lock = -1
-    !insertmacro Refuse "$(TextSecond)"
+    !insertmacro RefuseLock
   ${EndIf}
   DetailPrint "$(TextStopping)"
   ClearErrors

@@ -68,6 +68,13 @@ FunctionEnd
   Quit
 !macroend
 
+!macro RefuseLock
+  ${If} $Held != ""
+    !insertmacro Refuse "$(TextHeld)"
+  ${EndIf}
+  !insertmacro Refuse "$(TextSecond)"
+!macroend
+
 !macro Common UN
 ; Without a window (/S) this is the only place that says why: %TEMP%\PADOS-setup.log
 Function ${UN}WriteReason
@@ -205,8 +212,12 @@ FunctionEnd
 
 ; Two programs must not change the same folder. The file is open for this process alone and goes away with it, also when the
 ; process is killed. The child of a killed setup can still move folders; it has setup.switch open (launcher/locks.c), and nothing starts
-; before it has ended. $Lock = -1 when another one is at work.
+; before it has ended. $Lock = -1 when another one is at work; $Held then names the file when the reason is that file and no other setup.
 Function ${UN}LockFolder
+  StrCpy $Held ""
+  SetFileAttributes "$INSTDIR\setup.lock" NORMAL  ; Windows deletes no read-only file
+  SetFileAttributes "$INSTDIR\setup.switch" NORMAL
+  ClearErrors
   ${For} $R0 1 10  ; a virus scanner can hold the file of a setup that has just ended
     System::Call 'kernel32::CreateFileW(w "$INSTDIR\setup.lock", i 0x40000000, i 0, p 0, i 4, i 0x04000000, p 0) p .r9'
     StrCpy $Lock $9
@@ -216,11 +227,17 @@ Function ${UN}LockFolder
     Sleep 300
   ${Next}
   ${If} $Lock = -1
+    ${If} ${FileExists} "$INSTDIR\setup.lock\*.*"
+      StrCpy $Held "setup.lock"
+    ${EndIf}
     Return
   ${EndIf}
   ${For} $R0 1 60
     ${IfNot} ${FileExists} "$INSTDIR\setup.switch"
       Return
+    ${EndIf}
+    ${If} ${FileExists} "$INSTDIR\setup.switch\*.*"
+      ${ExitFor}  ; a folder: waiting does not change that
     ${EndIf}
     System::Call 'kernel32::CreateFileW(w "$INSTDIR\setup.switch", i 0x40000000, i 0, p 0, i 3, i 0x04200000, p 0) p .r9'
     ${If} $9 != -1
@@ -230,6 +247,7 @@ Function ${UN}LockFolder
   ${Next}
   Call ${UN}UnlockFolder
   StrCpy $Lock -1
+  StrCpy $Held "setup.switch"
 FunctionEnd
 
 Function ${UN}UnlockFolder

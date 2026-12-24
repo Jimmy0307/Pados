@@ -61,6 +61,8 @@ LangString TextBadCopy ${LANG_ENGLISH} "A file did not arrive as it should be, s
 LangString TextBadCopy ${LANG_TRADCHINESE} "有檔案沒有正確寫入，因此沒有做任何更改。如果之前已安裝過，原來的版本仍然存在。$\r$\n$\r$\n檔案：$Damaged$\r$\n$\r$\n請檢查磁碟與防毒軟體，並比對安裝程式的 SHA-256 與公布的值，再重新執行。未完成的檔案在 new-${BUILD} 資料夾，下次會繼續使用，您也可以刪除它。"
 LangString TextSecond ${LANG_ENGLISH} "Another PADOS setup is already working on this folder. Wait until it has finished."
 LangString TextSecond ${LANG_TRADCHINESE} "另一個 PADOS 安裝程式正在處理這個資料夾。請等它完成。"
+LangString TextHeld ${LANG_ENGLISH} "$INSTDIR\$Held cannot be used. An interrupted setup is still finishing, or another program has it open, or it is not a file of PADOS. Nothing was changed.$\r$\n$\r$\nRestart the computer, delete $Held if it is still there, then run this again."
+LangString TextHeld ${LANG_TRADCHINESE} "無法使用 $INSTDIR\$Held。可能是先前中斷的安裝仍在收尾、其他程式正在使用它，或它不是 PADOS 的檔案。沒有做任何更改。$\r$\n$\r$\n請重新啟動電腦，如果 $Held 仍然存在請刪除它，然後再執行一次。"
 LangString TextLongProgram ${LANG_ENGLISH} "The path of the program folder is too long for Windows. It may have ${PROGRAM_MAX} characters at most. Choose a shorter one.$\r$\n$\r$\n$INSTDIR"
 LangString TextLongProgram ${LANG_TRADCHINESE} "程式資料夾的路徑太長，超過 Windows 的限制。最多 ${PROGRAM_MAX} 個字元，請選擇較短的路徑。$\r$\n$\r$\n$INSTDIR"
 LangString TextLongHome ${LANG_ENGLISH} "The path of the data folder is too long for Windows. It may have ${HOME_MAX} characters at most.$\r$\n$\r$\n$R1"

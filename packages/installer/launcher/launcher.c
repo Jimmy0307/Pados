@@ -12,7 +12,7 @@
  *     cli ...                                 the command line (node cli\bin\pados.js); runs as long as it needs
  *   --quiet: no window. --json: the reason as JSON on the standard output.
  *
- * Exit codes: those of the program, or: 40 damaged, 41 could not run or crashed, 42 took too long, 43 a setup is at work,
+ * Exit codes: those of the program, or: 40 damaged, 41 could not run or crashed, 42 took too long, 43 a setup is at work or setup.switch is held,
  * 44 path too long, 45 wrong use, 46 not switched (the version before is whole), 47 half switched, 48 could not stop.
  * stop, delete-data and "cli down" stop PADOS also when a file is damaged (halt.c); the exit code still says damaged. While an update, a
  * backup or a restore is at work they do nothing and answer as an undamaged PADOS does: 4, or 1 for "cli down". Children get no window from Windows for a fault: they inherit the error mode, which
@@ -30,12 +30,15 @@
 
 #define MOST_MEMBERS 512 /* PADOS with its database has about 25 processes */
 #define END_SECONDS 30
+#define MOST_ROUNDS 5
 enum { DAMAGED = 40, NOT_STARTED = 41, TIMED_OUT = 42, SETUP_RUNS = 43, TOO_LONG = 44, USAGE = 45, KEPT_OLD = 46, HALF_DONE = 47, NOT_STOPPED = 48 };
 enum { CLI_FAILED = 1, STEP_FAILED = 4 }; /* what an undamaged PADOS answers when another command is at work */
 #define LINE_MAX_CHARS 32768
 #define LOG_LIMIT (256 * 1024)
 #define HOUR 3600u
 #define UP_EVENT L"PADOS_LAUNCHER_EVENT" /* its name, for pados.install.desktop */
+
+typedef enum { CLEAR = 0, SETUP_WORKS, FOLDERS_HELD } Way;
 
 typedef struct {
     const wchar_t *name;
@@ -149,19 +152,20 @@ static int fail(const Options *options, int exit_code, const char *code, Said te
     return exit_code;
 }
 
-/* Stopping must be possible for a person with a damaged program: else it could be neither repaired nor removed. */
+/* Stopping must be possible also when the program cannot do it: else it could be neither repaired nor removed. 0: nothing runs now. */
+static int stop_without_it(const Options *options, const wchar_t *file) {
+    static wchar_t left[TEXT_MAX];
+    Halt result = halt_program(options->root, left);
+    if (result == HALTED) return 0;
+    if (result == HALT_BUSY) return fail(options, options->cli ? CLI_FAILED : STEP_FAILED, "PADOS_BUSY", SAY_AT_WORK, file, L"");
+    write_log(options, "STILL_RUNNING", left);
+    return fail(options, NOT_STOPPED, "NOT_STOPPED", SAY_NOT_STOPPED, file, *left ? left : L"-");
+}
+
 static int refuse(const Options *options, const Finding *found) {
-    Said problem = SAY_PROBLEM[found->problem], text = SAY_DAMAGED;
-    if (options->down) {
-        static wchar_t left[TEXT_MAX];
-        Halt result = halt_program(options->root, left);
-        if (result == HALT_BUSY) return fail(options, options->cli ? CLI_FAILED : STEP_FAILED, "PADOS_BUSY", SAY_AT_WORK, found->file, L"");
-        if (result == HALT_LEFT) {
-            write_log(options, "STILL_RUNNING", left);
-            return fail(options, NOT_STOPPED, "NOT_STOPPED", SAY_NOT_STOPPED, found->file, *left ? left : L"-");
-        }
-        text = SAY_DAMAGED_STOPPED;
-    }
+    Said problem = SAY_PROBLEM[found->problem], text = options->down ? SAY_DAMAGED_STOPPED : SAY_DAMAGED;
+    int code = options->down ? stop_without_it(options, found->file) : 0;
+    if (code) return code;
     if (found->problem == PATH_TOO_LONG) return fail(options, TOO_LONG, "PATH_TOO_LONG", SAY_LONG, found->file, L"");
     if (found->problem == WINDOWS_PART_MISSING)
         return fail(options, DAMAGED, problem_name(found->problem), SAY_WINDOWS, found->file, L"");
@@ -378,19 +382,47 @@ static BOOL setup_works(const Options *options) {
 
 /* What a killed setup left. The setup does this itself; a person who starts PADOS first gets the version before. The child of the killed
  * setup may still move folders: then this waits for it, and refuses when it takes too long. */
-static BOOL finish_interrupted(const Options *options) {
+static Way finish_interrupted(const Options *options) {
     wchar_t path[MAX_PATH], name[TEXT_MAX];
-    if (options->named_root || (!switch_waits(options->root) && !folders_locked(options->root))) return TRUE;
-    if (FAILED(StringCchPrintfW(path, MAX_PATH, L"%s\\setup.lock", options->root))) return FALSE;
+    if (options->named_root || (!switch_waits(options->root) && !folders_locked(options->root))) return CLEAR;
+    if (FAILED(StringCchPrintfW(path, MAX_PATH, L"%s\\setup.lock", options->root))) return SETUP_WORKS;
     HANDLE folders = lock_folders(options->root);
-    if (folders == INVALID_HANDLE_VALUE) return FALSE;
-    HANDLE lock = CreateFileW(path, GENERIC_WRITE, 0, NULL, OPEN_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (folders == INVALID_HANDLE_VALUE) return setup_works(options) ? SETUP_WORKS : FOLDERS_HELD;
+    HANDLE lock = take_file(path);
     if (lock != INVALID_HANDLE_VALUE) {
         undo_switch(options->root, name); /* the check says whether it is whole */
         CloseHandle(lock);
     }
     CloseHandle(folders);
-    return lock != INVALID_HANDLE_VALUE;
+    return lock != INVALID_HANDLE_VALUE ? CLEAR : SETUP_WORKS;
+}
+
+/* setup.switch is a folder, or somebody else has it open: no start, for the folders may be in motion. Stopping needs no file of them. */
+static int say_held(const Options *options) {
+    int code = options->down ? stop_without_it(options, L"setup.switch") : 0;
+    return code ? code : fail(options, SETUP_RUNS, "SETUP_SWITCH_HELD", options->down ? SAY_HELD_STOPPED : SAY_HELD, L"setup.switch", L"");
+}
+
+static Finding examine(const Options *options) {
+    Finding found = check_program(options->root, options->flush);
+    if (found.problem == SOUND && (found.problem = check_record(options->root)) != SOUND) StringCchCopyW(found.file, TEXT_MAX, L"install.txt");
+    return found;
+}
+
+/* Damage counts only when it is found twice: a setup can have begun during the first look, and can have been ended or undone since.
+ * FALSE: *code is the answer. */
+static BOOL look(const Options *options, Finding *found, int *code) {
+    for (int round = 1;; round++) {
+        Way way = setup_works(options) ? SETUP_WORKS : finish_interrupted(options);
+        if (way == CLEAR) {
+            *found = examine(options);
+            if (found->problem == SOUND || (round > 1 && !setup_works(options) && !switch_waits(options->root)) || options->named_root) return TRUE;
+            if (round < MOST_ROUNDS) continue;
+            way = SETUP_WORKS;
+        }
+        *code = way == FOLDERS_HELD ? say_held(options) : fail(options, SETUP_RUNS, "SETUP_IS_AT_WORK", SAY_BUSY, L"", L"");
+        return FALSE;
+    }
 }
 
 static Switched change(const Options *options, wchar_t *name) {
@@ -419,15 +451,12 @@ static int change_folders(const Options *options) {
 static int launch(void) {
     static Options options;
     static Finding found;
+    int code = 0;
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32); /* before anything loads another DLL */
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
     if (!read_options(&options)) return USAGE;
     if (options.folders) return change_folders(&options);
-    if (setup_works(&options) || !finish_interrupted(&options)) return fail(&options, SETUP_RUNS, "SETUP_IS_AT_WORK", SAY_BUSY, L"", L"");
-    found = check_program(options.root, options.flush);
-    if (found.problem == SOUND && (found.problem = check_record(options.root)) != SOUND) StringCchCopyW(found.file, TEXT_MAX, L"install.txt");
-    if (found.problem != SOUND && setup_works(&options)) /* it began meanwhile */
-        return fail(&options, SETUP_RUNS, "SETUP_IS_AT_WORK", SAY_BUSY, L"", L"");
+    if (!look(&options, &found, &code)) return code;
     if (found.problem != SOUND) return refuse(&options, &found);
     return wcscmp(options.command, L"check") == 0 ? 0 : run(&options);
 }

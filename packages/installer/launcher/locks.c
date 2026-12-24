@@ -14,17 +14,28 @@ static BOOL path_of(wchar_t *path, const wchar_t *root) {
     return SUCCEEDED(StringCchPrintfW(path, MAX_PATH, L"%s\\setup.switch", root));
 }
 
+/* A folder with this name cannot be open as the lock, so nobody moves anything. */
 BOOL folders_locked(const wchar_t *root) {
     wchar_t path[MAX_PATH];
-    return path_of(path, root) && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+    return path_of(path, root) && !(GetFileAttributesW(path) & FILE_ATTRIBUTE_DIRECTORY); /* that bit is set, too, when there is nothing */
+}
+
+/* One try. Opened for this process alone, and gone when it is closed. */
+HANDLE take_file(const wchar_t *path) {
+    DWORD what = GetFileAttributesW(path);
+    if (what != INVALID_FILE_ATTRIBUTES && (what & FILE_ATTRIBUTE_READONLY) && !(what & FILE_ATTRIBUTE_DIRECTORY))
+        SetFileAttributesW(path, FILE_ATTRIBUTE_NORMAL); /* Windows deletes no read-only file */
+    return CreateFileW(path, GENERIC_WRITE | DELETE, 0, NULL, OPEN_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
 }
 
 HANDLE lock_folders(const wchar_t *root) {
     wchar_t path[MAX_PATH];
     if (!path_of(path, root)) return INVALID_HANDLE_VALUE;
     for (ULONGLONG end = GetTickCount64() + LOCK_SECONDS * 1000;; Sleep(PAUSE)) {
-        HANDLE file = CreateFileW(path, GENERIC_WRITE | DELETE, 0, NULL, OPEN_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
-        if (file != INVALID_HANDLE_VALUE || GetTickCount64() > end) return file;
+        HANDLE file = take_file(path);
+        DWORD what = GetFileAttributesW(path);
+        BOOL folder = what != INVALID_FILE_ATTRIBUTES && (what & FILE_ATTRIBUTE_DIRECTORY); /* waiting does not change that */
+        if (file != INVALID_HANDLE_VALUE || folder || GetTickCount64() > end) return file;
     }
 }
 

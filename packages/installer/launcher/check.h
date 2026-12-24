@@ -29,6 +29,7 @@ BOOL switch_waits(const wchar_t *root);               /* was one interrupted? */
 BOOL remove_links(const wchar_t *root, const wchar_t *folder, wchar_t *name);
 /* locks.c: only one process at a time moves folders. INVALID_HANDLE_VALUE: another one still does. */
 HANDLE lock_folders(const wchar_t *root);
+HANDLE take_file(const wchar_t *path); /* the same for one file, without waiting */
 BOOL folders_locked(const wchar_t *root); /* or the computer was switched off meanwhile */
 BOOL caller_lives(void);                  /* is the setup still there that started this program? */
 /* record.c: install.txt. Folders end with a backslash. */

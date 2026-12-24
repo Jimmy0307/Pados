@@ -3,8 +3,10 @@
 Afterwards the version before or the new one is whole, and the start program itself says so."""
 from __future__ import annotations
 
+import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -210,6 +212,74 @@ def test_who_does_not_get_the_folders_changes_nothing(versions: dict[str, Path],
         assert [process.wait(90) for process in [subprocess.Popen(line, env=made.CLEAN) for line in lines]] == [43] * 4
     after = sorted(str(path) for path in root.rglob("*") if path.name not in {"setup.switch", "pados-start.log"})
     assert after == before and "setup.switch" in report.read_text(encoding="utf-16")
+
+
+def test_a_read_only_lock_of_a_computer_that_was_switched_off_is_no_obstacle(versions: dict[str, Path], tmp_path: Path) -> None:
+    root = _prepare(versions, tmp_path / "program", leftovers=False)
+    for name in ("setup.switch", "setup.lock"):
+        (root / name).touch()
+        (root / name).chmod(stat.S_IREAD)
+    (root / "setup.pending").write_text(f"pados-switch 1\n{NEW}\n+node\nend\n", encoding="ascii")
+    started = time.monotonic()
+    assert made.run(root / "pados-run.exe", "check").returncode == 0 and time.monotonic() - started < 20
+    assert not [name for name in ("setup.switch", "setup.lock", "setup.pending") if (root / name).exists()]
+
+
+@pytest.mark.parametrize("pending", [False, True])
+def test_a_folder_in_the_place_of_the_lock_is_named_at_once(versions: dict[str, Path], tmp_path: Path, pending: bool) -> None:
+    """Nobody can have it open as the lock. So nothing is in motion, and only what must move folders is refused."""
+    root, report = _prepare(versions, tmp_path / "program", leftovers=False), tmp_path / "report.txt"
+    (root / "setup.switch").mkdir()
+    if pending:
+        (root / "setup.pending").write_text(f"pados-switch 1\n{NEW}\n+node\nend\n", encoding="ascii")
+    started = time.monotonic()
+    check = made.run(root / "pados-run.exe", "check", "--json")
+    stop = made.run(root / "pados-run.exe", "stop")
+    undo = made.run(versions["1.0.0"] / "pados-run.exe", "--root", str(root), "--report", str(report), "undo")
+    assert time.monotonic() - started < 20 and undo.returncode == 43 and "setup.switch" in report.read_text(encoding="utf-16")
+    if pending:
+        assert check.returncode == 43 and json.loads(check.stdout)["file"] == "setup.switch"
+        assert stop.returncode == 43 and "setup.switch" in stop.stderr.decode("utf-8")
+    else:
+        assert check.returncode == 0 and stop.returncode == 7  # the stand-in for Python answered
+
+
+def test_pados_is_stopped_also_when_somebody_holds_the_lock(versions: dict[str, Path], tmp_path: Path) -> None:
+    root = _prepare(versions, tmp_path / "program", leftovers=False)
+    node = root / "node" / "node.exe"
+    shutil.copyfile(made.WINDOWS / "System32" / "PING.EXE", node)
+    running = subprocess.Popen([str(node), "-n", "200", "127.0.0.1"], stdout=subprocess.DEVNULL)
+    try:
+        with made.module("exclusive_file").held(root / "setup.switch"):
+            done = made.run(root / "pados-run.exe", "stop", seconds=90)
+        said = done.stderr.decode("utf-8")
+        assert done.returncode == 43 and "setup.switch" in said and running.poll() is not None
+    finally:
+        running.kill()
+        running.wait()
+
+
+def test_a_start_that_saw_a_setup_come_and_go_reports_no_damage(versions: dict[str, Path], tmp_path: Path,
+                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    """The setup began when the start already compared the files, and was ended in the middle of its work."""
+    root, builder = _prepare(versions, tmp_path / "program", leftovers=False), made.module("build_launcher")
+    source, place = Path(shutil.copytree(builder.SOURCE, tmp_path / "source")), "    Work *work = argument;\n"
+    code = (source / "check.c").read_text(encoding="utf-8")
+    assert code.count(place) == 1
+    (source / "check.c").write_text(code.replace(place, f"{place}    Sleep(3000);\n"), encoding="utf-8")  # a look takes a while
+    monkeypatch.setattr(builder, "SOURCE", source)
+    slow = builder.build(tmp_path / "door")
+    monkeypatch.setattr(builder, "current", lambda: slow)
+    made.module("build_installer").seal(root)
+    start = subprocess.Popen([str(root / "pados-run.exe"), "check", "--json"], env=made.CLEAN, stdout=subprocess.PIPE)
+    time.sleep(1)
+    assert start.poll() is None
+    (root / "setup.pending").write_text(f"pados-switch 1\n{NEW}\n+postgres\n+package\nend\n", encoding="ascii")
+    for name in ("package", "postgres"):
+        os.replace(root / name, root / f"{name}.old")
+    said = start.communicate(timeout=120)[0]
+    assert start.returncode == 0, said
+    assert not (root / "setup.pending").exists() and (root / "package").is_dir()
 
 
 def test_a_switch_whose_setup_has_ended_does_not_begin(versions: dict[str, Path], tmp_path: Path) -> None:
