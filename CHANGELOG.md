@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Drawings (DXF)
+
+- **Import a DXF drawing** into a project. Its texts, attributes, overridden dimensions and the names of its layers and blocks are found by the
+  search and can be quoted with layer and handle.
+- New kind of work **Report what a DXF drawing says**: version, unit, layers, objects, blocks with quantities, title block, texts, dimensions with the measured
+  value beside the overridden text, extents, CSV files and a simple preview. What was not read is listed. A unit that is not stated is not guessed. No AI.
+- New kind of work **Compare two versions of a DXF drawing**: what was added, removed and changed in layers, texts, dimensions, block counts and
+  types of objects. Shapes and positions are not compared.
+- DWG and STEP are refused with a message that says what to do.
+- **Changed:** a form that asks for documents lets you choose an older version of a chosen document.
+- Not tested with files of a real CAD program. See `docs/packs/drawings/DRAWINGS_CAPABILITY_PACK_V1.md`.
+
 ### The Remote console on the phone
 
 - A task sent from the phone arrives as a **draft** in "Waiting for me". Choose the kind of work and its inputs in the Control Center:

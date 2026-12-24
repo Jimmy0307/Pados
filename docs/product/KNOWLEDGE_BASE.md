@@ -85,6 +85,7 @@ Without it (`KNOWLEDGE_TOOLS_NOT_INSTALLED`), PDF text, Markdown, text, HTML, JS
 | Excel | `.xlsx` | 50 MiB | sheet and cell range |
 | CSV | `.csv` `.tsv` | 20 MiB | cell range |
 | JSON | `.json` | 10 MiB | JSON path |
+| DXF drawing | `.dxf` | 50 MiB | layer and handles |
 | PNG, JPEG, TIFF | `.png` `.jpg` `.jpeg` `.tif` `.tiff` | 25 MiB | page (needs OCR) |
 
 What is read, and what never happens:
@@ -102,6 +103,8 @@ What is read, and what never happens:
   with two sheets of the same name is refused. The text of a slide and its speaker notes are separate passages, so a quotation
   shows which of the two it comes from. Slide numbers, dates and footers are left out; text inside pictures, charts and
   diagrams is not read, and the import says so.
+- **DXF:** texts, attributes, overridden dimensions and the names of layers and blocks, from text and binary DXF. The import says what was not read, such as
+  3D solids and external references, and when the stated code page looks wrong. See `docs/packs/drawings/DRAWINGS_CAPABILITY_PACK_V1.md`.
 - **PDF:** the text layer. A page without text needs OCR. Encrypted files are refused.
 - **What is kept:** the text, not the file. Of Excel files also every cell with its row and column, and of CSV, text and
   Markdown the exact lines, so that a table or an Office file can be made without guessing. When an earlier PADOS imported the
@@ -110,7 +113,7 @@ What is read, and what never happens:
   what yours shows.
 - A file whose content is plainly another format is refused.
 
-Not supported: old Office files (`.doc`, `.ppt`, `.xls`), e-books, archives, audio and video.
+Not supported: DWG and STEP (save the drawing as DXF), old Office files (`.doc`, `.ppt`, `.xls`), e-books, archives, audio and video.
 
 ### Scans and pictures
 
@@ -265,6 +268,8 @@ their staged copy under the artifact root.
 |---|---|
 | `KNOWLEDGE_NOT_CONFIGURED`, `KNOWLEDGE_UNAVAILABLE` | Migrate or start the database |
 | `KNOWLEDGE_FORMAT_UNSUPPORTED`, `KNOWLEDGE_CONTENT_MISMATCH` | Save the file in a supported format, with the right extension |
+| `KNOWLEDGE_DWG_NOT_READ`, `KNOWLEDGE_STEP_NOT_READ` | Save the drawing as DXF in the CAD program and import that file |
+| `KNOWLEDGE_DRAWING_TOO_COMPLEX` | Save the needed part of the drawing as a DXF of its own |
 | `KNOWLEDGE_FILE_TOO_LARGE`, `KNOWLEDGE_EXPANSION_LIMIT` | Split the file |
 | `KNOWLEDGE_FILE_MALFORMED`, `KNOWLEDGE_XML_REFUSED`, `KNOWLEDGE_ENCODING_UNSUPPORTED` | Open it in its program and save it again |
 | `KNOWLEDGE_FILE_CHANGED` | The file is not the one of the preview any more: compare the folder again |

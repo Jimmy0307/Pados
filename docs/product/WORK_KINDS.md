@@ -21,6 +21,8 @@ the web, the routes, the worker or any core file.
 | `TEXT_TO_WORD` | text or one imported document | `document.docx` | tool |
 | `TEXT_TO_SLIDES` | text or one imported document | `slides.pptx` | tool |
 | `TABLE_TO_EXCEL` | a pasted table or one imported document | `table.xlsx` | tool |
+| `DRAWING_REPORT` | one imported DXF drawing; language | `report.md`, `parts.csv`, `texts.csv`, `dimensions.csv`, `result.json`; `preview.svg` when it can be drawn | tool |
+| `DRAWING_COMPARE` | two imported DXF drawings, or two versions of one; language | `comparison.md`, `changes.csv`, `result.json` | tool |
 | `EIGHT_D_REPORT` | facts, one row each; documents (optional); language | `8d-report.md`, `8d-report.json` | tool |
 | `RESEARCH_FIND_PASSAGES` | hypotheses with search terms; documents; language | `passages.md`, `passages.json` | tool |
 | `RESEARCH_EVIDENCE_TABLE` | question; hypotheses; documents; quotes with your judgement | `evidence.md`, `evidence.csv`, `evidence.json` | tool |
@@ -32,6 +34,8 @@ the web, the routes, the worker or any core file.
 **What is not offered, and why**
 
 - **PDF output.** A PDF needs a layout engine and an embedded Chinese font. Save the Word file as PDF in Word or LibreOffice.
+- **DWG and STEP.** Reading them needs a program of another vendor. Save the drawing as DXF. What the drawing report does not read is in
+  `docs/packs/drawings/DRAWINGS_CAPABILITY_PACK_V1.md`.
 - **DANP, Choquet and ROV.** `packs/algorithms` declares their contracts but has no calculation, so there is nothing to run.
 - **The evidence pack of `packs/intelligence`.** It describes one governed run from its ledger and receipts, not documents.
   `QUOTE_REPORT` gives exact quotes from documents with their place and SHA-256, without a model.
@@ -84,6 +88,7 @@ Markdown file. `tables.read_document` and `Passage.source` give exactly these, w
 the names of the sheets and the places. A version that the project imported with an earlier parser (`PARSER_VERSION`) is refused with
 `WORK_DOCUMENT_IMPORT_AGAIN`: importing the same file again adds what is missing, or a new version when the text is read
 differently now.
+Of a drawing the record that its reader made is stored in the same way (`Passage.source` of the first passage).
 A table is never rebuilt from the text. Numbers follow one rule (`pados.work_kinds.cells`), which `number_rule` puts in a report:
 
 | Written | Read as |
