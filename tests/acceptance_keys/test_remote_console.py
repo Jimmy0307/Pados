@@ -2,10 +2,12 @@
 """The Remote console with the same keys: ``pados remote init|serve|status`` and the shared registry."""
 from __future__ import annotations
 
+import errno
 import json
 import secrets
 import socket
 import threading
+from contextlib import suppress
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -65,7 +67,7 @@ def test_the_remote_console_reads_the_shared_keys_at_once(tmp_path: Path) -> Non
     service.confirm(service.waiting(key_id), "tester")
     assert ids(actors) == {item.descriptor()["credential_id"] for item in (by_hand, registered)}
     assert ids(ActorsWithKeys(configured(), service.registry, "console.example")) == set()  # another name, another key
-    service.revoke("owner", key_id, at_terminal=True)
+    service.revoke("owner", key_id)
     assert ids(actors) == {by_hand.descriptor()["credential_id"]}
 
 
@@ -83,7 +85,7 @@ def test_a_key_revoked_here_does_not_come_back_through_the_configuration(tmp_pat
     service, key = key_service(tmp_path / "id"), SoftwareAuthenticator()
     key_id = hold(service, key)
     service.confirm(service.waiting(key_id), "tester")
-    service.revoke("owner", key_id, at_terminal=True)
+    service.revoke("owner", key_id)
     assert ids(ActorsWithKeys(configured(key), service.registry, "localhost")) == set()
 
 
@@ -296,15 +298,77 @@ def test_a_foreign_listener_on_the_ipv6_loopback_is_noticed() -> None:
 
 
 @pytest.mark.skipif(not socket.has_ipv6, reason="no IPv6 on this computer")
-def test_a_server_that_was_started_otherwise_keeps_the_name_from_the_first_look() -> None:
+def test_only_a_server_that_listens_on_the_ipv6_loopback_owns_the_name() -> None:
+    """A program at [::] that starts later gets every localhost connection of a server that has only 127.0.0.1."""
     from pados.acceptance_keys.origins import localhost_is_ours
 
+    with socket.socket() as ours:
+        ours.bind(("127.0.0.1", 0))
+        ours.listen(1)
+        port = ours.getsockname()[1]
+        assert not localhost_is_ours(port)
+        with socket.socket(socket.AF_INET6) as foreign:
+            foreign.bind(("::", port))
+            foreign.listen(1)
+            assert not localhost_is_ours(port)
+
+
+@pytest.mark.skipif(not socket.has_ipv6, reason="no IPv6 on this computer")
+def test_a_later_program_at_every_address_gets_no_localhost_connection() -> None:
+    from pados.install.serve import loopback_sockets
+
     port = free_port()
-    assert localhost_is_ours(port)
-    with socket.socket(socket.AF_INET6) as foreign, pytest.raises(OSError):
-        foreign.bind(("::1", port))
-        foreign.listen(1)
-    assert localhost_is_ours(port)
+    sockets = loopback_sockets("127.0.0.1", port)
+    assert sockets is not None and len(sockets) == 2
+    try:
+        with socket.socket(socket.AF_INET6) as foreign, suppress(OSError):
+            foreign.bind(("::", port))
+            foreign.listen(1)
+        with socket.create_connection(("::1", port), timeout=5):
+            sockets[1].settimeout(5)
+            sockets[1].accept()[0].close()
+    finally:
+        for item in sockets:
+            item.close()
+
+
+def test_a_computer_without_ipv6_has_no_address_to_lose(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pados.acceptance_keys import origins
+
+    def none(_port: int) -> socket.socket:
+        raise OSError(errno.EADDRNOTAVAIL, "no such address")
+
+    monkeypatch.setattr(origins, "_listening", none)
+    assert origins.localhost_is_ours(free_port())
+
+
+@pytest.mark.skipif(not socket.has_ipv6, reason="no IPv6 on this computer")
+def test_pados_serve_from_a_checkout_holds_both_addresses(monkeypatch: pytest.MonkeyPatch) -> None:
+    import uvicorn
+
+    from pados.acceptance_keys.origins import localhost_is_ours
+    from pados.cli import main as cli
+
+    port, held = free_port(), []
+
+    class Server:
+        started = True
+
+        def __init__(self, _config: object) -> None:
+            """Stands for uvicorn."""
+
+        def run(self, sockets: list[socket.socket] | None = None) -> None:
+            held.extend(item.getsockname()[:2] for item in sockets or [])
+            for item in sockets or []:
+                item.close()
+
+    monkeypatch.setattr(uvicorn, "Server", Server)
+    monkeypatch.setattr(uvicorn, "run", lambda *_a, **_k: None)
+    monkeypatch.setattr(cli, "get_settings", lambda: Settings(
+        PADOS_CONTROL_API_TOKEN_HASH="AB" * 32, PADOS_API_PORT=port))
+    done = CliRunner().invoke(app, ["serve"])
+    assert done.exit_code == 0, done.output
+    assert held == [("127.0.0.1", port), ("::1", port)] and localhost_is_ours(port)
 
 
 @pytest.mark.skipif(not socket.has_ipv6, reason="no IPv6 on this computer")
@@ -456,3 +520,13 @@ def test_only_the_remote_console_counts_as_running(status: int, running: bool) -
         server.shutdown()
         server.server_close()
     assert remote_console_answers("127.0.0.1", port) is False
+
+
+@pytest.mark.parametrize("host", ["93.184.216.34", "169.254.169.254", "0.0.0.0", "example.com", ""])  # noqa: S104
+def test_the_probe_asks_only_loopback_and_private_addresses(host: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    def never(*_a: object, **_k: object) -> None:
+        raise AssertionError("no connection")
+
+    monkeypatch.setattr(socket, "create_connection", never)
+    with pytest.raises(ValueError, match="PROBE_ADDRESS_NOT_PRIVATE"):
+        remote_console_answers(host, 8099)

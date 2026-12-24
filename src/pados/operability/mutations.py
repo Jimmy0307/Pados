@@ -178,7 +178,9 @@ MUTATIONS: dict[tuple[str, str], MutationKind] = {
     ("POST", "/identity/v1/keys/registration-options"): _NO_WRITE,
     ("POST", "/identity/v1/keys"): _RECONCILE,
     ("POST", "/identity/v1/keys/{key_id}/rename"): _STATE,
-    ("POST", "/identity/v1/keys/{key_id}/revoke"): _STATE,  # a revoked key stays revoked
+    ("POST", "/identity/v1/keys/{key_id}/discard"): _STATE,  # only a key that waits; a discarded one is gone
+    ("POST", "/identity/v1/keys/{key_id}/change/challenge"): _NO_WRITE,
+    ("POST", "/identity/v1/keys/{key_id}/change"): _STATE,  # one assertion for one act on an active key
     ("POST", "/identity/v1/keys/{key_id}/approval/challenge"): _NO_WRITE,
     ("POST", "/identity/v1/keys/{key_id}/approval"): _STATE,  # one assertion, and only a waiting key becomes active
     ("POST", "/identity/v1/results/{candidate_id}/challenge"): _RECONCILE,

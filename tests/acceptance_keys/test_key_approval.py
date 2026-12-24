@@ -130,7 +130,7 @@ def test_a_revoked_signer_and_an_old_challenge_do_not_count(desk: Desk) -> None:
     desk.confirmed(new_key())
     _key, made = second(desk)
     issued = desk.approval(made["key_id"], made["check_code"]).json()
-    desk.service.revoke(OWNER, first, at_terminal=True)
+    desk.service.revoke(OWNER, first)
     body = {"check_code": made["check_code"], "challenge_id": issued["challenge_id"],
             "assertion": desk.key.assertion(issued["public_key"])}
     assert code(desk.post(f"keys/{made['key_id']}/approval", body)) == "APPROVAL_PRESENCE_CREDENTIAL_NOT_REGISTERED"

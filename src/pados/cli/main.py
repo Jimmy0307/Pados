@@ -879,12 +879,11 @@ def _replace_private_text(path: Path, text: str) -> None:
 
 @app.command()
 def serve() -> None:
-    """Run the PADOS API on the configured loopback address."""
-    import uvicorn
-
+    """Run the PADOS API on the configured loopback address, and on [::1] as well, where browsers look for localhost."""
     from pados.control.security import assert_localhost_binding, assert_unique_control_token
 
     from pados.identity.http import assert_session_transport
+    from pados.install.serve import run_on_loopback
     from pados.operability.log_settings import server_log
 
     settings = get_settings()
@@ -897,8 +896,7 @@ def serve() -> None:
     options: dict[str, bool] = ({"proxy_headers": False, "access_log": False}
                                 if settings.identity_sessions_enabled else {})
     with server_log("api", settings):
-        uvicorn.run("pados.api.app:app", host=settings.api_host, port=settings.api_port, log_level="info",
-                    **options)  # type: ignore[arg-type]
+        run_on_loopback("pados.api.app:app", settings.api_host, settings.api_port, log_level="info", **options)
 
 
 @node_app.command("serve")

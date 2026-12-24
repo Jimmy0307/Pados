@@ -2,7 +2,7 @@
 // The page's side of the security keys: what it sends, what it refuses, and what it says when a key cannot be used.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HttpError } from "./http";
-import { approveKey, decideResult, decisionBlock, keyFailure, listKeys, localhostHref, registerKey, type Browser, type KeyList, type KeyStatus } from "./keys-api";
+import { approveKey, changeKey, decideResult, decisionBlock, keyFailure, listKeys, localhostHref, registerKey, type Browser, type KeyList, type KeyStatus } from "./keys-api";
 import { RemoteApiError } from "./remote-api";
 
 beforeEach(() => { vi.stubGlobal("location", { hostname: "localhost" }); });
@@ -78,6 +78,23 @@ describe("letting a key count with another one", () => {
     const sign = vi.fn();
     expect(code(await approveKey(session, "key_1", "ABCD-2345", sign, fetcher).catch((error: unknown) => error))).toBe("KEY_CHALLENGE_INVALID");
     expect(sign).not.toHaveBeenCalled();
+  });
+});
+
+describe("changing a key that counts", () => {
+  const at = "/identity/v1/keys/key_1/change";
+
+  it("signs for exactly the act that it names twice", async () => {
+    const { fetcher, calls } = server({ [`${at}/challenge`]: { challenge_id: "ch", key_id: "key_1", public_key: { challenge: "AA" } }, [at]: { key: { key_id: "key_1", status: "REVOKED" } } });
+    expect(await changeKey(session, "key_1", { action: "REVOKE" }, async () => assertion, fetcher)).toMatchObject({ status: "REVOKED" });
+    expect(calls.map((call) => call.body)).toEqual([{ action: "REVOKE" }, { action: "REVOKE", challenge_id: "ch", assertion }]);
+  });
+
+  it("changes nothing when the prompt was closed", async () => {
+    const { fetcher, calls } = server({ [`${at}/challenge`]: { challenge_id: "ch", key_id: "key_1", public_key: { challenge: "AA" } } });
+    const closed = async (): Promise<never> => { throw new DOMException("x", "NotAllowedError"); };
+    expect(code(await changeKey(session, "key_1", { action: "RENAME", label: "Desk" }, closed, fetcher).catch((error: unknown) => error))).toBe("WEBAUTHN_CANCELLED");
+    expect(calls).toHaveLength(1);
   });
 });
 

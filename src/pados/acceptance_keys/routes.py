@@ -2,26 +2,28 @@
 """``/identity/v1/keys`` and ``/identity/v1/results``: only for a paired browser session, never for the control token.
 
 No session makes a key count by itself: the first key needs ``pados key confirm`` at a terminal, and every other one an
-assertion of a key that counts already (``approval``). Whatever starts or ends a WebAuthn
-ceremony must come from the exact ``http://localhost:<port>`` origin that the keys belong to.
+assertion of a key that counts already (``approval``), as does renaming or revoking an active key (``change``). Whatever
+starts or ends a WebAuthn ceremony must come from the exact ``http://localhost:<port>`` origin that the keys belong to.
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Annotated, Any, Literal, TypeVar
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from pados.acceptance_keys.approval import KeyApproval
+from pados.acceptance_keys.approval import KeyAct, KeyApproval, KeyChange
 from pados.acceptance_keys.local import LocalAcceptance
 from pados.acceptance_keys.origins import RP_ID, key_origins, local_verifier, localhost_is_ours, own_origin
 from pados.acceptance_keys.registry import KeyRegistry
 from pados.acceptance_keys.service import OWNER, KeyService
 from pados.config import Settings
 from pados.identity import http as identity_http
-from pados.identity.audit import AuditEvent, EventType, session_ref
+from pados.identity.audit import AuditEvent, EventType, IdentityAudit, Outcome, session_ref
 from pados.identity.errors import IDENTITY_DISABLED, KEY_NEEDS_LOCALHOST, LOCALHOST_NAME_NOT_OURS, IdentityError
 from pados.identity.sessions import ActiveSession, IdentityService
 from pados.remote.intent import RemoteIntentError
@@ -73,9 +75,73 @@ class ApproveKey(KeyCode):
     assertion: Assertion
 
 
+class ChangeKey(_Body):
+    action: Literal["REVOKE", "RENAME"]
+    label: Annotated[str, Field(max_length=200)] | None = None
+
+    def of(self, key_id: str) -> KeyChange:
+        return KeyChange(KeyAct(self.action), key_id, label=self.label)
+
+
+class ChangeKeySigned(ChangeKey):
+    challenge_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
+    assertion: Assertion
+
+
 class ResultDecision(ResultChallenge):
     challenge_id: Annotated[str, Field(pattern=r"^[0-9a-f-]{36}$")]
     assertion: Assertion
+
+
+_REFUSALS = (IdentityError, StepUpError, RemoteIntentError)
+_CANDIDATE = re.compile(r"candidate:[A-Za-z0-9-]{1,64}")
+_CHANGED = {"REVOKE": EventType.KEY_REVOKED, "RENAME": EventType.KEY_RENAMED}
+
+
+def _decider(action: str, candidate_id: str) -> str:
+    """Who, what and about which result, as one audit subject. A made-up candidate is not repeated."""
+    return f"{OWNER}/{action}/{candidate_id}" if _CANDIDATE.fullmatch(candidate_id) else f"{OWNER}/{action}"
+
+
+def _event(kind: EventType, active: ActiveSession, subject: str = OWNER, *, outcome: Outcome = Outcome.SUCCEEDED,
+           reason: str | None = None) -> AuditEvent:
+    return AuditEvent(kind, outcome=outcome, reason=reason, actor_id=subject, session_ref=session_ref(active.key))
+
+
+class _DecisionRecord:
+    """What the audit says about one decision: the check of the key, and then how the decision ended.
+
+    After a good signature every end is written on its own, with its candidate: that is no flood, and two people who
+    decide at the same moment can be told apart."""
+
+    def __init__(self, audit: IdentityAudit, active: ActiveSession, subject: str) -> None:
+        self._audit, self._active, self._subject = audit, active, subject
+        self._signed = False
+
+    def verified(self) -> None:
+        self._audit.granted(_event(EventType.STEP_UP_VERIFIED, self._active, self._subject))
+        self._signed = True
+
+    def refused(self, code: str) -> None:
+        if self._signed:
+            self._ended(Outcome.REFUSED, code)
+        else:
+            self._audit.refused(_event(EventType.STEP_UP_VERIFIED, self._active, self._subject, reason=code))
+
+    def of(self, decide: Callable[[], _T]) -> _T:
+        try:
+            result = decide()
+        except _REFUSALS:
+            raise  # ``governed`` calls ``refused``
+        except Exception:
+            if self._signed:  # for example the database went away: it may or may not have been stored
+                self._ended(Outcome.FAILED, "OUTCOME_UNKNOWN")
+            raise
+        self._ended(Outcome.SUCCEEDED, None)
+        return result
+
+    def _ended(self, outcome: Outcome, reason: str | None) -> None:
+        self._audit.ended(_event(EventType.RESULT_DECIDED, self._active, self._subject, outcome=outcome, reason=reason))
 
 
 def _call(action: Callable[[], _T]) -> _T:
@@ -153,55 +219,68 @@ def mount_acceptance_keys(app: FastAPI, settings: Settings, *, acceptance: Local
         return identity_http.json_no_store({"key": _call(
             lambda: keys(service).rename(OWNER, key_id, payload.label, active.device.device_id))})
 
-    @app.post(f"{PREFIX}/keys/{{key_id}}/revoke")
-    def revoke_key(key_id: str, request: Request) -> JSONResponse:
+    @app.post(f"{PREFIX}/keys/{{key_id}}/discard")
+    def discard_key(key_id: str, request: Request) -> JSONResponse:
         service, _active = session(request)
-        _call(lambda: keys(service).revoke(OWNER, key_id))
+        _call(lambda: keys(service).discard(key_id))
         return identity_http.json_no_store({"status": "ok", "key_id": key_id})
 
-    def governed(kind: EventType, service: IdentityService, active: ActiveSession, action: Callable[[], _T]) -> _T:
+    def governed(action: Callable[[], _T], refused: Callable[[str], None]) -> _T:
         """A refusal of the decision path as its own closed code, and in the audit."""
         try:
             return action()
-        except IdentityError as exc:
-            service.audit.refused(AuditEvent(kind, reason=exc.code, actor_id=OWNER, session_ref=session_ref(active.key)))
-            identity_http.refuse(exc.code)
-        except (StepUpError, RemoteIntentError) as exc:
-            service.audit.refused(AuditEvent(kind, reason=exc.code, actor_id=OWNER, session_ref=session_ref(active.key)))
+        except _REFUSALS as exc:
+            refused(exc.code)
+            if isinstance(exc, IdentityError):
+                identity_http.refuse(exc.code)
             status = 403 if isinstance(exc, StepUpError) else 409
             raise HTTPException(status_code=status, detail=exc.code, headers=identity_http.NO_STORE) from exc
 
-    def noted(kind: EventType, service: IdentityService, active: ActiveSession) -> None:
-        service.audit.granted(AuditEvent(kind, actor_id=OWNER, session_ref=session_ref(active.key)))
+    def changing(request: Request, kind: EventType, change: KeyChange, signed: ApproveKey | ChangeKeySigned | None) -> JSONResponse:
+        service, active = ceremony(request)
+
+        def run() -> dict[str, Any]:
+            if signed is None:
+                return approval(service).challenge(keys(service), active.key, change)
+            return {"key": approval(service).perform(keys(service), active.key, change, signed.challenge_id,
+                                                     signed.assertion.model_dump(exclude_none=True))}
+
+        return identity_http.json_no_store(governed(
+            run, lambda code: service.audit.refused(_event(kind, active, reason=code))))
 
     @app.post(f"{PREFIX}/keys/{{key_id}}/approval/challenge")
     def approval_challenge(key_id: str, request: Request, payload: KeyCode) -> JSONResponse:
-        service, active = ceremony(request)
-        return identity_http.json_no_store(governed(EventType.KEY_CONFIRMED, service, active, lambda: approval(
-            service).challenge(keys(service), active.key, key_id, payload.check_code)))
+        return changing(request, EventType.KEY_CONFIRMED, KeyChange(KeyAct.APPROVE, key_id, payload.check_code), None)
 
     @app.post(f"{PREFIX}/keys/{{key_id}}/approval")
     def approve_key(key_id: str, request: Request, payload: ApproveKey) -> JSONResponse:
-        service, active = ceremony(request)
-        return identity_http.json_no_store({"key": governed(EventType.KEY_CONFIRMED, service, active, lambda: approval(
-            service).approve(keys(service), active.key, key_id, payload.check_code, payload.challenge_id,
-                             payload.assertion.model_dump(exclude_none=True)))})
+        return changing(request, EventType.KEY_CONFIRMED, KeyChange(KeyAct.APPROVE, key_id, payload.check_code), payload)
+
+    @app.post(f"{PREFIX}/keys/{{key_id}}/change/challenge")
+    def change_challenge(key_id: str, request: Request, payload: ChangeKey) -> JSONResponse:
+        return changing(request, _CHANGED[payload.action], payload.of(key_id), None)
+
+    @app.post(f"{PREFIX}/keys/{{key_id}}/change")
+    def change_key(key_id: str, request: Request, payload: ChangeKeySigned) -> JSONResponse:
+        return changing(request, _CHANGED[payload.action], payload.of(key_id), payload)
 
     @app.post(f"{PREFIX}/results/{{candidate_id}}/challenge")
     def result_challenge(candidate_id: str, request: Request, payload: ResultChallenge) -> JSONResponse:
         service, active = ceremony(request)
+        asked = _event(EventType.STEP_UP_REQUESTED, active, _decider(payload.action, candidate_id))
 
         def issue() -> dict[str, Any]:
             issued = results(service).challenge(active.key, candidate_id, payload.candidate_digest, payload.action)
-            noted(EventType.STEP_UP_REQUESTED, service, active)
+            service.audit.granted(asked)
             return issued
 
-        return identity_http.json_no_store(governed(EventType.STEP_UP_REQUESTED, service, active, issue))
+        return identity_http.json_no_store(governed(
+            issue, lambda code: service.audit.refused(replace(asked, reason=code))))
 
     @app.post(f"{PREFIX}/results/{{candidate_id}}/decision")
     def result_decision(candidate_id: str, request: Request, payload: ResultDecision) -> JSONResponse:
         service, active = ceremony(request)
-        return identity_http.json_no_store(governed(EventType.STEP_UP_VERIFIED, service, active, lambda: results(
-            service).decide(active.key, candidate_id, payload.candidate_digest, payload.action, payload.challenge_id,
-                            payload.assertion.model_dump(exclude_none=True),
-                            lambda: noted(EventType.STEP_UP_VERIFIED, service, active))))
+        record = _DecisionRecord(service.audit, active, _decider(payload.action, candidate_id))
+        return identity_http.json_no_store(governed(lambda: record.of(lambda: results(service).decide(
+            active.key, candidate_id, payload.candidate_digest, payload.action, payload.challenge_id,
+            payload.assertion.model_dump(exclude_none=True), record.verified)), record.refused))

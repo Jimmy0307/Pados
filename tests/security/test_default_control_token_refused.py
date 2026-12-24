@@ -61,7 +61,9 @@ def test_pados_serve_starts_with_a_unique_hash(monkeypatch: pytest.MonkeyPatch) 
     from typer.testing import CliRunner
 
     from pados.cli import main as cli
+    from pados.install import serve
     started: list[object] = []
     monkeypatch.setattr(uvicorn, "run", lambda *args, **kwargs: started.append(args))
+    monkeypatch.setattr(serve, "loopback_sockets", lambda *_: None)  # takes no real port
     monkeypatch.setattr(cli, "get_settings", lambda: _settings(hashlib.sha256(b"unique").hexdigest().upper()))
     assert CliRunner().invoke(cli.app, ["serve"]).exit_code == 0 and len(started) == 1

@@ -116,7 +116,7 @@ def key_revoke(key_id: KeyId) -> None:
         _describe(key)
         if key.status is not KeyStatus.REVOKED:
             confirmed("Type the key id to revoke this key for good: ", key.key_id)
-            service.revoke(key.actor_id, key.key_id, at_terminal=True)
+            service.revoke(key.actor_id, key.key_id)
     except (IdentityError, NotConfirmed) as exc:
         _fail(exc.code)
     typer.echo("Revoked. To use the same device again, register it as a new key.")

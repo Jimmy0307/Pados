@@ -137,23 +137,19 @@ def test_a_key_changed_between_display_and_confirmation_is_not_confirmed(desk: D
         desk.service.confirm(seen, "tester")
 
 
-def test_rename_and_revoke_but_never_the_last_key_from_a_browser(desk: Desk) -> None:
+def test_the_terminal_revokes_also_the_last_key(desk: Desk) -> None:
     first = desk.confirmed()
-    assert desk.post(f"keys/{first}/rename", {"label": "Desk"}).json()["key"]["label"] == "Desk"
-    refused = desk.post(f"keys/{first}/revoke")
-    assert refused.status_code == 409 and code(refused) == "KEY_LAST_ACTIVE"
     second = desk.confirmed(SoftwareAuthenticator(origin=LOCALHOST))
-    assert desk.post(f"keys/{first}/revoke").status_code == 200
-    assert {item["key_id"]: item["status"] for item in shown(desk)} == {first: "REVOKED", second: "ACTIVE"}
-    assert desk.service.revoke(OWNER, second, at_terminal=True).status is KeyStatus.REVOKED
-    assert [kind for kind, _outcome, _reason in events(desk)] == [
-        "KEY_REGISTERED", "KEY_CONFIRMED", "KEY_RENAMED", "KEY_REGISTERED", "KEY_CONFIRMED", "KEY_REVOKED", "KEY_REVOKED"]
+    for key_id in (first, second):
+        assert desk.service.revoke(OWNER, key_id).status is KeyStatus.REVOKED
+        assert events(desk)[-1] == ("KEY_REVOKED", "SUCCEEDED", "AT_TERMINAL")
+    assert {item["key_id"]: item["status"] for item in shown(desk)} == {first: "REVOKED", second: "REVOKED"}
 
 
 def test_a_revoked_or_known_key_cannot_be_registered_again(desk: Desk) -> None:
     key_id = desk.confirmed()
     assert code(desk.register()) == "KEY_ALREADY_REGISTERED"
-    desk.service.revoke(OWNER, key_id, at_terminal=True)
+    desk.service.revoke(OWNER, key_id)
     assert code(desk.register()) == "KEY_WAS_REVOKED"
 
 

@@ -6,6 +6,7 @@ the same Core API on the same loopback origin. Binding is checked by Core's ``as
 """
 from __future__ import annotations
 
+import contextlib
 import socket
 import sys
 import threading
@@ -17,6 +18,7 @@ from pados.acceptance_keys.origins import localhost_is_ours, take_ipv6_loopback
 from pados.install.database import app_root
 
 UI_MOUNT = "/ui"
+_STARTUP_FAILURE = 3  # the exit code of uvicorn.run
 # Written by the launcher (`pados down`) with the instance id; the matching server shuts down gracefully (RC2 UX-2).
 STOP_FILE = Path("state") / "api.stop"
 # Read by the launcher: whether the name localhost leads to this very server, so that it sends nobody elsewhere.
@@ -109,6 +111,21 @@ def _serve(settings: Any, instance_id: str, home: Path | None) -> None:
         record_localhost(home, instance_id, settings.api_port)
     # uvicorn skips its main loop if the request arrives during startup, and still shuts down cleanly
     server.run(sockets=sockets)
+
+
+def run_on_loopback(app: str, host: str, port: int, **options: Any) -> None:
+    """``uvicorn.run`` for ``pados serve``, on both loopback addresses. It returns or exits as ``uvicorn.run`` does."""
+    import uvicorn
+
+    sockets = loopback_sockets(host, port)
+    if sockets is None:
+        uvicorn.run(app, host=host, port=port, **options)
+        return
+    server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, **options))
+    with contextlib.suppress(KeyboardInterrupt):
+        server.run(sockets=sockets)
+    if not server.started:
+        sys.exit(_STARTUP_FAILURE)
 
 
 def record_localhost(home: Path, instance_id: str, port: int) -> None:

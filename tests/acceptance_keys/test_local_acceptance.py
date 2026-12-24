@@ -2,13 +2,14 @@
 """Accepting a result in the Control Center, and the ways to get around it that must fail."""
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 
 import pytest
 
 from pados.acceptance_keys.service import OWNER
 from pados.remote.step_up import StepUpService
-from tests.acceptance_keys.key_support import CANDIDATE, DIGEST, LOCALHOST, PROJECT, Desk, second_browser, waiting
+from tests.acceptance_keys.key_support import CANDIDATE, DIGEST, LOCALHOST, PROJECT, Desk, FakePorts, second_browser, waiting
 from tests.acceptance_keys.test_keys import code
 from tests.remote.presence_support import SoftwareAuthenticator
 
@@ -121,7 +122,7 @@ def test_a_key_revoked_while_the_prompt_is_open_does_not_count(desk: Desk) -> No
     key_id = desk.confirmed()
     desk.confirmed(SoftwareAuthenticator(origin=LOCALHOST))
     issued = desk.challenge().json()
-    desk.service.revoke(OWNER, key_id, at_terminal=True)
+    desk.service.revoke(OWNER, key_id)
     refused = desk.decide(issued, desk.key.assertion(issued["public_key"]))
     assert code(refused) == "APPROVAL_PRESENCE_CREDENTIAL_NOT_REGISTERED"
 
@@ -133,7 +134,7 @@ def test_a_key_revoked_between_the_check_and_the_decision_does_not_count(
 
     def then_revoked(self: StepUpService, **values: object) -> dict[str, object]:
         proof = checked(self, **values)  # type: ignore[arg-type]
-        desk.service.revoke(OWNER, key_id, at_terminal=True)
+        desk.service.revoke(OWNER, key_id)
         return proof
 
     monkeypatch.setattr(StepUpService, "verify_presence", then_revoked)
@@ -173,3 +174,49 @@ def test_only_a_result_candidate_can_be_decided_here(desk: Desk) -> None:
     desk.confirmed()
     desk.ports.decisions["run-1"] = replace(waiting(), run_id="run-1", kind="PRODUCT_RUN")
     assert code(desk.challenge(candidate="run-1")) == "RESULT_NOT_WAITING"
+
+
+def decided(desk: Desk) -> list[tuple[str, str | None, str]]:
+    lines = (desk.harness.store_dir / "audit" / "events.jsonl").read_text(encoding="utf-8").splitlines()
+    return [(row["outcome"], row["reason"], row["subject_id"]) for row in map(json.loads, lines)
+            if row["event_type"] == "RESULT_DECIDED"]
+
+
+def test_the_audit_tells_the_winner_and_every_loser_apart(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    desk.confirmed()
+    desk.ports.decisions["candidate:two"] = waiting("candidate:two", "b" * 64)
+    assert desk.accept().status_code == 200
+    checked = StepUpService.verify_presence
+
+    def somebody_was_faster(self: StepUpService, **values: object) -> dict[str, object]:
+        proof = checked(self, **values)  # type: ignore[arg-type]
+        desk.ports.decisions.clear()
+        return proof
+
+    monkeypatch.setattr(StepUpService, "verify_presence", somebody_was_faster)
+    for candidate, digest in (("candidate:two", "b" * 64), (CANDIDATE, DIGEST)):
+        desk.ports.decisions[candidate] = waiting(candidate, digest)
+        issued = desk.challenge(candidate, digest, "REJECT").json()
+        lost = desk.decide(issued, desk.key.assertion(issued["public_key"]), candidate=candidate, digest=digest, action="REJECT")
+        assert code(lost) == "RESULT_NOT_WAITING"
+    assert decided(desk) == [("SUCCEEDED", None, "owner/APPROVE/candidate:one"),
+                             ("REFUSED", "RESULT_NOT_WAITING", "owner/REJECT/candidate:two"),
+                             ("REFUSED", "RESULT_NOT_WAITING", "owner/REJECT/candidate:one")]
+
+
+def test_the_audit_says_when_nobody_knows_how_a_decision_ended(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    desk.confirmed()
+
+    def gone(self: FakePorts) -> object:
+        raise ConnectionError("synthetic")
+
+    monkeypatch.setattr(FakePorts, "commit", gone)
+    assert desk.accept().status_code == 500
+    assert decided(desk) == [("FAILED", "OUTCOME_UNKNOWN", "owner/APPROVE/candidate:one")]
+
+
+def test_a_made_up_candidate_is_not_repeated_in_the_audit(desk: Desk) -> None:
+    desk.confirmed()
+    desk.challenge(candidate="candidate:<script>")
+    raw = (desk.harness.store_dir / "audit" / "events.jsonl").read_text(encoding="utf-8")
+    assert "script" not in raw and "owner/APPROVE" in raw

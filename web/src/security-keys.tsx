@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The person's security keys on "This browser & devices": register, let a new key count, rename, revoke. The first key is
-// confirmed at a terminal, every other one with a key that counts already; this page can do neither by itself. The code of
+// confirmed at a terminal, every other one with a key that counts already, which is also asked before a key that counts is
+// renamed or revoked; this page can do none of that by itself. The code of
 // a new key is only in the memory of the page that made it, so a key that somebody else added is noticed.
 import { useEffect, useState, type FormEvent, type ReactElement } from "react";
 import { isSessionAuth } from "./control-auth";
 import { useT } from "./i18n";
 import { useFormatDate } from "./i18n/page-locale";
-import { approveKey, listKeys, placeBlock, registerKey, renameKey, revokeKey, thisBrowser, type ConfirmWith, type NewKey, type SecurityKey } from "./keys-api";
+import { approveKey, changeKey, discardKey, listKeys, placeBlock, registerKey, renameKey, thisBrowser, type ConfirmWith, type NewKey, type SecurityKey } from "./keys-api";
 import { KeyConfirmation, KeysElsewhere } from "./key-confirmation";
 import { useLoad } from "./product-load";
 import { Loading } from "./product-ui";
@@ -36,6 +37,9 @@ export function SecurityKeysPanel({ auth, onSessionLost }: Access): ReactElement
   const approve = (id: string, label: string, code: string): void => {
     if (window.confirm(t("keys.approve.ask", { label }))) void change(() => approveKey(auth, id, code));
   };
+  const rename = (key: SecurityKey, label: string): Promise<boolean> => change(() => (key.status === "ACTIVE" ? changeKey(auth, key.key_id, { action: "RENAME", label }) : renameKey(auth, key.key_id, label)));
+  const drop = (id: string, label: string): void => { if (window.confirm(t("keys.drop.ask", { label }))) void change(() => discardKey(auth, id)); };
+  const revoke = (id: string, label: string): void => { if (window.confirm(t("keys.revoke.ask", { label }))) void change(() => changeKey(auth, id, { action: "REVOKE" })); };
   const block = list.data || !paired ? placeBlock(paired ? list.data : null, thisBrowser()) : null;
   return <section className="control-card" aria-labelledby="keys-title" data-testid="security-keys"><h2 id="keys-title">{t("keys.title")}</h2>
     <p className="control-muted">{t("keys.help")} {t("keys.limit")}</p>
@@ -45,11 +49,11 @@ export function SecurityKeysPanel({ auth, onSessionLost }: Access): ReactElement
     {Boolean(action.error) && <WorkFailed error={action.error} />}
     {list.data?.keys.length === 0 && <p>{t("keys.none")}</p>}
     {pending.length > 1 && <p className="work-note" role="alert" data-testid="keys-many-waiting">{t("keys.waiting.many", { count: String(pending.length) })}</p>}
-    {list.data?.keys.map((key) => <KeyRow key={key.key_id} item={key} action={action} made={made[key.key_id]} confirmWith={list.data?.confirm_with ?? "TERMINAL"}
-      onApprove={(code) => approve(key.key_id, key.label, code)}
-      onRename={(label) => change(() => renameKey(auth, key.key_id, label))} onRevoke={() => void change(() => revokeKey(auth, key.key_id))} />)}
+    {list.data?.keys.map((key) => <KeyRow key={key.key_id} item={key} action={action} made={made[key.key_id]} confirmWith={list.data?.confirm_with ?? "TERMINAL"} usable={!block}
+      onApprove={(code) => approve(key.key_id, key.label, code)} onRename={(label) => rename(key, label)}
+      onRevoke={() => (key.status === "ACTIVE" ? revoke : drop)(key.key_id, key.label)} />)}
     {list.data && !block && <RegisterForm action={action} onRegister={register} />}
-    {list.data && !block && <KeysElsewhere keys={list.data.elsewhere} confirmWith={list.data.confirm_with} busy={action.busy} onApprove={approve} />}
+    {list.data && <KeysElsewhere keys={list.data.elsewhere} confirmWith={list.data.confirm_with} usable={!block} busy={action.busy} onApprove={approve} onDiscard={drop} />}
   </section>;
 }
 
@@ -64,14 +68,14 @@ function RegisterForm({ action, onRegister }: { action: Action; onRegister: (lab
   </form>;
 }
 
-type KeyRowProps = { item: SecurityKey; made?: NewKey; confirmWith: ConfirmWith; action: Action; onApprove: (code: string) => void; onRename: (label: string) => Promise<boolean>; onRevoke: () => void };
+type KeyRowProps = { item: SecurityKey; made?: NewKey; confirmWith: ConfirmWith; usable: boolean; action: Action; onApprove: (code: string) => void; onRename: (label: string) => Promise<boolean>; onRevoke: () => void };
 
-function KeyRow({ item, made, confirmWith, action, onApprove, onRename, onRevoke }: KeyRowProps): ReactElement {
+function KeyRow({ item, made, confirmWith, usable, action, onApprove, onRename, onRevoke }: KeyRowProps): ReactElement {
   const t = useT();
   const date = useFormatDate();
   const [draft, setDraft] = useState<string | null>(null);
   const tone = item.status === "ACTIVE" ? "done" : item.status === "PENDING" ? "blocked" : "failed";
-  const revoke = (): void => { if (window.confirm(t(item.status === "PENDING" ? "keys.drop.ask" : "keys.revoke.ask", { label: item.label }))) onRevoke(); };
+  const changeable = item.status === "PENDING" || (item.status === "ACTIVE" && usable);  // a key that counts is changed with a signature
   const save = (event: FormEvent): void => { event.preventDefault(); void onRename((draft ?? "").trim()).then((done) => { if (done) setDraft(null); }); };
   return <article className="work-item" data-testid="security-key" data-status={item.status}>
     <h3>{item.label}</h3>
@@ -82,8 +86,9 @@ function KeyRow({ item, made, confirmWith, action, onApprove, onRename, onRevoke
       value={draft} onChange={(event) => setDraft(event.target.value)} /></label>
       <button className="control-button product-primary" type="submit" disabled={action.busy}>{t("keys.save")}</button>
       <button className="control-button" type="button" onClick={() => setDraft(null)}>{t("keys.cancel")}</button></form>}
-    {item.status !== "REVOKED" && draft === null && <div className="product-actions">
+    {item.status === "ACTIVE" && <p className="control-muted" data-testid="key-revoke-terminal">{t("keys.revoke.terminal")} <code className="work-command">{item.revoke_command}</code></p>}
+    {changeable && draft === null && <div className="product-actions">
       <button className="control-button" type="button" disabled={action.busy} onClick={() => setDraft(item.label)}>{t("keys.rename")}</button>
-      <button className="control-button" type="button" disabled={action.busy} onClick={revoke}>{t(item.status === "PENDING" ? "keys.drop" : "keys.revoke")}</button></div>}
+      <button className="control-button" type="button" disabled={action.busy} onClick={onRevoke}>{t(item.status === "PENDING" ? "keys.drop" : "keys.revoke")}</button></div>}
   </article>;
 }

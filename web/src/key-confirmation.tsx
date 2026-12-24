@@ -21,10 +21,11 @@ export function KeyConfirmation({ item, made, confirmWith, busy, onApprove }: Ke
       <li>{t("keys.confirm.code")} <code className="work-command" data-testid="key-code">{made.check_code}</code></li></ol>{until}</div>;
 }
 
-type KeysElsewhereProps = { keys: KeyElsewhere[]; confirmWith: ConfirmWith; busy: boolean; onApprove: (id: string, label: string, code: string) => void };
+type KeysElsewhereProps = { keys: KeyElsewhere[]; confirmWith: ConfirmWith; usable: boolean; busy: boolean;
+  onApprove: (id: string, label: string, code: string) => void; onDiscard: (id: string, label: string) => void };
 
 /** Keys that the Remote console registered: they are for another address, and a key of this page approves them. */
-export function KeysElsewhere({ keys, confirmWith, busy, onApprove }: KeysElsewhereProps): ReactElement | null {
+export function KeysElsewhere({ keys, confirmWith, usable, busy, onApprove, onDiscard }: KeysElsewhereProps): ReactElement | null {
   const t = useT();
   const date = useFormatDate();
   if (keys.length === 0) return null;
@@ -32,7 +33,8 @@ export function KeysElsewhere({ keys, confirmWith, busy, onApprove }: KeysElsewh
     <p className="control-muted">{t(confirmWith === "KEY" ? "keys.elsewhere.help" : confirmWith === "RESET" ? "keys.confirm.reset" : "keys.elsewhere.terminal")}</p>
     {keys.map((key) => <article className="work-item" key={key.key_id}><h4>{key.label}</h4>
       <p className="control-muted">{t("keys.elsewhere.where", { actor: key.actor_id, name: key.used_at })} · {t("keys.registeredAt", { time: date(key.registered_at) })}</p>
-      {confirmWith === "KEY" && <CodeForm name={key.key_id} busy={busy} onCode={(code) => onApprove(key.key_id, key.label, code)} />}</article>)}
+      {usable && confirmWith === "KEY" && <CodeForm name={key.key_id} busy={busy} onCode={(code) => onApprove(key.key_id, key.label, code)} />}
+      <div className="product-actions"><button className="control-button" type="button" disabled={busy} onClick={() => onDiscard(key.key_id, key.label)}>{t("keys.drop")}</button></div></article>)}
   </section>;
 }
 

@@ -11,7 +11,7 @@ const digest = "ab".repeat(32);
 const waitingKey = { key_id: "key_0123456789abcdef", label: "Laptop", status: "PENDING", synced: false, registered_at: "2026-12-24T00:00:00Z", confirmed_at: null, revoked_at: null,
   registered_here: true, expires_at: "2026-12-24T00:10:00Z" };
 const newKey = { ...waitingKey, check_code: "ABCD-2345", confirm_command: "pados key confirm key_0123456789abcdef" };  // only the answer to the registration
-const activeKey = { ...waitingKey, status: "ACTIVE", registered_here: undefined };
+const activeKey = { ...waitingKey, status: "ACTIVE", registered_here: undefined, revoke_command: "pados key revoke key_0123456789abcdef" };
 const foreignKey = { ...waitingKey, key_id: "key_fedcba9876543210" };
 const result = { id: "approval:r", kind: "RESULT", where: "SECURITY_KEY", project_id: projectId, project_name: "Synthetic", goal_id: null, approval_id: "r", title: "Check the links",
   created_at: "2026-12-24T00:00:00Z", evidence: { candidate_id: "candidate:one", candidate_digest: digest, verification_status: "PASSED", loop_id: "l" } };
@@ -30,7 +30,7 @@ async function serve(page: Page, server: Server): Promise<void> {
     return route.fulfill({ json: { key: newKey } });
   });
   await page.route("**/identity/v1/keys/registration-options", (route) => route.fulfill({ json: { public_key: options } }));
-  await page.route("**/identity/v1/keys/*/revoke", (route) => route.fulfill({ status: 409, json: { detail: "KEY_LAST_ACTIVE" } }));
+  await page.route("**/identity/v1/keys/*/change/challenge", (route) => route.fulfill({ status: 409, json: { detail: "KEY_LAST_ACTIVE" } }));
 }
 
 test("a new key shows the command and the code, and becomes ready by itself after the terminal", async ({ page }) => {
@@ -53,6 +53,7 @@ test("a new key shows the command and the code, and becomes ready by itself afte
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   server.keys = [activeKey];  // `pados key confirm` in the terminal
   await expect(panel.getByTestId("security-key")).toHaveAttribute("data-status", "ACTIVE", { timeout: 8_000 });
+  await expect(panel.getByTestId("key-revoke-terminal")).toContainText("pados key revoke key_0123456789abcdef");
   page.once("dialog", (dialog) => void dialog.accept());
   await panel.getByRole("button", { name: "撤銷" }).click();
   await expect(panel.getByRole("alert")).toContainText("這是您的最後一把金鑰");
@@ -115,6 +116,42 @@ test("a second key is approved with the first one, a key of the Remote console w
   expect(server.sent.at(-1)?.body.check_code).toBe("ABCD-2345");
 });
 
+test("a ready key is revoked with a signature, and a waiting one of another device is discarded without", async ({ page }) => {
+  await addVirtualKey(page);
+  const elsewhere = { ...foreignKey, label: "Phone", registered_here: false, actor_id: "colleague", used_at: "home.example" };
+  const other = { ...activeKey, key_id: "key_1111111111111111", label: "Old laptop" };
+  const server: Server = { keys: [activeKey, other], items: [], sent: [], more: { confirm_with: "KEY", elsewhere: [elsewhere] } };
+  await serve(page, server);
+  await page.goto(`${local}#/identity`);
+  const made = await page.evaluate(async () => {
+    const created = await navigator.credentials.create({ publicKey: { challenge: new Uint8Array(16), rp: { id: "localhost", name: "PADOS" },
+      user: { id: new Uint8Array([1]), name: "owner", displayName: "owner" }, pubKeyCredParams: [{ type: "public-key", alg: -7 }], authenticatorSelection: { userVerification: "required" } } }) as PublicKeyCredential;
+    return created.id;
+  });
+  const answer = { challenge: options.challenge, rpId: "localhost", timeout: 60_000, userVerification: "required", allowCredentials: [{ type: "public-key", id: made }] };
+  await page.route("**/identity/v1/keys/*/change/challenge", (route) => route.fulfill({ json: { challenge_id: "0".repeat(32), key_id: other.key_id, public_key: answer } }));
+  await page.route("**/identity/v1/keys/*/change", (route) => {
+    server.sent.push({ path: route.request().url().split("/").at(-2) ?? "", body: route.request().postDataJSON() as Record<string, unknown> });
+    server.keys = [activeKey, { ...other, status: "REVOKED", revoke_command: undefined }];
+    return route.fulfill({ json: { key: server.keys[1] } });
+  });
+  await page.route("**/identity/v1/keys/*/discard", (route) => {
+    server.sent.push({ path: "discard", body: {} });
+    server.more = { confirm_with: "KEY" };
+    return route.fulfill({ json: { status: "ok" } });
+  });
+  page.on("dialog", (dialog) => void dialog.accept());
+  const row = page.getByTestId("security-key").filter({ hasText: "Old laptop" });
+  await row.getByRole("button", { name: "撤銷" }).click();
+  await expect(row).toHaveAttribute("data-status", "REVOKED");
+  expect(server.sent[0]).toMatchObject({ path: other.key_id, body: { action: "REVOKE", challenge_id: "0".repeat(32) } });
+  expect((server.sent[0].body.assertion as Record<string, string>).signature.length).toBeGreaterThan(20);
+  const phone = page.getByTestId("keys-elsewhere");
+  await phone.getByRole("button", { name: "捨棄" }).click();
+  await expect(phone).toHaveCount(0);
+  expect(server.sent.at(-1)?.path).toBe("discard");
+});
+
 test("127.0.0.1 says why a key needs localhost and links to the same page there", async ({ page }) => {
   await serve(page, { keys: [activeKey], items: [result], sent: [] });
   await page.goto("/operator.html");
@@ -124,6 +161,8 @@ test("127.0.0.1 says why a key needs localhost and links to the same page there"
   await expect(blocked.getByRole("link")).toHaveAttribute("href", `${local}#/decisions`);
   await openPage(page, "identity");
   await expect(page.getByTestId("security-keys").getByRole("button", { name: "註冊金鑰" })).toHaveCount(0);
+  await expect(page.getByTestId("security-keys").getByRole("button", { name: "撤銷" })).toHaveCount(0);
+  await expect(page.getByTestId("key-revoke-terminal")).toBeVisible();
 });
 
 test("without a key the decision leads to its registration", async ({ page }) => {

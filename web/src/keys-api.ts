@@ -11,6 +11,8 @@ import { base64UrlToBytes, browserAuthenticator, bytesToBase64Url, RemoteApiErro
 export type KeyStatus = "PENDING" | "ACTIVE" | "REVOKED";
 export type SecurityKey = {
   key_id: string; label: string; status: KeyStatus; synced: boolean; registered_at: string; confirmed_at: string | null; revoked_at: string | null;
+  /** Only for a key that counts: the way without a key at hand. */
+  revoke_command?: string;
   /** Only for a key that waits. */
   registered_here?: boolean; expires_at?: string;
 };
@@ -43,9 +45,11 @@ function call<T>(auth: ControlAuth, path: string, body?: unknown, fetcher?: Fetc
 }
 
 export const listKeys = (auth: ControlAuth, f?: Fetcher): Promise<KeyList> => call(auth, "/keys", undefined, f);
+/** Only a key that waits; one that counts needs ``changeKey``. */
 export const renameKey = (auth: ControlAuth, id: string, label: string, f?: Fetcher): Promise<{ key: SecurityKey }> =>
   call(auth, `/keys/${encodeURIComponent(id)}/rename`, { label }, f);
-export const revokeKey = (auth: ControlAuth, id: string, f?: Fetcher): Promise<unknown> => call(auth, `/keys/${encodeURIComponent(id)}/revoke`, {}, f);
+/** Drop a key that waits, wherever it was made. */
+export const discardKey = (auth: ControlAuth, id: string, f?: Fetcher): Promise<unknown> => call(auth, `/keys/${encodeURIComponent(id)}/discard`, {}, f);
 
 /** The browser's refusals as codes with a message; its own words are not shown. */
 export function keyFailure(error: unknown): unknown {
@@ -76,15 +80,24 @@ export async function registerKey(auth: ControlAuth, label: string, make: (optio
   return (await call<{ key: NewKey }>(auth, "/keys", { registration, challenge: options.challenge, label }, f)).key;
 }
 
-/** Let a waiting key count, by signing for exactly this key with one that counts already. */
-export async function approveKey(auth: ControlAuth, id: string, checkCode: string,
-  sign: (options: StepUpChallenge["public_key"]) => Promise<PresenceAssertion> = browserAuthenticator, f?: Fetcher): Promise<SecurityKey> {
-  const path = `/keys/${encodeURIComponent(id)}/approval`;
-  const issued = await call<{ challenge_id: string; key_id: string; public_key: StepUpChallenge["public_key"] }>(auth, `${path}/challenge`, { check_code: checkCode }, f);
+type Sign = (options: StepUpChallenge["public_key"]) => Promise<PresenceAssertion>;
+export type KeyChange = { action: "REVOKE" } | { action: "RENAME"; label: string };
+
+/** One act on exactly one key, signed with a key that counts already. */
+async function signedForKey(auth: ControlAuth, id: string, route: "approval" | "change", act: Record<string, string>, sign: Sign, f?: Fetcher): Promise<SecurityKey> {
+  const path = `/keys/${encodeURIComponent(id)}/${route}`;
+  const issued = await call<{ challenge_id: string; key_id: string; public_key: StepUpChallenge["public_key"] }>(auth, `${path}/challenge`, act, f);
   if (issued.key_id !== id) throw keyError("KEY_CHALLENGE_INVALID");
   const assertion = await sign(issued.public_key).catch((error: unknown) => { throw keyFailure(error); });
-  return (await call<{ key: SecurityKey }>(auth, path, { check_code: checkCode, challenge_id: issued.challenge_id, assertion }, f)).key;
+  return (await call<{ key: SecurityKey }>(auth, path, { ...act, challenge_id: issued.challenge_id, assertion }, f)).key;
 }
+
+/** Let a waiting key count. */
+export const approveKey = (auth: ControlAuth, id: string, checkCode: string, sign: Sign = browserAuthenticator, f?: Fetcher): Promise<SecurityKey> =>
+  signedForKey(auth, id, "approval", { check_code: checkCode }, sign, f);
+/** Rename or revoke a key that counts. */
+export const changeKey = (auth: ControlAuth, id: string, change: KeyChange, sign: Sign = browserAuthenticator, f?: Fetcher): Promise<SecurityKey> =>
+  signedForKey(auth, id, "change", change, sign, f);
 
 /** Decide about exactly the result that the page shows: the server refuses when it is another one by now. */
 export async function decideResult(auth: ControlAuth, result: { id: string; digest: string }, action: ResultAction,

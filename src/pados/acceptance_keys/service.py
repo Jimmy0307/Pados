@@ -3,8 +3,8 @@
 
 A browser session can create a key, but that key gives nothing by itself. The first one counts after ``confirm`` at a
 terminal of this computer: no route calls it. Once a key counts, another one counts only after ``approved``: an assertion
-of a key that counts already. A session may take a key away, except the last one, so that a stolen session cannot lock
-the owner out.
+of a key that counts already. The same assertion is needed to rename or revoke an active key in a browser; the last one is
+revoked at a terminal only. A key that waits counts for nothing, so any paired browser may discard it.
 """
 from __future__ import annotations
 
@@ -21,9 +21,11 @@ from pados.identity.errors import (
     KEY_LAST_ACTIVE,
     KEY_LIMIT,
     KEY_NEEDS_ACTIVE_KEY,
+    KEY_NOT_ACTIVE,
     KEY_NOT_FOUND,
     KEY_NOT_PENDING,
     KEY_REGISTRATION_REFUSED,
+    KEY_SIGNATURE_REQUIRED,
     KEY_TOO_MANY_WAITING,
     KEY_WAS_REVOKED,
     IdentityError,
@@ -34,7 +36,7 @@ from pados.remote.presence import PresenceError, WebAuthnPresenceVerifier, b64ur
 from pados.remote.step_up import InMemoryStepUpStore, StepUpError, StepUpService
 
 OWNER: Final = "owner"  # one owner per installation; `pados remote init` uses the same name, so one key serves both
-MAX_WAITING = 5
+MAX_WAITING = 5  # from one place: a paired browser, or one person of the Remote console
 MAX_ACTIVE = 8  # as many as one remote actor may have (pados.remote.auth)
 DEFAULT_LABEL = "Security key"
 _ALGORITHMS = {-7: "ES256", -257: "RS256"}
@@ -46,6 +48,18 @@ def confirm_command(key_id: str) -> str:
 
 def revoke_command(key_id: str) -> str:
     return f"pados key revoke {key_id}"
+
+
+def checked_label(label: str | None) -> str:
+    named = sanitize_label(label)
+    if named is None:
+        raise IdentityError(KEY_LABEL_REQUIRED)
+    return named
+
+
+def _signing(keys: tuple[KeyRecord, ...], signer: str | None) -> KeyRecord | None:
+    """The key that signed, if it counts at this moment."""
+    return next((item for item in keys if item.status is KeyStatus.ACTIVE and item.credential_id == signer), None)
 
 
 def _event(kind: EventType, key: KeyRecord, *, reason: str | None = None, surface: str = "LOCAL") -> AuditEvent:
@@ -140,7 +154,7 @@ class KeyService:
             same = next((item for item in keys if item.credential_id == key.credential_id), None)
             if same is not None:
                 raise self._refusal(KEY_WAS_REVOKED if same.status is KeyStatus.REVOKED else KEY_ALREADY_REGISTERED, surface)
-            if sum(item.status is KeyStatus.PENDING for item in keys) >= MAX_WAITING:
+            if sum(item.status is KeyStatus.PENDING and item.registered_from == place for item in keys) >= MAX_WAITING:
                 raise self._refusal(KEY_TOO_MANY_WAITING, surface)
             first = not any(item.status is KeyStatus.ACTIVE for item in keys)
             with self.audit.granting(_event(EventType.KEY_REGISTERED, key, surface=surface)):
@@ -153,34 +167,69 @@ class KeyService:
         return IdentityError(code)
 
     def rename(self, actor_id: str, key_id: str, label: str, place: str) -> dict[str, Any]:
-        named = sanitize_label(label)
-        if named is None:
-            raise IdentityError(KEY_LABEL_REQUIRED)
+        """A key that waits. A key that counts needs ``rename_signed``."""
+        named = checked_label(label)
         with self.registry.changing() as keys:
             key = _find(tuple(item for item in keys if item.actor_id == actor_id), key_id)
-            if key.status is KeyStatus.REVOKED:
-                raise IdentityError(KEY_WAS_REVOKED)
-            new = key.model_copy(update={"label": named})
-            with self.audit.granting(_event(EventType.KEY_RENAMED, key)):
-                self.registry.save(_replaced(keys, new))
-        return _view(new, place)
+            self._only_waiting(key)
+            return _view(self._renamed(keys, key, named, reason=None), place)
 
-    def revoke(self, actor_id: str, key_id: str, *, at_terminal: bool = False) -> KeyRecord:
-        """Final: a revoked key can never be registered again. A key that was never confirmed is simply dropped."""
+    def _renamed(self, keys: tuple[KeyRecord, ...], key: KeyRecord, label: str, *, reason: str | None) -> KeyRecord:
+        new = key.model_copy(update={"label": label})
+        with self.audit.granting(_event(EventType.KEY_RENAMED, key, reason=reason)):
+            self.registry.save(_replaced(keys, new))
+        return new
+
+    @staticmethod
+    def _only_waiting(key: KeyRecord) -> None:
+        if key.status is not KeyStatus.PENDING:
+            raise IdentityError(KEY_WAS_REVOKED if key.status is KeyStatus.REVOKED else KEY_SIGNATURE_REQUIRED)
+
+    def discard(self, key_id: str) -> None:
+        """Drop any key that waits, also one for another address or person: nobody but its maker loses anything."""
         with self.registry.changing() as keys:
-            key = _find(tuple(item for item in keys if item.actor_id == actor_id), key_id)
-            if key.status is KeyStatus.REVOKED:
-                return key
-            active = [item for item in keys if item.status is KeyStatus.ACTIVE and item.actor_id == actor_id
-                      and item.rp_id == key.rp_id]
-            if active == [key] and not at_terminal:
-                raise IdentityError(KEY_LAST_ACTIVE)
-            new = key.model_copy(update={"status": KeyStatus.REVOKED, "revoked_at": self.registry.clock()})
-            waiting = key.status is KeyStatus.PENDING
-            self.registry.save(tuple(item for item in keys if item.key_id != key_id) if waiting else _replaced(keys, new))
-        reason = "NEVER_CONFIRMED" if waiting else "AT_TERMINAL" if at_terminal else "BY_SESSION"
+            key = _find(keys, key_id)
+            self._only_waiting(key)
+            self.registry.save(tuple(item for item in keys if item.key_id != key_id))
+        self.audit.ended(_event(EventType.KEY_REVOKED, key, reason="NEVER_CONFIRMED"))
+
+    def _revoked(self, keys: tuple[KeyRecord, ...], key: KeyRecord, *, reason: str) -> KeyRecord:
+        new = key.model_copy(update={"status": KeyStatus.REVOKED, "revoked_at": self.registry.clock()})
+        self.registry.save(_replaced(keys, new))
         self.audit.ended(_event(EventType.KEY_REVOKED, key, reason=reason))
         return new
+
+    # --- with an assertion of a key that counts (``KeyApproval``) ---------------------------------------------------
+    def changeable(self, actor_id: str, key_id: str) -> KeyRecord:
+        key = _find(tuple(item for item in self.registry.load() if item.actor_id == actor_id), key_id)
+        if key.status is not KeyStatus.ACTIVE:
+            raise IdentityError(KEY_NOT_ACTIVE)
+        return key
+
+    def refuse_last(self, key: KeyRecord, keys: tuple[KeyRecord, ...] | None = None) -> None:
+        """The last key of a person goes at a terminal only, so that nobody is locked out by a click."""
+        others = (item for item in (self.registry.load() if keys is None else keys) if item.status is KeyStatus.ACTIVE
+                  and (item.actor_id, item.rp_id) == (key.actor_id, key.rp_id) and item.key_id != key.key_id)
+        if next(others, None) is None:
+            raise IdentityError(KEY_LAST_ACTIVE)
+
+    @staticmethod
+    def _check_signed(keys: tuple[KeyRecord, ...], shown: KeyRecord, signer: str) -> None:
+        if _signing(keys, signer) is None:
+            raise IdentityError(KEY_NEEDS_ACTIVE_KEY)
+        if _find(keys, shown.key_id) != shown or shown.status is not KeyStatus.ACTIVE:
+            raise IdentityError(KEY_NOT_ACTIVE)
+
+    def rename_signed(self, shown: KeyRecord, label: str, signer: str) -> dict[str, Any]:
+        with self.registry.changing() as keys:
+            self._check_signed(keys, shown, signer)
+            return _view(self._renamed(keys, shown, checked_label(label), reason="BY_ACTIVE_KEY"), None)
+
+    def revoke_signed(self, shown: KeyRecord, signer: str) -> dict[str, Any]:
+        with self.registry.changing() as keys:
+            self._check_signed(keys, shown, signer)
+            self.refuse_last(shown, keys)
+            return _view(self._revoked(keys, shown, reason="BY_ACTIVE_KEY"), None)
 
     def approved(self, shown: KeyRecord, signer: str) -> dict[str, Any]:
         """Only for ``KeyApproval``, after the key ``signer`` (a credential id) signed for exactly ``shown``."""
@@ -192,7 +241,7 @@ class KeyService:
             if key != shown or key.status is not KeyStatus.PENDING:
                 raise IdentityError(KEY_NOT_PENDING)
             active = [item for item in keys if item.status is KeyStatus.ACTIVE]
-            signing = next((item for item in active if signer is not None and item.credential_id == signer), None)
+            signing = _signing(keys, signer)
             if signing is None and (active or by is None):  # the terminal gives the first key only
                 raise IdentityError(KEY_NEEDS_ACTIVE_KEY)
             if sum(item.actor_id == key.actor_id for item in active) >= MAX_ACTIVE:
@@ -205,6 +254,12 @@ class KeyService:
         return new
 
     # --- the terminal's side --------------------------------------------------------------------------------------
+    def revoke(self, actor_id: str, key_id: str) -> KeyRecord:
+        """Final, also for the last key: a revoked key can never be registered again."""
+        with self.registry.changing() as keys:
+            key = _find(tuple(item for item in keys if item.actor_id == actor_id), key_id)
+            return key if key.status is KeyStatus.REVOKED else self._revoked(keys, key, reason="AT_TERMINAL")
+
     def waiting(self, key_id: str) -> KeyRecord:
         key = _find(self.registry.load(), key_id)
         if key.status is not KeyStatus.PENDING:

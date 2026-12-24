@@ -170,6 +170,9 @@ def test_two_people_at_the_same_moment_give_one_decision(live: Live, page: Page,
         proposed = session.execute(text("SELECT count(*) FROM memory_records WHERE project_id = CAST(:p AS uuid) "
                                         "AND source_type = 'accepted_result'"), {"p": live.project_id}).scalar_one()
     assert proposed == (1 if won == ["APPROVE"] else 0)
+    ends = {row["subject_id"]: row["outcome"] for row in _spooled(page) if row["event_type"] == "RESULT_DECIDED"}
+    assert ends.pop(f"owner/{won[0]}/{candidate}") == "SUCCEEDED"  # the loser is there too, unless it lost before the check
+    assert set(ends.values()) <= {"REFUSED"} and all(name.endswith(candidate) for name in ends), ends
 
 
 def test_a_restart_ends_an_open_ceremony_and_a_new_one_works(live: Live, page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -186,7 +189,7 @@ def test_every_step_is_in_the_identity_audit(live: Live, page: Page, monkeypatch
     page.register()
     assert page.decide(candidate, page.signed(candidate, digest)).status_code == 200
     names = [row.get("event_type") for row in _spooled(page)]
-    for wanted in ("KEY_REGISTERED", "KEY_CONFIRMED", "STEP_UP_REQUESTED", "STEP_UP_VERIFIED"):
+    for wanted in ("KEY_REGISTERED", "KEY_CONFIRMED", "STEP_UP_REQUESTED", "STEP_UP_VERIFIED", "RESULT_DECIDED"):
         assert wanted in names, names
 
 
