@@ -22,7 +22,7 @@ from pados.herdr.adapter import CommandHerdrSource
 from pados.install.backup_process import BackupError, Tools
 from pados.local_intelligence.probes import CommandNotFound, run_command
 from pados.machines import ssh
-from pados.operability.host_program import NOT_THE_CURRENT_FOLDER, find_program, host_environment, lies_in
+from pados.operability.host_program import NOT_THE_CURRENT_FOLDER, find_program, host_environment, lies_in, search_path
 from pados.product_loop.claude_provider import ClaudeCodeMaker
 from pados.product_loop.codex_provider import CodexCliMaker
 from pados.worker import registry
@@ -86,12 +86,36 @@ def test_a_program_that_is_installed_is_found_and_the_projects_one_is_passed_ove
                                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
     installed, inside = _plant(tmp_path / "bin", "codex", marker, "real 2.0"), _plant(project / "tools", "codex", marker)
     monkeypatch.setenv("PATH", os.pathsep.join([str(inside.parent), str(installed.parent)]))
-    assert find_program("codex") == str(inside) and find_program("codex", project=(project,)) == str(installed)
+    assert find_program("codex", project=(project,)) == str(installed)
+    # Without a named project, the checkout around the current folder is one; a folder without ``.git`` is not known to be.
+    assert find_program("codex") == str(inside)
+    (project / ".git").mkdir()
+    (project / "sub").mkdir()
+    for here in (project, project / "sub"):
+        monkeypatch.chdir(here)
+        assert find_program("codex") == str(installed)
+        assert host_environment(os.environ)["PATH"] == str(installed.parent)
+    monkeypatch.setattr(Path, "home", lambda: project / "sub")  # a person who keeps the home folder in Git
+    assert find_program("codex") == str(inside)
     monkeypatch.setenv("PATH", str(installed.parent))
     assert registry._version("codex")[1] == "real 2.0"
     for wrong in ("", "../codex", str(installed), "C:codex"):
         with pytest.raises(ValueError, match="PROGRAM_NAME_INVALID"):
             find_program(wrong)
+
+
+@pytest.mark.skipif(not WINDOWS, reason="device paths are of Windows")
+def test_a_device_path_into_the_project_is_no_entry(project: Path, tmp_path: Path) -> None:
+    empty = str(tmp_path / "empty")
+    for prefix in ("\\\\?\\", "\\\\.\\", "//?/"):
+        assert search_path(os.pathsep.join([prefix + str(project), empty]), (project,)) == empty
+
+
+def test_the_folder_the_operator_names_is_searched_even_when_it_is_relative_or_the_current_one(project: Path, tmp_path: Path) -> None:
+    (project / ".git").mkdir()
+    planted = str(project / ("pg_dump.cmd" if WINDOWS else "pg_dump"))
+    assert Tools(".").path("pg_dump") == Tools(str(project)).path("pg_dump") == planted
+    assert Path(Tools(os.path.join("..", project.name)).path("pg_dump")).samefile(planted)
 
 
 @pytest.mark.skipif(not WINDOWS, reason="cmd.exe")

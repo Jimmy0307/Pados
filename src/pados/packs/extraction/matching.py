@@ -16,7 +16,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 CUTS, NEGATED = "QUOTE_CUTS_A_WORD", "QUOTE_LEAVES_OUT_A_NEGATION"
-DIVIDED = "QUOTE_BEGINS_OR_ENDS_AT_A_DIVIDED_WORD"
+DIVIDED = "QUOTE_AT_A_DIVIDED_WORD_OR_NUMBER"
 LINE_BREAK = "LINE_BREAK_IN_WORD"
 AROUND = 60  # characters shown on each side
 _NEAR = 80  # characters read on each side
@@ -28,7 +28,9 @@ _HYPHEN = "\\-\u2010\u2011\u2212"
 _JOIN = rf"[.,:/'\u2019{_HYPHEN}\u2013]"  # holds a word or number together when a letter or digit is on both sides
 _NEW_LINE = r"[^\S\r\n\f\v\x85\u2028\u2029]*[\r\n\f\v\x85\u2028\u2029]\s*"
 _BREAK = rf"[{_UNSEEN}]*(?:{_NEW_LINE}|[{_HYPHEN}]\s+)?"  # the import puts the lines of a PDF page behind each other, with a space
-_AFTER_JOIN = rf"[{_UNSEEN}]*(?:{_NEW_LINE})?"  # "well-" / "known", "12," / "500", "-" / "500"
+_AFTER_JOIN = rf"[{_UNSEEN}]*(?:{_NEW_LINE})?"  # "well-" / "known", "-" / "500"
+# After "3." a new sentence may begin with "5". The white space is captured, so that the hit can be refused with its reason.
+_AFTER_POINT = rf"[{_UNSEEN}]*(\s*)"
 # What must not stand directly before the quote, and directly after it. ``number``: only when the quote begins or ends with a digit.
 _BEFORE = re.compile(rf"(?:{_IN_WORD}|{_IN_WORD}{_JOIN})\Z")
 _BEFORE_NUMBER = re.compile(rf"(?:[{_HYPHEN}\u2013+<>\u2264\u2265\u00b1~\u2248]|[\u2212\u2264\u2265\u00b1\u2248<]\s+|\d[.,'\u2019/:])\Z")
@@ -68,7 +70,9 @@ def _between(left: str, right: str, spaced: bool) -> str:
         return rf"[{_UNSEEN}]*\s[\s{_UNSEEN}]*"
     if left.isalpha() and right.isalpha():
         return _BREAK
-    return _AFTER_JOIN if re.match(rf"[{_HYPHEN}]", left) or (left in ".," and right.isdigit()) else f"[{_UNSEEN}]*"
+    if left in ".,:/'\u2019" and right.isdigit():
+        return _AFTER_POINT
+    return _AFTER_JOIN if re.match(rf"[{_HYPHEN}]", left) else f"[{_UNSEEN}]*"
 
 
 def _pattern(quote: str, flags: int = 0) -> re.Pattern[str]:
@@ -121,18 +125,19 @@ def _divided(hit: str) -> bool:
     return bool(re.search(rf"(?:{_IN_WORD}|[{_HYPHEN}.,]){_NEW_LINE}{_IN_WORD}|{_IN_WORD}[{_HYPHEN}]\s+{_IN_WORD}", hit))
 
 
-def _hits(quote: str, text: str, flags: int = 0) -> Iterator[tuple[int, int]]:
+def _hits(quote: str, text: str, flags: int = 0) -> Iterator[tuple[int, int, bool]]:
+    """Where the letters stand, and whether white space divides a number there that the quote writes as one."""
     pattern, at = _pattern(quote, flags), 0
     while (hit := pattern.search(text, at)) is not None:
-        yield hit.span()
+        yield *hit.span(), any(hit.groups())
         at = hit.start() + 1
 
 
 def whole(words: str, text: str) -> Iterator[tuple[int, int]]:
     """Every place where the words stand whole, in upper or lower case. For a search, where the reader judges what it means."""
     end = 0
-    for start, stop in _hits(words, text, re.IGNORECASE):
-        if start >= end and not _cuts(text[start:stop], *_near(text, start, stop)):
+    for start, stop, divided in _hits(words, text, re.IGNORECASE):
+        if start >= end and not divided and not _cuts(text[start:stop], *_near(text, start, stop)):
             end = stop
             yield start, stop
 
@@ -140,9 +145,9 @@ def whole(words: str, text: str) -> Iterator[tuple[int, int]]:
 def search(quote: str, text: str, lead: str = "", tail: str = "") -> Found | str | None:
     """The first place where the quote stands whole; else the reason why its letters do not count; else None."""
     reason = None
-    for start, end in _hits(quote, text):
+    for start, end, divided in _hits(quote, text):
         before, after = _near(text, start, end, lead, tail)
-        if (cut := _cuts(text[start:end], before, after)) is not None:
+        if (cut := DIVIDED if divided else _cuts(text[start:end], before, after)) is not None:
             reason = reason or cut
         elif _NEGATION.search(before):
             reason = NEGATED

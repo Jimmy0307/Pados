@@ -61,6 +61,10 @@ def test_whole_words_are_found_and_a_word_joined_over_a_line_break_is_named(text
 
 
 DIVIDED = [
+    ("We need 3.\n5 pallets failed the test.", "3.5 pallets failed"), ("Lots checked: 12,\n500 parts failed.", "12,500 parts failed"),
+    ("See chapter 1.\n2 suppliers were late.", "1.2 suppliers were late"), ("The ratio is 3:\n5 parts failed", "3:5 parts failed"),
+    ("Use 1/\n2 parts failed", "1/2 parts failed"), ("Total 12'\n500 parts failed", "12'500 parts failed"),
+    ("We need 3. 5 pallets failed the test.", "3.5 pallets failed"), ("Total 12,\n500 units", "Total 12,500 units"),
     ("The supplier is un-\nable to ship in May.", "able to ship in May"), ("The lot was dis-\napproved by QA.", "approved by QA"),
     ("The supplier is un-  \r\n    able to ship.", "able to ship"), ("The supplier is un- able to ship.", "able to ship"),
     ("The supplier is un\u00adable to ship.", "able to ship"), ("The supplier is un\u200bable to ship.", "able to ship"),
@@ -72,16 +76,16 @@ DIVIDED = [
 
 @pytest.mark.parametrize(("text", "quote"), DIVIDED)
 def test_a_part_of_what_a_line_break_or_an_unseen_character_divides_is_refused_with_its_reason(text: str, quote: str) -> None:
-    assert _fact(text, quote).problem in {"QUOTE_BEGINS_OR_ENDS_AT_A_DIVIDED_WORD", "QUOTE_CUTS_A_WORD"}
+    assert _fact(text, quote).problem in {"QUOTE_AT_A_DIVIDED_WORD_OR_NUMBER", "QUOTE_CUTS_A_WORD"}
     for language, unexplained in (("en", "QUOTE_"), ("zh", "QUOTE_")):
         made = evidence_pack(ToolInput("T", "", {"facts": [{"topic": "t", "value": "v", "quote": quote, "document": "D1"}],
                                                  "language": language}, {"documents": (document("a.txt", text),)}))
         report = made.files["evidence-pack.md"].decode()
-        assert unexplained not in report and any(word in report for word in ("include both parts", "longer word", "換行分開", "更長的字"))
+        assert unexplained not in report and any(word in report for word in ("include both parts", "longer word", "無法確定是否相連", "更長的字"))
 
 
 @pytest.mark.parametrize(("text", "quote"), [
-    ("The supplier is un-\nable to ship in May.", "is unable to ship in May"), ("Total 12,\n500 units", "Total 12,500 units"),
+    ("The supplier is un-\nable to ship in May.", "is unable to ship in May"), ("Total 12,\n500 units", "Total 12, 500 units"),
     ("A well-\nknown part failed", "well-known part"), ("The supplier is un\u00adable to ship.", "is unable to ship"),
     ("The change is -\n500 units", "The change is -500 units"), ("When tested,\nable staff were there", "able staff were there"),
     ("It works - \nable to ship now", "able to ship now"), ("They are able to ship\n- next week", "able to ship"),
@@ -93,10 +97,10 @@ def test_an_honest_quote_over_or_beside_a_line_break_counts(text: str, quote: st
 
 
 def test_a_word_that_goes_on_in_the_next_passage_is_seen() -> None:
-    assert search("able to ship", "able to ship in May", "The supplier is un-") == "QUOTE_BEGINS_OR_ENDS_AT_A_DIVIDED_WORD"
+    assert search("able to ship", "able to ship in May", "The supplier is un-") == "QUOTE_AT_A_DIVIDED_WORD_OR_NUMBER"
     assert search("able to ship", "able to ship in May", "The supplier is not") == "QUOTE_LEAVES_OUT_A_NEGATION"
     assert isinstance(search("able to ship", "able to ship in May", "The end."), Found)
-    assert search("able to ship", "The supplier is un\u00ad\nable to ship") == "QUOTE_BEGINS_OR_ENDS_AT_A_DIVIDED_WORD"
+    assert search("able to ship", "The supplier is un\u00ad\nable to ship") == "QUOTE_AT_A_DIVIDED_WORD_OR_NUMBER"
 
 
 def test_the_report_shows_the_words_around_each_quote() -> None:

@@ -172,10 +172,14 @@ settings and reads the named file; that runs nothing.
 
 | Finding | Result |
 |---|---|
-| `shutil.which` and `CreateProcess` look in the current folder first on Windows, so `codex.cmd` or `git.exe` of a project ran on the host (HIGH) | Fixed: `pados.operability.host_program` is the one place that finds a host program. Only absolute PATH entries count, never the current folder, never a folder of the project when it is known. Scripts of npm do not find `node` in the current folder either |
+| `shutil.which` and `CreateProcess` look in the current folder first on Windows, so `codex.cmd` or `git.exe` of a project ran on the host (HIGH) | Fixed: `pados.operability.host_program` is the one place that finds a host program. Only absolute PATH entries count, never the current folder, never a folder of the project. When nobody named the project, it is the Git checkout around the current folder (not a home folder kept in Git). Scripts of npm do not find `node` in the current folder either |
 | A path written as a device (`\\?\`, `\\.\`) was not compared with the project's folders (MEDIUM) | Fixed: every path that starts with two slashes or backslashes is refused before anything is opened |
 | `ruff_check` and `pytest_targeted` ran code of the project on the host (MEDIUM) | Refused with `COMMAND_RUNS_ONLY_AS_A_PROJECT_CHECK`; the ids stay known, because stored steps and approvals name them |
 | Agents got a PATH with folders of the project (MEDIUM) | Fixed, for the factory and the product loop |
 
 Tests: `tests/operability/test_host_programs.py`, which also reads the source of PADOS for a new `shutil.which` or bare program name, and
 removes `NoDefaultCurrentDirectoryInExePath` from the environment, because that variable hides the fault.
+
+What stays: on Windows the sandbox works with a copy of the Python of the plan and keeps that copy. A new copy is made when a file
+of its packages or tools has another name, size or time of change. A file replaced by one of the same size and time is not noticed;
+delete the folder `factory-toolchains` in the data folder of PADOS to have the copy made again.

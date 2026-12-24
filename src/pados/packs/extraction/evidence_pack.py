@@ -40,7 +40,7 @@ _WORDS: dict[str, dict[str, Any]] = {
            "head": ("主題", "內容", "引文在文件中的前後文", "來源"), "missing_head": ("主題", "內容", "引文", "原因"), "source_head": ("編號", "文件", "版本", "SHA-256"),
            "none": "（無）", "topic": "主題", "QUOTE_NOT_FOUND": "在該文件版本中找不到這段引文", "QUOTE_TOO_SHORT": "引文太短，無法確認位置", CUTS: "這些字只出現在更長的字或數字之中",
            NEGATED: "引文前面緊接著否定的字，請把它包含在引文中", "LINE_BREAK_IN_WORD": "文件中有一個字被換行分開",
-           DIVIDED: "引文的開頭或結尾正好是被換行分開的字或數字，請把換行前後的部分一起包含在引文中", "DOCUMENT_NOT_CHOSEN": "沒有選擇這份文件"},
+           DIVIDED: "引文中或引文邊緣的字或數字在文件中被換行或空白分開，無法確定是否相連。請照文件的寫法，把前後的部分一起包含在引文中", "DOCUMENT_NOT_CHOSEN": "沒有選擇這份文件"},
     "en": {"title": "Evidence pack", "method": "A person entered every fact. The program only confirmed that each quote stands in whole words and numbers in the "
            "listed version of the document, and compared what is said about the same topic. No AI was used, and nothing here decides which source "
            "is right.",
@@ -50,7 +50,7 @@ _WORDS: dict[str, dict[str, Any]] = {
            "topic": "Topic", "QUOTE_NOT_FOUND": "The quote is not in this version of the document",
            "QUOTE_TOO_SHORT": "The quote is too short to fix its place",
            CUTS: "These letters are only inside a longer word or number", NEGATED: "A word that negates it stands directly before the quote: include it",
-           DIVIDED: "The quote begins or ends where a line break divides a word or number: include both parts",
+           DIVIDED: "White space or a line break divides a word or number here, and nobody can tell what belongs together: include both parts, written as in the document",
            "LINE_BREAK_IN_WORD": "a line break divides a word in the document", "DOCUMENT_NOT_CHOSEN": "This document was not chosen"},
 }
 

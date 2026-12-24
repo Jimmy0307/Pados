@@ -14,6 +14,7 @@ import threading
 from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import IO
 
 from pados.config import Settings
@@ -39,7 +40,8 @@ class Tools:
     directory: str | None = None
 
     def path(self, name: str) -> str:
-        found = find_program(name, path=self.directory)
+        # The operator named the folder, so a relative one or the current one counts too.
+        found = find_program(name, path=str(Path(self.directory).absolute()) if self.directory else None)
         if found is None:
             raise BackupError("POSTGRES_CLIENT_TOOLS_NOT_FOUND")
         return found

@@ -3,17 +3,20 @@
 
 Windows looks in the current folder before the PATH, and so does ``shutil.which``: a ``codex.cmd`` or ``git.exe`` in a
 project somebody else wrote would run as soon as PADOS is used inside that folder. Here only absolute PATH entries count,
-never the current folder, and never a folder of the project when one is known.
+never the current folder, and never a folder of the project. When nobody named the project, it is the Git checkout that the
+current folder belongs to. Folders the operator names for one purpose (``path``) are searched as they are.
 """
 from __future__ import annotations
 
 import os
+import re
 import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 # cmd.exe, which runs ``.cmd`` files, looks in the current folder for the programs they name, unless this is set.
 NOT_THE_CURRENT_FOLDER = "NoDefaultCurrentDirectoryInExePath"
+_DEVICE = re.compile(r"[\\/]{2}[?.][\\/]")
 
 
 def lies_in(path: Path, folders: Sequence[Path]) -> bool:
@@ -22,9 +25,25 @@ def lies_in(path: Path, folders: Sequence[Path]) -> bool:
     return any(one.is_relative_to(root) for one in spellings for root in roots)
 
 
+def _checkout() -> tuple[Path, ...]:
+    """The Git checkout around the current folder. A home folder kept in Git is the person's own, not a project."""
+    try:
+        here, home = Path.cwd().resolve(), Path.home().resolve()
+    except (OSError, RuntimeError):
+        return ()
+    root = next((folder for folder in (here, *here.parents) if os.path.lexists(folder / ".git")), None)
+    return () if root is None or home.is_relative_to(root) else (root,)
+
+
+def _usable(entry: str) -> bool:
+    """A device path (``\\\\?\\``) is another spelling that no comparison with a folder would notice."""
+    return bool(entry) and Path(entry).is_absolute() and not _DEVICE.match(entry)
+
+
 def search_path(path: str, project: Sequence[Path] = ()) -> str:
-    """A PATH without empty and relative entries and without those that lie in the project."""
-    return os.pathsep.join(item for item in path.split(os.pathsep) if item and Path(item).is_absolute() and not lies_in(Path(item), project))
+    """A PATH without empty and relative entries, device paths and folders of the project."""
+    folders = project or _checkout()
+    return os.pathsep.join(item for item in path.split(os.pathsep) if _usable(item) and not lies_in(Path(item), folders))
 
 
 def _is_current(folder: Path) -> bool:
@@ -45,12 +64,14 @@ def _endings(name: str) -> list[str]:
 
 
 def find_program(name: str, *, project: Sequence[Path] = (), path: str | None = None) -> str | None:
-    """The absolute place of the program, or None. ``path`` replaces the PATH of this process."""
+    """The absolute place of the program, or None. ``path``: folders the operator or PADOS named, instead of the PATH."""
     if not name or Path(name).name != name or ":" in name:
         raise ValueError("PROGRAM_NAME_INVALID")
-    for entry in search_path(os.environ.get("PATH", os.defpath) if path is None else path, project).split(os.pathsep):
-        if not entry or _is_current(Path(entry)):
-            continue
+    if path is None:
+        entries = [item for item in search_path(os.environ.get("PATH", os.defpath), project).split(os.pathsep) if item and not _is_current(Path(item))]
+    else:
+        entries = [item for item in path.split(os.pathsep) if item and Path(item).is_absolute()]
+    for entry in entries:
         for end in _endings(name):
             found = Path(entry) / (name + end)
             if found.is_file() and os.access(found, os.X_OK) and not lies_in(found, project):

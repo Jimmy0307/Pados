@@ -41,7 +41,7 @@ the web, the routes, the worker or any core file.
   Both find whole words and whole numbers only: `able` is not found in `unable`, `12` is not found in `12.5`, `12,500` or `-12`. The
   evidence pack also refuses a quote when a negation stands directly before it (`not`, `不`, `未`, `無`, `非`) and shows the words
   around each quote. A quote that begins or ends where a line break divides a word or number (`un-` / `able`, `12,` / `500`) is
-  refused with that reason: include both parts. It cannot tell whether the quote supports the fact; read the words around it.
+  refused with that reason: include both parts. A number is never joined over white space: `3.` / `5` is not `3.5`. It cannot tell whether the quote supports the fact; read the words around it.
 
 ## Checks of a project
 
