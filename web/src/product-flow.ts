@@ -21,7 +21,7 @@ export function rootGoalId(body: unknown): string | null {
   }
 }
 
-export type ProbeReport = { filesChecked: number | null; referencesChecked: number | null; broken: Array<{ file: string; target: string }>; error: string | null };
+export type ProbeReport = { filesChecked: number | null; referencesChecked: number | null; broken: Array<{ file: string; target: string }>; error: string | null; where?: string };
 
 /** The link check's report (its stderr artifact): counts and broken links; an unreadable report is an error. */
 export function parseProbeReport(text: string | null | undefined): ProbeReport | null {
@@ -36,6 +36,7 @@ export function parseProbeReport(text: string | null | undefined): ProbeReport |
       referencesChecked: typeof value.references_checked === "number" ? value.references_checked : null,
       broken,
       error: typeof value.error === "string" ? value.error : null,
+      ...(typeof value.where === "string" && value.where ? { where: value.where.slice(0, 200) } : {}),
     };
   } catch {
     return { filesChecked: null, referencesChecked: null, broken: [], error: "REPORT_UNREADABLE" };
@@ -137,23 +138,33 @@ export type MarkdownBlock =
   | { kind: "heading"; level: number; parts: InlinePart[] }
   | { kind: "paragraph"; parts: InlinePart[] }
   | { kind: "item"; parts: InlinePart[] }
-  | { kind: "code"; text: string };
+  | { kind: "code"; text: string }
+  | { kind: "table"; head: InlinePart[][]; rows: InlinePart[][][] };
 export type InlinePart = { kind: "text"; text: string } | { kind: "link"; text: string; target: string; relative: boolean };
 
 const LINK = /!?\[([^\]\n]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"\n]*")?\s*\)/g;
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/;
+
+/** A backslash before a sign means the sign itself (CommonMark). */
+const plain = (text: string): string => text.replace(/\\([!-/:-@[-`{-~])/g, "$1");
+const TABLE_ROW = /^\s*\|.*\|\s*$/;
+const TABLE_RULE = /^\s*\|(?:\s*:?-+:?\s*\|)+\s*$/;
+
+function cellsOf(line: string): InlinePart[][] {
+  return line.trim().slice(1, -1).split(/(?<!\\)\|/).map((cell) => inlineParts(cell.trim()));
+}
 
 export function inlineParts(line: string): InlinePart[] {
   const parts: InlinePart[] = [];
   let last = 0;
   for (const match of line.matchAll(LINK)) {
     const index = match.index ?? 0;
-    if (index > last) parts.push({ kind: "text", text: line.slice(last, index) });
+    if (index > last) parts.push({ kind: "text", text: plain(line.slice(last, index)) });
     const target = match[2];
     parts.push({ kind: "link", text: match[1] || target, target, relative: !SCHEME.test(target) && !target.startsWith("#") && !target.startsWith("//") });
     last = index + match[0].length;
   }
-  if (last < line.length) parts.push({ kind: "text", text: line.slice(last) });
+  if (last < line.length) parts.push({ kind: "text", text: plain(line.slice(last)) });
   return parts;
 }
 
@@ -163,12 +174,27 @@ export function markdownBlocks(source: string): MarkdownBlock[] {
   let paragraph: string[] = [];
   let code: string[] | null = null;
   const flush = () => { if (paragraph.length) blocks.push({ kind: "paragraph", parts: inlineParts(paragraph.join(" ")) }); paragraph = []; };
-  for (const line of source.replace(/\r\n?/g, "\n").split("\n")) {
+  let table: InlinePart[][][] | null = null;
+  let ruleAt = -1;
+  const lines = source.replace(/\r\n?/g, "\n").split("\n");
+  for (const [at, line] of lines.entries()) {
     if (/^\s*(```|~~~)/.test(line)) {
       if (code) { blocks.push({ kind: "code", text: code.join("\n") }); code = null; } else { flush(); code = []; }
       continue;
     }
     if (code) { code.push(line); continue; }
+    if (table && TABLE_ROW.test(line)) {
+      if (at !== ruleAt) table.push(cellsOf(line));
+      continue;
+    }
+    table = null;
+    if (TABLE_ROW.test(line) && TABLE_RULE.test(lines[at + 1] ?? "")) {
+      flush();
+      table = [];
+      ruleAt = at + 1;
+      blocks.push({ kind: "table", head: cellsOf(line), rows: table });
+      continue;
+    }
     const heading = /^(#{1,6})\s+(.*)$/.exec(line);
     const item = /^\s*(?:[-*+]|\d+[.)])\s+(.*)$/.exec(line);
     if (heading) { flush(); blocks.push({ kind: "heading", level: heading[1].length, parts: inlineParts(heading[2]) }); }

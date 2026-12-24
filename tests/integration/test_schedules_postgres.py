@@ -18,6 +18,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import Engine, create_engine, text
 
+from pados.config import get_settings
 from pados.control import service as control_service
 from pados.loop import scope_authority
 from pados.loop import service as loop_service
@@ -26,7 +27,7 @@ from pados.schedules import store
 from pados.schedules.firing import Firing, TryLater
 from pados.schedules.runner import ScheduleRunner
 from pados.schedules.store import ScheduleCreate
-from pados.work_management import decisions, http, recovery, request_runs
+from pados.work_management import decisions, http, recovery, request_runs, run_close
 from pados.work_management.common import ARCHIVED_PROJECT, WorkRefused
 from pados.work_management.request_routes import input_binder
 from tests.integration.test_rc2_approval_binding_postgres import _project
@@ -54,8 +55,8 @@ class Knowledge:
             raise KnowledgeError("KNOWLEDGE_NOT_FOUND")
         digest = ("f" if self.changed else str(version)) * 64
         return {"document_id": document_id, "version": version, "title": "Plan", "file_name": "plan.md",
-                "format": "Markdown", "sha256": digest, "text_sha256": digest, "characters": 10,
-                "classification": "INTERNAL", "units": []}
+                "format": "Markdown", "sha256": digest, "text_sha256": digest, "source_sha256": digest,
+                "characters": 10, "classification": "INTERNAL", "warnings": [], "units": []}
 
 
 class Desk:
@@ -196,6 +197,39 @@ def test_an_approved_request_waits_for_the_other_run_of_the_project(desk: Desk) 
     with desk.scope() as session:
         loop_service.cancel_loop(session, running["loop_id"])
     assert desk.look(FIRST + timedelta(minutes=2)) == ["STARTED"]
+
+
+def test_a_run_with_a_remark_that_is_closed_as_seen_lets_the_scheduled_one_start(desk: Desk, tmp_path: Path) -> None:
+    facts = [{"section": "D2", "fact": "Scratches", "kind": "OBSERVATION"}]  # the other sections are missing: a remark
+    first = desk.make(work_kind="EIGHT_D_REPORT", inputs={"facts": facts, "language": "en"})
+    second = desk.make(at="08:01")
+    (tmp_path / "root").mkdir()
+    with desk.scope() as session:
+        session.execute(text("UPDATE projects SET root_path = :r WHERE id = CAST(:p AS uuid)"),
+                        {"r": str(tmp_path / "root"), "p": desk.project})
+    later = FIRST + timedelta(minutes=2)
+    desk.look(later)
+    loop = None
+    for schedule in (first, second):
+        request = desk.answer(schedule)
+        desk.look(later)
+        loop = loop or str(desk.request(request)["loop_id"])
+    for number in range(1, 9):
+        with desk.scope() as session:
+            status = loop_service.get_loop(session, loop)["status"]
+        if status == "RUNNING":
+            loop_service.run_step(get_settings(), loop_id=loop, artifact_root=tmp_path / "artifacts",
+                                  idempotency_key=f"step-{number}", session_factory=desk.scope)
+    desk.look(later)
+    assert (status, desk.states(second)) == ("WAITING_HUMAN", ["ASKED"])
+    with desk.scope() as session, pytest.raises(WorkRefused) as raised:
+        request_runs.start(session, request, settings=SETTINGS)
+    assert (raised.value.code, raised.value.detail) == ("PROJECT_HAS_ACTIVE_RUN", loop)
+    with desk.scope() as session:
+        assert run_close.close_seen(session, loop)["status"] == "CANCELLED"
+    desk.look(later)
+    assert (desk.states(first), desk.states(second)) == (["STARTED"], ["STARTED"])
+    assert desk.request(request)["loop_status"] == "RUNNING"
 
 
 def test_the_end_by_count_and_by_date(desk: Desk) -> None:

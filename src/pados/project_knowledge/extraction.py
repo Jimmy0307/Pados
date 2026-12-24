@@ -29,8 +29,9 @@ from pados.project_knowledge.formats import Format
 from pados.project_knowledge.parsers import MAX_UNITS
 from pados.project_knowledge.tools import OcrReader, OcrSettings, PageText, ToolError, load_tools
 from pados.project_knowledge.units import Unit
+from pados.work_kinds.cells import Cell, cells_source, checked_cells, checked_merged, checked_text, text_source
 
-PARSER_VERSION = "pados-knowledge-1"
+PARSER_VERSION = "pados-knowledge-3"  # 3: merged cells, lengths of time, times of day in a workbook that counts from 1904
 PDF_PARSER_VERSION = "pypdf"  # the operator import writes the same value: the two are not told apart by it
 MIB = 1024 * 1024
 BUDGET = ProcessBudget(wall_seconds=60.0, cpu_seconds=30, memory_bytes=1024 * MIB, max_input_bytes=50 * MIB,
@@ -84,16 +85,31 @@ def _worker_reply(item: Format, data: bytes) -> dict[str, Any]:
     return reply
 
 
+def _source(kind: Any, value: Any) -> Any:
+    """What the worker says a tool can read exactly (``units.Unit.source``), in one of its shapes or None."""
+    if value is None or kind == "lines" and isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 10**8:
+        return value
+    try:
+        if kind == "cells" and isinstance(value, dict) and "lines" in value:
+            lines, separator, certain = checked_text(value)
+            return text_source(_storable(lines), separator, certain)
+        rows, merged = checked_cells(value if kind == "cells" else None), checked_merged(value)
+    except ValueError:
+        raise KnowledgeError("KNOWLEDGE_PROCESSING_FAILED") from None
+    clean = [(number, tuple((column, Cell(_storable(cell.text), cell.kind)) for column, cell in cells)) for number, cells in rows]
+    return cells_source(clean, merged)
+
+
 def _units(rows: Any) -> tuple[Unit, ...]:
     """The worker parsed hostile input, so its answer is checked like any other input."""
     if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_UNITS:
         raise KnowledgeError("KNOWLEDGE_PROCESSING_FAILED")
     units = []
     for row in rows:
-        if (not isinstance(row, list) or len(row) != 3 or not isinstance(row[0], dict) or not isinstance(row[2], str)
+        if (not isinstance(row, list) or len(row) != 4 or not isinstance(row[0], dict) or not isinstance(row[2], str)
                 or not (row[1] is None or isinstance(row[1], str))):
             raise KnowledgeError("KNOWLEDGE_PROCESSING_FAILED")
-        units.append(Unit(row[0], row[2], row[1]))
+        units.append(Unit(row[0], row[2], row[1], _source(row[0].get("kind"), row[3])))
     return tuple(units)
 
 
@@ -156,7 +172,7 @@ def _storable(value: str) -> str:
 
 def _storable_unit(unit: Unit) -> Unit:
     anchor = {key: _storable(value) if isinstance(value, str) else value for key, value in unit.anchor.items()}
-    return Unit(anchor, _storable(unit.text), _storable(unit.section)[:1000] if unit.section else None)
+    return Unit(anchor, _storable(unit.text), _storable(unit.section)[:1000] if unit.section else None, unit.source)
 
 
 def extract(item: Format, data: bytes, ocr: OcrSettings) -> Extraction:

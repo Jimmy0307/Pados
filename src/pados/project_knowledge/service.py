@@ -49,7 +49,7 @@ from pados.project_knowledge.background import Heartbeat, WorkerPool
 from pados.project_knowledge.errors import AUTOMATIC_RETRY, KnowledgeError
 from pados.project_knowledge.extraction import extract
 from pados.project_knowledge.formats import FORMATS, format_of, safe_file_name
-from pados.project_knowledge.publishing import FolderPlace, NewContent, publish
+from pados.project_knowledge.publishing import FolderPlace, NewContent, publish, read_again
 from pados.project_knowledge.jobs import NewJob
 from pados.project_knowledge.library import Library
 from pados.project_knowledge.relationships import NewRelationship
@@ -487,7 +487,7 @@ class KnowledgeService:
                                           lambda done, total: self._report(identity, "EMBEDDING", done, total))
 
     def _import(self, project: UUID, identity: UUID, row: dict[str, Any]) -> None:
-        document, existed, warnings = row["result_document_id"], row["target_document_id"] is not None, []
+        document, outcome, warnings = row["result_document_id"], row["outcome"], list(row["warnings"] or ())
         if document is None:  # otherwise an earlier attempt stored it and only the embedding is left
             self._report(identity, "SCANNING")
             data = self.staging.read(identity, row["content_hash"])
@@ -502,17 +502,31 @@ class KnowledgeService:
                                     extraction.parser_version, tuple(extraction.warnings))
             limit, floor = self.library.room_for_originals(project), self._projects.level(project)
             place = FolderPlace(row["source_folder"], row["source_path"], floor) if row["source_path"] else None
+            content = NewContent(item, row["content_hash"], len(data), extraction)
             with self._session() as session:
-                document, existed = publish(session, project, NewContent(item, row["content_hash"], len(data), extraction),
-                                            provenance, row["target_document_id"], place)
+                document, outcome, warnings = self._store(session, row, content, provenance, place, floor)
                 not_kept = originals.keep(session, project, document, row["content_hash"], data, actor=row["created_by"],
                                           limit=limit)
-                jobs.published(session, identity, document, document if existed else None)
-            warnings = [*extraction.warnings, *([not_kept] if not_kept else [])]
+                warnings += [not_kept] if not_kept else []
+                jobs.published(session, identity, document, existed=outcome != "NEW_DOCUMENT", outcome=outcome,
+                               warnings=warnings)
         reason = self._embed(project, identity, document)
-        self._finish(identity, "NEW_VERSION" if existed else "NEW_DOCUMENT",
+        self._finish(identity, outcome,
                      [*warnings, *([f"EMBEDDING_UNAVAILABLE:{reason}"] if reason else [])])
         self.staging.discard(identity)
+
+    @staticmethod
+    def _store(session: Session, row: dict[str, Any], content: NewContent, provenance: Provenance,
+               place: FolderPlace | None, floor: DataClassification) -> tuple[UUID, str, list[str]]:
+        """(document, outcome, warnings) of the bytes of one job, read again or stored."""
+        project, target, warnings = row["project_id"], row["target_document_id"], list(content.extraction.warnings)
+        if again := read_again(session, project, content, provenance, target, floor, place):
+            return again[0], again[1], [*warnings, _AGAIN[again[1]]]
+        document, existed = publish(session, project, content, provenance, target, place)
+        return document, "NEW_VERSION" if existed else "NEW_DOCUMENT", warnings
+
+
+_AGAIN = {"READ_AGAIN": "READ_AGAIN", "NEW_VERSION": "READ_DIFFERENTLY"}  # outcome of ``read_again`` to its warning
 
 
 class _NoModel(Exception):

@@ -37,6 +37,7 @@
 .viewer-facts code { overflow-wrap: anywhere; }
 .viewer-text, .pdf-page { min-height: 0; overflow: auto; }
 .viewer-image { align-self: center; max-height: 65vh; max-width: 100%; object-fit: contain; }
+.viewer-scroll { margin: 8px 0; overflow-x: auto; }
 .viewer-table { border-collapse: collapse; font-size: 13px; }
 .viewer-table :is(th, td) { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
 .viewer-table th { background: var(--panel-2, var(--panel)); }

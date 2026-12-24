@@ -130,11 +130,12 @@ def report(session: Session, identity: UUID, stage: str, done: int = 0, total: i
         raise KnowledgeError("KNOWLEDGE_INTERRUPTED")
 
 
-def published(session: Session, identity: UUID, document: UUID, target: UUID | None) -> None:
-    """Runs in the transaction that stores the document: both are visible, or neither is. ``target``: the document that
-    got a new version, which for a file of a folder is known only now."""
-    if not _advance(session, identity, "result_document_id = :d, target_document_id = :t, stage = 'STORED'", "RUNNING",
-                    d=document, t=target):
+def published(session: Session, identity: UUID, document: UUID, *, existed: bool, outcome: str, warnings: list[str]) -> None:
+    """Runs in the transaction that stores the document: both are visible, or neither is. ``existed``: the document was
+    there before, which for a file of a folder is known only now. A later attempt that only embeds ends with this outcome."""
+    if not _advance(session, identity, "result_document_id = :d, target_document_id = :t, stage = 'STORED', outcome = :o, "
+                                       "warnings = CAST(:w AS jsonb)", "RUNNING",
+                    d=document, t=document if existed else None, o=outcome, w=json.dumps(warnings)):
         raise KnowledgeError("KNOWLEDGE_INTERRUPTED")
 
 

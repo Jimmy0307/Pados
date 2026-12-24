@@ -26,7 +26,7 @@ from pados.chat.context import SEARCH, SELECTED, UNREADABLE, ContextRequest
 from pados.chat.knowledge_source import ABOVE_LEVEL, KnowledgeSource
 from pados.enterprise.classification import DataClassification
 from pados.project_knowledge.errors import KnowledgeError
-from pados.project_knowledge.extraction import OcrSettings, extract
+from pados.project_knowledge.extraction import PARSER_VERSION, OcrSettings, extract
 from pados.project_knowledge.formats import format_of
 from pados.project_knowledge.publishing import NewContent, publish
 from pados.project_knowledge.relationships import NewRelationship, RelationshipType
@@ -295,7 +295,7 @@ def test_what_another_project_recorded_about_its_reading_stays_there(engine: Eng
                            {"h": hashlib.sha256(body.encode()).hexdigest()})
     mine = add(knowledge, second, "a.md", body)["document_id"]
     version = knowledge.document(second, mine)["versions"][0]
-    assert (version["warnings"], version["parser_version"]) == ([], "pados-knowledge-1")
+    assert (version["warnings"], version["parser_version"]) == ([], PARSER_VERSION)
     twin = add(knowledge, second, "a.txt", body + "\n")["document_id"]
     assert knowledge.propose_relationships(second, actor="t") == 1  # the signals were completed, too
     assert {row["signal"] for row in knowledge.relationships(second, twin)} == {"DUPLICATE_TEXT"}

@@ -13,11 +13,28 @@ the web, the routes, the worker or any core file.
 | `DESCRIBE_PICTURE` | up to 4 PNG or JPEG files of the project folder | a draft; never a result to accept | local model that sees pictures |
 | `DOCUMENT_TO_MARKDOWN` | up to 5 imported documents | `documents.md` | tool |
 | `SPREADSHEET_TO_CSV` | one imported spreadsheet or CSV | `table.csv` | tool |
+| `QUOTE_REPORT` | up to 10 imported documents; words, one on each line | `quotes.md`, `.csv`, `.json` | tool |
+| `DATA_SUMMARY` | a table; group by a column (optional); language | `summary.md`, `columns.csv`, `frequencies.csv`, `summary.json`; `groups.csv`, `correlation.csv` and `chart-01.svg` ... `chart-12.svg` when they apply | tool |
+| `DEMATEL_ANALYSIS` | a square matrix; threshold (optional); language | `report.md`, `factors.csv`, `total-relation.csv`, `result.json` | tool |
+| `DRSA_RULES` | a table of cases; the result column, its classes, the direction of the criteria; language | `report.md`, `rules.csv`, `result.json` | tool |
+| `FCM_SIMULATION` | a square matrix of weights; the start values; the update rule; language | `report.md`, `states.csv`, `result.json` | tool |
+| `TEXT_TO_WORD` | text or one imported document | `document.docx` | tool |
+| `TEXT_TO_SLIDES` | text or one imported document | `slides.pptx` | tool |
+| `TABLE_TO_EXCEL` | a pasted table or one imported document | `table.xlsx` | tool |
 | `EIGHT_D_REPORT` | facts, one row each; documents (optional); language | `8d-report.md`, `8d-report.json` | tool |
 | `RESEARCH_FIND_PASSAGES` | hypotheses with search terms; documents; language | `passages.md`, `passages.json` | tool |
 | `RESEARCH_EVIDENCE_TABLE` | question; hypotheses; documents; quotes with your judgement | `evidence.md`, `evidence.csv`, `evidence.json` | tool |
 | `RESEARCH_COMPARISON` | the same, and how many quotes are enough | `comparison.md`, `comparison.json` | tool |
 | `RESEARCH_REPORT` | the same; discussion and where it comes from (optional) | `research-report.md`, `research-report.json` | tool |
+
+"A table" is one imported Excel or CSV document, or text pasted into the form: never both.
+
+**What is not offered, and why**
+
+- **PDF output.** A PDF needs a layout engine and an embedded Chinese font. Save the Word file as PDF in Word or LibreOffice.
+- **DANP, Choquet and ROV.** `packs/algorithms` declares their contracts but has no calculation, so there is nothing to run.
+- **The evidence pack of `packs/intelligence`.** It describes one governed run from its ledger and receipts, not documents.
+  `QUOTE_REPORT` gives exact quotes from documents with their place and SHA-256, without a model.
 
 ## Add a kind
 
@@ -49,17 +66,60 @@ WORK_KINDS = (
 Restart PADOS. A module that does not load, or that repeats an id, is left out and named in `problems` of
 `GET /control/work-kinds`; the server still starts.
 
-**Inputs.** `TEXT`, `CHOICE`, `TABLE` (rows of text; a column may have choices), and `DOCUMENTS` (exact versions of
-imported project documents, limited by `formats`). `maximum` counts characters, rows or documents.
+**Inputs.** `TEXT`, `NUMBER` (a decimal from `minimum` to `maximum`, kept as text), `CHOICE`, `TABLE` (rows of text; a column may have choices), and `DOCUMENTS` (exact versions of
+imported project documents, limited by `formats`; `exact` lists the formats whose stored cells or lines the tool needs). `maximum` counts characters, rows or documents. All inputs of
+one step hold at most 20,000 characters. A `TEXT` of at most 200 characters is one line in the form.
+
+**Check before approval.** `check` of a kind looks at the typed values when the request is made and raises `ToolRefused`,
+so a person learns of a mistake before anything is stored or approved. It sees references to documents, not their text;
+what is wrong in a document is found when the tool runs.
+
+**Helpers.** `pados.work_kinds.tables` has the three table fields (`TABLE_INPUTS`) and reads them into cells.
+See "Exact tables and lines". `pados.work_kinds.writing` writes CSV that starts no formula, JSON,
+Markdown tables and XML text. A kind should use them instead of its own.
+
+**Exact tables and lines.** The text of a document is made for search: white space is collapsed and cells are joined. An import
+therefore also stores, next to that text, the cells of an Excel file (row, column, kind, text) and the lines of a CSV, text or
+Markdown file. `tables.read_document` and `Passage.source` give exactly these, with their own SHA-256 in the request, which also covers
+the names of the sheets and the places. A version that the project imported with an earlier parser (`PARSER_VERSION`) is refused with
+`WORK_DOCUMENT_IMPORT_AGAIN`: importing the same file again adds what is missing, or a new version when the text is read
+differently now.
+A table is never rebuilt from the text. Numbers follow one rule (`pados.work_kinds.cells`), which `number_rule` puts in a report:
+
+| Written | Read as |
+|---|---|
+| `0.5`, `-3`, `1e3`, `1,234,567`, `1,234.5` | a number |
+| `1,234` | 1234 when commas separate the cells or another cell settles it; otherwise `TABLE_NUMBER_AMBIGUOUS` with the cell |
+| `1.234` | 1.234; `TABLE_NUMBER_AMBIGUOUS` when the table also has `0,5` or `1.234.567`, or when semicolons separate its cells and no other cell (`1.5`) shows that the point is the decimal sign |
+| `0,5`, `007`, `１２`, `1'234`, `$100`, `5%`, more than 10 to the power 15 | text; the data summary says why |
+| a length of time of Excel (`[h]:mm`) | text such as `36:00:00`, no number: Excel stores it in days |
+| `TRUE`, a date of Excel | text, without a mean |
+| a formula of Excel | its saved value; without one `TABLE_FORMULA_NOT_SAVED` with the cell |
+
+**Merged cells.** Only the first cell of a merged area holds the value. An area that reaches the table is refused with its place
+(`TABLE_CELLS_MERGED`): nothing says which of its rows and columns the value belongs to, and nothing is filled in. A title merged
+across columns above the row of column names is left out, and the report says so. An area beside or below the table does not
+matter. Merged cells of a Word or PowerPoint table are only counted in a warning of the import, because these are read as text.
+
+A CSV file is kept as its lines, so what separates its cells is decided when the tool runs. A comma, semicolon or tab is certain
+only when every line has it outside quotation marks and no other sign gives a plausible table. Otherwise the request is refused
+(`TABLE_SEPARATOR_NOT_CERTAIN`) and the person names it in the input `separator` (`tables.SEPARATOR`, part of `TABLE_INPUTS`).
+`writing.input_notes` puts the sign and who named it into a report, with the warnings of the import: formula values are as last
+saved, and how many hidden rows and columns are included. `SPREADSHEET_TO_CSV` writes them into `notes.txt`.
+
+A workbook that asks to be calculated when it is opened (`fullCalcOnLoad`, as XlsxWriter and openpyxl write it) holds only
+placeholders: each of its formulas counts as one without a saved value.
+LibreOffice saves such a file without calculating it and drops the mark, unless the person presses Ctrl+Shift+F9 first. PADOS can
+not see that afterwards; the note "as last saved" is then all that a report can say.
 
 **Outcome.** `COMPLETE` only when the whole request was met; only then can the person submit the result for acceptance.
 `PARTIAL` and `UNRESOLVED` stop the run and wait for the person. Raise `ToolRefused("A_CLOSED_CODE")` for input the tool
-cannot use. Add `error.<CODE>` to `web/src/i18n` for a readable message; without it the code itself is shown.
+cannot use; `ToolRefused("A_CLOSED_CODE", "B7")` also names the place in the person's own input. Add `error.<CODE>` to `web/src/i18n` for a readable message; without it the code itself is shown.
 
 **Rules for a tool**
 
 - It is a pure function: the same input gives the same bytes. No clock, network, database, model or project folder.
-- It imports only `pados.work_kinds.contract` and its own pack (`tests/capability/test_pack_boundaries.py`).
+- It imports only `pados.work_kinds` (`contract`, `tables`, `writing`) and packs, never the core (`tests/capability/test_pack_boundaries.py`).
 - It returns exactly the declared files, at most 8 MiB together. Other files are refused.
 - Say what is missing. Never fill it in.
 - Raise `version` when the same input would give another result.
@@ -71,9 +131,18 @@ cannot use. Add `error.<CODE>` to `web/src/i18n` for a readable message; without
 3. At execution the exact versions are read again. A changed or removed document stops the step (`WORK_DOCUMENT_CHANGED`,
    `WORK_DOCUMENT_NOT_FOUND`).
 4. The tool runs in its own process with a time limit. It is trusted code installed with PADOS and is not a sandbox.
-5. Each file is stored as a job artifact with its SHA-256, and is checked again before it is shown or saved.
+5. Each file is stored as a job artifact with its SHA-256, and is checked again before it is shown or saved. A file that
+   looks as if it holds a secret is not given out; for this check Office files are stored without compression.
+6. The run page shows Markdown, CSV, JSON and text. An SVG chart is shown as a picture, so nothing in it can run. Office files
+   can only be saved.
+
+A project has one unfinished run at a time. Starting another one is refused with `PROJECT_HAS_ACTIVE_RUN`. A run that waits
+because its result is incomplete can be closed as seen (`POST /control/loops/{loop_id}/close`). This is the governed cancel with a
+record of the files: the run ends as `CANCELLED`, its files stay, and nothing can be submitted for acceptance.
 
 A kind grants nothing: plan, approval, governed loop step, receipt and result candidate stay as they are. Tool kinds use
 the existing `RUN_STATIC_ANALYSIS` capability at LOW risk.
 
-Tests to copy: `tests/work_kinds/test_work_kinds.py`.
+Tests to copy: `tests/work_kinds/test_work_kinds.py`. Its `document()` stores a file as an import does.
+`tests/work_kinds/test_cells_exact.py` writes random tables as CSV, Excel and pasted text and compares every kind with the
+true cells; add a new kind that reads tables there. `scripts/dogfood/kinds_e2e.py` runs the kinds above for real, from the import to the saved file.

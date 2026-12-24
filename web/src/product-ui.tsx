@@ -67,6 +67,8 @@ export function MarkdownPreview({ source }: { source: string }): ReactElement {
   return <div className="product-md-preview" data-testid="markdown-preview">
     {blocks.map((block, index) => {
       if (block.kind === "code") return <pre key={index}><code>{block.text}</code></pre>;
+      if (block.kind === "table") return <div key={index} className="viewer-scroll" tabIndex={0} role="group"><table className="viewer-table"><thead><tr>{block.head.map((cell, at) => <th key={at} scope="col"><Inline parts={cell} /></th>)}</tr></thead>
+        <tbody>{block.rows.map((row, line) => <tr key={line}>{row.map((cell, at) => <td key={at}><Inline parts={cell} /></td>)}</tr>)}</tbody></table></div>;
       if (block.kind === "heading") return <div key={index} className={`product-md-h product-md-h${block.level}`} role="heading" aria-level={block.level}><Inline parts={block.parts} /></div>;
       if (block.kind === "item") return <div key={index} className="product-md-item">• <Inline parts={block.parts} /></div>;
       return <p key={index}><Inline parts={block.parts} /></p>;

@@ -14,6 +14,7 @@ dependencies = [
   "cryptography>=50.0.2,<51",  # Encrypted backups (install/backup_crypto.py): Argon2id and AES-256-GCM
   "fastapi>=0.124,<1",
   "httpx>=0.28,<1",
+  "markdown-it-py>=4,<5",  # MIT; already installed through typer. Markdown to Word and slides (packs/files/blocks.py)
   "python-multipart>=0.0.20,<1",
   "pypdf>=7.2.0,<8",  # Configuration decode budget (packs/ocr/_pdf_worker.py, corpus/_pdf_parse_worker.py); 7.2.0 = advisories fixed
   "psutil>=7,<8",

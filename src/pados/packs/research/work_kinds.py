@@ -29,6 +29,7 @@ from pados.work_kinds.contract import (
     ToolResult,
     WorkKind,
 )
+from pados.work_kinds.writing import warning_notes
 
 HYPOTHESES_MAX, DOCUMENTS_MAX, EVIDENCE_MAX = 8, 8, 40
 
@@ -52,9 +53,15 @@ def _record(dossier: Dossier) -> dict[str, Any]:
     return {"question": dossier.question, "criteria": dossier.criteria,
             "hypotheses": [{"key": item.key, "statement": item.statement} for item in dossier.hypotheses],
             "documents": [{"key": f"D{number}", "document_id": item.document_id, "version": item.version,
-                           "title": item.title, "file_name": item.file_name, "sha256": item.sha256}
+                           "title": item.title, "file_name": item.file_name, "sha256": item.sha256,
+                           "warnings": list(item.warnings)}
                           for number, item in enumerate(dossier.documents, start=1)],
             "evidence": [item.record() for item in dossier.items]}
+
+
+def _sources(dossier: Dossier, given: ToolInput, words: Words) -> list[str]:
+    language = str(given.values["language"])
+    return render.sources(dossier, words, [warning_notes(item.warnings, language) for item in dossier.documents])
 
 
 def _outcome(dossier: Dossier, complete: bool = True) -> Outcome:
@@ -84,7 +91,7 @@ def find_passages(given: ToolInput) -> ToolResult:
     with_terms = sum(bool(item.terms) for item in hypotheses)
     outcome = Outcome.UNRESOLVED if not with_terms else (
         Outcome.COMPLETE if with_terms == len(hypotheses) else Outcome.PARTIAL)
-    lines = [*render.passages(found, render.head(dossier, given.title, words), words), *render.sources(dossier, words)]
+    lines = [*render.passages(found, render.head(dossier, given.title, words), words), *_sources(dossier, given, words)]
     return ToolResult(outcome, {"passages.md": _markdown(lines), "passages.json": _json(
         {**_record(dossier), "passages": [item.record() for item in found]})},
         {"passages": len(found), "documents": len(documents),
@@ -96,7 +103,7 @@ def evidence_table(given: ToolInput) -> ToolResult:
     words, dossier = _words(given), read_dossier(given)
     if not dossier.items:
         raise ToolRefused("WORK_INPUT_MISSING")
-    lines = [*render.head(dossier, given.title, words), *render.evidence(dossier, words), *render.sources(dossier, words),
+    lines = [*render.head(dossier, given.title, words), *render.evidence(dossier, words), *_sources(dossier, given, words),
              *render.limits(words)]
     return ToolResult(_outcome(dossier), {"evidence.md": _checked(lines, dossier), "evidence.csv": render.evidence_csv(dossier),
                                           "evidence.json": _json(_record(dossier))}, _counts(dossier))
@@ -108,7 +115,7 @@ def comparison(given: ToolInput) -> ToolResult:
         raise ToolRefused("WORK_INPUT_MISSING")
     found = compare(dossier, _enough(given))
     lines = [*render.head(dossier, given.title, words), *render.comparison(found, words), *render.gaps(found, words),
-             *render.evidence(dossier, words), *render.sources(dossier, words), *render.limits(words)]
+             *render.evidence(dossier, words), *_sources(dossier, given, words), *render.limits(words)]
     return ToolResult(_outcome(dossier), {"comparison.md": _checked(lines, dossier), "comparison.json": _json(
         {**_record(dossier), "comparison": found.record()})}, {**_counts(dossier), "gaps": len(found.gaps)})
 
@@ -127,7 +134,7 @@ def report(given: ToolInput) -> ToolResult:
     sentences = judge(text, {item.evidence_id for item in dossier.usable})
     lines = [*render.head(dossier, given.title, words), *_rules(given, words), *render.comparison(found, words),
              *render.discussion(sentences, origin, words), *render.gaps(found, words), *render.evidence(dossier, words),
-             *render.sources(dossier, words), *render.limits(words)]
+             *_sources(dossier, given, words), *render.limits(words)]
     record = {**_record(dossier), "comparison": found.record(), "discussion_origin": origin if text else None,
               "discussion": [{"text": item.text, "citations": item.citations, "verdict": item.verdict.value}
                              for item in sentences]}
@@ -197,28 +204,28 @@ def _out(name: str, media_type: str, zh: str, en: str) -> OutputFile:
 
 
 WORK_KINDS = (
-    WorkKind("RESEARCH_FIND_PASSAGES", "1", Label("研究：尋找段落", "Research: find passages"),
+    WorkKind("RESEARCH_FIND_PASSAGES", "2", Label("研究：尋找段落", "Research: find passages"),
              Label("列出來源文件中含有搜尋詞的句子與位置，供您閱讀。不使用 AI，也不判斷立場。",
                    "Lists the sentences of your sources that hold the search terms, with their place, for you to read. No "
                    "AI; it suggests no judgement."), Runs.TOOL,
              inputs=(_HYPOTHESES, _DOCUMENTS, _LANGUAGE),
              outputs=(_out("passages.md", "text/markdown", "找到的段落", "Passages found"),
                       _out("passages.json", "application/json", "段落與位置", "Passages and places")), tool=find_passages),
-    WorkKind("RESEARCH_EVIDENCE_TABLE", "1", Label("研究：證據表", "Research: evidence table"),
+    WorkKind("RESEARCH_EVIDENCE_TABLE", "2", Label("研究：證據表", "Research: evidence table"),
              Label("檢查每段引文是否在確切的文件版本中，並記錄位置與雜湊。",
                    "Checks every quote against the exact version of its document and records place and digest."), Runs.TOOL,
              inputs=(_QUESTION, _CRITERIA, _HYPOTHESES, _DOCUMENTS, _EVIDENCE, _LANGUAGE),
              outputs=(_out("evidence.md", "text/markdown", "證據表", "Evidence table"),
                       _out("evidence.csv", "text/csv", "證據表（CSV）", "Evidence table (CSV)"),
                       _out("evidence.json", "application/json", "證據與位置", "Evidence and places")), tool=evidence_table),
-    WorkKind("RESEARCH_COMPARISON", "1", Label("研究：假設比較", "Research: compare hypotheses"),
+    WorkKind("RESEARCH_COMPARISON", "2", Label("研究：假設比較", "Research: compare hypotheses"),
              Label("並列每個假設的支持與反對引文，並指出缺口。只計數，不下結論。",
                    "Puts the quotes for and against each hypothesis side by side and names the gaps. It counts and gives no "
                    "verdict."), Runs.TOOL,
              inputs=(_QUESTION, _CRITERIA, _HYPOTHESES, _DOCUMENTS, _EVIDENCE, _ENOUGH, _LANGUAGE),
              outputs=(_out("comparison.md", "text/markdown", "假設比較", "Comparison of the hypotheses"),
                       _out("comparison.json", "application/json", "比較與缺口", "Comparison and gaps")), tool=comparison),
-    WorkKind("RESEARCH_REPORT", "1", Label("研究：附引用的報告", "Research: report with citations"),
+    WorkKind("RESEARCH_REPORT", "2", Label("研究：附引用的報告", "Research: report with citations"),
              Label("把問題、證據、比較、缺口與您的討論整理成報告。每個引用都必須對應到確切的文件版本。",
                    "Arranges question, evidence, comparison, gaps and your discussion into a report. Every citation must "
                    "lead to an exact document version."), Runs.TOOL,

@@ -36,10 +36,12 @@ def choose(session: Session, project: UUID, keep: bool, *, actor: str) -> None:
 
 
 def usage(session: Session, projects: Sequence[UUID] | None = None) -> dict[UUID, tuple[int, int]]:
-    """project -> (files, bytes) as each project counts them, whether or not another project keeps the same content."""
+    """project -> (files, bytes) as each project counts them, whether or not another project keeps the same content.
+    Two versions with the same bytes (the second one read by a newer parser) are one file."""
     rows = session.execute(text(
-        "SELECT r.project_id, count(*), sum(o.size_bytes) FROM corpus_project_originals r JOIN corpus_originals o "
-        "USING (content_hash) WHERE CAST(:p AS uuid[]) IS NULL OR r.project_id = ANY(CAST(:p AS uuid[])) GROUP BY 1"),
+        "SELECT r.project_id, count(*), sum(o.size_bytes) FROM (SELECT DISTINCT project_id, content_hash "
+        "FROM corpus_project_originals WHERE CAST(:p AS uuid[]) IS NULL OR project_id = ANY(CAST(:p AS uuid[]))) r "
+        "JOIN corpus_originals o USING (content_hash) GROUP BY 1"),
         {"p": None if projects is None else list(projects)})
     return {UUID(str(row[0])): (int(row[1]), int(row[2])) for row in rows}
 
@@ -52,11 +54,11 @@ def state(session: Session, project: UUID, limit: int) -> dict[str, Any]:
             "changed_by": row[1] if row else None, "changed_at": iso(row[2]) if row else None}
 
 
-def _version(session: Session, project: UUID, document: UUID, ordinal: int | None) -> Any:
+def _version(session: Session, project: UUID, document: UUID, ordinal: int) -> Any:
     row = session.execute(text(
         "SELECT m.id, m.file_name, left(v.content_hash, 64) AS digest FROM corpus_project_document_versions m "
         "JOIN corpus_document_versions v ON v.id = m.document_version_id WHERE m.project_id = :p "
-        "AND m.project_document_id = :d AND (CAST(:o AS integer) IS NULL OR m.ordinal = :o) ORDER BY m.ordinal DESC LIMIT 1"),
+        "AND m.project_document_id = :d AND m.ordinal = :o"),
         {"p": project, "d": document, "o": ordinal}).mappings().first()
     if row is None:
         raise KnowledgeError("KNOWLEDGE_NOT_FOUND")
@@ -65,18 +67,23 @@ def _version(session: Session, project: UUID, document: UUID, ordinal: int | Non
 
 def keep(session: Session, project: UUID, document: UUID, content_hash: str, data: bytes, *, actor: str,
          limit: int) -> str | None:
-    """Keep the file of the version just stored (the content lock is held). Returns a warning when there is no room."""
+    """Keep the file of the newest version with these bytes, which is not always the newest version of the document (the
+    content lock is held). Returns a warning when there is no room."""
     if not wanted(session, project):
         return None
     lock_project(session, project, "originals")  # so that two imports cannot use the same room
-    if usage(session, [project]).get(project, (0, 0))[1] + len(data) > limit:
+    held = session.execute(text("SELECT 1 FROM corpus_project_originals WHERE project_id = :p AND content_hash = :h LIMIT 1"),
+                           {"p": project, "h": content_hash}).first()
+    if held is None and usage(session, [project]).get(project, (0, 0))[1] + len(data) > limit:
         return NOT_KEPT_BUDGET
     session.execute(text("INSERT INTO corpus_originals(content_hash, size_bytes, content) VALUES (:h, :z, :c) "
                          "ON CONFLICT (content_hash) DO NOTHING"), {"h": content_hash, "z": len(data), "c": data})
     session.execute(text(
-        "INSERT INTO corpus_project_originals(version_id, project_id, content_hash, kept_by) VALUES (:v, :p, :h, :a) "
-        "ON CONFLICT (version_id) DO NOTHING"),
-        {"v": _version(session, project, document, None)["id"], "p": project, "h": content_hash, "a": actor})
+        "INSERT INTO corpus_project_originals(version_id, project_id, content_hash, kept_by) "
+        "SELECT m.id, :p, :h, :a FROM corpus_project_document_versions m JOIN corpus_document_versions v "
+        "ON v.id = m.document_version_id WHERE m.project_id = :p AND m.project_document_id = :d "
+        "AND left(v.content_hash, 64) = :h ORDER BY m.ordinal DESC LIMIT 1 ON CONFLICT (version_id) DO NOTHING"),
+        {"p": project, "d": document, "h": content_hash, "a": actor})
     return None
 
 

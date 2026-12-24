@@ -44,9 +44,19 @@ export function KindFields({ auth, projectId, kind, values, onValues }: KindFiel
     return <label key={field.name} className="work-field">{labelText(field.label, locale)}
       {field.kind === "CHOICE" ? <select className="control-input" name={`input-${field.name}`} value={text} onChange={(event) => change(event.target.value)}>
         {!field.required && <option value="" />}{field.choices.map((choice) => <option key={choice.value} value={choice.value}>{labelText(choice.label, locale)}</option>)}</select>
-        : <textarea className="control-input" name={`input-${field.name}`} rows={3} maxLength={field.maximum} value={text} onChange={(event) => change(event.target.value)} />}
+        : <TypedField field={field} text={text} onChange={change} />}
       {field.help && <small className="control-muted">{labelText(field.help, locale)}</small>}</label>;
   })}</>;
+}
+
+const ONE_LINE = 200;  // characters: a short text is one line, a pasted table or document gets more room
+const LONG = 5_000;
+
+function TypedField({ field, text, onChange }: { field: KindField; text: string; onChange: (value: string) => void }): ReactElement {
+  const shared = { className: "control-input", name: `input-${field.name}`, value: text };
+  if (field.kind === "NUMBER") return <input {...shared} type="number" min={field.minimum ?? 0} max={field.maximum} step="any" onChange={(event) => onChange(event.target.value)} />;
+  if (field.maximum <= ONE_LINE) return <input {...shared} type="text" maxLength={field.maximum} onChange={(event) => onChange(event.target.value)} />;
+  return <textarea {...shared} rows={field.maximum >= LONG ? 8 : 3} maxLength={field.maximum} onChange={(event) => onChange(event.target.value)} />;
 }
 
 type FieldProps = { field: KindField; value: KindValue | undefined; onChange: (value: KindValue) => void };

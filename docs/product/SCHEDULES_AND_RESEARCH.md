@@ -58,7 +58,9 @@ Every step is a request with its own approval. A step that was rejected or expir
 stays closed; ask for the step again on the research page.
 
 A step that found something for you to look at (a quote that is not there, a gap, a sentence left out) stops and waits. Its
-files are ready. A project has one unfinished run, so open that run and cancel it before the next step starts.
+files are ready. A project has one unfinished run, so
+open that run, look at the files and choose **Seen: close the run, keep the files**. The next step, or a scheduled request that
+you approved, can then start.
 
 **Stop rules.** No step after the budget is used. The last step is kept for the report. After the last day only the report
 is possible. When every hypothesis has enough judged quotes, finding more is refused until you raise the number.

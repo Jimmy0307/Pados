@@ -25,6 +25,8 @@ _LOOPS = """
            a.last_activity_at, EXTRACT(EPOCH FROM (now() - a.last_activity_at))::bigint AS silent_seconds,
            i.decision_reason, i.iteration_status, i.job_id, i.job_status, i.job_error, i.worker_type,
            s.steps_total, s.steps_passed, c.sequence AS step_sequence, c.title AS step_title, c.status AS step_status,
+           EXISTS (SELECT 1 FROM task_loop_iterations o JOIN worker_job_artifacts f ON f.job_id = o.job_id
+                   WHERE o.loop_id = l.id AND f.artifact_type LIKE 'output:%') AS has_files,
            l.request_id::text AS request_id, pg.goal_id, (SELECT payload_json->>'owner' FROM task_loop_events WHERE loop_id = l.id
              AND event_type = 'LOOP_STARTED' ORDER BY sequence_number DESC LIMIT 1) AS started_by
     FROM task_loops l
@@ -89,7 +91,8 @@ def loop_view(row: dict[str, Any], driver: dict[str, Any] | None = None) -> dict
     troubled = status not in {"READY", "RUNNING", "VALIDATING", "COMPLETED", "CANCELLED"}
     reason = _reason(row) if troubled else None
     code = cause_code(status, reason, row["job_error"]) if troubled else ("RUN_IS_SILENT" if stale else None)
-    actions = loop_actions(str(row["id"]), status, code=code or "", stale=stale)
+    actions = loop_actions(str(row["id"]), status, code=code or "", stale=stale,
+                           files=bool(row["has_files"]))
     if driven is not None:  # the server steps it; a second stepper would only get in its way
         actions = [action for action in actions if action["id"] != "step"]
     step = None if row["step_sequence"] is None else {

@@ -288,9 +288,9 @@ def test_the_stricter_of_two_equal_imports_is_not_lowered_in_silence(engine: Eng
 
 def test_two_imports_at_once_do_not_pass_the_limit_of_kept_files(engine: Engine, tmp_path: Path) -> None:
     knowledge, project = service(engine, tmp_path), new_project(engine)
-    documents = [UUID(add(knowledge, project, f"{name}.md", f"{name} {uuid4()}")["document_id"]) for name in "ab"]
+    data = [uuid4().hex[:16].encode() for _ in "ab"]
+    documents = [UUID(add(knowledge, project, f"{name}.md", body)["document_id"]) for name, body in zip("ab", data, strict=True)]
     knowledge.library.keep_originals(project, True, actor="tester")
-    data = [uuid4().bytes, uuid4().bytes]
 
     def keep(session: Session, number: int) -> str | None:
         return originals.keep(session, UUID(project), documents[number], hashlib.sha256(data[number]).hexdigest(),

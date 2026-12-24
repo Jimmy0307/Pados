@@ -3,7 +3,8 @@
 // drawn from that schema; what may be asked for next, and why not, is decided on the server.
 import { controlRequest } from "./control-actions";
 import type { ControlAuth } from "./control-auth";
-import { loopOutputs, readOutput } from "./run-outputs";
+import { outputFile } from "./files";
+import { loopOutputs } from "./run-outputs";
 import { documentsOf, rowsOf, sentInputs, type KindInputs, type TableRow, type WorkKindView } from "./work-kinds";
 import type { RequestRun } from "./work-types";
 
@@ -78,6 +79,6 @@ export const askStep = (auth: ControlAuth, campaign: Campaign, kind: string, key
 export async function readPassages(auth: ControlAuth, loopId: string): Promise<Passage[] | null> {
   const file = (await loopOutputs(auth, loopId)).find((item) => item.name === "passages.json");
   if (!file) return null;
-  const found = JSON.parse(await (await readOutput(auth, file)).text()) as { passages?: Passage[] };
+  const found = JSON.parse(new TextDecoder().decode((await outputFile(auth, file.job_id, file.name)).data)) as { passages?: Passage[] };
   return found.passages ?? [];
 }

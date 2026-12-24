@@ -201,8 +201,8 @@
           "migration"
         ],
         "min_passed": {
-          "d1-binding": 303,
-          "d4-handoff": 180,
+          "d1-binding": 306,
+          "d4-handoff": 200,
           "residual": 25,
           "proof-lane": 30,
           "p6-11": 7,
@@ -246,6 +246,7 @@
             "tests/integration/test_project_library_postgres.py",
             "tests/integration/test_library_command_postgres.py",
             "tests/integration/test_library_safety_postgres.py",
+            "tests/integration/test_library_read_again_postgres.py",
             "tests/integration/test_schedules_postgres.py"
           ],
           "residual": [
