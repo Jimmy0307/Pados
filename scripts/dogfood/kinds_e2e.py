@@ -96,6 +96,8 @@ def drawing(title: str, override: str, bolts: int) -> bytes:
         rows += entity("LINE", f"A{number}", "OUTLINE", *at(*start), *at(*end, 11))
     for number in range(bolts):
         rows += entity("INSERT", f"B{number}", "PARTS", (2, "BOLT_M8"), *at(15 + 30 * number, 30))
+    # What another state of a dynamic block leaves in the file: a bolt that is switched off, and is no part.
+    rows += entity("INSERT", "BF", "PARTS", (60, 1), (2, "BOLT_M8"), *at(900, 900))
     rows += [*entity("INSERT", "C0", "TITLE", (66, 1), (2, "TITLE"), *at(60, -30)), *attribute("C1", "DRAWING_NO", "P-100"),
              *attribute("C2", "圖名", title), (0, "SEQEND"), *entity("TEXT", "D0", "NOTES", *at(0, -12), (40, 4), (1, "未注公差 %%p0.1 heronword")),
              *entity("DIMENSION", "E0", "DIM", *at(0, 70), *at(0, 60, 13), *at(120, 60, 14), (70, 32), (42, 120.0), (1, override)),
@@ -316,14 +318,15 @@ def drawings(run: dogfood.Run, runner: Runner) -> None:
     parts = list(csv.DictReader(io.StringIO(files.get("parts.csv", b"").decode("utf-8-sig"), newline="")))
     result = json.loads(files.get("result.json", b"{}"))
     run.record("a_drawing_report_with_parts_and_preview", gate and status == "COMPLETED" and len(files) == 6
-               and all(words in report for words in ("底板", "120 H7", "公釐", "3DSOLID", hashlib.sha256(drawing("底板", "120 H7", 4)).hexdigest()))
+               and all(words in report for words in ("底板", "120 H7", "公釐", "3DSOLID", "設為隱藏的物件", hashlib.sha256(drawing("底板", "120 H7", 4)).hexdigest()))
                and {row["block"]: row["quantity_model_space"] for row in parts} == {"BOLT_M8": "4", "TITLE": "1"}
                and result["extents"]["calculated"][:3] == [0, -30, 120] and not re.search(rb"<script|href|\son\w+=", picture),
                status=status, files=sorted(files), parts=parts, extents=result.get("extents"))
     gate, status, files = runner.make("DRAWING_COMPARE", {"before": old, "after": new, "language": "en"})
     changes = json.loads(files.get("result.json", b"{}")).get("changes", {})
     run.record("two_versions_of_a_drawing_are_compared", gate and status == "COMPLETED"
-               and {name: len(rows) for name, rows in changes.items() if rows} == {"layers": 1, "texts": 1, "dimensions": 1, "blocks": 1, "types": 1},
+               and {name: len(rows) for name, rows in changes.items() if rows} == {"layers": 1, "texts": 1, "dimensions": 1, "blocks": 1, "parts": 3, "types": 1}
+               and "No difference in these fields." in files["comparison.md"].decode("utf-8"),
                status=status, files=sorted(files), changes=changes)
     gate, status, files = runner.make("QUOTE_REPORT", {"documents": old, "terms": "未注公差", "language": "zh"})
     run.record("the_text_of_a_drawing_is_quoted_with_its_place", gate and status == "COMPLETED"

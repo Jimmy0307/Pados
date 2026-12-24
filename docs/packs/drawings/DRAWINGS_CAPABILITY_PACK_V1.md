@@ -19,12 +19,20 @@ To compare two versions of one document, choose it in both fields and pick the v
 ## What is read
 
 Text and binary DXF from AutoCAD R12 to 2018 and later: the version, the unit, the stated extents, layers and their state, objects by type, blocks, attributes,
-TEXT, MTEXT, tolerance frames and the text of leaders, dimensions, and the outline of lines, arcs, circles, ellipses, polylines, splines and solids in 2D.
+TEXT, MTEXT, tolerance frames, the text or block of leaders, dimensions, and the outline of lines, arcs, circles, ellipses, polylines, splines and solids in 2D.
 
 - **Unit.** Only `$INSUNITS` states the unit. If it is missing the report says so, and PADOS does not guess.
 - **Dimensions.** The measured value stands beside the overridden text. A value that the file does not store is calculated from
-  the points of the dimension and marked with `*`. The length factor of the dimension style is shown and not applied.
-- **Quantities.** "References" are the insertions in the file. "Really" counts blocks inside blocks. The variants of a dynamic block count for that block.
+  the points of the dimension and marked with `*`. The length factor, tolerance, limits, rounding, prefix, suffix and converted value of the style (or of the one dimension) are said and not applied.
+  "Text in the drawing" is the text in the picture of the dimension, which is what a person sees.
+- **Stacked text.** `3\S1/2;` is `3 1/2`, `\S+0.1^-0.2;` is `+0.1/-0.2`, `10\S2^ ;` is `10^2` and a lowered text is `_2`. A stack never joins the number beside it.
+- **Quantities.** "References" are the insertions in the file. "Really" counts blocks inside blocks. The variants of a dynamic block count for that block. The block that a leader shows (a balloon) counts too.
+  - Objects that the file switches off one by one (group code 60, such as the other states of a dynamic block) are in no quantity, list, extents or preview. The
+    report lists them by type and block, with count, layer and handles.
+  - How many of a quantity stand on layers that are off or frozen is a number of its own. Something on layer 0 of a block takes the layer of the reference, and
+    everything in a frozen block is frozen.
+- **Attributes.** Constant attributes belong to every copy of their block. An attribute that is set not to be shown is kept and marked. An attribute of several lines is read in full.
+- **Signs that nobody sees**, such as U+202E, which turns the order of what follows, are written as `[U+202E]` in every file, and the report counts them.
 - **Texts before DXF 2007** depend on the code page that the file states. Big5 (`ANSI_950`) and GBK (`ANSI_936`) are read. A page that is
   probably wrong is reported, never changed: PADOS names what the bytes look like.
 - **Extents** are calculated in model space, hidden layers included. A text counts with its insertion point only.
@@ -37,7 +45,12 @@ Each of these is counted by type and layer in the report, or named:
 programs; viewports; multilines, shapes and construction lines; types that PADOS does not know; and the content of external references, with their path. Line types, text styles, plot settings,
 the names of layouts and custom data are never read, and the report says that as well.
 
-`DRAWING_COMPARE` does not compare shapes and positions, and says so.
+Not evaluated, and named in every report: layers that are frozen in one viewport, clipped blocks, masks, annotation scales, transparency, hidden edges of 3D faces, the
+scale of an inserted block for the dimensions inside it, and the settings for decimals, zeros and the format of units.
+
+`DRAWING_COMPARE` compares everything that the report says. Each section names its fields, and "no difference" is only said about those. A list names what is not compared:
+shapes and positions, handles, the preview, digits after the tenth, capital and small letters in names, and the content of what is not read. If most objects kept their handles,
+two values that changed places are two changes. If the program gave new handles, the report says how many items are the same under another handle.
 
 **DWG and STEP are refused** (`KNOWLEDGE_DWG_NOT_READ`, `KNOWLEDGE_STEP_NOT_READ`), also a DWG that was renamed to `.dxf`. Save the drawing as DXF in the CAD
 program. For STEP, make a 2D drawing of the model first.
@@ -53,7 +66,7 @@ The file is parsed only during the import, in the separate process that reads ev
 | Objects; points | 500,000; 2,000,000 | refused |
 | Blocks; layers | 5,000 each | refused |
 | Texts; dimensions; blocks with attributes | 30,000; 10,000; 10,000 | refused |
-| Attributes of one block reference | 200 | refused |
+| Attributes of one block reference, constant attributes of one block | 200 each | refused |
 | Length of a text | 20,000 characters | cut, and counted in the report |
 | Stored record | 2.5 MB | the preview is dropped first, then the drawing is refused |
 | Preview | 1,500,000 steps, 100,000 points, 10,000 texts, 32 levels of blocks | no preview, or marked as incomplete |
@@ -75,8 +88,9 @@ grant, and the output is a candidate (`semantic_authority = NONE`). Fallback is 
 ## Why no library
 
 ezdxf 1.4.5 is MIT, but it needs numpy, fonttools, pyparsing and typing_extensions: about 100 MB in the installed runtime. This pack needs only a
-part of DXF, in about 2,400 lines. ezdxf was used once, outside the product, to check the reader: for 12 made-up drawings (R12, 2000,
-2004, 2007, 2010 and 2018, each as text and binary) the objects per type and the calculated extents agreed.
+part of DXF, in about 2,900 lines. ezdxf was used outside the product to check the reader: for 12 made-up drawings (R12, 2000,
+2004, 2007, 2010 and 2018, each as text and binary) the objects per type and the calculated extents agreed. For 300 random drawings with nested, hidden, off and frozen blocks all 7,200 quantities agreed, and for 5,000 random
+paragraphs the text agreed apart from the signs between the two sides of a stack.
 
 ## Known limits
 
