@@ -1,7 +1,7 @@
-# Model worker design: DI-1 and DI-2 (candidate; not a production boundary)
+# Model worker design: DI-1 and DI-2
 
-Status: implemented as an **opt-in** candidate in PR #25. The default stays in-process. Promoting the worker to the
-default, or calling it a security boundary, is an owner decision.
+Status: since 2026-12-24 the product uses the worker for search by meaning (`packs/knowledge/provider.py`). For the engines of
+this pack it stays **opt-in**, as in PR #25: their default is in-process. It is not a network boundary on Windows.
 
 ## Threats addressed
 

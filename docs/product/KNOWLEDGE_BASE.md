@@ -66,8 +66,9 @@ one, so models with different vector lengths can lie side by side and are never 
 by keyword until they are indexed again; the page counts them and offers it. The old vectors stay until the document is
 removed. Versions before 2026-12-24 used `bge-small-en-v1.5-onnx-q` (English only); its folder can be deleted by hand.
 
-The model runs inside the PADOS process, with fixed limits but without the separate worker. See the owner decision in
-`docs/packs/document_intelligence/MODEL_WORKER_ISOLATION.md`.
+The model runs in a process of its own that PADOS starts with the first search and ends after five minutes without one. It uses
+about 1 GB while it runs. If it fails, or if too many searches wait, the page says so and the search uses words. Limits and
+measurements: `docs/packs/document_intelligence/MODEL_WORKER_ISOLATION.md`.
 
 ### Where the readers come from
 
@@ -124,8 +125,17 @@ OCR uses Tesseract, which PADOS does not include. Until it is installed and conf
 scanned PDF also need a page renderer (`OCR_RASTER_ENGINE_NOT_INSTALLED`). At most 200 pages are read.
 
 OCR was run with a real Tesseract 5.3.4 on Linux: an English picture, an English scanned PDF and a page of Traditional
-Chinese, all made for the test (`tests/project_knowledge/test_live_ocr.py`). **On Windows, and with real scans, it is
-NOT_LIVE_VALIDATED.**
+Chinese, all made for the test (`tests/project_knowledge/test_live_ocr.py`). On Windows it was run
+with Tesseract 5 on English pictures (PNG, JPEG, TIFF) and an English scanned PDF, also made for the test. **With real scans, and
+with Chinese on Windows, it is NOT_LIVE_VALIDATED.**
+
+### Who reads a document
+
+Every document is read by a process of its own with limits of memory and time. On Windows it also has no network and cannot open
+your files: PADOS gives it the document and nothing else. For that PADOS copies its own Python, and Tesseract if you use it, to
+`cache/contained` in its home, or in `runtime/local` when it runs from its source (some 70 MB each); the first import after an installation or an update therefore takes a few seconds
+longer. If Windows does not allow this protection, PADOS reads no document and the import says so. On Linux the process has the
+limits, but no separation from the network and from your files.
 
 ## Who sees what
 

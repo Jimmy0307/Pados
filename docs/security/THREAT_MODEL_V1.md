@@ -302,18 +302,38 @@ person's own file. The page says so before the removal. An actor whose identity 
 request; the bindings are read when the server starts. An interrupted removal of an expired upload is found and
 finished by the next cleanup.
 
-**Windows document and model workers have no network boundary of the operating system.** They run in a Job Object with
-low integrity, one process, memory and time limits and no inherited environment, which does not stop a connection. The
-AppContainer of the development factory would, but using it here is not a small change:
+**Document workers on Windows run in an AppContainer (2026-12-24).** The readers of every imported format, the page renderer
+and Tesseract start in a container without capabilities, inside the Job Object they had before. The container code is the one
+of the development factory, moved to `pados.execution.app_container`.
 
-- it gives a program no standard input and one log file, while both workers exchange their data through pipes;
-- a container cannot read a Python installed in a user profile, so it needs a private copy of the runtime or changed
-  access lists on the installed one;
-- the document worker starts often and several at a time, and each start would register and remove a container profile;
-- its start code and the one of the workers (low integrity, Job Object, no environment) would have to become one.
+| A document that takes over its reader tries to | What stops it | Tested in |
+| --- | --- | --- |
+| connect, send, look up a name, loopback included | no network capability | `tests/unit/test_contained_documents.py`, with a control that succeeds without the container |
+| read or list the user's files, PADOS's records, another document | the access lists: a container opens only what names it | same |
+| write to the user's files or to its own program | the same; the program copies are read-only for containers | same |
+| start a program | one process in the Job Object | same |
+| leave something for the next document | each run has a container of its own, deleted with its folder | same |
 
-Until then: the document worker runs only PADOS's own readers, which have no code that connects. The model worker is off
-by default, refuses connections inside Python, and on Linux a system-call filter denies new sockets. Status: OPEN (medium) for Windows.
+- A container cannot read a Python or Tesseract in a user profile. PADOS copies the program files once to `cache/contained` in
+  its home, or in the checkout when it runs from its source (about 70 MB for Python, plus Tesseract and the chosen languages). Every container of this user's computer can read
+  them; they hold no user data. An update makes a new copy, and a copy that no running PADOS
+  uses is then removed.
+- Where Windows makes no container, or the copy cannot be made, **no document is read**. The import says so. There is no way to
+  go on without the container. An elevated PADOS starts no reader, as before.
+- What the worker can still do: use its memory, time and processor share, write into the folder of its own container during the
+  run, and answer wrong text. Its answer is checked data, never an instruction.
+- Not in a container: an OCR engine binding that an operator configures in code (it may need its own files or a GPU), MCP
+  servers, and the model worker below. They keep the Job Object.
+- Linux is unchanged: limits of the kernel, no new process, no new privileges. There, a document worker has **no** boundary for
+  the network and the file system. Status: OPEN (medium) for Linux.
+
+**The model of search by meaning runs in a worker (2026-12-24, DI-1).** Before, it ran inside the server. It gets the pinned model
+files and texts, and an environment without the user's settings. The kernel limits its memory, a text without an answer within
+60 seconds ends it, and it ends with PADOS. It starts again with the next text, but after three failures within ten minutes search
+goes on by words for a while. On Linux a system-call filter denies new sockets. On Windows connections are refused only inside
+Python, and it can read what the user can read: native code of ONNX Runtime that a text takes over could still connect.
+Status: OPEN (medium) for Windows. An AppContainer is possible with the same code but needs readable copies of the engine and of
+the model (some 0.4 GB), and long-lived processes in it are not tested.
 
 ## Accepting results on this computer (2026-12-24)
 

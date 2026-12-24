@@ -390,8 +390,12 @@ terminated without having run (`OCR_ISOLATION_UNAVAILABLE`).
 
 The PDF, raster and binding workers confirm the limits from the kernel before they read anything. A venv's
 `python.exe` would need two processes, so the base interpreter is started directly for that venv. An engine
-binary must be a regular `.exe` on a local drive path without any symlink or junction. Reads and the network are
-not restricted, as on POSIX.
+binary must be a regular `.exe` on a local drive path without any symlink or junction.
+
+Since 2026-12-24 the PDF and raster workers and Tesseract also run in an AppContainer (`pados.execution.app_container`): no
+network, and no file of the user can be read. They run from read-only copies of their program files. Where no container can be
+made, nothing runs (`OCR_ISOLATION_UNAVAILABLE`). The binding worker is not in a container, because an operator's engine may need
+its own files; its reads and network are not restricted, as on POSIX.
 
 Tests: `tests/unit/test_windows_job_containment.py` (each limit, natively) and the pack suites, which now run the
 same assertions on both platforms.
@@ -421,7 +425,7 @@ codes from adapters that are not `OcrStageAdapter`s. It maps any other exception
 ## Platform residuals
 
 - **Windows containment.** Implemented and tested natively on Windows 11 (above). It is not identical to POSIX:
-  threads, handles and kernel-mode CPU time are not capped. No live Tesseract run was made on Windows.
+  threads, handles and kernel-mode CPU time are not capped. Tesseract 5 ran live on Windows with synthetic pictures (2026-12-24).
 - **POSIX containment.** The guarantee is an unprivileged child that cannot create a process or a
   thread, killed by its original process group (above). On Linux it also has no new privileges. It
   depends on the kernel honouring `RLIMIT_NPROC` for an unprivileged uid, and the pack refuses to launch

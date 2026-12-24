@@ -24,6 +24,16 @@
 - **Changed:** at most 8 requests to resume a run may wait at the same time; the next one is refused with
   `LOOP_CONTROL_IN_PROGRESS`.
 
+### Documents and the search model in processes of their own
+
+- **Windows: documents are read without a network and without access to your files.** The readers of all formats, the page
+  renderer and Tesseract run in an AppContainer. Without it nothing is read, and the import says so. The first import after an
+  installation takes some seconds longer, because PADOS copies its program files to `cache/contained`.
+- **The model of search by meaning runs in a process of its own.** A crash, a hang or too much memory no longer touches the server;
+  search then uses words and the page says why. The process ends after five minutes without a search and gives back about 1 GB.
+  The vectors are the same, so nothing has to be indexed again.
+- Tesseract works on Windows when PADOS or its languages lie in a folder with a Chinese name.
+
 ### Checks of a project, Python outline, long plans
 
 - New kind of work **Run this project's own checks**: a request names a command that the owner registered at the terminal with
