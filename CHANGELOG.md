@@ -21,6 +21,8 @@
 - `pados storage records` and `pados storage delete-records KIND`: old records of the connection history, of the last checks of compute
   nodes and of Herdr can be deleted after their retention window, with a preview and the typed name. Evidence, receipts, approvals and
   audit records are refused.
+- Ordering search results again with the installed model was measured on a public set of 300 Chinese questions. It made the order
+  worse (right document first: 0.893 instead of 0.947), so the reranker stays in SHADOW.
 - `docs/architecture/UNREACHED_MODULES.md` lists the code that no page, command or work reaches, and a test keeps the list true. README
   and ROADMAP no longer present Capability Pack V1 as the way to add abilities.
 - New kind of work **A3 problem solving report**: like the 8D report, from facts a person enters; what is missing stays open.

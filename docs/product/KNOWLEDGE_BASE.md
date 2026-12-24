@@ -141,7 +141,8 @@ NOT_LIVE_VALIDATED.**
 - The same bytes twice in one project: `KNOWLEDGE_ALREADY_IN_PROJECT`. New bytes for a document make a new version; old
   evidence keeps pointing at the old version and says that it is not the latest. Search reads the latest version.
 - **Search** joins a keyword ranking (BM25; two-character pairs for Chinese, Japanese and Korean) with a similarity
-  ranking, if its model is installed ("Search by meaning"). The reranker is in SHADOW and does not change the order.
+  ranking, if its model is installed ("Search by meaning"). The reranker is in SHADOW and does not change the order; it made the order worse when it
+  was measured ("Measured search quality").
 - **Long questions** are read to their end. Of many words, the 48 that occur in the fewest passages are used; words such
   as "please" or 「請問」 are dropped. The last sentence is also compared on its own, because people often tell the
   circumstances first. If words had to be left out, the page says so.
@@ -265,7 +266,24 @@ circumstances, not to the question. A result is a passage to read, not a sign th
 Read these numbers with care. One author wrote the questions and chose the right documents, the Chinese documents are short
 and synthetic, and the groups are small: with 16 questions, one question is 0.06. Model and limit were chosen on the short
 sets, and the rule for the last sentence after the first result of the long ones, so the table is not an independent test
-of them. The reranker was not measured and stays in SHADOW.
+of them.
+
+**Ordering the results again** (`knowledge_rerank_benchmark.py`, 2026-12-24): the first 20 results, ordered again by similarity to
+the question with the installed model (arctic, int8). The set is public: the development part of
+[DRCD](https://github.com/DRCKnowledgeTeam/DRCD) (CC BY-SA 3.0, commit `b944790`), Traditional Chinese Wikipedia with questions that
+people wrote. 300 paragraphs, evenly over the file, each a document with its first question.
+
+| Order | Right document first | In the first 3 | In the first 5 | MRR@10 |
+|---|---|---|---|---|
+| Joined (what people get) | 0.947 | 0.993 | 0.993 | 0.968 |
+| Ordered again by similarity | 0.893 | 0.950 | 0.970 | 0.925 |
+
+Ordering again was better for 1 question, worse for 30 and the same for 269 (sign test: p < 0.001). **The reranker therefore stays in
+SHADOW**; only the owner can decide otherwise. What this does not show: the questions share words with their paragraph, which
+favours keywords; they are only Chinese; and the same model already made half of the joined order. A cross-encoder, a model made
+for ordering, was not measured, because PADOS cannot install one. To repeat it, download `DRCD_dev.json` yourself (the script
+checks its SHA-256; it is not part of PADOS), use an empty database, and run
+`python scripts/benchmarks/knowledge_rerank_benchmark.py --database-url <url> --set DRCD_dev.json --out <file.json>`.
 
 ## Checks
 

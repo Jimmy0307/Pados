@@ -1178,10 +1178,6 @@ def _install_operator_error_boundaries() -> None:
 _install_operator_error_boundaries()
 
 
-if __name__ == "__main__":
-    app()
-
-
 @storage_app.command("report")
 def storage_report_command(
     runtime_root: Annotated[Path, typer.Option("--runtime-root", help="PADOS runtime directory.")] = Path("runtime"),
@@ -1391,3 +1387,7 @@ def machine_remove(name: Annotated[str, typer.Argument(help="Display name or mac
     from pados.machines.ux import remove_machine
 
     typer.echo(f"removed={_machine_call(lambda: remove_machine(_machine_store(), name))}")
+
+
+if __name__ == "__main__":
+    app()
