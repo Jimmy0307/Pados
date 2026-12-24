@@ -240,10 +240,11 @@ class Cluster:
             make_private_directory(staging)
             with os.fdopen(create_private_file(secret_file), "w", encoding="ascii") as handle:
                 handle.write(superuser + "\n")
-            if self._run("initdb", ["-D", usable_path(staging.parent) + os.sep + staging.name, "-U", "postgres", "-A", "scram-sha-256",
-                                    "--pwfile", usable_path(secret_file), "-E", "SQL_ASCII", "--locale=C",
-                                    "--data-checksums"]) != 0:
-                raise PostgresError("POSTGRES_NOT_CREATED", self._tail())
+            status = self._run("initdb", ["-D", usable_path(staging.parent) + os.sep + staging.name, "-U", "postgres", "-A", "scram-sha-256",
+                                          "--pwfile", usable_path(secret_file), "-E", "SQL_ASCII", "--locale=C", "--data-checksums"])
+            if status != 0:
+                # Windows can end it before its first word: when it has given up the rights of an administrator and may not read its files.
+                raise PostgresError("POSTGRES_NOT_CREATED", f"{self._tail()}\ninitdb ended with 0x{status & 0xFFFFFFFF:X}".strip())
         except BaseException:
             shutil.rmtree(staging, ignore_errors=True)
             raise

@@ -79,6 +79,7 @@ The Windows setup program brings its own PostgreSQL. It runs only while PADOS ru
 | Code | What to do |
 |---|---|
 | `POSTGRES_COMPONENT_MISSING`, `POSTGRES_COMPONENT_INCOMPLETE`, `POSTGRES_COMPONENT_CHANGED` | run the setup program again; your data stays |
+| `POSTGRES_NOT_CREATED` | the message ends with what PostgreSQL said. If it says only `initdb ended with 0x...`, Windows did not let PostgreSQL read its own program files: do not use "Run as administrator", and install PADOS in the suggested folder |
 | `POSTGRES_NOT_STARTED` | read `logs/postgres-setup.log` and the `log` folder in the database folder; often the disk is full or a security program blocks `postgres.exe` |
 | `POSTGRES_DATA_MISSING` | the database folder was moved or deleted. PADOS does not make an empty one in its place. Put it back, or restore a backup |
 | `POSTGRES_NEEDS_NORMAL_RIGHTS` | start PADOS once without "Run as administrator" |

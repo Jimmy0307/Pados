@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Fail when tests that must run did not run: a skipped test proves nothing, and a green job must not hide it.
 
-    python scripts/release/required_tests.py JUNIT.xml tests/a/test_x.py tests/b/test_y.py ...
+    python scripts/release/required_tests.py JUNIT.xml tests/a/test_x.py tests/b/test_y.py=12 ...
 
-Every named file must have at least one test in the report, and no test in the report may be skipped.
+Every named file must have at least one test in the report, or as many as it says, and no test in the report may be skipped.
 """
 from __future__ import annotations
 
@@ -24,7 +24,13 @@ def problems(report: str, files: Sequence[str]) -> list[str]:
             found.append(f"NOT_RUN {module}::{name}: {skipped.get('message', '')}")
         else:
             ran[module.rsplit(".", 1)[-1]] += 1
-    found.extend(f"NO_TESTS {name}" for name in files if ran[Path(name).stem] == 0)
+    for file in files:
+        name, _, least = file.partition("=")
+        count = ran[Path(name).stem]
+        if count == 0:
+            found.append(f"NO_TESTS {name}")
+        elif count < int(least or 1):
+            found.append(f"TOO_FEW_TESTS {name}: {count} of {least}")
     return found
 
 

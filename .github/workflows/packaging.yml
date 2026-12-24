@@ -160,8 +160,15 @@ jobs:
         run: |
           python -m pytest -q --junitxml=installer-tests.xml $INSTALLER_TESTS
           python scripts/release/required_tests.py installer-tests.xml $INSTALLER_TESTS
-      - name: Tests with the private PostgreSQL
-        run: python -m pytest -q tests/install/test_local_postgres.py tests/install/test_update_safety.py
+      - name: Tests with the private PostgreSQL, under an account without administrator rights
+        timeout-minutes: 45
+        shell: pwsh
+        # As a person runs PADOS. What an elevated account can and cannot do is in tests/install/test_folders_of_administrators.py above.
+        run: |
+          ./packages/installer/acceptance/hosted_as_standard_account.ps1 -What database
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "$env:RUNNER_TEMP\standard-account\database\tests.xml" database-tests.xml
+          python scripts/release/required_tests.py database-tests.xml tests/install/test_local_postgres.py=24 tests/install/test_update_safety.py=11
       # Refuses a file that is no x64 program or needs a DLL that neither PADOS nor every Windows has, and compares the
       # digests archive -> npm package -> setup payload -> ZIP. The acceptance compares the installed folder.
       - name: Build the setup program and the portable ZIP (not signed; checksums and SBOM)
@@ -180,6 +187,7 @@ jobs:
           path: |
             dist-installer/acceptance-evidence.json
             installer-tests.xml
+            database-tests.xml
           if-no-files-found: warn
           retention-days: 30
       - name: Keep the logs of a failed acceptance

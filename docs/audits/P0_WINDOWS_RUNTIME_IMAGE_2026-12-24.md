@@ -252,7 +252,12 @@ hosted runner by the coordinator, with folders of the three kinds.
   the advised way now, from the refusal to a start that works (`tests/install/test_closed_folders.py`).
 - The folder of a new cluster and its key file name the account (and SYSTEM) themselves and need nothing from the folder above.
 - `packages/cli/lib/home.js` gives the data folder to the SID, not to a name that `icacls` may not find.
-- Not shown on this computer: everything that needs an elevated process. Two tests for that run on the hosted runner only.
+- Not shown on this computer: everything that needs an elevated process. `tests/install/test_folders_of_administrators.py` has these tests.
+  They run in the step "Tests of the start programs and of the setup" of `packaging.yml`, which fails when one is skipped.
+- The tests with the private PostgreSQL run there under the standard account, like the acceptance, and are counted. As an administrator
+  PADOS makes and uses its database, but PostgreSQL then renews no lost password. The answer is `POSTGRES_NEEDS_NORMAL_RIGHTS`, and nothing changes.
+- PostgreSQL also cannot read its own programs in a folder that only administrators can open. What the setup makes gets its rights from the
+  folder above, so this needs a program folder that was put into such a folder. The failure now names the exit code of `initdb`.
 
 The acceptance itself could not run there under the account of the runner either, for reasons that are no faults of PADOS: the setup refuses
 a folder that other accounts can change (`D:\a`), and a process with administrator rights reads no files on purpose. The workflow now makes

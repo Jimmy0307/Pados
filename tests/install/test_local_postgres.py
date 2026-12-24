@@ -239,24 +239,6 @@ def test_the_database_does_not_need_rights_from_the_folder_above(tmp_path: Path)
 
 
 @needs_component
-def test_an_elevated_setup_can_make_the_database(tmp_path: Path) -> None:
-    """The real case: the folder above belongs to the administrators alone, as Python makes it with mode 0700."""
-    import ctypes
-
-    if not ctypes.windll.shell32.IsUserAnAdmin():
-        pytest.skip("needs a process with administrator rights; the hosted Windows runner has them")
-    home = tmp_path / "home"
-    home.mkdir(mode=0o700)
-    cluster, store = Cluster(home, Component(BUILT)), in_memory(home)
-    cluster.create(store, local_postgres.free_port())
-    try:
-        with _connect(cluster, store, cluster.start(0)) as connection:
-            assert connection.execute("SELECT 1").fetchone() == (1,)
-    finally:
-        cluster.stop()
-
-
-@needs_component
 def test_stop_start_and_a_port_that_was_taken(made: tuple[Cluster, InstallationSecrets]) -> None:
     cluster, store = made
     port = cluster.start(0)
@@ -311,6 +293,36 @@ def test_a_rotated_and_a_lost_password(made: tuple[Cluster, InstallationSecrets]
     texts = b"".join(path.read_bytes() for folder in (cluster.home / "logs", cluster.data / "log")
                      for path in folder.glob("*"))
     assert not any(secret.encode() in texts for secret in (first, second, third))
+
+
+def _cluster_as_administrator(home: Path, monkeypatch: pytest.MonkeyPatch, said: str) -> Cluster:
+    """Its programs only say ``said`` and fail."""
+    def run(cluster: Cluster, name: str, arguments: list[str], *, given: str = "", log: Path | None = None) -> int:
+        output = log or cluster.home / "logs" / "postgres-setup.log"
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(said, encoding="utf-8")
+        return -1073741790  # 0xC0000022, as Python gives it on some ways
+
+    class Any18(Component):
+        major = "18"  # type: ignore[assignment]
+
+    monkeypatch.setattr(Cluster, "_run", run)
+    return Cluster(home, Any18(home))
+
+
+def test_a_refusal_to_renew_the_password_changes_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    said = 'Execution of PostgreSQL by a user with administrative permissions is not permitted.\n'
+    cluster, store = _cluster_as_administrator(tmp_path, monkeypatch, said), in_memory(tmp_path)
+    store.set(DATABASE, "SYNTHETIC-SAVED")
+    with pytest.raises(PostgresError, match="POSTGRES_NEEDS_NORMAL_RIGHTS") as refusal:
+        cluster.reset_password(store)
+    assert store.get(DATABASE) == "SYNTHETIC-SAVED" and "without administrator rights" in postgres_cli.message(refusal.value)
+
+
+def test_a_program_that_ends_without_a_word_is_named_with_its_code(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(PostgresError, match="POSTGRES_NOT_CREATED") as failure:
+        _cluster_as_administrator(tmp_path, monkeypatch, "").create(in_memory(tmp_path), 0)
+    assert "initdb ended with 0xC0000022" in postgres_cli.message(failure.value)
 
 
 @needs_component
