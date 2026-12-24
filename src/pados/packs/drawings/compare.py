@@ -6,12 +6,13 @@ that is new in the record of a drawing belongs in one of the two; tests/packs/dr
 """
 from __future__ import annotations
 
-from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections import Counter, defaultdict
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from pados.packs.drawings.compare_words import TEXT
-from pados.packs.drawings.record import Read, data_file, drawing, parts, spots
+from pados.packs.drawings.record import Part, Read, data_file, drawing, parts, spots
 from pados.packs.drawings.report import (
     ROWS,
     Words,
@@ -37,9 +38,9 @@ from pados.work_kinds.contract import (
 )
 from pados.work_kinds.writing import csv_file, markdown_table, plain
 
-NOT_COMPARED = ("SHAPES", "HANDLES", "PREVIEW", "DIGITS", "LETTERS", "CONTENT")
+NOT_COMPARED = ("SHAPES", "HANDLES", "PREVIEW", "DIGITS", "LETTERS", "LOOK", "CONTENT")
 SHOWN, AROUND = 240, 60  # characters of a long text in the table, and how many of them are before the first difference
-Change = tuple[str, str, str, str, str]  # ADDED, REMOVED or CHANGED; what; where; before; after
+Change = tuple[str, str, str, str, str]  # ADDED, REMOVED, CHANGED or UNCLEAR; what; where; before; after
 Facts = Mapping[str, Any]
 Named = dict[str, tuple[str, str]]  # what it is compared by -> (name, everything that is said about it)
 
@@ -61,6 +62,16 @@ def _named(before: Named, after: Named) -> list[Change]:
         elif old is not None and new is not None and old[1] != new[1]:
             found.append(("CHANGED", new[0], "", old[1], new[1]))
     return found
+
+
+@dataclass(frozen=True)
+class Found:
+    """What one section says. ``unclear``: how many items say the same in both versions while nothing shows that they are the
+    same objects, so that values can have changed places. ``swapped``: changes to a value that another handle had before."""
+
+    changes: list[Change]
+    unclear: int = 0
+    swapped: int = 0
 
 
 # --- rows with a handle -----------------------------------------------------------------------------------------------
@@ -91,30 +102,54 @@ def _same_object(row: Line) -> tuple[str, ...] | None:
 
 
 def _keeps_handles(before: Sequence[Line], after: Sequence[Line]) -> bool:
-    """Most rows whose handle is in both versions say the same in both: the program did not give new handles."""
-    old, new = ({row[0]: row for row in rows if row[0]} for rows in (before, after))
-    common = old.keys() & new.keys()
-    return 2 * sum(1 for handle in common if old[handle] == new[handle]) >= len(common)
+    """At least half of the handles of the smaller version are in the other one, for the same type of object. What the objects
+    say does not count: a revision may change every value."""
+    old, new = ({(row[0], row[1]) for row in rows if row[0]} for rows in (before, after))
+    return 2 * len(old & new) >= min(len(old), len(new))
 
 
-def _rows(before: list[Line], after: list[Line], kept: bool) -> tuple[list[Change], int]:
-    """The changes, and how many rows say the same under another handle. When the handles were kept they decide first which
-    two rows belong together, so that two values that changed places are two changes."""
-    _, before, after = _pairs(before, after, tuple)
+def _reordered(exact: Sequence[tuple[Line, Line]], after: Sequence[Line]) -> int:
+    """Rows without a handle that stand in another order now. Nothing else could show that they changed places."""
+    left = Counter(new for _, new in exact if not new[0])
+    if not left:
+        return 0
+    order = []
+    for row in after:
+        if left[row] > 0:
+            left[row] -= 1
+            order.append(row)
+    return sum(1 for (_, old), new in zip([pair for pair in exact if not pair[1][0]], order, strict=True) if old != new)
+
+
+def _where(row: Line, other: Line | None = None) -> str:
+    spot = row[2] if other is None or other[2] == row[2] else f"{row[2]} → {other[2]}"
+    return f"{spot}, {row[0]}" if row[0] else spot
+
+
+def _crossed(same: Sequence[tuple[Line, Line]], after: Sequence[Line]) -> Iterator[Change]:
+    """Rows that say the same under another handle while their own handle now says something else."""
+    now = {row[0]: row for row in after if row[0]}
+    for old, _ in same:
+        new = now.get(old[0])
+        if new is not None and new != old:
+            yield "UNCLEAR", old[1], _where(old, new), old[3], new[3] if new[1] == old[1] else f"{new[1]}: {new[3]}"
+
+
+def _rows(before: list[Line], after: list[Line], kept: bool) -> Found:
+    """When the handles were kept they decide first which two rows belong together, so that two values that changed places are
+    two changes. What only the content brings together is never said to be without a difference."""
+    exact, old_rows, new_rows = _pairs(before, after, tuple)
     if kept:
-        changed, before, after = _pairs(before, after, _same_object)
-        same, before, after = _pairs(before, after, lambda row: row[1:])
+        changed, old_rows, new_rows = _pairs(old_rows, new_rows, _same_object)
+        same, old_rows, new_rows = _pairs(old_rows, new_rows, lambda row: row[1:])
     else:
-        same, before, after = _pairs(before, after, lambda row: row[1:])
-        changed, before, after = _pairs(before, after, _same_object)
-
-    def where(row: Line, other: Line | None = None) -> str:
-        spot = row[2] if other is None or other[2] == row[2] else f"{row[2]} → {other[2]}"
-        return f"{spot}, {row[0]}" if row[0] else spot
-
-    return [*(("CHANGED", old[1], where(old, new), old[3], new[3]) for old, new in changed),
-            *(("REMOVED", row[1], where(row), row[3], "") for row in before),
-            *(("ADDED", row[1], where(row), "", row[3]) for row in after)], len(same)
+        same, old_rows, new_rows = _pairs(old_rows, new_rows, lambda row: row[1:])
+        changed, old_rows, new_rows = _pairs(old_rows, new_rows, _same_object)
+    known = {old[1:] for old, _ in changed}
+    return Found([*(("CHANGED", old[1], _where(old, new), old[3], new[3]) for old, new in changed), *_crossed(same, after),
+                  *(("REMOVED", row[1], _where(row), row[3], "") for row in old_rows),
+                  *(("ADDED", row[1], _where(row), "", row[3]) for row in new_rows)],
+                 len(same) + _reordered(exact, after), sum(1 for _, new in changed if new[1:] in known))
 
 
 def _texts(read: Read, words: Words) -> list[Line]:
@@ -145,14 +180,48 @@ def _blocks(facts: Facts, words: Words) -> Named:
     return {key: (row[0], " / ".join(cell for cell in row[1:] if cell)) for key, row in rows.items()}
 
 
-def _parts(facts: Facts, words: Words) -> Named:
+def _part_name(words: Words, part: Part) -> str:
+    return f"{part.block}: {attributes(words, part)}" if part.attributes else part.block
+
+
+def _parts(facts: Facts, words: Words, group: str = "parts") -> Named:
     found = {}
-    for part in parts(facts):
-        number, name = part.numbers, f"{part.block}: {attributes(words, part)}" if part.attributes else part.block
+    for part in parts(facts, group):
+        number = part.numbers
         said = [quantity(words, number["model"], number["model_hidden"]), quantity(words, number["paper"], number["paper_hidden"]), str(part.references),
                 spots(part.places, lambda item: place(words, item), always=True), spots(part.layers, always=True)]
-        found[repr((part.block.upper(), part.attributes, part.hidden_attributes))] = name, " / ".join(said)
+        found[repr((part.block.upper(), part.attributes, part.hidden_attributes, part.origins))] = _part_name(words, part), " / ".join(said)
     return found
+
+
+Holders = dict[str, tuple[int, list[str]]]  # what holds the objects -> how many there are, and the handles that are listed
+
+
+def _part_holders(facts: Facts, words: Words, group: str) -> Holders:
+    found: Holders = {}
+    for item in facts[group]:
+        part = parts({group: [item]}, group)[0]
+        name = f"{_part_name(words, part)}, {place(words, item['place'])}"
+        many, handles = found.get(name, (0, []))
+        found[name] = many + part.references, [*handles, *part.handles]
+    return found
+
+
+def _hidden_holders(facts: Facts) -> Holders:
+    return {f"{item['type']} {item['block']}".strip(): (item["count"], item["handles"]) for item in facts["hidden"]}
+
+
+def _holders(before: Holders, after: Holders, kept: bool, handle: str) -> Found:
+    """Objects that stand in another line of the parts list now, while both lines are still there."""
+    old, new = ({one: name for name, (_, handles) in side.items() for one in handles} for side in (before, after))
+    moved = [(one, name, new[one]) for one, name in old.items() if one in new and new[one] != name and name in after and new[one] in before]
+    unclear = 0 if kept else len(moved)
+    for name in before.keys() & after.keys():
+        (many, gone), (now, come) = ((count, [one for one in handles if one not in other]) for (count, handles), other in ((before[name], new), (after[name], old)))
+        whole = many == len(before[name][1]) and now == len(after[name][1])  # only the first handles of a long line are listed
+        if whole or len(gone) == len(before[name][1]) and len(come) == len(after[name][1]):
+            unclear += min(len(gone), len(come))
+    return Found([("CHANGED" if kept else "UNCLEAR", handle.format(handle=one), "", was, now_in) for one, was, now_in in moved], unclear)
 
 
 def _hidden(facts: Facts, words: Words) -> Named:
@@ -170,19 +239,22 @@ def _notices(facts: Facts, words: Words) -> Named:
             for key, value in facts["notices"].items() if key != "COORDINATES_NOT_USABLE_AT"}
 
 
-def _changes(before: Read, after: Read, language: str) -> tuple[dict[str, list[Change]], dict[str, int]]:
-    words = WORDS[language]
+def _changes(before: Read, after: Read, language: str) -> dict[str, Found]:
+    words, handle = WORDS[language], TEXT[language]["handle"]
     rows = {name: (make(before, words), make(after, words)) for name, make in (("texts", _texts), ("dimensions", _sizes))}
     kept = _keeps_handles([line for old, _ in rows.values() for line in old], [line for _, new in rows.values() for line in new])
-    handled = {name: _rows(old, new, kept) for name, (old, new) in rows.items()}
 
-    def named(make: Callable[[Facts, Words], Named]) -> list[Change]:
-        return _named(make(before.facts, words), make(after.facts, words))
+    def named(make: Callable[[Facts, Words], Named], holders: Callable[[Facts], Holders] | None = None) -> Found:
+        moved = _holders(holders(before.facts), holders(after.facts), kept, handle) if holders else Found([])
+        return Found([*_named(make(before.facts, words), make(after.facts, words)), *moved.changes], moved.unclear)
 
-    return {"file": named(lambda facts, words: file_facts(words, facts)), "layers": named(_layers), "texts": handled["texts"][0],
-            "dimensions": handled["dimensions"][0], "blocks": named(_blocks), "parts": named(_parts),
+    def group(name: str) -> Found:
+        return named(lambda facts, _: _parts(facts, words, name), lambda facts: _part_holders(facts, words, name))
+
+    return {"file": named(lambda facts, _: file_facts(words, facts)), "layers": named(_layers), "texts": _rows(*rows["texts"], kept),
+            "dimensions": _rows(*rows["dimensions"], kept), "blocks": named(_blocks), "parts": group("parts"), "leaders": group("leader_blocks"),
             "types": named(lambda facts, _: {item["type"]: (item["type"], _counts(item)) for item in facts["entities"]}),
-            "hidden": named(_hidden), "not_read": named(_unread), "notices": named(_notices)}, {name: same for name, (_, same) in handled.items()}
+            "hidden": named(_hidden, _hidden_holders), "not_read": named(_unread), "notices": named(_notices)}
 
 
 # --- the report -------------------------------------------------------------------------------------------------------
@@ -201,21 +273,23 @@ def difference(old: str, new: str) -> tuple[str, str]:
     return part(old), part(new)
 
 
-def _tally(changes: Sequence[Change]) -> dict[str, int]:
-    return {kind: sum(1 for change in changes if change[0] == kind) for kind in ("ADDED", "REMOVED", "CHANGED")}
+def _tally(found: Found) -> dict[str, int]:
+    return {**{kind: sum(1 for change in found.changes if change[0] == kind) for kind in ("ADDED", "REMOVED", "CHANGED")}, "UNCLEAR": found.unclear}
 
 
-def _section(part: str, found: Sequence[Change], other_handles: int, own: Words, words: Words) -> list[str]:
-    heads = {"layers": words["layer_head"][1:4], "types": words["entity_head"][1:4], "blocks": words["block_head"][1:5]}
+def _section(part: str, section: Found, own: Words, words: Words) -> list[str]:
+    found = section.changes
+    heads = {"layers": words["layer_head"][1:4], "types": words["entity_head"][1:4], "blocks": words["block_head"][1:6]}
     lines = [f"## {own['parts'][part]}", "", own["compared"].format(fields=own["fields"][part]), ""]
-    lines += [" / ".join(heads[part]), ""] if part in heads and found else [own["line_parts"], ""] if part == "parts" and found else []
+    lines += [" / ".join(heads[part]), ""] if part in heads and found else [own["line_parts"], ""] if part in {"parts", "leaders"} and found else []
     rows = [(own["changes"][kind], cut(what, SHOWN), where, *difference(old, new)) for kind, what, where, old, new in found[:ROWS]]
-    lines += markdown_table(own["head"], rows) if rows else [own["nothing"], ""]
+    lines += markdown_table(own["head"], rows) if rows else [] if section.unclear else [own["nothing"], ""]
     lines += [own["more"].format(n=len(found) - ROWS), ""] if len(found) > ROWS else []
-    return [*lines, *([own["other_handles"].format(n=other_handles), ""] if other_handles else [])]
+    lines += [own["swapped"].format(n=section.swapped), ""] if section.swapped else []
+    return [*lines, *([own["unclear"].format(n=section.unclear), ""] if section.unclear else [])]
 
 
-def _markdown(title: str, sides: Mapping[str, Read], changes: Mapping[str, list[Change]], other_handles: Mapping[str, int], language: str) -> str:
+def _markdown(title: str, sides: Mapping[str, Read], changes: Mapping[str, Found], language: str) -> str:
     own, words = TEXT[language], WORDS[language]
     lines = [f"# {own['title']}: {plain(visible(title))}", ""]
     for side, read in sides.items():
@@ -226,7 +300,7 @@ def _markdown(title: str, sides: Mapping[str, Read], changes: Mapping[str, list[
               *markdown_table(own["summary_head"], [(own["parts"][part], *_tally(found).values()) for part, found in changes.items()])]
     lines += [f"## {own['not_compared_title']}", "", *(f"- {own['not_compared'][code]}" for code in NOT_COMPARED), ""]
     for part, found in changes.items():
-        lines += _section(part, found, other_handles.get(part, 0), own, words)
+        lines += _section(part, found, own, words)
     lines += [f"## {own['blind']}", ""]
     for side, read in sides.items():
         lines += [f"### {own[side]}", "", *(line.replace("## ", "#### ", 1) if line.startswith("## ") else line
@@ -237,20 +311,20 @@ def _markdown(title: str, sides: Mapping[str, Read], changes: Mapping[str, list[
 def drawing_compare(given: ToolInput) -> ToolResult:
     language = str(given.values.get("language") or "zh")
     sides = {name: drawing(given, name) for name in ("before", "after")}
-    changes, other_handles = _changes(sides["before"], sides["after"], language)
+    changes = _changes(sides["before"], sides["after"], language)
     tally = {part: _tally(found) for part, found in changes.items()}
     before, after = sides["before"].document.sha256, sides["after"].document.sha256
     rows = [("part", "change", "item", "place", "before", "after", "before_sha256", "after_sha256"),
-            *((part, *change, before, after) for part, found in changes.items() for change in found)]
-    record = {"schema": "pados.drawing-comparison.v2", **{name: read.source for name, read in sides.items()}, "summary": tally,
-              "changes": changes, "compared": TEXT["en"]["fields"], "not_compared": {code: TEXT["en"]["not_compared"][code] for code in NOT_COMPARED},
-              "same_under_another_handle": other_handles, "not_read": {name: read.facts["not_read"] for name, read in sides.items()},
+            *((part, *change, before, after) for part, found in changes.items() for change in found.changes)]
+    record = {"schema": "pados.drawing-comparison.v3", **{name: read.source for name, read in sides.items()}, "summary": tally,
+              "changes": {part: found.changes for part, found in changes.items()}, "compared": TEXT["en"]["fields"], "not_compared": {code: TEXT["en"]["not_compared"][code] for code in NOT_COMPARED},
+              "not_read": {name: read.facts["not_read"] for name, read in sides.items()},
               "notices": {name: read.facts["notices"] for name, read in sides.items()}, "shapes_compared": False}
-    files = {"comparison.md": _markdown(given.title, sides, changes, other_handles, language).encode("utf-8"), "changes.csv": csv_file(rows),
+    files = {"comparison.md": _markdown(given.title, sides, changes, language).encode("utf-8"), "changes.csv": csv_file(rows),
              "result.json": data_file(record)}
     if sum(map(len, files.values())) > OUTPUT_MAX_BYTES:
         raise ToolRefused("OUTPUT_TOO_LARGE")
     partial = any(read.incomplete for read in sides.values())
     return ToolResult(Outcome.PARTIAL if partial else Outcome.COMPLETE, files, {
-        "before_sha256": before, "after_sha256": after, **{part: sum(found.values()) for part, found in tally.items()},
-        "same_under_another_handle": sum(other_handles.values()), "not_compared": list(NOT_COMPARED), "shapes_compared": False})
+        "before_sha256": before, "after_sha256": after, **{part: len(found.changes) for part, found in changes.items()},
+        "cannot_tell": {part: found.unclear for part, found in changes.items() if found.unclear}, "not_compared": list(NOT_COMPARED), "shapes_compared": False})

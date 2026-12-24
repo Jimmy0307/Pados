@@ -8,10 +8,11 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from pados.packs.drawings.shape import is_record
 from pados.packs.drawings.texts import clean, visible
 from pados.work_kinds.contract import Document, ToolInput, ToolRefused
 
-SCHEMA = "pados.drawing/v2"
+SCHEMA = "pados.drawing/v3"
 FORMAT = "DXF"
 HANDLES = 20
 QUANTITIES = ("model", "paper", "model_hidden", "paper_hidden")  # hidden: of these, on layers that are off or frozen
@@ -41,9 +42,9 @@ def drawing(given: ToolInput, name: str) -> Read:
         raise ToolRefused("WORK_INPUT_MISSING", name)
     document = documents[0]
     sources = [passage.source for passage in document.passages]
-    if not sources or not all(isinstance(source, dict) for source in sources) or sources[0].get("drawing", {}).get("schema") != SCHEMA:
+    if not is_record(sources) or sources[0]["drawing"]["schema"] != SCHEMA:
         raise ToolRefused("WORK_DOCUMENT_IMPORT_AGAIN", document.title[:80])
-    texts = tuple(tuple(str(cell) for cell in row) for source in sources for row in source["texts"])
+    texts = tuple(tuple(row) for source in sources for row in source["texts"])
     document = replace(document, title=visible(clean(document.title)), file_name=visible(clean(document.file_name)))
     return Read(document, sources[0]["drawing"], texts)
 
@@ -58,6 +59,7 @@ class Part:
     block: str
     attributes: tuple[tuple[str, str], ...]
     hidden_attributes: tuple[str, ...]
+    origins: tuple[str, ...]  # beside the attributes: OWN or CONSTANT when a tag has both, otherwise empty
     numbers: dict[str, int | None] = field(default_factory=lambda: dict.fromkeys(QUANTITIES, 0))
     references: int = 0
     places: Counted = field(default_factory=dict)  # place -> how many are written there; the same for the layers
@@ -76,16 +78,18 @@ def _more(known: Counted, new: Iterable[tuple[str, int]]) -> Counted:
     return dict(found)
 
 
-def parts(facts: Mapping[str, Any]) -> list[Part]:
+def parts(facts: Mapping[str, Any], name: str = "parts") -> list[Part]:
+    """The parts, or with ``leader_blocks`` the blocks that leaders show, which are no parts."""
     found: dict[tuple[Any, ...], Part] = {}
-    for item in facts["parts"]:
-        attributes, hidden = tuple((str(tag), str(text)) for tag, text in item["attributes"]), tuple(map(str, item["hidden_attributes"]))
-        part = found.setdefault((item["block"].upper(), attributes, hidden), Part(item["block"], attributes, hidden))
-        part.numbers = {name: _sum(part.numbers[name], item[name]) for name in QUANTITIES}
+    for item in facts[name]:
+        attributes, hidden = tuple((pair[0], pair[1]) for pair in item["attributes"]), tuple(item["hidden_attributes"])
+        origins = tuple("".join(pair[2:]) for pair in item["attributes"])
+        part = found.setdefault((item["block"].upper(), attributes, hidden, origins), Part(item["block"], attributes, hidden, origins))
+        part.numbers = {number: _sum(part.numbers[number], item[number]) for number in QUANTITIES}
         part.references += item["references"]
         part.places, part.layers = _more(part.places, [(item["place"], item["count"])]), _more(part.layers, item["layers"])
         part.handles = list(dict.fromkeys([*part.handles, *item["handles"]]))[:HANDLES]
-    return sorted(found.values(), key=lambda part: (part.block.upper(), part.attributes, part.hidden_attributes))
+    return sorted(found.values(), key=lambda part: (part.block.upper(), part.attributes, part.hidden_attributes, part.origins))
 
 
 def spots(counted: Counted, said: Callable[[str], str] = str, always: bool = False) -> str:

@@ -65,12 +65,12 @@ def test_hidden_states_of_a_block_are_no_quantity_and_are_listed() -> None:
 
 
 def test_no_kind_of_hidden_object_reaches_a_number_a_text_or_the_preview() -> None:
-    secret = [dxf.words("2", "SECRET", x=500), dxf.entity("MTEXT", "3", *dxf.at(500, 0), (40, 2), (1, "SECRET")), dxf.dimension("4", 32, (42, 77), (1, "SECRET")),
-              dxf.line("5", 0, 0, 500, 500), dxf.insert("6", "BOLT", x=500, attributes=[("NO", "SECRET")]), dxf.entity("HATCH", "7"),
-              dxf.entity("POLYLINE", "8", (70, 0)) + dxf.entity("VERTEX", "9", *dxf.at(500, 0)) + [(0, "SEQEND")]]
-    hidden = [[*item[:3], HIDE, *item[3:]] for item in secret]
+    objects = [dxf.words("2", "UNSEEN", x=500), dxf.entity("MTEXT", "3", *dxf.at(500, 0), (40, 2), (1, "UNSEEN")), dxf.dimension("4", 32, (42, 77), (1, "UNSEEN")),
+               dxf.line("5", 0, 0, 500, 500), dxf.insert("6", "BOLT", x=500, attributes=[("NO", "UNSEEN")]), dxf.entity("HATCH", "7"),
+               dxf.entity("POLYLINE", "8", (70, 0)) + dxf.entity("VERTEX", "9", *dxf.at(500, 0)) + [(0, "SEQEND")]]
+    hidden = [[*item[:3], HIDE, *item[3:]] for item in objects]
     made = _report(dxf.drawing([dxf.line("1", 0, 0, 10, 10), *hidden], [dxf.block("BOLT", dxf.line("A", 0, 0, 1, 1))]), "en")
-    assert "SECRET" not in _all(made) and "| Dimensions |" not in _all(made)
+    assert "UNSEEN" not in _all(made) and "| Dimensions |" not in _all(made)
     record = read_drawing(dxf.text(dxf.drawing([dxf.line("1", 0, 0, 10, 10), *hidden], [dxf.block("BOLT")])))
     assert record["extents"]["calculated"] == [0, 0, 10, 10] and record["not_read"] == [] and record["parts"] == []
     assert record["entities"] == [{"type": "LINE", "model": 1, "paper": 0, "blocks": 0}]
@@ -99,6 +99,14 @@ def test_a_constant_attribute_is_a_fact_of_every_part() -> None:
     assert "SUS304" in made.files["preview.svg"].decode() and "A2" not in made.files["preview.svg"].decode()
 
 
+def test_a_constant_and_an_own_value_of_the_same_tag_say_which_is_which() -> None:
+    part = dxf.block("PART", _definition("30", "MAT", "AL6061", 2), _definition("31", "NO", "", 0))
+    made = _report(dxf.drawing([dxf.insert("1", "PART", attributes=[("MAT", "SUS304"), ("NO", "7")])], [part]), "en")
+    row = _parts(made)["PART"]
+    assert (row["attribute MAT"], row["attribute NO"]) == ("SUS304 (of this insertion) / AL6061 (constant of the block)", "7")
+    assert "MAT = SUS304 (value of this insertion); NO = 7; MAT = AL6061 (constant in the definition of the block)" in made.files["report.md"].decode()
+
+
 def test_an_attribute_of_several_lines_keeps_all_of_them() -> None:
     long = [(101, "Embedded Object"), (70, 1), *dxf.at(0, 0), (3, "first line\\Pdo NOT order, "), (1, "superseded"), (1001, "ACAD"), (1000, "x")]
     attribute = dxf.entity("ATTRIB", "2", *dxf.at(0, 0), (40, 2), (1, "first line"), (2, "NOTE"), (70, 0), *long)
@@ -120,10 +128,33 @@ def _with_records(entities: Any) -> Any:
 
 def test_the_number_in_a_balloon_is_read_with_its_block() -> None:
     made = _report(_with_records([_balloon(("30", "ITEM-7")), dxf.insert("D", "BALLOON", attributes=[("ITEM", "ITEM-7")])]), "en")
-    row = _parts(made)["BALLOON"]
-    assert (row["attribute ITEM"], row["quantity_model_space"], row["handles"]) == ("ITEM-7", "2", "D C")
+    row, report = _parts(made)["BALLOON"], made.files["report.md"].decode()
+    assert (row["attribute ITEM"], row["quantity_model_space"], row["references"], row["handles"]) == ("ITEM-7", "1", "1", "D")
+    assert "| BALLOON | 1 | 1 | 0 | 1 |  |" in report  # references, model space, paper space, leaders
+    assert "## Blocks shown by leaders" in report and "| BALLOON | 1 | 0 | model space | 0 | C | ITEM = ITEM-7 |" in report
     assert {(row["type"], row["tag"], row["text"]) for row in _rows(made.files["texts.csv"])} >= {("MULTILEADER", "ITEM", "ITEM-7")}
     assert "could not be read" not in made.files["report.md"].decode()
+
+
+def test_a_block_that_a_leader_shows_is_in_no_quantity() -> None:
+    """Two bolts, a leader that shows the bolt, one inside a kit that stands twice, and one on a layer that is off."""
+    records = dxf.section("TABLES", [(0, "TABLE"), (2, "BLOCK_RECORD"), (0, "BLOCK_RECORD"), (5, "1F"), (2, "BOLT"), (0, "ENDTAB")])
+    off = dxf.tables([*dxf.layer("OFF")[:3], (62, -3)])
+    kit, bolt = dxf.block("KIT", _balloon()), dxf.block("BOLT", dxf.insert("31", "NUT"))
+    entities = [dxf.insert("1", "BOLT"), dxf.insert("2", "BOLT"), _balloon(), [(0, "MULTILEADER"), (5, "D"), (8, "OFF"), *_balloon()[3:]], dxf.insert("3", "KIT"), dxf.insert("4", "KIT")]
+    tags = dxf.drawing(entities, [bolt, kit, dxf.block("NUT")], table=[*records, *off])
+    made, record = _report(tags, "en"), read_drawing(dxf.text(tags))
+    assert {name: (row["quantity_model_space"], row["references"]) for name, row in _parts(made).items()} == {"BOLT": ("2", "2"), "KIT": ("2", "2"), "NUT": ("2", "1")}
+    assert {block["name"]: (block["placed"], block["model"], block["leaders"]) for block in record["blocks"]} == {"BOLT": (2, 2, 3), "KIT": (2, 2, 0), "NUT": (1, 2, 0)}
+    assert [(item["place"], item["model"], item["model_hidden"]) for item in record["leader_blocks"]] == [("BLOCK KIT", 2, 0), ("MODEL", 2, 1)]
+    assert "a column of its own" in made.files["report.md"].decode() and "(a balloon) is counted" not in made.files["report.md"].decode()
+
+
+def test_the_block_that_a_leader_shows_is_compared() -> None:
+    from tests.packs.drawings.test_drawing_kinds import _compare
+
+    _, changes = _compare(_with_records([_balloon(("30", "7"))]), _with_records([_balloon(("30", "8"))]))
+    assert [change[:2] for change in changes["leaders"]] == [["REMOVED", "BALLOON: ITEM = 7"], ["ADDED", "BALLOON: ITEM = 8"]] and changes["parts"] == []
 
 
 @pytest.mark.parametrize("leader", [_balloon(("30", "ITEM-7"), block="0", context="0"), _balloon(("30", "ITEM-7"), block="77", context="77"), _balloon(kind=3)],

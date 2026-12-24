@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from pados.packs.drawings.blocks import (
@@ -29,11 +29,19 @@ from pados.packs.drawings.blocks import (
 from pados.packs.drawings.entity import Settings
 from pados.packs.drawings.errors import DrawingError
 from pados.packs.drawings.preview import spread
-from pados.packs.drawings.reader import LISTED, Drawing, Group, Seen, read
+from pados.packs.drawings.reader import (
+    LISTED,
+    Attribute,
+    Drawing,
+    Group,
+    PartKey,
+    Seen,
+    read,
+)
 from pados.packs.drawings.tags import Tag, Value, real, whole
 from pados.packs.drawings.texts import MARKED, cut, paragraph
 
-SCHEMA = "pados.drawing/v2"
+SCHEMA = "pados.drawing/v3"  # another number needs another PARSER_VERSION too, or importing a file again changes nothing
 MAX_BYTES = 50 * 1024 * 1024
 MAX_RECORD = 2_500_000  # bytes as JSON: every file of a report together may have eight million
 RELEASES = {"AC1006": "R10", "AC1009": "R11/R12", "AC1012": "R13", "AC1014": "R14", "AC1015": "2000", "AC1018": "2004",
@@ -61,7 +69,8 @@ def read_drawing(data: bytes) -> dict[str, Any]:
         "schema": SCHEMA, "format": _format(drawing), "units": _units(drawing),
         "extents": {"stated": _stated_extents(drawing), "calculated": seen["extents"], "reason": seen["extents_reason"]},
         "layers": _layers(drawing), "entities": _entities(drawing), "blocks": _blocks(drawing, uses),
-        "parts": _parts(drawing, uses), "dimensions": _dimensions(drawing), "hidden": _hidden(drawing),
+        "parts": _parts(drawing, uses, drawing.parts), "leader_blocks": _parts(drawing, uses, drawing.leader_blocks),
+        "dimensions": _dimensions(drawing), "hidden": _hidden(drawing),
         "not_read": _not_read(drawing), "notices": _notices(drawing, uses, seen), "preview": seen["preview"], "preview_reason": seen["reason"]}
     texts = [[item.handle, item.layer, item.kind, place_name(drawing, item.place), item.tag, item.text,
               "HIDDEN" if item.hidden else ""] for item in drawing.texts]
@@ -191,6 +200,9 @@ def _blocks(drawing: Drawing, uses: Uses) -> list[dict[str, Any]]:
                 arrows.add(key)
             else:
                 direct[key] += count
+    leaders: Counter[str] = Counter()
+    for (_, key, _), group in drawing.leader_blocks.items():
+        leaders[key] += group.references
     found: dict[str, dict[str, Any]] = {}
     for key in dict.fromkeys([*drawing.blocks, *sorted(direct)]):
         shown = drawing.variants.get(key, key)
@@ -199,25 +211,33 @@ def _blocks(drawing: Drawing, uses: Uses) -> list[dict[str, Any]]:
         block, quantity = drawing.blocks.get(key), _quantity(uses, key)
         name = block_name(drawing, key)
         entry = found.setdefault(name.upper(), {"name": name, "defined": False, "external": False, "path": "", "endless": False,
-                                                "variants": 0, "placed": 0, "model": 0, "paper": 0, "model_hidden": 0, "paper_hidden": 0})
+                                                "variants": 0, "placed": 0, "leaders": 0, "model": 0, "paper": 0, "model_hidden": 0, "paper_hidden": 0})
         entry["defined"] = entry["defined"] or block is not None
         entry["external"] = entry["external"] or (block is not None and block.external)
         entry["path"], entry["endless"] = entry["path"] or (block.path if block else ""), entry["endless"] or key in uses.endless
         entry["variants"], entry["placed"] = entry["variants"] + (key in drawing.variants), entry["placed"] + direct.get(key, 0)
+        entry["leaders"] += leaders[key]
         for where, number in quantity.items():
             entry[where] = None if number is None or entry[where] is None else entry[where] + number
     return list(found.values())
 
 
-def _parts(drawing: Drawing, uses: Uses) -> list[dict[str, Any]]:
+def _pairs(own: Sequence[Attribute], constants: Sequence[Attribute]) -> list[list[str]]:
+    """Tag and text; and when a tag has a value of the insertion and a constant of the block, which of the two it is."""
+    both = {tag for tag, _, _ in own} & {tag for tag, _, _ in constants}
+    return [[tag, text, *([origin] if tag in both else [])] for origin, found in (("OWN", own), ("CONSTANT", constants)) for tag, text, _ in found]
+
+
+def _parts(drawing: Drawing, uses: Uses, groups: Mapping[PartKey, Group]) -> list[dict[str, Any]]:
     """An attribute that is the same in every copy stands only in the definition of the block; it is a fact of each part."""
     found, size = [], 0
-    for (place, key, own), group in drawing.parts.items():
-        attributes = [*own, *(pair for pair in drawing.constants.get(key, ()) if pair not in own)]
+    for (place, key, own), group in groups.items():
+        constants = [item for item in drawing.constants.get(key, ()) if item not in own]
+        attributes = [*own, *constants]
         size += sum(len(tag) + len(text) for tag, text, _ in attributes)
         if size > MAX_RECORD:
             raise DrawingError("DRAWING_TOO_COMPLEX")
-        found.append({"block": block_name(drawing, key), "place": place_name(drawing, place), "attributes": [[tag, text] for tag, text, _ in attributes],
+        found.append({"block": block_name(drawing, key), "place": place_name(drawing, place), "attributes": _pairs(own, constants),
                       "hidden_attributes": [tag for tag, _, hidden in attributes if hidden], "count": sum(group.layers.values()),
                       **_quantity(uses, place, _states(drawing, place, group.layers)), "handles": group.handles, "references": group.references,
                       "layers": _by_name(group)})

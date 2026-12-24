@@ -124,7 +124,7 @@ def test_two_versions_show_what_was_added_removed_and_changed() -> None:
     assert sum(1 for change in changes["texts"] if change[3:] == ["M8x20", "M10x25"]) == 4
     assert changes["dimensions"] == [["CHANGED", "diameter", "model space, DIM, E2", "20 [Ø20 H7], Style: ISO", "20 [Ø22 H7], Style: ISO"]]
     text = made.files["comparison.md"].decode()
-    assert "**The shapes and their positions are not compared**" in text and "Shapes, positions, rotations and scales" in text and "3D solid" in text and "| Texts | 0 | 0 | 5 |" in text
+    assert "**The shapes and their positions are not compared**" in text and "Shapes, positions, rotations and scales" in text and "3D solid" in text and "| Texts | 0 | 0 | 5 | 0 |" in text
 
 
 def test_layers_blocks_types_and_units_are_compared_by_name() -> None:
@@ -132,7 +132,7 @@ def test_layers_blocks_types_and_units_are_compared_by_name() -> None:
     after = dxf.drawing([dxf.line("1", 0, 0, 1, 1, "a"), dxf.line("3", 0, 0, 1, 1, "C"), dxf.insert("2", "b"), dxf.insert("4", "B")], [dxf.block("B")])
     _, changes = _compare(before, after)
     assert [(change[0], change[1]) for change in changes["layers"]] == [("CHANGED", "0"), ("ADDED", "C")]
-    assert changes["blocks"] == [["CHANGED", "B", "", "1 / 1 / 0", "2 / 2 / 0"]]
+    assert changes["blocks"] == [["CHANGED", "B", "", "1 / 1 / 0 / 0", "2 / 2 / 0 / 0"]]
     assert changes["file"][0][1:] == ["Drawing unit", "", "millimetres (mm)", "not stated in the file; PADOS does not guess"]
     assert ["CHANGED", "LINE", "", "1 / 0 / 0", "2 / 0 / 0"] in changes["types"]
 
@@ -141,9 +141,13 @@ def test_new_handles_alone_are_no_change_and_the_same_file_is_named() -> None:
     texts = ["a", "b", "b"]
     old = dxf.drawing([dxf.words(f"{n}", text) for n, text in enumerate(texts, start=1)])
     new = dxf.drawing([dxf.words(f"F{n}", text) for n, text in enumerate(reversed(texts))])
-    assert _compare(old, new)[1]["texts"] == []
+    made, changes = _compare(old, new)
+    text = made.files["comparison.md"].decode()
+    assert changes["texts"] == [] and made.evidence["cannot_tell"] == {"texts": 3} and "| Texts | 0 | 0 | 0 | 3 |" in text
+    assert "Cannot tell whether values changed places: 3 items" in text[text.index("## Texts\n"):text.index("## Dimensions\n")]
+    assert "No difference" not in text[text.index("## Texts\n"):text.index("## Dimensions\n")]
     made, changes = _compare(old, old)
-    assert not any(changes.values()) and "exactly the same content" in made.files["comparison.md"].decode()
+    assert not any(changes.values()) and made.evidence["cannot_tell"] == {} and "exactly the same content" in made.files["comparison.md"].decode()
     one_less = dxf.drawing([dxf.words("1", "a"), dxf.words("2", "b")])
     assert [change[0] for change in _compare(old, one_less)[1]["texts"]] == ["REMOVED"]
 

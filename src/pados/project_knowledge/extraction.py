@@ -32,7 +32,9 @@ from pados.project_knowledge.units import Unit
 from pados.work_kinds.cells import Cell, cells_source, checked_cells, checked_merged, checked_text, text_source
 from pados.work_kinds.records import checked_record
 
-PARSER_VERSION = "pados-knowledge-3"  # 3: merged cells, lengths of time, times of day in a workbook that counts from 1904
+# 3: merged cells, lengths of time, times of day in a workbook that counts from 1904. 4: the record of a drawing. A reader that
+# stores another record needs a new number: only then does importing the same file again store it.
+PARSER_VERSION = "pados-knowledge-4"
 PDF_PARSER_VERSION = "pypdf"  # the operator import writes the same value: the two are not told apart by it
 MIB = 1024 * 1024
 BUDGET = ProcessBudget(wall_seconds=60.0, cpu_seconds=30, memory_bytes=1024 * MIB, max_input_bytes=50 * MIB,

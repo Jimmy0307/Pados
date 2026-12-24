@@ -27,6 +27,7 @@ from pados.work_kinds.contract import (
 from pados.work_kinds.writing import csv_file, markdown_table, plain
 
 ROWS, TAGS, NAMES, MANY = 200, 60, 20, 10**12
+_ORIGINS = {"OWN": "of this insertion", "CONSTANT": "constant of the block"}
 Words = Mapping[str, Any]
 
 
@@ -41,7 +42,7 @@ def count(words: Words, value: int | None) -> str:
 
 def quantity(words: Words, total: int | None, hidden: int | None) -> str:
     """The number, and how many of them stand on layers that are off or frozen."""
-    return count(words, total) + (f" ({words['on_hidden'].format(n=count(words, hidden))})" if hidden else "")
+    return count(words, total) + (f" ({words['on_hidden'].format(n=count(words, hidden))})" if hidden or (hidden is None) != (total is None) else "")
 
 
 def unit(words: Words, code: int | None) -> str:
@@ -129,13 +130,13 @@ def _layers(words: Words, facts: Mapping[str, Any]) -> list[str]:
 
 
 def block_row(words: Words, block: Mapping[str, Any]) -> tuple[str, ...]:
-    """Name, references, quantity in model space and in paper space, remarks."""
+    """Name, references, quantity in model space and in paper space, leaders that show it, remarks."""
     said = [words["external"].format(path=block["path"] or "?")] if block["external"] or block["path"] else []
     said += [words["undefined"]] if not block["defined"] else []
     said += [words["endless"]] if block["endless"] else []
     said += [words["variants"].format(n=block["variants"])] if block["variants"] else []
     return (block["name"], str(block["placed"]), quantity(words, block["model"], block["model_hidden"]),
-            quantity(words, block["paper"], block["paper_hidden"]), "; ".join(said))
+            quantity(words, block["paper"], block["paper_hidden"]), str(block["leaders"]), "; ".join(said))
 
 
 def _blocks(words: Words, facts: Mapping[str, Any]) -> list[str]:
@@ -144,20 +145,26 @@ def _blocks(words: Words, facts: Mapping[str, Any]) -> list[str]:
 
 
 def attributes(words: Words, part: Part) -> str:
-    said = [f"{tag} = {text}" for tag, text in part.attributes]
+    said = [f"{tag} = {text}" + (f" ({words['origins'][origin]})" if origin else "") for (tag, text), origin in zip(part.attributes, part.origins, strict=True)]
     return "; ".join([*said, *([f"({words['hidden_attribute']}: {', '.join(part.hidden_attributes)})"] if part.hidden_attributes else [])])
 
 
-def _attributes(words: Words, facts: Mapping[str, Any], found: Sequence[Part]) -> list[str]:
-    rows = []
+def _groups(words: Words, layer: Callable[[str], str], found: Sequence[Part]) -> list[tuple[str, ...]]:
+    rows: list[tuple[str, ...]] = []
     for part in found:
-        if part.attributes:
-            more = part.references - len(part.handles[:5])
-            handles = " ".join(part.handles[:5]) + (f" {words['and'].format(n=more)}" if more > 0 else "")
-            number = part.numbers
-            rows.append((part.block, quantity(words, number["model"], number["model_hidden"]), quantity(words, number["paper"], number["paper_hidden"]),
-                         spots(part.places, lambda item: place(words, item)), spots(part.layers, _marked(words, facts)), handles, attributes(words, part)))
-    return [f"## {words['parts']}", "", *(table(words, words["part_head"], rows, "parts.csv") if rows else [words["parts_none"], ""])]
+        more = part.references - len(part.handles[:5])
+        handles = " ".join(part.handles[:5]) + (f" {words['and'].format(n=more)}" if more > 0 else "")
+        number = part.numbers
+        rows.append((part.block, quantity(words, number["model"], number["model_hidden"]), quantity(words, number["paper"], number["paper_hidden"]),
+                     spots(part.places, lambda item: place(words, item)), spots(part.layers, layer), handles, attributes(words, part)))
+    return rows
+
+
+def _attributes(words: Words, facts: Mapping[str, Any], found: Sequence[Part]) -> list[str]:
+    layer = _marked(words, facts)
+    rows, shown_by = _groups(words, layer, [part for part in found if part.attributes]), _groups(words, layer, parts(facts, "leader_blocks"))
+    lines = [f"## {words['parts']}", "", *(table(words, words["part_head"], rows, "parts.csv") if rows else [words["parts_none"], ""])]
+    return [*lines, *([f"## {words['leaders']}", "", words["leader_note"], "", *table(words, words["leader_head"], shown_by)] if shown_by else [])]
 
 
 def measured(words: Words, row: Sequence[Any]) -> str:
@@ -222,8 +229,9 @@ def _parts_file(found: Sequence[Part], sha: str) -> bytes:
                                      *(f"attribute {tag}" for tag in own), *(["other_attributes"] if rest else []), "hidden_attributes", "file_sha256")]
     for part in found:
         values: dict[str, str] = {}
-        for tag, text in part.attributes:
-            values[tag] = f"{values[tag]} / {text}" if tag in values else text
+        for (tag, text), origin in zip(part.attributes, part.origins, strict=True):
+            said = f"{text} ({_ORIGINS[origin]})" if origin else text
+            values[tag] = f"{values[tag]} / {said}" if tag in values else said
         more = part.references - len(part.handles)
         rows.append((part.block, *("not countable" if number is None else number for number in part.numbers.values()), part.references,
                      spots(part.places), spots(part.layers), " ".join(part.handles) + (f" (+{more})" if more > 0 else ""),
@@ -249,7 +257,7 @@ def _dimensions_file(facts: Mapping[str, Any], sha: str) -> bytes:
 def drawing_report(given: ToolInput) -> ToolResult:
     read = drawing(given, "drawing")
     facts, sha, found = read.facts, read.document.sha256, parts(read.facts)
-    record = {**{key: value for key, value in facts.items() if key not in {"schema", "preview"}}, "schema": "pados.drawing-report.v2",
+    record = {**{key: value for key, value in facts.items() if key not in {"schema", "preview"}}, "schema": "pados.drawing-report.v3",
               "source": read.source, "texts": read.texts,
               "columns": {"texts": ["handle", "layer", "type", "place", "tag", "text", "attribute_state"],
                           "dimensions": ["handle", "layer", "place", "type", "measured", "origin", "override", "style", "length_factor",

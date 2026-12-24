@@ -131,6 +131,7 @@ class Drawing:
     texts: list[Text] = field(default_factory=list)
     dimensions: list[Dimension] = field(default_factory=list)
     parts: dict[PartKey, Group] = field(default_factory=lambda: defaultdict(Group))
+    leader_blocks: dict[PartKey, Group] = field(default_factory=lambda: defaultdict(Group))  # shown by leaders: no parts
     constants: dict[str, list[Attribute]] = field(default_factory=lambda: defaultdict(list))  # block -> the same in every copy
     inside: dict[str, Counter[tuple[str, str]]] = field(default_factory=lambda: defaultdict(Counter))  # place -> block, layer
     pictured: dict[str, str] = field(default_factory=dict)  # picture of a dimension -> the words in it
@@ -421,7 +422,8 @@ class _Reader:
             self.balloons.append((entity, place, layer))
 
     def _balloon(self, entity: Entity, place: str, layer: str) -> None:
-        """A leader that ends in a block, often a balloon with the number of a part. Its names are in the whole file."""
+        """A leader that ends in a block, often a balloon with the number of a part. It points at a part and is none, so it is
+        in no quantity. The names of its block and attributes can stand anywhere in the file."""
         found = leader_content(entity)
         if len(found.attributes) > MAX_ATTRIBUTES:
             raise DrawingError("DRAWING_TOO_COMPLEX")
@@ -431,7 +433,7 @@ class _Reader:
             rows.append((tag, self._keep(Text(entity.handle, layer, entity.kind, place, tag, texts.line(self.drawing.decoder(raw)))), False))
         name = self.records.get(found.block, "").upper()
         if name:
-            self._count(entity, place, layer, name, tuple(rows), 1)
+            self._add(self.drawing.leader_blocks, entity, (place, name, tuple(rows)), layer, 1)
         else:
             self.drawing.leaders += bool(found.block)
 
@@ -450,10 +452,12 @@ class _Reader:
     def _count(self, entity: Entity, place: str, layer: str, block: str, attributes: tuple[Attribute, ...], copies: int) -> None:
         if block:
             self.drawing.inside[place][block, layer] += copies
-        if place.startswith(PICTURE):
-            return
-        group = self.drawing.parts[place, block, attributes]
-        if len(self.drawing.parts) > MAX_PARTS:
+        if not place.startswith(PICTURE):
+            self._add(self.drawing.parts, entity, (place, block, attributes), layer, copies)
+
+    def _add(self, groups: dict[PartKey, Group], entity: Entity, key: PartKey, layer: str, copies: int) -> None:
+        group = groups[key]
+        if len(self.drawing.parts) + len(self.drawing.leader_blocks) > MAX_PARTS:
             raise DrawingError("DRAWING_TOO_COMPLEX")
         group.references += 1
         group.layers[layer] += copies

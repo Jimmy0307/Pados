@@ -6,6 +6,7 @@ Needs PADOS_RC2_D4_TEST_DATABASE_URL (a loopback ``pados_rc2_d4_*`` database mig
 """
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 from typing import Any
@@ -160,6 +161,19 @@ def test_importing_an_old_file_again_adds_its_cells_and_changes_nothing_else(eng
     assert knowledge.exact_version(project, first, 1) == whole
     assert knowledge.document(project, first)["versions"][0]["parser_version"] == PARSER_VERSION
     assert add(knowledge, project, "t.xlsx", data)["error_code"] == "KNOWLEDGE_ALREADY_IN_PROJECT"
+
+
+def test_importing_a_drawing_again_replaces_the_record_of_an_earlier_reader(engine: Engine, tmp_path: Path) -> None:
+    knowledge, project = service(engine, tmp_path), new_project(engine)
+    data = dxf.text(dxf.drawing([dxf.words("1", f"w{uuid4().hex}")]))
+    first = add(knowledge, project, "p.dxf", data)["document_id"]
+    whole = knowledge.exact_version(project, first, 1)
+    old = json.dumps({"source_record": {"drawing": {"schema": "pados.drawing/v2"}, "texts": []}})
+    _as_an_earlier_parser_left_it(engine, project, f"|| CAST('{old}' AS jsonb)".replace(":", "\\:"), version=3)
+    assert knowledge.exact_version(project, first, 1)["source_sha256"] is None
+    assert add(knowledge, project, "p.dxf", data)["outcome"] == "READ_AGAIN"
+    assert knowledge.exact_version(project, first, 1) == whole
+    assert whole["units"][0]["source"]["drawing"]["schema"] == "pados.drawing/v3"
 
 
 def test_a_file_that_is_read_differently_now_becomes_a_new_version(engine: Engine, tmp_path: Path) -> None:
