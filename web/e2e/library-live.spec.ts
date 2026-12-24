@@ -14,7 +14,9 @@ function env(name: string): string {
   return value;
 }
 
-const token = (): string => readFileSync(env("PADOS_E2E_TOKEN_FILE"), "utf8").trim();
+function operatorValue(): string {
+  return readFileSync(env("PADOS_E2E_TOKEN_FILE"), "utf8").trim();
+}
 
 async function shot(page: Page, name: string, top?: Locator): Promise<void> {
   await top?.evaluate((element) => element.scrollIntoView({ block: "start" }));
@@ -43,7 +45,7 @@ async function openKnowledge(page: Page): Promise<void> {
 }
 
 async function confirmed(form: Locator): Promise<void> {
-  await form.locator("input[type=password]").fill(token());
+  await form.locator("input[type=password]").fill(operatorValue());
   await form.getByRole("button").click();
 }
 
