@@ -4,6 +4,18 @@
 
 Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
 
+### Protection of files on Linux
+
+- **New:** on Linux, programs that read a document (every format, the page renderer and Tesseract) have no network, cannot open or change
+  your files and start no other program. Before, they had limits only. This uses Landlock and seccomp of the kernel, without root and without a new
+  dependency.
+- **Changed:** a Linux whose kernel lacks one of the two reads no documents any more: older than 5.13, for example Debian 11, Ubuntu 20.04 and RHEL 8, or
+  with Landlock switched off. The import says `KNOWLEDGE_LINUX_BOUNDARY_MISSING`, and `pados doctor` and `/health/ready` name the missing part.
+- **Fixed:** on Linux, an MCP server and what it had started went on running when PADOS was killed during a call. They end with it now, as
+  on Windows.
+- **Removed:** `scripts/backup.ps1` in docker mode. It wrote one unencrypted dump of one database. It now refuses and names
+  `pados backup --encrypt` and what that needs; `scripts/smoke_test.ps1` refuses docker mode too. `scripts/restore.ps1` still reads such dumps.
+
 ### The npm package on Windows
 
 - **Fixed:** `pados init` ended without a message when the data folder or the package lay below a name with letters outside ASCII, such as a

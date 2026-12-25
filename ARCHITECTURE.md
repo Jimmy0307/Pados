@@ -109,10 +109,10 @@ Programs that read untrusted files do not run inside the server:
 
 | Program | Windows | Linux |
 | --- | --- | --- |
-| Document readers, PDFium, Tesseract | AppContainer without a network and without access to your files, inside a Job Object, on a desktop that you do not see | Kernel limits and no new process; **no** boundary for network or files |
+| Document readers, PDFium, Tesseract | AppContainer without a network and without access to your files, inside a Job Object, on a desktop that you do not see | Kernel limits; Landlock and a system-call filter: no network, no access to your files, no new process. A kernel without them reads nothing |
 | The model of search by meaning | A process of its own with kernel limits, **no** container | The same, and a system-call filter that denies sockets and new processes |
 | Checks of the factory and of projects | AppContainer | A systemd scope with namespaces of its own |
-| MCP servers, and an OCR engine that an operator binds in code | Limits only | Limits only |
+| MCP servers, and an OCR engine that an operator binds in code | Limits only; an MCP server ends with PADOS | The same |
 
 What a contained program can still do is listed in `docs/security/THREAT_MODEL_V1.md`.
 
