@@ -157,7 +157,7 @@ _TCP_BIND_AND_CONNECT = _ABSTRACT_SOCKETS_AND_SIGNALS = 3
 # What the loader of the system, the interpreter and its libraries read. None of it belongs to a person.
 _SYSTEM = ("/usr/lib", "/usr/lib32", "/usr/lib64", "/usr/local/lib", "/lib", "/lib64", "/etc/ld.so.cache", "/etc/localtime",
            "/etc/mime.types", "/usr/share/zoneinfo", "/usr/share/locale", "/dev/null", "/dev/urandom",
-           "/nix/store", "/home/linuxbrew/.linuxbrew/Cellar")
+           "/nix/store")
 
 
 def landlock_version(libc: ctypes.CDLL | None = None) -> int:
