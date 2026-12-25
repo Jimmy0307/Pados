@@ -1,8 +1,8 @@
 # P0: "pythonw.exe - Bad Image", 0xc000007b, in the Windows setup acceptance (2026-12-24)
 
-Status: cause proved, changed. **The full acceptance is open**: the runs that passed all steps (18b2b2d, 9bb6455) were of commits
-that were changed after a review and the hosted run. It stays open until a passing run of the accepted commit is in the table "The complete acceptance runs". The run on a
-second, clean Windows is open, too.
+Status: **closed for commit c00412e** (`c00412e74cef400785fe7fc0bb1f604453f55551`). The cause is proved and changed. The complete acceptance passed
+for this commit on the development computer and on a hosted Windows Server. See [the runs](#the-complete-acceptance-runs),
+[the twelve points of the order](#the-twelve-points-of-the-order) and [what is not covered](#not-covered).
 
 ## What happened
 
@@ -175,8 +175,22 @@ It closed the points above and named four smaller ones. All are changed, each wi
 | 9bb6455, second run | 24 of 24 passed | nothing else at work; 2,175.5 s |
 | 9bb6455, three at once, first attempt | one passed, two refused at step 3 | the folder names of the two runs gave data folders of 112 and 104 characters. The setup allows 99 and said so before it wrote anything |
 | 9bb6455, two more beside the one that passed | 24 of 24 passed, both | the three overlapped but did not start together, so they are no proof of "three at once" |
+| ef9d7b5 | stopped by hand in the first start | the hosted run had just shown that the acceptance used a command that PADOS no longer has (below) |
+| 9ab701f, five local runs and one hosted | 24 of 24 passed, all six | **not accepted**: in the separate test after them, three released setups at the same moment on one folder all refused and left a half-made installation ([defect 3](#defect-3-setups-at-the-same-moment)) |
+| 08298b2, complete run and hosted run 51685515527 | 25 of 25 passed, both | see the next line |
+| 08298b2, three at once | 25 of 25 passed twice; the third passed 23 and **failed** at "portable ZIP" | **not accepted**: [defect 4](#defect-4-two-pados-that-start-at-the-same-moment) |
+| c00412e, complete run | 26 of 26 passed | plain English folder, no other acceptance at work; it built the older and the broken version itself; 2,708 s; evidence `9c0eebf903627192c3454b7db052ec211891a298c94b8e9019ea216c907b42b6` |
+| c00412e, three at once, first | 26 of 26 passed | folder with blanks, data folder of 96 characters; 2,608 s; evidence `28f85b8b94adea73ec6cf3f1f4e1ed1cea231af6399bea29a9a2fc3adeeaa65b` |
+| c00412e, three at once, second | 26 of 26 passed | folder with Chinese characters; 2,575 s; evidence `e0d13846e2fc551183df8848b8a61c534f56c8581f3faa31ebf0a0c4e19d1580` |
+| c00412e, three at once, third | 26 of 26 passed | folder with Chinese characters and blanks, data folder of 97 characters, the longest that is allowed; 2,624 s; evidence `e8a31df1f609a290d3758c756f6ea75567db7e7b802f56bcbf1ec8c5fbae7f8a` |
+| c00412e, letters that no code page here knows | 26 of 26 passed | folder with Thai and Korean letters; 3,163 s; evidence `c5317d5f8b0b1fa1b574fb45ae7b416f9247609b10f03a00b12a9eb8163f3935` |
+| c00412e, hosted Windows Server (build 26100), run 51702252642 | 26 of 26 passed | standard account without administrator rights; built there from the same commit; 1,436 s; evidence `fcdc2a8346ae65eb49ccfffbe62e5feb9bcedd8967e2774e9850a4da9e8e2957` |
 
-So the steps after "every kind of damage through every door" had never run in this order, and everything that was said about them before
+The three runs at once started within 5 milliseconds of each other and ran side by side for 43 minutes. They and the run with Thai and
+Korean letters took the older and the broken version for the upgrade steps from the first run; everything else is their own. Other work ran on the computer during all of these runs, and beside the three a few
+short checks of the package.
+
+Until 26be59d, the steps after "every kind of damage through every door" had never run in this order, and everything that was said about them before
 rested on the single tests of `tests/release_supply_chain`, not on the acceptance. These steps are: damage in the copy in the data folder,
 damage at upgrade and uninstallation, two installations with the same data, uninstallation with and without the data, the portable ZIP,
 and the comparison of the rest of the computer. Trials of them found an error in PADOS and one more in the test program. PADOS: the
@@ -275,6 +289,68 @@ closes it, and the guard ended only the program. Now the guard closes the window
 and the missing file is called `PADOS-TEST-harmless-this-window-closes-by-itself.dll`. A desktop of its own does not hide the window:
 Windows shows it on the one of the person.
 
+## What the later hosted runs found
+
+| Run | Failure | What it was |
+|---|---|---|
+| 51647431473 (73fe51c) | 17 steps passed, then "damage in the data folder's copy is repaired" failed | The acceptance, not the product: the file was repaired, but the step then used `pados secret list`, which a merge had replaced by `pados key list`. `test_acceptance_commands.py` now compares every command of the acceptance with the command line. The help text still named the old command; corrected |
+| Trial of the packaging of 9ab701f | `test_data_survives_a_crash` failed | The test: it ended the processes of the database one by one, and one had already ended by itself. Corrected after 9ab701f (ee5d5ed, tests only) |
+| 51657998624 (9ab701f) | none | All jobs passed, 24 of 24 steps. Defect 3 was found on the development computer only, after this run |
+| 51685515527 (08298b2) | none | All jobs passed, 25 of 25 steps, 241 tests of the setup, 35 with the private PostgreSQL, none skipped. Defect 4 was found on the development computer after it |
+| 51702252642 (c00412e) | none | All jobs passed: 26 of 26 steps, 246 tests of the setup and 39 tests with the private PostgreSQL, none skipped |
+
+On the development computer the complete group of setup tests had one failure on ed4068b: `test_a_real_database_is_shut_down_in_order` could
+not overwrite `pg_ctl.exe` right after that program had ended. It happened in the preparation of the test. Six repeats passed. Probably
+Windows or the virus scanner still held the file; this is not proved. The test now waits for the file for up to 20 seconds.
+
+## Defect 3: setups at the same moment
+
+Three setups that began in the same moment on one folder could all refuse ("files are in use", without a name) and leave an entry in the
+list of programs and a part of the files. Cause, from the source of NSIS 3.12 and shown with a probe: a setup makes the name of its
+temporary folder with GetTempFileName, deletes that file and then makes a folder of this name. For an account without administrator rights
+it also accepts a folder that is there already. Two setups in the same moment can so get the same folder, and the first one that ends
+deletes the helpers of the other. The complete acceptance did not see it, because its second setup started later.
+
+Change (08298b2): setups and uninstallers take turns while they make this folder, each keeps its own helper open so that nobody can delete
+it, a helper that is missing is named as the reason, and a setup that refuses takes back what it began. `test_windows_same_moment.py`
+fails on 9ab701f and passes on 08298b2; "several setups at the same moment" is now a step of the acceptance, with the released file.
+Before the change a setup once said "Needs 64-bit Windows 10" on this computer. The same cause is likely, but was not shown.
+
+## Defect 4: two PADOS that start at the same moment
+
+In one of the three complete runs at once of 08298b2 the first start of the portable ZIP failed with `START_FAILED`. The log of the server
+says why: Windows error 10048, port 8088 was taken. All three runs had looked at the port and found it free; about five seconds later only
+one server could have it. The launcher takes another port only for `PORT_IN_USE`. No data was touched, and a second click would have
+worked. The private PostgreSQL had the same gap.
+
+Change (4310bf4): `pados up` says `PORT_IN_USE` in this case, the launcher takes another port, and PostgreSQL looks at its port right before
+the start and tries again. A new step of the acceptance starts three PADOS at once with the same ports in their settings. It failed with
+the ZIP of 08298b2 in the first try, and it also fails when the three never met at a port. Three first setups at the same moment took
+77, 94 and 94 seconds from the click to the running program on the development computer; the three starts after that 17 to 34 seconds.
+
+What the person sees when PADOS had to take another port (read from the code; only the first point is part of the acceptance):
+
+- "Open PADOS" in the Start menu opens the new address by itself, with a new pairing code. Nothing has to be done. Since
+  922518d, after c00412e, PADOS also says that the address is a new one.
+- A bookmark with the old port leads to the other program, or to nothing. Make a new one; the launcher is the way that always works.
+- The browser stays paired: a cookie belongs to the name `localhost`, not to the port. Settings that the page keeps in the browser, such as
+  the language, start again, because the browser keeps them for each port.
+- A security key stays valid: it is registered for `localhost` without the port, and PADOS accepts the address that it has now.
+- With two PADOS of one person at a time, the second one that is opened takes the place of the first in this cookie. Open the first one from
+  its own Start menu entry or `PADOS.exe` again to go back to it. No data is lost. (Read from the code, not tried.)
+- The port of the Remote console is part of an address that the person chose, so it is never changed by itself. A taken port is named.
+
+## Defect 5: "never started" was taken for "moved"
+
+Found in the evidence of c00412e, by the coordinator. A PADOS that was installed, never started and removed with "delete the data" answered
+3 and said that the folder does not exist, that it was not deleted if it was moved, and that keys may still be in Windows. None of that
+applied, because there had never been data. No step looked at this answer.
+
+Change (after c00412e): the first start makes entries in the Credential Manager for the data folder. No folder and no entry means that nothing was
+there, so the uninstaller says nothing about data and returns 0. A folder that was moved still gives 3 and the sentence. So does a second
+try after an uninstallation that a file in use had stopped, because PADOS cannot be asked any more then. "Several setups at the same
+moment" now looks at the answer. No complete acceptance has run with this change yet.
+
 ## Limits that stay
 
 - The portable version has no setup. In a folder that PostgreSQL cannot read, its first start stops with `POSTGRES_PATH_NOT_SUPPORTED`.
@@ -292,4 +368,49 @@ Windows shows it on the one of the person.
 
 ## Proof
 
-None yet for the accepted commit. The hashes and the result of every step are entered here from its complete run.
+Both builds were made from a clean checkout of c00412e (`"dirty": false` in the build report and in every evidence file).
+
+| File | Built on | Size | SHA-256 |
+|---|---|---|---|
+| Setup | development computer | 80,893,280 bytes | `f10aeab0157a85eaa75628c921e5a313958bd9cb537b596fb6ab6a676efd32c7` |
+| Portable ZIP | development computer | 125,442,989 bytes | `7f33db4a03460ea14ccfc8e1667992f91bd122eebc2e577b5813d8e2c8fd0311` |
+| SBOM | development computer | 50,582 bytes | `e5a5fd51d3075a6a4c876359c19e7539ba439ddc80c64e41f5c1a15db0017471` |
+| Setup | hosted Windows | 80,887,786 bytes | `c77a994218305a57e2b5703bcf7d219c7602baaf02d28f7da71db02544c60291` |
+| Portable ZIP | hosted Windows | 125,440,927 bytes | `7ea8a4eae87321cde9cb59f0825c2027048657f6f67a2bcb45dc69e509bfc748` |
+
+The two builds of the same commit are not equal byte for byte. Each has its own evidence; a hash of one says nothing about the other.
+
+**Several setups at once on one folder** (the setup file of the table above): three starts at the same moment gave the answers 2, 0 and 2: one installed, two refused. The installed program started, nothing half-made was left, and its entry was gone after the uninstallation. The uninstaller answered 3 there instead of 0: see [defect 5](#defect-5-never-started-was-taken-for-moved).
+
+**Error windows.** The Windows log of the development computer has no event "Application Popup" 26 from the start of the build (2026-12-25T01:32:26Z) to the end of the last run. That includes the steps that damage files on purpose. The hosted evidence lists none.
+
+## The twelve points of the order
+
+The order of the owner reached this work through the coordinator. The division into twelve lines is made here. "Local" is the development
+computer, "hosted" is run 51702252642; both are commit c00412e.
+
+| # | Point | State | Proof |
+|---|---|---|---|
+| 1 | Prove the cause | done | [Cause of defect 2](#cause-of-defect-2): source of NSIS 3.12 and four starts with a cut DLL |
+| 2 | Check the files before every start of Python or Node.js, through every door | done | Step "every kind of damage through every door", local and hosted: five files, five kinds of damage, three doors. Setup, uninstaller and the copy in the data folder have steps of their own. `PADOS.exe` and `pados-run.exe` cannot check themselves (limits) |
+| 3 | A message of PADOS instead of the window of Windows, in two languages, with exit code and log line; silent without a window | done | `test_windows_launcher.py`, `test_windows_setup_faults.py`, hosted without a skip. Whether the Chinese and English texts read well was not judged by a second person |
+| 4 | Setup: copy to a new folder, check, then exchange; a lock | done | `test_windows_switch.py`, `test_windows_setup_faults.py`; a kill after each step. Not covered: a power failure (limits) |
+| 5 | A limit on every wait, and only the own processes are ended | done | Step "a start that is ended at its limit", local and hosted |
+| 6 | Compare the digests from the archive to the installed folder; refuse wrong machine types and open imports in the build | done | `digest_chain` in the build report; step "the installed files are those of the build": 8,819 files, equal; `test_native_files.py`. `pdfium.dll` was not in the step that loads the native files: it was checked apart, with the Python of the released ZIP in a folder with Chinese letters and only System32 in PATH, where it rendered a page. After c00412e the step covers every native file of the package, and fails for one that nobody covers |
+| 7 | A guard for error windows, limits for every step, all kinds of damage at first start, upgrade, uninstallation and in the data folder | done | `test_error_window_guard.py`; the steps of the same names, local and hosted; no event 26 |
+| 8 | Folders: plain, blanks, Chinese, long; refuse too long ones before copying | done | The five local runs above; `test_windows_names.py`. Allowed are 97 characters for the data folder; the setup calculates this from the longest path in the package, and it was 99 before pypdfium2 came in |
+| 9 | Three complete runs at once; of several setups on one folder only one works | done | The three runs above; several setups at once above |
+| 10 | No Python, Node.js or developer tool within reach; every library from PADOS or Windows | done, with a limit | Every run has only System32 in PATH and no variable of Python or Node.js. The loaded libraries of the running processes come from PADOS or Windows, `msvcp140.dll` from PADOS. **Both computers do have developer tools**, the development computer also has `msvcp140.dll` in System32. Locally, a sound driver and the virus scanner push libraries in; hosted, the virus scanner; they are named in the evidence |
+| 11 | Build again from a clean commit and run everything | done | The table of the runs; no run was put together from parts |
+| 12 | Audit document, release checklist, CHANGELOG, logs kept | done | This document, `docs/releases/WINDOWS_INSTALLER_RELEASE_CHECKLIST.md`, `CHANGELOG.md`; the logs are kept outside this repository |
+
+## Not covered
+
+- The files are not signed. What SmartScreen says to a person who downloads them was not tried.
+- No run on a clean Windows 11 Home or Pro without developer tools. The hosted computer is a Windows Server with many tools; Windows
+  Sandbox was not switched on here, so it was not used.
+- On the development computer the whole folder `tests/release_supply_chain`, with all tests of the setup, ran in one go after c00412e, with the
+  changes of defect 5: 711 passed, 7 skipped, none of them a test of the setup (4 need Linux, 3 the right to make symbolic links).
+- No complete acceptance has run with the changes after c00412e. The final setup needs one of its own.
+- What needs an elevated process was tested on the hosted Windows only.
+- No person without knowledge of PADOS has installed it by hand yet.
