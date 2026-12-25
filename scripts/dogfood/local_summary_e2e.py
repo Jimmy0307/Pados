@@ -60,7 +60,7 @@ def authorize_fixture(env: dict[str, str], model_ref: str, project_id: str) -> N
     from pados.config import Settings
 
     authorize_model(Settings(_env_file=None, **{key: value for key, value in env.items() if key in {
-        "PADOS_MODEL_CATALOG", "PADOS_COMPUTE_NODES_CONFIG"}}), model_ref, (project_id,))
+        "PADOS_MODEL_CATALOG", "PADOS_COMPUTE_NODES_CONFIG", "PADOS_PROVIDERS_SETUP"}}), model_ref, (project_id,))
 
 
 def playwright_live(ctx: identity.Context, args: argparse.Namespace, project_name: str) -> None:

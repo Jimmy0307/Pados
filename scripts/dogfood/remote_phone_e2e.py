@@ -50,7 +50,7 @@ class Phones:
     """The operator's Remote configuration: who may do what, and the public key of the owner's authenticator."""
 
     def __init__(self, root: Path, web_port: int, projects: dict[str, str]) -> None:
-        self.root, self.projects = root / "remote", projects
+        self.root, self.port, self.projects = root / "remote", web_port, projects
         self.device = SoftwareAuthenticator(origin=f"http://localhost:{web_port}")
         self.proofs = {actor: secrets.token_hex(32) for actor in ("owner", "viewer", "neighbour")}
         self.root.mkdir(parents=True, exist_ok=True)
@@ -62,7 +62,7 @@ class Phones:
     def write(self) -> Path:
         path = self.root / "remote.json"
         path.write_text(json.dumps({
-            "bind_host": "127.0.0.1", "staging_root": str(self.root / "staging"),
+            "bind_host": "127.0.0.1", "port": self.port, "staging_root": str(self.root / "staging"),
             "ledger_path": str(self.root / "ledger" / "intents.jsonl"),
             "actors": [self._actor("owner", "library", may_approve=True, may_control_jobs=True,
                                    presence_credentials=[self.device.descriptor("software-authenticator")]),
@@ -150,11 +150,25 @@ def refusals(run: dogfood.Run, remote: Remote, phones: Phones) -> None:
                first=first[0], second=second[0], tasks=len(tasks))
 
 
+def start_listener(run: dogfood.Run, env: dict[str, str], port: int) -> Any:
+    """``pados remote serve`` of the installation: its console, at the address that the phone opens. In a checkout Vite has that port."""
+    with (run.out / "serve_listener.log").open("w", encoding="utf-8") as log:
+        process = subprocess.Popen([sys.executable, "-m", "pados.cli.main", "remote", "serve"], cwd=dogfood.WORK, env=env, stdout=log,
+                                   stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True,
+                                   creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0)
+    try:
+        dogfood.wait_until_healthy(f"http://127.0.0.1:{port}/ui/remote.html", process, "serve_listener")
+    except BaseException:
+        dogfood.stop_server(process)
+        raise
+    return process
+
+
 def exercise(args: Any, run: dogfood.Run, root: Path, env: dict[str, str]) -> None:
     control_value = (root / "runtime" / "local" / "control.token").read_text(encoding="utf-8").strip()
     ctx = identity.Context(run, env, root, identity.Http(args.api_port), args.api_port, f"http://127.0.0.1:{args.web_port}", control_value)
     ctx.remember("control", control_value)
-    server = dogfood.start_server(run, env, args.api_port, "serve_setup")
+    server, listener = dogfood.start_server(run, env, args.api_port, "serve_setup"), None
     try:
         browser = ctx.browser("Remote E2E")
         paired = ctx.pair(browser, ctx.mint_code("device_pair_cli_json", "Remote E2E"))
@@ -167,7 +181,9 @@ def exercise(args: Any, run: dogfood.Run, root: Path, env: dict[str, str]) -> No
         env["PADOS_REMOTE_CONFIG"] = str(phones.write())
         dogfood.stop_server(server)
         server = dogfood.start_server(run, env, args.api_port, "serve_remote")
-        remote = Remote(args.api_port, phones)
+        if dogfood.INSTALLED:
+            listener = start_listener(run, env, args.web_port)
+        remote = Remote(args.web_port if listener else args.api_port, phones)
         if args.playwright:
             browser_part(ctx, args, phones, fixed[1]["document"]["sha256"])
             accepted_state(run, remote, args)
@@ -177,6 +193,8 @@ def exercise(args: Any, run: dogfood.Run, root: Path, env: dict[str, str]) -> No
         for value in phones.proofs.values():
             ctx.remember("control", value)
     finally:
+        if listener is not None:
+            dogfood.stop_server(listener)
         dogfood.stop_server(server)
     product.leak_scan(ctx)
 

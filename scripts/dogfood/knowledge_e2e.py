@@ -348,7 +348,8 @@ def scan_with_an_empty_page(ctx: identity.Context, args: argparse.Namespace, kno
     flow_run.page(args, ctx, "knowledge-scan-live.spec.ts", page_step, PADOS_E2E_PROJECT_NAME=project_name, PADOS_E2E_SCAN_FILE=str(path))
     jobs = [job for job in knowledge.call("GET", "/jobs")[1]["jobs"] if any("NO_TEXT_ON_PAGES" in item for item in job["warnings"])]
     anchors = [next((hit["anchor"] for hit in knowledge.search(word)["results"] if word in hit["quote"]), {}) for word in ("4182", "Pelican")]
-    ctx.run.record(step, [job["warnings"] for job in jobs] == [["TEXT_FROM_OCR", "NO_TEXT_ON_PAGES:1:2"]]
+    said = [[item for item in job["warnings"] if not item.startswith("EMBEDDING_UNAVAILABLE")] for job in jobs]  # no search by meaning here
+    ctx.run.record(step, said == [["TEXT_FROM_OCR", "NO_TEXT_ON_PAGES:1:2"]]
                    and [(anchor.get("page"), anchor.get("source")) for anchor in anchors] == [(1, "ocr"), (3, "ocr")],
                    warnings=[job["warnings"] for job in jobs], anchors=anchors)
 

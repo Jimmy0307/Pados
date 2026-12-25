@@ -188,7 +188,9 @@ def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[s
         page.kill()
         pados(env, "exclusive", "restore")
         dogfood.stop_server(server)
-    left = [item.pid for item in psutil.process_iter(["exe", "cmdline"]) if str(args.model) in (item.info["cmdline"] or [])]
+    own = {os.getpid(), *(item.pid for item in psutil.Process().parents())}  # this flow has the model among its own options
+    left = [item.pid for item in psutil.process_iter(["exe", "cmdline"])
+            if item.pid not in own and str(args.model) in (item.info["cmdline"] or [])]
     run.record("no_model_server_is_left", not left, processes=left)
     product.leak_scan(ctx)
 

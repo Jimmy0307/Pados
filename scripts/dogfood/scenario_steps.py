@@ -83,7 +83,7 @@ STEPS = (
     Step(5, "local", (Proof("chat", ("a_real_answer_streams",), ("playwright_chat_live",), (PERSON,)),)),
     Step(5, "routing", (Proof("gateway", ("discovery_and_model_selection", "classification_refusal_confidential_project",
                                           "routes_diagnostics_two_levels"), ("playwright_live_providers_page",), _GATEWAY),
-                        Proof("cloud", ("no_offer_while_a_local_model_can_answer",), (), _GATEWAY))),
+                        Proof("cloud", ("no_offer_while_a_local_model_can_answer", "a_cloud_model_chosen_by_hand_gets_the_question_and_nothing_else"), (), _GATEWAY))),
     Step(5, "escalation with its approval", (Proof("cloud", ("nothing_leaves_before_the_approval", "one_approval_sends_one_question"),
                                                    ("the_page_shows_the_offer_and_the_person_approves",), _GATEWAY),), "a real cloud account"),
     Step(5, "result", (Proof("cloud", ("one_approval_sends_one_question",), ("the_page_shows_the_offer_and_the_person_approves",), _GATEWAY),),

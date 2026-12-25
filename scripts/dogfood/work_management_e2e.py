@@ -185,13 +185,8 @@ def after_restart(run: dogfood.Run, work: Work, before: dict[str, Any]) -> None:
 
 
 def finish(work: Work) -> str:
-    """Drives the current run as the page does: one step call after the other until it stops."""
-    loop_id, status = work.plan()["loop_id"], "RUNNING"
-    for _ in range(12):
-        code, reply = work.call("POST", f"/control/loops/{loop_id}/step", {"idempotency_key": product.key("web-step")})
-        status = str(reply["loop"]["status"]) if code == 200 and "loop" in reply else f"HTTP_{code}"
-        if status in product.STOPPED or status.startswith("HTTP_"):
-            break
+    """Drives the current run as the page does, until it stops."""
+    status = product.driven(work.call, work.plan()["loop_id"])
     work.read()
     return status
 

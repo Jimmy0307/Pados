@@ -8,6 +8,9 @@ import { expect, test, type Browser, type Page } from "@playwright/test";
 
 const seedFile = process.env.PADOS_E2E_PHONE_SEED;
 const port = Number(process.env.PADOS_WEB_PORT || 5173);
+// An installed PADOS (E2E_PROGRAM): the phone opens the console of `pados remote serve` on that port, the desk the Control Center itself.
+const phoneUrl = `http://localhost:${port}/${process.env.E2E_PROGRAM ? "ui/remote.html" : ""}`;
+const deskUrl = process.env.E2E_PROGRAM ? `${process.env.PADOS_WEB_BACKEND_URL}/ui` : `http://127.0.0.1:${port}`;
 const TASK = "檢查手冊裡的連結";
 const BROKEN = "# 使用指南\n\n更多內容見[安裝步驟](missing-install.md)。\n";
 
@@ -37,7 +40,7 @@ async function phonePage(browser: Browser): Promise<Page> {
   await cdp.send("WebAuthn.addCredential", { authenticatorId, credential: {
     credentialId: seed.key_handle, isResidentCredential: false, rpId: "localhost", privateKey: seed.pkcs8, signCount: 0 } });
   page.on("dialog", (dialog) => void dialog.accept());
-  await page.goto(`http://localhost:${port}/`);
+  await page.goto(phoneUrl);
   await page.getByLabel("Actor（操作者）").fill(seed.actor);
   await page.getByLabel("Access proof（存取證明）").fill(seed.access);
   await page.getByLabel("確認 Home Base 來源").check();
@@ -50,7 +53,7 @@ async function phonePage(browser: Browser): Promise<Page> {
 async function deskPage(browser: Browser): Promise<Page> {
   const page = await (await browser.newContext()).newPage();
   page.on("dialog", (dialog) => void dialog.accept());
-  await page.goto(`http://127.0.0.1:${port}/operator.html#/decisions`);
+  await page.goto(`${deskUrl}/operator.html#/decisions`);
   await page.locator("input[name=pairing-code]").fill(mintPairingCode());
   await page.locator("input[name=device-label]").fill("Remote live desk");
   await page.getByRole("button", { name: "配對這個瀏覽器", exact: true }).click();
@@ -71,7 +74,7 @@ async function send(phone: Page, words: string): Promise<void> {
 
 /** The person at the home computer gives the task its kind of work and approves exactly that. */
 async function complete(desk: Page, words: string): Promise<void> {
-  await desk.goto(`http://127.0.0.1:${port}/operator.html#/decisions`);
+  await desk.goto(`${deskUrl}/operator.html#/decisions`);
   await desk.reload();
   await desk.getByTestId("decision").filter({ hasText: words }).getByRole("button", { name: "選擇工作類型" }).click();
   await expect(desk.getByTestId("remote-draft")).toContainText("這是草稿");

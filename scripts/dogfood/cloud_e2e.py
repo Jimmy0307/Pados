@@ -37,6 +37,7 @@ class Cloud:
         self.ctx, self.chat, self.sim = ctx, chat, sim
 
     def sent(self) -> int:
+        time.sleep(2)  # an answer is made in the background: a call that should not happen must have had the time to happen
         return int(self.sim.stats()["generate_requests"])
 
     def offer(self, conversation: str, question: str = QUESTION) -> tuple[int, Any]:
@@ -68,18 +69,15 @@ def authorize_gateway(env: dict[str, str], project_id: str) -> None:
           node_name="gateway-model", ceiling=DataClassification.INTERNAL)
 
 
-def one_question(cloud: Cloud) -> None:
+def one_question(cloud: Cloud) -> str:
     run, chat = cloud.ctx.run, cloud.chat
     conversation = chat.conversation("Cloud")
     status, view = cloud.offer(conversation)
     offers = view.get("offers", [])
     changed, _ = cloud.approve(conversation, offers[0]["offer_id"], "Another question?") if offers else (0, None)
-    refused, _ = chat.call("POST", f"/control/chat/conversations/{conversation}/messages", {
-        "question": QUESTION, "idempotency_key": product.key("chat"), "provider_id": PROVIDER, "model_ref": offers[0]["model_ref"] if offers else "",
-        "mode": "OFF", "documents": [], "fallback": False})
+    records, sent = cloud.audited(), cloud.sent()  # the last look before the approval: nothing may stand between them
     run.record("nothing_leaves_before_the_approval", status == 200 and view["reasons"] == ["NO_LOCAL_MODEL"] and len(offers) == 1
-               and changed == 409 and cloud.sent() == 0 and cloud.audited() == [], view=view, other_question_http=changed,
-               asked_directly_http=refused, sent=cloud.sent())
+               and changed == 409 and sent == 0 and records == [], view=view, other_question_http=changed, sent=sent)
     status, answer = cloud.approve(conversation, offers[0]["offer_id"])
     done = chat.follow(answer["message"]["id"])["message"]
     again, _ = chat.call("POST", f"/control/chat/messages/{done['id']}/retry", {"idempotency_key": product.key("cloud"), "model": None})
@@ -94,6 +92,26 @@ def one_question(cloud: Cloud) -> None:
     records = cloud.audited()
     run.record("the_audit_names_the_approval_and_not_the_text", len(records) == 1 and records[0]["offer_id"] == offers[0]["offer_id"]
                and records[0]["provider_id"] == PROVIDER and "quokka" not in json.dumps(records), records=records)
+    return str(offers[0]["model_ref"])
+
+
+def chosen_by_hand(cloud: Cloud, model_ref: str) -> None:
+    """The other way that the guide names: a person picks the authorized cloud model in the list. PADOS names it as one and never picks it."""
+    chat = chatting.Chat(cloud.chat.browser, cloud.ctx.api_port, cloud.chat.project_id, model_ref)
+    listed = [item for item in chat.models() if item["usable"]]
+    approvals, before = cloud.audited(), cloud.sent()
+    status, answer = chat.call("POST", f"/control/chat/conversations/{chat.conversation('By hand')}/messages", {
+        "question": QUESTION, "idempotency_key": product.key("chat"), "provider_id": PROVIDER, "model_ref": model_ref, "mode": "OFF",
+        "documents": [], "fallback": False})
+    done = chat.follow(answer["message"]["id"])["message"] if status == 200 else {}
+    sent, out = cloud.sent(), cloud.sim.stats()["received"][-1]
+    model = done.get("model") or {}
+    cloud.ctx.run.record(
+        "a_cloud_model_chosen_by_hand_gets_the_question_and_nothing_else",
+        [(item["model_ref"], item["measured"]) for item in listed] == [(model_ref, False)] and done.get("state") == "COMPLETE" and sent == before + 1
+        and model.get("model_ref") == model_ref and "escalation" not in model and cloud.audited() == approvals
+        and QUESTION in out["text"] and out["model"] == MODEL and "SIMULATED" not in out["text"],
+        choice="the person's own, in the list of models; no offer and no approval record", http=status, went_out=out, answered_by=model, listed=listed)
 
 
 def limited(cloud: Cloud) -> None:
@@ -135,8 +153,9 @@ def exercise(args: argparse.Namespace, ctx: identity.Context) -> None:
         _, view = first.offer(first.chat.conversation("Local"))
         ctx.run.record("no_offer_while_a_local_model_can_answer", view["offers"] == [] and view["refusal"] == "LOCAL_MODEL_CAN_ANSWER"
                        and sim.stats()["generate_requests"] == 0, view=view)
-        one_question(cloud)
+        model_ref = one_question(cloud)
         flow_run.page(args, ctx, "cloud-live.spec.ts", "the_page_shows_the_offer_and_the_person_approves", PADOS_E2E_PROJECT_NAME=f"雲端 {stamp}")
+        chosen_by_hand(cloud, model_ref)
         limited(cloud)
     finally:
         if server is not None:

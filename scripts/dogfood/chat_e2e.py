@@ -209,10 +209,17 @@ def continue_with_a_summary(run: dogfood.Run, chat: Chat, conversation: str) -> 
     new = made["conversation"]["id"]
     carrier, draft = chat.call("GET", f"/control/chat/conversations/{new}")[1]["messages"]
     drafted = chat.follow(draft["id"])["message"]
+    ended = (drafted["state"], drafted["error_code"])
     early, _ = chat.ask(new, "Go on?")
-    run.record("a_model_drafts_a_summary_that_waits_for_a_person", status == 200 and drafted["state"] == "COMPLETE"
+    run.record("a_model_drafts_a_summary_that_waits_for_a_person", status == 200
+               and ended in {("COMPLETE", None), ("TRUNCATED", "OUTPUT_LIMIT")}
                and "417" in drafted["content"] and early == 409 and drafted["label"] == "UNVERIFIED_MODEL_OUTPUT",
-               summary=drafted["content"], usage=drafted["usage"], early_http=early)
+               ended=ended, summary=drafted["content"], usage=drafted["usage"],
+               early_http=early)
+    if ended[0] == "COMPLETE":
+        run.record("the_model_ends_its_summary_by_itself", True)
+    else:  # a matter of the model and not of PADOS: a very small one repeats itself until its limit. Not proven, and said so
+        identity.note(run, "the_model_ends_its_summary_by_itself", "NOT_LIVE_VALIDATED", reason=f"{chat.model_ref} wrote until its limit")
     text = drafted["content"] + "\n\nThe person decided to order the part KX-55."
     used, shown = chat.call("POST", f"/control/chat/conversations/{new}/summary", {"text": text, "method": "MODEL"})
     _, asked = chat.ask(new, "Which part did I decide to order, and how long does the seal last?")
@@ -259,6 +266,7 @@ def restart_keeps_the_partial_answer(ctx: identity.Context, server: subprocess.P
     _, asked = chat.ask(conversation, LONG)
     message_id = asked["message"]["id"]
     part = chat.follow(message_id, until_chars=80)
+    time.sleep(1)  # the server saves what it has four times a second, and a small model writes these 80 characters faster
     kill_tree(server)
     fresh = dogfood.start_server(ctx.run, ctx.env, ctx.api_port, "serve_chat_restarted")
     found = chat.message(conversation, message_id)
@@ -290,12 +298,19 @@ def prices_and_usage(ctx: identity.Context, chat: Chat, model: str) -> None:
                    outcomes=[item["outcome"] for item in totals["recent"]])
 
 
-def playwright_live(ctx: identity.Context, args: argparse.Namespace, project_name: str) -> None:
+def next_step(ctx: identity.Context, chat: Chat) -> dict[str, Any]:
+    """What the page Models tells a person about this model after "look for models"."""
+    ctx.token_api.call("POST", "/control/providers/ollama-local/diagnostics", {})
+    rows = chat.call("GET", "/control/models")[1]["models"]
+    return next((dict(row["next"]) for row in rows if row.get("model_ref") == chat.model_ref), {})
+
+
+def playwright_live(ctx: identity.Context, args: argparse.Namespace, project_name: str, model: str) -> None:
     run = ctx.run
     args.evidence.mkdir(parents=True, exist_ok=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith("PADOS_")}
     env.update({"PADOS_WEB_PORT": str(args.web_port), "PADOS_WEB_BACKEND_URL": f"http://127.0.0.1:{ctx.api_port}",
-                "PADOS_E2E_CHAT_LIVE": "1", "PADOS_E2E_PYTHON": sys.executable,
+                "PADOS_E2E_CHAT_LIVE": "1", "PADOS_E2E_MODEL": model, "PADOS_E2E_PYTHON": sys.executable,
                 "PADOS_E2E_API_URL": f"http://127.0.0.1:{ctx.api_port}",
                 "PADOS_E2E_TOKEN_FILE": str(ctx.root / "runtime" / "local" / "control.token"),
                 "PADOS_E2E_PROJECT_NAME": project_name, "PADOS_E2E_EVIDENCE_DIR": str(args.evidence), "PYTHONUTF8": "1"})
@@ -338,6 +353,12 @@ def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[s
         run.record("registered_is_not_authorized", written in {200, 201} and not chat.usable() and refused == 409,
                    document_http=written, http=refused, answer=answer)
         summary.authorize_fixture(env, model_ref, project_id)
+        if dogfood.INSTALLED and dogfood.INSTALLED.shared:  # the command says so: the first authorization makes the file that PADOS reads at its start
+            refused, answer = chat.ask(chat.conversation("Not restarted"), "Hello?")
+            run.record("before_the_restart_the_model_is_not_usable", not chat.usable() and refused == 409,
+                       chat_says=answer.get("detail"), models_page_says=next_step(ctx, chat))
+            dogfood.stop_server(server)
+            server = dogfood.start_server(run, env, args.api_port, "serve_chat_authorized")
         run.record("authorization_reaches_one_project_only", chat.usable() and not elsewhere.usable(),
                    by="TEST_FIXTURE_IN_DISPOSABLE_RUNTIME")
         answer_with_document(run, chat)
@@ -347,7 +368,7 @@ def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[s
         server = restart_keeps_the_partial_answer(ctx, server, chat)
         prices_and_usage(ctx, chat, tag)
         if args.playwright:
-            playwright_live(ctx, args, name)
+            playwright_live(ctx, args, name, tag)
         else:
             identity.note(run, "playwright_chat_live", "SKIPPED", reason="run without --playwright")
         revoked = summary.cli(env, "revoke", model_ref)

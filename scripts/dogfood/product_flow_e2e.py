@@ -41,6 +41,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -62,6 +63,23 @@ STOPPED = {"COMPLETED", "PAUSED", "BLOCKED", "WAITING_HUMAN", "FAILED_TERMINAL",
 
 def key(prefix: str) -> str:
     return f"{prefix}-{secrets.token_hex(8)}"
+
+
+def driven(call: Callable[..., tuple[int, Any]], loop_id: str) -> str:
+    """The run until it stops, as web/src/run-panel.tsx does it: look, and step only when the server says that it does not step it."""
+    status = "RUNNING"
+    for _ in range(120):
+        code, seen = call("GET", f"/control/loops/{loop_id}")
+        if code != 200:
+            return f"HTTP_{code}"
+        status = str(seen["loop"]["status"])
+        if status in STOPPED:
+            break
+        if (seen.get("driver") or {}).get("drives"):
+            time.sleep(0.5)
+        elif (code := call("POST", f"/control/loops/{loop_id}/step", {"idempotency_key": key("web-step")})[0]) != 200:
+            return f"HTTP_{code}"
+    return status
 
 
 class Product:
@@ -116,16 +134,7 @@ class Product:
         out["loop_http"] = status
         loop_id = loop["loop"]["id"]
         out["start_http"], _ = self.call("POST", f"/control/loops/{loop_id}/start", {})
-        final = None
-        for _ in range(60):
-            _, step = self.call("POST", f"/control/loops/{loop_id}/step", {"idempotency_key": key("web-step")})
-            final = ((step or {}).get("loop") or {}).get("status") if isinstance(step, dict) else None
-            if final is None:  # an installed PADOS takes the steps by itself and refuses a second one
-                time.sleep(0.5)
-                _, read = self.call("GET", f"/control/loops/{loop_id}")
-                final = ((read or {}).get("loop") or {}).get("status") if isinstance(read, dict) else None
-            if final in STOPPED:
-                break
+        final = driven(self.call, loop_id)
         out.update(request_id=request["id"], approval_id=approval["id"], goal_id=goal_id, plan_id=plan_id,
                    loop_id=loop_id, final_status=final, root_goal=root_goal)
         return out

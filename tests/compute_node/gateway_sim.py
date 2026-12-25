@@ -47,7 +47,7 @@ class SimState:
         self.times = 0
         self.delay = 0.0
         self.stats: dict[str, Any] = {"health": 0, "catalog": 0, "generate_requests": 0, "side_effects": 0,
-                                      "replayed": 0, "unauthorized": 0, "keys": {}}
+                                      "replayed": 0, "unauthorized": 0, "keys": {}, "received": []}
         self.answers: dict[str, dict[str, Any]] = {}
 
     def take(self, applies: bool) -> str:
@@ -178,6 +178,7 @@ def make_handler(state: SimState) -> type[BaseHTTPRequestHandler]:
                       "served_model": "sim-other" if mode == "wrong_model" else model,
                       "usage": {"in": len(text.split()), "out": 2}, "stop": "end"}
             with state.lock:
+                state.stats["received"] = [*state.stats["received"][-9:], {"model": model, "text": text}]  # what left PADOS
                 state.stats["side_effects"] += 1
                 if key:
                     state.answers[key] = answer

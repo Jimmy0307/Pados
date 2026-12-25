@@ -89,7 +89,7 @@ test.describe("live AI chat", () => {
     await shot(page, "04-models");
     await openMenu(page);
     await nav(page, "AI 容量與用量").click();
-    await expect(page.getByTestId("usage-by-model")).toContainText("qwen3:8b");
+    await expect(page.getByTestId("usage-by-model")).toContainText(env("PADOS_E2E_MODEL"));
     await expect(page.getByTestId("capacity")).toContainText("GiB");
     await shot(page, "05-usage");
   });
