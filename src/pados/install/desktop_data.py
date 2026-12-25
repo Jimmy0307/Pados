@@ -13,7 +13,7 @@ from typing import Any
 
 from pados.enterprise import key_store
 from pados.identity.private_folders import closed_folders
-from pados.install import control_token, home_marker
+from pados.install import control_token, home_marker, shared_files
 from pados.install.home import config_file
 
 # Folders that are for PADOS alone: what the program can make again, and each ``own_folder`` with the records of its work and
@@ -63,6 +63,9 @@ def _writable_first(remove: Callable[..., Any], path: str, error: BaseException)
     """Git marks its files read-only, and Windows then refuses to delete them. A link is not followed: its target is not ours."""
     if not isinstance(error, PermissionError) or remove not in {os.unlink, os.rmdir} or _is_link(Path(path)):
         raise error
+    if remove is os.unlink and shared_files.has_other_names(path):
+        shared_files.delete_one_name(path)
+        return
     os.chmod(path, stat.S_IWRITE | stat.S_IREAD | stat.S_IEXEC)
     remove(path)
 

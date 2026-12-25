@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -89,6 +90,34 @@ def test_all_of_several_on_different_folders_install(large: dict[str, Path], tmp
     assert [path.name for path in shared.iterdir() if path.name != "PADOS-setup.log"] == [], "no helper and no lock stays"
 
 
+def test_the_turn_is_kept_until_the_folder_is_there() -> None:
+    """Released earlier it helps only by chance, and a test with real setups would find that only by chance, too."""
+    script = (runs.INSTALLER / "common.nsh").read_text(encoding="utf-8")
+    body = script.split("Function ${UN}MakePluginsDir")[1].split("FunctionEnd")[0]
+    places = [body.index(step) for step in ('FileOpen $R1 "$Damaged" w', "InitPluginsDir", "FileClose $R1", 'Delete "$Damaged"')]
+    assert places == sorted(places) and "::" not in body[:places[1]], "no plug-in before, for that makes the folder"
+    prepare = script.split("Function ${UN}Prepare")[1].split("FunctionEnd")[0]
+    assert prepare.index("Call ${UN}MakePluginsDir") < prepare.index("File ") and "::" not in prepare
+    for start in ("Function .onInit", "Function un.onInit"):
+        first = (runs.INSTALLER / "pados.nsi").read_text(encoding="utf-8").split(start)[1].split("\n")[1].strip()
+        assert first in {"Call Prepare", "Call un.Prepare"}, first
+
+
+def _temporary(installation: runs.Installation) -> list[str]:
+    return sorted(path.name for path in installation.log.parent.iterdir() if path.name != installation.log.name)
+
+
+def test_a_refused_setup_and_an_uninstallation_leave_no_temporary_file(made: runs.Installation) -> None:
+    made.program.mkdir()
+    (made.program / "letter.txt").write_text("not PADOS", encoding="ascii")
+    assert made.install("1.0.0") == 2 and _temporary(made) == []
+    (made.program / "letter.txt").unlink()
+    assert made.install("1.0.0") == 0 and _temporary(made) == []
+    with (made.program / "node" / "version.txt").open("rb"):
+        assert made.uninstall() == 2 and _temporary(made) == []
+    assert made.uninstall() == 0 and _temporary(made) == []
+
+
 def test_a_setup_that_was_killed_while_it_had_the_turn_blocks_nobody(made: runs.Installation) -> None:
     turn = made.log.parent / "PADOS-setup.turn"
     with subprocess.Popen([sys.executable, "-c", HOLDER, str(turn)], stdout=subprocess.PIPE) as holder:
@@ -147,15 +176,32 @@ def test_another_program_cannot_delete_the_launcher_of_a_setup(made: runs.Instal
     assert not list(made.log.parent.glob("ns*.tmp")), "the setup itself could delete it at its end"
 
 
+def _forbid(launcher: Path) -> None:
+    """As a virus scanner or a rule of the company: Windows does not start this file."""
+    subprocess.run([str(runs.SYSTEM / "icacls.exe"), str(launcher), "/deny", "*S-1-1-0:(X)"], check=True, capture_output=True)
+
+
+def test_an_empty_folder_of_the_person_stays_when_the_setup_cannot_go_on(made: runs.Installation) -> None:
+    made.program.mkdir()
+    with _meanwhile(made, "guard.ps1", lambda: True, _forbid):  # after the check of the names: the next helper is the one that clears the way
+        assert made.install("1.0.0") == 2
+    assert made.program.is_dir() and not any(made.program.iterdir()) and not made.registered()
+
+
+def test_an_uninstaller_whose_launcher_cannot_start_says_that(made: runs.Installation) -> None:
+    assert made.install("1.0.0") == 0
+    with _meanwhile(made, "PADOS.exe", lambda: True, _forbid):
+        assert made.uninstall() == 2
+    said = made.reason(9)
+    assert "PADOS.exe" in said and re.search("part of the uninstaller|解除安裝程式的一部分", said), said
+    assert not re.search("another program uses it|另一個程式正在使用", said), said
+    assert made.registered() and made.versions() == {"1.0.0"}
+    assert made.uninstall() == 0 and not made.registered()
+
+
 @pytest.mark.parametrize("late", [False, True], ids=["at the beginning", "while the files are copied"])
 def test_a_launcher_that_cannot_start_is_named(made: runs.Installation, late: bool) -> None:
-    """As a virus scanner or a rule of the company: Windows does not start this file."""
-    icacls = str(runs.SYSTEM / "icacls.exe")
-
-    def forbid(launcher: Path) -> None:
-        subprocess.run([icacls, str(launcher), "/deny", "*S-1-1-0:(X)"], check=True, capture_output=True)
-
-    with _meanwhile(made, "PADOS.exe", (lambda: any(made.program.glob("new-*"))) if late else (lambda: True), forbid):
+    with _meanwhile(made, "PADOS.exe", (lambda: any(made.program.glob("new-*"))) if late else (lambda: True), _forbid):
         assert made.install("1.0.0") == 2
     said = made.reason(9)
     assert "PADOS.exe" in said and "()" not in said and "Windows 10" not in said, said

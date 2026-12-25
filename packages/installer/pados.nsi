@@ -65,6 +65,7 @@ Var Reason
 Var GuardSaid
 Var HomeKnown
 Var Held
+Var Made  ; "yes": this setup made the program folder
 Var Helper  ; the open file of the launcher that this setup uses
 
 !define MUI_ICON "${ICON}"
@@ -449,7 +450,9 @@ Function ClearWay
   ${If} ${Errors}
   ${OrIf} $R9 != "0"
     Call UnlockFolder
-    RMDir "$INSTDIR"  ; only when it is empty: this setup has just made it
+    ${If} $Made == "yes"
+      RMDir "$INSTDIR"  ; only when it is empty
+    ${EndIf}
     Call RefuseReported
   ${EndIf}
 FunctionEnd
@@ -516,6 +519,10 @@ FunctionEnd
 
 Section "PADOS"
   Call CheckFolder
+  StrCpy $Made "no"
+  ${IfNot} ${FileExists} "$INSTDIR\*.*"
+    StrCpy $Made "yes"
+  ${EndIf}
   CreateDirectory "$INSTDIR"
   Call LockFolder
   ${If} $Lock = -1

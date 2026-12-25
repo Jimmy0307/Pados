@@ -168,7 +168,7 @@ jobs:
             tests/install/test_folders_of_administrators.py
         run: |
           python -m pytest -q --junitxml=installer-tests.xml $INSTALLER_TESTS
-          python scripts/release/required_tests.py installer-tests.xml $INSTALLER_TESTS
+          python scripts/release/required_tests.py installer-tests.xml $INSTALLER_TESTS tests/install/test_folders_of_administrators.py=5 tests/release_supply_chain/test_windows_same_moment.py=13
       - name: Tests with the private PostgreSQL, under an account without administrator rights
         timeout-minutes: 45
         shell: pwsh
