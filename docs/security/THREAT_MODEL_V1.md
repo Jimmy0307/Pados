@@ -392,23 +392,29 @@ another program, and neither can be taken back:
 
 | A document that takes over its reader tries to | What stops it |
 | --- | --- |
-| read or list a file of the user, `/etc/passwd`, `/tmp`, a link that leads out | Landlock: only the program folders can be read (the Python of PADOS, the libraries of the system; for Tesseract its own folders and the language data). A folder that is or holds the home folder is never opened |
-| write, make, rename, remove, empty a file; change its rights, times or attributes | Landlock and the system-call filter; there is no work folder, the document comes on standard input |
+| read or list a file of the user, `/etc/passwd`, `/tmp`, a link that leads out | Landlock: only the program folders can be read (the Python of PADOS, the libraries and fonts of the system; for Tesseract its own folders and the language data). A folder that is or holds the home folder is never opened |
+| write, make, rename, remove, empty a file; change its rights, times, attributes or flags; lock it | Landlock and the system-call filter; there is no work folder, the document comes on standard input |
 | connect or listen (TCP, UDP, Unix, abstract), look up a name | the system-call filter refuses every socket; Landlock adds TCP and abstract sockets where the kernel knows them |
-| start a program or a process, become another program | the filter and `RLIMIT_NPROC`. Tesseract is started by the launcher after the boundary is set and could only become itself or the loader of the system again, inside the same boundary |
-| read the memory, environment or descriptors of PADOS through `/proc`, send it a signal, change its limits | `/proc` is closed; the filter refuses the calls |
+| learn the names of new files, the attributes of a file | the filter: no watching of folders or of the disk, no reading of attributes |
+| start a program or a process, become another program, one in memory included | the filter and `RLIMIT_NPROC`. Tesseract is started by the launcher after the boundary is set and could only become itself or the loader of the system again, inside the same boundary |
+| read the memory, environment or descriptors of PADOS through `/proc`, change its limits | `/proc` is closed; the filter refuses the calls |
+| send PADOS or another program a signal, also through the kernel (the owner of a pipe) | the filter, which allows six commands of `fcntl` and five of `ioctl`. Landlock refuses signals only from Linux 6.12 on |
+| live on after a killed PADOS | the filter refuses to switch that off |
 | use a descriptor that came along | everything but the three standard ones is closed |
 
 Tests: `tests/security/test_linux_boundary.py`. Every reader is started as PADOS starts it, with a parser that attacks, and a control shows that the
-same tries succeed without the boundary. Run on Ubuntu 24.04 (WSL, kernel 6.18, Landlock 7) and in a container of Docker with its
+same tries succeed without the boundary. The tries also run with what Landlock knew in Linux 5.13, 6.2 and 6.10, where the filter alone
+holds the rest; that is set by the test, no such kernel was used. Run on Ubuntu 24.04 (WSL, kernel 6.18, Landlock 7) and in a container of Docker with its
 usual rules, there also with the Tesseract 5.3.4 of Ubuntu.
 
 - **When the kernel lacks Landlock or seccomp, no document is read**, as on Windows without a container. The import says
   `KNOWLEDGE_LINUX_BOUNDARY_MISSING`; `/health/ready` (`document_readers`) and `pados doctor` name the part. Landlock came with Linux 5.13 and can be
   switched off; the filter exists for x86-64 and arm64. There is no way to go on without it.
-- What stays possible: to ask whether a file with a known name exists, and its size and times (Landlock does not cover that); to read the
-  program folders; to use memory, time and processor share; to answer wrong text. A worker that was taken over can also switch off its end with a killed PADOS; it
-  then lives until its processor time is used up, and longer while it only waits.
+- What stays possible: to ask whether a file with a known name exists, and its size, times, owner and rights (Landlock does not cover that); for
+  Tesseract also where a link points to, because the loader of the system finds libraries that way; to read the
+  program folders and what every program may know of the computer (its name, kernel, memory and load); to use memory, time and processor share; to
+  answer wrong text.
+- The filter is a list of what is refused. A call that is newer than Linux 7.0 does not exist for a reader until somebody has looked at it.
 - Not closed in: an OCR engine binding of an operator and MCP servers. macOS has neither part, and no package.
 
 **The model of search by meaning runs in a worker (2026-12-24, DI-1).** Before, it ran inside the server. It gets the pinned model

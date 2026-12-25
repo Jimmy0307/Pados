@@ -127,7 +127,9 @@ OCR uses Tesseract, which PADOS does not include. Until it is installed and conf
 `OCR_ENGINE_NOT_INSTALLED`; the import stays in the list and can be tried again after the installation. PADOS
 itself turns the pages of a scanned PDF into pictures (with PDFium). At most 200 pages are read, and all pages of one file
 together have 30 minutes; then the import ends with `KNOWLEDGE_OCR_TOO_LONG` and stores nothing. `PADOS_KNOWLEDGE_OCR_MAX_SECONDS` (60 to 86400)
-changes this. The list shows the page that is being read. `OCR_RASTER_ENGINE_NOT_INSTALLED`
+changes this. The list shows the page that is being read. On Linux a page can name
+a font that is not in the file; PDFium then takes one of the system (`/usr/share/fonts`). Without a font with Chinese characters, for example the package
+`fonts-noto-cjk`, such a Chinese page is empty and its text is missing. `OCR_RASTER_ENGINE_NOT_INSTALLED`
 means that this part of PADOS is missing: install PADOS again.
 
 **Languages.** The Windows setup of Tesseract installs English only, unless you choose more. For Traditional Chinese put
@@ -159,7 +161,7 @@ longer. If Windows does not allow this protection, PADOS reads no document and t
 delete that folder; PADOS makes it again.
 
 On Linux the process has no network and cannot open your files either; it can still find out whether a file with a name that it knows
-exists. This needs a kernel with Landlock (Linux 5.13 or later, switched on) and seccomp, on x86-64 or arm64. Older systems such as
+exists, and its size, times and owner. This needs a kernel with Landlock (Linux 5.13 or later, switched on) and seccomp, on x86-64 or arm64. Older systems such as
 Debian 11, Ubuntu 20.04 and RHEL 8 do not have it: PADOS reads no document there, the import says `KNOWLEDGE_LINUX_BOUNDARY_MISSING`, and `pados doctor` names
 what is missing. Tesseract must be the program itself, in the usual layout (`bin`, `lib`, `share`): a script that starts
 another program is refused, and one of Homebrew is not expected to start.
