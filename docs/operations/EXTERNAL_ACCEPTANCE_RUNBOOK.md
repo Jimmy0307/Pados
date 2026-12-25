@@ -115,7 +115,7 @@ development, local AI, hybrid AI, failure recovery, installation, and several de
 ```text
 python scripts/dogfood/scenarios.py --packages dist-npm --out EMPTY_FOLDER --pg-bin POSTGRES/bin
     --llama-server LLAMA_SERVER --gguf SMALL.gguf --ollama OLLAMA --ollama-models FOLDER --ollama-model NAME
-    --setup-evidence EVIDENCE_OF_THE_SETUP.json
+    --tesseract TESSERACT --setup-evidence EVIDENCE_OF_THE_SETUP.json
 ```
 
 It writes `SCENARIOS.json` with the commit, the SHA-256 of the packages, and these columns for every step: `automated`, `real_runtime`,

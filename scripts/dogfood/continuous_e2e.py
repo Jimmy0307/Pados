@@ -36,6 +36,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import chat_e2e as chatting  # noqa: E402 - shared helpers (unchanged)
 import identity_e2e as identity  # noqa: E402 - shared helpers (unchanged)
+import installation  # noqa: E402 - shared helpers
 import knowledge_e2e as knowing  # noqa: E402 - shared helpers (unchanged)
 import local_dogfood_e2e as dogfood  # noqa: E402 - shared helpers (unchanged)
 import product_flow_e2e as product  # noqa: E402 - shared helpers (unchanged)
@@ -90,9 +91,7 @@ class Installed:
 
     def configure(self, **values: str) -> None:
         """The operator edits ``config/pados.env``, as the guides say."""
-        path = self.home / "config" / "pados.env"
-        kept = [line for line in path.read_text(encoding="utf-8").splitlines() if line.split("=", 1)[0] not in values]
-        path.write_text("\n".join([*kept, *(f"{key}={value}" for key, value in values.items())]) + "\n", encoding="utf-8")
+        installation.configure(self.home, values)
 
     def program_files(self) -> dict[str, str]:
         """The SHA-256 of every file of the installed version: using PADOS must not change, add or remove any."""

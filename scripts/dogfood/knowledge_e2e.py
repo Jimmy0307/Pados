@@ -12,7 +12,8 @@ pairing). Every file is synthetic and written by this script. Then:
   4. a new version, the evidence of the old one, a proposal decided by the person, an idempotent reindex, a restart;
   5. a paired session may not remove a document; the control token may, after the preview, and only the last removal
      purges the stored content (checked in the database);
-  6. with ``--playwright``: web/e2e/knowledge-live.spec.ts does the main path in the browser.
+  6. with ``--tesseract`` the server gets that engine; a scan of three pages, the second one empty, is imported on the page;
+  7. with ``--playwright``: web/e2e/knowledge-live.spec.ts does the main path in the browser.
 
 Evidence: ``<out>/KNOWLEDGE_E2E_RESULT.json`` (``pados.knowledge-e2e.v1``). Exit 0 only when no step FAILED.
 """
@@ -32,6 +33,7 @@ import sys
 import tempfile
 import time
 import zipfile
+import zlib
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -39,6 +41,7 @@ from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import flow_run  # noqa: E402 - shared helpers
+import installation  # noqa: E402 - shared helpers
 import identity_e2e as identity  # noqa: E402 - shared helpers (unchanged)
 import local_dogfood_e2e as dogfood  # noqa: E402 - shared helpers (unchanged)
 import product_flow_e2e as product  # noqa: E402 - shared helpers (unchanged)
@@ -81,6 +84,29 @@ def pdf_of_pages(texts: list[str]) -> bytes:
         objects += [b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents %d 0 R "
                     b"/Resources << /Font << /F1 3 0 R >> >> >>" % (5 + 2 * index),
                     b"<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream)]
+    return pdf_file(objects)
+
+
+def scanned_pdf(texts: list[str]) -> bytes:
+    """A PDF as a scanner makes it: each page is a grey picture of 200 dpi and nothing else. An empty text is an empty sheet."""
+    import pypdfium2
+
+    kids = " ".join(f"{3 + 3 * index} 0 R" for index in range(len(texts)))
+    objects = [b"<< /Type /Catalog /Pages 2 0 R >>", f"<< /Type /Pages /Kids [{kids}] /Count {len(texts)} >>".encode("ascii")]
+    drawn = pypdfium2.PdfDocument(pdf_of_pages([f"/F1 24 Tf ({text}) Tj" for text in texts]))
+    for index in range(len(texts)):
+        picture, own = drawn[index].render(scale=200 / 72, grayscale=True), 3 + 3 * index
+        wide, high, line, raw = picture.width, picture.height, picture.stride, bytes(picture.buffer)
+        packed = zlib.compress(b"".join(raw[row * line:row * line + wide] for row in range(high)))
+        draw = b"q 612 0 0 792 0 0 cm /Im Do Q"
+        objects += [b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents %d 0 R /Resources << /XObject << /Im %d 0 R >> >> >>"
+                    % (own + 1, own + 2), b"<< /Length %d >>\nstream\n%s\nendstream" % (len(draw), draw),
+                    b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray /BitsPerComponent 8 "
+                    b"/Filter /FlateDecode /Length %d >>\nstream\n%s\nendstream" % (wide, high, len(packed), packed)]
+    return pdf_file(objects)
+
+
+def pdf_file(objects: list[bytes]) -> bytes:
     body, offsets = b"%PDF-1.4\n", []
     for number, content in enumerate(objects, start=1):
         offsets.append(len(body))
@@ -297,6 +323,36 @@ def cancelled_by_hand(ctx: identity.Context, args: argparse.Namespace, knowledge
                    and bool(found), titles=titles, hits=len(found))
 
 
+def with_ocr(args: argparse.Namespace, env: dict[str, str]) -> dict[str, str]:
+    """The settings of the guide "Scans and pictures", where the server of this run reads them: in its file, or its environment."""
+    if not args.tesseract:
+        return env
+    said = subprocess.run([str(args.tesseract), "--version"], capture_output=True, text=True, timeout=60, check=True)
+    values = {"PADOS_KNOWLEDGE_TESSERACT_PATH": args.tesseract.as_posix(), "PADOS_KNOWLEDGE_OCR_LANGUAGES": "eng",
+              "PADOS_KNOWLEDGE_TESSERACT_VERSION": (said.stdout + said.stderr).split()[1].lstrip("v"),
+              "PADOS_KNOWLEDGE_TESSDATA_DIR": (args.tesseract.parent / "tessdata").as_posix()}
+    if dogfood.INSTALLED and dogfood.INSTALLED.home:
+        installation.configure(dogfood.INSTALLED.home, values)
+    return {**env, **values}
+
+
+def scan_with_an_empty_page(ctx: identity.Context, args: argparse.Namespace, knowledge: Knowledge, project_name: str) -> None:
+    """The scan is made for the test: no paper, but the real engine reads the pictures of its pages."""
+    page_step, step = "playwright_a_scan_names_its_empty_page", "the_scan_is_found_by_its_text_and_names_the_empty_page"
+    if not (args.tesseract and args.playwright):
+        for name in (page_step, step):
+            identity.note(ctx.run, name, "SKIPPED", reason="needs --tesseract and --playwright")
+        return
+    path = ctx.root / "seed-scan.pdf"
+    path.write_bytes(scanned_pdf(["Reservoir pressure 4182 kPa", "", "Pelican storage notes"]))
+    flow_run.page(args, ctx, "knowledge-scan-live.spec.ts", page_step, PADOS_E2E_PROJECT_NAME=project_name, PADOS_E2E_SCAN_FILE=str(path))
+    jobs = [job for job in knowledge.call("GET", "/jobs")[1]["jobs"] if any("NO_TEXT_ON_PAGES" in item for item in job["warnings"])]
+    anchors = [next((hit["anchor"] for hit in knowledge.search(word)["results"] if word in hit["quote"]), {}) for word in ("4182", "Pelican")]
+    ctx.run.record(step, [job["warnings"] for job in jobs] == [["TEXT_FROM_OCR", "NO_TEXT_ON_PAGES:1:2"]]
+                   and [(anchor.get("page"), anchor.get("source")) for anchor in anchors] == [(1, "ocr"), (3, "ocr")],
+                   warnings=[job["warnings"] for job in jobs], anchors=anchors)
+
+
 def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[str, str]) -> None:
     control_value = (root / "runtime" / "local" / "control.token").read_text(encoding="utf-8").strip()
     ctx = identity.Context(run, env, root, identity.Http(args.api_port), args.api_port,
@@ -320,6 +376,7 @@ def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[s
         shared = isolation(ctx, first, second, ids)
         versions_and_relationships(ctx, first, ids)
         dogfood.stop_server(server)
+        env = with_ocr(args, env)
         server = dogfood.start_server(run, env, args.api_port, "serve_knowledge_again")
         run.record("knowledge_survives_a_restart", bool(first.search("falconpage")["results"]))
         removal(ctx, args, [(first, ids["study.md"]), (second, shared)])
@@ -327,6 +384,7 @@ def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[s
             playwright_live(ctx, args, names[1])
         else:
             identity.note(run, "playwright_knowledge_live", "SKIPPED", reason="run without --playwright")
+        scan_with_an_empty_page(ctx, args, second, names[1])
         cancelled_by_hand(ctx, args, second, names[1])
     finally:
         dogfood.stop_server(server)
@@ -341,6 +399,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--pg-port", type=int, default=0, help="0: a free port")
     parser.add_argument("--api-port", type=int, default=0, help="0: a free port")
     parser.add_argument("--web-port", type=int, default=0, help="0: a free port")
+    parser.add_argument("--tesseract", type=Path, help="an installed Tesseract with English beside it, for the scan with an empty page")
     parser.add_argument("--playwright", action="store_true", help="also run web/e2e/knowledge-live.spec.ts")
     args = parser.parse_args(argv)
     args.pg_host, args.pg_user = "127.0.0.1", "pados"
@@ -368,7 +427,7 @@ def main(argv: list[str] | None = None) -> int:
     target.write_text(json.dumps({
         "runner_contract": CONTRACT, "verdict": "PASS" if passed else "FAIL", "commit": head,
         "platform": platform.platform(), "python": sys.version.split()[0], "seconds": int(time.time() - started),
-        "finished": datetime.now(UTC).isoformat(), "counts": counts, "live_ocr": "NOT_LIVE_VALIDATED",
+        "finished": datetime.now(UTC).isoformat(), "counts": counts, "live_ocr": "A_SCAN_MADE_FOR_THE_TEST" if args.tesseract else "NOT_LIVE_VALIDATED",
         "options": {"playwright": args.playwright}, "steps": run.steps}, indent=2, default=str), encoding="utf-8")
     print(f"KNOWLEDGE E2E {'PASS' if passed else 'FAIL'} {counts} -> {target}", flush=True)
     return 0 if passed else 1

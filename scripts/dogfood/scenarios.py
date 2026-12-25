@@ -274,8 +274,9 @@ class Scenarios:
         python = self.app_folder().parent / manifest["python_executable"]
         postgres = [] if name in _WITHOUT_POSTGRES else ["--pg-bin", str(self.args.pg_bin)]
         port = ["--pg-port", str(identity.free_port())] if postgres and name not in {"accept", "factory"} else []
+        scan = ["--tesseract", str(self.args.tesseract)] if name == "knowledge" and self.args.tesseract else []
         worker = ["--real-worker", self.args.real_worker] if name == "factory" and self.args.real_worker else []
-        return [str(python), "-B", "-X", "utf8", str(HERE / flow.script), "--out", str(self.out / "flows" / name), *postgres, *port, *worker,
+        return [str(python), "-B", "-X", "utf8", str(HERE / flow.script), "--out", str(self.out / "flows" / name), *postgres, *port, *worker, *scan,
                 *(["--playwright"] if flow.browser else []), *(item.format(**self.values) for item in flow.options)]
 
     def flow(self, name: str, flow: Flow) -> None:
@@ -331,7 +332,7 @@ def evidence(args: argparse.Namespace, world: Scenarios, facts: Mapping[str, Any
         "contract": CONTRACT, "commit": commit, "clean_checkout": not dirty, "packages": args.digests, "built_from_this_commit": bound,
         "verdict": PASS if bound and flows_pass and counts[PASS] == len(table) else FAILED, "counts": counts, "platform": platform.platform(),
         "seconds": int(time.time() - started), "finished": datetime.now(UTC).isoformat(), **facts, "setup_acceptance": setup,
-        "coding_worker": args.real_worker or "STAND_IN", "owner_acceptance": "OPEN",
+        "coding_worker": args.real_worker or "STAND_IN", "text_recognition": "TESSERACT" if args.tesseract else "NO_TESSERACT_GIVEN", "owner_acceptance": "OPEN",
         "pages": "The installed files, opened at the address of PADOS itself in Chromium. No Vite and nothing in between.",
         "steps": table, "flows": world.flows}
 
@@ -352,6 +353,7 @@ def arguments(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--ollama", type=Path, help="the ollama program; it is started on a port of its own")
     parser.add_argument("--ollama-models", type=Path, help="a folder of models for that Ollama, never the owner's own")
     parser.add_argument("--ollama-model", help="the name of a small model in it")
+    parser.add_argument("--tesseract", type=Path, help="an installed Tesseract with English, for the scan; without it that step is NOT_RUN")
     parser.add_argument("--setup-evidence", type=Path, help="evidence of packages/installer/acceptance/run.py for the same packages")
     parser.add_argument("--real-worker", choices=("claude",), help="scenario 3 with the installed Claude Code: a call to a cloud model")
     parser.add_argument("--only", nargs="+", choices=tuple(FLOWS), help="only these flows; the others are NOT_RUN")

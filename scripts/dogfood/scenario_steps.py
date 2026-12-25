@@ -55,6 +55,8 @@ STEPS = (
                                ("playwright_knowledge_live",)),)),
     Step(2, "a running import is cancelled and done again", (
         Proof("knowledge", ("after_the_cancelled_import_the_second_one_is_there_once",), ("playwright_a_running_import_is_cancelled",)),)),
+    Step(2, "a scan with an empty page", (
+        Proof("knowledge", ("the_scan_is_found_by_its_text_and_names_the_empty_page",), ("playwright_a_scan_names_its_empty_page",)),)),
     Step(2, "knowledge", (Proof("knowledge", ("a_citation_is_proposed_and_decided_by_a_person", "knowledge_survives_a_restart"),
                                 ("playwright_knowledge_live",)),)),
     Step(2, "search", (Proof("knowledge", ("the_second_project_learns_nothing_about_the_first",), ("playwright_knowledge_live",)),)),

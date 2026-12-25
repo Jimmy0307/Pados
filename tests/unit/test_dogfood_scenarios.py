@@ -127,6 +127,25 @@ def test_the_long_pdf_is_a_pdf_of_that_many_pages(tmp_path: Path) -> None:
     assert len(pages) == 3 and "Page 3 line 1" in pages[2].extract_text()
 
 
+def test_the_scan_has_pictures_and_no_text() -> None:
+    import io
+
+    from pypdf import PdfReader
+
+    pages = PdfReader(io.BytesIO(knowledge_e2e.scanned_pdf(["Pelican", ""]))).pages
+    assert [page.extract_text().strip() for page in pages] == ["", ""]
+    drawn, empty = (page["/Resources"]["/XObject"]["/Im"].get_object().get_data() for page in pages)  # type: ignore[index]
+    assert min(drawn) < 60 and set(empty) == {255} and len(drawn) == len(empty) == 1700 * 2200
+
+
+def test_a_setting_replaces_the_line_of_the_same_name(tmp_path: Path) -> None:
+    (tmp_path / "config").mkdir()
+    file = tmp_path / "config" / "pados.env"
+    file.write_text("PADOS_A=1\nPADOS_AB=2\n", encoding="utf-8")
+    installation.configure(tmp_path, {"PADOS_A": "C:/Program Files/x"})
+    assert file.read_text(encoding="utf-8") == "PADOS_AB=2\nPADOS_A=C:/Program Files/x\n"
+
+
 def test_the_first_day_of_the_owner_runs_in_one_installation() -> None:
     shared = {name for name, flow in scenarios.FLOWS.items() if flow.shared}
     assert {proof.flow for step in STEPS if step.scenario in {1, 2} for proof in step.proofs} <= shared

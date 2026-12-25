@@ -107,6 +107,13 @@ class SharedServer:
             raise RuntimeError(f"pados down ended with {ended.returncode}: {ended.stderr[-300:]}")
 
 
+def configure(home: Path, values: Mapping[str, str]) -> None:
+    """The operator edits ``config/pados.env``, as the guides say. The next start of the server reads it."""
+    path = home / "config" / "pados.env"
+    kept = [line for line in path.read_text(encoding="utf-8").splitlines() if line.split("=", 1)[0] not in values]
+    path.write_text("\n".join([*kept, *(f"{key}={value}" for key, value in values.items())]) + "\n", encoding="utf-8")
+
+
 def shared_environment(installation: Installation) -> dict[str, str]:
     """What a command of the installation sees: its own configuration file, and no setting of this process."""
     from pados.install.envfile import bootstrap
