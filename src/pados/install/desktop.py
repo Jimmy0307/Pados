@@ -381,6 +381,17 @@ def _still_used(program: Program, home: Path) -> list[str]:
     return [name for name, other in found.items() if other.root != program.root and other.starter().is_file() and other.home() == home]
 
 
+def _used_elsewhere(home: Path) -> bool:
+    """In a terminal ``PADOS_HOME`` of this account comes before the folder that the setup wrote down: then the data is there."""
+    if not os.environ.get("PADOS_HOME", "").strip():
+        return False
+    try:
+        named = resolve_home()
+    except ValueError:
+        return False
+    return named != home and home_marker.read(named) is not None
+
+
 def cmd_delete_data(program: Program, options: argparse.Namespace) -> dict[str, Any]:
     if not options.yes:
         raise DesktopError("CONSENT_REQUIRED")
@@ -388,7 +399,8 @@ def cmd_delete_data(program: Program, options: argparse.Namespace) -> dict[str, 
     if not desktop_data.reachable(home):
         return {"status": "NOT_REACHABLE", "home": str(home)}
     if not home.exists():  # never started, or perhaps moved or renamed: then its keys, which Windows keeps, stay
-        return {"status": "NOTHING_THERE" if key_store.surely_has_nothing(home) else "NOT_FOUND", "home": str(home)}
+        nothing = key_store.surely_has_nothing(home) and not _used_elsewhere(home)
+        return {"status": "NOTHING_THERE" if nothing else "NOT_FOUND", "home": str(home)}
     empty = home.is_dir() and not any(home.iterdir())
     marked = home_marker.read(home) is not None
     others = _still_used(program, home) if marked or empty else []

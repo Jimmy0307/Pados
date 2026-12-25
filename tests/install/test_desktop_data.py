@@ -236,6 +236,19 @@ def test_a_pados_that_was_never_started_has_nothing_to_delete(tmp_path: Path, mo
     assert desktop.cmd_delete_data(never, YES)["status"] == "NOT_FOUND"
 
 
+def test_data_that_the_terminal_used_elsewhere_is_not_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """In a terminal ``PADOS_HOME`` of the account comes before the folder that the setup wrote down."""
+    use_memory(monkeypatch)
+    monkeypatch.setattr(key_store, "sys", SimpleNamespace(platform="win32"))
+    program, named = _program(tmp_path / "program", tmp_path / "home"), tmp_path / "named"
+    for value in (str(named), "not absolute", ""):
+        monkeypatch.setenv("PADOS_HOME", value)
+        assert desktop.cmd_delete_data(program, YES)["status"] == "NOTHING_THERE", value
+    home_marker.claim(named)
+    monkeypatch.setenv("PADOS_HOME", str(named))
+    assert desktop.cmd_delete_data(program, YES)["status"] == "NOT_FOUND" and home_marker.read(named) is not None
+
+
 def test_a_key_store_that_does_not_answer_is_no_proof_that_nothing_is_there(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def closed(_scope: str, _index: object) -> None:
         raise key_store.KeyStoreError("KEY_STORE_NOT_AVAILABLE")
