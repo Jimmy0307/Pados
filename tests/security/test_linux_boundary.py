@@ -5,10 +5,13 @@ Each worker of PADOS is started as PADOS starts it; only its parser is replaced 
 interpreter in the place of Tesseract, started through the launcher."""
 from __future__ import annotations
 
+import ctypes
 import json
 import os
+import platform
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -24,6 +27,7 @@ from pados.project_knowledge import extraction
 from pados.project_knowledge.errors import AUTOMATIC_RETRY, KnowledgeError
 from pados.project_knowledge.extraction import OcrSettings, extract
 from pados.project_knowledge.formats import FORMATS, Format, format_of
+from tests.pdf_fonts import one_page
 from tests.project_knowledge import files
 from tests.unit.test_p2_11_pdf_isolation import text_pdf
 
@@ -207,6 +211,13 @@ def test_an_engine_reaches_nothing_either(landlock: int | None, asked: dict[str,
     assert _untouched(asked)
 
 
+def _makes_handles(path: str) -> bool:
+    """A layered file system, as in many containers, has no handles; then there is nothing that the boundary could refuse."""
+    handle, mount = ctypes.create_string_buffer(struct.pack("Ii128x", 128, 0)), ctypes.c_int()
+    call = linux_boundary.number("name_to_handle_at", platform.machine())
+    return ctypes.CDLL(None).syscall(call, -100, path.encode(), handle, ctypes.byref(mount), 0) == 0
+
+
 @linux
 def test_the_same_tries_succeed_without_the_boundary(asked: dict[str, Any]) -> None:
     """Otherwise the tests above would prove nothing. The limits alone refuse only a new process and a new thread, and growth."""
@@ -216,9 +227,10 @@ def test_the_same_tries_succeed_without_the_boundary(asked: dict[str, Any]) -> N
     assert {"read a file", "follow a link", "list the home folder", "empty a file", "remove", "rename", "make a file", "change rights",
             "TCP", "TCP server", "UDP", "Unix socket", "abstract socket", "socket pair", "signal", "signal by thread",
             "handle of a process", "descriptors of PADOS", "program names", "limits of another", "message queue", "read attributes",
-            "list attributes", "target of a link", "file system", "watch a folder", "handle of a file", "program in memory", "lock a file",
+            "list attributes", "target of a link", "file system", "watch a folder", "program in memory", "lock a file",
             "lock a part", "flags of a file", "live on after PADOS", "processor time of another", "session of another", "priority of another",
             "scheduler of another", "processors of another", "signal by a pipe"} <= done
+    assert ("handle of a file" in done) == _makes_handles(os.path.join(asked["folder"], "private.txt"))
     assert not _runs(asked["other"])  # the pipe killed it
     assert not {"fork", "thread", "start a program"} & done
 
@@ -433,24 +445,6 @@ def test_every_format_is_read_by_the_worker_as_pados_starts_it(item: Format) -> 
 
 
 # --- a page whose font is not in the file ------------------------------------------------------------------------------
-def _page(font: bytes, text: bytes) -> bytes:
-    """One page that names a font and does not bring it, as many programs write them."""
-    body = b"BT /F 40 Tf 20 60 Td " + text + b" Tj ET"
-    parts = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
-             b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 140]/Contents 4 0 R/Resources<</Font<</F 5 0 R>>>>>>",
-             b"<</Length %d>>stream\n%s\nendstream" % (len(body), body), font,
-             b"<</Type/Font/Subtype/CIDFontType0/BaseFont/MSung-Light/CIDSystemInfo<</Registry(Adobe)/Ordering(CNS1)/Supplement 0>>"
-             b"/FontDescriptor 7 0 R/DW 1000>>",
-             b"<</Type/FontDescriptor/FontName/MSung-Light/Flags 6/FontBBox[0 -200 1000 900]/ItalicAngle 0/Ascent 880/Descent -120"
-             b"/CapHeight 700/StemV 80>>"]
-    out, places = b"%PDF-1.4\n", []
-    for index, part in enumerate(parts, 1):
-        places.append(len(out))
-        out += b"%d 0 obj\n%s\nendobj\n" % (index, part)
-    table = b"".join(b"%010d 00000 n \n" % place for place in places)
-    return out + b"xref\n0 8\n0000000000 65535 f \n" + table + b"trailer<</Size 8/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n" % len(out)
-
-
 def _drawn(pdf: bytes, before: str = "") -> bytes:
     code = f"import sys\nfrom pados.execution import linux_boundary as b\n{before}\nfrom pados.packs.ocr import _raster_worker as w\nsys.exit(w.main())"
     asked = json.dumps({"page": 1, "dpi": 72, "max_pixels": 10**6}).encode()
@@ -471,7 +465,7 @@ def test_a_page_whose_font_is_not_embedded_looks_the_same_inside(name: str) -> N
     pattern, font, text = FONTS[name]
     if not any(Path("/usr/share/fonts").rglob(pattern)):
         pytest.skip(f"this system has no font {pattern}")
-    page = _page(font, text)
+    page = one_page(font, text)
     without = "b._SYSTEM = tuple(path for path in b._SYSTEM if 'fonts' not in path)"
     outside, inside = _drawn(page, "b.enter = lambda: True"), _drawn(page)
     assert outside != _drawn(page, without)  # the font of the system makes the difference
