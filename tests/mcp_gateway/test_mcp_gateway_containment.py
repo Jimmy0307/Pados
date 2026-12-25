@@ -35,6 +35,13 @@ def servers() -> list[int]:
     return found
 
 
+def lives(process: psutil.Process) -> bool:
+    try:
+        return process.status() != psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return False
+
+
 @pytest.mark.parametrize(("mode", "seconds", "code"), [
     ("hang", 6, "MCP_TIMEOUT"), ("huge", 30, "MCP_RESULT_TOO_LARGE"), ("noise", 30, "MCP_MALFORMED"),
     ("version", 30, "MCP_PROTOCOL_VERSION_UNSUPPORTED"), ("duplicate", 30, "MCP_TOOL_NAME_DUPLICATE"),
@@ -71,11 +78,15 @@ def test_the_server_and_what_it_started_end_with_a_killed_pados(tmp_path: Path) 
             while len(before) < 2 and time.monotonic() < deadline:
                 time.sleep(0.1)
                 before = servers()
-            tree = pados.children(recursive=True)
+            # Opened before the kill: afterwards a process may end between the moment it is listed and the moment it is opened.
+            tree = {*pados.children(recursive=True), *map(psutil.Process, before)}
             assert len(before) >= 2 and pados.is_running()
             pados.kill()
-            _, left = psutil.wait_procs([*tree, *map(psutil.Process, servers())], timeout=10)
-            assert [item for item in left if item.status() != psutil.STATUS_ZOMBIE] == [] and servers() == []
+            deadline = time.monotonic() + 10
+            _, left = psutil.wait_procs(tree, timeout=10)
+            while servers() and time.monotonic() < deadline:  # one that started while PADOS was being killed
+                time.sleep(0.1)
+            assert [item for item in left if lives(item)] == [] and servers() == []
         finally:
             for pid in servers():
                 psutil.Process(pid).kill()
