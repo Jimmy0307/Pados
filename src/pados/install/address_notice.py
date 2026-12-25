@@ -27,7 +27,7 @@ def read(home: Path) -> dict[str, Any] | None:
         if record["schema"] != SCHEMA:
             return None
         return {"from": int(record["from"]), "to": int(record["to"]), "at": str(record["at"]), "shown": bool(record["shown"])}
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
         return None
 
 

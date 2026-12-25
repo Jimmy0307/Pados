@@ -20,11 +20,11 @@ async function starting(said, meanwhile = () => undefined) {
   const home = tempDir();
   fs.mkdirSync(path.join(home, 'state'), { recursive: true });
   const stderr = path.join(home, 'start.err.log');
-  fs.writeFileSync(stderr, said);
   const probe = net.createServer();
   await new Promise((resolve) => { probe.listen(0, '127.0.0.1', resolve); });
   const { port } = probe.address();
   await new Promise((resolve) => { probe.close(resolve); });
+  fs.writeFileSync(stderr, said.replaceAll('PORT', port));
   services.startApi = () => ({ pid: 0, endpoint: `http://127.0.0.1:${port}`, logs: { stderr } });
   services.waitHealthy = async () => { await meanwhile(port); return { healthy: false, exited: true }; };
   return startChecked({ home, env: {}, flags: {} }, {}, { host: '127.0.0.1', port });
@@ -42,12 +42,14 @@ test('a port that another program took after the look at it is called in use', a
 });
 
 test('the words of the server are enough when the port is free again', async () => {
-  await assert.rejects(starting("ERROR:    [Errno 10048] error while attempting to bind on address ('127.0.0.1', 8088): [winerror 10048] ..."), code('PORT_IN_USE'));
-  await assert.rejects(starting("ERROR:    [Errno 98] error while attempting to bind on address ('127.0.0.1', 8088): address already in use"), code('PORT_IN_USE'));
+  await assert.rejects(starting("ERROR:    [Errno 10048] error while attempting to bind on address ('127.0.0.1', PORT): [winerror 10048] ..."), code('PORT_IN_USE'));
+  await assert.rejects(starting("ERROR:    [Errno 98] error while attempting to bind on address ('127.0.0.1', PORT): address already in use"), code('PORT_IN_USE'));
 });
 
 test('every other end of the server is a failed start', async () => {
   await assert.rejects(starting('ImportError: broken'), code('START_FAILED'));
+  // A version that fails at a port of its own is broken: an update must not keep it.
+  await assert.rejects(starting("OSError: [Errno 98] error while attempting to bind on address ('127.0.0.1', 1PORT): address already in use"), code('START_FAILED'));
 });
 
 test('a port from the environment is changed there, not in the settings', async () => {

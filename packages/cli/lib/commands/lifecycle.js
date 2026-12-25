@@ -119,8 +119,10 @@ const portInUse = ({ host, port }, env) => new PadosError('PORT_IN_USE', { cause
   ...(env.PADOS_API_PORT ? { action: 'end the other program, or change the environment variable PADOS_API_PORT, which names this port' } : {}) });
 
 // Between the look at the port and the moment when the server takes it there are seconds: another PADOS that starts now can be first.
+// The words of the server count only for the port of PADOS: a version that fails at another port is broken.
 async function portWasTaken(endpoint, said) {
-  return /winerror 10048|address already in use/i.test(said) || !(await services.portIsFree(endpoint.host, endpoint.port));
+  const refused = new RegExp(`\\b${endpoint.port}\\b.*(winerror 10048|address already in use)`, 'i');
+  return refused.test(said) || !(await services.portIsFree(endpoint.host, endpoint.port));
 }
 
 // Checks the databases and the port, starts the API and waits until it is healthy. A failed start leaves nothing running.

@@ -139,6 +139,13 @@ def test_a_port_from_the_environment_is_not_changed_in_the_settings(program: Fak
     assert address_notice.read(home) is None
 
 
+@pytest.mark.parametrize("text", ['{"schema": "%s", "from": 1e999, "to": 1, "at": "", "shown": false}' % address_notice.SCHEMA, "[" * 200_000], ids=["number", "depth"])
+def test_a_damaged_record_of_a_change_is_no_record(tmp_path: Path, text: str) -> None:
+    (tmp_path / "state").mkdir()
+    (tmp_path / "state" / address_notice.RECORD).write_text(text, encoding="utf-8")
+    assert address_notice.read(tmp_path) is None
+
+
 def _opened(program: FakeProgram, monkeypatch: pytest.MonkeyPatch, look: bool) -> dict[str, Any]:
     """Opens PADOS; the last state that the page gave to a browser that ``look``s, and that is asked for by hand otherwise."""
     seen: dict[str, Any] = {}
