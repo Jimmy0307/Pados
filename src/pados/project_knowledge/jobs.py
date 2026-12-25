@@ -144,9 +144,10 @@ def succeed(session: Session, identity: UUID, outcome: str, warnings: list[str])
                                 "finished_at = now()", "RUNNING", o=outcome, w=json.dumps(warnings))
 
 
-def fail(session: Session, identity: UUID, error: KnowledgeError) -> None:
+def fail(session: Session, identity: UUID, error: KnowledgeError) -> bool:
+    """Whether the job was still running."""
     document = UUID(error.document_id) if error.document_id else None
-    _advance(session, identity, "status = 'FAILED', error_code = :c, retryable = :r, finished_at = now(), "
+    return _advance(session, identity, "status = 'FAILED', error_code = :c, retryable = :r, finished_at = now(), "
                                 "result_document_id = coalesce(CAST(:d AS uuid), result_document_id)", "RUNNING",
              c=error.code, r=CODES[error.code][1], d=document)
 
@@ -161,8 +162,10 @@ def requeue(session: Session, project: UUID, identity: UUID) -> None:
 
 
 def cancel(session: Session, project: UUID, identity: UUID) -> None:
-    """A waiting or failed job. A running one finishes: stopping it half way would save nothing."""
+    """A waiting, running or failed job. The thread of a running one sees it at its next ``report``, before each page of a scan, and
+    can store no document any more (``published``). A document that is stored already stays."""
     get(session, project, identity)
-    if not any(_advance(session, identity, "status = 'CANCELLED', retryable = false, finished_at = now()", state)
-               for state in ("QUEUED", "FAILED")):
+    if session.execute(text(
+            "UPDATE corpus_knowledge_jobs SET status = 'CANCELLED', retryable = false, finished_at = now() WHERE id = :i "
+            "AND status IN ('QUEUED', 'RUNNING', 'FAILED') RETURNING id"), {"i": identity}).scalar() is None:
         raise KnowledgeError("KNOWLEDGE_JOB_NOT_CANCELLABLE")

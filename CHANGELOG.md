@@ -55,6 +55,9 @@ Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
 - **Contained document readers.** The limit of written data also counts the hidden streams of files and folders, and a program copy with
   a file that does not belong there is made again. When Windows does not let contained programs into the background desktop, the
   message says so and what to do.
+- **A running import can be cancelled.** No document is added then. A scanned PDF shows the page that is being read and has 30 minutes for all its
+  pages (`PADOS_KNOWLEDGE_OCR_MAX_SECONDS`). When the disk gets full during the reading, the import says that, and no longer
+  that the file is too large.
 - **Damaged program files.** `PADOS.exe` and `pados-run.exe` compare every program file with a list before Python or Node.js starts. A
   missing or changed file is named in a PADOS message (or gives exit code 40 without a window); Windows' own error window no longer
   appears and nothing waits for a click. Before this, a damaged file could stop the setup and the uninstaller behind such a window.
@@ -67,6 +70,8 @@ Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
   folder is refused, and so are folders with too long a path, before anything is copied.
 - Two setups that were opened at the same moment could both stop with "files are in use" and leave an entry without a program. One of them
   installs now. A setup whose own helper program cannot start says so, with its name, before it writes anything.
+- Two PADOS that start at the same moment, for example those of two accounts, could both find port 8088 free; the second one then failed
+  with `START_FAILED`. It now takes another port, and so does the private PostgreSQL. `pados up` reports this case as `PORT_IN_USE`.
 - A damaged PADOS that is still running can be stopped from the Start menu and the terminal, and the setup and the uninstaller stop it by
   themselves, but not while an update, a backup or a restore is at work. The database is shut down in order. A setup that was killed while
   it replaced the program is undone at the next start, also when a part of it still works on.

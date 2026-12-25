@@ -113,15 +113,20 @@ async function start(ctx) {
     'Stop with: pados down']);
 }
 
+const portInUse = ({ host, port }) => new PadosError('PORT_IN_USE', { cause: `Port ${port} on ${host} is already in use.` });
+
+// Between the look at the port and the moment when the server takes it there are seconds: another PADOS that starts now can be first.
+async function portWasTaken(endpoint, said) {
+  return /winerror 10048|address already in use/i.test(said) || !(await services.portIsFree(endpoint.host, endpoint.port));
+}
+
 // Checks the databases and the port, starts the API and waits until it is healthy. A failed start leaves nothing running.
 async function startChecked(ctx, runtime, endpoint) {
   const check = runPython(runtime, ctx.home, ['migrate', '--check'], { env: ctx.env }).json;
   if (check.ok === false) throw new PadosError(check.code === 'CONFIG_MISSING' ? 'NOT_INITIALIZED' : 'CONFIG_INVALID', { details: check });
   const blocker = laneBlocker(check);
   if (blocker) throw blocker;
-  if (!(await services.portIsFree(endpoint.host, endpoint.port))) {
-    throw new PadosError('PORT_IN_USE', { cause: `Port ${endpoint.port} on ${endpoint.host} is already in use.` });
-  }
+  if (!(await services.portIsFree(endpoint.host, endpoint.port))) throw portInUse(endpoint);
   const state = services.startApi(ctx.home, runtime, endpoint, ctx.env);
   const timeoutMs = Number(ctx.flags.timeout || 90) * 1000;
   const waited = await services.waitHealthy(state, { timeoutMs });
@@ -129,6 +134,7 @@ async function startChecked(ctx, runtime, endpoint) {
     const stderr = fs.existsSync(state.logs.stderr) ? tail(fs.readFileSync(state.logs.stderr, 'utf8')) : '';
     if (!waited.exited) await services.stopApi(ctx.home).catch(() => undefined);
     services.clearState(ctx.home);
+    if (waited.exited && await portWasTaken(endpoint, stderr)) throw portInUse(endpoint);
     throw new PadosError(waited.exited ? 'START_FAILED' : 'HEALTH_TIMEOUT', { details: { log: state.logs.stderr, stderr_tail: stderr } });
   }
   return state;

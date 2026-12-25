@@ -36,7 +36,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import IO, Any, Final, Protocol
 
-from pados.execution.write_limit import CHECK_SECONDS, free_space, wrote_too_much
+from pados.execution.write_limit import CHECK_SECONDS, disk_full, free_space, wrote_too_much
 
 CREATE_SUSPENDED: Final = 0x00000004
 DETACHED_PROCESS: Final = 0x00000008  # no console, so no conhost.exe beside the child
@@ -80,6 +80,7 @@ class ContainedFailure(StrEnum):
     STDOUT_LIMIT = "STDOUT_LIMIT"
     STDERR_LIMIT = "STDERR_LIMIT"
     RESOURCE_LIMIT = "RESOURCE_LIMIT"
+    DISK_FULL = "DISK_FULL"  # perhaps through another program
 
 
 @dataclass(frozen=True)
@@ -468,8 +469,8 @@ class _Streams:
             self.overrun = self.overrun or overrun
             self._changed.notify_all()
 
-    def wait(self, remaining: Callable[[], float], overrun: Callable[[], bool]) -> ContainedFailure | None:
-        """Until both outputs ended, one overran, the program wrote too much elsewhere, or the deadline passed."""
+    def wait(self, remaining: Callable[[], float], overrun: Callable[[], ContainedFailure | None]) -> ContainedFailure | None:
+        """Until both outputs ended, one overran, the program wrote too much elsewhere, the disk is full, or the deadline passed."""
         while True:
             with self._changed:
                 if not self._draining or self.overrun is not None:
@@ -478,8 +479,8 @@ class _Streams:
                 if left <= 0:
                     return ContainedFailure.TIMEOUT
                 self._changed.wait(min(left, CHECK_SECONDS))
-            if overrun():
-                return ContainedFailure.STDOUT_LIMIT
+            if failure := overrun():
+                return failure
 
     def close(self) -> None:
         for stream, thread in self._pairs:
@@ -545,8 +546,14 @@ def _supervise(proc: ContainedChild, job: ContainmentJob, stdin: bytes, remainin
         raise
     streams, free = _Streams(proc, stdin, max_stdout, max_stderr), free_space(folder)
     failure: ContainedFailure | None = None
+
+    def overrun() -> ContainedFailure | None:
+        if wrote_too_much(job.written() - len(streams.stdout) - streams.stderr_bytes, folder):
+            return ContainedFailure.STDOUT_LIMIT
+        return ContainedFailure.DISK_FULL if disk_full(folder, free) else None
+
     try:
-        failure = streams.wait(remaining, lambda: wrote_too_much(job.written() - len(streams.stdout) - streams.stderr_bytes, folder, free))
+        failure = streams.wait(remaining, overrun)
         if failure is None:
             try:
                 proc.wait(timeout=max(0.0, remaining()))

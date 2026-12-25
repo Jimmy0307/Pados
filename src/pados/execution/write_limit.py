@@ -5,9 +5,11 @@ A program in an AppContainer writes only into the folder that Windows gives its 
 folder has no size limit of its own. The bytes the job wrote count, and so does the size of the folder, because a file
 that is mapped into memory grows without a counted write. A file and a folder can have more than one stream of data
 (``name:stream``), which no listing shows, so all of them are added up. Checked four times a second, so a fast disk gets
-somewhat past the limit before the run ends; the folder goes with the container.
+somewhat past the limit before the run ends; the folder goes with the container. Every stream counts as a file, because
+thousands of empty ones would make the measurement itself slow.
 
-Behind this, a run that wrote where no size shows it ends when the disk itself is nearly full and lost much since the start."""
+Behind this, a run ends when the disk itself is nearly full and lost much since the start (``disk_full``). Another program
+may have done that, so it is a failure of its own."""
 from __future__ import annotations
 
 import ctypes
@@ -65,16 +67,22 @@ def _streams(path: str) -> Iterator[int]:
         lib.FindClose(handle)
 
 
-def _size(path: str) -> int:
+def _size(path: str, files: int) -> tuple[int, int]:
+    """The bytes and the number of the streams, counted no further than the limits need. ``files`` were found before."""
     if sys.platform != "win32":
-        return os.stat(path, follow_symlinks=False).st_size
+        return os.stat(path, follow_symlinks=False).st_size, 1
     for again in (True, False):
+        size = count = 0
         try:
-            return sum(_streams(path))
+            for one in _streams(path):
+                size, count = size + one, count + 1
+                if size > MAX_WRITTEN or files + count > MAX_FILES:
+                    break
+            return size, count
         except OSError as exc:
             code = getattr(exc, "winerror", None)
             if code in _GONE:  # deleted meanwhile
-                return 0
+                return 0, 0
             if code != _DENIED or not again:
                 raise
             time.sleep(0.02)  # a file that is just being deleted is closed to everybody for a moment
@@ -84,22 +92,20 @@ def _size(path: str) -> int:
 def _too_big(folder: Path) -> bool:
     """What can not be listed or measured counts as too big: only a program that hides something closes it."""
     root = f"{_ANY_NAME}{folder.absolute()}"
-    size = files = 0
     waiting = [root]
     try:
-        size = _size(root) if sys.platform == "win32" else 0
+        size, files = _size(root, 0) if sys.platform == "win32" else (0, 0)
     except OSError:
         return True
     while waiting:
         try:
             with os.scandir(waiting.pop()) as entries:
                 for entry in entries:
-                    files += 1
-                    if entry.is_dir(follow_symlinks=False) and not entry.is_junction():
+                    folder_inside = entry.is_dir(follow_symlinks=False) and not entry.is_junction()
+                    if folder_inside:
                         waiting.append(entry.path)
-                        size += _size(entry.path) if sys.platform == "win32" else 0
-                    else:
-                        size += _size(entry.path)
+                    more, streams = _size(entry.path, files) if sys.platform == "win32" or not folder_inside else (0, 0)
+                    size, files = size + more, files + max(streams, 1)
                     if size > MAX_WRITTEN or files > MAX_FILES:
                         return True
         except FileNotFoundError:  # the run just deleted it
@@ -113,12 +119,12 @@ def free_space(folder: Path | None) -> int:
     return shutil.disk_usage(folder).free if folder is not None else 0
 
 
-def wrote_too_much(written: int, folder: Path | None, free_before: int = 0) -> bool:
+def wrote_too_much(written: int, folder: Path | None) -> bool:
+    return written > MAX_WRITTEN or (folder is not None and _too_big(folder))
+
+
+def disk_full(folder: Path | None, free_before: int) -> bool:
     """``free_before``: the free space of the disk when the run began. Other programs write too, so a disk that only gets
     fuller ends nothing."""
-    if written > MAX_WRITTEN:
-        return True
-    if folder is None:
-        return False
     free = free_space(folder)
-    return (free < MIN_FREE and free_before - free > MAX_WRITTEN) or _too_big(folder)
+    return folder is not None and free < MIN_FREE and free_before - free > MAX_WRITTEN

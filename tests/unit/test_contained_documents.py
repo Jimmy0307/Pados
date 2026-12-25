@@ -20,6 +20,7 @@ from pados.execution import app_container, container_leftovers, contained_progra
 from pados.execution.bounded_process import MIB, BoundedRunError, ProcessBudget, RunFailure, limits_token, run_bounded
 from pados.execution.windows_job import ContainmentError
 from pados.install.home import resolve_home
+from tests.windows_links import create_link_or_skip
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "pados"
 windows = pytest.mark.skipif(sys.platform != "win32", reason="Windows AppContainer")
@@ -207,6 +208,22 @@ def test_a_link_in_the_place_of_a_copy_goes_and_its_target_stays(small: tuple[Pa
     contained_program._READY.clear()
     assert contained_program.engine(program) == copy and not copy.parent.is_junction()
     assert sorted(item.name for item in kept.iterdir()) == ["engine.exe", "one.dll", contained_program._CONTENTS]
+
+
+@windows
+@pytest.mark.parametrize("place", ["beside the program", "in a folder"])
+def test_a_link_inside_a_copy_goes_and_its_target_stays(place: str, small: tuple[Path, Path], tmp_path: Path) -> None:
+    program, _ = small
+    copy = contained_program.engine(program)
+    kept = tmp_path / "of the person"
+    (kept / "deeper").mkdir(parents=True)
+    (kept / "deeper" / "letter.txt").write_text("stays", encoding="utf-8")
+    link = copy.parent / "Lib" if place == "beside the program" else copy.parent / "Lib" / "inside"
+    link.parent.mkdir(exist_ok=True)
+    create_link_or_skip(kept, link, directory=True)
+    contained_program._READY.clear()  # another start of PADOS
+    assert contained_program.engine(program) == copy and not (copy.parent / "Lib").exists()
+    assert (kept / "deeper" / "letter.txt").read_text(encoding="utf-8") == "stays"
 
 
 @windows

@@ -144,6 +144,11 @@ Function un.ListLeft
         StrCpy $DataLeft "$DataLeft$\r$\n..."
         ${ExitDo}
       ${EndIf}
+      StrLen $R4 $R3
+      ${If} $R4 > 40  ; a text of NSIS has 1023 characters at most: with long names its end would be missing
+        StrCpy $R3 $R3 37
+        StrCpy $R3 "$R3..."
+      ${EndIf}
       StrCpy $DataLeft "$DataLeft$\r$\n$R3"
     ${EndIf}
     FindNext $R2 $R3
@@ -181,6 +186,10 @@ Function un.CheckStopped
   ${EndIf}
   ${If} $DataLeft != ""
     StrCpy $Kept "yes"
+    ${If} $R9 != "7"  ; somebody can have put new files there since, PADOS too
+      !insertmacro Tell "$(TextDataThere)" MB_ICONINFORMATION
+      Return
+    ${EndIf}
     !insertmacro Tell "$(TextDataLeft)" MB_ICONINFORMATION
     Return
   ${EndIf}
@@ -229,6 +238,9 @@ FunctionEnd
 ; A part of the program stays: $Damaged. Not one word about the data that is not true.
 Function un.RefuseLeft
   Call un.SayData
+  ${If} $Damaged == "$PLUGINSDIR\PADOS.exe"
+    !insertmacro Refuse "$(TextHelperLeft)"
+  ${EndIf}
   ${If} ${FileExists} "$INSTDIR\$Damaged\*.*"
   ${AndIf} $Damaged != "node"
   ${AndIf} $Damaged != "cli"

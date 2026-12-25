@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import sys
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
@@ -45,16 +46,20 @@ BUDGET = ProcessBudget(wall_seconds=60.0, cpu_seconds=30, memory_bytes=1024 * MI
                        max_stdout_bytes=64 * MIB)
 MAX_OCR_PAGES = 200
 WORKER_MODULE = "pados.project_knowledge._document_worker"
+# Called before each page that is recognized, with the pages done and all pages. It ends the reading by raising.
+Look = Callable[[int, int], None]
 _EXIT_BUDGET = 3
 _SLOTS = threading.BoundedSemaphore(2)
 _QUEUE_SECONDS = 30.0
 _RUN_CODES = {RunFailure.TIMEOUT: "KNOWLEDGE_PARSE_TIMEOUT", RunFailure.STDOUT_LIMIT: "KNOWLEDGE_EXPANSION_LIMIT",
+              RunFailure.DISK_FULL: "KNOWLEDGE_DISK_FULL",
               RunFailure.ISOLATION_UNAVAILABLE: "KNOWLEDGE_ISOLATION_UNAVAILABLE",
               RunFailure.EXECUTABLE_INVALID: "KNOWLEDGE_ISOLATION_UNAVAILABLE",
               RunFailure.START_FAILED: "KNOWLEDGE_ISOLATION_UNAVAILABLE"}
 _PDF_CODES = {"PDF_PARSE_TIMEOUT": "KNOWLEDGE_PARSE_TIMEOUT", "PDF_PARSE_CPU_EXCEEDED": "KNOWLEDGE_PARSE_RESOURCE_LIMIT",
               "PDF_PARSE_MEMORY_EXCEEDED": "KNOWLEDGE_PARSE_RESOURCE_LIMIT", "PDF_PARSE_BUSY": "KNOWLEDGE_PARSE_BUSY",
-              "PDF_PARSE_OUTPUT_EXCEEDED": "KNOWLEDGE_EXPANSION_LIMIT", "PDF_SOURCE_TOO_LARGE": "KNOWLEDGE_FILE_TOO_LARGE",
+              "PDF_PARSE_OUTPUT_EXCEEDED": "KNOWLEDGE_EXPANSION_LIMIT", "PDF_PARSE_DISK_FULL": "KNOWLEDGE_DISK_FULL",
+              "PDF_SOURCE_TOO_LARGE": "KNOWLEDGE_FILE_TOO_LARGE",
               "PDF_ISOLATION_UNAVAILABLE": "KNOWLEDGE_ISOLATION_UNAVAILABLE"}
 
 
@@ -168,22 +173,30 @@ def _image(data: bytes, ocr: OcrSettings) -> Extraction:
     return _recognized(ocr, lambda reader: reader.image(data, ocr))
 
 
-def _scanned_pdf(data: bytes, pages: int, ocr: OcrSettings) -> Extraction:
+def _scanned_pdf(data: bytes, pages: int, ocr: OcrSettings, look: Look) -> Extraction:
+    """The limit of time is looked at before each page, so the last one may still take its own few minutes."""
     if reason := ocr.refusal():
         raise KnowledgeError(reason)
     if not 1 <= pages <= MAX_OCR_PAGES:
         raise KnowledgeError("KNOWLEDGE_EXPANSION_LIMIT")
-    return _recognized(ocr, lambda reader: reader.pdf_pages(data, range(1, pages + 1), ocr))
+    deadline = time.monotonic() + ocr.max_seconds
+
+    def before(page: int) -> None:
+        if time.monotonic() >= deadline:
+            raise KnowledgeError("KNOWLEDGE_OCR_TOO_LONG")
+        look(page - 1, pages)
+
+    return _recognized(ocr, lambda reader: reader.pdf_pages(data, range(1, pages + 1), ocr, before))
 
 
-def _pdf(data: bytes, ocr: OcrSettings) -> Extraction:
+def _pdf(data: bytes, ocr: OcrSettings, look: Look) -> Extraction:
     parsed = parse_pdf_bytes(data)
     if code := failure_code(parsed):
         raise _refused(_PDF_CODES.get(code, "KNOWLEDGE_FILE_MALFORMED"))
     if parsed.extraction_status == "UNSUPPORTED":
         raise KnowledgeError("KNOWLEDGE_PDF_ENCRYPTED")
     if parsed.extraction_status == "OCR_REQUIRED":
-        return _scanned_pdf(data, len(parsed.pages), ocr)
+        return _scanned_pdf(data, len(parsed.pages), ocr, look)
     empty = sum(1 for page in parsed.pages if not page.normalized_text)
     units = tuple(Unit({"kind": "page", "page": page.page_number}, page.text, page.section) for page in parsed.pages)
     return Extraction(units, PDF_PARSER_VERSION, normalize_text(parsed.title or "")[:500] or None,
@@ -200,9 +213,9 @@ def _storable_unit(unit: Unit) -> Unit:
     return Unit(anchor, _storable(unit.text), _storable(unit.section)[:1000] if unit.section else None, unit.source)
 
 
-def extract(item: Format, data: bytes, ocr: OcrSettings) -> Extraction:
+def extract(item: Format, data: bytes, ocr: OcrSettings, look: Look = lambda _done, _all: None) -> Extraction:
     if item.kind == "pdf":
-        found = _pdf(data, ocr)
+        found = _pdf(data, ocr, look)
     else:
         found = _image(data, ocr) if item.needs_ocr else _document(item, data)
     return replace(found, units=tuple(_storable_unit(unit) for unit in found.units),

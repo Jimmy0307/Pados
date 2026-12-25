@@ -43,6 +43,7 @@ class OcrSettings:
     engine_version: str = "n/a"
     tessdata_dir: str = ""
     languages: tuple[str, ...] = ("eng",)
+    max_seconds: float = 1800.0  # for all pages of one scanned PDF
 
     def refusal(self) -> str | None:
         """Why no text can be recognized with these settings, or ``None``."""
@@ -65,14 +66,16 @@ class PageText:
 
 
 class OcrReader(Protocol):
-    """Recognition in a contained process. A failure is ``OCR_FAILED``, ``OCR_LANGUAGE_NOT_INSTALLED`` or
-    ``OCR_RASTER_ENGINE_NOT_INSTALLED``."""
+    """Recognition in a contained process. A failure is ``OCR_FAILED``, ``OCR_LANGUAGE_NOT_INSTALLED``,
+    ``OCR_RASTER_ENGINE_NOT_INSTALLED`` or ``KNOWLEDGE_DISK_FULL``."""
 
     def usable(self, settings: OcrSettings) -> bool: ...
 
     def image(self, data: bytes, settings: OcrSettings) -> tuple[PageText, ...]: ...
 
-    def pdf_pages(self, data: bytes, pages: Sequence[int], settings: OcrSettings) -> tuple[PageText, ...]: ...
+    def pdf_pages(self, data: bytes, pages: Sequence[int], settings: OcrSettings,
+                  before_page: Callable[[int], None]) -> tuple[PageText, ...]:
+        """``before_page`` is called with the number of each page and ends the work by raising."""
 
 
 class OfficeReader(Protocol):

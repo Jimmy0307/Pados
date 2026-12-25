@@ -106,6 +106,15 @@ def test_a_port_that_another_program_took_is_replaced(program: FakeProgram) -> N
     assert values["PADOS_IDENTITY_ALLOWED_ORIGINS"] == f"http://127.0.0.1:{port},http://localhost:{port}"
 
 
+def test_several_that_start_at_once_can_meet_at_a_port_more_than_once(program: FakeProgram) -> None:
+    home = _installed(program, "a", "a")
+    ANSWERS["up"] = [DesktopError("PORT_IN_USE")] * 4 + [UP]
+    assert _go(program)[0] == ADDRESS and read_config(config_file(home))["PADOS_API_PORT"] != "8088"
+    ANSWERS["up"] = [DesktopError("PORT_IN_USE")]
+    with pytest.raises(DesktopError, match="START_FAILED"):
+        _go(program)
+
+
 def test_a_new_version_is_put_to_use_and_asks_before_a_migration(program: FakeProgram) -> None:
     _installed(program, "a", "b")
     ANSWERS["update"] = [DesktopError("MIGRATION_CONSENT_REQUIRED"), {"status": "UPDATED"}]

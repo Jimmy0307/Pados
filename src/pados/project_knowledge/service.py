@@ -9,7 +9,7 @@ from __future__ import annotations
 import threading
 import time
 from collections.abc import AsyncIterator, Callable, Collection, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -111,7 +111,8 @@ class KnowledgeService:
     def ocr(self) -> OcrSettings:
         value = self._settings
         return OcrSettings(value.knowledge_tesseract_path, value.knowledge_tesseract_version,
-                           value.knowledge_tessdata_dir, tuple(value.knowledge_ocr_languages.split("+")))
+                           value.knowledge_tessdata_dir, tuple(value.knowledge_ocr_languages.split("+")),
+                           value.knowledge_ocr_max_seconds)
 
     def _connected(self) -> Engine:
         with self._lock:
@@ -382,7 +383,8 @@ class KnowledgeService:
         with self._scope(project_id) as (session, project):
             jobs.cancel(session, project, identity)
             row = jobs.view(jobs.get(session, project, identity))
-        self.staging.discard(identity)
+        with suppress(PermissionError):  # just being read: the thread of the job discards it (``_run``)
+            self.staging.discard(identity)
         return row
 
     # -- the background thread ---------------------------------------------------------------------------------------------
@@ -434,15 +436,16 @@ class KnowledgeService:
                 if error is None:
                     return
                 with self._session() as session:
-                    if error.code in AUTOMATIC_RETRY and attempt + 1 < MAX_ATTEMPTS:
-                        jobs.fail(session, identity, error)
-                        session.commit()
-                        jobs.requeue(session, project, identity)
-                    else:
-                        jobs.fail(session, identity, error)
+                    if not jobs.fail(session, identity, error):
+                        if jobs.get(session, project, identity)["status"] == "CANCELLED":
+                            self.staging.discard(identity)
+                        return  # cancelled, or declared interrupted
+                    if error.code not in AUTOMATIC_RETRY or attempt + 1 == MAX_ATTEMPTS:
                         if not error.retryable:
                             self.staging.discard(identity)
                         return
+                    session.commit()
+                    jobs.requeue(session, project, identity)
                 self._sleep(RETRY_SECONDS[attempt])
         except KnowledgeError as exc:  # the database went away: the row turns into "interrupted" once it is stale
             _LOG.warning("knowledge.job_abandoned", job_id=str(identity), error_code=exc.code)
@@ -477,6 +480,15 @@ class KnowledgeService:
         with self._session() as session:
             jobs.report(session, identity, stage, done, total)
 
+    def _look(self, identity: UUID, done: int, total: int) -> None:
+        """Before each page of a scan: how far it is, and whether a person cancelled it. A database that is away for a moment does
+        not undo the pages that are read."""
+        try:
+            self._report(identity, "READING", done, total)
+        except KnowledgeError as exc:
+            if exc.code == "KNOWLEDGE_INTERRUPTED":
+                raise
+
     def _finish(self, identity: UUID, outcome: str, warnings: list[str]) -> None:
         with self._session() as session:
             jobs.succeed(session, identity, outcome, warnings)
@@ -494,7 +506,7 @@ class KnowledgeService:
             scanned = staging.scan(self._settings, data)
             self._report(identity, "READING")
             item = format_of(row["file_name"])
-            extraction = extract(item, data, self.ocr)
+            extraction = extract(item, data, self.ocr, lambda done, total: self._look(identity, done, total))
             self._report(identity, "STORING")
             title = row["title"] or extraction.title or Path(row["file_name"]).stem
             provenance = Provenance(row["file_name"], title, row["created_by"],
