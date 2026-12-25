@@ -72,3 +72,17 @@ def test_a_foreign_file_counts_as_pushed_in_only_if_pados_does_not_name_it_and_o
     with pytest.raises(modules.ForeignModule):
         modules.judge(["C:\\elsewhere\\nobody-has-this.dll"], (PROGRAM,), WINDOWS, frozenset())
     assert modules.judge([here], (PROGRAM,), WINDOWS, frozenset())["pushed_in_by_other_software"] == [Path(here).name.lower()]
+
+
+def test_a_new_native_file_that_nobody_tries_is_found(tmp_path: Path) -> None:
+    modules = module("loaded_modules")
+    names = ("python/a.pyd", "node/New.dll", "PADOS.exe", "node/node.exe")
+    for name in (*names, "readme.txt"):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).touch()
+    tried, reasons = [tmp_path / "python" / "A.PYD", tmp_path / "node" / "node.exe", WINDOWS / "kernel32.dll"], {"PADOS.exe": "another step"}
+    with pytest.raises(modules.NotCovered, match="node/new.dll"):
+        modules.check_covered(tmp_path, tried, reasons)
+    modules.check_covered(tmp_path, [*tried, tmp_path / "node" / "New.dll"], reasons)
+    with pytest.raises(modules.NotCovered, match="gone.exe"):
+        modules.check_covered(tmp_path, [*tried, tmp_path / "node" / "New.dll"], {**reasons, "gone.exe": "an old reason"})
