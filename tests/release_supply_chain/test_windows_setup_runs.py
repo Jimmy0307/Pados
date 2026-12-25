@@ -120,8 +120,9 @@ class Installation:
         return subprocess.run(line, timeout=300, check=False, env=self.environment()).returncode
 
     def uninstall_as_windows_does(self, *options: str, **more: str) -> int:
-        """From a copy, as the uninstaller starts itself: then it can also delete its own file. Here somebody waits for its answer."""
-        copy = self.log.parent / "Un.exe"
+        """From a copy, as the uninstaller starts itself: then it can also delete its own file. Here somebody waits for its answer.
+        A new name for each run: for some hundredths of a second after its end Windows can refuse to write over a program."""
+        copy = self.log.parent / f"Un-{secrets.token_hex(4)}.exe"
         shutil.copyfile(self.program / "uninstall.exe", copy)
         line = f'"{copy}" /S {" ".join(options)} _?={self.program}'
         return subprocess.run(line, timeout=300, check=False, env={**self.environment(), **more}).returncode

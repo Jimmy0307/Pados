@@ -427,6 +427,25 @@ touches the copy.
 (`held_files`), and waits at most 30 seconds, only for a program that cannot be PADOS (`held_files.py` has the rules). At a failure the programs
 of the installation and the holders of its files are written down before anything is removed (`at_the_failure`).
 
+**What was wrong with that, found on 1eb9227.** The hosted Windows job failed because a program that was just ending no longer told its path.
+The test forgot what it had said a moment before. It also wrote again after each question; when the holder let go between the refusal and the
+next question, Windows named nobody, and that counted as a failure while PADOS ran. Now a program with the same number and start time stays
+known, and the test asks until nobody has the file open before it writes again. The rule is the same: a refusal that nobody explains while
+PADOS runs is a failure. Refusals within one change count towards the limit of three, which is stricter. 30 tries each:
+
+| Who has the file open | 1eb9227 | now |
+|---|---|---|
+| another program for 1.5 s; PADOS runs and does not touch the file | 19 failures, all wrong | 0 |
+| the same, then PADOS for 1 s | 30 failures, PADOS named in 30 | the same |
+| the same, then PADOS for 0.1 s | 30 failures, PADOS named in 11, "not named" in 19 as in the first row | 23 failures, PADOS named in all; beside other tests 29 |
+
+**A limit of the test:** one question takes Windows about 0.15 seconds. PADOS holding the file for about 0.1 seconds during the hold of another
+program was seen in 52 of 60 tries, not in all. The evidence therefore names the programs of the installation that ran at each refusal and at
+the end (`own_programs`).
+
+A test helper wrote over a copy of the uninstaller right after its end. Windows refused that in 2 of 25 tries for less than 0.1 seconds, holder
+not named; the cause is open. Each run now uses a new name.
+
 ## What the review of 3209973 found
 
 No complete acceptance has run with these changes yet. The three new steps alone were tried with the setup of c00412e and passed.

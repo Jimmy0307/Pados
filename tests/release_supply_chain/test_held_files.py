@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -20,10 +21,12 @@ from tests.release_supply_chain import windows_program as made
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="the way Windows shares files")
 
 # Open for reading, and nobody else may write: what a scanner does.
-HOLD = ("import ctypes, sys, time; ctypes.windll.kernel32.CreateFileW(sys.argv[1], -2147483648, 1, None, 3, 0, None);"
+HOLD = ("import ctypes, sys, time; file = ctypes.windll.kernel32.CreateFileW(sys.argv[1], -2147483648, 1, None, 3, 0, None);"
         "print('open', flush=True); time.sleep(float(sys.argv[2]))")
+# It lets go of the file and lives on, as a service does. Who ends instead can be listed by Windows when nobody can ask it any more.
+LET_GO = "; ctypes.windll.kernel32.CloseHandle(file); time.sleep(60)"
 Holder = Callable[..., int]
-INSTALLATION = "PADOS-acceptance-0000"
+INSTALLATION = f"PADOS-acceptance-{secrets.token_hex(4)}"  # two runs of these tests must not see the programs of each other
 
 
 @pytest.fixture
@@ -32,7 +35,7 @@ def hold() -> Iterator[Holder]:
 
     def start(path: Path, seconds: float, program_file: str = sys._base_executable) -> int:  # type: ignore[attr-defined]
         # Not the start program of the virtual environment: it starts another python.exe, and that one would have the file open.
-        program = subprocess.Popen([program_file, "-I", "-c", HOLD, str(path), str(seconds)], stdout=subprocess.PIPE)
+        program = subprocess.Popen([program_file, "-I", "-c", HOLD + LET_GO, str(path), str(seconds)], stdout=subprocess.PIPE)
         programs.append(program)
         assert program.stdout is not None and program.stdout.readline().strip() == b"open"
         return program.pid
@@ -45,6 +48,14 @@ def hold() -> Iterator[Holder]:
 
 def _run() -> SimpleNamespace:
     return SimpleNamespace(app_id=INSTALLATION, now="the step", held=[], guard=made.module("error_windows").ErrorWindowGuard(INSTALLATION))
+
+
+@pytest.fixture
+def quiet(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only the programs of this test. Any python.exe of this computer that ends at the moment of a refusal would count as one of the installation."""
+    held = made.module("held_files")
+    everything = held.right_now
+    monkeypatch.setattr(held, "right_now", lambda: [one for one in everything() if one[1] == os.getpid() or INSTALLATION in (one[3] or "")])
 
 
 @pytest.fixture
@@ -92,6 +103,94 @@ def test_a_program_of_others_that_does_not_let_go_is_a_failure(tmp_path: Path, h
     assert path.exists() and run.held[0]["result"] == "FAILED"
 
 
+def _answers(monkeypatch: pytest.MonkeyPatch, holder: int, question: str, first: object, later: object) -> list[int]:
+    """What Windows says about this one program at the first refusal and at all later ones. An error stands for a program that is just ending.
+    The list has one entry for each time that somebody asked who holds the file."""
+    held, real, rounds = made.module("held_files"), getattr(psutil.Process, question), list[int]()
+    holders = held.holders
+
+    def refused(path: Path) -> object:
+        rounds.append(1)
+        return holders(path)
+
+    def asked(process: psutil.Process) -> object:
+        answer = first if len(rounds) < 2 else later
+        if process.pid != holder or answer == "the truth":
+            return real(process)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(held, "holders", refused)
+    monkeypatch.setattr(psutil.Process, question, asked)
+    return rounds
+
+
+def _let_go_after_two_questions(monkeypatch: pytest.MonkeyPatch, holder: int, asked: list[int]) -> None:
+    held = made.module("held_files")
+    holders = held.holders
+
+    def third_time(path: Path) -> object:
+        if len(asked) == 2:
+            ending = psutil.Process(holder)
+            ending.kill()
+            ending.wait(10)
+        return holders(path)
+
+    monkeypatch.setattr(held, "holders", third_time)
+
+
+def _with_a_program_of_the_installation(folder: Path, hold: Holder, own: str) -> tuple[SimpleNamespace, Path]:
+    """It has another file open. While it runs, a holder without a name is a failure."""
+    (folder / "other").write_bytes(b"")
+    hold(folder / "other", 60, own)
+    return _run(), _file(folder)
+
+
+def test_who_was_named_once_stays_named_while_it_ends(tmp_path: Path, hold: Holder, own: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    run, path = _with_a_program_of_the_installation(tmp_path, hold, own)
+    holder = hold(path, 60)
+    asked = _answers(monkeypatch, holder, "exe", "the truth", psutil.NoSuchProcess(holder))
+
+    _let_go_after_two_questions(monkeypatch, holder, asked)
+    made.module("held_files").change(run, path, lambda file: file.write_bytes(b"cut"))
+    (note,) = run.held
+    assert note["result"] == "WAITED" and [(one["pid"], one["name"], one["path"]) for one in note["holders"]] == [(holder, "python.exe", "python.exe")]
+
+
+def test_a_name_that_comes_later_makes_no_second_entry(tmp_path: Path, hold: Holder, quiet: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    run, path = _run(), _file(tmp_path)
+    holder = hold(path, 60)
+    asked = _answers(monkeypatch, holder, "exe", psutil.AccessDenied(holder), "the truth")
+    _let_go_after_two_questions(monkeypatch, holder, asked)
+    made.module("held_files").change(run, path, lambda file: file.write_bytes(b"cut"))
+    assert [(one["pid"], one["path"]) for one in run.held[0]["holders"]] == [(holder, "python.exe")]
+
+
+def test_who_was_never_named_stays_a_failure(tmp_path: Path, hold: Holder, own: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    run, path = _with_a_program_of_the_installation(tmp_path, hold, own)
+    holder = hold(path, 30)
+    _answers(monkeypatch, holder, "exe", psutil.NoSuchProcess(holder), psutil.NoSuchProcess(holder))
+    held = made.module("held_files")
+    with pytest.raises(held.FileHeld, match="holder not named"):
+        held.change(run, path, lambda file: file.write_bytes(b"cut"))
+    assert run.held[0]["result"] == "FAILED" and path.read_bytes() == b"whole"
+
+
+@pytest.mark.parametrize("later", ["another start time", "no start time"])
+def test_the_same_number_alone_is_not_the_same_program(tmp_path: Path, hold: Holder, own: str, monkeypatch: pytest.MonkeyPatch, later: str) -> None:
+    """Windows gives the number of a program that ended to a new one."""
+    run, path = _with_a_program_of_the_installation(tmp_path, hold, own)
+    holder = hold(path, 30)
+    began = psutil.Process(holder).create_time()
+    _answers(monkeypatch, holder, "exe", "the truth", psutil.NoSuchProcess(holder))
+    _answers(monkeypatch, holder, "create_time", began, began + 0.01 if later == "another start time" else psutil.NoSuchProcess(holder))
+    held = made.module("held_files")
+    with pytest.raises(held.FileHeld, match="holder not named"):
+        held.change(run, path, lambda file: file.write_bytes(b"cut"))
+    assert [("path" in one) for one in run.held[0]["holders"]] == [True, False] and path.read_bytes() == b"whole"
+
+
 def _refused_once() -> Callable[[Path], None]:
     """The holder is gone when somebody asks for its name."""
     refusals = iter([PermissionError(13, "Permission denied")])
@@ -104,7 +203,7 @@ def _refused_once() -> Callable[[Path], None]:
     return action
 
 
-def test_without_a_name_it_goes_on_only_when_nothing_of_the_installation_ran(tmp_path: Path) -> None:
+def test_without_a_name_it_goes_on_only_when_nothing_of_the_installation_ran(tmp_path: Path, quiet: None) -> None:
     run, path = _run(), _file(tmp_path)
     made.module("held_files").change(run, path, _refused_once())
     (note,) = run.held
@@ -133,7 +232,7 @@ def _start_program(run: SimpleNamespace, folder: Path, program: str, code: str, 
     return bytes(done[1])
 
 
-def test_a_start_program_whose_end_was_awaited_holds_nothing(tmp_path: Path, own: str) -> None:
+def test_a_start_program_whose_end_was_awaited_holds_nothing(tmp_path: Path, own: str, quiet: None) -> None:
     """It ended some milliseconds before, and the guard had seen it while it ran."""
     run, path = _run(), _file(tmp_path)
     looked = threading.Timer(0.3, run.guard.own)
@@ -189,7 +288,7 @@ def test_a_program_of_the_installation_that_ends_within_a_tenth_of_a_second_is_a
     assert path.read_bytes() == b"whole" and run.held[0]["result"] == "FAILED"
 
 
-def test_the_fourth_refusal_in_one_step_is_a_failure(tmp_path: Path) -> None:
+def test_the_fourth_refusal_in_one_step_is_a_failure(tmp_path: Path, quiet: None) -> None:
     run, path = _run(), _file(tmp_path)
     held = made.module("held_files")
     for _ in range(3):
@@ -199,6 +298,59 @@ def test_the_fourth_refusal_in_one_step_is_a_failure(tmp_path: Path) -> None:
     run.now = "the next step"
     held.change(run, path, _refused_once())
     assert [note["result"] for note in run.held] == ["WAITED", "WAITED", "WAITED", "FAILED", "WAITED"]
+
+
+def test_a_named_holder_that_lets_go_is_no_failure_while_the_installation_runs(tmp_path: Path, hold: Holder, own: str) -> None:
+    """It was refused, asked, and found nobody any more in 24 of 30 runs, as long as it wrote again after each question."""
+    run, path = _with_a_program_of_the_installation(tmp_path, hold, own)
+    holder, held_files = hold(path, 1.5), made.module("held_files")
+    held_files.change(run, path, lambda file: file.write_bytes(b"cut"))
+    (note,) = run.held
+    assert (note["result"], note["refusals"]) == ("WAITED", 1) and note["asked"] > 1 and [one["pid"] for one in note["holders"]] == [holder]
+    ours = [f"python.exe ({one['pid']})" for one in held_files.scene(INSTALLATION, [])["programs_of_the_installation"]]
+    assert len(ours) == 1 and note["own_programs"] == {"at_each_refusal": [ours], "at_the_end": ours}
+
+
+def test_a_program_of_the_installation_that_takes_the_file_after_another_one_is_a_failure(tmp_path: Path, hold: Holder, own: str) -> None:
+    run, path = _with_a_program_of_the_installation(tmp_path, hold, own)
+    hold(path, 1.5)
+    ours = hold(path, 30, own)  # both read it
+    held = made.module("held_files")
+    with pytest.raises(held.FileHeld, match="a program of the installation has it open"):
+        held.change(run, path, lambda file: file.write_bytes(b"cut"))
+    assert ours in [one["pid"] for one in run.held[0]["holders"]] and path.read_bytes() == b"whole"
+
+
+def test_that_nobody_has_it_open_explains_no_new_refusal(tmp_path: Path, hold: Holder, own: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first refusal had a named holder. The second one has nobody, and a program of the installation runs."""
+    run, path = _with_a_program_of_the_installation(tmp_path, hold, own)
+    held = made.module("held_files")
+    answers = iter([[{"pid": 1, "began": 1.0, "name": "reader.exe", "path": r"D:\reader.exe"}], [], []])
+    monkeypatch.setattr(held, "holders", lambda path: next(answers))
+
+    def action(file: Path) -> None:
+        raise PermissionError(13, "Permission denied")
+
+    with pytest.raises(held.FileHeld, match="holder not named, and programs of the installation were running"):
+        held.change(run, path, action)
+    assert run.held[0]["refusals"] == 2
+
+
+def test_not_being_able_to_ask_is_not_nobody(tmp_path: Path, hold: Holder, own: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    run, path = _with_a_program_of_the_installation(tmp_path, hold, own)
+    held = made.module("held_files")
+    answers = iter([[{"pid": 1, "began": 1.0, "name": "reader.exe", "path": r"D:\reader.exe"}], None])
+    monkeypatch.setattr(held, "holders", lambda path: next(answers))
+    with pytest.raises(held.FileHeld, match="holder not named, and programs of the installation were running"):
+        held.change(run, path, _refused_once())
+    assert run.held[0]["refusals"] == 1 and path.read_bytes() == b"whole"
+
+
+def test_who_has_a_file_open_that_nobody_may_ask_for(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    held, path = made.module("held_files"), _file(tmp_path)
+    assert held.holders(path) == [] and held.holders(tmp_path / "not there") == [] and held.holders(tmp_path / "no folder" / "file") == []
+    monkeypatch.setattr(held, "_USERS_OF_THE_FILE", 9999)  # a question that Windows does not know
+    assert held.holders(path) is None
 
 
 def test_which_programs_are_ours() -> None:
@@ -214,7 +366,7 @@ def test_which_programs_are_ours() -> None:
     (str(made.WINDOWS / "System32" / "svchost.exe"), str(made.WINDOWS / "System32" / "svchost.exe")),
     (r"D:\people\somebody\AppData\Local\Private Program\reader.exe", "reader.exe"),
     (str(made.WINDOWS) + r"Other\reader.exe", "reader.exe"),
-    (r"D:\people\somebody\work\PADOS-acceptance-0000 x\Program Files\node\node.exe", r"PADOS-acceptance-0000 x\Program Files\node\node.exe")])
+    (rf"D:\people\somebody\work\{INSTALLATION} x\Program Files\node\node.exe", rf"{INSTALLATION} x\Program Files\node\node.exe")])
 def test_the_evidence_names_no_folder_of_a_person(path: str, shown: str) -> None:
     holder = {"pid": 1, "name": Path(path).name, "path": path}
     assert made.module("held_files").shown(holder, INSTALLATION) == {**holder, "path": shown} and holder["path"] == path
