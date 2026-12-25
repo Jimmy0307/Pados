@@ -16,7 +16,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from pados.capability.adapter import CapabilityAdapterError
 from pados.execution.bounded_process import (
@@ -27,7 +27,7 @@ from pados.execution.bounded_process import (
     minimal_environment,
     run_bounded,
 )
-from pados.packs.ocr._isolated import OCR_ISOLATION_UNAVAILABLE, PDF_PARSE_BUDGET, isolation_unavailable_reason
+from pados.packs.ocr._isolated import OCR_DISK_FULL, OCR_ISOLATION_UNAVAILABLE, PDF_PARSE_BUDGET, isolation_unavailable_reason
 from pados.packs.ocr._raster_worker import CODES as RASTER_CODES
 from pados.packs.ocr.engines import TesseractConfig, parse_tesseract_tsv, run_tesseract
 from pados.packs.ocr.normalize import EnginePage, EngineResult
@@ -36,6 +36,7 @@ RASTER_WORKER_MODULE = "pados.packs.ocr._raster_worker"
 RASTER_BUDGET = dataclasses.replace(PDF_PARSE_BUDGET, wall_seconds=60.0, cpu_seconds=30)
 DEFAULT_DPI = 300
 MAX_PIXELS = 40_000_000  # ~A4 at 600 dpi; the worker refuses larger pages before rendering
+_NOT_THE_PAGE = {RunFailure.ISOLATION_UNAVAILABLE: OCR_ISOLATION_UNAVAILABLE, RunFailure.DISK_FULL: OCR_DISK_FULL}
 _PNG = b"\x89PNG\r\n\x1a\n"
 
 
@@ -51,10 +52,8 @@ def render_page_png(pdf: bytes, page: int, *, dpi: int = DEFAULT_DPI, max_pixels
                           stdin=header + b"\n" + pdf, env=minimal_environment(), budget=budget, self_limiting=True,
                           confined=True)
     except BoundedRunError as exc:
-        if exc.reason is RunFailure.ISOLATION_UNAVAILABLE:
-            raise CapabilityAdapterError(OCR_ISOLATION_UNAVAILABLE) from None
-        run = None
-    if run is None or run.returncode != 0:
+        raise CapabilityAdapterError(_NOT_THE_PAGE.get(exc.reason, "RASTER_FAILED")) from None
+    if run.returncode != 0:
         raise CapabilityAdapterError("RASTER_FAILED")
     line, _, image = run.stdout.partition(b"\n")
     try:
@@ -74,18 +73,20 @@ def render_page_png(pdf: bytes, page: int, *, dpi: int = DEFAULT_DPI, max_pixels
 
 
 def ocr_pdf_pages(pdf: bytes, pages: Sequence[int], config: TesseractConfig, *,
-                  languages: Sequence[str] = ("eng",), dpi: int = DEFAULT_DPI) -> EngineResult:
-    """Rasterize and recognize each page; one engine-result page per input page (closed codes on failure)."""
+                  languages: Sequence[str] = ("eng",), dpi: int = DEFAULT_DPI,
+                  before_page: Callable[[int], None] = lambda _page: None) -> EngineResult:
+    """Rasterize and recognize each page; one engine-result page per input page (closed codes on failure).
+
+    ``before_page`` ends the work by raising: the caller's own limit for the document, or a cancellation."""
     results: list[EnginePage] = []
     for page in pages:
+        before_page(page)
         _, _, image = render_page_png(pdf, page, dpi=dpi)
         try:
             run = run_tesseract(config, languages, image)
         except BoundedRunError as exc:
-            if exc.reason is RunFailure.ISOLATION_UNAVAILABLE:
-                raise CapabilityAdapterError(OCR_ISOLATION_UNAVAILABLE) from None
-            run = None
-        if run is None or run.returncode != 0:
+            raise CapabilityAdapterError(_NOT_THE_PAGE.get(exc.reason, "ENGINE_FAILED")) from None
+        if run.returncode != 0:
             raise CapabilityAdapterError("ENGINE_FAILED")
         recognized = parse_tesseract_tsv(run.stdout.decode("utf-8", errors="replace"), page_number=page)
         results.extend(recognized.pages)

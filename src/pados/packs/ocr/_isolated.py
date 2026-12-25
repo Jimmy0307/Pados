@@ -35,6 +35,7 @@ WORKER_EXIT_BUDGET = 3  # the worker caught MemoryError (kept in sync with _pdf_
 OCR_SOURCE_TOO_LARGE = "OCR_SOURCE_TOO_LARGE"
 OCR_PARSE_BUDGET_EXCEEDED = "OCR_PARSE_BUDGET_EXCEEDED"
 OCR_PARSE_TIMEOUT = "OCR_PARSE_TIMEOUT"
+OCR_DISK_FULL = "OCR_DISK_FULL"  # make room, then the same attempt may succeed
 OCR_PARSE_FAILED = "OCR_PARSE_FAILED"
 OCR_DECODE_BUDGET_EXCEEDED = "OCR_DECODE_BUDGET_EXCEEDED"
 OCR_ISOLATION_UNAVAILABLE = "OCR_ISOLATION_UNAVAILABLE"
@@ -68,6 +69,7 @@ _PARSE_CODES = {RunFailure.START_FAILED: OCR_PARSE_FAILED, RunFailure.TIMEOUT: O
                 RunFailure.STDOUT_LIMIT: OCR_PARSE_BUDGET_EXCEEDED,
                 RunFailure.STDERR_LIMIT: OCR_PARSE_BUDGET_EXCEEDED,
                 RunFailure.RESOURCE_LIMIT: OCR_PARSE_BUDGET_EXCEEDED,
+                RunFailure.DISK_FULL: OCR_DISK_FULL,
                 RunFailure.ISOLATION_UNAVAILABLE: OCR_ISOLATION_UNAVAILABLE,
                 RunFailure.EXECUTABLE_INVALID: OCR_ISOLATION_UNAVAILABLE}
 
@@ -107,7 +109,7 @@ def isolated_pdf(operation: str, payload: bytes, request: Mapping[str, Any], *,
     except BoundedRunError as exc:
         code = _PARSE_CODES[exc.reason]
     if run is None or code is not None:
-        raise CapabilityAdapterError(code or OCR_PARSE_FAILED, retryable=code == OCR_PARSE_TIMEOUT)
+        raise CapabilityAdapterError(code or OCR_PARSE_FAILED, retryable=code in {OCR_PARSE_TIMEOUT, OCR_DISK_FULL})
     if run.returncode != 0:
         raise CapabilityAdapterError(OCR_PARSE_BUDGET_EXCEEDED if run.returncode == WORKER_EXIT_BUDGET
                                      else OCR_PARSE_FAILED)
@@ -132,6 +134,7 @@ _BINDING_RUN_CODES = {RunFailure.START_FAILED: "ENGINE_START_FAILED", RunFailure
                       RunFailure.STDOUT_LIMIT: "ENGINE_OUTPUT_TOO_LARGE",
                       RunFailure.STDERR_LIMIT: "ENGINE_OUTPUT_TOO_LARGE",
                       RunFailure.RESOURCE_LIMIT: "ENGINE_BUDGET_EXCEEDED",
+                      RunFailure.DISK_FULL: OCR_DISK_FULL,
                       RunFailure.ISOLATION_UNAVAILABLE: OCR_ISOLATION_UNAVAILABLE,
                       RunFailure.EXECUTABLE_INVALID: OCR_ISOLATION_UNAVAILABLE}
 
@@ -227,6 +230,6 @@ def page_rows(value: Any, size: int, expected: Sequence[int]) -> list[tuple[int,
     return [(number, row[1:]) for number, row in zip(numbers, rows, strict=True)]
 
 
-__all__ = ["OCR_DECODE_BUDGET_EXCEEDED", "OCR_ISOLATION_UNAVAILABLE", "OCR_PARSE_BUDGET_EXCEEDED", "OCR_PARSE_FAILED",
+__all__ = ["OCR_DECODE_BUDGET_EXCEEDED", "OCR_DISK_FULL", "OCR_ISOLATION_UNAVAILABLE", "OCR_PARSE_BUDGET_EXCEEDED", "OCR_PARSE_FAILED",
            "OCR_PARSE_TIMEOUT", "OCR_SOURCE_TOO_LARGE", "PDF_PARSE_BUDGET", "binding_worker_command",
            "isolated_binding", "isolated_pdf", "isolation_unavailable_reason", "pdf_worker_command"]

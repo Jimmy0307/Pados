@@ -202,6 +202,7 @@ class Settings(BaseSettings):
     knowledge_tessdata_dir: str = Field(default="", alias="PADOS_KNOWLEDGE_TESSDATA_DIR")
     knowledge_ocr_languages: str = Field(default="eng", pattern=r"^[a-z]{3}(_[a-z]{3,4})?(\+[a-z]{3}(_[a-z]{3,4})?){0,7}$",
                                          alias="PADOS_KNOWLEDGE_OCR_LANGUAGES")
+    knowledge_ocr_max_seconds: int = Field(default=1800, ge=60, le=86400, alias="PADOS_KNOWLEDGE_OCR_MAX_SECONDS")  # one scanned PDF
     knowledge_embedding_enabled: bool = Field(default=True, alias="PADOS_KNOWLEDGE_EMBEDDING_ENABLED")
     # Unified Identity & Session phase 1 (docs/identity/UNIFIED_IDENTITY_SESSION_DESIGN.md). Off by default: off, the
     # /identity/v1 routes answer IDENTITY_DISABLED (GET /session reports enabled:false) and session cookies are ignored.

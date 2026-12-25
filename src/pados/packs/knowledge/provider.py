@@ -61,7 +61,7 @@ def _pages(result: EngineResult) -> tuple[PageText, ...]:
 
 NOT_CONFINED = "KNOWLEDGE_ISOLATION_UNAVAILABLE"
 _PAGE_CODES = {"RASTER_ENGINE_NOT_INSTALLED": "OCR_RASTER_ENGINE_NOT_INSTALLED", "OCR_ISOLATION_UNAVAILABLE": NOT_CONFINED,
-               "OCR_LANGUAGE_NOT_INSTALLED": "OCR_LANGUAGE_NOT_INSTALLED"}
+               "OCR_LANGUAGE_NOT_INSTALLED": "OCR_LANGUAGE_NOT_INSTALLED", "OCR_DISK_FULL": "KNOWLEDGE_DISK_FULL"}
 
 
 class TesseractReader:
@@ -81,20 +81,22 @@ class TesseractReader:
                 raise ToolError("OCR_FAILED")
             return _pages(parse_tesseract_tsv(run.stdout.decode("utf-8", errors="replace")))
         except BoundedRunError as exc:
-            raise ToolError(NOT_CONFINED if exc.reason is RunFailure.ISOLATION_UNAVAILABLE else "OCR_FAILED") from None
+            raise ToolError({RunFailure.ISOLATION_UNAVAILABLE: NOT_CONFINED, RunFailure.DISK_FULL: "KNOWLEDGE_DISK_FULL"}.get(
+                exc.reason, "OCR_FAILED")) from None
         except CapabilityAdapterError as exc:
             raise ToolError(_PAGE_CODES.get(exc.code, "OCR_FAILED")) from None
         except OcrContractError:
             raise ToolError("OCR_FAILED") from None
 
-    def pdf_pages(self, data: bytes, pages: Sequence[int], settings: OcrSettings) -> tuple[PageText, ...]:
+    def pdf_pages(self, data: bytes, pages: Sequence[int], settings: OcrSettings,
+                  before_page: Callable[[int], None]) -> tuple[PageText, ...]:
         from pados.capability.adapter import CapabilityAdapterError
         from pados.packs.ocr.contracts import OcrContractError
         from pados.packs.ocr.raster import ocr_pdf_pages
 
         config = _configured(settings)
         try:
-            return _pages(ocr_pdf_pages(data, pages, config, languages=settings.languages))
+            return _pages(ocr_pdf_pages(data, pages, config, languages=settings.languages, before_page=before_page))
         except CapabilityAdapterError as exc:
             raise ToolError(_PAGE_CODES.get(exc.code, "OCR_FAILED")) from None
         except OcrContractError:

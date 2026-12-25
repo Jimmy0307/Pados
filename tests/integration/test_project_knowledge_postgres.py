@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -285,6 +286,48 @@ def test_a_failed_import_can_be_retried_or_cancelled_by_a_person(
     assert _code(lambda: knowledge.retry(project, other["id"])) == "KNOWLEDGE_JOB_NOT_RETRYABLE"
     assert _code(lambda: knowledge.cancel(project, failed["id"])) == "KNOWLEDGE_JOB_NOT_CANCELLABLE"
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_running_import_can_be_cancelled_and_stores_nothing(
+        engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    reading, cancelled, pages = threading.Event(), threading.Event(), []
+
+    def slow(item: Any, data: bytes, ocr: OcrSettings, look: Any) -> Any:
+        for page in range(3):
+            look(page, 3)
+            pages.append(page)
+            reading.set()
+            assert cancelled.wait(30)
+        return real_extract(item, data, ocr)
+
+    monkeypatch.setattr(service_module, "extract", slow)
+    knowledge, project, word = service(engine, tmp_path), new_project(engine), f"w{uuid4().hex}"
+    job = start(knowledge, project, "a.md", word)
+    assert reading.wait(30)
+    seen = knowledge.job(project, job["id"])
+    assert (seen["status"], seen["stage"], seen["progress"]) == ("RUNNING", "READING", {"done": 0, "total": 3})
+    assert knowledge.cancel(project, job["id"])["status"] == "CANCELLED"
+    cancelled.set()
+    knowledge.close()
+    seen = knowledge.job(project, job["id"])
+    assert (seen["status"], seen["outcome"], seen["error_code"], seen["retryable"]) == ("CANCELLED", None, None, False)
+    assert pages == [0] and _find(knowledge, project, word)["results"] == [] and list(tmp_path.iterdir()) == []
+
+
+def test_a_cancelled_indexing_keeps_the_document_that_is_stored(engine: Engine, tmp_path: Path) -> None:
+    knowledge, project, word = service(engine, tmp_path), new_project(engine), f"w{uuid4().hex}"
+
+    class Cancelling(WordEmbedder):
+        def embed(self, texts: Any) -> Any:
+            [job] = knowledge.jobs(project)
+            knowledge.cancel(project, job["id"])
+            return super().embed(texts)
+
+    knowledge._embedder = Cancelling()
+    job = add(knowledge, project, "a.md", word)
+    assert (job["status"], job["outcome"]) == ("CANCELLED", "NEW_DOCUMENT")
+    knowledge._embedder = WordEmbedder("ENGINE_NOT_INSTALLED")
+    assert _find(knowledge, project, word)["results"] and list(tmp_path.iterdir()) == []
 
 
 def test_a_job_whose_process_ended_is_interrupted_and_can_be_retried(engine: Engine, tmp_path: Path) -> None:

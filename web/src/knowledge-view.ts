@@ -47,7 +47,10 @@ export function isOpen(job: Job): boolean {
 export function jobText(job: Job, t: Translate): string {
   if (job.status === "FAILED") return codeText(job.error_code, t);
   if (job.status === "SUCCEEDED") return job.outcome ? labelled("knowledge.outcome", job.outcome, t) : t("knowledge.outcome.DONE");
-  if (job.status === "CANCELLED") return t("knowledge.job.cancelled");
+  if (job.status === "CANCELLED") {
+    if (job.kind === "REINDEX") return t("knowledge.job.cancelled.index");
+    return t(job.outcome ? "knowledge.job.cancelled.stored" : "knowledge.job.cancelled");
+  }
   const stage = labelled("knowledge.stage", job.stage, t);
   return job.progress.total > 0 ? `${stage} ${job.progress.done}/${job.progress.total}` : stage;
 }

@@ -344,17 +344,18 @@ request; the bindings are read when the server starts. An interrupted removal of
 finished by the next cleanup.
 
 **Document workers on Windows run in an AppContainer (2026-12-24).** The readers of every imported format, the page renderer
-and Tesseract start in a container without capabilities, inside the Job Object they had before. The container code is the one
+(PDFium 161 through `pypdfium2`, native code that reads the hostile file itself) and Tesseract start in a container without capabilities, inside the Job Object they had before. The container code is the one
 of the development factory, moved to `pados.execution.app_container`.
 
 | A document that takes over its reader tries to | What stops it | Tested in |
 | --- | --- | --- |
+| hold an import for hours with a scan of many pages | all pages of one scanned PDF together have 30 minutes (`PADOS_KNOWLEDGE_OCR_MAX_SECONDS`), looked at before each page, so the last one can take its own few minutes more; a person can cancel a running import (2026-12-25) | `tests/project_knowledge/test_extraction.py` |
 | connect, send, look up a name, loopback included | no network capability | `tests/unit/test_contained_documents.py`, with a control that succeeds without the container |
 | read or list the user's files, PADOS's records, another document | the access lists: a container opens only what names it | same |
 | write to the user's files or to its own program | the same; the program copies are read-only for containers | same |
 | start a program | one process in the Job Object | same |
 | see the screen, the windows or the clipboard | the background window station of the sign-in, which has no screen, and the limits of the Job Object; the station of the person refuses it (2026-12-25). The background station is shared: see below | `tests/unit/test_contained_screen.py`, with a control |
-| fill the disk | the run ends above 256 MB or 2000 files, checked four times a second: the bytes that the job wrote, and the size of everything in the folder of the container with every stream of its files and folders, also while they are open and mapped. What can not be measured counts as too big. Behind that it ends when less than 1 GB of the disk is free and more than 256 MB went during the run. The registry branch of a container was not measured (2026-12-25) | `tests/unit/test_contained_screen.py` |
+| fill the disk | the run ends above 256 MB or 2000 files, checked four times a second: the bytes that the job wrote, and the size of everything in the folder of the container with every stream of its files and folders, also while they are open and mapped. Every stream counts as a file, so thousands of empty ones do not slow the measurement down. What can not be measured counts as too big. Behind that it ends when less than 1 GB of the disk is free and more than 256 MB went during the run. Another program can cause that as well, so the person then reads that the disk is full (`KNOWLEDGE_DISK_FULL`, can be tried again) and not that the file is too large. The registry branch of a container was not measured (2026-12-25) | `tests/unit/test_contained_screen.py` |
 | leave something for the next document | each run has a container of its own, deleted with its folder; what a killed PADOS left goes at its next start | same |
 
 - **The window station is shared.** Without administrator rights Windows gives a sign-in one station besides that of the person, and does not
@@ -385,7 +386,8 @@ of the development factory, moved to `pados.execution.app_container`.
   servers, and the model worker below. They keep the Job Object.
 - Linux: limits of the kernel, no new process, no new privileges, and since 2026-12-24 the end with a killed PADOS (a worker that was taken over can
   switch that off for itself; it then lives until its processor time is used up, and longer while it only waits). There, a document worker has **no** boundary for
-  the network and the file system. Status: OPEN (medium) for Linux.
+  the network and the file system. This holds for PDFium, too, which the package brings since 2026-12-25: a PDF that takes over this
+  native code can read what the user can read and can connect. Status: OPEN (medium) for Linux.
 
 **The model of search by meaning runs in a worker (2026-12-24, DI-1).** Before, it ran inside the server. It gets the pinned model
 files and texts, and an environment without the user's settings. On Windows it is not in a container: it could read what the user can read, the registry and the screen included. The kernel limits its memory, a text without an answer within

@@ -125,7 +125,9 @@ Not supported: DWG and STEP (save the drawing as DXF), old Office files (`.doc`,
 
 OCR uses Tesseract, which PADOS does not include. Until it is installed and configured, a picture answers
 `OCR_ENGINE_NOT_INSTALLED`; the import stays in the list and can be tried again after the installation. PADOS
-itself turns the pages of a scanned PDF into pictures (with PDFium). At most 200 pages are read. `OCR_RASTER_ENGINE_NOT_INSTALLED`
+itself turns the pages of a scanned PDF into pictures (with PDFium). At most 200 pages are read, and all pages of one file
+together have 30 minutes; then the import ends with `KNOWLEDGE_OCR_TOO_LONG` and stores nothing. `PADOS_KNOWLEDGE_OCR_MAX_SECONDS` (60 to 86400)
+changes this. The list shows the page that is being read. `OCR_RASTER_ENGINE_NOT_INSTALLED`
 means that this part of PADOS is missing: install PADOS again.
 
 **Languages.** The Windows setup of Tesseract installs English only, unless you choose more. For Traditional Chinese put
@@ -139,6 +141,12 @@ Chinese, all made for the test (`tests/project_knowledge/test_live_ocr.py`). On 
 with Tesseract 5 on English pictures (PNG, JPEG, TIFF) and an English scanned PDF, also made for the test. On 2026-12-25 the packaged
 program read an English and a Traditional Chinese scanned PDF on Windows, the latter with `chi_tra` of `tessdata_fast` 4.1.0; one
 of 42 Chinese characters was wrong. **With real scans it is NOT_LIVE_VALIDATED.**
+
+### Cancelling an import
+
+**Cancel** also works while an import runs. It takes effect at once: no document is added, and the uploaded copy is deleted. A page
+or step that is running ends in the background. If the document was saved already and only the indexing is left, it
+stays, and the list says so. A cancelled import can not be tried again; import the file again.
 
 ### Who reads a document
 
@@ -307,6 +315,8 @@ their staged copy under the artifact root.
 | `KNOWLEDGE_MALWARE_FOUND`, `KNOWLEDGE_MALWARE_SCAN_UNAVAILABLE` | Do not use the file; check the scanner |
 | `KNOWLEDGE_RUNS_AS_ADMINISTRATOR` | PADOS runs as administrator and then reads no files. End it, start it normally, then retry |
 | `KNOWLEDGE_DESKTOP_UNAVAILABLE` | Sign out of Windows and in again, start PADOS before other programs, then retry |
+| `KNOWLEDGE_DISK_FULL` | Less than 1 GB was free and the disk got much fuller during the reading, perhaps through another program. Make room, then retry |
+| `KNOWLEDGE_OCR_TOO_LONG` | Split the scan, or raise `PADOS_KNOWLEDGE_OCR_MAX_SECONDS`, restart PADOS and retry |
 | `KNOWLEDGE_PARSE_TIMEOUT`, `KNOWLEDGE_PARSE_RESOURCE_LIMIT`, `KNOWLEDGE_PARSE_BUSY`, `KNOWLEDGE_INTERRUPTED` | Retry |
 | `KNOWLEDGE_TOOLS_NOT_INSTALLED` | Install PADOS again (source checkout: `pip install -e .`) and restart it |
 | `KNOWLEDGE_TOOLS_REFUSED` | Another package registers itself as `pados.knowledge_tools`. Remove it and restart PADOS |

@@ -118,10 +118,11 @@ function JobRow({ job, onRetry, onCancel }: { job: Job; onRetry: () => void; onC
     <div><strong>{job.file_name ?? t("knowledge.reindex")}</strong><span><Chip value={job.status} /> {jobText(job, t)}</span>
       {job.progress.total > 0 && isOpen(job) && <progress value={job.progress.done} max={job.progress.total} aria-label={jobText(job, t)} />}
       {job.warnings.map((warning) => <small key={warning}>{warningText(warning, t)}</small>)}
-      {job.error_code && <small><code>{job.error_code}</code> · {t("knowledge.job.attempts", { count: job.attempts })}</small>}</div>
+      {job.error_code && <small><code>{job.error_code}</code> · {t("knowledge.job.attempts", { count: job.attempts })}</small>}
+      {job.status === "RUNNING" && <small>{t("knowledge.job.stop.note")}</small>}</div>
     <div className="knowledge-buttons">
       {job.retryable && <button className="control-button" type="button" onClick={onRetry}>{t("state.retry")}</button>}
-      {(job.status === "QUEUED" || (job.status === "FAILED" && job.retryable)) && <button className="control-button" type="button" onClick={onCancel}>{t("knowledge.job.cancel")}</button>}
+      {(isOpen(job) || job.retryable) && <button className="control-button" type="button" onClick={onCancel}>{t(job.status === "RUNNING" ? "knowledge.job.stop" : "knowledge.job.cancel")}</button>}
     </div>
   </li>;
 }

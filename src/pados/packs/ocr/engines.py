@@ -65,6 +65,7 @@ from pados.execution.bounded_process import (
 )
 from pados.packs.ocr._isolated import (
     BINDING_TARGET,
+    OCR_DISK_FULL,
     OCR_ISOLATION_UNAVAILABLE,
     OCR_SOURCE_TOO_LARGE,
     isolated_binding,
@@ -103,6 +104,7 @@ TESSERACT_LANGUAGES: Mapping[str, str] = {
 _ENGINE_CODES = {RunFailure.START_FAILED: "ENGINE_START_FAILED", RunFailure.TIMEOUT: "ENGINE_TIMEOUT",
                  RunFailure.STDOUT_LIMIT: "ENGINE_OUTPUT_TOO_LARGE", RunFailure.STDERR_LIMIT: "ENGINE_OUTPUT_TOO_LARGE",
                  RunFailure.RESOURCE_LIMIT: "ENGINE_BUDGET_EXCEEDED",
+                 RunFailure.DISK_FULL: OCR_DISK_FULL,
                  RunFailure.ISOLATION_UNAVAILABLE: OCR_ISOLATION_UNAVAILABLE,
                  RunFailure.EXECUTABLE_INVALID: "ENGINE_EXECUTABLE_INVALID"}
 MIB = 1024 * 1024
@@ -297,7 +299,7 @@ class TesseractCliAdapter(OcrStageAdapter):
             failure = exc.reason
         if failure is not None or completed is None:  # raised outside the handler: no chained context
             code = _ENGINE_CODES[failure or RunFailure.START_FAILED]
-            raise CapabilityAdapterError(code, retryable=code == "ENGINE_TIMEOUT")
+            raise CapabilityAdapterError(code, retryable=code in {"ENGINE_TIMEOUT", OCR_DISK_FULL})
         if completed.returncode != 0:
             raise CapabilityAdapterError("ENGINE_FAILED")
         result = parse_tesseract_tsv(completed.stdout.decode("utf-8", errors="replace"))
