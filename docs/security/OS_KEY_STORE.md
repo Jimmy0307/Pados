@@ -61,6 +61,8 @@ key, and a changed list gives no key to another address, because the entry itsel
   names the password as `secretref://os/database`; only `envfile` reads that reference.
 - `pados secret rotate database` changes the password in the server and here together. `pados secret rotate control-token` makes a new
   token. `pados secret show-control-token` shows it at a terminal. `pados secret set database` is for a PostgreSQL server of your own.
+- If the token that PADOS has does not fit the hash in the configuration, a rotation was killed, and the next start makes a new token. So a
+  hash that you write into `pados.env` yourself is replaced. For a token of your own, set `PADOS_CONTROL_API_TOKEN_HASH` in the environment.
 - On a system without a key store, the control token stays in `config/control.token`, which only the owner can read, and the password
   comes from the environment (`PADOS_DB_PASSWORD`). A key store that only fails is an error, not such a system.
 - The uninstaller clears the whole scope when you choose to delete the data, the keys of providers too. When the data stays, all entries

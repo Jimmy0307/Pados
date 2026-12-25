@@ -234,6 +234,12 @@ def _commit() -> dict[str, Any]:
     return {"commit": git("rev-parse", "HEAD"), "dirty": bool(git("status", "--porcelain", "--untracked-files=no"))}
 
 
+def package_digests(packages: Path) -> dict[str, str]:
+    """The two packages that a setup is made of."""
+    return {path.name: sha256_file(path) for name in ("cli", "runtime-win32-x64")
+            for path in sorted(packages.glob(f"pados-ai-{name}-[0-9]*.tgz"))}
+
+
 def quick_setup(packages: Path, out: Path) -> Path:
     """Only the setup program, made quickly: for the other versions that the acceptance run needs."""
     version, _ = stage_all(packages, out / ".work" / "stage")
@@ -265,6 +271,7 @@ def build(packages: Path, out: Path) -> dict[str, Any]:
     (out / "SHA256SUMS-windows-installer.txt").write_text(
         "".join(f"{item['sha256']}  {item['file']}\n" for item in results), encoding="ascii", newline="\n")
     report = {"schema": "pados.installer.report.v1", "version": version, "built_at": now, "source": _commit(), "signed": False,
+              "packages": package_digests(packages),
               "digests": {**digests, "files": sha256_file(work / "stage" / file_list.NAME)}, "digest_chain": chain, "components": {name: pinned()[name] for name in BUNDLED}, "files": results}
     (out / "installer-report.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
     shutil.rmtree(work)

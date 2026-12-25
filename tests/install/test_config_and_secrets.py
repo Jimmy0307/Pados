@@ -143,6 +143,14 @@ def test_a_rotation_that_was_killed_is_finished_by_the_next_start(home: Path, ki
     assert _fits(home)
 
 
+def test_a_damaged_token_file_does_not_stop_the_server(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(control_token.HASH_KEY, raising=False)
+    control_token.rotate(home)
+    (home / "config" / "control.token").write_bytes("token".encode("utf-16"))
+    _serve(home, monkeypatch)
+    assert _fits(home)
+
+
 def test_a_start_leaves_a_token_that_fits_and_one_that_others_keep(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(control_token.HASH_KEY, raising=False)
     control_token.rotate(home)

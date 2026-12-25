@@ -162,6 +162,7 @@ class Run:
         self.browser = Browser()
         self.setups: dict[str, Path] = {}
         self.hosted: bool = options.hosted
+        self.built: dict[str, Any] = {}
         self.given = (options.setup and options.setup.resolve(), options.zip and options.zip.resolve())
         self.others: Path | None = options.variants and options.variants.resolve()
         self.portable = Path()
@@ -236,9 +237,9 @@ class Run:
     def write_evidence(self, result: str) -> None:
         document = {"schema": "pados.installer.acceptance.v1", "result": result,
                     "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "windows": sys.getwindowsversion().build,
-                    "source": build_installer._commit(), "began_at": about_run.began(),
+                    "source": self.built.get("source"), "tested_from": build_installer._commit(), "began_at": about_run.began(),
                     "folders": {"program": about_run.folder(self.program), "data": about_run.folder(self.home)},
-                    "packages": {path.name: build_installer.sha256_file(path) for path in sorted(self.packages.glob("*.tgz"))},
+                    "packages": self.built.get("packages"),
                     "steps": self.steps,
                     "error_windows_of_other_programs": [popup.caption for popup in self.guard.of_others],
                     "outside": self.outside}
@@ -257,8 +258,17 @@ class Run:
             made = build_installer.build(self.packages, self.work / "setup-current")
             setup, portable = (self.work / "setup-current" / made["files"][index]["file"] for index in (0, 1))
         self.setups["current"], self.portable = setup, portable
+        self.built = self.report_of(setup, portable)
         return {"setup": {"file": setup.name, "bytes": setup.stat().st_size, "sha256": build_installer.sha256_file(setup)},
                 "zip": {"file": portable.name, "bytes": portable.stat().st_size, "sha256": build_installer.sha256_file(portable)}}
+
+    def report_of(self, setup: Path, portable: Path) -> dict[str, Any]:
+        """What the build wrote beside the setup. The evidence names the commit and the packages from there, never those of this checkout."""
+        report: dict[str, Any] = json.loads((setup.parent / "installer-report.json").read_text(encoding="utf-8"))
+        made = {item["file"]: item["sha256"] for item in report["files"]}
+        check(all(made.get(path.name) == build_installer.sha256_file(path) for path in (setup, portable)), "the report is that of this setup and ZIP")
+        check(report["packages"] == build_installer.package_digests(self.packages), "the setup was made of these packages")
+        return report
 
     def refuse_foreign_folder(self) -> dict[str, Any]:
         self.program.mkdir(parents=True)
@@ -398,7 +408,8 @@ class Run:
         check((self.home / "data" / "postgres").is_dir() and self._entries() == entries, "the data is kept, and its keys")
         shutil.rmtree(self.program, ignore_errors=True)
         check(self.install("current", "/AUTOSTART=yes", f"/HOME={self.home}", f"/D={self.program}") == 0, "it is installed again")
-        check((STARTUP / "Startup" / f"{self.app_id}.lnk").exists(), "it starts at sign-in when that is chosen")
+        opens = start_menu.words_of(STARTUP / "Startup" / f"{self.app_id}.lnk")
+        check(opens == ("PADOS.exe", "start --quiet"), f"it starts at sign-in when that is chosen: {opens}")
         check(self.desktop("start")["status"] == "RUNNING", "the start at sign-in works")
         self.browser.follow(self.open()["address"])
         check(len(self.browser.projects()) == 3, "the data is used again")

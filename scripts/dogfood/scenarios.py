@@ -94,6 +94,9 @@ _WITHOUT_POSTGRES = {"gateway"}
 Results = Mapping[str, Mapping[str, str]]  # flow -> step -> PASS, FAILED or NOT_RUN
 
 
+ORIGIN = "program_under_test_is_the_installed_one"
+
+
 def results_of(document: Mapping[str, Any]) -> dict[str, str]:
     """The steps of one result file. A name that comes twice has passed only when it passed each time."""
     found: dict[str, str] = {}
@@ -162,6 +165,8 @@ def setup_results(path: Path | None, commit: str, packages: Mapping[str, str]) -
         return {}, {**about, "used": False, "reason": "OTHER_COMMIT"}
     if document.get("packages") != dict(packages):
         return {}, {**about, "used": False, "reason": "OTHER_PACKAGES"}
+    if document.get("result") != "PASSED":  # also when only a step failed that the table does not name
+        return dict.fromkeys(results_of(document), FAILED), {**about, "used": True, "reason": "ACCEPTANCE_FAILED"}
     return results_of(document), {**about, "used": True}
 
 
@@ -303,7 +308,7 @@ class Scenarios:
         self.results[name] = results_of(document)
         after = self.installed_files()
         changed = sorted(key for key in self.program.keys() | after.keys() if self.program.get(key) != after.get(key))
-        if changed:  # nothing that this flow showed counts any more
+        if changed or self.results[name].get(ORIGIN) == FAILED:  # nothing that this flow showed counts any more
             self.results[name] = dict.fromkeys(self.results[name], FAILED)
         failed = [step for step, state in self.results[name].items() if state == FAILED]
         return {"state": PASS if code == 0 and not changed and files else FAILED, "exit": code, "seconds": seconds,

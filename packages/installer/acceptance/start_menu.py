@@ -4,6 +4,8 @@ Windows, and "Stop". And setup and uninstaller while PADOS is at work. ``run`` i
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import sys
 from contextlib import AbstractContextManager
 from pathlib import Path
@@ -28,6 +30,21 @@ pathlib.Path(sys.argv[1]).write_text(json.dumps(answer), encoding="utf-8")
 """
 
 
+# Shell.Application reads a name in every language; WScript.Shell only one in the language of Windows.
+WORDS = ("$file = Get-Item -LiteralPath $env:ENTRY; $link = (New-Object -ComObject Shell.Application).NameSpace($file.DirectoryName)"
+         ".ParseName($file.Name).GetLink; ConvertTo-Json -Compress @([IO.Path]::GetFileName($link.Path), $link.Arguments)")
+
+
+def words_of(entry: Path) -> tuple[str, str]:
+    """The program that a shortcut opens, and the words that it gives it."""
+    shell = WINDOWS / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    said = subprocess.run([str(shell), "-NoProfile", "-Command", WORDS], env={**os.environ, "ENTRY": str(entry)}, capture_output=True, text=True,
+                          check=False, timeout=120)
+    check(said.returncode == 0 and said.stdout.strip(), f"the shortcut {entry.name} can be read: {said.stderr[-300:]}")
+    program, words = json.loads(said.stdout)
+    return str(program), str(words)
+
+
 def _click(run: Any, entry: Path) -> dict[str, Any]:
     """Windows opens the shortcut itself, with the program and the words that the setup wrote into it."""
     script, seen = run.work / "browser.py", run.work / "browser.json"
@@ -46,6 +63,9 @@ def of_a_sound_program(run: Any, menu: Path) -> dict[str, Any]:
     def said(*words: str) -> int:
         return int(run.call([str(run.program / "PADOS.exe"), *words], 1800).returncode)
 
+    entries = sorted(words_of(entry) for entry in menu.glob("*.lnk"))
+    check(entries == [("PADOS Terminal.cmd", ""), ("PADOS.exe", "open"), ("PADOS.exe", "status"), ("PADOS.exe", "stop"), ("uninstall.exe", "")],
+          f"each entry of the Start menu opens its own part of PADOS: {entries}")
     projects = run.browser.projects()
     check(said("stop", "--quiet") == 0 and run.desktop("status")["status"] == "STOPPED", "PADOS.exe stops it")
     check(said("start", "--quiet") == 0 and run.desktop("status")["status"] == "RUNNING", "the entry for the start of Windows starts it")
@@ -59,6 +79,7 @@ def _refused(run: Any, held: AbstractContextManager[None], text: str) -> None:
     with held:
         check(run.install("current") == REFUSED, f"the setup refuses during {text}")
         check(run.uninstall() == REFUSED and run.registered(), f"the uninstaller refuses during {text}")
+    check(run.desktop("status")["status"] == "RUNNING", f"PADOS was left running during {text}")
     run.browser.follow(run.open()["address"])
 
 

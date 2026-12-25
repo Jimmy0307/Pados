@@ -39,7 +39,7 @@ def read(home: Path) -> str | None:
     """The file of an existing installation comes first: its owner may have scripts that read it."""
     try:
         value = (home / "config" / CONTROL_TOKEN_FILE).read_text(encoding="utf-8").strip()
-    except OSError:
+    except (OSError, ValueError):  # none, or damaged: then no program can use it either
         value = ""
     return value or stored(home)
 
@@ -57,8 +57,9 @@ def _write_file(home: Path, token: str) -> None:
 
 def heal(home: Path) -> bool:
     """Before the server starts. A rotation that was killed leaves a token that does not fit the hash in the configuration: the server
-    would refuse the launcher and ``pados`` for good. True: there is a new token now. Nothing happens when the owner keeps the token
-    elsewhere, or gives the hash in the environment."""
+    would refuse the launcher and ``pados`` for good. True: there is a new token now. Nothing happens when PADOS has no token itself,
+    because the owner keeps it elsewhere, or when the hash is in the environment. A hash that the owner wrote into the configuration
+    while PADOS still has its token looks like a killed rotation, and is replaced."""
     expected = read_config(config_file(home)).get(HASH_KEY, "").strip().upper()
     if not expected or os.environ.get(HASH_KEY, "").strip():
         return False

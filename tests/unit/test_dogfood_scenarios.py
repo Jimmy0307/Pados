@@ -73,6 +73,27 @@ def test_the_evidence_of_the_setup_counts_only_for_the_same_build(tmp_path: Path
     assert (found, about["used"], about["reason"]) == ({}, False, reason)
 
 
+@pytest.mark.parametrize("result", ["FAILED", "NOT_FINISHED", None])
+def test_no_step_of_a_setup_acceptance_that_failed_counts(tmp_path: Path, result: str | None) -> None:
+    path = tmp_path / "evidence.json"
+    path.write_text(json.dumps({"source": {"commit": COMMIT, "dirty": False}, "packages": PACKAGES, "result": result, "steps": [
+        {"step": "restart", "result": "PASSED"}, {"step": "portable ZIP", "result": "FAILED"}]}), encoding="utf-8")
+    found, about = scenarios.setup_results(path, COMMIT, PACKAGES)
+    assert found == {"restart": "FAILED", "portable ZIP": "FAILED"} and about["reason"] == "ACCEPTANCE_FAILED"
+
+
+def test_nothing_counts_of_a_flow_that_ran_another_program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    world = object.__new__(scenarios.Scenarios)
+    world.out, world.results, world.program = tmp_path, {}, {}
+    monkeypatch.setattr(scenarios.Scenarios, "installed_files", lambda _self: {})
+    folder = tmp_path / "flows" / "map"
+    folder.mkdir(parents=True)
+    (folder / "X_RESULT.json").write_text(json.dumps({"steps": [
+        {"step": scenarios.ORIGIN, "status": "FAIL"}, {"step": "one", "status": "PASS"}]}), encoding="utf-8")
+    assert world.judge("map", scenarios.FLOWS["map"], 1, 1)["state"] == "FAILED"
+    assert world.results["map"]["one"] == "FAILED"
+
+
 def test_a_package_that_is_not_the_one_of_its_checksum_is_refused(tmp_path: Path) -> None:
     for name in ("cli", f"runtime-{scenarios.continuous.identity_platform()}"):
         file = tmp_path / f"pados-ai-{name}-0.1.0.tgz"
