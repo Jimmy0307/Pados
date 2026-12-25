@@ -4,6 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { PadosError } = require('../errors');
+const { addressChange, addressChangeText } = require('../address-notice');
 const { removeTree } = require('../files');
 const { layout } = require('../home');
 const { stopDatabase, startDatabase, withDatabase } = require('../database');
@@ -113,7 +114,9 @@ async function start(ctx) {
     'Stop with: pados down']);
 }
 
-const portInUse = ({ host, port }) => new PadosError('PORT_IN_USE', { cause: `Port ${port} on ${host} is already in use.` });
+// A port in the environment is stronger than the settings, so the usual advice (another port in the settings) would not help.
+const portInUse = ({ host, port }, env) => new PadosError('PORT_IN_USE', { cause: `Port ${port} on ${host} is already in use.`,
+  ...(env.PADOS_API_PORT ? { action: 'end the other program, or change the environment variable PADOS_API_PORT, which names this port' } : {}) });
 
 // Between the look at the port and the moment when the server takes it there are seconds: another PADOS that starts now can be first.
 async function portWasTaken(endpoint, said) {
@@ -126,7 +129,7 @@ async function startChecked(ctx, runtime, endpoint) {
   if (check.ok === false) throw new PadosError(check.code === 'CONFIG_MISSING' ? 'NOT_INITIALIZED' : 'CONFIG_INVALID', { details: check });
   const blocker = laneBlocker(check);
   if (blocker) throw blocker;
-  if (!(await services.portIsFree(endpoint.host, endpoint.port))) throw portInUse(endpoint);
+  if (!(await services.portIsFree(endpoint.host, endpoint.port))) throw portInUse(endpoint, ctx.env);
   const state = services.startApi(ctx.home, runtime, endpoint, ctx.env);
   const timeoutMs = Number(ctx.flags.timeout || 90) * 1000;
   const waited = await services.waitHealthy(state, { timeoutMs });
@@ -134,7 +137,7 @@ async function startChecked(ctx, runtime, endpoint) {
     const stderr = fs.existsSync(state.logs.stderr) ? tail(fs.readFileSync(state.logs.stderr, 'utf8')) : '';
     if (!waited.exited) await services.stopApi(ctx.home).catch(() => undefined);
     services.clearState(ctx.home);
-    if (waited.exited && await portWasTaken(endpoint, stderr)) throw portInUse(endpoint);
+    if (waited.exited && await portWasTaken(endpoint, stderr)) throw portInUse(endpoint, ctx.env);
     throw new PadosError(waited.exited ? 'START_FAILED' : 'HEALTH_TIMEOUT', { details: { log: state.logs.stderr, stderr_tail: stderr } });
   }
   return state;
@@ -182,6 +185,8 @@ async function status(ctx) {
   const state = services.readState(ctx.home);
   const owned = state ? services.isOwned(state) : false;
   const result = { home: ctx.home, initialized: fs.existsSync(layout(ctx.home).configFile), running: owned };
+  const moved = result.initialized ? addressChange(ctx.home, effectiveEndpoint(ctx.home, ctx.env).port) : null;
+  if (moved) result.port_changed = moved;
   if (state) {
     result.pid = state.pid;
     result.endpoint = state.endpoint;
@@ -204,6 +209,7 @@ async function status(ctx) {
     write(`Health: ${result.health ? result.health.status : 'unreachable'}; database: ${db}; readiness: ${readiness}`);
     write(`UI: ${result.ui}`);
   }
+  if (moved && !ctx.json) write(addressChangeText(moved));
   return owned ? 0 : 3;
 }
 

@@ -19,6 +19,9 @@ TEXTS: Mapping[str, tuple[str, str]] = {
         "現在轉換嗎？選「否」則不會啟動 PADOS。"),
     "RUNNING": ("PADOS is running.\n\nAddress: {address}\nVersion: {version}\nData: {home}",
                 "PADOS 正在執行。\n\n網址：{address}\n版本：{version}\n資料：{home}"),
+    "PORT_CHANGED": ("The address is new: PADOS uses port {to} and not {from}, because another program had that port. Renew your bookmarks; the "
+                     "old address can lead to another program.",
+                     "網址已變更：連接埠 {from} 被其他程式占用，PADOS 改用 {to}。請更新書籤，舊網址可能會連到其他程式。"),
     "STOPPED": ("PADOS is stopped.", "PADOS 已停止。"),
     "NOT_SET_UP": ("PADOS has not been started yet. Choose PADOS in the Start menu.", "PADOS 還沒有啟動過。請在開始功能表選擇 PADOS。"),
     "BUSY": ("PADOS is busy, for example with an update, a backup or a command in a terminal. It was not interrupted.\n\n"
@@ -54,7 +57,9 @@ def ask(key: str) -> bool:
 def show(result: Mapping[str, Any]) -> None:
     text = TEXTS[_BY_CODE.get(str(result.get("code")), str(result["status"]))][_language()]
     values = {name: result.get(name) or "-" for name in ("address", "version", "home", "code")}
-    _box(text.format(**values), _INFORMATION)
+    moved = result.get("port_changed")
+    more = "\n\n" + TEXTS["PORT_CHANGED"][_language()].format_map(moved) if moved else ""
+    _box(text.format(**values) + more, _INFORMATION)
 
 
 PAGE = """<!doctype html>
@@ -76,6 +81,9 @@ const texts = {
     "先前的更新被中斷。PADOS 已用更新前的備份還原您的資料。"],
   postponed: ["PADOS is running with the version you had before. The update is offered again at the next start.",
     "PADOS 以原來的版本執行。下次啟動時會再詢問是否更新。"],
+  moved: ["PADOS has a new address, because another program uses the port it had. Renew your bookmarks: the old address can lead to another program. New port: ",
+    "PADOS 的網址已變更，因為原來的連接埠被其他程式占用。請更新書籤，舊網址可能會連到其他程式。新的連接埠："],
+  before: [". Before: ", "。原來是："],
   go: ["Continue", "繼續"],
   failed: ["PADOS could not start. Code: ", "PADOS 無法啟動。代碼："],
   DATABASE_MISSING: ["PADOS does not find its database, and it does not make a new one, because then your data would seem to be gone. The data folder and the backups in it were left as they are. Restore a backup, or see DATABASE_MISSING in the troubleshooting guide.",
@@ -84,6 +92,8 @@ const texts = {
     "PADOS 曾經以系統管理員身分執行，當時建立的資料夾您的帳號無法開啟。內容都沒有更動。修復方法：以系統管理員身分啟動 PADOS 一次。在開始功能表的 PADOS 上按右鍵，選擇「以系統管理員身分執行」，或在以系統管理員身分開啟的終端機執行「pados up」。接著重新啟動 Windows，再以一般方式啟動 PADOS。"],
   HOME_NOT_EMPTY: ["The folder for the data already has files that PADOS did not make. Nothing in it was changed. Install PADOS again with an empty or a new data folder.",
     "資料要使用的資料夾裡已有不是 PADOS 建立的檔案，內容都沒有更動。請重新安裝 PADOS，並選擇空的或新的資料夾。"],
+  PORT_IN_USE: ["Another program uses the port of PADOS, and PADOS may not choose another one: the environment variable PADOS_API_PORT names it, or other computers know the address (remote configuration). End the other program, or change the port there.",
+    "其他程式占用了 PADOS 的連接埠，而 PADOS 不能自行更換：這個連接埠由環境變數 PADOS_API_PORT 指定，或其他電腦已使用這個網址（遠端設定）。請結束那個程式，或在該處更改連接埠。"],
   PADOS_BUSY: ["Another PADOS command is at work. Wait until it has finished, then choose PADOS again.", "另一個 PADOS 指令正在執行。請等它完成後再選擇 PADOS。"],
   UPDATE_NOT_UNDONE: ["An update was interrupted, and your data could not be put back yet. The backup from before the update is kept. Choose PADOS again; if this stays, see UPDATE_NOT_UNDONE in the troubleshooting guide.",
     "更新被中斷，而且還無法還原您的資料。更新前的備份仍然保留。請再選擇一次 PADOS；如果問題仍在，請參考疑難排解文件的 UPDATE_NOT_UNDONE。"],
@@ -100,9 +110,12 @@ async function look() {
   try { now = await (await fetch(location.pathname + "/state", {cache: "no-store"})).json(); misses = 0; }
   catch { misses += 1; if (misses > 5) { text.textContent = say("lost"); return; } setTimeout(look, 1000); return; }
   if (now.state === "READY") {
-    if (!now.problem) { text.textContent = say("ready"); location.replace(now.address); return; }
+    if (!now.problem && !now.moved) { text.textContent = say("ready"); location.replace(now.address); return; }
+    const moved = now.moved ? say("moved") + now.moved.to + say("before") + now.moved.from : "";
+    const link = document.createElement("a"); link.href = now.address; link.textContent = say("go");
+    if (!now.problem) { text.textContent = moved; more.replaceChildren(link); return; }
     text.textContent = now.problem === "UPDATE_POSTPONED" ? say("postponed") : now.problem === "UPDATE_INTERRUPTED" ? say("interrupted") : say("problem") + now.problem;
-    const link = document.createElement("a"); link.href = now.address; link.textContent = say("go"); more.replaceChildren(link); return;
+    more.replaceChildren(...(moved ? [moved, document.createElement("br")] : []), link); return;
   }
   if (now.state === "FAILED") {
     text.textContent = say("failed") + now.code + (now.detail ? " (" + now.detail + ")" : "");

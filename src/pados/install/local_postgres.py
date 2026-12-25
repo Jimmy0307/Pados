@@ -317,7 +317,8 @@ class Cluster:
                 self._start(directory, port)
                 return port
             except PostgresError:
-                if attempt == _PORT_TRIES - 1 or not self._port_was_taken(port, said_before):
+                # Our own server that still repairs its data has the port itself: another start would only hide why it takes so long.
+                if attempt == _PORT_TRIES - 1 or self.process(directory) or not self._port_was_taken(port, said_before):
                     raise
         raise PostgresError("NO_FREE_PORT")
 
@@ -346,12 +347,12 @@ class Cluster:
             return ""
         return re.sub(r"SCRAM-SHA-256\S*", "SCRAM-SHA-256 (not shown)", text).strip()
 
-    def process(self) -> tuple[int, int] | None:
-        """(process id, port) of our running server. A process id that Windows gave to another program is not ours."""
+    def process(self, directory: Path | None = None) -> tuple[int, int] | None:
+        """(process id, port) of our running server, or of the one that is being made in ``directory``. A process id that Windows gave to another program is not ours."""
         import psutil  # type: ignore[import-untyped]
 
         try:
-            lines = (self.data / "postmaster.pid").read_text(encoding="utf-8", errors="replace").splitlines()
+            lines = ((directory or self.data) / "postmaster.pid").read_text(encoding="utf-8", errors="replace").splitlines()
             pid, started, port = int(lines[0]), int(lines[2]), int(lines[3])
             process = psutil.Process(pid)
             name, created = process.name().casefold(), process.create_time()

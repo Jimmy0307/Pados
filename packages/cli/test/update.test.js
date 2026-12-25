@@ -24,6 +24,8 @@ runtimeModule.runPython = (runtime, home, args) => {
   const list = answers[name] || answers[args[0]];
   return { json: list.length > 1 ? list.shift() : list[0] };
 };
+const said = [];
+require('../lib/output').write = (text) => { said.push(text); };
 const lifecycle = require('../lib/commands/lifecycle'); // it loads what takes runPython once
 lifecycle.startChecked = async () => {
   calls.push('start');
@@ -128,4 +130,27 @@ test('rollback with the backup needs a clear yes, then takes the databases back 
   assert.equal(calls[0], 'update-data undo');
   assert.equal(current().version, '0.0.1');
   assert.equal(current().refused.length, 1); // the launcher does not put the refused version back
+});
+
+// What `run` printed.
+async function printed(run) {
+  said.length = 0;
+  await run();
+  return said.join('\n');
+}
+
+test('a port that is taken during the trial start says nothing about the new version', async () => {
+  const { run, current, home, offered } = installation('0.0.1');
+  answers = { ...answers, 'migrate --check': [PENDING], start: new PadosError('PORT_IN_USE') };
+  const result = JSON.parse(await printed(() => run({ migrate: true })));
+  assert.deepEqual([result.status, result.trial], ['UPDATED', 'NOT_TRIED_PORT_IN_USE']);
+  assert.equal(calls.includes('update-data undo'), false);
+  assert.equal(current().version, VERSION);
+  assert.deepEqual([current().refused, current().pending], [[], undefined]);
+  // The same while only the databases of the current version are migrated, and in words.
+  const text = await printed(() => update.run({ home, flags: { migrate: true }, json: false, interactive: false,
+    env: { PADOS_RUNTIME_PACKAGE_DIR: offered.dir } }));
+  assert.match(text, /were migrated/);
+  assert.match(text, /not started for a test, because another program uses port 8088/);
+  assert.equal(calls.includes('update-data undo'), false);
 });

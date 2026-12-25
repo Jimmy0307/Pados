@@ -351,6 +351,41 @@ def test_a_program_that_ends_without_a_word_is_named_with_its_code(tmp_path: Pat
     assert "initdb ended with 0xC0000022" in postgres_cli.message(failure.value)
 
 
+@pytest.mark.parametrize("slow", ["pg_ctl", "pg_isready"])
+def test_our_own_server_that_still_repairs_its_data_is_no_other_program(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, slow: str) -> None:
+    """pg_ctl or pg_isready runs into its time while the server has the port already."""
+    class Any18(Component):
+        major = "18"  # type: ignore[assignment]
+
+    started: list[list[str]] = []
+    listening: list[socket.socket] = []
+
+    def run(cluster: Cluster, name: str, arguments: list[str], *, given: str = "", log: Path | None = None) -> int:
+        if name == "pg_ctl":
+            started.append(arguments)
+            port = int(arguments[-1].removeprefix("-p "))
+            if not listening:
+                listening.append(socket.create_server(("127.0.0.1", port)))
+                created = int(psutil.Process().create_time())
+                (cluster.data / "postmaster.pid").write_text(f"{os.getpid()}\nx\n{created}\n{port}\n", encoding="ascii")
+        if name == slow:
+            raise PostgresError("POSTGRES_TIMEOUT", slow)
+        return 0
+
+    cluster = Cluster(tmp_path, Any18(tmp_path))
+    cluster.data.mkdir(parents=True)
+    (cluster.data / "PG_VERSION").write_text("18", encoding="ascii")
+    monkeypatch.setattr(Cluster, "_run", run)
+    monkeypatch.setattr(psutil.Process, "name", lambda _: "postgres.exe")
+    try:
+        with pytest.raises(PostgresError, match="POSTGRES_TIMEOUT") as failure:
+            cluster.start(0)
+    finally:
+        for server in listening:
+            server.close()
+    assert failure.value.detail == slow and len(started) == 1
+
+
 @needs_component
 def test_every_database_is_utf8_with_vectors_wherever_the_programs_lie(made: tuple[Cluster, InstallationSecrets]) -> None:
     cluster, store = made
