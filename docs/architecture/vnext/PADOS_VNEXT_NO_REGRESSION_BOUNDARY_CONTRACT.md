@@ -1,5 +1,7 @@
 # PADOS vNext No-regression Boundary Contract
 
+> **Historical:** a proposal of July 2026, kept as it was. The present: `ARCHITECTURE.md`.
+
 Status: `PROPOSED`. This governs future implementation phases.
 
 ## Protected behavior

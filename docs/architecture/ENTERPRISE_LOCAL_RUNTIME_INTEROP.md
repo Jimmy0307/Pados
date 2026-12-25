@@ -1,5 +1,7 @@
 # Enterprise Local Runtime Interop (Enterprise Local Runtime Adapter pattern)
 
+> No page, command or work of the product calls this adapter today ([UNREACHED_MODULES.md](UNREACHED_MODULES.md)).
+
 Status: **SPECIFICATION + REFERENCE ADAPTER**. The generic adapter is
 `pados.local_intelligence.runtime_evidence`. PADOS has been informed by and validated against real-world
 enterprise local-AI and structured problem-solving deployments. This page is generic. It names no vendor,

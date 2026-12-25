@@ -1,21 +1,39 @@
 # Connectivity Closure V1
 
-This phase closes items 2, 3 and 4 of the Intermittent Connectivity V1 remaining blockers: the background
-probe, the provider connectivity requirement, and durable notification delivery. It also defines the
-connectivity data lifecycle. The rule from V1 still holds: **PADOS AUTHORITY MUST NOT DEPEND ON WAN
+How PADOS notices that the network is away, and what depends on it. Compared with the code on 2026-12-25. The rule of
+[Intermittent Connectivity V1](INTERMITTENT_CONNECTIVITY_V1.md) holds: **PADOS AUTHORITY MUST NOT DEPEND ON WAN
 AVAILABILITY.** Everything below is an operational transport projection. It has `semantic_authority=NONE`
 and `affects_job_state=false`.
 
 | Item | Status |
 | --- | --- |
-| `CONNECTIVITY_BACKGROUND_PROBE` | implemented, opt-in (`background_probe.enabled`) |
-| `PROVIDER_CONNECTIVITY_REQUIREMENT` | `ENFORCED` when `PADOS_CONNECTIVITY_CONFIG` is set |
-| `DURABLE_NOTIFICATION_DELIVERY` | implemented (`DurableNotificationOutbox`) |
-| `PHONE_HOTSPOT_PHYSICAL_UAT`, `CELLULAR_REMOTE_ACCESS_UAT` | still `PENDING` (no hardware in CI) |
+| `CONNECTIVITY_BACKGROUND_PROBE` | implemented, off unless configured (`pados connectivity configure … --every SECONDS`) |
+| `PROVIDER_CONNECTIVITY_REQUIREMENT` | enforced for the **Product Loop only**, when a connectivity file is set. The Product Loop is off by default |
+| `DURABLE_NOTIFICATION_DELIVERY` | tested contract, **not in use**: nothing in the product creates the outbox and no push or e-mail sender exists |
+| `PHONE_HOTSPOT_PHYSICAL_UAT`, `CELLULAR_REMOTE_ACCESS_UAT` | still `PENDING` |
+
+## What this page does not cover
+
+The probe and the gate were written before second computers and the Remote console had their present form. They do not take part in these:
+
+| Connection | What handles a missing network |
+| --- | --- |
+| A second computer (device) | Its own check once a minute, a request id stored before sending, waiting, and fetching the one result later. A failed check of the WAN does not stop work on a device. TLS with the certificate pinned by the join code; a hand-written registration without a pinned certificate is named `NOT_PINNED`. See [ADD_A_SECOND_COMPUTER.md](../local-compute/ADD_A_SECOND_COMPUTER.md) and [NODE_PROTOCOL.md](../local-compute/NODE_PROTOCOL.md) |
+| AI Chat and model steps of goals | No check before the call. A call to a cloud model or a gateway without a network fails with the code of its connection |
+| The Remote console | It shows the state of the connection, asks again after a lost answer, and never repeats a write by itself. Notifications are a list computed when it is read (`src/pados/remote/notification_feed.py`, `external_delivery: NOT_AVAILABLE`). See [REMOTE_OPERATIONS_V1.md](REMOTE_OPERATIONS_V1.md) |
+
+The connectivity address `overlay_probe` is only a test of the way to another computer. It registers and authorizes nothing.
 
 ## Configuration
 
-Set `PADOS_CONNECTIVITY_CONFIG` to an operator-owned JSON file:
+```sh
+pados connectivity configure --wan IP:PORT [--overlay IP:PORT] [--every SECONDS]
+pados connectivity show
+```
+
+`configure` writes the file and contacts nothing. Without `--every` no background probe runs. An installation reads
+`connectivity.json` from its default place after a restart; a checkout needs `PADOS_CONNECTIVITY_CONFIG`. PADOS chooses no address
+itself: you name the one to test. The file can also be written by hand:
 
 ```json
 {
@@ -31,7 +49,7 @@ Set `PADOS_CONNECTIVITY_CONFIG` to an operator-owned JSON file:
 }
 ```
 
-If the file is unset, PADOS runs normally: no thread starts, nothing is probed, and doctor, Mission Control
+Without a file PADOS runs normally: no thread starts, nothing is probed, and doctor, Mission Control
 and `/remote/v1/connectivity` return the same `CONNECTIVITY_NOT_CONFIGURED` result as before.
 `history_path` defaults to `<snapshot stem>-history.json` next to the snapshot.
 
@@ -65,7 +83,7 @@ and `/remote/v1/connectivity` return the same `CONNECTIVITY_NOT_CONFIGURED` resu
   * `pados doctor` (`probe_source=BACKGROUND_PROBE`);
   * Mission Control (`connectivity_visibility`);
   * `/remote/v1/connectivity` and `/remote/v1/home-base` (`connectivity_reader`);
-  * the provider gate (`ConfiguredWan`).
+  * the provider gate of the Product Loop (`ConfiguredWan`).
 * Every view (doctor, Mission Control, `/remote/v1/connectivity`) carries `observation_age_seconds`,
   `stale`, `probe_mode` and `probe_thread` (health, or `null` when there is no thread).
   * If the shared view is stale, doctor refreshes it once (`BACKGROUND_PROBE_REFRESHED`).
@@ -97,6 +115,9 @@ and `/remote/v1/connectivity` return the same `CONNECTIVITY_NOT_CONFIGURED` resu
     the IP. Nothing is probed.
 
 ## B. Provider connectivity requirement (`pados.connectivity.requirements`, `maker`, `provider_gate`)
+
+This gate stands before the maker of the Product Loop and before nothing else (`gate_product_loop_maker`, called only in
+`src/pados/product_loop/routes.py`). With `PADOS_PRODUCT_LOOP_PROVIDER=COMPUTE_NODE` the maker is a device.
 
 * `NetworkRequirement` is one of `LOCAL_ONLY`, `PRIVATE_NETWORK`, `WAN_REQUIRED` or `NETWORK_OPTIONAL`.
 * The requirement is derived from metadata, never from provider names. Sources are checked in this order:
@@ -130,7 +151,10 @@ and `/remote/v1/connectivity` return the same `CONNECTIVITY_NOT_CONFIGURED` resu
   * If the config is invalid, every dispatch is `BLOCKED` with `CONNECTIVITY_CONFIG_INVALID`.
   * If the config is unset, the maker is unchanged.
 
-## C. Durable notification delivery (`pados.remote.outbox`)
+## C. Durable notification delivery (`pados.remote.outbox`): a contract, not in use
+
+**Nothing starts this today.** It is kept, with its tests, for a later sender. The text below describes the tested module, not something
+that an installation does.
 
 * `DurableNotificationOutbox` is a PADOS-owned file, written atomically (temp file, fsync, replace) with
   mode 0600. Its path is `RemoteConfig.notification_outbox_path`. The optional
@@ -207,7 +231,7 @@ output contains a probe target IP.
 
 ## E. Security tests (`tests/connectivity/test_connectivity_security.py`)
 
-The probe cannot mutate semantic authority. This is checked statically (no imports of state_proof,
+The outbox tests check the module of section C. The probe cannot mutate semantic authority. This is checked statically (no imports of state_proof,
 product_loop.state, memory, remote service, approval or live code, the DB or sqlalchemy) and by
 behaviour (probe ticks leave versions, commits, receipts and work requests unchanged). The tests also
 show the following:

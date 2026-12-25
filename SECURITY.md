@@ -7,11 +7,15 @@ Do not report an exploitable issue in a public discussion. Use GitHub's private 
 ## Trust Boundaries
 
 - **Browser:** holds sign-in values in memory for the session, sends bounded intent, and reads projections. It has no provider credentials, scheduler authority, database access, or semantic commit path.
-- **Static host:** distributes UI files and is part of the trusted computing base for browser sign-in. A compromised allowed build can read the in-memory reusable actor proof, read data available to that actor, and issue intents. If the actor may approve, malicious JavaScript can submit an approval that Home Base cannot distinguish from the user's click. Home Base still applies project authorization, candidate/scope binding, audit, and the existing CAS path; those controls do not prove genuine user presence.
+- **Static host:** distributes UI files and is part of the trusted computing base for browser sign-in. A compromised allowed build can read the in-memory reusable actor proof, read data available to that actor, and issue intents. It cannot approve or reject by itself: every decision needs a fresh signature of the user's security key. It could show a different text while the user signs. Home Base applies project authorization, candidate/scope binding, audit, and the existing CAS path.
 - **Home Base:** authenticates remote actors, checks project access, reconstructs context from PADOS-owned stores, and routes actions through existing policy, scheduler, receipts, audit, and CAS paths.
+- **Second computers:** run one governed call for a project that has a rule for them. PADOS speaks to them by TLS with the certificate that the join code names; a registration written by hand without one is named `NOT_PINNED`.
 - **Workers and providers:** return untrusted output. They cannot grant themselves authorization or mark their output semantically accepted.
 - **Work Graph and UI projections:** are rebuildable views, not writable authority.
 - **GitHub Actions:** build and test on ephemeral hosted runners. They receive no production authority database, Home Base shell, provider access, or persistent Home Base runner.
+
+What is protected, by what, and what is still open: [threat model](docs/security/THREAT_MODEL_V1.md) and
+[controls](docs/security/SECURITY_CONTROLS_MATRIX.md).
 
 ## Remote and PWA Controls
 

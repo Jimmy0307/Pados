@@ -1,11 +1,13 @@
 # PADOS Web Control Center Runbook
 
+For a source checkout. An installed PADOS serves its own pages: `pados up`, see `docs/operations/OPERATIONS_GUIDE.md`.
+
 ## Prerequisites
 
 - Windows PowerShell
 - `<PADOS_ROOT>\.venv\Scripts\python.exe`
 - Node.js and npm
-- PostgreSQL available through the existing local PADOS settings
+- PostgreSQL with pgvector available through the existing local PADOS settings
 
 ## First-time frontend setup
 
@@ -32,10 +34,8 @@ Use `-NoBrowser` for automation. Override ports with `-BackendPort` and `-Fronte
 - Existing API health: `/health`
 - Web API health: `/api/health`
 
-The local console (`/operator.html`) starts in Corpus Operator. Use the `Control Center` surface switch
-to open the read-only Dashboard, Projects, Memory, Database, Runs & Events, and
-System views. Corpus authorization and ingest remain available only in Corpus
-Operator.
+The local console (`/operator.html`) is the Control Center. It opens on Today; Corpus Operator, Database, Runs and System are in the
+folded group **Advanced**. Pages that change something need the control token or a paired browser.
 
 ## Startup readiness
 

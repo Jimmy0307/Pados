@@ -1,5 +1,8 @@
 # PADOS Runtime Contract
 
+> **Historical:** the contract of 2026-07-10 for a source checkout. The capability rule still holds; the commands changed. Backup and
+> restore are `pados backup` and `pados restore` (`docs/operations/BACKUP_RESTORE.md`), and a restore writes new databases and drops none.
+
 Date: 2026-07-10
 
 ## Canonical Contract

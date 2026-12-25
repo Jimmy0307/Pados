@@ -10,9 +10,9 @@ PADOS 0.1.0a2 is an **alpha** release. It is **not production-ready**.
 
 **What is not provided**
 
-- Internet-facing deployment, SSO or multi-user RBAC.
-- Hardened (asymmetric) node identity; transport encryption between PADOS and nodes.
+- Internet-facing deployment or multi-user RBAC. Single sign-on exists and was never tried with a real provider.
+- Hardened (asymmetric) node identity. Nodes added with a join code use TLS with a pinned certificate.
 - Stable API guarantees: most APIs are experimental in 0.x.
-- Apple Silicon/MLX validation; a production OCR engine.
+- Apple Silicon/MLX validation; an OCR engine of its own (Tesseract is used when it is installed; real scans are not validated).
 
 **Where to find details:** version and compatibility policy in docs/product/VERSIONING_POLICY.md and docs/product/COMPATIBILITY_POLICY.md; known limitations and residual risks in docs/security/THREAT_MODEL_V1.md.
