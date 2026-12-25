@@ -106,6 +106,59 @@ def test_a_key_store_that_fails_is_not_taken_for_none(home: Path, monkeypatch: p
     assert _text(home) == before and not (home / "config" / "control.token").exists()
 
 
+def _fits(home: Path) -> bool:
+    kept = control_token.read(home)
+    return kept is not None and envfile.read_config(home / "config" / "pados.env")[control_token.HASH_KEY] == token_hash(kept)
+
+
+def _serve(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """As ``pados up`` starts the server, up to the moment when it would listen."""
+    from pados.install import cli, serve
+
+    monkeypatch.setattr(serve, "run", lambda *_: None)
+    assert cli.main(["serve", "--instance-id", "x", "--home", str(home)]) == 0
+
+
+@pytest.mark.parametrize("killed_at", ["update_config", "unlink"])
+@pytest.mark.parametrize("old_file", [False, True])
+def test_a_rotation_that_was_killed_is_finished_by_the_next_start(home: Path, killed_at: str, old_file: bool,
+                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    control_token.rotate(home)
+    if old_file:
+        first = control_token.read(home)
+        (home / "config" / "control.token").write_text(f"{first}\n", encoding="utf-8")
+    monkeypatch.delenv(control_token.HASH_KEY, raising=False)
+
+    def killed(*_args: object, **_more: object) -> None:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as change:
+        if killed_at == "unlink":
+            change.setattr(Path, "unlink", killed)
+        else:
+            change.setattr(control_token, "update_config", killed)
+        with pytest.raises(KeyboardInterrupt):
+            control_token.rotate(home)
+    _serve(home, monkeypatch)
+    assert _fits(home)
+
+
+def test_a_start_leaves_a_token_that_fits_and_one_that_others_keep(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(control_token.HASH_KEY, raising=False)
+    control_token.rotate(home)
+    before = control_token.read(home), _text(home)
+    _serve(home, monkeypatch)
+    assert (control_token.read(home), _text(home)) == before
+    update_config(home, {control_token.HASH_KEY: "AB" * 32})
+    monkeypatch.setenv(control_token.HASH_KEY, "AB" * 32)  # the environment is stronger than the file, so the file is not the cause
+    assert control_token.heal(home) is False
+    InstallationSecrets(home).remove(key_store.CONTROL_TOKEN)
+    monkeypatch.delenv(control_token.HASH_KEY)
+    assert control_token.heal(home) is False and "AB" * 32 in _text(home), "the owner keeps the token elsewhere"
+    _no_store("KEY_STORE_NOT_AVAILABLE", monkeypatch)
+    assert control_token.heal(home) is False, "a start does not fail because of it"
+
+
 def test_the_password_of_an_own_server_is_stored_and_never_shown(home: Path) -> None:
     done = CliRunner().invoke(secret_app, ["set", "database", "--stdin"], input=f"{KEY}\n")
     assert done.exit_code == 0 and KEY not in done.output and envfile.OS_STORE_REF in done.output

@@ -23,6 +23,12 @@ Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
 - **Removed:** `scripts/backup.ps1` in docker mode. It wrote one unencrypted dump of one database. It now refuses and names
   `pados backup --encrypt` and what that needs; `scripts/smoke_test.ps1` refuses docker mode too. `scripts/restore.ps1` still reads such dumps.
 
+### Control token
+
+- **Fixed:** when PADOS was ended in the middle of `pados secret rotate control-token` (a crash, a power failure), the new token did not fit the
+  configuration, and PADOS refused its own launcher for good. The next start notices this and makes a new token. A token that you keep
+  elsewhere yourself, without one in PADOS, is not touched.
+
 ### The npm package on Windows
 
 - **Fixed:** `pados init` ended without a message when the data folder or the package lay below a name with letters outside ASCII, such as a
