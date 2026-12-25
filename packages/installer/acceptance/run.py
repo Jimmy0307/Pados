@@ -37,6 +37,7 @@ import build_installer  # noqa: E402
 import core_functions  # noqa: E402
 import damage_cases  # noqa: E402
 import hard_cases  # noqa: E402
+import held_files  # noqa: E402
 import limits_and_costs  # noqa: E402
 import loaded_modules  # noqa: E402
 import same_moment  # noqa: E402
@@ -171,11 +172,14 @@ class Run:
         self.outside: dict[str, dict[str, str]] = {}  # what the last step compares, before and after
         self.sizes: dict[str, int] = {}
         self.now = ""  # the step at work
+        self.held: list[dict[str, Any]] = []  # files that another program had open when the test changed them
+        self.scene: dict[str, Any] = {}  # of a failure, before anything is removed
 
     # ---- programs -------------------------------------------------------------------------------------------------
 
     def call(self, command: str | list[str], seconds: float, **more: str) -> subprocess.CompletedProcess[bytes]:
-        code, out, err = run_limited(command, seconds, cwd=self.root, env={**_clean_environment(), **more}, output=self.work / "output")
+        code, out, err = run_limited(command, seconds, cwd=self.root, env={**_clean_environment(), **more}, output=self.work / "output",
+                                     ended=self.guard.note_end)
         self.guard.check()
         return subprocess.CompletedProcess(command, code, out, err)
 
@@ -225,10 +229,20 @@ class Run:
         except BaseException as error:
             self.steps.append({"step": name, "result": "FAILED", "error": str(error).replace(str(self.work), "<work>")})
             sys.stdout.write("FAILED\n")
+            self.keep_scene()
             raise
         self.steps.append({"step": name, "result": "PASSED", "seconds": round(time.monotonic() - started, 1), "facts": facts})
         sys.stdout.write(f"passed ({self.steps[-1]['seconds']} s)\n")
         self.write_evidence("NOT_FINISHED")  # so that a run that is ended from outside leaves it, too
+
+    def keep_scene(self) -> None:
+        """It must never hide the failure itself."""
+        try:
+            self.scene = held_files.scene(self.app_id, [self.program / name for name in damage_cases.FILES])
+        except (OSError, ValueError) as error:
+            self.scene = {"not_kept": repr(error)}
+        with contextlib.suppress(OSError, ValueError, subprocess.SubprocessError):
+            self.write_evidence("NOT_FINISHED")
 
     def outside_unchanged(self) -> None:
         self.outside["after"] = machine_state()
@@ -240,7 +254,7 @@ class Run:
                     "source": self.built.get("source"), "tested_from": build_installer._commit(), "began_at": about_run.began(),
                     "folders": {"program": about_run.folder(self.program), "data": about_run.folder(self.home)},
                     "packages": self.built.get("packages"),
-                    "steps": self.steps,
+                    "steps": self.steps, "held_files": self.held, "at_the_failure": self.scene,
                     "error_windows_of_other_programs": [popup.caption for popup in self.guard.of_others],
                     "outside": self.outside}
         self.evidence.parent.mkdir(parents=True, exist_ok=True)

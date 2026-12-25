@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { removeTree } = require('../lib/files');
 const { treeDigest } = require('../lib/runtime');
 
 const BIN = path.resolve(__dirname, '..', 'bin', 'pados.js');
@@ -36,4 +37,26 @@ function runCli(args, env = {}) {
   return spawnSync(process.execPath, [BIN, ...args], { encoding: 'utf8', env: { ...base, ...env }, timeout: 120000 });
 }
 
-module.exports = { BIN, tempDir, fakeRuntimePackage, runCli };
+// A runtime package whose manifest names every file.
+const FILES = { 'python/python.exe': 'program', 'python/python312.dll': 'library '.repeat(400), 'app/src/pados/config.py': 'X = 1\n' };
+
+function makeRuntime(root, { each = true, version = '9.9.9' } = {}) {
+  const runtimeDir = path.join(root, 'package', 'runtime');
+  for (const [name, content] of Object.entries(FILES)) {
+    fs.mkdirSync(path.dirname(path.join(runtimeDir, name)), { recursive: true });
+    fs.writeFileSync(path.join(runtimeDir, name), content);
+  }
+  const digest = (name) => crypto.createHash('sha256').update(FILES[name]).digest('hex');
+  const files = { ...treeDigest(runtimeDir), ...(each ? { each: Object.fromEntries(Object.keys(FILES).sort().map((name) => [name, [FILES[name].length, digest(name)]])) } : {}) };
+  const manifest = { package_version: version, platform: `${process.platform}-${process.arch}`, python_executable: 'python/python.exe', files };
+  fs.writeFileSync(path.join(runtimeDir, 'app', 'runtime-manifest.json'), JSON.stringify(manifest));
+  return { runtimeDir, manifest, version };
+}
+
+function temporary(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pados-check-'));
+  t.after(() => removeTree(root));
+  return root;
+}
+
+module.exports = { BIN, tempDir, fakeRuntimePackage, runCli, makeRuntime, temporary };

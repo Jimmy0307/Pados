@@ -66,6 +66,11 @@ def check_interrupted_update(home: Path, database_report: dict[str, Any] | None)
         return _finding("interrupted_update", "WARNING", "UPDATE_INTERRUPTED",
                         "An update stopped while it copied a runtime. The version in use is not affected.",
                         "run pados update again, then delete the partial copies below PADOS_HOME/runtime", partial=partial)
+    earlier = sorted(path.name for path in (home / "runtime").glob("*.replaced-*"))
+    if earlier:
+        return _finding("interrupted_update", "PASS", "NO_INTERRUPTED_UPDATE",
+                        "No update stopped halfway. PADOS_HOME/runtime has earlier copies of the program from before a repair. PADOS does not "
+                        "use them and never deletes them; you may delete them by hand.", earlier_copies=earlier)
     return _finding("interrupted_update", "PASS", "NO_INTERRUPTED_UPDATE", "No update stopped halfway.")
 
 

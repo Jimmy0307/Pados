@@ -12,6 +12,7 @@ const { PadosError } = require('./errors');
 const { copyTree, removeTree } = require('./files');
 const { layout } = require('./home');
 const { CLI_ROOT, resolveRuntimePackage } = require('./platform');
+const { bringIn, takeBack } = require('./exchange');
 const { replaceFile } = require('./replace');
 const { damagedFile, sound } = require('./runtime-check');
 
@@ -117,13 +118,16 @@ function installRuntime(home, runtimePackage, directory = runtimePackage.version
   }
   if (process.platform !== 'win32') fs.chmodSync(path.join(staging, ...manifest.python_executable.split('/')), 0o755);
   fs.writeFileSync(path.join(staging, '.installed'), `${new Date().toISOString()}\n`);
-  if (fs.existsSync(finalDir)) {
-    // An incomplete or different copy of the same version: never delete it; move it aside for inspection.
-    replaceFile(finalDir, `${finalDir}.replaced-${Date.now()}`);
-  }
-  replaceFile(staging, finalDir);
+  bringIn(staging, finalDir, (dir) => isWhole(dir, manifest.files.digest));
   sound.add(finalDir);
   return { dir: finalDir, installed: true };
+}
+
+// Complete, of the build with this digest, and not damaged since.
+function isWhole(dir, expectedDigest) {
+  const manifest = readManifestOrNull(dir);
+  return Boolean(manifest && manifest.files) && (!expectedDigest || manifest.files.digest === expectedDigest)
+    && fs.existsSync(path.join(dir, '.installed')) && damagedFile(dir, manifest) === null;
 }
 
 // What a killed copy left. It has another name and no mark, so it is never used; but it is as large as the program.
@@ -161,8 +165,11 @@ function refuseLongPaths(finalDir, runtimeDir, platform = process.platform) {
 // No Python starts from a copy with a missing or changed file: Windows would answer a damaged library with an error, and the
 // person with nothing to do about it. When this command line brings the very same version, the copy is made again.
 function ensureSound(dir) {
-  if (sound.has(dir) || !fs.existsSync(dir)) return;
-  const damage = damagedFile(dir, readManifestOrNull(dir));
+  if (sound.has(dir)) return;
+  // PADOS was ended, or could not go back, while it exchanged the copy (exchange.js).
+  const missing = !fs.existsSync(dir) && !takeBack(dir, isWhole);
+  if (missing && !sameVersion(dir) && !takeBack(dir, isWhole, { anyCopy: true })) return;
+  const damage = !fs.existsSync(dir) ? { file: path.basename(dir), reason: 'the folder is missing' } : damagedFile(dir, readManifestOrNull(dir));
   if (!damage) {
     sound.add(dir);
     return;
@@ -176,7 +183,7 @@ function ensureSound(dir) {
     installRuntime(path.dirname(path.dirname(dir)), runtimePackage, path.basename(dir), { repair: true });
   } catch (error) {
     if (error instanceof PadosError) throw error;
-    throw refusal; // still in use, or the disk is full
+    throw refusal; // the disk is full
   }
   process.stderr.write(`PADOS repaired its program files (${damage.file}: ${damage.reason}).\n`);
 }

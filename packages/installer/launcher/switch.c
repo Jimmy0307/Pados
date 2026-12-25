@@ -19,6 +19,7 @@
 #define MOST 64
 #define TRIES 20
 #define PAUSE 500
+int tries = TRIES;
 #ifndef STEP
 #define STEP() ((void)0) /* a test puts a kill here */
 #endif
@@ -46,7 +47,7 @@ static BOOL there(const wchar_t *path) {
 
 /* A virus scanner can hold a file of the folder for a moment. */
 static BOOL rename_soon(const wchar_t *from, const wchar_t *to, DWORD more) {
-    for (int i = 0; i < TRIES; i++) {
+    for (int i = 0; i < tries; i++) {
         if (i) Sleep(PAUSE);
         if (MoveFileExW(from, to, MOVEFILE_WRITE_THROUGH | more)) {
             STEP();

@@ -48,6 +48,13 @@ def test_an_update_that_stopped_halfway(home: Path) -> None:
     assert (item["status"], item["code"]) == ("BLOCKED", "MIGRATION_INTERRUPTED") and "--migrate" in item["action"]
 
 
+def test_earlier_copies_of_the_program_are_named_and_are_no_problem(home: Path) -> None:
+    (home / "runtime" / "1.2.3.replaced-1798211562763-77").mkdir()
+    item = doctor_recovery.check_interrupted_update(home, None)
+    assert (item["status"], item["code"]) == ("PASS", "NO_INTERRUPTED_UPDATE")
+    assert "delete" in item["summary"] and item["details"]["earlier_copies"] == ["1.2.3.replaced-1798211562763-77"]
+
+
 def test_a_killed_restore_leaves_named_databases_and_readable_data(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(doctor_recovery, "_unfinished_databases", lambda _settings: ["pados_new"])
     script = Path(tempfile.gettempdir()) / "pados-restore-x1" / "restore.sql"

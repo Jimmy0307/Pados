@@ -357,6 +357,60 @@ another name; the data was used by a terminal with a `PADOS_HOME` that is no lon
 answer is 3 also for a second try after an uninstallation that a file in use had stopped, because PADOS cannot be asked any more then.
 "Several setups at the same moment" now looks at the answer. No complete acceptance has run with this change yet.
 
+## Defect 7: a program that reads the new copy
+
+The run of c3f3931 with Thai and Korean letters failed at 20:31 on 2026-12-25, at step 20 of 28: `[Errno 13] Permission denied` for
+`node.exe`. It was the first access of the test itself to this file in that step, before the file was damaged. The full run and the three runs
+at once of the same setup had passed that step. The run asked nobody who had the file open, and the installation was removed at its
+end, so **the holder at 20:31 is not known**.
+
+What was tried afterwards, with the same setup:
+
+| Test | Result |
+|---|---|
+| start, stop, then the five kinds of damage at `node.exe`; 150 rounds in a Thai and Korean folder and 150 in a plain one | 3,900 accesses, none refused. After a normal stop nothing of PADOS stays at the file |
+| uninstall, install again on the same path, start, then the step unchanged; 33 rounds in each of the two folders | none refused. DiagTrack, the telemetry service of Windows, read `node.exe` once in each folder, after the very first installation |
+| a new installation in a new folder in each round; 7 rounds | DiagTrack read `node.exe` in all 7, during the first start after the setup, and a write was refused with error 32 each time. In 5 it was still named after the refusal, in 2 it had let go. How long it held the file is below about 0.3 s; the question itself takes about 0.1 s |
+
+DiagTrack as the cause at 20:31 is therefore likely, not proven. Scanning in real time by Windows Defender was switched off on this computer.
+
+**What this means for people.** Windows refuses to rename a folder while any file in it is open, whatever the other program shares. With the
+released setup and a file held on purpose, the first start and the repair of the copy in the data folder failed after about 2.3 seconds
+of waiting; the texts were wrong, and the repair left no copy in its place. This is an error of PADOS and is fixed (`packages/cli/lib/exchange.js`,
+`test/held-runtime.test.js`).
+
+The setup of c3f3931 with a file held on purpose, in a folder with Thai and Korean letters. "New" is the file that was just written, "old" the
+one of the version before. For the data folder one library was held, for the setup `node.exe` and `python312.dll`, which behaved alike. The reader let
+others read and delete, as DiagTrack does; for the 25 seconds a
+reader that also lets others write was tried as well (at the data folder only that one).
+
+| What a person does | Held | c3f3931 | Expected with the fix |
+|---|---|---|---|
+| first start | new, 1 s | works | works |
+| first start | new, 4 s and 25 s | **`PROGRAM_NOT_USABLE` without a reason** | waits, works |
+| repair of the copy in the data folder | old, 1 s and 4 s | works | works |
+| repair of the copy in the data folder | old, 25 s | `RUNTIME_DAMAGED` | waits, works |
+| repair of the copy in the data folder | new, 1 s | works | works |
+| repair of the copy in the data folder | new, 4 s and 25 s | **no copy left, "PADOS has not been initialized"** | waits, works |
+| repair or update with the setup | old, 4 s | works | works |
+| repair or update with the setup | old, 25 s | refused, "in use"; the version before is whole | waits, works |
+| repair or update with the setup | new, 4 s and 25 s | **refused at once, "not written correctly, compare the SHA-256"**; the version before is whole | waits, works |
+| repair or update with the setup | new, 25 s, writing allowed | refused, "in use"; the version before is whole | waits, works |
+| uninstall | 4 s, deleting not allowed | works | not changed |
+| uninstall | 25 s, deleting not allowed | code 2, names what is in the way | not changed |
+| uninstall | 25 s, deleting allowed | works | not changed |
+
+In every refused case of the data folder and of the setup the next try, with the file free again, worked, and the project was there. The last column is what the
+tests of the source show. The same doors have not run with a setup of the fix yet.
+
+The setup now waits 30 seconds instead of 10 for a file in use, new or old. There was no reason for the shorter time: it shows its progress
+meanwhile. A start still waits 10 seconds for a file of the program folder, because a person sees nothing during that time. An ordinary start also called such a file
+damaged and advised a repair; it says `FILE_IN_USE` now (`launcher/check.c`, `tests/release_supply_chain/test_windows_file_in_use.py`).
+
+**What now catches it.** The test program asks at every refused change who has the file open, writes each refusal into the evidence
+(`held_files`), and waits at most 30 seconds, only for a program that cannot be PADOS (`held_files.py` has the rules). At a failure the programs
+of the installation and the holders of its files are written down before anything is removed (`at_the_failure`).
+
 ## What the review of 3209973 found
 
 No complete acceptance has run with these changes yet. The three new steps alone were tried with the setup of c00412e and passed.

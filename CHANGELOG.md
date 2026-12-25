@@ -134,6 +134,13 @@ Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
   data could be deleted, or when the data folder cannot be reached. It removes the entry for the start of Windows last, and only when this entry starts this program.
 - A PADOS that was installed and never started is removed without a sentence about data and keys that may still be there, and with exit code 0.
 - The command line checks the copy of the program in the data folder before each command and makes a damaged one again.
+- **Fixed:** while a virus scanner or another program read the new copy of the program for about three seconds or longer, the very first start ended
+  with `PROGRAM_NOT_USABLE`, and a repair left no copy in its place and said that PADOS "has not been initialized". A second try worked, and
+  no data was touched. PADOS now waits up to 30 seconds, puts the earlier copy back when the new one cannot come, and says `RUNTIME_IN_USE`. A copy that is
+  missing, because PADOS was ended in that moment, is made again. `pados doctor` names earlier copies that you may delete by hand.
+- **Fixed:** the setup program refused at once when another program read one of its new files, and told people to check the disk and the
+  SHA-256; an ordinary start called such a file damaged. Nothing was changed, and a second try worked. A start now waits up to 10
+  seconds and the setup up to 30, also for a file of the version before, and then they say that the file is in use (`FILE_IN_USE`).
 - The Windows package now has `msvcp140.dll`, which one Python module and the optional search engine need. The build refuses a package that
   needs a DLL that not every Windows 10 and 11 has. Report: `docs/audits/P0_WINDOWS_RUNTIME_IMAGE_2026-12-24.md`.
 - Backups also hold the settings of MCP servers, MCP clients and skills. Tokens are not in them, only their digests.

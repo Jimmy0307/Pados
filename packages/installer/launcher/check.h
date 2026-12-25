@@ -6,7 +6,7 @@
 #define TEXT_MAX 1024
 #define LIST_NAME L"pados-files.txt"
 
-typedef enum { SOUND = 0, LIST_DAMAGED, FILE_MISSING, FILE_SIZE, FILE_MACHINE, FILE_CONTENT, FILE_UNREADABLE, WINDOWS_PART_MISSING, PATH_TOO_LONG, FILE_FOREIGN } Problem;
+typedef enum { SOUND = 0, LIST_DAMAGED, FILE_MISSING, FILE_SIZE, FILE_MACHINE, FILE_CONTENT, FILE_UNREADABLE, WINDOWS_PART_MISSING, PATH_TOO_LONG, FILE_FOREIGN, FILE_BUSY } Problem;
 
 typedef struct {
     Problem problem;
@@ -18,6 +18,9 @@ typedef struct {
 Finding check_program(const wchar_t *root, BOOL flush);
 /* strays.c: a program, library or script that is not among the names (UTF-8, with '/'); names gets another order. */
 Finding find_stray(const wchar_t *root, const char **names, size_t count);
+/* How often a file or folder that another program uses is tried, each half a second: ten seconds for a start, during which a person
+ * sees nothing; launcher.c makes it thirty for the setup, which shows its progress. */
+extern int tries;
 
 /* switch.c. name (TEXT_MAX) = what could not be moved. */
 typedef enum { SWITCHED = 0, NOT_SWITCHED, HALF_SWITCHED } Switched; /* NOT: the version before is whole. HALF: setup.pending stays. */

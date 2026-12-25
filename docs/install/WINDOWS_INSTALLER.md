@@ -160,7 +160,11 @@ says what to do. The reason is also in `pados-start.log` in the program folder.
 - **Stop:** `Stop PADOS` and `pados down` also stop a damaged PADOS that is still running, and tell you which file is damaged.
 - **Repair:** run the setup program again. It stops PADOS, copies all files, checks every one, and only then replaces the program. Your data is
   not touched. You can also uninstall a damaged installation directly.
-- PADOS runs from a copy of the program in its data folder. If a file of that copy is damaged, the next command replaces the copy.
+- PADOS runs from a copy of the program in its data folder. If a file of that copy is damaged, the next command replaces the copy. The
+  damaged one stays beside it, below `runtime`, with a name that contains `.replaced-`. PADOS does not use it and never deletes it; `pados doctor` names it.
+  **You may delete it by hand.**
+- "Another program has files of PADOS open" (`RUNTIME_IN_USE`): a virus scanner or another program read the new files for longer than 30
+  seconds. Your data is not affected. Choose PADOS in the Start menu again; that is enough.
 - If the damaged file is `PADOS.exe` or `pados-run.exe` itself, Windows cannot start the check and shows a message of its own. The
   repair is the same.
 - **You replaced a library on purpose** (the licenses of psycopg, libintl and libiconv allow it): the check refuses it until you
@@ -191,7 +195,8 @@ PADOS-Setup-<version>-x64.exe /S [/AUTOSTART=yes] [/HOME=data folder] [/D=progra
 
 `/D` must be last and takes no quotation marks. The setup returns 0 when it is done and 2 when it refused; then the version you
 had is still there. The uninstaller returns 2, too, when a part of the program could not be deleted: close the program that uses it and
-run it again. 2 also stands for a second setup on the same folder, and a file that did not arrive correctly. The unfinished copy
+run it again. 2 also stands for a second setup on the same folder, a file that did not arrive
+correctly, and a new file that another program kept open for longer than 30 seconds (wait a minute, then run it again). The unfinished copy
 then stays in a folder `new-<8 characters>` in the program folder (up to about 320 MB, one for each setup version that failed). The same
 setup uses it again. What an interrupted deletion left of an earlier version is in `node.old`, `cli.old`, `package.old`, `postgres.old`
 or `old-<8 characters>`. PADOS never uses these folders, and neither the setup nor the uninstaller deletes them; both name them with

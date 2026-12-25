@@ -171,6 +171,8 @@ static int refuse(const Options *options, const Finding *found) {
     if (found->problem == PATH_TOO_LONG) return fail(options, TOO_LONG, "PATH_TOO_LONG", SAY_LONG, found->file, L"");
     if (found->problem == WINDOWS_PART_MISSING)
         return fail(options, DAMAGED, problem_name(found->problem), SAY_WINDOWS, found->file, L"");
+    if (found->problem == FILE_BUSY)
+        return fail(options, DAMAGED, problem_name(found->problem), options->down ? SAY_IN_USE_STOPPED : SAY_IN_USE, found->file, L"");
     return fail(options, DAMAGED, problem_name(found->problem), text, found->file, chinese() ? problem.chinese : problem.english);
 }
 
@@ -470,6 +472,7 @@ static int launch(void) {
     SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32); /* before anything loads another DLL */
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
     if (!read_options(&options)) return USAGE;
+    if (options.folders || options.flush) tries *= 3; /* the setup asks */
     if (options.folders) return change_folders(&options);
     if (wcscmp(options.command, L"names") == 0) return check_names(&options);
     if (!look(&options, &found, &code)) return code;

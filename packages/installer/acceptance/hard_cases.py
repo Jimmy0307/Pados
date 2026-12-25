@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import psutil
+from held_files import change
 from processes import names_below
 
 BEFORE = ["Before the upgrade"]
@@ -130,8 +131,8 @@ def _killed_exchange(run: Any, version: str) -> dict[str, Any]:
     raise HardCaseFailed("exchange: the moment was never reached")
 
 
-def _truncate(path: Path, size: int = 1000) -> None:
-    path.write_bytes(path.read_bytes()[:size])
+def _truncate(run: Any, path: Path, size: int = 1000) -> None:
+    change(run, path, lambda file: file.write_bytes(file.read_bytes()[:size]))
 
 
 def _shut_down_in_order(run: Any, text: str) -> None:
@@ -148,7 +149,7 @@ def _stopped_while_damaged(run: Any, library: Path) -> None:
     _shut_down_in_order(run, "Start menu")
     check(run.install("current") == 0, "the setup repairs it")
     run.browser.follow(run.open()["address"])
-    _truncate(library)
+    _truncate(run, library)
     terminal = run.call([str(run.program / "pados.cmd"), "down", "--json"], 900)
     check(terminal.returncode == 40 and json.loads(terminal.stdout)["code"] == "FILE_WRONG_SIZE", f"pados down: {terminal.stdout[-300:]!r}")
     _shut_down_in_order(run, "terminal")
@@ -172,18 +173,18 @@ def damaged(run: Any) -> dict[str, Any]:
     setup repairs it: an earlier version of this test wrote the file back before it stopped PADOS, and so hid that nobody could."""
     library = run.program / "package" / "runtime" / "python" / "python312.dll"
     projects = run.browser.projects()
-    _truncate(library)
-    _truncate(run.program / "cli" / "bin" / "pados.js", 10)
+    _truncate(run, library)
+    _truncate(run, run.program / "cli" / "bin" / "pados.js", 10)
     check(run.install("current") == 0, "the setup stops and repairs a damaged program that runs")
     run.browser.follow(run.open()["address"])
     check(run.browser.projects() == projects, "all data is there")
-    _truncate(library)
+    _truncate(run, library)
     _stopped_while_damaged(run, library)
     check(run.install("current") == 0, "and it is repaired again")
     _stopped_without_its_runtime(run)
     run.browser.follow(run.open()["address"])
     check(run.browser.projects() == projects, "all data is there")
-    _truncate(library)
+    _truncate(run, library)
     check(run.uninstall("/DELETEDATA=yes") == 3 and not run.registered(), "a damaged program is removed and the data is kept")
     check((run.home / "config" / "pados.env").is_file(), "the data is kept")
     check(run.install("current", f"/HOME={run.home}", f"/D={run.program}") == 0, "it is installed again")

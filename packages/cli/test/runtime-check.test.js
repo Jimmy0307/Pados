@@ -1,34 +1,12 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const { copyTree, removeTree } = require('../lib/files');
+const { copyTree } = require('../lib/files');
 const { damagedFile } = require('../lib/runtime-check');
-const { installRuntime, refuseLongPaths, runtimeAt, treeDigest } = require('../lib/runtime');
-
-const FILES = { 'python/python.exe': 'program', 'python/python312.dll': 'library '.repeat(400), 'app/src/pados/config.py': 'X = 1\n' };
-
-function makeRuntime(root, { each = true, version = '9.9.9' } = {}) {
-  const runtimeDir = path.join(root, 'package', 'runtime');
-  for (const [name, content] of Object.entries(FILES)) {
-    fs.mkdirSync(path.dirname(path.join(runtimeDir, name)), { recursive: true });
-    fs.writeFileSync(path.join(runtimeDir, name), content);
-  }
-  const digest = (name) => crypto.createHash('sha256').update(FILES[name]).digest('hex');
-  const files = { ...treeDigest(runtimeDir), ...(each ? { each: Object.fromEntries(Object.keys(FILES).sort().map((name) => [name, [FILES[name].length, digest(name)]])) } : {}) };
-  const manifest = { package_version: version, platform: `${process.platform}-${process.arch}`, python_executable: 'python/python.exe', files };
-  fs.writeFileSync(path.join(runtimeDir, 'app', 'runtime-manifest.json'), JSON.stringify(manifest));
-  return { runtimeDir, manifest, version };
-}
-
-function temporary(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pados-check-'));
-  t.after(() => removeTree(root));
-  return root;
-}
+const { installRuntime, refuseLongPaths, runtimeAt } = require('../lib/runtime');
+const { makeRuntime, temporary } = require('./helpers');
 
 const DAMAGES = {
   cut: (file) => fs.truncateSync(file, 3),

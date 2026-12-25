@@ -14,6 +14,14 @@ static const Said SAY_DAMAGED_STOPPED = {
     L"PADOS is stopped now. A file of the program is damaged, so PADOS cannot start again until it is repaired.\n\nFile: %1\nProblem: %2\n\n"
     L"Your data is not affected. To repair PADOS, run its setup program again. With the portable version, unpack the ZIP into a new folder.",
     L"PADOS 已停止。程式檔案已損壞，修復之前無法再啟動。\n\n檔案：%1\n問題：%2\n\n您的資料沒有受到影響。修復方式：重新執行 PADOS 安裝程式；免安裝版請把 ZIP 解壓縮到新的資料夾。"};
+static const Said SAY_IN_USE = {
+    L"PADOS did not start, because another program is using one of its files.\n\nFile: %1\n\nWait a minute and choose PADOS again. If it happens "
+    L"again, restart the computer. Your data is not affected.",
+    L"PADOS 沒有啟動，因為其他程式正在使用它的檔案。\n\n檔案：%1\n\n請稍候一分鐘，再次選擇 PADOS。如果仍然發生，請重新啟動電腦。您的資料沒有受到影響。"};
+static const Said SAY_IN_USE_STOPPED = {
+    L"PADOS is stopped now. Another program is using one of its files.\n\nFile: %1\n\nWait a minute before you start PADOS again. If it does "
+    L"not start then, restart the computer. Your data is not affected.",
+    L"PADOS 已停止。其他程式正在使用它的檔案。\n\n檔案：%1\n\n請稍候一分鐘再啟動 PADOS。如果無法啟動，請重新啟動電腦。您的資料沒有受到影響。"};
 static const Said SAY_AT_WORK = {
     L"PADOS is at work with an update, a backup or another command, so it was not stopped. Nothing was done.\n\nWait until it has finished, "
     L"then try again. Something is wrong with %1 in the program folder: run the PADOS setup program after that to repair it.",
@@ -58,4 +66,5 @@ static const Said SAY_PROBLEM[] = {
     {L"a part of Windows is missing", L"缺少 Windows 元件"},
     {L"the path is too long", L"路徑太長"},
     {L"this file does not belong to PADOS", L"這個檔案不屬於 PADOS"},
+    {L"another program is using the file", L"其他程式正在使用這個檔案"},
 };

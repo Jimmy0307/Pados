@@ -513,6 +513,9 @@ Function CheckNew
     ${If} $Damaged == "$PLUGINSDIR\PADOS.exe"
       !insertmacro Refuse "$(TextHelper)"
     ${EndIf}
+    ${If} $R4 == "FILE_IN_USE$\r$\n"  ; the code, from ReadReport
+      !insertmacro Refuse "$(TextNewInUse)"
+    ${EndIf}
     !insertmacro Refuse "$(TextBadCopy)"
   ${EndIf}
 FunctionEnd

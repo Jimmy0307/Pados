@@ -12,8 +12,16 @@ function sleep(milliseconds) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
 }
 
-function replaceFile(from, to, platform = process.platform) {
-  for (const wait of platform === 'win32' ? WAITS : []) {
+// Windows refuses to rename a folder while any file in it is open, whatever the other program shares: a virus scanner or the
+// telemetry service of Windows reads a new program. Nothing else goes on meanwhile, so this may take longer than for one file.
+const FOLDER_WAITS = Array(60).fill(500);
+
+function replaceFolder(from, to, platform = process.platform) {
+  replaceFile(from, to, platform, FOLDER_WAITS);
+}
+
+function replaceFile(from, to, platform = process.platform, waits = WAITS) {
+  for (const wait of platform === 'win32' ? waits : []) {
     try {
       fs.renameSync(from, to);
       return;
@@ -25,4 +33,4 @@ function replaceFile(from, to, platform = process.platform) {
   fs.renameSync(from, to);
 }
 
-module.exports = { replaceFile };
+module.exports = { TRANSIENT, replaceFile, replaceFolder };

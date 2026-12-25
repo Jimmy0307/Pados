@@ -17,6 +17,7 @@ import ctypes
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from ctypes import wintypes
 from pathlib import Path
 from types import TracebackType
@@ -96,6 +97,8 @@ class ErrorWindowGuard:
         self.stood: list[float] = []  # seconds that each window of Windows was on the screen
         self.of_others: list[Popup] = []  # seen, and judged not to be ours; part of the evidence
         self._seen: dict[tuple[int, float], Started] = {}
+        self._own_last: dict[int, tuple[str, float]] = {}  # programs of the installation: name, and when each was seen last
+        self.awaited: dict[int, tuple[str, float]] = {}  # programs that the test started and whose end it saw: name, and when
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._watch, name="error-window-guard", daemon=True)
 
@@ -117,12 +120,23 @@ class ErrorWindowGuard:
         if self.found:
             raise ErrorWindow(self.found)
 
+    def note_end(self, pid: int, name: str) -> None:
+        self.awaited[pid] = (name, time.monotonic())
+
+    def own_seen_within(self, seconds: float) -> list[str]:
+        """Programs of the installation that were seen in this time, without those whose end the test itself has awaited: they hold
+        nothing any more. What those had started counts, for nobody waited for it."""
+        now = time.monotonic()
+        return [f"{name} ({pid}), {now - at:.2f} s before" for pid, (name, at) in list(self._own_last.items())
+                if now - at < seconds and not (pid in self.awaited and at <= self.awaited[pid][1])]
+
     def own(self) -> dict[int, psutil.Process]:
         """What this test started: the children of this process, and what runs from the folder of the test."""
         family = {child.pid: child for child in psutil.Process().children(recursive=True)}
-        for process, _, path in running():
+        for process, name, path in running():
             if self.marker in path.casefold():
                 family[process.pid] = process
+                self._own_last[process.pid] = (name, time.monotonic())
         return family
 
     def _watch(self) -> None:
@@ -204,14 +218,17 @@ def _name(process: int) -> str:
         return f"process {process}"
 
 
-def run_limited(command: str | list[str], seconds: float, *, cwd: Path, env: dict[str, str], output: Path) -> tuple[int, bytes, bytes]:
+def run_limited(command: str | list[str], seconds: float, *, cwd: Path, env: dict[str, str], output: Path,
+                ended: Callable[[int, str], None] | None = None) -> tuple[int, bytes, bytes]:
     """One command with a limit. At the limit everything that it started is ended, and the test fails. The output goes to files:
-    a pipe would stay open as long as any grandchild lives."""
+    a pipe would stay open as long as any grandchild lives. ``ended`` gets the process and its name when it has ended."""
     out, err = output.with_suffix(".out"), output.with_suffix(".err")
     with out.open("wb") as first, err.open("wb") as second:
         process = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=first, stderr=second)
         try:
             code = process.wait(seconds)
+            if ended:
+                ended(process.pid, Path(command.split('"')[1] if isinstance(command, str) else command[0]).name)
         except subprocess.TimeoutExpired:
             family = [process, *psutil.Process(process.pid).children(recursive=True)]
             names = [item.name() for item in family[1:] if isinstance(item, psutil.Process) and item.is_running()]

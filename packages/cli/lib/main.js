@@ -2,7 +2,7 @@
 // Command dispatch and the failure boundary (no raw stack traces unless --debug / PADOS_DEBUG=1).
 
 const { parseArgs } = require('./args');
-const { PadosError, debugEnabled, formatFailure } = require('./errors');
+const { PadosError, answerFor, debugEnabled, formatFailure } = require('./errors');
 const { resolveHome } = require('./home');
 const { withInstallation } = require('./installation');
 const init = require('./commands/init');
@@ -117,9 +117,8 @@ async function main(argv = process.argv.slice(2), environment = process.env) {
   } catch (error) {
     const debug = debugEnabled(flags, env);
     const headline = HEADLINES[name] || 'PADOS could not complete the command.';
-    if (flags.json && error instanceof PadosError) {
-      process.stdout.write(`${JSON.stringify({ ok: false, code: error.code, cause: error.message, action: error.action, ...(debug ? { details: error.details } : {}) }, null, 2)}\n`);
-    } else {
+    if (flags.json) process.stdout.write(`${JSON.stringify(answerFor(error, debug), null, 2)}\n`);
+    if (!flags.json || !(error instanceof PadosError)) {
       process.stderr.write(`${formatFailure(error, { headline, debug })}\n`);
     }
     return error instanceof PadosError ? error.exitCode : 1;

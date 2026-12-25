@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import digest_chain
+from held_files import change
 
 WINDOWS = Path(os.environ.get("SystemRoot", "C:/Windows"))
 PYTHON = "package/runtime/python"
@@ -71,11 +72,11 @@ def refused(run: Any, name: str, code: str) -> None:
 def _each_kind_in_each_file(run: Any) -> dict[str, Any]:
     for name in FILES:
         path = run.program / name
-        whole = path.read_bytes()
+        whole = change(run, path, Path.read_bytes)
         for damage, code in KINDS.values():
-            damage(path)
+            change(run, path, damage)
             refused(run, name, code)
-            path.write_bytes(whole)
+            change(run, path, lambda file, content=whole: file.write_bytes(content))
     check(_sound(run), "the installation is as before")
     return {"files": list(FILES), "kinds": list(KINDS), "doors": ["PADOS.exe", "pados.cmd", "pados-run.exe"]}
 
@@ -99,7 +100,7 @@ def before_first_start(run: Any) -> dict[str, Any]:
 
 def _damage_all(run: Any) -> None:
     for name, (damage, _) in zip(FILES, KINDS.values(), strict=True):
-        damage(run.program / name)
+        change(run, run.program / name, damage)
 
 
 def at_upgrade_and_uninstall(run: Any) -> dict[str, Any]:
@@ -128,13 +129,13 @@ def in_the_home(run: Any) -> dict[str, Any]:
     for name, (damage, _) in zip(names, KINDS.values(), strict=True):
         path = runtime / name
         whole = path.read_bytes()
-        damage(path)
+        change(run, path, damage)
         done = run.call([str(run.program / "pados.cmd"), "key", "list"], 300)
         check(done.returncode == 0 and name.encode() in done.stderr, f"{name}: {done.stdout[-400:]!r} {done.stderr[-400:]!r}")
         check(path.read_bytes() == whole, f"{name}: the copy is whole again")
     library = runtime / names[0]
     whole = library.read_bytes()
-    cut(library)
+    change(run, library, cut)
     run.browser.follow(run.open()["address"])
     check(run.browser.projects() == projects and library.read_bytes() == whole, "the start repaired it, and all data is there")
     return {"repaired": list(names)}

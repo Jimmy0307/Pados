@@ -17,6 +17,7 @@
 #define MAX_THREADS 8
 #define HASH_TEXT 64
 #define CHECK_SECONDS 600u /* a disk that does not answer must not keep a person waiting without an end */
+#define PAUSE 500
 
 typedef struct {
     const char *hash, *path;
@@ -37,7 +38,7 @@ typedef struct {
 
 const char *problem_name(Problem problem) {
     static const char *const names[] = {"SOUND", "FILE_LIST_DAMAGED", "FILE_MISSING", "FILE_WRONG_SIZE", "FILE_NOT_64_BIT", "FILE_CHANGED",
-                                        "FILE_UNREADABLE", "WINDOWS_PART_MISSING", "PATH_TOO_LONG", "FILE_NOT_OF_PADOS"};
+                                        "FILE_UNREADABLE", "WINDOWS_PART_MISSING", "PATH_TOO_LONG", "FILE_NOT_OF_PADOS", "FILE_IN_USE"};
     return names[problem];
 }
 
@@ -62,6 +63,16 @@ static BOOL hash_bytes(const char *data, DWORD size, char *text) {
 
 static HANDLE open_file(const wchar_t *path, BOOL write) {
     return CreateFileW(path, write ? GENERIC_READ | GENERIC_WRITE : GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+}
+
+/* Windows itself and virus scanners read a file that was just written, and nobody else may write it meanwhile. */
+static HANDLE open_soon(const wchar_t *path, BOOL write) {
+    HANDLE file = open_file(path, write);
+    for (int i = 1; i < tries && file == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION; i++) {
+        Sleep(PAUSE);
+        file = open_file(path, write);
+    }
+    return file;
 }
 
 static BOOL hash_file(HANDLE file, unsigned char *buffer, char *text) {
@@ -104,9 +115,10 @@ static Problem check_entry(const Work *work, const Entry *entry, unsigned char *
     for (wchar_t *at = name; *at; at++)
         if (*at == L'/') *at = L'\\';
     if (FAILED(StringCchPrintfW(path, MAX_PATH, L"%s\\%s", work->root, name))) return PATH_TOO_LONG;
-    HANDLE file = open_file(path, work->flush);
+    HANDLE file = open_soon(path, work->flush);
     if (file == INVALID_HANDLE_VALUE) {
         DWORD error = GetLastError();
+        if (error == ERROR_SHARING_VIOLATION) return FILE_BUSY;
         return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? FILE_MISSING : FILE_UNREADABLE;
     }
     Problem problem = compare(file, entry, buffer);

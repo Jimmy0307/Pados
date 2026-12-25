@@ -10,6 +10,7 @@ const CATALOG = Object.freeze({
   RUNTIME_NOT_INSTALLED: ['PADOS has not been initialized on this machine.', 'pados init'],
   RUNTIME_VERIFY_FAILED: ['The installed PADOS runtime failed verification.', 'pados init (reinstalls the runtime; your data is kept)'],
   RUNTIME_DAMAGED: ['A program file of the installed PADOS is damaged. Your data is not affected.', 'pados down, then run the setup program of the version that you use again, or reinstall the npm package of that version; the next start repairs the copy'],
+  RUNTIME_IN_USE: ['Another program has files of PADOS open, so PADOS could not renew its program files. Nothing was changed, and your data is not affected.', 'start PADOS again; that is enough. If it happens again, wait a minute or restart the computer'],
   HOME_PATH_TOO_LONG: ['The path of the PADOS data folder is too long for Windows. Nothing was copied.', 'choose a shorter folder with PADOS_HOME (docs/install/WINDOWS_INSTALLER.md, "Folders")'],
   NOT_INITIALIZED: ['PADOS has not been initialized (no configuration found).', 'pados init'],
   PADOS_HOME_RESERVED_PATH: ['PADOS_HOME points to a reserved location (the drive-root pados directory of developer checkouts).', 'unset PADOS_HOME or choose another directory'],
@@ -90,4 +91,14 @@ function formatFailure(error, { headline = 'PADOS could not complete the command
   return lines.join('\n');
 }
 
-module.exports = { CATALOG, PadosError, debugEnabled, formatFailure };
+// The answer with --json. The start program shows it, so it is never empty.
+function answerFor(error, debug) {
+  const known = error instanceof PadosError;
+  const system = !known && error && /^[A-Z0-9_]{2,40}$/.test(String(error.code)) ? ` (${error.code})` : '';
+  const answer = known ? { ok: false, code: error.code, cause: error.message, action: error.action }
+    : { ok: false, code: 'INTERNAL_ERROR', cause: `${CATALOG.INTERNAL_ERROR[0]}${system}`, action: CATALOG.INTERNAL_ERROR[1] };
+  if (!debug) return answer;
+  return { ...answer, details: known ? error.details : String((error && error.stack) || error) };
+}
+
+module.exports = { CATALOG, PadosError, answerFor, debugEnabled, formatFailure };
