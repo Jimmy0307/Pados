@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -52,6 +54,32 @@ def test_a_process_the_server_started_ends_with_the_call(tmp_path: Path) -> None
     entry = register(ServerStore(tmp_path / "store"), "child")
     assert call_tool(entry, pinned, {"a": 1, "b": 1}, 30)["structured"] == {"sum": 2}
     assert servers() == []
+
+
+def test_the_server_and_what_it_started_end_with_a_killed_pados(tmp_path: Path) -> None:
+    """The server hangs in a call, and a process it started has left its session and lost its parent."""
+    code = ("import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1])\n"
+            "import os, test_mcp_gateway_containment as t\n"
+            "folder = Path(sys.argv[2]); pinned = t.tool(folder); entry = t.register(t.ServerStore(folder / 'store'), 'leaves')\n"
+            "print(os.getpid(), flush=True); t.call_tool(entry, pinned, {'a': 1, 'b': 1}, 300)")
+    with subprocess.Popen([sys.executable, "-c", code, str(Path(__file__).parent), str(tmp_path)], stdout=subprocess.PIPE,
+                          text=True) as parent:
+        try:
+            assert parent.stdout is not None
+            pados = psutil.Process(int(parent.stdout.readline()))
+            before, deadline = [], time.monotonic() + 30
+            while len(before) < 2 and time.monotonic() < deadline:
+                time.sleep(0.1)
+                before = servers()
+            tree = pados.children(recursive=True)
+            assert len(before) >= 2 and pados.is_running()
+            pados.kill()
+            _, left = psutil.wait_procs([*tree, *map(psutil.Process, servers())], timeout=10)
+            assert [item for item in left if item.status() != psutil.STATUS_ZOMBIE] == [] and servers() == []
+        finally:
+            for pid in servers():
+                psutil.Process(pid).kill()
+            parent.kill()
 
 
 def test_the_server_sees_only_named_variables_and_cannot_echo_a_value(tmp_path: Path,
