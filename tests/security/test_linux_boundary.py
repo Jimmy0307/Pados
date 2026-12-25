@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from pados.execution import linux_boundary
+from pados.execution import linux_boundary, windows_job
 from pados.execution.bounded_process import MIB, BoundedRunError, ProcessBudget, RunFailure, limits_token, run_bounded
 from pados.project_knowledge import extraction
 from pados.project_knowledge.errors import AUTOMATIC_RETRY, KnowledgeError
@@ -429,6 +429,10 @@ SAMPLES = {
 
 @pytest.mark.parametrize("item", [item for item in FORMATS if not item.needs_ocr], ids=lambda item: item.kind)
 def test_every_format_is_read_by_the_worker_as_pados_starts_it(item: Format) -> None:
+    if sys.platform == "win32" and windows_job.elevated():  # as on a hosted runner: PADOS reads nothing with these rights
+        with pytest.raises(KnowledgeError, match="^KNOWLEDGE_RUNS_AS_ADMINISTRATOR$"):
+            extract(item, SAMPLES[item.kind](), OcrSettings())
+        return
     assert "text" in " ".join(unit.text for unit in extract(item, SAMPLES[item.kind](), OcrSettings()).units)
 
 
