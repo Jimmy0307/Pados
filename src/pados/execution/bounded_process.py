@@ -125,6 +125,7 @@ class RunFailure(StrEnum):
     STDOUT_LIMIT = "STDOUT_LIMIT"
     STDERR_LIMIT = "STDERR_LIMIT"
     RESOURCE_LIMIT = "RESOURCE_LIMIT"  # the kernel enforced an rlimit (SIGXCPU / SIGKILL / SIGXFSZ)
+    DISK_FULL = "DISK_FULL"  # the disk got nearly full during the run, perhaps through another program
     ISOLATION_UNAVAILABLE = "ISOLATION_UNAVAILABLE"  # no containment here (platform, privilege), or limits refused
     EXECUTABLE_INVALID = "EXECUTABLE_INVALID"  # the exec target failed validation (before or after the spawn)
 
