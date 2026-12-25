@@ -14,7 +14,8 @@ PADOS is an Intelligent Mindmap-driven Portable Cognitive & Execution Operating 
 | Human acceptance | Existing governed decision path |
 | Semantic state | Existing CAS commit path |
 | Work Map | Rebuildable projection only |
-| Static Web/PWA | Intent sender and projection reader only |
+| Static Web/PWA (Remote console) | Intent sender and projection reader only |
+| Second computers | Run one governed call and return a receipt; never an authority |
 | CI and Pages | Build/distribution machinery only; never PADOS authority |
 | Capability packs | Versioned extensions registered through the existing registry; never an authority |
 | Optional external runtimes (REA, OpenMAIC) | Evidence providers only; never an authority |
@@ -64,7 +65,7 @@ Deterministic algorithms declare their resource kind and do not imitate a model 
 
 The Work Graph is rebuilt from task envelopes, goals, assignments, results, artifacts, residuals, and decisions. It is a read projection and does not accept writes as semantic state. The current Remote Work Map can show only records present in its authorized Home Base projection; it does not invent assignment or result lineage when those bindings are absent.
 
-The planner may explain scheduling candidates, dependencies, priority, deadline, required capabilities, resource needs, and human approval requirements. It does not own a queue. The existing scheduler remains the only source of queue order. Outcome Learning can inform candidate selection but cannot dispatch work.
+The planner may explain scheduling candidates, dependencies, priority, deadline, required capabilities, resource needs, and human approval requirements. It does not own a queue. The existing scheduler remains the only source of queue order. Outcome Learning may inform candidate selection but cannot dispatch work; today nothing in the product asks its advisor (`docs/architecture/UNREACHED_MODULES.md`).
 
 ## Web and Remote Operations
 
@@ -92,16 +93,40 @@ A measured capability is `MODEL x RUNTIME x DEVICE x EXECUTION CONFIG x EVIDENCE
 
 ## AI Runtime Plane and AI Chat
 
-`pados.runtime_plane` sits on the existing provider setup, measured catalog and compute-node registrations; it adds no provider registry and no router. A call is planned from an authorized model, reserves GPU and memory in one file shared by all PADOS processes, runs with a timeout, a cancel signal, a circuit breaker and one bounded retry, and leaves a usage record (`MEASURED`, `ESTIMATED` or `UNKNOWN`). A fallback model needs its own authorization for the same project and classification. `pados.chat` stores conversations and streams answers; it offers the model no tool and calls no writer of work, approvals, memory or documents. Measuring and authorizing a model have no HTTP route. Operator document: `docs/local-intelligence/AI_RUNTIME_AND_CHAT.md`.
+`pados.runtime_plane` sits on the existing provider setup, measured catalog and compute-node registrations; it adds no provider registry and no router. A call is planned from an authorized model, reserves GPU and memory in one file shared by all PADOS processes, runs with a timeout, a cancel signal, a circuit breaker and one bounded retry, and leaves a usage record (`MEASURED`, `ESTIMATED` or `UNKNOWN`). A fallback model needs its own authorization for the same project and classification. `pados.chat` stores conversations and streams answers; it offers the model no tool and calls no writer of work, approvals, memory or documents. The Models page can download, measure and register a model and revoke an authorization; authorizing has no HTTP route and stays with a person at a terminal. A call to a cloud model needs its own offer and approval. Operator document: `docs/local-intelligence/AI_RUNTIME_AND_CHAT.md`.
+
+## Second Computers
+
+`pados.compute_node` runs a small service on another computer of the same private network. It is added with a join code that names its
+address, a one-time key and the SHA-256 of its certificate; PADOS speaks to it only by TLS with that certificate. A registration without
+a pinned certificate can still be written by hand and is named `NOT_PINNED`. A project needs a rule of its own before its data may leave
+for a device. A request id is stored before anything is sent, so a lost connection waits for the one result and never repeats the
+work. Operator document: `docs/local-compute/ADD_A_SECOND_COMPUTER.md`; protocol: `docs/local-compute/NODE_PROTOCOL.md`.
+
+## Contained Programs
+
+Programs that read untrusted files do not run inside the server:
+
+| Program | Windows | Linux |
+| --- | --- | --- |
+| Document readers, PDFium, Tesseract | AppContainer without a network and without access to your files, inside a Job Object, on a desktop that you do not see | Kernel limits and no new process; **no** boundary for network or files |
+| The model of search by meaning | A process of its own with kernel limits, **no** container | The same, and a system-call filter that denies sockets and new processes |
+| Checks of the factory and of projects | AppContainer | A systemd scope with namespaces of its own |
+| MCP servers, and an OCR engine that an operator binds in code | Limits only | Limits only |
+
+What a contained program can still do is listed in `docs/security/THREAT_MODEL_V1.md`.
 
 ## Enterprise Interop
 
-PADOS has been informed by and validated against real-world enterprise local-AI and structured problem-solving deployments. Interop follows two generic patterns. Neither one grants authority to an external system:
+PADOS has been informed by and validated against real-world enterprise local-AI and structured problem-solving deployments. Interop follows two generic patterns. Neither one grants authority to an external system. Both are reference
+adapters: no page, command or work calls them today (`docs/architecture/UNREACHED_MODULES.md`):
 
 - **Enterprise Local Runtime Adapter** (`docs/architecture/ENTERPRISE_LOCAL_RUNTIME_INTEROP.md`). An external runtime plane submits evidence: availability, health, leases, device state, artifact digests and benchmark references. The evidence becomes the existing live observations and `RuntimeBinding`, and selection stays with the Worker Router. Leases are evidence, not authorization, and model authorization stays explicit.
 - **Governed Outcome Learning Adapter** (`docs/architecture/GOVERNED_OUTCOME_LEARNING_INTEROP.md`). External problem-solving evidence becomes authenticated outcome observations, then advisory confidence, then inert candidates, which need evaluation and governed promotion. Training is offline and gated, and its result re-enters only as a new measured artifact.
 
 ## Capability Packs and Optional Providers
+
+**In the product, new abilities are kinds of work** (`src/pados/work_kinds`, `docs/product/WORK_KINDS.md`). Capability Pack V1 is an earlier convention; its manifest layer is reached by no page, command or work today (`docs/architecture/UNREACHED_MODULES.md`), and whether to finish or remove it is a decision of the owner.
 
 Capability Pack V1 (schema `pados.capability.pack.v1`) is a versioned packaging and registration convention over the existing Capability Fabric (`docs/capability/CAPABILITY_FABRIC_V1.md`). A pack manifest declares existing `CapabilityDescriptor`s and `AdapterDescriptor`s with identity, provenance, runtime and evidence requirements. An operator registers them through the existing `CapabilityRegistry`; execution runs only through the existing `CapabilityExecutor`, verification and receipts; acceptance stays with `ResultCandidate`, governed acceptance and the existing CAS. A pack adds no registry, scheduler, router, executor, receipt type, store, or CAS. Design: `docs/superpowers/specs/2026-10-31-capability-pack-v1-design.md`.
 
@@ -114,7 +139,7 @@ Invariants:
 - **PACK INSTALLED != AUTHORIZED**
 - **PACK EXECUTION SUCCESS != SEMANTIC ACCEPTANCE**
 
-Document Intelligence packs (EXPERIMENTAL; PR #24, stacked on #22): the dense retrieval, fusion, rerank and
+Document Intelligence packs (EXPERIMENTAL; on `main` since 2026-11-14, not used by the product's own search): the dense retrieval, fusion, rerank and
 evidence-pack stages are Pack V1 manifests. They run through the existing executor, with local embedding and
 cross-encoder models that load only from an operator directory matching an audited pin. A verified evidence pack
 reaches the existing Structured Problem Solving pack, and from there a `ResultCandidate`, only when a second task
@@ -157,23 +182,27 @@ keeps one home:
 | Schedule and its history | `work_schedules`, `work_schedule_runs` (migration `20261224_0027_schedules`); it creates requests and their approvals, never runs |
 | Research campaign | A goal; its dossier is the inputs of one task draft, its steps are goal events that name work requests |
 | Execution | The TaskLoop tables; a task's state is computed from them and is never stored |
-| Acceptance | `result_acceptance_decisions`, by Remote step-up only |
+| Acceptance | `result_acceptance_decisions`, only after a step-up with a security key, in the Control Center or the Remote console |
 
 Monitoring, decisions and recovery are projections. They offer only actions that already exist, on their existing routes,
-and say when the Remote console or a terminal decides. Factory runs are read from their verified journal. The settings
-page writes an allowlist of five settings to `PADOS_SETTINGS_FILE`, with the control token only. User guide:
+and say when a security key or a terminal decides. Factory runs are read from their verified journal. The settings
+page writes an allowlist of six settings to `PADOS_SETTINGS_FILE`, with the control token only. User guide:
 `docs/product/WORK_MANAGEMENT_GUIDE_zh-TW.md`.
 
 ## Implementation State
 
-The complete picture of 2026-12-23: [`pados-architecture-2026-12-23.svg`](docs/architecture/public/pados-architecture-2026-12-23.svg),
-made from the `.mmd` beside it. State, evidence and open items: `docs/releases/PADOS_CONVERGENCE_2026-12-23.md`. The
-paragraphs below are older and tell how the parts came to be.
+What is complete, partial, missing or waits for the owner: `docs/completion/PADOS_MASTER_COMPLETION_MATRIX.md`. Risks and limits:
+`docs/audits/PADOS_OPERABILITY_RESIDUAL_REGISTER.md`. This page says how the parts fit together, not which of them somebody validated live.
 
-Release baseline 2026-11-14: see `docs/releases/PADOS_LOCAL_DOGFOOD_BASELINE_2026-11-14.md` for what is implemented, validated synthetic, validated with a real runtime, experimental, disabled and blocked, with the diagrams in `docs/architecture/public/release-baseline-2026-11-14.mmd` and `capability-status-2026-11-14.mmd`. No new authority path was added. The existing result-acceptance guard was tightened (the control token can no longer decide a ResultCandidate approval, and since PR #27 the guard does not depend on the PostgreSQL schema), and one owner-accepted Core change bounded artifact reads (DI-9).
+The authority layer is frozen since the P7 Authority Baseline (`main@e550141`): `TaskEnvelope`, the scheduler, `CapabilityRegistry`,
+`CapabilityExecutor`, the router, policy, authorization and approval, execution receipts, verification, `ResultCandidate`, CAS semantic
+acceptance, audit, state and memory, and the session-binding authority. Later changes tightened it: the control token cannot decide
+a ResultCandidate approval (PR #27), and artifact reads are bounded (DI-9).
 
-The P7 Authority Baseline is closed. The canonical baseline is `main@e550141` (PR #16, post-merge authorization and runtime hardening; PR #8 delivered the P7 capability discovery and learning loop). The authority layer is frozen: `TaskEnvelope`, the scheduler, `CapabilityRegistry`, `CapabilityExecutor`, the router, policy, authorization and approval, execution receipts, verification, `ResultCandidate`, CAS semantic acceptance, audit, state and memory, and the P7 session-binding authority. Core is not expanded further.
+Pictures and records of earlier dates, kept as they were:
 
-The current phase is Capability Expansion: capabilities become governed, replaceable, measurable extensions around the frozen authority layer. The first deliverables are Capability Pack V1 and the Structured Problem Solving reference pack (8D as the first profile). AI Scientist (draft PR #17) follows as a Pack V1 consumer for `RESEARCH_CAMPAIGN`; its real runtime is not yet validated. The REA and OpenMAIC adapters are contract- and failure-tested against fakes in CI; neither has been validated against a live runtime (real-runtime gates: `NOT_VALIDATED`).
-
-The frozen common-code foundation and Capability Fabric V1 have accepted cross-platform evidence. Product-completion protocol contracts and deterministic tests are being integrated with Remote Operations and the PWA. Real multi-resource assignment, residual dispatch, complete receipt lineage, and final Windows/VMware evidence must be confirmed before declaring controlled product dogfood ready.
+- 2026-12-23: [`pados-architecture-2026-12-23.svg`](docs/architecture/public/pados-architecture-2026-12-23.svg), made from the `.mmd`
+  beside it, and `docs/releases/PADOS_CONVERGENCE_2026-12-23.md`. The setup program, join codes and contained readers came later.
+- 2026-11-14: `docs/releases/PADOS_LOCAL_DOGFOOD_BASELINE_2026-11-14.md` with the diagrams
+  `docs/architecture/public/release-baseline-2026-11-14.mmd` and `capability-status-2026-11-14.mmd`.
+- July 2026: the proposals in `docs/architecture/vnext`. Only its MCP boundary page is kept up to date.

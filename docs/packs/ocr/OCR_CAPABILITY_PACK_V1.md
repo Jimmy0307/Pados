@@ -1,7 +1,11 @@
 # OCR / Document Perception Capability Pack V1
 
 Status: implemented as an additive pack (`src/pados/packs/ocr/`). No OCR engine is bundled, installed or
-downloaded. `OCR_LIVE_ENGINE_UAT = PENDING`: no third-party engine has been exercised live yet.
+downloaded by this pack. `OCR_LIVE_ENGINE_UAT = PENDING` for every engine of the table below as an accepted lane.
+
+> **2026-12-25:** Tesseract itself was run since: on Linux (2026-11-14) and on Windows in the product's import (2026-12), with synthetic
+> English and Traditional Chinese pages, never with real scans. See `SCANNED_PDF_OCR.md` and `docs/product/KNOWLEDGE_BASE.md`. PaddleOCR and
+> MinerU were never run.
 
 ## Authority boundary
 
@@ -449,8 +453,8 @@ codes from adapters that are not `OcrStageAdapter`s. It maps any other exception
 - **Decoding.** See "Decoding budget": peak allocation is bounded by `RLIMIT_AS`, and decoding work by
   `RLIMIT_CPU` and the deadline. The pack does not stream-decode, and Form XObject streams are capped
   per stream, not per page.
-- **Engine bindings and real engines.** `OCR_LIVE_ENGINE_UAT = PENDING`. No real Tesseract, PaddleOCR or
-  MinerU build has been run under `RLIMIT_NPROC = 0`, `RLIMIT_FSIZE = 0` and the default memory budget.
+- **Engine bindings and real engines.** `OCR_LIVE_ENGINE_UAT = PENDING`. Except for Tesseract (note at the top), no real build such as PaddleOCR or
+  MinerU has been run under `RLIMIT_NPROC = 0`, `RLIMIT_FSIZE = 0` and the default memory budget.
   Builds that need threads, worker processes or cache-file writes fail closed (`ENGINE_FAILED` or
   `ENGINE_BUDGET_EXCEEDED`). Engine decoders run inside the bounded child, and the pack validates only
   the declared image header before them. Vision-model containment is router-side (above).

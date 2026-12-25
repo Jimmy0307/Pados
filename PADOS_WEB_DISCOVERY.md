@@ -1,5 +1,8 @@
 # PADOS Web Control Center Discovery
 
+> **Historical:** the first, read-only Control Center of July 2026. Today it also writes, behind the control token or a paired
+> browser. The present: `ARCHITECTURE.md` (Web Work Management) and `docs/security/THREAT_MODEL_V1.md`.
+
 Date: 2026-07-30
 
 ## Status

@@ -1,5 +1,8 @@
 # OPERATIONS
 
+The scripts of a source checkout. For an installed PADOS (`pados up`, `pados down`, `pados doctor`, `pados backup`) read
+[docs/operations/OPERATIONS_GUIDE.md](docs/operations/OPERATIONS_GUIDE.md).
+
 ## Start
 
 ```powershell

@@ -1,5 +1,8 @@
 # Mac mini deployment profile: `PADOS-LCN-01` (DEPLOYMENT_READY_HARDWARE_PENDING)
 
+> The registration by hand below still works but is not pinned to a certificate. The usual way is a join code:
+> [ADD_A_SECOND_COMPUTER.md](ADD_A_SECOND_COMPUTER.md). No Mac was ever used, and a worker on macOS does not end with a killed PADOS.
+
 A future Apple Silicon node. Nothing here assumes exact RAM, chip generation or model; those are fixed only after the hardware exists and is measured.
 
 ## Identity and registration

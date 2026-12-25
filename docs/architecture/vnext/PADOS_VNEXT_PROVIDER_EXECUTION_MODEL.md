@@ -1,5 +1,7 @@
 # PADOS vNext Provider and Execution Model
 
+> **Historical:** a proposal of July 2026, kept as it was. The present: `ARCHITECTURE.md`.
+
 Status: `PROPOSED`.
 
 ## Provider categories

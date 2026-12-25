@@ -54,12 +54,12 @@ See `docs/product/QUICKSTART.md`. The one-command demo is `bash scripts/demo/run
 
 ## 10. Current limitations
 
-- **Security profiles:** single-user and trusted-LAN only. Node identity uses HMAC over a shared credential; there is no transport encryption between PADOS and nodes; hardened (asymmetric) identity is designed but not implemented.
+- **Security profiles:** single-user and trusted-LAN only. Node identity uses HMAC over a shared credential, inside TLS with the certificate that the join code names; hardened (asymmetric) identity is designed but not implemented.
 - **Codex CLI on Windows** currently lacks a workspace-write sandbox (an external provider limitation).
 - **Not implemented yet:**
   - Apple Silicon/MLX has no live validation;
-  - no production OCR engine;
-  - no SSO or multi-user RBAC.
+  - OCR needs a Tesseract that you install, and real scans are not validated;
+  - single sign-on (Microsoft Entra ID, Google) was never tried with a real provider, and there is no multi-user RBAC.
 - **API stability:** most APIs are experimental in 0.x.
 
 ## 11. Security model

@@ -5,9 +5,8 @@
 
 Last verified: 2026-07-10
 
-> Snapshot as of the date above; it is not the current state. Current state (2026-10-31): the P7 Authority Baseline
-> is CLOSED at `main@e550141` and the current phase is Capability Expansion. See `README.md` (Current Status),
-> `ROADMAP.md` and `PLANS.md`.
+> Snapshot as of the date above; it is not the current state. The present is in `README.md` (Current Status), `ROADMAP.md` and
+> `docs/completion/PADOS_MASTER_COMPLETION_MATRIX.md`.
 
 ## P6
 

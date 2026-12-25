@@ -1,6 +1,7 @@
 # Document Intelligence Packs
 
-Status: **EXPERIMENTAL**, stacked on PR #22. Local supervised dogfood only; production NOT_READY.
+Status: **EXPERIMENTAL**, on `main` since 2026-11-14. No page, command or work of the product calls the pipeline of these packs
+([UNREACHED_MODULES.md](../../architecture/UNREACHED_MODULES.md)); the search of the Knowledge page is `pados.project_knowledge`. Production NOT_READY.
 
 The Document Intelligence packs turn the retrieval capabilities that were contract-only into real, governed
 execution paths. They also connect a ranked document to the existing Structured Problem Solving pack and the

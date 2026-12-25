@@ -1,5 +1,7 @@
 # PADOS vNext Phase 2 Memory Contract
 
+> **Historical:** a proposal of July 2026, kept as it was. The present: `ARCHITECTURE.md`.
+
 Status: `PROPOSED`; Phase 2 only. No provider is selected or installed.
 
 ## Provider-neutral capability matrix

@@ -1,5 +1,7 @@
 # PADOS vNext Target Architecture
 
+> **Historical:** a proposal of July 2026, kept as it was. The present: `ARCHITECTURE.md`.
+
 Status: `PROPOSED`.
 
 ## Architectural invariants
