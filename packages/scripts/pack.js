@@ -11,6 +11,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { copyTree, removeTree } = require('../cli/lib/files');
 const { treeDigest } = require('../cli/lib/runtime');
 const { assertNoBuildPaths, buildPathNeedles } = require('./payload-scan');
 
@@ -48,7 +49,7 @@ function stageCli(stage, version) {
     pkg.version = version;
     for (const dep of Object.keys(pkg.optionalDependencies)) pkg.optionalDependencies[dep] = version;
   }
-  for (const dir of ['bin', 'lib']) fs.cpSync(path.join(source, dir), path.join(stage, dir), { recursive: true });
+  for (const dir of ['bin', 'lib']) copyTree(path.join(source, dir), path.join(stage, dir));
   fs.copyFileSync(path.join(source, 'README.md'), path.join(stage, 'README.md'));
   normalizeLineEndings(stage); // a Windows checkout may have CRLF; the shebang and tarball must be identical everywhere
   fs.writeFileSync(path.join(stage, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`);
@@ -64,7 +65,7 @@ function stageRuntime(name, stage, version) {
   }
   const pkg = JSON.parse(fs.readFileSync(path.join(source, 'package.json'), 'utf8'));
   if (version) pkg.version = version;
-  fs.cpSync(runtime, path.join(stage, 'runtime'), { recursive: true });
+  copyTree(runtime, path.join(stage, 'runtime'));
   const manifestFile = path.join(stage, 'runtime', 'app', 'runtime-manifest.json');
   const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
   manifest.package_version = pkg.version; // the manifest is outside the file digest
@@ -98,7 +99,8 @@ function checkBuildPaths(stage, name, { root = ROOT, env = process.env, home = o
 
 function npmPack(stage, out) {
   const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-  const result = spawnSync(npm, ['pack', '--json', '--pack-destination', out], {
+  // npm goes through a shell on Windows: a relative path has no blank that would split it.
+  const result = spawnSync(npm, ['pack', '--json', '--pack-destination', path.relative(stage, out)], {
     cwd: stage, encoding: 'utf8', shell: process.platform === 'win32', maxBuffer: 256 * 1024 * 1024,
   });
   if (result.status !== 0) throw new Error(`npm pack failed in ${stage}: ${result.stderr}`);
@@ -135,7 +137,7 @@ function main() {
       report.packages.push({ name: staged.pkg.name, version: staged.pkg.version, license: staged.pkg.license, runtime_files: staged.files || null, build_path_scan: buildPathScan, tarball: npmPack(stage, out) });
     }
   } finally {
-    fs.rmSync(stageRoot, { recursive: true, force: true });
+    removeTree(stageRoot);
   }
   const reportFile = path.join(out, `pack-report-${names.join('+')}${version ? `-${version}` : ''}.json`);
   fs.writeFileSync(reportFile, `${JSON.stringify(report, null, 2)}\n`);

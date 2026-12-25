@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { PadosError } = require('./errors');
+const { copyTree, removeTree } = require('./files');
 const { layout } = require('./home');
 const { CLI_ROOT, resolveRuntimePackage } = require('./platform');
 const { replaceFile } = require('./replace');
@@ -103,11 +104,12 @@ function installRuntime(home, runtimePackage, directory = runtimePackage.version
   if (!repair && isInstalled(home, directory, manifest.files.digest)) return { dir: finalDir, installed: false };
   refuseLongPaths(finalDir, runtimePackage.runtimeDir);
   const staging = `${finalDir}.partial-${process.pid}`;
-  fs.rmSync(staging, { recursive: true, force: true });
-  fs.cpSync(runtimePackage.runtimeDir, staging, { recursive: true, dereference: false, errorOnExist: true });
+  removeHalfCopies(finalDir);
+  removeTree(staging);
+  copyTree(runtimePackage.runtimeDir, staging);
   const actual = treeDigest(staging);
   if (actual.digest !== manifest.files.digest || actual.count !== manifest.files.count) {
-    fs.rmSync(staging, { recursive: true, force: true });
+    removeTree(staging);
     throw new PadosError('RUNTIME_PACKAGE_INVALID', {
       cause: 'The runtime package contents do not match its manifest.',
       details: { expected: manifest.files.digest, actual, file: (damagedFile(staging, manifest) || {}).file },
@@ -122,6 +124,29 @@ function installRuntime(home, runtimePackage, directory = runtimePackage.version
   replaceFile(staging, finalDir);
   sound.add(finalDir);
   return { dir: finalDir, installed: true };
+}
+
+// What a killed copy left. It has another name and no mark, so it is never used; but it is as large as the program.
+function removeHalfCopies(finalDir) {
+  const start = `${path.basename(finalDir)}.partial-`;
+  const folder = path.dirname(finalDir);
+  if (!fs.existsSync(folder)) return;
+  for (const name of fs.readdirSync(folder).filter((item) => item.startsWith(start))) {
+    const pid = Number(name.slice(start.length));
+    if (!Number.isInteger(pid) || pid <= 0 || isRunning(pid)) continue;
+    try {
+      removeTree(path.join(folder, name));
+    } catch { /* held by another program: `pados doctor` names it */ }
+  }
+}
+
+function isRunning(pid) {
+  try {
+    process.kill(pid, 0); // asks only
+    return true;
+  } catch (error) {
+    return error.code !== 'ESRCH';
+  }
 }
 
 // Windows starts no program and loads no library with a longer path. Said before anything is copied.

@@ -4,6 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { PadosError } = require('../errors');
+const { removeTree } = require('../files');
 const { layout } = require('../home');
 const { stopDatabase, startDatabase, withDatabase } = require('../database');
 const { activeRuntime, runPython, tail } = require('../runtime');
@@ -103,7 +104,7 @@ async function start(ctx) {
     stopDatabase(ctx, runtime);
     throw error;
   }
-  fs.rmSync(path.join(layout(ctx.home).state, 'setup-unfinished'), { force: true }); // from now on a missing database is an error
+  removeTree(path.join(layout(ctx.home).state, 'setup-unfinished')); // from now on a missing database is an error
   const result = { status: 'RUNNING', pid: state.pid, endpoint: state.endpoint, ui: services.personUrl(ctx.home, state),
     api_docs: `${state.endpoint}/docs`, runtime_version: state.runtime_version, logs: state.logs, recovered };
   return report(ctx, result, [

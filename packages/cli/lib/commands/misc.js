@@ -4,6 +4,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { PadosError } = require('../errors');
+const { removeTree } = require('../files');
 const { layout } = require('../home');
 const { cliPackage, platformKey, resolveRuntimePackage } = require('../platform');
 const { activeRuntime, readCurrent, runPython } = require('../runtime');
@@ -92,7 +93,7 @@ async function remove(ctx) {
     if (interrupted(ctx.home)) throw new PadosError('UPDATE_NOT_FINISHED');
     const left = ownerFilesInRuntime(ctx.home);
     if (left.length) throw new PadosError('OWNER_FILES_IN_RUNTIME', { cause: `Your files are still in the program directory: ${left.join(', ')}` });
-    for (const item of plan.remove) fs.rmSync(item.path, { recursive: true, force: true });
+    for (const item of plan.remove) removeTree(item.path);
     plan.applied = true;
   } else {
     plan.applied = false;

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### The npm package on Windows
+
+- **Fixed:** `pados init` ended without a message when the data folder or the package lay below a name with letters outside ASCII, such as a
+  Windows account with a Chinese name. Node.js itself ended there (22.17 and later; 24.0 to 24.14); 24.0 to 24.13 also at `pados up`, `down` and `uninstall`.
+  PADOS now copies and removes its program files with simpler calls. The setup program was not affected: it brings Node.js 24.24.
+- A copy of the program that was interrupted is removed by the next `pados init` or `update`. It was never used, but it stayed.
+
 ### Language servers
 
 - New kind of work **Find where a name is defined and used**: name a file, a line and a name in it.

@@ -10,6 +10,7 @@ const net = require('node:net');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { PadosError } = require('./errors');
+const { removeTree } = require('./files');
 const { layout, systemProgram, SYSTEM_TOOL_MS } = require('./home');
 const { pageUrl } = require('./config');
 const { replaceFile } = require('./replace');
@@ -31,7 +32,7 @@ function writeState(home, state) {
 }
 
 function clearState(home) {
-  fs.rmSync(layout(home).services, { force: true });
+  removeTree(layout(home).services);
 }
 
 // Command line of a live pid, or null when the process does not exist.
@@ -200,7 +201,7 @@ async function stopProcess(pid, { timeoutMs = 15000, gracefulMs = 10000, platfor
       fs.mkdirSync(path.dirname(stopFile), { recursive: true });
       fs.writeFileSync(stopFile, instanceId, { mode: 0o600 });
       const graceful = await waitExit(pid, gracefulMs);
-      fs.rmSync(stopFile, { force: true });
+      removeTree(stopFile);
       if (graceful) return { stopped: true, forced: false };
     }
     spawnSync(systemProgram('taskkill.exe'), ['/PID', String(pid), '/T', '/F'], { windowsHide: true, encoding: 'utf8', timeout: SYSTEM_TOOL_MS });

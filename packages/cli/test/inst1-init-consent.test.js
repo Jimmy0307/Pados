@@ -57,7 +57,7 @@ test('init migrates existing data forward only with the dedicated --migrate cons
 for (const record of ['missing', 'corrupt']) {
   test(`init refuses to adopt a runtime when the configuration exists but the runtime record is ${record}`, () => {
     const { home, pkg } = existingInstallation();
-    if (record === 'missing') fs.rmSync(layout(home).current);
+    if (record === 'missing') fs.unlinkSync(layout(home).current);
     else fs.writeFileSync(layout(home).current, '{"version":');
     const result = runCli(['init', '--non-interactive', '--json', '--yes'],
       { PADOS_HOME: home, PADOS_RUNTIME_PACKAGE_DIR: pkg.dir });
@@ -70,7 +70,7 @@ for (const record of ['missing', 'corrupt']) {
 
 test('--adopt-runtime is the explicit consent to activate a runtime for an existing configuration', () => {
   const { home, pkg } = existingInstallation();
-  fs.rmSync(layout(home).current);
+  fs.unlinkSync(layout(home).current);
   const result = runCli(['init', '--non-interactive', '--json', '--adopt-runtime'],
     { PADOS_HOME: home, PADOS_RUNTIME_PACKAGE_DIR: pkg.dir });
   assert.doesNotMatch(`${result.stdout}${result.stderr}`, /RUNTIME_RECORD_MISSING|UPDATE_REQUIRED/);

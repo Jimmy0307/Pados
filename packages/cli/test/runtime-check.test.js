@@ -5,6 +5,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { copyTree, removeTree } = require('../lib/files');
 const { damagedFile } = require('../lib/runtime-check');
 const { installRuntime, refuseLongPaths, runtimeAt, treeDigest } = require('../lib/runtime');
 
@@ -25,7 +26,7 @@ function makeRuntime(root, { each = true, version = '9.9.9' } = {}) {
 
 function temporary(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pados-check-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  t.after(() => removeTree(root));
   return root;
 }
 
@@ -70,7 +71,7 @@ test('no runtime is handed out from a damaged copy that cannot be repaired', (t)
   const home = temporary(t);
   const { dir } = installRuntime(home, makeRuntime(home));
   const other = path.join(home, 'runtime', '9.9.8');
-  fs.cpSync(dir, other, { recursive: true });
+  copyTree(dir, other);
   fs.truncateSync(path.join(other, 'python', 'python312.dll'), 5);
   assert.throws(() => runtimeAt(other, '9.9.8'), (error) => error.code === 'RUNTIME_DAMAGED' && error.message.includes('python/python312.dll'));
 });

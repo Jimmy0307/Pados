@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { removeTree } = require('../lib/files');
 const { layout } = require('../lib/home');
 const { personUrl } = require('../lib/services');
 
@@ -13,7 +14,7 @@ const page = (name) => `http://${name}:8088/ui/operator.html`;
 
 test('the page is named under localhost only when this very server holds the name', (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pados-name-'));
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  t.after(() => removeTree(home));
   const file = path.join(layout(home).state, 'api.localhost');
   fs.mkdirSync(path.dirname(file), { recursive: true });
   assert.equal(personUrl(home, state), page('127.0.0.1'));

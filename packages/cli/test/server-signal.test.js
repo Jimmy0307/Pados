@@ -5,11 +5,12 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { removeTree } = require('../lib/files');
 const { serverOf, stopServers } = require('../lib/server-signal');
 
 function homeWithServer(t, pid) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pados-signal-'));
-  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  t.after(() => removeTree(home));
   const data = path.join(home, 'data', 'postgres', '18');
   fs.mkdirSync(data, { recursive: true });
   const file = path.join(data, 'postmaster.pid');
