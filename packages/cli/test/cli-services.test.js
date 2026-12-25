@@ -64,8 +64,17 @@ test('init refuses a password on the command line', () => {
 test('commands of Core run in the installed runtime, keep their arguments and exit code, and refuse before init', () => {
   const { CORE_GROUPS } = require('../lib/commands/core');
   const cli = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'src', 'pados', 'install', 'cli.py'), 'utf8');
-  const python = /CORE_GROUPS = \(([^)]*)\)/.exec(cli)[1].match(/"[a-z]+"/g).map((item) => item.slice(1, -1));
+  const python = /CORE_GROUPS = \(([^)]*)\)/.exec(cli)[1].match(/"[a-z-]+"/g).map((item) => item.slice(1, -1));
   assert.deepEqual([...CORE_GROUPS].sort(), python.sort());
+  // What the guides of an installation tell a person to type is a command of this program.
+  const guides = path.join(__dirname, '..', '..', '..', 'docs', 'install');
+  const own = ['init', 'doctor', 'up', 'down', 'status', 'update', 'backup', 'restore', 'storage', 'version', 'uninstall'];
+  for (const name of fs.readdirSync(guides).filter((file) => file.endsWith('.md'))) {
+    const named = [...fs.readFileSync(path.join(guides, name), 'utf8').matchAll(/(?:^|`)pados ([a-z][a-z-]*)/gm)].map((item) => item[1]);
+    assert.deepEqual(named.filter((item) => !own.includes(item) && !CORE_GROUPS.includes(item)), [], name);
+  }
+  const { stdout } = runCli(['--help']);
+  for (const group of CORE_GROUPS) assert.match(stdout, new RegExp(`\\b${group}\\b`), group);
   const home = path.join(tempDir(), 'home');
   const early = runCli(['device', 'list'], { PADOS_HOME: home });
   assert.equal(early.status, 1);

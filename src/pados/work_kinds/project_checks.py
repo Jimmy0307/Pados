@@ -13,7 +13,7 @@ import re
 import stat
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, Protocol
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from pados.connectivity.storage import atomic_write_json, store_lock
 from pados.execution.context import canonical_hash
 from pados.memory.security import contains_secret
+from pados.work_kinds.contract import FieldKind
 
 SCHEMA: Final = "pados.project-checks.v1"
 MAX_BYTES, CHECKS_MAX = 256 * 1024, 20
@@ -140,11 +141,26 @@ class ProjectCheckStore:
             atomic_write_json(self.path, made.model_dump(mode="json", by_alias=True))
 
 
+class OwnerAllows(Protocol):
+    """What the owner allowed by name at the terminal: what a request freezes of it, and what the step gets."""
+
+    def bound(self, project_id: str, name: str) -> dict[str, Any]: ...
+    def for_step(self, project_id: str, bound: dict[str, Any]) -> dict[str, Any]: ...
+
+
 class RegisteredChecks:
     """What binding and the step need of one installation: the registered commands and a private folder to work in."""
 
-    def __init__(self, path: str | Path, area: Path) -> None:
-        self.store, self.area = ProjectCheckStore(path), area
+    def __init__(self, path: str | Path, area: Path, servers: OwnerAllows | None = None) -> None:
+        self.store, self.area, self.servers = ProjectCheckStore(path), area, servers
+
+    def of_kind(self, kind: FieldKind) -> OwnerAllows:
+        """Who answers for a field of this kind."""
+        if kind is not FieldKind.LANGUAGE_SERVER:
+            return self
+        if self.servers is None:
+            raise CheckError("LANGUAGE_SERVER_NOT_ALLOWED")
+        return self.servers
 
     def bound(self, project_id: str, name: str) -> dict[str, Any]:
         return self.store.get(project_id, name).bound()
@@ -163,5 +179,6 @@ class RegisteredChecks:
 
 def registered_checks(settings: Any) -> RegisteredChecks:
     from pados.install.home import own_folder
+    from pados.work_kinds.language_servers import language_servers
 
-    return RegisteredChecks(settings.project_checks_path, own_folder("project-checks"))
+    return RegisteredChecks(settings.project_checks_path, own_folder("project-checks"), language_servers(settings))

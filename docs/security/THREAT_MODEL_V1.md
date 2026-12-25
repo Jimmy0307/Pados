@@ -284,6 +284,31 @@ pseudo-terminal, and it can edit the run's records and the database. The factory
 untrusted agents. Reviews and evidence:
 `DEVELOPMENT_FACTORY_SECURITY_REVIEW_2026-12-23.md`.
 
+## Language servers (`src/pados/packs/language_servers`, 2026-12-24)
+
+A language server (Pyright, basedpyright, TypeScript) is an **untrusted program**, although the owner installed and allowed it: it reads files of a
+project that may be hostile, and a mistake in it can be used by them. Protected: the project, the other files of the person, the network, PADOS itself
+and the claim that a result is complete. It uses the sandbox of section 10, without any change to it.
+
+| Threat | Control | Test |
+|---|---|---|
+| A project, a model or a request names the program | Closed table with fixed arguments; only a person at a terminal allows a server, checked before anything is copied or runs; a program inside the checkout around the current folder is refused | `test_allowing.py` |
+| The program changes after it was allowed | PADOS runs its own copy, named by the SHA-256 of all its files and checked before every run; the approval names version and SHA-256 | `test_the_approval_shows_the_exact_server_and_a_later_change_stops_the_step`, `test_a_changed_copy_of_the_server_does_not_run` |
+| The server reads other files, connects, or leaves a process | Sandbox, tested before every run; it sees only a copy of the source files, without `.git`, settings, packages, links and files with text shaped like a key | `test_a_hostile_server_reaches_nothing_and_leaves_nothing` |
+| Settings or plugins of the project run code or steer the answer | They are never copied; PADOS uses fixed settings | `test_only_plain_source_files_of_the_language_are_taken` |
+| On Linux the server writes in its copy: pipes, links to devices or to files of the person, huge or added files | Every step is opened without following links, the opened file is judged, and at most the expected size is read; the copy must hold exactly the files of PADOS, its settings included. Otherwise the answer is refused | `test_copy_check.py`, `test_a_copy_the_server_exchanged_is_refused_without_being_read` |
+| It leaves files that cannot be deleted, to stop later runs | A new folder for each run; removal gives the rights back, on Windows also after a folder was closed with an access list. The same function serves the checks of a project. A folder that still stays is in nobody's way; only more than 8 of them stop the work, with the full path. A folder with an entry against its owner needs an administrator | `tests/dev_factory/test_workplace.py`, `test_what_a_server_leaves_does_not_stop_the_next_run` |
+| It still runs while its folder is removed, after PADOS was killed or a person cancelled, and exchanges a folder for a link to files of the person | Removal never uses a path twice: each folder is opened below its parent without following a link, and is judged, given rights, read and emptied through that open folder (descriptors on Linux, handles on Windows). It ends after 30 seconds for all folders together, each gets a share, and every try leaves less, however deep the folders lie. Whether the program still runs then is a matter of the sandbox, section 10 | `test_a_program_that_exchanges_folders_for_links_reaches_nothing_outside` |
+| Its answers attack PADOS or the reader | Limits for frames, depth, number and size; a closed list of answers to its requests; places only in copied files; invisible characters are shown as codes; folders of this computer are hidden, also in a URI | `test_conversation.py`, `test_untrusted_answers.py`, `test_shown_places.py` |
+| A result looks complete and is not | The name must be one identifier that stands at the place; every file is asked twice; files that were left out, not opened, not confirmed or not answered, and linked folders make it "partly done"; uses outside of the project are counted | `test_in_the_sandbox.py` |
+
+**Not protected.** The server decides what it says: a hostile one can hide a use, invent a problem or name a wrong line inside the project, and PADOS can
+only show whose answer it is. The proof with a small example at `allow` shows that a server works, not that it is honest. The published npm package is not
+compared with a signature. PADOS does not notice that a server got worse with an update; only that it changed. The sandbox shares the kernel with this
+computer: weaknesses of Windows, Linux or the processor are outside this model, as in section 10. Source files that hold a secret in a form that the
+scanner does not know reach the server, which has no way to send them, but its messages can repeat them in the result. Files that change in
+the project while a run works are not noticed; the result names the SHA-256 of what was looked at.
+
 ## Knowledge, chat, model servers and backups (2026-12-23)
 
 | Threat | Control | Test |

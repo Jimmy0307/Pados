@@ -15,6 +15,7 @@ from typing import Any
 
 from pados.pictures.contract import MAX_PICTURES
 from pados.work_kinds.contract import FieldKind, InputField, Label, Runs, WorkKind
+from pados.work_kinds.language_servers import AllowedServer, ServerSource
 from pados.work_kinds.project_checks import ProjectCheck
 
 CHECK, SUMMARY, DESCRIBE = "CHECK_LINKS", "SUMMARIZE", "DESCRIBE_PICTURE"
@@ -76,6 +77,18 @@ def discover() -> Found:
     return Found(MappingProxyType(kinds), tuple(problems))
 
 
+def language_server_source() -> ServerSource | None:
+    """The first installed pack that knows language servers."""
+    for name in _module_names():
+        try:
+            source: ServerSource | None = getattr(importlib.import_module(name), "LANGUAGE_SERVER_SOURCE", None)
+        except Exception:  # noqa: BLE001 - ``discover`` names the broken pack
+            continue
+        if source is not None:
+            return source
+    return None
+
+
 def work_kind(kind_id: str) -> WorkKind | None:
     return discover().kinds.get(kind_id)
 
@@ -112,17 +125,21 @@ def labelled(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
             for step in steps]
 
 
-def _field_view(field: InputField, checks: tuple[ProjectCheck, ...]) -> dict[str, Any]:
-    """A registered command is chosen by name, so the form gets a plain list."""
-    if field.kind is not FieldKind.PROJECT_CHECK:
+def _field_view(field: InputField, checks: tuple[ProjectCheck, ...], servers: tuple[AllowedServer, ...]) -> dict[str, Any]:
+    """What the owner allowed is chosen by name, so the form gets a plain list."""
+    if field.kind is FieldKind.PROJECT_CHECK:
+        named = [(item.name, f"{item.name}: {' '.join(item.argv)[:120]}") for item in checks]
+    elif field.kind is FieldKind.LANGUAGE_SERVER:
+        named = [(item.name, f"{item.label} {item.version}") for item in servers]
+    else:
         return asdict(field)
-    shown = [{"value": item.name, "label": {"zh": text, "en": text}} for item in checks
-             for text in [f"{item.name}: {' '.join(item.argv)[:120]}"]]
+    shown = [{"value": name, "label": {"zh": text, "en": text}} for name, text in named]
     return {**asdict(field), "kind": FieldKind.CHOICE.value, "choices": shown}
 
 
-def kind_view(kind: WorkKind, checks: tuple[ProjectCheck, ...] = ()) -> dict[str, Any]:
-    """The schema the web form is drawn from. ``checks`` are the commands registered for the project it is for."""
+def kind_view(kind: WorkKind, checks: tuple[ProjectCheck, ...] = (), servers: tuple[AllowedServer, ...] = ()) -> dict[str, Any]:
+    """The schema the web form is drawn from. ``checks`` are the commands registered for the project it is for, ``servers``
+    the language servers allowed on this computer."""
     return {"id": kind.kind_id, "version": kind.version, "label": asdict(kind.label), "help": asdict(kind.help),
             "runs": kind.runs.value, "acceptable": kind.runs is not Runs.LOCAL_MODEL,
-            "inputs": [_field_view(item, checks) for item in kind.inputs], "outputs": [asdict(item) for item in kind.outputs]}
+            "inputs": [_field_view(item, checks, servers) for item in kind.inputs], "outputs": [asdict(item) for item in kind.outputs]}

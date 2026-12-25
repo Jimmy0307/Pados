@@ -25,6 +25,8 @@ the web, the routes, the worker or any core file.
 | `DRAWING_COMPARE` | two imported DXF drawings, or two versions of one; language | `comparison.md`, `changes.csv`, `result.json` | tool |
 | `PYTHON_SYMBOLS` | folders or files of the project (optional); language | `python-symbols.md`, `python-symbols.csv` | tool |
 | `PROJECT_CHECK` | a command the owner registered for the project; language | `check-report.md`, `check-output.txt` | tool, in the sandbox |
+| `CODE_NAME_PLACES` | an allowed language server; file, line, name; the character in the line (optional); language | `name-places.md`, `name-places.csv`, `result.json` | tool, in the sandbox |
+| `CODE_PROBLEMS` | an allowed language server; folders or files (optional); language | `problems.md`, `problems.csv`, `result.json` | tool, in the sandbox |
 | `EIGHT_D_REPORT` | facts, one row each; documents (optional); language | `8d-report.md`, `8d-report.json` | tool |
 | `A3_REPORT` | facts, one row each; documents (optional); language | `a3-report.md`, `a3-report.json` | tool |
 | `EVIDENCE_PACK` | up to 10 imported documents; facts, each with its quote; language | `evidence-pack.md`, `.csv`, `.json` | tool |
@@ -73,6 +75,12 @@ pados project check remove PROJECT_ID tests
   of the Microsoft Store (`PLAN_PYTHON_FROM_THE_STORE`) and the switchers of pyenv cannot be used; name an installed `python` itself.
 - A check that fails gives a report and ends as "partly done". Text shaped like a credential hides the whole output.
 - The commands are in `project-checks.json` (setting `PADOS_PROJECT_CHECKS`), which only the owner's account can write.
+
+## Questions to a language server
+
+`CODE_NAME_PLACES` and `CODE_PROBLEMS` use a language server that the owner installed and allowed with `pados language-server allow`. It runs only in
+the sandbox, on a copy of the source files as they are now, committed or not. The approval shows the server, its version and its SHA-256. Which servers can be used, what
+they never see and what "partly done" means is in `docs/packs/language_servers/LANGUAGE_SERVERS.md`.
 
 ## Add a kind
 

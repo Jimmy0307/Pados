@@ -115,11 +115,24 @@ pados secret rotate control-token                                     更換控�
 PADOS 會在 `http://localhost:<port>` 開啟，因為瀏覽器不會把金鑰給數字網址。如果有其他程式在這個連接埠佔用這個名稱，
 PADOS 會改在 `http://127.0.0.1:<port>` 開啟：除了金鑰以外，其他功能都能使用。
 
+## 讓 PADOS 詢問語言伺服器
+
+PADOS 可以用 Pyright、basedpyright 或 TypeScript 7 找出名稱在哪裡定義、在哪裡使用，並列出原始碼檔案的問題。PADOS 不附帶這些程式。
+請先自行安裝其中一個（Pyright 與 basedpyright 還需要 Node.js），再開啟「PADOS 終端機」：
+
+```
+pados language-server allow pyright      複製已安裝的伺服器，在沙箱中測試這份副本，並請您確認
+pados language-server list               列出您允許的伺服器、版本與 SHA-256
+pados language-server remove pyright
+```
+
+詳細說明（英文）：[LANGUAGE_SERVERS.md](../packs/language_servers/LANGUAGE_SERVERS.md)。
+
 ## 解除安裝
 
 選「解除安裝 PADOS」，或從 Windows 的已安裝應用程式清單移除。您的資料會留在 `%LOCALAPPDATA%\PADOS`，再次安裝時會繼續使用。
 只有在您勾選刪除資料，並在第二個問題確認後，才會刪除資料。這時會刪除這份安裝儲存在 Windows 裡的金鑰與密碼，以及 PADOS 在資料夾中自己建立的內容，
-包括更新時的備份；您放在該資料夾的其他檔案，以及其他資料夾中的備份，都會保留。
+包括更新時的備份，以及開發工廠、專案檢查與語言伺服器的紀錄；您放在該資料夾的其他檔案，以及其他資料夾中的備份，都會保留。
 資料夾 `models`（本機 AI 模型，包括語意搜尋的模型）也會保留。若要移除語意搜尋的模型，請在解除安裝前執行 `pados model embedding remove`，或在解除安裝後自行刪除該資料夾。
 
 遇到以下情況時，即使您勾選刪除，解除安裝程式也會保留資料並告訴您：同一個帳號的另一份 PADOS 正在使用相同的資料、資料夾不是由 PADOS

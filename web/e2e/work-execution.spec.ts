@@ -275,6 +275,27 @@ test("a form from the server's schema sends typed rows and fits a phone", async 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
+test("a question to a language server is asked on a phone, and a missing server is said in words", async ({ page }) => {
+  const server = new Server();
+  await open(page, server, "工作需求 → 執行");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator("select[name=project]").selectOption(projectId);
+  await expect(page.locator("select[name=work-kind] option[value=CODE_PROBLEMS]")).toHaveAttribute("disabled", "");
+  const missing = page.getByTestId("kind-refusal").filter({ hasText: "列出語言伺服器回報的程式問題" });
+  await expect(missing).toContainText("npm install -g pyright");
+  await expect(missing).not.toContainText("LANGUAGE_SERVERS_NONE");
+  await page.locator("select[name=work-kind]").selectOption("CODE_NAME_PLACES");
+  await page.getByLabel("檔案", { exact: true }).fill("src/a.py");
+  await page.getByLabel("行號", { exact: true }).fill("12");
+  const plan = page.getByRole("button", { name: "產生計畫", exact: true });
+  await expect(plan).toBeDisabled();
+  await page.getByLabel("這一行中的名稱", { exact: true }).fill("safe_path");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await plan.click();
+  await expect(page.getByTestId("work-plan")).toBeVisible();
+  expect(server.writes[0].postDataJSON()).toMatchObject({ work_kind: "CODE_NAME_PLACES", inputs: { server: "pyright", file: "src/a.py", line: "12", name: "safe_path" } });
+});
+
 test("a person closes a goal after seeing what is still open", async ({ page }) => {
   const server = new Server();
   await open(page, server, "目標與任務");

@@ -16,7 +16,7 @@ import pados
 
 SRC = Path(pados.__file__).resolve().parent
 CONTRACT = SRC / "capability" / "pack.py"
-PACK_PACKAGES = ("reference", "problem_solving", "files", "research", "drawings")
+PACK_PACKAGES = ("reference", "problem_solving", "files", "research", "drawings", "language_servers")
 
 AUTHORITY_AND_PROVIDERS = (
     "pados.state_proof", "pados.product_loop", "pados.memory", "pados.db", "pados.core", "pados.loop",
@@ -38,6 +38,8 @@ ACCEPTANCE_AND_CAS = {"accept_result_candidate", "submit_result_candidate", "rej
 CONTRACT_OPERATOR_ACTIONS = {"set_adapter_lifecycle"}
 SIDE_EFFECTS = ("subprocess", "socket", "threading", "multiprocessing", "asyncio", "httpx", "requests", "urllib",
                 "http", "concurrent", "sched", "sqlalchemy", "psycopg")
+# This runs inside the sandbox as a program of its own; the pack only copies it there and never calls it.
+RUNS_IN_THE_SANDBOX = {"language_servers/inside.py": {"subprocess", "threading"}}
 
 
 def _imports(path: Path) -> set[str]:
@@ -82,9 +84,26 @@ def test_contract_never_reaches_the_stage_binding_path() -> None:
 
 def test_packs_import_no_authority_fabric_internal_provider_or_side_effect_module() -> None:
     for path in _pack_files():
+        inside = RUNS_IN_THE_SANDBOX.get(path.relative_to(SRC / "packs").as_posix(), set())
         bad = {name for name in _imports(path)
-               if _starts(name, AUTHORITY_AND_PROVIDERS + FABRIC_INTERNALS + SIDE_EFFECTS)}
+               if _starts(name, AUTHORITY_AND_PROVIDERS + FABRIC_INTERNALS + SIDE_EFFECTS)} - inside
         assert not bad, (path.relative_to(SRC).as_posix(), bad)
+
+
+def test_what_runs_in_the_sandbox_needs_nothing_of_pados_and_is_only_copied() -> None:
+    folder = SRC / "packs" / "language_servers"
+    for name in ("inside.py", "protocol.py"):
+        assert not {item for item in _imports(folder / name) if _starts(item, ("pados",))
+                    and not _starts(item, ("pados.packs.language_servers.protocol",))}
+    for path in folder.glob("*.py"):
+        used = {node.attr for node in ast.walk(ast.parse(path.read_text(encoding="utf-8-sig")))
+                if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "inside"}
+        assert not used, path.relative_to(SRC).as_posix()
+
+
+def test_core_names_no_pack() -> None:
+    assert not [path.relative_to(SRC).as_posix() for path in SRC.rglob("*.py")
+                if path.relative_to(SRC).parts[0] != "packs" and "pados.packs" in path.read_text(encoding="utf-8-sig")]
 
 
 def test_packs_never_call_the_stage_binding_path() -> None:

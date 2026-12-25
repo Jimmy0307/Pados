@@ -97,6 +97,7 @@ def test_no_working_folder_of_a_checkout_is_in_an_installation(home: Path, monke
     from pados.exclusive_inference.live import session_store
     from pados.operability.log_settings import log_policy
     from pados.operations.backup_sets import backup_root
+    from pados.work_kinds.language_servers import language_servers
     from pados.work_kinds.project_checks import registered_checks
     from pados.work_management.factory_view import factory_root
 
@@ -104,9 +105,10 @@ def test_no_working_folder_of_a_checkout_is_in_an_installation(home: Path, monke
         settings = get_settings()
         root = factory_root()
         assert root is not None and root == _runs()
-        return [root, session_store().directory, registered_checks(settings).area, log_policy(settings).directory, backup_root(settings)]
+        return [root, session_store().directory, registered_checks(settings).area, language_servers(settings).area,
+                log_policy(settings).directory, backup_root(settings)]
 
-    assert used() == [home / name for name in ("factory", "exclusive-inference", "project-checks", "logs", "backups")]
+    assert used() == [home / name for name in ("factory", "exclusive-inference", "project-checks", "language-servers", "logs", "backups")]
     monkeypatch.setenv("PADOS_CONFIG_FILE", "")  # PADOS_HOME still names the installation
     get_settings.cache_clear()
     assert not any(path.is_relative_to(home) for path in used())
@@ -123,5 +125,6 @@ def test_every_place_that_asks_for_the_folder_of_an_installation_is_known() -> N
         "identity/cli.py",  # reads the control token of an installation when the checkout has none; writes nothing
         "packs/document_intelligence/local_models.py",  # reads the owner's own models; writes nothing
         "execution/app_container.py", "execution/container_leftovers.py", "dev_factory/sandbox/windows.py",  # the folders of Windows for a container
-        "dev_factory/pull_request.py", "product_loop/codex_provider.py", "capability_loop/mcp_stdio.py",  # names of variables for a child
+        "dev_factory/pull_request.py", "product_loop/codex_provider.py", "capability_loop/mcp_stdio.py",
+        "packs/language_servers/inside.py",  # names of variables for a child
     }

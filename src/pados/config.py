@@ -183,6 +183,8 @@ class Settings(BaseSettings):
     extensions_dir: str = Field(default="runtime/local/extensions", alias="PADOS_EXTENSIONS_DIR")
     # Owner-only list of the commands a work request may name for a project (pados.work_kinds.project_checks).
     project_checks_path: str = Field(default="runtime/local/project-checks.json", alias="PADOS_PROJECT_CHECKS")
+    # Owner-only list of the language servers a work request may name (pados.work_kinds.language_servers).
+    language_servers_path: str = Field(default="runtime/local/language-servers.json", alias="PADOS_LANGUAGE_SERVERS")
     # Optional Remote Operations config; unset means remote mode is off.
     remote_config: str = Field(default="", alias="PADOS_REMOTE_CONFIG")
     learning_config: str = Field(default="", alias="PADOS_LEARNING_CONFIG")  # pados.operations.learning_health

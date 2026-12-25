@@ -107,6 +107,15 @@ class Sandbox:
         else:
             tree.mkdir()
 
+    def close_folder(self, folder: Path) -> None:
+        """Take from the sandbox the right to write in an empty folder of its tree, before files are put there.
+
+        Linux has no such switch below the tree: there the caller compares the files afterwards."""
+        if sys.platform == "win32":
+            from pados.dev_factory.sandbox import windows
+
+            windows.admit(folder, windows.container_sid(self.name), write=False)
+
     def verify(self, secrets: Sequence[Path]) -> None:
         """Try, from inside, to read each of ``secrets`` (existing files), to write beside the tree, and to reach the
         network and the caller's environment. The installation's own Python asks: one of the project could lie."""

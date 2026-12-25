@@ -37,6 +37,15 @@ def test_the_runtime_gets_the_entry_points_of_pyproject(build: ModuleType, tmp_p
                      (tools.GROUP, "pados", project["entry-points"][tools.GROUP]["pados"])}
 
 
+def test_the_runtime_has_every_file_of_the_language_server_pack(build: ModuleType, tmp_path: Path) -> None:
+    """Two of them are not imported but copied into the sandbox as source."""
+    build.copy_app(tmp_path)
+    names = {path.name for path in (ROOT / "src/pados/packs/language_servers").glob("*.py")}
+    there = tmp_path / "src/pados/packs/language_servers"
+    assert {"inside.py", "protocol.py"} <= names == {path.name for path in there.iterdir()}
+    assert (tmp_path / "src/pados/cli/language_server.py").is_file()
+
+
 def test_the_port_accepts_the_metadata_of_the_runtime(build: ModuleType, tmp_path: Path,
                                                       monkeypatch: pytest.MonkeyPatch) -> None:
     build.write_distribution_metadata(tmp_path)

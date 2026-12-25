@@ -52,6 +52,8 @@ Commands of PADOS itself (each explains itself with --help):
   model      measure, register and authorize local AI models        runtime    model servers that PADOS starts and stops
   exclusive  run one large local model alone                         node       the local compute node
   secret     the database password and the control token in the key store of the operating system: set, rotate, show-control-token
+  provider-key  the keys of model services in that key store: set, list, delete
+  language-server  allow Pyright, basedpyright or TypeScript 7 of this computer for work requests: allow, list, remove
   mcp        let Claude Code, Codex or an IDE ask PADOS, and use the tools of MCP servers with approval
   skill      review instructions that a plan may choose         external   turn on REA or OpenMAIC
   project | memory | context | loop | worker | factory | machine     projects, records and unattended work

@@ -83,7 +83,8 @@ def owner_paths(home: Path) -> dict[str, str]:
     paths = {"PADOS_ARTIFACT_ROOT": data / "artifacts", "PADOS_CORPUS_RUNTIME_ARTIFACT_ROOT": data / "corpus",
              "PADOS_PROVIDERS_SETUP": local / "providers.json", "PADOS_SETTINGS_FILE": local / "settings.json",
              "PADOS_IDENTITY_STORE_DIR": local / "identity", "PADOS_EXTENSIONS_DIR": local / "extensions",
-             "PADOS_MODEL_CATALOG": local / "model-catalog.json", "PADOS_PROJECT_CHECKS": local / "project-checks.json"}
+             "PADOS_MODEL_CATALOG": local / "model-catalog.json", "PADOS_PROJECT_CHECKS": local / "project-checks.json",
+             "PADOS_LANGUAGE_SERVERS": local / "language-servers.json"}
     # A configured file must exist, so each of these counts from the moment its command wrote it: ``pados model authorize``
     # or ``pados node add``, ``pados machine add``, ``pados connectivity configure``, and ``pados remote init``, without
     # which the console stays off.
