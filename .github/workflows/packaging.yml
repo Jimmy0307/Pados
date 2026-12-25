@@ -98,6 +98,13 @@ jobs:
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.12"
+      # These versions of Node end the process in fs.cpSync and fs.rmSync at a path with Chinese letters (packages/cli/lib/files.js).
+      - name: Set up a Node version with known faults
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24.13.0"
+      - name: Node unit tests with that version
+        run: node --test "packages/cli/test/*.test.js"
       - name: Set up Node
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
