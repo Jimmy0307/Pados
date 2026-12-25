@@ -265,6 +265,19 @@ def test_a_data_folder_that_is_not_there_is_not_called_deleted(filled: Installat
     assert code == 3 and not filled.registered() and (how == "away" or re.search(KEYS, said)), said
 
 
+def test_a_pados_that_was_never_started_is_removed_without_a_word_about_data(made: Installation, answering: dict[str, Path]) -> None:
+    made.setups = answering
+    assert made.install("4.0.0") == 0, made.reason()
+    code, said = _delete(made, "nothing", DELETE)
+    assert code == 0 and not said and not made.registered() and not made.home.exists(), said
+    assert made.install("4.0.0") == 0, made.reason()
+    with _hold(made, "LICENSE"):
+        code, said = _delete(made, "nothing", DELETE)
+        assert code == 2 and re.search(NOTHING, said) and not re.search(f"{MISSING}|{KEYS}|{KEPT}|{GONE}", said), said
+    code, said = _delete(made, "nothing", DELETE)  # most of the program is gone: nobody can be asked any more
+    assert code == 3 and re.search(KEYS, said) and not made.registered(), said
+
+
 @pytest.mark.parametrize("how", ["all", "old"])
 def test_the_rest_of_a_deletion_that_was_moved_away_is_not_called_deleted(filled: Installation, how: str) -> None:
     assert _delete(filled, "part", DELETE)[0] == 2

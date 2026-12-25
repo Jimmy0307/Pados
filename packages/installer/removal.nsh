@@ -169,6 +169,7 @@ Function un.CheckStopped
   ${AndIf} $R9 != "5"
   ${AndIf} $R9 != "6"
   ${AndIf} $R9 != "7"
+  ${AndIf} $R9 != "8"
     StrCpy $Answer "yes"
   ${EndIf}
   ${If} $Answer == "yes"
@@ -195,6 +196,7 @@ Function un.CheckStopped
   ${EndIf}
   ${If} $DeleteData = 0
   ${OrIf} $DataState == "all"
+  ${OrIf} $R9 == "8"  ; PADOS never ran here: no folder, and nothing of it in Windows
     Return
   ${EndIf}
   ${GetParent} "$R1" $R2

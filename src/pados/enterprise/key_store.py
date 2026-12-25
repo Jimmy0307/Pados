@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -31,7 +32,8 @@ from pados.enterprise.secrets import EnvironmentSecretResolver, SecretValue, res
 from pados.logging_config import get_logger
 
 __all__ = ["DATABASE", "CONTROL_TOKEN", "InstallationSecrets", "KeyStore", "KeyStoreError", "ProviderKeyResolver", "StoredKey",
-           "address_of", "bound_address", "checked_key", "checked_name", "delete_everything", "issuer_address", "key_present", "scope_of"]
+           "address_of", "bound_address", "checked_key", "checked_name", "delete_everything", "issuer_address", "key_present", "scope_of",
+           "surely_has_nothing"]
 _LOG = get_logger("pados.enterprise.key_store")
 KEY_MAX = 1200  # characters
 DATABASE, CONTROL_TOKEN = "database", "control-token"
@@ -197,6 +199,17 @@ def delete_everything(home: Path, store: Backend | None = None) -> int:
     if store is not None:
         return store.clear()
     return sum(_backend(home, scope).clear() for scope in dict.fromkeys((scope_of(home), _earlier_scope(home))))
+
+
+def surely_has_nothing(home: Path) -> bool:
+    """True: Windows has no entry for the data folder at ``home``, also when that folder is not there. PADOS makes one at its first
+    start. Elsewhere the list of names lies in the folder itself, so without the folder nobody knows."""
+    if sys.platform != "win32":
+        return False
+    try:
+        return not any(_backend(home, scope).entries() for scope in dict.fromkeys((scope_of(home), _earlier_scope(home))))
+    except KeyStoreError:
+        return False
 
 
 class ProviderKeyResolver:

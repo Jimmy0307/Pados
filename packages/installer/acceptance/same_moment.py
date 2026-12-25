@@ -36,7 +36,7 @@ def _whole_and_gone(run: Any, folder: Path, app: str) -> None:
         check(run.launcher("check").returncode == 0, "every file of the program is there")
         left = sorted(path.name for path in folder.iterdir() if path.name.startswith("new-") or path.name.endswith(".old"))
         check(not left, f"nothing half-made is left: {left}")
-        check(run.uninstall() == 0 and not run.registered(), "and it can be uninstalled")
+        check(run.uninstall("/DELETEDATA=yes") == 0 and not run.registered(), "and it can be uninstalled; PADOS never ran, so no data is \"kept\"")
         check(not any((folder / part).exists() for part in PROGRAM_FOLDERS), "completely")
         (folder / "uninstall.exe").unlink()  # started with _?= it cannot delete itself
     finally:

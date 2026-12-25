@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 import psutil  # type: ignore[import-untyped]
 
 from pados.connectivity.storage import StoreLockTimeout, store_lock
+from pados.enterprise import key_store
 from pados.enterprise.key_store import KeyStoreError
 from pados.identity.private_folders import FolderOfAdministrators
 from pados.install import address_notice, control_token, desktop_data, desktop_texts, home_marker, local_postgres
@@ -45,7 +46,7 @@ _START_TRIES = 6  # several PADOS that start at once can meet at a port more tha
 _NEVER_FINISHED = frozenset({"DATABASE_MISSING", "MIGRATIONS_PENDING"})
 # 1 stays for a program that could not run at all: the uninstaller must tell the two apart (packages/installer/pados.nsi).
 _LAUNCHER_EVENT, _EVENT_MODIFY_STATE = "PADOS_LAUNCHER_EVENT", 0x0002
-EXIT_CODES = {"KEPT": 3, "FAILED": 4, "NOT_REACHABLE": 5, "NOT_FOUND": 6, "DELETED_WITH_REST": 7}
+EXIT_CODES = {"KEPT": 3, "FAILED": 4, "NOT_REACHABLE": 5, "NOT_FOUND": 6, "DELETED_WITH_REST": 7, "NOTHING_THERE": 8}
 Step = Callable[[str], None]
 
 
@@ -386,8 +387,8 @@ def cmd_delete_data(program: Program, options: argparse.Namespace) -> dict[str, 
     home = program.home()
     if not desktop_data.reachable(home):
         return {"status": "NOT_REACHABLE", "home": str(home)}
-    if not home.exists():  # perhaps moved or renamed: its keys, which Windows keeps, stay
-        return {"status": "NOT_FOUND", "home": str(home)}
+    if not home.exists():  # never started, or perhaps moved or renamed: then its keys, which Windows keeps, stay
+        return {"status": "NOTHING_THERE" if key_store.surely_has_nothing(home) else "NOT_FOUND", "home": str(home)}
     empty = home.is_dir() and not any(home.iterdir())
     marked = home_marker.read(home) is not None
     others = _still_used(program, home) if marked or empty else []

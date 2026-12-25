@@ -117,6 +117,7 @@ Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
   single files (`install.txt`, `uninstall.exe`, the start log) and the entry for the start of Windows, which could stay without a word.
 - The uninstaller no longer says that the data is not affected, or was kept, after it deleted the data. It also says when only a part of the
   data could be deleted, or when the data folder cannot be reached. It removes the entry for the start of Windows last, and only when this entry starts this program.
+- A PADOS that was installed and never started is removed without a sentence about data and keys that may still be there, and with exit code 0.
 - The command line checks the copy of the program in the data folder before each command and makes a damaged one again.
 - The Windows package now has `msvcp140.dll`, which one Python module and the optional search engine need. The build refuses a package that
   needs a DLL that not every Windows 10 and 11 has. Report: `docs/audits/P0_WINDOWS_RUNTIME_IMAGE_2026-12-24.md`.

@@ -19,7 +19,8 @@ static void start_grandchild(const char *does) {
 }
 
 /* What the uninstaller asks PADOS for: "delete all" deletes TEST_HOME, "delete part" fails after its first file, "delete held" before it,
- * "delete slow" waits after it, "delete kept" and "delete away" answer that the data stays or cannot be reached. Without the folder the answer is 6;
+ * "delete slow" waits after it, "delete kept" and "delete away" answer that the data stays or cannot be reached, "delete nothing"
+ * that PADOS never ran. Without the folder the answer is 6;
  * "delete old" says "deleted" all the same, as versions before did, and "delete empty" for a folder that is there and has nothing.
  * "delete rest" deletes the data and answers that something of the owner stays. */
 static int delete_data(const char *how) {
@@ -28,6 +29,7 @@ static int delete_data(const char *how) {
     if (strcmp(how, "held") == 0) return 4;
     if (strcmp(how, "kept") == 0) return 3;
     if (strcmp(how, "away") == 0) return 5;
+    if (strcmp(how, "nothing") == 0) return 8;
     if (strcmp(how, "empty") == 0 || strcmp(how, "old") == 0) return 0;
     if (GetFileAttributesW(home) == INVALID_FILE_ATTRIBUTES) return 6;
     swprintf_s(path, MAX_PATH, L"%s\\config\\pados.env", home);

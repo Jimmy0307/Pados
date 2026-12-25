@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -223,6 +224,26 @@ def test_a_folder_that_cannot_be_reached_is_not_called_deleted(tmp_path: Path, m
     assert InstallationSecrets(near.home()).get(DATABASE), "perhaps it was moved or renamed, and comes back"
 
 
+def test_a_pados_that_was_never_started_has_nothing_to_delete(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No folder, and no entry in Windows for it: every start makes both. An entry of another installation says nothing about this one."""
+    use_memory(monkeypatch)
+    monkeypatch.setattr(key_store, "sys", SimpleNamespace(platform="win32"))
+    never, other = _program(tmp_path / "first", tmp_path / "home"), _program(tmp_path / "second", tmp_path / "other")
+    InstallationSecrets(other.home()).set(DATABASE, "a password")
+    assert desktop.cmd_delete_data(never, YES) == {"status": "NOTHING_THERE", "home": str(never.home())}
+    assert not never.home().exists() and InstallationSecrets(other.home()).get(DATABASE)
+    monkeypatch.setattr(key_store, "sys", SimpleNamespace(platform="linux"))  # there the list of names lies in the folder itself
+    assert desktop.cmd_delete_data(never, YES)["status"] == "NOT_FOUND"
+
+
+def test_a_key_store_that_does_not_answer_is_no_proof_that_nothing_is_there(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def closed(_scope: str, _index: object) -> None:
+        raise key_store.KeyStoreError("KEY_STORE_NOT_AVAILABLE")
+
+    monkeypatch.setattr(key_store, "backend", closed)
+    assert desktop.cmd_delete_data(_program(tmp_path / "first", tmp_path / "home"), YES)["status"] == "NOT_FOUND"
+
+
 def test_an_empty_folder_of_another_installation_keeps_its_keys(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """An empty folder names no installation, so Windows is asked for the others."""
     use_memory(monkeypatch)
@@ -314,7 +335,7 @@ def test_python_and_node_take_the_same_lock(program: Scripted, monkeypatch: pyte
 
 
 def test_the_exit_code_tells_an_answer_from_a_program_that_cannot_run() -> None:
-    assert desktop.EXIT_CODES == {"KEPT": 3, "FAILED": 4, "NOT_REACHABLE": 5, "NOT_FOUND": 6, "DELETED_WITH_REST": 7}
+    assert desktop.EXIT_CODES == {"KEPT": 3, "FAILED": 4, "NOT_REACHABLE": 5, "NOT_FOUND": 6, "DELETED_WITH_REST": 7, "NOTHING_THERE": 8}
 
 
 def test_local_models_that_were_there_first_are_no_obstacle_and_are_never_deleted(tmp_path: Path) -> None:
