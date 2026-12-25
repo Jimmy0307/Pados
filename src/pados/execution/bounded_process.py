@@ -167,7 +167,7 @@ def limits_token(budget: ProcessBudget) -> str:
 
 
 def run_bounded(argv: Sequence[str], *, stdin: bytes, env: Mapping[str, str], budget: ProcessBudget,
-                self_limiting: bool = False, confined: bool = False) -> BoundedRun:
+                self_limiting: bool = False, confined: bool = False, reads: Sequence[str] = ()) -> BoundedRun:
     """Run ``argv`` (never through a shell) under ``budget``; raise ``BoundedRunError`` on any overrun.
 
     ``argv[0]`` must be an absolute path. Unless ``self_limiting`` (the program is the PADOS
@@ -178,7 +178,9 @@ def run_bounded(argv: Sequence[str], *, stdin: bytes, env: Mapping[str, str], bu
 
     ``confined``: for everything that reads a document. On Windows the child also runs in an AppContainer of its own: no
     network, and of the user's files only what it gets on stdin. Another program than the interpreter must then lie in a
-    copy of ``contained_program``. Without a container nothing runs. Linux has no such boundary here, and nothing changes.
+    copy of ``contained_program``. Without a container nothing runs. On Linux the child closes itself in (``linux_boundary``): a
+    worker of PADOS through ``rlimit_exec.enter_contained``, an engine through the launcher. ``reads`` names what the engine
+    reads besides the folders of its own layout. Where the kernel lacks a part of it, nothing runs either.
     """
     if not argv or not os.path.isabs(argv[0]) or len(stdin) > budget.max_input_bytes + MAX_HEADER_BYTES:
         raise BoundedRunError(RunFailure.START_FAILED)
@@ -192,7 +194,8 @@ def run_bounded(argv: Sequence[str], *, stdin: bytes, env: Mapping[str, str], bu
     if sys.platform == "win32":
         run = _run_windows(argv, stdin, env, budget, interpreter=self_limiting, confined=confined)
     else:
-        run = _run(list(argv) if self_limiting else launcher_argv(budget.limits, argv), stdin, dict(env), budget)
+        command = list(argv) if self_limiting else launcher_argv(budget.limits, argv, reads if confined else None)
+        run = _run(command, stdin, dict(env), budget)
     if run.returncode == EXIT_LIMITS_REFUSED:
         raise BoundedRunError(RunFailure.ISOLATION_UNAVAILABLE)
     if not self_limiting and run.returncode == EXIT_EXECUTABLE_REFUSED:

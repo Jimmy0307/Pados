@@ -86,5 +86,15 @@ def test_traditional_chinese_is_read() -> None:
     if not Path(font).is_file():
         pytest.skip("needs a font with Chinese characters (PADOS_TEST_CJK_FONT)")
     lines = ("本文件說明專案的知識管理方式。", "每一份文件都有版本與來源紀錄。", "搜尋結果會顯示引用的段落。")
-    text = extract(format_of("scan.png"), _picture("\n".join(lines), font), _settings("chi_tra")).units[0].text.replace(" ", "")
-    assert all(word in text for word in ("知識管理", "來源紀錄", "搜尋結果")), text
+    picture = _picture("\n".join(lines), font)
+    for name, data in (("scan.png", picture), ("scan.pdf", _scan(picture))):
+        text = extract(format_of(name), data, _settings("chi_tra")).units[0].text.replace(" ", "")
+        assert all(word in text for word in ("知識管理", "來源紀錄", "搜尋結果")), (name, text)
+
+
+def test_an_engine_that_finds_its_own_data_is_read_as_well() -> None:
+    """A package of a Linux distribution: no folder of language data is configured."""
+    if os.name == "nt":
+        pytest.skip("on Windows the data lies beside the engine")
+    settings = dataclasses.replace(_settings("eng"), tessdata_dir="")
+    assert "4182" in extract(format_of("scan.png"), _picture("Reservoir pressure 4182 kPa"), settings).units[0].text

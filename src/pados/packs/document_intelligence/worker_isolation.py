@@ -39,6 +39,8 @@ import sys
 from pathlib import Path
 from typing import Any, Final
 
+from pados.execution import linux_boundary
+
 if sys.platform != "win32":
     import resource
 
@@ -89,28 +91,11 @@ def expected_workers(root: int, interpreter: int, members: list[tuple[int, int, 
     return None
 
 # -- Linux: seccomp -----------------------------------------------------------------------------------------
-_PR_SET_NO_NEW_PRIVS: Final = 38
-_PR_SET_SECCOMP: Final = 22
-_SECCOMP_MODE_FILTER: Final = 2
-_BPF_LD_W_ABS: Final = 0x20
-_BPF_JEQ_K: Final = 0x15
-_BPF_JGE_K: Final = 0x35
-_BPF_JSET_K: Final = 0x45
-_BPF_RET_K: Final = 0x06
-_RET_ALLOW: Final = 0x7FFF0000
-_RET_ERRNO: Final = 0x00050000
-_RET_KILL_PROCESS: Final = 0x80000000
-_X32_SYSCALL_BIT: Final = 0x40000000
-_NR_IO_URING_SETUP: Final = 425  # the same number on x86_64 and aarch64
-_NR_CLONE3: Final = 435
-_NR_PIDFD_OPEN: Final = 434
-_NR_PIDFD_GETFD: Final = 438
-_ARCHES: Final = {"x86_64": (0xC000003E, 41), "aarch64": (0xC00000B7, 198)}  # (AUDIT_ARCH_*, __NR_socket)
-# Reaching another process's sockets: ptrace, process_vm_readv / process_vm_writev (per arch), pidfd_open/getfd.
-_CLONE_THREAD: Final = 0x00010000
-_CLONE: Final = {"x86_64": 56, "aarch64": 220}
-_FORK_CALLS: Final = {"x86_64": (57, 58), "aarch64": ()}  # fork, vfork; aarch64 has only clone
-_FOREIGN_PROCESS_CALLS: Final = {"x86_64": (101, 310, 311), "aarch64": (117, 270, 271)}
+# The filter itself, its numbers and its installation are Core's (``linux_boundary``); the document readers use a stricter one.
+_REFUSED: Final = {"socket": errno.EACCES, "io_uring_setup": errno.ENOSYS,
+                   "clone3": errno.ENOSYS,  # it hides its flags; the C library then uses clone
+                   **dict.fromkeys(("fork", "vfork", "ptrace", "process_vm_readv", "process_vm_writev", "pidfd_open", "pidfd_getfd"),
+                                   errno.EPERM)}
 
 
 class IsolationError(RuntimeError):
@@ -131,36 +116,15 @@ def memory_cap_bytes(max_ram_mb: int, platform_name: str = sys.platform) -> int:
 def supported(platform_name: str = sys.platform, machine: str | None = None) -> bool:
     if platform_name == "win32":
         return True
-    return platform_name.startswith("linux") and (machine or platform.machine()) in _ARCHES
+    return platform_name.startswith("linux") and (machine or platform.machine()) in linux_boundary.ARCHES
 
 
-def seccomp_program(machine: str) -> list[tuple[int, int, int, int]]:
-    """The BPF program as (code, jt, jf, k) rows. Offsets: ``nr`` at 0, ``arch`` at 4 of ``seccomp_data``."""
-    if machine not in _ARCHES:
+def seccomp_program(machine: str) -> list[linux_boundary.Row]:
+    """The BPF program as (code, jt, jf, k) rows. A new thread may start, a new process may not: nothing of a worker outlives it."""
+    if machine not in linux_boundary.ARCHES:
         raise IsolationError("SECCOMP_ARCH_UNSUPPORTED")
-    arch, socket_nr = _ARCHES[machine]
-    rows = [(_BPF_LD_W_ABS, 0, 0, 4), (_BPF_JEQ_K, 1, 0, arch), (_BPF_RET_K, 0, 0, _RET_KILL_PROCESS),
-            (_BPF_LD_W_ABS, 0, 0, 0)]
-    if machine == "x86_64":
-        rows += [(_BPF_JGE_K, 0, 1, _X32_SYSCALL_BIT), (_BPF_RET_K, 0, 0, _RET_KILL_PROCESS)]
-    denials = [(socket_nr, errno.EACCES), (_NR_IO_URING_SETUP, errno.ENOSYS),
-               (_NR_CLONE3, errno.ENOSYS),  # it hides its flags; the C library then uses clone
-               *((nr, errno.EPERM) for nr in _FORK_CALLS[machine]),
-               *((nr, errno.EPERM) for nr in (*_FOREIGN_PROCESS_CALLS[machine], _NR_PIDFD_OPEN, _NR_PIDFD_GETFD))]
-    for nr, code in denials:
-        rows += [(_BPF_JEQ_K, 0, 1, nr), (_BPF_RET_K, 0, 0, _RET_ERRNO | code)]
-    # A new thread may start, a new process may not: nothing of a worker outlives it. The flags are argument 0 (low half).
-    rows += [(_BPF_JEQ_K, 0, 3, _CLONE[machine]), (_BPF_LD_W_ABS, 0, 0, 16), (_BPF_JSET_K, 1, 0, _CLONE_THREAD),
-             (_BPF_RET_K, 0, 0, _RET_ERRNO | errno.EPERM)]
-    return [*rows, (_BPF_RET_K, 0, 0, _RET_ALLOW)]
-
-
-class _SockFilter(ctypes.Structure):
-    _fields_ = [("code", ctypes.c_uint16), ("jt", ctypes.c_uint8), ("jf", ctypes.c_uint8), ("k", ctypes.c_uint32)]
-
-
-class _SockFprog(ctypes.Structure):
-    _fields_ = [("len", ctypes.c_ushort), ("filter", ctypes.POINTER(_SockFilter))]
+    return linux_boundary.filter_program(machine, [(call, code) for name, code in _REFUSED.items()
+                                                   if (call := linux_boundary.number(name, machine)) is not None])
 
 
 def _status_field(text: str, name: str) -> str | None:
@@ -172,21 +136,8 @@ def _status_field(text: str, name: str) -> str | None:
 
 
 def _install_seccomp() -> None:
-    status = Path("/proc/self/status").read_text(encoding="ascii", errors="replace")
-    if _status_field(status, "Threads") != "1":
-        raise IsolationError("SECCOMP_NOT_SINGLE_THREADED")  # a filter set by prctl binds only this thread
-    rows = seccomp_program(platform.machine())
-    table = (_SockFilter * len(rows))(*(_SockFilter(code, jt, jf, k) for code, jt, jf, k in rows))
-    program = _SockFprog(len(rows), table)
-    libc = ctypes.CDLL(None, use_errno=True)
-    libc.prctl.argtypes = [ctypes.c_int, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
-    if libc.prctl(_PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0:
-        raise IsolationError("NO_NEW_PRIVS_REFUSED")
-    if libc.prctl(_PR_SET_SECCOMP, _SECCOMP_MODE_FILTER, ctypes.addressof(program), 0, 0) != 0:
-        raise IsolationError("SECCOMP_REFUSED")
-    after = Path("/proc/self/status").read_text(encoding="ascii", errors="replace")
-    if _status_field(after, "Seccomp") != "2" or _status_field(after, "NoNewPrivs") != "1":
-        raise IsolationError("SECCOMP_NOT_ACTIVE")
+    if (failed := linux_boundary.install_filter(seccomp_program(platform.machine()))) is not None:
+        raise IsolationError(failed)
 
 
 def apply_worker_limits(address_space: int | None) -> None:

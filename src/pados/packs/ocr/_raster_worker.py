@@ -18,7 +18,7 @@ import sys
 import zlib
 from collections.abc import Sequence
 
-from pados.execution.rlimit_exec import EXIT_LIMITS_REFUSED, enter_limits
+from pados.execution.rlimit_exec import EXIT_LIMITS_REFUSED, enter_contained
 
 MAX_HEADER = 1024
 CODES = ("RASTER_ENGINE_NOT_INSTALLED", "RASTER_PDF_UNREADABLE", "RASTER_PAGE_OUT_OF_RANGE", "RASTER_TOO_LARGE",
@@ -80,7 +80,7 @@ def _render(stream: bytes) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    if not enter_limits(sys.argv[1:] if argv is None else argv):
+    if not enter_contained(sys.argv[1:] if argv is None else argv):
         return EXIT_LIMITS_REFUSED
     try:
         return _render(sys.stdin.buffer.read())

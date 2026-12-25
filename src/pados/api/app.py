@@ -205,6 +205,7 @@ def create_app() -> FastAPI:
             health_contract.checks_from_system_health(assessment, product_required=settings.product_loop_enabled,
                                              latency_ms=latency, probe_error=error)
             + (health_contract.chat_provider_check(chat_provider_mode(settings)), driver.health())
+            + health_contract.document_readers_check()
             + (projections or unanswered_checks(late or "PROBE_FAILED")))
 
     @app.get("/health/ready")

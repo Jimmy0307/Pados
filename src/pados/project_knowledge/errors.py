@@ -60,6 +60,7 @@ CODES: Final = MappingProxyType({
     "KNOWLEDGE_ISOLATION_UNAVAILABLE": (503, True),
     "KNOWLEDGE_RUNS_AS_ADMINISTRATOR": (503, True),  # after PADOS was started normally
     "KNOWLEDGE_DESKTOP_UNAVAILABLE": (503, True),  # after signing out of Windows and in again
+    "KNOWLEDGE_LINUX_BOUNDARY_MISSING": (503, True),  # after a start with a kernel that has Landlock and seccomp
     "KNOWLEDGE_DISK_FULL": (503, True),  # after making room
     "KNOWLEDGE_OCR_TOO_LONG": (422, True),  # after raising the limit
     "KNOWLEDGE_INTERRUPTED": (503, True),
