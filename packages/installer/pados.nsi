@@ -65,6 +65,7 @@ Var Reason
 Var GuardSaid
 Var HomeKnown
 Var Held
+Var Helper  ; the open file of the launcher that this setup uses
 
 !define MUI_ICON "${ICON}"
 !define MUI_UNICON "${ICON}"
@@ -126,6 +127,14 @@ UninstPage custom un.DataPage un.DataLeave
 
 !include "${COMMON}"
 !include "${REMOVAL}"
+
+Function .onGUIEnd  ; a person who cancels
+  Call CloseHelper
+FunctionEnd
+
+Function un.onGUIEnd
+  Call un.CloseHelper
+FunctionEnd
 
 Function .onInit
   Call Prepare
@@ -207,10 +216,23 @@ Function HomeInR1
   ${EndIf}
 FunctionEnd
 
+; After a helper of this setup that did not do its work: names the file that it reported, or itself when it could not even say that.
+Function RefuseReported
+  Call ReadFailure
+  ${If} $Damaged == "$PLUGINSDIR\PADOS.exe"
+    !insertmacro Refuse "$(TextHelper)"
+  ${EndIf}
+  !insertmacro Refuse "$(TextInUse) ($Damaged)"
+FunctionEnd
+
 ; A new installation only: one that exists has shown that it works there, or uses another PostgreSQL.
 Function CheckNames
   Call HomeInR1
+  ClearErrors
   ExecWait '${LAUNCH} names "$R1\."' $R9
+  ${If} ${Errors}
+    Call RefuseReported
+  ${EndIf}
   ${If} $R9 = 49
     Call ReadReport
     !insertmacro Refuse "$(TextNames)"
@@ -324,6 +346,7 @@ Function StopRunning
     Push "$(TextNotStopped) (PADOS answered $R9)"
     Call WriteReason
     MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(TextNotStopped)" /SD IDCANCEL IDRETRY again
+    Call CloseHelper
     SetErrorLevel 2
     Quit
     again:
@@ -362,7 +385,7 @@ Function FinishInterrupted
   ${EndIf}
   Call Undo
   ${If} $R9 != "0"
-    !insertmacro Refuse "$(TextInUse)"
+    Call RefuseReported
   ${EndIf}
 FunctionEnd
 
@@ -372,8 +395,7 @@ Function Switch
   ExecWait '${LAUNCH} switch new-${BUILD}' $R9
   ${If} ${Errors}
   ${OrIf} $R9 != "0"
-    Call ReadReport
-    !insertmacro Refuse "$(TextInUse) ($Damaged)"
+    Call RefuseReported
   ${EndIf}
 FunctionEnd
 
@@ -426,8 +448,9 @@ Function ClearWay
   ExecWait '${LAUNCH} links new-${BUILD}' $R9
   ${If} ${Errors}
   ${OrIf} $R9 != "0"
-    Call ReadReport
-    !insertmacro Refuse "$(TextInUse) ($Damaged)"
+    Call UnlockFolder
+    RMDir "$INSTDIR"  ; only when it is empty: this setup has just made it
+    Call RefuseReported
   ${EndIf}
 FunctionEnd
 
@@ -483,7 +506,10 @@ Function CheckNew
   ExecWait '"$PLUGINSDIR\PADOS.exe" --root "${NEW}" --report "$PLUGINSDIR\report.txt" check --flush --quiet' $R9
   ${If} ${Errors}
   ${OrIf} $R9 != "0"
-    Call ReadReport
+    Call ReadFailure
+    ${If} $Damaged == "$PLUGINSDIR\PADOS.exe"
+      !insertmacro Refuse "$(TextHelper)"
+    ${EndIf}
     !insertmacro Refuse "$(TextBadCopy)"
   ${EndIf}
 FunctionEnd
@@ -498,8 +524,8 @@ Section "PADOS"
   Call FinishInterrupted
   Call StopRunning
   Call ProtectFolder
+  Call ClearWay  ; the first helper that must work: before anything is written
   Call WriteFirst
-  Call ClearWay
   SetOutPath "${NEW}"
   ClearErrors
   File /r "${STAGE}\*.*"
@@ -537,6 +563,7 @@ Section "PADOS"
   Call WriteUninstallEntry
   Call SayLeftovers
   Call UnlockFolder  ; the last page can start PADOS
+  Call CloseHelper
   SetErrorLevel 0
 SectionEnd
 
@@ -618,7 +645,7 @@ Section "Uninstall"
   Call un.Undo  ; what a killed setup left lies under the usual names again
   Call un.RemoveLinks
   ${If} $R9 != "0"
-    Call un.ReadReport
+    Call un.ReadFailure
     Call un.RefuseLeft
   ${EndIf}
   ${For} $R8 1 20  ; a virus scanner can hold a file for a moment
@@ -667,6 +694,7 @@ Section "Uninstall"
   ${If} $Damaged != ""
     !insertmacro Refuse "$(TextStays)"
   ${EndIf}
+  Call un.CloseHelper
   SetErrorLevel 0
   ${If} $Kept == "yes"
     SetErrorLevel 3
