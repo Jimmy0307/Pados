@@ -5,7 +5,8 @@
   files; memory, CPU time and number of processes are limited; everything ends with the call). An elevated terminal is
   refused.
 * Linux: the bounded process tree of ``pados.dev_factory.process`` with CPU, file size and open file limits. Memory is
-  not limited there, and the server runs with the rights of this account.
+  not limited there, and the server runs with the rights of this account. When PADOS is killed, the worker ends the server
+  and everything it started (``pados.execution.tree_end``).
 
 Neither one stops the server from reading the owner's files or from using the network. That is why a tool needs an
 approval, why every call needs one, and why only data up to the server's level may be sent.
@@ -88,7 +89,7 @@ def run_worker(worker: Path, command: tuple[str, ...], env_names: tuple[str, ...
     env = child_environment(env_names)
     seconds = timeout_seconds + START_SECONDS
     data = json.dumps({**work, "argv": list(command), "timeout_seconds": timeout_seconds,
-                       "cpu_seconds": int(seconds) + 1}, ensure_ascii=True).encode("ascii")
+                       "cpu_seconds": int(seconds) + 1, "parent": os.getpid()}, ensure_ascii=True).encode("ascii")
     argv = [sys.executable, "-I", "-B", str(worker)]
     raw = (_windows if sys.platform == "win32" else _posix)(argv, env, data, seconds)
     try:

@@ -32,7 +32,10 @@ On Windows a process cannot limit itself this way: the PARENT applies the limits
 integrity; ``pados.execution.windows_job``) before the child runs, and ``apply_limits`` in the child
 confirms from the kernel that they hold, refusing otherwise. The launcher (``main``) is POSIX only.
 
-Standard library only (``pados.execution.windows_job`` included).
+A child that reads a document also closes itself in on Linux (``enter_contained``; ``pados.execution.linux_boundary``): no network,
+no file of the user, no other program. The launcher does it for an engine when it gets ``--confined``.
+
+Standard library only (``windows_job`` and ``linux_boundary`` included).
 """
 from __future__ import annotations
 
@@ -44,7 +47,7 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from pados.execution import windows_job
+from pados.execution import linux_boundary, windows_job
 
 if sys.platform != "win32":
     import resource
@@ -57,6 +60,7 @@ LIMITS_PREFIX = "pados-rlimits/2:"
 _TOKEN = re.compile(r"pados-rlimits/2:as=([0-9]{1,12}),cpu=([0-9]{1,4}),fsize=0,nofile=([0-9]{1,5}),core=0,"
                     r"parent=[0-9]{1,10},nproc=0")
 _PARENT = re.compile(r",parent=([0-9]{1,10})(?:,|$)")
+_CONFINED, _READ = "--confined", "--read="
 _MAX_ARGS = 64
 _MAX_ARG_CHARS = 4096
 CAP_SYS_ADMIN = 21
@@ -344,21 +348,42 @@ def enter_limits(argv: Sequence[str]) -> bool:
             and lock_privileges() and end_with_parent(argv[0]))
 
 
-def launcher_argv(limits: Limits, command: Sequence[str]) -> list[str]:
-    """``sys.executable -I -B -m <this module> <limits> -- <absolute binary> [args...]``."""
-    return [sys.executable, "-I", "-B", "-m", RLIMIT_EXEC_MODULE, encode_limits(limits), "--", *command]
+def enter_contained(argv: Sequence[str]) -> bool:
+    """``enter_limits`` for a worker that reads a document: on Linux it also closes itself in, before it reads anything."""
+    return enter_limits(argv) and linux_boundary.enter()
+
+
+def launcher_argv(limits: Limits, command: Sequence[str], reads: Sequence[str] | None = None) -> list[str]:
+    """``sys.executable -I -B -m <this module> <limits> [--confined [--read=<path>...]] -- <absolute binary> [args...]``.
+
+    ``reads``: the engine reads a document, so it is closed in and reads these paths besides its own; None: it is not."""
+    closed = [] if reads is None else [_CONFINED, *(f"{_READ}{path}" for path in reads)]
+    return [sys.executable, "-I", "-B", "-m", RLIMIT_EXEC_MODULE, encode_limits(limits), *closed, "--", *command]
+
+
+def _stated_reads(options: Sequence[str]) -> list[str] | None:
+    """The paths after ``--confined``; None when anything else stands there."""
+    paths = [option.removeprefix(_READ) for option in options[1:] if option.startswith(_READ)]
+    known = options[:1] == [_CONFINED] and len(paths) == len(options) - 1
+    return paths if known and all(os.path.isabs(path) for path in paths) else None
 
 
 def main(argv: Sequence[str]) -> int:
-    if (sys.platform == "win32" or len(argv) < 3 or argv[1] != "--" or len(argv) > _MAX_ARGS
+    if (sys.platform == "win32" or "--" not in argv or len(argv) > _MAX_ARGS
             or any(len(arg) > _MAX_ARG_CHARS or "\x00" in arg for arg in argv)):
         return EXIT_LIMITS_REFUSED
-    binary, arguments = argv[2], list(argv[3:])
+    end = list(argv).index("--")
+    options, command = list(argv[1:end]), argv[end + 1:]
+    reads = _stated_reads(options) if options else []
+    if end < 1 or not command or reads is None:
+        return EXIT_LIMITS_REFUSED
+    binary, arguments = command[0], list(command[1:])
     if not os.path.isabs(binary) or parse_limits(argv[0]) is None:
         return EXIT_LIMITS_REFUSED
     if executable_refusal(binary) is not None:  # re-validated in the child, right before the exec
         return EXIT_EXECUTABLE_REFUSED
-    if not enter_limits(argv[:1]):
+    if not enter_limits(argv[:1]) or (
+            options and not linux_boundary.enter([*linux_boundary.engine_folders(binary), *reads], engine=binary)):
         return EXIT_LIMITS_REFUSED
     try:
         os.execv(binary, [binary, *arguments])  # replaces this process; the limits stay in force

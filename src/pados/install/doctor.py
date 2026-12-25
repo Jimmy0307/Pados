@@ -304,6 +304,18 @@ def check_rights() -> list[dict[str, Any]]:
             ] if runs_as_administrator() else []
 
 
+def check_document_readers() -> list[dict[str, Any]]:
+    """Linux: a kernel without Landlock or seccomp holds no reader in, so nothing is read there."""
+    from pados.execution import linux_boundary
+
+    return [finding("document_readers", Level.WARNING, f"LINUX_KERNEL_WITHOUT_{part}",
+                    f"This Linux kernel has no {part.capitalize()}, or it is switched off; PADOS then reads no files. "
+                    f"這個 Linux 核心沒有 {part.capitalize()}，或已停用，因此 PADOS 不會讀取檔案。",
+                    "use Linux 5.13 or later with Landlock and seccomp, on x86-64 or arm64; in a container, let its rules allow both / "
+                    "請使用 5.13 以上且啟用 Landlock 與 seccomp 的 Linux（x86-64 或 arm64）；在容器中請允許這兩項")
+            for part in linux_boundary.missing()]
+
+
 def check_security(home: Path, settings: Any) -> dict[str, Any]:
     from pados.security_posture import security_posture
 
@@ -340,6 +352,7 @@ def run(home: Path, *, include_device: bool = True,
     areas += list(check_storage(home))
     areas += check_private_folders(home)
     areas += check_rights()
+    areas += check_document_readers()
     if settings is not None:
         if include_device:
             areas += check_device_and_runtimes(home, settings)

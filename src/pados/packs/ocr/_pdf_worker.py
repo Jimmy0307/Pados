@@ -44,7 +44,7 @@ from contextlib import contextmanager
 from functools import wraps
 from typing import Any
 
-from pados.execution.rlimit_exec import EXIT_LIMITS_REFUSED, enter_limits
+from pados.execution.rlimit_exec import EXIT_LIMITS_REFUSED, enter_contained
 
 EXIT_OK, EXIT_BUDGET, EXIT_PROTOCOL = 0, 3, 4
 BUDGET_EXCEEDED = "OCR_PARSE_BUDGET_EXCEEDED"
@@ -381,7 +381,7 @@ def guarded(work: Callable[[], dict[str, Any]]) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Limits first (before stdin is read or pypdf imported); refuse to run without them."""
-    if not enter_limits(sys.argv[1:] if argv is None else argv):
+    if not enter_contained(sys.argv[1:] if argv is None else argv):
         return EXIT_LIMITS_REFUSED
     return guarded(lambda: _dispatch(sys.stdin.buffer.read()))
 

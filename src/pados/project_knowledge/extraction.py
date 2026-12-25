@@ -17,6 +17,7 @@ from typing import Any
 
 from pados.corpus.ingestion import normalize_text
 from pados.corpus.pdf import failure_code, parse_pdf_bytes
+from pados.execution import linux_boundary
 from pados.execution.bounded_process import (
     BoundedRunError,
     ProcessBudget,
@@ -78,6 +79,8 @@ def _refused(code: str) -> KnowledgeError:
         return KnowledgeError("KNOWLEDGE_RUNS_AS_ADMINISTRATOR")
     if code == "KNOWLEDGE_ISOLATION_UNAVAILABLE" and desktop_refused():
         return KnowledgeError("KNOWLEDGE_DESKTOP_UNAVAILABLE")
+    if code == "KNOWLEDGE_ISOLATION_UNAVAILABLE" and linux_boundary.missing():
+        return KnowledgeError("KNOWLEDGE_LINUX_BOUNDARY_MISSING")
     return KnowledgeError(code)
 
 

@@ -119,7 +119,8 @@ token in an environment variable. `--env NAME` passes one variable to a program.
 
 **What the container does and does not do.** On Windows the server runs at Low integrity in a job object with limits for memory,
 time and processes: it cannot write to your files, and everything ends with the call. PADOS refuses to run it from an elevated
-terminal. On Linux it is a bounded process group with your account's rights and no memory limit. **On neither can PADOS keep a
+terminal. On Linux it is a bounded process group with your account's rights and no memory limit. On both, the server and what it
+started end when PADOS is killed. **On neither can PADOS keep a
 server from reading your files or using the network.** macOS is not supported. Register only servers you trust.
 
 ## 3. Skills

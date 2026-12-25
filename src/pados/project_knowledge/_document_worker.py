@@ -11,7 +11,7 @@ import json
 import sys
 from collections.abc import Sequence
 
-from pados.execution.rlimit_exec import EXIT_LIMITS_REFUSED, enter_limits
+from pados.execution.rlimit_exec import EXIT_LIMITS_REFUSED, enter_contained
 
 EXIT_OK, EXIT_BUDGET, EXIT_FAILED = 0, 3, 4
 
@@ -34,7 +34,7 @@ def _reply(payload: bytes) -> dict[str, object]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    if not enter_limits(sys.argv[1:] if argv is None else argv):
+    if not enter_contained(sys.argv[1:] if argv is None else argv):
         return EXIT_LIMITS_REFUSED
     try:
         sys.stdout.write(json.dumps(_reply(sys.stdin.buffer.read())))

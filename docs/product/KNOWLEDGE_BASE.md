@@ -127,7 +127,9 @@ OCR uses Tesseract, which PADOS does not include. Until it is installed and conf
 `OCR_ENGINE_NOT_INSTALLED`; the import stays in the list and can be tried again after the installation. PADOS
 itself turns the pages of a scanned PDF into pictures (with PDFium). At most 200 pages are read, and all pages of one file
 together have 30 minutes; then the import ends with `KNOWLEDGE_OCR_TOO_LONG` and stores nothing. `PADOS_KNOWLEDGE_OCR_MAX_SECONDS` (60 to 86400)
-changes this. The list shows the page that is being read. `OCR_RASTER_ENGINE_NOT_INSTALLED`
+changes this. The list shows the page that is being read. On Linux a page can name
+a font that is not in the file; PDFium then takes one of the system (`/usr/share/fonts`). Without a font with Chinese characters, for example the package
+`fonts-noto-cjk`, such a Chinese page is empty and its text is missing. `OCR_RASTER_ENGINE_NOT_INSTALLED`
 means that this part of PADOS is missing: install PADOS again.
 
 **Languages.** The Windows setup of Tesseract installs English only, unless you choose more. For Traditional Chinese put
@@ -136,8 +138,8 @@ set `PADOS_KNOWLEDGE_OCR_LANGUAGES=chi_tra+eng`. When the data of a language tha
 `OCR_LANGUAGE_NOT_INSTALLED`; Tesseract alone would go on without it and read Chinese as Latin letters. (On
 Linux PADOS can check this only when `PADOS_KNOWLEDGE_TESSDATA_DIR` is set.)
 
-OCR was run with a real Tesseract 5.3.4 on Linux: an English picture, an English scanned PDF and a page of Traditional
-Chinese, all made for the test (`tests/project_knowledge/test_live_ocr.py`). On Windows it was run
+OCR was run with a real Tesseract 5.3.4 on Linux: English and Traditional Chinese pictures (PNG, JPEG) and
+scanned PDFs, all made for the test (`tests/project_knowledge/test_live_ocr.py`). On Windows it was run
 with Tesseract 5 on English pictures (PNG, JPEG, TIFF) and an English scanned PDF, also made for the test. On 2026-12-25 the packaged
 program read an English and a Traditional Chinese scanned PDF on Windows, the latter with `chi_tra` of `tessdata_fast` 4.1.0; one
 of 42 Chinese characters was wrong. **With real scans it is NOT_LIVE_VALIDATED.**
@@ -156,8 +158,13 @@ environment variables of your account and settings of programs in the registry. 
 environment variable of your account. For this protection PADOS copies its own Python, and Tesseract if you use it, to
 `cache/contained` in its home, or in `runtime/local` when it runs from its source (some 70 MB each); the first import after an installation or an update therefore takes a few seconds
 longer. If Windows does not allow this protection, PADOS reads no document and the import says so. If this stays after a restart, close PADOS and
-delete that folder; PADOS makes it again. On Linux the process has the
-limits, but no separation from the network and from your files.
+delete that folder; PADOS makes it again.
+
+On Linux the process has no network and cannot open your files either; it can still find out whether a file with a name that it knows
+exists, and its size, times and owner. This needs a kernel with Landlock (Linux 5.13 or later, switched on) and seccomp, on x86-64 or arm64. Older systems such as
+Debian 11, Ubuntu 20.04 and RHEL 8 do not have it: PADOS reads no document there, the import says `KNOWLEDGE_LINUX_BOUNDARY_MISSING`, and `pados doctor` names
+what is missing. Tesseract must be the program itself, in the usual layout (`bin`, `lib`, `share`): a script that starts
+another program is refused, and one of Homebrew is not expected to start.
 
 ## Who sees what
 
@@ -315,6 +322,7 @@ their staged copy under the artifact root.
 | `KNOWLEDGE_MALWARE_FOUND`, `KNOWLEDGE_MALWARE_SCAN_UNAVAILABLE` | Do not use the file; check the scanner |
 | `KNOWLEDGE_RUNS_AS_ADMINISTRATOR` | PADOS runs as administrator and then reads no files. End it, start it normally, then retry |
 | `KNOWLEDGE_DESKTOP_UNAVAILABLE` | Sign out of Windows and in again, start PADOS before other programs, then retry |
+| `KNOWLEDGE_LINUX_BOUNDARY_MISSING` | Use a Linux kernel with Landlock and seccomp (`pados doctor` names the missing one). In a container, let its rules allow them. Then retry |
 | `KNOWLEDGE_DISK_FULL` | Less than 1 GB was free and the disk got much fuller during the reading, perhaps through another program. Make room, then retry |
 | `KNOWLEDGE_OCR_TOO_LONG` | Split the scan, or raise `PADOS_KNOWLEDGE_OCR_MAX_SECONDS`, restart PADOS and retry |
 | `KNOWLEDGE_PARSE_TIMEOUT`, `KNOWLEDGE_PARSE_RESOURCE_LIMIT`, `KNOWLEDGE_PARSE_BUSY`, `KNOWLEDGE_INTERRUPTED` | Retry |

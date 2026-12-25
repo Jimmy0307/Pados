@@ -343,6 +343,9 @@ Compared with the code of the line that is not merged into `main` yet. Tests are
 | ORPHAN-LINUX | `97647fe` | Checks, document readers and Tesseract end with a killed PADOS on Linux. `tests/unit/test_end_with_parent.py`. **Left:** MACOS-ORPHAN below. |
 | F-04, transport to devices | `99f1514` | TLS with the certificate that the join code names; separate keys for sign-in and proof. `tests/compute_node/test_node_enrolment.py`, `tests/security/test_node_key_separation.py`. **Left:** SH-N10 below. |
 | ACCEPT-LOCAL | `3e820b8` | Results are accepted in the Control Center with a security key. `tests/acceptance_keys`. **Left:** no real key was tried. |
+| LINUX-READER | `9b5fbbc` | Every document reader, PDFium and Tesseract on Linux run without a network, without access to files of the user and without another program (Landlock and seccomp). `tests/security/test_linux_boundary.py`; 30 of its first 39 tests failed before. A review then found signals through `fcntl` on kernels before 6.12, watching of the disk, reading of attributes and closed fonts; 24 tests failed before that was mended. Run on Ubuntu 24.04 in WSL and in a container, there with a real Tesseract. **Left:** LINUX-READER-REST below. |
+| MCP-ORPHAN | `3541af1` | A killed PADOS takes the MCP worker, the server and what it started with it. On Windows this was so already; on Linux three processes stayed before. `tests/mcp_gateway/test_mcp_gateway_containment.py`. |
+| BACKUP-DOCKER | `9ffdbc8` | `scripts/backup.ps1` refuses `docker` mode. `tests/unit/test_runtime_scripts.py`. `pados backup --encrypt`, its check and a restore were tried by hand with a PostgreSQL 16 in a container and `pg_dump` 18 on Windows. |
 
 ### Open: safety
 
@@ -350,11 +353,10 @@ Compared with the code of the line that is not merged into `main` yet. Tests are
 |---|---|---|---|
 | SH-N10 | The description that a device sends of itself has no MAC of its own. A registration written by hand without a certificate accepts every certificate that the system trusts (`NOT_PINNED`). The model server behind a device may be plain http in its own network. | LOW | A MAC over the answer; refusing registrations without a pin |
 | MODEL-WORKER-WIN (OWNER-NET) | On Windows the model of search by meaning runs without a container: taken over by a text, it could read what the user can read and open connections. | MEDIUM | An AppContainer with copies of engine and model, about 0.4 GB; the owner decides |
-| LINUX-READER | Document readers on Linux, PDFium and Tesseract included, have kernel limits and no boundary for network or files. | MEDIUM | Namespaces or Landlock and a socket filter for them |
+| LINUX-READER-REST | A reader on Linux can still ask whether a file with a known name exists, its size, times, owner and rights; Tesseract also where a link points to. A kernel without Landlock or seccomp reads no documents at all. Not tried: arm64, a real kernel older than 6.18 (older versions of Landlock were only set by the tests), other distributions than Ubuntu, Nix. A Tesseract of Homebrew is not expected to start. | LOW | A mount namespace, where the system allows one without root; runs on those systems |
 | CONTAINER-HKCU | Readers and factory checks on Windows can read `HKEY_CURRENT_USER`, also `HKEY_CURRENT_USER\Environment`, where some people keep access keys. They have no network. | LOW | Nothing found that works without administrator rights. Keep no secret in the environment variables of the account |
 | WINDOW-STATION | The background window station is shared with other background programs of the sign-in. | LOW | Windows gives no second one without administrator rights |
 | UNCONTAINED-TOOLS | MCP servers and an OCR engine that an operator binds in code run with limits, not in a container. | MEDIUM | They need files or a network of their own; the owner decides per program |
-| BACKUP-DOCKER | `scripts/backup.ps1` in `docker` mode writes one unencrypted dump of one database, without stored files or manifest. | LOW | Use `pados backup --encrypt`; retire that branch |
 | DEVICE-LEVEL | `device_call` (`src/pados/worker/device_jobs.py`) reads the level of the project and its documents once, without waiting for a change that is being written. The permission is read again before a sending, so what stays is a level raised in that instant. | LOW | A lock shared with the change of the level |
 | R19-1, R19-2 | As described above: a withdrawal in the instant before the commit of the Product Loop, and the content of files sent to a cloud agent. | MEDIUM | An owner decision each |
 | SETUP-UNSIGNED | The Windows setup program is not signed, so Windows warns and nobody can check who made it except by the SHA-256. | MEDIUM | A certificate of the owner |
@@ -364,7 +366,6 @@ Compared with the code of the line that is not merged into `main` yet. Tests are
 | ID | What is open | What would close it |
 |---|---|---|
 | MACOS-ORPHAN | On macOS workers do not end with a killed PADOS (`end_with_parent` does nothing there). | A Mac to build and test it on |
-| MCP-ORPHAN | Not checked: does the worker of an MCP session end when PADOS is killed? | A test on Windows and Linux |
 | MAKER-CANCEL | The maker of the Product Loop has no cancel callback: a running one ends by itself or by its limit of time. | Decide about the Product Loop first (C-11) |
 | JOIN-CODE | An unused join code ends after one hour. A used one ends only by `pados node rotate`. | An owner decision, if that is not enough |
 | ADMIN-IMPORT | PADOS started as administrator imports no documents. This is on purpose. | Nothing; start it as a normal user |

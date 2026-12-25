@@ -507,3 +507,7 @@ FIXED: OCR-02, OCR-05, OCR-12, OCR-14, OCR-15 (and OCR-04, 06, 07, 09, 11, 13 ea
 These partial items are documented OS/library limits of an rlimit-based design, not configurable bypasses. Closing them
 fully requires an OS sandbox (namespaces/seccomp/cgroups on Linux, Job Objects on Windows), which would be a new
 runtime dependency or platform component (`OCR_SANDBOX_RUNTIME = USER_DECISION_REQUIRED`).
+
+**2026-12-25:** on Linux the PDF worker, the page renderer and Tesseract now close themselves in with Landlock and seccomp, without a
+new dependency (`pados.execution.linux_boundary`): no file of the user, no network, no new process. On Windows they run in an
+AppContainer. The engine bindings keep the limits only.

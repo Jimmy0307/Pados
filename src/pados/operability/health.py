@@ -12,6 +12,7 @@ Health reports observe; they never authorize, schedule or accept anything.
 """
 from __future__ import annotations
 
+import sys
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -19,6 +20,8 @@ from enum import StrEnum
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from pados.execution import linux_boundary
 
 HEALTH_SCHEMA = "pados.health.v1"
 DEFAULT_PROBE_TIMEOUT_S = 5.0
@@ -197,6 +200,15 @@ def _corpus_check(assessment: Mapping[str, Any], latency_ms: float | None) -> tu
     reason = "CORPUS_MIGRATION_STALE" if lane.get("authenticated") else "CORPUS_DB_UNAVAILABLE"
     return (DependencyCheck(name="corpus_database", required=False, status=CheckStatus.DEGRADED, reason=reason,
                             latency_ms=latency_ms),)
+
+
+def document_readers_check() -> tuple[DependencyCheck, ...]:
+    """Linux only, optional: without Landlock or seccomp in the kernel PADOS reads no files (``linux_boundary``)."""
+    if not sys.platform.startswith("linux"):
+        return ()
+    lacks = linux_boundary.missing()
+    return (DependencyCheck(name="document_readers", required=False, status=CheckStatus.FAILED if lacks else CheckStatus.OK,
+                            reason=f"LINUX_KERNEL_WITHOUT_{lacks[0]}" if lacks else None),)
 
 
 def chat_provider_check(mode: str) -> DependencyCheck:

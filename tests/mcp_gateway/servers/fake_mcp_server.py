@@ -39,6 +39,11 @@ def call(params: dict) -> dict:
         return text("x" * 1_000_000)
     if MODE == "error":
         return text("no such record", error=True)
+    if MODE == "leaves":  # one that ends slowly and leaves its session, below a process that is gone
+        code = ("import subprocess, sys; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'], "
+                "start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)")
+        subprocess.run([sys.executable, "-c", code], check=True)
+        time.sleep(600)
     if MODE == "child":  # a process that would outlive the call
         subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"], stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

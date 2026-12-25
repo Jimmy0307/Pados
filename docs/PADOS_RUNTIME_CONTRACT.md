@@ -25,7 +25,7 @@ The required core runtime capabilities are:
 | --- | --- | --- |
 | `native` | Core default | Use Windows-local Python and a reachable PostgreSQL endpoint. Start and stop only the PADOS API process. Backup and restore use `pg_dump`, `dropdb`, `createdb`, and `pg_restore`. |
 | `wsl` | Supported contract, adapter pending | Use the same PostgreSQL connectivity contract inside WSL. Windows scripts return a clear adapter-required status instead of treating Docker as required. |
-| `docker` | Optional profile | Use Docker Compose as an adapter for PostgreSQL and app support services. Docker checks are required only in this mode. |
+| `docker` | Optional profile | Use Docker Compose as an adapter for PostgreSQL and app support services. Docker checks are required only in this mode. The backup is `pados backup --encrypt`, not a script (below). |
 
 ## Database Contract
 
@@ -38,8 +38,9 @@ PostgreSQL 18 is a valid PostgreSQL runtime if the configured credentials can co
 - `scripts/start.ps1`: in `native` mode, starts the PADOS API process, records the PID, and does not start or stop PostgreSQL.
 - `scripts/healthcheck.ps1`: checks `/health` and `pados doctor --json`.
 - `scripts/stop.ps1`: in `native` mode, stops the recorded PADOS API process only.
-- `scripts/backup.ps1`: in `native` mode, uses `pg_dump` with configured PostgreSQL settings.
-- `scripts/restore.ps1`: in `native` mode, uses `dropdb`, `createdb`, and `pg_restore`; restoring over `pados` requires explicit override.
+- `scripts/backup.ps1`: in `native` mode, uses `pg_dump` with configured PostgreSQL settings. In `docker` mode it writes nothing and exits with 2 (`DOCKER_BACKUP_RETIRED`): use `pados backup --encrypt`. That needs `pg_dump` on this computer, of a major version not older than the server in the container; `PADOS_DB_HOST`, `PADOS_DB_PORT`, user and password; and settings that name the operational and the corpus database, both migrated.
+- `scripts/smoke_test.ps1`: refuses `docker` mode before it starts anything.
+- `scripts/restore.ps1`: in `native` mode, uses `dropdb`, `createdb`, and `pg_restore`; restoring over `pados` requires explicit override. Its `docker` mode stays for single dumps that exist.
 
 ## Doctor Contract
 

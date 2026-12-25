@@ -207,7 +207,15 @@ def run_tesseract(config: TesseractConfig, languages: Sequence[str], image: byte
         raise CapabilityAdapterError(LANGUAGE_NOT_INSTALLED)
     if sys.platform == "win32":
         argv = _contained_tesseract(config, languages)
-    return run_bounded(argv, stdin=image, env=tesseract_environment(), budget=config.budget, confined=True)
+    return run_bounded(argv, stdin=image, env=tesseract_environment(), budget=config.budget, confined=True,
+                       reads=_data_paths(data, languages))
+
+
+def _data_paths(data: Path | None, languages: Sequence[str]) -> list[str]:
+    """Linux: the folder of the language data, and the wanted files themselves when they are links to another place."""
+    if data is None:
+        return []
+    return [str(data), *(str((data / f"{code}.traineddata").resolve()) for code in languages)]
 
 
 def _language_data(config: TesseractConfig) -> Path | None:

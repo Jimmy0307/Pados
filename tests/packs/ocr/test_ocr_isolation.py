@@ -69,6 +69,8 @@ def _worker_hook(marks: Path, body: str, budget: ProcessBudget) -> list[str]:
              f"marks = {str(marks)!r}",
              "open(os.path.join(marks, 'pid-%d' % os.getpid()), 'w').close()",
              "from pados.packs.ocr import _pdf_worker as worker",
+             "from pados.execution import linux_boundary",
+             "linux_boundary.enter = lambda: True",  # it would refuse the marks and the fork itself; this measures the limits
              "def work(header, data):",
              "    try:",
              "        child = os.fork()",
@@ -301,6 +303,7 @@ def _tesseract_run(tmp_path: Path, body: str, **config: object) -> tuple[Path, C
 
 
 @posix_only
+@pytest.mark.usefixtures("limits_only")
 def test_fake_tesseract_success_path_uses_stdin_and_parses_tsv(tmp_path: Path) -> None:
     body = ("data = sys.stdin.buffer.read()\n"
             "assert data.startswith(b'\\x89PNG') and sys.argv[1:3] == ['stdin', 'stdout']\n"
@@ -316,6 +319,7 @@ def test_fake_tesseract_success_path_uses_stdin_and_parses_tsv(tmp_path: Path) -
 
 
 @posix_only
+@pytest.mark.usefixtures("limits_only")
 @pytest.mark.parametrize(("body", "config", "code"), [
     ("while True:\n    os.write(1, b'x' * 65536)", {"max_output_bytes": 4096}, "ENGINE_OUTPUT_TOO_LARGE"),
     ("while True:\n    os.write(2, b'E' * 65536)", {"max_stderr_bytes": 1024}, "ENGINE_OUTPUT_TOO_LARGE"),

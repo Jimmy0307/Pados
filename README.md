@@ -113,7 +113,7 @@ Changes are in the [changelog](CHANGELOG.md); known risks and limits are in the
 | Development factory | Claude Code or Codex work by an approved plan on a copy; checks run in a sandbox; the result is a branch and a draft pull request | Never merges. GitHub was simulated in the tests |
 | MCP, skills, external programs | [One approved MCP call at a time](docs/capability/MCP_SKILLS_AND_RUNTIMES.md), reviewed skills, PADOS as an MCP server | A plan with several MCP steps is not possible. REA and OpenMAIC were never run for real |
 | Backup | Backup sets, encrypted if you want, that are checked by reading them again; a restore can be switched back | Keys and passwords are not in a backup |
-| Safety of programs | On Windows document readers run without a network and without access to your files. The checks of the factory run in a sandbox | On Linux the readers have limits but no such boundary. The search model on Windows has limits but no container |
+| Safety of programs | Document readers run without a network and without access to your files. The checks of the factory run in a sandbox | On Linux files are read only when the kernel has Landlock (5.13 or later) and seccomp. MCP servers have limits, not such a boundary. The search model on Windows has limits but no container |
 
 Database heads: operational `20261224_0029_library`, corpus `20261224_0022_library` (`src/pados/config.py`).
 
