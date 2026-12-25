@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from scripts.dogfood import installation, scenarios
+from scripts.dogfood import installation, knowledge_e2e, scenarios
 from scripts.dogfood.scenario_steps import SCENARIOS, STEPS, Proof, Step
 
 COMMIT, PACKAGES = "a" * 40, {"pados-ai-cli-1.tgz": "b" * 64}
@@ -93,6 +94,37 @@ def test_a_flow_names_an_installation_completely_or_not_at_all() -> None:
 
 def test_the_source_of_this_checkout_is_not_an_installed_one(tmp_path: Path) -> None:
     assert installation.origin(installation.Installation(tmp_path, tmp_path))["installed"] is False
+
+
+class _Said(subprocess.CompletedProcess[str]):
+    def __init__(self, document: object, code: int = 0) -> None:
+        super().__init__([], code, json.dumps(document), "")
+
+
+def test_the_address_is_the_one_that_pados_status_names(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "logs").mkdir()
+    calls: list[str] = []
+
+    def pados(_self: installation.SharedServer, *words: str) -> subprocess.CompletedProcess[str]:
+        calls.append(words[0])
+        return _Said({"pid": 7, "endpoint": "http://127.0.0.1:5001"})
+
+    monkeypatch.setattr(installation.SharedServer, "pados", pados)
+    made = installation.SharedServer(installation.Installation(tmp_path, tmp_path, tmp_path, tmp_path / "pados.js"), tmp_path, "serve")
+    assert (made.pid, made.address) == (7, "http://127.0.0.1:5001")
+    made.expect(5001)
+    with pytest.raises(RuntimeError, match="5001"):  # another port was taken: the flow ends, and the server with it
+        made.expect(5000)
+    assert calls == ["up", "status", "down"]
+
+
+def test_the_long_pdf_is_a_pdf_of_that_many_pages(tmp_path: Path) -> None:
+    from pypdf import PdfReader
+
+    path = tmp_path / "long.pdf"
+    path.write_bytes(knowledge_e2e.long_pdf(pages=3, lines=2))
+    pages = PdfReader(path).pages
+    assert len(pages) == 3 and "Page 3 line 1" in pages[2].extract_text()
 
 
 def test_the_first_day_of_the_owner_runs_in_one_installation() -> None:

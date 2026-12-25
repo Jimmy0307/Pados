@@ -67,7 +67,18 @@ class SharedServer:
         (out / f"{name}.log").write_text(f"exit={started.returncode}\n{started.stdout}\n{started.stderr}", encoding="utf-8")
         if started.returncode != 0:
             raise RuntimeError(f"pados up ended with {started.returncode}; see {name}.log")
-        self.pid = int(json.loads((self.home / "state" / "services.json").read_text(encoding="utf-8"))["pid"])
+        said = self.pados("status", "--json")
+        try:
+            running = json.loads(said.stdout)
+            self.pid, self.address = int(running["pid"]), str(running["endpoint"])
+        except (ValueError, KeyError) as error:
+            raise RuntimeError(f"pados status gave no address: {said.stdout[-200:]}{said.stderr[-200:]}") from error
+
+    def expect(self, port: int) -> None:
+        """PADOS may take another port than the configured one when that is in use. A flow must not then talk to somebody else's server."""
+        if self.address != f"http://127.0.0.1:{port}":
+            self.stop()
+            raise RuntimeError(f"PADOS runs at {self.address}, and this flow was prepared for port {port}")
 
     def pados(self, *words: str) -> subprocess.CompletedProcess[str]:
         env = {key: value for key, value in os.environ.items() if not key.startswith(("PADOS_", "PYTHON", "E2E_"))}

@@ -38,6 +38,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import flow_run  # noqa: E402 - shared helpers
 import identity_e2e as identity  # noqa: E402 - shared helpers (unchanged)
 import local_dogfood_e2e as dogfood  # noqa: E402 - shared helpers (unchanged)
 import product_flow_e2e as product  # noqa: E402 - shared helpers (unchanged)
@@ -61,19 +62,33 @@ def package(parts: dict[str, str]) -> bytes:
 
 
 def pdf(text: str) -> bytes:
-    stream = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode("ascii")
-    objects = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-               b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
-               b"/Resources << /Font << /F1 5 0 R >> >> >>",
-               b"<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream),
+    return pdf_of_pages([f"({text}) Tj"])
+
+
+def long_pdf(pages: int = 400, lines: int = 250) -> bytes:
+    """A text PDF of some megabytes. PADOS reads it for several seconds: long enough to cancel the import by hand."""
+    return pdf_of_pages([" ".join(f"(Page {page} line {line} about the storage of seeds in a cold room.) Tj T*" for line in range(lines))
+                         for page in range(1, pages + 1)])
+
+
+def pdf_of_pages(texts: list[str]) -> bytes:
+    """``texts``: what each page draws."""
+    kids = " ".join(f"{4 + 2 * index} 0 R" for index in range(len(texts)))
+    objects = [b"<< /Type /Catalog /Pages 2 0 R >>", f"<< /Type /Pages /Kids [{kids}] /Count {len(texts)} >>".encode("ascii"),
                b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    for index, text in enumerate(texts):
+        stream = f"BT /F1 12 Tf 72 720 Td 9 TL {text} ET".encode("ascii")
+        objects += [b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents %d 0 R "
+                    b"/Resources << /Font << /F1 3 0 R >> >> >>" % (5 + 2 * index),
+                    b"<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream)]
     body, offsets = b"%PDF-1.4\n", []
     for number, content in enumerate(objects, start=1):
         offsets.append(len(body))
         body += b"%d 0 obj\n%s\nendobj\n" % (number, content)
     table = b"".join(b"%010d 00000 n \n" % offset for offset in offsets)
-    return body + b"xref\n0 6\n0000000000 65535 f \n" + table + (
-        b"trailer << /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % len(body))
+    size = len(objects) + 1
+    return body + b"xref\n0 %d\n0000000000 65535 f \n" % size + table + (
+        b"trailer << /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (size, len(body)))
 
 
 def documents() -> dict[str, tuple[bytes, str, str]]:
@@ -268,6 +283,20 @@ def playwright_live(ctx: identity.Context, args: argparse.Namespace, project_nam
                exit=result.returncode, summary=summary, screenshots=shots)
 
 
+def cancelled_by_hand(ctx: identity.Context, args: argparse.Namespace, knowledge: Knowledge, project_name: str) -> None:
+    """A person cancels an import that runs, in a real browser, and imports the same file again."""
+    path = ctx.root / "storage-plan.pdf"
+    path.write_bytes(long_pdf())
+    flow_run.page(args, ctx, "knowledge-cancel-live.spec.ts", "playwright_a_running_import_is_cancelled", PADOS_E2E_PROJECT_NAME=project_name,
+                  PADOS_E2E_LONG_FILE=str(path))
+    if not args.playwright:
+        return
+    titles = [str(item["title"]) for item in knowledge.call("GET", "/documents")[1]["documents"]]
+    found = knowledge.search("storage seeds cold room")["results"]
+    ctx.run.record("after_the_cancelled_import_the_second_one_is_there_once", sum("storage-plan" in title for title in titles) == 1
+                   and bool(found), titles=titles, hits=len(found))
+
+
 def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[str, str]) -> None:
     control_value = (root / "runtime" / "local" / "control.token").read_text(encoding="utf-8").strip()
     ctx = identity.Context(run, env, root, identity.Http(args.api_port), args.api_port,
@@ -298,6 +327,7 @@ def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[s
             playwright_live(ctx, args, names[1])
         else:
             identity.note(run, "playwright_knowledge_live", "SKIPPED", reason="run without --playwright")
+        cancelled_by_hand(ctx, args, second, names[1])
     finally:
         dogfood.stop_server(server)
     product.leak_scan(ctx)

@@ -122,6 +122,7 @@ It writes `SCENARIOS.json` with the commit, the SHA-256 of the packages, and the
 `real_ui`, `external_hardware` and `owner_acceptance`. A part that was not the real one is named and the step is `SIMULATED`. A step
 without a proof is `NOT_RUN` or `FAILED`. The acceptance of the owner is always `OPEN`.
 
+- Scenario 2 also cancels an import that is running, in the browser, and imports the same file again.
 - Scenarios 1 and 2 use one installation that `pados up` starts, with one database. The other flows start the installed
   program with data of their own.
 - The pages are the installed ones at the address of PADOS, in a real browser. The web tests need `npm ci` in `web` first.

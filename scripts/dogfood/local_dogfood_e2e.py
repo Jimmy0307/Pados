@@ -265,7 +265,9 @@ def serve_command(env: dict[str, str]) -> list[str]:
 def start_server(run: Run, env: dict[str, str], port: int, name: str, cwd: Path = WORK) -> Any:
     refuse_busy_port(port)
     if INSTALLED and INSTALLED.shared and str(port) == installation.shared_environment(INSTALLED).get("PADOS_API_PORT"):
-        return installation.SharedServer(INSTALLED, run.out, name)
+        shared = installation.SharedServer(INSTALLED, run.out, name)
+        shared.expect(port)
+        return shared
     log = open(run.out / f"{name}.log", "w", encoding="utf-8")  # noqa: SIM115 - lives as long as the server
     flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
     server = subprocess.Popen(serve_command(env), cwd=cwd, env=env, stdout=log,

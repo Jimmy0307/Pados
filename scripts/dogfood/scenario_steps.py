@@ -53,6 +53,8 @@ STEPS = (
                          Proof("everyday", ("the_order_is_a_persons_and_the_dates_collide",), ("playwright_everyday",)))),
     Step(2, "document", (Proof("knowledge", ("every_text_format_is_searchable_with_its_anchor", "a_new_version_keeps_old_evidence"),
                                ("playwright_knowledge_live",)),)),
+    Step(2, "a running import is cancelled and done again", (
+        Proof("knowledge", ("after_the_cancelled_import_the_second_one_is_there_once",), ("playwright_a_running_import_is_cancelled",)),)),
     Step(2, "knowledge", (Proof("knowledge", ("a_citation_is_proposed_and_decided_by_a_person", "knowledge_survives_a_restart"),
                                 ("playwright_knowledge_live",)),)),
     Step(2, "search", (Proof("knowledge", ("the_second_project_learns_nothing_about_the_first",), ("playwright_knowledge_live",)),)),
