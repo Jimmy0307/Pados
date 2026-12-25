@@ -21,7 +21,7 @@ service; that is the last section.
 | Second computer | Join code, pinned certificate, one rule for each project, waiting for a lost device and fetching its result |
 | Remote console | Setup by command, drafts from the phone, pause and cancel, accepting with a key |
 | Programs around PADOS | Development factory, MCP in both directions, skills, `pados machine` |
-| Safety | Contained document readers on Windows, the search model in a process of its own, encrypted transport to devices, keys in the key store of the system, encrypted backups, append-only identity audit |
+| Safety | Contained document readers on Windows and Linux, the search model in a process of its own, encrypted transport to devices, keys in the key store of the system, encrypted backups, append-only identity audit |
 | Installation | Windows setup program and ZIP with a private PostgreSQL, npm packages for Windows and Linux, update with a way back, restore and switch back |
 
 ## Open in software
@@ -34,7 +34,6 @@ service; that is the last section.
 | Labelled sample data for a public page; only useful after that page is activated | A-49 |
 | Finding devices in the own network; today a person types the address once | D-31 |
 | The model of search by meaning in a container on Windows | register, OWNER-NET |
-| A boundary for network and files around the document readers on Linux | register, LINUX-READER |
 | A MAC over the description that a device sends of itself | register, SH-N10 |
 
 Smaller open points are in the residual register.
