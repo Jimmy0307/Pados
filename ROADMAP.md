@@ -28,7 +28,7 @@ service; that is the last section.
 
 | What | Row |
 |---|---|
-| The acceptance of the Windows setup program is still running | S-33, [checklist](docs/releases/WINDOWS_INSTALLER_RELEASE_CHECKLIST.md) |
+| The Windows setup program is accepted at `c00412e`. The final one is built from a later commit and needs the whole acceptance again | S-33, [checklist](docs/releases/WINDOWS_INSTALLER_RELEASE_CHECKLIST.md) |
 | A portable mode that keeps the data beside the program | D-48 |
 | PDF as an output format: needs a layout engine and an embedded Chinese font | C-38 |
 | Labelled sample data for a public page; only useful after that page is activated | A-49 |
