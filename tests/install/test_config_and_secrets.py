@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from typer.testing import CliRunner
@@ -116,7 +117,8 @@ def _serve(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from pados.install import cli, serve
 
     monkeypatch.setattr(serve, "run", lambda *_: None)
-    assert cli.main(["serve", "--instance-id", "x", "--home", str(home)]) == 0
+    with patch.dict(os.environ):  # the server takes its settings into its environment, and that is this process here
+        assert cli.main(["serve", "--instance-id", "x", "--home", str(home)]) == 0
 
 
 @pytest.mark.parametrize("killed_at", ["update_config", "unlink"])
