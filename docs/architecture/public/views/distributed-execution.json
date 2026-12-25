@@ -1,0 +1,43 @@
+{
+  "title": "Distributed execution",
+  "question": "How do a phone and a second computer take part, and what do they never decide?",
+  "components": [
+    {"id": "phone", "type": "frontend", "label": "Phone", "sublabel": "Remote console in its browser", "tag": "not tried live", "pos": [40, 40], "size": [184, 74], "files": ["web/src/remote-main.tsx", "web/src/remote-api.ts"]},
+    {"id": "remote", "type": "backend", "label": "Remote server", "sublabel": "own process; private network only", "tag": "off by default", "pos": [330, 40], "size": [184, 74], "files": ["src/pados/remote/serve.py", "src/pados/remote/app.py"]},
+    {"id": "signin", "type": "security", "label": "Sign-in and key", "sublabel": "key again for each result", "pos": [330, 178], "size": [184, 74], "files": ["src/pados/remote/auth.py", "src/pados/remote/step_up.py"]},
+    {"id": "db", "type": "database", "label": "PostgreSQL", "sublabel": "drafts, pause, cancel, decisions", "pos": [620, 40], "size": [184, 74], "files": ["src/pados/remote/live.py", "src/pados/remote/loop_control.py", "src/pados/work_management/remote_drafts.py"]},
+    {"id": "server", "type": "backend", "label": "PADOS server", "sublabel": "runs the approved steps", "pos": [910, 40], "size": [184, 74], "files": ["src/pados/api/app.py", "src/pados/step_driver/driver.py"]},
+    {"id": "approved", "type": "security", "label": "Your approval", "sublabel": "names the device that may help", "pos": [40, 358], "size": [184, 74], "files": ["src/pados/compute_node/approval_notice.py", "src/pados/worker/device_jobs.py"]},
+    {"id": "rule", "type": "backend", "label": "Where to run", "sublabel": "this computer first, or your own rule", "pos": [330, 358], "size": [184, 74], "files": ["src/pados/compute_node/targets.py"]},
+    {"id": "dispatch", "type": "backend", "label": "Send once", "sublabel": "request id is stored before sending", "pos": [620, 358], "size": [184, 74], "files": ["src/pados/compute_node/dispatch.py", "src/pados/compute_node/chat_adapter.py"]},
+    {"id": "local", "type": "external", "label": "Local model", "sublabel": "on this computer", "pos": [330, 506], "size": [184, 74], "files": ["src/pados/runtime_plane/governed.py"]},
+    {"id": "allow", "type": "security", "label": "Device authorized", "sublabel": "project and model, at a terminal only", "pos": [620, 506], "size": [184, 74], "files": ["src/pados/compute_node/enrolment.py", "src/pados/compute_node/permission.py"]},
+    {"id": "service", "type": "backend", "label": "Device service", "sublabel": "keeps a journal; never does a job twice", "pos": [939, 358], "size": [184, 74], "files": ["src/pados/compute_node/service.py", "src/pados/compute_node/jobs.py", "src/pados/compute_node/journal.py"]},
+    {"id": "dmodel", "type": "external", "label": "Model there", "sublabel": "Ollama or compatible", "pos": [1229, 358], "size": [184, 74], "files": ["src/pados/compute_node/backends.py"]},
+    {"id": "join", "type": "security", "label": "Join code", "sublabel": "carries the certificate to trust", "pos": [939, 506], "size": [184, 74], "files": ["src/pados/compute_node/node_setup.py", "src/pados/compute_node/join_window.py"]}
+  ],
+  "connections": [
+    {"from": "phone", "to": "remote", "label": "https"},
+    {"from": "remote", "to": "signin", "label": "every call"},
+    {"from": "remote", "to": "db"},
+    {"from": "server", "to": "db", "label": "reads work"},
+    {"from": "server", "to": "rule", "label": "model step", "fromSide": "bottom", "toSide": "top", "via": [[1002, 300], [422, 300]]},
+    {"from": "approved", "to": "rule", "label": "device named", "variant": "security"},
+    {"from": "rule", "to": "local", "label": "normal case", "variant": "emphasis"},
+    {"from": "rule", "to": "dispatch", "label": "device", "variant": "dashed"},
+    {"from": "dispatch", "to": "service", "label": "TLS"},
+    {"from": "service", "to": "dmodel", "label": "prompt"},
+    {"from": "join", "to": "allow", "label": "device added"},
+    {"from": "allow", "to": "dispatch", "label": "may be used", "variant": "security"}
+  ],
+  "notes": [
+    "A device only computes. Its answer is evidence like any other; it approves and accepts nothing and has no database.",
+    "Only the kind of work Summarize can go to a device: no chat, no pictures. The device gets the approved text and no memories.",
+    "Never tried with two real computers or a real phone. You provide the https address yourself. There are no push notifications.",
+    "A task started from the phone is a draft: you complete it at home. Mac devices have a design only (deploy/mac-mini)."
+  ],
+  "boundaries": [
+    {"kind": "region", "label": "Phone (off by default)", "wraps": ["phone"]},
+    {"kind": "region", "label": "Second computer (optional, tested on one computer only)", "wraps": ["service", "dmodel", "join"]}
+  ]
+}

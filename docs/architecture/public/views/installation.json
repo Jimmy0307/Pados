@@ -1,0 +1,48 @@
+{
+  "title": "Installation",
+  "question": "How does PADOS get on a computer, and what happens in an update that fails?",
+  "components": [
+    {"id": "build", "type": "backend", "label": "Runtime package", "sublabel": "Python, libraries, web page, migrations", "pos": [40, 162], "size": [184, 74], "files": ["packages/scripts/build_runtime.py", "packages/scripts/pack.js"]},
+    {"id": "setup", "type": "frontend", "label": "Windows setup", "sublabel": "for one user; not signed yet", "pos": [330, 40], "size": [184, 74], "files": ["packages/installer/pados.nsi", "packages/installer/build_installer.py"]},
+    {"id": "zip", "type": "frontend", "label": "Portable ZIP", "sublabel": "the same files", "pos": [330, 162], "size": [184, 74], "files": ["packages/installer/build_installer.py"]},
+    {"id": "npm", "type": "frontend", "label": "npm package", "sublabel": "Windows and Linux x64", "tag": "not published", "pos": [330, 284], "size": [184, 74], "files": ["packages/cli/package.json", "packages/cli/lib/platform.js"]},
+    {"id": "exe", "type": "backend", "label": "PADOS.exe", "sublabel": "checks every file first", "pos": [620, 98], "size": [184, 74], "files": ["packages/installer/launcher/launcher.c", "packages/installer/launcher/check.c"]},
+    {"id": "init", "type": "backend", "label": "First setup", "sublabel": "settings, databases, control token", "pos": [910, 162], "size": [184, 74], "files": ["packages/cli/lib/commands/init.js", "src/pados/install/desktop.py"]},
+    {"id": "run", "type": "backend", "label": "PADOS runs", "sublabel": "the browser is paired", "pos": [1200, 162], "size": [184, 74], "files": ["packages/cli/lib/services.js", "src/pados/install/desktop.py"]},
+    {"id": "beside", "type": "backend", "label": "Install beside", "sublabel": "the old version stays", "pos": [40, 443], "size": [184, 74], "files": ["packages/cli/lib/commands/update.js", "packages/cli/lib/runtime.js"]},
+    {"id": "consent", "type": "security", "label": "Your consent", "sublabel": "if the databases must change", "pos": [330, 443], "size": [184, 74], "files": ["packages/cli/lib/commands/update.js", "src/pados/install/desktop.py"]},
+    {"id": "safe", "type": "database", "label": "Checked backup", "sublabel": "before the first change", "pos": [620, 443], "size": [184, 74], "files": ["src/pados/install/update_safety.py"]},
+    {"id": "migrate", "type": "backend", "label": "Change databases", "sublabel": "then start once as a trial", "pos": [910, 443], "size": [184, 74], "files": ["src/pados/install/database.py", "packages/cli/lib/commands/update.js"]},
+    {"id": "active", "type": "backend", "label": "New version active", "sublabel": "the old one can come back", "pos": [1200, 443], "size": [184, 74], "files": ["packages/cli/lib/recovery.js", "packages/cli/lib/runtime.js"]},
+    {"id": "back", "type": "backend", "label": "Old state back", "sublabel": "program and databases", "pos": [910, 591], "size": [184, 74], "files": ["packages/cli/lib/commands/update.js", "packages/cli/lib/recovery.js", "src/pados/install/update_safety.py"]},
+    {"id": "manual", "type": "frontend", "label": "pados update --rollback", "sublabel": "with the backup only if you say so", "pos": [1200, 591], "size": [184, 74], "files": ["packages/cli/lib/commands/update.js"]},
+    {"id": "killed", "type": "external", "label": "Power failure", "sublabel": "the next start repairs it", "pos": [620, 591], "size": [184, 74], "files": ["packages/cli/lib/recovery.js"]}
+  ],
+  "connections": [
+    {"from": "build", "to": "setup"},
+    {"from": "build", "to": "zip"},
+    {"from": "build", "to": "npm"},
+    {"from": "setup", "to": "exe"},
+    {"from": "zip", "to": "exe"},
+    {"from": "exe", "to": "init", "label": "first start"},
+    {"from": "npm", "to": "init", "label": "pados init"},
+    {"from": "init", "to": "run", "variant": "emphasis"},
+    {"from": "beside", "to": "consent"},
+    {"from": "consent", "to": "safe", "label": "yes", "variant": "security"},
+    {"from": "safe", "to": "migrate"},
+    {"from": "migrate", "to": "active", "label": "trial worked", "variant": "emphasis"},
+    {"from": "migrate", "to": "back", "label": "trial failed"},
+    {"from": "killed", "to": "back"},
+    {"from": "active", "to": "manual", "label": "you go back"},
+    {"from": "manual", "to": "back"}
+  ],
+  "notes": [
+    "Setup and ZIP hold the same program with its own PostgreSQL and Node. They keep the data in the same home folder, not beside the program.",
+    "An update without a change of the databases needs no consent and makes no backup.",
+    "The npm packages are built and tested, but not published. The package for macOS has a design only.",
+    "PADOS never downloads an update by itself: you install the newer version first."
+  ],
+  "boundaries": [
+    {"kind": "region", "label": "Update", "wraps": ["beside", "consent", "safe", "migrate", "active", "back", "manual", "killed"]}
+  ]
+}

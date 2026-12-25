@@ -1,0 +1,44 @@
+{
+  "title": "System",
+  "question": "Which programs make up PADOS, and what does each of them talk to?",
+  "components": [
+    {"id": "web", "type": "frontend", "label": "Web page", "sublabel": "React, in your browser", "pos": [330, 40], "size": [184, 74], "files": ["web/src/main.tsx", "web/src/control-center.tsx"]},
+    {"id": "cli", "type": "frontend", "label": "pados command", "sublabel": "terminal of this computer", "pos": [330, 199], "size": [184, 74], "files": ["packages/cli/bin/pados.js", "src/pados/cli/main.py"]},
+    {"id": "db", "type": "database", "label": "PostgreSQL", "sublabel": "the authoritative state", "pos": [330, 464], "size": [184, 180], "files": ["src/pados/db/engine.py", "src/pados/config.py"]},
+    {"id": "mcp", "type": "backend", "label": "MCP server", "sublabel": "for other AI programs; reads, writes only drafts", "tag": "optional", "pos": [40, 464], "size": [184, 74], "files": ["src/pados/mcp_server/host.py", "src/pados/mcp_server/data.py"]},
+    {"id": "remote", "type": "backend", "label": "Remote server", "sublabel": "a second process", "tag": "off by default", "pos": [40, 570], "size": [184, 74], "files": ["src/pados/remote/serve.py", "src/pados/remote/app.py"]},
+    {"id": "phone", "type": "frontend", "label": "Remote console", "sublabel": "the page for a phone", "tag": "off by default", "pos": [40, 697], "size": [184, 74], "files": ["web/src/remote-main.tsx"]},
+    {"id": "server", "type": "backend", "label": "PADOS server", "sublabel": "one FastAPI process, only for this computer", "pos": [620, 40], "size": [184, 731], "files": ["src/pados/api/app.py", "src/pados/install/serve.py"]},
+    {"id": "jobs", "type": "messagebus", "label": "Step processes", "sublabel": "one for each approved step", "pos": [910, 40], "size": [184, 74], "files": ["src/pados/worker/command.py", "src/pados/work_kinds/runner.py"]},
+    {"id": "files", "type": "database", "label": "Result files", "sublabel": "checked by SHA-256", "pos": [910, 146], "size": [184, 74], "files": ["src/pados/control/artifact_files.py", "src/pados/state_proof/object_store.py"]},
+    {"id": "vault", "type": "frontend", "label": "Obsidian folder", "sublabel": "a Markdown copy", "tag": "optional", "pos": [910, 257], "size": [184, 74], "files": ["src/pados/vault/folder.py", "src/pados/vault/notes.py"]},
+    {"id": "models", "type": "external", "label": "Local models", "sublabel": "Ollama, llama.cpp", "pos": [910, 369], "size": [184, 74], "files": ["src/pados/providers/setup.py", "src/pados/runtime_plane/calls.py"]},
+    {"id": "device", "type": "external", "label": "Second computer", "sublabel": "runs a model for you", "tag": "optional, not tried live", "pos": [910, 480], "size": [184, 74], "files": ["src/pados/compute_node/service.py", "src/pados/compute_node/dispatch.py"]},
+    {"id": "cloud", "type": "cloud", "label": "Cloud model", "sublabel": "each question needs your approval", "tag": "optional, simulated only", "pos": [910, 591], "size": [184, 74], "files": ["src/pados/chat/cloud_offers.py", "src/pados/compute_node/gateway.py"]},
+    {"id": "factory", "type": "messagebus", "label": "Development factory", "sublabel": "changes code on a branch", "tag": "optional", "pos": [910, 697], "size": [184, 74], "files": ["src/pados/factory_desk/supervisor.py", "src/pados/dev_factory/runner.py"]},
+    {"id": "agents", "type": "external", "label": "Codex, Claude Code", "sublabel": "get text, have no tools", "tag": "optional", "pos": [1200, 697], "size": [184, 74], "files": ["src/pados/dev_factory/agents.py"]}
+  ],
+  "connections": [
+    {"from": "web", "to": "server", "label": "HTTP", "variant": "emphasis"},
+    {"from": "cli", "to": "server", "label": "HTTP"},
+    {"from": "cli", "to": "db", "label": "terminal-only acts"},
+    {"from": "server", "to": "db", "label": "reads, writes", "variant": "emphasis"},
+    {"from": "mcp", "to": "db", "label": "reads, drafts"},
+    {"from": "remote", "to": "db", "label": "reads, writes"},
+    {"from": "phone", "to": "remote", "label": "private network"},
+    {"from": "server", "to": "jobs", "label": "starts"},
+    {"from": "server", "to": "files", "label": "writes"},
+    {"from": "server", "to": "vault", "label": "writes"},
+    {"from": "server", "to": "models", "label": "prompts"},
+    {"from": "server", "to": "device", "label": "approved text", "variant": "dashed"},
+    {"from": "server", "to": "cloud", "label": "approved text", "variant": "dashed"},
+    {"from": "server", "to": "factory", "label": "starts"},
+    {"from": "factory", "to": "agents", "label": "text"}
+  ],
+  "notes": [
+    "PostgreSQL holds the authoritative state. The web page and the Obsidian folder show it; they do not own it.",
+    "What a model answers is not a fact. It becomes a result only when a person accepts it.",
+    "The server listens on 127.0.0.1 only. The Remote server is a separate process and starts only with its own configuration.",
+    "Some acts exist only at the terminal, for example the authorization of a model. These commands use the database or the settings files directly."
+  ]
+}

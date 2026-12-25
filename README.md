@@ -33,26 +33,9 @@ PADOS has been informed by and validated against real-world enterprise local-AI 
 
 ## Architecture
 
-```mermaid
-flowchart LR
-  UI[Web / PWA] -->|RemoteIntent| Home[Home Base / Remote Operations]
-  Home --> Task[TaskEnvelope and Goal Graph]
-  Task --> Planner[Planner and residual candidates]
-  Planner --> Scheduler[Existing PADOS scheduler]
-  Scheduler --> Fabric[Capability Fabric]
-  Fabric --> Resources[Models, algorithms, OCR, tools, people, compute]
-  Resources --> Verify[Verification]
-  Verify --> Receipt[Execution and result receipts]
-  Receipt --> Candidate[ResultCandidate]
-  Candidate --> Human[Human or governed acceptance]
-  Human --> CAS[Existing CAS semantic commit]
-  CAS --> Memory[Memory]
-  CAS --> Audit[Audit]
-  CAS --> Learning[Outcome Learning]
-  Learning -. advises .-> Planner
-  Task -. rebuildable projection .-> Graph[Work Map / Work Graph]
-  Receipt -. rebuildable projection .-> Graph
-```
+[![The programs of PADOS](docs/architecture/public/views/system.svg)](docs/architecture/public/views/README.md)
+
+[All eleven views](docs/architecture/public/views/README.md) show the parts, the data, how work runs, who decides, and how PADOS is installed.
 
 The browser sends bounded intent and reads authenticated projections. Home Base reconstructs context and applies existing policy, scheduler, receipt, audit, and CAS authority. The Work Graph is a rebuildable view, not a second source of truth.
 

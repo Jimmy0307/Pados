@@ -92,7 +92,7 @@ A measured capability is `MODEL x RUNTIME x DEVICE x EXECUTION CONFIG x EVIDENCE
 
 ## AI Runtime Plane and AI Chat
 
-`pados.runtime_plane` sits on the existing provider setup, measured catalog and compute-node registrations; it adds no provider registry and no router. A call is planned from an authorized model, reserves GPU and memory in one file shared by all PADOS processes, runs with a timeout, a cancel signal, a circuit breaker and one bounded retry, and leaves a usage record (`MEASURED`, `ESTIMATED` or `UNKNOWN`). A fallback model needs its own authorization for the same project and classification. `pados.chat` stores conversations and streams answers; it offers the model no tool and calls no writer of work, approvals, memory or documents. Measuring and authorizing a model have no HTTP route. Operator document: `docs/local-intelligence/AI_RUNTIME_AND_CHAT.md`.
+`pados.runtime_plane` sits on the existing provider setup, measured catalog and compute-node registrations; it adds no provider registry and no router. A call is planned from an authorized model, reserves GPU and memory in one file shared by all PADOS processes, runs with a timeout, a cancel signal, a circuit breaker and one bounded retry, and leaves a usage record (`MEASURED`, `ESTIMATED` or `UNKNOWN`). A fallback model needs its own authorization for the same project and classification. `pados.chat` stores conversations and streams answers; it offers the model no tool and calls no writer of work, approvals, memory or documents. Measuring and registering a model can start from the page; authorizing one has no HTTP route. Operator document: `docs/local-intelligence/AI_RUNTIME_AND_CHAT.md`.
 
 ## Enterprise Interop
 
@@ -102,6 +102,10 @@ PADOS has been informed by and validated against real-world enterprise local-AI 
 - **Governed Outcome Learning Adapter** (`docs/architecture/GOVERNED_OUTCOME_LEARNING_INTEROP.md`). External problem-solving evidence becomes authenticated outcome observations, then advisory confidence, then inert candidates, which need evaluation and governed promotion. Training is offline and gated, and its result re-enters only as a new measured artifact.
 
 ## Capability Packs and Optional Providers
+
+What a person can use today are the **kinds of work** ([picture](docs/architecture/public/views/README.md#capability-dependency),
+[guide](docs/product/WORK_KINDS.md)). The registration format below stays in the code for its tests; no kind of work goes
+through it ([list](docs/architecture/UNREACHED_MODULES.md)).
 
 Capability Pack V1 (schema `pados.capability.pack.v1`) is a versioned packaging and registration convention over the existing Capability Fabric (`docs/capability/CAPABILITY_FABRIC_V1.md`). A pack manifest declares existing `CapabilityDescriptor`s and `AdapterDescriptor`s with identity, provenance, runtime and evidence requirements. An operator registers them through the existing `CapabilityRegistry`; execution runs only through the existing `CapabilityExecutor`, verification and receipts; acceptance stays with `ResultCandidate`, governed acceptance and the existing CAS. A pack adds no registry, scheduler, router, executor, receipt type, store, or CAS. Design: `docs/superpowers/specs/2026-10-31-capability-pack-v1-design.md`.
 
@@ -157,7 +161,7 @@ keeps one home:
 | Schedule and its history | `work_schedules`, `work_schedule_runs` (migration `20261224_0027_schedules`); it creates requests and their approvals, never runs |
 | Research campaign | A goal; its dossier is the inputs of one task draft, its steps are goal events that name work requests |
 | Execution | The TaskLoop tables; a task's state is computed from them and is never stored |
-| Acceptance | `result_acceptance_decisions`, by Remote step-up only |
+| Acceptance | `result_acceptance_decisions`, only with a security key: in the Control Center (`acceptance_keys`) or in the Remote console |
 
 Monitoring, decisions and recovery are projections. They offer only actions that already exist, on their existing routes,
 and say when the Remote console or a terminal decides. Factory runs are read from their verified journal. The settings
@@ -166,8 +170,8 @@ page writes an allowlist of five settings to `PADOS_SETTINGS_FILE`, with the con
 
 ## Implementation State
 
-The complete picture of 2026-12-23: [`pados-architecture-2026-12-23.svg`](docs/architecture/public/pados-architecture-2026-12-23.svg),
-made from the `.mmd` beside it. State, evidence and open items: `docs/releases/PADOS_CONVERGENCE_2026-12-23.md`. The
+**The current pictures: [PADOS architecture in eleven views](docs/architecture/public/views/README.md)**, each with the
+files behind every box. State, evidence and open items: `docs/releases/PADOS_CONVERGENCE_2026-12-23.md`. The
 paragraphs below are older and tell how the parts came to be.
 
 Release baseline 2026-11-14: see `docs/releases/PADOS_LOCAL_DOGFOOD_BASELINE_2026-11-14.md` for what is implemented, validated synthetic, validated with a real runtime, experimental, disabled and blocked, with the diagrams in `docs/architecture/public/release-baseline-2026-11-14.mmd` and `capability-status-2026-11-14.mmd`. No new authority path was added. The existing result-acceptance guard was tightened (the control token can no longer decide a ResultCandidate approval, and since PR #27 the guard does not depend on the PostgreSQL schema), and one owner-accepted Core change bounded artifact reads (DI-9).

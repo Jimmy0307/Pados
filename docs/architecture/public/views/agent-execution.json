@@ -1,0 +1,47 @@
+{
+  "title": "Agent execution",
+  "question": "What happens between a task and a finished run, and how does the development factory differ?",
+  "components": [
+    {"id": "plan", "type": "backend", "label": "Frozen plan", "sublabel": "exact copy of your goal and tasks", "pos": [330, 40], "size": [184, 74], "files": ["src/pados/work_management/plans.py", "src/pados/work_management/tasks.py"]},
+    {"id": "approve", "type": "security", "label": "Your approval", "sublabel": "for this plan only", "pos": [620, 40], "size": [184, 74], "files": ["src/pados/control/approval_subject.py", "src/pados/control/service.py"]},
+    {"id": "launch", "type": "backend", "label": "Start", "sublabel": "you start; PADOS makes the run", "pos": [910, 40], "size": [184, 74], "files": ["src/pados/work_management/launch.py", "src/pados/work_management/request_runs.py"]},
+    {"id": "driver", "type": "backend", "label": "Step driver", "sublabel": "takes the next step of a running run", "pos": [910, 199], "size": [184, 74], "files": ["src/pados/step_driver/driver.py"]},
+    {"id": "check", "type": "backend", "label": "Check again", "sublabel": "approval, lease, time limit", "pos": [620, 199], "size": [184, 74], "files": ["src/pados/loop/service.py"]},
+    {"id": "worker", "type": "backend", "label": "Worker router", "sublabel": "tool first, then model", "pos": [330, 199], "size": [184, 74], "files": ["src/pados/worker/router.py", "src/pados/worker/registry.py"]},
+    {"id": "tool", "type": "messagebus", "label": "Tool step", "sublabel": "child process, time limit, no secrets", "pos": [40, 199], "size": [184, 74], "files": ["src/pados/worker/command.py", "src/pados/work_kinds/runner.py"]},
+    {"id": "model", "type": "external", "label": "Model step", "sublabel": "text in, text out; no tools", "pos": [40, 337], "size": [184, 74], "files": ["src/pados/worker/service.py", "src/pados/worker/prompt.py"]},
+    {"id": "record", "type": "database", "label": "Evidence", "sublabel": "receipts, files, hashes", "pos": [330, 337], "size": [184, 74], "files": ["src/pados/loop/amendments.py", "src/pados/loop/engine.py"]},
+    {"id": "decide", "type": "backend", "label": "What is next?", "sublabel": "next step, retry once, stop", "pos": [620, 337], "size": [184, 74], "files": ["src/pados/loop/engine.py"]},
+    {"id": "wait", "type": "security", "label": "Waits for you", "sublabel": "a question or repeated failure", "pos": [910, 337], "size": [184, 74], "files": ["src/pados/loop/engine.py", "src/pados/step_driver/run_watch.py"]},
+    {"id": "done", "type": "backend", "label": "Run completed", "sublabel": "finished, but not accepted", "pos": [620, 475], "size": [184, 74], "files": ["src/pados/loop/engine.py", "src/pados/work_management/run_close.py"]},
+    {"id": "fplan", "type": "security", "label": "Factory plan", "sublabel": "approved at a terminal only", "pos": [1244, 40], "size": [184, 74], "files": ["src/pados/dev_factory/plan.py", "src/pados/dev_factory/cli.py"]},
+    {"id": "fagents", "type": "external", "label": "Codex, Claude Code", "sublabel": "one writes, the other reviews; no tools", "pos": [1244, 199], "size": [184, 74], "files": ["src/pados/dev_factory/agents.py", "src/pados/dev_factory/runner.py"]},
+    {"id": "fbranch", "type": "external", "label": "Branch to review", "sublabel": "checked in a sandbox; never merged by PADOS", "pos": [1244, 400], "size": [184, 74], "files": ["src/pados/dev_factory/sandbox/windows.py", "src/pados/dev_factory/tree.py", "src/pados/dev_factory/pull_request.py"]}
+  ],
+  "connections": [
+    {"from": "plan", "to": "approve"},
+    {"from": "approve", "to": "launch", "label": "approved", "variant": "security"},
+    {"from": "launch", "to": "driver"},
+    {"from": "driver", "to": "check"},
+    {"from": "check", "to": "worker", "label": "still valid"},
+    {"from": "worker", "to": "tool"},
+    {"from": "worker", "to": "model"},
+    {"from": "tool", "to": "record", "label": "output"},
+    {"from": "model", "to": "record", "label": "answer"},
+    {"from": "record", "to": "decide"},
+    {"from": "decide", "to": "driver", "label": "next step"},
+    {"from": "decide", "to": "wait"},
+    {"from": "decide", "to": "done", "label": "no step left", "variant": "emphasis"},
+    {"from": "fplan", "to": "fagents", "label": "task text"},
+    {"from": "fagents", "to": "fbranch", "label": "candidate"}
+  ],
+  "notes": [
+    "A finished run is not an accepted result: see the view Governance.",
+    "Codex and Claude Code work only in the development factory. They are never workers of the task loop.",
+    "The factory is optional. A draft pull request can be opened when you ask for it; that was not tried against a live GitHub repository.",
+    "A failed step is tried at most twice. A person can pause, continue or cancel a run."
+  ],
+  "boundaries": [
+    {"kind": "region", "label": "Development factory (optional)", "wraps": ["fplan", "fagents", "fbranch"]}
+  ]
+}
