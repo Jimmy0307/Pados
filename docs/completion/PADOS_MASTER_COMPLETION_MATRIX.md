@@ -19,10 +19,10 @@ at `7361d0d` by three independent code audits (audit3). Later merges are entered
 |---|---|---|---|---|---|---|
 | A | 53 | 0 | 1 | 1 | 4 | 59 |
 | B | 32 | 0 | 0 | 1 | 3 | 36 |
-| C | 37 | 2 | 0 | 5 | 14 | 58 |
+| C | 38 | 1 | 0 | 5 | 14 | 58 |
 | D | 40 | 1 | 1 | 4 | 5 | 51 |
-| S | 41 | 2 | 0 | 4 | 3 | 50 |
-| Total | 203 | 5 | 2 | 15 | 29 | 254 |
+| S | 42 | 1 | 0 | 4 | 3 | 50 |
+| Total | 205 | 3 | 2 | 15 | 29 | 254 |
 
 ## A. Workspace and project management; G: pages and user experience
 
@@ -166,7 +166,7 @@ at `7361d0d` by three independent code audits (audit3). Later merges are entered
 | C-31 | Software development | MP:28-29 | dev_factory/runner.py:39 | See C-10 | Factory page | test_dev_factory.py; test_project_level.py | C | None | - | DONE |
 | C-32 | Git | MP:56 (worktree governance) | factory_desk/routes.py:52 | Own worktree and branch; the difference is shown | Factory run view | test_run_pages.py; test_final_review.py | C | None | - | DONE |
 | C-33 | GitHub (PR, issue) | Owner list | dev_factory/pull_request.py; dev_factory/github_issue.py; dev_factory/cli.py:121 | Reads an issue into a factory draft and opens a draft pull request through the installed gh. NOT_LIVE_VALIDATED: tested with a simulated gh and a local remote only. | pados factory issue / pr | tests/dev_factory/test_pull_request.py, test_github_issue.py | T | One run against a real repository chosen by the owner | S | EXTERNAL |
-| C-34 | IDE / LSP | Owner list (IDE only as an MCP client in the proposed MCP document) | mcp_server/host.py:98 | An IDE can read projects, goals, tasks and knowledge and send a draft through MCP; there is no language server client on any branch. | None in PADOS; an IDE as MCP client | tests/mcp_server/test_mcp_tool_host.py | C | LSP client: definitions, references and diagnostics | L | PARTIAL |
+| C-34 | IDE / LSP | Owner list (IDE only as an MCP client in the proposed MCP document) | packs/language_servers; dev_factory/sandbox/workplace.py | Definitions, references and problems from an installed Pyright, basedpyright or TypeScript 7 that the owner allowed, run in the sandbox on a copy without a network. An IDE reads projects and sends drafts through MCP. | New work > kind form; pados language-server allow / list / remove | tests/packs/language_servers; scripts/dogfood/language_server_e2e.py | T | - | - | DONE |
 | C-35 | AST | Owner list | packs/files/python_outline.py:148; packs/files/work_kinds.py:183 | The branch offers the Python symbol reader as a kind of work over the project folder; on main nothing reaches packs/files/code.py. | Kind of work 'List the classes and functions of Python files' | tests/work_kinds/test_python_symbols.py | C | - | - | DONE |
 | C-36 | Document and spreadsheet reading | ROADMAP.md:88 | packs/files/office.py:90; project_knowledge/parsers.py:34 | docx, xlsx, csv, pdf, md, txt import | Knowledge page | test_parsers.py; test_extraction.py | C | None | - | DONE |
 | C-37 | Presentation reading | ROADMAP.md:88 | project_knowledge/formats.py:45; project_knowledge/parsers.py:243 | PowerPoint files are imported with slide number and speaker notes kept apart and are found by the search. | Knowledge page: import (.pptx) | tests/project_knowledge/test_parsers.py:54; tests/integration/test_project_knowledge_postgres.py:54 | C | - | - | DONE |
@@ -296,7 +296,7 @@ at `7361d0d` by three independent code audits (audit3). Later merges are entered
 | S-42 | Rollback | §8 | packages/cli/lib/commands/update.js:51 | Back to the earlier runtime | n/a | config-runtime.test.js | C | None | - | DONE |
 | S-43 | Restore switch | BACKUP_RESTORE.md | install/activation.py:85; packages/cli/lib/commands/backup.js:93 | A restored backup is made the active one and can be switched back, from npm and from the installed program. Acceptance of 24 steps passed at 9ab701f on two computers. | pados restore --activate / --switch-back / --original | tests/install/test_activation.py | R | - | - | DONE |
 | S-44 | Uninstall | guide | packages/cli/lib/commands/misc.js:80 | Dry run first; data kept | n/a | cli-services.test.js | C | None | - | DONE |
-| S-45 | Release notes | COMPATIBILITY_POLICY | CHANGELOG.md:3 | The changes are written in detail on main and on both branches, but only under 'Unreleased', although the branch has the version 0.1.0-alpha.2. | CHANGELOG.md | none | C | When the version is fixed: turn 'Unreleased' into 0.1.0-alpha.2 with a date and a short summary for users (part of it on branch inc3/installer, not merged yet) | S | PARTIAL |
+| S-45 | Release notes | COMPATIBILITY_POLICY | docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md; CHANGELOG.md:3 | Short notes for users in Chinese and English, with what is not validated in the real world. The date is entered when the owner publishes. | CHANGELOG.md | none | C | - | - | DONE |
 | S-46 | Checksums, SBOM, provenance | CICD_V1 | packages/scripts/runtime_sbom.py:23 | Made at packaging | n/a | test_runtime_sbom.py; test_release_manifest.py | C | None | - | DONE |
 | S-47 | Signing; npm or GitHub release | list only; guide:22 | - | Not signed, not published | n/a | - | C | Certificate and accounts of the owner | - | EXTERNAL |
 | S-48 | Troubleshooting | docs/install | TROUBLESHOOTING.md:3; docs/install/TROUBLESHOOTING.md | The root file is only a link to the current guide. | documents | no test names it | C | - | - | DONE |

@@ -1,6 +1,8 @@
 # CHANGELOG
 
-## Unreleased
+## Unreleased (candidate of 0.1.0-alpha.2)
+
+Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
 
 ### Language servers
 
