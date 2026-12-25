@@ -6,7 +6,7 @@ import { useT } from "./i18n";
 import { useAction } from "./knowledge-action";
 import { getEvidence, searchKnowledge, type Evidence, type Hit, type KnowledgeAccess, type KnowledgeStatus, type SearchAnswer } from "./knowledge-api";
 import { LevelSelect } from "./knowledge-import";
-import { allowedLevels, labelled, quoteParts } from "./knowledge-view";
+import { allowedLevels, labelled, quoteParts, warningText } from "./knowledge-view";
 import { KeptOriginal, LocalOriginal } from "./local-original";
 import { useLoad } from "./product-load";
 import { Chip, Empty, Failed, Loading, Section } from "./product-ui";
@@ -71,6 +71,7 @@ function EvidenceCard({ access, evidence }: { access: KnowledgeAccess; evidence:
   return <figure className="knowledge-evidence" data-testid="knowledge-evidence">
     <figcaption><strong>{evidence.title}</strong> · {evidence.file_name} · {evidence.anchor_label} · {t("knowledge.version.number", { number: evidence.version })}
       {!evidence.is_latest_version && <> · {t("knowledge.evidence.older")}</>}</figcaption>
+    {evidence.page_notes?.map((note) => <small key={note}>{warningText(note, t)}</small>)}
     <pre tabIndex={0}>{before}<mark ref={mark}>{quote}</mark>{after}</pre>
     {evidence.content_hash && <small>{t("knowledge.hash")} <code>{evidence.content_hash}</code></small>}
     {evidence.original_kept ? <KeptOriginal access={access} document={evidence.document_id} version={evidence.version} name={evidence.file_name} place={place} />

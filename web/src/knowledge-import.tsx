@@ -5,7 +5,7 @@ import { useT } from "./i18n";
 import { isSessionLost } from "./identity";
 import { useAction } from "./knowledge-action";
 import { importFile, jobAction, listJobs, reindex, type Job, type KnowledgeAccess, type KnowledgeStatus } from "./knowledge-api";
-import { acceptList, allowedLevels, isOpen, jobText, POLL_MS, refusedFile, warningText } from "./knowledge-view";
+import { acceptList, allowedLevels, isOpen, jobText, POLL_MS, refusedFile, warningText, withEmptyPages } from "./knowledge-view";
 import { useLoad } from "./product-load";
 import { Chip, Empty, Failed, Loading, Section } from "./product-ui";
 import type { Classification } from "./providers-api";
@@ -101,13 +101,14 @@ function JobList({ access, jobs, error, onChanged }: { access: KnowledgeAccess; 
   const act = (call: () => Promise<unknown>): void => action.run(call, onChanged);
   const open = jobs.filter((job) => job.status !== "SUCCEEDED" && job.status !== "CANCELLED");
   const past = jobs.filter((job) => !open.includes(job));
+  const empty = withEmptyPages(past);
   const row = (job: Job): ReactElement => <JobRow key={job.id} job={job} onRetry={() => act(() => jobAction(access.auth, access.project, job.id, "retry"))} onCancel={() => act(() => jobAction(access.auth, access.project, job.id, "cancel"))} />;
   return <div data-testid="knowledge-jobs"><h3>{t("knowledge.jobs")}</h3>
     {Boolean(error) && <Failed error={error} onRetry={onChanged} />}
     {Boolean(action.error) && <Failed error={action.error} />}
     {!jobs.length && !error && <Empty messageKey="knowledge.jobs.none" />}
     <ul className="knowledge-list" aria-live="polite">{open.map(row)}</ul>
-    {past.length > 0 && <details><summary>{t("knowledge.jobs.past", { count: past.length })}</summary><ul className="knowledge-list">{past.map(row)}</ul></details>}
+    {past.length > 0 && <details><summary>{t("knowledge.jobs.past", { count: past.length })}{empty > 0 && ` · ${t("knowledge.jobs.past.pages", { count: empty })}`}</summary><ul className="knowledge-list">{past.map(row)}</ul></details>}
     <button className="control-button" type="button" disabled={action.busy} onClick={() => act(() => reindex(access.auth, access.project, null))}>{t("knowledge.reindex.project")}</button>
   </div>;
 }

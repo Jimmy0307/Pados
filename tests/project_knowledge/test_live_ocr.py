@@ -13,6 +13,8 @@ import pytest
 from pados.project_knowledge.errors import KnowledgeError
 from pados.project_knowledge.extraction import OcrSettings, extract
 from pados.project_knowledge.formats import format_of
+from pados.project_knowledge.tools import load_tools
+from tests.pdf_fonts import one_page
 
 pytestmark = pytest.mark.skipif(not (os.environ.get("PADOS_TESSERACT") and os.environ.get("PADOS_TESSDATA")),
                                 reason="live OCR needs a Tesseract engine (PADOS_TESSERACT, PADOS_TESSDATA)")
@@ -68,6 +70,28 @@ def test_an_image_and_a_scanned_pdf_become_text_marked_as_ocr() -> None:
         found = extract(format_of(name), data, _settings("eng"))
         assert "4182" in found.units[0].text and "pressure" in found.units[0].text
         assert found.units[0].anchor["source"] == "ocr" and "TEXT_FROM_OCR" in found.warnings
+
+
+def test_pages_without_text_are_named_and_a_scan_of_empty_pages_is_no_success() -> None:
+    images, picture = pytest.importorskip("PIL.Image"), io.BytesIO(_picture("Reservoir pressure 4182 kPa"))
+    page = images.open(picture).convert("L")
+    empty, out = images.new("L", page.size, "white"), io.BytesIO()
+    page.save(out, format="PDF", resolution=200, save_all=True, append_images=[empty, page, empty])
+    read = extract(format_of("scan.pdf"), out.getvalue(), _settings("eng"))
+    assert read.warnings == ("TEXT_FROM_OCR", "NO_TEXT_ON_PAGES:2:2,4") and [unit.anchor["page"] for unit in read.units] == [1, 3]
+    out = io.BytesIO()
+    empty.save(out, format="PDF", resolution=200)
+    with pytest.raises(KnowledgeError, match="^KNOWLEDGE_PAGES_EMPTY"):
+        extract(format_of("empty.pdf"), out.getvalue(), _settings("eng"))
+
+
+def test_the_reader_says_that_an_empty_page_lacks_its_font() -> None:
+    """PDFium draws nothing for these signs, because no font has them."""
+    font = b"<</Type/Font/Subtype/Type1/BaseFont/NoSuchFontAnywhere/Encoding<</Differences[65/g1/g2/g3]>>>>"
+    ocr = load_tools().ocr
+    assert ocr is not None
+    page, = ocr.pdf_pages(one_page(font, b"(ABC)"), (1,), _settings("eng"), lambda _page: None)
+    assert (page.text.strip(), page.fonts_missing) == ("", True)
 
 
 def test_a_language_without_data_is_refused_and_not_read_as_another(tmp_path: Path) -> None:

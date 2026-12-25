@@ -49,6 +49,8 @@ CODES: Final = MappingProxyType({
     "KNOWLEDGE_XML_REFUSED": (422, False),
     "KNOWLEDGE_EXPANSION_LIMIT": (422, False),
     "KNOWLEDGE_NO_TEXT": (422, False),
+    "KNOWLEDGE_PAGES_EMPTY": (422, False),
+    "KNOWLEDGE_PAGE_FONTS_MISSING": (422, True),  # after installing the font
     "KNOWLEDGE_PDF_ENCRYPTED": (422, False),
     "KNOWLEDGE_MALWARE_FOUND": (422, False),
     "KNOWLEDGE_MALWARE_SCAN_UNAVAILABLE": (503, True),

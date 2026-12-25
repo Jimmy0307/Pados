@@ -41,8 +41,12 @@ _PNG = b"\x89PNG\r\n\x1a\n"
 
 
 def render_page_png(pdf: bytes, page: int, *, dpi: int = DEFAULT_DPI, max_pixels: int = MAX_PIXELS,
-                    budget: ProcessBudget = RASTER_BUDGET) -> tuple[int, int, bytes]:
-    """(width, height, PNG bytes) of one page, rendered in the isolated child; closed codes otherwise."""
+                    budget: ProcessBudget = RASTER_BUDGET,
+                    fonts_missing: Callable[[int], None] = lambda _page: None) -> tuple[int, int, bytes]:
+    """(width, height, PNG bytes) of one page, rendered in the isolated child; closed codes otherwise.
+
+    ``fonts_missing`` is called with the page when it has text in a font that is neither in the file nor among those that the
+    child can use. PDFium then draws another font, or nothing at all."""
     unavailable = isolation_unavailable_reason()
     if unavailable is not None:
         raise CapabilityAdapterError(unavailable)
@@ -69,19 +73,23 @@ def render_page_png(pdf: bytes, page: int, *, dpi: int = DEFAULT_DPI, max_pixels
     if not (isinstance(width, int) and isinstance(height, int) and width > 0 and height > 0
             and image.startswith(_PNG)):
         raise CapabilityAdapterError("RASTER_FAILED")
+    if reply.get("fonts_missing") is True:
+        fonts_missing(page)
     return width, height, image
 
 
 def ocr_pdf_pages(pdf: bytes, pages: Sequence[int], config: TesseractConfig, *,
                   languages: Sequence[str] = ("eng",), dpi: int = DEFAULT_DPI,
-                  before_page: Callable[[int], None] = lambda _page: None) -> EngineResult:
+                  before_page: Callable[[int], None] = lambda _page: None,
+                  fonts_missing: Callable[[int], None] = lambda _page: None) -> EngineResult:
     """Rasterize and recognize each page; one engine-result page per input page (closed codes on failure).
 
-    ``before_page`` ends the work by raising: the caller's own limit for the document, or a cancellation."""
+    ``before_page`` ends the work by raising: the caller's own limit for the document, or a cancellation.
+    ``fonts_missing``: see ``render_page_png``."""
     results: list[EnginePage] = []
     for page in pages:
         before_page(page)
-        _, _, image = render_page_png(pdf, page, dpi=dpi)
+        _, _, image = render_page_png(pdf, page, dpi=dpi, fonts_missing=fonts_missing)
         try:
             run = run_tesseract(config, languages, image)
         except BoundedRunError as exc:

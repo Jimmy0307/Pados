@@ -8,7 +8,7 @@ closed code.
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -55,8 +55,9 @@ def _configured(settings: OcrSettings) -> TesseractConfig:
     return config
 
 
-def _pages(result: EngineResult) -> tuple[PageText, ...]:
-    return tuple(PageText(page.page_number, "\n".join(line.text for line in page.lines)) for page in result.pages)
+def _pages(result: EngineResult, fonts_missing: Collection[int] = ()) -> tuple[PageText, ...]:
+    return tuple(PageText(page.page_number, "\n".join(line.text for line in page.lines), page.page_number in fonts_missing)
+                 for page in result.pages)
 
 
 NOT_CONFINED = "KNOWLEDGE_ISOLATION_UNAVAILABLE"
@@ -94,9 +95,10 @@ class TesseractReader:
         from pados.packs.ocr.contracts import OcrContractError
         from pados.packs.ocr.raster import ocr_pdf_pages
 
-        config = _configured(settings)
+        config, fonts_missing = _configured(settings), set[int]()
         try:
-            return _pages(ocr_pdf_pages(data, pages, config, languages=settings.languages, before_page=before_page))
+            return _pages(ocr_pdf_pages(data, pages, config, languages=settings.languages, before_page=before_page,
+                                        fonts_missing=fonts_missing.add), fonts_missing)
         except CapabilityAdapterError as exc:
             raise ToolError(_PAGE_CODES.get(exc.code, "OCR_FAILED")) from None
         except OcrContractError:

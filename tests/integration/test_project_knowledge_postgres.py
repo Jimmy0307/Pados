@@ -245,6 +245,19 @@ def test_a_bad_file_fails_with_a_stable_code_and_stores_nothing(
     assert bool(list(tmp_path.iterdir())) == job["retryable"]  # kept only while the same import can be tried again
 
 
+def test_pages_without_text_are_told_with_the_import_the_version_and_the_quotation(engine: Engine, tmp_path: Path) -> None:
+    knowledge, project, word = service(engine, tmp_path), new_project(engine), f"w{uuid4().hex}"
+    told = ["NO_TEXT_ON_PAGES:3:2,4-5"]
+    job = add(knowledge, project, "report.pdf", text_pdf([f"first {word}", "", "third", "", ""]))
+    assert (job["status"], job["warnings"]) == ("SUCCEEDED", told)
+    assert knowledge.document(project, job["document_id"])["versions"][0]["warnings"] == told
+    hit = _find(knowledge, project, word)["results"][0]
+    assert knowledge.evidence(project, hit["evidence_id"])["page_notes"] == told
+    note = add(knowledge, project, "note.md", f"# {word}x")
+    assert note["warnings"] == []
+    assert knowledge.evidence(project, _find(knowledge, project, f"{word}x")["results"][0]["evidence_id"])["page_notes"] == []
+
+
 def test_an_upload_is_refused_before_anything_is_stored(engine: Engine, tmp_path: Path) -> None:
     knowledge, project = service(engine, tmp_path), new_project(engine)
     for name, data, code in (("../x.md", b"a", "KNOWLEDGE_FILE_NAME_INVALID"), ("x.exe", b"a", "KNOWLEDGE_FORMAT_UNSUPPORTED"),

@@ -85,6 +85,12 @@ _COUNTED = {"DRAWING_TEXT_DAMAGED": ("{n} 個文字含有無法解讀的字元�
                                    "{n} merged areas in the file; the value is only in the first cell of each"),
             "HIDDEN_ROWS_INCLUDED": ("包含 {n} 個隱藏的列（整份檔案）", "{n} hidden rows are included (in the whole file)"),
             "HIDDEN_COLUMNS_INCLUDED": ("包含 {n} 個隱藏的欄（整份檔案）", "{n} hidden columns are included (in the whole file)")}
+_PAGES = {"NO_TEXT_ON_PAGES": (("第 {pages} 頁找不到文字", "no text was found on page {pages}"),
+                               ("有 {n} 頁找不到文字：第 {pages} 頁", "no text was found on {n} pages: {pages}")),
+          "PAGE_FONTS_MISSING": (("第 {pages} 頁的可能原因：該頁使用的字型不在檔案內，這台電腦也沒有 PADOS 可用的同名字型",
+                                  "likely reason on page {pages}: it uses a font that is neither in the file nor among those that PADOS can use on this computer"),
+                                 ("第 {pages} 頁（共 {n} 頁）的可能原因：使用的字型不在檔案內，這台電腦也沒有 PADOS 可用的同名字型",
+                                  "likely reason on {n} pages ({pages}): they use a font that is neither in the file nor among those that PADOS can use on this computer"))}
 _SIGNS = {",": ("逗號", "comma"), ";": ("分號", "semicolon"), "\t": ("Tab", "tab")}
 
 
@@ -95,6 +101,9 @@ def warning_notes(warnings: Iterable[str], language: str) -> list[str]:
         code, _, detail = warning.partition(":")
         if code == "NOT_READ":
             notes.append(("匯入時未讀取：", "not read by the import: ")[column] + _PARTS.get(detail, (detail, detail))[column])
+        elif code in _PAGES:
+            count, _, pages = detail.partition(":")
+            notes.append(_PAGES[code][int(count != "1")][column].format(n=count, pages=pages.replace(",", ", ")))
         elif code in _COUNTED:
             notes.append(_COUNTED[code][column].format(n=detail))
         else:

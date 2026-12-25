@@ -22,6 +22,7 @@ from pados.corpus.project_ids import project_view_id, stored_evidence
 from pados.enterprise.classification import DataClassification
 from pados.project_knowledge.errors import KnowledgeError
 from pados.project_knowledge.formats import format_label
+from pados.project_knowledge.page_notes import about_pages
 from pados.project_knowledge.units import anchor_label
 
 MAX_TAGS, MAX_TAG_CHARS, MAX_NOTES, MAX_TITLE = 20, 60, 10_000, 500
@@ -167,7 +168,7 @@ def evidence(session: Session, project: UUID, evidence_id: UUID) -> dict[str, An
     stored = stored_evidence(session, project, evidence_id)
     row = session.execute(text(
         "SELECT e.char_start, e.char_end, x.normalized_text, x.anchor - 'source_record' AS anchor, x.page_number, x.section, m.ordinal, "
-        "m.file_name, a.id AS document_id, a.classification, coalesce(a.title_override, a.title) AS title, "
+        "m.file_name, m.warnings, a.id AS document_id, a.classification, coalesce(a.title_override, a.title) AS title, "
         "EXISTS (SELECT 1 FROM corpus_project_originals o WHERE o.version_id = m.id) AS original_kept, "
         "v.content_hash, (SELECT max(ordinal) FROM corpus_project_document_versions n "
         " WHERE n.project_document_id = a.id) AS latest "
@@ -185,6 +186,7 @@ def evidence(session: Session, project: UUID, evidence_id: UUID) -> dict[str, An
             "original_kept": row["original_kept"], "is_latest_version": row["ordinal"] == row["latest"], "file_name": base_name(row["file_name"]),
             "content_hash": _digest(row["content_hash"]), "unit": row["page_number"], "section": row["section"],
             "anchor": anchor, "anchor_label": anchor_label(anchor), "start": row["char_start"], "end": row["char_end"],
+            "page_notes": about_pages(row["warnings"] or ()) if anchor.get("kind") == "page" else [],
             "quote": row["normalized_text"][row["char_start"]:row["char_end"]], "text": row["normalized_text"]}
 
 

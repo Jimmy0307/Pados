@@ -56,7 +56,7 @@ export type SearchAnswer = {
 export type Evidence = {
   id: string; document_id: string; title: string; classification: Classification; version: number;
   is_latest_version: boolean; file_name: string; content_hash: string | null; unit: number; section: string | null;
-  original_kept?: boolean; anchor?: { kind: string; page?: number };
+  original_kept?: boolean; page_notes?: string[]; anchor?: { kind: string; page?: number };
   anchor_label: string; start: number; end: number; quote: string; text: string;
 };
 export type RelationshipType = "RELATED" | "CITES" | "SUPPORTS" | "CONTRADICTS" | "SAME_WORK" | "DUPLICATE_OF" | "SUPERSEDES";

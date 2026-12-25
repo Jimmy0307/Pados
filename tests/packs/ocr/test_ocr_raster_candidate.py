@@ -21,6 +21,7 @@ from pados.packs.ocr import _isolated
 from pados.packs.ocr._raster_worker import png_gray
 from pados.packs.ocr.engines import _TSV_HEADER, TesseractConfig
 from pados.packs.ocr.raster import ocr_pdf_pages, render_page_png
+from tests.pdf_fonts import one_page
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "ocr"
 
@@ -45,6 +46,31 @@ def test_a_page_renders_to_a_png_of_the_expected_size() -> None:
     pdf = (FIXTURES / "text_and_scan.pdf").read_bytes()
     width, height, image = render_page_png(pdf, 2, dpi=72)
     assert (width, height) == (612, 792) and image.startswith(b"\x89PNG")
+
+
+def _names_a_font(font: bytes, text: bytes) -> list[int]:
+    missing: list[int] = []
+    render_page_png(one_page(font, text), 1, dpi=72, fonts_missing=missing.append)
+    return missing
+
+
+_NOWHERE = b"<</Type/Font/Subtype/TrueType/BaseFont/NoSuchFontAnywhere/Encoding/WinAnsiEncoding>>"
+
+
+def test_a_page_says_that_its_font_is_nowhere() -> None:
+    assert _names_a_font(_NOWHERE, b"(Wage 41)") == [1]
+
+
+@pytest.mark.parametrize("text", [b"(   )", b"3 Tr (Wage 41)"])
+def test_text_that_nobody_sees_is_no_reason(text: bytes) -> None:
+    assert _names_a_font(_NOWHERE, text) == []
+
+
+def test_a_page_without_text_or_with_a_known_font_names_no_reason() -> None:
+    assert _names_a_font(b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>", b"(Wage 41)") == []
+    missing: list[int] = []
+    render_page_png((FIXTURES / "text_and_scan.pdf").read_bytes(), 2, dpi=72, fonts_missing=missing.append)
+    assert missing == []
 
 
 @pytest.mark.parametrize(("pdf", "page", "kwargs", "code"), [
