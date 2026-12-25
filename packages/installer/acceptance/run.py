@@ -45,7 +45,7 @@ import same_start  # noqa: E402
 import start_menu  # noqa: E402
 import variants  # noqa: E402
 from error_windows import ErrorWindowGuard, run_limited  # noqa: E402
-from processes import running  # noqa: E402
+from processes import names_below, running  # noqa: E402
 
 # Seconds for each kind of command; far more than it needs. At the limit its processes are ended and the run fails.
 LIMITS = {"setup": 1200, "open": 1800, "start": 1800, "command": 1800}
@@ -468,17 +468,19 @@ class Run:
         check(not home.exists() and processes_below(self.root) == [], "it leaves nothing behind")
         return {"works": True, "carried": self._carried(program)}
 
-    def _carried(self, program: Path) -> dict[str, Any]:
-        """With its data beside the program: used, stopped, copied to a place that every account can read, and used there."""
+    def _carried(self, unpacked: Path) -> dict[str, Any]:
+        """With its data beside the program: used, stopped, copied to a place that every account can read, and used there. Both places
+        are beside the test folder, whose long name would leave no room: the data folder may have 97 characters."""
+        program = unpacked.rename(self.work / "p")
         (program / "PADOS-Data").mkdir()
         browser = Browser()
         browser.pair(self.desktop("open", "--no-browser", "--yes", program=program, PADOS_HOME="")["address"])
         browser.create_project("Carried")
         self.desktop("stop", program=program, PADOS_HOME="")
-        disk = self.root / "disk 別的"
+        disk = self.work / "另 d"
         disk.mkdir()
         self.call([str(SYSTEM_ROOT / "System32" / "icacls.exe"), str(disk), "/grant", "*S-1-5-11:(OI)(CI)M"], 60)
-        there = Path(shutil.copytree(program, disk / "PADOS"))
+        there = Path(shutil.copytree(program, disk / "p"))
         self.desktop("delete-data", "--yes", program=program, PADOS_HOME="")
         check(not (program / "PADOS-Data").exists(), "the first one is gone, with its keys in Windows")
         home = there / "PADOS-Data"
@@ -494,8 +496,9 @@ class Run:
         check(not (program / "PADOS-Data").exists(), "nothing is made at the old place")
         check(len(list((home / "data" / "workspace").iterdir())) >= 2, "both projects lie beside the program")
         self.desktop("delete-data", "--yes", program=there, PADOS_HOME="")
-        check(not home.exists() and processes_below(self.root) == [], "it leaves nothing behind")
-        return {"copied": True}
+        check(not home.exists() and names_below(str(program), str(there)) == [], "it leaves nothing behind")
+        there.rename(unpacked)  # for the next step
+        return {"copied": True, "folders": [about_run.folder(program / "PADOS-Data"), about_run.folder(home)]}
 
     def keep_logs(self) -> Path:
         logs = self.work / "logs of the failure"  # the workflow uploads this folder

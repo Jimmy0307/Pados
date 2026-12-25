@@ -197,6 +197,7 @@ place, also another drive letter, in its settings and databases, and closes the 
 - **To another computer:** copy the folder to a disk, and copy it from the disk to a folder of the other computer. Do not start it on the
   disk in between: PADOS closes its data to every other account, and the other computer could not open it (`DATA_OF_ANOTHER_ACCOUNT`).
 - Use it at one place at a time. A copy is a second PADOS: what you do in one does not reach the other.
+- Keep the path short: `PADOS-Data` with its whole path may have 97 characters, or the start ends with `HOME_PATH_TOO_LONG`.
 - The disk needs NTFS. A network folder, and a disk with FAT or exFAT (many USB sticks), are refused with
   `DATA_ON_NETWORK_FOLDER` or `DATA_DISK_WITHOUT_RIGHTS`.
 - The folder is not encrypted. Who finds the disk can read your data. Encrypt the disk, for example with BitLocker.
