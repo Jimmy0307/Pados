@@ -31,6 +31,9 @@
 - **Contained document readers.** The limit of written data also counts the hidden streams of files and folders, and a program copy with
   a file that does not belong there is made again. When Windows does not let contained programs into the background desktop, the
   message says so and what to do.
+- **A running import can be cancelled.** No document is added then. A scanned PDF shows the page that is being read and has 30 minutes for all its
+  pages (`PADOS_KNOWLEDGE_OCR_MAX_SECONDS`). When the disk gets full during the reading, the import says that, and no longer
+  that the file is too large.
 - **Damaged program files.** `PADOS.exe` and `pados-run.exe` compare every program file with a list before Python or Node.js starts. A
   missing or changed file is named in a PADOS message (or gives exit code 40 without a window); Windows' own error window no longer
   appears and nothing waits for a click. Before this, a damaged file could stop the setup and the uninstaller behind such a window.

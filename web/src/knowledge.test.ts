@@ -51,6 +51,10 @@ describe("knowledge rules", () => {
     expect(jobText(job({ status: "FAILED", error_code: "KNOWLEDGE_NO_TEXT" }), t)).toBe("No text was found in the file.");
     expect(jobText(job({ status: "FAILED", error_code: "SOMETHING_NEW" }), t)).toBe(t("error.generic"));
     expect(jobText(job({ status: "SUCCEEDED", outcome: "NEW_VERSION" }), t)).toBe("Added as a new version.");
+    expect(jobText(job({ kind: "IMPORT", status: "CANCELLED", outcome: null }), t)).toContain("No document was added");
+    expect(jobText(job({ kind: "IMPORT", status: "CANCELLED", outcome: "NEW_DOCUMENT" }), t)).toContain("already saved and stays");
+    expect(jobText(job({ kind: "REINDEX", status: "CANCELLED", outcome: null }), t)).toContain("indexed before stays");
+    expect(jobText(job({ status: "FAILED", error_code: "KNOWLEDGE_DISK_FULL" }), t)).toContain("Make room");
     expect([isOpen(job({ status: "QUEUED" })), isOpen(job({ status: "FAILED" }))]).toEqual([true, false]);
     expect(warningText("PAGES_WITHOUT_TEXT:3", t)).toBe("Pages without readable text (3)");
     expect(warningText("UNKNOWN_CODE", t)).toBe("UNKNOWN_CODE");

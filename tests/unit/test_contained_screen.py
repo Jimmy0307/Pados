@@ -9,6 +9,7 @@ import json
 import runpy
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from uuid import uuid4
 
@@ -16,9 +17,11 @@ import pytest
 
 from pados.execution import app_container, container_leftovers, private_desktop, windows_job, write_limit
 from pados.execution.bounded_process import MIB, BoundedRunError, ProcessBudget, RunFailure, limits_token, run_bounded
-from pados.project_knowledge.errors import KnowledgeError
+from pados.project_knowledge.errors import AUTOMATIC_RETRY, KnowledgeError
 from pados.project_knowledge.extraction import OcrSettings, extract
 from pados.project_knowledge.formats import format_of
+from pados.project_knowledge.tools import ToolError
+from tests.unit.test_p2_11_pdf_isolation import text_pdf
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows AppContainer")
 BUDGET = ProcessBudget(wall_seconds=60.0, cpu_seconds=30, memory_bytes=512 * MIB)
@@ -75,7 +78,7 @@ def test_the_same_tries_succeed_outside() -> None:
 
 
 @pytest.mark.parametrize("way", ["written", "mapped", "odd name", "closed folder", "many", "stream of a file", "stream of a folder",
-                                 "stream of the root", "deleted while open"])
+                                 "stream of the root", "many streams", "deleted while open"])
 def test_a_worker_can_not_fill_the_disk(way: str) -> None:
     code = f"""
 import mmap, os, time
@@ -88,6 +91,8 @@ elif way == "mapped":
     with open(os.path.join(folder, "x"), "w+b") as out: mmap.mmap(out.fileno(), 600 * {MIB})[-1] = 1
 elif way == "odd name":  # a usual path can not name it
     with open("\\\\\\\\?\\\\" + os.path.join(folder, "x."), "w+b") as out: mmap.mmap(out.fileno(), 600 * {MIB})[-1] = 1
+elif way == "many streams":  # empty ones: only their number tells
+    for number in range(3000): open(os.path.join(folder, "empty:" + str(number)), "w").close()
 elif way.startswith("stream"):
     if way == "stream of a file": open(os.path.join(folder, "x"), "w").close()
     if way == "stream of a folder": os.mkdir(os.path.join(folder, "inside"))
@@ -121,7 +126,62 @@ def test_a_disk_that_gets_full_ends_a_run_but_not_one_that_other_programs_fill(t
     for start, free, ends in ((before, before - 2 * limit, False), (before, write_limit.MIN_FREE - 1, True),
                               (write_limit.MIN_FREE, write_limit.MIN_FREE - limit, False)):  # little was free before, too
         monkeypatch.setattr(write_limit, "free_space", lambda _folder, free=free: free)
-        assert write_limit.wrote_too_much(0, tmp_path, start) is ends
+        assert write_limit.disk_full(tmp_path, start) is ends
+
+
+def test_the_measurement_stops_at_the_limit_of_files_also_within_one_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Thousands of empty streams must not hold the look at the folder, or it comes too late for everything else."""
+    seen: list[int] = []
+    real = write_limit._streams
+
+    def counted(path: str) -> Iterator[int]:
+        for size in real(path):
+            seen.append(size)
+            yield size
+
+    monkeypatch.setattr(write_limit, "MAX_FILES", 50)
+    monkeypatch.setattr(write_limit, "_streams", counted)
+    (tmp_path / "empty").write_bytes(b"")
+    for number in range(40):
+        (tmp_path / f"empty:{number}").write_bytes(b"")
+    assert not write_limit.wrote_too_much(0, tmp_path)
+    for number in range(200):
+        (tmp_path / f"empty:{number}").write_bytes(b"")
+    seen.clear()
+    assert write_limit.wrote_too_much(0, tmp_path) and len(seen) == 51
+
+
+def test_a_full_disk_is_said_and_not_a_file_that_is_too_large(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Another program can fill the disk, so splitting the file would not help. Every reader says it."""
+    from pados.packs.knowledge import provider
+
+    monkeypatch.setattr(windows_job, "disk_full", lambda _folder, _before: True)
+    monkeypatch.setattr(windows_job, "CHECK_SECONDS", 0.01)
+    monkeypatch.setattr(provider, "_configured", lambda _settings: None)
+    pdf = text_pdf(["page"])
+    for read in (lambda: extract(format_of("a.csv"), b"a,b\n1,2\n", OcrSettings()), lambda: extract(format_of("a.pdf"), pdf, OcrSettings())):
+        with pytest.raises(KnowledgeError, match="^KNOWLEDGE_DISK_FULL") as told:
+            read()
+        assert told.value.retryable and told.value.code not in AUTOMATIC_RETRY
+    with pytest.raises(ToolError, match="^KNOWLEDGE_DISK_FULL"):
+        provider.TesseractReader().pdf_pages(pdf, [1], OcrSettings(), lambda _page: None)
+
+
+@pytest.mark.parametrize("scan", [False, True])
+def test_a_disk_that_fills_during_the_recognition_is_said_too(scan: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pados.packs.knowledge import provider
+    from pados.packs.ocr import engines, raster
+
+    def full(*_: object) -> None:
+        raise BoundedRunError(RunFailure.DISK_FULL)
+
+    monkeypatch.setattr(provider, "_configured", lambda _settings: None)
+    monkeypatch.setattr(engines, "run_tesseract", full)
+    monkeypatch.setattr(raster, "run_tesseract", full)
+    monkeypatch.setattr(raster, "render_page_png", lambda *_, **__: (1, 1, b""))
+    reader = provider.TesseractReader()
+    with pytest.raises(ToolError, match="^KNOWLEDGE_DISK_FULL"):
+        reader.pdf_pages(b"", [1], OcrSettings(), lambda _page: None) if scan else reader.image(b"", OcrSettings())
 
 
 def test_a_worker_may_write_what_a_picture_needs() -> None:

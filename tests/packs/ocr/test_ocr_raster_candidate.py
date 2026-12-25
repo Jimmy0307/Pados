@@ -16,8 +16,10 @@ from pathlib import Path
 import pytest
 
 from pados.capability.adapter import CapabilityAdapterError
+from pados.execution.bounded_process import BoundedRun
 from pados.packs.ocr import _isolated
 from pados.packs.ocr._raster_worker import png_gray
+from pados.packs.ocr.engines import _TSV_HEADER, TesseractConfig
 from pados.packs.ocr.raster import ocr_pdf_pages, render_page_png
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "ocr"
@@ -57,11 +59,29 @@ def test_refusals_are_closed_codes(pdf: object, page: int, kwargs: dict[str, int
     assert excinfo.value.code == code
 
 
+def test_nothing_is_rendered_after_the_caller_ends_the_work(monkeypatch: pytest.MonkeyPatch) -> None:
+    rendered: list[int] = []
+    blank = "\t".join(_TSV_HEADER) + "\n1\t1\t0\t0\t0\t0\t0\t0\t9\t9\t-1\t\n"
+
+    def render(_pdf: bytes, page: int, **_: object) -> tuple[int, int, bytes]:
+        rendered.append(page)
+        return 1, 1, b""
+
+    monkeypatch.setattr("pados.packs.ocr.raster.render_page_png", render)
+    monkeypatch.setattr("pados.packs.ocr.raster.run_tesseract", lambda *_: BoundedRun(0, blank.encode(), 0))
+
+    def before(page: int) -> None:
+        if page == 3:
+            raise TimeoutError
+
+    with pytest.raises(TimeoutError):
+        ocr_pdf_pages(b"", [1, 2, 3, 4], TesseractConfig(Path(os.path.abspath("tesseract")), "5"), before_page=before)
+    assert rendered == [1, 2]
+
+
 @pytest.mark.skipif(not os.environ.get("PADOS_TESSERACT"),
                     reason="live OCR needs a Tesseract binary (PADOS_TESSERACT)")
 def test_live_scanned_pdf_ocr() -> None:  # pragma: no cover - environment dependent
-    from pados.packs.ocr.engines import TesseractConfig
-
     config = TesseractConfig(executable=Path(os.environ["PADOS_TESSERACT"]), engine_version="5",
                              tessdata_dir=Path(data) if (data := os.environ.get("PADOS_TESSDATA")) else None)
     pdf = Path(os.environ.get("PADOS_SCANNED_PDF", FIXTURES / "text_and_scan.pdf")).read_bytes()
