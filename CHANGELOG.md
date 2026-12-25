@@ -67,6 +67,8 @@ Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
   folder is refused, and so are folders with too long a path, before anything is copied.
 - Two setups that were opened at the same moment could both stop with "files are in use" and leave an entry without a program. One of them
   installs now. A setup whose own helper program cannot start says so, with its name, before it writes anything.
+- Two PADOS that start at the same moment, for example those of two accounts, could both find port 8088 free; the second one then failed
+  with `START_FAILED`. It now takes another port, and so does the private PostgreSQL. `pados up` reports this case as `PORT_IN_USE`.
 - A damaged PADOS that is still running can be stopped from the Start menu and the terminal, and the setup and the uninstaller stop it by
   themselves, but not while an update, a backup or a restore is at work. The database is shut down in order. A setup that was killed while
   it replaced the program is undone at the next start, also when a part of it still works on.

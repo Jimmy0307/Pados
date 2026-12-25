@@ -18,6 +18,7 @@ owner names, as before.
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import hmac
 import json
@@ -49,6 +50,7 @@ _SECONDS = 120
 _SCRAM_ROUNDS = 4096
 _REPAIR_SECONDS = 600
 _LOG_TAIL = 4096
+_PORT_TRIES = 5
 _START_DIFFERENCE = 120  # seconds between the start of the process and the time it writes into its lock file
 _HBA = f"# Written by PADOS. Only the role of PADOS, only from this computer, only with its password.\n" \
        f"host all {ROLE} {HOST}/32 scram-sha-256\n"
@@ -278,7 +280,7 @@ class Cluster:
         from psycopg import sql
 
         password = secrets.token_urlsafe(32)
-        self._start(directory, port)
+        port = self._start_on_a_free_port(directory, port)
         try:
             for database, statements in (("postgres", _UTF8_TEMPLATES), ("template1", _UTF8_MAINTENANCE)):
                 with psycopg.connect(host=HOST, port=port, user="postgres", password=superuser, dbname=database,
@@ -305,6 +307,31 @@ class Cluster:
             if time.monotonic() > deadline:
                 raise PostgresError("POSTGRES_NOT_STARTED", self._tail())
             time.sleep(0.2)
+
+    def _start_on_a_free_port(self, directory: Path, preferred: int) -> int:
+        """Another program, or another PADOS that starts now, can take the port between the look at it and the start of the server."""
+        for attempt in range(_PORT_TRIES):
+            port = free_port(preferred if attempt == 0 else 0)
+            said_before = self._log_size()
+            try:
+                self._start(directory, port)
+                return port
+            except PostgresError:
+                if attempt == _PORT_TRIES - 1 or not self._port_was_taken(port, said_before):
+                    raise
+        raise PostgresError("NO_FREE_PORT")
+
+    def _log_size(self) -> int:
+        with contextlib.suppress(OSError):
+            return (self.home / "logs" / "postgres-setup.log").stat().st_size
+        return 0
+
+    def _port_was_taken(self, port: int, said_before: int) -> bool:
+        with contextlib.suppress(OSError), (self.home / "logs" / "postgres-setup.log").open("rb") as log:
+            log.seek(said_before)
+            if b"could not create any TCP/IP sockets" in log.read():
+                return True
+        return free_port(port) != port
 
     def _stop(self, directory: Path, mode: str) -> bool:
         if not (directory / "postmaster.pid").exists():
@@ -343,9 +370,7 @@ class Cluster:
         if running:
             return running[1]
         self._remove_stale_lock()
-        chosen = free_port(port)
-        self._start(self.data, chosen)
-        return chosen
+        return self._start_on_a_free_port(self.data, port)
 
     def _remove_stale_lock(self) -> None:
         """After a crash the lock file names a process that is gone. PostgreSQL sees that itself, except when Windows

@@ -39,6 +39,7 @@ import hard_cases  # noqa: E402
 import limits_and_costs  # noqa: E402
 import loaded_modules  # noqa: E402
 import same_moment  # noqa: E402
+import same_start  # noqa: E402
 import variants  # noqa: E402
 from error_windows import ErrorWindowGuard, run_limited  # noqa: E402
 from processes import running  # noqa: E402
@@ -505,7 +506,7 @@ def main() -> int:
              ("damaged in five ways at upgrade and uninstall", lambda: damage_cases.at_upgrade_and_uninstall(run)),
              ("two installations with the same data", lambda: hard_cases.shared_data(run)),
              ("uninstall keeps the data, install again", run.uninstall_and_return), ("uninstall with the data", run.delete_everything),
-             ("portable ZIP", run.portable_zip))
+             ("portable ZIP", run.portable_zip), ("several PADOS that start at the same moment", lambda: same_start.several_starts(run)))
     try:
         with run.guard:
             for name, action in steps:
