@@ -187,6 +187,8 @@ Not Production Ready.
 
 ## 8. Owner decisions
 
+> The state of 2026-12-23. The present list is `docs/completion/OWNER_DECISIONS.zh-TW.md`.
+
 | # | Decision | Recommendation |
 |---|---|---|
 | 1 | Review and merge the pull request | Review the factory and `src/pados/cli/model.py` first; both let programs or models do more |

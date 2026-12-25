@@ -41,6 +41,8 @@ Smaller open points are in the residual register.
 
 ## The owner decides
 
+With a recommendation for each question, in Traditional Chinese: [OWNER_DECISIONS.zh-TW.md](docs/completion/OWNER_DECISIONS.zh-TW.md).
+
 | Question | Row |
 |---|---|
 | Is archiving a project enough, or should an empty one be deletable? | A-02 |
