@@ -40,6 +40,7 @@ _COMMAND_SECONDS = 5 * 3600  # a backup before an update can take long
 _OTHER_START_SECONDS = 900.0
 _STOP_SECONDS = 30.0
 _LIST_OF_PROGRAMS = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
+_START_TRIES = 6  # several PADOS that start at once can meet at a port more than once
 _NEVER_FINISHED = frozenset({"DATABASE_MISSING", "MIGRATIONS_PENDING"})
 # 1 stays for a program that could not run at all: the uninstaller must tell the two apart (packages/installer/pados.nsi).
 _LAUNCHER_EVENT, _EVENT_MODIFY_STATE = "PADOS_LAUNCHER_EVENT", 0x0002
@@ -190,7 +191,7 @@ def start(program: Program, home: Path, ask: Callable[[str], bool]) -> tuple[Add
     values = read_config(config_file(home))
     if not values.get(control_token.HASH_KEY):
         control_token.rotate(home)
-    for _ in range(3):
+    for _ in range(_START_TRIES):
         try:
             answer = program.pados(home, "up", "--timeout", "240")
             return Address.of(answer), "UPDATE_INTERRUPTED" if answer.get("recovered") else None

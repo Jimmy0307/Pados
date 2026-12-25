@@ -171,6 +171,19 @@ def test_every_folder_that_a_part_of_pados_makes_for_itself_goes_with_the_data(p
     assert desktop.cmd_delete_data(program, YES) == {"status": "DELETED", "left": []} and not home.exists()
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="elsewhere a read-only file is deleted without a change of it")
+def test_a_read_only_file_that_the_owner_has_too_keeps_its_mark(program: Scripted, tmp_path: Path) -> None:
+    home = _made(program.home())
+    theirs, ours = tmp_path / "repository of the owner" / "object", home / "factory" / "copy" / "object"
+    for path in (theirs, ours):
+        path.parent.mkdir(parents=True)
+    theirs.write_text("x", encoding="utf-8")
+    theirs.chmod(0o444)
+    os.link(theirs, ours)  # as "git clone" from a folder of the same disk does
+    assert desktop.cmd_delete_data(program, YES) == {"status": "DELETED", "left": []} and not home.exists()
+    assert theirs.read_text(encoding="utf-8") == "x" and not theirs.stat().st_mode & 0o200
+
+
 def test_the_folders_of_the_factory_and_the_checks_are_among_them() -> None:
     assert {"factory", "project-checks", "language-servers", "exclusive-inference"} <= set(_own_folders())
     assert _folders_beside() == ["factory-drafts", "factory-toolchains", "factory-work"]

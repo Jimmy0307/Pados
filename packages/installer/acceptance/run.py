@@ -39,6 +39,7 @@ import hard_cases  # noqa: E402
 import limits_and_costs  # noqa: E402
 import loaded_modules  # noqa: E402
 import same_moment  # noqa: E402
+import same_start  # noqa: E402
 import variants  # noqa: E402
 from error_windows import ErrorWindowGuard, run_limited  # noqa: E402
 from processes import running  # noqa: E402
@@ -145,6 +146,7 @@ class Browser:
         return sorted(item["name"] for item in answer["projects"])
 
 
+OWN_FOLDERS = ("factory", "factory-drafts", "factory-work", "factory-toolchains", "language-servers", "project-checks", "exclusive-inference")
 DATA_GONE = ("The PADOS data has already been deleted", "PADOS 的資料已依您的選擇刪除")  # texts.nsh, TextDataGone
 
 
@@ -398,6 +400,11 @@ class Run:
         return {"data_kept": True}
 
     def delete_everything(self) -> dict[str, Any]:
+        for name in OWN_FOLDERS:  # as language servers and the development factory leave them; Git marks its files read-only
+            record = self.home / name / "20261225" / "record"
+            record.parent.mkdir(parents=True, exist_ok=True)
+            record.write_text("of a project", encoding="ascii")
+            record.chmod(0o444)
         password, log = self._password(), Path(os.environ["TEMP"]) / "PADOS-setup.log"
         before = len(log.read_text(encoding="utf-16")) if log.exists() else 0
         with (self.program / "LICENSE").open("rb"):  # the data goes, and a file of the program cannot
@@ -410,7 +417,7 @@ class Run:
         listed = subprocess.run([r"C:\Windows\System32\cmdkey.exe", "/list"], capture_output=True, check=True).stdout
         check(password.encode() not in listed and self._home_id().encode() not in listed, "no key is left, also none of a model service")
         shutil.rmtree(self.program, ignore_errors=True)
-        return {"credentials_left": 0}
+        return {"credentials_left": 0, "folders_of_other_parts": list(OWN_FOLDERS)}
 
     def _home_id(self) -> str:
         sys.path.insert(0, str(HERE.parents[2] / "src"))
@@ -505,7 +512,7 @@ def main() -> int:
              ("damaged in five ways at upgrade and uninstall", lambda: damage_cases.at_upgrade_and_uninstall(run)),
              ("two installations with the same data", lambda: hard_cases.shared_data(run)),
              ("uninstall keeps the data, install again", run.uninstall_and_return), ("uninstall with the data", run.delete_everything),
-             ("portable ZIP", run.portable_zip))
+             ("portable ZIP", run.portable_zip), ("several PADOS that start at the same moment", lambda: same_start.several_starts(run)))
     try:
         with run.guard:
             for name, action in steps:

@@ -254,6 +254,30 @@ def test_stop_start_and_a_port_that_was_taken(made: tuple[Cluster, InstallationS
 
 
 @needs_component
+@pytest.mark.parametrize("again", [1, 3])
+def test_a_port_that_is_taken_after_the_look_at_it(made: tuple[Cluster, InstallationSecrets], monkeypatch: pytest.MonkeyPatch,
+                                                   again: int) -> None:
+    cluster, store = made
+    cluster.stop()
+    look, taken = local_postgres.free_port, []
+
+    def taken_at_once(preferred: int = 0) -> int:
+        port = look(preferred)
+        if len(taken) < again and port not in [other.getsockname()[1] for other in taken]:
+            taken.append(socket.create_server(("127.0.0.1", port)))
+        return port
+
+    monkeypatch.setattr(local_postgres, "free_port", taken_at_once)
+    try:
+        port = cluster.start(0)
+        assert len(taken) == again and port not in [other.getsockname()[1] for other in taken]
+        _connect(cluster, store, port).close()
+    finally:
+        for other in taken:
+            other.close()
+
+
+@needs_component
 def test_data_survives_a_crash(made: tuple[Cluster, InstallationSecrets]) -> None:
     cluster, store = made
     port = cluster.start(0)

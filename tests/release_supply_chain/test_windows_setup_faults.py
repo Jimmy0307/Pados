@@ -289,8 +289,10 @@ def test_what_stays_in_the_data_folder_is_named_and_is_no_plain_success(filled: 
         code, said = _delete(filled, "rest", DELETE)
         assert code == 2 and re.search(GONE, said) and not re.search(f"{SAFE}|{KEPT}", said), said
         assert all(name in said for name in names), said
+    (filled.home / "new since then").mkdir()
     code, said = _delete(filled, "rest", *options)
-    assert code == 3 and not filled.registered() and re.search("did not make|不是由 PADOS 建立", said), said
+    assert code == 3 and not filled.registered() and re.search(f"{REST}", said) and "new since then" in said, said
+    assert not re.search("did not make|不是由 PADOS 建立", said), "nobody can say that about files that came later"
     assert all(name in said for name in names) and "pados-home.json" not in said, said
     assert all((filled.home / name).is_dir() for name in ("models", "我的 筆記"))
 
@@ -299,6 +301,15 @@ def test_what_stays_is_named_also_when_nothing_else_is_in_the_way(filled: Instal
     (filled.home / "models").mkdir()
     code, said = _delete(filled, "rest", DELETE)
     assert code == 3 and not filled.registered() and "models" in said and not re.search(f"{GONE}|{SAFE}|{KEPT}", said), said
+
+
+def test_long_names_do_not_cut_the_end_of_the_message(filled: Installation) -> None:
+    names = [f"{number:02} {'long ' * 30}".strip() for number in range(12)]
+    for name in names:
+        (filled.home / name).mkdir()
+    code, said = _delete(filled, "rest", DELETE)
+    assert code == 3 and re.search("delete the folder by hand|自行刪除該資料夾", said), said
+    assert all(f"{name[:37]}..." in said for name in names[:10]) and said.rstrip().endswith("..."), said
 
 
 def test_an_empty_data_folder_loses_its_keys_and_that_is_said(filled: Installation) -> None:
