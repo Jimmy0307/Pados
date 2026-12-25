@@ -39,7 +39,7 @@ CONTRACT = "pados.local-summary-e2e.v1"
 
 
 def cli(env: dict[str, str], *arguments: str, typed: str = "") -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, "-m", "pados.cli.main", "model", *arguments], cwd=REPO, env=env, input=typed,
+    return subprocess.run([sys.executable, "-m", "pados.cli.main", "model", *arguments], cwd=dogfood.WORK, env=env, input=typed,
                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
 
 

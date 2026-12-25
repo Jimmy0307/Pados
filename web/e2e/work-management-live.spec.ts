@@ -41,7 +41,7 @@ async function start(page: Page, label: string): Promise<Watch> {
   page.on("dialog", (dialog) => void dialog.accept());
   page.on("request", (request) => { if (request.method() !== "GET" && /\/control\//.test(request.url())) watch.writes.push(request); });
   page.on("response", async (response) => { if ((await response.text().catch(() => "")).includes(watch.controlValue)) watch.leaks.push(response.url()); });
-  await page.goto("/operator.html");
+  await page.goto("operator.html");
   await page.getByRole("button", { name: "Control Center" }).click();
   await go(page, "專案 Projects");
   await page.locator("input[name=pairing-code]").fill(mintPairingCode());

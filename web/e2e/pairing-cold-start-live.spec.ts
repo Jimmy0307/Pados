@@ -52,7 +52,7 @@ test.describe("live cold start pairing", () => {
     const events = watch(page, started);
     const label = `Cold start ${process.env.PADOS_E2E_ITERATION ?? "0"}`;
     try {
-      await page.goto("/operator.html");
+      await page.goto("operator.html");
       await page.getByRole("button", { name: "Control Center" }).click();
       await page.getByRole("navigation", { name: "控制中心導覽" }).getByRole("button", { name: "專案 Projects" }).click();
       await expect(page.locator("input[name=pairing-code]")).toBeVisible();

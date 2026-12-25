@@ -278,6 +278,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--tarballs", type=Path, required=True, help="directory of the npm packages (packages/scripts/pack.js)")
+    parser.add_argument("--prefix", type=Path, help="npm prefix where the packages are installed already")
     parser.add_argument("--pg-bin", type=Path, required=True, help="PostgreSQL bin dir: start a private loopback cluster")
     parser.add_argument("--keep", action="store_true", help="keep the installation for inspection")
     args = parser.parse_args(argv)

@@ -30,7 +30,7 @@ const go = (page: Page, name: string): Promise<void> => page.getByRole("navigati
 
 async function start(page: Page, name: string): Promise<void> {
   page.on("dialog", (dialog) => void dialog.accept());
-  await page.goto("/operator.html");
+  await page.goto("operator.html");
   await page.getByRole("button", { name: "Control Center" }).click();
   await go(page, name);
   await page.locator("input[name=pairing-code]").fill(mintPairingCode());
@@ -56,6 +56,7 @@ test.describe("research and schedules by hand", () => {
     await form.locator("input[name=research-question]").fill(question);
     await form.locator("input[name=hypotheses-0-statement]").fill("加了堆肥的土壤較能保水");
     await form.locator("input[name=hypotheses-0-terms]").fill("compost");
+    await expect(form.locator(".kind-documents input[type=checkbox]").first()).toBeVisible();
     for (const box of await form.locator(".kind-documents input[type=checkbox]").all()) await box.check();
     await form.getByRole("button", { name: "建立研究專題" }).click();
     await page.getByRole("button", { name: "確認問題" }).click();

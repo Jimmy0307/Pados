@@ -117,9 +117,13 @@ class Product:
         loop_id = loop["loop"]["id"]
         out["start_http"], _ = self.call("POST", f"/control/loops/{loop_id}/start", {})
         final = None
-        for _ in range(6):
+        for _ in range(60):
             _, step = self.call("POST", f"/control/loops/{loop_id}/step", {"idempotency_key": key("web-step")})
             final = ((step or {}).get("loop") or {}).get("status") if isinstance(step, dict) else None
+            if final is None:  # an installed PADOS takes the steps by itself and refuses a second one
+                time.sleep(0.5)
+                _, read = self.call("GET", f"/control/loops/{loop_id}")
+                final = ((read or {}).get("loop") or {}).get("status") if isinstance(read, dict) else None
             if final in STOPPED:
                 break
         out.update(request_id=request["id"], approval_id=approval["id"], goal_id=goal_id, plan_id=plan_id,

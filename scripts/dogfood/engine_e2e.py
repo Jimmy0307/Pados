@@ -144,7 +144,7 @@ def commands(ctx: identity.Context, project_id: str) -> None:
     remote, project = ["--token-file", held], ["--project", project_id]
 
     def pados(name: str, *words: str, **more: str) -> tuple[int, str]:
-        done = subprocess.run([sys.executable, "-m", "pados.cli.main", *words], cwd=work_e2e.REPO, env={**ctx.env, **more}, capture_output=True,
+        done = subprocess.run([sys.executable, "-m", "pados.cli.main", *words], cwd=dogfood.WORK, env={**ctx.env, **more}, capture_output=True,
                               text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=120)
         (ctx.run.out / f"cli_{name}.txt").write_text(done.stdout + done.stderr, encoding="utf-8")
         return done.returncode, done.stdout + done.stderr

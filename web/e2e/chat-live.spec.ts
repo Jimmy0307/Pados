@@ -27,7 +27,7 @@ async function shot(page: Page, name: string): Promise<void> {
 const nav = (page: Page, name: string) => page.getByRole("navigation", { name: "控制中心導覽" }).getByRole("button", { name, exact: true });
 
 async function openChat(page: Page): Promise<void> {
-  await page.goto("/operator.html");
+  await page.goto("operator.html");
   await page.getByRole("button", { name: "Control Center" }).click();
   await nav(page, "AI 對話").click();
 }

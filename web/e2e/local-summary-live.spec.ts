@@ -29,7 +29,7 @@ test.describe("live local summary", () => {
 
   test("the authorized local model drafts a summary that is only a draft", async ({ page }) => {
     test.setTimeout(400_000);
-    await page.goto("/operator.html");
+    await page.goto("operator.html");
     await page.getByRole("button", { name: "Control Center" }).click();
     const nav = page.getByRole("navigation", { name: "控制中心導覽" });
     await nav.getByRole("button", { name: "專案 Projects" }).click();

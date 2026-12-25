@@ -37,7 +37,8 @@ from pathlib import Path
 from typing import Any
 
 REPO = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO))
+sys.path[:0] = [str(REPO), str(Path(__file__).resolve().parent)]
+import local_dogfood_e2e as dogfood  # noqa: E402 - which PADOS this run has
 from tests.compute_node.gateway_support import KEY_ENV, sim_contract  # noqa: E402
 
 from pados.compute_node.circuit import CircuitState  # noqa: E402
@@ -261,6 +262,9 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - a linear, rec
         return 2
     out.mkdir(parents=True, exist_ok=False)
     run = Run(out)
+    if dogfood.INSTALLED:
+        found = dogfood.installation.origin(dogfood.INSTALLED)
+        run.record("program_under_test_is_the_installed_one", bool(found.pop("installed")), **found)
     root = Path(tempfile.mkdtemp(prefix="pados-gateway-e2e-"))
     key = "sim-" + secrets.token_hex(16)
     os.environ[KEY_ENV] = key
@@ -275,11 +279,12 @@ def main(argv: list[str] | None = None) -> int:  # noqa: PLR0915 - a linear, rec
 
         operator = "e2e-" + secrets.token_hex(16)
         api_port = free_port()
-        server_env = {**env, **write_runtime(root, contract_doc, args.real_ollama_catalog),
+        own = dogfood.own_home(root) if dogfood.INSTALLED else {}
+        server_env = {**env, **own, **write_runtime(root, contract_doc, args.real_ollama_catalog),
                       "PADOS_API_PORT": str(api_port), "PADOS_API_HOST": "127.0.0.1", "PADOS_ENV": "test",
                       "PADOS_CONTROL_API_TOKEN_HASH": hashlib.sha256(operator.encode()).hexdigest().upper()}
         with (out / "pados-serve.log").open("w", encoding="utf-8") as log:
-            server = subprocess.Popen([sys.executable, "-m", "pados.cli.main", "serve"], cwd=root,  # noqa: S603
+            server = subprocess.Popen(dogfood.serve_command(server_env), cwd=root,  # noqa: S603
                                       env=server_env, stdout=log, stderr=subprocess.STDOUT)
         base = f"http://127.0.0.1:{api_port}"
         run.record("pados_serve_started", wait_healthy(base + "/health/live", server))

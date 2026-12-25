@@ -143,7 +143,7 @@ def not_configured_then_ready(ctx: identity.Context, knowledge: Knowledge, env: 
     before = knowledge.call("GET")[1]["knowledge"]
     command = str(before["command"])
     config = ctx.root / "home" / "config" / "pados.env"
-    config.parent.mkdir(parents=True)
+    config.parent.mkdir(parents=True, exist_ok=True)
     config.write_text(f"PADOS_DB_NAME={dogfood.LANES['operational']}\n", encoding="utf-8")  # the environment wins
     argv = [sys.executable, *command.split()[1:], "--home", str(ctx.root / "home")]
     done = ctx.run.command("status_command", argv, env, check=False)
@@ -283,7 +283,10 @@ def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[s
             "name": name, "description": "", "idempotency_key": product.key("knowledge-project")}).body["project"]["id"]
             for name in names]
         first, second = (Knowledge(ctx, browser, project) for project in projects)
-        not_configured_then_ready(ctx, first, env)
+        if dogfood.INSTALLED and dogfood.INSTALLED.shared:
+            identity.note(run, "not_configured_names_the_command_that_fixes_it", "SKIPPED", reason="it would downgrade the shared database")
+        else:
+            not_configured_then_ready(ctx, first, env)
         ids = formats(ctx, first)
         shared = isolation(ctx, first, second, ids)
         versions_and_relationships(ctx, first, ids)

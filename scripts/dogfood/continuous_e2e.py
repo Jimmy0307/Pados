@@ -108,7 +108,8 @@ class Journey:
 
     def __init__(self, args: argparse.Namespace, run: dogfood.Run, root: Path) -> None:
         self.args, self.run, self.root = args, run, root
-        self.app = Installed(run, root / "prefix", root / "home")
+        self.prefix = Path(getattr(args, "prefix", None) or root / "prefix")
+        self.app = Installed(run, self.prefix, root / "home")
         self.ctx: identity.Context
         self.browser: identity.Browser
         self.facts: dict[str, Any] = {}
@@ -126,10 +127,14 @@ class Journey:
     def install(self) -> None:
         packages = sorted(self.args.tarballs.glob("pados-ai-*.tgz"))
         chosen = [p for p in packages if "cli" in p.name or identity_platform() in p.name]
+        digests = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in chosen}
+        if self.app.script.is_file():  # --prefix: scenarios.py has installed these packages
+            self.must("01_installed_offline_from_the_packages", True, packages=digests, installed_by="scenarios.py")
+            return
         done = self.run.command("npm_install", ["npm.cmd" if WINDOWS else "npm", "install", "-g", "--prefix", str(self.root / "prefix"),
                                                 "--offline", "--no-audit", "--no-fund", *map(str, chosen)], dict(os.environ))
         self.must("01_installed_offline_from_the_packages", done.returncode == 0 and self.app.script.is_file(),
-                  packages={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in chosen})
+                  packages=digests)
 
     def initialize(self) -> None:
         port = self.args.api_port
@@ -307,7 +312,7 @@ class Journey:
     def restore(self) -> None:
         """Into a second, new installation: other databases, other files, other sign-ins."""
         files, first = self.root / "restored-files", self.app
-        self.app = Installed(self.run, self.root / "prefix", self.root / "home-restored")
+        self.app = Installed(self.run, self.prefix, self.root / "home-restored")
         self.app.pados("init_restored", "init", "--non-interactive", "--storage", "LIGHTWEIGHT", "--db-host", "127.0.0.1",
                        "--db-port", str(self.args.pg_port), "--db-user", "pados", "--db-name", "pados_continuous",
                        "--db-password-ref", "secretref://libpq/passfile", "--api-port", str(self.args.api_port),
@@ -399,6 +404,7 @@ def arguments(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--tarballs", type=Path, required=True, help="directory of the npm packages (packages/scripts/pack.js)")
+    parser.add_argument("--prefix", type=Path, help="npm prefix where the packages are installed already")
     parser.add_argument("--profile", type=Path, required=True, help="MODEL_CAPABILITY_PROFILE.json of this computer")
     parser.add_argument("--pg-bin", type=Path, required=True, help="PostgreSQL bin dir: start a private loopback cluster")
     parser.add_argument("--pg-port", type=int, default=0, help="0: a free port")

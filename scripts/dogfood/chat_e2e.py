@@ -152,6 +152,34 @@ def answer_with_document(run: dogfood.Run, chat: Chat) -> None:
                and usage["output_tokens"] > 0 and usage["cost"] is None and usage["cost_basis"] == "UNKNOWN", usage=usage)
 
 
+def choice_and_limits(run: dogfood.Run, chat: Chat) -> None:
+    """Which model is suggested, and what happens to a text that is longer than the model can take."""
+    ask = f"/control/chat/model-suggestion?project_id={chat.project_id}&task=QUESTION&context_tokens="
+    _, small = chat.call("GET", f"{ask}200")
+    _, huge = chat.call("GET", f"{ask}1000000")
+    chosen = small["suggested"] or {}
+    run.record("a_model_is_suggested_with_reasons", chosen.get("model_ref") == chat.model_ref and bool(chosen["reasons"])
+               and small["authority"] == "NONE" and huge["suggested"] is None and bool(huge["considered"][0]["reasons"]),
+               suggested=chosen, too_long=huge["considered"], resources=small["resources"], advice=small["advice"])
+
+    def calls() -> int:
+        return sum(row["calls"] for row in chat.call("GET", f"/control/model-usage?project_id={chat.project_id}")[1]["by_model"])
+
+    before = calls()
+    status, answer = chat.ask(chat.conversation("Too long"), "\u6cf5" * 32_000)
+    run.record("a_question_beyond_the_window_is_refused_before_the_model", status in {409, 413, 422}
+               and identity.Reply(status, [], json.dumps(answer)).code == "CHAT_QUESTION_TOO_LONG" and calls() == before, http=status,
+               answer=answer, context_room=chosen.get("context_room"))
+    long = "# Long\n\n" + "".join(f"Line {number} of the long plan says nothing about it.\n" for number in range(4_000))
+    written, _ = chat.call("POST", f"/control/projects/{chat.project_id}/documents",
+                           {"path": "long.md", "content": long, "idempotency_key": product.key("web-doc")})
+    _, asked = chat.ask(chat.conversation("Long document"), "Reply with the single word yes.", ("long.md",))
+    done = chat.follow(asked["message"]["id"])["message"]
+    left_out = [item for item in done["context"]["omitted"] if item["document"] == "long.md"]
+    run.record("a_document_beyond_the_window_is_named_as_left_out", written in {200, 201} and done["state"] == "COMPLETE"
+               and any(item["reason"] == "OVER_BUDGET" for item in left_out), document_http=written, chars=len(long), left_out=left_out[:3])
+
+
 def follow_up_in_the_knowledge_base(ctx: identity.Context, chat: Chat) -> str:
     run, knowledge = ctx.run, knowing.Knowledge(ctx, chat.browser, chat.project_id)
     job = knowledge.finished(knowledge.upload("pumps.md", PUMPS))
@@ -287,9 +315,10 @@ def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[s
     tag = profile["artifact"]["artifact_ref"]
     model_ref = f"{profile['artifact']['runtime_family']}/{tag}@{profile['artifact']['manifest_digest']}"
     local = root / "runtime" / "local"
-    env.update({"PADOS_MODEL_CATALOG": str(local / "model-catalog.json"), "PADOS_HOME": str(root / "home"),
-                "PADOS_COMPUTE_NODES_CONFIG": str(local / "compute-nodes.json"),
-                "PADOS_PROVIDERS_SETUP": str(local / "providers.json"), "PADOS_CHAT_PROVIDER": "ollama", "PADOS_CHAT_MODEL": tag})
+    if not (dogfood.INSTALLED and dogfood.INSTALLED.shared):  # a shared installation has its own files, and knows its model
+        env.update({"PADOS_MODEL_CATALOG": str(local / "model-catalog.json"), "PADOS_HOME": str(root / "home"),
+                    "PADOS_COMPUTE_NODES_CONFIG": str(local / "compute-nodes.json"),
+                    "PADOS_PROVIDERS_SETUP": str(local / "providers.json"), "PADOS_CHAT_PROVIDER": "ollama", "PADOS_CHAT_MODEL": tag})
     registered = summary.cli(env, "register", str(args.profile.resolve()), "--profile-id", profile["profile_id"])
     run.record("measurement_registered", registered.returncode == 0, output=registered.stdout[-400:], error=registered.stderr[-300:])
     control_value = (local / "control.token").read_text(encoding="utf-8").strip()
@@ -312,6 +341,7 @@ def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[s
         run.record("authorization_reaches_one_project_only", chat.usable() and not elsewhere.usable(),
                    by="TEST_FIXTURE_IN_DISPOSABLE_RUNTIME")
         answer_with_document(run, chat)
+        choice_and_limits(run, chat)
         continue_with_a_summary(run, chat, follow_up_in_the_knowledge_base(ctx, chat))
         stop_ends_the_generation(run, chat)
         server = restart_keeps_the_partial_answer(ctx, server, chat)

@@ -106,3 +106,27 @@ ten different questions. File names are relative to the folder:
 The test passes when the expected document is in the first five for 80 percent of the questions
 (`--min-success-at-5` can raise this, not lower it, and the file records it). **Delete the database afterwards: it holds the text of your
 documents.** The evidence file holds only numbers.
+
+## The eight product scenarios on the installed packages
+
+`scripts/dogfood/scenarios.py` runs the eight scenarios of an owner on one installation of the npm packages: personal project, research,
+development, local AI, hybrid AI, failure recovery, installation, and several devices. Build the packages from a clean checkout first.
+
+```text
+python scripts/dogfood/scenarios.py --packages dist-npm --out EMPTY_FOLDER --pg-bin POSTGRES/bin
+    --llama-server LLAMA_SERVER --gguf SMALL.gguf --ollama OLLAMA --ollama-models FOLDER --ollama-model NAME
+    --setup-evidence EVIDENCE_OF_THE_SETUP.json
+```
+
+It writes `SCENARIOS.json` with the commit, the SHA-256 of the packages, and these columns for every step: `automated`, `real_runtime`,
+`real_ui`, `external_hardware` and `owner_acceptance`. A part that was not the real one is named and the step is `SIMULATED`. A step
+without a proof is `NOT_RUN` or `FAILED`. The acceptance of the owner is always `OPEN`.
+
+- Scenarios 1 and 2 use one installation that `pados up` starts, with one database. The other flows start the installed
+  program with data of their own.
+- The pages are the installed ones at the address of PADOS, in a real browser. The web tests need `npm ci` in `web` first.
+- It uses its own PostgreSQL, its own Ollama process and small models. It does not touch the owner's PADOS or Ollama, calls no cloud model and
+  sends nothing to GitHub. `--real-worker claude` is the one exception, and is off.
+- The upgrade and the way back after a failed upgrade are proved only by the acceptance of the setup program
+  (`packages/installer/acceptance/run.py`). Its evidence counts only for the same commit and the same packages.
+- A second computer, a phone, a cloud account and GitHub stay `NOT_LIVE_VALIDATED`.

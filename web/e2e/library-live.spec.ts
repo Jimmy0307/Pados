@@ -33,7 +33,7 @@ function mintPairingCode(): string {
 async function openKnowledge(page: Page): Promise<void> {
   const chooser = page.locator("select[name=knowledge-project]");
   for (let attempt = 1; attempt <= 3 && !await chooser.isVisible(); attempt += 1) {
-    await page.goto("/operator.html#/knowledge");
+    await page.goto("operator.html#/knowledge");
     await page.waitForLoadState("networkidle");
     if (await chooser.isVisible()) break;
     await page.locator("input[name=pairing-code]").fill(mintPairingCode());
@@ -127,7 +127,7 @@ test("second: only the changes, the place of a quotation, old versions, an old d
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("knowledge-hit").filter({ hasText: "badgerearly" })).toBeVisible({ timeout: 60_000 });
 
-  await page.goto("/operator.html#/memory");
+  await page.goto("operator.html#/memory");
   const list = page.getByTestId("memory-list");
   await page.locator("select").filter({ hasText: env("PADOS_E2E_PROJECT_NAME") }).first().selectOption({ label: env("PADOS_E2E_PROJECT_NAME") });
   await expect(list).toContainText("Backups");

@@ -45,7 +45,7 @@ test.describe("live identity: pairing and the paired session", () => {
     });
 
     const code = mintPairingCode(env("PADOS_E2E_PYTHON"), apiUrl, tokenFile);
-    await page.goto("/operator.html");
+    await page.goto("operator.html");
     await openAdvanced(page);
     const nav = page.getByRole("navigation", { name: "控制中心導覽" });
     await nav.getByRole("button", { name: "工作需求 → 執行" }).click();

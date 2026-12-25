@@ -29,7 +29,7 @@ function mintPairingCode(): string {
 async function openPaired(page: Page, label: string): Promise<void> {
   const paired = page.getByText(`已配對為 ${label}（裝置 dev_`).first();
   for (let attempt = 1; attempt <= 3; attempt += 1) {
-    await page.goto("/operator.html");
+    await page.goto("operator.html");
     await page.getByRole("button", { name: "Control Center" }).click();
     await page.getByRole("navigation", { name: "控制中心導覽" }).getByRole("button", { name: "知識庫 (Knowledge)" }).click();
     await page.waitForLoadState("networkidle");

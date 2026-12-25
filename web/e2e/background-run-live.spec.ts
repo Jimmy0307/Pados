@@ -26,7 +26,7 @@ const shot = (page: Page, name: string) => page.screenshot({ path: join(env("PAD
 async function start(page: Page, label: string, name: string): Promise<string[]> {
   const steps: string[] = [];
   page.on("request", (request) => { if (request.method() === "POST" && /\/control\/loops\/[^/]+\/step$/.test(request.url())) steps.push(request.url()); });
-  await page.goto("/operator.html");
+  await page.goto("operator.html");
   await page.getByRole("button", { name: "Control Center" }).click();
   await page.getByRole("navigation", { name: "控制中心導覽" }).getByRole("button", { name, exact: true }).click();
   await page.locator("input[name=pairing-code]").fill(mintPairingCode());

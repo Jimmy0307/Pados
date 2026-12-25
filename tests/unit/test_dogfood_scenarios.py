@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""What the evidence of the eight product scenarios may say: a missing proof, a simulated part or another build never counts as done."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from scripts.dogfood import installation, scenarios
+from scripts.dogfood.scenario_steps import SCENARIOS, STEPS, Proof, Step
+
+COMMIT, PACKAGES = "a" * 40, {"pados-ai-cli-1.tgz": "b" * 64}
+
+
+def judged(results: dict[str, dict[str, str]], *proofs: Proof, external: str = "") -> dict[str, object]:
+    return scenarios.judged(Step(1, "run", proofs, external), results)
+
+
+def test_every_scenario_has_steps_and_every_step_a_proof() -> None:
+    assert {step.scenario for step in STEPS} == set(SCENARIOS) == set(range(1, 9))
+    assert all(step.proofs and all(proof.steps or proof.page for proof in step.proofs) for step in STEPS)
+    assert len({(step.scenario, step.name) for step in STEPS}) == len(STEPS)
+
+
+def test_every_proof_names_a_flow_that_the_runner_starts_or_the_setup() -> None:
+    assert {proof.flow for step in STEPS for proof in step.proofs} == {*scenarios.FLOWS, "setup"}
+    assert all((scenarios.HERE / flow.script).is_file() for flow in scenarios.FLOWS.values())
+
+
+def test_a_missing_proof_is_not_run_and_a_failed_one_fails() -> None:
+    proof = Proof("flow", ("one", "two"))
+    assert judged({}, proof)["automated"] == "NOT_RUN"
+    assert judged({"flow": {"one": "PASS"}}, proof)["automated"] == "NOT_RUN"
+    assert judged({"flow": {"one": "PASS", "two": "FAILED"}}, proof)["automated"] == "FAILED"
+    done = judged({"flow": {"one": "PASS", "two": "PASS"}}, proof)
+    assert (done["automated"], done["real_runtime"], done["real_ui"]) == ("PASS", {"state": "PASS", "simulated_parts": []}, "NOT_COVERED")
+    assert done["owner_acceptance"] == "OPEN"
+
+
+def test_a_simulated_part_is_named_and_is_not_real() -> None:
+    proof = Proof("flow", ("one",), ("page",), ("the cloud model",))
+    done = judged({"flow": {"one": "PASS", "page": "PASS"}}, proof, external="a cloud account")
+    assert done["real_runtime"] == {"state": "SIMULATED", "simulated_parts": ["the cloud model"]}
+    assert (done["real_ui"], done["external_hardware"]) == ("PASS", {"state": "NOT_LIVE_VALIDATED", "needs": "a cloud account"})
+    assert judged({"flow": {"one": "FAILED", "page": "PASS"}}, proof)["real_runtime"]["state"] == "FAILED"  # type: ignore[index]
+
+
+def test_a_page_that_did_not_run_is_not_a_page() -> None:
+    assert judged({"flow": {"one": "PASS"}}, Proof("flow", ("one",), ("page",)))["real_ui"] == "NOT_RUN"
+
+
+def test_the_words_of_every_kind_of_result_file_are_read() -> None:
+    assert scenarios.results_of({"steps": [
+        {"step": "a", "status": "PASS"}, {"step": "b", "result": "PASSED"}, {"step": "c", "passed": True}, {"step": "d", "status": "SKIPPED"},
+        {"step": "e", "passed": False}, {"step": "f", "result": "FAILED"}, {"step": "g", "status": "FAIL"}, {"step": "g", "status": "PASS"},
+        {"step": "h", "status": "NOT_LIVE_VALIDATED"}]}) == {
+            "a": "PASS", "b": "PASS", "c": "PASS", "d": "NOT_RUN", "e": "FAILED", "f": "FAILED", "g": "FAILED", "h": "NOT_RUN"}
+
+
+@pytest.mark.parametrize(("change", "reason"), [
+    ({"source": {"commit": "c" * 40, "dirty": False}}, "OTHER_COMMIT"), ({"source": {"commit": COMMIT, "dirty": True}}, "OTHER_COMMIT"),
+    ({"source": {}}, "OTHER_COMMIT"), ({"packages": {"pados-ai-cli-1.tgz": "d" * 64}}, "OTHER_PACKAGES"), ({"packages": None}, "OTHER_PACKAGES")])
+def test_the_evidence_of_the_setup_counts_only_for_the_same_build(tmp_path: Path, change: dict[str, object], reason: str) -> None:
+    document = {"source": {"commit": COMMIT, "dirty": False}, "packages": PACKAGES, "result": "PASSED",
+                "steps": [{"step": "restart", "result": "PASSED"}]}
+    path = tmp_path / "evidence.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    assert scenarios.setup_results(path, COMMIT, PACKAGES)[0] == {"restart": "PASS"}
+    path.write_text(json.dumps({**document, **change}), encoding="utf-8")
+    found, about = scenarios.setup_results(path, COMMIT, PACKAGES)
+    assert (found, about["used"], about["reason"]) == ({}, False, reason)
+
+
+def test_a_package_that_is_not_the_one_of_its_checksum_is_refused(tmp_path: Path) -> None:
+    for name in ("cli", f"runtime-{scenarios.continuous.identity_platform()}"):
+        file = tmp_path / f"pados-ai-{name}-0.1.0.tgz"
+        file.write_bytes(name.encode())
+        file.with_name(file.name + ".sha256").write_text(f"{scenarios.sha256(file)}  {file.name}\n", encoding="ascii")
+    assert len(scenarios.packages_of(tmp_path)) == 2
+    (tmp_path / "pados-ai-cli-0.1.0.tgz").write_bytes(b"changed")
+    with pytest.raises(SystemExit, match="PACKAGE_CHECKSUM_WRONG"):
+        scenarios.packages_of(tmp_path)
+
+
+def test_a_flow_names_an_installation_completely_or_not_at_all() -> None:
+    assert installation.named_by({}) is None
+    own = installation.named_by({"E2E_PROGRAM": "app", "E2E_WORK": "work"})
+    assert own is not None and not own.shared
+    with pytest.raises(RuntimeError):
+        installation.named_by({"E2E_PROGRAM": "app", "E2E_WORK": "work", "E2E_HOME": "home"})
+
+
+def test_the_source_of_this_checkout_is_not_an_installed_one(tmp_path: Path) -> None:
+    assert installation.origin(installation.Installation(tmp_path, tmp_path))["installed"] is False
+
+
+def test_the_first_day_of_the_owner_runs_in_one_installation() -> None:
+    shared = {name for name, flow in scenarios.FLOWS.items() if flow.shared}
+    assert {proof.flow for step in STEPS if step.scenario in {1, 2} for proof in step.proofs} <= shared

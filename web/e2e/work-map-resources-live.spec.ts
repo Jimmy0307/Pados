@@ -65,7 +65,7 @@ test.describe("live work map and resources", () => {
     const writes: Request[] = [];
     page.on("request", (request) => { if (request.method() !== "GET" && /\/control\//.test(request.url())) writes.push(request); });
 
-    await page.goto("/operator.html");
+    await page.goto("operator.html");
     await page.getByRole("button", { name: "Control Center" }).click();
     await pairBrowser(page, "Playwright work map");
 
@@ -135,8 +135,9 @@ test.describe("live work map and resources", () => {
       await expect(page.getByTestId(`metric-${id}`)).toHaveAttribute("data-status", "MEASURED");
     }
     const model = page.getByTestId("metric-model_resident_memory");
-    await expect(model).toHaveAttribute("data-status", "UNKNOWN");
-    await expect(model.locator('[data-code="MODEL_RUNTIME_NOT_CONFIGURED"]')).toBeVisible();
+    const configured = process.env.PADOS_E2E_MODEL_CONFIGURED === "1";
+    if (!configured) await expect(model).toHaveAttribute("data-status", "UNKNOWN");
+    await expect(model.locator('[data-code="MODEL_RUNTIME_NOT_CONFIGURED"]')).toHaveCount(configured ? 0 : 1);
     await expect(page.getByTestId("metric-token_usage")).toHaveAttribute("data-status", "UNKNOWN");
     await expect(page.getByTestId("metric-database_size")).toContainText("PostgreSQL pg_database_size");
     await expect(page.getByTestId("resources-budget")).toContainText("可用低於 15% 時警告");

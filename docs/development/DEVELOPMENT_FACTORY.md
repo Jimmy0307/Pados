@@ -211,7 +211,8 @@ Git with scripted agents: ended by a stopping server, continued by the next one)
 (a scripted `gh` and a local bare repository; no request was ever sent to GitHub). The project's level:
 `test_project_level.py` and `tests/integration/test_factory_project_level_postgres.py`.
 
-`scripts/dogfood/factory_e2e.py --out DIR` does the whole way once with the **real Claude Code** as the worker, on a
-throwaway repository. The confirmations are typed by the script, the review by Codex is a fixed answer unless
-`--real-review` is given, and GitHub is a local bare repository with a scripted `gh`; the result file names each of these.
-Without a usable `claude` it says `NOT_LIVE_VALIDATED`.
+`scripts/dogfood/factory_e2e.py --out DIR` does the whole way once, on a throwaway repository. The worker is a fixed answer. With
+`--real-worker claude` it is the installed Claude Code: a call to a cloud model that uses its quota. The confirmations are
+typed by the script, the review by Codex is a fixed answer unless `--real-review` is given, and GitHub is a local bare
+repository with a scripted `gh`; the result file names each of these. `--pg-bin` starts a private PostgreSQL for it.
+Without a usable `claude`, a run with the real worker says `NOT_LIVE_VALIDATED`.

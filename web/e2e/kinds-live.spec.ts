@@ -41,7 +41,7 @@ test.use({ actionTimeout: 30_000 });
 test.skip(!process.env.PADOS_E2E_KINDS_LIVE, "run by scripts/dogfood/kinds_e2e.py");
 
 async function pair(page: Page, label: string): Promise<void> {
-  await page.goto("/operator.html");
+  await page.goto("operator.html");
   await page.getByRole("button", { name: "Control Center" }).click();
   await menu(page, "工作需求 → 執行");
   await page.locator("input[name=pairing-code]").fill(mintPairingCode());

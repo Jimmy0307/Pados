@@ -232,7 +232,9 @@ class Run:
     def write_evidence(self, result: str) -> None:
         document = {"schema": "pados.installer.acceptance.v1", "result": result,
                     "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "windows": sys.getwindowsversion().build,
-                    "source": build_installer._commit(), "steps": self.steps,
+                    "source": build_installer._commit(),
+                    "packages": {path.name: build_installer.sha256_file(path) for path in sorted(self.packages.glob("*.tgz"))},
+                    "steps": self.steps,
                     "error_windows_of_other_programs": [popup.caption for popup in self.guard.of_others],
                     "outside": self.outside}
         self.evidence.parent.mkdir(parents=True, exist_ok=True)
