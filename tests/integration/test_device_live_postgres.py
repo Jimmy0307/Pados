@@ -99,7 +99,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Home]:
     if not str(url.database or "").startswith("pados_rc2_d4_") or url.host not in {"localhost", "127.0.0.1"}:
         pytest.fail("the live device tests require a loopback pados_rc2_d4_* database")
     monkeypatch.setattr(scope_authority, "read_current_scope_version", lambda _settings, _project_id: 0)
-    settings = Settings(_env_file=None, PADOS_PROVIDERS_SETUP=str(tmp_path / "home" / "providers.json"),
+    settings = Settings(_env_file=None, PADOS_ARTIFACT_ROOT=str(tmp_path / "artifacts"), PADOS_PROVIDERS_SETUP=str(tmp_path / "home" / "providers.json"),
                         PADOS_COMPUTE_NODES_CONFIG="", PADOS_DB_NAME=str(url.database), PADOS_DB_HOST=url.host,
                         PADOS_DB_PORT=url.port, PADOS_DB_USER=url.username, PADOS_DB_PASSWORD=url.password)
     with ModelStandIn().running() as model:
