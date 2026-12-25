@@ -19,9 +19,19 @@ function isManaged(home) {
   }
 }
 
+// A missing file, or one that holds none of our settings (another encoding, for example), does not tell whose database runs.
+function saysNothing(home) {
+  try {
+    return !Object.keys(readConfigValues(home)).some((name) => name.startsWith('PADOS_'));
+  } catch {
+    return true;
+  }
+}
+
 // `start` and `stop` name this process: the server is stopped when nobody else uses it.
 function call(ctx, runtime, action) {
-  if (action !== 'create' && !isManaged(ctx.home)) return { managed: false, started: false };
+  const asks = action === 'create' || isManaged(ctx.home) || (action === 'stop' && saysNothing(ctx.home)); // Python looks at the server itself
+  if (!asks) return { managed: false, started: false };
   const args = ['postgres', action, ...(action === 'create' ? [] : ['--user', String(process.pid)])];
   const { json } = runPython(runtime, ctx.home, args, { env: ctx.env, timeoutMs: 900000 });
   return checked(json);

@@ -229,6 +229,22 @@ def test_without_a_readable_configuration_its_own_running_server_is_stopped(tmp_
     monkeypatch.setattr(postgres_cli.local_postgres, "cluster", lambda home: server)
     for expected in ({"managed": True, "status": "STOPPED"}, {"managed": False, "status": "NOT_MANAGED"}):
         assert postgres_cli.stop_when_told(tmp_path, lambda _: None, lambda: "go") == expected
+    server.running = True  # and after PADOS ended by itself
+    for expected in ({"managed": True, "status": "STOPPED"}, {"managed": False, "status": "NOT_MANAGED"}):
+        assert postgres_cli.run("stop", tmp_path, os.getpid()) == expected
+
+
+@pytest.mark.parametrize("content", [None, "PADOS_DB_MANAGED=true\n".encode("utf-16")], ids=["missing", "UTF-16"])
+def test_the_database_that_outlived_pados_is_stopped_without_a_readable_configuration(private: Installation, tmp_path: Path,
+                                                                                     content: bytes | None) -> None:
+    private.end()
+    private.record.unlink()
+    config_file(private.home).unlink()
+    if content is not None:
+        config_file(private.home).write_bytes(content)
+    private.runtime = _runtime(tmp_path / "app", f"import json; {STOPPED}")
+    answer = private.down("--unless-in-use")
+    assert (answer["exit"], answer["status"], answer["database"]) == (0, "NOT_RUNNING", "STOPPED"), answer
 
 
 def test_pados_itself_is_no_other_command(private: Installation, tmp_path: Path) -> None:
@@ -241,6 +257,31 @@ def test_pados_itself_is_no_other_command(private: Installation, tmp_path: Path)
     answer = private.down("--unless-in-use")
     assert (answer["exit"], answer.get("status"), answer.get("database")) == (0, "STOPPED", "NOT_RUNNING"), answer
     assert (private.home / "at-the-end").read_text() == "postgres taken, data-work taken"
+
+
+def test_the_mark_of_the_real_server_is_its_own_process(tmp_path: Path) -> None:
+    """serve.py itself writes the mark. The stop knows only the process id that the command line got when it started the server."""
+    home, instance = tmp_path / "home", str(uuid.uuid4())
+    ensure_layout(home)
+    config_file(home).write_text("PADOS_DB_MANAGED=true\n", encoding="utf-8")
+    code = ("import sys, time; from pathlib import Path; from pados.install import serve\n"
+            "def stand_in(settings, instance_id, home):\n"
+            "    print('ready', flush=True)\n"
+            "    while not (home / 'state' / 'api.stop').exists(): time.sleep(0.05)\n"
+            "serve._serve = stand_in\n"
+            "serve.run(sys.argv[2], Path(sys.argv[1]))\n")
+    # The interpreter itself, as in an installation: python.exe of a virtual environment starts another process on Windows.
+    python = getattr(sys, "_base_executable", sys.executable)
+    environment = {**_environment(home), "PADOS_DB_MANAGED": "true", "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), *filter(None, sys.path)])}
+    server = subprocess.Popen([python, "-c", code, str(home), instance, "pados.install"], env=environment, stdout=subprocess.PIPE, text=True)
+    try:
+        assert server.stdout is not None and server.stdout.readline() == "ready\n"
+        assert postgres_users.living(home) == [server.pid]
+        assert postgres_cli.stop_when_told(home, lambda _: None, lambda: "", server.pid)["status"] == "NOT_STOPPED", "not refused"
+        assert postgres_cli.stop_when_told(home, lambda _: None, lambda: "")["because"] == "ANOTHER_COMMAND"
+    finally:
+        server.kill()
+        server.communicate()
 
 
 def test_the_managed_database_stops_after_the_server(private: Installation, tmp_path: Path) -> None:

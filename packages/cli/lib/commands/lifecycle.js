@@ -156,7 +156,8 @@ async function stopOwnDatabase(ctx) {
     if (answer === 'STILL_RUNNING') throw new PadosError('DATABASE_NOT_STOPPED');
     return answer;
   }
-  return stopDatabase(ctx, runtime).status || null;
+  const answer = stopDatabase(ctx, runtime);
+  return answer.managed ? answer.status : null;
 }
 
 const DATABASE_IN_USE = 'The database still serves another PADOS command and stops when that has finished.';

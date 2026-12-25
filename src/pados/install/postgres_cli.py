@@ -151,7 +151,7 @@ def _stop_now(home: Path, user: int | None) -> dict[str, Any]:
         postgres_users.remove(home, user)  # its own mark; nobody else touches it
     try:
         with store_lock(home / "state" / "postgres", timeout=_STOP_WAIT_SECONDS):
-            if not is_managed(read_config(config_file(home))):
+            if not _is_managed_here(home):
                 return {"managed": False, "status": "NOT_MANAGED"}
             return _stop(home)
     except StoreLockTimeout:  # whoever starts it now uses it, and stops it afterwards
