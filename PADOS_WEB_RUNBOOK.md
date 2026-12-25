@@ -34,7 +34,7 @@ Use `-NoBrowser` for automation. Override ports with `-BackendPort` and `-Fronte
 - Existing API health: `/health`
 - Web API health: `/api/health`
 
-The local console (`/operator.html`) is the Control Center. It opens on Today; Corpus Operator, Database, Runs and System are in the
+The local console (`/operator.html`) is the Control Center. It opens on Goals; Corpus Operator, Database, Runs and System are in the
 folded group **Advanced**. Pages that change something need the control token or a paired browser.
 
 ## Startup readiness

@@ -12,6 +12,7 @@ at `7361d0d` by three independent code audits (audit3). Later merges are entered
   installed product; U = done by hand in the real UI by the owner. A mocked or simulated pass never counts as R or U.
 - **Size** of the remaining work: S, M, L. `track: <name>` = being built on a branch that is not merged yet.
 - "NP" = no earlier promise was found; it comes from the owner's product list of 2026-12-24.
+- Line numbers of README.md, ROADMAP.md and ARCHITECTURE.md in this table mean the text at `c00412e`; the files were rewritten after it.
 - Paths are under `src/pados` unless they start with another repository folder. MP = `docs/PADOS_MASTER_PLAN.md`,
   CONV = `docs/releases/PADOS_CONVERGENCE_2026-12-23.md`, WM = `work_management`, PR = `control/product_routes.py`.
 
