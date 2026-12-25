@@ -95,7 +95,7 @@ const texts = {
   PORT_IN_USE: ["Another program uses the port of PADOS, and PADOS may not choose another one: the environment variable PADOS_API_PORT names it, or other computers know the address (remote configuration). End the other program, or change the port there.",
     "其他程式占用了 PADOS 的連接埠，而 PADOS 不能自行更換：這個連接埠由環境變數 PADOS_API_PORT 指定，或其他電腦已使用這個網址（遠端設定）。請結束那個程式，或在該處更改連接埠。"],
   DATABASE_WORK_RUNS: ["A backup, a restore or a migration works on the data of PADOS, so nothing was changed. Wait until it has finished, then choose PADOS again.",
-    "備份、還原或資料轉換正在處理 PADOS 的資料，因此沒有做任何變更。請等它完成後再選擇 PADOS。"],
+    "備份、還原或資料移轉正在處理 PADOS 的資料，因此沒有做任何變更。請等它完成後再選擇 PADOS。"],
   PADOS_BUSY: ["Another PADOS command is at work. Wait until it has finished, then choose PADOS again.", "另一個 PADOS 指令正在執行。請等它完成後再選擇 PADOS。"],
   UPDATE_NOT_UNDONE: ["An update was interrupted, and your data could not be put back yet. The backup from before the update is kept. Choose PADOS again; if this stays, see UPDATE_NOT_UNDONE in the troubleshooting guide.",
     "更新被中斷，而且還無法還原您的資料。更新前的備份仍然保留。請再選擇一次 PADOS；如果問題仍在，請參考疑難排解文件的 UPDATE_NOT_UNDONE。"],

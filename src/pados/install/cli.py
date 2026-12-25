@@ -241,7 +241,7 @@ def cmd_postgres(args: argparse.Namespace) -> int:
 
     try:
         if args.action == "stop" and args.when_told:
-            answer = postgres_cli.stop_when_told(_home(args.home), _say, lambda: sys.stdin.readline().strip())
+            answer = postgres_cli.stop_when_told(_home(args.home), _say, lambda: sys.stdin.readline().strip(), args.user)
         else:
             answer = postgres_cli.run(args.action, _home(args.home), args.user)
         _emit({"ok": True, **answer})
@@ -304,7 +304,8 @@ def build_parser() -> argparse.ArgumentParser:
     command("version", cmd_version)
     server = command("postgres", cmd_postgres)
     server.add_argument("action", choices=("create", "start", "stop", "status"))
-    server.add_argument("--user", type=int, default=None, help="start, stop: the process id that needs the server meanwhile")
+    server.add_argument("--user", type=int, default=None, help="start, stop: the process id that needs the server meanwhile; "
+                        "with --when-told: that of the API, which ends")
     server.add_argument("--when-told", action="store_true", help="stop: say READY, wait for the word go, and let nothing begin until then")
     command("control-token", cmd_control_token)
     data = command("update-data", cmd_update_data)

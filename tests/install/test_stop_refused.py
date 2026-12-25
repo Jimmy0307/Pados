@@ -35,12 +35,14 @@ SERVER = textwrap.dedent("""
     print("ready", flush=True)
     while not asked and not (home / "state" / "api.stop").exists():
         time.sleep(0.05)
-    try:
-        with store_lock(home / "state" / "data-work", timeout=0.5):
-            free = "free"
-    except StoreLockTimeout:
-        free = "taken"
-    (home / "data-work-at-the-end").write_text(free)
+    found = []
+    for name in ("postgres", "data-work"):
+        try:
+            with store_lock(home / "state" / name, timeout=0.5):
+                found.append(name + " free")
+        except StoreLockTimeout:
+            found.append(name + " taken")
+    (home / "at-the-end").write_text(", ".join(found))
 """)
 WORK = textwrap.dedent("""
     import sys
@@ -53,10 +55,34 @@ WORK = textwrap.dedent("""
 """)
 
 
-def _environment(home: Path) -> dict[str, str]:
+# Stands in for the runtime. `go` notes that the server had ended when the word came.
+READY_THEN = """
+import json, os, sys
+from pathlib import Path
+home = Path(os.environ["PADOS_HOME"])
+if "--when-told" in sys.argv:
+    print("READY", flush=True)
+    word = sys.stdin.readline().strip()
+    (home / "told").write_text(f"{word} {(home / 'at-the-end').is_file()}")
+    ANSWER
+"""
+STOPPED = 'print(json.dumps({"ok": True, "managed": True, "status": "STOPPED"}))'
+
+
+def _runtime(folder: Path, main: str, knows: bool = True) -> Path:
+    package = folder / "src" / "pados" / "install"
+    package.mkdir(parents=True)
+    for name in (package.parent, package):
+        (name / "__init__.py").touch()
+    (package / "__main__.py").write_text(main, encoding="utf-8")
+    (package / "postgres_cli.py").write_text("def stop_when_told(): ...\n" if knows else "", encoding="utf-8")
+    return folder
+
+
+def _environment(home: Path, runtime: Path = ROOT) -> dict[str, str]:
     kept = {name: value for name, value in os.environ.items() if not name.startswith("PADOS_")}
-    return {**kept, "PADOS_HOME": str(home), "PADOS_CLI_DEV_PYTHON": sys.executable, "PADOS_CLI_DEV_APP": str(ROOT),
-            "PADOS_CLI_DEV_PYTHONPATH": str(ROOT / "src"), "PYTHONPATH": str(ROOT / "src")}
+    return {**kept, "PADOS_HOME": str(home), "PADOS_CLI_DEV_PYTHON": sys.executable, "PADOS_CLI_DEV_APP": str(runtime),
+            "PADOS_CLI_DEV_PYTHONPATH": str(runtime / "src"), "PYTHONPATH": str(ROOT / "src")}
 
 
 def _begin(home: Path, code: str, *more: str) -> subprocess.Popen[str]:
@@ -68,24 +94,31 @@ def _begin(home: Path, code: str, *more: str) -> subprocess.Popen[str]:
 
 class Installation:
     def __init__(self, home: Path, managed: bool) -> None:
-        self.home = home
+        self.home, self.runtime = home, ROOT
+        self.more: dict[str, str] = {}
         ensure_layout(home)
         config_file(home).write_text(f"PADOS_DB_MANAGED={str(managed).lower()}\n", encoding="utf-8")
         instance = str(uuid.uuid4())
         self.server = _begin(home, SERVER, instance, "pados.install")
+        postgres_users.add(home, self.server.pid)  # as serve.py does: PADOS itself is no other command
         self.record = home / "state" / "services.json"
         self.record.write_text(json.dumps({"pid": self.server.pid, "instance_id": instance, "endpoint": "http://127.0.0.1:9", "logs": {}}),
                                encoding="utf-8")
         self.others: list[subprocess.Popen[str]] = []
 
     def down(self, *flags: str) -> dict[str, Any]:
-        done = subprocess.run([str(NODE), str(ROOT / "packages" / "cli" / "bin" / "pados.js"), "down", *flags, "--json"], env=_environment(self.home),
+        done = subprocess.run([str(NODE), str(ROOT / "packages" / "cli" / "bin" / "pados.js"), "down", *flags, "--json"], env={**_environment(self.home, self.runtime), **self.more},
                               capture_output=True, text=True, encoding="utf-8", timeout=300, check=False)
         answer: dict[str, Any] = json.loads(done.stdout)
         return {"exit": done.returncode, **answer}
 
     def is_untouched(self) -> bool:
         return self.server.poll() is None and self.record.is_file() and not (self.home / "state" / "api.stop").exists()
+
+    def end(self) -> None:
+        for process in (self.server, *self.others):
+            process.kill()
+            process.communicate()
 
     def other(self, code: str) -> subprocess.Popen[str]:
         self.others.append(_begin(self.home, code))
@@ -96,9 +129,14 @@ class Installation:
 def installation(tmp_path: Path, request: pytest.FixtureRequest) -> Iterator[Installation]:
     one = Installation(tmp_path / "home", bool(request.param))
     yield one
-    for process in (one.server, *one.others):
-        process.kill()
-        process.communicate()
+    one.end()
+
+
+@pytest.fixture
+def private(tmp_path: Path) -> Iterator[Installation]:
+    one = Installation(tmp_path / "home", managed=True)
+    yield one
+    one.end()
 
 
 def test_work_on_the_data_refuses_the_stop_before_anything_ends(installation: Installation) -> None:
@@ -138,7 +176,7 @@ def test_a_stop_that_loses_its_caller_changes_nothing(tmp_path: Path, monkeypatc
         pass
     monkeypatch.setattr(postgres_cli, "_STOP_WAIT_SECONDS", 0.2)
     with store_lock(tmp_path / "state" / "postgres"):  # another command starts or stops the server
-        assert postgres_cli.stop_when_told(tmp_path, said.append, lambda: "go")["because"] == "DATA_WORK"
+        assert postgres_cli.stop_when_told(tmp_path, said.append, lambda: "go")["because"] == "SERVER_BUSY"
         assert postgres_cli.run("stop", tmp_path)["status"] == "IN_USE"
     assert len(said) == 1
 
@@ -149,9 +187,79 @@ def test_no_work_begins_while_the_server_ends(tmp_path: Path) -> None:
         answer = one.down()
         assert (answer["exit"], answer["status"], answer["database"]) == (0, "STOPPED", None)
         one.server.wait(30)
-        assert (one.home / "data-work-at-the-end").read_text() == "taken"
+        assert (one.home / "at-the-end").read_text() == "postgres taken, data-work taken", "a start of the database waits, too"
         one.other(WORK)  # and afterwards it can
     finally:
         for process in (one.server, *one.others):
             process.kill()
             process.communicate()
+
+
+@pytest.mark.parametrize("content", [None, "PADOS_DB_MANAGED=true\n".encode("utf-16"), b"no value\n"], ids=["missing", "UTF-16", "damaged"])
+def test_without_a_readable_configuration_pados_can_be_stopped(private: Installation, content: bytes | None) -> None:
+    config_file(private.home).unlink()
+    if content is not None:
+        config_file(private.home).write_bytes(content)
+    answer = private.down("--unless-in-use")
+    assert (answer["exit"], answer.get("status")) == (0, "STOPPED"), answer
+    assert private.server.wait(30) is not None
+    assert (private.home / "at-the-end").read_text() == "postgres taken, data-work taken"
+
+
+def test_without_a_readable_configuration_work_on_the_data_still_refuses(private: Installation, monkeypatch: pytest.MonkeyPatch) -> None:
+    config_file(private.home).unlink()
+    monkeypatch.setattr(postgres_cli, "_STOP_WAIT_SECONDS", 0.2)
+    with data_work.changing(private.home):
+        assert postgres_cli.stop_when_told(private.home, lambda _: None, lambda: "go")["because"] == "DATA_WORK"
+
+
+def test_without_a_readable_configuration_its_own_running_server_is_stopped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Server:
+        running = True
+
+        def process(self) -> tuple[int, int] | None:
+            return (1, 2) if self.running else None
+
+        def stop(self) -> bool:
+            was, self.running = self.running, False
+            return was
+
+    server = Server()
+    ensure_layout(tmp_path)
+    monkeypatch.setattr(postgres_cli.local_postgres, "cluster", lambda home: server)
+    for expected in ({"managed": True, "status": "STOPPED"}, {"managed": False, "status": "NOT_MANAGED"}):
+        assert postgres_cli.stop_when_told(tmp_path, lambda _: None, lambda: "go") == expected
+
+
+def test_pados_itself_is_no_other_command(private: Installation, tmp_path: Path) -> None:
+    """The usual stop, with the real runtime: the server has a mark as a user of its private database."""
+    component = tmp_path / "postgres"
+    component.mkdir()
+    (component / "component.json").write_text(json.dumps({"postgresql": {"version": "18.7"}, "files": {"digest": "0"}}), encoding="utf-8")
+    private.more = {"PADOS_POSTGRES_DIR": str(component)}
+    assert postgres_users.living(private.home) == [private.server.pid]
+    answer = private.down("--unless-in-use")
+    assert (answer["exit"], answer.get("status"), answer.get("database")) == (0, "STOPPED", "NOT_RUNNING"), answer
+    assert (private.home / "at-the-end").read_text() == "postgres taken, data-work taken"
+
+
+def test_the_managed_database_stops_after_the_server(private: Installation, tmp_path: Path) -> None:
+    private.runtime = _runtime(tmp_path / "app", READY_THEN.replace("ANSWER", STOPPED))
+    answer = private.down("--unless-in-use")
+    assert (answer["exit"], answer["status"], answer["database"]) == (0, "STOPPED", "STOPPED")
+    assert (private.home / "told").read_text() == "go True"
+
+
+@pytest.mark.parametrize("main", [READY_THEN.replace("ANSWER", "sys.exit(3)"), "import sys; sys.exit(3)"], ids=["after the word", "never"])
+def test_a_runtime_without_an_answer(private: Installation, tmp_path: Path, main: str) -> None:
+    """The server ends all the same: a damaged Python must not make it impossible. The answer says what is stopped and what is not."""
+    private.runtime = _runtime(tmp_path / "app", main)
+    answer = private.down()
+    assert (answer["exit"], answer["code"]) == (1, "RUNTIME_COMMAND_FAILED") and "PADOS is stopped" in answer["cause"], answer
+    assert private.server.wait(30) is not None
+
+
+def test_an_older_runtime_stops_as_it_did(private: Installation, tmp_path: Path) -> None:
+    private.runtime = _runtime(tmp_path / "app", f"import json, sys; assert '--when-told' not in sys.argv; {STOPPED}", knows=False)
+    answer = private.down("--unless-in-use")
+    assert (answer["exit"], answer["status"], answer["database"]) == (0, "STOPPED", "STOPPED")

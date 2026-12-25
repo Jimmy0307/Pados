@@ -65,11 +65,11 @@ function conversation(child) {
 
 // Takes the locks that a refusal depends on, and keeps them while the API ends (stop_when_told in postgres_cli.py). Returns null when
 // this runtime cannot do it, the answer of a refusal (`because`), or { finish, release }. After `release` nothing is held.
-async function holdForStop(ctx, runtime, { readyMs = READY_MS } = {}) {
+async function holdForStop(ctx, runtime, apiPid, { readyMs = READY_MS } = {}) {
   if (!canHold(runtime)) return null;
   const env = childEnv(ctx.home, ctx.env);
   if (runtime.dev && ctx.env.PADOS_CLI_DEV_PYTHONPATH) env.PYTHONPATH = ctx.env.PADOS_CLI_DEV_PYTHONPATH;
-  const child = spawn(runtime.python, pythonArgs(runtime, ['postgres', 'stop', '--when-told', '--home', ctx.home]),
+  const child = spawn(runtime.python, pythonArgs(runtime, ['postgres', 'stop', '--when-told', '--user', String(apiPid), '--home', ctx.home]),
     { cwd: workingDirectory(runtime, ctx.home), env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
   const talk = conversation(child);
   const release = async () => {
@@ -85,7 +85,7 @@ async function holdForStop(ctx, runtime, { readyMs = READY_MS } = {}) {
     child.stdin.end('go\n');
     await talk.until(talk.hasEnded, STOP_MS);
     const json = talk.answer();
-    if (!json) throw new PadosError('RUNTIME_COMMAND_FAILED', { cause: 'PADOS is stopped, but its database gave no answer.' });
+    if (!json) throw new PadosError('RUNTIME_COMMAND_FAILED', { cause: 'The PADOS runtime gave no answer.' });
     return checked(json).managed ? json.status : null;
   };
   return { finish, release };

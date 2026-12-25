@@ -318,10 +318,13 @@ Only a marked folder is ever deleted, by known names. `state/setup-unfinished` e
 create databases. Later a missing database is an error.
 
 **Stop.** Whoever stops PADOS first takes the lock of the commands, then those of the database server and of work on the data, and only then
-ends the API (`stop_when_told` in `postgres_cli.py`; `launcher/halt.c` does the same for a damaged program). So a refusal changes nothing, and
+ends the API (`stop_when_told` in `postgres_cli.py`). For a damaged program `launcher/halt.c` takes the locks of the commands and of the
+data, not that of the database server. So a refusal changes nothing, and
 no such work begins between the look and the stop. In a terminal `pados down` ends the API also while another command uses the database, and
 says so; the setup, the uninstaller, "Stop PADOS" and `delete-data` refuse then (`--unless-in-use`). They wait up to 30 seconds for each of
-three things: a start of PADOS, another command, the data.
+three things: a start of PADOS, another command, the data. Without a readable `config/pados.env` the lock of the data still counts, and a
+database server is stopped only if it runs from the data folder of this PADOS. A runtime in use that is older than this order (STOP-ORDER in
+the register) ends the API first, as before.
 
 **The server on the port.** For the private database libpq gets `require_auth=scram-sha-256`, so a program that took the port cannot
 ask for the password. The API proves its instance id with an HMAC at `/health/instance` before the launcher sends a token.

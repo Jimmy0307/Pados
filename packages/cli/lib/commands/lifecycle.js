@@ -167,15 +167,17 @@ async function down(ctx) {
 
 // While the API runs, a refusal comes before anything ends. null: nothing to hold, the database is stopped after the API as it is.
 async function holdOrRefuse(ctx) {
-  if (!services.isOwned(services.readState(ctx.home))) return null;
+  const state = services.readState(ctx.home);
+  if (!services.isOwned(state)) return null;
   let runtime;
   try {
     runtime = activeRuntime(ctx.home, ctx.env);
   } catch {
     return null; // missing or damaged: stopOwnDatabase does without it
   }
-  const hold = await holdForStop(ctx, runtime);
+  const hold = await holdForStop(ctx, runtime, state.pid);
   if (!hold || hold.finish) return hold;
+  if (hold.because === 'SERVER_BUSY') throw new PadosError('PADOS_BUSY', { cause: 'Another PADOS command starts or stops the database. Nothing was stopped.' });
   if (hold.because !== 'ANOTHER_COMMAND') throw new PadosError('DATABASE_WORK_RUNS');
   if (ctx.flags.unlessInUse) throw new PadosError('DATABASE_IN_USE');
   return null;
@@ -187,6 +189,16 @@ async function stop(ctx) {
     return await stopBoth(ctx, async () => (hold ? hold.finish() : stopOwnDatabase(ctx)));
   } finally {
     if (hold) await hold.release();
+  }
+}
+
+// The server has ended by now, whatever happens to the database: a failure says so.
+async function afterTheServer(stopTheDatabase) {
+  try {
+    return await stopTheDatabase();
+  } catch (error) {
+    if (!(error instanceof PadosError)) throw error;
+    throw new PadosError(error.code, { cause: `PADOS is stopped, but its database may still run. ${error.message}`, action: error.action, details: error.details });
   }
 }
 
@@ -202,7 +214,7 @@ async function stopBoth(ctx, stopTheDatabase) {
     }
     throw error;
   }
-  const database = await stopTheDatabase();
+  const database = await afterTheServer(stopTheDatabase);
   return report(ctx, { status: result.stale ? 'STALE_RECORD_CLEARED' : 'STOPPED', ...result, database }, [
     result.stale ? `No PADOS process was running (stale record for pid ${result.pid} cleared).` : `PADOS stopped (pid ${result.pid}).`,
     ...(database === 'IN_USE' ? [DATABASE_IN_USE] : [])]);

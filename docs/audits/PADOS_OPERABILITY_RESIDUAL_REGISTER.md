@@ -360,6 +360,7 @@ Compared with the code of the line that is not merged into `main` yet. Tests are
 | UNCONTAINED-TOOLS | MCP servers and an OCR engine that an operator binds in code run with limits, not in a container. | MEDIUM | They need files or a network of their own; the owner decides per program |
 | DEVICE-LEVEL | `device_call` (`src/pados/worker/device_jobs.py`) reads the level of the project and its documents once, without waiting for a change that is being written. The permission is read again before a sending, so what stays is a level raised in that instant. | LOW | A lock shared with the change of the level |
 | R19-1, R19-2 | As described above: a withdrawal in the instant before the commit of the Product Loop, and the content of files sent to a cloud agent. | MEDIUM | An owner decision each |
+| STOP-ORDER | While the runtime in use is of a version before 2026-12-25, a stop that is refused because of work on the data has already ended PADOS; the work itself goes on. Also, a refused stop ends the wait of a start page that no browser has read yet (`state/desktop.stop`). | LOW | The first is over after the update. The second needs a wait for the page after the stop, or the setup would meet its program |
 | SETUP-UNSIGNED | The Windows setup program is not signed, so Windows warns and nobody can check who made it except by the SHA-256. | MEDIUM | A certificate of the owner |
 
 ### Open: behaviour

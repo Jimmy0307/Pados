@@ -2,6 +2,7 @@
 """``python -m pados.install postgres <action>``: what the ``pados`` command does with the private PostgreSQL."""
 from __future__ import annotations
 
+import contextlib
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -90,16 +91,28 @@ def _stop(home: Path) -> dict[str, Any]:
         return {"managed": True, "status": "IN_USE"}
 
 
-def stop_when_told(home: Path, say: Callable[[str], None], told: Callable[[], str]) -> dict[str, Any]:
+def _is_managed_here(home: Path) -> bool:
+    """Without a configuration that can be read, a server counts only when it runs from the data folder of this home: its own file there
+    names the process and the time when it started."""
+    try:
+        return is_managed(read_config(config_file(home)))
+    except (OSError, ValueError):
+        with contextlib.suppress(PostgresError):
+            return local_postgres.cluster(home).process() is not None
+        return False
+
+
+def stop_when_told(home: Path, say: Callable[[str], None], told: Callable[[], str], ending: int | None = None) -> dict[str, Any]:
     """The stop of everything, in one piece. This takes what a refusal depends on before the caller ends the API: the lock of the database
     server and the lock of work on the data. It keeps both until the database is stopped, so that nothing can begin in between. Before
-    ``READY`` nothing was changed. The API never takes one of the two, so its end does not wait for them."""
+    ``READY`` nothing was changed. The API never takes one of the two, so its end does not wait for them.
+    ``ending``: the process of the API. It has a mark as a user of the database, too, and is not another command."""
     deadline = time.monotonic() + _STOP_WAIT_SECONDS
     try:
         with store_lock(home / "state" / "postgres", timeout=_STOP_WAIT_SECONDS):
-            managed = is_managed(read_config(config_file(home)))
+            managed = _is_managed_here(home)
             with data_work.changing(home, wait=max(0.0, deadline - time.monotonic())):
-                if managed and postgres_users.living(home):
+                if managed and set(postgres_users.living(home)) - {ending}:
                     return {"managed": True, "status": "IN_USE", "because": "ANOTHER_COMMAND"}
                 say(READY)
                 if told() != GO:  # the caller could not end the API, or it is gone
@@ -107,8 +120,10 @@ def stop_when_told(home: Path, say: Callable[[str], None], told: Callable[[], st
                 if not managed:
                     return {"managed": False, "status": "NOT_MANAGED"}
                 return {"managed": True, "status": "STOPPED" if local_postgres.cluster(home).stop() else "NOT_RUNNING"}
-    except (StoreLockTimeout, BackupError):
+    except BackupError:
         return {"managed": True, "status": "IN_USE", "because": "DATA_WORK"}
+    except StoreLockTimeout:  # another command starts or stops the database server
+        return {"managed": True, "status": "IN_USE", "because": "SERVER_BUSY"}
 
 
 def run(action: str, home: Path, user: int | None = None) -> dict[str, Any]:
