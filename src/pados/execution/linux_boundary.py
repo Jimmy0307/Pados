@@ -8,13 +8,16 @@ Two parts of the kernel hold it, both without root and without another program. 
   other input and no work folder. ``/proc`` and ``/dev`` are closed too. Newer kernels add TCP, and signals and abstract
   sockets to processes outside.
 * **seccomp**: no socket of any family, no new process, no other program (an engine is started before that counts, see
-  ``engine``), nothing that reaches into another process, and no change of a file. Landlock does not know a change of rights,
-  times, owner or attributes, so this is the only part that refuses those.
+  ``engine``), nothing that reaches into another process or lets the kernel send it a signal, no watching of folders, and no
+  change of a file. Landlock does not know a change of rights, times, owner or attributes, and before version 6 it does not know
+  signals, so this is the only part that refuses those. A call that is newer than the table below does not exist for a reader.
 
 Without either part nothing is read: ``enter`` is False and the child exits, as on Windows without a container. ``missing``
 tells the parent which one the kernel lacks, so that the refusal and the health report can name it.
 
-What stays possible: to ask whether a file with a known name exists, and its size and times (Landlock does not cover ``stat``).
+What stays possible: to ask whether a file with a known name exists, and its size, times, owner and rights (Landlock does not
+cover ``stat``); for an engine also where a link points to, because the loader of the system finds libraries that way. And to
+read what every program may know of the computer: its name, its kernel, its memory and load.
 
 The filter program is shared with the search model worker (``worker_isolation``). Standard library only.
 """
@@ -36,6 +39,7 @@ Row = tuple[int, int, int, int]
 # --- seccomp: the filter program ------------------------------------------------------------------------------
 _LD_W_ABS, _JEQ_K, _JGE_K, _JSET_K, _RET_K = 0x20, 0x15, 0x35, 0x45, 0x06
 _ALLOW, _ERRNO, _KILL_PROCESS = 0x7FFF0000, 0x00050000, 0x80000000
+_ENOSYS = 38  # as Linux counts it; the module of another system has another number
 _X32_SYSCALL_BIT = 0x40000000
 _CLONE_THREAD = 0x00010000
 _PR_SET_SECCOMP, _PR_GET_SECCOMP, _MODE_FILTER = 22, 21, 2
@@ -64,11 +68,39 @@ _CALLS: Final[Mapping[str, tuple[int | None, int | None]]] = {
     "utimensat": (280, 88), "setxattr": (188, 5), "lsetxattr": (189, 6), "fsetxattr": (190, 7), "removexattr": (197, 14),
     "lremovexattr": (198, 15), "fremovexattr": (199, 16), "setxattrat": (463, 463), "removexattrat": (466, 466),
     "file_setattr": (469, 469),
+    # What tells a reader about files that it cannot open, or locks one that it can.
+    "getxattr": (191, 8), "lgetxattr": (192, 9), "fgetxattr": (193, 10), "listxattr": (194, 11), "llistxattr": (195, 12),
+    "flistxattr": (196, 13), "getxattrat": (464, 464), "listxattrat": (465, 465), "file_getattr": (468, 468),
+    "readlink": (89, None), "readlinkat": (267, 78), "name_to_handle_at": (303, 264), "open_by_handle_at": (304, 265),
+    "fanotify_init": (300, 262), "fanotify_mark": (301, 263), "inotify_add_watch": (254, 27), "inotify_rm_watch": (255, 28),
+    "statfs": (137, 43), "fstatfs": (138, 44), "ustat": (136, None), "sysfs": (139, None), "lookup_dcookie": (212, 18),
+    "statmount": (457, 457), "listmount": (458, 458), "open_tree": (428, 428), "open_tree_attr": (467, 467), "listns": (470, 470),
+    "quotactl": (179, 60), "quotactl_fd": (443, 443), "flock": (73, 32), "chdir": (80, 49), "fchdir": (81, 50),
+    "chroot": (161, 51), "fchroot": (472, 472), "sync": (162, 81), "syncfs": (306, 267),
+    # A file in memory could be started as a program that nobody chose.
+    "memfd_create": (319, 279), "memfd_secret": (447, 447), "uselib": (134, None), "personality": (135, 92), "modify_ldt": (154, None),
+    # What asks about another process, or moves it.
+    "fcntl": (72, 25), "ioctl": (16, 29), "prctl": (157, 167), "sched_getaffinity": (204, 123),
+    "clock_gettime": (228, 113), "clock_getres": (229, 114), "clock_nanosleep": (230, 115), "timer_create": (222, 107),
+    "getpriority": (140, 141), "sched_getparam": (143, 121), "sched_getscheduler": (145, 120), "sched_rr_get_interval": (148, 127),
+    "sched_getattr": (315, 275), "ioprio_get": (252, 31), "getpgid": (121, 155), "getsid": (124, 156), "setpgid": (109, 154),
+    "setsid": (112, 157), "get_robust_list": (274, 100), "migrate_pages": (256, 238), "move_pages": (279, 239),
+    "process_madvise": (440, 440), "process_mrelease": (448, 448),
+    "syslog": (103, 116), "lsm_get_self_attr": (459, 459), "lsm_set_self_attr": (460, 460), "lsm_list_modules": (461, 461),
+    "io_uring_enter": (426, 426), "io_uring_register": (427, 427),
 }
+_NEWER = 473  # the first number that nobody looked at (Linux 7.0); both architectures count alike there
 _CLOSED = {"socket": errno.EACCES, "socketpair": errno.EACCES,  # EACCES as for the model worker
-           "io_uring_setup": errno.ENOSYS, "clone3": errno.ENOSYS, "openat2": errno.ENOSYS}  # these hide what they do: libraries then use the older call
-_WITH_AN_ARGUMENT = {"clone", "open", "openat", "tgkill", "prlimit64"}
-_STARTS_A_PROGRAM = {"execve", "execveat"}
+           "io_uring_setup": _ENOSYS, "clone3": _ENOSYS, "openat2": _ENOSYS}  # these hide what they do: libraries then use the older call
+_CLOCKS = ("clock_gettime", "clock_getres", "clock_nanosleep", "timer_create")
+_WITH_AN_ARGUMENT = {"clone", "open", "openat", "tgkill", "prlimit64", "fcntl", "ioctl", "prctl", "sched_getaffinity", *_CLOCKS}
+_FOR_AN_ENGINE = {"execve", "readlink", "readlinkat"}  # the start itself, and $ORIGIN of its libraries
+# F_DUPFD, F_GETFD, F_SETFD, F_GETFL, F_SETFL, F_DUPFD_CLOEXEC: the owner of a descriptor, whom the kernel signals, locks and
+# leases are not among them.
+_FCNTL = (0, 1, 2, 3, 4, 1030)
+_IOCTL = (0x5401, 0x541B, 0x5421, 0x5450, 0x5451)  # TCGETS (is it a terminal), FIONREAD, FIONBIO, FIONCLEX, FIOCLEX
+_PR_SET_PDEATHSIG = 1
+_OF_A_PROCESS = 0x80000000  # a clock id below zero counts the processor time of the process in it
 _WRITES = os.O_WRONLY | os.O_RDWR | 0o100 | 0o1000  # O_CREAT, O_TRUNC: the same on both architectures
 
 
@@ -102,20 +134,27 @@ def filter_program(machine: str, refused: Iterable[tuple[int, int]], decided: Se
 def reader_program(machine: str, own: int, *, engine: bool) -> list[Row]:
     """The filter of a document reader. ``own`` is its process id: a signal or a limit for itself is allowed (``abort`` and
     ``getrlimit`` need them). ``engine``: the launcher still has to replace itself with the engine."""
-    left_out = _WITH_AN_ARGUMENT | (_STARTS_A_PROGRAM if engine else set())
+    left_out = _WITH_AN_ARGUMENT | (_FOR_AN_ENGINE if engine else set())
     refused = [(call, _CLOSED.get(name, errno.EPERM)) for name in _CALLS if name not in left_out
                and (call := number(name, machine)) is not None]
-    decided: list[Row] = []
-    for name, argument in (("open", 1), ("openat", 2)):
+    decided: list[Row] = [(_JGE_K, 0, 1, _NEWER), (_RET_K, 0, 0, _ERRNO | _ENOSYS)]
+    for name, argument, bits, code in (("open", 1, _WRITES, errno.EACCES), ("openat", 2, _WRITES, errno.EACCES),
+                                       *((clock, 0, _OF_A_PROCESS, errno.EPERM) for clock in _CLOCKS)):
         if (call := number(name, machine)) is not None:
-            decided += [(_JEQ_K, 0, 4, call), (_LD_W_ABS, 0, 0, 16 + 8 * argument), (_JSET_K, 0, 1, _WRITES),
-                        (_RET_K, 0, 0, _ERRNO | errno.EACCES), (_RET_K, 0, 0, _ALLOW)]
-    for name, allowed in (("tgkill", (own,)), ("prlimit64", (0, own))):
+            decided += [(_JEQ_K, 0, 4, call), (_LD_W_ABS, 0, 0, 16 + 8 * argument), (_JSET_K, 0, 1, bits),
+                        (_RET_K, 0, 0, _ERRNO | code), (_RET_K, 0, 0, _ALLOW)]
+    for name, argument, allowed, code in (("tgkill", 0, (own,), errno.EPERM), ("prlimit64", 0, (0, own), errno.EPERM),
+                                          ("sched_getaffinity", 0, (0, own), errno.EPERM), ("fcntl", 1, _FCNTL, errno.EPERM),
+                                          ("ioctl", 1, _IOCTL, errno.ENOTTY)):
         call = number(name, machine)
         assert call is not None
         tests = [(_JEQ_K, len(allowed) - index, 0, value) for index, value in enumerate(allowed)]
-        decided += [(_JEQ_K, 0, len(tests) + 3, call), (_LD_W_ABS, 0, 0, 16), *tests,
-                    (_RET_K, 0, 0, _ERRNO | errno.EPERM), (_RET_K, 0, 0, _ALLOW)]
+        decided += [(_JEQ_K, 0, len(tests) + 3, call), (_LD_W_ABS, 0, 0, 16 + 8 * argument), *tests,
+                    (_RET_K, 0, 0, _ERRNO | code), (_RET_K, 0, 0, _ALLOW)]
+    call = number("prctl", machine)
+    assert call is not None  # the end with PADOS cannot be switched off
+    decided += [(_JEQ_K, 0, 4, call), (_LD_W_ABS, 0, 0, 16), (_JEQ_K, 0, 1, _PR_SET_PDEATHSIG),
+                (_RET_K, 0, 0, _ERRNO | errno.EPERM), (_RET_K, 0, 0, _ALLOW)]
     return filter_program(machine, refused, decided)
 
 
@@ -157,6 +196,8 @@ _TCP_BIND_AND_CONNECT = _ABSTRACT_SOCKETS_AND_SIGNALS = 3
 # What the loader of the system, the interpreter and its libraries read. None of it belongs to a person.
 _SYSTEM = ("/usr/lib", "/usr/lib32", "/usr/lib64", "/usr/local/lib", "/lib", "/lib64", "/etc/ld.so.cache", "/etc/localtime",
            "/etc/mime.types", "/usr/share/zoneinfo", "/usr/share/locale", "/dev/null", "/dev/urandom",
+           # Where PDFium looks for a font that a PDF names and does not bring. Without them a Chinese page is drawn empty.
+           "/usr/share/fonts", "/usr/local/share/fonts", "/usr/share/X11/fonts/Type1", "/usr/share/X11/fonts/TTF",
            "/nix/store")
 
 
@@ -193,7 +234,6 @@ def _open_path(libc: ctypes.CDLL, ruleset: int, path: str, *, execute: bool) -> 
 
 
 def _close_files(reads: Iterable[str], runs: Iterable[str]) -> bool:
-    """No home folder is ever opened, whoever names it: what lies in one must be named itself."""
     libc = _libc()
     version = landlock_version(libc)
     if version < 1 or _threads() != 1 or not _no_new_privileges(libc):
@@ -202,7 +242,7 @@ def _close_files(reads: Iterable[str], runs: Iterable[str]) -> bool:
     if ruleset < 0:
         return False
     try:
-        if not all([*(_open_path(libc, ruleset, path, execute=False) for path in reads if not holds_a_home(path)),
+        if not all([*(_open_path(libc, ruleset, path, execute=False) for path in reads),
                     *(_open_path(libc, ruleset, path, execute=True) for path in runs)]):
             return False
         if libc.syscall(_RESTRICT_SELF, ctypes.c_int(ruleset), ctypes.c_uint32(0)) != 0:
@@ -273,9 +313,11 @@ def enter(reads: Iterable[str] | None = None, *, engine: str | None = None) -> b
     try:
         os.closerange(3, 1 << 20)  # PADOS passes none on; this holds for every caller
         rows = reader_program(machine, os.getpid(), engine=engine is not None)
-        folders = python_folders() if reads is None else tuple(reads)
+        # No home folder is ever opened, whoever names it: what lies in one must be named itself. Before the filter, which
+        # refuses to follow links by name.
+        folders = [path for path in (*_SYSTEM, *(python_folders() if reads is None else reads)) if not holds_a_home(path)]
         runs = [] if engine is None else [path for path in (engine, loader_of(engine)) if path]
-        return install_filter(rows) is None and _close_files((*_SYSTEM, *folders), runs)
+        return install_filter(rows) is None and _close_files(folders, runs)
     except (OSError, ValueError, AttributeError, struct.error):
         return False
 

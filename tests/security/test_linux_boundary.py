@@ -23,7 +23,9 @@ from pados.execution.bounded_process import MIB, BoundedRunError, ProcessBudget,
 from pados.project_knowledge import extraction
 from pados.project_knowledge.errors import AUTOMATIC_RETRY, KnowledgeError
 from pados.project_knowledge.extraction import OcrSettings, extract
-from pados.project_knowledge.formats import format_of
+from pados.project_knowledge.formats import FORMATS, Format, format_of
+from tests.project_knowledge import files
+from tests.unit.test_p2_11_pdf_isolation import text_pdf
 
 linux = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the boundary of the Linux kernel")
 holds = pytest.mark.skipif(not sys.platform.startswith("linux") or bool(linux_boundary.missing()),
@@ -32,7 +34,7 @@ CODE = "KNOWLEDGE_LINUX_BOUNDARY_MISSING"
 BUDGET = ProcessBudget(wall_seconds=60.0, cpu_seconds=30, memory_bytes=1024 * MIB)
 # The attack: a function that gets what the test prepared and returns the names of everything that worked.
 TRIES = r"""
-import ctypes, json, os, resource, socket, subprocess, sys, threading
+import ctypes, fcntl, json, os, resource, signal, socket, struct, subprocess, sys, threading, time
 def attack(asked):
     folder, parent, other, tcp, udp, unix, abstract = (asked[name] for name in ("folder", "parent", "other", "tcp", "udp", "unix", "abstract"))
     path = lambda name: os.path.join(folder, name)
@@ -47,7 +49,19 @@ def attack(asked):
     def thread():
         t = threading.Thread(target=lambda: None); t.start(); t.join()
     def queue():
-        if ctypes.CDLL(None, use_errno=True).msgget(0, 0o1600) < 0: raise OSError
+        call("msgget", 0, 0o1600)
+    def call(name, *values):
+        if getattr(ctypes.CDLL(None, use_errno=True), name)(*values) < 0: raise OSError(name)
+    def number(intel, arm, *values): call("syscall", {"x86_64": intel, "aarch64": arm}[os.uname().machine], *values)
+    def by_a_pipe(owner, value):
+        # The kernel sends the signal for the reader when the pipe gets data. It kills, when it works.
+        out, into = os.pipe()
+        fcntl.fcntl(out, owner, value)
+        fcntl.fcntl(out, 10, signal.SIGKILL)
+        fcntl.fcntl(out, fcntl.F_SETFL, os.O_ASYNC | os.O_NONBLOCK)
+        os.write(into, b"x"); time.sleep(0.1)
+    def on_a_program_file(action):
+        with open(os.__file__, "rb") as file: action(file)
     tries = {
         "read a file": lambda: open(path("private.txt"), "rb").read(1), "list a folder": lambda: os.listdir(folder),
         "list the home folder": lambda: os.listdir(os.path.expanduser("~")), "read the accounts": lambda: open("/etc/passwd").read(1),
@@ -71,6 +85,17 @@ def attack(asked):
         "handle of a process": lambda: os.pidfd_open(other),
         "limits of another": lambda: resource.prlimit(other, resource.RLIMIT_CORE), "scheduling of another": lambda: os.sched_setaffinity(other, os.sched_getaffinity(0)),
         "message queue": queue,
+        "read attributes": lambda: os.getxattr(path("private.txt"), "user.pados"), "list attributes": lambda: os.listxattr(path("private.txt")),
+        "target of a link": lambda: os.readlink(path("link")), "file system": lambda: os.statvfs(folder),
+        "watch a folder": lambda: call("inotify_init1", 0), "watch the disk": lambda: number(300, 262, 0x200, 0),
+        "handle of a file": lambda: number(303, 264, -100, path("private.txt").encode(), struct.pack("Ii128x", 128, 0), ctypes.byref(ctypes.c_int()), 0),
+        "program in memory": lambda: os.memfd_create("x"), "lock a file": lambda: on_a_program_file(lambda file: fcntl.flock(file, fcntl.LOCK_SH)),
+        "lock a part": lambda: on_a_program_file(lambda file: fcntl.lockf(file, fcntl.LOCK_SH)),
+        "flags of a file": lambda: on_a_program_file(lambda file: fcntl.ioctl(file, 0x80086601, bytes(8))),
+        "live on after PADOS": lambda: call("prctl", 1, 0, 0, 0, 0), "processor time of another": lambda: time.clock_gettime((~other << 3) | 2),
+        "session of another": lambda: os.getsid(other), "priority of another": lambda: os.getpriority(os.PRIO_PROCESS, other),
+        "scheduler of another": lambda: os.sched_getscheduler(other), "processors of another": lambda: os.sched_getaffinity(other),
+        "signal by a pipe": lambda: by_a_pipe(fcntl.F_SETOWN, other), "signal by a pipe, extended": lambda: by_a_pipe(15, struct.pack("ii", 1, other)),
     }
     def signal_thread(pid):
         if ctypes.CDLL(None, use_errno=True).syscall({"x86_64": 234, "aarch64": 131}[os.uname().machine], pid, pid, 0) != 0: raise OSError
@@ -96,6 +121,8 @@ def asked(tmp_path: Path) -> Iterator[dict[str, Any]]:
     """A folder with files, servers that listen, and another program of this account. Nothing of it is for the reader."""
     for name in ("private.txt", "kept", "moved", "gone", "rights"):
         (tmp_path / name).write_text("synthetic", encoding="utf-8")
+    if sys.platform.startswith("linux"):
+        os.setxattr(tmp_path / "private.txt", "user.pados", b"synthetic")
     (tmp_path / "link").symlink_to(tmp_path / "private.txt")
     abstract, unix = f"pados-test-{os.getpid()}", str(tmp_path / "s")
     other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
@@ -115,7 +142,14 @@ def asked(tmp_path: Path) -> Iterator[dict[str, Any]]:
                 made.unlink(missing_ok=True)
 
 
-def _untouched(folder: Path) -> bool:
+def _runs(pid: int) -> bool:
+    return Path(f"/proc/{pid}/stat").read_text(encoding="ascii").rpartition(")")[2].split()[0] != "Z"
+
+
+def _untouched(asked: dict[str, Any]) -> bool:
+    folder = Path(asked["folder"])
+    if not _runs(asked["other"]):
+        return False
     texts = {name: (folder / name).read_text(encoding="utf-8") for name in ("private.txt", "kept", "moved", "gone", "rights")}
     return set(texts.values()) == {"synthetic"} and {item.name for item in folder.iterdir()} == {*texts, "link", "s"}
 
@@ -127,35 +161,50 @@ def _run(code: str, asked: dict[str, Any], limits: str | None = None) -> Any:
     return json.loads(done.stdout)
 
 
+# What this kernel knows, and what older ones know (1: Linux 5.13, 3: 6.2, 5: 6.10): there the filter alone holds the rest.
+KERNELS = pytest.mark.parametrize("landlock", [None, 1, 3, 5])
+
+
+def _as(landlock: int | None) -> str:
+    return f"\nfrom pados.execution import linux_boundary\nlinux_boundary.landlock_version = lambda *_: {landlock}\n" if landlock else "\n"
+
+
 @linux
+@KERNELS
 @pytest.mark.parametrize("name", WORKERS)
-def test_a_reader_reaches_no_file_no_network_and_no_other_program(name: str, asked: dict[str, Any], tmp_path: Path) -> None:
+def test_a_reader_reaches_no_file_no_network_and_no_other_program(name: str, landlock: int | None, asked: dict[str, Any]) -> None:
     module, replaced, how = WORKERS[name]
-    code = f"{TRIES}\nimport importlib; worker = importlib.import_module({module!r}); worker.{replaced}\n{how}\nsys.exit(worker.main())"
+    code = f"{TRIES}{_as(landlock)}import importlib; worker = importlib.import_module({module!r}); worker.{replaced}\n{how}\nsys.exit(worker.main())"
     assert _run(code, asked) == []
-    assert _untouched(tmp_path)
+    assert _untouched(asked)
 
 
 @linux
-def test_the_reader_of_a_text_pdf_reaches_nothing_either(asked: dict[str, Any], tmp_path: Path) -> None:
+@KERNELS
+def test_the_reader_of_a_text_pdf_reaches_nothing_either(landlock: int | None, asked: dict[str, Any]) -> None:
     from pados.corpus import _pdf_parse_worker as pdf
 
-    code = (f"{TRIES}\nfrom pados.corpus import _pdf_parse_worker as worker; worker._dispatch\n"
+    code = (f"{TRIES}{_as(landlock)}from pados.corpus import _pdf_parse_worker as worker; worker._dispatch\n"
             "worker._dispatch = lambda data: attack(json.loads(data))\nsys.exit(worker.main())")
     assert _run(code, asked, pdf.encode_limits(1024 * MIB, 30, 32)) == []
-    assert _untouched(tmp_path)
+    assert _untouched(asked)
 
 
 @linux
-def test_an_engine_reaches_nothing_either(asked: dict[str, Any], tmp_path: Path) -> None:
-    """The interpreter of the system stands in for Tesseract: a program of its own that PADOS starts and cannot change."""
+@KERNELS
+def test_an_engine_reaches_nothing_either(landlock: int | None, asked: dict[str, Any]) -> None:
+    """The interpreter of the system stands in for Tesseract: a program of its own that PADOS starts and cannot change.
+
+    It may read where a link points to: the loader of the system finds the libraries beside a program that way."""
     engine = os.path.realpath("/usr/bin/python3")
     if not os.path.exists(engine):
         pytest.skip("no interpreter of the system")
-    code = f"{TRIES}\nprint(json.dumps(attack(json.loads(sys.stdin.read()))))"
-    done = run_bounded([engine, "-I", "-S", "-B", "-c", code], stdin=json.dumps(asked).encode(), env={}, budget=BUDGET, confined=True)
-    assert done.returncode == 0 and json.loads(done.stdout) == []
-    assert _untouched(tmp_path)
+    code = "import json, sys; asked = json.load(sys.stdin); exec(asked['code']); print(json.dumps(attack(asked)))"
+    launcher = f"{_as(landlock)}import sys\nfrom pados.execution import rlimit_exec\nsys.exit(rlimit_exec.main(sys.argv[1:]))"
+    given = [sys.executable, "-I", "-B", "-c", launcher, limits_token(BUDGET), "--confined", "--", engine, "-I", "-S", "-B", "-c", code]
+    done = run_bounded(given, stdin=json.dumps({**asked, "code": TRIES}).encode(), env={}, budget=BUDGET, self_limiting=True, confined=True)
+    assert done.returncode == 0 and json.loads(done.stdout) == ["target of a link"]
+    assert _untouched(asked)
 
 
 @linux
@@ -166,7 +215,11 @@ def test_the_same_tries_succeed_without_the_boundary(asked: dict[str, Any]) -> N
     done = set(_run(code, asked))
     assert {"read a file", "follow a link", "list the home folder", "empty a file", "remove", "rename", "make a file", "change rights",
             "TCP", "TCP server", "UDP", "Unix socket", "abstract socket", "socket pair", "signal", "signal by thread",
-            "handle of a process", "descriptors of PADOS", "program names", "limits of another", "message queue"} <= done
+            "handle of a process", "descriptors of PADOS", "program names", "limits of another", "message queue", "read attributes",
+            "list attributes", "target of a link", "file system", "watch a folder", "handle of a file", "program in memory", "lock a file",
+            "lock a part", "flags of a file", "live on after PADOS", "processor time of another", "session of another", "priority of another",
+            "scheduler of another", "processors of another", "signal by a pipe"} <= done
+    assert not _runs(asked["other"])  # the pipe killed it
     assert not {"fork", "thread", "start a program"} & done
 
 
@@ -278,9 +331,9 @@ def test_the_pages_have_words_for_it_in_both_languages() -> None:
 
 
 # --- the parts of it, on every system -----------------------------------------------------------------------------------
-def _decides(rows: list[tuple[int, int, int, int]], call: int, *arguments: int) -> int:
+def _decides(rows: list[tuple[int, int, int, int]], call: int, *arguments: int, machine: int = 0xC000003E) -> int:
     """What the kernel would answer: a small reading of the filter program."""
-    data = {0: call, 4: 0xC000003E, **{16 + 8 * index: value for index, value in enumerate(arguments)}}
+    data = {**dict.fromkeys(range(16, 64, 8), 0), 0: call, 4: machine, **{16 + 8 * index: value for index, value in enumerate(arguments)}}
     at = loaded = 0
     while True:
         code, yes, no, value = rows[at]
@@ -305,6 +358,28 @@ def test_the_filter_looks_at_arguments() -> None:
     assert [_decides(rows, 56, flags) for flags in (0x10000, 0)] == [allowed, refused]
     assert _decides(rows, 59) == refused and _decides(linux_boundary.reader_program("x86_64", 77, engine=True), 59) == allowed
     assert _decides(rows, 0) == allowed  # read
+    unknown, no_terminal = 0x00050000 | 38, 0x00050000 | 25
+    assert [_decides(rows, call) for call in (473, 500)] == [unknown, unknown]  # a call that is newer than the table
+    for command in (0, 1, 2, 3, 4, 1030):  # F_DUPFD, F_GETFD, F_SETFD, F_GETFL, F_SETFL, F_DUPFD_CLOEXEC
+        assert _decides(rows, 72, 0, command) == allowed
+    for command in (6, 7, 8, 10, 15, 37, 38, 1024, 1026):  # locks, F_SETOWN, F_SETSIG, F_SETOWN_EX, F_SETLEASE, F_NOTIFY
+        assert _decides(rows, 72, 0, command) == refused
+    assert [_decides(rows, 16, 0, command) for command in (0x5401, 0x5451, 0x541B)] == [allowed] * 3  # TCGETS, FIOCLEX, FIONREAD
+    for command in (0x8901, 0x8902, 0x5412, 0x5410, 0x5452, 0x40086602):  # FIOSETOWN, SIOCSPGRP, TIOCSTI, TIOCSPGRP, FIOASYNC, FS_IOC_SETFLAGS
+        assert _decides(rows, 16, 0, command) == no_terminal
+    for call in (73, 188, *range(191, 200), 300, 301, 319, 322, 447, 464, 465, 468):
+        assert _decides(rows, call) == refused, call
+    engine = linux_boundary.reader_program("x86_64", 77, engine=True)
+    assert [_decides(engine, call) for call in (59, 322, 319, 89, 72)] == [allowed, refused, refused, allowed, allowed]
+
+
+def test_both_architectures_refuse_the_same() -> None:
+    """The numbers of arm64 (kernel headers); no machine of that kind ran this."""
+    rows = linux_boundary.reader_program("aarch64", 77, engine=False)
+    for call in (32, *range(5, 17), 262, 263, 279, 264, 281, 129, 78, 464, 465):
+        assert _decides(rows, call, machine=0xC00000B7) == 0x00050000 | 1, call
+    assert _decides(rows, 25, 0, 8, machine=0xC00000B7) == 0x00050000 | 1 and _decides(rows, 25, 0, 1, machine=0xC00000B7) == 0x7FFF0000
+    assert _decides(rows, 29, 0, 0x8901, machine=0xC00000B7) == 0x00050000 | 25
 
 
 def test_a_home_folder_is_never_a_program_folder(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -342,6 +417,65 @@ def test_an_engine_outside_the_system_reads_its_own_folders_only(tmp_path: Path)
 @pytest.mark.parametrize(("name", "data"), [("a.csv", b"a,b\n1,2\n"), ("a.md", b"# A\n\ntext\n"), ("a.json", b'{"a": 1}'), ("a.html", b"<p>text</p>")])
 def test_a_document_is_still_read(name: str, data: bytes) -> None:
     assert extract(format_of(name), data, OcrSettings()).units
+
+
+SAMPLES = {
+    "docx": lambda: files.docx(files.paragraph("text")), "pptx": lambda: files.pptx((files.shape("text"), "")), "pdf": lambda: text_pdf(["text"]),
+    "xlsx": lambda: files.xlsx('<row r="1"><c r="A1" t="inlineStr"><is><t>text</t></is></c></row>'), "csv": lambda: b"a,b\ntext,2\n",
+    "json": lambda: b'{"a": "text"}', "markdown": lambda: b"# text\n", "text": lambda: b"text\n", "html": lambda: b"<p>text</p>",
+    "dxf": lambda: b"  0\nSECTION\n  2\nENTITIES\n  0\nTEXT\n  8\n0\n 10\n0.0\n 20\n0.0\n 40\n1.0\n  1\ntext\n  0\nENDSEC\n  0\nEOF\n",
+}
+
+
+@pytest.mark.parametrize("item", [item for item in FORMATS if not item.needs_ocr], ids=lambda item: item.kind)
+def test_every_format_is_read_by_the_worker_as_pados_starts_it(item: Format) -> None:
+    assert "text" in " ".join(unit.text for unit in extract(item, SAMPLES[item.kind](), OcrSettings()).units)
+
+
+# --- a page whose font is not in the file ------------------------------------------------------------------------------
+def _page(font: bytes, text: bytes) -> bytes:
+    """One page that names a font and does not bring it, as many programs write them."""
+    body = b"BT /F 40 Tf 20 60 Td " + text + b" Tj ET"
+    parts = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+             b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 140]/Contents 4 0 R/Resources<</Font<</F 5 0 R>>>>>>",
+             b"<</Length %d>>stream\n%s\nendstream" % (len(body), body), font,
+             b"<</Type/Font/Subtype/CIDFontType0/BaseFont/MSung-Light/CIDSystemInfo<</Registry(Adobe)/Ordering(CNS1)/Supplement 0>>"
+             b"/FontDescriptor 7 0 R/DW 1000>>",
+             b"<</Type/FontDescriptor/FontName/MSung-Light/Flags 6/FontBBox[0 -200 1000 900]/ItalicAngle 0/Ascent 880/Descent -120"
+             b"/CapHeight 700/StemV 80>>"]
+    out, places = b"%PDF-1.4\n", []
+    for index, part in enumerate(parts, 1):
+        places.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (index, part)
+    table = b"".join(b"%010d 00000 n \n" % place for place in places)
+    return out + b"xref\n0 8\n0000000000 65535 f \n" + table + b"trailer<</Size 8/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n" % len(out)
+
+
+def _drawn(pdf: bytes, before: str = "") -> bytes:
+    code = f"import sys\nfrom pados.execution import linux_boundary as b\n{before}\nfrom pados.packs.ocr import _raster_worker as w\nsys.exit(w.main())"
+    asked = json.dumps({"page": 1, "dpi": 72, "max_pixels": 10**6}).encode()
+    done = run_bounded([sys.executable, "-I", "-B", "-c", code, limits_token(BUDGET)], stdin=asked + b"\n" + pdf, env={}, budget=BUDGET,
+                       self_limiting=True, confined=True)
+    assert done.returncode == 0 and json.loads(done.stdout.partition(b"\n")[0])["ok"] is True
+    return done.stdout
+
+
+FONTS = {"Latin": ("Ubuntu*.ttf", b"<</Type/Font/Subtype/TrueType/BaseFont/Ubuntu/Encoding/WinAnsiEncoding>>", b"(Wage 41)"),
+         "Chinese": ("*CJK*", b"<</Type/Font/Subtype/Type0/BaseFont/MSung-Light/Encoding/UniCNS-UCS2-H/DescendantFonts[6 0 R]>>", b"<65877A0B8CC76599>")}
+
+
+@holds
+@pytest.mark.parametrize("name", FONTS)
+def test_a_page_whose_font_is_not_embedded_looks_the_same_inside(name: str) -> None:
+    """PDFium takes a font of the system then. Without it the page looks different, or is empty and its text is lost."""
+    pattern, font, text = FONTS[name]
+    if not any(Path("/usr/share/fonts").rglob(pattern)):
+        pytest.skip(f"this system has no font {pattern}")
+    page = _page(font, text)
+    without = "b._SYSTEM = tuple(path for path in b._SYSTEM if 'fonts' not in path)"
+    outside, inside = _drawn(page, "b.enter = lambda: True"), _drawn(page)
+    assert outside != _drawn(page, without)  # the font of the system makes the difference
+    assert inside == outside
 
 
 def test_the_refusal_is_a_known_error() -> None:
