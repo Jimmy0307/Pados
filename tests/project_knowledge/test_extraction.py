@@ -20,6 +20,7 @@ from pados.project_knowledge.parsers import PARSERS
 from pados.project_knowledge.service import KnowledgeService
 from pados.project_knowledge.tools import PageText
 from pados.work_kinds.writing import warning_notes
+from tests.elevated import refused_because_elevated
 from tests.project_knowledge.files import docx, paragraph
 from tests.unit.test_p2_11_pdf_isolation import text_pdf
 
@@ -126,11 +127,17 @@ def test_a_scan_ends_before_the_next_page_when_it_is_cancelled(scan: tuple[_Page
     assert scan[0].read == [1]
 
 
+def _refused(data: bytes) -> bool:
+    return refused_because_elevated(lambda: extract(format_of("a.pdf"), data, NO_OCR))
+
+
 def _reads(monkeypatch: pytest.MonkeyPatch, reader: _Pages, *pages: PageText) -> None:
     monkeypatch.setattr(reader, "pdf_pages", lambda *_args: pages)
 
 
 def test_a_scan_names_its_pages_without_text(scan: tuple[_Pages, bytes], monkeypatch: pytest.MonkeyPatch) -> None:
+    if _refused(scan[1]):
+        return
     _reads(monkeypatch, scan[0], PageText(1, "text"), PageText(2, " \n", fonts_missing=True), PageText(3, ""))
     read = extract(format_of("a.pdf"), scan[1], NO_OCR)
     assert read.warnings == ("TEXT_FROM_OCR", "NO_TEXT_ON_PAGES:2:2-3", "PAGE_FONTS_MISSING:1:2")
@@ -138,18 +145,24 @@ def test_a_scan_names_its_pages_without_text(scan: tuple[_Pages, bytes], monkeyp
 
 
 def test_a_page_with_text_is_not_said_to_lack_its_font(scan: tuple[_Pages, bytes], monkeypatch: pytest.MonkeyPatch) -> None:
+    if _refused(scan[1]):
+        return
     _reads(monkeypatch, scan[0], *(PageText(page, "text", fonts_missing=True) for page in (1, 2, 3)))
     assert extract(format_of("a.pdf"), scan[1], NO_OCR).warnings == ("TEXT_FROM_OCR",)
 
 
 @pytest.mark.parametrize(("fonts_missing", "code"), [(False, "KNOWLEDGE_PAGES_EMPTY"), (True, "KNOWLEDGE_PAGE_FONTS_MISSING")])
 def test_a_scan_without_any_text_is_no_success(scan: tuple[_Pages, bytes], monkeypatch: pytest.MonkeyPatch, fonts_missing: bool, code: str) -> None:
+    if _refused(scan[1]):
+        return
     _reads(monkeypatch, scan[0], PageText(1, ""), PageText(2, " ", fonts_missing=fonts_missing), PageText(3, ""))
     with pytest.raises(KnowledgeError, match=f"^{code}"):
         extract(format_of("a.pdf"), scan[1], NO_OCR)
 
 
 def test_a_pdf_with_a_text_layer_names_its_pages_without_text() -> None:
+    if _refused(text_pdf(["one", ""])):
+        return
     read = extract(format_of("a.pdf"), text_pdf(["one", "", "three", "", ""]), NO_OCR)
     assert read.warnings == ("NO_TEXT_ON_PAGES:3:2,4-5",)
     assert extract(format_of("a.pdf"), text_pdf(["one", "two"]), NO_OCR).warnings == ()

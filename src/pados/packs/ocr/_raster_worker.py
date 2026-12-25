@@ -6,13 +6,13 @@ the resource limits named by the ``<limits>`` token (address space, CPU, no file
 ``RLIMIT_NPROC = 0``: no process and no thread) and refuses to run without them. stdin carries one JSON header line
 ``{"page": <1-based>, "dpi": <int>, "max_pixels": <int>}`` followed by the PDF bytes; stdout carries exactly one
 reply line ``{"ok": true, "width": w, "height": h}`` followed by the 8-bit grayscale PNG bytes, or
-``{"ok": false, "code": <closed>}``. PDFium (``pypdfium2``, BSD-3-Clause / Apache-2.0 with bundled
+``{"ok": false, "code": <closed>}``. With ``"fonts": true`` nothing is drawn and the reply is
+``{"ok": true, "fonts_missing": <bool>}``. PDFium (``pypdfium2``, BSD-3-Clause / Apache-2.0 with bundled
 permissive dependencies) renders; the PNG is encoded with the standard library (no Pillow). Nothing is logged and
 no exception text leaves the process.
 """
 from __future__ import annotations
 
-import itertools
 import json
 import struct
 import sys
@@ -23,7 +23,7 @@ from typing import Any
 from pados.execution.rlimit_exec import EXIT_LIMITS_REFUSED, enter_contained
 
 MAX_HEADER = 1024
-MAX_TEXTS = 5000  # looked at for their font
+MAX_SIGNS = 20_000  # of a page, looked at for their font
 STAND_INS = frozenset({"Chrome Sans MM", "Chrome Serif MM"})  # the fonts of PDFium for a name that it found nowhere
 UNSEEN = (3, 7)  # text render modes: invisible, clipping only
 CODES = ("RASTER_ENGINE_NOT_INSTALLED", "RASTER_PDF_UNREADABLE", "RASTER_PAGE_OUT_OF_RANGE", "RASTER_TOO_LARGE",
@@ -46,17 +46,22 @@ def _fail(code: str) -> int:
     return 0
 
 
-def _fonts_missing(raw: Any, page: Any) -> bool:
+def _fonts_missing(pdfium: Any, page: Any) -> bool:
     """The page has visible text in a font that is not in the file, and PDFium found none on this computer either: it says so by
-    the name of the stand-in that it brings. A blank in such a font, as many programs write it on empty pages, does not count."""
-    for item in itertools.islice(page.get_objects(filter=[raw.FPDF_PAGEOBJ_TEXT], textpage=page.get_textpage()), MAX_TEXTS):
-        try:
-            font = item.get_font()
-            if (not font.is_embedded and font.get_family_name() in STAND_INS and raw.FPDFTextObj_GetTextRenderMode(item) not in UNSEEN
-                    and any(sign.isprintable() and not sign.isspace() for sign in item.extract())):
-                return True
-        except Exception:  # noqa: BLE001,S112 - this text says nothing about its font
+    the name of the stand-in that it brings. A blank in such a font, as many programs write it on empty pages, does not count.
+
+    One pass over the first signs. To ask a text for its signs would search all signs of the page each time."""
+    raw, text = pdfium.raw, page.get_textpage()
+    for index in range(min(text.count_chars(), MAX_SIGNS)):
+        sign = chr(raw.FPDFText_GetUnicode(text, index))
+        if not sign.isprintable() or sign.isspace():
             continue
+        item = raw.FPDFText_GetTextObject(text, index)
+        if not item or raw.FPDFTextObj_GetTextRenderMode(item) in UNSEEN:
+            continue
+        font = pdfium.PdfFont(raw.FPDFTextObj_GetFont(item), item, needs_free=False)
+        if not font.is_embedded and font.get_family_name() in STAND_INS:
+            return True
     return False
 
 
@@ -80,6 +85,10 @@ def _render(stream: bytes) -> int:
     if page > len(document):
         return _fail("RASTER_PAGE_OUT_OF_RANGE")
     target = document[page - 1]
+    if request.get("fonts") is True:
+        sys.stdout.buffer.write(json.dumps({"ok": True, "fonts_missing": _fonts_missing(pdfium, target)}).encode("ascii") + b"\n")
+        sys.stdout.buffer.flush()
+        return 0
     width_pt, height_pt = target.get_size()
     scale = dpi / 72.0
     if width_pt * scale * height_pt * scale > max_pixels:
@@ -92,11 +101,7 @@ def _render(stream: bytes) -> int:
         image = png_gray(width, height, rows)
     except Exception:  # noqa: BLE001 - closed code
         return _fail("RASTER_FAILED")
-    try:
-        missing = _fonts_missing(pdfium.raw, target)
-    except Exception:  # noqa: BLE001 - the picture is there; only the likely reason for an empty one is not known
-        missing = False
-    sys.stdout.buffer.write(json.dumps({"ok": True, "width": width, "height": height, "fonts_missing": missing}).encode("ascii") + b"\n")
+    sys.stdout.buffer.write(json.dumps({"ok": True, "width": width, "height": height}).encode("ascii") + b"\n")
     sys.stdout.buffer.write(image)
     sys.stdout.buffer.flush()
     return 0

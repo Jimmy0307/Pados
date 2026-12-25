@@ -34,32 +34,27 @@ from pados.packs.ocr.normalize import EnginePage, EngineResult
 
 RASTER_WORKER_MODULE = "pados.packs.ocr._raster_worker"
 RASTER_BUDGET = dataclasses.replace(PDF_PARSE_BUDGET, wall_seconds=60.0, cpu_seconds=30)
+FONTS_BUDGET = dataclasses.replace(PDF_PARSE_BUDGET, wall_seconds=20.0, cpu_seconds=10)
 DEFAULT_DPI = 300
 MAX_PIXELS = 40_000_000  # ~A4 at 600 dpi; the worker refuses larger pages before rendering
 _NOT_THE_PAGE = {RunFailure.ISOLATION_UNAVAILABLE: OCR_ISOLATION_UNAVAILABLE, RunFailure.DISK_FULL: OCR_DISK_FULL}
 _PNG = b"\x89PNG\r\n\x1a\n"
 
 
-def render_page_png(pdf: bytes, page: int, *, dpi: int = DEFAULT_DPI, max_pixels: int = MAX_PIXELS,
-                    budget: ProcessBudget = RASTER_BUDGET,
-                    fonts_missing: Callable[[int], None] = lambda _page: None) -> tuple[int, int, bytes]:
-    """(width, height, PNG bytes) of one page, rendered in the isolated child; closed codes otherwise.
-
-    ``fonts_missing`` is called with the page when it has text in a font that is neither in the file nor among those that the
-    child can use. PDFium then draws another font, or nothing at all."""
+def _ask(pdf: bytes, request: dict[str, object], budget: ProcessBudget) -> tuple[dict[str, object], bytes]:
+    """The reply of the isolated child, and what follows it; closed codes otherwise."""
     unavailable = isolation_unavailable_reason()
     if unavailable is not None:
         raise CapabilityAdapterError(unavailable)
-    header = json.dumps({"page": page, "dpi": dpi, "max_pixels": max_pixels}).encode("ascii")
     try:
         run = run_bounded([sys.executable, "-I", "-B", "-m", RASTER_WORKER_MODULE, limits_token(budget)],
-                          stdin=header + b"\n" + pdf, env=minimal_environment(), budget=budget, self_limiting=True,
-                          confined=True)
+                          stdin=json.dumps(request).encode("ascii") + b"\n" + pdf, env=minimal_environment(), budget=budget,
+                          self_limiting=True, confined=True)
     except BoundedRunError as exc:
         raise CapabilityAdapterError(_NOT_THE_PAGE.get(exc.reason, "RASTER_FAILED")) from None
     if run.returncode != 0:
         raise CapabilityAdapterError("RASTER_FAILED")
-    line, _, image = run.stdout.partition(b"\n")
+    line, _, rest = run.stdout.partition(b"\n")
     try:
         reply = json.loads(line)
     except (ValueError, RecursionError):
@@ -69,27 +64,41 @@ def render_page_png(pdf: bytes, page: int, *, dpi: int = DEFAULT_DPI, max_pixels
     if reply.get("ok") is not True:
         code = reply.get("code")
         raise CapabilityAdapterError(code if isinstance(code, str) and code in RASTER_CODES else "RASTER_FAILED")
+    return reply, rest
+
+
+def render_page_png(pdf: bytes, page: int, *, dpi: int = DEFAULT_DPI, max_pixels: int = MAX_PIXELS,
+                    budget: ProcessBudget = RASTER_BUDGET) -> tuple[int, int, bytes]:
+    """(width, height, PNG bytes) of one page, rendered in the isolated child; closed codes otherwise."""
+    reply, image = _ask(pdf, {"page": page, "dpi": dpi, "max_pixels": max_pixels}, budget)
     width, height = reply.get("width"), reply.get("height")
     if not (isinstance(width, int) and isinstance(height, int) and width > 0 and height > 0
             and image.startswith(_PNG)):
         raise CapabilityAdapterError("RASTER_FAILED")
-    if reply.get("fonts_missing") is True:
-        fonts_missing(page)
     return width, height, image
+
+
+def page_fonts_missing(pdf: bytes, page: int) -> bool:
+    """The page has text in a font that is neither in the file nor among those that the child can use. PDFium then draws another
+    font, or nothing at all. A child of its own looks, so that this can never cost the picture; when it fails, the answer is no."""
+    try:
+        return _ask(pdf, {"page": page, "dpi": DEFAULT_DPI, "max_pixels": MAX_PIXELS, "fonts": True}, FONTS_BUDGET)[0].get("fonts_missing") is True
+    except CapabilityAdapterError:
+        return False
 
 
 def ocr_pdf_pages(pdf: bytes, pages: Sequence[int], config: TesseractConfig, *,
                   languages: Sequence[str] = ("eng",), dpi: int = DEFAULT_DPI,
                   before_page: Callable[[int], None] = lambda _page: None,
-                  fonts_missing: Callable[[int], None] = lambda _page: None) -> EngineResult:
+                  fonts_missing: Callable[[int], None] | None = None) -> EngineResult:
     """Rasterize and recognize each page; one engine-result page per input page (closed codes on failure).
 
     ``before_page`` ends the work by raising: the caller's own limit for the document, or a cancellation.
-    ``fonts_missing``: see ``render_page_png``."""
+    ``fonts_missing`` is called with a page that gave no text and of which ``page_fonts_missing`` is true."""
     results: list[EnginePage] = []
     for page in pages:
         before_page(page)
-        _, _, image = render_page_png(pdf, page, dpi=dpi, fonts_missing=fonts_missing)
+        _, _, image = render_page_png(pdf, page, dpi=dpi)
         try:
             run = run_tesseract(config, languages, image)
         except BoundedRunError as exc:
@@ -98,4 +107,6 @@ def ocr_pdf_pages(pdf: bytes, pages: Sequence[int], config: TesseractConfig, *,
             raise CapabilityAdapterError("ENGINE_FAILED")
         recognized = parse_tesseract_tsv(run.stdout.decode("utf-8", errors="replace"), page_number=page)
         results.extend(recognized.pages)
+        if fonts_missing and not any(line.text.strip() for item in recognized.pages for line in item.lines) and page_fonts_missing(pdf, page):
+            fonts_missing(page)
     return EngineResult(pages=tuple(results))
