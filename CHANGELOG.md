@@ -139,8 +139,11 @@ Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
   no data was touched. PADOS now waits up to 30 seconds, puts the earlier copy back when the new one cannot come, and says `RUNTIME_IN_USE`. A copy that is
   missing, because PADOS was ended in that moment, is made again. `pados doctor` names earlier copies that you may delete by hand.
 - **Fixed:** the setup program refused at once when another program read one of its new files, and told people to check the disk and the
-  SHA-256; an ordinary start called such a file damaged. Nothing was changed, and a second try worked. A start now waits up to 10
+  SHA-256; an ordinary start called such a file damaged. Nothing was changed, and a second try worked. A start now waits about 20
   seconds and the setup up to 30, also for a file of the version before, and then they say that the file is in use (`FILE_IN_USE`).
+- **Fixed:** when the setup could neither finish the change of the program folder nor take it back, because files on both sides were in use,
+  its log named `cli.old` and similar folders as leftovers that may be deleted. At that moment they are the version before, which the next start puts back.
+  They are not named any more, and the setup says that the change is not finished.
 - The Windows package now has `msvcp140.dll`, which one Python module and the optional search engine need. The build refuses a package that
   needs a DLL that not every Windows 10 and 11 has. Report: `docs/audits/P0_WINDOWS_RUNTIME_IMAGE_2026-12-24.md`.
 - Backups also hold the settings of MCP servers, MCP clients and skills. Tokens are not in them, only their digests.

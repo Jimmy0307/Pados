@@ -10,7 +10,7 @@ const { test } = require('node:test');
 const { PadosError, answerFor } = require('../lib/errors');
 const { copyTree } = require('../lib/files');
 const { makeRuntime, temporary } = require('./helpers');
-const { installRuntime, runtimeAt } = require('../lib/runtime');
+const { installRuntime, readManifest, runtimeAt } = require('../lib/runtime');
 const { damagedFile, sound } = require('../lib/runtime-check');
 const { cliPackage, runtimePackageFor } = require('../lib/platform');
 
@@ -216,6 +216,59 @@ test('another command made the copy during the wait: it is used, and not moved a
   });
   installRuntime(home, runtimePackage, version, { repair: true });
   assert.equal(fs.readFileSync(path.join(dir, '.installed'), 'utf8'), 'by the other');
+  assert.deepEqual(besides(dir).filter((name) => name.includes('.partial-')), [], 'the copy of this command is not needed any more');
+});
+
+test('another command finishes while this one waits: it stops waiting soon', windows, (t) => {
+  const { home, runtimePackage, version, dir } = installed(t);
+  fs.truncateSync(path.join(dir, 'python', 'python312.dll'), 5);
+  const waited = hold(t, (from) => from === dir || from.includes('.partial-'));
+  const waiting = Atomics.wait;
+  t.mock.method(Atomics, 'wait', (...all) => {
+    if (waited() === 5000) { // the other one was allowed to do it
+      fs.writeFileSync(path.join(dir, '.installed'), 'by the other');
+      fs.copyFileSync(path.join(runtimePackage.runtimeDir, 'python', 'python312.dll'), path.join(dir, 'python', 'python312.dll'));
+    }
+    return waiting(...all);
+  });
+  installRuntime(home, runtimePackage, version, { repair: true });
+  assert.equal(fs.readFileSync(path.join(dir, '.installed'), 'utf8'), 'by the other');
+  assert.ok(waited() < 10000, `it waited ${waited()} ms`);
+  assert.deepEqual(besides(dir), []);
+});
+
+test('an earlier copy of another build with the same version does not come back when the package is known', windows, (t) => {
+  const { home, version, dir } = installed(t);
+  fs.renameSync(dir, `${dir}.replaced-1`);
+  const { manifest } = makeRuntime(home, { version, library: 'a newer build' });
+  quiet(t);
+  runtimeAt(dir, version);
+  assert.equal(readManifest(dir).files.digest, manifest.files.digest);
+  assert.deepEqual(besides(dir), [`${version}.replaced-1`]);
+});
+
+test('a reader that shares nothing while the copy is made or compared is a file in use, not a full disk', windows, (t) => {
+  for (const [name, wanted] of [['copyFileSync', 'python312.dll'], ['readFileSync', '.partial-']]) {
+    const { version, dir } = installed(t);
+    fs.truncateSync(path.join(dir, 'python', 'python312.dll'), 5);
+    const real = fs[name];
+    const mocked = t.mock.method(fs, name, (file, ...rest) => {
+      if (String(file).includes(wanted) && !(name === 'readFileSync' && String(file).endsWith('.json'))) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+      return real(file, ...rest);
+    });
+    assert.throws(() => runtimeAt(dir, version), { code: 'RUNTIME_IN_USE' }, name);
+    mocked.mock.restore();
+    const full = t.mock.method(fs, 'copyFileSync', () => { throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }); });
+    assert.throws(() => runtimeAt(dir, version), { code: 'RUNTIME_DAMAGED' }, 'a full disk');
+    full.mock.restore();
+  }
+});
+
+test('the reason also names missing rights, for then no further start helps', windows, (t) => {
+  const copy = damagedCopy(t);
+  hold(t, (from) => from === copy.dir);
+  assert.throws(() => repair(copy), (error) => /may change the folder/.test(error.action) && error.message.includes(copy.dir)
+    && !/that is enough/.test(error.action));
 });
 
 test('for real: three commands at the same moment repair one copy while another program holds it', windows, async (t) => {

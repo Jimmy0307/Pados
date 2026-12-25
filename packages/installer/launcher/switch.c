@@ -20,6 +20,7 @@
 #define TRIES 20
 #define PAUSE 500
 int tries = TRIES;
+BOOL in_use;
 #ifndef STEP
 #define STEP() ((void)0) /* a test puts a kill here */
 #endif
@@ -54,6 +55,7 @@ static BOOL rename_soon(const wchar_t *from, const wchar_t *to, DWORD more) {
             return TRUE;
         }
     }
+    in_use |= GetLastError() == ERROR_ACCESS_DENIED || GetLastError() == ERROR_SHARING_VIOLATION; /* a folder with an open file: the first */
     return FALSE;
 }
 
@@ -254,6 +256,7 @@ static BOOL whole(Switch *work) {
         static Finding found;
         found = check_program(work->root, FALSE);
         if (found.problem == SOUND) return TRUE;
+        in_use |= found.problem == FILE_BUSY;
         if (found.problem != FILE_FOREIGN || !rename_stray(work->root, found.file)) return stuck(work, found.file);
     }
     return FALSE;
@@ -276,5 +279,8 @@ Switched make_switch(const wchar_t *root, const wchar_t *folder, wchar_t *name) 
     STEP();
     for (int i = 0; i < work.count && good; i++) good = bring_in(&work, &work.items[i]);
     if (good && whole(&work)) return SWITCHED;
-    return undo_switch(root, back) ? NOT_SWITCHED : HALF_SWITCHED;
+    BOOL because = in_use; /* not of a failure on the way back */
+    Switched result = undo_switch(root, back) ? NOT_SWITCHED : HALF_SWITCHED;
+    in_use = because;
+    return result;
 }

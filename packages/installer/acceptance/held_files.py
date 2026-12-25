@@ -17,7 +17,7 @@ import os
 import time
 from collections.abc import Callable, Sequence
 from ctypes import wintypes
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, TypeVar
 
 import psutil
@@ -69,6 +69,16 @@ def about(number: int) -> dict[str, Any]:
     return known
 
 
+def shown(holder: dict[str, Any], marker: str) -> dict[str, Any]:
+    """For the evidence, which others read: the path within Windows or within the installation, else only the name of the file."""
+    if "path" not in holder:
+        return holder
+    path = PureWindowsPath(str(holder["path"]))
+    inside = next((number for number, part in enumerate(path.parts) if part.casefold().startswith(marker.casefold())), len(path.parts) - 1)
+    of_windows = path.is_relative_to(PureWindowsPath(os.environ.get("SystemRoot", r"C:\Windows")))
+    return {**holder, "path": str(path if of_windows else PureWindowsPath(*path.parts[inside:]))}
+
+
 def _services(number: int) -> list[str]:
     names = []
     for service in getattr(psutil, "win_service_iter", tuple)():
@@ -105,7 +115,7 @@ def _judge(run: Any, path: Path, note: dict[str, Any]) -> str:
     alive = _own_right_now(run) or run.guard.own_seen_within(_BEFORE)
     now, awaited = time.monotonic(), dict(run.guard.awaited)
     found = holders(path)
-    note["holders"] += [holder for holder in found if holder not in note["holders"]]
+    note["holders"] += [one for holder in found if (one := shown(holder, run.app_id)) not in note["holders"]]
     if any(is_ours(holder, run.app_id) for holder in found):
         return "a program of the installation has it open"
     if found and all(_has_name(holder) for holder in found):
@@ -145,6 +155,6 @@ def change(run: Any, path: Path, action: Callable[[Path], Answer], *, seconds: f
 
 def scene(marker: str, files: Sequence[Path]) -> dict[str, Any]:
     """For the evidence of a failure, before the installation is removed: our programs that still run, and who has which file open."""
-    ours = [about(process.pid) for process, _, path in running() if marker.casefold() in path.casefold()]
-    return {"programs_of_the_installation": ours, "open_files": {path.name: found for path in files if (found := holders(path))},
+    ours = [shown(about(process.pid), marker) for process, _, path in running() if marker.casefold() in path.casefold()]
+    return {"programs_of_the_installation": ours, "open_files": {path.name: [shown(one, marker) for one in found] for path in files if (found := holders(path))},
             "missing_files": [path.name for path in files if not path.exists()]}

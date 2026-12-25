@@ -9,32 +9,51 @@ const path = require('node:path');
 const { PadosError } = require('./errors');
 const { TRANSIENT, replaceFolder } = require('./replace');
 
-const WHAT = 'Another program has files of PADOS open, so PADOS could not renew its program files.';
+const WHAT = 'PADOS could not renew its program files, because another program has some of them open.';
 
-// `isWhole(folder)`: it is a complete copy of the wanted version.
+// Windows gives the same answer for a file in use and for missing rights.
+const isHeld = (error) => process.platform === 'win32' && TRANSIENT.has(error.code);
+
+function inUse(place, aside) {
+  const now = aside ? `The earlier copy is now in ${aside}; the next start uses it or makes a new one.` : 'Nothing was changed.';
+  return new PadosError('RUNTIME_IN_USE', {
+    cause: `${WHAT} ${now} Your data is not affected. Folder: ${place}`, details: { dir: place, ...(aside ? { earlier_copy: aside } : {}) } });
+}
+
+// `isWhole(folder)`: it is a complete copy of the wanted version. FALSE: such a copy was there or came from another command, and the
+// staging folder is not needed.
 function bringIn(staging, place, isWhole) {
-  if (isWhole(place)) return;
+  if (isWhole(place)) return false;
   const aside = `${place}.replaced-${Date.now()}-${process.pid}`;
+  const before = markOf(place);
+  const arrived = () => ![null, before].includes(markOf(place)) && isWhole(place); // the mark first: comparing every file takes seconds
   let moved = false;
   try {
-    moved = moveAside(place, aside);
-    replaceFolder(staging, place);
+    const free = moveAside(place, aside, arrived);
+    if (free === null) return false;
+    moved = free;
+    return replaceFolder(staging, place, arrived);
   } catch (error) {
-    if (isWhole(place)) return;
+    if (isWhole(place)) return false;
     const back = !moved || putBack(aside, place);
-    if (process.platform !== 'win32' || !TRANSIENT.has(error.code)) throw error;
-    if (back) throw new PadosError('RUNTIME_IN_USE', { details: { dir: place } });
-    throw new PadosError('RUNTIME_IN_USE', {
-      cause: `${WHAT} Your data is not affected. The earlier copy is now in ${aside}; the next start uses it or makes a new one.`,
-      details: { dir: place, earlier_copy: aside } });
+    if (!isHeld(error)) throw error;
+    throw inUse(place, back ? null : aside);
   }
 }
 
-// An incomplete or different copy is never deleted, only moved aside for inspection. FALSE: nothing is there.
-function moveAside(place, aside) {
+// Each copy has its own: the time at which it was made.
+function markOf(place) {
   try {
-    replaceFolder(place, aside);
-    return true;
+    return fs.readFileSync(path.join(place, '.installed'), 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+// An incomplete or different copy is never deleted, only moved aside for inspection. FALSE: nothing was there; null: `arrived`.
+function moveAside(place, aside, arrived) {
+  try {
+    return replaceFolder(place, aside, arrived) || null;
   } catch (error) {
     if (error.code === 'ENOENT') return false; // or another command was faster
     throw error;
@@ -66,4 +85,4 @@ function takeBack(place, isWhole, { anyCopy = false } = {}) {
   return Boolean(chosen) && (putBack(chosen, place) || fs.existsSync(place));
 }
 
-module.exports = { bringIn, takeBack };
+module.exports = { bringIn, inUse, isHeld, takeBack };

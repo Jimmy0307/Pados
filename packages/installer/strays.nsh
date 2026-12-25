@@ -50,6 +50,9 @@ FunctionEnd
 !macro LookForLeftovers UN
 Function ${UN}LookForLeftovers
   StrCpy $Leftovers ""
+  ${If} ${FileExists} "$INSTDIR\setup.pending"  ; then cli.old and the others are the version before, which comes back from there
+    Return
+  ${EndIf}
   FindFirst $R1 $R2 "$INSTDIR\*.*"
   ${DoWhile} $R2 != ""
     StrCpy $R3 $R2 4

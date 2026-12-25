@@ -12,7 +12,7 @@ const { PadosError } = require('./errors');
 const { copyTree, removeTree } = require('./files');
 const { layout } = require('./home');
 const { CLI_ROOT, resolveRuntimePackage } = require('./platform');
-const { bringIn, takeBack } = require('./exchange');
+const { bringIn, inUse, isHeld, takeBack } = require('./exchange');
 const { replaceFile } = require('./replace');
 const { damagedFile, sound } = require('./runtime-check');
 
@@ -106,9 +106,7 @@ function installRuntime(home, runtimePackage, directory = runtimePackage.version
   refuseLongPaths(finalDir, runtimePackage.runtimeDir);
   const staging = `${finalDir}.partial-${process.pid}`;
   removeHalfCopies(finalDir);
-  removeTree(staging);
-  copyTree(runtimePackage.runtimeDir, staging);
-  const actual = treeDigest(staging);
+  const actual = copyAndCompare(runtimePackage.runtimeDir, staging, finalDir);
   if (actual.digest !== manifest.files.digest || actual.count !== manifest.files.count) {
     removeTree(staging);
     throw new PadosError('RUNTIME_PACKAGE_INVALID', {
@@ -118,9 +116,27 @@ function installRuntime(home, runtimePackage, directory = runtimePackage.version
   }
   if (process.platform !== 'win32') fs.chmodSync(path.join(staging, ...manifest.python_executable.split('/')), 0o755);
   fs.writeFileSync(path.join(staging, '.installed'), `${new Date().toISOString()}\n`);
-  bringIn(staging, finalDir, (dir) => isWhole(dir, manifest.files.digest));
+  if (!bringIn(staging, finalDir, (dir) => isWhole(dir, manifest.files.digest))) discard(staging);
   sound.add(finalDir);
   return { dir: finalDir, installed: true };
+}
+
+// Whoever reads a file without sharing it with anybody stops both steps.
+function copyAndCompare(from, staging, finalDir) {
+  try {
+    removeTree(staging);
+    copyTree(from, staging);
+    return treeDigest(staging);
+  } catch (error) {
+    throw isHeld(error) ? inUse(finalDir) : error;
+  }
+}
+
+// The unfinished copy of this very command.
+function discard(staging) {
+  try {
+    removeTree(staging);
+  } catch { /* held by another program: the next start tries it again, and `pados doctor` names it */ }
 }
 
 // Complete, of the build with this digest, and not damaged since.
@@ -167,8 +183,7 @@ function refuseLongPaths(finalDir, runtimeDir, platform = process.platform) {
 function ensureSound(dir) {
   if (sound.has(dir)) return;
   // PADOS was ended, or could not go back, while it exchanged the copy (exchange.js).
-  const missing = !fs.existsSync(dir) && !takeBack(dir, isWhole);
-  if (missing && !sameVersion(dir) && !takeBack(dir, isWhole, { anyCopy: true })) return;
+  if (!fs.existsSync(dir) && !bringBack(dir)) return;
   const damage = !fs.existsSync(dir) ? { file: path.basename(dir), reason: 'the folder is missing' } : damagedFile(dir, readManifestOrNull(dir));
   if (!damage) {
     sound.add(dir);
@@ -186,6 +201,14 @@ function ensureSound(dir) {
     throw refusal; // the disk is full
   }
   process.stderr.write(`PADOS repaired its program files (${damage.file}: ${damage.reason}).\n`);
+}
+
+// FALSE: there is neither an earlier copy nor a package that a new one could be made from. A known package decides which build it is.
+function bringBack(dir) {
+  const runtimePackage = sameVersion(dir);
+  if (!runtimePackage) return takeBack(dir, (copy) => isWhole(copy), { anyCopy: true });
+  takeBack(dir, (copy) => isWhole(copy, runtimePackage.manifest.files.digest));
+  return true;
 }
 
 function readManifestOrNull(dir) {

@@ -18,6 +18,10 @@ static const Said SAY_IN_USE = {
     L"PADOS did not start, because another program is using one of its files.\n\nFile: %1\n\nWait a minute and choose PADOS again. If it happens "
     L"again, restart the computer. Your data is not affected.",
     L"PADOS 沒有啟動，因為其他程式正在使用它的檔案。\n\n檔案：%1\n\n請稍候一分鐘，再次選擇 PADOS。如果仍然發生，請重新啟動電腦。您的資料沒有受到影響。"};
+static const Said SAY_IN_USE_STATUS = {
+    L"PADOS cannot say now whether it runs, because another program is using one of its files.\n\nFile: %1\n\nWait a minute and try again. If it "
+    L"happens again, restart the computer. Your data is not affected.",
+    L"目前無法確認 PADOS 是否正在執行，因為其他程式正在使用它的檔案。\n\n檔案：%1\n\n請稍候一分鐘再試一次。如果仍然發生，請重新啟動電腦。您的資料沒有受到影響。"};
 static const Said SAY_IN_USE_STOPPED = {
     L"PADOS is stopped now. Another program is using one of its files.\n\nFile: %1\n\nWait a minute before you start PADOS again. If it does "
     L"not start then, restart the computer. Your data is not affected.",

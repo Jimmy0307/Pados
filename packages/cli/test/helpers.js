@@ -40,14 +40,15 @@ function runCli(args, env = {}) {
 // A runtime package whose manifest names every file.
 const FILES = { 'python/python.exe': 'program', 'python/python312.dll': 'library '.repeat(400), 'app/src/pados/config.py': 'X = 1\n' };
 
-function makeRuntime(root, { each = true, version = '9.9.9' } = {}) {
+function makeRuntime(root, { each = true, version = '9.9.9', library = FILES['python/python312.dll'] } = {}) {
+  const contents = { ...FILES, 'python/python312.dll': library };
   const runtimeDir = path.join(root, 'package', 'runtime');
-  for (const [name, content] of Object.entries(FILES)) {
+  for (const [name, content] of Object.entries(contents)) {
     fs.mkdirSync(path.dirname(path.join(runtimeDir, name)), { recursive: true });
     fs.writeFileSync(path.join(runtimeDir, name), content);
   }
-  const digest = (name) => crypto.createHash('sha256').update(FILES[name]).digest('hex');
-  const files = { ...treeDigest(runtimeDir), ...(each ? { each: Object.fromEntries(Object.keys(FILES).sort().map((name) => [name, [FILES[name].length, digest(name)]])) } : {}) };
+  const digest = (name) => crypto.createHash('sha256').update(contents[name]).digest('hex');
+  const files = { ...treeDigest(runtimeDir), ...(each ? { each: Object.fromEntries(Object.keys(contents).sort().map((name) => [name, [contents[name].length, digest(name)]])) } : {}) };
   const manifest = { package_version: version, platform: `${process.platform}-${process.arch}`, python_executable: 'python/python.exe', files };
   fs.writeFileSync(path.join(runtimeDir, 'app', 'runtime-manifest.json'), JSON.stringify(manifest));
   return { runtimeDir, manifest, version };

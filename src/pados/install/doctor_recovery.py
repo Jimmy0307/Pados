@@ -70,7 +70,7 @@ def check_interrupted_update(home: Path, database_report: dict[str, Any] | None)
     if earlier:
         return _finding("interrupted_update", "PASS", "NO_INTERRUPTED_UPDATE",
                         "No update stopped halfway. PADOS_HOME/runtime has earlier copies of the program from before a repair. PADOS does not "
-                        "use them and never deletes them; you may delete them by hand.", earlier_copies=earlier)
+                        "use them. You may delete them by hand; only `pados uninstall --apply` removes them, together with the program.", earlier_copies=earlier)
     return _finding("interrupted_update", "PASS", "NO_INTERRUPTED_UPDATE", "No update stopped halfway.")
 
 

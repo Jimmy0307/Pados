@@ -217,13 +217,26 @@ Function HomeInR1
   ${EndIf}
 FunctionEnd
 
+; Ends the setup when folders could not go back. When only the note itself is held ($Damaged), all of them are back, and the version before is whole.
+Function RefuseHalf
+  ${If} $R9 == "47"  ; HALF_DONE in launcher.c
+  ${AndIf} ${FileExists} "$INSTDIR\setup.pending"
+  ${AndIf} $Damaged != "setup.pending"
+    !insertmacro Refuse "$(TextHalf)"
+  ${EndIf}
+FunctionEnd
+
 ; After a helper of this setup that did not do its work: names the file that it reported, or itself when it could not even say that.
 Function RefuseReported
   Call ReadFailure
   ${If} $Damaged == "$PLUGINSDIR\PADOS.exe"
     !insertmacro Refuse "$(TextHelper)"
   ${EndIf}
-  !insertmacro Refuse "$(TextInUse) ($Damaged)"
+  Call RefuseHalf
+  ${If} $R4 == "FILE_IN_USE$\r$\n"  ; the code, from ReadReport
+    !insertmacro Refuse "$(TextInUse) ($Damaged)"
+  ${EndIf}
+  !insertmacro Refuse "$(TextNotUsed) ($Damaged)"
 FunctionEnd
 
 ; A new installation only: one that exists has shown that it works there, or uses another PostgreSQL.
@@ -440,6 +453,8 @@ Function Finish
     Sleep 500
   ${Next}
   Call Undo
+  Call ReadReport
+  Call RefuseHalf
   !insertmacro Refuse "$(TextInUse) (setup.pending)"
 FunctionEnd
 
@@ -558,6 +573,8 @@ Section "PADOS"
   ${If} ${Errors}
   ${OrIf} $R0 > 20
     Call Undo
+    Call ReadReport
+    Call RefuseHalf
     !insertmacro Refuse "$(TextNotCopied)"
   ${EndIf}
   Call Finish

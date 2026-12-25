@@ -210,6 +210,16 @@ def test_which_programs_are_ours() -> None:
         assert is_ours(ours, "PADOS-acceptance-0000"), ours
 
 
+@pytest.mark.parametrize(("path", "shown"), [
+    (str(made.WINDOWS / "System32" / "svchost.exe"), str(made.WINDOWS / "System32" / "svchost.exe")),
+    (r"D:\people\somebody\AppData\Local\Private Program\reader.exe", "reader.exe"),
+    (str(made.WINDOWS) + r"Other\reader.exe", "reader.exe"),
+    (r"D:\people\somebody\work\PADOS-acceptance-0000 x\Program Files\node\node.exe", r"PADOS-acceptance-0000 x\Program Files\node\node.exe")])
+def test_the_evidence_names_no_folder_of_a_person(path: str, shown: str) -> None:
+    holder = {"pid": 1, "name": Path(path).name, "path": path}
+    assert made.module("held_files").shown(holder, INSTALLATION) == {**holder, "path": shown} and holder["path"] == path
+
+
 def test_what_ended_meanwhile_is_ours_unless_its_parent_is_of_another_installation(monkeypatch: pytest.MonkeyPatch) -> None:
     held, run = made.module("held_files"), _run()
     other = (10, 1, "postgres.exe", r"C:\x\PADOS-acceptance-1111\postgres\bin\postgres.exe")
@@ -224,4 +234,4 @@ def test_the_scene_of_a_failure_names_who_has_which_file_open(tmp_path: Path, ho
     holder = hold(path, 30, own)
     scene = made.module("held_files").scene(INSTALLATION, [path, tmp_path / "gone.dll"])
     assert [one["pid"] for one in scene["open_files"][path.name]] == [holder] and scene["missing_files"] == ["gone.dll"]
-    assert holder in [one["pid"] for one in scene["programs_of_the_installation"]]
+    assert holder in [one["pid"] for one in scene["programs_of_the_installation"]] and tmp_path.name not in str(scene)

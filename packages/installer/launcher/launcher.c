@@ -164,6 +164,11 @@ static int stop_without_it(const Options *options, const wchar_t *file) {
     return fail(options, NOT_STOPPED, "NOT_STOPPED", SAY_NOT_STOPPED, file, *left ? left : L"-");
 }
 
+static Said in_use_for(const Options *options) {
+    if (options->down) return SAY_IN_USE_STOPPED;
+    return wcscmp(options->command, L"status") == 0 ? SAY_IN_USE_STATUS : SAY_IN_USE;
+}
+
 static int refuse(const Options *options, const Finding *found) {
     Said problem = SAY_PROBLEM[found->problem], text = options->down ? SAY_DAMAGED_STOPPED : SAY_DAMAGED;
     int code = options->down ? stop_without_it(options, found->file) : 0;
@@ -172,7 +177,7 @@ static int refuse(const Options *options, const Finding *found) {
     if (found->problem == WINDOWS_PART_MISSING)
         return fail(options, DAMAGED, problem_name(found->problem), SAY_WINDOWS, found->file, L"");
     if (found->problem == FILE_BUSY)
-        return fail(options, DAMAGED, problem_name(found->problem), options->down ? SAY_IN_USE_STOPPED : SAY_IN_USE, found->file, L"");
+        return fail(options, DAMAGED, problem_name(found->problem), in_use_for(options), found->file, L"");
     return fail(options, DAMAGED, problem_name(found->problem), text, found->file, chinese() ? problem.chinese : problem.english);
 }
 
@@ -451,7 +456,7 @@ static int change_folders(const Options *options) {
     if (result == SWITCHED) return 0;
     const char *code = result == NOT_SWITCHED ? "NOT_SWITCHED" : "NOT_FINISHED";
     write_log(options, code, name);
-    write_report(options, code, name);
+    write_report(options, in_use ? "FILE_IN_USE" : code, name);
     return result == NOT_SWITCHED ? KEPT_OLD : HALF_DONE;
 }
 

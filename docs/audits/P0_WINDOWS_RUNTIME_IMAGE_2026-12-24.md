@@ -379,33 +379,49 @@ released setup and a file held on purpose, the first start and the repair of the
 of waiting; the texts were wrong, and the repair left no copy in its place. This is an error of PADOS and is fixed (`packages/cli/lib/exchange.js`,
 `test/held-runtime.test.js`).
 
-The setup of c3f3931 with a file held on purpose, in a folder with Thai and Korean letters. "New" is the file that was just written, "old" the
-one of the version before. For the data folder one library was held, for the setup `node.exe` and `python312.dll`, which behaved alike. The reader let
-others read and delete, as DiagTrack does; for the 25 seconds a
-reader that also lets others write was tried as well (at the data folder only that one).
+The same doors with a file held on purpose, in a folder with Thai and Korean letters: once with the released setup of c3f3931, once with a trial
+setup built from the clean commit 9223802 (setup SHA-256 `e17a6f18...17bf9`). "New" is the file that was just written, "old" the one
+of the version before. For the data folder one library was held, for the setup `node.exe` or `python312.dll`. The reader let others read and delete, as
+DiagTrack does; "writing allowed" is a reader that lets others write as well, "nothing allowed" one that shares nothing.
 
-| What a person does | Held | c3f3931 | Expected with the fix |
+| What a person does | Held | c3f3931 | 9223802 |
 |---|---|---|---|
 | first start | new, 1 s | works | works |
-| first start | new, 4 s and 25 s | **`PROGRAM_NOT_USABLE` without a reason** | waits, works |
+| first start | new, 4 s; 25 s with writing allowed | **`PROGRAM_NOT_USABLE` without a reason** | works |
 | repair of the copy in the data folder | old, 1 s and 4 s | works | works |
-| repair of the copy in the data folder | old, 25 s | `RUNTIME_DAMAGED` | waits, works |
+| repair of the copy in the data folder | old, 25 s, writing allowed | `RUNTIME_DAMAGED` | works |
 | repair of the copy in the data folder | new, 1 s | works | works |
-| repair of the copy in the data folder | new, 4 s and 25 s | **no copy left, "PADOS has not been initialized"** | waits, works |
-| repair or update with the setup | old, 4 s | works | works |
-| repair or update with the setup | old, 25 s | refused, "in use"; the version before is whole | waits, works |
-| repair or update with the setup | new, 4 s and 25 s | **refused at once, "not written correctly, compare the SHA-256"**; the version before is whole | waits, works |
-| repair or update with the setup | new, 25 s, writing allowed | refused, "in use"; the version before is whole | waits, works |
-| uninstall | 4 s, deleting not allowed | works | not changed |
-| uninstall | 25 s, deleting not allowed | code 2, names what is in the way | not changed |
-| uninstall | 25 s, deleting allowed | works | not changed |
+| repair of the copy in the data folder | new, 4 s; 25 s with writing allowed | **no copy left, "PADOS has not been initialized"** | works |
+| repair and update with the setup | old, 4 s | works | works |
+| repair and update with the setup | old, 25 s | refused, "in use" | works |
+| repair and update with the setup | old, 25 s, writing allowed | refused, "in use" | not tried |
+| repair and update with the setup | new, 4 s | **refused, "not written correctly, compare the SHA-256"** | works |
+| repair and update with the setup | new, 25 s | not measured (see below) | works, also with `python312.dll` |
+| repair and update with the setup | new, 25 s, writing allowed | refused, "in use" | works |
+| ordinary start | program file, 4 s, nothing allowed | **"damaged, run the setup again"** | works |
+| ordinary start | program file, 40 s, nothing allowed | **"damaged, run the setup again"** | `FILE_IN_USE` after 19 s: "try again in a minute" |
+| uninstall | 4 s, deleting not allowed | works | works |
+| uninstall | 25 s, deleting not allowed | code 2, names what is in the way | the same |
+| uninstall | 25 s, deleting allowed | works | not tried |
 
-In every refused case of the data folder and of the setup the next try, with the file free again, worked, and the project was there. The last column is what the
-tests of the source show. The same doors have not run with a setup of the fix yet.
+After every refusal of the setup the version before was whole. In every failed or refused case the next try, with the file free again, worked,
+and the project was there.
+
+**A mistake of this test.** For "new, writing not allowed" the first test counted the seconds from the exchange of the folders on. The setup of
+c3f3931 refused before that, so in these 8 of 39 cases the file was held until the setup gave up, not for 4 or 25 seconds. The case with 4 seconds was
+measured again, counted from the start of the comparison; the one with 25 seconds was not, for a longer hold cannot help a setup that does not wait.
 
 The setup now waits 30 seconds instead of 10 for a file in use, new or old. There was no reason for the shorter time: it shows its progress
-meanwhile. A start still waits 10 seconds for a file of the program folder, because a person sees nothing during that time. An ordinary start also called such a file
-damaged and advised a repair; it says `FILE_IN_USE` now (`launcher/check.c`, `tests/release_supply_chain/test_windows_file_in_use.py`).
+meanwhile. A start tries for 10 seconds, but it looks twice before it calls anything wrong, so it takes about 20 (`launcher/check.c`,
+`tests/release_supply_chain/test_windows_file_in_use.py`).
+
+When files on both sides are in use, the setup can neither finish the exchange nor take it back; `setup.pending` stays and the next start puts the version
+before back. The setup said nothing of this, and its log named `cli.old` and the others as leftovers that may be deleted, although they were
+that version. Both are corrected (`test_an_exchange_that_can_neither_be_finished_nor_taken_back_is_not_called_unchanged`).
+
+How long the exchange of the copy in the data folder can take: 30 seconds for each of three steps (aside, in, back), and 11 seconds on this computer
+for copying and comparing, so about 101 seconds. `stop` can try it twice, about 202 of its 900 seconds. `status` has 300 seconds and never
+touches the copy.
 
 **What now catches it.** The test program asks at every refused change who has the file open, writes each refusal into the evidence
 (`held_files`), and waits at most 30 seconds, only for a program that cannot be PADOS (`held_files.py` has the rules). At a failure the programs

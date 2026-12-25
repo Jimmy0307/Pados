@@ -16,12 +16,24 @@ function sleep(milliseconds) {
 // telemetry service of Windows reads a new program. Nothing else goes on meanwhile, so this may take longer than for one file.
 const FOLDER_WAITS = Array(60).fill(500);
 
-function replaceFolder(from, to, platform = process.platform) {
-  replaceFile(from, to, platform, FOLDER_WAITS);
+// `unneeded()`: somebody else did it meanwhile. FALSE: so nothing was renamed.
+function replaceFolder(from, to, unneeded = () => false) {
+  for (const wait of process.platform === 'win32' ? FOLDER_WAITS : []) {
+    try {
+      fs.renameSync(from, to);
+      return true;
+    } catch (error) {
+      if (!TRANSIENT.has(error.code)) throw error;
+    }
+    if (unneeded()) return false;
+    sleep(wait);
+  }
+  fs.renameSync(from, to);
+  return true;
 }
 
-function replaceFile(from, to, platform = process.platform, waits = WAITS) {
-  for (const wait of platform === 'win32' ? waits : []) {
+function replaceFile(from, to, platform = process.platform) {
+  for (const wait of platform === 'win32' ? WAITS : []) {
     try {
       fs.renameSync(from, to);
       return;

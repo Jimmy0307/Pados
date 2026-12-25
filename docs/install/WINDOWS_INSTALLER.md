@@ -161,10 +161,11 @@ says what to do. The reason is also in `pados-start.log` in the program folder.
 - **Repair:** run the setup program again. It stops PADOS, copies all files, checks every one, and only then replaces the program. Your data is
   not touched. You can also uninstall a damaged installation directly.
 - PADOS runs from a copy of the program in its data folder. If a file of that copy is damaged, the next command replaces the copy. The
-  damaged one stays beside it, below `runtime`, with a name that contains `.replaced-`. PADOS does not use it and never deletes it; `pados doctor` names it.
+  damaged one stays beside it, below `runtime`, with a name that contains `.replaced-`. PADOS does not use it and does not delete it by itself; `pados doctor` names it.
   **You may delete it by hand.**
 - "Another program has files of PADOS open" (`RUNTIME_IN_USE`): a virus scanner or another program read the new files for longer than 30
-  seconds. Your data is not affected. Choose PADOS in the Start menu again; that is enough.
+  seconds. Your data is not affected. Choose PADOS in the Start menu again. If it stays, restart the computer, then look whether your
+  account may change the data folder.
 - If the damaged file is `PADOS.exe` or `pados-run.exe` itself, Windows cannot start the check and shows a message of its own. The
   repair is the same.
 - **You replaced a library on purpose** (the licenses of psycopg, libintl and libiconv allow it): the check refuses it until you
@@ -200,7 +201,8 @@ correctly, and a new file that another program kept open for longer than 30 seco
 then stays in a folder `new-<8 characters>` in the program folder (up to about 320 MB, one for each setup version that failed). The same
 setup uses it again. What an interrupted deletion left of an earlier version is in `node.old`, `cli.old`, `package.old`, `postgres.old`
 or `old-<8 characters>`. PADOS never uses these folders, and neither the setup nor the uninstaller deletes them; both name them with
-their size at the end and in the log. **You may delete them by hand.** Neither program
+their size at the end and in the log. **You may delete them by hand, but not while a file `setup.pending` is in the program folder:** then they are the version
+before; start PADOS first, which puts them back. Neither program
 shows a window with `/S`; the reason of a refusal is at the end of `%TEMP%\PADOS-setup.log`. The uninstaller returns 3 when it removed the program but kept data that it was told to delete, also when
 only files stay in the data folder that PADOS did not make, or models; the message names them.
 When 2 and 3 are both true, it returns 2, and the log also says that the data was kept. With `/DELETEDATA=yes` the data goes first. If a

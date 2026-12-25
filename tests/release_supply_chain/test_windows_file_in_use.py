@@ -3,6 +3,7 @@
 file, but not write it. That is no damage: the check waits, and then it says that the file is in use."""
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shutil
@@ -65,7 +66,7 @@ def test_the_check_waits_for_a_file_that_is_in_use_for_a_moment(program: Path, s
     assert done.returncode == 0, done.stdout.decode()
 
 
-@pytest.mark.parametrize(("share", "words"), [(LIKE_A_READER_OF_WINDOWS, ["check", "--flush"]), (0, ["start"]), (0, ["stop"])])
+@pytest.mark.parametrize(("share", "words"), [(LIKE_A_READER_OF_WINDOWS, ["check", "--flush"]), (0, ["start"]), (0, ["status"]), (0, ["stop"])])
 def test_a_file_that_stays_in_use_is_not_called_damaged(program: Path, share: int, words: list[str]) -> None:
     began = time.monotonic()
     with _held(program / "node" / "version.txt", share):
@@ -74,6 +75,7 @@ def test_a_file_that_stays_in_use_is_not_called_damaged(program: Path, share: in
     assert (done.returncode, answer["code"], answer["file"]) == (40, "FILE_IN_USE", "node\\version.txt")
     assert time.monotonic() - began >= (WAITED_BY_SETUP if "--flush" in words else WAITED) and b"mode=" not in done.stdout
     assert not re.search("damaged|損壞|setup program|安裝程式", answer["cause"]), answer["cause"]
+    assert not re.search("did not start|沒有啟動", answer["cause"]) or words[0] not in {"status", "stop"}, answer["cause"]
     assert windows_program.run(program / "pados-run.exe", "check").returncode == 0
 
 
@@ -83,6 +85,18 @@ def test_a_file_that_nobody_may_read_is_still_unreadable_at_once(program: Path) 
     began = time.monotonic()
     done = windows_program.run(program / "pados-run.exe", "check", "--json")
     assert json.loads(done.stdout)["code"] == "FILE_UNREADABLE" and time.monotonic() - began < WAITED
+
+
+@pytest.mark.parametrize("cause", ["held", "missing"])
+def test_the_report_for_the_setup_says_whether_a_file_was_in_use(program: Path, tmp_path: Path, cause: str) -> None:
+    """The setup says something else when a folder is not there or a disk is full."""
+    report, own = tmp_path / "report.txt", Path(shutil.copy(program / "pados-run.exe", tmp_path / "own.exe"))
+    if cause == "held":
+        shutil.copytree(program, program / "new-0a1b2c3d")
+    with _held(program / "node" / "version.txt", LIKE_A_READER_OF_WINDOWS):
+        done = windows_program.run(own, "--root", str(program), "--report", str(report), "switch", "new-0a1b2c3d", seconds=180)
+    code, name = report.read_text(encoding="utf-16").splitlines()
+    assert done.returncode == 46 and (code, name) == (("FILE_IN_USE", "node") if cause == "held" else ("NOT_SWITCHED", "new-0a1b2c3d"))
 
 
 def _hold_new_file(one: Installation, seconds: float, ended: threading.Event) -> threading.Thread:
@@ -141,3 +155,32 @@ def test_the_setup_waits_as_long_for_a_file_of_the_version_before(made: Installa
     free.set()
     holder.join()
     assert code == 0 and made.versions() == {"2.0.0"} and _sound(made.program), made.reason(9)
+
+
+def test_an_exchange_that_can_neither_be_finished_nor_taken_back_is_not_called_unchanged(made: Installation) -> None:
+    """A file of the version before stops it, and one of the new version, which is in its place already, stops the way back."""
+    assert made.install("1.0.0") == 0, made.reason()
+    new, ended = made.program / "cli" / "version.txt", threading.Event()
+
+    def hold() -> None:
+        while not ended.is_set():
+            with contextlib.suppress(OSError):  # its folder moves at this moment
+                if new.read_text(encoding="ascii") == "2.0.0":
+                    with _held(new, LIKE_A_READER_OF_WINDOWS):
+                        ended.wait(300)
+                        return
+            time.sleep(0.2)
+
+    holder = threading.Thread(target=hold)
+    with _held(made.program / "postgres" / "version.txt", LIKE_A_READER_OF_WINDOWS):
+        holder.start()
+        code = made.install("2.0.0")
+    ended.set()
+    holder.join()
+    said = made.reason(9)
+    assert code == 2 and (made.program / "setup.pending").exists(), said
+    assert re.search("not finished|尚未完成", said) and not re.search("still there|仍然存在|nothing was changed|沒有做任何更改", said), said
+    assert (made.program / "cli.old").is_dir() and "cli.old" not in said, "the version before comes back from there: nobody may delete it"
+    assert windows_program.run(made.program / "PADOS.exe", "check", "--quiet").returncode == 0  # the next start takes it back
+    assert made.versions() == {"1.0.0"} and _sound(made.program) and not (made.program / "setup.pending").exists()
+    assert made.install("2.0.0") == 0 and made.versions() == {"2.0.0"}, made.reason(9)
