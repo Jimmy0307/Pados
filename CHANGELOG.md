@@ -11,6 +11,11 @@ Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
   PADOS now copies and removes its program files with simpler calls. The setup program was not affected: it brings Node.js 24.24.
 - A copy of the program that was interrupted is removed by the next `pados init` or `update`. It was never used, but it stayed.
 
+### Architecture pictures
+
+- `docs/architecture/public/views/README.md`: eleven views of what the code does, each with the files behind every box. They
+  replace the picture of 2026-12-23, which stays as a dated record. A test fails when a named file no longer exists.
+
 ### Language servers
 
 - New kind of work **Find where a name is defined and used**: name a file, a line and a name in it.

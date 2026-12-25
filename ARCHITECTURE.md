@@ -191,6 +191,8 @@ page writes an allowlist of six settings to `PADOS_SETTINGS_FILE`, with the cont
 
 ## Implementation State
 
+**The current pictures: [PADOS architecture in eleven views](docs/architecture/public/views/README.md)**, each with the files behind every box.
+
 What is complete, partial, missing or waits for the owner: `docs/completion/PADOS_MASTER_COMPLETION_MATRIX.md`. Risks and limits:
 `docs/audits/PADOS_OPERABILITY_RESIDUAL_REGISTER.md`. This page says how the parts fit together, not which of them somebody validated live.
 

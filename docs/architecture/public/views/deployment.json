@@ -1,0 +1,38 @@
+{
+  "title": "Deployment",
+  "question": "Which processes and folders are there on a computer that runs PADOS?",
+  "components": [
+    {"id": "browser", "type": "frontend", "label": "Browser", "sublabel": "page and API have one address", "pos": [40, 40], "size": [184, 74], "files": ["web/src/main.tsx", "src/pados/install/serve.py"]},
+    {"id": "exe", "type": "frontend", "label": "PADOS.exe", "sublabel": "Windows launcher", "pos": [40, 157], "size": [184, 74], "files": ["packages/installer/launcher/launcher.c", "src/pados/install/desktop.py"]},
+    {"id": "cli", "type": "backend", "label": "pados command", "sublabel": "Node; starts and stops the rest", "pos": [40, 273], "size": [184, 74], "files": ["packages/cli/bin/pados.js", "packages/cli/lib/services.js"]},
+    {"id": "config", "type": "database", "label": "Settings", "sublabel": "home folder: config; no passwords", "pos": [40, 411], "size": [184, 74], "files": ["src/pados/config.py", "packages/cli/lib/config.js", "packages/cli/lib/home.js"]},
+    {"id": "server", "type": "backend", "label": "PADOS server", "sublabel": "Python 3.12, 127.0.0.1:8088", "pos": [385, 40], "size": [184, 424], "files": ["src/pados/install/serve.py", "src/pados/config.py"]},
+    {"id": "keys", "type": "security", "label": "System key store", "sublabel": "passwords and other secrets", "pos": [385, 538], "size": [184, 74], "files": ["src/pados/enterprise/os_key_store.py", "src/pados/install/control_token.py"]},
+    {"id": "models", "type": "external", "label": "Model runtime", "sublabel": "you install it; Ollama, llama.cpp", "tag": "optional", "pos": [730, 40], "size": [184, 74], "files": ["src/pados/providers/setup.py", "src/pados/local_intelligence/runtimes.py"]},
+    {"id": "steps", "type": "messagebus", "label": "Child processes", "sublabel": "steps, readers, checks", "pos": [730, 157], "size": [184, 74], "files": ["src/pados/execution/bounded_process.py", "src/pados/work_kinds/runner.py"]},
+    {"id": "pg", "type": "database", "label": "PostgreSQL", "sublabel": "three databases, with pgvector", "pos": [730, 273], "size": [184, 74], "files": ["src/pados/install/local_postgres.py", "src/pados/install/database.py", "docker-compose.yml"]},
+    {"id": "data", "type": "database", "label": "Files", "sublabel": "home folder: data; projects, results", "pos": [730, 390], "size": [184, 74], "files": ["packages/cli/lib/home.js", "src/pados/install/home.py"]},
+    {"id": "remote", "type": "backend", "label": "Remote server", "sublabel": "another process and port", "tag": "off by default", "pos": [1075, 273], "size": [184, 74], "files": ["src/pados/remote/serve.py"]},
+    {"id": "backup", "type": "database", "label": "Backup", "sublabel": "encrypted, at a place you choose", "pos": [1075, 390], "size": [184, 74], "files": ["src/pados/install/backup_encrypted.py", "src/pados/install/backup_places.py"]}
+  ],
+  "connections": [
+    {"from": "browser", "to": "server", "label": "HTTP", "variant": "emphasis"},
+    {"from": "exe", "to": "cli", "label": "runs"},
+    {"from": "cli", "to": "server", "label": "starts"},
+    {"from": "cli", "to": "config", "label": "reads, writes"},
+    {"from": "server", "to": "keys", "label": "reads"},
+    {"from": "server", "to": "models", "label": "prompts"},
+    {"from": "server", "to": "steps", "label": "starts"},
+    {"from": "server", "to": "pg", "label": "reads, writes", "variant": "emphasis"},
+    {"from": "server", "to": "data", "label": "reads, writes"},
+    {"from": "remote", "to": "pg", "label": "reads, writes"},
+    {"from": "data", "to": "backup", "label": "pados backup"}
+  ],
+  "notes": [
+    "The home folder is in the local application data of the user on Windows and in the usual place for application data on Linux. It also has the folders runtime, logs, cache and state.",
+    "The Windows setup and the ZIP bring their own PostgreSQL. With npm you can use your own server; docker-compose.yml is for developers.",
+    "The settings file has only references to secrets. A Linux server without a key store keeps the control token in a file that only its owner can read. The backup covers the databases and the files.",
+    "deploy/observability has alert rules and a dashboard for your own monitoring; PADOS starts no monitoring program.",
+    "macOS has a design and package data only; no runtime for it was built."
+  ]
+}

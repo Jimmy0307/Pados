@@ -1,0 +1,46 @@
+{
+  "title": "Component",
+  "question": "Which parts does the PADOS server have, and which part uses which?",
+  "components": [
+    {"id": "routes", "type": "backend", "label": "HTTP routes", "sublabel": "what the pages and the terminal call", "pos": [40, 40], "size": [184, 604], "files": ["src/pados/api/app.py", "src/pados/api/project_surfaces.py", "src/pados/control/product_routes.py"]},
+    {"id": "identity", "type": "security", "label": "Who may ask", "sublabel": "control token or paired browser", "pos": [40, 697], "size": [184, 74], "files": ["src/pados/api/app.py", "src/pados/identity/scopes.py", "src/pados/control/security.py"]},
+    {"id": "chat", "type": "backend", "label": "Chat", "sublabel": "answers; no tools, writes no work", "pos": [330, 40], "size": [184, 74], "files": ["src/pados/chat/service.py", "src/pados/chat/routes.py"]},
+    {"id": "knowledge", "type": "backend", "label": "Project knowledge", "sublabel": "import and search of documents", "pos": [330, 146], "size": [184, 74], "files": ["src/pados/project_knowledge/service.py", "src/pados/project_knowledge/search.py"]},
+    {"id": "memory", "type": "backend", "label": "Memory", "sublabel": "facts that a person confirmed", "pos": [330, 464], "size": [184, 74], "files": ["src/pados/memory_desk/work.py", "src/pados/memory/packet.py", "src/pados/memory/service.py"]},
+    {"id": "work", "type": "backend", "label": "Work management", "sublabel": "goals, tasks, frozen plans", "pos": [330, 358], "size": [184, 74], "files": ["src/pados/work_management/plans.py", "src/pados/work_management/launch.py"]},
+    {"id": "schedules", "type": "backend", "label": "Schedules", "sublabel": "make requests; never start a run", "pos": [330, 252], "size": [184, 74], "files": ["src/pados/schedules/runner.py", "src/pados/schedules/firing.py"]},
+    {"id": "accept", "type": "security", "label": "Result acceptance", "sublabel": "checks a finished run, waits for a person", "pos": [330, 570], "size": [184, 74], "files": ["src/pados/loop/acceptance.py", "src/pados/acceptance_keys/local.py"]},
+    {"id": "driver", "type": "backend", "label": "Step driver", "sublabel": "background; runs what a person started", "pos": [620, 146], "size": [184, 74], "files": ["src/pados/step_driver/driver.py", "src/pados/step_driver/background.py"]},
+    {"id": "loop", "type": "backend", "label": "Task loop", "sublabel": "state of each run, next step", "pos": [620, 358], "size": [184, 74], "files": ["src/pados/loop/service.py", "src/pados/loop/engine.py"]},
+    {"id": "worker", "type": "backend", "label": "Worker", "sublabel": "checks the approval, picks who works", "pos": [910, 358], "size": [184, 74], "files": ["src/pados/worker/service.py", "src/pados/worker/router.py"]},
+    {"id": "runtime", "type": "backend", "label": "Model runtime plane", "sublabel": "plan, memory booking, limits, usage", "pos": [910, 40], "size": [184, 74], "files": ["src/pados/runtime_plane/plan.py", "src/pados/runtime_plane/calls.py", "src/pados/runtime_plane/reservations.py"]},
+    {"id": "devices", "type": "backend", "label": "Devices", "sublabel": "sends model steps to a second computer", "tag": "optional", "pos": [1200, 220], "size": [184, 74], "files": ["src/pados/worker/device_jobs.py", "src/pados/compute_node/dispatch.py"]},
+    {"id": "kinds", "type": "messagebus", "label": "Kinds of work", "sublabel": "each step in its own process", "pos": [1200, 358], "size": [184, 74], "files": ["src/pados/work_kinds/registry.py", "src/pados/work_kinds/runner.py"]},
+    {"id": "proof", "type": "database", "label": "State proof", "sublabel": "accepted versions and their audit chain", "pos": [910, 570], "size": [184, 74], "files": ["src/pados/state_proof/service.py", "src/pados/state_proof/audit_chain.py"]}
+  ],
+  "connections": [
+    {"from": "routes", "to": "identity", "label": "every call"},
+    {"from": "routes", "to": "chat"},
+    {"from": "routes", "to": "knowledge"},
+    {"from": "routes", "to": "memory"},
+    {"from": "routes", "to": "work"},
+    {"from": "routes", "to": "schedules"},
+    {"from": "routes", "to": "accept"},
+    {"from": "chat", "to": "runtime", "label": "prompt"},
+    {"from": "chat", "to": "knowledge", "label": "search"},
+    {"from": "schedules", "to": "work", "label": "request"},
+    {"from": "work", "to": "loop", "label": "starts a run", "variant": "emphasis"},
+    {"from": "driver", "to": "loop", "label": "next step"},
+    {"from": "loop", "to": "worker", "label": "one step", "variant": "emphasis"},
+    {"from": "worker", "to": "kinds", "label": "starts", "variant": "emphasis"},
+    {"from": "worker", "to": "runtime", "label": "model step"},
+    {"from": "worker", "to": "devices", "label": "if approved", "variant": "dashed"},
+    {"from": "worker", "to": "memory", "label": "reads facts", "fromSide": "bottom", "toSide": "right"},
+    {"from": "accept", "to": "proof", "label": "commit after acceptance", "variant": "security"}
+  ],
+  "notes": [
+    "All parts run in one server process, except the kinds of work: each step is a child process.",
+    "The step driver runs only the runs that a person started. It approves nothing.",
+    "The Product Loop (src/pados/product_loop) is off by default, has no page and is not in this picture. Parts that no command reaches are listed in docs/architecture/UNREACHED_MODULES.md."
+  ]
+}

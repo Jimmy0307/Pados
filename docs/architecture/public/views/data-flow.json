@@ -1,0 +1,43 @@
+{
+  "title": "Data flow",
+  "question": "Where does information come from, where is it kept, and where is it only shown?",
+  "components": [
+    {"id": "docs", "type": "external", "label": "Your documents", "sublabel": "files that you import", "pos": [40, 40], "size": [184, 74], "files": ["src/pados/project_knowledge/staging.py", "src/pados/project_knowledge/folders.py"]},
+    {"id": "reader", "type": "messagebus", "label": "Contained reader", "sublabel": "its own limited process opens the file", "pos": [330, 40], "size": [184, 74], "files": ["src/pados/project_knowledge/extraction.py", "src/pados/project_knowledge/_document_worker.py"]},
+    {"id": "corpus", "type": "database", "label": "Corpus database", "sublabel": "text, places in it, search index", "pos": [620, 40], "size": [184, 74], "files": ["src/pados/project_knowledge/publishing.py", "src/pados/project_knowledge/indexing.py"]},
+    {"id": "model", "type": "external", "label": "Model answer", "sublabel": "a proposal, not a fact", "pos": [910, 40], "size": [184, 74], "files": ["src/pados/chat/generation.py", "src/pados/worker/prompt.py"]},
+    {"id": "you", "type": "frontend", "label": "You", "sublabel": "goals, plans, approvals", "pos": [40, 220], "size": [184, 74], "files": ["web/src/control-center.tsx", "src/pados/work_management/http.py"]},
+    {"id": "opdb", "type": "database", "label": "Operational database", "sublabel": "work, approvals, runs, chat, memory", "pos": [620, 220], "size": [184, 74], "files": ["src/pados/db/engine.py", "src/pados/work_management/plans.py", "src/pados/chat/store.py"]},
+    {"id": "step", "type": "messagebus", "label": "Step process", "sublabel": "gets fixed inputs, writes files", "pos": [910, 220], "size": [184, 74], "files": ["src/pados/worker/step_inputs.py", "src/pados/work_kinds/inputs.py", "src/pados/work_kinds/runner.py"]},
+    {"id": "files", "type": "database", "label": "Result files", "sublabel": "size and SHA-256 are recorded", "pos": [1200, 220], "size": [184, 74], "files": ["src/pados/worker/command.py", "src/pados/control/artifact_files.py"]},
+    {"id": "accept", "type": "security", "label": "Acceptance", "sublabel": "a person decides with a security key", "pos": [1200, 400], "size": [184, 74], "files": ["src/pados/loop/acceptance.py", "src/pados/remote/step_up.py"]},
+    {"id": "proof", "type": "database", "label": "Proof database", "sublabel": "accepted versions only", "pos": [620, 400], "size": [184, 74], "files": ["src/pados/state_proof/service.py", "src/pados/state_proof/repository.py"]},
+    {"id": "pages", "type": "frontend", "label": "Web pages", "sublabel": "computed at each request", "pos": [40, 337], "size": [184, 74], "files": ["src/pados/work_management/board.py", "src/pados/control/work_projection.py"]},
+    {"id": "vault", "type": "frontend", "label": "Obsidian folder", "sublabel": "Markdown copy; your edit is a proposal", "tag": "optional", "pos": [40, 453], "size": [184, 74], "files": ["src/pados/vault/folder.py", "src/pados/vault/proposals.py"]},
+    {"id": "backup", "type": "database", "label": "Encrypted backup", "sublabel": "all databases and files; you keep the key", "pos": [620, 538], "size": [184, 74], "files": ["src/pados/install/backup.py", "src/pados/install/backup_crypto.py"]}
+  ],
+  "connections": [
+    {"from": "docs", "to": "reader", "label": "bytes"},
+    {"from": "reader", "to": "corpus", "label": "text"},
+    {"from": "corpus", "to": "model", "label": "chosen passages"},
+    {"from": "you", "to": "opdb", "label": "decisions", "variant": "emphasis"},
+    {"from": "opdb", "to": "step", "label": "approved step", "variant": "emphasis"},
+    {"from": "model", "to": "opdb", "label": "answer, usage"},
+    {"from": "step", "to": "files", "label": "writes"},
+    {"from": "files", "to": "accept", "label": "finished run"},
+    {"from": "accept", "to": "proof", "label": "accepted result", "variant": "security"},
+    {"from": "opdb", "to": "pages", "label": "shows", "variant": "dashed"},
+    {"from": "opdb", "to": "vault", "label": "writes a copy", "variant": "dashed"},
+    {"from": "proof", "to": "backup", "label": "pados backup"}
+  ],
+  "notes": [
+    "The three databases are on one PostgreSQL server. They are the authoritative state.",
+    "Dashed arrows are projections: they can be thrown away and made again.",
+    "Text from a document or a model is data. It is never an instruction for PADOS.",
+    "A step can also read passages from the corpus database: those that were fixed when you made the request.",
+    "The backup covers the three databases and the files of the projects, not only the proof database."
+  ],
+  "boundaries": [
+    {"kind": "region", "label": "PostgreSQL: the authoritative state", "wraps": ["corpus", "opdb", "proof"]}
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "title": "Model routing",
+  "question": "How does PADOS choose the model for a prompt, and when may a cloud model be used?",
+  "components": [
+    {"id": "found", "type": "backend", "label": "1. Discovered", "sublabel": "a runtime lists the model", "pos": [40, 40], "size": [184, 74], "files": ["src/pados/providers/discovery.py", "src/pados/runtime_plane/models.py"]},
+    {"id": "measured", "type": "backend", "label": "2. Measured", "sublabel": "on this computer", "pos": [330, 40], "size": [184, 74], "files": ["src/pados/model_measurements/routes.py", "src/pados/local_intelligence/measurement.py"]},
+    {"id": "registered", "type": "backend", "label": "3. Registered", "sublabel": "with its exact digest", "pos": [620, 40], "size": [184, 74], "files": ["src/pados/compute_node/device_registry.py", "src/pados/runtime_plane/models.py"]},
+    {"id": "authorized", "type": "security", "label": "4. Authorized", "sublabel": "per project, at a terminal only", "pos": [910, 40], "size": [184, 74], "files": ["src/pados/cli/model.py"]},
+    {"id": "ask", "type": "frontend", "label": "Prompt", "sublabel": "a question or an approved model step", "pos": [330, 199], "size": [184, 74], "files": ["src/pados/chat/service.py", "src/pados/worker/prompt.py"]},
+    {"id": "planner", "type": "backend", "label": "Model planner", "sublabel": "project, data level, provider on", "pos": [910, 199], "size": [184, 74], "files": ["src/pados/runtime_plane/plan.py", "src/pados/runtime_plane/governed.py"]},
+    {"id": "offer", "type": "security", "label": "Cloud offer", "sublabel": "text, price, limit; you approve each question", "tag": "optional", "pos": [1200, 199], "size": [184, 74], "files": ["src/pados/chat/cloud_offers.py", "src/pados/chat/escalation.py"]},
+    {"id": "session", "type": "external", "label": "Large-model session", "sublabel": "first choice while it runs", "tag": "optional", "pos": [910, 347], "size": [184, 74], "files": ["src/pados/exclusive_inference/session.py", "src/pados/runtime_plane/governed.py"]},
+    {"id": "configured", "type": "backend", "label": "Chosen model", "sublabel": "the normal case", "pos": [620, 347], "size": [184, 74], "files": ["src/pados/runtime_plane/governed.py"]},
+    {"id": "other", "type": "backend", "label": "Other local model", "sublabel": "authorized; only if the first does not answer", "pos": [330, 347], "size": [184, 74], "files": ["src/pados/runtime_plane/governed.py"]},
+    {"id": "book", "type": "backend", "label": "Memory booking", "sublabel": "one book for all PADOS processes", "pos": [620, 496], "size": [184, 74], "files": ["src/pados/runtime_plane/reservations.py", "src/pados/runtime_plane/capacity.py"]},
+    {"id": "call", "type": "backend", "label": "Model call", "sublabel": "time limit, breaker, spending limit", "pos": [910, 496], "size": [184, 74], "files": ["src/pados/runtime_plane/calls.py", "src/pados/runtime_plane/spending_guard.py"]},
+    {"id": "local", "type": "external", "label": "Local runtime", "sublabel": "Ollama, llama.cpp, MLX or compatible", "pos": [1200, 496], "size": [184, 74], "files": ["src/pados/providers/setup.py", "src/pados/compute_node/backends.py"]},
+    {"id": "cloud", "type": "cloud", "label": "Gateway or paid API", "sublabel": "not part of any fallback", "tag": "simulated only", "pos": [1200, 634], "size": [184, 74], "files": ["src/pados/compute_node/gateway.py"]},
+    {"id": "usage", "type": "database", "label": "Usage record", "sublabel": "measured, estimated or unknown", "pos": [910, 634], "size": [184, 74], "files": ["src/pados/runtime_plane/usage.py"]}
+  ],
+  "connections": [
+    {"from": "found", "to": "measured"},
+    {"from": "measured", "to": "registered"},
+    {"from": "registered", "to": "authorized"},
+    {"from": "authorized", "to": "planner", "label": "may be used", "variant": "security"},
+    {"from": "ask", "to": "planner"},
+    {"from": "planner", "to": "offer", "label": "chat only", "variant": "dashed"},
+    {"from": "planner", "to": "session"},
+    {"from": "planner", "to": "configured"},
+    {"from": "planner", "to": "other"},
+    {"from": "session", "to": "book"},
+    {"from": "configured", "to": "book"},
+    {"from": "other", "to": "book"},
+    {"from": "book", "to": "call"},
+    {"from": "offer", "to": "call", "label": "approved", "variant": "security"},
+    {"from": "call", "to": "local", "variant": "emphasis"},
+    {"from": "call", "to": "cloud", "variant": "dashed"},
+    {"from": "call", "to": "usage"}
+  ],
+  "notes": [
+    "The four steps at the top are separate. None of them follows from another.",
+    "A cloud model must be authorized for the project before, and each question needs its own approval. A failed local call never goes to the cloud by itself.",
+    "The gateway and paid interfaces were tested with a stand-in only, never with a live key. MLX was not tried on a Mac.",
+    "The advice which model suits a question changes nothing by itself (src/pados/runtime_plane/suggestion.py)."
+  ]
+}
