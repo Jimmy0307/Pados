@@ -100,10 +100,21 @@ function getJson(url, timeoutMs = 3000) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Linux: a process that ended keeps its number until its parent asks how. In a container whose first program never asks, that is for ever.
+function hasEnded(pid, platform = process.platform) {
+  if (platform !== 'linux') return false;
+  try {
+    const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+    return 'ZX'.includes(stat.slice(stat.lastIndexOf(')') + 2)[0]); // after the name, which may hold anything
+  } catch {
+    return false;
+  }
+}
+
 function isAlive(pid) {
   try {
     process.kill(pid, 0);
-    return true;
+    return !hasEnded(pid);
   } catch (error) {
     return error.code === 'EPERM';
   }
