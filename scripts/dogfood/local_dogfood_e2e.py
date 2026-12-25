@@ -52,12 +52,18 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from types import EllipsisType
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import installation  # noqa: E402 - which PADOS these flows run
+
 REPO = Path(__file__).resolve().parents[2]
+INSTALLED = installation.named_by(os.environ)
+WORK = INSTALLED.work if INSTALLED else REPO  # the current folder of every command of PADOS
 DEFAULT_TOKEN_PLAINTEXT = "pados-local-control-" + "token"  # the publicly known value behind the shipped default hash
 LANES = {"operational": "pados_dogfood_operational", "proof": "pados_dogfood_proof", "corpus": "pados_dogfood_corpus"}
 ACCEPT_LANES = {"operational": "pados_dogfood_accept_operational", "proof": "pados_dogfood_accept_proof"}
@@ -131,6 +137,9 @@ class Run:
         self.out = out
         self.steps: list[dict[str, Any]] = []
         out.mkdir(parents=True, exist_ok=True)
+        if INSTALLED:
+            found = installation.origin(INSTALLED)
+            self.record("program_under_test_is_the_installed_one", bool(found.pop("installed")), **found)
 
     def record(self, name: str, passed: bool, **detail: Any) -> bool:
         # detail is nested so no detail key can overwrite the step verdict
@@ -140,7 +149,8 @@ class Run:
 
     def command(self, name: str, argv: list[str], env: dict[str, str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
         log = self.out / f"{name}.log"
-        result = subprocess.run(argv, cwd=REPO, env=env, capture_output=True, text=True, encoding="utf-8",
+        folder = INSTALLED.program if INSTALLED and "alembic" in argv else WORK  # its migrations are beside alembic.ini
+        result = subprocess.run(argv, cwd=folder, env=env, capture_output=True, text=True, encoding="utf-8",
                                 errors="replace", timeout=900)
         log.write_text(f"$ {' '.join(argv)}\nexit={result.returncode}\n--- stdout\n{result.stdout}\n--- stderr\n"
                        f"{result.stderr}", encoding="utf-8")
@@ -155,11 +165,14 @@ class Cluster:
     def __init__(self, bin_dir: Path, root: Path, port: int) -> None:
         self.bin, self.data, self.port = bin_dir, root / "pgdata", port
         self.log = root / "postgres.log"
+        self.shared = bool(INSTALLED and INSTALLED.shared)  # then PostgreSQL runs already, and stays
 
     def _exe(self, name: str) -> str:
         return str(self.bin / (name + (".exe" if os.name == "nt" else "")))
 
     def start(self) -> None:
+        if self.shared:
+            return
         subprocess.run([self._exe("initdb"), "-D", str(self.data), "-U", "pados", "-A", "trust", "-E", "UTF8",
                         "--no-locale"], check=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
         # No captured pipes: the postmaster pg_ctl spawns would inherit them and the call would never see EOF.
@@ -168,6 +181,8 @@ class Cluster:
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
 
     def stop(self) -> None:
+        if self.shared:
+            return
         subprocess.run([self._exe("pg_ctl"), "-D", str(self.data), "-m", "fast", "-w", "stop"], capture_output=True,
                        text=True, encoding="utf-8", errors="replace")
 
@@ -204,7 +219,17 @@ def base_env(args: argparse.Namespace, root: Path, db_pass: str) -> dict[str, st
         "PADOS_PRODUCT_OBJECT_ROOT": str(root / "runtime" / "local" / "objects"),
         "PADOS_ARTIFACT_ROOT": str(root / "runtime" / "local" / "artifacts"),
     })
+    if INSTALLED:
+        env.update(own_home(root))
     return env
+
+
+def own_home(root: Path) -> dict[str, str]:
+    """The installed program with data of this flow only: never the installation's own, and never the real one of this account."""
+    home = root / "home"
+    (home / "config").mkdir(parents=True, exist_ok=True)
+    (home / "config" / "pados.env").write_text("PADOS_ENV=local\n", encoding="utf-8")  # the environment has the rest
+    return {"PADOS_HOME": str(home), "PYTHONDONTWRITEBYTECODE": "1"}
 
 
 class Api:
@@ -230,11 +255,22 @@ class Api:
                 return exc.code, raw.decode("utf-8", "replace")[:500]
 
 
-def start_server(run: Run, env: dict[str, str], port: int, name: str, cwd: Path = REPO) -> subprocess.Popen[str]:
+def serve_command(env: dict[str, str]) -> list[str]:
+    if INSTALLED is None or INSTALLED.shared:  # shared: only a second server beside the one that `pados up` started
+        return [sys.executable, "-m", "pados.cli.main", "serve"]
+    # What `pados up` starts. Only this server has the installed pages.
+    return [sys.executable, "-m", "pados.install", "serve", "--home", env["PADOS_HOME"], "--instance-id", str(uuid.uuid4())]
+
+
+def start_server(run: Run, env: dict[str, str], port: int, name: str, cwd: Path = WORK) -> Any:
     refuse_busy_port(port)
+    if INSTALLED and INSTALLED.shared and str(port) == installation.shared_environment(INSTALLED).get("PADOS_API_PORT"):
+        shared = installation.SharedServer(INSTALLED, run.out, name)
+        shared.expect(port)
+        return shared
     log = open(run.out / f"{name}.log", "w", encoding="utf-8")  # noqa: SIM115 - lives as long as the server
     flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
-    server = subprocess.Popen([sys.executable, "-m", "pados.cli.main", "serve"], cwd=cwd, env=env, stdout=log,
+    server = subprocess.Popen(serve_command(env), cwd=cwd, env=env, stdout=log,
                               stderr=subprocess.STDOUT, text=True, creationflags=flags)
     try:
         wait_until_healthy(f"http://127.0.0.1:{port}/health", server, name)
@@ -272,7 +308,10 @@ def wait_until_healthy(url: str, server: subprocess.Popen[str], name: str, *,
     raise RuntimeError("pados serve did not become healthy")
 
 
-def stop_server(server: subprocess.Popen[str]) -> None:
+def stop_server(server: Any) -> None:
+    if isinstance(server, installation.SharedServer):
+        server.stop()
+        return
     if os.name == "nt":
         server.send_signal(signal.CTRL_BREAK_EVENT)
     else:

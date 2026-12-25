@@ -16,7 +16,7 @@ test.describe("live control center", () => {
     const project = mission.projects.find((item: { project: { name: string } }) => item.project.name === "PADOS");
     expect(project, "a registered PADOS project must exist in authority").toBeTruthy();
 
-    await page.goto("/operator.html");
+    await page.goto("operator.html");
     await openPage(page, "mission");
     await enterControlToken(page);
     await expect(page.getByRole("heading", { name: "Mission Control" })).toBeVisible();
@@ -42,7 +42,7 @@ test.describe("live control center", () => {
 
   test("unavailable authority is shown as unavailable, never as empty success", async ({ page }) => {
     test.skip(mode !== "unavailable", "requires the PADOS API to be stopped");
-    await page.goto("/operator.html");
+    await page.goto("operator.html");
     await openPage(page, "mission");
     await expect(page.getByText("目前無法顯示此頁面")).toBeVisible();
     await expect(page.getByText("PADOS 沒有任何已註冊的專案。")).toHaveCount(0);

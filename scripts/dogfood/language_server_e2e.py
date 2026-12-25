@@ -80,7 +80,7 @@ def allowing(ctx: identity.Context, runner: kinds.Runner) -> None:
     offered = json.dumps(runner.requests.work.call("GET", "/control/work-kinds")[1])
     before = runner.requests.ask("before", "CODE_NAME_PLACES", PLACE)
     folder = Path(os.environ["PADOS_E2E_NODE_MODULES"]).resolve() / "typescript"
-    said = subprocess.run([sys.executable, "-m", "pados.cli.main", "language-server", "allow", "typescript", "--folder", str(folder)], cwd=work_e2e.REPO,
+    said = subprocess.run([sys.executable, "-m", "pados.cli.main", "language-server", "allow", "typescript", "--folder", str(folder)], cwd=dogfood.WORK,
                           env=ctx.env, capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=600)
     ctx.run.record("without_an_allowed_server_nothing_runs", "LANGUAGE_SERVERS_NONE" in offered and before[0] in {409, 422} and said.returncode == 1
                    and "A_PERSON_AT_A_TERMINAL_IS_REQUIRED" in said.stderr and not Path(ctx.env["PADOS_LANGUAGE_SERVERS"]).exists(),

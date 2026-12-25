@@ -218,6 +218,26 @@ test("an open page steps the run only when the server says that it does not", as
   await expect.poll(() => server.paths().filter((path) => path === `/control/loops/${loopId}/step`).length).toBeGreaterThan(0);
 });
 
+for (const [ended, label] of [["COMPLETED", "已經完成"], ["RUNNING", "仍在執行"]] as const) {
+  test(`a cancel that the server refuses shows the state of the run as it is now (${label})`, async ({ page }) => {
+    const server = new Server();
+    server.request = requestRun({ project_id: projectId, state: "STARTED", loop_id: loopId, loop_status: "RUNNING" });
+    await open(page, server, "專案 Projects");
+    await page.route(`**/control/loops/${loopId}/cancel`, (route) => {
+      server.loopStatus = ended; // the server ended the run in the moment of the click
+      return route.fulfill({ status: 409, json: { detail: "LOOP_TRANSITION_REFUSED", error: { code: "LOOP_TRANSITION_REFUSED", retryable: false } } });
+    });
+    await openRequest(page);
+    const run = page.getByTestId("work-run");
+    await run.getByRole("button", { name: "取消", exact: true }).click();
+    if (ended === "COMPLETED") {
+      await expect(run.getByTestId("run-moved")).toBeVisible({ timeout: 5_000 });
+      await expect(run.getByRole("alert")).toHaveCount(0);
+    } else await expect(run.getByRole("alert")).toContainText("目前的執行狀態不允許這個操作。"); // nothing moved: the refusal is the news
+    await expect(page.getByTestId("loop-status").locator("[data-code]")).toHaveAttribute("data-code", ended);
+  });
+}
+
 test("an approved request that nobody started is found in recovery and started there", async ({ page }) => {
   const server = new Server();
   server.request = requestRun({ project_id: projectId, state: "APPROVED" });

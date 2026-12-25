@@ -46,7 +46,7 @@ MAX_MODEL_BYTES = 2 * 1024**3  # this script is for a small model; a large one n
 
 
 def pados(env: dict[str, str], *arguments: str, timeout: int = 1800) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, "-m", "pados.cli.main", *arguments], cwd=dogfood.REPO, env=env, text=True,
+    return subprocess.run([sys.executable, "-m", "pados.cli.main", *arguments], cwd=dogfood.WORK, env=env, text=True,
                           capture_output=True, encoding="utf-8", errors="replace", timeout=timeout)
 
 
@@ -65,7 +65,7 @@ class Exclusive:
         check = self.read("/preflight")["check"]
         arguments = str(check["command"]).split()[1:]
         with open(self.ctx.run.out / f"{name}.log", "w", encoding="utf-8") as log:
-            self.process = subprocess.Popen([sys.executable, "-m", "pados.cli.main", *arguments], cwd=dogfood.REPO,
+            self.process = subprocess.Popen([sys.executable, "-m", "pados.cli.main", *arguments], cwd=dogfood.WORK,
                                             env=self.ctx.env, stdout=log, stderr=subprocess.STDOUT, text=True)
         deadline = time.monotonic() + 180
         while (state := self.read())["state"] != "RUNNING" and time.monotonic() < deadline and self.process.poll() is None:
@@ -188,7 +188,9 @@ def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[s
         page.kill()
         pados(env, "exclusive", "restore")
         dogfood.stop_server(server)
-    left = [item.pid for item in psutil.process_iter(["exe", "cmdline"]) if str(args.model) in (item.info["cmdline"] or [])]
+    own = {os.getpid(), *(item.pid for item in psutil.Process().parents())}  # this flow has the model among its own options
+    left = [item.pid for item in psutil.process_iter(["exe", "cmdline"])
+            if item.pid not in own and str(args.model) in (item.info["cmdline"] or [])]
     run.record("no_model_server_is_left", not left, processes=left)
     product.leak_scan(ctx)
 

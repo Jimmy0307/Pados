@@ -32,7 +32,7 @@ test.describe("live operations", () => {
     const controlValue = readFileSync(env("PADOS_E2E_TOKEN_FILE"), "utf8").trim();
     const writes: Request[] = [];
     page.on("request", (request) => { if (request.method() !== "GET" && /\/control\//.test(request.url())) writes.push(request); });
-    await page.goto("/operator.html");
+    await page.goto("operator.html");
     await page.getByRole("button", { name: "Control Center" }).click();
     await page.getByRole("navigation", { name: "控制中心導覽" }).getByRole("button", { name: "維運 (Operations)" }).click();
     await page.locator("input[name=pairing-code]").fill(mintPairingCode());

@@ -42,7 +42,7 @@ test.describe("AI 模型與連線 (Providers), live", () => {
       const text = await response.text().catch(() => "");
       if (gatewayKey && text.includes(gatewayKey)) leaks.push(response.url());
     });
-    await page.goto("/operator.html");
+    await page.goto("operator.html");
     await page.getByRole("button", { name: "Control Center" }).click();
     const nav = page.getByRole("navigation", { name: "控制中心導覽" });
     await nav.getByRole("button", { name: "AI 模型與連線 (Providers)" }).click();

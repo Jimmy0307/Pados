@@ -39,7 +39,7 @@ CONTRACT = "pados.local-summary-e2e.v1"
 
 
 def cli(env: dict[str, str], *arguments: str, typed: str = "") -> subprocess.CompletedProcess[str]:
-    return subprocess.run([sys.executable, "-m", "pados.cli.main", "model", *arguments], cwd=REPO, env=env, input=typed,
+    return subprocess.run([sys.executable, "-m", "pados.cli.main", "model", *arguments], cwd=dogfood.WORK, env=env, input=typed,
                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
 
 
@@ -60,7 +60,7 @@ def authorize_fixture(env: dict[str, str], model_ref: str, project_id: str) -> N
     from pados.config import Settings
 
     authorize_model(Settings(_env_file=None, **{key: value for key, value in env.items() if key in {
-        "PADOS_MODEL_CATALOG", "PADOS_COMPUTE_NODES_CONFIG"}}), model_ref, (project_id,))
+        "PADOS_MODEL_CATALOG", "PADOS_COMPUTE_NODES_CONFIG", "PADOS_PROVIDERS_SETUP"}}), model_ref, (project_id,))
 
 
 def playwright_live(ctx: identity.Context, args: argparse.Namespace, project_name: str) -> None:

@@ -65,7 +65,7 @@ test.describe("live product work loop", () => {
     // A page of the Control Center changes the address after "#"; only a new document would be a reload.
     let documents = 0;
     page.on("domcontentloaded", () => { documents += 1; });
-    await page.goto("/operator.html");
+    await page.goto("operator.html");
     await page.getByRole("button", { name: "Control Center" }).click();
     await pairBrowser(page, "Playwright product flow");
     expect(documents, "the page was reloaded or navigated while pairing").toBe(1);

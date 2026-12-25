@@ -229,6 +229,10 @@ class Context:
     secrets_seen: dict[str, set[str]] = field(default_factory=lambda: {"control": set(), "session": set(),
                                                                          "csrf": set(), "code": set()})
 
+    def __post_init__(self) -> None:
+        if dogfood.INSTALLED:  # the pages come from PADOS itself, so its address is the origin
+            self.web_origin = f"http://127.0.0.1:{self.api_port}"
+
     @property
     def token_api(self) -> TokenApi:
         return TokenApi(self.http, self.control_value)
@@ -599,7 +603,22 @@ def leak_scan(ctx: Context) -> None:
 
 
 # --- orchestration ----------------------------------------------------------------------------------------------------
+def _shared(args: argparse.Namespace, root: Path) -> dict[str, str]:
+    """The installation that `pados up` starts: its database, its settings and its token, nothing of a flow's own."""
+    assert dogfood.INSTALLED is not None
+    env = dogfood.installation.shared_environment(dogfood.INSTALLED)
+    held = root / "runtime" / "local" / "control.token"  # where the flows look for it
+    held.parent.mkdir(parents=True)
+    held.write_bytes((Path(env["PADOS_HOME"]) / "config" / "control.token").read_bytes())
+    args.api_port, args.pg_port = int(env["PADOS_API_PORT"]), int(env["PADOS_DB_PORT"])
+    dogfood.LANES.update(operational=env["PADOS_OPERATIONAL_DATABASE_NAME"], proof=env["PADOS_PRODUCT_DATABASE_NAME"],
+                         corpus=env["PADOS_CORPUS_DATABASE_NAME"])
+    return env
+
+
 def prepare(args: argparse.Namespace, run: dogfood.Run, root: Path, db_pass: str) -> dict[str, str]:
+    if dogfood.INSTALLED and dogfood.INSTALLED.shared:
+        return _shared(args, root)
     env = dogfood.base_env(args, root, db_pass)
     init = run.command("pados_init", [sys.executable, "-m", "pados.cli.main", "init", "--dir", str(root)], env)
     control_value = (root / "runtime" / "local" / "control.token").read_text(encoding="utf-8").strip()
@@ -614,12 +633,16 @@ def prepare(args: argparse.Namespace, run: dogfood.Run, root: Path, db_pass: str
                and control_value != dogfood.DEFAULT_TOKEN_PLAINTEXT and Path(store).is_absolute()
                and "PADOS_IDENTITY_SESSIONS_ENABLED=false" in lines, init_exit=init.returncode,
                identity_store_under_root=Path(store).is_relative_to(root))
+    migrate(args, run, env, db_pass)
+    return env
+
+
+def migrate(args: argparse.Namespace, run: dogfood.Run, env: dict[str, str], db_pass: str) -> None:
     dogfood.create_databases(args.pg_host, args.pg_port, args.pg_user, db_pass, list(dogfood.LANES.values()))
     for lane, ini, revision in dogfood.MIGRATIONS:
         run.command(f"migrate_{lane}_{revision}", [sys.executable, "-m", "alembic", "-c", ini, "upgrade", revision],
                     {**env, "PADOS_DB_NAME": dogfood.LANES[lane]})
     run.record("migrations", True, lanes=dogfood.LANES, revisions=[m[2] for m in dogfood.MIGRATIONS])
-    return env
 
 
 def exercise(args: argparse.Namespace, run: dogfood.Run, root: Path, env: dict[str, str]) -> None:

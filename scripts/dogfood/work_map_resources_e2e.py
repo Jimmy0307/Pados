@@ -82,7 +82,7 @@ def projections(ctx: identity.Context, browser: identity.Browser, project_name: 
     run.record("resources_summary_measures_or_says_unknown", status == 200 and well_formed
                and metrics["ram_in_use"]["measured"] and metrics["database_size"]["measured"]
                and metrics["execution_records"]["measured"] and metrics["evidence_files"]["measured"]
-               and metrics["model_resident_memory"]["reason"] == "MODEL_RUNTIME_NOT_CONFIGURED"
+               and (metrics["model_resident_memory"]["reason"] == "MODEL_RUNTIME_NOT_CONFIGURED") is not model_configured(ctx)
                and summary["trends"]["storage_bytes"]["reason"] == "HISTORY_NOT_RECORDED",
                http=status, statuses={k: m["status"] for k, m in metrics.items()},
                unknown={k: m["reason"] for k, m in metrics.items() if not m["measured"]})
@@ -98,6 +98,11 @@ def projections(ctx: identity.Context, browser: identity.Browser, project_name: 
                execute=plan.get("execute"))
 
 
+def model_configured(ctx: identity.Context) -> bool:
+    """An installation that scenarios.py made has a model. A run of this flow alone has none."""
+    return bool(ctx.env.get("PADOS_CHAT_PROVIDER"))
+
+
 def playwright_live(ctx: identity.Context, args: argparse.Namespace, project_name: str) -> None:
     run = ctx.run
     if identity.port_busy(args.web_port):
@@ -106,6 +111,7 @@ def playwright_live(ctx: identity.Context, args: argparse.Namespace, project_nam
     evidence = args.evidence.resolve()
     evidence.mkdir(parents=True, exist_ok=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith("PADOS_")}
+    env["PADOS_E2E_MODEL_CONFIGURED"] = "1" if model_configured(ctx) else "0"
     env.update({"PADOS_WEB_PORT": str(args.web_port), "PADOS_WEB_BACKEND_URL": f"http://127.0.0.1:{ctx.api_port}",
                 "PADOS_E2E_MAP_LIVE": "1", "PADOS_E2E_PYTHON": sys.executable,
                 "PADOS_E2E_API_URL": f"http://127.0.0.1:{ctx.api_port}",

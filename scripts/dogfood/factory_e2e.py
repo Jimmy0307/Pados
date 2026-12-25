@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""One small change by the real Claude Code, through every step of ``pados factory``, on a throwaway repository.
+"""One small change through every step of ``pados factory``, on a throwaway repository.
 
-Real: the commands of ``pados factory``, Git, the sandbox with its check, PostgreSQL, the test that Codex offers no
-tools, the worker (the installed ``claude``, one task, no tools) and the push. Not real, and named so in the result:
+Real: the commands of ``pados factory``, Git, the sandbox with its check, PostgreSQL, and the push. Not real, and named so in the
+result:
 
+- the worker: a fixed answer stands in for it. With ``--real-worker claude`` the installed ``claude`` does the task (one task, no
+  tools). That is a call to a cloud model and uses its quota;
 - the person: this script types the confirmations. That is a fixture of this synthetic test and approves nothing else;
 - the review: the reviewer of Claude's work is Codex, and a run must not cost its quota. A fixed answer stands in for it
   unless ``--real-review`` is given;
@@ -14,7 +16,8 @@ tools, the worker (the installed ``claude``, one task, no tools) and the push. N
   2. the level is lowered again and the run goes on: work, check, review, commit;
   3. the level is raised before the pull request: nothing is pushed. Lowered again, one branch and one draft exist.
 
-It needs a database of its own whose name ends with ``_test`` (``PADOS_DB_*``), and removes the project it registered.
+It needs a database of its own whose name ends with ``_test`` (``PADOS_DB_*``), and removes the project it registered. With
+``--pg-bin`` it starts a private PostgreSQL for that.
 It signs in nowhere: when ``claude`` does not answer, the steps with an agent are NOT_LIVE_VALIDATED.
 
 Evidence: ``<out>/FACTORY_E2E_RESULT.json``. Exit 0 when nothing FAILED, 3 when the agent could not be used.
@@ -22,6 +25,7 @@ Evidence: ``<out>/FACTORY_E2E_RESULT.json``. Exit 0 when nothing FAILED, 3 when 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -40,12 +44,16 @@ from uuid import uuid4
 from sqlalchemy import text
 from typer.testing import CliRunner, Result
 
-from pados.config import get_settings
-from pados.db.engine import session_scope
-from pados.dev_factory import agents, cli, pull_request
-from pados.dev_factory.plan import PLAN_SCHEMA
-from pados.identity import person
-from pados.memory.service import bootstrap_project
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import identity_e2e as identity  # noqa: E402 - shared helpers
+import local_dogfood_e2e as dogfood  # noqa: E402 - shared helpers
+
+from pados.config import get_settings  # noqa: E402
+from pados.db.engine import session_scope  # noqa: E402
+from pados.dev_factory import agents, cli, pull_request  # noqa: E402
+from pados.dev_factory.plan import PLAN_SCHEMA  # noqa: E402
+from pados.identity import person  # noqa: E402
+from pados.memory.service import bootstrap_project  # noqa: E402
 
 CONTRACT = "pados.factory-e2e.v1"
 FAKE_GH = Path(__file__).resolve().parents[2] / "tests" / "dev_factory" / "fake_gh.py"
@@ -120,13 +128,19 @@ def _plan(root: Path, folder: Path, python: str) -> Path:
     return path
 
 
-def _agent(evidence: Evidence, real_review: bool) -> Callable[..., agents.AgentResult]:
-    real = agents.call
+def _stand_in(agent: Any) -> agents.AgentResult:
+    answer = ({"verdict": "PASS", "findings": []} if agent == "CODEX"
+              else {"edits": [{"path": "shop.py", "content": SOURCE.replace("return 0", "return sum(prices)")}]})
+    return agents.AgentResult(True, json.dumps(answer))
+
+
+def _agent(evidence: Evidence, real: frozenset[str]) -> Callable[..., agents.AgentResult]:
+    """``real``: the agents that may be called. For every other one a fixed answer stands in."""
+    installed = agents.call
 
     def call(agent: Any, prompt: str, *, timeout: int, **where: Any) -> agents.AgentResult:
-        simulated = agent == "CODEX" and not real_review
-        done = (agents.AgentResult(True, json.dumps({"verdict": "PASS", "findings": []})) if simulated
-                else real(agent, prompt, timeout=timeout, **where))
+        simulated = str(agent) not in real
+        done = _stand_in(agent) if simulated else installed(agent, prompt, timeout=timeout, **where)
         evidence.calls.append({"agent": agent, "live": not simulated, "ok": done.ok, "failure": done.failure,
                                "characters_sent": len(prompt), "characters_answered": len(done.answer)})
         return done
@@ -144,10 +158,10 @@ def _base_python() -> str:
 
 
 @contextmanager
-def _surroundings(folder: Path, evidence: Evidence, real_review: bool) -> Iterator[None]:
+def _surroundings(folder: Path, evidence: Evidence, real: frozenset[str]) -> Iterator[None]:
     programs = _stand_in_for_github(folder)
     environment = {"PADOS_HOME": str(folder / "home"), "PADOS_CONFIG_FILE": str(folder / "home" / "pados.env"), "PATH": os.pathsep.join([str(programs), os.environ["PATH"]])}
-    with (patch.dict(os.environ, environment), patch.object(agents, "call", _agent(evidence, real_review)),
+    with (patch.dict(os.environ, environment), patch.object(agents, "call", _agent(evidence, real)),
           patch.object(person, "_at_terminal", lambda: True), patch.object(person, "_typed", _typed),
           patch.object(person, "_account", lambda: "synthetic-e2e-script"),
           patch.object(pull_request, "_address", lambda _name: str(folder / "remote.git")), patch.object(pull_request, "PROTOCOL", "file")):
@@ -194,11 +208,12 @@ def _work(evidence: Evidence, folder: Path, root: Path, python: str, level: Call
     level("public")
     done = _pados("run", run_id)
     live = [item for item in evidence.calls if item["live"]]
+    worker = "LIVE" if any(item["agent"] == "CLAUDE_CODE" for item in live) else "SIMULATED"
     if live and all(item["failure"] in UNUSABLE for item in live):
-        evidence.note("change_by_claude_code", "NOT_LIVE_VALIDATED", reason="the installed claude gave no answer", code=live[-1]["failure"])
+        evidence.note("change_by_the_worker", "NOT_LIVE_VALIDATED", reason="the installed claude gave no answer", code=live[-1]["failure"])
         return None
     summary = json.loads(done.stdout) if done.exit_code == 0 else {}
-    evidence.step("change_by_claude_code", summary.get("status") == "FINISHED_FOR_HUMAN_REVIEW", worker="LIVE", code=_code(done),
+    evidence.step("change_by_the_worker", summary.get("status") == "FINISHED_FOR_HUMAN_REVIEW", worker=worker, code=_code(done),
                   tasks=summary.get("tasks"), agent_calls=summary.get("agent_calls"),
                   check="LIVE_IN_SANDBOX", review="LIVE" if any(item["agent"] == "CODEX" for item in live) else "SIMULATED")
     diff = _git(root, "diff", "HEAD", str(summary["branch"]))
@@ -222,9 +237,9 @@ def _publish(evidence: Evidence, folder: Path, run_id: str, level: Callable[[str
                   github="SIMULATED", push="LIVE_TO_A_LOCAL_BARE_REPOSITORY", code=_code(sent))
 
 
-def _run(evidence: Evidence, folder: Path, python: str, real_review: bool) -> None:
+def _run(evidence: Evidence, folder: Path, python: str, real: frozenset[str]) -> None:
     root = _repository(folder)
-    with _surroundings(folder, evidence, real_review), _project(root) as level:
+    with _surroundings(folder, evidence, real), _project(root) as level:
         run_id = _work(evidence, folder, root, python, level)
         if run_id is None:
             evidence.note("draft_pull_request", "NOT_LIVE_VALIDATED", reason="there is no finished run")
@@ -232,25 +247,50 @@ def _run(evidence: Evidence, folder: Path, python: str, real_review: bool) -> No
             _publish(evidence, folder, run_id, level)
 
 
+@contextmanager
+def _database(pg_bin: Path | None, evidence: Evidence, out: Path) -> Iterator[None]:
+    """A private PostgreSQL for this run, or the one that the environment names."""
+    if pg_bin is None:
+        yield
+        return
+    with tempfile.TemporaryDirectory(prefix="pados-factory-pg-", ignore_cleanup_errors=True) as name:
+        root, run = Path(name), dogfood.Run(out)
+        evidence.steps += [{"step": item["step"], "status": item["status"], **item["detail"]} for item in run.steps]
+        args = argparse.Namespace(pg_host="127.0.0.1", pg_port=identity.free_port(), pg_user="pados", api_port=identity.free_port())
+        cluster = dogfood.Cluster(pg_bin, root, args.pg_port)
+        dogfood.LANES.update(operational="pados_factory_test")
+        try:
+            cluster.start()
+            env = dogfood.base_env(args, root, "")
+            identity.migrate(args, run, env, "")
+            with patch.dict(os.environ, env):
+                get_settings.cache_clear()
+                yield
+        finally:
+            get_settings.cache_clear()
+            cluster.stop()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=str(__doc__).split("\n", 1)[0])
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--python", default=_base_python(), help="the interpreter for the check")
     parser.add_argument("--real-review", action="store_true", help="let the installed Codex review; it uses its quota")
+    parser.add_argument("--real-worker", choices=("claude",), help="let the installed Claude Code do the task: a call to a cloud model")
+    parser.add_argument("--pg-bin", type=Path, help="PostgreSQL bin dir: start a private loopback cluster")
     arguments = parser.parse_args()
-    if not get_settings().db_name.endswith("_test"):
+    if arguments.pg_bin is None and not get_settings().db_name.endswith("_test"):
         parser.error("PADOS_DB_NAME must name a database of its own that ends with _test")
+    real = frozenset([*(["CLAUDE_CODE"] if arguments.real_worker else []), *(["CODEX"] if arguments.real_review else [])])
     arguments.out.mkdir(parents=True, exist_ok=True)
     evidence, begun = Evidence(), datetime.now(UTC)
-    with tempfile.TemporaryDirectory(prefix="pados-factory-e2e-", ignore_cleanup_errors=True) as name:
-        try:
-            _run(evidence, Path(name).resolve(), arguments.python, arguments.real_review)
-        except Failed:
-            pass
+    with _database(arguments.pg_bin, evidence, arguments.out.resolve()), \
+            tempfile.TemporaryDirectory(prefix="pados-factory-e2e-", ignore_cleanup_errors=True) as name, contextlib.suppress(Failed):
+        _run(evidence, Path(name).resolve(), arguments.python, real)
     statuses = [item["status"] for item in evidence.steps]
     verdict = "FAIL" if "FAIL" in statuses else "NOT_LIVE_VALIDATED" if "NOT_LIVE_VALIDATED" in statuses else "PASS"
     result = {"contract": CONTRACT, "result": verdict, "started": begun.isoformat(), "finished": datetime.now(UTC).isoformat(),
-              "platform": sys.platform, "claude": agents.installed("CLAUDE_CODE") if shutil.which("claude") else None,
+              "platform": sys.platform, "worker": arguments.real_worker or "STAND_IN",
               "steps": evidence.steps, "agent_calls": evidence.calls}
     text_out = json.dumps(result, indent=2, sort_keys=True) + "\n"
     (arguments.out / "FACTORY_E2E_RESULT.json").write_text(text_out, encoding="utf-8")

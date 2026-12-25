@@ -26,7 +26,7 @@ async function phoneAndKeyboard(page: Page): Promise<string[]> {
   const problems: string[] = [];
   await page.setViewportSize(PHONE);
   for (const id of ALL_PAGES) {
-    await page.goto(`/operator.html#/${id}`);
+    await page.goto(`operator.html#/${id}`);
     if (!await page.locator("#main h1, #main h2").first().waitFor({ timeout: 10_000 }).then(() => true, () => false)) problems.push(`${id}: no heading`);
     await page.waitForTimeout(400);
     const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -60,7 +60,7 @@ test("a day in the Control Center without a dead end", async ({ page, context })
   test.setTimeout(900_000);
   const project = env("PADOS_E2E_PROJECT_NAME"), other = env("PADOS_E2E_OTHER_PROJECT_NAME"), chat = env("PADOS_E2E_CHAT_ID");
   page.on("dialog", (dialog) => void dialog.accept());
-  await page.goto("/operator.html");
+  await page.goto("operator.html");
   await page.getByRole("button", { name: "Control Center" }).click();
   await go(page, "今天");
   await page.locator("input[name=pairing-code]").fill(mintPairingCode());
@@ -128,7 +128,7 @@ test("a day in the Control Center without a dead end", async ({ page, context })
     await shot(page, "project");
     await page.getByTestId("project-progress").getByRole("button", { name: "使用手冊沒有壞連結" }).click();
     await expect(page.getByTestId("goal-plan")).toBeVisible();
-    await page.goto("/operator.html#/projects");
+    await page.goto("operator.html#/projects");
     await page.getByRole("button", { name: `開啟 ${other}` }).click();
     await expect(page.getByTestId("project-name")).toHaveText(other);
   });
@@ -148,7 +148,7 @@ test("a day in the Control Center without a dead end", async ({ page, context })
 
   await test.step("the failed run offers a new plan from what is left, which waits for its own approval", async () => {
     await expect(async () => {
-      await page.goto("/operator.html#/recovery");
+      await page.goto("operator.html#/recovery");
       await page.reload();
       await expect(page.getByTestId("recovery-item").first()).toBeVisible({ timeout: 5_000 });
     }).toPass({ timeout: 180_000 });
@@ -190,7 +190,7 @@ test("a day in the Control Center without a dead end", async ({ page, context })
   });
 
   await test.step("one place for a new request; its approval leads to the start", async () => {
-    await page.goto("/operator.html#/work");
+    await page.goto("operator.html#/work");
     await expect(page).toHaveURL(/#\/workloop/);
     await page.locator("select[name=project]").selectOption({ label: other });
     await page.getByLabel("標題").fill("檢查印刷文件");
@@ -198,7 +198,7 @@ test("a day in the Control Center without a dead end", async ({ page, context })
     await page.getByLabel("要做什麼").fill("檢查文件連結。");
     await page.getByRole("button", { name: "產生計畫", exact: true }).click();
     await expect(page.getByTestId("work-plan")).toContainText("檢查印刷文件");
-    await page.goto("/operator.html#/approvals");
+    await page.goto("operator.html#/approvals");
     await page.getByRole("row").filter({ hasText: other }).getByRole("button", { name: "檢視" }).click();
     await page.locator(".control-review").getByRole("button", { name: "核准", exact: true }).click();
     await page.getByRole("button", { name: "前往需求並開始" }).click();

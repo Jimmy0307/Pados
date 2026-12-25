@@ -36,7 +36,7 @@ test("the planning pages by hand", async ({ page }) => {
   test.setTimeout(300_000);
   const project = env("PADOS_E2E_PROJECT_NAME"), other = env("PADOS_E2E_OTHER_PROJECT_NAME");
   page.on("dialog", (dialog) => void dialog.accept());
-  await page.goto("/operator.html");
+  await page.goto("operator.html");
   await page.getByRole("button", { name: "Control Center" }).click();
   await go(page, "今天");
   await page.locator("input[name=pairing-code]").fill(mintPairingCode());

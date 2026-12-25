@@ -11,6 +11,13 @@ Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
 - When no page of a scan has text, the import says that and adds nothing. Where a page names a font that is neither in the file nor on the computer,
   that is given as the likely reason.
 
+### A run that moves on while you click
+
+- **Fixed:** when a run ended in the moment in which you pressed Cancel on its page, the page showed only that the action was refused, kept the old
+  state and stopped looking for news. It now shows the present state and says that nothing was changed.
+- **Fixed:** after the first authorization of a model, the page Models told you to authorize it again. It now says that PADOS must be started again
+  once. The state of a text recognition engine or malware scanner that is set up is no longer shown in red.
+
 ### Protection of files on Linux
 
 - **New:** on Linux, programs that read a document (every format, the page renderer and Tesseract) have no network, cannot open or change
