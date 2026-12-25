@@ -72,6 +72,12 @@ Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
   installs now. A setup whose own helper program cannot start says so, with its name, before it writes anything.
 - Two PADOS that start at the same moment, for example those of two accounts, could both find port 8088 free; the second one then failed
   with `START_FAILED`. It now takes another port, and so does the private PostgreSQL. `pados up` reports this case as `PORT_IN_USE`.
+- When another program takes the port during the first start of an update, the update is kept and that start is skipped. Before, a good
+  version was taken back and not offered again.
+- When the setup program's PADOS takes another port, the start page says so once and `pados status` names both ports: the old address
+  can lead to another program. Only the two web addresses of the old port are changed in the settings, not others that you added. A port from the
+  environment variable `PADOS_API_PORT` is not changed; the start says `PORT_IN_USE`.
+- A private PostgreSQL that repairs its data for long after a crash is not taken for another program on its port.
 - A damaged PADOS that is still running can be stopped from the Start menu and the terminal, and the setup and the uninstaller stop it by
   themselves, but not while an update, a backup or a restore is at work. The database is shut down in order. A setup that was killed while
   it replaced the program is undone at the next start, also when a part of it still works on.
