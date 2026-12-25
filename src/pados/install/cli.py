@@ -144,8 +144,12 @@ def cmd_validate_config(args: argparse.Namespace) -> int:
 
 
 def cmd_serve(args: argparse.Namespace) -> int:
+    from pados.install import control_token
+    from pados.install.envfile import ConfigFileError
     from pados.install.serve import run
 
+    with contextlib.suppress(ConfigFileError):  # the next line says what is wrong with the file
+        control_token.heal(_home(args.home))
     home, _ = _bootstrapped(args)
     run(args.instance_id, home)
     return 0

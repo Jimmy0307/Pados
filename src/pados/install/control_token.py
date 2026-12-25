@@ -12,7 +12,8 @@ from pados.control.security import token_hash
 from pados.enterprise.key_store import CONTROL_TOKEN, InstallationSecrets, KeyStoreError
 from pados.identity.fs_security import create_private_file
 from pados.install.config_edit import update_config
-from pados.install.home import CONTROL_TOKEN_FILE
+from pados.install.envfile import read_config
+from pados.install.home import CONTROL_TOKEN_FILE, config_file
 from pados.lifecycle.atomic_replace import replace_with_retry
 
 HASH_KEY = "PADOS_CONTROL_API_TOKEN_HASH"
@@ -52,6 +53,26 @@ def _write_file(home: Path, token: str) -> None:
         replace_with_retry(temporary, target)
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def heal(home: Path) -> bool:
+    """Before the server starts. A rotation that was killed leaves a token that does not fit the hash in the configuration: the server
+    would refuse the launcher and ``pados`` for good. True: there is a new token now. Nothing happens when the owner keeps the token
+    elsewhere, or gives the hash in the environment."""
+    expected = read_config(config_file(home)).get(HASH_KEY, "").strip().upper()
+    if not expected or os.environ.get(HASH_KEY, "").strip():
+        return False
+    try:
+        token, kept = read(home), stored(home)
+        if token is None or token_hash(token) == expected:
+            return False
+        if kept is not None and token_hash(kept) == expected:  # only the old file was left
+            (home / "config" / CONTROL_TOKEN_FILE).unlink(missing_ok=True)
+            return False
+        rotate(home)
+    except (KeyStoreError, OSError):
+        return False  # the server works without it; the next start tries again
+    return True
 
 
 def rotate(home: Path) -> str:
