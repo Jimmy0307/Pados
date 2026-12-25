@@ -56,7 +56,7 @@ print(json.dumps({"failed": failed, "loaded": sorted({item.path for item in psut
 """
 # The programs that "--version" does not try, and why. Every other native file must be loaded or started by this step.
 NOT_TRIED = {
-    "PADOS.exe": "the steps with the first start and the damaged files start it",
+    "PADOS.exe": "the step with the entries of the Start menu starts it, undamaged; the steps with damaged files show that it refuses",
     "pados-run.exe": "almost every step starts it",
     "uninstall.exe": "the steps of the uninstallation start it",
     "package/runtime/python/Lib/venv/scripts/nt/python.exe": "a part of Python for new environments; PADOS makes none",

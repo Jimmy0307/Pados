@@ -71,3 +71,13 @@ def test_the_help_of_the_start_program_names_only_commands_that_exist(group: str
     assert line is not None
     listed = [word for part in re.findall(r"(?:^|[ :])((?:[a-z-]+, )+[a-z-]+)", line.group(0)) for word in part.split(", ")]
     assert listed and all(_exists((group, word)) for word in listed), listed
+
+
+def test_the_evidence_says_what_the_folders_are_like_and_not_their_names() -> None:
+    from tests.release_supply_chain.windows_program import module
+
+    about = module("about_run")
+    assert about.folder(Path("C:/a b/驗收 ไทย 한글")) == {"characters": len("C:/a b/驗收 ไทย 한글"),
+                                                       "letters": ["CJK", "HANGUL", "LATIN", "THAI", "blank"]}
+    assert about.folder(Path("C:/ab"))["letters"] == ["LATIN"]
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", about.began())

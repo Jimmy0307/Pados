@@ -32,6 +32,7 @@ from urllib.parse import urlsplit
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 
+import about_run  # noqa: E402
 import build_installer  # noqa: E402
 import core_functions  # noqa: E402
 import damage_cases  # noqa: E402
@@ -40,6 +41,7 @@ import limits_and_costs  # noqa: E402
 import loaded_modules  # noqa: E402
 import same_moment  # noqa: E402
 import same_start  # noqa: E402
+import start_menu  # noqa: E402
 import variants  # noqa: E402
 from error_windows import ErrorWindowGuard, run_limited  # noqa: E402
 from processes import running  # noqa: E402
@@ -234,7 +236,8 @@ class Run:
     def write_evidence(self, result: str) -> None:
         document = {"schema": "pados.installer.acceptance.v1", "result": result,
                     "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "windows": sys.getwindowsversion().build,
-                    "source": build_installer._commit(), "steps": self.steps,
+                    "source": build_installer._commit(), "began_at": about_run.began(),
+                    "folders": {"program": about_run.folder(self.program), "data": about_run.folder(self.home)}, "steps": self.steps,
                     "error_windows_of_other_programs": [popup.caption for popup in self.guard.of_others],
                     "outside": self.outside}
         self.evidence.parent.mkdir(parents=True, exist_ok=True)
@@ -496,9 +499,11 @@ def main() -> int:
         watch.start()
     steps = (("build the three versions", run.build), ("refuse a folder of somebody else", run.refuse_foreign_folder),
              ("several setups at the same moment", lambda: same_moment.several_setups(run)),
-             ("clean install", run.clean_install), ("a damaged file before the first start", lambda: damage_cases.before_first_start(run)),
+             ("clean install", run.clean_install), ("every kind of damage before the first start", lambda: damage_cases.before_first_start(run)),
              ("every native file loads, and only from PADOS and Windows", lambda: loaded_modules.of_everything(run, SYSTEM_ROOT)),
              ("first start, pairing, first project", run.first_start), ("restart", run.restart),
+             ("the entries of the Start menu start and stop an undamaged PADOS", lambda: start_menu.of_a_sound_program(run, STARTUP / run.app_id)),
+             ("setup and uninstaller refuse while PADOS is at work", lambda: start_menu.while_at_work(run)),
              ("an update that is killed at any point", lambda: hard_cases.killed_updates(run)),
              ("upgrade with a data migration", run.upgrade),
              ("no key and no Remote console yet; Office files and a picture are made, and a folder is imported", lambda: core_functions.used(run)),

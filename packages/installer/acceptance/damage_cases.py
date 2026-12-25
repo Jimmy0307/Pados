@@ -68,12 +68,7 @@ def refused(run: Any, name: str, code: str) -> None:
         check(answer["code"] == code and answer["file"] == name.replace("/", "\\"), f"{name} {code}: {answer}")
 
 
-def every_kind(run: Any) -> dict[str, Any]:
-    """Five files, five kinds of damage, three doors: nothing starts, the file is named, no window appears."""
-    used = run.registered()
-    projects = run.browser.projects() if used else []
-    if used:
-        run.desktop("stop")
+def _each_kind_in_each_file(run: Any) -> dict[str, Any]:
     for name in FILES:
         path = run.program / name
         whole = path.read_bytes()
@@ -82,20 +77,24 @@ def every_kind(run: Any) -> dict[str, Any]:
             refused(run, name, code)
             path.write_bytes(whole)
     check(_sound(run), "the installation is as before")
-    if used:
-        run.browser.follow(run.open()["address"])
-        check(run.browser.projects() == projects, "all data is there")
-    return {"files": len(FILES), "kinds": list(KINDS), "doors": ["PADOS.exe", "pados.cmd", "pados-run.exe"]}
+    return {"files": list(FILES), "kinds": list(KINDS), "doors": ["PADOS.exe", "pados.cmd", "pados-run.exe"]}
+
+
+def every_kind(run: Any) -> dict[str, Any]:
+    """Five files, five kinds of damage, three doors: nothing starts, the file is named, no window appears."""
+    projects = run.browser.projects()
+    run.desktop("stop")
+    facts = _each_kind_in_each_file(run)
+    run.browser.follow(run.open()["address"])
+    check(run.browser.projects() == projects, "all data is there")
+    return facts
 
 
 def before_first_start(run: Any) -> dict[str, Any]:
-    library = run.program / FILES[0]
-    whole = library.read_bytes()
-    cut(library)
-    refused(run, FILES[0], "FILE_WRONG_SIZE")
+    """The same 25 cases for a program that was just installed: nothing is set up."""
+    facts = _each_kind_in_each_file(run)
     check(not run.home.exists(), "nothing was set up")
-    library.write_bytes(whole)
-    return {"refused": True}
+    return facts
 
 
 def _damage_all(run: Any) -> None:

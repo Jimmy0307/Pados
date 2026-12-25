@@ -401,6 +401,20 @@ def test_the_foreign_file_is_named(made: Installation) -> None:
     assert made.install("1.0.0") == 2 and "letter.txt" in made.reason()
 
 
+@pytest.mark.parametrize("work", ["a command", "work on the data"])
+def test_neither_setup_nor_uninstaller_interrupts_pados_at_work(one: Installation, work: str) -> None:
+    """An update, a backup and a restore hold these locks. The program is damaged, so the setup itself has to look at them."""
+    from pados.install import data_work, lifecycle_lock
+
+    (one.home / "state").mkdir(parents=True)
+    (one.home / lifecycle_lock.ID_FILE).write_text("0123456789abcdef" * 2, encoding="ascii")
+    (one.program / "LICENSE").write_text("changed", encoding="ascii")
+    with lifecycle_lock.lifecycle(one.home) if work == "a command" else data_work.changing(one.home):
+        assert one.install("2.0.0") == 2 and "4" in one.reason() and one.versions() == {"1.0.0"}, one.reason()
+        assert one.uninstall() == 2 and one.registered() and one.versions() == {"1.0.0"}, one.reason()
+    assert one.install("2.0.0") == 0 and one.versions() == {"2.0.0"}, one.reason()
+
+
 @pytest.mark.parametrize("step", ["upgrade", "uninstall"])
 def test_the_files_behind_a_junction_stay(one: Installation, tmp_path: Path, step: str) -> None:
     person = tmp_path / "person"
