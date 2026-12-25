@@ -26,11 +26,12 @@ import psutil  # type: ignore[import-untyped]
 from pados.connectivity.storage import StoreLockTimeout, store_lock
 from pados.enterprise import key_store
 from pados.enterprise.key_store import KeyStoreError
-from pados.identity.private_folders import FolderOfAdministrators
-from pados.install import address_notice, control_token, desktop_data, desktop_texts, home_marker, local_postgres, moved_home
+from pados.identity.private_folders import FolderOfAdministrators, owner_name
+from pados.install import address_notice, carried_data, control_token, data_place, desktop_data, desktop_texts, home_marker, local_postgres, moved_home
 from pados.install.config_edit import update_config
 from pados.install.desktop_page import ProgressPage
 from pados.install.envfile import ConfigFileError, read_config
+from pados.install.data_place import Place
 from pados.install.home import config_file, resolve_home
 from pados.install.lifecycle_lock import LifecycleBusy, lifecycle
 
@@ -88,7 +89,10 @@ class Program:
         return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
 
     def home(self) -> Path:
-        named = self.record().get("home", "").strip() or str(moved_home.beside(self.root) or "")
+        """The folder that the setup wrote down, else ``PADOS_HOME``, else ``PADOS-Data`` beside a portable program, else the usual one."""
+        named = self.record().get("home", "").strip()
+        if not named and not os.environ.get("PADOS_HOME", "").strip():
+            named = str(moved_home.beside(self.root) or "")
         return resolve_home({**os.environ, "PADOS_HOME": named} if named else None)
 
     def environment(self, home: Path) -> dict[str, str]:
@@ -147,6 +151,14 @@ def _digest(manifest: Path) -> str | None:
         return None
 
 
+def _directory_in_use(home: Path) -> str:
+    try:
+        current = json.loads((home / "runtime" / "current.json").read_text(encoding="utf-8"))
+        return str(current.get("directory") or current["version"])
+    except (OSError, ValueError, KeyError, AttributeError):
+        return "-"
+
+
 def update_waits(program: Program, home: Path) -> bool:
     """A new version was installed and has not failed here before."""
     relative = Path("app") / "runtime-manifest.json"
@@ -181,8 +193,8 @@ def update(program: Program, home: Path, ask: Callable[[str], bool]) -> str | No
                 return "UPDATE_POSTPONED"
             program.pados(home, "update", "--migrate")
     except DesktopError as error:
-        if error.code == "UPDATE_NOT_UNDONE":
-            raise
+        if error.code == "UPDATE_NOT_UNDONE" or not (home / "runtime" / _directory_in_use(home)).is_dir():
+            raise  # there is no earlier version to go on with
         return error.code
     return None
 
@@ -191,10 +203,7 @@ def start(program: Program, home: Path, ask: Callable[[str], bool]) -> tuple[Add
     """Start PADOS: its address, and what it had to repair first. A first setup that was interrupted is finished here; later
     a missing database is an error and never replaced by an empty one, and older data is migrated only after a yes."""
     values = read_config(config_file(home))
-    carried = moved_home.is_beside_a_program(home) and control_token.read(home) is None  # Windows kept it for the other place
-    if carried and values.get(control_token.HASH_KEY):
-        moved_home.remember_the_keys(home)
-    if carried or not values.get(control_token.HASH_KEY):
+    if not values.get(control_token.HASH_KEY):
         control_token.rotate(home)
     for _ in range(_START_TRIES):
         try:
@@ -266,19 +275,38 @@ def open_folders(home: Path) -> None:
         raise DesktopError(FolderOfAdministrators.code, ", ".join(map(str, closed[:5])))
 
 
-def _check_place(home: Path) -> None:
+@contextlib.contextmanager
+def _coded() -> Iterator[None]:
     try:
-        moved_home.check_place(home)
+        yield
     except local_postgres.PostgresError as error:
-        raise DesktopError(error.code) from None
+        raise DesktopError(error.code, error.detail) from None
 
 
-def bring_up(program: Program, home: Path, step: Step, ask: Callable[[str], bool]) -> tuple[Address, str | None]:
+def _is_ours(home: Path) -> None:
+    """Every entry comes through here before it reads or changes anything in the data folder."""
+    with _coded():
+        data_place.check(home)
+
+
+def _take_place(program: Program, home: Path, confirmed: bool) -> Place:
+    """What was there. ``confirmed``: a person has just said that the data of another place is theirs."""
+    with _coded():
+        place = data_place.judge(home)
+        if place is Place.FROM_ANOTHER and confirmed:
+            carried_data.take_over(program.root, home)
+        data_place.make_ready(home)
+    return place
+
+
+def bring_up(program: Program, home: Path, step: Step, ask: Callable[[str], bool], confirmed: bool = False) -> tuple[Address, str | None]:
     """Everything between the click and the running program: (address, code of an update that did not work)."""
     try:
-        _check_place(home)
+        place = _take_place(program, home, confirmed)
         open_folders(home)
         home_marker.claim(home)
+        if place is Place.EMPTY:
+            data_place.remember(home)
         with store_lock(home / "state" / "desktop", timeout=_OTHER_START_SECONDS):
             problem = None
             if not config_file(home).is_file():
@@ -313,34 +341,58 @@ def _tell_launcher_that_it_runs() -> None:
         kernel32.CloseHandle(ctypes.c_void_p(event))
 
 
+def _person_says_it_is_theirs(home: Path, options: argparse.Namespace) -> bool:
+    """Only in a window that a person sees. No option answers it, and a program that reads the result is not asked."""
+    try:
+        if data_place.judge(home) is not Place.FROM_ANOTHER:
+            return False
+    except local_postgres.PostgresError:
+        return False  # the start itself says what is wrong
+    if options.yes or options.json or options.quiet or not desktop_texts.ask_whose(home, owner_name(home)):
+        raise DesktopError("DATA_FROM_ANOTHER_PLACE")
+    return True
+
+
+def _stop_file(program: Program, home: Path) -> Path:
+    """The page removes an old one, but never in a folder that PADOS may not use."""
+    try:
+        data_place.check(home)
+    except local_postgres.PostgresError as error:
+        if error.code != "DATA_FROM_ANOTHER_PLACE":  # that one was confirmed
+            return program.root / "none.stop"
+    return desktop_data.stop_file(home)
+
+
 def cmd_open(program: Program, options: argparse.Namespace) -> dict[str, Any]:
     home = program.home()
     ask = _asker(options)
+    confirmed = _person_says_it_is_theirs(home, options)
     if options.no_browser:
-        address, problem = bring_up(program, home, lambda _: None, ask)
+        address, problem = bring_up(program, home, lambda _: None, ask, confirmed)
         return {"status": "RUNNING", "address": page_address(address, home), "update_problem": problem,
-                "port_changed": address_notice.unread(home, urlsplit(address.endpoint).port), "keys_stayed_behind": moved_home.keys_stayed_behind(home)}
-    with ProgressPage(desktop_data.stop_file(home)) as page:
+                "port_changed": address_notice.unread(home, urlsplit(address.endpoint).port), "new_place": moved_home.notice(home)}
+    with ProgressPage(_stop_file(program, home)) as page:
         webbrowser.open(page.address)
         try:
-            address, problem = bring_up(program, home, page.step, ask)
+            address, problem = bring_up(program, home, page.step, ask, confirmed)
             moved = address_notice.unread(home, urlsplit(address.endpoint).port)
-            keys = moved_home.keys_stayed_behind(home)
-            page.finish(page_address(address, home), problem, moved, keys)
+            place = moved_home.notice(home)
+            page.finish(page_address(address, home), problem, moved, place)
         except (DesktopError, ConfigFileError, KeyStoreError, ValueError, OSError) as error:
             code = getattr(error, "code", type(error).__name__)
             page.fail(str(code), getattr(error, "detail", ""), str(home / "logs"))
             return {"status": "FAILED", "code": str(code)}
     if moved and page.was_seen:
         address_notice.was_shown(home)
-    if keys and page.was_seen:
-        moved_home.keys_were_told(home)
+    if place and page.was_seen:
+        moved_home.was_told(home)
     return {"status": "RUNNING", "update_problem": problem}
 
 
 def cmd_start(program: Program, options: argparse.Namespace) -> dict[str, Any]:
     """At sign-in: no page and no question. Before the first setup, or with an update waiting, nothing is started."""
     home = program.home()
+    _is_ours(home)
     open_folders(home)
     if not config_file(home).is_file() or update_waits(program, home):
         return {"status": "WAITS_FOR_THE_OWNER"}
@@ -349,6 +401,7 @@ def cmd_start(program: Program, options: argparse.Namespace) -> dict[str, Any]:
 
 def cmd_status(program: Program, options: argparse.Namespace) -> dict[str, Any]:
     home = program.home()
+    _is_ours(home)
     if not config_file(home).is_file():
         return {"status": "NOT_SET_UP", "home": str(home)}
     try:
@@ -363,6 +416,7 @@ def cmd_stop(program: Program, options: argparse.Namespace) -> dict[str, Any]:
     """Not under a start or an update of the launcher: it is waited for, and after a while this refuses. After a refusal PADOS runs on:
     the setup, the uninstaller and ``delete-data`` come through here, and leave everything as it was."""
     home = program.home()
+    _is_ours(home)
     if home_marker.read(home) is None and not config_file(home).is_file():
         return {"status": "NOT_SET_UP"}
     desktop_data.ask_pages_to_end(home)
@@ -411,6 +465,7 @@ def cmd_delete_data(program: Program, options: argparse.Namespace) -> dict[str, 
     if not options.yes:
         raise DesktopError("CONSENT_REQUIRED")
     home = program.home()
+    _is_ours(home)
     if not desktop_data.reachable(home):
         return {"status": "NOT_REACHABLE", "home": str(home)}
     if not home.exists():  # never started, or perhaps moved or renamed: then its keys, which Windows keeps, stay
@@ -430,8 +485,9 @@ def cmd_delete_data(program: Program, options: argparse.Namespace) -> dict[str, 
     with lifecycle(home, wait=_STOP_SECONDS):
         if (home / "state" / "services.json").exists():
             raise DesktopError("PADOS_BUSY")  # started again in this moment
+        earlier = carried_data.earlier_places(home)
         left = desktop_data.delete(home)
-        return {"status": "DELETED_WITH_REST" if left else "DELETED", "left": left}
+        return {"status": "DELETED_WITH_REST" if left else "DELETED", "left": left, **({"earlier_places": earlier} if earlier else {})}
 
 
 COMMANDS: Mapping[str, Callable[[Program, argparse.Namespace], dict[str, Any]]] = {
@@ -444,6 +500,7 @@ def _named_when_closed(program: Program) -> Iterator[None]:
     try:
         yield
     except PermissionError:
+        _is_ours(program.home())
         open_folders(program.home())
         raise
 
@@ -470,7 +527,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         result = {"status": "FAILED", "code": str(getattr(error, "code", type(error).__name__)), "detail": getattr(error, "detail", "")}
     if options.json:
         sys.stdout.write(json.dumps(result, sort_keys=True) + "\n")
-    elif not options.quiet and options.command in {"status", "stop"}:
+    elif not options.quiet and (options.command in {"status", "stop"} or result.get("code") == "DATA_FROM_ANOTHER_PLACE" and options.command == "delete-data"):
         desktop_texts.show(result)
     return EXIT_CODES.get(result["status"], 0)
 

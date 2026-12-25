@@ -321,6 +321,22 @@ def test_without_a_complete_record_nothing_starts_with_the_usual_data_folder(pro
         server.wait()
 
 
+def test_a_data_folder_that_a_person_named_comes_before_the_one_beside_the_program(program: Path, tmp_path: Path) -> None:
+    (program / "install.txt").unlink()
+    (program / "PADOS-Data").mkdir()
+    named = tmp_path / "named"
+    named.mkdir()
+    beside, other = _hanging(_server(program, program / "PADOS-Data")), _hanging(_server(program, named))
+    try:
+        (program / "cli" / "version.txt").write_text("changed", encoding="ascii")
+        assert made.run(program / "pados-run.exe", "stop", PADOS_HOME=str(named)).returncode == 40
+        assert beside.poll() is None and other.poll() is not None
+    finally:
+        for process in (beside, other):
+            process.kill()
+            process.wait()
+
+
 @pytest.mark.parametrize("beside", [True, False], ids=["beside", "usual"])
 def test_the_portable_version_stops_what_runs_from_its_own_data_folder(program: Path, tmp_path: Path, beside: bool) -> None:
     (program / "install.txt").unlink()

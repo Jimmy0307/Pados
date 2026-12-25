@@ -41,6 +41,9 @@ Add `--debug` (or set `PADOS_DEBUG=1`) to see details and stack traces. Logs of 
 | `HOME_NOT_EMPTY` | the data folder has files that PADOS did not make; nothing was changed | choose an empty or a new folder with `PADOS_HOME`, or `/HOME=` of the setup program |
 | `DATA_ON_NETWORK_FOLDER` / `DATA_DISK_WITHOUT_RIGHTS` | `PADOS-Data` beside the portable program lies in a network folder, or on a disk with FAT or exFAT; nothing was changed | put the folder of PADOS on a disk of this computer with NTFS |
 | `DATA_OF_ANOTHER_ACCOUNT` | `PADOS-Data` was used with another account of Windows, for example on another computer; nothing was changed | stop PADOS there, copy (do not move) its folder to the disk, and copy it from the disk to a folder of this computer |
+| `DATA_FROM_ANOTHER_PLACE` | `PADOS-Data` was not used at this place before; nothing was changed or started | if it is your own data, open `PADOS.exe` in the folder of PADOS and answer Yes; if somebody else made it, delete the folder |
+| `DATA_FOLDER_IS_A_LINK` | `PADOS-Data` or a folder in it is a link or junction; nothing was changed | put a real folder there |
+| `DATA_WITH_UNFINISHED_UPDATE` | an update of this data was interrupted at its earlier place; nothing was changed | put the folder back, start PADOS there once, stop it, and carry it again |
 | `DATA_FOLDER_NOT_WRITABLE` | `PADOS-Data` beside the portable program cannot be written: a write-protected disk, or a folder of another account; nothing was changed | copy the folder of PADOS to a place where you may write |
 | `DATA_NOT_MOVED` | the portable folder was carried to another place, and the databases could not be told | start PADOS again; the step is repeated |
 | `API_NOT_ANSWERING` | PADOS runs, but its address is answered by something else | `pados down`, then `pados up` |

@@ -31,12 +31,13 @@ from pados.enterprise.os_key_store import (
 from pados.enterprise.secrets import EnvironmentSecretResolver, SecretValue, reserved_env_name
 from pados.logging_config import get_logger
 
-__all__ = ["DATABASE", "CONTROL_TOKEN", "InstallationSecrets", "KeyStore", "KeyStoreError", "ProviderKeyResolver", "StoredKey",
+__all__ = ["DATABASE", "CONTROL_TOKEN", "PLACE", "InstallationSecrets", "KeyStore", "KeyStoreError", "ProviderKeyResolver", "StoredKey",
            "address_of", "bound_address", "checked_key", "checked_name", "delete_everything", "issuer_address", "key_present", "scope_of",
            "surely_has_nothing"]
 _LOG = get_logger("pados.enterprise.key_store")
 KEY_MAX = 1200  # characters
 DATABASE, CONTROL_TOKEN = "database", "control-token"
+PLACE = "place"  # not confidential; the mark that data beside a portable program was used here (pados.install.data_place)
 _PROVIDER = "provider-key/"
 _THIS_INSTALLATION = "PADOS"  # stands where a provider key has its address: these are never sent to a provider
 _CHECKOUT = "checkout"
@@ -175,7 +176,7 @@ class InstallationSecrets:
 
     @staticmethod
     def _checked(name: str) -> str:
-        if name not in {DATABASE, CONTROL_TOKEN}:
+        if name not in {DATABASE, CONTROL_TOKEN, PLACE}:
             raise KeyStoreError("INSTALLATION_SECRET_UNKNOWN")
         return name
 

@@ -326,12 +326,18 @@ three things: a start of PADOS, another command, the data. Without a readable `c
 database server is stopped only if it runs from the data folder of this PADOS. A runtime in use that is older than this order (STOP-ORDER in
 the register) ends the API first, as before.
 **Data beside the portable program** (`pados.install.moved_home`). `PADOS-Data` beside `PADOS.exe`, without an `install.txt`, is PADOS_HOME;
-the launcher, the CLI and the start programs decide it in the same way. `pados-home.json` names the last place. When the database starts
+the launcher, the CLI and the start programs decide it in the same way, and `PADOS_HOME` comes first. `pados-home.json` names the last place. When the database starts
 at another place, the stored paths in the databases (the list that a restore uses), `remote.json`, `activation.json` and `pados.env` get
-the new one, and the mark is written last. Before that, `check_place` refuses a network folder and a disk without access rights, and gives
+the new one, and the mark is written last; the begun move is noted first, so it can be repaired from any place. No digest and no trigger covers
+those columns: receipts name a path below its store, evidence the content. Records of what happened keep the old path. `data_place` refuses a network folder and a disk without access rights, and gives
 the folder the access list of PADOS: a copy has the one of its new place. Folders of another account are refused, not opened. The entries in
 the Credential Manager are bound to the place, so a new place gets a new control token and database password, and the start page says that
 other keys must be entered again. An installed PADOS never does any of this.
+
+*Whose data is it?* The first start at a place writes a random mark into `pados-home.json` and into the Credential Manager, bound to the place.
+When they do not fit, only the window of `PADOS.exe` can go on (`data_place`, `desktop_texts.ask_whose`): `--yes`, `--json`, `--quiet`, the
+sign-in entry, the CLI (which asks the runtime of the program folder first) and `python -m pados.install` refuse. After the yes `carried_data`
+takes out of use what the folder would run or load. What the database itself holds is not judged; see PORTABLE-FOREIGN-DATA in the register.
 
 **The server on the port.** For the private database libpq gets `require_auth=scram-sha-256`, so a program that took the port cannot
 ask for the password. The API proves its instance id with an HMAC at `/health/instance` before the launcher sends a token.

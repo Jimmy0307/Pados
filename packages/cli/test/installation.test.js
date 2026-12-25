@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { test } = require('node:test');
 const { fakeRuntimePackage, tempDir } = require('./helpers');
-const { withInstallation } = require('../lib/installation');
+const { checkPlace, withInstallation } = require('../lib/installation');
 const { resolveRuntimePackage } = require('../lib/platform');
 const { compareVersions } = require('../lib/version-order');
 const { databaseCode } = require('../lib/database-codes');
@@ -72,4 +72,30 @@ test('an installation without its own database is left to its owner', () => {
   fs.writeFileSync(path.join(home, 'config', 'pados.env'), 'PADOS_DB_MANAGED=true\n');
   assert.equal(isManaged(home), true);
   assert.equal(typeof databaseCode, 'function');
+});
+
+test('data beside the program is used only after the program folder said that this place knows it', () => {
+  const root = tempDir();
+  const home = path.join(root, 'PADOS-Data');
+  fs.mkdirSync(home);
+  const pkg = fakeRuntimePackage(path.join(root, 'made'), { name: '@pados-ai/runtime-win32-x64', platform: 'win32-x64', version: require('../package.json').version });
+  const calls = [];
+  const answers = (answer) => (program, args, options) => { calls.push({ program, args, options }); return { stdout: JSON.stringify(answer) }; };
+  const env = { PADOS_RUNTIME_PACKAGE_DIR: pkg.dir };
+  checkPlace(home, env, { run: answers({ ok: false }) });
+  assert.equal(calls.length, 0, 'no portable program is there');
+  fs.writeFileSync(path.join(root, 'PADOS.exe'), '');
+  if (process.platform !== 'win32') return; // the package of the helper is one for this platform and version
+  const look = (answer, more) => checkPlace(home, env, { run: answers(answer), ...more });
+  assert.throws(() => look({ ok: false, code: 'DATA_FROM_ANOTHER_PLACE' }), (error) => error.code === 'DATA_FROM_ANOTHER_PLACE'
+    && /PADOS\.exe/.test(error.action) && /請開啟/.test(error.action));
+  assert.throws(() => look({ ok: false, code: 'DATA_ON_NETWORK_FOLDER', message: 'x' }), (error) => /DATA_ON_NETWORK_FOLDER/.test(error.message));
+  assert.throws(() => checkPlace(home, env, { run: () => ({ stdout: 'broken' }) }), (error) => error.code === 'DATA_FOLDER_NOT_USABLE');
+  look({ ok: true, place: 'KNOWN' }, { claim: true });
+  for (const { program, args, options } of calls) {
+    assert.ok(program.startsWith(pkg.dir) && options.cwd.startsWith(pkg.dir), 'nothing of the data folder runs, and it is not the current folder');
+    assert.ok(args.includes('-I'));
+  }
+  assert.ok(calls.at(-1).args.includes('--claim'));
+  assert.deepEqual(fs.readdirSync(home), []);
 });

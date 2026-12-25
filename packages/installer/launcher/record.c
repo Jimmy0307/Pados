@@ -69,24 +69,30 @@ static BOOL registered_home(const wchar_t *root, wchar_t *value) {
 }
 
 /* The portable version keeps its data beside the program when its owner made this folder (src/pados/install/moved_home.py). */
-static BOOL beside_program(const wchar_t *root, wchar_t *home) {
+static BOOL beside_program(const wchar_t *root, wchar_t *home, BOOL *link) {
     wchar_t path[MAX_PATH];
+    WIN32_FIND_DATAW found;
     if (has(root, L"install.txt") || has(root, L"uninstall.exe")) return FALSE;
     if (FAILED(StringCchPrintfW(path, MAX_PATH, L"%s\\PADOS-Data", root))) return FALSE;
-    DWORD kind = GetFileAttributesW(path);
-    return kind != INVALID_FILE_ATTRIBUTES && (kind & FILE_ATTRIBUTE_DIRECTORY) && as_folder(path, home);
+    HANDLE search = FindFirstFileW(path, &found);
+    if (search == INVALID_HANDLE_VALUE) return FALSE;
+    FindClose(search);
+    *link = (found.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
+            && (found.dwReserved0 == IO_REPARSE_TAG_MOUNT_POINT || found.dwReserved0 == IO_REPARSE_TAG_SYMLINK);
+    return (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && as_folder(path, home);
 }
 
-/* The data folder, as pados.install.desktop finds it: the record, else PADOS-Data beside the program, else PADOS_HOME, else
+/* The data folder, as pados.install.desktop finds it: the record, else PADOS_HOME, else PADOS-Data beside the program, else
  * %LOCALAPPDATA%\PADOS. */
 BOOL find_home(const wchar_t *root, wchar_t *home) {
     wchar_t value[MAX_PATH], path[MAX_PATH];
+    BOOL link = FALSE;
     if (check_record(root) == SOUND) read_record(root, value);
     else if (!registered_home(root, value)) return FALSE; /* nobody knows it */
     if (*value) return as_folder(value, home);
-    if (beside_program(root, home)) return TRUE;
     DWORD length = GetEnvironmentVariableW(L"PADOS_HOME", value, MAX_PATH);
     if (length > 0 && length < MAX_PATH) return as_folder(value, home);
+    if (beside_program(root, home, &link)) return !link; /* PADOS refuses a link there, so nothing of it runs in its target */
     length = GetEnvironmentVariableW(L"LOCALAPPDATA", value, MAX_PATH);
     return length > 0 && length < MAX_PATH && SUCCEEDED(StringCchPrintfW(path, MAX_PATH, L"%s\\PADOS", value)) && as_folder(path, home);
 }

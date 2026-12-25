@@ -4,7 +4,10 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { CLI_ROOT } = require('./platform');
+const { spawnSync } = require('node:child_process');
+const { PadosError } = require('./errors');
+const { CLI_ROOT, resolveRuntimePackage } = require('./platform');
+const { childEnv } = require('./runtime');
 
 const RECORD = path.resolve(CLI_ROOT, '..', 'install.txt');
 
@@ -32,4 +35,23 @@ function withInstallation(env, file = RECORD) {
   return home ? { ...env, PADOS_HOME: home } : env;
 }
 
-module.exports = { installationRecord, withInstallation };
+// Data beside the program may come from somebody else. Before anything in it is read or run, the runtime of the PROGRAM folder says whether
+// this place used it before (src/pados/install/data_place.py). Only the window of PADOS.exe can ask the person.
+function checkPlace(home, env, { claim = false, run = spawnSync } = {}) {
+  const program = path.dirname(home);
+  if (path.basename(home).toLowerCase() !== 'pados-data' || !fs.existsSync(path.join(program, 'PADOS.exe')) || fs.existsSync(path.join(program, 'install.txt'))) return;
+  const { dir, manifest } = resolveRuntimePackage({ env });
+  const runtime = path.join(dir, 'runtime');
+  const python = path.join(runtime, ...manifest.python_executable.split('/'));
+  const result = run(python, ['-I', '-B', '-X', 'utf8', '-m', 'pados.install', 'place', ...(claim ? ['--claim'] : []), '--home', home],
+    { cwd: runtime, env: childEnv(home, env), encoding: 'utf8', timeout: 120000, windowsHide: true });
+  let answer = {};
+  try {
+    answer = JSON.parse(result.stdout);
+  } catch { /* refused below */ }
+  if (answer.ok === true) return;
+  if (answer.code === 'DATA_FROM_ANOTHER_PLACE') throw new PadosError(answer.code);
+  throw new PadosError('DATA_FOLDER_NOT_USABLE', { cause: `${answer.message || 'PADOS could not look at the folder PADOS-Data.'} (${answer.code || 'NO_ANSWER'})` });
+}
+
+module.exports = { checkPlace, installationRecord, withInstallation };

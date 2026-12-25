@@ -366,6 +366,7 @@ Compared with the code of the line that is not merged into `main` yet. Tests are
 | SETUP-TEXTS | Two messages of the setup can name the wrong reason. It speaks of a full disk also when the way back was refused, for a junction, for a file that is damaged after the exchange and for a held file that is not of the setup. Missing rights are called "another program uses it". Also, the comment at `RefuseHalf` in `pados.nsi` is not exact when `setup.pending` cannot be opened. | LOW | A text for each reason |
 | RUNTIME-SAME-VERSION | When the folder that `current.json` names is missing, the CLI can put in a package of the same version from another build, without a backup or a migration. Only builds of developers share a version. | LOW | Compare the digest there, too |
 | EVIDENCE-PATHS | The message of a failed step in the evidence of the acceptance can contain a path of the user with doubled backslashes, which the replacement by `<work>` misses. | LOW | Replace that form, too. Until then, look for account names before the evidence of a failed run is published |
+| PORTABLE-FOREIGN-DATA | A person who confirms a `PADOS-Data` folder of somebody else, or restores a backup set of somebody else, runs foreign code: settings of a database or role, functions, extensions and triggers in the database are not judged. PADOS asks at each new place, with No as the default, and takes programs, program paths and the configuration of the database out of use. | MEDIUM | Nothing that keeps the database as it is; an import of plain records into a new database would |
 | SETUP-UNSIGNED | The Windows setup program is not signed, so Windows warns and nobody can check who made it except by the SHA-256. | MEDIUM | A certificate of the owner |
 
 ### Open: behaviour
@@ -380,7 +381,7 @@ Compared with the code of the line that is not merged into `main` yet. Tests are
 | TRAINING-WIN-SID | Training decisions fail closed on Windows. The training modules are reached by nothing. | Decide about the training modules first (C-54) |
 | OP-004 | The limits of deadlines in its row above still stand. | As there |
 | OP-008 | No permanent collector, and the dashboard was never opened in a real Grafana. | The owner runs them |
-| PDF-OUTPUT, PORTABLE | No PDF as output (C-38); the ZIP keeps its data in the user profile (D-48). | Work, see `ROADMAP.md` |
+| PDF-OUTPUT | No PDF as output (C-38). | Work, see `ROADMAP.md` |
 | DI-2, DI-3, DI-5 to DI-8, DI-10, DI-12 | They concern the optional pack pipeline, which the product does not use, and its tools. | Decide about those modules first ([UNREACHED_MODULES.md](../architecture/UNREACHED_MODULES.md)) |
 
 ### Not validated live

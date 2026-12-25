@@ -39,7 +39,15 @@ def _home(value: str | None) -> Path:
     environ = dict(os.environ)
     if value:
         environ["PADOS_HOME"] = value
-    return resolve_home(environ)
+    home = resolve_home(environ)
+    from pados.install import data_place  # every command comes through here
+    from pados.install.local_postgres import PostgresError
+
+    try:
+        data_place.check(home)
+    except PostgresError as exc:
+        raise InstallCommandError(exc.code, data_place.MESSAGES.get(exc.code, "The data folder is not usable.")) from None
+    return home
 
 
 def _bootstrapped(args: argparse.Namespace) -> tuple[Path, Any]:
@@ -250,6 +258,20 @@ def cmd_postgres(args: argparse.Namespace) -> int:
         raise InstallCommandError(exc.code, postgres_cli.message(exc)) from None
 
 
+def cmd_place(args: argparse.Namespace) -> int:
+    """For the ``pados`` command, before it opens anything in ``PADOS-Data``. ``--claim``: the first setup takes an empty one."""
+    from pados.install import data_place, home_marker
+
+    home = _home(args.home)
+    place = data_place.judge(home)
+    if args.claim and place is data_place.Place.EMPTY:
+        data_place.make_private(home)
+        home_marker.claim(home)
+        data_place.remember(home)
+    _emit({"ok": True, "place": place.value})
+    return 0
+
+
 def cmd_version(args: argparse.Namespace) -> int:
     from pados.install.database import app_root
     from pados.versions import version_report
@@ -302,6 +324,8 @@ def build_parser() -> argparse.ArgumentParser:
     serve = command("serve", cmd_serve)
     serve.add_argument("--instance-id", required=True)
     command("version", cmd_version)
+    place = command("place", cmd_place)
+    place.add_argument("--claim", action="store_true", help="take an empty folder for the first setup")
     server = command("postgres", cmd_postgres)
     server.add_argument("action", choices=("create", "start", "stop", "status"))
     server.add_argument("--user", type=int, default=None, help="start, stop: the process id that needs the server meanwhile; "

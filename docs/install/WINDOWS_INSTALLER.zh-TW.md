@@ -85,7 +85,7 @@ pados restore --from D:\Backups\pados-2026-12-24 --activate
 pados restore --switch-back
 ```
 
-`restore --activate` 會把備份還原到新的資料庫與新的資料夾，然後改用它們。現有的資料不會被刪除，用 `--switch-back` 就能換回來。還原過好幾次時，`--switch-back --original` 會回到第一次還原前的資料。
+`restore --activate` 會把備份還原到新的資料庫與新的資料夾，然後改用它們。現有的資料不會被刪除，用 `--switch-back` 就能換回來。還原過好幾次時，`--switch-back --original` 會回到第一次還原前的資料。**只還原您自己製作的備份。**還原會執行備份中的內容，他人準備的備份可能在您的 PADOS 中執行程式碼。
 如果那份資料是舊版本的格式，PADOS 下次啟動時會先詢問，並做好備份才轉換。
 詳細說明：[備份與還原](../operations/BACKUP_RESTORE.md)。
 
@@ -166,16 +166,20 @@ PADOS 不會啟動任何程式，而是顯示檔案名稱與處理方式。原�
 （其他位置的檔案常常可被這部電腦的其他帳號更改），然後執行 `PADOS.exe` 啟動，執行 `Stop PADOS.cmd` 停止。檔案損壞時，請把 ZIP 解壓縮到新的資料夾。
 它不會在開始功能表或程式清單建立項目。資料同樣放在 `%LOCALAPPDATA%\PADOS`，所以請不要和已安裝的 PADOS 同時使用。
 
-**若要讓資料跟著程式一起移動**，請在第一次啟動前，在 `PADOS.exe` 旁邊建立名為 `PADOS-Data` 的資料夾。PADOS 會把資料庫、專案與設定都放在裡面。沒有這個資料夾時，一切照舊：資料在 `%LOCALAPPDATA%\PADOS`。
+**若要讓資料跟著程式一起移動**，請在第一次啟動前，在 `PADOS.exe` 旁邊建立名為 `PADOS-Data` 的資料夾。PADOS 會把資料庫、專案與設定都放在裡面。沒有這個資料夾時，一切照舊：資料在 `%LOCALAPPDATA%\PADOS`。如果設定了環境變數 `PADOS_HOME`，會優先使用它指定的資料夾。
 移動時，請先選擇「停止 PADOS」並等它停止，再複製整個資料夾。下次啟動時，PADOS 會在設定與資料庫中記下新的位置（磁碟機代號改變時也一樣），並讓其他帳號無法存取資料。請注意：
 
+- **只使用您自己的 `PADOS-Data`，它和程式一樣需要信任：**其中的資料庫可以在您的帳號中執行程式碼，而 PADOS 無法判斷資料是否由他人準備。因此 `PADOS.exe` 在每個新位置都會詢問一次這是不是您的資料，並顯示資料夾與擁有者，預設答案是「否」。回答「是」之前，資料夾中的內容不會更動，也不會執行；「停止 PADOS」、`pados` 與其他指令都會拒絕使用，代碼是 `DATA_FROM_ANOTHER_PLACE`。把資料夾帶回原處時會再詢問一次。
+- 回答「是」之後，PADOS 不會使用資料夾裡的程式或程式路徑：程式副本若與 ZIP 不同就重新建立，資料庫設定檔會重新寫入，指定了程式或 `PADOS-Data` 以外檔案的設定會先停用。MCP 伺服器、模型伺服器與語言伺服器要等您重新允許。啟動頁面會列出停用的項目；原來的檔案在 `config\pados.env.before-<時間>` 與 `runtime\before-<時間>`，您可以刪除。
 - 密碼與金鑰留在原來電腦、原來位置的 Windows 裡。PADOS 會自動重新產生自己的密碼，並在啟動頁面說明；模型服務的金鑰請重新輸入，瀏覽器如果要求，請重新配對。
+- 先前每個位置的項目都會留在那裡的 Windows 中。離開某個位置之前執行 `delete-data`，會連同資料一起刪除。之後則可開啟 Windows 的「認證管理員」，選擇「Windows 認證」，移除以 `PADOS/` 開頭的項目。如果那台電腦也安裝了 PADOS，請只移除 `delete-data` 列出的項目（加上 `--json`，欄位 `earlier_places`）。
 - **換到另一台電腦：**先把資料夾複製到磁碟，再從磁碟複製到另一台電腦的資料夾。中間請不要在磁碟上啟動：PADOS 會讓其他帳號無法存取資料，另一台電腦就打不開（`DATA_OF_ANOTHER_ACCOUNT`）。
 - 一次只在一個地方使用。複製出來的資料夾是另一個獨立的 PADOS，兩邊的內容不會同步。
 - 路徑請保持簡短：`PADOS-Data` 的完整路徑最多 97 個字元，否則啟動時會出現 `HOME_PATH_TOO_LONG`。
 - 磁碟必須是 NTFS。網路資料夾以及 FAT 或 exFAT 磁碟（許多隨身碟）會被拒絕，代碼是 `DATA_ON_NETWORK_FOLDER` 或 `DATA_DISK_WITHOUT_RIGHTS`。
 - 資料夾沒有加密，拿到磁碟的人可以讀取您的資料。請加密磁碟，例如使用 BitLocker。
-- 使用新版本時，把新的 ZIP 解壓縮到新的資料夾，再把 `PADOS-Data` 移過去。要使用現有的資料，請先停止 PADOS，再把 `%LOCALAPPDATA%\PADOS` 的內容移到 `PADOS-Data`。
+- 被中斷的更新必須在原來的位置完成（`DATA_WITH_UNFINISHED_UPDATE`）：請把資料夾放回去，並在那裡啟動 PADOS 一次。
+- 使用新版本時，把新的 ZIP 解壓縮到新的資料夾，再把 `PADOS-Data` 移過去。舊版程式不會一起過去，所以在確認新版正常之前，請保留舊資料夾與一份資料。要使用現有的資料，請先停止 PADOS，再把 `%LOCALAPPDATA%\PADOS` 的內容移到 `PADOS-Data`。
 - 丟棄資料夾之前，請執行 `"<資料夾>\pados-run.exe" delete-data --yes`，它會刪除資料以及 Windows 裡的金鑰。
 - 安裝程式與解除安裝程式都不會刪除 `PADOS-Data`，只有 `delete-data` 和您自己會刪除。
 

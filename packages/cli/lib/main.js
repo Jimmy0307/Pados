@@ -4,7 +4,7 @@
 const { parseArgs } = require('./args');
 const { PadosError, answerFor, debugEnabled, formatFailure } = require('./errors');
 const { resolveHome } = require('./home');
-const { withInstallation } = require('./installation');
+const { checkPlace, withInstallation } = require('./installation');
 const init = require('./commands/init');
 const lifecycle = require('./commands/lifecycle');
 const update = require('./commands/update');
@@ -34,7 +34,8 @@ Usage: pados <command> [options]
              --to FILE --encrypt  one file that only your passphrase opens; --recovery-key adds a second key, shown once
              --without-projects leaves the project folders out
              --change-passphrase FILE  give an encrypted backup another passphrase
-  restore    --from PATH --suffix NAME --files-to DIR  into new databases and a new directory
+  restore    only a backup that you made yourself: one of somebody else can run code in your PADOS
+             --from PATH --suffix NAME --files-to DIR  into new databases and a new directory
              --from PATH --activate  also use the restored copy from now on; what was used before is kept, and what is left to do is listed
              --switch-back  use again what was used before --activate; with --original what was used before the first one
              both: --pg-bin DIR when pg_dump / pg_restore are not on PATH; the passphrase is asked for at the terminal
@@ -113,6 +114,7 @@ async function main(argv = process.argv.slice(2), environment = process.env) {
       home: resolveHome(process.platform, env), flags, positionals: parsed.positionals, env, json: Boolean(flags.json),
       interactive: !flags.nonInteractive && Boolean(process.stdin.isTTY && process.stdout.isTTY),
     };
+    checkPlace(ctx.home, env, { claim: name === 'init' });
     return await command.run(ctx);
   } catch (error) {
     const debug = debugEnabled(flags, env);

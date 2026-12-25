@@ -10,13 +10,10 @@ import contextlib
 import json
 import os
 import re
-import sys
-import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from pados.identity.private_folders import closed_folders, is_of_administrators, take_for_account
 from pados.install import home_marker
 from pados.install.backup_errors import BackupError
 from pados.install.backup_places import moved_folder, rename_folder
@@ -26,11 +23,14 @@ from pados.install.home import config_file
 from pados.install.local_postgres import PostgresError
 
 FOLDER = "PADOS-Data"
-_KEYS = "keys-stayed-behind.json"
-_FILES = ("remote.json", "activation.json")
+_KEYS = "new-place.json"
+_MOST_PLACES = 20
+# Settings that hold full paths. A record that is sealed or signed is not among them.
+_FILES = ("config/remote.json", "config/activation.json", *(f"data/local/{name}" for name in (
+    "providers.json", "settings.json", "model-catalog.json", "project-checks.json", "compute-nodes.json", "machines.json", "connectivity.json",
+    "remote/remote.json", "extensions/mcp-servers.json")))
 _WORKSPACE = "PADOS_PRODUCT_WORKSPACE_ROOT"
 _IN_HOME = re.compile(r"(.+?)[\\/]data[\\/](?:workspace|restored-\d{14}(?:[\\/].*)?)")
-_KEEPS_RIGHTS = 0x8  # FILE_PERSISTENT_ACLS
 
 
 def beside(program: Path) -> Path | None:
@@ -43,71 +43,34 @@ def is_beside_a_program(home: Path) -> bool:
     return (home.parent / "PADOS.exe").is_file() and beside(home.parent) is not None and home.name.casefold() == FOLDER.casefold()
 
 
-def check_place(home: Path) -> None:
-    """Two computers on one share would both write into the same database, and each would take the other's lock for an old one. A disk
-    without rights (FAT, exFAT: many USB sticks) cannot keep other accounts out."""
-    if sys.platform != "win32" or not is_beside_a_program(home):
-        return
-    if os.path.realpath(home).startswith("\\\\"):
-        raise PostgresError("DATA_ON_NETWORK_FOLDER")
-    if not _disk_keeps_rights(home):
-        raise PostgresError("DATA_DISK_WITHOUT_RIGHTS")
-    _make_private(home)
+def notice(home: Path) -> dict[str, Any] | None:
+    """What the person has to know about a new place, as long as nobody was told. ``keys``: Windows keeps passwords and keys for one place on
+    one computer; PADOS makes its own again, and those of the model services are entered again. ``left_out``: settings that wait."""
     try:
-        with tempfile.TemporaryFile(dir=home):
-            pass
-    except OSError:  # a write-protected disk, or a folder of another account
-        raise PostgresError("DATA_FOLDER_NOT_WRITABLE") from None
+        said = json.loads((home / "state" / _KEYS).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return {"keys": bool(said.get("keys")), "left_out": [str(item) for item in said.get("left_out") or []]} if isinstance(said, dict) else None
 
 
-def keys_stayed_behind(home: Path) -> bool:
-    """Windows keeps passwords and keys for one place on one computer. At a new place PADOS makes its own again, and the person has to
-    enter those of the model services. Nobody was told yet."""
-    return (home / "state" / _KEYS).is_file()
+def leave_notice(home: Path, *, keys: bool, left_out: Sequence[str] = ()) -> None:
+    (home / "state").mkdir(exist_ok=True)
+    write_text(home / "state" / _KEYS, json.dumps({"keys": keys, "left_out": list(left_out)}) + "\n")
 
 
-def remember_the_keys(home: Path) -> None:
-    write_text(home / "state" / _KEYS, "{}\n")
-
-
-def keys_were_told(home: Path) -> None:
+def was_told(home: Path) -> None:
     with contextlib.suppress(OSError):  # then it is said once more
         (home / "state" / _KEYS).unlink(missing_ok=True)
 
 
-def _make_private(home: Path) -> None:
-    """Data that was copied can be read by every account of the new place, and PADOS refuses its own store of sessions then. Data that was
-    used on this disk with another account, as on another computer, cannot be opened at all."""
-    try:
-        take_for_account(home)
-        closed = [folder for folder in closed_folders(home, repair=True) if not is_of_administrators(folder)]
-    except PermissionError:
-        closed = [home]
-    except OSError:  # a write-protected disk
-        raise PostgresError("DATA_FOLDER_NOT_WRITABLE") from None
-    if closed:
-        raise PostgresError("DATA_OF_ANOTHER_ACCOUNT")
-
-
-def _disk_keeps_rights(folder: Path) -> bool:
-    if sys.platform != "win32":
-        return True
-    import ctypes
-    from ctypes import wintypes
-
-    root, flags = ctypes.create_unicode_buffer(32768), wintypes.DWORD()
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    if not kernel32.GetVolumePathNameW(ctypes.c_wchar_p(os.path.realpath(folder)), root, len(root)) or \
-            not kernel32.GetVolumeInformationW(root, None, 0, None, None, ctypes.byref(flags), None, 0):
-        raise ctypes.WinError(ctypes.get_last_error())
-    return bool(flags.value & _KEEPS_RIGHTS)
-
-
-def _place_before(home: Path, values: Mapping[str, str]) -> str | None:
-    """Where the data was used last. Data that was used without this mark names its place in its settings."""
-    known = (home_marker.read(home) or {}).get("place")
-    found = _IN_HOME.fullmatch(values.get(_WORKSPACE, ""))
-    return str(known) if known else found.group(1) if found else None
+def places_before(home: Path, values: Mapping[str, str]) -> list[str]:
+    """Where the data was used, the last place first, and the places of moves that were begun and never finished: a part of the paths can
+    name each of them. Data that was used without this mark names its place in its settings."""
+    marker, found = home_marker.read(home) or {}, _IN_HOME.fullmatch(values.get(_WORKSPACE, ""))
+    begun = marker.get("moving") or []
+    known = [marker.get("place") or (found.group(1) if found else None), *(begun if isinstance(begun, list) else [])]
+    here = os.path.normcase(str(home))  # as it is written: a letter of ``subst`` can be gone tomorrow
+    return [str(item) for item in dict.fromkeys(known) if item and os.path.normcase(str(item)) != here]
 
 
 def _renamed(value: Any, before: str, home: Path) -> Any:
@@ -121,7 +84,7 @@ def _renamed(value: Any, before: str, home: Path) -> Any:
 
 def _rename_in_files(home: Path, before: str) -> None:
     for name in _FILES:
-        path = home / "config" / name
+        path = home / name
         if not path.is_file():
             continue
         document = json.loads(path.read_text(encoding="utf-8"))
@@ -143,21 +106,30 @@ def _rename_in_databases(home: Path, before: str) -> None:
         raise PostgresError("DATA_NOT_MOVED") from None
 
 
+def _note(home: Path, **changes: Any) -> None:
+    marker = {**(home_marker.read(home) or {}), **changes}
+    write_text(home / home_marker.MARKER, json.dumps({key: value for key, value in marker.items() if value}) + "\n")
+
+
 def follow(home: Path) -> bool:
-    """With the database running. True: the data was somewhere else before, and now names this place."""
+    """With the database running. True: the data was somewhere else before, and now names this place. The move is noted before its first
+    change, so that whatever it left half done is found from here and from every other place."""
     marker = home_marker.read(home)
     if marker is None or not is_beside_a_program(home):
         return False
-    values = read_config(config_file(home))
-    before = _place_before(home, values)
-    other = before is not None and os.path.normcase(os.path.realpath(before)) != os.path.normcase(os.path.realpath(home))
-    if before is not None and other:
-        _rename_in_databases(home, before)
-        _rename_in_files(home, before)
-        changes = {key: new for key, value in values.items() if (new := moved_folder(value, before, home)) is not None}
-        if changes:
-            update_config(home, changes)
+    before = places_before(home, read_config(config_file(home)))
+    if before:
+        begun = marker.get("moving") or []
+        _note(home, moving=list(dict.fromkeys([*begun, *before, str(home)])))
+        for place in before:
+            _rename_in_databases(home, place)
+            _rename_in_files(home, place)
+            values = read_config(config_file(home))
+            changes = {key: new for key, value in values.items() if (new := moved_folder(value, place, home)) is not None}
+            if changes:
+                update_config(home, changes)
         bootstrap(home)
-    if marker.get("place") != str(home):
-        write_text(home / home_marker.MARKER, json.dumps({**marker, "place": str(home)}) + "\n")
-    return other
+    if before or marker.get("place") != str(home):
+        earlier = [item for item in dict.fromkeys([*before, *(marker.get("earlier") or [])]) if item != str(home)]
+        _note(home, place=str(home), moving=None, earlier=earlier[:_MOST_PLACES])
+    return bool(before)

@@ -484,8 +484,9 @@ class Run:
         self.desktop("delete-data", "--yes", program=program, PADOS_HOME="")
         check(not (program / "PADOS-Data").exists(), "the first one is gone, with its keys in Windows")
         home = there / "PADOS-Data"
+        self._confirmed(there, home)
         opened = self.desktop("open", "--no-browser", "--yes", program=there, PADOS_HOME="")
-        check(opened["keys_stayed_behind"], "the person is told about the keys")
+        check(opened["new_place"] == {"keys": True, "left_out": []}, f"the person is told about the keys: {opened['new_place']}")
         rights = self.call([str(SYSTEM_ROOT / "System32" / "icacls.exe"), str(home)], 60).stdout
         check(rights.count(b"(OI)(CI)") == rights.count(b"(F)") == 3, f"only this account, SYSTEM and the administrators: {rights!r}")
         browser.pair(opened["address"])
@@ -499,6 +500,23 @@ class Run:
         check(not home.exists() and names_below(str(program), str(there)) == [], "it leaves nothing behind")
         there.rename(unpacked)  # for the next step
         return {"copied": True, "folders": [about_run.folder(program / "PADOS-Data"), about_run.folder(home)]}
+
+    def _confirmed(self, program: Path, home: Path) -> None:
+        """Every door refuses the data of another place and changes nothing. Then the window asks, and this test clicks Yes."""
+        def files() -> dict[str, int]:
+            return {str(path.relative_to(home)): path.stat().st_mtime_ns for path in home.rglob("*") if path.is_file()}
+
+        before = files()
+        for words in (("open", "--no-browser", "--yes"), ("start",), ("status",), ("stop",), ("delete-data", "--yes")):
+            refused = self.desktop(*words, program=program, expect=4, PADOS_HOME="")
+            check(refused["code"] == "DATA_FROM_ANOTHER_PLACE", f"{words[0]}: {refused}")
+        typed = self.call([str(program / "pados.cmd"), "up", "--json"], LIMITS["command"], PADOS_HOME="")
+        check(typed.returncode == 1 and b"PADOS.exe" in typed.stdout, f"pados up: {typed.stdout[-600:]!r}")
+        check(files() == before, "nothing was changed before the yes")
+        self.guard.question = " ".join(str(home).split())
+        done = self.launcher("open", "--no-browser", program=program, PADOS_HOME="")
+        self.guard.question = ""
+        check(done.returncode == 0 and len(self.guard.answered) == 1, f"one question: {done.returncode} {self.guard.answered}")
 
     def keep_logs(self) -> Path:
         logs = self.work / "logs of the failure"  # the workflow uploads this folder

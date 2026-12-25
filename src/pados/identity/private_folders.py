@@ -139,6 +139,66 @@ if sys.platform == "win32":
             if (reason := fs_security.windows_problem(path)) is not None:
                 raise PermissionError(f"{path}: {reason}")
 
+    _UNPROTECTED_DACL = 0x20000000
+
+    class _EmptyList(ctypes.Structure):  # an ACL without entries: only what is inherited counts
+        _fields_ = [("AclRevision", ctypes.c_ubyte), ("Sbz1", ctypes.c_ubyte), ("AclSize", ctypes.c_ushort),
+                    ("AceCount", ctypes.c_ushort), ("Sbz2", ctypes.c_ushort)]
+
+    def _owner(path: Path) -> str:
+        found = re.match(r"O:(S-1-[0-9-]+|[A-Z]{2})", access_list(path))
+        return {"BA": "S-1-5-32-544", "SY": "S-1-5-18"}.get(found.group(1), found.group(1)) if found else ""
+
+    def may_be_ours(path: Path) -> bool:
+        """The owner of a file may always change its rights, so another account as owner is as good as another account with rights."""
+        try:
+            return _owner(path) in fs_security.acceptable_owners(fs_security.current_user_sid())
+        except OSError:  # not even that can be read
+            return False
+
+    def owner_name(path: Path) -> str:
+        """For a person. "" when nobody can say it."""
+        try:
+            sid = _owner(path)
+        except OSError:
+            return ""
+        binary, kind = wintypes.LPVOID(), ctypes.c_int()
+        name, domain = ctypes.create_unicode_buffer(257), ctypes.create_unicode_buffer(257)
+        sizes = wintypes.DWORD(257), wintypes.DWORD(257)
+        if not _advapi32.ConvertStringSidToSidW(ctypes.c_wchar_p(sid), ctypes.byref(binary)):
+            return sid
+        try:
+            known = _advapi32.LookupAccountSidW(None, binary, name, ctypes.byref(sizes[0]), domain, ctypes.byref(sizes[1]), ctypes.byref(kind))
+        finally:
+            _kernel32.LocalFree(binary)
+        return "\\".join(filter(None, (domain.value, name.value))) if known else sid
+
+    def _below(home: Path) -> Iterator[Path]:
+        """Everything inside. A link is not followed and not named: what it leads to is not part of this folder."""
+        waiting = [home]
+        while waiting:
+            with os.scandir(waiting.pop()) as entries:
+                for entry in entries:
+                    if entry.is_symlink() or entry.is_junction():
+                        continue
+                    yield Path(entry.path)
+                    if entry.is_dir(follow_symlinks=False):
+                        waiting.append(Path(entry.path))
+
+    def foreign_below(home: Path) -> bool:
+        """Something inside belongs to another account. ``PermissionError``: something cannot be looked at."""
+        return any(not may_be_ours(path) for path in _below(home))
+
+    def inherit_below(home: Path) -> None:
+        """Rights that a file or folder inside has of its own are taken away: only those of ``home`` count."""
+        empty = _EmptyList(2, 0, ctypes.sizeof(_EmptyList), 0, 0)
+        for path in _below(home):
+            if re.search(r"D:(?!AI)|\((?:A|D);(?![^;]*ID)", access_list(path)):
+                error = _advapi32.SetNamedSecurityInfoW(str(path), _FILE_OBJECT, _DACL | _UNPROTECTED_DACL, None, None,
+                                                        ctypes.cast(ctypes.byref(empty), wintypes.LPVOID), None)
+                if error:
+                    raise ctypes.WinError(error)
+
     def is_of_administrators(path: Path) -> bool:
         try:
             return _is_of_administrators(access_list(path))
@@ -162,6 +222,18 @@ else:
         return None
 
     def take_for_account(path: Path) -> None:
+        return None
+
+    def may_be_ours(path: Path) -> bool:
+        return True
+
+    def owner_name(path: Path) -> str:
+        return ""
+
+    def foreign_below(home: Path) -> bool:
+        return False
+
+    def inherit_below(home: Path) -> None:
         return None
 
     def is_of_administrators(path: Path) -> bool:
@@ -224,5 +296,6 @@ def closed_folders(home: Path, *, repair: bool) -> list[Path]:
     return sorted(closed)
 
 
-__all__ = ["REPAIR", "REPAIR_ZH", "FolderOfAdministrators", "closed_folders", "folder_sddl", "is_of_administrators", "make_private_folder",
-           "new_private_folder", "private_temporary_folder", "take_for_account"]
+__all__ = ["REPAIR", "REPAIR_ZH", "FolderOfAdministrators", "closed_folders", "folder_sddl", "foreign_below", "inherit_below",
+           "is_of_administrators", "make_private_folder", "may_be_ours", "new_private_folder", "owner_name", "private_temporary_folder",
+           "take_for_account"]

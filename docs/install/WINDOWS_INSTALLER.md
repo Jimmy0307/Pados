@@ -97,7 +97,8 @@ pados restore --switch-back
 
 `restore --activate` puts the backup into new databases and a new folder, then uses those. Nothing you have now is deleted, and
 `--switch-back` returns to it. After several restores, `--switch-back --original` returns to what you used before the first one. If
-that data has the format of an older version, PADOS asks at the next start before it converts it, and makes a backup first. More: [Backup and restore](../operations/BACKUP_RESTORE.md).
+that data has the format of an older version, PADOS asks at the next start before it converts it, and makes a backup first.
+**Restore only a backup that you made yourself.** A restore runs what the backup contains, so a backup that somebody else prepared can run code in your PADOS. More: [Backup and restore](../operations/BACKUP_RESTORE.md).
 
 ## Keys and passwords
 
@@ -188,12 +189,24 @@ accounts of the computer can often change files elsewhere) and start `PADOS.exe`
 do not run it next to an installed PADOS.
 
 **To carry your data with the program**, make a folder with the name `PADOS-Data` beside `PADOS.exe` before the first start. PADOS then
-keeps everything there: database, projects, settings. Without this folder nothing changes: the data is in `%LOCALAPPDATA%\PADOS`.
+keeps everything there: database, projects, settings. Without this folder nothing changes: the data is in `%LOCALAPPDATA%\PADOS`. If the
+variable `PADOS_HOME` is set, the folder that it names comes first.
 To move it, choose "Stop PADOS" first, wait until it has stopped, and then copy the whole folder. At the next start PADOS notes the new
 place, also another drive letter, in its settings and databases, and closes the data to other accounts. What to know:
 
+- **Use only your own `PADOS-Data`. It is as trusted as a program:** its database can run code in your account, and PADOS cannot tell whether
+  somebody prepared it. So `PADOS.exe` asks once at each new place whether the data is yours, and names the folder and its owner. No is the
+  default. Before a Yes nothing in the folder is changed or started, and "Stop PADOS", `pados` and every other command refuse it with
+  `DATA_FROM_ANOTHER_PLACE`. When you carry the folder back, PADOS asks again.
+- After the Yes PADOS uses no program and no program path from the folder: it makes its program copy again from the ZIP if it differs, writes the
+  configuration of the database again, and leaves out settings that name a program or a file outside `PADOS-Data`. MCP servers, model
+  servers and language servers wait until you allow them again. The start page names what was left out; the earlier files are in
+  `config\pados.env.before-<time>` and `runtime\before-<time>`, which you may delete.
 - Passwords and keys stay in Windows, for the earlier place on the earlier computer. PADOS makes its own again and says so on the start page.
   Enter the keys of model services again, and pair the browser again if it asks for it.
+- The entries of every earlier place stay in Windows there. `delete-data` before you leave a place removes them together with the data. Later,
+  open "Credential Manager" in Windows, choose "Windows Credentials" and remove the entries that begin with `PADOS/`. If PADOS is also
+  installed there, remove only those that `delete-data` names (`earlier_places`, with `--json`).
 - **To another computer:** copy the folder to a disk, and copy it from the disk to a folder of the other computer. Do not start it on the
   disk in between: PADOS closes its data to every other account, and the other computer could not open it (`DATA_OF_ANOTHER_ACCOUNT`).
 - Use it at one place at a time. A copy is a second PADOS: what you do in one does not reach the other.
@@ -201,7 +214,9 @@ place, also another drive letter, in its settings and databases, and closes the 
 - The disk needs NTFS. A network folder, and a disk with FAT or exFAT (many USB sticks), are refused with
   `DATA_ON_NETWORK_FOLDER` or `DATA_DISK_WITHOUT_RIGHTS`.
 - The folder is not encrypted. Who finds the disk can read your data. Encrypt the disk, for example with BitLocker.
-- For a new version, unpack the new ZIP into a new folder and move `PADOS-Data` there. To use data that you have already, stop PADOS and
+- An update that was interrupted must be finished where it ran (`DATA_WITH_UNFINISHED_UPDATE`): put the folder back and start PADOS there once.
+- For a new version, unpack the new ZIP into a new folder and move `PADOS-Data` there. The old version does not come with it, so keep the
+  old folder with a copy of the data until the new one works. To use data that you have already, stop PADOS and
   move the content of `%LOCALAPPDATA%\PADOS` into `PADOS-Data`.
 - Before you throw the folder away: `"<folder>\pados-run.exe" delete-data --yes` deletes the data and its keys in Windows.
 - Neither the setup program nor an uninstaller deletes `PADOS-Data`. Only `delete-data` and you do.

@@ -10,7 +10,7 @@ from typing import Any
 
 from pados.connectivity.storage import StoreLockTimeout, store_lock
 from pados.enterprise.key_store import DATABASE, InstallationSecrets, KeyStoreError
-from pados.install import data_work, local_postgres, moved_home, postgres_users
+from pados.install import data_place, data_work, local_postgres, moved_home, postgres_users
 from pados.install.backup_errors import BackupError
 from pados.install.config_edit import update_config
 from pados.install.envfile import is_managed, read_config
@@ -33,14 +33,7 @@ MESSAGES = {
     "POSTGRES_NEEDS_NORMAL_RIGHTS": "The password of the database must be renewed. Start PADOS once without administrator rights.",
     "POSTGRES_PATH_NOT_SUPPORTED": "The folder of PADOS has characters that PostgreSQL cannot read on this Windows. Choose "
                                    "another folder with PADOS_HOME.",
-    "DATA_ON_NETWORK_FOLDER": "PADOS-Data lies in a network folder. Two computers could use the database at once and destroy it. "
-                              "Put the folder of PADOS on a disk of this computer.",
-    "DATA_DISK_WITHOUT_RIGHTS": "PADOS-Data lies on a disk without access rights (FAT or exFAT, as on many USB sticks). Other accounts "
-                                "could read your data. Use a disk with NTFS.",
-    "DATA_OF_ANOTHER_ACCOUNT": "PADOS-Data belongs to another account of Windows, for example one on another computer. Stop PADOS there, copy "
-                               "(do not move) its folder to the disk, and copy it from the disk to a folder of this computer.",
-    "DATA_FOLDER_NOT_WRITABLE": "PADOS cannot write into PADOS-Data. The disk is write-protected, or the folder belongs to another account. "
-                                "Copy the folder of PADOS to a place where you may write.",
+    **data_place.MESSAGES,
     "DATA_NOT_MOVED": "The folder of PADOS was carried to another place, and the databases could not be told. Start PADOS again.",
     "POSTGRES_NOT_STARTED": "The database did not start. See logs/postgres-setup.log and the folder log in the database folder.",
 }
@@ -142,7 +135,7 @@ def run(action: str, home: Path, user: int | None = None) -> dict[str, Any]:
     if action == "stop":
         return _stop_now(home, user)
     if action in {"create", "start"}:
-        moved_home.check_place(home)
+        data_place.make_ready(home)
     with store_lock(home / "state" / "postgres", timeout=_WAIT_SECONDS):
         if action == "create":
             return {"managed": True, **_create(home)}
