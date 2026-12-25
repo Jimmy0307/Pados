@@ -24,6 +24,7 @@ from pados.execution.bounded_process import (
     minimal_environment,
     run_bounded,
 )
+from pados.execution.private_desktop import desktop_refused
 from pados.execution.rlimit_exec import runs_as_administrator
 from pados.project_knowledge.errors import KnowledgeError
 from pados.project_knowledge.formats import DXF, Format
@@ -70,6 +71,8 @@ def _refused(code: str) -> KnowledgeError:
     """No file is read by a process with administrator rights. Then the person must hear that, and not that something did not start."""
     if code in {"KNOWLEDGE_ISOLATION_UNAVAILABLE", "OCR_FAILED"} and runs_as_administrator():
         return KnowledgeError("KNOWLEDGE_RUNS_AS_ADMINISTRATOR")
+    if code == "KNOWLEDGE_ISOLATION_UNAVAILABLE" and desktop_refused():
+        return KnowledgeError("KNOWLEDGE_DESKTOP_UNAVAILABLE")
     return KnowledgeError(code)
 
 

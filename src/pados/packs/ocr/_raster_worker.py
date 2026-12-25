@@ -6,7 +6,7 @@ the resource limits named by the ``<limits>`` token (address space, CPU, no file
 ``RLIMIT_NPROC = 0``: no process and no thread) and refuses to run without them. stdin carries one JSON header line
 ``{"page": <1-based>, "dpi": <int>, "max_pixels": <int>}`` followed by the PDF bytes; stdout carries exactly one
 reply line ``{"ok": true, "width": w, "height": h}`` followed by the 8-bit grayscale PNG bytes, or
-``{"ok": false, "code": <closed>}``. PDFium (``pypdfium2``, optional, BSD-3-Clause / Apache-2.0 with bundled
+``{"ok": false, "code": <closed>}``. PDFium (``pypdfium2``, BSD-3-Clause / Apache-2.0 with bundled
 permissive dependencies) renders; the PNG is encoded with the standard library (no Pillow). Nothing is logged and
 no exception text leaves the process.
 """
@@ -51,7 +51,7 @@ def _render(stream: bytes) -> int:
     except (ValueError, KeyError, TypeError):
         return _fail("RASTER_REQUEST_INVALID")
     try:
-        import pypdfium2 as pdfium  # type: ignore[import-not-found, import-untyped, unused-ignore]  # optional
+        import pypdfium2 as pdfium  # type: ignore[import-not-found, import-untyped, unused-ignore]
     except ImportError:
         return _fail("RASTER_ENGINE_NOT_INSTALLED")
     try:

@@ -1,6 +1,7 @@
 # Scanned-PDF OCR: assessment, candidate and first live execution (DI-4)
 
-Status: **candidate, not wired into a template.** One live execution has succeeded, on clean synthetic renders
+Status: **used by the knowledge import; not wired into a template.** Since 2026-12-25 PADOS brings PDFium (`pypdfium2` 5.16.0): it was only
+missing from the list of packages, nothing spoke against it. Before, an installed PADOS answered `OCR_RASTER_ENGINE_NOT_INSTALLED`. One live execution has succeeded, on clean synthetic renders
 (details below). Real-scan quality is NOT_VALIDATED. On Windows it runs in an AppContainer; there only synthetic pages were tried (2026-12-24).
 
 ## What was missing

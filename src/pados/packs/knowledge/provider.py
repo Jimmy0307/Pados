@@ -60,7 +60,8 @@ def _pages(result: EngineResult) -> tuple[PageText, ...]:
 
 
 NOT_CONFINED = "KNOWLEDGE_ISOLATION_UNAVAILABLE"
-_PAGE_CODES = {"RASTER_ENGINE_NOT_INSTALLED": "OCR_RASTER_ENGINE_NOT_INSTALLED", "OCR_ISOLATION_UNAVAILABLE": NOT_CONFINED}
+_PAGE_CODES = {"RASTER_ENGINE_NOT_INSTALLED": "OCR_RASTER_ENGINE_NOT_INSTALLED", "OCR_ISOLATION_UNAVAILABLE": NOT_CONFINED,
+               "OCR_LANGUAGE_NOT_INSTALLED": "OCR_LANGUAGE_NOT_INSTALLED"}
 
 
 class TesseractReader:
@@ -81,7 +82,9 @@ class TesseractReader:
             return _pages(parse_tesseract_tsv(run.stdout.decode("utf-8", errors="replace")))
         except BoundedRunError as exc:
             raise ToolError(NOT_CONFINED if exc.reason is RunFailure.ISOLATION_UNAVAILABLE else "OCR_FAILED") from None
-        except (CapabilityAdapterError, OcrContractError):
+        except CapabilityAdapterError as exc:
+            raise ToolError(_PAGE_CODES.get(exc.code, "OCR_FAILED")) from None
+        except OcrContractError:
             raise ToolError("OCR_FAILED") from None
 
     def pdf_pages(self, data: bytes, pages: Sequence[int], settings: OcrSettings) -> tuple[PageText, ...]:
@@ -124,6 +127,7 @@ class DrawingFiles:
 
 TEXT_MAY_END_IT = frozenset({"LOCAL_MODEL_TIMEOUT", "MODEL_WORKER_EXITED", "MODEL_WORKER_MEMORY_LIMIT", "MODEL_WORKER_MEMORY_REFUSED",
                              "MODEL_WORKER_PROTOCOL_INVALID", "MODEL_WORKER_OUTPUT_TOO_LARGE"})
+MAY_BE_THE_COMPUTER = frozenset({"LOCAL_MODEL_TIMEOUT", "MODEL_WORKER_MEMORY_LIMIT", "MODEL_WORKER_MEMORY_REFUSED"})
 _CONTROL = "a"
 BUSY = "LOCAL_MODEL_BUSY"  # more texts wait than ``CareLimits`` allows
 QUESTION_SECONDS = 30.0  # an import goes on after this, however many questions come
@@ -146,6 +150,7 @@ class PinnedEmbedder:
         self._turn, self._questions, self._imports = threading.Condition(), 0, 0
         self._care = WorkerCare(lambda: self._engine.unload(), self._limits)
         self._refused = RefusedTexts(component.root, engine.pin.pin_id)
+        self._failed_batch: frozenset[str] = frozenset()  # the last one that ended the worker
 
     def unavailable(self) -> str | None:
         return self._component.engine_unavailable() or self._engine.status() or (
@@ -197,24 +202,31 @@ class PinnedEmbedder:
             try:
                 return self._computed(texts, budget)
             except ToolError as exc:
+                if len(texts) > 1 and exc.code in TEXT_MAY_END_IT:
+                    self._failed_batch = frozenset(texts)
                 if len(texts) > 1 or exc.code not in TEXT_MAY_END_IT:
                     raise
-                if self._to_blame(texts[0], budget):
+                if self._to_blame(texts[0], budget, exc.code):
                     raise ToolError(TEXT_REFUSED) from None
                 if not again:
                     raise
                 again = False
 
-    def _to_blame(self, text: str, budget: Budget) -> bool:
+    def _to_blame(self, text: str, budget: Budget, code: str) -> bool:
         """Whether it is this text that ends the worker: it did so twice, and another text can be read."""
-        if not self._refused.suspected(text):
+        for_now = code in MAY_BE_THE_COMPUTER
+        if not self._refused.suspected(text, for_now=for_now):
             return False
         try:
             self._computed([_CONTROL], budget)
         except ToolError:
             return False
-        self._refused.add(text)
-        budget.forgive(2)
+        if for_now:
+            self._refused.add_for_now(text)
+        else:
+            self._refused.add(text)
+        in_batch, self._failed_batch = text in self._failed_batch, frozenset()
+        budget.forgive(3 if in_batch else 2)  # its batch failed first
         return True
 
     def _computed(self, texts: list[str], budget: Budget) -> list[tuple[float, ...]]:

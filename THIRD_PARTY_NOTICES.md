@@ -8,7 +8,7 @@ PADOS vendors no third-party source code and modifies none. The full inventory i
 `scripts/release/dependency_distribution.py` (and `scripts/release/license_inventory.py`), run on the release branch.
 Inventory basis for this page: `requirements.lock` and `web/package-lock.json` at the AGPL relicensing commit
 (239 locked packages: 36 Python runtime, 4 npm bundled, the rest development/build only); since then `pdfjs-dist` (bundled),
-`axe-core` (tests only) and the optional `@napi-rs/canvas` packages of `pdfjs-dist` (never bundled) were added.
+`pypdfium2` (runtime), `axe-core` (tests only) and the optional `@napi-rs/canvas` packages of `pdfjs-dist` (never bundled) were added.
 
 The Windows setup program and the portable ZIP also carry programs of others: PostgreSQL and pgvector with their libraries
 (`packages/installer/POSTGRES_NOTICES.md`; two of them, libintl and libiconv, are under LGPL-2.1-or-later), Node.js (MIT) and
@@ -74,6 +74,7 @@ because the bundle is part of PADOS Core, the AGPL Corresponding Source (this re
 | pydantic_core | 2.46.4 | MIT | compatible |
 | Pygments | 2.20.0 | BSD-2-Clause | compatible |
 | pypdf | 6.14.2 | BSD-3-Clause | compatible |
+| pypdfium2 (with PDFium 161.0.8216.0) | 5.16.0 | BSD-3-Clause, Apache-2.0, and the licenses of the parts of PDFium | compatible (see below) |
 | python-dotenv | 1.2.2 | BSD-3-Clause | compatible |
 | rich | 15.0.0 | MIT | compatible |
 | shellingham | 1.5.4 | ISC | compatible |
@@ -95,6 +96,31 @@ Notes:
   and GPL-3.0 (`runtime/licenses/`), and a list of the native libraries (`runtime/licenses/native/`). The Linux wheel of
   `psycopg-binary` has more native libraries (MIT Kerberos, OpenLDAP, Cyrus SASL, PCRE, libselinux, e2fsprogs libcom_err);
   the Linux runtime package does not contain it. ⚖️ Legal review is required before a public release.
+- **pypdfium2 and PDFium.** pypdfium2 may be used under BSD-3-Clause or Apache-2.0. Its wheel contains PDFium, unmodified (`pdfium.dll`,
+  `libpdfium.so`; BSD-3-Clause and Apache-2.0), and PDFium contains parts of these projects:
+
+  | Part of PDFium | License |
+  |---|---|
+  | Abseil, Highway | Apache-2.0 |
+  | Anti-Grain Geometry 2.3 | permissive notice of its author |
+  | Brotli | MIT |
+  | Dragonbox | Apache-2.0 WITH LLVM-exception OR BSL-1.0 |
+  | fast_float, Little CMS | MIT |
+  | FreeType | FreeType License (FTL) |
+  | HarfBuzz | Old MIT |
+  | ICU | Unicode-3.0, and those of its own parts |
+  | libjpeg-turbo | IJG AND BSD-3-Clause |
+  | LLVM libc | Apache-2.0 WITH LLVM-exception |
+  | OpenJPEG | BSD-2-Clause |
+  | libpng | libpng-2.0 |
+  | libtiff | libtiff |
+  | libyuv | BSD-3-Clause |
+  | simdutf | MIT |
+  | zlib | Zlib |
+
+  The runtime packages and the Windows installer carry every license file that the wheel names, including those of builds that PADOS
+  does not ship (Android, musl, V8 and XFA). None is a GPL or AGPL text without an exception. Portions of this software are copyright The FreeType Project
+  (www.freetype.org). This software is based in part on the work of the Independent JPEG Group.
 - **certifi (MPL-2.0).** Unmodified CA bundle; the runtime packages contain it. MPL source availability applies to the
   certifi files only, and they are shipped in source form.
 - **The private PostgreSQL of the Windows installer** has its own list, `packages/installer/POSTGRES_NOTICES.md`.

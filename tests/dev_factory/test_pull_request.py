@@ -173,8 +173,9 @@ def test_an_answer_of_github_has_a_limit(hub: Hub, typing: Callable[..., None], 
     assert "REFUSED GITHUB_ANSWER_TOO_LARGE" in ask().output and not [item for item in hub.calls() if item["arguments"][:2] == ["pr", "create"]]
 
 
-def _child_is_gone(hub: Hub) -> bool:
-    child, deadline = int((hub.programs / "child.pid").read_text(encoding="utf-8")), time.monotonic() + 5
+def _is_gone(noted: Path) -> bool:
+    """Windows shows the number of a process that has ended for as long as anybody still holds a handle to it."""
+    child, deadline = int(noted.read_text(encoding="utf-8")), time.monotonic() + 5
     while psutil.pid_exists(child) and time.monotonic() < deadline:
         time.sleep(0.05)
     return not psutil.pid_exists(child)
@@ -192,7 +193,7 @@ def test_a_child_of_gh_that_keeps_its_output_open_does_not_outlive_the_call(hub:
             github.call("repo", "view", code="TOO_LATE")
     else:
         assert json.loads(github.call("repo", "view", code="TOO_LATE")) == answer
-    assert time.monotonic() - began < 20 and _child_is_gone(hub)
+    assert time.monotonic() - began < 20 and _is_gone(hub.programs / "child.pid")
 
 
 def test_a_gh_that_can_not_start_gives_the_code_of_the_call(hub: Hub, tmp_path: Path) -> None:
@@ -481,4 +482,4 @@ def test_what_git_started_ends_with_it(hub: Hub, monkeypatch: pytest.MonkeyPatch
         with pytest.raises(FactoryError, match="PUSH_REFUSED"):
             outbox._run("-c", alias, "starts", code="PUSH_REFUSED")
     assert time.monotonic() - began < 60
-    assert not psutil.pid_exists(int(noted.read_text(encoding="utf-8")))
+    assert _is_gone(noted)  # its own 120 seconds are not over

@@ -14,8 +14,11 @@ from uuid import uuid4
 
 import pytest
 
-from pados.execution import app_container, container_leftovers, windows_job
+from pados.execution import app_container, container_leftovers, private_desktop, windows_job, write_limit
 from pados.execution.bounded_process import MIB, BoundedRunError, ProcessBudget, RunFailure, limits_token, run_bounded
+from pados.project_knowledge.errors import KnowledgeError
+from pados.project_knowledge.extraction import OcrSettings, extract
+from pados.project_knowledge.formats import format_of
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="Windows AppContainer")
 BUDGET = ProcessBudget(wall_seconds=60.0, cpu_seconds=30, memory_bytes=512 * MIB)
@@ -38,6 +41,31 @@ def test_a_program_that_windows_can_not_load_shows_no_window() -> None:
     assert int(_run("import ctypes; print(ctypes.windll.kernel32.GetErrorMode())")) & 0x8003 == 0x8003
 
 
+def _descriptor(rules: str) -> ctypes.c_void_p:
+    convert, made = ctypes.WinDLL("advapi32").ConvertStringSecurityDescriptorToSecurityDescriptorW, ctypes.c_void_p()
+    assert convert(ctypes.c_wchar_p(rules), 1, ctypes.byref(made), None)
+    return made
+
+
+@pytest.mark.parametrize(("rules", "rights"), [
+    ("D:(A;;0x20022;;;AC)", 0x20022), ("D:(A;;GA;;;WD)", 0), ("D:(A;IO;0x20022;;;AC)", 0), ("D:(D;;0x2;;;AC)(A;;0x20022;;;AC)", 0x20020),
+    ("D:(A;;0x20022;;;AC)(D;;0x2;;;AC)", 0x20022), ("D:NO_ACCESS_CONTROL", 0x10000000)])
+def test_the_rights_of_containers_are_read_from_an_access_list(rules: str, rights: int) -> None:
+    assert private_desktop._rights_of_containers(_descriptor(rules)) == rights
+
+
+def test_a_station_that_keeps_containers_out_is_refused_in_words_of_its_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The one station of the sign-in has the access list of the program that asked for it first."""
+    monkeypatch.setattr(private_desktop, "_made", [])
+    with monkeypatch.context() as closed:
+        closed.setattr(private_desktop, "_rights_of_containers", lambda _descriptor: 0x2)
+        with pytest.raises(windows_job.ContainmentError, match="^SANDBOX_DESKTOP_UNAVAILABLE$"):
+            private_desktop.private_desktop()
+        with pytest.raises(KnowledgeError, match="^KNOWLEDGE_DESKTOP_UNAVAILABLE"):
+            extract(format_of("a.csv"), b"a,b\n1,2\n", OcrSettings())
+    assert extract(format_of("a.csv"), b"a,b\n1,2\n", OcrSettings()).units and not private_desktop.desktop_refused()
+
+
 def test_the_same_tries_succeed_outside() -> None:
     """Otherwise the test above would prove nothing. A computer without a person at it shows no screen to compare with."""
     found = json.loads(subprocess.run([sys.executable, "-c", TRIES], capture_output=True, check=True).stdout)
@@ -46,7 +74,8 @@ def test_the_same_tries_succeed_outside() -> None:
     assert found["display"] and found["default desktop"] and found["station"]
 
 
-@pytest.mark.parametrize("way", ["written", "mapped", "odd name", "closed folder", "many"])
+@pytest.mark.parametrize("way", ["written", "mapped", "odd name", "closed folder", "many", "stream of a file", "stream of a folder",
+                                 "stream of the root", "deleted while open"])
 def test_a_worker_can_not_fill_the_disk(way: str) -> None:
     code = f"""
 import mmap, os, time
@@ -59,6 +88,17 @@ elif way == "mapped":
     with open(os.path.join(folder, "x"), "w+b") as out: mmap.mmap(out.fileno(), 600 * {MIB})[-1] = 1
 elif way == "odd name":  # a usual path can not name it
     with open("\\\\\\\\?\\\\" + os.path.join(folder, "x."), "w+b") as out: mmap.mmap(out.fileno(), 600 * {MIB})[-1] = 1
+elif way.startswith("stream"):
+    if way == "stream of a file": open(os.path.join(folder, "x"), "w").close()
+    if way == "stream of a folder": os.mkdir(os.path.join(folder, "inside"))
+    named = {{"stream of a file": os.path.join(folder, "x"), "stream of a folder": os.path.join(folder, "inside"), "stream of the root": os.environ["LOCALAPPDATA"]}}[way]
+    out = open(named + ":s", "w+b"); held = mmap.mmap(out.fileno(), 600 * {MIB}); held[-1] = 1  # open and mapped until the end
+elif way == "deleted while open":
+    import ctypes, msvcrt
+    kernel = ctypes.WinDLL("kernel32"); kernel.CreateFileW.restype = ctypes.c_void_p
+    handle = kernel.CreateFileW(os.path.join(folder, "x"), ctypes.c_uint32(0xC0010000), 7, None, 2, 0x80, None)
+    assert kernel.SetFileInformationByHandle(ctypes.c_void_p(handle), 21, ctypes.byref(ctypes.c_uint32(3)), 4)  # the name goes at once
+    held = mmap.mmap(msvcrt.open_osfhandle(handle, os.O_BINARY | os.O_RDWR), 600 * {MIB}); held[-1] = 1
 elif way == "closed folder":
     import ctypes
     closed = os.path.join(folder, "closed"); os.mkdir(closed)
@@ -73,6 +113,15 @@ time.sleep(20)
     with pytest.raises(BoundedRunError) as told:
         _run(code)
     assert told.value.reason is RunFailure.STDOUT_LIMIT
+
+
+def test_a_disk_that_gets_full_ends_a_run_but_not_one_that_other_programs_fill(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Behind the sizes: whatever a run finds that no size shows."""
+    before, limit = 5 * write_limit.MIN_FREE, write_limit.MAX_WRITTEN
+    for start, free, ends in ((before, before - 2 * limit, False), (before, write_limit.MIN_FREE - 1, True),
+                              (write_limit.MIN_FREE, write_limit.MIN_FREE - limit, False)):  # little was free before, too
+        monkeypatch.setattr(write_limit, "free_space", lambda _folder, free=free: free)
+        assert write_limit.wrote_too_much(0, tmp_path, start) is ends
 
 
 def test_a_worker_may_write_what_a_picture_needs() -> None:

@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Scanned-PDF OCR candidate (EXPERIMENTAL; not wired into a template; NOT live-validated).
+"""Scanned-PDF OCR: the knowledge import reads scanned pages with it. Tried on synthetic pages only (EXPERIMENTAL); no template uses it.
 
 ``render_page_png`` rasterizes one PDF page to an 8-bit grayscale PNG inside the OCR pack's existing isolated
 child (``_raster_worker``: rlimits applied first, no thread or process, empty environment, bounded output), with
-PDFium through the optional ``pypdfium2``. ``ocr_pdf_pages`` then feeds each page image to the EXISTING Tesseract CLI
+PDFium through ``pypdfium2``, which PADOS brings. ``ocr_pdf_pages`` then feeds each page image to the EXISTING Tesseract CLI
 path (``run_tesseract``) and parses the TSV with the existing
 ``parse_tesseract_tsv``, producing one ``ocr.engine-result/v1`` for the selected pages.
 
 Fail-closed exactly like every other isolated OCR path: for a
-privileged process it raises ``OCR_ISOLATION_UNAVAILABLE`` and starts nothing. A missing ``pypdfium2`` is
+privileged process it raises ``OCR_ISOLATION_UNAVAILABLE`` and starts nothing. A missing or damaged ``pypdfium2`` is
 ``RASTER_ENGINE_NOT_INSTALLED``; a missing Tesseract is the caller's configuration (``TesseractConfig``).
 """
 from __future__ import annotations

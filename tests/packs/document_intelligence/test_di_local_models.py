@@ -92,6 +92,9 @@ def test_embeddings_are_unit_length_quantized_and_bounded_by_the_pin(tmp_path: P
 
 @pytest.mark.parametrize(("vector", "code"), [([1.0, 2.0], "LOCAL_MODEL_DIMENSION_MISMATCH"),
                                                ([1.0, float("nan"), 0.0, 0.0], "LOCAL_MODEL_OUTPUT_INVALID"),
+                                               ([10 ** 400, 1.0, 0.0, 0.0], "LOCAL_MODEL_OUTPUT_INVALID"),
+                                               ([1e200, 1e200, 0.0, 0.0], "LOCAL_MODEL_OUTPUT_INVALID"),
+                                               (["x", 1.0, 0.0, 0.0], "LOCAL_MODEL_OUTPUT_INVALID"),
                                                ([0.0, 0.0, 0.0, 0.0], "LOCAL_MODEL_OUTPUT_INVALID")])
 def test_malformed_engine_output_fails_closed(tmp_path: Path, vector: list[float], code: str) -> None:
     pin, root = _pin(tmp_path)
@@ -162,7 +165,7 @@ def test_cross_encoder_scores_are_validated(tmp_path: Path) -> None:
     pin, root = _pin(tmp_path, ModelRole.CROSS_ENCODER)
     encoder = PinnedCrossEncoder(pin, root, factory=lambda *_: FakeCross(), identity=IDENTITY)
     assert encoder.score("bearing wear", ["bearing wear seen", "paint"]) == (2.0, 0.0)
-    for bad in ([1.0], [float("inf"), 0.0]):
+    for bad in ([1.0], [float("inf"), 0.0], [10 ** 400, 0.0], [None, 0.0]):
         broken = PinnedCrossEncoder(pin, root, factory=lambda *_, s=bad: FakeCross(s), identity=IDENTITY)
         with pytest.raises(LocalModelError) as excinfo:
             broken.score("q", ["a", "b"])

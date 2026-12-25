@@ -124,13 +124,21 @@ Not supported: DWG and STEP (save the drawing as DXF), old Office files (`.doc`,
 ### Scans and pictures
 
 OCR uses Tesseract, which PADOS does not include. Until it is installed and configured, a picture answers
-`OCR_ENGINE_NOT_INSTALLED`; the import stays in the list and can be tried again after the installation. Pages of a
-scanned PDF also need a page renderer (`OCR_RASTER_ENGINE_NOT_INSTALLED`). At most 200 pages are read.
+`OCR_ENGINE_NOT_INSTALLED`; the import stays in the list and can be tried again after the installation. PADOS
+itself turns the pages of a scanned PDF into pictures (with PDFium). At most 200 pages are read. `OCR_RASTER_ENGINE_NOT_INSTALLED`
+means that this part of PADOS is missing: install PADOS again.
+
+**Languages.** The Windows setup of Tesseract installs English only, unless you choose more. For Traditional Chinese put
+`chi_tra.traineddata` (Apache-2.0, from the `tessdata_fast` or `tessdata` project of Tesseract) into the folder of the language data and
+set `PADOS_KNOWLEDGE_OCR_LANGUAGES=chi_tra+eng`. When the data of a language that is set is missing, the import refuses with
+`OCR_LANGUAGE_NOT_INSTALLED`; Tesseract alone would go on without it and read Chinese as Latin letters. (On
+Linux PADOS can check this only when `PADOS_KNOWLEDGE_TESSDATA_DIR` is set.)
 
 OCR was run with a real Tesseract 5.3.4 on Linux: an English picture, an English scanned PDF and a page of Traditional
 Chinese, all made for the test (`tests/project_knowledge/test_live_ocr.py`). On Windows it was run
-with Tesseract 5 on English pictures (PNG, JPEG, TIFF) and an English scanned PDF, also made for the test. **With real scans, and
-with Chinese on Windows, it is NOT_LIVE_VALIDATED.**
+with Tesseract 5 on English pictures (PNG, JPEG, TIFF) and an English scanned PDF, also made for the test. On 2026-12-25 the packaged
+program read an English and a Traditional Chinese scanned PDF on Windows, the latter with `chi_tra` of `tessdata_fast` 4.1.0; one
+of 42 Chinese characters was wrong. **With real scans it is NOT_LIVE_VALIDATED.**
 
 ### Who reads a document
 
@@ -298,6 +306,7 @@ their staged copy under the artifact root.
 | `KNOWLEDGE_NO_TEXT`, `KNOWLEDGE_PDF_ENCRYPTED` | Use a file with text, or remove the encryption |
 | `KNOWLEDGE_MALWARE_FOUND`, `KNOWLEDGE_MALWARE_SCAN_UNAVAILABLE` | Do not use the file; check the scanner |
 | `KNOWLEDGE_RUNS_AS_ADMINISTRATOR` | PADOS runs as administrator and then reads no files. End it, start it normally, then retry |
+| `KNOWLEDGE_DESKTOP_UNAVAILABLE` | Sign out of Windows and in again, start PADOS before other programs, then retry |
 | `KNOWLEDGE_PARSE_TIMEOUT`, `KNOWLEDGE_PARSE_RESOURCE_LIMIT`, `KNOWLEDGE_PARSE_BUSY`, `KNOWLEDGE_INTERRUPTED` | Retry |
 | `KNOWLEDGE_TOOLS_NOT_INSTALLED` | Install PADOS again (source checkout: `pip install -e .`) and restart it |
 | `KNOWLEDGE_TOOLS_REFUSED` | Another package registers itself as `pados.knowledge_tools`. Remove it and restart PADOS |
@@ -305,7 +314,7 @@ their staged copy under the artifact root.
 | `ENGINE_FILES_CHANGED`, `MODEL_FILE_DIGEST_MISMATCH` | Run `pados model embedding install` again: it replaces the changed files |
 | `ENGINE_NEEDS_VC_RUNTIME` | A part of the PADOS program is missing: run the setup program again. Only with a Python of your own: install the Microsoft Visual C++ Redistributable (x64) and restart PADOS |
 | `LOCAL_MODEL_MEMORY_LOW` | Close other programs, then retry |
-| `OCR_ENGINE_NOT_INSTALLED`, `OCR_RASTER_ENGINE_NOT_INSTALLED`, `OCR_FAILED` | See "Scans and pictures" |
+| `OCR_ENGINE_NOT_INSTALLED`, `OCR_LANGUAGE_NOT_INSTALLED`, `OCR_RASTER_ENGINE_NOT_INSTALLED`, `OCR_FAILED` | See "Scans and pictures" |
 
 The complete list is `src/pados/project_knowledge/errors.py`.
 

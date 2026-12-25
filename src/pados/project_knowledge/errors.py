@@ -59,6 +59,7 @@ CODES: Final = MappingProxyType({
     "KNOWLEDGE_PARSE_BUSY": (503, True),
     "KNOWLEDGE_ISOLATION_UNAVAILABLE": (503, True),
     "KNOWLEDGE_RUNS_AS_ADMINISTRATOR": (503, True),  # after PADOS was started normally
+    "KNOWLEDGE_DESKTOP_UNAVAILABLE": (503, True),  # after signing out of Windows and in again
     "KNOWLEDGE_INTERRUPTED": (503, True),
     "KNOWLEDGE_PROCESSING_FAILED": (500, True),
     "KNOWLEDGE_CONTENT_CHANGED": (503, True),
@@ -69,6 +70,7 @@ CODES: Final = MappingProxyType({
     # OCR: retryable, because the person can install or configure the engine and try the same file again
     "OCR_ENGINE_NOT_INSTALLED": (503, True),
     "OCR_RASTER_ENGINE_NOT_INSTALLED": (503, True),
+    "OCR_LANGUAGE_NOT_INSTALLED": (503, True),
     "OCR_FAILED": (422, True),
 })
 # A new attempt is made automatically only for these; OCR and tool codes need the person to change something first.

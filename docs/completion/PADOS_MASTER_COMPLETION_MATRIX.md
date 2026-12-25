@@ -21,8 +21,8 @@ at `7361d0d` by three independent code audits (audit3). Later merges are entered
 | B | 32 | 0 | 0 | 1 | 3 | 36 |
 | C | 37 | 2 | 0 | 5 | 14 | 58 |
 | D | 40 | 1 | 1 | 4 | 5 | 51 |
-| S | 40 | 3 | 0 | 4 | 3 | 50 |
-| Total | 202 | 6 | 2 | 15 | 29 | 254 |
+| S | 41 | 2 | 0 | 4 | 3 | 50 |
+| Total | 203 | 5 | 2 | 15 | 29 | 254 |
 
 ## A. Workspace and project management; G: pages and user experience
 
@@ -272,7 +272,7 @@ at `7361d0d` by three independent code audits (audit3). Later merges are entered
 | S-18 | Upload quota | CONTROLS_MATRIX:50 | remote/staging.py:183 | File size, total size and age | Remote console | test_hardening_staging.py | C | None | - | DONE |
 | S-19 | Prompt-injection boundary | THREAT_MODEL rows 1, 5 | chat/prompt.py:52 | Documents are data; no tools in chat | n/a | test_chat_text.py; test_persisted_content_checks.py | C | None | - | DONE |
 | S-20 | Command limits | docs | worker/command.py:43 | Time, output and allowlist | n/a | test_p6_9_worker_security.py | C | None | - | DONE |
-| S-21 | Windows worker network; DI-1; DI-2 | residual register | execution/app_container.py; execution/private_desktop.py; packs/document_intelligence/model_worker.py, worker_pipe.py; project_knowledge/_document_worker.py | Documents on Windows are read in an AppContainer without network, files of the person or a screen. The search model runs in a process of its own with limits, on Windows without a container, on Linux without sockets. Readers on Linux and macOS have limits but no network or file boundary. | none needed | tests/unit/test_contained_documents.py, test_contained_screen.py, test_hostile_worker_answers.py; tests/packs/document_intelligence/test_worker_taken_over.py | T | The disk limit of a reader does not count alternate data streams (track: scanned-pdf) | S | PARTIAL |
+| S-21 | Windows worker network; DI-1; DI-2 | residual register | execution/app_container.py; execution/private_desktop.py; packs/document_intelligence/model_worker.py, worker_pipe.py; project_knowledge/_document_worker.py | Documents on Windows are read in an AppContainer without network, files of the person or a screen. The search model runs in a process of its own with limits, on Windows without a container, on Linux without sockets. Readers on Linux and macOS have limits but no network or file boundary. | none needed | tests/unit/test_contained_documents.py, test_contained_screen.py, test_hostile_worker_answers.py; tests/packs/document_intelligence/test_worker_taken_over.py | T | - | - | DONE |
 | S-22 | Node identity and transport F-04 | CONTROLS_MATRIX:65 | compute_node/transport.py:129; compute_node/identity.py:67 | The credential never travels, and answers from another computer come only over TLS with the pinned certificate, which also protects the descriptor. | Devices page | tests/security/test_node_key_separation.py; tests/compute_node/test_node_enrolment.py | C | - | - | DONE |
 | S-23 | Stale node SH-N11 | :66 | compute_node/visibility.py:59 | A node whose last check is too old is UNKNOWN on every page, with no load given and its models UNVERIFIED. | Devices page, overview panel, Remote console | tests/security/test_hardening_compute_node.py; web/src/compute-nodes-panel.test.ts; web/src/remote-console.test.ts | T | - | - | DONE |
 | S-24 | F-18 / F-20 | :104 / :105 | memory/service.py:157; product_loop/context_guard.py:22 | Text checked before it is kept | n/a | test_persisted_content_checks.py | C | None | - | DONE |

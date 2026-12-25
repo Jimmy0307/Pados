@@ -36,6 +36,7 @@ import urllib.request
 from pathlib import Path
 
 import cpp_runtime
+import pdfium
 from runtime_sbom import FILE as SBOM_FILE, runtime_sbom
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -349,6 +350,21 @@ def write_distribution_metadata(source: Path) -> Path:
     return target
 
 
+def license_files(dist: Path) -> list[Path]:
+    """The files that the wheel names as its licenses (``License-File``), whatever their names are, and those with a usual name.
+    PDFium names 37, such as ``freetype.txt``. One that is named and missing stops the build."""
+    from email.parser import Parser
+
+    meta = Parser().parsestr((dist / "METADATA").read_text(encoding="utf-8", errors="replace"), headersonly=True)
+    found = {p for p in dist.rglob("*") if p.is_file() and re.match(r"(LICEN[CS]E|COPYING|NOTICE|AUTHORS)", p.name, re.I)}
+    for name in meta.get_all("License-File") or []:
+        places = [path for path in (dist / "licenses" / name, dist / name) if path.is_file()]
+        if not places:
+            raise SystemExit(f"LICENSE_FILE_MISSING {dist.name}: {name}")
+        found.add(places[0])
+    return sorted(found)
+
+
 def collect_licenses(runtime: Path, spec: dict[str, str | None], full_archive: Path | None, work: Path) -> list[str]:
     licenses = runtime / "licenses"
     (licenses / "python-packages").mkdir(parents=True, exist_ok=True)
@@ -368,7 +384,7 @@ def collect_licenses(runtime: Path, spec: dict[str, str | None], full_archive: P
     site = runtime / str(spec["site"])
     for dist in sorted(site.glob("*.dist-info")):
         target = licenses / "python-packages" / dist.name.removesuffix(".dist-info")
-        files = [p for p in dist.rglob("*") if p.is_file() and re.match(r"(LICEN[CS]E|COPYING|NOTICE|AUTHORS)", p.name, re.I)]
+        files = license_files(dist)
         for path in files:
             destination = target / path.relative_to(dist)
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -467,6 +483,7 @@ def write_notices(runtime: Path, spec: dict[str, str | None], installed: list[di
     for row in installed:
         key = re.sub(r"[-_.]+", "-", row["name"]).lower()
         lines.append(f"| {row['name']} | {row['version']} | {licenses.get(key, 'UNKNOWN')} |")
+    lines += pdfium.notice(pdfium.record(site), next((d.name.removesuffix(".dist-info") for d in site.glob("pypdfium2-*.dist-info")), ""))
     lines += [
         "",
         "## Web UI",
@@ -519,7 +536,7 @@ def write_sbom(runtime: Path, spec: dict[str, str | None], package: dict[str, st
     document = runtime_sbom(
         package, {"version": PBS_PYTHON, "sha256": archive_sha256, "distribution": f"python-build-standalone {PBS_RELEASE}"},
         installed, {row["name"]: found[normalize(row["name"])] for row in installed if normalize(row["name"]) in found},
-        web=web, timestamp=build_timestamp(ROOT, os.environ), cpp=cpp)
+        web=web, timestamp=build_timestamp(ROOT, os.environ), cpp=cpp, pdfium=pdfium.record(runtime / str(spec["site"])))
     (runtime / "licenses" / SBOM_FILE).write_bytes(render(document))
 
 
@@ -645,6 +662,7 @@ def main() -> int:
     compile_bytecode(python, runtime, spec)
     version_check = run([str(python), "-I", "-B", "-c", "import pados.install, sys; print(sys.version.split()[0])"]).strip()
     run([str(python), "-I", "-B", "-c", "from pados.project_knowledge.tools import load_tools; load_tools()"])
+    run([str(python), "-I", "-B", "-c", "import pypdfium2; pypdfium2.PdfDocument.new()"])  # the library of PDFium loads
     manifest = {
         "schema": "pados.runtime-manifest.v1", "platform": args.platform, "package": package_json["name"],
         "package_version": package_json["version"], "python_executable": spec["exe"],

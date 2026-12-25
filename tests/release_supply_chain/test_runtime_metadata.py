@@ -2,6 +2,7 @@
 """The packaged runtime copies PADOS's source, so the build itself must write the metadata Core's port reads."""
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import sys
 import tomllib
@@ -49,3 +50,48 @@ def test_the_port_accepts_the_metadata_of_the_runtime(build: ModuleType, tmp_pat
 def test_the_build_checks_the_port_in_the_finished_runtime() -> None:
     main = SCRIPT.read_text(encoding="utf-8").partition("def main()")[2]
     assert 'write_distribution_metadata(app / "src")' in main and "load_tools()" in main
+    assert "import pypdfium2" in main
+
+
+def _wheel(folder: Path, names: list[str], *, missing: str = "") -> Path:
+    dist = folder / "site" / "some-1.0.dist-info"
+    for name in names:
+        if name != missing:
+            (dist / "licenses" / name).parent.mkdir(parents=True, exist_ok=True)
+            (dist / "licenses" / name).write_text(name, encoding="utf-8")
+    (dist / "METADATA").write_text("Name: some\nVersion: 1.0\n" + "".join(f"License-File: {name}\n" for name in names), encoding="utf-8")
+    return dist
+
+
+def test_every_license_that_a_wheel_names_is_shipped_whatever_its_name_is(build: ModuleType, tmp_path: Path) -> None:
+    names = ["LICENSES/BSD-3-Clause.txt", "BUILD_LICENSES/freetype.txt", "BUILD_LICENSES/libjpeg_turbo.ijg", "LICENSE"]
+    _wheel(tmp_path, names)
+    notes = build.collect_licenses(tmp_path, {"site": "site", "stdlib": "Lib"}, None, tmp_path)
+    shipped = tmp_path / "licenses" / "python-packages" / "some-1.0" / "licenses"
+    assert {path.relative_to(shipped).as_posix() for path in shipped.rglob("*") if path.is_file()} == set(names)
+    assert not [note for note in notes if "some-1.0" in note]
+
+
+def test_a_license_that_is_named_and_missing_stops_the_build(build: ModuleType, tmp_path: Path) -> None:
+    dist = _wheel(tmp_path, ["LICENSE", "BUILD_LICENSES/icu.txt"], missing="BUILD_LICENSES/icu.txt")
+    with pytest.raises(SystemExit, match="LICENSE_FILE_MISSING some-1.0.dist-info: BUILD_LICENSES/icu.txt"):
+        build.license_files(dist)
+
+
+def test_both_runtimes_have_the_renderer_for_scanned_pdf_files(build: ModuleType) -> None:
+    for platform in ("win32-x64", "linux-x64"):
+        assert "pypdfium2" in build.parse_hashed_lock(build.hashed_lock_path(platform))
+
+
+def test_pdfium_is_named_with_its_version_and_digest(build: ModuleType, tmp_path: Path) -> None:
+    assert build.pdfium.record(tmp_path) is None
+    folder = tmp_path / "pypdfium2_raw"
+    folder.mkdir()
+    (folder / "version.json").write_text('{"major": 1, "minor": 0, "build": 23, "patch": 4}', encoding="utf-8")
+    with pytest.raises(SystemExit, match="PDFIUM_LIBRARY_MISSING"):
+        build.pdfium.record(tmp_path)
+    (folder / "pdfium.dll").write_bytes(b"library")
+    item = build.pdfium.record(tmp_path)
+    assert item["version"] == "1.0.23.4" and item["sha256"] == hashlib.sha256(b"library").hexdigest()
+    text = "\n".join(build.pdfium.notice(item, "pypdfium2-9"))
+    assert "1.0.23.4" in text and "FreeType Project" in text and "Independent JPEG Group" in text

@@ -26,7 +26,7 @@ MINIMUM_SIMILARITY = 0.28
 NO_MODEL = PORT_CODES | {"ENGINE_NOT_INSTALLED", "ENGINE_PLATFORM_UNSUPPORTED", "ENGINE_NEEDS_VC_RUNTIME",
                          "EMBEDDING_DISABLED", "MODEL_DIR_MISSING", "MODEL_FILE_MISSING"}
 
-_NOT_THE_TEXTS = frozenset({"LOCAL_MODEL_BUSY", "MODEL_WORKER_RESTING"})
+NOT_THE_TEXTS = frozenset({"LOCAL_MODEL_BUSY", "MODEL_WORKER_RESTING"})
 
 
 @dataclass(frozen=True)
@@ -95,7 +95,7 @@ def vectors_of(embedder: Embedder, texts: Sequence[str]) -> tuple[dict[int, tupl
     try:
         return dict(enumerate(embedder.embed(texts))), None
     except ToolError as exc:
-        if len(texts) == 1 or exc.code in _NOT_THE_TEXTS:
+        if len(texts) == 1 or exc.code in NOT_THE_TEXTS:
             return {}, exc.code
     found: dict[int, tuple[float, ...]] = {}
     reason, refused = None, False
@@ -105,7 +105,7 @@ def vectors_of(embedder: Embedder, texts: Sequence[str]) -> tuple[dict[int, tupl
         try:
             found[place] = embedder.embed([item])[0]
         except ToolError as exc:
-            if exc.code in _NOT_THE_TEXTS:
+            if exc.code in NOT_THE_TEXTS:
                 return found, exc.code
             if exc.code == TEXT_REFUSED:
                 refused = True

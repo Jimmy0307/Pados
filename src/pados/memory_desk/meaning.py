@@ -17,10 +17,13 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from pados.project_knowledge.indexing import BATCH, Embedder, query_vector, vector_literal, vectors_of
+from pados.project_knowledge.indexing import BATCH, NOT_THE_TEXTS, Embedder, query_vector, vector_literal, vectors_of
 from pados.project_knowledge.search import DENSE_LIMIT, Hit, fuse
+from pados.project_knowledge.tools import TEXT_REFUSED
 
 NO_KNOWLEDGE = "EMBEDDING_DISABLED"
+MAX_REFUSED_BATCHES = 64  # as many texts as the model's list of refused ones holds
+MAX_FAILED_BATCHES = 4  # after so many the trouble is hardly the texts
 _TEXT = "(m.title || E'\\n' || m.content_summary)"
 _HASH = f"encode(sha256(convert_to({_TEXT}, 'UTF8')), 'hex')"
 _CURRENT = ("memory_text_embeddings e ON e.memory_id = m.id AND e.model = :m AND e.text_hash = " + _HASH)
@@ -108,19 +111,34 @@ def state(session: Session, project_id: str, embedder: Embedder | None, asked: M
 
 def read_some(session_of: Callable[[], AbstractContextManager[Session]], project_id: str,
               embedder: Embedder) -> tuple[int, str | None]:
-    """Let the model read the next few texts it has not read: how many it read, and what went wrong."""
-    if reason := embedder.unavailable():
-        return 0, reason
-    with session_of() as session:
-        rows = session.execute(text(
-            f"SELECT m.id, {_TEXT}, {_HASH} FROM memory_records m LEFT JOIN {_CURRENT} WHERE e.memory_id IS NULL "
-            "AND m.project_id = CAST(:p AS uuid) ORDER BY m.created_at DESC, m.id LIMIT :n"),
-            {"m": embedder.model, "p": project_id, "n": BATCH}).all()
-    found, reason = vectors_of(embedder, [row[1] for row in rows])  # no transaction is open while the model computes
-    if found:
+    """Let the model read the next few texts it has not read: how many it read, and what went wrong.
+
+    A text that the model refuses stays unread, and the newest come first: a batch of which none could be read is passed
+    over, so that such texts do not keep the older ones from being read."""
+    first: str | None = None
+    failed = 0
+    for batch in range(MAX_REFUSED_BATCHES + 1):
+        if reason := embedder.unavailable():
+            return 0, reason
         with session_of() as session:
-            _store(session, embedder.model, [(rows[place][0], rows[place][2]) for place in found], list(found.values()))
-    return len(found), reason
+            rows = _unread(session, project_id, embedder.model, batch * BATCH)
+        found, reason = vectors_of(embedder, [row[1] for row in rows])  # no transaction is open while the model computes
+        first = first or reason
+        if found:
+            with session_of() as session:
+                _store(session, embedder.model, [(rows[place][0], rows[place][2]) for place in found], list(found.values()))
+            return len(found), first
+        failed += reason != TEXT_REFUSED
+        if len(rows) < BATCH or reason in NOT_THE_TEXTS or failed == MAX_FAILED_BATCHES:
+            break
+    return 0, first
+
+
+def _unread(session: Session, project_id: str, model: str, passed: int) -> Sequence[Any]:
+    return session.execute(text(
+        f"SELECT m.id, {_TEXT}, {_HASH} FROM memory_records m LEFT JOIN {_CURRENT} WHERE e.memory_id IS NULL "
+        "AND m.project_id = CAST(:p AS uuid) ORDER BY m.created_at DESC, m.id LIMIT :n OFFSET :o"),
+        {"m": model, "p": project_id, "n": BATCH, "o": passed}).all()
 
 
 def index_some(session_of: Callable[[], AbstractContextManager[Session]], project_id: str,

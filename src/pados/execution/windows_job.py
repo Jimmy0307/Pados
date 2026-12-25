@@ -36,7 +36,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import IO, Any, Final, Protocol
 
-from pados.execution.write_limit import CHECK_SECONDS, wrote_too_much
+from pados.execution.write_limit import CHECK_SECONDS, free_space, wrote_too_much
 
 CREATE_SUSPENDED: Final = 0x00000004
 DETACHED_PROCESS: Final = 0x00000008  # no console, so no conhost.exe beside the child
@@ -543,10 +543,10 @@ def _supervise(proc: ContainedChild, job: ContainmentJob, stdin: bytes, remainin
     except BaseException:  # an interrupt must not leave a suspended child behind
         _abandon(proc, ContainedFailure.ISOLATION_UNAVAILABLE)
         raise
-    streams = _Streams(proc, stdin, max_stdout, max_stderr)
+    streams, free = _Streams(proc, stdin, max_stdout, max_stderr), free_space(folder)
     failure: ContainedFailure | None = None
     try:
-        failure = streams.wait(remaining, lambda: wrote_too_much(job.written() - len(streams.stdout) - streams.stderr_bytes, folder))
+        failure = streams.wait(remaining, lambda: wrote_too_much(job.written() - len(streams.stdout) - streams.stderr_bytes, folder, free))
         if failure is None:
             try:
                 proc.wait(timeout=max(0.0, remaining()))
