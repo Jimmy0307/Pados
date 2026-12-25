@@ -18,15 +18,24 @@ The ticks below are for the development build of commit c00412e, not for a publi
 - [x] `"result": "PASSED"` for the released files (compare the SHA-256 in the evidence), on a developer computer.
 - [x] The same on a hosted Windows runner (the second, clean computer).
 - [x] The guard found no Windows error window (event "Application Popup" 26) and no step reached its limit.
-- [x] Damage: cut, empty, one byte changed, 32-bit and missing files; at first start, upgrade, uninstall and in the data folder.
+- [x] Damage (cut, empty, one byte changed, 32-bit, missing) in five files: every kind in every file through three doors, with an installation
+  in use; all five files at once, each in another way, at upgrade and at uninstallation; five files of the copy in the data folder.
+- [ ] Every kind in every file before the first start. (c00412e: only a cut `python312.dll`. The step is new.)
+- [ ] The entries of the Start menu start and stop an undamaged PADOS through `PADOS.exe`. (The step is new.)
 - [x] A damaged PADOS that runs is stopped from the Start menu, the terminal, the setup and the uninstaller **while the file stays damaged**.
 - [x] `required_tests.py` in the CI job: no test of the setup was skipped.
 - [x] A folder with letters that neither code page knows (Thai and Korean): program, data, private PostgreSQL and command line.
-- [x] Folders with blanks and with Chinese characters; a path that is too long is refused before anything is copied.
+- [x] Folders with blanks and with Chinese characters; a path that is too long is refused before anything is copied. (`folders` in the evidence;
+  for c00412e in the commands of the runs, not in the evidence.)
 - [x] The setup program alone is ended while it replaces the program; a start and a second setup at that moment leave one whole version.
-- [x] Stop, setup and uninstaller refuse with `PADOS_BUSY` while an update, a backup or a restore is at work.
-- [x] The page opens at `localhost`, and at `127.0.0.1` when another program holds that name on the port.
-- [x] Three runs at the same time, and a second setup on the same folder is refused.
+- [x] "Stop" refuses with `PADOS_BUSY` while an update, a backup or a restore is at work: `test_an_update_or_backup_at_work_is_not_ended` and
+  `test_a_backup_that_the_pages_started_is_not_ended` (`test_windows_halt.py`).
+- [ ] Setup and uninstaller refuse then, too: `test_neither_setup_nor_uninstaller_interrupts_pados_at_work` (`test_windows_setup_faults.py`)
+  and the step "setup and uninstaller refuse while PADOS is at work". (Both are new.)
+- [x] The page opens at `localhost`, and at `127.0.0.1` when another program holds that name on the port:
+  `packages/cli/test/localhost-name.test.js` (which address) and `test_the_start_records_whose_name_localhost_is` (`test_remote_console.py`,
+  with a real listener). No step of the acceptance tries it.
+- [x] Three runs at the same time (`began_at` in the evidence), and a second setup on the same folder is refused.
 - [x] The loaded files of the running processes come from PADOS or Windows only. DLLs that other software pushes in are listed.
 
 ## By hand

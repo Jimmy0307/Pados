@@ -186,7 +186,10 @@ It closed the points above and named four smaller ones. All are changed, each wi
 | c00412e, letters that no code page here knows | 26 of 26 passed | folder with Thai and Korean letters; 3,163 s; evidence `c5317d5f8b0b1fa1b574fb45ae7b416f9247609b10f03a00b12a9eb8163f3935` |
 | c00412e, hosted Windows Server (build 26100), run 51702252642 | 26 of 26 passed | standard account without administrator rights; built there from the same commit; 1,436 s; evidence `fcdc2a8346ae65eb49ccfffbe62e5feb9bcedd8967e2774e9850a4da9e8e2957` |
 
-The three runs at once started within 5 milliseconds of each other and ran side by side for 43 minutes. They and the run with Thai and
+The three runs at once started within 5 milliseconds of each other and ran side by side for 43 minutes. For c00412e the letters and lengths of
+the folders and these times are **not in the evidence files**. They come from the commands of the runs and from the times of the folders that
+the runs made; the scripts, the names and a list of these times are kept beside the evidence (`how-it-was-run`), with the record of the
+check of `pdfium.dll`. The three runs and the run with Thai and
 Korean letters took the older and the broken version for the upgrade steps from the first run; everything else is their own. Other work ran on the computer during all of these runs, and beside the three a few
 short checks of the package.
 
@@ -347,9 +350,23 @@ Found in the evidence of c00412e, by the coordinator. A PADOS that was installed
 applied, because there had never been data. No step looked at this answer.
 
 Change (after c00412e): the first start makes entries in the Credential Manager for the data folder. No folder and no entry means that nothing was
-there, so the uninstaller says nothing about data and returns 0. A folder that was moved still gives 3 and the sentence. So does a second
-try after an uninstallation that a file in use had stopped, because PADOS cannot be asked any more then. "Several setups at the same
-moment" now looks at the answer. No complete acceptance has run with this change yet.
+there, so the uninstaller says nothing about data and returns 0. A folder that was moved or renamed, with entries in Windows, still gives 3
+and the sentence. So it is when `PADOS_HOME` of the account names another data folder of PADOS, which a terminal uses first. **The
+sentence is lost, although data can be there, in three cases:** a junction above the data folder now leads elsewhere, so that the entries have
+another name; the data was used by a terminal with a `PADOS_HOME` that is no longer set; the moved folder never had an entry. The
+answer is 3 also for a second try after an uninstallation that a file in use had stopped, because PADOS cannot be asked any more then.
+"Several setups at the same moment" now looks at the answer. No complete acceptance has run with this change yet.
+
+## What the review of 3209973 found
+
+No complete acceptance has run with these changes yet. The three new steps alone were tried with the setup of c00412e and passed.
+
+| What was wrong | What it is now |
+|---|---|
+| No step showed the released `PADOS.exe` with an undamaged program: every start went through `pados-run.exe`. The reason in the list of files that are not tried said something else | The step "the entries of the Start menu start and stop an undamaged PADOS" opens the shortcut as a click does, with a stand-in for the browser, and runs the entry for the start of Windows and "stop" |
+| "All kinds of damage at first start" said more than the evidence: for c00412e it was one case, a cut `python312.dll` | All 25 cases (five files, five kinds) run before the first start, too. At upgrade and uninstallation all five files are damaged at once, each in another way |
+| No test showed that the **setup** refuses while an update, a backup or a restore is at work, only that "stop" does | It did refuse. A test for the setup and the uninstaller, and a step with the released program |
+| Neither the kinds of letters in the folders, nor their lengths, nor the exact start stood in the evidence | `folders` and `began_at` in every evidence file |
 
 ## Limits that stay
 
@@ -398,7 +415,7 @@ commit c00412e.
 | 5 | Races between parallel runs: shared runtime, overwriting, clean-up, unfinished unpacking | done | Not the cause of the window: one run used that folder, step after step. The search found two other races, [defect 3](#defect-3-setups-at-the-same-moment) and [defect 4](#defect-4-two-pados-that-start-at-the-same-moment); both are changed and have steps of their own |
 | 6 | Paths: Chinese, blanks, long, plain English | done | The five local runs above, and Thai with Korean; `test_windows_names.py`. A data folder may have 97 characters; a longer one is refused before anything is copied |
 | 7 | Repair the cause in packaging, not only on one computer | done | [Fix](#fix), points 1 to 5; both causes are in the product ([Cause of defect 2](#cause-of-defect-2)) |
-| 8 | A check of machine type, wholeness and dependencies before Python starts | done | Step "every kind of damage through every door", local and hosted; the steps with damage at first start, upgrade, uninstallation and in the data folder. `PADOS.exe` and `pados-run.exe` cannot check themselves ([limits](#limits-that-stay)) |
+| 8 | A check of machine type, wholeness and dependencies before Python starts | done | Local and hosted: step "every kind of damage through every door", 25 cases (five files, five kinds), each through three doors, with an installation that was in use. Before the first start: one case, a cut `python312.dll`; the 25 cases there came after c00412e. At upgrade and uninstallation: all five files damaged at once, each in another way. In the data folder: five files, one after the other, each in another way. `PADOS.exe` and `pados-run.exe` cannot check themselves ([limits](#limits-that-stay)) |
 | 9 | Detect error windows, limits for processes, keep exit codes | done | `test_error_window_guard.py`; step "a start that is ended at its limit"; exit codes in the evidence; no event 26 in the log of Windows |
 | 10 | Accept a rebuilt package on a clean system, without the Python or PATH of the development computer | done, with a limit | Only System32 in PATH, no variable of Python or Node.js, every library from PADOS or Windows, on both computers. **Both do have developer tools**, and the development computer has a `msvcp140.dll` in System32; the hosted one is a new Windows Server for each run, not a Windows 11 of a person. A sound driver (local) and the virus scanner (both) push libraries in; the evidence names them |
 | 11 | Install, start, use, stop, uninstall, install again, and parallel runs apart from each other | done | All 26 steps in each run; [three complete runs at once](#the-complete-acceptance-runs) |
