@@ -195,7 +195,7 @@ def test_no_work_begins_while_the_server_ends(tmp_path: Path) -> None:
             process.communicate()
 
 
-@pytest.mark.parametrize("content", [None, "PADOS_DB_MANAGED=true\n".encode("utf-16"), b"no value\n"], ids=["missing", "UTF-16", "damaged"])
+@pytest.mark.parametrize("content", [None, "PADOS_DB_MANAGED=true\n".encode("utf-16"), b"no value\n", b""], ids=["missing", "UTF-16", "damaged", "empty"])
 def test_without_a_readable_configuration_pados_can_be_stopped(private: Installation, content: bytes | None) -> None:
     config_file(private.home).unlink()
     if content is not None:
@@ -232,9 +232,27 @@ def test_without_a_readable_configuration_its_own_running_server_is_stopped(tmp_
     server.running = True  # and after PADOS ended by itself
     for expected in ({"managed": True, "status": "STOPPED"}, {"managed": False, "status": "NOT_MANAGED"}):
         assert postgres_cli.run("stop", tmp_path, os.getpid()) == expected
+    server.running = True
+    config_file(tmp_path).write_text("# nothing\n", encoding="utf-8")
+    assert postgres_cli.run("stop", tmp_path)["status"] == "STOPPED", "an empty file says as little as a missing one"
+    server.running = True
+    config_file(tmp_path).write_text("PADOS_DB_HOST=db.example\n", encoding="utf-8")
+    assert postgres_cli.run("stop", tmp_path)["status"] == "NOT_MANAGED" and server.running, "the owner's own database"
 
 
-@pytest.mark.parametrize("content", [None, "PADOS_DB_MANAGED=true\n".encode("utf-16")], ids=["missing", "UTF-16"])
+@pytest.mark.parametrize(("message", "code"), [("ConfigFileError", None), ("UnicodeDecodeError", None), ("PermissionError", "PRIVATE_DATABASE_FAILED")])
+def test_an_older_runtime_that_cannot_read_the_configuration(private: Installation, tmp_path: Path, message: str, code: str | None) -> None:
+    """It fails on every stop. That must not refuse the setup that brings the newer one; another fault of the database is still told."""
+    private.end()
+    private.record.unlink()
+    config_file(private.home).unlink()
+    failed = f'print(json.dumps({{"ok": False, "code": "INTERNAL_ERROR", "message": "{message}"}})); sys.exit(1)'
+    private.runtime = _runtime(tmp_path / "app", f"import json, sys; {failed}", knows=False)
+    answer = private.down("--unless-in-use")
+    assert answer.get("code") == code and answer["exit"] == (1 if code else 0), answer
+
+
+@pytest.mark.parametrize("content", [None, "PADOS_DB_MANAGED=true\n".encode("utf-16"), b""], ids=["missing", "UTF-16", "empty"])
 def test_the_database_that_outlived_pados_is_stopped_without_a_readable_configuration(private: Installation, tmp_path: Path,
                                                                                      content: bytes | None) -> None:
     private.end()

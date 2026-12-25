@@ -19,6 +19,10 @@ function isManaged(home) {
   }
 }
 
+// How the runtime of an earlier version, which does not look at the server, says that it cannot read the configuration. The stop goes on
+// as it did with that version: otherwise neither "Stop PADOS" nor the setup that repairs it could ever succeed.
+const CANNOT_READ = new Set(['ConfigFileError', 'UnicodeDecodeError']);
+
 // A missing file, or one that holds none of our settings (another encoding, for example), does not tell whose database runs.
 function saysNothing(home) {
   try {
@@ -30,10 +34,11 @@ function saysNothing(home) {
 
 // `start` and `stop` name this process: the server is stopped when nobody else uses it.
 function call(ctx, runtime, action) {
-  const asks = action === 'create' || isManaged(ctx.home) || (action === 'stop' && saysNothing(ctx.home)); // Python looks at the server itself
-  if (!asks) return { managed: false, started: false };
+  const unknown = action === 'stop' && saysNothing(ctx.home); // then Python looks at the server itself
+  if (action !== 'create' && !unknown && !isManaged(ctx.home)) return { managed: false, started: false };
   const args = ['postgres', action, ...(action === 'create' ? [] : ['--user', String(process.pid)])];
   const { json } = runPython(runtime, ctx.home, args, { env: ctx.env, timeoutMs: 900000 });
+  if (unknown && json.ok !== true && CANNOT_READ.has(json.message)) return { managed: false, started: false };
   return checked(json);
 }
 

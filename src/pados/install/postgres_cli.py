@@ -94,12 +94,13 @@ def _stop(home: Path) -> dict[str, Any]:
 def _is_managed_here(home: Path) -> bool:
     """Without a configuration that can be read, a server counts only when it runs from the data folder of this home: its own file there
     names the process and the time when it started."""
-    try:
-        return is_managed(read_config(config_file(home)))
-    except (OSError, ValueError):
-        with contextlib.suppress(PostgresError):
-            return local_postgres.cluster(home).process() is not None
-        return False
+    with contextlib.suppress(OSError, ValueError):
+        values = read_config(config_file(home))
+        if any(name.startswith("PADOS_") for name in values):  # an empty file says as little as a missing one
+            return is_managed(values)
+    with contextlib.suppress(PostgresError):
+        return local_postgres.cluster(home).process() is not None
+    return False
 
 
 def stop_when_told(home: Path, say: Callable[[str], None], told: Callable[[], str], ending: int | None = None) -> dict[str, Any]:
