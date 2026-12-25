@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { hasMessage, translator } from "./i18n";
 import { classifyDocument, importFile, removeDocument, searchKnowledge, type Embedding, type Evidence, type Job, type KnowledgeFormat } from "./knowledge-api";
-import { acceptList, allowedLevels, indexOffer, isLower, isOpen, jobText, parseTags, quoteParts, refusedFile, warningText } from "./knowledge-view";
+import { acceptList, allowedLevels, indexOffer, isLower, isOpen, jobText, parseTags, quoteParts, refusedFile, warningText, withEmptyPages } from "./knowledge-view";
 
 beforeEach(() => { vi.stubGlobal("location", { hostname: "127.0.0.1" }); });
 
@@ -58,6 +58,13 @@ describe("knowledge rules", () => {
     expect([isOpen(job({ status: "QUEUED" })), isOpen(job({ status: "FAILED" }))]).toEqual([true, false]);
     expect(warningText("PAGES_WITHOUT_TEXT:3", t)).toBe("Pages without readable text (3)");
     expect(warningText("UNKNOWN_CODE", t)).toBe("UNKNOWN_CODE");
+  });
+
+  it("names the pages without text as a fact, and the font only where the reader saw it", () => {
+    expect(warningText("NO_TEXT_ON_PAGES:1:3", t)).toBe("No text found on page 3");
+    expect(warningText("NO_TEXT_ON_PAGES:3:3,7-8", t)).toBe("No text found on 3 pages: 3, 7-8");
+    expect(warningText("PAGE_FONTS_MISSING:1:3", t)).toContain("Likely reason on page 3");
+    expect([withEmptyPages([job({ warnings: ["TEXT_FROM_OCR"] })]), withEmptyPages([job({ warnings: ["NO_TEXT_ON_PAGES:1:3"] })])]).toEqual([0, 1]);
   });
 
   it("splits tags and marks the quotation by code points", () => {

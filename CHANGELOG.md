@@ -4,6 +4,13 @@
 
 Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
 
+### Pages without text
+
+- **New:** the import of a PDF or a scan names the pages on which no text was found, for example "No text found on 2 pages: 3, 7". The details of
+  the document and an opened quotation show it too. Before, a scan lost such pages without a word, and a PDF told only how many.
+- When no page of a scan has text, the import says that and adds nothing. Where a page names a font that is neither in the file nor on the computer,
+  that is given as the likely reason.
+
 ### Protection of files on Linux
 
 - **New:** on Linux, programs that read a document (every format, the page renderer and Tesseract) have no network, cannot open or change

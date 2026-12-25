@@ -26,6 +26,7 @@ from pados.project_knowledge.relationships import NewRelationship, RelationshipT
 from pados.project_knowledge.service import KnowledgeService
 from pados.project_knowledge.tools import TEXT_REFUSED, ToolError
 from pados.work_kinds.inputs import InputRefused
+from tests.elevated import RUNS_AS_ADMINISTRATOR, elevated
 from tests.integration.project_knowledge_support import WordEmbedder, add, new_project, service, start
 from tests.integration.test_sec9_model_call_outside_transaction_postgres import engine  # noqa: F401 - fixture
 from tests.packs.drawings import drawing_files as dxf
@@ -243,6 +244,22 @@ def test_a_bad_file_fails_with_a_stable_code_and_stores_nothing(
     assert (job["status"], job["error_code"]) == ("FAILED", code)
     assert knowledge.list_documents(project, archived=False, limit=10, offset=0)["total"] == 0
     assert bool(list(tmp_path.iterdir())) == job["retryable"]  # kept only while the same import can be tried again
+
+
+def test_pages_without_text_are_told_with_the_import_the_version_and_the_quotation(engine: Engine, tmp_path: Path) -> None:
+    knowledge, project, word = service(engine, tmp_path), new_project(engine), f"w{uuid4().hex}"
+    told = ["NO_TEXT_ON_PAGES:3:2,4-5"]
+    job = add(knowledge, project, "report.pdf", text_pdf([f"first {word}", "", "third", "", ""]))
+    if elevated():
+        assert (job["status"], job["error_code"]) == ("FAILED", RUNS_AS_ADMINISTRATOR)
+        return
+    assert (job["status"], job["warnings"]) == ("SUCCEEDED", told)
+    assert knowledge.document(project, job["document_id"])["versions"][0]["warnings"] == told
+    hit = _find(knowledge, project, word)["results"][0]
+    assert knowledge.evidence(project, hit["evidence_id"])["page_notes"] == told
+    note = add(knowledge, project, "note.md", f"# {word}x")
+    assert note["warnings"] == []
+    assert knowledge.evidence(project, _find(knowledge, project, f"{word}x")["results"][0]["evidence_id"])["page_notes"] == []
 
 
 def test_an_upload_is_refused_before_anything_is_stored(engine: Engine, tmp_path: Path) -> None:

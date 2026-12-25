@@ -20,7 +20,9 @@ from pados.execution.bounded_process import BoundedRun
 from pados.packs.ocr import _isolated
 from pados.packs.ocr._raster_worker import png_gray
 from pados.packs.ocr.engines import _TSV_HEADER, TesseractConfig
-from pados.packs.ocr.raster import ocr_pdf_pages, render_page_png
+from pados.packs.ocr.raster import ocr_pdf_pages, page_fonts_missing, render_page_png
+from tests.elevated import refused_because_elevated
+from tests.pdf_fonts import one_page
 
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "ocr"
 
@@ -45,6 +47,59 @@ def test_a_page_renders_to_a_png_of_the_expected_size() -> None:
     pdf = (FIXTURES / "text_and_scan.pdf").read_bytes()
     width, height, image = render_page_png(pdf, 2, dpi=72)
     assert (width, height) == (612, 792) and image.startswith(b"\x89PNG")
+
+
+def _refused(pdf: bytes) -> bool:
+    """As administrator nothing is drawn, and there is no reason to tell."""
+    return refused_because_elevated(lambda: render_page_png(pdf, 1), "OCR_ISOLATION_UNAVAILABLE") and not page_fonts_missing(pdf, 1)
+
+
+_NOWHERE = b"<</Type/Font/Subtype/TrueType/BaseFont/NoSuchFontAnywhere/Encoding/WinAnsiEncoding>>"
+
+
+def test_a_page_says_that_its_font_is_nowhere() -> None:
+    page = one_page(_NOWHERE, b"(Wage 41)")
+    assert _refused(page) or page_fonts_missing(page, 1) is True
+
+
+@pytest.mark.parametrize("text", [b"(   )", b"3 Tr (Wage 41)"])
+def test_text_that_nobody_sees_is_no_reason(text: bytes) -> None:
+    page = one_page(_NOWHERE, text)
+    assert _refused(page) or page_fonts_missing(page, 1) is False
+
+
+def test_a_page_with_very_much_text_is_drawn_and_looked_at_within_the_limits() -> None:
+    """To look up each text among all signs of the page took more than the 30 seconds that the page has; now it is about one."""
+    page = one_page(_NOWHERE, b"( ) Tj " * 5000 + b"(Wage 41) Tj 3 Tr " + (b"(" + b"x" * 10_000 + b") Tj ") * 100 + b"( )")
+    if _refused(page):
+        return
+    assert render_page_png(page, 1, dpi=72)[:2] == (300, 140)
+    assert page_fonts_missing(page, 1) is True  # so the look came to its end
+
+
+def test_a_look_at_the_fonts_that_fails_only_leaves_the_reason_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert page_fonts_missing(b"not a pdf", 1) is False
+    monkeypatch.setattr("pados.packs.ocr.raster.run_bounded", lambda *_args, **_more: BoundedRun(4, b"", 0))
+    assert page_fonts_missing(one_page(_NOWHERE, b"(Wage 41)"), 1) is False
+
+
+@pytest.mark.parametrize(("sign", "asked"), [("", [1, 2]), ("text", [])])
+def test_the_fonts_are_looked_at_only_when_a_page_gave_no_text(monkeypatch: pytest.MonkeyPatch, sign: str, asked: list[int]) -> None:
+    row = "\t".join(_TSV_HEADER) + "\n1\t1\t0\t0\t0\t0\t0\t0\t9\t9\t-1\t\n" + (
+        f"5\t1\t1\t1\t1\t1\t1\t1\t5\t5\t90\t{sign}\n" if sign else "")
+    looked: list[int] = []
+    monkeypatch.setattr("pados.packs.ocr.raster.render_page_png", lambda *_args, **_more: (1, 1, b""))
+    monkeypatch.setattr("pados.packs.ocr.raster.run_tesseract", lambda *_: BoundedRun(0, row.encode(), 0))
+    monkeypatch.setattr("pados.packs.ocr.raster.page_fonts_missing", lambda _pdf, page: looked.append(page) or page == 2)
+    told: list[int] = []
+    ocr_pdf_pages(b"", [1, 2], TesseractConfig(Path(os.path.abspath("tesseract")), "5"), fonts_missing=told.append)
+    assert (looked, told) == (asked, asked[1:])
+
+
+def test_a_page_without_text_or_with_a_known_font_names_no_reason() -> None:
+    page = one_page(b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>", b"(Wage 41)")
+    assert _refused(page) or page_fonts_missing(page, 1) is False
+    assert page_fonts_missing((FIXTURES / "text_and_scan.pdf").read_bytes(), 2) is False
 
 
 @pytest.mark.parametrize(("pdf", "page", "kwargs", "code"), [

@@ -234,3 +234,32 @@ test("the original file is compared with the recorded SHA-256 in the browser and
   await expect(viewer.getByText("這是另一個檔案")).toBeVisible();  // the recorded digest is another one
   expect(state.writes).toHaveLength(0);
 });
+
+test("pages without text are named in the import, the document and the evidence, in both languages", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const notes = ["NO_TEXT_ON_PAGES:3:3,7-8", "PAGE_FONTS_MISSING:1:7"];
+  const scan = { ...item(doc, "掃描文件"), versions: [{ ...version, file_name: "scan.pdf", warnings: ["TEXT_FROM_OCR", ...notes] }] };
+  await open(page, world({ jobs: [job({ status: "SUCCEEDED", outcome: "NEW_DOCUMENT", error_code: null, retryable: false, file_name: "scan.pdf", warnings: ["TEXT_FROM_OCR", ...notes] }),
+    job({ id: "j2", error_code: "KNOWLEDGE_PAGES_EMPTY", retryable: false, file_name: "empty.pdf" })] }));
+  await page.route((url) => url.pathname === `${base}/documents/${doc}`, (route) => route.fulfill({ json: { document: scan } }));
+  await page.route((url) => url.pathname === `${base}/evidence/${evidenceId}`, (route) => route.fulfill({ json: { evidence: { id: evidenceId, document_id: doc, title: "掃描文件",
+    classification: "INTERNAL", version: 1, is_latest_version: true, file_name: "scan.pdf", content_hash: null, unit: 1, section: null, anchor: { kind: "page", page: 1 }, anchor_label: "p. 1",
+    page_notes: notes, start: 0, end: 2, quote: "比較", text: "比較三種方法" } } }));
+  const jobs = page.getByTestId("knowledge-jobs");
+  await expect(jobs).toContainText("所有頁面都找不到文字，因此沒有加入任何內容。");
+  await jobs.getByText("其中有頁面找不到文字：1").click();
+  await expect(jobs.getByText("有 3 頁找不到文字：第 3, 7-8 頁")).toBeVisible();
+  await expect(jobs.getByText("第 7 頁的可能原因")).toBeVisible();
+  const documents = page.getByTestId("knowledge-documents");
+  await documents.getByRole("button", { name: /研究計畫/ }).click();
+  await expect(documents.getByTestId("knowledge-version")).toContainText("有 3 頁找不到文字：第 3, 7-8 頁");
+  const query = page.getByRole("searchbox", { name: "想找什麼？" });
+  await query.fill("比較");
+  await query.press("Enter");
+  await page.getByTestId("knowledge-hit").getByRole("button").first().click();
+  await expect(page.getByTestId("knowledge-evidence")).toContainText("有 3 頁找不到文字：第 3, 7-8 頁");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.getByRole("button", { name: "English", exact: true }).click();
+  await expect(page.getByText("No text found on 3 pages: 3, 7-8").first()).toBeVisible();
+  await expect(jobs).toContainText("No text was found on any page, so nothing was added.");
+});

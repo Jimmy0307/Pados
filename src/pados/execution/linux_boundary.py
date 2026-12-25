@@ -89,7 +89,7 @@ _CALLS: Final[Mapping[str, tuple[int | None, int | None]]] = {
     "syslog": (103, 116), "lsm_get_self_attr": (459, 459), "lsm_set_self_attr": (460, 460), "lsm_list_modules": (461, 461),
     "io_uring_enter": (426, 426), "io_uring_register": (427, 427),
 }
-_NEWER = 473  # the first number that nobody looked at (Linux 7.0); both architectures count alike there
+_NEWER = 473  # the first number that nobody looked at (the tables of Linux 7.4 end before it); both architectures count alike there
 _CLOSED = {"socket": errno.EACCES, "socketpair": errno.EACCES,  # EACCES as for the model worker
            "io_uring_setup": _ENOSYS, "clone3": _ENOSYS, "openat2": _ENOSYS}  # these hide what they do: libraries then use the older call
 _CLOCKS = ("clock_gettime", "clock_getres", "clock_nanosleep", "timer_create")

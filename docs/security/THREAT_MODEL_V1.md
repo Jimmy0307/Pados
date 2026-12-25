@@ -414,7 +414,7 @@ usual rules, there also with the Tesseract 5.3.4 of Ubuntu.
   Tesseract also where a link points to, because the loader of the system finds libraries that way; to read the
   program folders and what every program may know of the computer (its name, kernel, memory and load); to use memory, time and processor share; to
   answer wrong text.
-- The filter is a list of what is refused. A call that is newer than Linux 7.0 does not exist for a reader until somebody has looked at it.
+- The filter is a list of what is refused. A call that is newer than Linux 7.4 does not exist for a reader until somebody has looked at it.
 - Not closed in: an OCR engine binding of an operator and MCP servers. macOS has neither part, and no package.
 
 **The model of search by meaning runs in a worker (2026-12-24, DI-1).** Before, it ran inside the server. It gets the pinned model
