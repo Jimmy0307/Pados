@@ -386,23 +386,23 @@ The two builds of the same commit are not equal byte for byte. Each has its own 
 
 ## The twelve points of the order
 
-The order of the owner reached this work through the coordinator. The division into twelve lines is made here. "Local" is the development
-computer, "hosted" is run 51702252642; both are commit c00412e.
+These are the points as the owner wrote them, in short. "Local" is the development computer, "hosted" is run 51702252642; both are
+commit c00412e.
 
 | # | Point | State | Proof |
 |---|---|---|---|
-| 1 | Prove the cause | done | [Cause of defect 2](#cause-of-defect-2): source of NSIS 3.12 and four starts with a cut DLL |
-| 2 | Check the files before every start of Python or Node.js, through every door | done | Step "every kind of damage through every door", local and hosted: five files, five kinds of damage, three doors. Setup, uninstaller and the copy in the data folder have steps of their own. `PADOS.exe` and `pados-run.exe` cannot check themselves (limits) |
-| 3 | A message of PADOS instead of the window of Windows, in two languages, with exit code and log line; silent without a window | done | `test_windows_launcher.py`, `test_windows_setup_faults.py`, hosted without a skip. Whether the Chinese and English texts read well was not judged by a second person |
-| 4 | Setup: copy to a new folder, check, then exchange; a lock | done | `test_windows_switch.py`, `test_windows_setup_faults.py`; a kill after each step. Not covered: a power failure (limits) |
-| 5 | A limit on every wait, and only the own processes are ended | done | Step "a start that is ended at its limit", local and hosted |
-| 6 | Compare the digests from the archive to the installed folder; refuse wrong machine types and open imports in the build | done | `digest_chain` in the build report; step "the installed files are those of the build": 8,819 files, equal; `test_native_files.py`. `pdfium.dll` was not in the step that loads the native files: it was checked apart, with the Python of the released ZIP in a folder with Chinese letters and only System32 in PATH, where it rendered a page. After c00412e the step covers every native file of the package, and fails for one that nobody covers |
-| 7 | A guard for error windows, limits for every step, all kinds of damage at first start, upgrade, uninstallation and in the data folder | done | `test_error_window_guard.py`; the steps of the same names, local and hosted; no event 26 |
-| 8 | Folders: plain, blanks, Chinese, long; refuse too long ones before copying | done | The five local runs above; `test_windows_names.py`. Allowed are 97 characters for the data folder; the setup calculates this from the longest path in the package, and it was 99 before pypdfium2 came in |
-| 9 | Three complete runs at once; of several setups on one folder only one works | done | The three runs above; several setups at once above |
-| 10 | No Python, Node.js or developer tool within reach; every library from PADOS or Windows | done, with a limit | Every run has only System32 in PATH and no variable of Python or Node.js. The loaded libraries of the running processes come from PADOS or Windows, `msvcp140.dll` from PADOS. **Both computers do have developer tools**, the development computer also has `msvcp140.dll` in System32. Locally, a sound driver and the virus scanner push libraries in; hosted, the virus scanner; they are named in the evidence |
-| 11 | Build again from a clean commit and run everything | done | The table of the runs; no run was put together from parts |
-| 12 | Audit document, release checklist, CHANGELOG, logs kept | done | This document, `docs/releases/WINDOWS_INSTALLER_RELEASE_CHECKLIST.md`, `CHANGELOG.md`; the logs are kept outside this repository |
+| 1 | Keep the scene, the package, the runtime files, SHA-256, processes and logs | done | Kept outside this repository: the setup and the packages of the failure with their hashes, the cut `python312.dll`, the process tree, the events of Windows, the logs and evidence of every run |
+| 2 | Machine type of `python.exe`, `pythonw.exe`, `python312.dll` and every native file | done | All x64: 114 native files in the package of the failure, 118 in the next builds. `test_native_files.py` and the build refuse another type |
+| 3 | Whole files, sizes, official origin, SHA-256 before and after packing | done | [The file was damaged on purpose](#the-file-was-damaged-on-purpose); `digest_chain` in the build report; step "the installed files are those of the build": 8,819 files, equal |
+| 4 | Visual C++ runtime, UCRT, search path for DLLs, dependencies of native modules, recursively | done | Found defect 6: `msvcp140.dll` was missing. Now every import is in the package or on a list of parts of Windows. Step "every native file loads, and only from PADOS and Windows", local and hosted. `pdfium.dll` was not in that step for c00412e: it was checked apart, with the Python of the released ZIP and only System32 in PATH, where it rendered a page. Since then the step covers every native file, and fails for one that nobody covers |
+| 5 | Races between parallel runs: shared runtime, overwriting, clean-up, unfinished unpacking | done | Not the cause of the window: one run used that folder, step after step. The search found two other races, [defect 3](#defect-3-setups-at-the-same-moment) and [defect 4](#defect-4-two-pados-that-start-at-the-same-moment); both are changed and have steps of their own |
+| 6 | Paths: Chinese, blanks, long, plain English | done | The five local runs above, and Thai with Korean; `test_windows_names.py`. A data folder may have 97 characters; a longer one is refused before anything is copied |
+| 7 | Repair the cause in packaging, not only on one computer | done | [Fix](#fix), points 1 to 5; both causes are in the product ([Cause of defect 2](#cause-of-defect-2)) |
+| 8 | A check of machine type, wholeness and dependencies before Python starts | done | Step "every kind of damage through every door", local and hosted; the steps with damage at first start, upgrade, uninstallation and in the data folder. `PADOS.exe` and `pados-run.exe` cannot check themselves ([limits](#limits-that-stay)) |
+| 9 | Detect error windows, limits for processes, keep exit codes | done | `test_error_window_guard.py`; step "a start that is ended at its limit"; exit codes in the evidence; no event 26 in the log of Windows |
+| 10 | Accept a rebuilt package on a clean system, without the Python or PATH of the development computer | done, with a limit | Only System32 in PATH, no variable of Python or Node.js, every library from PADOS or Windows, on both computers. **Both do have developer tools**, and the development computer has a `msvcp140.dll` in System32; the hosted one is a new Windows Server for each run, not a Windows 11 of a person. A sound driver (local) and the virus scanner (both) push libraries in; the evidence names them |
+| 11 | Install, start, use, stop, uninstall, install again, and parallel runs apart from each other | done | All 26 steps in each run; [three complete runs at once](#the-complete-acceptance-runs) |
+| 12 | Regression tests, release checklist, analysis of the cause, evidence in PR #42 | done here; the comment in the pull request links this document | `tests/release_supply_chain`, `docs/releases/WINDOWS_INSTALLER_RELEASE_CHECKLIST.md`, this document |
 
 ## Not covered
 
