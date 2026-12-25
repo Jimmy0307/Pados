@@ -40,6 +40,8 @@ const CATALOG = Object.freeze({
   PORT_IN_USE: ['The PADOS API port is already in use.', 'pados status, or choose another port: pados init --reconfigure --api-port <port>'],
   START_FAILED: ['The PADOS service exited during startup.', 'pados doctor (details: run again with --debug)'],
   HEALTH_TIMEOUT: ['The PADOS service did not become healthy in time.', 'pados status; pados doctor'],
+  DATABASE_WORK_RUNS: ['A backup, a restore or a migration works on the data of PADOS. Nothing was stopped.', 'wait until it has finished, then try again'],
+  DATABASE_IN_USE: ['Another PADOS command uses the database. Nothing was stopped.', 'wait until it has finished, then try again'],
   PADOS_BUSY: ['Another PADOS command is at work. Nothing was done.', 'wait until it has finished, then try again'],
   UPDATE_NOT_FINISHED: ['An update of PADOS runs, or it was interrupted. The databases are not used until it is settled.', 'if no update runs: pados up (it first puts the data back as it was before the update)'],
   API_NOT_ANSWERING: ['PADOS runs, but its address does not answer as this PADOS does.', 'pados down, then pados up'],

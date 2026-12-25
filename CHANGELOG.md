@@ -103,6 +103,8 @@ Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
   and a later normal start could not open them. Folders of an earlier run are named with `FOLDER_OF_ADMINISTRATORS`,
   and one start of PADOS as administrator (Start menu or `pados up`) repairs them. A failure of the private PostgreSQL now says what
   PostgreSQL said.
+- **A stop that is refused changes nothing.** The setup, the uninstaller, "Stop PADOS" and `pados down` refused while a backup, a restore or a
+  migration worked on the data, but PADOS was already stopped by then. Now they look first, and PADOS goes on running.
 - The setup copies a new version into a folder of its own, checks each file and only then replaces the program. A second setup on the same
   folder is refused, and so are folders with too long a path, before anything is copied.
 - Two setups that were opened at the same moment could both stop with "files are in use" and leave an entry without a program. One of them

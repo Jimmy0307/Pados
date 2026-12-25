@@ -2,10 +2,12 @@
 """``python -m pados.install postgres <action>``: what the ``pados`` command does with the private PostgreSQL."""
 from __future__ import annotations
 
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from pados.connectivity.storage import store_lock
+from pados.connectivity.storage import StoreLockTimeout, store_lock
 from pados.enterprise.key_store import DATABASE, InstallationSecrets, KeyStoreError
 from pados.install import data_work, local_postgres, postgres_users
 from pados.install.backup_errors import BackupError
@@ -16,6 +18,8 @@ from pados.install.local_postgres import Cluster, PostgresError
 
 ACTIONS = ("create", "start", "stop", "status")
 _WAIT_SECONDS = 180.0
+_STOP_WAIT_SECONDS = 30.0  # for both locks together: a setup or a person waits for the answer
+READY, GO = "READY", "go"
 # What the owner reads. The code alone is enough for a program.
 MESSAGES = {
     "POSTGRES_COMPONENT_MISSING": "This installation has no PostgreSQL of its own. Install PADOS again with the installer.",
@@ -86,8 +90,31 @@ def _stop(home: Path) -> dict[str, Any]:
         return {"managed": True, "status": "IN_USE"}
 
 
+def stop_when_told(home: Path, say: Callable[[str], None], told: Callable[[], str]) -> dict[str, Any]:
+    """The stop of everything, in one piece. This takes what a refusal depends on before the caller ends the API: the lock of the database
+    server and the lock of work on the data. It keeps both until the database is stopped, so that nothing can begin in between. Before
+    ``READY`` nothing was changed. The API never takes one of the two, so its end does not wait for them."""
+    deadline = time.monotonic() + _STOP_WAIT_SECONDS
+    try:
+        with store_lock(home / "state" / "postgres", timeout=_STOP_WAIT_SECONDS):
+            managed = is_managed(read_config(config_file(home)))
+            with data_work.changing(home, wait=max(0.0, deadline - time.monotonic())):
+                if managed and postgres_users.living(home):
+                    return {"managed": True, "status": "IN_USE", "because": "ANOTHER_COMMAND"}
+                say(READY)
+                if told() != GO:  # the caller could not end the API, or it is gone
+                    return {"managed": managed, "status": "NOT_STOPPED"}
+                if not managed:
+                    return {"managed": False, "status": "NOT_MANAGED"}
+                return {"managed": True, "status": "STOPPED" if local_postgres.cluster(home).stop() else "NOT_RUNNING"}
+    except (StoreLockTimeout, BackupError):
+        return {"managed": True, "status": "IN_USE", "because": "DATA_WORK"}
+
+
 def run(action: str, home: Path, user: int | None = None) -> dict[str, Any]:
     """``user``: the process that needs the server from ``start`` until ``stop``. While another one does, it is not stopped."""
+    if action == "stop":
+        return _stop_now(home, user)
     with store_lock(home / "state" / "postgres", timeout=_WAIT_SECONDS):
         if action == "create":
             return {"managed": True, **_create(home)}
@@ -98,14 +125,22 @@ def run(action: str, home: Path, user: int | None = None) -> dict[str, Any]:
             if user:
                 postgres_users.add(home, user)
             return {"managed": True, **_start(home, values)}
-        if action == "stop":
-            if user:
-                postgres_users.remove(home, user)
-            return _stop(home)
         cluster = local_postgres.cluster(home)
         process = cluster.process()
         return {"managed": True, "status": "RUNNING" if process else "NOT_RUNNING", "port": process[1] if process else None,
                 "version": cluster.programs.manifest()["postgresql"]["version"]}
 
 
-__all__ = ["ACTIONS", "KeyStoreError", "PostgresError", "message", "run"]
+def _stop_now(home: Path, user: int | None) -> dict[str, Any]:
+    if user:
+        postgres_users.remove(home, user)  # its own mark; nobody else touches it
+    try:
+        with store_lock(home / "state" / "postgres", timeout=_STOP_WAIT_SECONDS):
+            if not is_managed(read_config(config_file(home))):
+                return {"managed": False, "status": "NOT_MANAGED"}
+            return _stop(home)
+    except StoreLockTimeout:  # whoever starts it now uses it, and stops it afterwards
+        return {"managed": True, "status": "IN_USE"}
+
+
+__all__ = ["ACTIONS", "KeyStoreError", "PostgresError", "message", "run", "stop_when_told"]

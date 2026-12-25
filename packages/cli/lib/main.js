@@ -25,7 +25,7 @@ Usage: pados <command> [options]
              --managed-database  use the private PostgreSQL that the PADOS installer brings
   doctor     PASS / WARNING / BLOCKED per area (--json, --no-device)
   up         start PADOS in the background and wait for health (--timeout SECONDS)
-  down       stop the PADOS processes this CLI started
+  down       stop the PADOS processes this CLI started (--unless-in-use: not while another command uses the database)
   status     show service state and health
   update     activate the runtime shipped with this CLI; a forward database migration needs --migrate / --yes or an
              interactive yes, makes a checked backup first (--without-backup: none) and goes back by itself on failure
@@ -71,7 +71,7 @@ const COMMANDS = {
   init: { spec: init.SPEC, run: init.run },
   doctor: { spec: { booleans: ['no-device'], values: [] }, run: lifecycle.doctor },
   up: { spec: { booleans: [], values: ['timeout'] }, run: lifecycle.up },
-  down: { spec: { booleans: [], values: [] }, run: lifecycle.down },
+  down: { spec: { booleans: ['unless-in-use'], values: [] }, run: lifecycle.down },
   status: { spec: { booleans: [], values: [] }, run: lifecycle.status },
   update: { spec: update.SPEC, run: update.run },
   backup: { spec: backup.BACKUP_SPEC, run: backup.backup },

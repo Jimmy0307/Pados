@@ -100,6 +100,10 @@ def test_stop_waits_for_a_start_or_an_update_and_then_refuses(program: Scripted,
     with store_lock(home / "state" / "desktop"), pytest.raises(DesktopError, match="PADOS_BUSY"):
         desktop.cmd_stop(program, YES)
     assert CALLS == []
+    ANSWERS["down"] = [DesktopError("DATABASE_WORK_RUNS")]
+    with pytest.raises(DesktopError, match="DATABASE_WORK_RUNS"):
+        desktop.cmd_stop(program, YES)
+    assert CALLS == [("down", "--unless-in-use")], "it refuses while PADOS runs on"
     ANSWERS["down"] = [{"status": "NOT_RUNNING", "database": "IN_USE"}]
     with pytest.raises(DesktopError, match="DATABASE_IN_USE"):
         desktop.cmd_stop(program, YES)
@@ -319,7 +323,7 @@ def test_data_that_another_installation_uses_is_not_deleted(program: Scripted, t
         home_marker.register(home, item.root)
     result = desktop.cmd_delete_data(program, YES)
     assert result["code"] == "DATA_USED_BY_ANOTHER_INSTALLATION" and result["others"] == [str(other.root)]
-    assert config_file(home).is_file() and ("down",) in CALLS, "PADOS is stopped, for its program is removed next"
+    assert config_file(home).is_file() and ("down", "--unless-in-use") in CALLS, "PADOS is stopped, for its program is removed next"
     other.starter().unlink()  # the other one was uninstalled
     assert desktop.cmd_delete_data(program, YES)["status"] == "DELETED" and not home.exists()
 

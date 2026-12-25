@@ -7,7 +7,7 @@ const { PadosError } = require('../errors');
 const { addressChange, addressChangeText } = require('../address-notice');
 const { removeTree } = require('../files');
 const { layout } = require('../home');
-const { stopDatabase, startDatabase, withDatabase } = require('../database');
+const { holdForStop, stopDatabase, startDatabase, withDatabase } = require('../database');
 const { activeRuntime, runPython, tail } = require('../runtime');
 const { databaseCode } = require('../database-codes');
 const { effectiveEndpoint } = require('../config');
@@ -165,19 +165,44 @@ async function down(ctx) {
   return withLifecycle(ctx, 'down', () => stop(ctx));
 }
 
+// While the API runs, a refusal comes before anything ends. null: nothing to hold, the database is stopped after the API as it is.
+async function holdOrRefuse(ctx) {
+  if (!services.isOwned(services.readState(ctx.home))) return null;
+  let runtime;
+  try {
+    runtime = activeRuntime(ctx.home, ctx.env);
+  } catch {
+    return null; // missing or damaged: stopOwnDatabase does without it
+  }
+  const hold = await holdForStop(ctx, runtime);
+  if (!hold || hold.finish) return hold;
+  if (hold.because !== 'ANOTHER_COMMAND') throw new PadosError('DATABASE_WORK_RUNS');
+  if (ctx.flags.unlessInUse) throw new PadosError('DATABASE_IN_USE');
+  return null;
+}
+
 async function stop(ctx) {
+  const hold = await holdOrRefuse(ctx);
+  try {
+    return await stopBoth(ctx, async () => (hold ? hold.finish() : stopOwnDatabase(ctx)));
+  } finally {
+    if (hold) await hold.release();
+  }
+}
+
+async function stopBoth(ctx, stopTheDatabase) {
   let result;
   try {
     result = await services.stopApi(ctx.home);
   } catch (error) {
     if (error instanceof PadosError && error.code === 'NOT_RUNNING') {
-      const database = await stopOwnDatabase(ctx);
+      const database = await stopTheDatabase();
       return report(ctx, { status: 'NOT_RUNNING', database },
         ['PADOS is not running (nothing to stop).', ...(database === 'IN_USE' ? [DATABASE_IN_USE] : [])]);
     }
     throw error;
   }
-  const database = await stopOwnDatabase(ctx);
+  const database = await stopTheDatabase();
   return report(ctx, { status: result.stale ? 'STALE_RECORD_CLEARED' : 'STOPPED', ...result, database }, [
     result.stale ? `No PADOS process was running (stale record for pid ${result.pid} cleared).` : `PADOS stopped (pid ${result.pid}).`,
     ...(database === 'IN_USE' ? [DATABASE_IN_USE] : [])]);

@@ -30,7 +30,7 @@ TEXTS: Mapping[str, tuple[str, str]] = {
     "FAILED": ("PADOS could not do this.\n\nCode: {code}\nThe troubleshooting guide explains the codes.",
                "PADOS 無法完成這個動作。\n\n代碼：{code}\n疑難排解文件說明各個代碼。"),
 }
-_BY_CODE = {"PADOS_BUSY": "BUSY", "DATABASE_IN_USE": "BUSY"}
+_BY_CODE = {"PADOS_BUSY": "BUSY", "DATABASE_IN_USE": "BUSY", "DATABASE_WORK_RUNS": "BUSY"}
 _YES_NO, _INFORMATION, _QUESTION, _FOREGROUND, _YES = 0x04, 0x40, 0x20, 0x10000, 6
 
 
@@ -94,6 +94,8 @@ const texts = {
     "資料要使用的資料夾裡已有不是 PADOS 建立的檔案，內容都沒有更動。請重新安裝 PADOS，並選擇空的或新的資料夾。"],
   PORT_IN_USE: ["Another program uses the port of PADOS, and PADOS may not choose another one: the environment variable PADOS_API_PORT names it, or other computers know the address (remote configuration). End the other program, or change the port there.",
     "其他程式占用了 PADOS 的連接埠，而 PADOS 不能自行更換：這個連接埠由環境變數 PADOS_API_PORT 指定，或其他電腦已使用這個網址（遠端設定）。請結束那個程式，或在該處更改連接埠。"],
+  DATABASE_WORK_RUNS: ["A backup, a restore or a migration works on the data of PADOS, so nothing was changed. Wait until it has finished, then choose PADOS again.",
+    "備份、還原或資料轉換正在處理 PADOS 的資料，因此沒有做任何變更。請等它完成後再選擇 PADOS。"],
   PADOS_BUSY: ["Another PADOS command is at work. Wait until it has finished, then choose PADOS again.", "另一個 PADOS 指令正在執行。請等它完成後再選擇 PADOS。"],
   UPDATE_NOT_UNDONE: ["An update was interrupted, and your data could not be put back yet. The backup from before the update is kept. Choose PADOS again; if this stays, see UPDATE_NOT_UNDONE in the troubleshooting guide.",
     "更新被中斷，而且還無法還原您的資料。更新前的備份仍然保留。請再選擇一次 PADOS；如果問題仍在，請參考疑難排解文件的 UPDATE_NOT_UNDONE。"],

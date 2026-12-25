@@ -346,14 +346,15 @@ def cmd_status(program: Program, options: argparse.Namespace) -> dict[str, Any]:
 
 
 def cmd_stop(program: Program, options: argparse.Namespace) -> dict[str, Any]:
-    """Not under a start or an update of the launcher: it is waited for, and after a while this refuses."""
+    """Not under a start or an update of the launcher: it is waited for, and after a while this refuses. After a refusal PADOS runs on:
+    the setup, the uninstaller and ``delete-data`` come through here, and leave everything as it was."""
     home = program.home()
     if home_marker.read(home) is None and not config_file(home).is_file():
         return {"status": "NOT_SET_UP"}
     desktop_data.ask_pages_to_end(home)
     try:
         with store_lock(home / "state" / "desktop", timeout=_STOP_SECONDS):
-            answer = program.pados(home, "down")
+            answer = program.pados(home, "down", "--unless-in-use")
     except StoreLockTimeout:
         raise DesktopError("PADOS_BUSY") from None
     if answer.get("database") == "IN_USE":

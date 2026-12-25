@@ -7,7 +7,8 @@ import json
 import os
 import subprocess
 import sys
-from contextlib import AbstractContextManager
+from collections.abc import Iterator
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -84,12 +85,23 @@ def _refused(run: Any, held: AbstractContextManager[None], text: str) -> None:
 
 
 def while_at_work(run: Any) -> dict[str, Any]:
-    """An update, a backup and a restore hold two locks: that of the commands and that of the data. This holds each of them alone."""
+    """An update, a backup and a restore hold two locks: that of the commands and that of the data. This holds each of them alone, and then
+    uses the database as another command does."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
-    from pados.install import data_work, lifecycle_lock
+    from pados.install import data_work, lifecycle_lock, postgres_users
+
+    @contextmanager
+    def at_the_database() -> Iterator[None]:
+        postgres_users.add(run.home, os.getpid())
+        try:
+            yield
+        finally:
+            postgres_users.remove(run.home, os.getpid())
 
     projects, version = run.browser.projects(), run.desktop("status")["version"]
     _refused(run, lifecycle_lock.lifecycle(run.home), "a command")
     _refused(run, data_work.changing(run.home), "work on the data")
+    _refused(run, at_the_database(), "the work of another command at the database")
     check(run.browser.projects() == projects and run.desktop("status")["version"] == version, "PADOS and its data are as before")
-    return {"refused": ["setup", "uninstaller"], "during": ["a command that starts, stops, updates, saves or restores", "work on the data"]}
+    return {"refused": ["setup", "uninstaller"], "during": ["a command that starts, stops, updates, saves or restores", "work on the data",
+                                                               "another command at the database"]}

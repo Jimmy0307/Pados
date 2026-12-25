@@ -3,7 +3,7 @@
 // database starts it when it does not run, and stops it again unless PADOS itself or another command uses it by then.
 
 const { PadosError } = require('./errors');
-const { call, isManaged } = require('./database-calls');
+const { call, holdForStop, isManaged } = require('./database-calls');
 const { holds } = require('./lifecycle-lock');
 const recovery = require('./recovery');
 const services = require('./services');
@@ -27,4 +27,4 @@ async function withDatabase(ctx, runtime, work) {
   }
 }
 
-module.exports = { isManaged, call, startDatabase, stopDatabase, withDatabase };
+module.exports = { isManaged, call, holdForStop, startDatabase, stopDatabase, withDatabase };
