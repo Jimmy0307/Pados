@@ -19,9 +19,16 @@ function installationRecord(file = RECORD) {
     .map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1).trim()]));
 }
 
+// The portable ZIP keeps its data beside the program when its owner made this folder (src/pados/install/moved_home.py).
+function besideProgram(file) {
+  const folder = path.join(path.dirname(file), 'PADOS-Data');
+  const portable = !fs.existsSync(file) && fs.existsSync(path.join(path.dirname(file), 'PADOS.exe'));
+  return portable && fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory() ? { home: folder } : {};
+}
+
 // PADOS_HOME of the environment comes first, as everywhere else.
 function withInstallation(env, file = RECORD) {
-  const { home } = String(env.PADOS_HOME || '').trim() ? {} : installationRecord(file);
+  const { home } = String(env.PADOS_HOME || '').trim() ? {} : { ...besideProgram(file), ...installationRecord(file) };
   return home ? { ...env, PADOS_HOME: home } : env;
 }
 

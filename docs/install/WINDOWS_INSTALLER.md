@@ -187,6 +187,24 @@ accounts of the computer can often change files elsewhere) and start `PADOS.exe`
 `Stop PADOS.cmd`. To repair damaged files, unpack the ZIP into a new folder. It makes no entry in the Start menu or the list of programs. Your data is also in `%LOCALAPPDATA%\PADOS`, so
 do not run it next to an installed PADOS.
 
+**To carry your data with the program**, make a folder with the name `PADOS-Data` beside `PADOS.exe` before the first start. PADOS then
+keeps everything there: database, projects, settings. Without this folder nothing changes: the data is in `%LOCALAPPDATA%\PADOS`.
+To move it, choose "Stop PADOS" first, wait until it has stopped, and then copy the whole folder. At the next start PADOS notes the new
+place, also another drive letter, in its settings and databases, and closes the data to other accounts. What to know:
+
+- Passwords and keys stay in Windows, for the earlier place on the earlier computer. PADOS makes its own again and says so on the start page.
+  Enter the keys of model services again, and pair the browser again if it asks for it.
+- **To another computer:** copy the folder to a disk, and copy it from the disk to a folder of the other computer. Do not start it on the
+  disk in between: PADOS closes its data to every other account, and the other computer could not open it (`DATA_OF_ANOTHER_ACCOUNT`).
+- Use it at one place at a time. A copy is a second PADOS: what you do in one does not reach the other.
+- The disk needs NTFS. A network folder, and a disk with FAT or exFAT (many USB sticks), are refused with
+  `DATA_ON_NETWORK_FOLDER` or `DATA_DISK_WITHOUT_RIGHTS`.
+- The folder is not encrypted. Who finds the disk can read your data. Encrypt the disk, for example with BitLocker.
+- For a new version, unpack the new ZIP into a new folder and move `PADOS-Data` there. To use data that you have already, stop PADOS and
+  move the content of `%LOCALAPPDATA%\PADOS` into `PADOS-Data`.
+- Before you throw the folder away: `"<folder>\pados-run.exe" delete-data --yes` deletes the data and its keys in Windows.
+- Neither the setup program nor an uninstaller deletes `PADOS-Data`. Only `delete-data` and you do.
+
 ## Without questions
 
 ```

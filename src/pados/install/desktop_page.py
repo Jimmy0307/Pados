@@ -78,9 +78,10 @@ class ProgressPage:
     def step(self, name: str) -> None:
         self._set(state="WORKING", step=name)
 
-    def finish(self, address: str, problem: str | None, moved: Mapping[str, int] | None = None) -> None:
-        """``moved``: the port PADOS had and the one it has now, when the person was not told yet."""
-        self._set(state="READY", address=address, problem=problem, moved=moved)
+    def finish(self, address: str, problem: str | None, moved: Mapping[str, int] | None = None, keys: bool = False) -> None:
+        """``moved``: the port PADOS had and the one it has now, when the person was not told yet. ``keys``: those of the model
+        services stayed in the Windows of the earlier place."""
+        self._set(state="READY", address=address, problem=problem, moved=moved, keys=keys)
 
     @property
     def was_seen(self) -> bool:

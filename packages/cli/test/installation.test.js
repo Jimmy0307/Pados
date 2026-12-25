@@ -22,6 +22,22 @@ test('the installer names another PADOS_HOME; the environment still comes first'
   assert.deepEqual(withInstallation({}, file), {});
 });
 
+test('the portable folder uses its own data folder when there is one; an installed program never does', () => {
+  const root = tempDir();
+  const [file, data] = ['install.txt', 'PADOS-Data'].map((name) => path.join(root, name));
+  fs.mkdirSync(data);
+  assert.deepEqual(withInstallation({}, file), {}, 'a checkout or an npm package has no PADOS.exe');
+  fs.writeFileSync(path.join(root, 'PADOS.exe'), '');
+  assert.equal(withInstallation({}, file).PADOS_HOME, data);
+  assert.equal(withInstallation({ PADOS_HOME: 'D:\\x' }, file).PADOS_HOME, 'D:\\x');
+  fs.writeFileSync(file, '\uFEFFversion=1\r\n', 'utf16le');
+  assert.deepEqual(withInstallation({}, file), {});
+  fs.rmSync(file);
+  fs.rmdirSync(data);
+  fs.writeFileSync(data, 'a file');
+  assert.deepEqual(withInstallation({}, file), {});
+});
+
 test('the runtime package beside the CLI is used, and an override of a developer comes first', () => {
   const root = tempDir();
   const pkg = fakeRuntimePackage(root);

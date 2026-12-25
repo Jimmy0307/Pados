@@ -319,3 +319,23 @@ def test_without_a_complete_record_nothing_starts_with_the_usual_data_folder(pro
     finally:
         server.kill()
         server.wait()
+
+
+@pytest.mark.parametrize("beside", [True, False], ids=["beside", "usual"])
+def test_the_portable_version_stops_what_runs_from_its_own_data_folder(program: Path, tmp_path: Path, beside: bool) -> None:
+    (program / "install.txt").unlink()
+    usual = tmp_path / "local" / "PADOS"
+    usual.mkdir(parents=True)
+    if beside:
+        (program / "PADOS-Data").mkdir()
+    in_usual = _hanging(_server(program, usual))
+    in_own = _hanging(_server(program, program / "PADOS-Data")) if beside else None
+    try:
+        (program / "cli" / "version.txt").write_text("changed", encoding="ascii")
+        assert made.run(program / "pados-run.exe", "stop", LOCALAPPDATA=str(usual.parent)).returncode == 40
+        assert (in_usual.poll() is None) is beside, "that of another PADOS stays"
+        assert in_own is None or in_own.poll() is not None
+    finally:
+        for process in filter(None, (in_usual, in_own)):
+            process.kill()
+            process.wait()

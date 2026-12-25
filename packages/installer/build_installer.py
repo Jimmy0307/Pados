@@ -59,6 +59,7 @@ Start:      "PADOS" in the Start menu, or PADOS.exe in the portable folder.
 Stop:       "Stop PADOS" in the Start menu, or the file "Stop PADOS.cmd".
 Commands:   "PADOS terminal", then: pados help
 Your data:  %LOCALAPPDATA%\\PADOS (the portable folder uses the same place)
+            To carry the data with the portable folder, make a folder with the name PADOS-Data beside PADOS.exe before the first start.
 This program is not signed. Compare its SHA-256 with the published one before you start it.
 License:    AGPL-3.0-only (LICENSE, NOTICE); other parts: THIRD_PARTY_NOTICES.md
 
@@ -66,6 +67,7 @@ License:    AGPL-3.0-only (LICENSE, NOTICE); other parts: THIRD_PARTY_NOTICES.md
 停止：開始功能表的「停止 PADOS」，或「Stop PADOS.cmd」。
 指令：開啟「PADOS 終端機」，輸入 pados help
 資料：%LOCALAPPDATA%\\PADOS（免安裝版也使用同一個位置）
+      若要讓資料跟著免安裝資料夾一起移動，請在第一次啟動前，在 PADOS.exe 旁邊建立名為 PADOS-Data 的資料夾。
 本程式沒有數位簽章。啟動前請先比對 SHA-256 與公布的值是否相同。
 """
 

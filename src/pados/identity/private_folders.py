@@ -131,6 +131,20 @@ if sys.platform == "win32":
         if error:
             raise ctypes.WinError(error)
 
+    def take_for_account(path: Path) -> None:
+        """A folder that was copied has the list of the place where it lies now, often with a right for every account. It gets ours, and
+        with it everything inside that inherits. ``PermissionError``: it belongs to another account."""
+        if fs_security.windows_problem(path) is not None:
+            _give_to_account(path)
+            if (reason := fs_security.windows_problem(path)) is not None:
+                raise PermissionError(f"{path}: {reason}")
+
+    def is_of_administrators(path: Path) -> bool:
+        try:
+            return _is_of_administrators(access_list(path))
+        except OSError:
+            return False
+
     def _settle(path: Path) -> None:
         """An existing folder: repaired when an elevated run made it, left alone otherwise, refused when it cannot be opened."""
         try:
@@ -146,6 +160,12 @@ else:
 
     def _give_to_account(path: Path) -> None:
         return None
+
+    def take_for_account(path: Path) -> None:
+        return None
+
+    def is_of_administrators(path: Path) -> bool:
+        return False
 
     def _settle(path: Path) -> None:
         return None
@@ -204,5 +224,5 @@ def closed_folders(home: Path, *, repair: bool) -> list[Path]:
     return sorted(closed)
 
 
-__all__ = ["REPAIR", "REPAIR_ZH", "FolderOfAdministrators", "closed_folders", "folder_sddl", "make_private_folder", "new_private_folder",
-           "private_temporary_folder"]
+__all__ = ["REPAIR", "REPAIR_ZH", "FolderOfAdministrators", "closed_folders", "folder_sddl", "is_of_administrators", "make_private_folder",
+           "new_private_folder", "private_temporary_folder", "take_for_account"]

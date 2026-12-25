@@ -466,7 +466,36 @@ class Run:
         browser.create_project("Portable")
         self.desktop("delete-data", "--yes", program=program, PADOS_HOME=str(home))
         check(not home.exists() and processes_below(self.root) == [], "it leaves nothing behind")
-        return {"works": True}
+        return {"works": True, "carried": self._carried(program)}
+
+    def _carried(self, program: Path) -> dict[str, Any]:
+        """With its data beside the program: used, stopped, copied to a place that every account can read, and used there."""
+        (program / "PADOS-Data").mkdir()
+        browser = Browser()
+        browser.pair(self.desktop("open", "--no-browser", "--yes", program=program, PADOS_HOME="")["address"])
+        browser.create_project("Carried")
+        self.desktop("stop", program=program, PADOS_HOME="")
+        disk = self.root / "disk 別的"
+        disk.mkdir()
+        self.call([str(SYSTEM_ROOT / "System32" / "icacls.exe"), str(disk), "/grant", "*S-1-5-11:(OI)(CI)M"], 60)
+        there = Path(shutil.copytree(program, disk / "PADOS"))
+        self.desktop("delete-data", "--yes", program=program, PADOS_HOME="")
+        check(not (program / "PADOS-Data").exists(), "the first one is gone, with its keys in Windows")
+        home = there / "PADOS-Data"
+        opened = self.desktop("open", "--no-browser", "--yes", program=there, PADOS_HOME="")
+        check(opened["keys_stayed_behind"], "the person is told about the keys")
+        rights = self.call([str(SYSTEM_ROOT / "System32" / "icacls.exe"), str(home)], 60).stdout
+        check(rights.count(b"(OI)(CI)") == rights.count(b"(F)") == 3, f"only this account, SYSTEM and the administrators: {rights!r}")
+        browser.pair(opened["address"])
+        check(browser.projects() == ["Carried"], "the project is there")
+        browser.create_project("Made there")
+        named = (home / "config" / "pados.env").read_text(encoding="utf-8")
+        check(str(program) not in named and str(home / "data" / "workspace") in named, "the settings name the new place")
+        check(not (program / "PADOS-Data").exists(), "nothing is made at the old place")
+        check(len(list((home / "data" / "workspace").iterdir())) >= 2, "both projects lie beside the program")
+        self.desktop("delete-data", "--yes", program=there, PADOS_HOME="")
+        check(not home.exists() and processes_below(self.root) == [], "it leaves nothing behind")
+        return {"copied": True}
 
     def keep_logs(self) -> Path:
         logs = self.work / "logs of the failure"  # the workflow uploads this folder

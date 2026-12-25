@@ -105,6 +105,9 @@ Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
   PostgreSQL said.
 - **A stop that is refused changes nothing.** The setup, the uninstaller, "Stop PADOS" and `pados down` refused while a backup, a restore or a
   migration worked on the data, but PADOS was already stopped by then. Now they look first, and PADOS goes on running.
+- **New:** the portable ZIP can carry its data: make a folder `PADOS-Data` beside `PADOS.exe` before the first start. When the folder was
+  copied, or its drive letter changed, PADOS notes the new place in its settings and databases, closes the data to other accounts and says that
+  keys stayed behind. A network folder, a disk without access rights and data of another account are refused. Without that folder nothing changes.
 - The setup copies a new version into a folder of its own, checks each file and only then replaces the program. A second setup on the same
   folder is refused, and so are folders with too long a path, before anything is copied.
 - Two setups that were opened at the same moment could both stop with "files are in use" and leave an entry without a program. One of them

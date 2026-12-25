@@ -27,7 +27,7 @@ from pados.connectivity.storage import StoreLockTimeout, store_lock
 from pados.enterprise import key_store
 from pados.enterprise.key_store import KeyStoreError
 from pados.identity.private_folders import FolderOfAdministrators
-from pados.install import address_notice, control_token, desktop_data, desktop_texts, home_marker, local_postgres
+from pados.install import address_notice, control_token, desktop_data, desktop_texts, home_marker, local_postgres, moved_home
 from pados.install.config_edit import update_config
 from pados.install.desktop_page import ProgressPage
 from pados.install.envfile import ConfigFileError, read_config
@@ -88,7 +88,7 @@ class Program:
         return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
 
     def home(self) -> Path:
-        named = self.record().get("home", "").strip()
+        named = self.record().get("home", "").strip() or str(moved_home.beside(self.root) or "")
         return resolve_home({**os.environ, "PADOS_HOME": named} if named else None)
 
     def environment(self, home: Path) -> dict[str, str]:
@@ -191,7 +191,10 @@ def start(program: Program, home: Path, ask: Callable[[str], bool]) -> tuple[Add
     """Start PADOS: its address, and what it had to repair first. A first setup that was interrupted is finished here; later
     a missing database is an error and never replaced by an empty one, and older data is migrated only after a yes."""
     values = read_config(config_file(home))
-    if not values.get(control_token.HASH_KEY):
+    carried = moved_home.is_beside_a_program(home) and control_token.read(home) is None  # Windows kept it for the other place
+    if carried and values.get(control_token.HASH_KEY):
+        moved_home.remember_the_keys(home)
+    if carried or not values.get(control_token.HASH_KEY):
         control_token.rotate(home)
     for _ in range(_START_TRIES):
         try:
@@ -263,9 +266,17 @@ def open_folders(home: Path) -> None:
         raise DesktopError(FolderOfAdministrators.code, ", ".join(map(str, closed[:5])))
 
 
+def _check_place(home: Path) -> None:
+    try:
+        moved_home.check_place(home)
+    except local_postgres.PostgresError as error:
+        raise DesktopError(error.code) from None
+
+
 def bring_up(program: Program, home: Path, step: Step, ask: Callable[[str], bool]) -> tuple[Address, str | None]:
     """Everything between the click and the running program: (address, code of an update that did not work)."""
     try:
+        _check_place(home)
         open_folders(home)
         home_marker.claim(home)
         with store_lock(home / "state" / "desktop", timeout=_OTHER_START_SECONDS):
@@ -308,19 +319,22 @@ def cmd_open(program: Program, options: argparse.Namespace) -> dict[str, Any]:
     if options.no_browser:
         address, problem = bring_up(program, home, lambda _: None, ask)
         return {"status": "RUNNING", "address": page_address(address, home), "update_problem": problem,
-                "port_changed": address_notice.unread(home, urlsplit(address.endpoint).port)}
+                "port_changed": address_notice.unread(home, urlsplit(address.endpoint).port), "keys_stayed_behind": moved_home.keys_stayed_behind(home)}
     with ProgressPage(desktop_data.stop_file(home)) as page:
         webbrowser.open(page.address)
         try:
             address, problem = bring_up(program, home, page.step, ask)
             moved = address_notice.unread(home, urlsplit(address.endpoint).port)
-            page.finish(page_address(address, home), problem, moved)
+            keys = moved_home.keys_stayed_behind(home)
+            page.finish(page_address(address, home), problem, moved, keys)
         except (DesktopError, ConfigFileError, KeyStoreError, ValueError, OSError) as error:
             code = getattr(error, "code", type(error).__name__)
             page.fail(str(code), getattr(error, "detail", ""), str(home / "logs"))
             return {"status": "FAILED", "code": str(code)}
     if moved and page.was_seen:
         address_notice.was_shown(home)
+    if keys and page.was_seen:
+        moved_home.keys_were_told(home)
     return {"status": "RUNNING", "update_problem": problem}
 
 
