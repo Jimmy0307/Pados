@@ -134,7 +134,9 @@ def _recorded_step_names(script: Path) -> set[str]:
 
 def test_the_registry_step_list_is_exactly_what_the_runner_records() -> None:
     recorded = _recorded_step_names(ROOT / "scripts" / "dogfood" / "local_dogfood_e2e.py")
-    assert recorded - {"unexpected_failure"} == set(E2E.required_checks)  # type: ignore[union-attr]
+    # Only scripts/dogfood/scenarios.py names an installed program (E2E_PROGRAM). A lane runs its own checkout and never records that step.
+    of_an_installation = {"program_under_test_is_the_installed_one"}
+    assert recorded - {"unexpected_failure"} - of_an_installation == set(E2E.required_checks)  # type: ignore[union-attr]
     assert REGISTRY.lanes["vmware-linux-e2e"].source == E2E  # the same runner contract on both platforms
     text = (ROOT / "scripts" / "dogfood" / "local_dogfood_e2e.py").read_text(encoding="utf-8")
     assert '"runner_contract": "pados.local-dogfood-e2e.v1"' in text and '"run_mode":' in text
