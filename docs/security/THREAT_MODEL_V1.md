@@ -345,7 +345,7 @@ of the development factory, moved to `pados.execution.app_container`.
   them; they hold no user data. An update makes a new copy, and a copy that no running PADOS
   uses is then removed.
 - The copy holds the SHA-256 of its files. PADOS checks them once in each start, and again when a program of the copy does not
-  start; a damaged copy is made again.
+  start; a damaged copy, or one with a file that does not belong there, is made again.
 - Where Windows makes no container, or the copy cannot be made, **no document is read**. The import says so. There is no way to
   go on without the container. An elevated PADOS starts no reader, as before.
 - **The worker can read the user's part of the registry** (`HKEY_CURRENT_USER`), except keys that a program closed: the
