@@ -103,6 +103,7 @@ export const productEn = {
   "work.run.background": "The server continues this run by itself. You can close this page and come back later.",
   "work.run.foreground": "This run goes on only while this page is open.",
   "work.run.paused": "Paused. Resume to continue.",
+  "work.run.moved": "The run had already moved on when you clicked, so nothing was changed. This is its state now.",
   "work.run.cancelled": "The run was cancelled.",
   "work.evidence": "Evidence",
   "work.evidence.broken": "Broken links found",

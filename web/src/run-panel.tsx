@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState, type ReactElement } from "rea
 import { shortId } from "./api";
 import { ArtifactButton } from "./artifact-button";
 import { isOperatorAuth, type ControlAuth } from "./control-auth";
+import { HttpError } from "./http";
 import { isSessionLost } from "./identity";
 import { useT } from "./i18n";
 import { useFormatDate } from "./i18n/page-locale";
@@ -38,6 +39,7 @@ export function RunPanel({ auth, onSessionLost, loopId, onCheckAgain, onOpenProj
   const [driver, setDriver] = useState<LoopDriver | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  const [moved, setMoved] = useState(false);
   const steps = useRef(0);
   const refresh = useCallback(async () => {
     const [current, log] = await Promise.all([getLoop(auth, loopId), loopEvents(auth, loopId)]);
@@ -65,13 +67,18 @@ export function RunPanel({ auth, onSessionLost, loopId, onCheckAgain, onOpenProj
     return () => clearTimeout(timer);
   }, [auth, loopId, loop, running, driver, busy, error, refresh]);
   async function control(verb: "pause" | "resume" | "cancel" | "close"): Promise<void> {
+    const before = loop?.status;
     setError(null);
+    setMoved(false);
     try {
       await controlLoop(auth, loopId, verb);
       steps.current = 0;
       await refresh();
     } catch (failure) {
-      setError(failure);
+      // The server moves the run by itself, also in the moment of a click. Then its new state is the answer, not the refusal.
+      const now = failure instanceof HttpError && failure.status === 409 ? await refresh().catch(() => null) : null;
+      if (now && now.status !== before) setMoved(true);
+      else setError(failure);
     }
   }
   if (!loop) return error ? <Failed error={error} /> : <Loading />;
@@ -84,6 +91,7 @@ export function RunPanel({ auth, onSessionLost, loopId, onCheckAgain, onOpenProj
       {phase === "running" && <Loading label={t("work.run.running")} />}
       {phase === "running" && driver && <p className={driver.code ? "work-note" : "control-muted"} data-testid="run-driver">{t(driver.drives ? "work.run.background" : "work.run.foreground")}
         {driver.code && <> {codeText(t, "driver.loop", driver.state || "RETRYING")} <ServerText value={driver.code} /></>}</p>}
+      {moved && <p className="work-note" role="status" data-testid="run-moved">{t("work.run.moved")}</p>}
       {phase === "paused" && <Blocked message={t("work.run.paused")} />}
       {phase === "cancelled" && <Completed message={t(events.some((event) => event.event_type === "RUN_CLOSED_FILES_KEPT") ? "outputs.closed" : "work.run.cancelled")} />}
       <div className="product-actions">
