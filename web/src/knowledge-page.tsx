@@ -74,7 +74,7 @@ function Engines({ access, status, onChanged }: { access: KnowledgeAccess; statu
   const t = useT();
   const rows: Array<[string, string, string]> = [
     [t("knowledge.engine.search"), status.embedding.state === "READY" ? "READY" : "KEYWORD", status.embedding.state === "READY" ? t("knowledge.engine.hybrid", { model: status.embedding.model }) : t("knowledge.engine.keyword", { reason: status.embedding.state })],
-    ["OCR", status.ocr.state, t(status.ocr.state === "CONFIGURED" ? "knowledge.engine.ocrUnproven" : "knowledge.engine.ocrMissing")],
+    ["OCR", status.ocr.state, t(status.ocr.state === "CONFIGURED" ? "knowledge.engine.ocrReady" : "knowledge.engine.ocrMissing")],
     [t("knowledge.engine.malware"), status.malware_scanner, t(`knowledge.malware.${status.malware_scanner}`)],
   ];
   return <Section title={t("knowledge.engines")} testId="knowledge-engines">

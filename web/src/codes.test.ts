@@ -91,6 +91,10 @@ describe("the status label", () => {
     expect(["PENDING_HUMAN_AUTHORIZATION", "READY_FOR_ROUTING", "PARTIALLY_COMPLETED"].map(statusTone)).toEqual(["warning", "warning", "warning"]);
   });
 
+  it("does not colour something that is set up as an error", () => {
+    expect(["CONFIGURED", "CONFIG_ERROR", "CONFIGURED_FILE_DAMAGED", "NOT_CONFIGURED"].map(statusTone)).toEqual(["ok", "error", "error", "unknown"]);
+  });
+
   it("keeps a sentence of the server and puts a bare code into words", () => {
     const text = (value: string): string => renderToStaticMarkup(createElement(ServerText, { value }));
     expect(text("Checked by hand")).toBe("Checked by hand");
