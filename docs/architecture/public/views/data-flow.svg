@@ -1,0 +1,299 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1424 680" width="1424" height="680" role="img" aria-labelledby="title question" lang="en">
+<!-- SPDX-License-Identifier: AGPL-3.0-only AND Apache-2.0. Drawn with Archify; see THIRD_PARTY_NOTICES.md. -->
+<!-- Made by scripts/release/render_architecture_views.py. source-sha256: 32e193b148ba7ee2e16bfcb19c10f76625b523b2f1e606f800ecb8609331f921 -->
+<title id="title">PADOS: Data flow</title>
+<desc id="question">Where does information come from, where is it kept, and where is it only shown?</desc>
+<style>svg{--paper:#ffffff;--ink:#0f172a;--soft:#475569;--line:#475569;--region:#94a3b8;--frontend:#0e7490;--backend:#047857;--database:#6d28d9;--cloud:#b45309;--security:#be123c;--messagebus:#c2410c;--external:#475569;font-family:'Segoe UI',system-ui,Roboto,'Helvetica Neue',Arial,sans-serif}@media screen and (prefers-color-scheme:dark){svg{--paper:#0f172a;--ink:#f1f5f9;--soft:#cbd5e1;--line:#94a3b8;--region:#64748b;--frontend:#22d3ee;--backend:#34d399;--database:#a78bfa;--cloud:#fbbf24;--security:#fb7185;--messagebus:#fb923c;--external:#94a3b8;}}.paper,.c-mask{fill:var(--paper)}.halo{stroke:var(--paper)}.c-pill{stroke:none}.c-frontend{fill:var(--frontend);fill-opacity:.1;stroke:var(--frontend)}.t-frontend{fill:var(--frontend)}.s-frontend{stroke:var(--frontend);color:var(--frontend)}.c-backend{fill:var(--backend);fill-opacity:.1;stroke:var(--backend)}.t-backend{fill:var(--backend)}.s-backend{stroke:var(--backend);color:var(--backend)}.c-database{fill:var(--database);fill-opacity:.1;stroke:var(--database)}.t-database{fill:var(--database)}.s-database{stroke:var(--database);color:var(--database)}.c-security{fill:var(--security);fill-opacity:.1;stroke:var(--security)}.t-security{fill:var(--security)}.s-security{stroke:var(--security);color:var(--security)}.c-messagebus{fill:var(--messagebus);fill-opacity:.1;stroke:var(--messagebus)}.t-messagebus{fill:var(--messagebus)}.s-messagebus{stroke:var(--messagebus);color:var(--messagebus)}.c-external{fill:var(--external);fill-opacity:.1;stroke:var(--external)}.t-external{fill:var(--external)}.s-external{stroke:var(--external);color:var(--external)}.c-cloud{fill:var(--cloud);fill-opacity:.1;stroke:var(--cloud)}.t-cloud{fill:var(--cloud)}.s-cloud{stroke:var(--cloud);color:var(--cloud)}.a-default{stroke:var(--line)}.m-default{fill:var(--line)}.t-edge-default{fill:var(--line)}.a-emphasis{stroke:var(--backend)}.m-emphasis{fill:var(--backend)}.t-edge-emphasis{fill:var(--backend)}.a-security{stroke:var(--security)}.m-security{fill:var(--security)}.t-edge-security{fill:var(--security)}.a-dashed{stroke:var(--database)}.m-dashed{fill:var(--database)}.t-edge-dashed{fill:var(--database)}[class^='a-']{fill:none}.a-dashed{stroke-dasharray:5 4}.optional{stroke-dasharray:6 4}.t-primary{fill:var(--ink)}.t-muted,.t-dim{fill:var(--soft)}.c-region,.c-security-group{fill:none;stroke:var(--region);stroke-dasharray:2 4}.semantic-sigil *{fill:none;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.semantic-sigil .sigil-badge{stroke:none}.semantic-sigil .sigil-fill{fill:currentColor;stroke:none}</style>
+<rect class="paper" width="100%" height="100%"/>
+<defs>
+<marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+<polygon points="9 3.5, 4.06 0.17, 3.55 0.06, 3.11 0.35, 3.01 0.86, 3.3 1.29, 6.57 3.5, 3.3 5.71, 3.01 6.14, 3.11 6.65, 3.55 6.94, 4.06 6.83" class="m-default" />
+</marker>
+<marker id="arrowhead-emphasis" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+<polygon points="9 3.5, 4.06 0.17, 3.55 0.06, 3.11 0.35, 3.01 0.86, 3.3 1.29, 6.57 3.5, 3.3 5.71, 3.01 6.14, 3.11 6.65, 3.55 6.94, 4.06 6.83" class="m-emphasis" />
+</marker>
+<marker id="arrowhead-security" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+<polygon points="9 3.5, 4.06 0.17, 3.55 0.06, 3.11 0.35, 3.01 0.86, 3.3 1.29, 6.57 3.5, 3.3 5.71, 3.01 6.14, 3.11 6.65, 3.55 6.94, 4.06 6.83" class="m-security" />
+</marker>
+<marker id="arrowhead-dashed" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+<polygon points="9 3.5, 4.06 0.17, 3.55 0.06, 3.11 0.35, 3.01 0.86, 3.3 1.29, 6.57 3.5, 3.3 5.71, 3.01 6.14, 3.11 6.65, 3.55 6.94, 4.06 6.83" class="m-dashed" />
+</marker>
+<marker id="edge-port-default" markerUnits="userSpaceOnUse" viewBox="0 0 6 6" markerWidth="6" markerHeight="6" refX="0" refY="3" orient="auto">
+<circle cx="3" cy="3" r="2.4" class="m-default" />
+</marker>
+<marker id="edge-port-emphasis" markerUnits="userSpaceOnUse" viewBox="0 0 6 6" markerWidth="6" markerHeight="6" refX="0" refY="3" orient="auto">
+<circle cx="3" cy="3" r="2.4" class="m-emphasis" />
+</marker>
+<marker id="edge-port-security" markerUnits="userSpaceOnUse" viewBox="0 0 6 6" markerWidth="6" markerHeight="6" refX="0" refY="3" orient="auto">
+<circle cx="3" cy="3" r="2.4" class="m-security" />
+</marker>
+<marker id="edge-port-dashed" markerUnits="userSpaceOnUse" viewBox="0 0 6 6" markerWidth="6" markerHeight="6" refX="0" refY="3" orient="auto">
+<circle cx="3" cy="3" r="2.4" class="m-dashed" />
+</marker>
+</defs>
+<rect x="590" y="10" width="244" height="484" rx="12" class="c-region" stroke-width="1"/>
+<g>
+<path d="M 224 77 L 330 77" fill="none" class="halo" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+<path d="M 224 77 L 330 77" class="a-default" stroke-width="1.5" marker-start="url(#edge-port-default)" marker-end="url(#arrowhead)"/>
+</g>
+<g>
+<path d="M 514 77 L 620 77" fill="none" class="halo" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+<path d="M 514 77 L 620 77" class="a-default" stroke-width="1.5" marker-start="url(#edge-port-default)" marker-end="url(#arrowhead)"/>
+</g>
+<g>
+<path d="M 804 70 L 910 70" fill="none" class="halo" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+<path d="M 804 70 L 910 70" class="a-default" stroke-width="1.5" marker-start="url(#edge-port-default)" marker-end="url(#arrowhead)"/>
+</g>
+<g>
+<path d="M 224 241.95 L 620 241.95" fill="none" class="halo" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+<path d="M 224 241.95 L 620 241.95" class="a-emphasis" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+</g>
+<g>
+<path d="M 804 265.05 L 910 265.05" fill="none" class="halo" stroke-width="5.8" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+<path d="M 804 265.05 L 910 265.05" class="a-emphasis" stroke-width="1.8" marker-start="url(#edge-port-emphasis)" marker-end="url(#arrowhead-emphasis)"/>
+</g>
+<g>
+<path d="M 910 84 L 869 84 Q 857 84 857 96 L 857 238 Q 857 250 845 250 L 804 250" fill="none" class="halo" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+<path d="M 910 84 L 869 84 Q 857 84 857 96 L 857 238 Q 857 250 845 250 L 804 250" class="a-default" stroke-width="1.5" marker-start="url(#edge-port-default)" marker-end="url(#arrowhead)"/>
+</g>
+<g>
+<path d="M 1094 257 L 1200 257" fill="none" class="halo" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+<path d="M 1094 257 L 1200 257" class="a-default" stroke-width="1.5" marker-start="url(#edge-port-default)" marker-end="url(#arrowhead)"/>
+</g>
+<g>
+<path d="M 1292 294 L 1292 400" fill="none" class="halo" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+<path d="M 1292 294 L 1292 400" class="a-default" stroke-width="1.5" marker-start="url(#edge-port-default)" marker-end="url(#arrowhead)"/>
+</g>
+<g>
+<path d="M 1200 437 L 804 437" fill="none" class="halo" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+<path d="M 1200 437 L 804 437" class="a-security" stroke-width="1.5" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
+</g>
+<g>
+<path d="M 620 257 L 434 257 Q 422 257 422 269 L 422 362 Q 422 374 410 374 L 224 374" fill="none" class="halo" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+<path d="M 620 257 L 434 257 Q 422 257 422 269 L 422 362 Q 422 374 410 374 L 224 374" class="a-dashed" stroke-width="1.5" marker-start="url(#edge-port-dashed)" marker-end="url(#arrowhead-dashed)"/>
+</g>
+<g>
+<path d="M 620 271 L 590 271 Q 578 271 578 283 L 578 478 Q 578 490 566 490 L 224 490" fill="none" class="halo" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+<path d="M 620 271 L 590 271 Q 578 271 578 283 L 578 478 Q 578 490 566 490 L 224 490" class="a-dashed" stroke-width="1.5" marker-start="url(#edge-port-dashed)" marker-end="url(#arrowhead-dashed)"/>
+</g>
+<g>
+<path d="M 712 474 L 712 538" fill="none" class="halo" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+<path d="M 712 474 L 712 538" class="a-default" stroke-width="1.5" marker-start="url(#edge-port-default)" marker-end="url(#arrowhead)"/>
+</g>
+<g id="node-docs">
+<rect x="40" y="40" width="184" height="74" rx="8" class="c-mask"/>
+<rect x="40" y="40" width="184" height="74" rx="8" class="c-external" stroke-width="1.5"/>
+<g aria-hidden="true" class="semantic-sigil s-external" transform="translate(49 71) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+<rect x="2.5" y="5" width="8.5" height="8" rx="1.5"/>
+<path d="M8 2.5h5.5V8M13.5 2.5 7.5 8.5"/>
+</g>
+<text x="69" y="72.5" class="t-primary" font-size="16.38" font-weight="600" text-anchor="start">Your documents</text>
+<text x="69" y="89" class="t-muted" font-size="12.285" text-anchor="start">files that you import</text>
+</g>
+<g id="node-reader">
+<rect x="330" y="40" width="184" height="74" rx="8" class="c-mask"/>
+<rect x="330" y="40" width="184" height="74" rx="8" class="c-messagebus" stroke-width="1.5"/>
+<g><g aria-hidden="true" class="semantic-sigil s-messagebus" transform="translate(339 56) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/>
+<circle cx="5" cy="4.5" r="1" class="sigil-fill"/>
+<circle cx="10.5" cy="8" r="1" class="sigil-fill"/>
+<circle cx="7" cy="11.5" r="1" class="sigil-fill"/>
+</g></g>
+<text x="359" y="66" class="t-primary" font-size="16.38" font-weight="600" text-anchor="start">Contained reader</text>
+<text x="336" y="89" class="t-muted" font-size="12.285" text-anchor="start"><tspan x="336" dy="-6.5">its own limited </tspan><tspan x="336" dy="13">process opens the file</tspan></text>
+</g>
+<g id="node-corpus">
+<rect x="620" y="40" width="184" height="74" rx="8" class="c-mask"/>
+<rect x="620" y="40" width="184" height="74" rx="8" class="c-database" stroke-width="1.5"/>
+<g><g aria-hidden="true" class="semantic-sigil s-database" transform="translate(629 56) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+<ellipse cx="8" cy="4" rx="5" ry="2"/>
+<path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
+</g></g>
+<text x="649" y="66" class="t-primary" font-size="16.38" font-weight="600" text-anchor="start">Corpus database</text>
+<text x="626" y="89" class="t-muted" font-size="12.285" text-anchor="start"><tspan x="626" dy="-6.5">text, places in </tspan><tspan x="626" dy="13">it, search index</tspan></text>
+</g>
+<g id="node-model">
+<rect x="910" y="40" width="184" height="74" rx="8" class="c-mask"/>
+<rect x="910" y="40" width="184" height="74" rx="8" class="c-external" stroke-width="1.5"/>
+<g aria-hidden="true" class="semantic-sigil s-external" transform="translate(919 71) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+<rect x="2.5" y="5" width="8.5" height="8" rx="1.5"/>
+<path d="M8 2.5h5.5V8M13.5 2.5 7.5 8.5"/>
+</g>
+<text x="939" y="72.5" class="t-primary" font-size="16.38" font-weight="600" text-anchor="start">Model answer</text>
+<text x="939" y="89" class="t-muted" font-size="12.285" text-anchor="start">a proposal, not a fact</text>
+</g>
+<g id="node-you">
+<rect x="40" y="220" width="184" height="74" rx="8" class="c-mask"/>
+<rect x="40" y="220" width="184" height="74" rx="8" class="c-frontend" stroke-width="1.5"/>
+<g aria-hidden="true" class="semantic-sigil s-frontend" transform="translate(49 251) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+<rect x="2" y="3" width="12" height="10" rx="2"/>
+<path d="M2 6.5h12"/>
+<circle cx="4.1" cy="4.8" r=".7" class="sigil-fill"/>
+<circle cx="6.3" cy="4.8" r=".7" class="sigil-fill"/>
+</g>
+<text x="69" y="252.5" class="t-primary" font-size="16.38" font-weight="600" text-anchor="start">You</text>
+<text x="69" y="269" class="t-muted" font-size="12.285" text-anchor="start">goals, plans, approvals</text>
+</g>
+<g id="node-opdb">
+<rect x="620" y="220" width="184" height="74" rx="8" class="c-mask"/>
+<rect x="620" y="220" width="184" height="74" rx="8" class="c-database" stroke-width="1.5"/>
+<g><g aria-hidden="true" class="semantic-sigil s-database" transform="translate(629 236) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+<ellipse cx="8" cy="4" rx="5" ry="2"/>
+<path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
+</g></g>
+<text x="649" y="246" class="t-primary" font-size="14.274" font-weight="600" text-anchor="start">Operational database</text>
+<text x="626" y="269" class="t-muted" font-size="12.285" text-anchor="start"><tspan x="626" dy="-6.5">work, approvals, </tspan><tspan x="626" dy="13">runs, chat, memory</tspan></text>
+</g>
+<g id="node-step">
+<rect x="910" y="220" width="184" height="74" rx="8" class="c-mask"/>
+<rect x="910" y="220" width="184" height="74" rx="8" class="c-messagebus" stroke-width="1.5"/>
+<g><g aria-hidden="true" class="semantic-sigil s-messagebus" transform="translate(919 236) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/>
+<circle cx="5" cy="4.5" r="1" class="sigil-fill"/>
+<circle cx="10.5" cy="8" r="1" class="sigil-fill"/>
+<circle cx="7" cy="11.5" r="1" class="sigil-fill"/>
+</g></g>
+<text x="939" y="246" class="t-primary" font-size="16.38" font-weight="600" text-anchor="start">Step process</text>
+<text x="916" y="269" class="t-muted" font-size="12.285" text-anchor="start"><tspan x="916" dy="-6.5">gets fixed inputs, </tspan><tspan x="916" dy="13">writes files</tspan></text>
+</g>
+<g id="node-files">
+<rect x="1200" y="220" width="184" height="74" rx="8" class="c-mask"/>
+<rect x="1200" y="220" width="184" height="74" rx="8" class="c-database" stroke-width="1.5"/>
+<g><g aria-hidden="true" class="semantic-sigil s-database" transform="translate(1209 236) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+<ellipse cx="8" cy="4" rx="5" ry="2"/>
+<path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
+</g></g>
+<text x="1229" y="246" class="t-primary" font-size="16.38" font-weight="600" text-anchor="start">Result files</text>
+<text x="1206" y="269" class="t-muted" font-size="12.285" text-anchor="start"><tspan x="1206" dy="-6.5">size and SHA-256 </tspan><tspan x="1206" dy="13">are recorded</tspan></text>
+</g>
+<g id="node-accept">
+<rect x="1200" y="400" width="184" height="74" rx="8" class="c-mask"/>
+<rect x="1200" y="400" width="184" height="74" rx="8" class="c-security" stroke-width="1.5"/>
+<g><g aria-hidden="true" class="semantic-sigil s-security" transform="translate(1209 416) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+<path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
+<path d="m5.8 8 1.5 1.5 3-3"/>
+</g></g>
+<text x="1229" y="426" class="t-primary" font-size="16.38" font-weight="600" text-anchor="start">Acceptance</text>
+<text x="1206" y="449" class="t-muted" font-size="12.285" text-anchor="start"><tspan x="1206" dy="-6.5">a person decides </tspan><tspan x="1206" dy="13">with a security key</tspan></text>
+</g>
+<g id="node-proof">
+<rect x="620" y="400" width="184" height="74" rx="8" class="c-mask"/>
+<rect x="620" y="400" width="184" height="74" rx="8" class="c-database" stroke-width="1.5"/>
+<g aria-hidden="true" class="semantic-sigil s-database" transform="translate(629 431) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+<ellipse cx="8" cy="4" rx="5" ry="2"/>
+<path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
+</g>
+<text x="649" y="432.5" class="t-primary" font-size="16.38" font-weight="600" text-anchor="start">Proof database</text>
+<text x="649" y="449" class="t-muted" font-size="12.285" text-anchor="start">accepted versions only</text>
+</g>
+<g id="node-pages">
+<rect x="40" y="337" width="184" height="74" rx="8" class="c-mask"/>
+<rect x="40" y="337" width="184" height="74" rx="8" class="c-frontend" stroke-width="1.5"/>
+<g><g aria-hidden="true" class="semantic-sigil s-frontend" transform="translate(49 359.5) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+<rect x="2" y="3" width="12" height="10" rx="2"/>
+<path d="M2 6.5h12"/>
+<circle cx="4.1" cy="4.8" r=".7" class="sigil-fill"/>
+<circle cx="6.3" cy="4.8" r=".7" class="sigil-fill"/>
+</g></g>
+<text x="69" y="369.5" class="t-primary" font-size="16.38" font-weight="600" text-anchor="start">Web pages</text>
+<text x="46" y="386" class="t-muted" font-size="12.285" text-anchor="start">computed at each request</text>
+</g>
+<g id="node-vault">
+<rect x="40" y="453" width="184" height="74" rx="8" class="c-mask"/>
+<rect x="40" y="453" width="184" height="74" rx="8" class="c-frontend optional" stroke-width="1.5"/>
+<g><g aria-hidden="true" class="semantic-sigil s-frontend" transform="translate(49 461.5) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+<rect x="2" y="3" width="12" height="10" rx="2"/>
+<path d="M2 6.5h12"/>
+<circle cx="4.1" cy="4.8" r=".7" class="sigil-fill"/>
+<circle cx="6.3" cy="4.8" r=".7" class="sigil-fill"/>
+</g></g>
+<text x="69" y="471.5" class="t-primary" font-size="16.38" font-weight="600" text-anchor="start">Obsidian folder</text>
+<text x="46" y="494.5" class="t-muted" font-size="12.285" text-anchor="start"><tspan x="46" dy="-6.5">Markdown copy; your </tspan><tspan x="46" dy="13">edit is a proposal</tspan></text>
+<text x="46" y="515.5" class="t-frontend" font-size="11.7" text-anchor="start">optional</text>
+</g>
+<g id="node-backup">
+<rect x="620" y="538" width="184" height="74" rx="8" class="c-mask"/>
+<rect x="620" y="538" width="184" height="74" rx="8" class="c-database" stroke-width="1.5"/>
+<g><g aria-hidden="true" class="semantic-sigil s-database" transform="translate(629 554) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+<ellipse cx="8" cy="4" rx="5" ry="2"/>
+<path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>
+</g></g>
+<text x="649" y="564" class="t-primary" font-size="16.38" font-weight="600" text-anchor="start">Encrypted backup</text>
+<text x="626" y="587" class="t-muted" font-size="12.285" text-anchor="start"><tspan x="626" dy="-6.5">all databases and </tspan><tspan x="626" dy="13">files; you keep the key</tspan></text>
+</g>
+<g>
+<rect x="260" y="57" width="34" height="14" rx="7" class="c-mask c-pill c-pill-default"/>
+<text x="277" y="67" class="t-edge-default" font-size="11.7" font-weight="500" text-anchor="middle">bytes</text>
+</g>
+<g>
+<rect x="552" y="57" width="30" height="14" rx="7" class="c-mask c-pill c-pill-default"/>
+<text x="567" y="67" class="t-edge-default" font-size="11.7" font-weight="500" text-anchor="middle">text</text>
+</g>
+<g>
+<rect x="816" y="50" width="82" height="14" rx="7" class="c-mask c-pill c-pill-default"/>
+<text x="857" y="60" class="t-edge-default" font-size="11.7" font-weight="500" textLength="78" lengthAdjust="spacingAndGlyphs" text-anchor="middle">chosen passages</text>
+</g>
+<g>
+<rect x="395.4" y="221.95" width="53.199999999999996" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
+<text x="422" y="231.95" class="t-edge-emphasis" font-size="11.7" font-weight="500" textLength="49.199999999999996" lengthAdjust="spacingAndGlyphs" text-anchor="middle">decisions</text>
+</g>
+<g>
+<rect x="820.8" y="245.05" width="72.4" height="14" rx="7" class="c-mask c-pill c-pill-emphasis"/>
+<text x="857" y="255.05" class="t-edge-emphasis" font-size="11.7" font-weight="500" textLength="68.4" lengthAdjust="spacingAndGlyphs" text-anchor="middle">approved step</text>
+</g>
+<g>
+<rect x="820.8" y="147" width="72.4" height="14" rx="7" class="c-mask c-pill c-pill-default"/>
+<text x="857" y="157" class="t-edge-default" font-size="11.7" font-weight="500" textLength="68.4" lengthAdjust="spacingAndGlyphs" text-anchor="middle">answer, usage</text>
+</g>
+<g>
+<rect x="1127.6" y="237" width="38.8" height="14" rx="7" class="c-mask c-pill c-pill-default"/>
+<text x="1147" y="247" class="t-edge-default" font-size="11.7" font-weight="500" textLength="34.8" lengthAdjust="spacingAndGlyphs" text-anchor="middle">writes</text>
+</g>
+<g>
+<rect x="1292.8370860927134" y="340" width="67.6" height="14" rx="7" class="c-mask c-pill c-pill-default"/>
+<text x="1326.6370860927134" y="350" class="t-edge-default" font-size="11.7" font-weight="500" textLength="63.599999999999994" lengthAdjust="spacingAndGlyphs" text-anchor="middle">finished run</text>
+</g>
+<g>
+<rect x="961" y="417" width="82" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
+<text x="1002" y="427" class="t-edge-security" font-size="11.7" font-weight="500" textLength="78" lengthAdjust="spacingAndGlyphs" text-anchor="middle">accepted result</text>
+</g>
+<g>
+<rect x="405" y="295.5" width="34" height="14" rx="7" class="c-mask c-pill c-pill-dashed"/>
+<text x="422" y="305.5" class="t-edge-dashed" font-size="11.7" font-weight="500" text-anchor="middle">shows</text>
+</g>
+<g>
+<rect x="495.3" y="475.0232558139544" width="72.4" height="14" rx="7" class="c-mask c-pill c-pill-dashed"/>
+<text x="531.5" y="485.0232558139544" class="t-edge-dashed" font-size="11.7" font-weight="500" textLength="68.4" lengthAdjust="spacingAndGlyphs" text-anchor="middle">writes a copy</text>
+</g>
+<g>
+<rect x="712.8370860927133" y="499" width="67.6" height="14" rx="7" class="c-mask c-pill c-pill-default"/>
+<text x="746.6370860927133" y="509" class="t-edge-default" font-size="11.7" font-weight="500" textLength="63.599999999999994" lengthAdjust="spacingAndGlyphs" text-anchor="middle">pados backup</text>
+</g>
+<g>
+<rect x="594" y="19" width="202.9290532580645" height="17" rx="3" class="c-mask"/>
+<text x="598" y="32.187097774193546" class="t-cloud" font-size="10.7489" font-weight="600">PostgreSQL: the authoritative state</text>
+</g>
+<g>
+<text x="40" y="644" class="t-primary" font-size="14.04" font-weight="650">Legend</text>
+<g>
+<rect x="40" y="655" width="16" height="10" rx="2.5" class="c-frontend" stroke-width="1"/>
+<text x="62" y="664" class="t-muted" font-size="11.7" font-weight="500">What a person uses</text>
+</g>
+<g>
+<rect x="217" y="655" width="16" height="10" rx="2.5" class="c-database" stroke-width="1"/>
+<text x="239" y="664" class="t-muted" font-size="11.7" font-weight="500">Kept data</text>
+</g>
+<g>
+<rect x="338" y="655" width="16" height="10" rx="2.5" class="c-security" stroke-width="1"/>
+<text x="360" y="664" class="t-muted" font-size="11.7" font-weight="500">Check or decision</text>
+</g>
+<g>
+<rect x="509" y="655" width="16" height="10" rx="2.5" class="c-messagebus" stroke-width="1"/>
+<text x="531" y="664" class="t-muted" font-size="11.7" font-weight="500">Separate limited process</text>
+</g>
+<g>
+<rect x="723" y="655" width="16" height="10" rx="2.5" class="c-external" stroke-width="1"/>
+<text x="745" y="664" class="t-muted" font-size="11.7" font-weight="500">Other program</text>
+</g>
+<rect x="869" y="655" width="16" height="10" rx="2.5" class="c-external optional" stroke-width="1"/><text x="891" y="664" class="t-muted" font-size="11.7" font-weight="500">Dashed: optional, off, or not tried live</text></g>
+</svg>

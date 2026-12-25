@@ -1,5 +1,7 @@
 # Governed Outcome Learning Interop (Governed Outcome Learning Adapter pattern)
 
+> No page, command or work of the product calls this adapter today ([UNREACHED_MODULES.md](UNREACHED_MODULES.md)).
+
 Status: **SPECIFICATION + REFERENCE ADAPTER**. The generic adapter is `pados.learning.external_outcomes`. It
 builds on Outcome Learning V1 (`docs/learning/OUTCOME_LEARNING_V1.md`, `pados.learning`). PADOS has been
 informed by and validated against real-world enterprise local-AI and structured problem-solving deployments.

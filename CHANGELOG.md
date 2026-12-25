@@ -4,12 +4,36 @@
 
 Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
 
+### Pages without text
+
+- **New:** the import of a PDF or a scan names the pages on which no text was found, for example "No text found on 2 pages: 3, 7". The details of
+  the document and an opened quotation show it too. Before, a scan lost such pages without a word, and a PDF told only how many.
+- When no page of a scan has text, the import says that and adds nothing. Where a page names a font that is neither in the file nor on the computer,
+  that is given as the likely reason.
+
+### Protection of files on Linux
+
+- **New:** on Linux, programs that read a document (every format, the page renderer and Tesseract) have no network, cannot open or change
+  your files and start no other program. Before, they had limits only. This uses Landlock and seccomp of the kernel, without root and without a new
+  dependency.
+- **Changed:** a Linux whose kernel lacks one of the two reads no documents any more: older than 5.13, for example Debian 11, Ubuntu 20.04 and RHEL 8, or
+  with Landlock switched off. The import says `KNOWLEDGE_LINUX_BOUNDARY_MISSING`, and `pados doctor` and `/health/ready` name the missing part.
+- **Fixed:** on Linux, an MCP server and what it had started went on running when PADOS was killed during a call. They end with it now, as
+  on Windows.
+- **Removed:** `scripts/backup.ps1` in docker mode. It wrote one unencrypted dump of one database. It now refuses and names
+  `pados backup --encrypt` and what that needs; `scripts/smoke_test.ps1` refuses docker mode too. `scripts/restore.ps1` still reads such dumps.
+
 ### The npm package on Windows
 
 - **Fixed:** `pados init` ended without a message when the data folder or the package lay below a name with letters outside ASCII, such as a
   Windows account with a Chinese name. Node.js itself ended there (22.17 and later; 24.0 to 24.14); 24.0 to 24.13 also at `pados up`, `down` and `uninstall`.
   PADOS now copies and removes its program files with simpler calls. The setup program was not affected: it brings Node.js 24.24.
 - A copy of the program that was interrupted is removed by the next `pados init` or `update`. It was never used, but it stayed.
+
+### Architecture pictures
+
+- `docs/architecture/public/views/README.md`: eleven views of what the code does, each with the files behind every box. They
+  replace the picture of 2026-12-23, which stays as a dated record. A test fails when a named file no longer exists.
 
 ### Language servers
 
@@ -72,6 +96,12 @@ Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
   installs now. A setup whose own helper program cannot start says so, with its name, before it writes anything.
 - Two PADOS that start at the same moment, for example those of two accounts, could both find port 8088 free; the second one then failed
   with `START_FAILED`. It now takes another port, and so does the private PostgreSQL. `pados up` reports this case as `PORT_IN_USE`.
+- When another program takes the port during the first start of an update, the update is kept and that start is skipped. Before, a good
+  version was taken back and not offered again.
+- When the setup program's PADOS takes another port, the start page says so once and `pados status` names both ports: the old address
+  can lead to another program. Only the two web addresses of the old port are changed in the settings, not others that you added. A port from the
+  environment variable `PADOS_API_PORT` is not changed; the start says `PORT_IN_USE`.
+- A private PostgreSQL that repairs its data for long after a crash is not taken for another program on its port.
 - A damaged PADOS that is still running can be stopped from the Start menu and the terminal, and the setup and the uninstaller stop it by
   themselves, but not while an update, a backup or a restore is at work. The database is shut down in order. A setup that was killed while
   it replaced the program is undone at the next start, also when a part of it still works on.

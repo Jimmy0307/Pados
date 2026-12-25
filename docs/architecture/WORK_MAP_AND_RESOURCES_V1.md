@@ -7,8 +7,8 @@ routes in `src/pados/control/product_routes.py`. Web: `web/src/work-map*.ts(x)`,
 
 Both routes sit behind the single `control_auth` dependency (control token, or a paired session with CSRF and Origin).
 Both are **PROJECTION ONLY**: they read existing records and measure; they write, delete, schedule, route, approve and
-accept nothing. No migration, no new table, no new runtime dependency. When the session scope allowlist
-(`src/pados/identity/scopes.py`) is integrated, both GET routes must be added there as allowed for sessions.
+accept nothing. No migration, no new table, no new runtime dependency. Both GET routes are in the
+allowlist of paired sessions (`src/pados/identity/scopes.py`).
 
 ## Work Map (`GET /control/projects/{project_id}/work-map`)
 
@@ -42,7 +42,7 @@ knowledge-graph store whose nodes are edited freely, and editing such a node mus
 work; the second is the Remote console's per-actor task/run summary. Governed actions from the map reuse the existing
 flow: "New work request from here" opens the work-request page (`POST /control/work-requests`, then the WORK_ROUTE
 approval, task goal, plan and TaskLoop routes); "Open this run" resumes an existing TaskLoop; a waiting ResultCandidate
-links to the Remote console step-up.
+is decided with a security key, in the Control Center or the Remote console.
 
 ## Resources (`GET /control/resources`)
 
@@ -85,8 +85,8 @@ candidate only if it is a cleanup class (CACHE, SANDBOX_DATA, OPERATIONAL_LOGS) 
 the `DELETE_RECORD` rule. Never candidates: evidence (job artifacts, receipts, release, project and capability-stage
 evidence), decisions and audit records (R3 authority metadata, ledgers, tombstones), unique copies (content-addressed
 objects, project sources, uploaded or staged records) and database rows. The plan has `deletes=false`,
-`authority="NONE"` and `execute.available=false`: PADOS has no governed, reversible cleanup path (the purge library is
-operator-invoked and irreversible), so the page shows "需要 Owner 授權" and no delete button.
+`authority="NONE"` and `execute.available=false`, so this page has no delete button. Deleting is on the **Operations** page
+(`src/pados/operations/storage_cleanup.py`): expired logs, cache and leftovers only, by a confirmation that is bound to its preview.
 
 ## Verification
 
@@ -104,4 +104,4 @@ operator-invoked and irreversible), so the page shows "需要 Owner 授權" and 
 - Storage size history and its trend (needs samples; deliberately no new table).
 - Compute-node model memory (Compute Node status is shown in Mission Control; only the local configured runtime is
   read here).
-- Any cleanup execution.
+- Any cleanup execution on this page; it is on the Operations page.

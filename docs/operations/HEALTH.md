@@ -32,6 +32,7 @@ Each check has `name`, `required`, `status` (`OK`, `DEGRADED`, `FAILED`, `NOT_CO
 | `provider_routing` | only with the Product Loop | `PROVIDER_UNAVAILABLE` (not configured while the Product Loop is disabled) |
 | `corpus_database` | never | `CORPUS_DB_UNAVAILABLE`, `CORPUS_MIGRATION_STALE` (degraded), `CORPUS_DB_UNCONFIGURED` (not configured). Retrieval and ingestion only; the core loop does not need it. |
 | `chat_provider` | never | `MOCK_CHAT_PROVIDER_SELECTED` (degraded), `CHAT_PROVIDER_UNCONFIGURED` (not configured). `OK` means configured, not that a live call succeeded. |
+| `document_readers` | never; Linux only | `LINUX_KERNEL_WITHOUT_LANDLOCK`, `LINUX_KERNEL_WITHOUT_SECCOMP` (failed). PADOS reads no documents then. |
 | `enterprise_`, `compute_nodes_`, `connectivity_`, `machines_` and `remote_configuration` | never | `PROJECTION_CONFIG_INVALID` (degraded: the configured file does not load), `PROJECTION_NOT_CONFIGURED`. `OK` means that the file loads, not that anything answers; `pados doctor` probes that. |
 | `learning_outcome_store`, `learning_advice_log`, `capability_loop_store` | never | `NOT_CONFIGURED` until `PADOS_LEARNING_CONFIG` names a `pados.learning.paths.v1` file. The checks read whole records, the hash chain and its anchor; they take no lock and repair nothing. `OK` means that the files are intact, not that any advice is right. Codes: `src/pados/operations/learning_health.py`. |
 

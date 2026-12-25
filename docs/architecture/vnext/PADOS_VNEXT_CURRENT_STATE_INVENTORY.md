@@ -1,5 +1,7 @@
 # PADOS vNext Current-State Inventory
 
+> **Historical:** a proposal of July 2026, kept as it was. The present: `ARCHITECTURE.md`.
+
 Status: `ARCHITECTURE BASELINE`; implementation authority: not granted.
 
 ## Evidence scope

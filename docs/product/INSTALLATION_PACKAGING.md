@@ -1,5 +1,8 @@
 # Installation and packaging (V1 matrix)
 
+> **Historical:** the decisions for V1. Since then there are a Windows setup program, a portable ZIP and npm packages; the installed PADOS
+> serves its own pages. The present: `README.md` (Quick Start) and `docs/install`.
+
 | Channel | V1 decision | Notes |
 |---|---|---|
 | Python package in a venv (`pip install -e .` or a wheel) | **Supported** | One package for the CLI, API, node daemon and SDKs. `pip wheel . --no-deps` is verified in the gates |

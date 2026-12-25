@@ -11,6 +11,7 @@ import os
 import secrets
 import threading
 import time
+from collections.abc import Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import TracebackType
@@ -77,8 +78,14 @@ class ProgressPage:
     def step(self, name: str) -> None:
         self._set(state="WORKING", step=name)
 
-    def finish(self, address: str, problem: str | None) -> None:
-        self._set(state="READY", address=address, problem=problem)
+    def finish(self, address: str, problem: str | None, moved: Mapping[str, int] | None = None) -> None:
+        """``moved``: the port PADOS had and the one it has now, when the person was not told yet."""
+        self._set(state="READY", address=address, problem=problem, moved=moved)
+
+    @property
+    def was_seen(self) -> bool:
+        """A browser took the last state."""
+        return self._delivered.is_set()
 
     def fail(self, code: str, detail: str, logs: str) -> None:
         self._set(state="FAILED", code=code, detail=detail, logs=logs)

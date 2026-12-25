@@ -109,13 +109,28 @@ async function migrate(ctx, runtime, current, directory) {
   throw failed('MIGRATION_FAILED', { migration: result, undone });
 }
 
-// Start the new version once and stop it. A port in use says nothing about the new version, so it is not a failure.
+const NOT_TRIED = 'NOT_TRIED_PORT_IN_USE';
+
+// Start the new version once and stop it. A port in use says nothing about the new version, so it is not a failure, also when
+// another program takes the port only after the look at it.
 async function tryStart(ctx, runtime) {
   const endpoint = effectiveEndpoint(ctx.home, ctx.env);
-  if (!(await services.portIsFree(endpoint.host, endpoint.port))) return 'NOT_TRIED_PORT_IN_USE';
-  await startChecked({ ...ctx, flags: { ...ctx.flags, timeout: 180 } }, runtime, endpoint);
+  if (!(await services.portIsFree(endpoint.host, endpoint.port))) return NOT_TRIED;
+  try {
+    await startChecked({ ...ctx, flags: { ...ctx.flags, timeout: 180 } }, runtime, endpoint);
+  } catch (error) {
+    if (error.code === 'PORT_IN_USE') return NOT_TRIED;
+    throw error;
+  }
   await services.stopApi(ctx.home);
   return 'STARTED';
+}
+
+// What a person reads after an update whose version was not started once.
+function notTriedText(ctx, trial) {
+  if (trial !== NOT_TRIED) return [];
+  const { port } = effectiveEndpoint(ctx.home, ctx.env);
+  return [`This version was not started for a test, because another program uses port ${port}. PADOS in the Start menu takes another port by itself; in a terminal choose one: pados init --reconfigure --api-port <port>`];
 }
 
 // After a failure: a version that did not work is not offered again, and `pending` stays until the data is back.
@@ -226,10 +241,10 @@ function installBeside(ctx, current, pkg) {
 async function sameVersion(ctx, current) {
   const done = ctx.flags.migrate ? await migrateInPlace(ctx, current) : null;
   const migrated = Boolean(done && done.migration.migrated);
-  const result = { status: migrated ? 'MIGRATED' : 'UP_TO_DATE', version: current.version, ...(migrated ? { backup: done.migration.backup } : {}) };
+  const result = { status: migrated ? 'MIGRATED' : 'UP_TO_DATE', version: current.version, ...(migrated ? { backup: done.migration.backup, trial: done.trial } : {}) };
   const text = migrated ? `The databases were migrated for PADOS ${current.version}.`
     : `PADOS runtime ${current.version} is current (install a newer PADOS first; with npm: npm install -g @pados-ai/cli@latest).`;
-  write(ctx.json ? JSON.stringify(result, null, 2) : text);
+  write(ctx.json ? JSON.stringify(result, null, 2) : [text, ...(migrated ? notTriedText(ctx, done.trial) : [])].join('\n'));
   return 0;
 }
 
@@ -259,6 +274,7 @@ async function update(ctx) {
   if (ctx.json) write(JSON.stringify(result, null, 2));
   else {
     write(`PADOS updated from ${current.version} to ${record.version} (database: ${migration.status}; first start: ${trial}).`);
+    notTriedText(ctx, trial).forEach((line) => write(line));
     write(`To go back: pados update --rollback${migration.backup ? ' --with-backup' : ''}`);
     write('Start with: pados up');
   }

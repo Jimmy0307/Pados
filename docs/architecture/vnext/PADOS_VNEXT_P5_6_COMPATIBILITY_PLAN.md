@@ -1,5 +1,7 @@
 # PADOS vNext P5.6 Compatibility Plan
 
+> **Historical:** a proposal of July 2026, kept as it was. The present: `ARCHITECTURE.md`.
+
 Status: `PROPOSED`; no P5.6/P6.x implementation change is authorized.
 
 ## Reframing

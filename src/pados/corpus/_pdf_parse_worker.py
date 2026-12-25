@@ -37,7 +37,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from typing import Any
 
-from pados.execution import windows_job
+from pados.execution import linux_boundary, windows_job
 from pados.execution.rlimit_exec import end_with_parent
 
 if sys.platform != "win32":
@@ -290,7 +290,7 @@ def _dispatch(raw: bytes) -> dict[str, Any]:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Limits first (before stdin is read or pypdf imported); refuse to run without them."""
-    if not enter_limits(sys.argv[1:] if argv is None else argv):
+    if not enter_limits(sys.argv[1:] if argv is None else argv) or not linux_boundary.enter():
         return EXIT_LIMITS_REFUSED
     try:
         reply = json.dumps(_dispatch(sys.stdin.buffer.read()), sort_keys=True, separators=(",", ":"),

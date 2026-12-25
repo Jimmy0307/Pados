@@ -1,0 +1,42 @@
+{
+  "title": "Governance",
+  "question": "Who decides what, and when is a result accepted?",
+  "components": [
+    {"id": "plan", "type": "backend", "label": "Plan or request", "sublabel": "exact subject with a hash", "pos": [40, 40], "size": [184, 74], "files": ["src/pados/work_management/plans.py", "src/pados/control/approval_subject.py"]},
+    {"id": "approve", "type": "security", "label": "Approval", "sublabel": "a person; for exactly this subject", "pos": [330, 40], "size": [184, 74], "files": ["src/pados/control/service.py", "src/pados/work_management/decisions.py"]},
+    {"id": "run", "type": "backend", "label": "Run", "sublabel": "approval checked before each step", "pos": [620, 40], "size": [184, 74], "files": ["src/pados/loop/service.py", "src/pados/loop/engine.py"]},
+    {"id": "evidence", "type": "database", "label": "Evidence", "sublabel": "receipts, files, SHA-256", "pos": [910, 40], "size": [184, 74], "files": ["src/pados/loop/amendments.py", "src/pados/loop/service.py"]},
+    {"id": "done", "type": "backend", "label": "Run completed", "sublabel": "not accepted yet", "pos": [910, 188], "size": [184, 74], "files": ["src/pados/loop/engine.py"]},
+    {"id": "submit", "type": "security", "label": "You hand it in", "sublabel": "for acceptance", "pos": [620, 188], "size": [184, 74], "files": ["web/src/run-panel.tsx", "src/pados/loop/acceptance.py"]},
+    {"id": "verify", "type": "backend", "label": "Verification", "sublabel": "evidence complete, files unchanged", "pos": [330, 188], "size": [184, 74], "files": ["src/pados/work_protocol/acceptance.py", "src/pados/work_protocol/coverage.py"]},
+    {"id": "failed", "type": "backend", "label": "Not verified", "sublabel": "nobody can accept it", "pos": [40, 188], "size": [184, 74], "files": ["src/pados/loop/acceptance.py"]},
+    {"id": "pending", "type": "database", "label": "Waiting decision", "sublabel": "only a person can decide", "pos": [330, 337], "size": [184, 74], "files": ["src/pados/loop/acceptance.py"]},
+    {"id": "key", "type": "security", "label": "Decision with a key", "sublabel": "security key or Windows Hello", "tag": "software key tested only", "pos": [620, 337], "size": [184, 74], "files": ["src/pados/acceptance_keys/local.py", "src/pados/remote/step_up.py", "src/pados/remote/approval.py"]},
+    {"id": "commit", "type": "database", "label": "Accepted version", "sublabel": "only if nothing changed meanwhile", "pos": [910, 337], "size": [184, 74], "files": ["src/pados/loop/acceptance.py", "src/pados/state_proof/service.py"]},
+    {"id": "memory", "type": "security", "label": "Memory proposal", "sublabel": "a fact after you confirm it", "pos": [1200, 337], "size": [184, 74], "files": ["src/pados/memory_desk/accepted_results.py", "src/pados/memory/service.py"]},
+    {"id": "rejected", "type": "backend", "label": "Rejected", "sublabel": "no new version", "pos": [620, 485], "size": [184, 74], "files": ["src/pados/loop/acceptance.py"]},
+    {"id": "audit", "type": "database", "label": "Audit chain", "sublabel": "each entry has the hash of the last", "pos": [910, 485], "size": [184, 74], "files": ["src/pados/state_proof/audit_chain.py", "src/pados/state_proof/repository.py"]}
+  ],
+  "connections": [
+    {"from": "plan", "to": "approve"},
+    {"from": "approve", "to": "run", "label": "approved", "variant": "security"},
+    {"from": "run", "to": "evidence", "label": "records"},
+    {"from": "evidence", "to": "done", "label": "all steps"},
+    {"from": "done", "to": "submit"},
+    {"from": "submit", "to": "verify"},
+    {"from": "verify", "to": "failed", "label": "no"},
+    {"from": "verify", "to": "pending", "label": "yes"},
+    {"from": "pending", "to": "key"},
+    {"from": "key", "to": "commit", "label": "accept", "variant": "security"},
+    {"from": "key", "to": "rejected", "label": "reject"},
+    {"from": "commit", "to": "memory", "label": "proposes", "variant": "dashed"},
+    {"from": "commit", "to": "audit"},
+    {"from": "rejected", "to": "audit"}
+  ],
+  "notes": [
+    "A finished run is not an accepted result. A run that only asked a model can never be handed in for acceptance.",
+    "The control token of the terminal cannot accept a result. The decision needs the key of a person, in the Control Center or in the Remote console.",
+    "The accepted version is written by compare-and-set: when the project has a newer version, nothing is written.",
+    "Tested with a software authenticator. No physical security key was tried."
+  ]
+}

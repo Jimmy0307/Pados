@@ -39,6 +39,7 @@ Add `--debug` (or set `PADOS_DEBUG=1`) to see details and stack traces. Logs of 
 | `HOME_NOT_EMPTY` | the data folder has files that PADOS did not make; nothing was changed | choose an empty or a new folder with `PADOS_HOME`, or `/HOME=` of the setup program |
 | `API_NOT_ANSWERING` | PADOS runs, but its address is answered by something else | `pados down`, then `pados up` |
 | `DATABASE_DRIVER_UNAVAILABLE` | Linux: libpq is not installed | install `libpq5` (Debian/Ubuntu) or `libpq` (Fedora/RHEL); PADOS never installs it for you |
+| `LINUX_KERNEL_WITHOUT_LANDLOCK` / `LINUX_KERNEL_WITHOUT_SECCOMP` | this kernel cannot keep a document reader away from your files and the network, so PADOS reads no documents; the rest works | use Linux 5.13 or later with both switched on (`landlock` in `/sys/kernel/security/lsm`), on x86-64 or arm64; in a container, let its rules allow both |
 | `DATABASE_TARGET_REFUSED` / `PROTECTED_DATABASE_TARGET` | database names collide with protected developer databases or with each other | choose dedicated names: `pados init --reconfigure --db-name <name>` |
 | `MIGRATIONS_PENDING` | the schema is older than this version | `pados update --migrate` applies the migrations (on a fresh install, `pados init` initializes empty databases) |
 | `RUNTIME_RECORD_MISSING` | `pados init` found a configuration but no readable active-runtime record (deleted or corrupt); nothing was installed or activated | restore the record from a backup, or `pados init --adopt-runtime` to activate this CLI's runtime (existing data still migrates only with `--migrate`) |
@@ -52,7 +53,7 @@ Add `--debug` (or set `PADOS_DEBUG=1`) to see details and stack traces. Logs of 
 | `PGVECTOR_NOT_ENABLED` | pgvector is installed, but your database role may not add it | an administrator of the server runs `CREATE EXTENSION vector;` in each PADOS database |
 | `PRIVATE_DATABASE_FAILED` | the database that PADOS manages could not be used; the code in the message says why | see "The private database" below |
 | `MIGRATIONS_INCOMPATIBLE` | the schema is newer than this version or foreign | use the matching version (`pados update --rollback` or reinstall it) or restore a backup |
-| `PORT_IN_USE` | another program (or PADOS) uses the API port | `pados status`; or `pados init --reconfigure --api-port <port>` |
+| `PORT_IN_USE` | another program (or PADOS) uses the API port | `pados status`; or `pados init --reconfigure --api-port <port>`. PADOS in the Start menu takes another port by itself and says so, unless `PADOS_API_PORT` in the environment names the port or there is a remote configuration: change it there |
 | `START_FAILED` | the service exited during startup | `pados doctor`; read the newest `logs/start-*.err.log`; rerun `pados up --debug` |
 | `HEALTH_TIMEOUT` | the service did not report healthy in time | `pados status`, `pados doctor`; `pados up --timeout 180` on slow machines |
 | `NOT_OWNED` | the recorded pid is not a PADOS process started by this CLI | nothing was stopped; the stale record was cleared |

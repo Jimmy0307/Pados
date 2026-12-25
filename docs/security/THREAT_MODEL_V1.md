@@ -384,10 +384,38 @@ of the development factory, moved to `pados.execution.app_container`.
   run, and answer wrong text. Its answer is checked data, never an instruction.
 - Not in a container: an OCR engine binding that an operator configures in code (it may need its own files or a GPU), MCP
   servers, and the model worker below. They keep the Job Object.
-- Linux: limits of the kernel, no new process, no new privileges, and since 2026-12-24 the end with a killed PADOS (a worker that was taken over can
-  switch that off for itself; it then lives until its processor time is used up, and longer while it only waits). There, a document worker has **no** boundary for
-  the network and the file system. This holds for PDFium, too, which the package brings since 2026-12-25: a PDF that takes over this
-  native code can read what the user can read and can connect. Status: OPEN (medium) for Linux.
+
+**On Linux the same programs close themselves in (2026-12-25, `pados.execution.linux_boundary`).** Before, they had the limits of the
+kernel, no new process, no new privileges and the end with a killed PADOS, but could read what the user can read, change and empty the
+user's files, and connect. Now each of them sets two more things on itself before it reads the document. Neither needs root or
+another program, and neither can be taken back:
+
+| A document that takes over its reader tries to | What stops it |
+| --- | --- |
+| read or list a file of the user, `/etc/passwd`, `/tmp`, a link that leads out | Landlock: only the program folders can be read (the Python of PADOS, the libraries and fonts of the system; for Tesseract its own folders and the language data). A folder that is or holds the home folder is never opened |
+| write, make, rename, remove, empty a file; change its rights, times, attributes or flags; lock it | Landlock and the system-call filter; there is no work folder, the document comes on standard input |
+| connect or listen (TCP, UDP, Unix, abstract), look up a name | the system-call filter refuses every socket; Landlock adds TCP and abstract sockets where the kernel knows them |
+| learn the names of new files, the attributes of a file | the filter: no watching of folders or of the disk, no reading of attributes |
+| start a program or a process, become another program, one in memory included | the filter and `RLIMIT_NPROC`. Tesseract is started by the launcher after the boundary is set and could only become itself or the loader of the system again, inside the same boundary |
+| read the memory, environment or descriptors of PADOS through `/proc`, change its limits | `/proc` is closed; the filter refuses the calls |
+| send PADOS or another program a signal, also through the kernel (the owner of a pipe) | the filter, which allows six commands of `fcntl` and five of `ioctl`. Landlock refuses signals only from Linux 6.12 on |
+| live on after a killed PADOS | the filter refuses to switch that off |
+| use a descriptor that came along | everything but the three standard ones is closed |
+
+Tests: `tests/security/test_linux_boundary.py`. Every reader is started as PADOS starts it, with a parser that attacks, and a control shows that the
+same tries succeed without the boundary. The tries also run with what Landlock knew in Linux 5.13, 6.2 and 6.10, where the filter alone
+holds the rest; that is set by the test, no such kernel was used. Run on Ubuntu 24.04 (WSL, kernel 6.18, Landlock 7) and in a container of Docker with its
+usual rules, there also with the Tesseract 5.3.4 of Ubuntu.
+
+- **When the kernel lacks Landlock or seccomp, no document is read**, as on Windows without a container. The import says
+  `KNOWLEDGE_LINUX_BOUNDARY_MISSING`; `/health/ready` (`document_readers`) and `pados doctor` name the part. Landlock came with Linux 5.13 and can be
+  switched off; the filter exists for x86-64 and arm64. There is no way to go on without it.
+- What stays possible: to ask whether a file with a known name exists, and its size, times, owner and rights (Landlock does not cover that); for
+  Tesseract also where a link points to, because the loader of the system finds libraries that way; to read the
+  program folders and what every program may know of the computer (its name, kernel, memory and load); to use memory, time and processor share; to
+  answer wrong text.
+- The filter is a list of what is refused. A call that is newer than Linux 7.4 does not exist for a reader until somebody has looked at it.
+- Not closed in: an OCR engine binding of an operator and MCP servers. macOS has neither part, and no package.
 
 **The model of search by meaning runs in a worker (2026-12-24, DI-1).** Before, it ran inside the server. It gets the pinned model
 files and texts, and an environment without the user's settings. On Windows it is not in a container: it could read what the user can read, the registry and the screen included. The kernel limits its memory, a text without an answer within
@@ -433,7 +461,7 @@ listener offers only the Remote console, not the pages of the Control Center.
 | F-18 | LOW | Memory | `record_decision` and `register_markdown_source` use the weaker `assert_no_secret` | `memory/service.py:151`, `memory/service.py:727` | FIXED (2026-12-24): both use `assert_memory_content` (`memory/service.py:157,747`); `tests/security/test_persisted_content_checks.py` |
 | F-19 | LOW | Lifecycle/remote | (a) Ledger `context=` field trips the prohibited-name rule. Verified: it is the fingerprint summary only, allow-listed by name. (b) READ outcomes ledgered compact rows incl. goal text | `service.py:137`, `service.py:95` | (a) VERIFIED by `test_ledgered_context_is_the_fingerprint_summary_only`; (b) FIXED by `test_status_reads_do_not_copy_projection_rows_into_the_intent_ledger` |
 | F-20 | LOW | Product loop | `_run_context_payload` persists `bounded_context` without `assert_minimized` | `product_loop/service.py:652` | FIXED (2026-12-24): a context that is not minimized is refused before a run exists, and the stored copy is redacted (`product_loop/context_guard.py`) |
-| F-21 | MEDIUM | Backup | Plaintext dump, no hash, one DB only, no object store, default-credential fallback | `scripts/backup.ps1:20-46` | CLOSED for the product: `pados backup` covers every database and store, has a SHA-256 manifest and can encrypt (`install/backup*.py`); `scripts/backup.ps1` calls it. The Docker branch of that developer script still writes one plain dump |
+| F-21 | MEDIUM | Backup | Plaintext dump, no hash, one DB only, no object store, default-credential fallback | `scripts/backup.ps1:20-46` | CLOSED for the product: `pados backup` covers every database and store, has a SHA-256 manifest and can encrypt (`install/backup*.py`); `scripts/backup.ps1` calls it. Its Docker branch, which wrote one plain dump, is retired since 2026-12-25 and refuses |
 | F-22 | LOW | Connectivity | Future snapshot reported fresh; a naive timestamp raises TypeError | `connectivity/config.py:91` | CLOSED: a future-dated or naive snapshot counts as stale (`connectivity/config.py:178`) |
 | F-23 | LOW | Compute node | Private-host check used `ipaddress.is_private`, which admits 6to4/Teredo/NAT64 and reserved ranges and varies by CPython patch | pre-fix `config.py:97-110` | FIXED: explicit allowlist (`config.py:104`); `test_private_host_check_is_an_explicit_allowlist` |
 | F-24 | LOW | Compute node | Node error detail persisted verbatim (credential echo); an over-long reason crashed probes and routing | pre-fix `registry.py:162` | FIXED: `_error_code` (`registry.py:172`) |

@@ -19,13 +19,14 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple
+from urllib.parse import urlsplit
 
 import psutil  # type: ignore[import-untyped]
 
 from pados.connectivity.storage import StoreLockTimeout, store_lock
 from pados.enterprise.key_store import KeyStoreError
 from pados.identity.private_folders import FolderOfAdministrators
-from pados.install import control_token, desktop_data, desktop_texts, home_marker, local_postgres
+from pados.install import address_notice, control_token, desktop_data, desktop_texts, home_marker, local_postgres
 from pados.install.config_edit import update_config
 from pados.install.desktop_page import ProgressPage
 from pados.install.envfile import ConfigFileError, read_config
@@ -35,7 +36,7 @@ from pados.install.lifecycle_lock import LifecycleBusy, lifecycle
 RECORD = "install.txt"
 PAGE = "/ui/operator.html"
 DEFAULT_PORT = 8088
-ORIGINS_KEY = "PADOS_IDENTITY_ALLOWED_ORIGINS"
+ORIGINS_KEY, PORT_KEY = "PADOS_IDENTITY_ALLOWED_ORIGINS", "PADOS_API_PORT"
 _COMMAND_SECONDS = 5 * 3600  # a backup before an update can take long
 _OTHER_START_SECONDS = 900.0
 _STOP_SECONDS = 30.0
@@ -200,18 +201,39 @@ def start(program: Program, home: Path, ask: Callable[[str], bool]) -> tuple[Add
                 program.pados(home, "init", "--create-databases", "--yes")  # never migrates data that exists
             elif error.code == "MIGRATIONS_PENDING" and ask("migrate.question"):
                 program.pados(home, "update", "--migrate")  # with a checked backup first
-            elif error.code == "PORT_IN_USE" and not values.get("PADOS_REMOTE_CONFIG"):
-                _change_port(home, values)
+            elif error.code == "PORT_IN_USE" and _may_choose_a_port(values):
+                _change_port(home)
             else:
                 raise
     raise DesktopError("START_FAILED")
 
 
-def _change_port(home: Path, values: Mapping[str, str]) -> None:
-    """Another program has the port. The pages of the new address must be allowed to pair, too."""
-    port = local_postgres.free_port()
-    origins = {ORIGINS_KEY: f"http://127.0.0.1:{port},http://localhost:{port}"} if values.get(ORIGINS_KEY) else {}
-    update_config(home, {"PADOS_API_PORT": str(port), **origins})
+def _may_choose_a_port(values: Mapping[str, str]) -> bool:
+    """A port in the environment is stronger than the settings, so a new one there would change nothing. Other computers know the
+    address of a PADOS with a remote configuration."""
+    return not any(os.environ.get(name) for name in (PORT_KEY, "PADOS_REMOTE_CONFIG")) and not values.get("PADOS_REMOTE_CONFIG")
+
+
+def _change_port(home: Path) -> None:
+    """Another program has the port. The person reads the new address once on the start page, and in ``pados status``."""
+    values = read_config(config_file(home))  # read again: this can be the second change of one start
+    old, new = int(values.get(PORT_KEY) or DEFAULT_PORT), local_postgres.free_port()
+    changes = {PORT_KEY: str(new)}
+    if values.get(ORIGINS_KEY):
+        changes[ORIGINS_KEY] = _moved_origins(values[ORIGINS_KEY], old, new)
+    update_config(home, changes)
+    address_notice.remember(home, old, new)
+
+
+def _moved_origins(listed: str, old: int, new: int) -> str:
+    """The pages of the new address may pair in place of those of the old one. Every other origin is the choice of the person."""
+    before, after = ([f"http://{host}:{port}" for host in ("127.0.0.1", "localhost")] for port in (old, new))
+    origins = [origin.strip() for origin in listed.split(",") if origin.strip()]
+    if not set(before) & set(origins):
+        return listed
+    place = min(origins.index(origin) for origin in before if origin in origins)
+    others = [[origin for origin in part if origin not in (*before, *after)] for part in (origins[:place], origins[place:])]
+    return ",".join([*others[0], *after, *others[1]])
 
 
 def page_address(address: Address, home: Path) -> str:
@@ -284,16 +306,20 @@ def cmd_open(program: Program, options: argparse.Namespace) -> dict[str, Any]:
     ask = _asker(options)
     if options.no_browser:
         address, problem = bring_up(program, home, lambda _: None, ask)
-        return {"status": "RUNNING", "address": page_address(address, home), "update_problem": problem}
+        return {"status": "RUNNING", "address": page_address(address, home), "update_problem": problem,
+                "port_changed": address_notice.unread(home, urlsplit(address.endpoint).port)}
     with ProgressPage(desktop_data.stop_file(home)) as page:
         webbrowser.open(page.address)
         try:
             address, problem = bring_up(program, home, page.step, ask)
-            page.finish(page_address(address, home), problem)
+            moved = address_notice.unread(home, urlsplit(address.endpoint).port)
+            page.finish(page_address(address, home), problem, moved)
         except (DesktopError, ConfigFileError, KeyStoreError, ValueError, OSError) as error:
             code = getattr(error, "code", type(error).__name__)
             page.fail(str(code), getattr(error, "detail", ""), str(home / "logs"))
             return {"status": "FAILED", "code": str(code)}
+    if moved and page.was_seen:
+        address_notice.was_shown(home)
     return {"status": "RUNNING", "update_problem": problem}
 
 
@@ -315,7 +341,7 @@ def cmd_status(program: Program, options: argparse.Namespace) -> dict[str, Any]:
     except DesktopError as error:
         return {"status": "FAILED", "code": error.code}
     return {"status": "RUNNING" if answer.get("running") else "STOPPED", "address": answer.get("ui") or answer.get("endpoint"),
-            "version": answer.get("runtime_version"), "home": str(home)}
+            "version": answer.get("runtime_version"), "home": str(home), "port_changed": answer.get("port_changed")}
 
 
 def cmd_stop(program: Program, options: argparse.Namespace) -> dict[str, Any]:

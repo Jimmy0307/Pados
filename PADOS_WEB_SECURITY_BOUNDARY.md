@@ -1,5 +1,8 @@
 # PADOS Web Control Center Security Boundary
 
+> **Historical:** the first, read-only Control Center of July 2026. Today it also writes, behind the control token or a paired
+> browser. The present: `ARCHITECTURE.md` (Web Work Management) and `docs/security/THREAT_MODEL_V1.md`.
+
 ## In scope
 
 This surface is a local operator view for a single PADOS workstation. It is designed for localhost use and provides read-only database discovery, project/memory inspection, run/event inspection, and system diagnostics.

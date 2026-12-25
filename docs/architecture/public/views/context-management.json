@@ -1,0 +1,41 @@
+{
+  "title": "Context management",
+  "question": "What does a model get to read, and what happens with text that does not fit?",
+  "components": [
+    {"id": "find", "type": "backend", "label": "Passage search", "sublabel": "words and meaning together", "pos": [40, 146], "size": [184, 74], "files": ["src/pados/project_knowledge/search.py", "src/pados/chat/knowledge_source.py"]},
+    {"id": "question", "type": "frontend", "label": "Your question", "sublabel": "and room for the answer", "pos": [330, 40], "size": [184, 74], "files": ["src/pados/chat/service.py"]},
+    {"id": "passages", "type": "database", "label": "Project passages", "sublabel": "each with its source", "pos": [330, 146], "size": [184, 74], "files": ["src/pados/chat/context.py", "src/pados/chat/knowledge_source.py"]},
+    {"id": "carried", "type": "database", "label": "Carried summary", "sublabel": "you read it before use", "pos": [330, 252], "size": [184, 74], "files": ["src/pados/chat/continuation.py"]},
+    {"id": "turns", "type": "database", "label": "Earlier turns", "sublabel": "the newest first", "pos": [330, 358], "size": [184, 74], "files": ["src/pados/chat/history.py"]},
+    {"id": "prompt", "type": "backend", "label": "Chat prompt", "sublabel": "shares the model window", "pos": [620, 40], "size": [184, 392], "files": ["src/pados/chat/prompt.py", "src/pados/runtime_plane/tokens.py"]},
+    {"id": "left", "type": "frontend", "label": "Left-out list", "sublabel": "shown under the answer", "pos": [910, 358], "size": [184, 74], "files": ["src/pados/chat/prompt.py", "web/src/chat-answer.tsx"]},
+    {"id": "cite", "type": "backend", "label": "Citation check", "sublabel": "was this source really given?", "pos": [910, 199], "size": [184, 74], "files": ["src/pados/chat/citations.py"]},
+    {"id": "memory", "type": "database", "label": "Confirmed memories", "sublabel": "fresh ones that fit the task", "pos": [40, 517], "size": [184, 74], "files": ["src/pados/memory/retrieval.py", "src/pados/memory/freshness.py", "src/pados/memory_desk/work.py"]},
+    {"id": "packet", "type": "backend", "label": "Memory packet", "sublabel": "at most 2400 tokens", "pos": [330, 517], "size": [184, 74], "files": ["src/pados/memory/packet.py", "src/pados/memory/token_budget.py"]},
+    {"id": "step", "type": "backend", "label": "Step prompt", "sublabel": "drops whole items, never cuts one", "pos": [620, 517], "size": [184, 74], "files": ["src/pados/worker/prompt.py", "src/pados/worker/step_inputs.py"]},
+    {"id": "fixed", "type": "security", "label": "Fixed inputs", "sublabel": "as they were approved", "pos": [330, 644], "size": [184, 74], "files": ["src/pados/work_kinds/inputs.py", "src/pados/worker/step_inputs.py"]},
+    {"id": "device", "type": "backend", "label": "Device prompt", "sublabel": "for the second computer; no memories", "tag": "optional", "pos": [910, 644], "size": [184, 74], "files": ["src/pados/worker/prompt.py", "src/pados/worker/device_jobs.py"]},
+    {"id": "model", "type": "external", "label": "Model", "sublabel": "its text is not a fact", "pos": [1200, 40], "size": [184, 551], "files": ["src/pados/runtime_plane/calls.py"]}
+  ],
+  "connections": [
+    {"from": "find", "to": "passages", "label": "found"},
+    {"from": "question", "to": "prompt"},
+    {"from": "passages", "to": "prompt"},
+    {"from": "carried", "to": "prompt"},
+    {"from": "turns", "to": "prompt"},
+    {"from": "prompt", "to": "model", "label": "fits the window", "variant": "emphasis"},
+    {"from": "model", "to": "cite", "label": "answer"},
+    {"from": "prompt", "to": "left", "label": "did not fit", "variant": "dashed"},
+    {"from": "memory", "to": "packet"},
+    {"from": "packet", "to": "step"},
+    {"from": "fixed", "to": "step"},
+    {"from": "step", "to": "model", "label": "fits the window", "variant": "emphasis"},
+    {"from": "fixed", "to": "device", "variant": "dashed"}
+  ],
+  "notes": [
+    "Chat does not use memories. Memories go only into approved steps of work.",
+    "Text from documents is marked as source text. It is not an instruction.",
+    "A new memory is a proposal until a person confirms it. Text that looks like a secret is refused.",
+    "The reranker of the search runs beside the result for comparison and never changes it."
+  ]
+}

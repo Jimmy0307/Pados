@@ -210,6 +210,7 @@ may use it only inside its existing feasible set.
 
 - Concrete NAS, S3 or cloud adapters (the protocol is ready).
 - Wiring the snapshot into planning (signal only).
-- A `Settings` field for the policy path. Today the caller passes the path to `load_storage_policy`.
+- Use of the placement index and the storage report: no page, command or work calls them (`UNREACHED_MODULES.md`). The policy itself is
+  used: `PADOS_STORAGE_POLICY` names its file.
 - Stronger tamper evidence than a self-digest plus a caller-held expected digest (for example a keyed MAC or
   an external anchor).

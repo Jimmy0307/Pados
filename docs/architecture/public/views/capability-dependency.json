@@ -1,0 +1,41 @@
+{
+  "title": "Capability dependency",
+  "question": "Which kinds of work are there, and what must be present before one can run?",
+  "components": [
+    {"id": "approval", "type": "security", "label": "Your approval", "sublabel": "for each plan; installed is not authorized", "pos": [40, 199], "size": [184, 74], "files": ["src/pados/control/approval_subject.py", "src/pados/work_management/launch.py"]},
+    {"id": "registry", "type": "backend", "label": "Kinds of work", "sublabel": "the registry finds them in the installed program", "pos": [330, 40], "size": [184, 604], "files": ["src/pados/work_kinds/registry.py", "src/pados/work_kinds/contract.py"]},
+    {"id": "builtin", "type": "backend", "label": "Text and pictures", "sublabel": "summarize, describe a picture, check links", "pos": [620, 40], "size": [184, 74], "files": ["src/pados/work_kinds/registry.py", "src/pados/worker/registry.py"]},
+    {"id": "checks", "type": "backend", "label": "Project check", "sublabel": "a command that you registered", "tag": "optional", "pos": [620, 146], "size": [184, 74], "files": ["src/pados/dev_factory/project_checks/work_kinds.py"]},
+    {"id": "code", "type": "backend", "label": "Code places", "sublabel": "names and problems in code", "tag": "optional", "pos": [620, 252], "size": [184, 74], "files": ["src/pados/packs/language_servers/work_kinds.py"]},
+    {"id": "filesk", "type": "backend", "label": "Files and drawings", "sublabel": "Word, slides, Excel, CSV, DXF, quotes", "pos": [620, 358], "size": [184, 74], "files": ["src/pados/packs/files/work_kinds.py", "src/pados/packs/extraction/work_kinds.py", "src/pados/packs/drawings/work_kinds.py"]},
+    {"id": "analysis", "type": "backend", "label": "Analysis", "sublabel": "DEMATEL, DRSA, FCM, statistics", "pos": [620, 464], "size": [184, 74], "files": ["src/pados/packs/decisions/work_kinds.py", "src/pados/packs/statistics/work_kinds.py"]},
+    {"id": "reports", "type": "backend", "label": "Reports", "sublabel": "8D, A3, research", "pos": [620, 570], "size": [184, 74], "files": ["src/pados/packs/problem_solving/work_kinds.py", "src/pados/packs/research/work_kinds.py"]},
+    {"id": "model", "type": "external", "label": "Authorized model", "sublabel": "for pictures one that can see", "pos": [910, 40], "size": [184, 74], "files": ["src/pados/worker/registry.py", "src/pados/runtime_plane/vision.py"]},
+    {"id": "sandbox", "type": "messagebus", "label": "Sandbox", "sublabel": "of Windows or Linux", "pos": [910, 146], "size": [184, 74], "files": ["src/pados/dev_factory/sandbox/windows.py", "src/pados/dev_factory/sandbox/linux.py"]},
+    {"id": "lsp", "type": "external", "label": "Language server", "sublabel": "you install and allow it", "pos": [910, 252], "size": [184, 74], "files": ["src/pados/packs/language_servers/servers.py", "src/pados/work_kinds/language_servers.py"]},
+    {"id": "import", "type": "backend", "label": "Document import", "sublabel": "reads text; search by words always works", "pos": [910, 411], "size": [184, 74], "files": ["src/pados/project_knowledge/tools.py", "src/pados/packs/knowledge/provider.py"]},
+    {"id": "ocr", "type": "external", "label": "Tesseract", "sublabel": "text in scans and pictures", "tag": "optional", "pos": [1229, 358], "size": [184, 74], "files": ["src/pados/packs/ocr/engines.py", "src/pados/packs/knowledge/provider.py"]},
+    {"id": "embed", "type": "external", "label": "Embedding model", "sublabel": "search by meaning", "tag": "optional download", "pos": [1229, 464], "size": [184, 74], "files": ["src/pados/packs/document_intelligence/onnx_engine.py", "src/pados/packs/document_intelligence/embedding_component.py"]},
+    {"id": "external", "type": "external", "label": "REA, OpenMAIC", "sublabel": "not used by kinds of work", "tag": "off, never tried live", "pos": [910, 570], "size": [184, 74], "files": ["src/pados/external_runtimes/providers.py", "src/pados/external_runtimes/config.py"]}
+  ],
+  "connections": [
+    {"from": "approval", "to": "registry", "label": "one kind", "variant": "security"},
+    {"from": "registry", "to": "builtin"},
+    {"from": "registry", "to": "checks"},
+    {"from": "registry", "to": "code"},
+    {"from": "registry", "to": "filesk"},
+    {"from": "registry", "to": "analysis"},
+    {"from": "registry", "to": "reports"},
+    {"from": "builtin", "to": "model", "label": "needs"},
+    {"from": "checks", "to": "sandbox", "label": "needs"},
+    {"from": "code", "to": "lsp", "label": "needs"},
+    {"from": "import", "to": "ocr", "variant": "dashed", "fromSide": "right", "toSide": "left"},
+    {"from": "import", "to": "embed", "variant": "dashed", "fromSide": "right", "toSide": "left"}
+  ],
+  "notes": [
+    "Installed is not authorized: a kind runs only in a plan that you approved.",
+    "When something optional is missing, only the kinds that need it cannot run. Files, analysis and reports need only PADOS itself.",
+    "A link check needs no model. Reports are filled from fixed inputs, not written by a model.",
+    "Drawings: DXF files only, never tried with a file from a real CAD program. The old package format (pack.py files, CapabilityExecutor) is not used by any kind of work. Tools of other MCP servers run at a terminal, one approved call at a time (src/pados/mcp_gateway/run.py)."
+  ]
+}

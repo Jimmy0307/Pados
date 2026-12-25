@@ -1,5 +1,7 @@
 # PADOS vNext Architecture Conflict Review
 
+> **Historical:** a proposal of July 2026, kept as it was. The present: `ARCHITECTURE.md`.
+
 Status: `RECOMMENDATION ONLY`.
 
 | Conflict ID | Affected ADR | Current behavior | Target behavior | Risk | Evidence | Suggested resolution | Blocking |

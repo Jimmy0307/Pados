@@ -3,9 +3,9 @@
 A backup set is a directory with a dump of every configured PADOS database (operational, corpus and, if set, proof), a
 copy of the stored files and of the settings saved on the settings page, and `backup-manifest.json` with a SHA-256 for each file.
 
-**A set is not encrypted.** It holds the same private data as the installation: keep it on protected storage. Its checksums find
-damage, not forgery, and a restore runs the SQL in the dumps: restore only a set that nobody else could write to. Encrypted
-backups, keys and cold storage: `docs/operations/BACKUP_RESTORE.md`.
+**Without `--encrypt` a set is not encrypted.** It then holds the same private data as the installation: keep it on protected storage. Its checksums find
+damage, not forgery, and a restore runs the SQL in the dumps: restore only a set that nobody else could write to. The encrypted
+form is one `.padosbak` file. Keys and cold storage: `docs/operations/BACKUP_RESTORE.md`.
 
 ## Installed PADOS
 
@@ -20,8 +20,8 @@ must not be older than the server's. The database account needs CREATEDB to rest
 installable by it.
 
 Restore never replaces anything. It creates `<database>_<suffix>` and a new directory, and refuses if either exists. To
-switch, put the settings that the command prints into the configuration and run `pados doctor`. They are, as far as you
-use them:
+switch, use `pados restore --activate`; `--switch-back` returns to the state before (`docs/operations/BACKUP_RESTORE.md`). In a checkout,
+put the settings that the command prints into the configuration and run `pados doctor`. They are, as far as you use them:
 
 - databases: `PADOS_DB_NAME`, `PADOS_OPERATIONAL_DATABASE_NAME`, `PADOS_CORPUS_DATABASE_NAME`,
   `PADOS_PRODUCT_DATABASE_NAME`;
@@ -48,5 +48,14 @@ Links are not followed. The result and the manifest list everything left out.
 
 `.\scripts\backup.ps1` writes a set under `runtime\backups` using the `PADOS_*` environment and records its
 path. `.\scripts\restore.ps1 -BackupPath <set>` restores it into new databases. A single `.dump` file from an earlier
-version is still restored into `pados_restore_smoke`. In `docker` mode both scripts handle one database, and replacing
-the target needs `-RecreateTarget`.
+version is still restored into `pados_restore_smoke`; replacing the target needs `-RecreateTarget`.
+
+With `PADOS_RUNTIME_MODE=docker` the backup script writes nothing and exits with 2. Until December 2026 it wrote one
+unencrypted dump of one database there; the restore script still reads such a dump. For a PostgreSQL in a container use
+`pados backup --encrypt --to <new file>`, or in a checkout
+`.venv\Scripts\python.exe -m pados.install backup --from-environment --encrypt --to <new file>`. It needs:
+
+- `pg_dump` on this computer, of a major version not older than the server in the container (tried: 18 with a server 16);
+- `PADOS_DB_HOST`, `PADOS_DB_PORT`, user and password of the published port (`docker-compose.yml`: 127.0.0.1 and 55432);
+- `PADOS_OPERATIONAL_DATABASE_NAME` and `PADOS_CORPUS_DATABASE_NAME`. Both databases must exist and be migrated, otherwise the
+  answer is `DATABASE_NOT_READABLE`.

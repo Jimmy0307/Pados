@@ -1,123 +1,83 @@
 # PADOS Roadmap
 
-> **2026-12-24:** what is complete, partial or missing is recorded only in `docs/completion/PADOS_MASTER_COMPLETION_MATRIX.md`. Where this file says
-> COMPLETED, READY or "not built" and the matrix says something else, the matrix is right.
+State: `PADOS_DEVELOPMENT_IN_PROGRESS`. What is complete, partial or missing is recorded row by row only in the
+[completion matrix](docs/completion/PADOS_MASTER_COMPLETION_MATRIX.md); the IDs here, such as A-48, are its rows. Where this page and the
+matrix differ, the matrix is right. Risks and limits: the [residual register](docs/audits/PADOS_OPERABILITY_RESIDUAL_REGISTER.md).
 
-## P7 Authority Baseline: CLOSED
+The authority layer stays frozen (P7 Authority Baseline, `main@e550141`). New abilities are
+[kinds of work](docs/product/WORK_KINDS.md) around it.
 
-Canonical baseline: `main@e550141` (PR #16, post-merge authorization and runtime hardening; PR #8 delivered the P7
-capability discovery and learning loop). The authority layer is frozen: `TaskEnvelope`, scheduler,
-`CapabilityRegistry`, `CapabilityExecutor`, router, policy, authorization and approval, execution receipts,
-verification, `ResultCandidate`, CAS semantic acceptance, audit, state and memory, and the P7 session-binding
-authority. Core is not expanded further.
+## Done in software
 
-## Capability Expansion: CURRENT PHASE
+Done means: the code is there, it is connected, and tests pass. It does not mean that somebody tried it with the real device or
+service; that is the last section.
 
-Capabilities become governed, replaceable, measurable extensions around the frozen authority layer.
+| Area | Done |
+|---|---|
+| Work | Goals, tasks, dependencies, plans, schedules, Today, work map, research campaigns, a new plan after a failed run |
+| Kinds of work | Summaries, 8D and A3 reports, data analysis, Word, PowerPoint and Excel files, DXF drawings, project checks in a sandbox, Python outline, language servers, evidence packs |
+| Knowledge and memory | Folder import, versions, search by words and by meaning, scans through PDFium and Tesseract, cancelling an import, Obsidian export and import |
+| Models | Ollama and llama.cpp, download, measuring and registering from the page, AI Chat with pictures and documents, Exclusive Inference Mode, cloud models by offer and approval |
+| Second computer | Join code, pinned certificate, one rule for each project, waiting for a lost device and fetching its result |
+| Remote console | Setup by command, drafts from the phone, pause and cancel, accepting with a key |
+| Programs around PADOS | Development factory, MCP in both directions, skills, `pados machine` |
+| Safety | Contained document readers on Windows, the search model in a process of its own, encrypted transport to devices, keys in the key store of the system, encrypted backups, append-only identity audit |
+| Installation | Windows setup program and ZIP with a private PostgreSQL, npm packages for Windows and Linux, update with a way back, restore and switch back |
 
-- Kinds of work: how a pack offers an ability (`docs/product/WORK_KINDS.md`). They replaced the Capability Pack V1 format,
-  which stays in the code for its tests only (`docs/architecture/UNREACHED_MODULES.md`)
-- Structured problem solving reports: 8D and A3
-- Research campaigns with the user's own documents (`docs/product/SCHEDULES_AND_RESEARCH.md`). Not included: an external AI
-  Scientist runtime (draft PR #17, not validated) and running experiment code, which needs its own sandbox and approval
+## Open in software
 
-Invariants: MODEL OUTPUT != TRUTH; EXECUTION COMPLETE != SEMANTIC ACCEPTANCE; PROVIDER IS NOT AUTHORITY;
-DISCOVERED != VALIDATED; PACK INSTALLED != AUTHORIZED; PACK EXECUTION SUCCESS != SEMANTIC ACCEPTANCE. A capability
-pack is not an authority. An optional provider being unavailable (for example the REA or OpenMAIC external runtime)
-degrades only the capability that depends on it, fail-closed; it does not block the platform.
+| What | Row |
+|---|---|
+| The acceptance of the Windows setup program is still running | S-33, [checklist](docs/releases/WINDOWS_INSTALLER_RELEASE_CHECKLIST.md) |
+| A portable mode that keeps the data beside the program | D-48 |
+| PDF as an output format: needs a layout engine and an embedded Chinese font | C-38 |
+| Labelled sample data for a public page; only useful after that page is activated | A-49 |
+| Finding devices in the own network; today a person types the address once | D-31 |
+| The model of search by meaning in a container on Windows | register, OWNER-NET |
+| A boundary for network and files around the document readers on Linux | register, LINUX-READER |
+| A MAC over the description that a device sends of itself | register, SH-N10 |
 
-## Product Completion V1
+Smaller open points are in the residual register.
 
-Close cross-platform validation for task protocols, residual completion, Work Graph projection, existing-scheduler integration, authenticated mobile intents, recommendation governance, and the deterministic end-to-end loop. Keep the accepted Core, policy, CAS, audit, memory, and Capability Fabric foundations frozen.
+## The owner decides
 
-## Release Baseline 2026-11-14
+With a recommendation for each question, in Traditional Chinese: [OWNER_DECISIONS.zh-TW.md](docs/completion/OWNER_DECISIONS.zh-TW.md).
 
-`main` carries the PR #20 to #25 stack (PR #26) and the follow-up security fixes; local-supervised dogfood lanes that execute code pass on Windows 11 and VMware Linux, the lane-gate tool reports NOT_READY (OWNER-GATE-1), the Windows full suite keeps 163 baseline-identical failures, and production is NOT_READY (docs/releases/PADOS_LOCAL_DOGFOOD_BASELINE_2026-11-14.md). Next, in order: owner decisions OWNER-GATE-1, OWNER-WIN-JOB, OWNER-NET and OWNER-DI; the tracked P2/P3 residuals; then any default-on proposal for the document-intelligence worker.
+| Question | Row |
+|---|---|
+| Is archiving a project enough, or should an empty one be deletable? | A-02 |
+| Should paired browsers get different rights? | A-42 |
+| Generic graph workspace, its routes, and other routes without a page: build a page, keep them for developers, or remove them? | A-16, A-59, B-25, C-13, C-57 |
+| Should AI Chat use confirmed memories, and may it propose tool calls? | B-21, C-19 |
+| Should a model reorder search results? Measured on 300 questions it made the order worse | B-09, D-10 |
+| Code that no page, command or work reaches: finish or remove it? ([list](docs/architecture/UNREACHED_MODULES.md)) | C-11, C-12, C-26, C-30, C-51 to C-56, C-58, D-51 |
+| A button that starts Exclusive Inference Mode; quantizing models; spreading work over many devices | D-27, D-29, D-44 |
+| Signing in with the Windows account. Windows Hello already works as a key that accepts results, not as a way to sign in | S-09 |
+| Product Loop: a withdrawn approval in the last instant before the commit; the content of files sent to a cloud agent | S-30, S-31 (R19-1, R19-2) |
 
-## Product Convergence 2026-11-16 (draft, not merged)
+## Needs something from outside
 
-The draft stack PR #35 → #36 → #37 → #38, integrated at `1af18ba`, plus the documentation and launcher PR. It makes the
-Local Control Center usable without PowerShell, SQL or JSON after installation and pairing:
+| What | Needs | Row |
+|---|---|---|
+| Publishing: signing, npm, GitHub release, review of rights | A certificate, accounts and a decision of the owner | S-47 |
+| Merging into `main`; the security alerts there close afterwards | The owner | S-32 |
+| GitHub Pages | The owner activates it | A-48 |
+| Scans | Tesseract on the computer, and real scans to measure with | B-02 |
+| Security key, Windows Hello, Entra ID, Google, ClamAV | Devices and accounts | S-08 |
+| Enterprise gateway | Access to a real one | D-06 |
+| Two computers, a phone, a mobile network | The devices | D-30, D-43 |
+| GitHub issues and draft pull requests | One run against a real repository | C-33 |
+| Pictures made by a model | A real image server | C-47 |
+| REA, OpenMAIC, AI Scientist | The programs, and a decision about pull request #17 | C-46, C-49, C-50 |
+| A model spread over several computers | A real cluster | D-45 |
+| The 35B model of Exclusive Inference Mode | More memory | D-28 |
+| macOS | A Mac | D-49, S-40 |
 
-- browser pairing and least-privilege sessions (#35);
-- the zh-TW product work loop, from project to the WebAuthn decision (#36);
-- the Work Map and Resources projections (#37);
-- the AI 模型與連線 provider page, the enterprise gateway adapter, and a governed real local model run (#38);
-- a Windows launcher and an operating guide.
+Runbooks: [external services](docs/operations/EXTERNAL_ACCEPTANCE_RUNBOOK.md),
+[two computers](docs/operations/DEVICE_ACCEPTANCE_RUNBOOK.md).
 
-Status and evidence: `docs/product/PRODUCT_ACCEPTANCE_REPORT_2026-11-16.md`. Next, in order:
+## Earlier roadmaps
 
-1. Final Windows and Linux validation at the integrated head (the report's FINAL VALIDATION section).
-2. Owner review of #35 to #38 and of the documentation PR.
-3. Owner decisions: the session default, the session allowlist, HTTPS beyond single-user hosts, and the candidate demo
-   order.
-4. Live enterprise gateway acceptance once VPN access exists (`docs/local-compute/ENTERPRISE_GATEWAY_LIVE_ACCEPTANCE.md`).
-5. Real Entra ID and Google validation.
-6. Phase 3: the Windows SID channel and Windows Hello (NOT_IMPLEMENTED).
-
-Production stays NOT_READY.
-
-## Final Convergence Sprint 2026-12-23 (branch, not merged)
-
-- Done: Windows full suite without failures, worker isolation, lease renewal, corpus retry, exclusive inference mode,
-  local runtime circuit breaker, development factory, files pack, Linux launcher, runtime SBOM.
-- Open rows and owner decisions: `docs/audits/PADOS_OPERABILITY_RESIDUAL_REGISTER.md`, last section.
-
-## Controlled Dogfood
-
-Begin only after critical and high findings are closed, the task-to-acceptance path is validated on Windows and VMware Linux, mobile remote intent behavior is verified, and repository/publication boundaries are reviewed.
-
-Separately, local dogfood is a CONDITIONAL GO at the immutable tag `PADOS_RC2_LOCAL_DOGFOOD_V1`, for local,
-supervised, non-sensitive use only (`docs/releases/PADOS_RC2_LOCAL_DOGFOOD_V1/DOGFOOD_BOUNDARY.md`).
-
-## Capability and Runtime Expansion
-
-- Local intelligence stack and measured model benchmarks (Stage B Local Intelligence V1: ACCEPTED; see
-  `docs/architecture/MEASURED_CAPABILITY_EXECUTION_CONTRACT.md`)
-- Storage Flexibility V1: small authoritative state locally, large assets by reference
-  (`docs/architecture/STORAGE_FLEXIBILITY_V1.md`)
-- Enterprise interop: the Enterprise Local Runtime Adapter pattern
-  (`docs/architecture/ENTERPRISE_LOCAL_RUNTIME_INTEROP.md`, `pados.local_intelligence.runtime_evidence`) and
-  the Governed Outcome Learning Adapter pattern (`docs/architecture/GOVERNED_OUTCOME_LEARNING_INTEROP.md`,
-  `pados.learning.external_outcomes`). Generic reference adapters are in place. Deployment-specific connectors
-  stay with their owners.
-- Live OCR and Vision engines: the text-layer path is live on Linux. Scanned-PDF OCR is NOT_VALIDATED: a
-  rasterizer adapter and a Tesseract worker are needed (DI-4), and no live Windows run was made.
-- Embedding and reranker capabilities: EXPERIMENTAL in PR #24. Pinned local FastEmbed/ONNX models are
-  live-validated on Windows and VMware Linux on a synthetic corpus. Rerank stays SHADOW. Next: subprocess
-  isolation (DI-1), an embedding cache when measured need appears (DI-3), and a real-corpus evaluation (DI-7).
-- More kinds of work (see above) and deterministic algorithm integrations
-- Governed Skills and MCP: registration, review and authorization are in place (`docs/capability/MCP_SKILLS_AND_RUNTIMES.md`).
-  Next: MCP calls and skills as steps of a longer plan, network isolation of MCP servers, inbound HTTP.
-- Office and engineering adapters, including CAD capability evaluation
-
-Large models and optional OCR/Vision engines are runtime expansion work; they are not prerequisites for deterministic product-contract validation.
-
-## Usage-Driven Product Work
-
-- Refine Work Map navigation, topology, and mobile task controls from dogfood evidence.
-- Add Mac and additional Home Base environments after platform-specific validation.
-- Expand live network, hotspot, and intermittent-connectivity UAT.
-
-## Engineering Operability
-
-The operability remediation (OP-001 to OP-010) is on `main` (landed through PR #26 on 2026-11-14); OP-004 (deadline propagation) is partial, with its limits listed. Status, remaining work and unblock conditions for each item and for the PR #19 residuals are in
-`docs/audits/PADOS_OPERABILITY_RESIDUAL_REGISTER.md`. Infrastructure-dependent follow-ups:
-
-- A running metrics collector and dashboards. Alert rules exist (`deploy/observability/pados-alerts.yml`).
-- Pack manifest schema v2 for retry limits and health intervals (OP-009), an owner decision.
-- Cross-database approval fencing for the Product Loop (R19-1), an owner-approved design.
-- Health contracts for the remote listener and the learning loop (C07, C12).
-
-The current backlog, critical path and owner decisions: `docs/releases/PADOS_CONVERGENCE_2026-12-23.md`.
-
-## Pending Evidence
-
-- Live OCR backend
-- Herdr live UAT
-- Physical hotspot/cellular UAT
-- Local model benchmark: done on the Windows reference node (Stage B); other devices pending
-- Real REA and OpenMAIC runtime validation: `NOT_VALIDATED`; the adapters are contract- and failure-tested against
-  fakes only
-- AI Scientist real runtime validation
-- Public redistribution rights and license decision
+Dated plans are kept as records, not as plans: `docs/PADOS_PHASE_ROADMAP.md` and `docs/PADOS_MASTER_PLAN.md` (July 2026), `PLANS.md`
+(October 2026), `docs/releases/PADOS_LOCAL_DOGFOOD_BASELINE_2026-11-14.md`, `docs/product/PRODUCT_ACCEPTANCE_REPORT_2026-11-16.md`
+and `docs/releases/PADOS_CONVERGENCE_2026-12-23.md`.

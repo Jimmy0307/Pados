@@ -17,6 +17,7 @@ from typing import Any
 
 from pados.corpus.ingestion import normalize_text
 from pados.corpus.pdf import failure_code, parse_pdf_bytes
+from pados.execution import linux_boundary
 from pados.execution.bounded_process import (
     BoundedRunError,
     ProcessBudget,
@@ -29,6 +30,7 @@ from pados.execution.private_desktop import desktop_refused
 from pados.execution.rlimit_exec import runs_as_administrator
 from pados.project_knowledge.errors import KnowledgeError
 from pados.project_knowledge.formats import DXF, Format
+from pados.project_knowledge.page_notes import FONTS_MISSING, NO_TEXT, page_note
 from pados.project_knowledge.parsers import MAX_UNITS
 from pados.project_knowledge.tools import OcrReader, OcrSettings, PageText, ToolError, load_tools
 from pados.project_knowledge.units import Unit
@@ -78,6 +80,8 @@ def _refused(code: str) -> KnowledgeError:
         return KnowledgeError("KNOWLEDGE_RUNS_AS_ADMINISTRATOR")
     if code == "KNOWLEDGE_ISOLATION_UNAVAILABLE" and desktop_refused():
         return KnowledgeError("KNOWLEDGE_DESKTOP_UNAVAILABLE")
+    if code == "KNOWLEDGE_ISOLATION_UNAVAILABLE" and linux_boundary.missing():
+        return KnowledgeError("KNOWLEDGE_LINUX_BOUNDARY_MISSING")
     return KnowledgeError(code)
 
 
@@ -151,22 +155,23 @@ def _document(item: Format, data: bytes) -> Extraction:
 
 
 def _ocr_units(pages: tuple[PageText, ...]) -> tuple[Unit, ...]:
-    units = []
-    for page in pages:
-        text = page.text.strip()
-        if text:
-            units.append(Unit({"kind": "page", "page": page.page, "source": "ocr"}, text))
-    if not units:
-        raise KnowledgeError("KNOWLEDGE_NO_TEXT")
-    return tuple(units)
+    return tuple(Unit({"kind": "page", "page": page.page, "source": "ocr"}, page.text.strip()) for page in pages if page.text.strip())
 
 
-def _recognized(ocr: OcrSettings, read: Callable[[OcrReader], tuple[PageText, ...]]) -> Extraction:
+def _recognized(ocr: OcrSettings, read: Callable[[OcrReader], tuple[PageText, ...]], count: int | None = None) -> Extraction:
+    """``count``: the pages of a PDF; a picture is not called a page."""
     try:
         pages = read(load_tools().ocr)
     except ToolError as exc:
         raise _refused(exc.code) from None
-    return Extraction(_ocr_units(pages), f"tesseract-{ocr.engine_version}", warnings=("TEXT_FROM_OCR",))
+    units = _ocr_units(pages)
+    read_pages = {unit.anchor["page"] for unit in units}
+    empty = [page for page in range(1, (count or 0) + 1) if page not in read_pages]
+    fonts = sorted(page.page for page in pages if page.fonts_missing and page.page in empty)
+    if not units:
+        raise KnowledgeError("KNOWLEDGE_NO_TEXT" if count is None else "KNOWLEDGE_PAGE_FONTS_MISSING" if fonts else "KNOWLEDGE_PAGES_EMPTY")
+    return Extraction(units, f"tesseract-{ocr.engine_version}",
+                      warnings=("TEXT_FROM_OCR", *page_note(NO_TEXT, empty), *page_note(FONTS_MISSING, fonts)))
 
 
 def _image(data: bytes, ocr: OcrSettings) -> Extraction:
@@ -186,7 +191,7 @@ def _scanned_pdf(data: bytes, pages: int, ocr: OcrSettings, look: Look) -> Extra
             raise KnowledgeError("KNOWLEDGE_OCR_TOO_LONG")
         look(page - 1, pages)
 
-    return _recognized(ocr, lambda reader: reader.pdf_pages(data, range(1, pages + 1), ocr, before))
+    return _recognized(ocr, lambda reader: reader.pdf_pages(data, range(1, pages + 1), ocr, before), pages)
 
 
 def _pdf(data: bytes, ocr: OcrSettings, look: Look) -> Extraction:
@@ -197,10 +202,10 @@ def _pdf(data: bytes, ocr: OcrSettings, look: Look) -> Extraction:
         raise KnowledgeError("KNOWLEDGE_PDF_ENCRYPTED")
     if parsed.extraction_status == "OCR_REQUIRED":
         return _scanned_pdf(data, len(parsed.pages), ocr, look)
-    empty = sum(1 for page in parsed.pages if not page.normalized_text)
+    empty = [page.page_number for page in parsed.pages if not page.normalized_text]
     units = tuple(Unit({"kind": "page", "page": page.page_number}, page.text, page.section) for page in parsed.pages)
     return Extraction(units, PDF_PARSER_VERSION, normalize_text(parsed.title or "")[:500] or None,
-                      tuple(parsed.authors), (f"PAGES_WITHOUT_TEXT:{empty}",) if empty else ())
+                      tuple(parsed.authors), page_note(NO_TEXT, empty))
 
 
 def _storable(value: str) -> str:

@@ -1,0 +1,266 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1453 712" width="1453" height="712" role="img" aria-labelledby="title question" lang="en">
+<!-- SPDX-License-Identifier: AGPL-3.0-only AND Apache-2.0. Drawn with Archify; see THIRD_PARTY_NOTICES.md. -->
+<!-- Made by scripts/release/render_architecture_views.py. source-sha256: b5389f76f3b148bf95e086d2422e983bfeb6de4a45d3bec8332e8a19b0cb0a81 -->
+<title id="title">PADOS: Capability dependency</title>
+<desc id="question">Which kinds of work are there, and what must be present before one can run?</desc>
+<style>svg{--paper:#ffffff;--ink:#0f172a;--soft:#475569;--line:#475569;--region:#94a3b8;--frontend:#0e7490;--backend:#047857;--database:#6d28d9;--cloud:#b45309;--security:#be123c;--messagebus:#c2410c;--external:#475569;font-family:'Segoe UI',system-ui,Roboto,'Helvetica Neue',Arial,sans-serif}@media screen and (prefers-color-scheme:dark){svg{--paper:#0f172a;--ink:#f1f5f9;--soft:#cbd5e1;--line:#94a3b8;--region:#64748b;--frontend:#22d3ee;--backend:#34d399;--database:#a78bfa;--cloud:#fbbf24;--security:#fb7185;--messagebus:#fb923c;--external:#94a3b8;}}.paper,.c-mask{fill:var(--paper)}.halo{stroke:var(--paper)}.c-pill{stroke:none}.c-frontend{fill:var(--frontend);fill-opacity:.1;stroke:var(--frontend)}.t-frontend{fill:var(--frontend)}.s-frontend{stroke:var(--frontend);color:var(--frontend)}.c-backend{fill:var(--backend);fill-opacity:.1;stroke:var(--backend)}.t-backend{fill:var(--backend)}.s-backend{stroke:var(--backend);color:var(--backend)}.c-database{fill:var(--database);fill-opacity:.1;stroke:var(--database)}.t-database{fill:var(--database)}.s-database{stroke:var(--database);color:var(--database)}.c-security{fill:var(--security);fill-opacity:.1;stroke:var(--security)}.t-security{fill:var(--security)}.s-security{stroke:var(--security);color:var(--security)}.c-messagebus{fill:var(--messagebus);fill-opacity:.1;stroke:var(--messagebus)}.t-messagebus{fill:var(--messagebus)}.s-messagebus{stroke:var(--messagebus);color:var(--messagebus)}.c-external{fill:var(--external);fill-opacity:.1;stroke:var(--external)}.t-external{fill:var(--external)}.s-external{stroke:var(--external);color:var(--external)}.c-cloud{fill:var(--cloud);fill-opacity:.1;stroke:var(--cloud)}.t-cloud{fill:var(--cloud)}.s-cloud{stroke:var(--cloud);color:var(--cloud)}.a-default{stroke:var(--line)}.m-default{fill:var(--line)}.t-edge-default{fill:var(--line)}.a-emphasis{stroke:var(--backend)}.m-emphasis{fill:var(--backend)}.t-edge-emphasis{fill:var(--backend)}.a-security{stroke:var(--security)}.m-security{fill:var(--security)}.t-edge-security{fill:var(--security)}.a-dashed{stroke:var(--database)}.m-dashed{fill:var(--database)}.t-edge-dashed{fill:var(--database)}[class^='a-']{fill:none}.a-dashed{stroke-dasharray:5 4}.optional{stroke-dasharray:6 4}.t-primary{fill:var(--ink)}.t-muted,.t-dim{fill:var(--soft)}.c-region,.c-security-group{fill:none;stroke:var(--region);stroke-dasharray:2 4}.semantic-sigil *{fill:none;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}.semantic-sigil .sigil-badge{stroke:none}.semantic-sigil .sigil-fill{fill:currentColor;stroke:none}</style>
+<rect class="paper" width="100%" height="100%"/>
+<defs>
+<marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+<polygon points="9 3.5, 4.06 0.17, 3.55 0.06, 3.11 0.35, 3.01 0.86, 3.3 1.29, 6.57 3.5, 3.3 5.71, 3.01 6.14, 3.11 6.65, 3.55 6.94, 4.06 6.83" class="m-default" />
+</marker>
+<marker id="arrowhead-emphasis" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+<polygon points="9 3.5, 4.06 0.17, 3.55 0.06, 3.11 0.35, 3.01 0.86, 3.3 1.29, 6.57 3.5, 3.3 5.71, 3.01 6.14, 3.11 6.65, 3.55 6.94, 4.06 6.83" class="m-emphasis" />
+</marker>
+<marker id="arrowhead-security" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+<polygon points="9 3.5, 4.06 0.17, 3.55 0.06, 3.11 0.35, 3.01 0.86, 3.3 1.29, 6.57 3.5, 3.3 5.71, 3.01 6.14, 3.11 6.65, 3.55 6.94, 4.06 6.83" class="m-security" />
+</marker>
+<marker id="arrowhead-dashed" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+<polygon points="9 3.5, 4.06 0.17, 3.55 0.06, 3.11 0.35, 3.01 0.86, 3.3 1.29, 6.57 3.5, 3.3 5.71, 3.01 6.14, 3.11 6.65, 3.55 6.94, 4.06 6.83" class="m-dashed" />
+</marker>
+<marker id="edge-port-default" markerUnits="userSpaceOnUse" viewBox="0 0 6 6" markerWidth="6" markerHeight="6" refX="0" refY="3" orient="auto">
+<circle cx="3" cy="3" r="2.4" class="m-default" />
+</marker>
+<marker id="edge-port-emphasis" markerUnits="userSpaceOnUse" viewBox="0 0 6 6" markerWidth="6" markerHeight="6" refX="0" refY="3" orient="auto">
+<circle cx="3" cy="3" r="2.4" class="m-emphasis" />
+</marker>
+<marker id="edge-port-security" markerUnits="userSpaceOnUse" viewBox="0 0 6 6" markerWidth="6" markerHeight="6" refX="0" refY="3" orient="auto">
+<circle cx="3" cy="3" r="2.4" class="m-security" />
+</marker>
+<marker id="edge-port-dashed" markerUnits="userSpaceOnUse" viewBox="0 0 6 6" markerWidth="6" markerHeight="6" refX="0" refY="3" orient="auto">
+<circle cx="3" cy="3" r="2.4" class="m-dashed" />
+</marker>
+</defs>
+<g>
+<path d="M 224 236 L 330 236" fill="none" class="halo" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+<path d="M 224 236 L 330 236" class="a-security" stroke-width="1.5" marker-start="url(#edge-port-security)" marker-end="url(#arrowhead-security)"/>
+</g>
+<g>
+<path d="M 514 98 L 620 98" fill="none" class="halo" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+<path d="M 514 98 L 620 98" class="a-default" stroke-width="1.5" marker-start="url(#edge-port-default)" marker-end="url(#arrowhead)"/>
+</g>
+<g>
+<path d="M 514 204 L 620 204" fill="none" class="halo" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+<path d="M 514 204 L 620 204" class="a-default" stroke-width="1.5" marker-start="url(#edge-port-default)" marker-end="url(#arrowhead)"/>
+</g>
+<g>
+<path d="M 514 289 L 620 289" fill="none" class="halo" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+<path d="M 514 289 L 620 289" class="a-default" stroke-width="1.5" marker-start="url(#edge-port-default)" marker-end="url(#arrowhead)"/>
+</g>
+<g>
+<path d="M 514 395 L 620 395" fill="none" class="halo" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+<path d="M 514 395 L 620 395" class="a-default" stroke-width="1.5" marker-start="url(#edge-port-default)" marker-end="url(#arrowhead)"/>
+</g>
+<g>
+<path d="M 514 480 L 620 480" fill="none" class="halo" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+<path d="M 514 480 L 620 480" class="a-default" stroke-width="1.5" marker-start="url(#edge-port-default)" marker-end="url(#arrowhead)"/>
+</g>
+<g>
+<path d="M 514 586 L 620 586" fill="none" class="halo" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+<path d="M 514 586 L 620 586" class="a-default" stroke-width="1.5" marker-start="url(#edge-port-default)" marker-end="url(#arrowhead)"/>
+</g>
+<g>
+<path d="M 804 77 L 910 77" fill="none" class="halo" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+<path d="M 804 77 L 910 77" class="a-default" stroke-width="1.5" marker-start="url(#edge-port-default)" marker-end="url(#arrowhead)"/>
+</g>
+<g>
+<path d="M 804 183 L 910 183" fill="none" class="halo" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+<path d="M 804 183 L 910 183" class="a-default" stroke-width="1.5" marker-start="url(#edge-port-default)" marker-end="url(#arrowhead)"/>
+</g>
+<g>
+<path d="M 804 289 L 910 289" fill="none" class="halo" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+<path d="M 804 289 L 910 289" class="a-default" stroke-width="1.5" marker-start="url(#edge-port-default)" marker-end="url(#arrowhead)"/>
+</g>
+<g>
+<path d="M 1094 441 L 1149.5 441 Q 1161.5 441 1161.5 429 L 1161.5 407 Q 1161.5 395 1173.5 395 L 1229 395" fill="none" class="halo" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+<path d="M 1094 441 L 1149.5 441 Q 1161.5 441 1161.5 429 L 1161.5 407 Q 1161.5 395 1173.5 395 L 1229 395" class="a-dashed" stroke-width="1.5" marker-start="url(#edge-port-dashed)" marker-end="url(#arrowhead-dashed)"/>
+</g>
+<g>
+<path d="M 1094 455 L 1149.5 455 Q 1161.5 455 1161.5 467 L 1161.5 489 Q 1161.5 501 1173.5 501 L 1229 501" fill="none" class="halo" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>
+<path d="M 1094 455 L 1149.5 455 Q 1161.5 455 1161.5 467 L 1161.5 489 Q 1161.5 501 1173.5 501 L 1229 501" class="a-dashed" stroke-width="1.5" marker-start="url(#edge-port-dashed)" marker-end="url(#arrowhead-dashed)"/>
+</g>
+<g id="node-approval">
+<rect x="40" y="199" width="184" height="74" rx="8" class="c-mask"/>
+<rect x="40" y="199" width="184" height="74" rx="8" class="c-security" stroke-width="1.5"/>
+<g><g aria-hidden="true" class="semantic-sigil s-security" transform="translate(49 215) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+<path d="M8 2.2 13 4v3.5c0 3.1-1.8 5.4-5 6.5-3.2-1.1-5-3.4-5-6.5V4Z"/>
+<path d="m5.8 8 1.5 1.5 3-3"/>
+</g></g>
+<text x="69" y="225" class="t-primary" font-size="16.38" font-weight="600" text-anchor="start">Your approval</text>
+<text x="46" y="248" class="t-muted" font-size="12.285" text-anchor="start"><tspan x="46" dy="-6.5">for each plan; installed </tspan><tspan x="46" dy="13">is not authorized</tspan></text>
+</g>
+<g id="node-registry">
+<rect x="330" y="40" width="184" height="604" rx="8" class="c-mask"/>
+<rect x="330" y="40" width="184" height="604" rx="8" class="c-backend" stroke-width="1.5"/>
+<g><g aria-hidden="true" class="semantic-sigil s-backend" transform="translate(339 321) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+<path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+</g></g>
+<text x="359" y="331" class="t-primary" font-size="16.38" font-weight="600" text-anchor="start">Kinds of work</text>
+<text x="336" y="354" class="t-muted" font-size="12.285" text-anchor="start"><tspan x="336" dy="-6.5">the registry finds them </tspan><tspan x="336" dy="13">in the installed program</tspan></text>
+</g>
+<g id="node-builtin">
+<rect x="620" y="40" width="184" height="74" rx="8" class="c-mask"/>
+<rect x="620" y="40" width="184" height="74" rx="8" class="c-backend" stroke-width="1.5"/>
+<g><g aria-hidden="true" class="semantic-sigil s-backend" transform="translate(629 56) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+<path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+</g></g>
+<text x="649" y="66" class="t-primary" font-size="16.38" font-weight="600" text-anchor="start">Text and pictures</text>
+<text x="626" y="89" class="t-muted" font-size="12.285" text-anchor="start"><tspan x="626" dy="-6.5">summarize, describe a </tspan><tspan x="626" dy="13">picture, check links</tspan></text>
+</g>
+<g id="node-checks">
+<rect x="620" y="146" width="184" height="74" rx="8" class="c-mask"/>
+<rect x="620" y="146" width="184" height="74" rx="8" class="c-backend optional" stroke-width="1.5"/>
+<g><g aria-hidden="true" class="semantic-sigil s-backend" transform="translate(629 154.5) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+<path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+</g></g>
+<text x="649" y="164.5" class="t-primary" font-size="16.38" font-weight="600" text-anchor="start">Project check</text>
+<text x="626" y="187.5" class="t-muted" font-size="12.285" text-anchor="start"><tspan x="626" dy="-6.5">a command that </tspan><tspan x="626" dy="13">you registered</tspan></text>
+<text x="626" y="208.5" class="t-backend" font-size="11.7" text-anchor="start">optional</text>
+</g>
+<g id="node-code">
+<rect x="620" y="252" width="184" height="74" rx="8" class="c-mask"/>
+<rect x="620" y="252" width="184" height="74" rx="8" class="c-backend optional" stroke-width="1.5"/>
+<g><g aria-hidden="true" class="semantic-sigil s-backend" transform="translate(629 267) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+<path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+</g></g>
+<text x="649" y="277" class="t-primary" font-size="16.38" font-weight="600" text-anchor="start">Code places</text>
+<text x="626" y="293.5" class="t-muted" font-size="12.285" text-anchor="start">names and problems in code</text>
+<text x="626" y="308" class="t-backend" font-size="11.7" text-anchor="start">optional</text>
+</g>
+<g id="node-filesk">
+<rect x="620" y="358" width="184" height="74" rx="8" class="c-mask"/>
+<rect x="620" y="358" width="184" height="74" rx="8" class="c-backend" stroke-width="1.5"/>
+<g><g aria-hidden="true" class="semantic-sigil s-backend" transform="translate(629 374) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+<path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+</g></g>
+<text x="649" y="384" class="t-primary" font-size="15.795" font-weight="600" text-anchor="start">Files and drawings</text>
+<text x="626" y="407" class="t-muted" font-size="12.285" text-anchor="start"><tspan x="626" dy="-6.5">Word, slides, Excel, </tspan><tspan x="626" dy="13">CSV, DXF, quotes</tspan></text>
+</g>
+<g id="node-analysis">
+<rect x="620" y="464" width="184" height="74" rx="8" class="c-mask"/>
+<rect x="620" y="464" width="184" height="74" rx="8" class="c-backend" stroke-width="1.5"/>
+<g><g aria-hidden="true" class="semantic-sigil s-backend" transform="translate(629 480) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+<path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+</g></g>
+<text x="649" y="490" class="t-primary" font-size="16.38" font-weight="600" text-anchor="start">Analysis</text>
+<text x="626" y="513" class="t-muted" font-size="12.285" text-anchor="start"><tspan x="626" dy="-6.5">DEMATEL, DRSA, </tspan><tspan x="626" dy="13">FCM, statistics</tspan></text>
+</g>
+<g id="node-reports">
+<rect x="620" y="570" width="184" height="74" rx="8" class="c-mask"/>
+<rect x="620" y="570" width="184" height="74" rx="8" class="c-backend" stroke-width="1.5"/>
+<g aria-hidden="true" class="semantic-sigil s-backend" transform="translate(629 601) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+<path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+</g>
+<text x="649" y="602.5" class="t-primary" font-size="16.38" font-weight="600" text-anchor="start">Reports</text>
+<text x="649" y="619" class="t-muted" font-size="12.285" text-anchor="start">8D, A3, research</text>
+</g>
+<g id="node-model">
+<rect x="910" y="40" width="184" height="74" rx="8" class="c-mask"/>
+<rect x="910" y="40" width="184" height="74" rx="8" class="c-external" stroke-width="1.5"/>
+<g><g aria-hidden="true" class="semantic-sigil s-external" transform="translate(919 56) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+<rect x="2.5" y="5" width="8.5" height="8" rx="1.5"/>
+<path d="M8 2.5h5.5V8M13.5 2.5 7.5 8.5"/>
+</g></g>
+<text x="939" y="66" class="t-primary" font-size="16.38" font-weight="600" text-anchor="start">Authorized model</text>
+<text x="916" y="89" class="t-muted" font-size="12.285" text-anchor="start"><tspan x="916" dy="-6.5">for pictures </tspan><tspan x="916" dy="13">one that can see</tspan></text>
+</g>
+<g id="node-sandbox">
+<rect x="910" y="146" width="184" height="74" rx="8" class="c-mask"/>
+<rect x="910" y="146" width="184" height="74" rx="8" class="c-messagebus" stroke-width="1.5"/>
+<g aria-hidden="true" class="semantic-sigil s-messagebus" transform="translate(919 177) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/>
+<circle cx="5" cy="4.5" r="1" class="sigil-fill"/>
+<circle cx="10.5" cy="8" r="1" class="sigil-fill"/>
+<circle cx="7" cy="11.5" r="1" class="sigil-fill"/>
+</g>
+<text x="939" y="178.5" class="t-primary" font-size="16.38" font-weight="600" text-anchor="start">Sandbox</text>
+<text x="939" y="195" class="t-muted" font-size="12.285" text-anchor="start">of Windows or Linux</text>
+</g>
+<g id="node-lsp">
+<rect x="910" y="252" width="184" height="74" rx="8" class="c-mask"/>
+<rect x="910" y="252" width="184" height="74" rx="8" class="c-external" stroke-width="1.5"/>
+<g><g aria-hidden="true" class="semantic-sigil s-external" transform="translate(919 274.5) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+<rect x="2.5" y="5" width="8.5" height="8" rx="1.5"/>
+<path d="M8 2.5h5.5V8M13.5 2.5 7.5 8.5"/>
+</g></g>
+<text x="939" y="284.5" class="t-primary" font-size="16.38" font-weight="600" text-anchor="start">Language server</text>
+<text x="916" y="301" class="t-muted" font-size="12.285" text-anchor="start">you install and allow it</text>
+</g>
+<g id="node-import">
+<rect x="910" y="411" width="184" height="74" rx="8" class="c-mask"/>
+<rect x="910" y="411" width="184" height="74" rx="8" class="c-backend" stroke-width="1.5"/>
+<g><g aria-hidden="true" class="semantic-sigil s-backend" transform="translate(919 427) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+<path d="M6 3 3 8l3 5M10 3l3 5-3 5"/>
+</g></g>
+<text x="939" y="437" class="t-primary" font-size="16.38" font-weight="600" text-anchor="start">Document import</text>
+<text x="916" y="460" class="t-muted" font-size="12.285" text-anchor="start"><tspan x="916" dy="-6.5">reads text; search by </tspan><tspan x="916" dy="13">words always works</tspan></text>
+</g>
+<g id="node-ocr">
+<rect x="1229" y="358" width="184" height="74" rx="8" class="c-mask"/>
+<rect x="1229" y="358" width="184" height="74" rx="8" class="c-external optional" stroke-width="1.5"/>
+<g><g aria-hidden="true" class="semantic-sigil s-external" transform="translate(1238 373) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+<rect x="2.5" y="5" width="8.5" height="8" rx="1.5"/>
+<path d="M8 2.5h5.5V8M13.5 2.5 7.5 8.5"/>
+</g></g>
+<text x="1258" y="383" class="t-primary" font-size="16.38" font-weight="600" text-anchor="start">Tesseract</text>
+<text x="1235" y="399.5" class="t-muted" font-size="12.285" text-anchor="start">text in scans and pictures</text>
+<text x="1235" y="414" class="t-external" font-size="11.7" text-anchor="start">optional</text>
+</g>
+<g id="node-embed">
+<rect x="1229" y="464" width="184" height="74" rx="8" class="c-mask"/>
+<rect x="1229" y="464" width="184" height="74" rx="8" class="c-external optional" stroke-width="1.5"/>
+<g aria-hidden="true" class="semantic-sigil s-external" transform="translate(1238 495) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+<rect x="2.5" y="5" width="8.5" height="8" rx="1.5"/>
+<path d="M8 2.5h5.5V8M13.5 2.5 7.5 8.5"/>
+</g>
+<text x="1258" y="489" class="t-primary" font-size="16.38" font-weight="600" text-anchor="start">Embedding model</text>
+<text x="1258" y="505.5" class="t-muted" font-size="12.285" text-anchor="start">search by meaning</text>
+<text x="1258" y="520" class="t-external" font-size="11.7" text-anchor="start">optional download</text>
+</g>
+<g id="node-external">
+<rect x="910" y="570" width="184" height="74" rx="8" class="c-mask"/>
+<rect x="910" y="570" width="184" height="74" rx="8" class="c-external optional" stroke-width="1.5"/>
+<g><g aria-hidden="true" class="semantic-sigil s-external" transform="translate(919 585) scale(0.75)"><rect class="sigil-badge" x="-4" y="-4" width="24" height="24" rx="6.5"/>
+<rect x="2.5" y="5" width="8.5" height="8" rx="1.5"/>
+<path d="M8 2.5h5.5V8M13.5 2.5 7.5 8.5"/>
+</g></g>
+<text x="939" y="595" class="t-primary" font-size="16.38" font-weight="600" text-anchor="start">REA, OpenMAIC</text>
+<text x="916" y="611.5" class="t-muted" font-size="12.285" text-anchor="start">not used by kinds of work</text>
+<text x="916" y="626" class="t-external" font-size="11.7" text-anchor="start">off, never tried live</text>
+</g>
+<g>
+<rect x="252.8" y="216" width="48.4" height="14" rx="7" class="c-mask c-pill c-pill-security"/>
+<text x="277" y="226" class="t-edge-security" font-size="11.7" font-weight="500" textLength="44.4" lengthAdjust="spacingAndGlyphs" text-anchor="middle">one kind</text>
+</g>
+<g>
+<rect x="840" y="57" width="34" height="14" rx="7" class="c-mask c-pill c-pill-default"/>
+<text x="857" y="67" class="t-edge-default" font-size="11.7" font-weight="500" text-anchor="middle">needs</text>
+</g>
+<g>
+<rect x="840" y="163" width="34" height="14" rx="7" class="c-mask c-pill c-pill-default"/>
+<text x="857" y="173" class="t-edge-default" font-size="11.7" font-weight="500" text-anchor="middle">needs</text>
+</g>
+<g>
+<rect x="840" y="269" width="34" height="14" rx="7" class="c-mask c-pill c-pill-default"/>
+<text x="857" y="279" class="t-edge-default" font-size="11.7" font-weight="500" text-anchor="middle">needs</text>
+</g>
+<g>
+<text x="40" y="676" class="t-primary" font-size="14.04" font-weight="650">Legend</text>
+<g>
+<rect x="40" y="687" width="16" height="10" rx="2.5" class="c-backend" stroke-width="1"/>
+<text x="62" y="696" class="t-muted" font-size="11.7" font-weight="500">Part of PADOS</text>
+</g>
+<g>
+<rect x="186" y="687" width="16" height="10" rx="2.5" class="c-security" stroke-width="1"/>
+<text x="208" y="696" class="t-muted" font-size="11.7" font-weight="500">Check or decision</text>
+</g>
+<g>
+<rect x="357" y="687" width="16" height="10" rx="2.5" class="c-messagebus" stroke-width="1"/>
+<text x="379" y="696" class="t-muted" font-size="11.7" font-weight="500">Separate limited process</text>
+</g>
+<g>
+<rect x="571" y="687" width="16" height="10" rx="2.5" class="c-external" stroke-width="1"/>
+<text x="593" y="696" class="t-muted" font-size="11.7" font-weight="500">Other program</text>
+</g>
+<rect x="717" y="687" width="16" height="10" rx="2.5" class="c-external optional" stroke-width="1"/><text x="739" y="696" class="t-muted" font-size="11.7" font-weight="500">Dashed: optional, off, or not tried live</text></g>
+</svg>

@@ -1,5 +1,7 @@
 # PADOS vNext Database Logical Contract
 
+> **Historical:** a proposal of July 2026, kept as it was. The present: `ARCHITECTURE.md`.
+
 Status: `PROPOSED`; this document intentionally contains no SQL or migration instructions.
 
 | Aggregate | Owner / transaction boundary | Mutability and history | Storage and audit rule |

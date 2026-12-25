@@ -66,11 +66,23 @@ export function labelled(prefix: string, value: string, t: Translate): string {
   return hasMessage(key) ? t(key) : value;
 }
 
-/** A warning is ``CODE`` or ``CODE:detail``. */
+const PAGE_NOTES: Record<string, [MessageKey, MessageKey]> = {
+  NO_TEXT_ON_PAGES: ["knowledge.pages.empty.one", "knowledge.pages.empty.many"],
+  PAGE_FONTS_MISSING: ["knowledge.pages.font.one", "knowledge.pages.font.many"],
+};
+
+/** A warning is ``CODE`` or ``CODE:detail``; about pages ``CODE:count:pages`` (``NO_TEXT_ON_PAGES:3:3,7-8``). */
 export function warningText(warning: string, t: Translate): string {
   const [code, detail] = [warning.split(":")[0], warning.split(":").slice(1).join(":")];
+  const [count, pages] = detail.split(":");
+  if (PAGE_NOTES[code] && pages) return t(PAGE_NOTES[code][count === "1" ? 0 : 1], { count, pages: pages.replaceAll(",", ", ") });
   const text = labelled("knowledge.warning", code, t);
   return detail ? `${text} (${detail})` : text;
+}
+
+/** A finished import lies in a closed list, so the list says how many of them have pages without text. */
+export function withEmptyPages(jobs: Job[]): number {
+  return jobs.filter((job) => job.warnings.some((warning) => warning.startsWith("NO_TEXT_ON_PAGES:"))).length;
 }
 
 export function parseTags(value: string): string[] {

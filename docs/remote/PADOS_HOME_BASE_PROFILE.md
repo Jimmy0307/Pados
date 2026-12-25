@@ -47,7 +47,7 @@ See `INTERMITTENT_CONNECTIVITY_V1.md` for the behaviour contract.
 | Phone | Effect |
 | --- | --- |
 | present (hotspot on) | WAN available; overlay can form; remote console usable |
-| removed | WAN unavailable; Home Base continues local execution; cloud-provider jobs fail closed with `PROVIDER_UNREACHABLE` |
+| removed | WAN unavailable; Home Base continues local execution; calls to cloud models fail. Only the Product Loop checks before it sends (`PROVIDER_UNREACHABLE`) |
 | returns | WAN recovery; remote client re-authenticates and fetches the current authoritative projection |
 
 `PHONE_HOTSPOT_PHYSICAL_UAT = NOT_EXECUTED` and `CELLULAR_NETWORK_UAT = NOT_EXECUTED` — the hardware and

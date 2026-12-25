@@ -4,6 +4,9 @@ Sidecar to [`PADOS_ENGINEERING_OPERABILITY_AUDIT_2026-11-01.md`](PADOS_ENGINEERI
 the [remediation plan](../superpowers/plans/2026-11-01-pados-operability-remediation.md). The audit and the plan stay
 frozen as imported (byte-identical to commit `9220e5d`). This file only adds tracking.
 
+**The present is in the last section, [State on 2026-12-25](#state-on-2026-12-25).** The sections before it are the history, in the order in
+which they were written; a row there can say OPEN and be closed below.
+
 - Audit baseline: `6f5eecb6a98cc61edabdbba7a2a653ee0aa2d416`, as written in the plan.
 - Implementation baseline for this round: `main` at `69716ed91237d0bc9ceba41404aedec42f4a7c3e`, the merge of PR #19 into
   the audit baseline. Findings that cite source lines refer to the audit baseline; this round changes the code at the
@@ -176,11 +179,11 @@ Still open for local use (each needs a product or owner decision, not a code fix
 | Gap | Why | Unblock |
 |---|---|---|
 | Approval requests (WORK_ROUTE subjects), goals, plans and loops have no form | Writing the subject (capability, command, worker, maximum risk) decides what work may run | A product decision on which commands a person may request from the console, then a form over `POST /control/approvals` **2026-12-24:** goals, tasks, plans and work requests have pages now; a person chooses from the offered kinds of work. |
-| Project creation is CLI-only | No API route creates a project | Decide whether projects are created from the web |
+| Project creation is CLI-only | No API route creates a project | Decide whether projects are created from the web. **2026-12-24:** closed, projects are created on the page Projects. |
 | A result is accepted only in the Remote console | Needs `PADOS_REMOTE_CONFIG`, an actor and an enrolled WebAuthn device | The owner configures Remote Operations and enrols a device. **2026-12-24:** the Control Center accepts results with a security key registered on this computer (`docs/identity/ACCEPTANCE_KEYS.md`). |
-| The control token is pasted into the console each time | Kept in page memory only, by design | A local session exchange would be new authority design |
+| The control token is pasted into the console each time | Kept in page memory only, by design | A local session exchange would be new authority design. **2026-12-24:** closed, a browser is paired once (`pados device pair`, or by the setup program). |
 | Graceful stop (Ctrl+C) was not exercised; only a hard stop and restart | Interactive | A manual check by the owner |
-| Real local model run (`qwen3:8b`) | Needs a new, exact, temporary `model_ref` authorization | The owner's decision (model, project, purpose, expiry, revocation) |
+| Real local model run (`qwen3:8b`) | Needs a new, exact, temporary `model_ref` authorization | The owner's decision (model, project, purpose, expiry, revocation). **2026-12-23:** run, see LOCAL-AI-SETUP below. |
 
 ## Residuals carried from PR #19 (still OPEN; merging PR #19 did not resolve them)
 
@@ -319,3 +322,64 @@ Branch `feat/final-convergence-sprint-20261223`, from `main` at `8dd1253`. This 
 | IDENTITY-AUDIT | **CLOSED** | Migration `20261223_0023`, `identity/audit.py`. A superuser of the database can still change the table: the trigger protects against PADOS and mistakes, not against the owner of the server. |
 | STORAGE-CLEANUP | **CLOSED** | `operations/storage_cleanup.py`: logs, cache, restore leftovers. Artifacts stay out on purpose: records refer to them by hash. |
 | LAUNCHER-TEST-ENV | **CLOSED** | The Pester tests cleared no `PADOS_*` variables. 56 of 56 pass with such variables exported. |
+
+## State on 2026-12-25
+
+Compared with the code of the line that is not merged into `main` yet. Tests are named without their number of cases.
+
+### Closed since the sections above
+
+| ID | Closed by | Evidence and what is left |
+|---|---|---|
+| R19-3 | `d6ea387` | Closed in "Final convergence sprint"; the row under "Residuals carried from PR #19" still says OPEN and is history. |
+| DI-1, for the product | `1d80eb9`, `9349a69` | The model of search by meaning runs in a process of its own with kernel limits and an end after 60 seconds. `tests/packs/knowledge/test_search_model_worker.py`. **Left:** MODEL-WORKER-WIN below; the engines of the unreached pack still default to in-process. |
+| DI-4, P2-11, software part | `69c1ca4`, `4ff1f6a` | Every document reader, PDFium and Tesseract run in an AppContainer without a network on Windows; PDFium is part of the installed program. `tests/unit/test_contained_documents.py`. **Left:** real scans. |
+| CONTAINER-SCREEN | `e8d2cc1`, `c98181c` | A contained program sees no screen, window or clipboard of the person. `tests/unit/test_contained_screen.py`. **Left:** WINDOW-STATION below. |
+| CONTAINER-DISK | `e8d2cc1`, `6488bef`, `eba1652` | A contained run ends above 256 MB or 2000 files, hidden streams included; a full disk is said as such. `tests/unit/test_contained_documents.py`. |
+| CONTAINER-COPY | `1e6c845` | A program copy with a file that does not belong there is made again. `tests/unit/test_contained_documents.py`. |
+| SCAN-TIME | `3e7c0d2` | All pages of one scan have a limit of time, and a running import can be cancelled. `tests/project_knowledge/test_extraction.py`. |
+| OCR-LANGUAGE | `8085327` | An import refuses when the data of a language is missing, in place of reading Chinese as Latin letters. |
+| SEARCH-SKIP | `14c669d`, `eafb23d` | A text that was slow on a busy computer is not skipped for ever, and memories that the model refuses do not block older ones. `tests/packs/knowledge/test_search_model_worker.py`, `tests/integration/test_work_memories_postgres.py`. |
+| ORPHAN-LINUX | `97647fe` | Checks, document readers and Tesseract end with a killed PADOS on Linux. `tests/unit/test_end_with_parent.py`. **Left:** MACOS-ORPHAN below. |
+| F-04, transport to devices | `99f1514` | TLS with the certificate that the join code names; separate keys for sign-in and proof. `tests/compute_node/test_node_enrolment.py`, `tests/security/test_node_key_separation.py`. **Left:** SH-N10 below. |
+| ACCEPT-LOCAL | `3e820b8` | Results are accepted in the Control Center with a security key. `tests/acceptance_keys`. **Left:** no real key was tried. |
+| LINUX-READER | `9b5fbbc` | Every document reader, PDFium and Tesseract on Linux run without a network, without access to files of the user and without another program (Landlock and seccomp). `tests/security/test_linux_boundary.py`; 30 of its first 39 tests failed before. A review then found signals through `fcntl` on kernels before 6.12, watching of the disk, reading of attributes and closed fonts; 24 tests failed before that was mended. Run on Ubuntu 24.04 in WSL and in a container, there with a real Tesseract. **Left:** LINUX-READER-REST below. |
+| MCP-ORPHAN | `3541af1` | A killed PADOS takes the MCP worker, the server and what it started with it. On Windows this was so already; on Linux three processes stayed before. `tests/mcp_gateway/test_mcp_gateway_containment.py`. |
+| BACKUP-DOCKER | `9ffdbc8` | `scripts/backup.ps1` refuses `docker` mode. `tests/unit/test_runtime_scripts.py`. `pados backup --encrypt`, its check and a restore were tried by hand with a PostgreSQL 16 in a container and `pg_dump` 18 on Windows. |
+
+### Open: safety
+
+| ID | What is open | Weight | What would close it |
+|---|---|---|---|
+| SH-N10 | The description that a device sends of itself has no MAC of its own. A registration written by hand without a certificate accepts every certificate that the system trusts (`NOT_PINNED`). The model server behind a device may be plain http in its own network. | LOW | A MAC over the answer; refusing registrations without a pin |
+| MODEL-WORKER-WIN (OWNER-NET) | On Windows the model of search by meaning runs without a container: taken over by a text, it could read what the user can read and open connections. | MEDIUM | An AppContainer with copies of engine and model, about 0.4 GB; the owner decides |
+| LINUX-READER-REST | A reader on Linux can still ask whether a file with a known name exists, its size, times, owner and rights; Tesseract also where a link points to. A kernel without Landlock or seccomp reads no documents at all. Not tried: arm64, a real kernel older than 6.18 (older versions of Landlock were only set by the tests), other distributions than Ubuntu, Nix. A Tesseract of Homebrew is not expected to start. | LOW | A mount namespace, where the system allows one without root; runs on those systems |
+| LINUX-ALLOW-LIST | An option, decided against for now. The readers on Linux refuse the system calls of a list and allow the others. The other way round would be tighter: allow only what they use. In the tests they used 31: `access arch_prctl brk clock_gettime close execve exit_group fcntl fstat futex getdents64 getrandom gettid ioctl lseek mmap mprotect mremap munmap newfstatat openat pread64 prlimit64 read rseq rt_sigaction sched_getaffinity set_robust_list set_tid_address stat write`. Against it: a C library that nobody tried would make imports fail, and today's list already covers every call up to Linux 7.4 (`tests/security/test_linux_calls.py`), while a newer call does not exist for a reader. | LOW | Spare calls for other paths of the same libraries (`madvise`, `rt_sigprocmask`, `tgkill`, `readv`, `writev`, `statx`); runs on Debian, Fedora and arm64 |
+| CONTAINER-HKCU | Readers and factory checks on Windows can read `HKEY_CURRENT_USER`, also `HKEY_CURRENT_USER\Environment`, where some people keep access keys. They have no network. | LOW | Nothing found that works without administrator rights. Keep no secret in the environment variables of the account |
+| WINDOW-STATION | The background window station is shared with other background programs of the sign-in. | LOW | Windows gives no second one without administrator rights |
+| UNCONTAINED-TOOLS | MCP servers and an OCR engine that an operator binds in code run with limits, not in a container. | MEDIUM | They need files or a network of their own; the owner decides per program |
+| DEVICE-LEVEL | `device_call` (`src/pados/worker/device_jobs.py`) reads the level of the project and its documents once, without waiting for a change that is being written. The permission is read again before a sending, so what stays is a level raised in that instant. | LOW | A lock shared with the change of the level |
+| R19-1, R19-2 | As described above: a withdrawal in the instant before the commit of the Product Loop, and the content of files sent to a cloud agent. | MEDIUM | An owner decision each |
+| SETUP-UNSIGNED | The Windows setup program is not signed, so Windows warns and nobody can check who made it except by the SHA-256. | MEDIUM | A certificate of the owner |
+
+### Open: behaviour
+
+| ID | What is open | What would close it |
+|---|---|---|
+| PDF-MIXED-SCAN | An option, not built. In a PDF where some pages have a text layer and others are scans, the scanned pages are named as pages without text, but OCR does not read them. OCR runs only when no page has a text layer. | OCR for just the pages without text (the reader already takes a list of pages), with the mark for recognized text on those pages only. A rule for a computer without OCR: the import must go on as today and say that these pages were not read. The limits of 200 pages and 30 minutes must count these pages only and must not lose the pages that have text. Pages that are really empty then cost time too. A way to read documents again that were imported before, without moving their quotations. Tests with a real Tesseract on Windows and Linux |
+| MACOS-ORPHAN | On macOS workers do not end with a killed PADOS (`end_with_parent` does nothing there). | A Mac to build and test it on |
+| MAKER-CANCEL | The maker of the Product Loop has no cancel callback: a running one ends by itself or by its limit of time. | Decide about the Product Loop first (C-11) |
+| JOIN-CODE | An unused join code ends after one hour. A used one ends only by `pados node rotate`. | An owner decision, if that is not enough |
+| ADMIN-IMPORT | PADOS started as administrator imports no documents. This is on purpose. | Nothing; start it as a normal user |
+| TRAINING-WIN-SID | Training decisions fail closed on Windows. The training modules are reached by nothing. | Decide about the training modules first (C-54) |
+| OP-004 | The limits of deadlines in its row above still stand. | As there |
+| OP-008 | No permanent collector, and the dashboard was never opened in a real Grafana. | The owner runs them |
+| PDF-OUTPUT, PORTABLE | No PDF as output (C-38); the ZIP keeps its data in the user profile (D-48). | Work, see `ROADMAP.md` |
+| DI-2, DI-3, DI-5 to DI-8, DI-10, DI-12 | They concern the optional pack pipeline, which the product does not use, and its tools. | Decide about those modules first ([UNREACHED_MODULES.md](../architecture/UNREACHED_MODULES.md)) |
+
+### Not validated live
+
+Real scans in any language, and Chinese OCR beyond one synthetic page; two physical computers; a phone; security keys and Windows Hello;
+Entra ID and Google; an enterprise gateway; ClamAV; a real GitHub repository; REA, OpenMAIC, AI Scientist, exo and an image server;
+macOS. The acceptance of the Windows setup program is still running. How to do each:
+[EXTERNAL_ACCEPTANCE_RUNBOOK.md](../operations/EXTERNAL_ACCEPTANCE_RUNBOOK.md), [DEVICE_ACCEPTANCE_RUNBOOK.md](../operations/DEVICE_ACCEPTANCE_RUNBOOK.md).

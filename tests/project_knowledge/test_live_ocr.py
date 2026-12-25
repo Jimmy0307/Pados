@@ -13,6 +13,9 @@ import pytest
 from pados.project_knowledge.errors import KnowledgeError
 from pados.project_knowledge.extraction import OcrSettings, extract
 from pados.project_knowledge.formats import format_of
+from pados.project_knowledge.tools import load_tools
+from tests.elevated import refused_because_elevated
+from tests.pdf_fonts import one_page
 
 pytestmark = pytest.mark.skipif(not (os.environ.get("PADOS_TESSERACT") and os.environ.get("PADOS_TESSDATA")),
                                 reason="live OCR needs a Tesseract engine (PADOS_TESSERACT, PADOS_TESSDATA)")
@@ -70,6 +73,32 @@ def test_an_image_and_a_scanned_pdf_become_text_marked_as_ocr() -> None:
         assert found.units[0].anchor["source"] == "ocr" and "TEXT_FROM_OCR" in found.warnings
 
 
+def test_pages_without_text_are_named_and_a_scan_of_empty_pages_is_no_success() -> None:
+    images, picture = pytest.importorskip("PIL.Image"), io.BytesIO(_picture("Reservoir pressure 4182 kPa"))
+    page = images.open(picture).convert("L")
+    empty, out = images.new("L", page.size, "white"), io.BytesIO()
+    page.save(out, format="PDF", resolution=200, save_all=True, append_images=[empty, page, empty])
+    if refused_because_elevated(lambda: extract(format_of("scan.pdf"), out.getvalue(), _settings("eng"))):
+        return
+    read = extract(format_of("scan.pdf"), out.getvalue(), _settings("eng"))
+    assert read.warnings == ("TEXT_FROM_OCR", "NO_TEXT_ON_PAGES:2:2,4") and [unit.anchor["page"] for unit in read.units] == [1, 3]
+    out = io.BytesIO()
+    empty.save(out, format="PDF", resolution=200)
+    with pytest.raises(KnowledgeError, match="^KNOWLEDGE_PAGES_EMPTY"):
+        extract(format_of("empty.pdf"), out.getvalue(), _settings("eng"))
+
+
+def test_the_reader_says_that_an_empty_page_lacks_its_font() -> None:
+    """PDFium draws nothing for these signs, because no font has them."""
+    font = b"<</Type/Font/Subtype/Type1/BaseFont/NoSuchFontAnywhere/Encoding<</Differences[65/g1/g2/g3]>>>>"
+    ocr = load_tools().ocr
+    assert ocr is not None
+    if refused_because_elevated(lambda: ocr.pdf_pages(one_page(font, b"(ABC)"), (1,), _settings("eng"), lambda _page: None), "KNOWLEDGE_ISOLATION_UNAVAILABLE"):
+        return
+    page, = ocr.pdf_pages(one_page(font, b"(ABC)"), (1,), _settings("eng"), lambda _page: None)
+    assert (page.text.strip(), page.fonts_missing) == ("", True)
+
+
 def test_a_language_without_data_is_refused_and_not_read_as_another(tmp_path: Path) -> None:
     """Tesseract itself goes on with the languages that it has."""
     shutil.copytree(Path(os.environ["PADOS_TESSDATA"]) / "configs", tmp_path / "configs")
@@ -86,5 +115,15 @@ def test_traditional_chinese_is_read() -> None:
     if not Path(font).is_file():
         pytest.skip("needs a font with Chinese characters (PADOS_TEST_CJK_FONT)")
     lines = ("本文件說明專案的知識管理方式。", "每一份文件都有版本與來源紀錄。", "搜尋結果會顯示引用的段落。")
-    text = extract(format_of("scan.png"), _picture("\n".join(lines), font), _settings("chi_tra")).units[0].text.replace(" ", "")
-    assert all(word in text for word in ("知識管理", "來源紀錄", "搜尋結果")), text
+    picture = _picture("\n".join(lines), font)
+    for name, data in (("scan.png", picture), ("scan.pdf", _scan(picture))):
+        text = extract(format_of(name), data, _settings("chi_tra")).units[0].text.replace(" ", "")
+        assert all(word in text for word in ("知識管理", "來源紀錄", "搜尋結果")), (name, text)
+
+
+def test_an_engine_that_finds_its_own_data_is_read_as_well() -> None:
+    """A package of a Linux distribution: no folder of language data is configured."""
+    if os.name == "nt":
+        pytest.skip("on Windows the data lies beside the engine")
+    settings = dataclasses.replace(_settings("eng"), tessdata_dir="")
+    assert "4182" in extract(format_of("scan.png"), _picture("Reservoir pressure 4182 kPa"), settings).units[0].text

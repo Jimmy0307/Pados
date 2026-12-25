@@ -1,5 +1,7 @@
 # PADOS vNext Implementation Roadmap
 
+> **Historical:** a proposal of July 2026, kept as it was. The present: `ARCHITECTURE.md`.
+
 Status: `PROPOSED`. No phase is authorized by this roadmap alone.
 
 | Phase | Goal | Entry criteria | Exit criteria | Rollback boundary |

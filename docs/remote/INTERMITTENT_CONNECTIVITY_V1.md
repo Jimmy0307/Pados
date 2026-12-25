@@ -22,12 +22,12 @@ change project truth, never cancel jobs and are never semantic/audit events.
 | Reconnect | authenticate → fetch current authoritative projection; browser history is never used | Scenario A, `e2e/remote-console-reconnect.spec.ts` |
 | New remote intent while disconnected | cannot be submitted; there is no Internet queue and no claimed offline delivery | adapter raises `TransportUnavailable` |
 | Local UI / CLI / trusted operator while offline | continue under normal authorization | Scenario A (local run while offline) |
-| Cloud provider while WAN offline | `PROVIDER_UNREACHABLE` (failed RuntimeResult, `RUNTIME_FAILURE`, `retryable=true`); no implicit local fallback; no commit | Scenario B |
+| Cloud provider of the Product Loop while WAN offline, with a connectivity file | `PROVIDER_UNREACHABLE` (failed RuntimeResult, `RUNTIME_FAILURE`, `retryable=true`); no implicit local fallback; no commit | Scenario B |
 | Local compute node while WAN offline | continues; loopback/private endpoints are never WAN-gated | Scenario C (`tests/compute_node/test_node_without_wan.py`) |
 | Repeated disconnect/reconnect | retried `intent_id` replays the original outcome (no new work request, approval or CAS); reused id with a different request → `INTENT_ID_REUSED` | Scenario D |
 | Job reaches waiting approval while nobody is connected | stays waiting; no auto-approval or auto-commit | Scenarios A, D |
 | Artifact completed while client offline | reconnect returns the original receipt id, content hash, manifest hash and completion time; nothing is regenerated | Scenario E |
-| Push / WAN unavailable | notification stays `PENDING` locally and is retried by `flush()`; `NOTIFICATION_DELIVERY_STATUS` is separate from `JOB_STATUS` | `test_notification_delivery_failure_is_not_job_failure` |
+| Push / WAN unavailable (tested contract; no push sender exists) | notification stays `PENDING` locally and is retried by `flush()`; `NOTIFICATION_DELIVERY_STATUS` is separate from `JOB_STATUS` | `test_notification_delivery_failure_is_not_job_failure` |
 
 ## Components
 
@@ -47,8 +47,8 @@ change project truth, never cancel jobs and are never semantic/audit events.
 
 ## Connectivity Closure V1
 
-The background probe, the provider connectivity requirement (enforced in the default product-loop wiring
-when configured), durable notification delivery and the connectivity data lifecycle are described in
+The background probe, the provider connectivity requirement (for the Product Loop only,
+when configured), the contract for durable notification delivery (not in use) and the connectivity data lifecycle are described in
 `docs/remote/CONNECTIVITY_CLOSURE_V1.md`. Probe targets must now be literal IPs: a PUBLIC WAN probe and
 a PRIVATE_OVERLAY overlay probe. Loopback and link-local targets are refused (`CONNECTIVITY_CONFIG_INVALID`).
 

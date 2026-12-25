@@ -119,13 +119,14 @@ def test_worker_applies_every_limit_before_it_reads_stdin(monkeypatch: pytest.Mo
     monkeypatch.setattr(resource, "setrlimit", recorder.setrlimit)  # never limit the test process itself
     monkeypatch.setattr(resource, "getrlimit", recorder.getrlimit)
     monkeypatch.setattr(_launcher(), "lock_privileges", lambda: recorder.events.append("no_new_privs") or True)
+    monkeypatch.setattr(_launcher().linux_boundary, "enter", lambda: recorder.events.append("closed in") or True)  # nor close it in
     monkeypatch.setattr(sys, "stdin", _Stream(recorder))
     out = io.BytesIO()
     monkeypatch.setattr(sys, "stdout", _Stream(out))
     assert _pdf_worker.main([_token(memory_bytes=300 * MIB, cpu_seconds=7, max_open_files=24)]) == 0
     kinds = [resource.RLIMIT_AS, resource.RLIMIT_CPU, resource.RLIMIT_FSIZE, resource.RLIMIT_NOFILE,
              resource.RLIMIT_CORE, resource.RLIMIT_NPROC]
-    assert recorder.events == [f"setrlimit:{kind}" for kind in kinds] + ["no_new_privs", "stdin"]
+    assert recorder.events == [f"setrlimit:{kind}" for kind in kinds] + ["no_new_privs", "closed in", "stdin"]
     assert recorder.table[resource.RLIMIT_AS] == (300 * MIB, 300 * MIB)
     assert recorder.table[resource.RLIMIT_CPU] == (7, 8) and recorder.table[resource.RLIMIT_NPROC] == (0, 0)
     assert json.loads(out.getvalue()) == {"code": "PDF_UNREADABLE", "ok": False}
@@ -370,6 +371,7 @@ FORK = "\n".join([
 
 
 @unprivileged
+@pytest.mark.usefixtures("limits_only")
 def test_engine_cannot_create_descendants_by_default(tmp_path: Path) -> None:
     marks, adapter = _engine(tmp_path, FORK)
     _recognize(tmp_path, adapter)
@@ -378,6 +380,7 @@ def test_engine_cannot_create_descendants_by_default(tmp_path: Path) -> None:
 
 
 @unprivileged
+@pytest.mark.usefixtures("limits_only")
 def test_setsid_escape_cannot_be_attempted(tmp_path: Path) -> None:
     """The group kill would not reach a descendant that left the original group; RLIMIT_NPROC = 0 (now
     mandatory) means no such descendant can exist: the fork that would create it is refused."""

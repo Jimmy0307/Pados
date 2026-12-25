@@ -3,7 +3,8 @@
 
 The bounded runner hands over all input at once and collects the output at the end, but an MCP server needs a
 conversation. So this small PADOS program is what the runner contains: it starts the server as its child, talks to it,
-and writes one JSON document. Parent, server and everything the server starts lie in the same container and end with it.
+and writes one JSON document. Parent, server and everything the server starts lie in the same container and end with it,
+also when PADOS itself is killed (Windows: the job object; Linux: ``pados.execution.tree_end``).
 
 Started by its file path in isolated mode, so neither the current folder nor ``PYTHONPATH`` chooses the code; the line
 below finds the PADOS this file belongs to.
@@ -21,6 +22,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from pados.capability_loop.mcp_stdio import McpError, StdioMcpClient  # noqa: E402
+from pados.execution.tree_end import tree_ends_with  # noqa: E402
 from pados.mcp_gateway.session import Clock, converse  # noqa: E402
 
 MAX_REQUEST_BYTES = 1024 * 1024
@@ -60,6 +62,8 @@ def run(work: dict[str, Any]) -> dict[str, Any]:
 def main(perform: Callable[[dict[str, Any]], dict[str, Any]] = run) -> int:
     try:
         work = json.loads(sys.stdin.buffer.read(MAX_REQUEST_BYTES))
+        if not tree_ends_with(int(work["parent"])):
+            raise McpError("MCP_ISOLATION_UNAVAILABLE")
         limit(int(work["cpu_seconds"]))
         document = {"ok": True, **perform(work)}
     except McpError as exc:

@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from pados.install import control_token, desktop, desktop_data, home_marker
+from pados.install import address_notice, control_token, desktop, desktop_data, desktop_texts, home_marker
 from pados.install.desktop import DesktopError, Program
 from pados.install.desktop_page import ProgressPage
 from pados.install.envfile import read_config
@@ -113,6 +113,93 @@ def test_several_that_start_at_once_can_meet_at_a_port_more_than_once(program: F
     ANSWERS["up"] = [DesktopError("PORT_IN_USE")]
     with pytest.raises(DesktopError, match="START_FAILED"):
         _go(program)
+
+
+def test_only_the_origins_of_the_old_port_are_changed(program: FakeProgram) -> None:
+    home = _installed(program, "a", "a")
+    listed = "https://pados.example,http://127.0.0.1:8088,http://localhost:8088,http://localhost:5173"
+    config_file(home).write_text(f"PADOS_API_PORT=8088\nPADOS_IDENTITY_ALLOWED_ORIGINS={listed}\n", encoding="utf-8")
+    ANSWERS["up"] = [DesktopError("PORT_IN_USE"), DesktopError("PORT_IN_USE"), UP]  # the second change begins at the first new port
+    _go(program)
+    values = read_config(config_file(home))
+    port = values["PADOS_API_PORT"]
+    assert values["PADOS_IDENTITY_ALLOWED_ORIGINS"] == \
+        f"https://pados.example,http://127.0.0.1:{port},http://localhost:{port},http://localhost:5173"
+    assert desktop._moved_origins("https://pados.example", 8088, 5) == "https://pados.example"
+
+
+@pytest.mark.parametrize("name", ["PADOS_API_PORT", "PADOS_REMOTE_CONFIG"])
+def test_a_port_from_the_environment_is_not_changed_in_the_settings(program: FakeProgram, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    home = _installed(program, "a", "a")
+    monkeypatch.setenv(name, "8088")
+    ANSWERS["up"] = [DesktopError("PORT_IN_USE")]
+    with pytest.raises(DesktopError, match="PORT_IN_USE"):
+        _go(program)
+    assert [call[0] for call in CALLS] == ["up"] and read_config(config_file(home))["PADOS_API_PORT"] == "8088"
+    assert address_notice.read(home) is None
+
+
+@pytest.mark.parametrize("text", ['{"schema": "%s", "from": 1e999, "to": 1, "at": "", "shown": false}' % address_notice.SCHEMA, "[" * 200_000], ids=["number", "depth"])
+def test_a_damaged_record_of_a_change_is_no_record(tmp_path: Path, text: str) -> None:
+    (tmp_path / "state").mkdir()
+    (tmp_path / "state" / address_notice.RECORD).write_text(text, encoding="utf-8")
+    assert address_notice.read(tmp_path) is None
+
+
+def _opened(program: FakeProgram, monkeypatch: pytest.MonkeyPatch, look: bool) -> dict[str, Any]:
+    """Opens PADOS; the last state that the page gave to a browser that ``look``s, and that is asked for by hand otherwise."""
+    seen: dict[str, Any] = {}
+
+    class Page(ProgressPage):
+        def finish(self, *values: Any) -> None:
+            super().finish(*values)
+            seen.update(json.loads(_get(self.address + "/state")[1]) if look else self._read())
+
+    monkeypatch.setattr(desktop, "ProgressPage", Page)
+    monkeypatch.setattr("pados.install.desktop_page._WAIT_FOR_BROWSER", 0.1)
+    monkeypatch.setattr("pados.install.desktop_page._AFTER_DELIVERY", 0.0)
+    monkeypatch.setattr(desktop.webbrowser, "open", lambda _: True)
+    assert desktop.cmd_open(program, argparse.Namespace(yes=False, json=False, no_browser=False))["status"] == "RUNNING"
+    return seen
+
+
+def test_a_new_port_is_said_until_a_browser_showed_it(program: FakeProgram, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = _installed(program, "a", "a")
+    monkeypatch.setattr(desktop.local_postgres, "free_port", lambda preferred=0: 50001)
+    moved = {"endpoint": "http://127.0.0.1:50001"}
+    ANSWERS["up"] = [DesktopError("PORT_IN_USE"), moved]
+    desktop.cmd_start(program, argparse.Namespace())  # at sign-in nobody looks
+    assert _opened(program, monkeypatch, look=False)["moved"] == {"from": 8088, "to": 50001}
+    assert _opened(program, monkeypatch, look=True)["moved"] == {"from": 8088, "to": 50001}
+    assert _opened(program, monkeypatch, look=True)["moved"] is None
+    assert (address_notice.read(home) or {})["shown"] is True
+
+
+def test_changes_that_nobody_read_are_one(tmp_path: Path) -> None:
+    ensure_layout(tmp_path)
+    address_notice.remember(tmp_path, 8088, 5001)
+    address_notice.remember(tmp_path, 5001, 5002)
+    assert address_notice.unread(tmp_path, 5002) == {"from": 8088, "to": 5002} and address_notice.unread(tmp_path, 9) is None
+    address_notice.was_shown(tmp_path)
+    address_notice.remember(tmp_path, 5002, 5003)
+    assert address_notice.unread(tmp_path, 5003) == {"from": 5002, "to": 5003}
+    address_notice.remember(tmp_path, 5003, 5002)  # back at the address that the person knows
+    assert address_notice.read(tmp_path) is None
+
+
+def test_the_status_window_names_the_old_port(monkeypatch: pytest.MonkeyPatch) -> None:
+    shown: list[str] = []
+    monkeypatch.setattr(desktop_texts, "_box", lambda text, flags: shown.append(text) or 0)
+    desktop_texts.show({"status": "RUNNING", "port_changed": {"from": 8088, "to": 50001, "at": "x"}})
+    desktop_texts.show({"status": "RUNNING"})
+    assert "8088" in shown[0] and "50001" in shown[0] and "8088" not in shown[1]
+
+
+def test_an_update_that_was_not_tried_is_used_at_another_port(program: FakeProgram) -> None:
+    home = _installed(program, "a", "b")
+    ANSWERS.update(update=[{"status": "UPDATED", "trial": "NOT_TRIED_PORT_IN_USE"}], up=[DesktopError("PORT_IN_USE"), UP])
+    assert _go(program) == (ADDRESS, None)
+    assert read_config(config_file(home))["PADOS_API_PORT"] != "8088"
 
 
 def test_a_new_version_is_put_to_use_and_asks_before_a_migration(program: FakeProgram) -> None:

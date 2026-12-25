@@ -6,6 +6,11 @@ This status means the generic path is proven end to end against deterministic lo
 real model has run on the second runtime. Physical acceptance is a separate layer (see the last section) and is
 **not** claimed here.
 
+> **2026-12-25:** this page describes its own work of November 2026. Since then llama.cpp is started by PADOS (`pados runtime`), and on
+> 2026-12-24 a 0.5B model on it was measured, registered and answered a governed call on Windows
+> ([EXCLUSIVE_INFERENCE_MODE.md](../local-intelligence/EXCLUSIVE_INFERENCE_MODE.md)); its authorization was a test fixture. The acceptance in the
+> last section was not run.
+
 Code: `src/pados/compute_node/backends.py` (`LlamaCppServerBackend`, kind `llama_cpp_native`),
 `src/pados/compute_node/artifact_identity.py` (PADOS-derived artifact digest),
 `src/pados/local_intelligence/runtimes.py` (`LlamaCppServerRuntimeProbe`). Tests:

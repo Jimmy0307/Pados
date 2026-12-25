@@ -1,5 +1,7 @@
 # PADOS vNext Gap Analysis
 
+> **Historical:** a proposal of July 2026, kept as it was. The present: `ARCHITECTURE.md`.
+
 Status: `PROPOSED`. This is a logical comparison; it makes no claim that a migration is ready.
 
 | Target concern | P6.x evidence | Assessment | Required architectural action |

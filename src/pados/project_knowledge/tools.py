@@ -63,6 +63,7 @@ class PageText:
 
     page: int
     text: str
+    fonts_missing: bool = False  # it gave no text and names a font that is neither in the file nor among those that the reader can use
 
 
 class OcrReader(Protocol):

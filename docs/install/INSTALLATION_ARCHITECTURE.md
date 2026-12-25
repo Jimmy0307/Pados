@@ -51,7 +51,7 @@ Options evaluated:
    `pip install --no-index --require-hashes --no-deps` from them, re-checks every downloaded file against the list
    (`WHEEL_NOT_LISTED`, `WHEEL_HASH_MISMATCH`, `WHEEL_MISSING` fail the build), runs `pip check` (the list must be
    dependency-complete), and checks every version against `requirements.lock` (plus
-   `packages/scripts/runtime-extra.lock` for one runtime pin the lock lacks); a stale list fails with
+   `packages/scripts/runtime-extra.lock` for a runtime pin that the lock lacks, none at present); a stale list fails with
    `HASHED_LOCK_STALE`.
    PADOS Core is shipped as source under `runtime/app/src` and put on `sys.path` by a relative `.pth` file, which
    keeps the existing `WORKTREE_IMPORT_PATH_MISMATCH` guard in `migrations/env.py` true. The build writes
