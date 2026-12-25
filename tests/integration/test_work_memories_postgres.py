@@ -21,10 +21,11 @@ from pados.memory.related import NOTHING, Related, lending, related_to
 from pados.memory.retrieval import RetrievalRequest, retrieve_with_budget, search_memory
 from pados.memory.task_query import fitting_memory_ids
 from pados.memory_desk.indexer import MemoryIndexer
-from pados.memory_desk.meaning import _related, ask, unread_projects
+from pados.memory_desk.meaning import MAX_FAILED_BATCHES, _related, ask, index_some, read_some, unread_projects
 from pados.memory_desk.work import WorkMemories
 from pados.product_loop.state import P6_19BStateGateway
-from pados.project_knowledge.tools import ToolError
+from pados.project_knowledge.indexing import BATCH
+from pados.project_knowledge.tools import TEXT_REFUSED, ToolError
 from pados.work_management import text_search
 from tests.integration.test_memory_desk_postgres import Related as Model
 from tests.integration.test_memory_search_postgres import remember
@@ -215,6 +216,38 @@ def test_one_text_the_model_cannot_read_does_not_hide_the_older_ones(session: Se
     read = session.execute(text("SELECT count(*) FROM memory_text_embeddings e JOIN memory_records m ON m.id = e.memory_id "
                                 "WHERE m.project_id = CAST(:p AS uuid)"), {"p": project}).scalar_one()
     assert read == len(older) and project in unread_projects(session, model.model)
+
+
+def test_many_refused_texts_do_not_hide_the_older_ones(session: Session, project: str, scope: Scope) -> None:
+    """More of them than one batch, and newer than all others: the reader and the button go on to the older ones."""
+    class Refusing(Model):
+        def embed(self, texts: Any) -> list[tuple[float, ...]]:
+            if any("poison" in item for item in texts):
+                raise ToolError(TEXT_REFUSED)
+            return super().embed(texts)
+
+    older = [remember(session, project, f"Nightly backup {number}", "Runs.") for number in range(3)]
+    newer = [remember(session, project, f"poison {number}", "Runs.") for number in range(2 * BATCH + 6)]
+    session.execute(text("UPDATE memory_records SET created_at = created_at - interval '1 day' WHERE id = ANY(CAST(:i AS uuid[]))"), {"i": older})
+    assert index_some(scope, project, Refusing())["indexed"] == len(older)
+    session.execute(text("DELETE FROM memory_text_embeddings WHERE memory_id = ANY(CAST(:i AS uuid[]))"), {"i": older})
+    assert MemoryIndexer(scope, Refusing()).look_once() == TEXT_REFUSED
+    assert index_some(scope, project, Refusing()) == {"mode": "HYBRID", "reason": TEXT_REFUSED, "indexed": len(older),
+                                                      "total": len(older) + len(newer)}
+
+
+def test_a_model_that_reads_nothing_is_not_asked_for_every_memory(session: Session, project: str, scope: Scope) -> None:
+    asked: list[int] = []
+
+    class Broken(Model):
+        def embed(self, texts: Any) -> list[tuple[float, ...]]:
+            asked.append(len(texts))
+            raise ToolError("LOCAL_MODEL_FAILED")
+
+    for number in range(5 * BATCH):
+        remember(session, project, f"Nightly backup {number}", "Runs.")
+    assert read_some(scope, project, Broken()) == (0, "LOCAL_MODEL_FAILED")
+    assert asked.count(BATCH) == MAX_FAILED_BATCHES < 5
 
 
 def test_nothing_is_hashed_while_nothing_changes(session: Session, project: str, scope: Scope) -> None:
