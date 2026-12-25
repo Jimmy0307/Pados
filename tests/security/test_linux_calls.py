@@ -2,12 +2,14 @@
 """Every system call of Linux has been looked at: a reader is refused it, or it is on the list below with the reason.
 
 ``KNOWN`` is a copy of the tables of Linux 7.4 (``syscall_64.tbl`` and ``syscall.tbl``), so that this works on every computer.
-Where the headers of a kernel are installed, they are compared too: a call that they add fails the test until somebody decided."""
+Where the headers of a kernel are installed, they are compared too. A difference within the range of the tables fails. A newer call
+only warns: the filter already answers that it does not exist, and an update of the computer should not stop the work of others."""
 from __future__ import annotations
 
 import platform
 import re
 import sys
+import warnings
 from pathlib import Path
 
 import pytest
@@ -125,11 +127,48 @@ def test_a_call_that_nobody_looked_at_is_found() -> None:
     assert _undecided({"read", "socket", "a_new_call"}) == {"a_new_call"}
 
 
+def _compare(header: str, machine: str) -> tuple[list[str], list[str]]:
+    """What a header says otherwise than ``KNOWN``, and the calls that are newer than it."""
+    known, column = _known(), {"x86_64": 0, "aarch64": 1}[machine]
+    wrong, newer = [], []
+    for name, digits in re.findall(r"^#define __NR_(\w+)\s+(\d+)$", header, re.MULTILINE):
+        if name not in known and int(digits) >= _NEWER:
+            newer.append(f"{name} {digits}")
+        elif name not in known or known[name][column] != int(digits):
+            wrong.append(f"{name} {digits}")
+    return wrong, newer
+
+
+def _look_at(header: str, machine: str) -> None:
+    wrong, newer = _compare(header, machine)
+    assert wrong == [], "these are within the range of the table and it does not have them so"
+    if newer:
+        warnings.warn(f"Linux has newer calls. A reader is answered that they do not exist, until somebody decides: {', '.join(newer)}", stacklevel=2)
+
+
+def _header(*calls: tuple[str, int]) -> str:
+    return "".join(f"#define __NR_{name} {number}\n" for name, number in calls)
+
+
+@pytest.mark.parametrize("machine", ["x86_64", "aarch64"])
+def test_a_newer_call_in_a_header_is_told_and_is_no_failure(machine: str) -> None:
+    with pytest.warns(UserWarning, match=f"a_new_call {_NEWER}, another_call {_NEWER + 7}$"):
+        _look_at(_header(("openat2", 437), ("a_new_call", _NEWER), ("another_call", _NEWER + 7)), machine)
+
+
+@pytest.mark.parametrize("call", [("a_new_call", _NEWER - 1), ("openat2", 436), ("openat2", _NEWER)])
+def test_a_header_that_differs_within_the_table_fails(call: tuple[str, int]) -> None:
+    with pytest.raises(AssertionError, match=f"{call[0]} {call[1]}"):
+        _look_at(_header(("close_range", 436), call), "x86_64")
+
+
+def test_a_header_that_agrees_says_nothing() -> None:
+    assert _compare(_header(("read", 0), ("openat2", 437)), "x86_64") == ([], [])
+    assert _compare(_header(("read", 63), ("openat2", 437)), "aarch64") == ([], [])
+
+
 @pytest.mark.skipif(not sys.platform.startswith("linux") or not HEADERS, reason="the headers of the kernel (linux-libc-dev) are not installed")
-def test_the_headers_of_this_computer_have_no_other_call() -> None:
-    found = {name: int(number) for name, number in re.findall(r"^#define __NR_(\w+) (\d+)$", HEADERS[0].read_text("ascii"), re.MULTILINE)}
-    assert len(found) > 250
-    assert _undecided(set(found)) == set(), "decide: refuse them in linux_boundary._CALLS, or add them to ALLOWED with a reason"
-    column = {"x86_64": 0, "aarch64": 1}[platform.machine()]
-    known = _known()
-    assert {name for name, number in found.items() if known[name][column] != number} == set()
+def test_the_headers_of_this_computer_agree_with_the_table() -> None:
+    header = HEADERS[0].read_text("ascii")
+    assert header.count("#define __NR_") > 250
+    _look_at(header, platform.machine())

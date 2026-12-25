@@ -366,6 +366,7 @@ Compared with the code of the line that is not merged into `main` yet. Tests are
 
 | ID | What is open | What would close it |
 |---|---|---|
+| PDF-MIXED-SCAN | An option, not built. In a PDF where some pages have a text layer and others are scans, the scanned pages are named as pages without text, but OCR does not read them. OCR runs only when no page has a text layer. | OCR for just the pages without text (the reader already takes a list of pages), with the mark for recognized text on those pages only. A rule for a computer without OCR: the import must go on as today and say that these pages were not read. The limits of 200 pages and 30 minutes must count these pages only and must not lose the pages that have text. Pages that are really empty then cost time too. A way to read documents again that were imported before, without moving their quotations. Tests with a real Tesseract on Windows and Linux |
 | MACOS-ORPHAN | On macOS workers do not end with a killed PADOS (`end_with_parent` does nothing there). | A Mac to build and test it on |
 | MAKER-CANCEL | The maker of the Product Loop has no cancel callback: a running one ends by itself or by its limit of time. | Decide about the Product Loop first (C-11) |
 | JOIN-CODE | An unused join code ends after one hour. A used one ends only by `pados node rotate`. | An owner decision, if that is not enough |
