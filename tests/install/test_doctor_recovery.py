@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from pados.config import Settings
-from pados.install import doctor_recovery, update_safety
+from pados.install import backup_targets, doctor_recovery, local_postgres, update_safety
 from pados.install.backup_errors import BackupError
 
 
@@ -60,9 +60,40 @@ def test_a_killed_restore_leaves_named_databases_and_readable_data(home: Path, m
     script = Path(tempfile.gettempdir()) / "pados-restore-x1" / "restore.sql"
     script.parent.mkdir()
     script.write_text("-- data", encoding="utf-8")
+    backup_targets.mark_scratch(script.parent)
     item = doctor_recovery.check_interrupted_restore(_settings(home), reachable=True)
     assert item["code"] == "RESTORE_INTERRUPTED" and item["details"]["databases"] == ["pados_new"]
     assert item["details"]["temporary"][0]["path"] == str(script.parent) and script.exists()
+
+
+def test_only_what_a_restore_marked_is_named_for_deletion(home: Path) -> None:
+    temporary = Path(tempfile.gettempdir())
+    for name in ("pados-restore-ours", "pados-restore-research", "pados-restore-early", "pados-restore-empty"):
+        (temporary / name).mkdir()
+    backup_targets.mark_scratch(temporary / "pados-restore-ours")
+    (temporary / "pados-restore-research" / "paper.txt").write_text("mine", encoding="utf-8")
+    (temporary / "pados-restore-early" / "restore.sql").write_text("-- data", encoding="utf-8")
+    (temporary / "pados-restore-notes.txt").write_text("mine", encoding="utf-8")
+    item = doctor_recovery.check_interrupted_restore(_settings(home), reachable=True)
+    assert item["code"] == "RESTORE_INTERRUPTED" and "delete the listed" in item["action"]
+    assert [row["path"] for row in item["details"]["temporary"]] == [str(temporary / "pados-restore-ours")]
+    named = doctor_recovery.check_unproven_restores()[0]
+    assert (named["status"], named["code"]) == ("WARNING", "RESTORE_LEFTOVERS_NAMED")
+    assert named["details"]["folders"] == [str(temporary / f"pados-restore-{name}") for name in ("early", "research")]
+    assert "look into" in named["action"] and "delete the listed" not in named["action"]
+    shutil.rmtree(temporary / "pados-restore-early")
+    assert doctor_recovery.check_unproven_restores()[0]["status"] == "PASS"  # nothing in it looks like a script of a restore
+    shutil.rmtree(temporary / "pados-restore-research")
+    assert doctor_recovery.check_unproven_restores() == []
+
+
+def test_a_folder_of_a_database_setup_without_its_mark_is_named(home: Path) -> None:
+    assert doctor_recovery.check_unproven_clusters(home) == []
+    folder = home / "data" / "postgres" / "new-deadbeef"
+    folder.mkdir(parents=True)
+    assert doctor_recovery.check_unproven_clusters(home)[0]["details"]["folders"] == [str(folder)]
+    local_postgres.mark_staging(folder)
+    assert doctor_recovery.check_unproven_clusters(home) == []
 
 
 def test_copies_of_an_undo_that_nobody_can_prove_are_named_only(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -73,7 +104,19 @@ def test_copies_of_an_undo_that_nobody_can_prove_are_named_only(home: Path, monk
     item = doctor_recovery.check_undo_copies(home, settings, reachable=True)
     assert (item["status"], item["code"]) == ("PASS", "UNDO_COPIES_NAMED") and item["details"]["folders"] == [str(mine)]
     assert item["details"]["databases"] == [f"{settings.operational_database_name}_undo20261227010000"] and mine.is_dir()
-    assert doctor_recovery.check_undo_copies(home, settings, reachable=False)["code"] == "NO_UNDO_COPIES"
+
+    def down(_settings: Settings) -> set[str]:
+        raise BackupError("DATABASE_NOT_READABLE")
+
+    monkeypatch.setattr(update_safety, "_names", down)
+    for reachable in (False, True):  # the folders are there whether the database answers or not
+        item = doctor_recovery.check_undo_copies(home, settings, reachable=reachable)
+        assert item["code"] == "UNDO_COPIES_NAMED" and item["details"]["folders"] == [str(mine)]
+        assert item["details"]["databases"] is None and "could not be asked" in item["summary"]
+    mine.rmdir()
+    for reachable in (False, True):
+        item = doctor_recovery.check_undo_copies(home, settings, reachable=reachable)
+        assert (item["status"], item["code"]) == ("WARNING", "NOT_ASSESSED")
 
 
 def test_a_killed_backup_and_a_database_that_is_down(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
