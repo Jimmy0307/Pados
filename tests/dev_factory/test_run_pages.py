@@ -88,7 +88,8 @@ def test_invisible_text_is_shown_and_reaches_the_worker_unchanged(root: Path, re
     assert agents.prompts("task") == [objective]
 
 
-def test_a_change_that_holds_a_key_is_withheld(root: Path, repository: Path) -> None:
+def test_a_change_that_holds_a_key_is_withheld(root: Path, repository: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("pados.dev_factory.runner.refuse_held_keys", lambda _before, _changed: None)  # a run of an earlier version
     key = "AKIA" + "ABCDEFGHIJKLMNOP"
     (repository / "a.py").write_bytes(f"A = '{key}'\n".encode())  # already in the repository; the change removes it
     git(repository, "commit", "--quiet", "-am", "old")

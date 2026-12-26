@@ -63,6 +63,16 @@ class _Rejected(Exception):
         self.problem, self.change = problem, change
 
 
+def refuse_held_keys(before: Shelf, changed: Sequence[str]) -> None:
+    """A change of a file that held a credential shows it in its removed lines, and those go to the reviewer and back to the
+    worker. So such a change is made by a person, not here."""
+    held = [path for path in changed if (old := before.content(path)) and secret_shaped([old])]
+    if held:
+        raise _Rejected("These files already hold text shaped like a credential, so neither they nor a change of them is sent to an "
+                        f"agent: {', '.join(held[:20])}. Take the credential out of the repository yourself, make it invalid where it "
+                        "was issued, and start a new plan from that commit; or leave these files out of the task.")
+
+
 def chosen_skills(plan: Plan, settings: Settings) -> list[dict[str, str]]:
     """The texts the plan names, each still enabled for its project with exactly this digest."""
     if not plan.skills:
@@ -229,7 +239,7 @@ class Factory:
 
     def _produce(self, plan: Plan, task: Task, repository: Repository, sandbox: CheckSandbox, base: str, name: str) -> str:
         """The id of a tree that passed its checks and an independent review; ``_Rejected`` otherwise."""
-        shelf = Shelf(repository, base)
+        shelf = Shelf(repository, base, withheld=self._withheld(task))
         edits = self._propose(plan, task, shelf)
         try:
             changes = applied(shelf, edits)
@@ -245,6 +255,7 @@ class Factory:
             raise _Rejected("The change has no effect.")
         if stray := outside(changed, task.paths):
             raise _Rejected("Files outside the allowed paths were changed: " + ", ".join(stray[:20]))
+        refuse_held_keys(shelf, changed)
         if secret_shaped([content for content in changes.values() if content]):
             raise _Rejected("The change contains text shaped like a credential.")
         if len(diff) > MAX_DIFF_CHARS:
@@ -253,6 +264,10 @@ class Factory:
         self._check(plan, task, repository, sandbox, tree, name, diff)
         self._review(plan, task, repository, tree, diff, name)
         return tree
+
+    def _withheld(self, task: Task) -> Callable[[str], None]:
+        """The person sees which files an agent asked for and did not get."""
+        return lambda path: self.journal.event("FILE_WITHHELD", task_id=task.task_id, detail=path)
 
     def _propose(self, plan: Plan, task: Task, shelf: Shelf) -> tuple[conversation.Edit, ...]:
         tasks = self.journal.state()["tasks"]
@@ -319,7 +334,7 @@ class Factory:
 
         reviewer = reviewer_of(task)
         with self._exported(repository, tree, plain) as export:
-            shelf, review, failure = Shelf(repository, tree, export), None, None
+            shelf, review, failure = Shelf(repository, tree, export, self._withheld(task)), None, None
             for left in reversed(range(MAX_ROUNDS)):
                 answer = self._call(plan, reviewer, review_prompt(task, shelf, diff, last_round=left == 0))
                 review, failure = parse(Review, answer.answer) if answer.ok else None, answer.failure
@@ -420,7 +435,9 @@ class Factory:
                 with self._checking(plan, repository) as sandbox:
                     self._check(plan, task, repository, sandbox, tree, f"{task.task_id}-accepted", None)
                 self._inspect_agents(plan)
-                diff = repository.diff(repository.tree_of(state["checkpoint"]), tree)
+                newest = repository.tree_of(state["checkpoint"])
+                refuse_held_keys(Shelf(repository, newest), repository.changed(newest, tree))
+                diff = repository.diff(newest, tree)
                 self._review(plan, task, repository, tree, diff, f"{task.task_id}-accepted")
             except _Rejected as exc:
                 problem = f"The accepted change does not hold on the newer branch: {exc.problem[:1000]}\nDo it again?"
