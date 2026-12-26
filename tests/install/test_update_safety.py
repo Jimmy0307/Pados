@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -188,7 +189,7 @@ def test_a_database_of_a_person_with_such_a_name_is_never_dropped(old: Settings)
     assert not (home / update_safety.UNDO).exists()
 
 
-def test_the_record_is_written_before_the_first_copy_and_only_for_free_names(old: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_number_is_written_before_the_first_copy_and_every_copy_carries_it(old: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
     home = Path(os.environ["PADOS_HOME"])
     saved = Path(update_safety.save(old, home, "1")["path"])
     monkeypatch.setattr(update_safety, "_stamp", lambda: "20261227020000")
@@ -198,26 +199,153 @@ def test_the_record_is_written_before_the_first_copy_and_only_for_free_names(old
         update_safety.undo(old, home, saved)
     update_safety.recover(old, home, None)
     assert taken in update_safety._names(old) and not (home / update_safety.UNDO).exists()
-    seen: list[list[str]] = []
+    seen: list[str] = []
 
     def stops(*_: object, **__: object) -> None:
-        seen.append(json.loads((home / update_safety.UNDO).read_text(encoding="utf-8"))["databases"])
+        numbers = json.loads((home / update_safety.UNDO).read_text(encoding="utf-8"))["undos"]
+        marks = backup_targets.commented(old, f"{update_safety._COPY_OF}%")
+        seen.extend(name for name, comment in marks.items() if comment == f"{update_safety._COPY_OF}{numbers[0]}" and name.startswith(old.db_name))
+        assert len(numbers) == 1
         raise BackupError("STOPPED")
 
     backup_targets.query(old, "postgres", f'DROP DATABASE "{taken}"')
-    monkeypatch.setattr(backup_targets, "new_targets", stops)
+    monkeypatch.setattr(update_safety, "_exchange", stops)
     with pytest.raises(BackupError, match="STOPPED"):
         update_safety.undo(old, home, saved)
-    assert seen == [sorted(f"{lane.database}_undo20261227020000" for lane in database.managed_lanes(old))]
+    assert sorted(seen) == sorted(f"{lane.database}_undo20261227020000" for lane in database.managed_lanes(old))
+    assert update_safety.undo_copies(old, home)["databases"] == []  # provable ones are not a riddle for the person
+    update_safety.recover(old, home, None)
+    assert _copies(old) == [] and not (home / update_safety.UNDO).exists()
+
+
+def test_a_copy_that_was_put_to_use_is_not_dropped_when_it_is_set_aside(old: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ended after the exchange and before the end of the undo: the databases in use still carry its number."""
+    home = Path(os.environ["PADOS_HOME"])
+    saved = Path(update_safety.save(old, home, "1")["path"])
+
+    def ended(*_: object) -> None:
+        raise SystemExit(9)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(update_safety, "_unmark", ended)
+        with pytest.raises(SystemExit):
+            update_safety.undo(old, home, saved)
+    backup_targets.query(old, old.operational_database_name, "UPDATE projects SET name = 'Work after it'")
+    monkeypatch.setattr(update_safety, "_unmark", lambda _settings: None)
+    kept = update_safety.undo(old, home, saved)["kept_aside"]
+    assert update_safety.recover(old, home, None) == {"status": "NOTHING_TO_RECOVER"}
+    assert _names(old, kept["operational"]) == ["Work after it"] and _names(old) == [KNOWN]
 
 
 def test_a_damaged_record_drops_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ensure_layout(tmp_path)
     monkeypatch.setattr(backup_targets, "query", lambda *_, **__: pytest.fail("nothing may be asked or dropped"))
-    for text in ("{", "[]", '{"schema": "x"}', json.dumps({"schema": update_safety.UNDO_SCHEMA, "databases": ["pados"], "folders": ["../data"]})):
+    for text in ("{", "[]", '{"schema": "x"}', json.dumps({"schema": update_safety.UNDO_SCHEMA, "undos": ["../data"]}),
+                 json.dumps({"schema": "pados.install.undo.v1", "databases": ["pados_undo20261227010000"], "folders": ["undo-20261227010000"]})):
         (tmp_path / update_safety.UNDO).write_text(text, encoding="utf-8")
         update_safety._drop_leftovers(Settings(_env_file=None), tmp_path)
         assert (tmp_path / update_safety.UNDO).exists()
+
+
+def _copies(settings: Settings) -> list[str]:
+    return sorted(name for name in update_safety._names(settings) if name.startswith(settings.db_name) and "_undo" in name)
+
+
+def test_a_folder_that_was_there_before_is_never_taken_for_the_one_of_an_undo(old: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    home = Path(os.environ["PADOS_HOME"])
+    saved = Path(update_safety.save(old, home, "1")["path"])
+    monkeypatch.setattr(update_safety, "_stamp", lambda: "20261227030000")
+    mine = home / "cache" / "undo-20261227030000" / "only-copy.txt"
+    mine.parent.mkdir(parents=True)
+    mine.write_text("mine", encoding="utf-8")
+    try:
+        with pytest.raises(BackupError, match="RESTORE_DIRECTORY_EXISTS"):
+            update_safety.undo(old, home, saved)
+        update_safety.recover(old, home, None)
+        assert mine.read_text(encoding="utf-8") == "mine" and _copies(old) == []
+    finally:
+        shutil.rmtree(mine.parent, ignore_errors=True)
+
+
+def test_two_installations_on_one_server_never_drop_the_copies_of_each_other(old: Settings, tmp_path: Path,
+                                                                             monkeypatch: pytest.MonkeyPatch) -> None:
+    """Both take an update back in the same second, and both saw the names free before either one made its databases."""
+    home, other = Path(os.environ["PADOS_HOME"]), tmp_path / "other"
+    ensure_layout(other)
+    saved = Path(update_safety.save(old, home, "1")["path"])
+    monkeypatch.setattr(update_safety, "_stamp", lambda: "20261227040000")
+
+    def stops(*_: object, **__: object) -> None:
+        raise BackupError("STOPPED")
+
+    with monkeypatch.context() as patched:  # the first one has made everything and is ended before it renames
+        patched.setattr(update_safety, "_exchange", stops)
+        with pytest.raises(BackupError, match="STOPPED"):
+            update_safety.undo(old, home, saved)
+    first = _copies(old)
+    assert len(first) == 3
+    with monkeypatch.context() as patched:
+        patched.setattr(update_safety, "_names", lambda _settings: set())
+        patched.setattr(backup_targets, "present_names", lambda _settings: set(), raising=False)
+        with pytest.raises(BackupError, match="RESTORE_DATABASE"):
+            update_safety.undo(old, other, saved)
+    assert update_safety.recover(old, other, None) == {"status": "NOTHING_TO_RECOVER"}
+    assert _copies(old) == first
+    update_safety.recover(old, home, None)  # and the one that made them takes them away
+    assert _copies(old) == []
+
+
+def test_a_record_of_names_alone_permits_nothing(old: Settings) -> None:
+    """The first form of the record named what an undo meant to make, also when somebody else had made it."""
+    home = Path(os.environ["PADOS_HOME"])
+    name = f"{old.operational_database_name}_undo20261227050000"
+    backup_targets.query(old, "postgres", f'CREATE DATABASE "{name}"')
+    folder = home / "cache" / "undo-20261227050000"
+    folder.mkdir(parents=True)
+    record = {"schema": "pados.install.undo.v1", "databases": [name], "folders": [folder.name]}
+    (home / update_safety.UNDO).write_text(json.dumps(record), encoding="utf-8")
+    try:
+        assert update_safety.recover(old, home, None) == {"status": "NOTHING_TO_RECOVER"}
+        assert name in update_safety._names(old) and folder.is_dir()
+        assert update_safety.undo_copies(old, home) == {"databases": [name], "folders": sorted({str(folder), *update_safety.undo_folders(home)})}
+        assert str(folder) in update_safety.undo_folders(home)
+    finally:
+        folder.rmdir()
+        backup_targets.query(old, "postgres", f'DROP DATABASE "{name}"')
+
+
+def test_an_undo_gives_postgresql_only_checked_bytes(old: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A dump is SQL with the rights of the database account: another program can exchange it after the first check."""
+    home = Path(os.environ["PADOS_HOME"])
+    saved, real = Path(update_safety.save(old, home, "1")["path"]), backup.verify
+
+    def exchanged(source: Path) -> dict[str, object]:
+        manifest = real(source)
+        (source / "operational.dump").write_bytes(b"other content")
+        return manifest
+
+    monkeypatch.setattr(backup, "verify", exchanged)
+    monkeypatch.setattr(backup_targets, "load", lambda _client, _settings, _name, dump: pytest.fail(f"it got {b''.join(dump)!r}"))
+    manifest_first = [item["lane"] for item in json.loads((saved / backup.MANIFEST).read_text(encoding="utf-8"))["databases"]]
+    assert manifest_first[0] == "operational"
+    with pytest.raises(BackupError, match="BACKUP_CONTENT_MISMATCH"):
+        update_safety.undo(old, home, saved)
+    assert _names(old) == [KNOWN]
+
+
+def test_a_vacuum_of_the_server_does_not_stop_a_recovery(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`WITH (FORCE)` is refused then ("permission denied to terminate process"); a plain DROP ends the vacuum itself."""
+    asked: list[str] = []
+
+    def query(_settings: Settings, _database: str, statement: str, **_: str) -> list[str]:
+        asked.append(statement)
+        if "FORCE" in statement:
+            raise BackupError("DATABASE_NOT_READABLE")
+        return []
+
+    monkeypatch.setattr(backup_targets, "query", query)
+    backup_targets.drop(Settings(_env_file=None), "a_undo1")
+    assert [statement.endswith("(FORCE)") for statement in asked] == [True, False]
 
 
 def test_a_missing_database_in_an_exchange_is_an_error_and_never_made_up(old: Settings) -> None:

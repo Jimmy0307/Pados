@@ -77,8 +77,8 @@ def server_version(settings: Settings, database: str) -> int:
 
 @contextmanager
 def new_targets(settings: Settings, client: Tools, manifest: dict[str, Any], *, suffix: str,
-                files_to: Path) -> Iterator[Targets]:
-    """Create the targets; keep them only when the block succeeds."""
+                files_to: Path, mark: str | None = None) -> Iterator[Targets]:
+    """Create the targets; keep them only when the block succeeds. ``mark``: a comment of the caller's own, which stays."""
     check_suffix(suffix)
     directory = files_to.resolve()
     names = {str(item["lane"]): restored_name(str(item["database"]), suffix) for item in manifest["databases"]}
@@ -98,19 +98,31 @@ def new_targets(settings: Settings, client: Tools, manifest: dict[str, Any], *, 
             query(settings, "postgres", f'CREATE DATABASE "{name}" TEMPLATE template0',
                   otherwise="RESTORE_DATABASE_NOT_CREATED")
             created.append(name)
-            query(settings, "postgres", f"COMMENT ON DATABASE \"{name}\" IS '{UNFINISHED}'",
-                  otherwise="RESTORE_DATABASE_NOT_CREATED")
+            set_comment(settings, name, mark or UNFINISHED)
         _new_directory(directory)
         try:
             yield Targets(names, directory)
-            for name in created:
-                query(settings, "postgres", f'COMMENT ON DATABASE "{name}" IS NULL')
+            for name in created if mark is None else ():
+                set_comment(settings, name, None)
         except BaseException:
             shutil.rmtree(directory, ignore_errors=True)
             raise
     except BaseException:
         _drop(settings, created)
         raise
+
+
+def set_comment(settings: Settings, database: str, comment: str | None) -> None:
+    """The comment is one of the fixed texts of PADOS: nothing in it needs quoting."""
+    said = "NULL" if comment is None else f"'{comment}'"
+    query(settings, "postgres", f'COMMENT ON DATABASE "{database}" IS {said}', otherwise="RESTORE_DATABASE_NOT_CREATED")
+
+
+def commented(settings: Settings, pattern: str) -> dict[str, str]:
+    """The databases with a comment LIKE ``pattern``, by name."""
+    rows = query(settings, "postgres", "SELECT datname || chr(10) || shobj_description(oid, 'pg_database') FROM pg_database "
+                 f"WHERE shobj_description(oid, 'pg_database') LIKE '{pattern}'")
+    return {name: comment for name, comment in (str(row).split("\n", 1) for row in rows)}
 
 
 def _new_directory(directory: Path) -> None:
@@ -122,10 +134,22 @@ def _new_directory(directory: Path) -> None:
         raise BackupError(disk_code(error, "RESTORE_NOT_WRITTEN")) from None
 
 
+def drop(settings: Settings, name: str) -> None:
+    """``FORCE`` ends the connections of a killed restore, but refuses while the server itself vacuums the database: our role may not
+    end that. A plain ``DROP`` asks the vacuum to end and waits for it, so one of the three steps gets through."""
+    for attempt, force in enumerate((" WITH (FORCE)", "", " WITH (FORCE)")):
+        try:
+            query(settings, "postgres", f'DROP DATABASE IF EXISTS "{name}"{force}')
+            return
+        except BackupError:
+            if attempt == 2:
+                raise
+
+
 def _drop(settings: Settings, names: list[str]) -> None:
     for name in names:
         try:
-            query(settings, "postgres", f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+            drop(settings, name)
         except BackupError:  # the first failure is the one to report; doctor finds the marked database
             continue
 
