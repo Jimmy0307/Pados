@@ -55,6 +55,8 @@ _PORT_TRIES = 5
 _START_DIFFERENCE = 120  # seconds between the start of the process and the time it writes into its lock file
 _HBA = f"# Written by PADOS. Only the role of PADOS, only from this computer, only with its password.\n" \
        f"host all {ROLE} {HOST}/32 scram-sha-256\n"
+_STAGING = re.compile(r"new-[0-9a-f]{8}")
+_STAGING_MARK, _STAGING_SCHEMA = ".mark", "pados.install.postgres-staging.v1"
 _SETUP_HBA = f"host all postgres {HOST}/32 scram-sha-256\n"
 _CONFIGURATION = f"""
 # Added by PADOS.
@@ -191,6 +193,27 @@ def _in_code_page(text: str) -> bool:
         return False
 
 
+def mark_staging(staging: Path) -> None:
+    """Beside the folder, because ``initdb`` wants an empty one, and only after this setup made it. Without the mark nothing is
+    stopped or deleted: a person can have kept a copy under such a name."""
+    with staging.with_name(staging.name + _STAGING_MARK).open("x", encoding="utf-8") as file:
+        file.write(json.dumps({"schema": _STAGING_SCHEMA, "folder": staging.name}))
+
+
+def _is_marked(staging: Path) -> bool:
+    try:
+        mark = json.loads(staging.with_name(staging.name + _STAGING_MARK).read_text(encoding="utf-8"))
+        return bool(mark["schema"] == _STAGING_SCHEMA and mark["folder"] == staging.name)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def unproven_staging(home: Path) -> list[str]:
+    """Folders and key files named like those of a setup, without its mark: of an earlier version, or of a person."""
+    return sorted(str(path) for path in (home / "data" / "postgres").glob("new-*")
+                  if _STAGING.fullmatch(path.name.removesuffix(".key")) and not _is_marked(path.with_name(path.name.removesuffix(".key"))))
+
+
 @dataclass(frozen=True)
 class Cluster:
     home: Path
@@ -241,6 +264,7 @@ class Cluster:
             # For the account itself, whatever the folder above allows. PostgreSQL gives up the rights of an administrator before it opens
             # a file, and what a program with these rights makes can belong to the group of administrators alone.
             make_private_directory(staging)
+            mark_staging(staging)
             with os.fdopen(create_private_file(secret_file), "w", encoding="ascii") as handle:
                 handle.write(superuser + "\n")
             status = self._run("initdb", ["-D", usable_path(staging.parent) + os.sep + staging.name, "-U", "postgres", "-A", "scram-sha-256",
@@ -249,7 +273,7 @@ class Cluster:
                 # Windows can end it before its first word: when it has given up the rights of an administrator and may not read its files.
                 raise PostgresError("POSTGRES_NOT_CREATED", f"{self._tail()}\ninitdb ended with 0x{status & 0xFFFFFFFF:X}".strip())
         except BaseException:
-            shutil.rmtree(staging, ignore_errors=True)
+            self._discard(staging)
             raise
         finally:
             secret_file.unlink(missing_ok=True)
@@ -260,21 +284,28 @@ class Cluster:
             self._make_role(staging, store, superuser, port)
             (staging / "pg_hba.conf").write_text(_HBA, encoding="ascii")
             replace_with_retry(staging, self.data)
+            staging.with_name(staging.name + _STAGING_MARK).unlink(missing_ok=True)
         except BaseException:
-            self._stop(staging, "immediate")
-            shutil.rmtree(staging, ignore_errors=True)
+            self._discard(staging)
             raise
 
     def _remove_unfinished(self) -> None:
         """What a killed ``create`` left beside the place of the cluster: a server that may run, its files, its first key."""
-        for path in sorted(self.data.parent.glob("new-*")):
-            if not re.fullmatch(r"new-[0-9a-f]{8}(\.key)?", path.name):
-                continue
-            if path.is_dir():
-                self._stop(path, "immediate")
-                shutil.rmtree(path, ignore_errors=True)
-            else:
-                path.unlink(missing_ok=True)
+        for path in sorted(self.data.parent.glob("new-*" + _STAGING_MARK)):
+            staging = path.with_name(path.name.removesuffix(_STAGING_MARK))
+            if _STAGING.fullmatch(staging.name) and _is_marked(staging):
+                self._discard(staging)
+
+    def _discard(self, staging: Path) -> None:
+        """A folder that this or an earlier setup made. While its server runs it stays, and so does its mark for the next try."""
+        if self.process(staging) is not None:  # only then: ``pg_ctl`` would stop whatever has the number in an old lock file now
+            self._stop(staging, "immediate")
+            if self.process(staging) is not None:
+                return
+        shutil.rmtree(staging, ignore_errors=True)
+        staging.with_name(staging.name + ".key").unlink(missing_ok=True)
+        if not staging.exists():
+            staging.with_name(staging.name + _STAGING_MARK).unlink(missing_ok=True)
 
     def _make_role(self, directory: Path, store: InstallationSecrets, superuser: str, port: int) -> None:
         import psycopg

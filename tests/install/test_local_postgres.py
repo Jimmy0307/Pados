@@ -65,6 +65,44 @@ def test_without_the_component_there_is_a_clear_code(monkeypatch: pytest.MonkeyP
             local_postgres.component()
 
 
+class Any18(Component):
+    major = "18"  # type: ignore[assignment]
+
+
+def test_a_folder_that_no_setup_marked_is_never_stopped_or_removed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A copy that a person kept, or what an earlier version left: nobody can tell the two apart."""
+    cluster, asked = Cluster(tmp_path, Any18(tmp_path)), list[str]()
+    mine = cluster.data.parent / "new-deadbeef" / "base" / "1"
+    mine.parent.mkdir(parents=True)
+    mine.write_text("mine", encoding="utf-8")
+    (cluster.data.parent / "new-deadbeef" / "postmaster.pid").write_text("1\n", encoding="ascii")
+    key = cluster.data.parent / "new-0badcafe.key"
+    key.write_text("mine too", encoding="utf-8")
+    monkeypatch.setattr(Cluster, "_run", lambda _self, name, *_, **__: asked.append(name) or 1)
+    with pytest.raises(PostgresError, match="POSTGRES_NOT_CREATED"):
+        cluster.create(in_memory(tmp_path), 0)
+    assert mine.read_text(encoding="utf-8") == "mine" and key.read_text(encoding="utf-8") == "mine too"
+    assert asked == ["initdb"]
+    assert sorted(path.name for path in cluster.data.parent.iterdir()) == ["new-0badcafe.key", "new-deadbeef"]
+    assert local_postgres.unproven_staging(tmp_path) == [str(key), str(cluster.data.parent / "new-deadbeef")]
+
+
+def test_a_marked_folder_whose_server_does_not_stop_is_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cluster = Cluster(tmp_path, Any18(tmp_path))
+    left = cluster.data.parent / "new-0123abcd"
+    left.mkdir(parents=True)
+    (left / "postmaster.pid").write_text("4\n", encoding="ascii")
+    local_postgres.mark_staging(left)
+    monkeypatch.setattr(Cluster, "_run", lambda *_, **__: 1)
+    monkeypatch.setattr(Cluster, "process", lambda _self, directory=None: (4, 5) if directory == left else None)
+    cluster._remove_unfinished()
+    assert (left / "postmaster.pid").exists() and local_postgres.unproven_staging(tmp_path) == []
+    monkeypatch.setattr(Cluster, "process", lambda _self, directory=None: None)  # its process is gone; the lock file names nobody
+    monkeypatch.setattr(Cluster, "_run", lambda *_, **__: pytest.fail("no other program may be stopped"))
+    cluster._remove_unfinished()
+    assert list(left.parent.iterdir()) == []
+
+
 def test_data_of_another_major_version_is_never_overwritten(tmp_path: Path) -> None:
     older = tmp_path / "data" / "postgres" / "17"
     older.mkdir(parents=True)
@@ -79,9 +117,6 @@ def test_data_of_another_major_version_is_never_overwritten(tmp_path: Path) -> N
 
 
 def test_a_lock_file_of_another_program_is_not_our_server(tmp_path: Path) -> None:
-    class Any18(Component):
-        major = "18"  # type: ignore[assignment]
-
     cluster = Cluster(tmp_path, Any18(tmp_path))
     cluster.data.mkdir(parents=True)
     (cluster.data / "postmaster.pid").write_text(f"{os.getpid()}\nx\n1\n5432\n", encoding="ascii")
@@ -213,6 +248,7 @@ def test_what_a_killed_setup_left_is_cleaned_up(tmp_path: Path) -> None:
     left = tmp_path / "data" / "postgres"
     (left / "new-0123abcd" / "base").mkdir(parents=True)
     (left / "new-0123abcd.key").write_text("first password", encoding="ascii")
+    local_postgres.mark_staging(left / "new-0123abcd")
     (left / "new-things of the owner").mkdir()
     cluster.create(store, local_postgres.free_port())
     assert sorted(path.name for path in left.iterdir()) == sorted([cluster.data.name, "new-things of the owner"])
