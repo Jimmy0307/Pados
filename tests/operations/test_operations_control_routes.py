@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from pados.operations import storage_usage
+from pados.operations import storage_cleanup
 from tests.identity.conftest import make_harness  # noqa: F401 - fixture
 from tests.identity.identity_support import ORIGIN, TOKEN_HEADERS, Harness
 
@@ -24,6 +25,7 @@ def world(make_harness: Callable[..., Harness], tmp_path: Path,  # noqa: F811
     monkeypatch.delenv("PADOS_HOME", raising=False)
     (tmp_path / "tmp").mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+    monkeypatch.setattr(storage_cleanup, "app_root", lambda: tmp_path)  # the checkout, whose own folder is `runtime`
     cached = tmp_path / "runtime" / "cache" / "old.bin"
     cached.parent.mkdir(parents=True)
     cached.write_bytes(b"x" * 10)
