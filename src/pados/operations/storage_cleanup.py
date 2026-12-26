@@ -25,7 +25,8 @@ from typing import Any
 from pados.config import Settings
 from pados.control.resource_summary import load_policy, runtime_root, storage_locations
 from pados.install import backup
-from pados.install.backup_targets import SCRIPT_PREFIX
+from pados.install.backup_targets import SCRIPT, SCRIPT_PREFIX, drop_mark, is_own_scratch
+from pados.install.home import installed_home
 from pados.lifecycle.accounting import PurgeUnit
 from pados.lifecycle.fswalk import FsPolicyError
 from pados.lifecycle.purge import (
@@ -58,14 +59,30 @@ class CleanupRefused(RuntimeError):
 
 
 def _restore_leftovers() -> Iterable[Path]:
+    """Folders with the mark of a restore, and empty ones. ``pados doctor`` names the others; whose they are is not known."""
     root = Path(tempfile.gettempdir())
-    return sorted(path for path in root.glob(f"{SCRIPT_PREFIX}*") if path.is_dir() and not backup.is_link(path))
+    return sorted(path for path in root.glob(f"{SCRIPT_PREFIX}*")
+                  if path.is_dir() and not backup.is_link(path) and (is_own_scratch(path) or _is_empty(path)))
+
+
+def _is_empty(path: Path) -> bool:
+    try:
+        return not os.listdir(path)
+    except OSError:  # of another account
+        return False
+
+
+def _cache_folders(settings: Settings) -> list[Path]:
+    """``cache`` beside the artifacts is ours only where PADOS chose that place, not beside a folder that the owner named."""
+    root, home = runtime_root(settings), installed_home()
+    ours = root.name == "runtime" or (home is not None and root == (home / "data").resolve())
+    return [root / "cache"] if ours else []
 
 
 def _scopes(settings: Settings) -> tuple[list[PurgeScope], list[Path]]:
     owned, protected = scopes_from_locations(storage_locations(settings))
-    scopes = [PurgeScope(_LOGS, log_policy(settings).directory, DataKind.OPERATIONAL_LOG),
-              PurgeScope(_CACHE, runtime_root(settings) / "cache", DataKind.CACHE_ENTRY)]
+    scopes = [PurgeScope(_LOGS, log_policy(settings).directory, DataKind.OPERATIONAL_LOG)]
+    scopes += [PurgeScope(_CACHE, path, DataKind.CACHE_ENTRY) for path in _cache_folders(settings)]
     scopes += [PurgeScope(f"{_RESTORE}_{number}", path, DataKind.SANDBOX_WORKING_DATA)
                for number, path in enumerate(_restore_leftovers())]
     scopes += [scope for scope in owned if scope.scope_id == _UPLOADS and scope.unit is PurgeUnit.STAGED_RECORD]
@@ -94,7 +111,8 @@ def _plan(settings: Settings, moment: datetime) -> PurgePlan:
     except OSError as error:
         raise CleanupRefused("STORAGE_CLEANUP_UNREADABLE") from error
     logs = _removable_logs(settings)
-    kept = tuple(item for item in plan.items if item.scope_id != _LOGS or item.relpath in logs)
+    kept = tuple(item for item in plan.items if (item.scope_id != _LOGS or item.relpath in logs)
+                 and (_class_of(item) != _RESTORE or item.relpath == SCRIPT))
     own = replace(plan, items=kept)
     return replace(own, plan_hash=own.compute_hash())
 
@@ -155,6 +173,7 @@ def _remove_folders(folders: dict[Path, os.stat_result]) -> None:
     for path, info in folders.items():
         try:
             if os.path.samestat(os.lstat(path), info):
+                drop_mark(path)
                 path.rmdir()  # only an empty directory goes
         except OSError:
             continue

@@ -7,6 +7,7 @@ can name the leftovers of one that was killed.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import shutil
 import tempfile
@@ -26,6 +27,8 @@ from pados.install.backup_process import Tools, disk_code, readable
 
 UNFINISHED = "pados: restore not finished"
 SCRIPT_PREFIX = "pados-restore-"
+SCRIPT, _MARK = "restore.sql", "pados-restore.json"
+_MARK_SCHEMA = "pados.install.restore-script.v1"
 MAX_NAME = 63  # bytes that PostgreSQL keeps of a name
 NAME = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 _SUFFIX = re.compile(r"^[a-z0-9_]{1,24}$")
@@ -127,6 +130,26 @@ def _drop(settings: Settings, names: list[str]) -> None:
             continue
 
 
+def mark_scratch(folder: Path) -> None:
+    """Written before the script. Only a folder with this mark is ever cleaned up: anybody can make one with such a name."""
+    (folder / _MARK).write_text(json.dumps({"schema": _MARK_SCHEMA, "folder": folder.name}), encoding="utf-8")
+
+
+def is_own_scratch(folder: Path) -> bool:
+    """A restore made this folder under this name; one that was renamed or copied is somebody's own."""
+    try:
+        mark = json.loads((folder / _MARK).read_text(encoding="utf-8"))
+        return bool(mark["schema"] == _MARK_SCHEMA and mark["folder"] == folder.name)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def drop_mark(folder: Path) -> None:
+    """The last step before an empty folder goes. A folder with anything else in it keeps its mark."""
+    if [path.name for path in folder.iterdir()] == [_MARK] and is_own_scratch(folder):
+        (folder / _MARK).unlink()
+
+
 def load(client: Tools, settings: Settings, database: str, dump: Iterable[bytes]) -> None:
     """Load one dump. Client programs from 17 on always send ``SET transaction_timeout``, which an older server refuses.
 
@@ -138,7 +161,8 @@ def load(client: Tools, settings: Settings, database: str, dump: Iterable[bytes]
         client.feed(settings, "pg_restore", ["--dbname", database, *options, "--exit-on-error"], dump)
         return
     with tempfile.TemporaryDirectory(prefix=SCRIPT_PREFIX) as private:
-        script = Path(private) / "restore.sql"
+        mark_scratch(Path(private))
+        script = Path(private) / SCRIPT
         with script.open("xb"):  # it exists first, so that Windows can give its short name when the programs need that
             named = readable(script)
         client.feed(settings, "pg_restore", [*options, "--file", named], dump)
