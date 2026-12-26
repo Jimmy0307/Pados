@@ -166,6 +166,7 @@ jobs:
             tests/release_supply_chain/test_windows_file_in_use.py
             tests/release_supply_chain/test_error_window_guard.py
             tests/release_supply_chain/test_loaded_modules.py
+            tests/release_supply_chain/test_mapped_files.py
             tests/dev_factory/test_toolchain_copy.py
             tests/install/test_folders_of_administrators.py
         run: |

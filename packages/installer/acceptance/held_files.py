@@ -11,6 +11,10 @@ reads a new node.exe for a moment. What matters is whether the holder can be PAD
   count; what that program had started does. When there is none, it cannot be PADOS, and the test goes on;
 * more than 3 refusals in one step, or more than 30 seconds for one change: failure in any case.
 
+A program can also keep the file in its memory (a mapping) without having it open any more. Windows then refuses to write over it with
+ERROR_USER_MAPPED_FILE, which Python calls "Invalid argument". The same rule judges that: Windows names such a program, too. Any other
+"Invalid argument" is an error of the test.
+
 After a refusal it asks who has the file open until nobody has, and only then it changes the file. Else a holder who was named a moment ago
 could let go between a new refusal and the question, and nobody could explain that refusal. That nobody has it open is no reason to accept
 anything: the change must succeed, and when it is refused again, that is a new refusal with the same rule. So a named holder
@@ -25,12 +29,13 @@ the end. Nothing judges this list, and a program that starts and ends in between
 from __future__ import annotations
 
 import ctypes
+import errno
 import os
 import time
 from collections.abc import Callable, Sequence
 from ctypes import wintypes
 from pathlib import Path, PureWindowsPath
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 import psutil
 from popup_events import PROGRAMS
@@ -40,6 +45,7 @@ Answer = TypeVar("Answer")
 SECONDS, MOST, _BEFORE, _RECENT = 30.0, 3, 1.0, 10.0  # _RECENT: which ends are written down
 _ATTRIBUTES, _SHARE_ALL, _EXISTING, _USERS_OF_THE_FILE = 0x80, 7, 3, 47  # FileProcessIdsUsingFileInformation
 _NOT_THERE = (2, 3)  # ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND
+_IS_MAPPED = 1224  # ERROR_USER_MAPPED_FILE
 _OURS = ("pados", "uninstall", "un_", "conhost.exe", "postgres.exe")  # conhost.exe: the console of one of our programs
 
 
@@ -173,28 +179,50 @@ def _wait_for_nobody(run: Any, path: Path, note: dict[str, Any], known: list[dic
             return "refused for too long"
 
 
+def _windows_error(new: int | None = None) -> int:
+    """What Windows answered to the last call of the C library in this thread. Python writes files through that library and keeps only its
+    ``errno``. Asking Windows again would need a call that empties the file when it is not refused."""
+    library, number = ctypes.CDLL("ucrtbase"), wintypes.ULONG()
+    if new is not None:
+        library._set_doserrno(wintypes.ULONG(new))
+    library._get_doserrno(ctypes.byref(number))
+    return number.value
+
+
+def _attempt(path: Path, action: Callable[[Path], Answer]) -> tuple[Answer | None, OSError | None, int]:
+    """(answer, refusal, error of Windows). An error that is no refusal is raised."""
+    _windows_error(0)  # the number of an earlier refusal must not count
+    try:
+        return action(path), None, 0
+    except OSError as error:
+        code = _windows_error()
+        if isinstance(error, PermissionError) or (error.errno == errno.EINVAL and code == _IS_MAPPED):
+            return None, error, code
+        raise
+
+
 def change(run: Any, path: Path, action: Callable[[Path], Answer], *, seconds: float = SECONDS) -> Answer:
     """``action(path)``, once more when a program that cannot be PADOS has let go of the file. ``run.held`` gets an entry when it was refused."""
     began, note, known = time.monotonic(), dict[str, Any](), list[dict[str, Any]]()
     while True:
-        try:
-            answer = action(path)
+        answer, refusal, code = _attempt(path, action)
+        if refusal is None:
             break
-        except PermissionError as error:
-            if not note:
-                note |= {"step": run.now, "file": path.name, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "holders": [],
-                         "refusals": 0, "result": "FAILED", "own_programs": {"at_each_refusal": [], "at_the_end": []}}
-                run.held.append(note)
-            problem = _wait_for_nobody(run, path, note, known, began + seconds)
-            note["seconds"] = round(time.monotonic() - began, 2)
-            if problem:
-                note["own_programs"]["at_the_end"] = _own_right_now(run)
-                note["why"] = problem
-                raise FileHeld(f"{error}; {problem}; held by {note['holders'] or 'nobody that Windows names'}") from error
+        if not note:
+            note |= {"step": run.now, "file": path.name, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "holders": [],
+                     "refusals": 0, "result": "FAILED", "own_programs": {"at_each_refusal": [], "at_the_end": []}}
+            run.held.append(note)
+        note["windows_error"] = code
+        problem = _wait_for_nobody(run, path, note, known, began + seconds)
+        note["seconds"] = round(time.monotonic() - began, 2)
+        if problem:
+            note["own_programs"]["at_the_end"] = _own_right_now(run)
+            note["why"] = problem
+            raise FileHeld(f"{refusal}; {problem}; held by {note['holders'] or 'nobody that Windows names'}") from refusal
     if note:
         note |= {"seconds": round(time.monotonic() - began, 2), "result": "WAITED"}
         note["own_programs"]["at_the_end"] = _own_right_now(run)  # after the change: nothing comes between the last question and it
-    return answer
+    return cast(Answer, answer)
 
 
 def scene(marker: str, files: Sequence[Path]) -> dict[str, Any]:
