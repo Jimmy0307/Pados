@@ -147,6 +147,8 @@ def _in_use(settings: Settings) -> set[str]:
 
 def _own_databases(settings: Settings, numbers: set[str]) -> set[str]:
     """The copies of these undos that were not put to use: one in use has another name, and keeps it when it is set aside later."""
+    if not numbers:
+        return set()
     marks = {f"{_COPY_OF}{number}" for number in numbers}
     return {name for name, comment in backup_targets.commented(settings, f"{_COPY_OF}%").items()
             if comment in marks and _UNDO_NAME.search(name)} - _in_use(settings)
