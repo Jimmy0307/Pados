@@ -23,6 +23,7 @@ if __name__ == "__main__":
 
 from pados.capability_loop.mcp_stdio import McpError, StdioMcpClient  # noqa: E402
 from pados.execution.tree_end import tree_ends_with  # noqa: E402
+from pados.mcp_gateway.permit import ask_permit  # noqa: E402
 from pados.mcp_gateway.session import Clock, converse  # noqa: E402
 
 MAX_REQUEST_BYTES = 1024 * 1024
@@ -51,10 +52,11 @@ def client_for(argv: list[str]) -> StdioMcpClient:
 def run(work: dict[str, Any]) -> dict[str, Any]:
     clock = Clock(float(work["timeout_seconds"]))
     client = client_for(work["argv"])
+    permit = work.get("permit")
     try:
         opened = client.start(timeout_seconds=clock.left())
         return converse(lambda method, params, left: client.request(method, params, timeout_seconds=left), opened,
-                        work, clock)
+                        work, clock, None if permit is None else lambda: ask_permit(permit, clock))
     finally:
         client.close()
 

@@ -172,7 +172,7 @@ static BOOL run_threads(Work *work) {
     return good;
 }
 
-static char *read_list(const wchar_t *root, DWORD *size) {
+char *read_list(const wchar_t *root, DWORD *size) {
     wchar_t path[MAX_PATH];
     if (FAILED(StringCchPrintfW(path, MAX_PATH, L"%s\\%s", root, LIST_NAME))) return NULL;
     HANDLE file = open_file(path, FALSE);

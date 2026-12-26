@@ -27,6 +27,8 @@ from pados.execution.rlimit_exec import runs_as_administrator
 from pados.execution.windows_job import ContainedFailure, JobLimits, interpreter_command, run_contained
 from pados.extensions.store import RUNS_AS_ADMINISTRATOR, ExtensionError
 from pados.mcp_gateway.model import McpServerEntry
+from pados.mcp_gateway.permit import UNAVAILABLE, Permit
+from pados.mcp_gateway.session import Allowed
 
 WORKER = Path(__file__).with_name("session_worker.py")
 START_SECONDS = 20.0  # for the interpreter and the end of the processes, on top of the conversation's own deadline
@@ -79,8 +81,16 @@ def _posix(argv: list[str], env: Mapping[str, str], data: bytes, seconds: float)
     return done.output
 
 
-def converse_contained(entry: McpServerEntry, work: Mapping[str, Any], timeout_seconds: float) -> dict[str, Any]:
-    return run_worker(WORKER, entry.command, entry.env_names, work, timeout_seconds)
+def converse_contained(entry: McpServerEntry, work: Mapping[str, Any], timeout_seconds: float,
+                       allowed: Allowed | None = None) -> dict[str, Any]:
+    if allowed is None:
+        return run_worker(WORKER, entry.command, entry.env_names, work, timeout_seconds)
+    try:
+        permit = Permit(allowed)
+    except OSError:
+        raise ExtensionError(UNAVAILABLE) from None
+    with permit:
+        return run_worker(WORKER, entry.command, entry.env_names, {**work, "permit": permit.address}, timeout_seconds)
 
 
 def run_worker(worker: Path, command: tuple[str, ...], env_names: tuple[str, ...], work: Mapping[str, Any],

@@ -1,8 +1,8 @@
 ; SPDX-License-Identifier: AGPL-3.0-only
 ; The Windows setup program of PADOS: for one account, without administrator rights. build_installer.py runs makensis with
 ;   STAGE (folder with everything to install), OUT, VERSION, VERSION4 (a.b.c.d), ICON,
-;   TEXTS, COMMON, REMOVAL and STRAYS (parts of this script), FILES (macro EachFile: the files beside the four folders), GUARD (guard.ps1), LAUNCHER (PADOS.exe), BUILD (names this
-;   very content), PROGRAM_MAX and HOME_MAX (longest path of the program folder and of the data folder)
+;   TEXTS, COMMON, REMOVAL, COPYING and STRAYS (parts of this script), FILES (macro EachFile: the files beside the four folders), GUARD (guard.ps1), LAUNCHER (PADOS.exe), BUILD (names this
+;   very content), PROGRAM_MAX and HOME_MAX (longest path of the program folder and of the data folder), NEEDED_MB (space on the disk for STAGE)
 ;
 ; Silent use:  setup.exe /S [/APPID=name] [/HOME=folder] [/AUTOSTART=yes|no] [/D=folder]      (/D last, without quotes)
 ;              uninstall.exe /S [/DELETEDATA=yes]
@@ -11,7 +11,7 @@
 ;              With _?=folder, which waits for the end, uninstall.exe itself stays: a program cannot delete its own file)
 ;              3 (uninstall) the program is gone, and the data was kept although its deletion was asked for
 ;
-; The new version is copied to a folder of its own (new-BUILD) and every file of it is compared with pados-files.txt. Only then
+; The new version is copied to a folder of its own (new-BUILD, or another number when a program uses what is there) and every file of it is compared with pados-files.txt. Only then
 ; the folders change places (launcher/switch.c). setup.pending exists from the first change until the last: what a killed setup left
 ; is then undone by the next setup or the next start of PADOS. Mixed or half-copied files never start, because every
 ; start compares the files with the list (launcher/launcher.c). setup.lock is held open, so that a second setup is refused.
@@ -37,7 +37,7 @@ SetOverwrite on
 !include "nsDialogs.nsh"
 
 !define LAUNCH '"$PLUGINSDIR\PADOS.exe" --root "$INSTDIR" --report "$PLUGINSDIR\report.txt"'
-!define NEW "$INSTDIR\new-${BUILD}"
+!define TRIES 60  ; each half a second, for a file that another program uses; the same time as in launcher/check.c for the setup
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall"
 
 Name "PADOS"
@@ -65,6 +65,7 @@ Var Reason
 Var GuardSaid
 Var HomeKnown
 Var Held
+Var NewName  ; the folder in $INSTDIR for the copy of the new version
 Var Made  ; "yes": this setup made the program folder
 Var Helper  ; the open file of the launcher that this setup uses
 
@@ -128,6 +129,7 @@ UninstPage custom un.DataPage un.DataLeave
 
 !include "${COMMON}"
 !include "${REMOVAL}"
+!include "${COPYING}"
 
 Function .onGUIEnd  ; a person who cancels
   Call CloseHelper
@@ -406,7 +408,7 @@ FunctionEnd
 ; launcher/switch.c moves the folders, checks every file once more in its place, and undoes all of it when one step fails.
 Function Switch
   ClearErrors
-  ExecWait '${LAUNCH} switch new-${BUILD}' $R9
+  ExecWait '${LAUNCH} switch $NewName' $R9
   ${If} ${Errors}
   ${OrIf} $R9 != "0"
     Call RefuseReported
@@ -431,7 +433,7 @@ Function WriteRecord
   ${If} ${Errors}
     Return
   ${EndIf}
-  ${For} $R3 1 20  ; a virus scanner can hold it for a moment
+  ${For} $R3 1 ${TRIES}  ; a virus scanner can hold it for a moment
     System::Call 'kernel32::MoveFileExW(w "$INSTDIR\install.txt.new", w "$INSTDIR\install.txt", i 9) i .R2'  ; REPLACE, WRITE_THROUGH
     ${If} $R2 != 0
       ClearErrors
@@ -444,7 +446,7 @@ FunctionEnd
 
 ; From here on the new version counts. While setup.pending is there, the next start would undo it: so it must be gone.
 Function Finish
-  ${For} $R0 1 20
+  ${For} $R0 1 ${TRIES}
     Delete "$INSTDIR\setup.pending"
     ${IfNot} ${FileExists} "$INSTDIR\setup.pending"
       ClearErrors
@@ -461,7 +463,7 @@ FunctionEnd
 ; File /r writes through a junction, and the folder of an earlier try can have one.
 Function ClearWay
   ClearErrors
-  ExecWait '${LAUNCH} links new-${BUILD}' $R9
+  ExecWait '${LAUNCH} links $NewName' $R9
   ${If} ${Errors}
   ${OrIf} $R9 != "0"
     Call UnlockFolder
@@ -521,7 +523,7 @@ FunctionEnd
 Function CheckNew
   DetailPrint "$(TextChecking)"
   ClearErrors
-  ExecWait '"$PLUGINSDIR\PADOS.exe" --root "${NEW}" --report "$PLUGINSDIR\report.txt" check --flush --quiet' $R9
+  ExecWait '"$PLUGINSDIR\PADOS.exe" --root "$INSTDIR\$NewName" --report "$PLUGINSDIR\report.txt" check --flush --quiet' $R9
   ${If} ${Errors}
   ${OrIf} $R9 != "0"
     Call ReadFailure
@@ -535,8 +537,21 @@ Function CheckNew
   ${EndIf}
 FunctionEnd
 
+; $Held = "uninstall.exe" when a program uses it: with a full disk nobody should look for one.
+Function LookAtUninstaller
+  StrCpy $Held ""
+  System::Call 'kernel32::CreateFileW(w "$INSTDIR\uninstall.exe", i 0x40000000, i 0, p 0, i 3, i 0, p 0) p .R1 ?e'  ; GENERIC_WRITE
+  Pop $R2
+  ${If} $R1 != -1
+    System::Call 'kernel32::CloseHandle(p R1)'
+  ${ElseIf} $R2 = 32
+    StrCpy $Held "uninstall.exe"
+  ${EndIf}
+FunctionEnd
+
 Section "PADOS"
   Call CheckFolder
+  Call CheckSpace
   StrCpy $Made "no"
   ${IfNot} ${FileExists} "$INSTDIR\*.*"
     StrCpy $Made "yes"
@@ -549,19 +564,41 @@ Section "PADOS"
   Call FinishInterrupted
   Call StopRunning
   Call ProtectFolder
+  StrCpy $NewName "new-${BUILD}"
   Call ClearWay  ; the first helper that must work: before anything is written
   Call WriteFirst
-  SetOutPath "${NEW}"
-  ClearErrors
-  File /r "${STAGE}\*.*"
-  SetOutPath "$INSTDIR"
-  ${If} ${Errors}
-    !insertmacro Refuse "$(TextNotCopied)"
-  ${EndIf}
+  Call LookAtNew
+  ${Do}
+    StrCpy $R8 "fresh"
+    ${If} ${FileExists} "$INSTDIR\$NewName\*.*"
+      StrCpy $R8 "left by an earlier run"
+    ${EndIf}
+    SetOutPath "$INSTDIR\$NewName"
+    ClearErrors
+    SetOverwrite try  ; a file in use sets the error flag, and no window of NSIS asks about it
+    File /r "${STAGE}\*.*"
+    SetOverwrite on
+    SetOutPath "$INSTDIR"
+    ${IfNot} ${Errors}
+      ${ExitDo}
+    ${EndIf}
+    ${If} $R8 == "fresh"
+      ${If} $NewName != "new-${BUILD}"  ; this run made it, and no later run would use it again: without this every try left another half copy
+        ClearErrors
+        ExecWait '${LAUNCH} links $NewName' $R9  ; the deletion goes through a junction
+        ${IfNot} ${Errors}
+        ${AndIf} $R9 == "0"
+          RMDir /r "$INSTDIR\$NewName"
+        ${EndIf}
+      ${EndIf}
+      !insertmacro Refuse "$(TextNotCopied)"
+    ${EndIf}
+    Call FreshName
+  ${Loop}
   Call CheckNew
   Call Switch  ; setup.pending exists from here on: a setup that ends now is undone by the next start
-  RMDir "${NEW}"
-  ${For} $R0 1 20  ; a virus scanner can still read the one that WriteFirst wrote
+  RMDir "$INSTDIR\$NewName"
+  ${For} $R0 1 ${TRIES}  ; a virus scanner can still read the one that WriteFirst wrote
     ClearErrors
     WriteUninstaller "$INSTDIR\uninstall.exe"
     ${IfNot} ${Errors}
@@ -571,10 +608,14 @@ Section "PADOS"
   ${Next}
   Call WriteRecord
   ${If} ${Errors}
-  ${OrIf} $R0 > 20
+  ${OrIf} $R0 > ${TRIES}
+    Call LookAtUninstaller
     Call Undo
     Call ReadReport
     Call RefuseHalf
+    ${If} $Held != ""
+      !insertmacro Refuse "$(TextInUse) ($Held)"
+    ${EndIf}
     !insertmacro Refuse "$(TextNotCopied)"
   ${EndIf}
   Call Finish
@@ -655,27 +696,37 @@ Section "Uninstall"
   Call un.ReadDataState
   Call un.FindStart
   ClearErrors
-  ${If} $DeleteData = 1
-    Call un.NoteBefore
-    ExecWait '${LAUNCH} delete-data --yes --quiet' $R9
-  ${Else}
-    ExecWait '${LAUNCH} stop --quiet' $R9
-  ${EndIf}
+  ExecWait '${LAUNCH} stop --quiet' $R9
   ${If} ${Errors}
     StrCpy $R9 "missing"
   ${EndIf}
-  ${If} $DeleteData = 1
-    Call un.NoteDeletion
-  ${EndIf}
   Call un.ReadReport
-  Call un.CheckStopped
+  Call un.CheckRuns
   Call un.Undo  ; what a killed setup left lies under the usual names again
   Call un.RemoveLinks
   ${If} $R9 != "0"
     Call un.ReadFailure
     Call un.RefuseLeft
   ${EndIf}
-  ${For} $R8 1 20  ; a virus scanner can hold a file for a moment
+  Call un.LookForUsed  ; before the data goes: a program file in use refuses while nothing at all is lost
+  ; setup.lock is held since the beginning: no PADOS of this folder starts between the two. delete-data itself stops PADOS once more, for one
+  ; that another folder started with the same data, and refuses when it cannot.
+  ${If} $DeleteData = 1
+    Call un.NoteBefore
+    ClearErrors
+    ExecWait '${LAUNCH} delete-data --yes --quiet' $R9
+    ${If} ${Errors}
+      StrCpy $R9 "missing"
+    ${EndIf}
+    Call un.NoteDeletion
+    Call un.ReadReport
+    Call un.CheckRuns
+  ${EndIf}
+  Call un.CheckData
+  ${If} $DeleteData = 1
+    Call un.LookForUsed  ; the deletion can have taken minutes
+  ${EndIf}
+  ${For} $R8 1 ${TRIES}  ; a virus scanner can hold a file for a moment
   ; Only the folders and files that the setup makes; anything else in the folder stays.
   RMDir /r "$INSTDIR\node"
   RMDir /r "$INSTDIR\cli"

@@ -105,6 +105,10 @@ token in an environment variable. `--env NAME` passes one variable to a program.
 - The approval of a tool is bound to its name, description and schemas. Right before a call PADOS asks the server again; a
   changed tool is not called (`MCP_TOOL_CHANGED`). A changed program file closes all tools (`MCP_SERVER_PROGRAM_CHANGED`).
   PADOS sees the program and the files named in the command, not the libraries they load.
+- PADOS reads the approval, the tool, the server, the project and the program files once more **right before the arguments
+  leave**, after the server has started and described the tool. Until then a withdrawal stops the call. After that it is with the server.
+- PADOS checks the program files before the start and before the arguments leave; it does not lock them. A program that another
+  process with your account's rights exchanges in between does start, with the variables you named, but gets no arguments.
 - Name the files of the server by absolute path, also as `--name=C:\...`: PADOS pins those. A relative path is not pinned. Places
   on a network (`\\host\share`, `//host/share`, `file://host/...`) are refused; a mapped drive letter is not recognised.
 - A server on the web must answer without compression (`MCP_HTTP_ENCODING_UNSUPPORTED`).
@@ -198,5 +202,6 @@ account only. **PADOS backups do not contain this folder yet.** After a restore,
 | `MCP_SERVER_COMMAND_NETWORK_PATH` | Copy the server to this computer and register that copy. |
 | `MCP_DATA_LEVEL_TOO_HIGH_FOR_SERVER` | The project's level is higher than the server's. |
 | `MCP_RUNS_AS_ADMINISTRATOR` | PADOS or the terminal runs as administrator. End it and start it normally. |
+| `MCP_PERMIT_UNAVAILABLE` | PADOS could not check the approval a last time, so the arguments were not sent. Propose the step again. |
 | `MCP_ISOLATION_UNAVAILABLE` | A system without the container. |
 | `SKILL_CHANGED`, `SKILL_NOT_ENABLED` | Read and enable the text, and use its digest in the plan. |

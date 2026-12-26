@@ -188,7 +188,11 @@ separate mechanism with its own test.
 
 ## What remains
 
-- Both agents are cloud services. They receive the plan and every repository file they ask for. The run is refused if the
+- Both agents are cloud services. They receive the plan and every repository file they ask for, except files with text shaped
+  like a key. Such a file is named to the agent and not shown, also not in a search, and the run's log says so
+  (`FILE_WITHHELD`). A change of such a file is refused, because its removed lines would show the key: take the key out
+  yourself, make it invalid where it was issued, and start a new plan from that commit. The search knows common forms of
+  keys, not every secret. The run is refused if the
   repository's classification is above what the configuration allows for the cloud.
 - The Codex and Claude Code programs themselves run with the user's account. The factory relies on them to honour the
   switched-off tools and checks that they do; it does not confine the programs.

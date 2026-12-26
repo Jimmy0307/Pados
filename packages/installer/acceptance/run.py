@@ -568,6 +568,7 @@ def main() -> int:
     if any(work.iterdir()):
         raise SystemExit("WORK_FOLDER_NOT_EMPTY")
     run = Run(work, options.packages.resolve(), options)
+    about_run.refuse_too_long(run.home, run.packages)
     run.root.mkdir()
     run.outside["before"], result = machine_state(), "FAILED"
     if options.limit:

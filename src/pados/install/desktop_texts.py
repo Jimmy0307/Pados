@@ -29,6 +29,19 @@ TEXTS: Mapping[str, tuple[str, str]] = {
         "folder of PADOS and answer the question there. To throw it away, delete the folder yourself.",
         "這個程式旁邊的 PADOS-Data 不是在這個位置使用過的資料，因此 PADOS 沒有更動它。\n\n如果是您自己的資料，請開啟 PADOS 資料夾中的 PADOS.exe，"
         "並回答畫面上的問題。如果不要這份資料，請自行刪除該資料夾。"),
+    "FILE_IN_USE": (
+        "Another program is using a file of the PADOS data. Nothing was deleted this time.\n\nFile: {detail}\n\nClose other programs, wait a "
+        "minute and try again. If it happens again, restart the computer first.",
+        "其他程式正在使用 PADOS 資料中的檔案，這次沒有刪除任何內容。\n\n檔案：{detail}\n\n請關閉其他程式，稍候一分鐘後再試一次。如果仍然發生，請先重新啟動電腦。"),
+    "DATA_PARTLY_DELETED": (
+        "Only a part of the PADOS data could be deleted, probably because another program began to use a file.\n\nStopped at: {detail}\n\nPADOS cannot "
+        "be used with the rest. Close other programs or restart the computer, then do the same again: that deletes the rest.",
+        "PADOS 的資料只刪除了一部分，可能是因為其他程式開始使用其中的檔案。\n\n停在：{detail}\n\nPADOS 已無法使用其餘的資料。請關閉其他程式或重新啟動電腦，"
+        "再執行一次相同的動作，就會刪除其餘資料。"),
+    "DATA_NOT_DELETED": (
+        "Windows did not let PADOS delete its data. Nothing was deleted.\n\nFile: {detail}\n\nRestart the computer and try again. If it happens again, look for "
+        "DATA_NOT_DELETED in the troubleshooting guide.",
+        "Windows 不允許 PADOS 刪除它的資料，沒有刪除任何內容。\n\n檔案：{detail}\n\n請重新啟動電腦後再試一次。如果仍然發生，請參考疑難排解文件的 DATA_NOT_DELETED。"),
     "RUNNING": ("PADOS is running.\n\nAddress: {address}\nVersion: {version}\nData: {home}",
                 "PADOS 正在執行。\n\n網址：{address}\n版本：{version}\n資料：{home}"),
     "PORT_CHANGED": ("The address is new: PADOS uses port {to} and not {from}, because another program had that port. Renew your bookmarks; the "
@@ -42,8 +55,9 @@ TEXTS: Mapping[str, tuple[str, str]] = {
     "FAILED": ("PADOS could not do this.\n\nCode: {code}\nThe troubleshooting guide explains the codes.",
                "PADOS 無法完成這個動作。\n\n代碼：{code}\n疑難排解文件說明各個代碼。"),
 }
+OF_DELETION = frozenset({"DATA_FROM_ANOTHER_PLACE", "FILE_IN_USE", "DATA_PARTLY_DELETED", "DATA_NOT_DELETED"})  # shown by delete-data, too
 _BY_CODE = {"PADOS_BUSY": "BUSY", "DATABASE_IN_USE": "BUSY", "DATABASE_WORK_RUNS": "BUSY",
-            "DATA_FROM_ANOTHER_PLACE": "DATA_FROM_ANOTHER_PLACE"}
+            **{code: code for code in OF_DELETION}}
 _YES_NO, _INFORMATION, _QUESTION, _FOREGROUND, _YES = 0x04, 0x40, 0x20, 0x10000, 6
 _WARNING, _NO_IS_DEFAULT = 0x30, 0x100
 
@@ -77,7 +91,7 @@ def ask_whose(home: Path) -> bool:
 
 def show(result: Mapping[str, Any]) -> None:
     text = TEXTS[_BY_CODE.get(str(result.get("code")), str(result["status"]))][_language()]
-    values = {name: result.get(name) or "-" for name in ("address", "version", "home", "code")}
+    values = {name: result.get(name) or "-" for name in ("address", "version", "home", "code", "detail")}
     moved = result.get("port_changed")
     more = "\n\n" + TEXTS["PORT_CHANGED"][_language()].format_map(moved) if moved else ""
     _box(text.format(**values) + more, _INFORMATION)

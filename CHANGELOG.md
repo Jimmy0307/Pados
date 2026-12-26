@@ -93,6 +93,13 @@ Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
 
 ### Windows setup program (0.1.0-alpha.2)
 
+- **Fixed:** a setup that met its own unfinished copy (`new-…`) while another program used a file of it refused with "is the disk full". It now copies into a
+  fresh folder and names the old one. A setup that cannot write `uninstall.exe` because a program uses it waits 30 seconds, not 10, and says that.
+- **Fixed:** `delete-data` and the uninstaller began to delete although another program used a file, and ended in the middle, the first with the name
+  of a Python error. Both now look first, wait up to 30 seconds, and then say `FILE_IN_USE` with nothing deleted; the uninstaller looks at the program before
+  it deletes the data. A file that is taken after that look gives `DATA_PARTLY_DELETED`; a second try deletes the rest.
+- **Fixed:** on a full disk the setup ended in the middle without a reason in its log. It now compares the free space with what it needs before it changes
+  anything, and names both.
 - **New:** a setup program and a portable ZIP for Windows. They need no administrator rights, Node.js, Python or PostgreSQL. PADOS
   brings a private PostgreSQL 18 with pgvector that only this computer can reach. The first start sets everything up and pairs the
   browser without a code to copy. Not signed: check the SHA-256. Guide: `docs/install/WINDOWS_INSTALLER.md` (also in Chinese).

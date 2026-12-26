@@ -10,6 +10,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -44,7 +45,7 @@ class StepOutcome:
 
 class Gateway:
     def __init__(self, settings: Settings, directory: Path, *, scope: Scope = session_scope,
-                 call: Call = call_tool) -> None:
+                 call: Call | None = None) -> None:
         self._settings, self._directory, self._scope, self._call = settings, Path(directory), scope, call
         self.servers, self.steps = ServerStore(self._directory), StepStore(self._directory)
 
@@ -155,8 +156,12 @@ class Gateway:
         tool = self._same(step, entry)  # this entry is the one that gets called, so this one is compared
         arguments = ObjectStoreArtifacts(self._work / "objects").put(
             canonical(step.arguments), media_type=JSON_TYPE, kind=ARGUMENTS_KIND)
+        def authorised() -> None:
+            self._check(stored)
+
         return execute_step(step, stored.approval_id, entry, tool, arguments=arguments,
-                            directory=self._work, authorised=lambda: self._check(stored), call=self._call)
+                            directory=self._work, authorised=authorised,
+                            call=self._call or partial(call_tool, allowed=authorised))
 
     def _finish(self, stored: StoredStep, ran: StepRun | None, code: str | None) -> StepOutcome:
         step = stored.step

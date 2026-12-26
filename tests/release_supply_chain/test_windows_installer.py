@@ -15,7 +15,7 @@ from tests.release_supply_chain import windows_program
 
 ROOT = Path(__file__).resolve().parents[2]
 INSTALLER = ROOT / "packages" / "installer"
-PARTS = ("strays.nsh", "common.nsh", "removal.nsh", "pados.nsi")
+PARTS = ("strays.nsh", "common.nsh", "removal.nsh", "copying.nsh", "pados.nsi")
 
 
 @pytest.fixture(scope="module")

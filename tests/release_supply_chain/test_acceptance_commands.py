@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import re
+import tarfile
 from pathlib import Path
 
 import click
@@ -71,6 +72,37 @@ def test_the_help_of_the_start_program_names_only_commands_that_exist(group: str
     assert line is not None
     listed = [word for part in re.findall(r"(?:^|[ :])((?:[a-z-]+, )+[a-z-]+)", line.group(0)) for word in part.split(", ")]
     assert listed and all(_exists((group, word)) for word in listed), listed
+
+
+def _runtime_package(folder: Path, longest: int) -> None:
+    package = folder / "package"
+    (package / "runtime").mkdir(parents=True)
+    (package / "package.json").write_text('{"version": "0.1.0-alpha.2"}', encoding="ascii")
+    (package / "runtime" / ("n" * longest)).touch()
+    with tarfile.open(folder / "pados-ai-runtime-win32-x64-0.1.0-alpha.2.tgz", "w:gz") as archive:
+        archive.add(package, "package")
+
+
+def test_a_work_folder_that_the_setup_would_refuse_is_refused_at_the_start(tmp_path: Path) -> None:
+    """One character more in the name of a run gave [2, 2] three steps later, without a word about the reason."""
+    from tests.release_supply_chain.windows_program import module
+
+    about = module("about_run")
+    _runtime_package(tmp_path, 100)
+    most = about.longest_home(tmp_path)
+    assert most == module("file_list").WINDOWS_MAX_PATH - len("\\runtime\\0.1.0-alpha.2+123456789012.partial-1234567\\") - 100
+    about.refuse_too_long(Path("C" * most), tmp_path)
+    with pytest.raises(SystemExit, match=f"WORK_FOLDER_TOO_LONG.*{most + 1} characters.*allows {most}$"):
+        about.refuse_too_long(Path("C" * (most + 1)), tmp_path)
+
+
+def test_a_failure_of_several_setups_says_why_they_refused(tmp_path: Path) -> None:
+    from tests.release_supply_chain.windows_program import module
+
+    about = module("about_run")
+    assert about.end_of_the_setup_log(tmp_path) == "no log: FileNotFoundError"
+    (tmp_path / "PADOS-setup.log").write_bytes("old\r\n資料資料夾的路徑太長\r\nlast\r\n".encode("utf-16"))
+    assert about.end_of_the_setup_log(tmp_path, 2) == "資料資料夾的路徑太長\nlast"
 
 
 def test_the_evidence_says_what_the_folders_are_like_and_not_their_names() -> None:

@@ -15,6 +15,7 @@ from typing import Any
 
 from pados.packs.files.code import MAX_SOURCE_BYTES, read_python
 from pados.packs.files.errors import ReadError
+from pados.packs.files.plain_file import plain_bytes
 from pados.work_kinds.contract import Outcome, ToolInput, ToolRefused, ToolResult
 from pados.work_kinds.writing import csv_file, markdown_table, plain
 
@@ -76,19 +77,12 @@ def python_files(root: Path, chosen: Sequence[str]) -> list[Path]:
     return list(found)
 
 
-def _source(path: Path) -> bytes:
-    if _is_link(path):
-        raise ReadError("FILE_IS_A_LINK")
-    if not stat.S_ISREG(os.lstat(path).st_mode):
-        raise ReadError("FILE_NOT_READABLE")
-    with path.open("rb") as stream:
-        return stream.read(MAX_SOURCE_BYTES + 1)
-
-
 def _outline(root: Path, path: Path) -> tuple[Outline, int]:
     name = path.relative_to(root).as_posix()
     try:
-        data = _source(path)
+        if _is_link(path):
+            raise ReadError("FILE_IS_A_LINK")
+        data = plain_bytes(root, path, MAX_SOURCE_BYTES)
         facts = read_python(data, "text/x-python")
     except (ReadError, OSError) as exc:
         return Outline(name, problem=getattr(exc, "code", "FILE_NOT_READABLE")), 0
@@ -110,10 +104,13 @@ def outlines(root: Path, paths: Sequence[Path]) -> list[Outline]:
 _WORDS = {
     "zh": {"files": "檔案", "symbols": "定義", "unread": "無法讀取的檔案", "imports": "匯入", "nothing": "沒有定義類別或函式。",
            "head": ("名稱", "種類", "行", "有說明文字"), "yes": "有", "no": "無", "reason": "原因",
+           "second_name": "這個檔案有第二個名稱（硬連結），可能是專案外的檔案，所以沒有讀取。若屬於專案，請用它的複本取代。",
            "limits": "只讀取檔案內容，沒有執行或匯入任何程式。名稱照原始碼所寫；動態產生的名稱與匯入別名不會解析。"},
     "en": {"files": "Files", "symbols": "Definitions", "unread": "Files that could not be read", "imports": "Imports",
            "nothing": "Defines no class or function.", "head": ("Name", "Kind", "Lines", "Documented"), "yes": "yes", "no": "no",
            "reason": "Reason",
+           "second_name": "This file has a second name (a hard link), so it can be a file from outside the project and was not "
+                          "read. If it belongs here, replace it with a copy of itself.",
            "limits": "The files were only read; nothing was run or imported. Names are as written: names made while a program "
                      "runs, and aliases of imports, are not resolved."},
 }
@@ -126,7 +123,8 @@ def _report(title: str, found: Sequence[Outline], language: str) -> bytes:
              f"- {words['files']}: {len(found)}", f"- {words['symbols']}: {sum(len(item.symbols) for item in found)}",
              f"- {words['unread']}: {len(unread)}", ""]
     if unread:
-        lines += [f"## {words['unread']}", "", *markdown_table((words["files"], words["reason"]), [(i.path, i.problem) for i in unread])]
+        lines += [f"## {words['unread']}", "", *markdown_table((words["files"], words["reason"]), [
+            (i.path, words["second_name"] if i.problem == "FILE_HAS_A_SECOND_NAME" else i.problem) for i in unread])]
     for item in found:
         if item.problem:
             continue
