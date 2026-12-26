@@ -302,6 +302,21 @@ def test_it_can_be_installed_again_right_after_it_was_uninstalled(made: Installa
         assert made.uninstall() == 0
 
 
+def test_the_data_of_a_portable_program_is_never_touched(made: Installation) -> None:
+    """A setup into the folder of the portable program, an upgrade, and an uninstallation with the deletion of the data."""
+    data = made.program / "PADOS-Data" / "data" / "workspace" / "file.txt"
+    data.parent.mkdir(parents=True)
+    data.write_text("mine", encoding="ascii")
+    assert made.install("1.0.0") == 2 and not made.registered(), "a folder with something of somebody is refused"
+    (made.program / "PADOS-Data").rename(made.home.parent / "aside")
+    assert made.install("1.0.0") == 0
+    (made.home.parent / "aside").rename(made.program / "PADOS-Data")
+    assert made.install("2.0.0") == 0, made.reason()
+    assert data.read_text(encoding="ascii") == "mine"
+    made.uninstall("/DELETEDATA=yes")
+    assert data.read_text(encoding="ascii") == "mine" and not made.registered()
+
+
 def test_a_folder_with_a_file_of_somebody_else_is_refused(made: Installation) -> None:
     for name in ("letter.txt", "new-letter.txt", "new-12345678"):
         made.program.mkdir()

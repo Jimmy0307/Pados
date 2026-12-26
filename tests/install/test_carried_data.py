@@ -244,6 +244,22 @@ def test_two_confirmed_starts_at_the_same_moment_take_the_data_over_once(carried
     assert taken == [home] and data_place.judge(home) is Place.KNOWN
 
 
+def test_a_mark_that_another_start_writes_at_this_moment_is_read_again(carried: tuple[Portable, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows refuses to open a file while another program puts a new one in its place. That is no data from another place."""
+    program, home = carried
+    _open(program)
+    refusals, read = [3], Path.read_text
+
+    def refused(path: Path, *words: Any, **named: Any) -> str:
+        if path.name == home_marker.MARKER and refusals[0]:
+            refusals[0] -= 1
+            raise PermissionError(13, "in use")
+        return read(path, *words, **named)
+
+    monkeypatch.setattr(Path, "read_text", refused)
+    assert data_place.judge(home) is Place.KNOWN and refusals == [0]
+
+
 def test_a_mark_in_the_folder_alone_is_no_yes(carried: tuple[Portable, Path]) -> None:
     _, home = carried
     assert (home_marker.read(home) or {})["used_here"] and data_place.judge(home) is Place.FROM_ANOTHER
