@@ -17,6 +17,7 @@ from pados.install.data_place import is_link
 from pados.install.desktop import DesktopError
 from pados.install.envfile import read_config
 from pados.install.home import config_file
+from tests.elevated import elevated
 from tests.install.test_carried_allow_list import _aside
 from tests.install.test_carried_data import Asked, Portable, _icacls, _open, _state, _write, asked, carried, pytestmark  # noqa: F401
 from tests.install.test_carried_links import _link, _look, outside  # noqa: F401
@@ -104,6 +105,10 @@ def test_a_file_whose_rights_cannot_be_changed_is_seen_before_anything_is_change
     program, home = carried
     file = _write(home / "data" / "workspace" / "shop" / "file.txt", "x")
     _icacls(file, "/inheritance:r", "/grant:r", "*S-1-3-4:(R)", "*S-1-1-0:(R)")  # the owner, too, may only read
+    if elevated():  # an administrator may change these rights: then the file is taken over whole
+        _open(program)
+        assert file.read_text(encoding="utf-8") == "x" and not private_folders._has_own_rights(file)
+        return
     before = _state(home)
     with pytest.raises(DesktopError, match="DATA_OF_ANOTHER_ACCOUNT"):
         _open(program)
