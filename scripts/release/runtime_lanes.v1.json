@@ -202,11 +202,11 @@
         ],
         "min_passed": {
           "d1-binding": 349,
-          "d4-handoff": 254,
+          "d4-handoff": 255,
           "residual": 25,
           "proof-lane": 92,
           "p6-11": 7,
-          "migration": 56
+          "migration": 57
         },
         "suite_paths": {
           "d1-binding": [
