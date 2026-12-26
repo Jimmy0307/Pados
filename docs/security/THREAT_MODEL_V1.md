@@ -219,9 +219,11 @@ The contract is implemented (SH-H01). It was never tried with a real Herdr: `HER
 - **Backup** (`install/backup*.py`). A set covers every database and store with a SHA-256 manifest and can be
   encrypted. An unencrypted set is not authenticated (F-21, closed).
 - **Data that somebody else prepared** (`install/data_place.py`, `install/carried_data.py`). `PADOS-Data` beside the portable program and a
-  backup set are as trusted as a program. The person is the only control for the content of the database: whoever confirms foreign data
-  runs foreign code. Before the yes nothing in the folder is changed, run or loaded; the yes is kept only in Windows, bound to the place.
-  After it, no program copy, program path or database configuration of the folder is used. Open: PORTABLE-FOREIGN-DATA in the register.
+  backup set are as trusted as a program. The person is the only boundary: whoever confirms foreign data can lose the account. Before the yes nothing in the folder is changed, run or loaded; the yes is kept only in Windows, bound to the place.
+  After it, only what stands on short lists is used (`carried_data.py`, `carried_settings.py`): stores of projects and documents, backups, models, plain values, and a
+  program copy only if it equals the package. No program, path, address, command or database configuration of the folder is used. The database is asked in single-user
+  mode for what PADOS never makes (`carried_database.py`); this makes an attack harder and is no boundary. Who once had a copy of the folder knows its
+  mark and can bring it back to the same path without a question. Open: PORTABLE-FOREIGN-DATA in the register.
 - **Reconnect.** Intent replay returns the original outcome (SH-R06). Jobs are PADOS-owned, and a
   client disconnect never cancels a job (`jobs.py:120`).
 - **Notifications.** The Remote console shows them (`GET /remote/v1/notifications`, computed from current state for

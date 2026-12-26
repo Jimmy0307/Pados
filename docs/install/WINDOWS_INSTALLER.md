@@ -195,15 +195,22 @@ To move it, choose "Stop PADOS" first, wait until it has stopped, and then copy 
 place, also another drive letter, in its settings and databases, and closes the data to other accounts. What to know:
 
 - **Use only your own `PADOS-Data`. It is as trusted as a program:** its database can run code in your account, and PADOS cannot tell whether
-  somebody prepared it. So `PADOS.exe` asks once at each new place whether the data is yours, and names the folder and its owner. No is the
+  somebody prepared it. So `PADOS.exe` asks once at each new place whether the data is yours, and names the folder. No is the
   default. Before a Yes nothing in the folder is changed or started, and "Stop PADOS", `pados` and every other command refuse it with
   `DATA_FROM_ANOTHER_PLACE`. When you carry the folder back, PADOS asks again.
-- After the Yes PADOS uses no program and no program path from the folder: it makes its program copy again from the ZIP if it differs, writes the
-  configuration of the database again, and leaves out settings that name a program or a file outside `PADOS-Data`. MCP servers, model
-  servers and language servers wait until you allow them again. The start page names what was left out; the earlier files are in
-  `config\pados.env.before-<time>` and `runtime\before-<time>`, which you may delete.
+- After the Yes PADOS goes on with your projects, documents, database, backups, downloaded models and settings that are plain values, such as
+  numbers and model names. **Everything else is put aside** into `PADOS-Data\before-<time>`: program copies, logs, every setting that is a path,
+  a program or an address, and the entries for model servers, MCP servers, skills, language servers, project checks, other computers, the
+  Remote console, paired browsers and security keys. The start page names what you have to enter again. PADOS never reads the folder
+  `before-<time>`; look your earlier values up there, and delete it when you need it no longer.
+- PADOS looks into the database before it starts it. When it finds something that PADOS never makes and that can run programs, it refuses with
+  `DATA_WITH_FOREIGN_CODE`. **This is no protection against somebody who knows what he does:** a well prepared database passes. The question whose
+  data it is decides, and nothing else.
+- Links and junctions anywhere in `PADOS-Data`, also in a project, are refused with `DATA_FOLDER_IS_A_LINK`, and the message names the first one. The
+  package folders of some tools (`node_modules` of pnpm) have such links: delete them before you copy, and install them again afterwards.
+- Who once had a copy of your folder can bring it back to the same place on your computer later, and PADOS does not ask. Keep the disk with you.
 - Passwords and keys stay in Windows, for the earlier place on the earlier computer. PADOS makes its own again and says so on the start page.
-  Enter the keys of model services again, and pair the browser again if it asks for it.
+  Enter the keys of model services again, and pair the browser again.
 - The entries of every earlier place stay in Windows there. `delete-data` before you leave a place removes them together with the data. Later,
   open "Credential Manager" in Windows, choose "Windows Credentials" and remove the entries that begin with `PADOS/`. If PADOS is also
   installed there, remove only those that `delete-data` names (`earlier_places`, with `--json`).
@@ -216,7 +223,8 @@ place, also another drive letter, in its settings and databases, and closes the 
 - The folder is not encrypted. Who finds the disk can read your data. Encrypt the disk, for example with BitLocker.
 - An update that was interrupted must be finished where it ran (`DATA_WITH_UNFINISHED_UPDATE`): put the folder back and start PADOS there once.
 - For a new version, unpack the new ZIP into a new folder and move `PADOS-Data` there. The old version does not come with it, so keep the
-  old folder with a copy of the data until the new one works. To use data that you have already, stop PADOS and
+  old folder with a copy of the data until the new one works. If you say No to the conversion of the data (`DATA_OF_OLDER_VERSION`), or the
+  update does not work, move `PADOS-Data` back into the old folder and start the old version. To use data that you have already, stop PADOS and
   move the content of `%LOCALAPPDATA%\PADOS` into `PADOS-Data`.
 - Before you throw the folder away: `"<folder>\pados-run.exe" delete-data --yes` deletes the data and its keys in Windows.
 - Neither the setup program nor an uninstaller deletes `PADOS-Data`. Only `delete-data` and you do.

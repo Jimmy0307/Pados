@@ -355,3 +355,22 @@ def test_the_portable_version_stops_what_runs_from_its_own_data_folder(program: 
         for process in filter(None, (in_usual, in_own)):
             process.kill()
             process.wait()
+
+
+def test_nothing_is_written_into_a_data_folder_beside_the_program(program: Path) -> None:
+    """It can be the folder of somebody else, and its services.json can name any process of the family."""
+    (program / "install.txt").unlink()
+    home = program / "PADOS-Data"
+    server, seen = _hanging(_server(program, home)), []
+    (home / "state").mkdir()
+    (home / "state" / "services.json").write_text(json.dumps({"pid": server.pid, "instance_id": "1" * 36}), encoding="utf-8")
+    (program / "cli" / "version.txt").write_text("changed", encoding="ascii")
+    stopping = subprocess.Popen([str(program / "pados-run.exe"), "stop"], env=made.CLEAN, stderr=subprocess.DEVNULL)
+    try:
+        while stopping.poll() is None:
+            seen += [path.name for path in (home / "state").iterdir() if path.name != "services.json"]
+            time.sleep(0.02)
+        assert stopping.returncode == 40 and server.poll() is not None and seen == []
+    finally:
+        server.kill()
+        server.wait()

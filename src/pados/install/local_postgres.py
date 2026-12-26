@@ -428,6 +428,11 @@ class Cluster:
             raise PostgresError("POSTGRES_PASSWORD_NOT_CHANGED") from None
         store.set(DATABASE, password)
 
+    def alone(self, database: str, statements: str, *switches: str, log: Path) -> int:
+        """Single-user mode, while the server is stopped: one line for each statement."""
+        return self._run("postgres", ["--single", *switches, "-D", usable_path(self.data), "-c", "exit_on_error=true",
+                                      "-c", "logging_collector=off", database], given=statements, log=log)
+
     def reset_password(self, store: InstallationSecrets) -> None:
         """For a lost password: single-user mode, while the server is stopped. Windows allows it only to an account
         that does not run with administrator rights at this moment."""
@@ -437,8 +442,7 @@ class Cluster:
         statement = f"ALTER ROLE \"{ROLE}\" PASSWORD '{scram_verifier(password)}';\n"  # base64 and digits only
         log = self.home / "logs" / "postgres-setup.log"
         before = log.stat().st_size if log.is_file() else 0
-        status = self._run("postgres", ["--single", "-D", usable_path(self.data), "-c", "exit_on_error=true",
-                                        "-c", "logging_collector=off", "postgres"], given=statement, log=log)
+        status = self.alone("postgres", statement, log=log)
         written = log.read_bytes()[before:].decode("utf-8", "replace")
         if re.search(r"administrative permissions", written):
             raise PostgresError("POSTGRES_NEEDS_NORMAL_RIGHTS")

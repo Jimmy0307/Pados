@@ -26,7 +26,7 @@ import psutil  # type: ignore[import-untyped]
 from pados.connectivity.storage import StoreLockTimeout, store_lock
 from pados.enterprise import key_store
 from pados.enterprise.key_store import KeyStoreError
-from pados.identity.private_folders import FolderOfAdministrators, owner_name
+from pados.identity.private_folders import FolderOfAdministrators
 from pados.install import address_notice, carried_data, control_token, data_place, desktop_data, desktop_texts, home_marker, local_postgres, moved_home
 from pados.install.config_edit import update_config
 from pados.install.desktop_page import ProgressPage
@@ -181,6 +181,10 @@ def first_setup(program: Program, home: Path) -> None:
         raise DesktopError(str(database.get("code") or "DATABASE_NOT_READY"))
 
 
+def _has_no_earlier_version(home: Path) -> bool:
+    return not (home / "runtime" / _directory_in_use(home)).is_dir()
+
+
 def update(program: Program, home: Path, ask: Callable[[str], bool]) -> str | None:
     """Returns the code of an update that did not work; PADOS then goes on with the version it had."""
     try:
@@ -190,10 +194,12 @@ def update(program: Program, home: Path, ask: Callable[[str], bool]) -> str | No
             if error.code != "MIGRATION_CONSENT_REQUIRED":
                 raise
             if not ask("update.question"):
+                if _has_no_earlier_version(home):  # the data was carried to a new version
+                    raise DesktopError("DATA_OF_OLDER_VERSION") from None
                 return "UPDATE_POSTPONED"
             program.pados(home, "update", "--migrate")
     except DesktopError as error:
-        if error.code == "UPDATE_NOT_UNDONE" or not (home / "runtime" / _directory_in_use(home)).is_dir():
+        if error.code == "UPDATE_NOT_UNDONE" or _has_no_earlier_version(home):
             raise  # there is no earlier version to go on with
         return error.code
     return None
@@ -347,7 +353,7 @@ def _person_says_it_is_theirs(home: Path, options: argparse.Namespace) -> bool:
             return False
     except local_postgres.PostgresError:
         return False  # the start itself says what is wrong
-    if options.yes or options.json or options.quiet or not desktop_texts.ask_whose(home, owner_name(home)):
+    if options.yes or options.json or options.quiet or not desktop_texts.ask_whose(home):
         raise DesktopError("DATA_FROM_ANOTHER_PLACE")
     return True
 

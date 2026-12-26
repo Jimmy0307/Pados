@@ -338,9 +338,16 @@ other keys must be entered again. An installed PADOS never does any of this.
 *Whose data is it?* The first start at a place writes a random mark into `pados-home.json` and into the Credential Manager, bound to the place.
 When they do not fit, only the window of `PADOS.exe` can go on (`data_place`, `desktop_texts.ask_whose`): `--yes`, `--json`, `--quiet`, the
 sign-in entry, the CLI (which asks the runtime of the program folder first) and `python -m pados.install` refuse. After the yes `carried_data`
-takes out of use what the folder would run or load. Two starts at the same moment do this one after the other, with a lock in the temporary folder of
+moves everything into `before-<time>` at the top of the folder, which nothing reads, except what stands on its short lists: the stores of projects and
+documents, backups, models, the cluster of this major version, `settings.json` with plain values, two records of deletions, and a runtime that equals the
+package file by file, under the version of the package. `pados.env` is written again (`carried_settings`): each setting has one decision (kept with a form,
+folder of this home, written by PADOS, left out), a test demands one for every new setting, and an unknown one is left out. The mark, `current.json` and
+paths of the folder decide nothing; its earlier places are only text that is looked for in the databases. A new file that PADOS keeps in its home has to be added to these
+lists, or it is lost for the person at the next place. `carried_database` then asks every database in single-user mode, before its first normal start, for
+superusers, memberships, settings of roles and databases, extensions, languages, C functions, SECURITY DEFINER functions of another role, event triggers, granted system
+functions, and tables of another role; one find refuses the data (`DATA_WITH_FOREIGN_CODE`). Two starts at the same moment do this one after the other, with a lock in the temporary folder of
 the account, because nothing is written into the data folder before the yes. For a damaged program `launcher/halt.c` cannot look at the mark:
-it changes no setting there and ends only programs of the program folder and of the data folder in use. What the database itself holds is not judged; see PORTABLE-FOREIGN-DATA in the register.
+it writes nothing there, not even `api.stop`, and ends only programs of the program folder and of the data folder in use. The look into the database is no boundary; see PORTABLE-FOREIGN-DATA in the register.
 
 **The server on the port.** For the private database libpq gets `require_auth=scram-sha-256`, so a program that took the port cannot
 ask for the password. The API proves its instance id with an HMAC at `/health/instance` before the launcher sends a token.

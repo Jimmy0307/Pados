@@ -39,7 +39,10 @@ MESSAGES = {
                                "(do not move) its folder to the disk, and copy it from the disk to a folder of this computer.",
     "DATA_FOLDER_NOT_WRITABLE": "PADOS cannot write into PADOS-Data. The disk is write-protected, or the folder belongs to another account. "
                                 "Copy the folder of PADOS to a place where you may write.",
-    "DATA_FOLDER_IS_A_LINK": "PADOS-Data, or a folder in it, is a link to another place. Nothing was changed. Put a real folder there.",
+    "DATA_FOLDER_IS_A_LINK": "PADOS-Data, or something in it, is a link to another place, or has a name that ends with a dot or a space. Nothing "
+                             "was changed. Remove it, or put the real folder there.",
+    "DATA_WITH_FOREIGN_CODE": "The database in PADOS-Data holds something that PADOS never makes and that can run programs in your account, or it "
+                              "cannot be read. It was not started. Delete the folder if somebody else prepared it; else restore your own backup.",
     "DATA_WITH_UNFINISHED_UPDATE": "An update was interrupted in this data, and only the place where it ran can finish it. Nothing was changed. "
                                    "Put the folder back there, start PADOS once, stop it, and carry it again.",
     "DATA_FROM_ANOTHER_PLACE": "PADOS-Data was not used at this place before, so PADOS does not touch it. If it is yours, open PADOS.exe in the "

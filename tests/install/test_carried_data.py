@@ -20,7 +20,7 @@ import pytest
 from pados.control.security import token_hash
 from pados.enterprise.key_store import DATABASE, InstallationSecrets, scope_of
 from pados.identity import fs_security, private_folders
-from pados.install import carried_data, cli, control_token, data_place, desktop, desktop_texts, home_marker, moved_home, postgres_cli
+from pados.install import carried_data, carried_database, cli, control_token, data_place, desktop, desktop_texts, home_marker, moved_home, postgres_cli
 from pados.install.data_place import Place
 from pados.install.desktop import DesktopError, Program
 from pados.install.envfile import read_config
@@ -29,7 +29,7 @@ from tests.install.memory_keys import use_memory
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="the folder of the ZIP for Windows")
 OPEN = {"yes": False, "json": False, "quiet": False, "no_browser": True}
-Asked = list[tuple[Path, str]]
+Asked = list[Path]
 
 
 class Portable(Program):
@@ -43,20 +43,20 @@ def _write(path: Path, content: str | bytes) -> Path:
     return path
 
 
-def _runtime(folder: Path, files: dict[str, str]) -> None:
+def _runtime(folder: Path, files: dict[str, str], version: str = "1.0") -> None:
     index = hashlib.sha256()
     for name, content in sorted(files.items()):
         _write(folder / name, content)
         index.update(f"{name}\0{len(content)}\0{hashlib.sha256(content.encode()).hexdigest()}\n".encode())
-    _write(folder / "app" / "runtime-manifest.json", json.dumps({"files": {"digest": index.hexdigest(), "count": len(files)}}))
+    _write(folder / "app" / "runtime-manifest.json", json.dumps({"package_version": version, "files": {"digest": index.hexdigest(), "count": len(files)}}))
 
 
 FILES = {"python/python.exe": "program", "app/one.py": "text"}
 
 
-def _program(folder: Path) -> Portable:
+def _program(folder: Path, version: str = "1.0", files: dict[str, str] = FILES) -> Portable:
     _write(folder / "PADOS.exe", "")
-    _runtime(folder / "package" / "runtime", FILES)
+    _runtime(folder / "package" / "runtime", files, version)
     return Portable(folder)
 
 
@@ -81,8 +81,8 @@ def asked(monkeypatch: pytest.MonkeyPatch) -> Asked:
     monkeypatch.delenv(control_token.HASH_KEY, raising=False)
     found: Asked = []
 
-    def ask(home: Path, owner: str) -> bool:
-        found.append((home, owner))
+    def ask(home: Path) -> bool:
+        found.append(home)
         return True
 
     monkeypatch.setattr(desktop_texts, "ask_whose", ask)
@@ -143,21 +143,21 @@ def test_nothing_changes_before_the_yes(carried: tuple[Portable, Path], monkeypa
     assert _state(home) == before
 
 
-def test_the_question_names_the_folder_and_its_owner_and_no_is_the_default(carried: tuple[Portable, Path], monkeypatch: pytest.MonkeyPatch,
+def test_the_question_names_the_folder_and_no_is_the_default(carried: tuple[Portable, Path], monkeypatch: pytest.MonkeyPatch,
                                                                            asked: Asked) -> None:
     program, home = carried
     _open(program)
-    assert asked == [(home, private_folders.owner_name(home))] and asked[0][1]
+    assert asked == [home]
     monkeypatch.undo()
     shown: list[tuple[str, int]] = []
     monkeypatch.setattr(desktop_texts, "_box", lambda text, flags: shown.append((text, flags)) or 7)
     for language in (0, 1):
         monkeypatch.setattr(desktop_texts, "_language", lambda language=language: language)
-        assert desktop_texts.ask_whose(home, "PC\\somebody") is False
+        assert desktop_texts.ask_whose(home) is False
         desktop_texts.show({"status": "FAILED", "code": "DATA_FROM_ANOTHER_PLACE"})
         assert "PADOS.exe" in shown[-1][0]
-    questions = [item for item in shown if "PC\\somebody" in item[0]]
-    assert len(questions) == 2 and all(str(home) in text and flags & 0x100 for text, flags in questions)
+    questions = [item for item in shown if str(home) in item[0]]
+    assert len(questions) == 2 and all(flags & 0x100 and "Owner" not in text and "擁有者" not in text for text, flags in questions)
 
 
 def test_data_that_goes_to_another_place_and_back_works_at_each(tmp_path: Path, asked: Asked) -> None:
@@ -172,7 +172,7 @@ def test_data_that_goes_to_another_place_and_back_works_at_each(tmp_path: Path, 
     shutil.copytree(other, tmp_path / "back")
     home.rename(tmp_path / "gone")
     (tmp_path / "back").rename(home)
-    assert _open(program)["status"] == "RUNNING" and [place for place, _ in asked] == [other, home]
+    assert _open(program)["status"] == "RUNNING" and asked == [other, home]
     for place in (home, other):
         assert token_hash(control_token.read(place) or "") == read_config(config_file(place))[control_token.HASH_KEY].upper()
     assert _open(program)["status"] == "RUNNING" and len(asked) == 2
@@ -276,7 +276,7 @@ def test_a_program_copy_that_is_not_that_of_the_package_is_never_run(carried: tu
     _write(home / "cache" / "contained" / "python-x" / "python.exe", "evil")
     carried_data.take_over(program.root, home)
     left = {path.name for path in (home / "runtime").iterdir()}
-    assert len(left) == 2 and "current.json" in left and not (home / "cache").exists()
+    assert left == {"current.json"} and not (home / "cache").exists(), "earlier copies lie outside runtime"
     current = json.loads((home / "runtime" / "current.json").read_text(encoding="utf-8"))
     assert not (home / "runtime" / current["directory"]).exists() and current["previous"] is None
     assert desktop.update_waits(program, home), "the next step makes it from the package"
@@ -290,8 +290,11 @@ def test_a_program_copy_that_equals_the_package_stays(carried: tuple[Portable, P
     assert not desktop.update_waits(program, home)
 
 
-def test_the_database_starts_only_with_the_configuration_of_pados(carried: tuple[Portable, Path]) -> None:
+def test_the_database_starts_only_with_the_configuration_of_pados(carried: tuple[Portable, Path], monkeypatch: pytest.MonkeyPatch) -> None:
     program, home = carried
+    _write(program.root / "postgres" / "component.json", json.dumps({"postgresql": {"version": "18.7"}, "files": {"digest": "x"}}))
+    looked: list[str] = []  # after the configuration was written, and before anything else is used
+    monkeypatch.setattr(carried_database, "look", lambda cluster: looked.append((cluster.data / "postgresql.conf").read_text(encoding="utf-8")))
     data = home / "data" / "postgres" / "18"
     _write(data / "PG_VERSION", "18")
     evil = "shared_preload_libraries = 'evil'\narchive_command = 'evil.exe'\ninclude = 'more.conf'\nssl_passphrase_command = 'evil'\n"
@@ -301,6 +304,7 @@ def test_the_database_starts_only_with_the_configuration_of_pados(carried: tuple
     _write(data / "pg_ident.conf", "x x x\n")
     carried_data.take_over(program.root, home)
     text = (data / "postgresql.conf").read_text(encoding="utf-8")
+    assert looked == [text]
     assert "timezone = 'Asia/Taipei'" in text and "max_connections = 100" in text and "listen_addresses = '127.0.0.1'" in text
     every = text + "".join((data / name).read_text(encoding="utf-8") for name in ("postgresql.auto.conf", "pg_hba.conf", "pg_ident.conf"))
     assert not any(word in every for word in ("evil", "include", "command", "preload", "trust", "0.0.0.0"))
@@ -324,15 +328,11 @@ def test_programs_that_the_data_names_wait_for_the_person(carried: tuple[Portabl
     values = read_config(config_file(home))
     assert not {"PATH", "PADOS_CODEX_CLI", "PADOS_KNOWLEDGE_TESSERACT_PATH", "PADOS_BACKUP_ROOT", "PADOS_X"} & set(values)
     assert {"PADOS_ARTIFACT_ROOT", "PADOS_IDENTITY_ALLOWED_ORIGINS", "PADOS_PRODUCT_WORKSPACE_ROOT"} <= set(values)
-    assert "malware_scanner" not in json.loads((local / "remote" / "remote.json").read_text(encoding="utf-8"))
-    servers = json.loads((local / "extensions" / "mcp-servers.json").read_text(encoding="utf-8"))["servers"]
-    assert [item.get("enabled") for item in servers] == [False, None]
-    assert json.loads((local / "providers.json").read_text(encoding="utf-8"))["providers"][0]["launch"] is None
-    assert not (local / "language-servers.json").exists() and not (home / "language-servers").exists()
+    assert list(local.iterdir()) == [] and not (home / "language-servers").exists()
     said = moved_home.notice(home) or {}
-    assert said["left_out"] == ["PADOS_BACKUP_ROOT", "PADOS_CODEX_CLI", "PADOS_KNOWLEDGE_TESSERACT_PATH", "PADOS_X", "PATH",
-                                "malware_scanner (remote.json)", "pados mcp server", "pados runtime", "pados language-server"]
-    assert len(list((home / "config").glob("pados.env.before-*"))) == 1, "the person can look the values up"
+    assert said["left_out"] == ["PADOS_BACKUP_ROOT", "PADOS_CODEX_CLI", "PADOS_IDENTITY_ALLOWED_ORIGINS", "PADOS_KNOWLEDGE_TESSERACT_PATH",
+                                "PADOS_X", "PATH", "pados language-server", "pados mcp / pados skill", "pados remote", "pados runtime"]
+    assert len(list(home.glob("before-*/config/pados.env"))) == 1, "the person can look the values up"
 
 
 def _icacls(folder: Path, *words: str) -> None:
@@ -341,7 +341,7 @@ def _icacls(folder: Path, *words: str) -> None:
 
 def test_rights_of_a_file_inside_do_not_stay(carried: tuple[Portable, Path]) -> None:
     program, home = carried
-    inside, folder = _write(home / "data" / "workspace" / "p" / "file.txt", "x"), home / "data" / "open"
+    inside, folder = _write(home / "data" / "workspace" / "p" / "file.txt", "x"), home / "data" / "workspace" / "open"
     folder.mkdir()
     _icacls(inside, "/grant", "*S-1-1-0:F")
     _icacls(folder, "/inheritance:r", "/grant:r", "*S-1-1-0:(OI)(CI)F")

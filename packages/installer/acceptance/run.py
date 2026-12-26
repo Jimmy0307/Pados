@@ -486,7 +486,7 @@ class Run:
         home = there / "PADOS-Data"
         self._confirmed(there, home)
         opened = self.desktop("open", "--no-browser", "--yes", program=there, PADOS_HOME="")
-        check(opened["new_place"] == {"keys": True, "left_out": []}, f"the person is told about the keys: {opened['new_place']}")
+        check(opened["new_place"] == {"keys": True, "left_out": ["pados device"]}, f"the person is told about keys and pairings: {opened['new_place']}")
         rights = self.call([str(SYSTEM_ROOT / "System32" / "icacls.exe"), str(home)], 60).stdout
         check(rights.count(b"(OI)(CI)") == rights.count(b"(F)") == 3, f"only this account, SYSTEM and the administrators: {rights!r}")
         browser.pair(opened["address"])

@@ -156,23 +156,6 @@ if sys.platform == "win32":
         except OSError:  # not even that can be read
             return False
 
-    def owner_name(path: Path) -> str:
-        """For a person. "" when nobody can say it."""
-        try:
-            sid = _owner(path)
-        except OSError:
-            return ""
-        binary, kind = wintypes.LPVOID(), ctypes.c_int()
-        name, domain = ctypes.create_unicode_buffer(257), ctypes.create_unicode_buffer(257)
-        sizes = wintypes.DWORD(257), wintypes.DWORD(257)
-        if not _advapi32.ConvertStringSidToSidW(ctypes.c_wchar_p(sid), ctypes.byref(binary)):
-            return sid
-        try:
-            known = _advapi32.LookupAccountSidW(None, binary, name, ctypes.byref(sizes[0]), domain, ctypes.byref(sizes[1]), ctypes.byref(kind))
-        finally:
-            _kernel32.LocalFree(binary)
-        return "\\".join(filter(None, (domain.value, name.value))) if known else sid
-
     def _below(home: Path) -> Iterator[Path]:
         """Everything inside. A link is not followed and not named: what it leads to is not part of this folder."""
         waiting = [home]
@@ -226,9 +209,6 @@ else:
 
     def may_be_ours(path: Path) -> bool:
         return True
-
-    def owner_name(path: Path) -> str:
-        return ""
 
     def foreign_below(home: Path) -> bool:
         return False
@@ -297,5 +277,5 @@ def closed_folders(home: Path, *, repair: bool) -> list[Path]:
 
 
 __all__ = ["REPAIR", "REPAIR_ZH", "FolderOfAdministrators", "closed_folders", "folder_sddl", "foreign_below", "inherit_below",
-           "is_of_administrators", "make_private_folder", "may_be_ours", "new_private_folder", "owner_name", "private_temporary_folder",
+           "is_of_administrators", "make_private_folder", "may_be_ours", "new_private_folder", "private_temporary_folder",
            "take_for_account"]

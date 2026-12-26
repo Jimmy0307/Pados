@@ -28,6 +28,7 @@ _MADE = {
     "logs": r"postgres-setup\.log|(start|api|pados)-.+\.log",
     "backups": r"before-update-\d{14}-from-.+",
 }
+_ASIDE = re.compile(r"before-\d{14}")  # what came with a data folder and was not used (carried_data); laid out like the folder itself
 
 
 class NotAPadosHome(ValueError):
@@ -110,6 +111,15 @@ def forget_keys(home: Path) -> None:
             raise
 
 
+def _delete_what_pados_made(home: Path) -> None:
+    for name, made in _MADE.items():
+        _clear(home / name, made)
+    for name in _WHOLE:
+        _remove(home / name)
+    if _ASIDE.fullmatch(home.name) and not any(home.iterdir()):
+        home.rmdir()
+
+
 def delete(home: Path) -> list[str]:
     """Delete the data of this installation and its entries in the key store of the system: only in a folder that PADOS made
     itself, and only what PADOS makes there. Returns what stayed; the mark then stays, too."""
@@ -119,10 +129,8 @@ def delete(home: Path) -> list[str]:
         raise NotAPadosHome(NotAPadosHome.code)
     config_file(home).unlink(missing_ok=True)  # first: half-deleted data is never started again
     forget_keys(home)  # while the folder is there: it says whose they are
-    for name, made in _MADE.items():
-        _clear(home / name, made)
-    for name in _WHOLE:
-        _remove(home / name)
+    for folder in (home, *(path for path in home.iterdir() if _ASIDE.fullmatch(path.name) and path.is_dir() and not _is_link(path))):
+        _delete_what_pados_made(folder)
     left = sorted(path.relative_to(home).as_posix() for folder in home.iterdir() if folder.name != home_marker.MARKER
                   for path in (folder.iterdir() if folder.name in _MADE and not _is_link(folder) else (folder,)))
     if not left:

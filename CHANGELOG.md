@@ -109,6 +109,8 @@ Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
   copied, or its drive letter changed, PADOS notes the new place in its settings and databases, closes the data to other accounts and says that
   keys stayed behind. A network folder, a disk without access rights and data of another account are refused. Without that folder nothing changes.
   At each new place a window asks whether the data is yours, before anything in it is touched; use only your own, for data is as trusted as a program.
+  After the yes PADOS goes on with projects, documents, database, backups, models and plain settings, puts everything else aside into
+  `before-<time>`, and names what has to be entered again. A database with foreign code is refused as far as PADOS can see it.
 - The setup copies a new version into a folder of its own, checks each file and only then replaces the program. A second setup on the same
   folder is refused, and so are folders with too long a path, before anything is copied.
 - Two setups that were opened at the same moment could both stop with "files are in use" and leave an entry without a program. One of them

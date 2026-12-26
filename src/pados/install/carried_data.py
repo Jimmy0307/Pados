@@ -1,16 +1,15 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """``PADOS-Data`` that came from another place, after the person said that it is theirs (``pados.install.data_place``).
 
-What PADOS or PostgreSQL would run or load because the folder says so is taken out of use before anything starts:
+Everything goes into ``before-<time>`` in the same folder, which no program reads, except what stands on the short lists here:
 
-- program copies: only a runtime that equals the program package, file by file, stays; everything else goes aside;
-- the configuration of the database is written again from the text of PADOS;
-- settings that name a program, or a file outside this folder, are left out until the person enters them again;
-- MCP servers wait for a new permission, model servers and language servers for a new entry;
-- the control token is a new one, and every file gets the access rights of the folder.
+- in ``runtime`` a copy that equals the program package, file by file, under a name that PADOS writes;
+- the database of this version, with a configuration written by PADOS, after a look into it (``carried_database``);
+- the settings that ``carried_settings`` allows, in a new file;
+- the stores of projects and documents, backups, models, and files of plain data.
 
-It does not make foreign data safe. What the database itself holds (settings of a database or role, functions, extensions, triggers) can
-run code, and nothing here can judge that. Everything is repeatable; the mark of ``data_place`` is written last."""
+Nothing in the folder decides what is trusted: not its mark, not its list of versions, not a path in its settings. It does not make foreign
+data safe, see PORTABLE-FOREIGN-DATA in the register. Everything is repeatable; the mark of ``data_place`` is written last."""
 from __future__ import annotations
 
 import contextlib
@@ -19,38 +18,46 @@ import json
 import os
 import re
 import shutil
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from typing import Any
 
 from pados.enterprise.key_store import scope_of
 from pados.identity import private_folders
-from pados.install import control_token, data_place, home_marker, local_postgres, moved_home
-from pados.install.backup_places import parsed
-from pados.install.config_edit import update_config, write_text
+from pados.install import carried_database, carried_settings, control_token, data_place, home_marker, local_postgres, moved_home
+from pados.install.config_edit import write_text
 from pados.install.envfile import read_config
-from pados.install.home import CONTROL_TOKEN_FILE, config_file
-from pados.install.local_postgres import PostgresError
+from pados.install.home import CONTROL_TOKEN_FILE, STORAGE_PROFILE_FILE, config_file, storage_profile_file
+from pados.install.local_postgres import Cluster, Component, PostgresError
+from pados.install.storage_profile import load_profile, write_profile
 from pados.lifecycle.atomic_replace import replace_with_retry
+from pados.owner_settings import OwnerSettingsError, stored_values
 
 _MANIFEST = "app/runtime-manifest.json"
 _NOT_COUNTED = frozenset({_MANIFEST, ".installed"})  # as packages/cli/lib/runtime.js counts them
-_VERSION, _DIGEST, _ASIDE = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+-]{0,63}"), re.compile(r"[0-9a-f]{64}"), re.compile(r"before-\d{14}")
-# Copies of programs, and records by which PADOS starts something again.
-_PROGRAMS = ("cache", "language-servers", "factory-toolchains", "exclusive-inference")
-_NAMES_A_PROGRAM = re.compile(r"PADOS_CLI_DEV.*|PADOS_(POSTGRES_DIR|RUNTIME_PACKAGE_DIR)|PADOS_(.+_)?"
-                              r"(CLI|PYTHON|PYTHONPATH|COMMAND|EXECUTABLE|EXE|BIN|PROGRAM|TESSERACT_PATH|TESSDATA_DIR)")
-_LOCAL = Path("data") / "local"
-_LINK_DEPTH = 2  # above this PADOS makes every folder itself; below, a project may have links of its own
+_VERSION = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+-]{0,63}")
+_NUMBERS = re.compile(r"\d{1,6}(\.\d{1,6}){1,3}([-+][0-9A-Za-z.+-]{1,40})?")
+_NO_COPY = "not-here"  # the next step makes the copy from the package
+_SETTINGS = "settings.json"
 
-
-def _document(path: Path) -> dict[str, Any]:
-    try:
-        found = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return found if isinstance(found, dict) else {}
+# What stays, written exactly so. Everything else goes aside, also what PADOS of a later version makes: then this list is to be changed.
+_TOP = re.compile(r"config|data|backups|models|before-\d{14}|" + re.escape(home_marker.MARKER))
+_DATA = re.compile(r"artifacts|corpus|workspace|objects|restored-\d{14}|local|postgres")
+_LOCAL = re.compile(r"settings\.json|record-deletions\.jsonl|rejected-content\.jsonl")
+_CLUSTER = re.compile(r"PG_VERSION|base|current_logfiles|global|log|pg_(commit_ts|dynshmem|hba\.conf|ident\.conf|logical|multixact|notify|replslot|serial|"
+                      r"snapshots|stat|stat_tmp|subtrans|tblspc|twophase|wal|xact)|postgresql(\.auto)?\.conf")
+_FOLDERS = re.compile(r"config|data|backups|models|artifacts|corpus|workspace|objects|restored-\d{14}|local|postgres")
+# PADOS makes these again, and the person has nothing to do.
+_MADE_AGAIN = frozenset({"runtime", "cache", "logs", "state", "language-servers", "factory-toolchains", "exclusive-inference", "project-checks",
+                         "model-downloads", "config/control.token", "config/activation.json", f"config/{STORAGE_PROFILE_FILE}"})
+# Where the person enters the others again.
+_ENTERED = {
+    "providers.json": "pados runtime", "model-catalog.json": "pados model", "project-checks.json": "pados project check",
+    "language-servers.json": "pados language-server", "compute-nodes.json": "pados node", "machines.json": "pados machine",
+    "connectivity.json": "pados connectivity", "remote": "pados remote", "extensions": "pados mcp / pados skill", "identity": "pados device",
+    "acceptance": "pados key"}
+_SETTING = re.compile(r"PADOS_[A-Z0-9_]{1,80}")
 
 
 def take_over(program: Path, home: Path) -> None:
@@ -58,68 +65,188 @@ def take_over(program: Path, home: Path) -> None:
     _look_through(home)
     if _document(home / "runtime" / "current.json").get("pending") or (home / "state" / "database-exchange.json").exists():
         raise PostgresError("DATA_WITH_UNFINISHED_UPDATE")
+    values = read_config(config_file(home)) if config_file(home).is_file() else None
+    cluster = _cluster(program, home)
     data_place.make_private(home)
     private_folders.inherit_below(home)
-    aside = home / "runtime" / f"before-{datetime.now(UTC).strftime('%Y%m%d%H%M%S')}"
+    if cluster is not None:
+        local_postgres.own_configuration(cluster.data)
+        carried_database.look(cluster)
     try:
-        _programs(program / "package" / "runtime", home, aside)
+        _sort_out(program / "package" / "runtime", home, values)
     except PermissionError:  # Windows moves no program that runs
         raise PostgresError("PADOS_BUSY") from None
-    for cluster in (home / "data" / "postgres").glob("[0-9]*"):
-        if (cluster / "PG_VERSION").is_file():
-            local_postgres.own_configuration(cluster)
-    left_out = _settings(home) + _entries(home, aside)
-    _token(home, left_out)
+    if values is not None:
+        control_token.rotate(home)  # never the one that came with the data: whoever had the folder knows it
     data_place.remember(home)
 
 
-def _look_through(home: Path) -> None:
-    """Before the first change: nothing that belongs to somebody else, and no link where PADOS writes."""
+def _document(path: Path) -> dict[str, Any]:
     try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+# -- before the first change ------------------------------------------------------------------------------------------------
+def _everything(folder: Path) -> Iterator[Path]:
+    waiting = [folder]
+    while waiting:
+        for path in waiting.pop().iterdir():
+            yield path
+            if path.is_dir():
+                waiting.append(path)
+
+
+def _look_through(home: Path) -> None:
+    """No link at any depth, no name that Windows reads as another one, and nothing that belongs to somebody else."""
+    try:
+        for path in _everything(home):
+            if data_place.is_link(path) or path.name.endswith((".", " ")):
+                raise PostgresError("DATA_FOLDER_IS_A_LINK", path.relative_to(home).as_posix())
         if private_folders.foreign_below(home):
             raise PostgresError("DATA_OF_ANOTHER_ACCOUNT")
     except PermissionError:
         raise PostgresError("DATA_OF_ANOTHER_ACCOUNT") from None
-    waiting = [(home, 0)]
-    while waiting:
-        folder, depth = waiting.pop()
-        for path in folder.iterdir():
-            if data_place.is_link(path):
-                raise PostgresError("DATA_FOLDER_IS_A_LINK", path.relative_to(home).as_posix())
-            if path.is_dir() and depth < _LINK_DEPTH and path.name != "workspace":
-                waiting.append((path, depth + 1))
-    if any(data_place.is_link(path) for path in (home / "data" / "postgres").glob("*/pg_tblspc/*")):
-        raise PostgresError("DATA_FOLDER_IS_A_LINK", "pg_tblspc")
 
 
-# -- programs ---------------------------------------------------------------------------------------------------------------
-def _put_aside(path: Path, aside: Path) -> None:
-    if not os.path.lexists(path):
-        return
-    aside.mkdir(parents=True, exist_ok=True)
-    target = aside / path.name
-    replace_with_retry(path, target if not target.exists() else aside / f"{path.name}-{os.urandom(3).hex()}")
+def _cluster(program: Path, home: Path) -> Cluster | None:
+    made = [path for path in (home / "data" / "postgres").glob("[0-9]*") if (path / "PG_VERSION").is_file()]
+    if not made:
+        return None
+    cluster = Cluster(home, Component(program / "postgres"))
+    if [path.name for path in made] != [cluster.programs.major]:
+        raise PostgresError("POSTGRES_OTHER_VERSION_PRESENT")
+    if cluster.process() is not None:
+        raise PostgresError("PADOS_BUSY")
+    return cluster
 
 
-def _programs(offered: Path, home: Path, aside: Path) -> None:
-    runtime = home / "runtime"
-    current = _document(runtime / "current.json")
-    version = str(current.get("version", ""))
-    directory = str(current.get("directory") or version)
-    usable = all(_VERSION.fullmatch(item) and not _ASIDE.fullmatch(item) for item in (version, directory))
-    kept = directory if usable and equals_the_package(offered, runtime / directory) else ""
-    for path in sorted(runtime.iterdir()) if runtime.is_dir() else []:
-        if path.name not in {kept, "current.json"} and not _ASIDE.fullmatch(path.name):
-            _put_aside(path, aside)
-    if usable:
-        refused = [item for item in current.get("refused") or [] if isinstance(item, str) and _DIGEST.fullmatch(item)]
-        write_text(runtime / "current.json", json.dumps(
-            {"schema": "pados.cli.runtime-current.v1", "version": version, "directory": directory, "previous": None, "backup": None,
-             "refused": refused, "history": []}, indent=2) + "\n")
+# -- what stays and what goes -----------------------------------------------------------------------------------------------
+def _new_aside(home: Path) -> Path:
+    now = int(datetime.now(UTC).strftime("%Y%m%d%H%M%S"))
+    return next(path for number in range(now, now + 1000) if not os.path.lexists(path := home / f"before-{number}"))
+
+
+def _sort_out(offered: Path, home: Path, values: dict[str, str] | None) -> None:
+    aside = _new_aside(home)
+    (home / "config" / CONTROL_TOKEN_FILE).unlink(missing_ok=True)  # a secret that is of no use any more
+    going = _going(home)
+    kept, left_out = carried_settings.decide(home, values or {})
+    marker = _marker(home, values or {})
+    said = _said_before(home)
+    left_out = sorted({*left_out, *said, *(name for path in going if (name := _shown(path.relative_to(home).as_posix())))})
+    mode = _storage_mode(home)
+    copy = _equal_copy(offered, home / "runtime")
+    keys = bool((values or {}).get(control_token.HASH_KEY)) and control_token.stored(home) is None
+    unfinished = home_marker.setup_unfinished(home)
+    first = [home / name for name in ("runtime", "state")]  # what a running program holds; then the list, which must outlive a stop here
+    for path in (item for item in first if item in going):
+        _put_aside(path, home, aside)
+    if left_out or keys:
+        moved_home.leave_notice(home, keys=keys, left_out=left_out)
+    for path in (item for item in going if item not in first):
+        _put_aside(path, home, aside)
+    _runtime(offered, home, aside, copy, str(_document(aside / "runtime" / "current.json").get("version", "")))
+    if unfinished:
+        (home / "state").mkdir(exist_ok=True)
+        (home / home_marker.UNFINISHED).write_text("", encoding="ascii")
+    write_text(home / home_marker.MARKER, json.dumps(marker) + "\n")
+    if values is not None:
+        (aside / "config").mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(config_file(home), aside / "config" / config_file(home).name)
+        write_text(config_file(home), "# Written by PADOS when this data came to a new place. The earlier file is in before-<time>/config.\n"
+                   + "".join(f"{name}={value}\n" for name, value in kept.items()))
+    if mode is not None:
+        mode(storage_profile_file(home))
+
+
+def _going(home: Path) -> list[Path]:
+    """The allowed folders are looked into; of the stores of projects and documents, everything stays."""
+    data = home / "data"
+    lists = [(home, _TOP), (home / "config", re.compile(r"pados\.env")), (data, _DATA), (data / "local", _LOCAL)]
+    if (data / "postgres").is_dir():
+        clusters = [path for path in (data / "postgres").iterdir() if path.name.isdigit() and (path / "PG_VERSION").is_file()]
+        lists += [(data / "postgres", re.compile("|".join(path.name for path in clusters) or "(?!)")), *((path, _CLUSTER) for path in clusters)]
+    going = []
+    for folder, stays in lists:
+        for path in sorted(folder.iterdir()) if folder.is_dir() else []:
+            if not stays.fullmatch(path.name) or (_FOLDERS.fullmatch(path.name) and not path.is_dir()):
+                going.append(path)
+    settings = data / "local" / _SETTINGS
+    return [*going, settings] if settings.is_file() and not _plain_settings(settings) else going
+
+
+def _plain_settings(path: Path) -> bool:
+    try:
+        return all(carried_settings.is_plain(name, value) for name, value in stored_values(path).items())
+    except (OwnerSettingsError, RecursionError):
+        return False
+
+
+def _shown(name: str) -> str | None:
+    """What the person reads about something that went aside."""
+    if name in _MADE_AGAIN or name.startswith("data/postgres/"):
+        return None
+    folder, _, last = name.rpartition("/")
+    return _ENTERED.get(last, name) if folder == "data/local" else "pados remote" if name == "config/remote.json" else name
+
+
+def _said_before(home: Path) -> list[str]:
+    """A take-over that was ended in the middle has left its list. Of the text in the folder only names that PADOS knows count."""
+    known = {*_ENTERED.values(), *carried_settings.LEFT_OUT, *carried_settings.WRITTEN, *carried_settings.FOLDERS, *carried_settings.KEPT}
+    return [item for item in (moved_home.notice(home) or {}).get("left_out", ()) if item in known]
+
+
+def _put_aside(path: Path, home: Path, aside: Path) -> None:
+    target = aside / path.relative_to(home)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    replace_with_retry(path, target)
+
+
+def _marker(home: Path, values: dict[str, str]) -> dict[str, Any]:
+    """Written again. Earlier places are only text that is looked for in the databases, to put this folder in its place."""
+    before = [place for place in moved_home.places_before(home, values) if _may_be_a_place(place, home)]
+    earlier = [item for item in (home_marker.read(home) or {}).get("earlier") or [] if isinstance(item, str) and _may_be_a_place(item, home)]
+    return {"schema": home_marker.SCHEMA, "programs": [], **({"place": before[0]} if before else {}),
+            **({"moving": before[1:]} if before[1:] else {}), **({"earlier": earlier} if earlier else {})}
+
+
+def _may_be_a_place(text: str, home: Path) -> bool:
+    """Not a whole disk or share, and nothing that this folder lies in: the paths below that are not those of this data."""
+    path = Path(text)
+    return path.is_absolute() and len(path.parts) > 1 and ".." not in path.parts and not home.is_relative_to(path)
+
+
+def _storage_mode(home: Path) -> Callable[[Path], object] | None:
+    try:
+        mode, _ = load_profile(storage_profile_file(home))
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return None
+    return lambda path: write_profile(path, mode)
+
+
+# -- the program copy -------------------------------------------------------------------------------------------------------
+def _equal_copy(offered: Path, runtime: Path) -> str | None:
+    folders = [path for path in sorted(runtime.iterdir()) if path.is_dir()] if runtime.is_dir() else []
+    return next((path.name for path in folders if equals_the_package(offered, path)), None)
+
+
+def _runtime(offered: Path, home: Path, aside: Path, copy: str | None, used: str) -> None:
+    """``used``: the version that the folder names. It chooses no program. With another one than that of the package the usual update follows,
+    with its question and its backup, and it refuses data of a later version."""
+    own = str(_document(offered / _MANIFEST).get("package_version", ""))
+    if copy is not None and used == own and _VERSION.fullmatch(own):
+        (home / "runtime").mkdir()
+        replace_with_retry(aside / "runtime" / copy, home / "runtime" / own)
+        version, directory = own, own
     else:
-        _put_aside(runtime / "current.json", aside)
-    for name in _PROGRAMS:
-        _put_aside(home / name, aside)
+        (home / "runtime").mkdir()
+        version, directory = used if _NUMBERS.fullmatch(used) else "0.0.0", _NO_COPY
+    write_text(home / "runtime" / "current.json", json.dumps(
+        {"schema": "pados.cli.runtime-current.v1", "version": version, "directory": directory, "previous": None, "backup": None,
+         "refused": [], "history": []}, indent=2) + "\n")
 
 
 def equals_the_package(offered: Path, copy: Path) -> bool:
@@ -138,97 +265,11 @@ def equals_the_package(offered: Path, copy: Path) -> bool:
 
 
 def _files(root: Path) -> list[str]:
-    names = []
-    for folder, inside, files in os.walk(root):
-        paths = [Path(folder) / name for name in (*inside, *files)]
-        if any(data_place.is_link(path) for path in paths):
-            raise ValueError("LINK")
-        names += [path.relative_to(root).as_posix() for path in paths if not path.is_dir()]
+    paths = list(_everything(root))
+    if any(data_place.is_link(path) for path in paths):
+        raise ValueError("LINK")
+    names = [path.relative_to(root).as_posix() for path in paths if not path.is_dir()]
     return [name for name in names if name not in _NOT_COUNTED]
-
-
-# -- settings and entries ---------------------------------------------------------------------------------------------------
-def _outside(value: str, places: list[str]) -> bool:
-    if not PureWindowsPath(value).drive and not value.startswith(("/", "\\")):
-        return False
-    path, roots = parsed(value), [parsed(place) for place in places]
-    return ".." in path.parts or not any(type(root) is type(path) and path.is_relative_to(root) for root in roots)
-
-
-def _settings(home: Path) -> list[str]:
-    """Every setting is put into the environment of PADOS and of what it starts, so only those of PADOS stay."""
-    if not config_file(home).is_file():
-        return []
-    values = read_config(config_file(home))
-    places = [str(home), *moved_home.places_before(home, values)]
-    dropped = sorted(name for name, value in values.items() if value and (
-        not name.startswith("PADOS_") or _NAMES_A_PROGRAM.fullmatch(name) or _outside(value, places)))
-    if dropped:
-        update_config(home, dict.fromkeys(dropped), keep_copy=True)
-    return dropped
-
-
-def _change(path: Path, aside: Path, change: Callable[[dict[str, Any]], bool]) -> bool:
-    """Change a file of JSON and keep the earlier one aside. One that cannot be read goes aside whole."""
-    if not path.is_file():
-        return False
-    document = _document(path)
-    try:
-        if document and not change(document):
-            return False
-    except (AttributeError, TypeError):
-        document = {}
-    if not document:
-        _put_aside(path, aside)
-        return True
-    aside.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(path, aside / path.name)
-    write_text(path, json.dumps(document, indent=1, sort_keys=True) + "\n")
-    return True
-
-
-def _without_scanner(document: dict[str, Any]) -> bool:
-    return document.pop("malware_scanner", None) is not None
-
-
-def _servers_wait(document: dict[str, Any]) -> bool:
-    waiting = [item for item in document.get("servers") or [] if item.get("command") and item.get("enabled", True)]
-    for item in waiting:
-        item["enabled"] = False
-    return bool(waiting)
-
-
-def _without_launch(document: dict[str, Any]) -> bool:
-    launched = [item for item in document.get("providers") or [] if item.get("launch")]
-    for item in launched:
-        item["launch"] = None
-    return bool(launched)
-
-
-def _entries(home: Path, aside: Path) -> list[str]:
-    """The names say where the person enters them again."""
-    local = home / _LOCAL
-    changed = [name for name, path, change in (
-        ("malware_scanner (remote.json)", local / "remote" / "remote.json", _without_scanner),
-        ("pados mcp server", local / "extensions" / "mcp-servers.json", _servers_wait),
-        ("pados runtime", local / "providers.json", _without_launch)) if _change(path, aside, change)]
-    if (local / "language-servers.json").is_file():
-        _put_aside(local / "language-servers.json", aside)
-        changed.append("pados language-server")
-    return changed
-
-
-# -- the control token ------------------------------------------------------------------------------------------------------
-def _token(home: Path, left_out: list[str]) -> None:
-    """Never the one that came with the data: whoever had the folder knows it."""
-    here_before = control_token.stored(home) is not None
-    (home / "config" / CONTROL_TOKEN_FILE).unlink(missing_ok=True)
-    if not config_file(home).is_file():
-        return
-    keys = bool(read_config(config_file(home)).get(control_token.HASH_KEY)) and not here_before
-    control_token.rotate(home)
-    if left_out or keys:
-        moved_home.leave_notice(home, keys=keys, left_out=left_out)
 
 
 def earlier_places(home: Path) -> list[dict[str, str]]:

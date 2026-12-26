@@ -162,6 +162,9 @@ static void ask_server(const Family *family) {
     CloseHandle(file);
     text[size] = 0;
     if (!value_of(text, "\"instance_id\"", id, sizeof id) || !value_of(text, "\"pid\"", number, sizeof number)) return;
+    /* PADOS-Data beside the program can be the folder of somebody else, who chose these numbers. Nothing here can ask Windows whether a
+     * person confirmed it (src/pados/install/data_place.py), so nothing is written into it; the server is ended without this message. */
+    if (is_below(family->home, family->root, L"PADOS-Data\\")) return;
     HANDLE server = member(family, strtoul(number, NULL, 10));
     if (!server || FAILED(StringCchPrintfW(path, MAX_PATH, L"%sstate\\api.stop", family->home))) return;
     file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);

@@ -19,10 +19,10 @@ TEXTS: Mapping[str, tuple[str, str]] = {
         "目前使用的資料是舊版 PADOS 的格式，例如切換回舊資料之後。\n\nPADOS 可以把它轉換成這個版本的格式，並會先做一份備份並檢查。\n\n"
         "現在轉換嗎？選「否」則不會啟動 PADOS。"),
     "place.question": (
-        "PADOS found data in this folder that was not used here before:\n\n{home}\nOwner in Windows: {owner}\n\nIs this your own PADOS data, which you "
+        "PADOS found data in this folder that was not used here before:\n\n{home}\n\nIs this your own PADOS data, which you "
         "copied or moved here yourself?\n\nData of PADOS is like a program: whoever prepared it can run anything in your account. Say Yes only "
         "if it is yours. With No, PADOS changes nothing and does not start.",
-        "PADOS 在這個資料夾找到不是在這裡使用過的資料：\n\n{home}\nWindows 擁有者：{owner}\n\n這是您自己複製或移動過來的 PADOS 資料嗎？\n\n"
+        "PADOS 在這個資料夾找到不是在這裡使用過的資料：\n\n{home}\n\n這是您自己複製或移動過來的 PADOS 資料嗎？\n\n"
         "PADOS 的資料和程式一樣：準備這份資料的人，可以在您的帳號中執行任何動作。只有確定是您自己的資料才選「是」。選「否」時，PADOS 不會更動任何內容，也不會啟動。"),
     "DATA_FROM_ANOTHER_PLACE": (
         "PADOS-Data beside this program was not used at this place before, so PADOS does not touch it.\n\nIf it is yours, open PADOS.exe in the "
@@ -68,10 +68,10 @@ def ask(key: str) -> bool:
     return _box(TEXTS[key][_language()], _YES_NO | _QUESTION) == _YES
 
 
-def ask_whose(home: Path, owner: str) -> bool:
+def ask_whose(home: Path) -> bool:
     """Is the data that came from another place that of the person? The safe answer is the one that a quick Enter gives."""
     language = _language()
-    text = TEXTS["place.question"][language].format(home=home, owner=owner or ("unknown", "無法得知")[language])
+    text = TEXTS["place.question"][language].format(home=home)
     return _box(text, _YES_NO | _WARNING | _NO_IS_DEFAULT) == _YES
 
 
@@ -105,7 +105,7 @@ const texts = {
   moved: ["PADOS has a new address, because another program uses the port it had. Renew your bookmarks: the old address can lead to another program. New port: ",
     "PADOS 的網址已變更，因為原來的連接埠被其他程式占用。請更新書籤，舊網址可能會連到其他程式。新的連接埠："],
   before: [". Before: ", "。原來是："],
-  left: [". These settings name programs, or files outside PADOS-Data, and are not used until you enter them again: ", "。以下設定指定了程式或 PADOS-Data 以外的檔案，在您重新設定之前不會使用："],
+  left: [". These did not come along and wait until you enter them again; the earlier files are in PADOS-Data, in the folder whose name begins with before-: ", "。以下項目沒有沿用，請重新設定；原來的檔案在 PADOS-Data 中名稱以 before- 開頭的資料夾裡："],
   place: ["The data of PADOS is at a new place", "PADOS 的資料已移到新的位置"],
   keys: ["The data of PADOS is at a new place. Windows keeps passwords and keys for the earlier place, also on the earlier computer. PADOS has made its own again. If you use model services, enter their keys again.",
     "PADOS 的資料已移到新的位置。密碼與金鑰仍留在原來位置（或原來電腦）的 Windows 裡。PADOS 已重新產生自己的密碼；如果您使用模型服務，請重新輸入它們的金鑰。"],
@@ -137,8 +137,12 @@ const texts = {
     "PADOS 無法寫入 PADOS-Data 資料夾。磁碟可能有寫入保護，或資料夾屬於其他帳號。內容都沒有更動。請把 PADOS 的資料夾複製到您可以寫入的位置。"],
   DATA_FROM_ANOTHER_PLACE: ["The folder PADOS-Data was not used at this place before, so PADOS did not touch it. If it is yours, close this page, open PADOS.exe in the folder of PADOS and answer the question with Yes.",
     "PADOS-Data 不是在這個位置使用過的資料，因此 PADOS 沒有更動它。如果是您自己的資料，請關閉這個頁面，開啟 PADOS 資料夾中的 PADOS.exe，並對問題回答「是」。"],
-  DATA_FOLDER_IS_A_LINK: ["PADOS-Data, or a folder in it, is a link to another place. Nothing was changed. Put a real folder there.",
-    "PADOS-Data 或其中的資料夾是指向其他位置的連結。內容都沒有更動。請改用真正的資料夾。"],
+  DATA_FOLDER_IS_A_LINK: ["PADOS-Data, or something in it, is a link to another place, or has a name that ends with a dot or a space. Nothing was changed. The brackets after the code name it. Remove it, or put the real folder there; packages of a project, such as node_modules, can be installed again.",
+    "PADOS-Data 或其中的項目是指向其他位置的連結，或名稱以句點或空格結尾。內容都沒有更動。代碼後面的括號會標示是哪一個。請移除它，或改放真正的資料夾；專案的套件（例如 node_modules）可以重新安裝。"],
+  DATA_WITH_FOREIGN_CODE: ["The database in PADOS-Data holds something that PADOS never makes and that can run programs in your account, or it cannot be read. PADOS did not start it, and your files stay. If somebody else prepared this data, delete the folder. If it is yours, restore a backup that you made yourself.",
+    "PADOS-Data 裡的資料庫含有 PADOS 不會建立、且可能在您的帳號中執行程式的內容，或是無法讀取。PADOS 沒有啟動它，您的檔案都還在。如果這份資料是別人準備的，請刪除該資料夾。如果是您自己的資料，請還原您自己製作的備份。"],
+  DATA_OF_OLDER_VERSION: ["This data has the format of an older version, and that version did not come with it. Nothing was converted. Choose PADOS again and answer Yes to the update; or stop, and move PADOS-Data back into the folder of the older version.",
+    "這份資料是舊版本的格式，而舊版本沒有一起過來。資料沒有轉換。請再選擇一次 PADOS，並對更新回答「是」；或者把 PADOS-Data 移回舊版本的資料夾。"],
   DATA_WITH_UNFINISHED_UPDATE: ["An update was interrupted in this data, and only the place where it ran can finish it. Nothing was changed. Put the folder back there, start PADOS once, stop it, and carry it again.",
     "這份資料的更新曾被中斷，只有原來的位置能完成它。內容都沒有更動。請把資料夾放回原來的位置，啟動 PADOS 一次再停止，然後重新複製。"],
   HOME_PATH_TOO_LONG: ["The path of the data folder is too long for Windows. Install PADOS again with a shorter data folder.", "資料資料夾的路徑太長，Windows 無法使用。請重新安裝 PADOS，並選擇較短的資料夾。"],
