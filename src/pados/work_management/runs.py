@@ -112,11 +112,18 @@ def job_view(row: dict[str, Any]) -> dict[str, Any]:
             "job_id": row["id"], "job_status": status, "actions": job_actions(str(row["id"]), status)}
 
 
+def _open_left_out(shown: list[dict[str, Any]]) -> bool:
+    """Whether some that have not ended may be missing. Ended ones come last, so if one is shown, no open one was cut."""
+    return len(shown) >= RUNS_MAX and not shown[-1]["finished"]
+
+
 def list_runs(session: Session, project_id: str | None = None, *,
               driver: dict[str, Any] | None = None) -> dict[str, Any]:
     """``driver`` is what this server's step driver says about itself (``pados.step_driver``)."""
     values = {"project": project_id, "limit": RUNS_MAX}
-    loops, jobs = rows(session, _LOOPS, values), rows(session, _JOBS, values)
+    loops = [loop_view(row, driver) for row in rows(session, _LOOPS, values)]
+    jobs = [job_view(row) for row in rows(session, _JOBS, values)]
     return {"projection": "pados.work.runs.v1", "authority": "PROJECTION_ONLY",
-            "loops": [loop_view(row, driver) for row in loops], "jobs": [job_view(row) for row in jobs],
-            "driver": driver, "truncated": len(loops) >= RUNS_MAX or len(jobs) >= RUNS_MAX, "silent_after_seconds": SILENT_SECONDS}
+            "loops": loops, "jobs": jobs, "driver": driver, "truncated": len(loops) >= RUNS_MAX or len(jobs) >= RUNS_MAX,
+            "open_left_out": {"loops": _open_left_out(loops), "jobs": _open_left_out(jobs)},
+            "silent_after_seconds": SILENT_SECONDS}

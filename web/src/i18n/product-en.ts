@@ -256,6 +256,7 @@ export const productEn = {
   "providers.form.restricted": "RESTRICTED data is never sent to a gateway.",
   "providers.code.GATEWAY_NETWORK_UNREACHABLE": "The gateway's network cannot be reached. Is the VPN or private network connected?",
   "providers.code.GATEWAY_DNS_FAILED": "The gateway's host name could not be resolved. The VPN DNS may be unavailable.",
+  "providers.code.GATEWAY_ADDRESS_NOT_PUBLIC": "Nothing was sent: the name of this cloud service leads to an address inside a private network. Check the address, and whether a proxy or VPN answers for the name. Connect your own server as an enterprise gateway or as a device.",
   "providers.code.GATEWAY_TLS_FAILED": "The secure connection failed (untrusted, expired or wrong certificate).",
   "providers.code.GATEWAY_AUTH_FAILED": "The gateway refused the key. Check the referenced key and its permissions.",
   "providers.code.GATEWAY_AUTH_NOT_CONFIGURED": "The environment variable named for the key is not set on this computer, and no key is saved under this name. You can also save the key at the terminal: pados provider-key set NAME --for ADDRESS.",

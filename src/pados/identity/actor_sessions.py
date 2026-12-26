@@ -162,8 +162,9 @@ class ActorSessions:
         with self.store.locked():
             state = self.store.load()
             record = state.actor_sessions.get(active.key)
-            if record is not None:
-                updated = {**state.actor_sessions, active.key: _revoked(record, self.clock())}
-                self.store.save(state.model_copy(update={"actor_sessions": updated}))
+            if record is None or record.revoked_at is not None:  # another request was first, and recorded the end
+                return
+            updated = {**state.actor_sessions, active.key: _revoked(record, self.clock())}
+            self.store.save(state.model_copy(update={"actor_sessions": updated}))
         _log().info("identity.actor_session.revoked", actor_id=active.record.actor_id, reason="LOGOUT")
         self.identity.audit.ended(_ended(active.key, active.record, "LOGOUT"))

@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from pados.chat.context import OFF, SOURCE_OVERHEAD, ContextRequest, Passage, RetrievedContext
-from pados.chat.history import Turn
+from pados.chat.history import Turn, sources_of
 from pados.enterprise.classification import DataClassification
 from pados.pictures.contract import Picture
 from pados.pictures.cost import estimate_pictures
@@ -106,7 +106,9 @@ def build_prompt(*, question: str, turns: list[Turn], window: int, max_output: i
                  documents: tuple[str, ...], classification: DataClassification,
                  retrieve: Callable[[ContextRequest], RetrievedContext], held_turns: int = 0,
                  summary: Turn | None = None, knowledge_documents: tuple[str, ...] = (),
-                 pictures: tuple[Attached, ...] = ()) -> Prompt:
+                 pictures: tuple[Attached, ...] = (), unknown_turns: int = 0) -> Prompt:
+    """``held_turns`` and ``unknown_turns`` are earlier turns that may not be sent: because of a level, or because
+    their origins were not recorded and the model is not on this computer."""
     usable = int(window * SAFETY) - max_output - estimate_tokens(SYSTEM) - MESSAGE_OVERHEAD
     left = usable - estimate_tokens(question) - MESSAGE_OVERHEAD
     if left < 0:
@@ -121,13 +123,15 @@ def build_prompt(*, question: str, turns: list[Turn], window: int, max_output: i
     budget = int(left * CONTEXT_SHARE)
     # Held back turns may not be used at all, so a question after them is searched alone.
     known = [*([summary] if summary is not None else []), *turns]
-    earlier = known[-1].question if known and not held_turns else ""
+    earlier = known[-1].question if known and not held_turns and not unknown_turns else ""
     found = retrieve(ContextRequest(project_id, question, mode, documents, budget, classification, earlier,
                                     knowledge_documents))
     sources: list[dict[str, Any]] = []
     omitted = [{"document": item.document, "reason": item.reason} for item in found.omissions]
     if held_turns:
         omitted.append({"document": f"{EARLIER_TURNS} ({held_turns})", "reason": "HISTORY_NOT_PERMITTED"})
+    if unknown_turns:
+        omitted.append({"document": f"{EARLIER_TURNS} ({unknown_turns})", "reason": "HISTORY_ORIGINS_UNKNOWN"})
     if summary is not None and not carried:
         omitted.append({"document": CARRIED, "reason": "OVER_BUDGET"})
     blocks: list[str] = [carried] if carried else []
@@ -150,7 +154,8 @@ def build_prompt(*, question: str, turns: list[Turn], window: int, max_output: i
     omitted = list({(item["document"], item["reason"]): item for item in omitted}.values())
     tokens = estimate_messages(messages) + estimate_pictures(seen)
     return Prompt(messages, _with_pictures({
-        "mode": mode, "classification": classification.value, "sources": sources, "omitted": omitted, "history_turns": len(history) // 2,
+        "mode": mode, "classification": classification.value, "sources": sources,
+        "origins": sources_of(known), "origins_known": all(turn.known for turn in known), "omitted": omitted, "history_turns": len(history) // 2,
         "history_dropped": dropped, "window": window, "reserved_for_answer": max_output,
         "estimated_input_tokens": tokens, "truncated": bool(omitted or dropped),
         "summary_included": bool(carried), "earlier_question_used": bool(earlier) and mode != OFF}, pictures), tokens,

@@ -98,6 +98,24 @@ def test_a_request_is_started_from_its_id_alone_and_only_once(asker: Asker) -> N
     assert asker.recovery() == []
 
 
+def test_an_old_request_that_was_approved_today_is_not_forgotten(asker: Asker) -> None:
+    run = asker.ask()
+    asker.decide(run)
+    asker.session.execute(text("UPDATE control_approvals SET created_at = now() - interval '20 days' "
+                               "WHERE id = CAST(:i AS uuid)"), {"i": run["approval"]["id"]})
+    assert asker.recovery() == [("REQUEST", "APPROVED_NOT_STARTED", "START_REQUEST")]
+    asker.session.execute(text("UPDATE control_approvals SET decided_at = now() - interval '20 days' "
+                               "WHERE id = CAST(:i AS uuid)"), {"i": run["approval"]["id"]})
+    assert asker.recovery() == []
+
+
+def test_a_list_of_approved_requests_that_is_cut_says_so(asker: Asker, monkeypatch: pytest.MonkeyPatch) -> None:
+    asker.decide(asker.ask())
+    assert recovery.recovery_items(asker.session, None, asker.desk.project_id)["truncated"] is False
+    monkeypatch.setattr(recovery, "_LISTED", 1)
+    assert recovery.recovery_items(asker.session, None, asker.desk.project_id)["truncated"] is True
+
+
 def test_asking_twice_with_one_key_is_one_request_with_one_approval(asker: Asker) -> None:
     first, again = asker.ask(), asker.ask()
     assert (first["id"], first["approval"]["id"]) == (again["id"], again["approval"]["id"])

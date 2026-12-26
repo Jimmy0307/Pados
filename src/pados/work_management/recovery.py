@@ -23,6 +23,7 @@ from pados.work_management.factory_view import list_factory_runs
 from pados.work_management.runs import list_runs
 
 RECENT_DAYS = 14
+_LISTED = 50
 _WAITING = {"PAUSED", "WAITING_HUMAN", "FAILED_RECOVERABLE", "BLOCKED"}
 _ENDED_BADLY = {"FAILED_TERMINAL", "TIMED_OUT", "PARTIALLY_COMPLETED"}
 _JOB_ENDED_BADLY = {"FAILED", "TIMED_OUT"}
@@ -44,7 +45,7 @@ _STALE_APPROVALS = """
     JOIN control_approvals a ON a.id::text = p.task_graph->>'approval_id'
     WHERE p.status = 'DRAFT' AND a.status = 'APPROVED' AND a.expires_at <= now() AND a.consumed_by_loop_id IS NULL
       AND (CAST(:project AS uuid) IS NULL OR g.project_id = CAST(:project AS uuid))
-    ORDER BY a.expires_at DESC LIMIT 50"""
+    ORDER BY a.expires_at DESC LIMIT :limit"""
 
 # Asked for and approved, and nobody pressed start (a closed page, another device), or the approval ran out meanwhile.
 _UNSTARTED = """
@@ -61,9 +62,9 @@ _UNSTARTED = """
       AND NOT EXISTS (SELECT 1 FROM task_loops l WHERE l.request_id = r.id)
       AND NOT EXISTS (SELECT 1 FROM worker_jobs j WHERE j.request_id = r.id)
       AND (g.goal_id IS NULL OR (g.status = 'DRAFT' AND a.expires_at > now()))
-      AND a.created_at > now() - make_interval(days => :days)
+      AND COALESCE(a.decided_at, a.created_at) > now() - make_interval(days => :days)
       AND (CAST(:project AS uuid) IS NULL OR r.project_id = CAST(:project AS uuid))
-    ORDER BY last_activity_at DESC LIMIT 50"""
+    ORDER BY last_activity_at DESC LIMIT :limit"""
 
 
 def _advice(run: dict[str, Any]) -> str:
@@ -109,15 +110,17 @@ def recovery_items(session: Session, factory: Path | None, project_id: str | Non
     old_jobs = {row["id"] for row in rows(session, _OLD_JOBS, {"ended": sorted(_JOB_ENDED_BADLY), "days": RECENT_DAYS})}
     items += [_from_job(run) for run in found["jobs"] if run["stale"] or run["status"] == "BLOCKED"
               or (run["status"] in _JOB_ENDED_BADLY and run["id"] not in old_jobs)]
+    stale = rows(session, _STALE_APPROVALS, {"project": project_id, "limit": _LISTED})
+    unstarted = rows(session, _UNSTARTED, {"project": project_id, "days": RECENT_DAYS, "limit": _LISTED})
     items += [{**row, "kind": "PLAN", "status": "APPROVAL_EXPIRED", "code": "APPROVAL_EXPIRED", "reason": None,
                "severity": "BLOCKED", "actions": [], "advice": "NEW_PLAN"}
-              for row in rows(session, _STALE_APPROVALS, {"project": project_id})]
-    items += [_from_request(row) for row in rows(session, _UNSTARTED, {"project": project_id, "days": RECENT_DAYS})]
-    truncated = found["truncated"]
+              for row in stale]
+    items += [_from_request(row) for row in unstarted]
+    truncated = found["truncated"] or max(len(stale), len(unstarted)) >= _LISTED
     if project_id is None:
         factory_runs = list_factory_runs(factory)
         truncated = truncated or factory_runs["truncated"]
         items += [_from_factory(run) for run in factory_runs["runs"]
                   if run["status"] in {"UNREADABLE", "STOPPED_OR_WORKING"}]
     return {"projection": "pados.work.recovery.v1", "authority": "PROJECTION_ONLY", "items": items,
-            "truncated": truncated, "recent_days": RECENT_DAYS}
+            "truncated": truncated, "open_left_out": found["open_left_out"], "recent_days": RECENT_DAYS}

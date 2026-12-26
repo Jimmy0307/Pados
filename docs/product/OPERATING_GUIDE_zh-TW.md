@@ -536,6 +536,7 @@ pados research list --project <專案 id>
 | 代碼 | 白話說明 |
 | --- | --- |
 | `GATEWAY_NETWORK_UNREACHABLE`／`GATEWAY_DNS_FAILED` | 連不到閘道所在網路（VPN 或私有網路沒連） |
+| `GATEWAY_ADDRESS_NOT_PUBLIC` | 雲端服務的名稱指向私有網路位址，沒有送出任何內容；自己的伺服器請用企業閘道或裝置連接 |
 | `GATEWAY_TLS_FAILED` | 安全連線失敗（憑證不受信任、過期或主機不符） |
 | `GATEWAY_AUTH_NOT_CONFIGURED`／`GATEWAY_AUTH_FAILED` | 金鑰的環境變數沒設定（什麼都沒送出）／閘道拒絕金鑰 |
 | `GATEWAY_MODEL_NOT_LOADED`／`GATEWAY_MODEL_NOT_FOUND`／`GATEWAY_MODEL_IDENTITY_MISMATCH` | 模型未載入／不存在／以別的模型回答（回答已捨棄） |

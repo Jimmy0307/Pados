@@ -158,6 +158,21 @@ class ModelPlanner:
                         min(bound.execution.max_output_tokens, item.limits.max_output_tokens), classification,
                         bound=bound)
 
+    def recheck(self, plan: CallPlan, *, project_id: str) -> None:
+        """Whether this plan may still be used, asked right before a text leaves: a call can wait in a queue or for a
+        retry while a person disables the provider, lowers its level or takes an authorization back. Reads the present
+        settings only and raises ``ExecutionBindingRefused``; what the runtime does is not looked at again."""
+        candidate = self.find(plan.provider.provider_id, plan.model_ref)
+        item = candidate.provider
+        self._check_owner(item, project_id, plan.classification)
+        if plan.bound is None:
+            self._gateway_plan(candidate, project_id, plan.classification)
+        elif item.endpoint != plan.provider.endpoint:
+            raise refuse(MODEL_NOT_OFFERED, (item.provider_id,))
+        elif not any(_authorizes(node, plan.model_ref, project_id, plan.classification)
+                     for node in _registrations(self.settings)):
+            raise refuse(MODEL_NOT_AUTHORIZED, (item.provider_id,))
+
     @staticmethod
     def _check_owner(item: ProviderSettings, project_id: str, classification: DataClassification) -> None:
         if not item.enabled:
@@ -218,9 +233,7 @@ class ModelPlanner:
         if ref != candidate.model_ref or not any(
                 _authorizes(node, ref, project_id, classification) for node in _registrations(self.settings)):
             raise refuse(MODEL_NOT_AUTHORIZED, (item.provider_id,))
-        backend, code = self.diagnostics.gateway(item)
-        if backend is None:
-            raise refuse(GATEWAY_CONTRACT_INVALID, (code or "",))
+        backend = self.diagnostics.narrowed_gateway(item, contract)  # exactly the content that was authorized
         if (failure := backend.authorize(classification)) is not None:
             raise refuse(PROVIDER_CLASSIFICATION_NOT_ADMITTED, (failure.value,))
         window = min(contract.max_context_tokens, item.context_window or contract.max_context_tokens)

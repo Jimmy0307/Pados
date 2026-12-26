@@ -276,6 +276,7 @@ are already there.
   names: a relationship (also a rejected one), a citation of an answer, the input of a task, a result, a schedule, a
   memory. PADOS searches all text of its own databases, the stored results and the evidence of jobs for the evidence ids, the
   file digest and the document with its version number. If that search fails or takes longer than a minute, nothing is removed (`KNOWLEDGE_REFERENCES_UNKNOWN`).
+  The same happens when a link lies among the stored results: PADOS puts none there and does not follow it.
   A mention that exists only outside PADOS, for example in a file you exported, is not found.
   - The file digest counts only in records and files of this project. Another project that holds the same file is not shown
     here, and it loses nothing: its versions, text and kept files stay until its own last reference goes. A digest in a

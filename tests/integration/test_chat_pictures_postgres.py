@@ -5,6 +5,8 @@ from __future__ import annotations
 import base64
 import hashlib
 from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -251,6 +253,39 @@ def test_the_check_is_kept_and_shown_with_the_models(world: World) -> None:
                                    "CAST(:p AS uuid)"), {"p": world.project_id}).mappings().one()
     assert dict(row) == {"purpose": "PICTURE_CHECK", "outcome": "SUCCEEDED", "project": world.project_id}
     assert shown[0]["pictures"]["code"] == "MODEL_CANNOT_SEE_PICTURES" and shown[1]["pictures"] is None
+
+
+@pytest.mark.parametrize("use", ["check", "make"])
+def test_a_server_that_is_disabled_while_a_picture_waits_gets_nothing(world: World, use: str) -> None:
+    reserve = world.service.book.reserve
+    store = ProvidersSetupStore(world.service.settings.providers_setup_path)
+
+    def painter(endpoint: str, enabled: bool) -> None:
+        item = parse_settings({"provider_id": "painter", "kind": "openai_compatible", "endpoint": endpoint, "enabled": enabled,
+                               "project_ids": ["*"], "max_classification": "CONFIDENTIAL", "image_model": "sd-turbo"})
+        store.update(store.load().revision, lambda setup: upsert(setup, item))
+
+    with FakeRuntime() as runtime, FakeImageServer(png(64, 64)) as server:
+        plan = plan_for(runtime, kind="openai_compatible")
+        world.offer(plan)
+        painter(server.endpoint, True)
+
+        @contextmanager
+        def queued(*args: Any) -> Iterator[Any]:
+            with reserve(*args) as place:
+                world.offer(replace(plan, provider=plan.provider.model_copy(update={"enabled": False})))
+                painter(server.endpoint, False)
+                yield place
+
+        world.service.book.reserve = queued  # type: ignore[method-assign, assignment]
+        if use == "check":
+            done = world.client.post("/control/chat/picture-check", json={
+                "project_id": world.project_id, "provider_id": plan.provider.provider_id, "model_ref": plan.model_ref})
+        else:
+            done = world.client.post(f"/control/chat/conversations/{world.open()}/made-pictures",
+                                     json={"provider_id": "painter", "prompt": "a pump", "size": "256x256"})
+        assert (done.status_code, done.json()["detail"]) == (502, "PROVIDER_DISABLED" if use == "check" else "IMAGE_PROVIDER_DISABLED")
+        assert runtime.requests == [] and server.requests == []
 
 
 def test_a_changed_copy_in_the_database_is_not_sent(world: World) -> None:

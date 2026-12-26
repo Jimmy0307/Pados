@@ -232,6 +232,10 @@ class ProviderDiagnostics:
             contract = load_gateway_contract(item.contract_path)
         except ContractError as exc:
             return None, str(exc)
+        return self.narrowed_gateway(item, contract), None
+
+    def narrowed_gateway(self, item: ProviderSettings, contract: GatewayContract) -> GatewayBackend:
+        """The same for a contract that the caller read and checked: the file may be another one by now."""
         ceiling = item.max_classification if contract.policy.max_classification.permits(item.max_classification) \
             else contract.policy.max_classification
         policy = contract.policy.model_copy(update={
@@ -244,7 +248,7 @@ class ProviderDiagnostics:
         with self._lock:
             recorder = self._recorders.setdefault(item.provider_id, AttemptRecorder(
                 Path(self.settings.providers_setup_path).parent / "gateway-attempts"))
-        return GatewayBackend(item.provider_id, contract=narrowed, recorder=recorder), None
+        return GatewayBackend(item.provider_id, contract=narrowed, recorder=recorder)
 
     # -- views ----------------------------------------------------------------------------------------------------
     def overview(self) -> dict[str, Any]:

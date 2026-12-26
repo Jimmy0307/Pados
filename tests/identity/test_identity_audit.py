@@ -93,6 +93,29 @@ def test_actor_sessions_are_recorded(service: IdentityService) -> None:
         ("SESSION_REVOKED", "SIGNED_IN_AGAIN"), ("SESSION_REVOKED", "LOGOUT")]
 
 
+@pytest.mark.parametrize("kind", ["device", "actor"])
+def test_two_logouts_at_the_same_time_are_one_logout(service: IdentityService, clock: Clock, kind: str) -> None:
+    """Both requests resolved the session before the first of them ended it."""
+    if kind == "device":
+        paired = service.pair(service.mint_pairing_code(None).code, None, None)
+        one, two = service.resolve(paired.session_id), service.resolve(paired.session_id)
+        service.logout(one)
+        ended = service.store.load()
+        clock.now += timedelta(seconds=5)
+        service.logout(two)
+    else:
+        sessions = ActorSessions(service)
+        issued = sessions.issue(actor_id="owner", provider_id="google", issuer="https://issuer.test", subject="123",
+                                presented_session_id=None).session_id
+        first, second = sessions.resolve(issued), sessions.resolve(issued)
+        sessions.logout(first)
+        ended = service.store.load()
+        clock.now += timedelta(seconds=5)
+        sessions.logout(second)
+    assert [row["event_type"] for row in _rows(service.audit)].count("SESSION_REVOKED") == 1
+    assert service.store.load() == ended  # and the time of the first one stays
+
+
 def test_access_is_not_given_when_it_cannot_be_recorded(service: IdentityService, monkeypatch: pytest.MonkeyPatch) -> None:
     code = service.mint_pairing_code(None).code
     before = service.store.load()

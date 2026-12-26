@@ -22,12 +22,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from pados.compute_node.backends import BackendOutput
-from pados.compute_node.gateway import GatewayBackend, GatewayError
+from pados.compute_node.gateway import GatewayBackend
 from pados.compute_node.manifest import NodeCapability
 from pados.config import Settings
 from pados.enterprise.classification import DataClassification
 from pados.logging_config import get_logger
-from pados.operability.errors import WriteOutcome
 from pados.pictures.contract import Picture
 from pados.pictures.cost import most_picture_tokens
 from pados.runtime_plane.spending import (
@@ -45,6 +44,7 @@ from pados.runtime_plane.usage import ESTIMATED, MEASURED, MILLION, UNKNOWN
 _LOG = get_logger("pados.runtime_plane.spending")
 FRAME_TOKENS = 32  # per message, for role names and separators
 PRICE_UNREADABLE = "SPENDING_PRICE_UNREADABLE"
+COST_CHANGED = "CLOUD_OFFER_CHANGED"  # the same words as for an offer that changed before it was approved
 SessionFactory = Callable[[], AbstractContextManager[Session]]
 
 
@@ -56,6 +56,19 @@ class Rate:
 
     def cost(self, tokens_in: int, tokens_out: int) -> Decimal:
         return (tokens_in * self.input_per_million + tokens_out * self.output_per_million) / MILLION
+
+
+@dataclass(frozen=True)
+class ApprovedCost:
+    """The most a person agreed to pay for one call. ``most`` is None when the offer said that the cost is unknown."""
+
+    most: Decimal | None
+    currency: str | None
+
+    def covers(self, rate: Rate | None, most: Decimal | None) -> bool:
+        if rate is None or most is None or self.most is None:
+            return rate is None and self.most is None
+        return rate.currency == self.currency and most <= self.most
 
 
 def most_input_tokens(messages: Sequence[Mapping[str, str]], pictures: Sequence[Picture] = ()) -> int:
@@ -111,6 +124,12 @@ class Charge:
             self._sent.append(self._open)
             self._open = None
 
+    def check_agreed(self, approved: ApprovedCost) -> None:
+        """Raises ``SpendingRefused`` when an attempt could cost more than a person agreed to."""
+        if not approved.covers(self.rate, self.most):
+            self.refused(COST_CHANGED)
+            raise SpendingRefused(COST_CHANGED)
+
     def answered(self, tokens_in: int | None, tokens_out: int | None) -> None:
         """The last attempt answered. Earlier ones may have been charged as well, and nobody knows."""
         self._drop_unsent()
@@ -120,12 +139,11 @@ class Charge:
         self.finished_without_answer()
 
     def refused_by_gateway(self) -> None:
-        """The gateway answered the last attempt with a refusal, so it did no work for it."""
-        self._drop_unsent()
+        """The gateway answered the attempt that was just sent with a refusal, so it did no work for it. What earlier
+        attempts cost stays as unknown as it was."""
         if self._sent:
             last = self._sent.pop()
             self._end(lambda: self.ledger.release(last))
-        self.finished_without_answer()
 
     def finished_without_answer(self) -> None:
         self._drop_unsent()
@@ -166,25 +184,36 @@ class SpendingGuard:
                pictures: Sequence[Picture] = ()) -> Charge:
         """Raises ``SpendingRefused`` when there is a limit and the price can not be read. Without a limit the cost of
         such a call is unknown, as its usage record says."""
+        rate = self._price(provider_id, model, needed=False)
+        most = None if rate is None else rate.cost(most_input_tokens(messages, pictures), max_output)
+        return Charge(self.ledger, provider_id, rate, most, lambda code: self._audit_refusal(provider_id, model, code, most))
+
+    def _price(self, provider_id: str, model: str, *, needed: bool) -> Rate | None:
         rate = None
         try:
             rate = self.rate(provider_id, model)
             self._take_over(provider_id)
         except SQLAlchemyError:
-            if provider_id in self.ledger.read().limits:
+            if needed or provider_id in self.ledger.read().limits:
                 raise SpendingRefused(PRICE_UNREADABLE) from None
-        most = None if rate is None else rate.cost(most_input_tokens(messages, pictures), max_output)
-        return Charge(self.ledger, provider_id, rate, most, lambda code: self._audit_refusal(provider_id, model, code, most))
+        return rate
 
     def run(self, gateway: GatewayBackend, provider_id: str, model: str, messages: Sequence[Mapping[str, str]], *,
             max_output: int, classification: DataClassification, idempotency_key: str | None = None,
             on_sent: Callable[[], None] = lambda: None, before_send: Callable[[], None] = lambda: None,
-            pictures: Sequence[Picture] = ()) -> BackendOutput:
-        """The gateway call inside its limit. Every attempt is held before it leaves and settled afterwards."""
+            pictures: Sequence[Picture] = (), pause: Callable[[float], None] | None = None,
+            approved: ApprovedCost | None = None) -> BackendOutput:
+        """The gateway call inside its limit. Every attempt is held before it leaves and settled afterwards. With
+        ``approved``, the price is read again before each attempt, and one that rose since stops the call."""
         charge = self.charge(provider_id, model, messages, max_output, pictures)
+        tokens = most_input_tokens(messages, pictures)
 
         def permitted() -> None:
             before_send()
+            if approved is not None:
+                charge.rate = self._price(provider_id, model, needed=True)
+                charge.most = None if charge.rate is None else charge.rate.cost(tokens, max_output)
+                charge.check_agreed(approved)
             charge.before_attempt()
 
         def sent() -> None:
@@ -196,13 +225,9 @@ class SpendingGuard:
             output = gateway.run(NodeCapability.LOCAL_INFERENCE, model, {"messages": list(messages), "pictures": tuple(pictures)},
                                  max_output_tokens=max_output, timeout_seconds=gateway.contract.timeouts.read_seconds,
                                  classification=classification, idempotency_key=idempotency_key, on_sent=sent,
-                                 before_send=permitted)
+                                 before_send=permitted, on_refused=charge.refused_by_gateway, pause=pause)
             usage = output.runtime.get("usage") or {}
             return output
-        except GatewayError as exc:
-            if exc.write_outcome is WriteOutcome.NO:
-                charge.refused_by_gateway()
-            raise
         finally:
             charge.answered(usage.get("prompt_tokens"), usage.get("completion_tokens"))
 

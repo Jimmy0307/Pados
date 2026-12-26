@@ -52,7 +52,9 @@ from pados.compute_node.gateway_contract import (
     json_path_values,
     placeholders,
 )
+from pados.compute_node.gateway_values import finish_word, quota_number, quota_reset
 from pados.compute_node.manifest import NodeCapability
+from pados.compute_node.public_transport import AddressNotPublic, PublicOnlyTransport
 from pados.compute_node.receipts import canonical_hash
 from pados.enterprise.classification import DataClassification
 from pados.enterprise.key_store import ProviderKeyResolver
@@ -73,6 +75,7 @@ MAX_ATTEMPTS_KEPT = 200
 class GatewayFailure(StrEnum):
     NETWORK_UNREACHABLE = "GATEWAY_NETWORK_UNREACHABLE"
     DNS_FAILED = "GATEWAY_DNS_FAILED"
+    ADDRESS_NOT_PUBLIC = "GATEWAY_ADDRESS_NOT_PUBLIC"
     TLS_FAILED = "GATEWAY_TLS_FAILED"
     AUTH_FAILED = "GATEWAY_AUTH_FAILED"
     AUTH_NOT_CONFIGURED = "GATEWAY_AUTH_NOT_CONFIGURED"
@@ -93,6 +96,8 @@ class GatewayFailure(StrEnum):
 EXPLANATIONS: dict[str, str] = {
     GatewayFailure.NETWORK_UNREACHABLE: "The gateway's network cannot be reached. Is the VPN or private network up?",
     GatewayFailure.DNS_FAILED: "The gateway's host name could not be resolved. The VPN DNS may be unavailable.",
+    GatewayFailure.ADDRESS_NOT_PUBLIC: "The address of this cloud API leads into a private network or to this computer, "
+                                       "so nothing was sent. A server of your own is added in another way.",
     GatewayFailure.TLS_FAILED: "The secure connection failed (certificate not trusted, expired or wrong host).",
     GatewayFailure.AUTH_FAILED: "The gateway refused the credential. Check the referenced key and its permissions.",
     GatewayFailure.AUTH_NOT_CONFIGURED: "The environment variable named by the auth reference is not set here.",
@@ -161,6 +166,8 @@ def classify_transport_error(exc: httpx.HTTPError, *, sent: bool) -> GatewayErro
     unknown = WriteOutcome.UNKNOWN if sent else WriteOutcome.NO
     chain = _chain(exc)
     text = " ".join(str(item) for item in chain).casefold()
+    if isinstance(exc, AddressNotPublic):
+        return GatewayError(GatewayFailure.ADDRESS_NOT_PUBLIC)
     if isinstance(exc, httpx.ConnectTimeout):
         return GatewayError(GatewayFailure.NETWORK_UNREACHABLE)
     if isinstance(exc, httpx.TimeoutException):
@@ -249,6 +256,9 @@ class GatewayBackend:
         verify: ssl.SSLContext | bool = True
         if self.contract.tls_ca_file:
             verify = ssl.create_default_context(cafile=self.contract.tls_ca_file)
+        if self.contract.public_only:
+            return httpx.Client(transport=PublicOnlyTransport(httpx.HTTPTransport(verify=verify, trust_env=False)),
+                                timeout=timeout, follow_redirects=False, trust_env=False)
         return httpx.Client(verify=verify, timeout=timeout, follow_redirects=False, trust_env=False)
 
     def _auth_headers(self) -> dict[str, str]:
@@ -313,9 +323,10 @@ class GatewayBackend:
 
     def _remember_rate_limit(self, headers: httpx.Headers) -> None:
         names = self.contract.rate_limit_headers
-        seen = {key: headers.get(name) for key, name in (("remaining", names.remaining), ("reset", names.reset))
-                if name is not None and headers.get(name) is not None}
-        self.last_rate_limit = {key: str(value)[:32] for key, value in seen.items()}
+        found = {key: read(headers[name]) for key, name, read in (
+            ("remaining", names.remaining, quota_number), ("reset", names.reset, quota_reset))
+            if name is not None and name in headers}
+        self.last_rate_limit = {key: value for key, value in found.items() if value is not None}
 
     # -- one attempt with circuit and receipt ---------------------------------------------------------------------
     def _attempt(self, operation: str, route: RouteSpec, body: dict[str, Any] | None, read_seconds: float, *,
@@ -379,7 +390,8 @@ class GatewayBackend:
                       model, None, None)
         return error
 
-    def _with_retry(self, operation: str, call: Callable[[int], Any], *, retry: bool) -> Any:
+    def _with_retry(self, operation: str, call: Callable[[int], Any], *, retry: bool,
+                    pause: Callable[[float], None] | None = None) -> Any:
         policy = RetryPolicy(max_attempts=self.contract.retry.max_attempts if retry else 1,
                              base_delay_s=self.contract.retry.base_delay_seconds,
                              max_delay_s=self.contract.retry.max_delay_seconds)
@@ -402,7 +414,7 @@ class GatewayBackend:
             return (exc.retry_after or 0.0) <= self.contract.retry.max_retry_after_seconds
 
         def wait(delay: float) -> None:
-            self._sleep(max(delay, retry_after[0]))
+            (pause or self._sleep)(max(delay, retry_after[0]))
 
         try:
             return retry_call(attempt, operation=f"gateway.{operation}", policy=policy, retryable=retryable,
@@ -465,8 +477,11 @@ class GatewayBackend:
     def run(self, capability: NodeCapability, backend_model: str, item: dict[str, Any], *,
             max_output_tokens: int, timeout_seconds: float, execution: ExecutionConfig | None = None,
             classification: DataClassification | None = None, idempotency_key: str | None = None,
-            on_sent: Callable[[], None] = lambda: None, before_send: Callable[[], None] = lambda: None) -> BackendOutput:
-        """``before_send`` runs before each attempt and may refuse it by raising. ``on_sent`` runs after each attempt that reached the gateway, or may have reached it."""
+            on_sent: Callable[[], None] = lambda: None, before_send: Callable[[], None] = lambda: None,
+            on_refused: Callable[[], None] = lambda: None, pause: Callable[[float], None] | None = None) -> BackendOutput:
+        """``before_send`` runs before each attempt and may refuse it by raising. ``on_sent`` runs after each attempt
+        that reached the gateway, or may have reached it; ``on_refused`` after that, when the gateway answered this
+        attempt with a refusal and so did no work for it. ``pause`` waits before a retry and may end early."""
         if capability is not NodeCapability.LOCAL_INFERENCE:
             raise BackendError("CAPABILITY_UNSUPPORTED")
         if execution is not None:
@@ -499,12 +514,14 @@ class GatewayBackend:
             except GatewayError as exc:
                 if exc.http_status is not None or exc.write_outcome is WriteOutcome.UNKNOWN:
                     on_sent()
+                if exc.http_status is not None and exc.write_outcome is WriteOutcome.NO:
+                    on_refused()
                 raise
             on_sent()
             return found
 
         try:
-            document, _ = self._with_retry("chat", call, retry=honoured)
+            document, _ = self._with_retry("chat", call, retry=honoured, pause=pause)
         except GatewayError as exc:
             if exc.write_outcome is WriteOutcome.UNKNOWN and not honoured:
                 raise GatewayError(GatewayFailure.WRITE_OUTCOME_UNKNOWN, write_outcome=WriteOutcome.UNKNOWN,
@@ -532,8 +549,8 @@ class GatewayBackend:
             "truncated": isinstance(finish, str) and finish in spec.truncated_values,
             "idempotency_key_sha256": _sha256(key) if key else None,
         }
-        if isinstance(finish, str) and len(finish) <= 32:
-            runtime["done_reason"] = finish
+        if (word := finish_word(finish)) is not None:
+            runtime["done_reason"] = word
         return BackendOutput(text, runtime)
 
     def status(self) -> dict[str, Any]:
