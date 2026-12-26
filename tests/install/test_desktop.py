@@ -9,12 +9,13 @@ import os
 import threading
 import urllib.error
 import urllib.request
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from pados.install import address_notice, control_token, desktop, desktop_data, desktop_texts, home_marker
+from pados.install import address_notice, control_token, desktop, desktop_data, desktop_texts, home_marker, launcher_turn
 from pados.install.desktop import DesktopError, Program
 from pados.install.desktop_page import ProgressPage
 from pados.install.envfile import read_config
@@ -324,6 +325,49 @@ def test_a_folder_that_is_not_a_pados_home_is_not_deleted(tmp_path: Path) -> Non
 def test_delete_needs_a_clear_yes(program: FakeProgram) -> None:
     with pytest.raises(DesktopError, match="CONSENT_REQUIRED"):
         desktop.cmd_delete_data(program, argparse.Namespace(yes=False))
+
+
+@pytest.fixture
+def turn(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[], bool]]:
+    """The turn of a start program that waits for this program. The result takes it, as the start program does at its limit."""
+    if os.name != "nt":
+        pytest.skip("the start program exists on Windows only")
+    import ctypes
+
+    kernel32, name = ctypes.WinDLL("kernel32"), f"Local\\pados-test-turn-{os.getpid()}"
+    kernel32.CreateEventW.restype = ctypes.c_void_p
+    event = ctypes.c_void_p(kernel32.CreateEventW(None, False, True, name + "-answer"))
+    monkeypatch.setenv("PADOS_LAUNCHER_EVENT", name)
+    launcher_turn.take.cache_clear()
+    yield lambda: bool(kernel32.WaitForSingleObject(event, 0) == 0)
+    launcher_turn.take.cache_clear()
+    kernel32.CloseHandle(event)
+
+
+def test_after_an_answer_the_start_program_gives_none(program: FakeProgram, turn: Callable[[], bool], monkeypatch: pytest.MonkeyPatch,
+                                                      capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(desktop, "this_program", lambda: program)
+    assert desktop.main(["status", "--json"]) == 0 and json.loads(capsys.readouterr().out)["status"] == "NOT_SET_UP"
+    assert not turn()
+
+
+def test_at_the_limit_only_the_start_program_answers(program: FakeProgram, turn: Callable[[], bool], monkeypatch: pytest.MonkeyPatch,
+                                                     capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(desktop, "this_program", lambda: program)
+    assert turn()
+    assert desktop.main(["status", "--json"]) == 42 and capsys.readouterr().out == ""
+
+
+def test_a_start_is_over_for_the_limit_when_the_server_runs(program: FakeProgram, turn: Callable[[], bool],
+                                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without --json, too: at sign-in the limit must not report a start that worked. ``open`` goes on: there a person is waited for."""
+    told: list[str] = []
+    monkeypatch.setattr(desktop, "_tell_launcher_that_it_runs", lambda: told.append("up"))
+    desktop.bring_up(program, program.home(), lambda _: None, lambda _: False)
+    assert turn(), "open has not taken it"
+    with pytest.raises(DesktopError, match="ENDED_AT_THE_LIMIT"):
+        desktop.bring_up(program, program.home(), lambda _: None, lambda _: False, last=True)
+    assert told == ["up"], "the start program ends the server too, and must not hear that it may stay"
 
 
 @pytest.mark.skipif(os.name != "nt", reason="the start program exists on Windows only")

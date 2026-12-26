@@ -27,7 +27,7 @@ from pados.connectivity.storage import StoreLockTimeout, store_lock
 from pados.enterprise import key_store
 from pados.enterprise.key_store import KeyStoreError
 from pados.identity.private_folders import FolderOfAdministrators
-from pados.install import address_notice, carried_data, control_token, data_place, desktop_data, desktop_texts, home_marker, local_postgres, moved_home
+from pados.install import address_notice, carried_data, control_token, data_place, desktop_data, desktop_texts, home_marker, launcher_turn, local_postgres, moved_home
 from pados.install.config_edit import update_config
 from pados.install.desktop_page import ProgressPage
 from pados.install.envfile import ConfigFileError, read_config
@@ -46,7 +46,8 @@ _LIST_OF_PROGRAMS = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
 _START_TRIES = 6  # several PADOS that start at once can meet at a port more than once
 _NEVER_FINISHED = frozenset({"DATABASE_MISSING", "MIGRATIONS_PENDING"})
 # 1 stays for a program that could not run at all: the uninstaller must tell the two apart (packages/installer/pados.nsi).
-_LAUNCHER_EVENT, _EVENT_MODIFY_STATE = "PADOS_LAUNCHER_EVENT", 0x0002
+_LAUNCHER_EVENT, _EVENT_MODIFY_STATE = launcher_turn.EVENT, 0x0002
+ENDED_AT_THE_LIMIT = 42  # the code of the start program for it
 EXIT_CODES = {"KEPT": 3, "FAILED": 4, "NOT_REACHABLE": 5, "NOT_FOUND": 6, "DELETED_WITH_REST": 7, "NOTHING_THERE": 8}
 Step = Callable[[str], None]
 
@@ -306,8 +307,10 @@ def _take_place(program: Program, home: Path, confirmed: bool) -> None:
             data_place.make_ready(home)
 
 
-def bring_up(program: Program, home: Path, step: Step, ask: Callable[[str], bool], confirmed: bool = False) -> tuple[Address, str | None]:
-    """Everything between the click and the running program: (address, code of an update that did not work)."""
+def bring_up(program: Program, home: Path, step: Step, ask: Callable[[str], bool], confirmed: bool = False,
+             last: bool = False) -> tuple[Address, str | None]:
+    """Everything between the click and the running program: (address, code of an update that did not work). ``last``: nothing comes after
+    it, so from here on the time limit of the start program no longer ends this start, or it has ended it with the server."""
     try:
         _take_place(program, home, confirmed)
         open_folders(home)
@@ -324,6 +327,8 @@ def bring_up(program: Program, home: Path, step: Step, ask: Callable[[str], bool
             home_marker.register(home, program.root)
             step("start")
             address, repaired = start(program, home, ask)
+            if last and not launcher_turn.take():
+                raise DesktopError("ENDED_AT_THE_LIMIT")
             _tell_launcher_that_it_runs()
             return address, problem or repaired
     except StoreLockTimeout:
@@ -401,7 +406,7 @@ def cmd_start(program: Program, options: argparse.Namespace) -> dict[str, Any]:
     open_folders(home)
     if not config_file(home).is_file() or update_waits(program, home):
         return {"status": "WAITS_FOR_THE_OWNER"}
-    return {"status": "RUNNING", "address": bring_up(program, home, lambda _: None, lambda _: False)[0].page}
+    return {"status": "RUNNING", "address": bring_up(program, home, lambda _: None, lambda _: False, last=True)[0].page}
 
 
 def cmd_status(program: Program, options: argparse.Namespace) -> dict[str, Any]:
@@ -531,6 +536,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (DesktopError, ConfigFileError, KeyStoreError, LifecycleBusy, ValueError, OSError) as error:
         result = {"status": "FAILED", "code": str(getattr(error, "code", type(error).__name__)), "detail": getattr(error, "detail", "")}
     if options.json:
+        if not launcher_turn.take():
+            return ENDED_AT_THE_LIMIT  # the start program gives the answer
         sys.stdout.write(json.dumps(result, sort_keys=True) + "\n")
     elif not options.quiet and (options.command in {"status", "stop"} or result.get("code") == "DATA_FROM_ANOTHER_PLACE" and options.command == "delete-data"):
         desktop_texts.show(result)
