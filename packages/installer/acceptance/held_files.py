@@ -6,19 +6,22 @@ reads a new node.exe for a moment. What matters is whether the holder can be PAD
 * a program of the installation: failure;
 * a program that is just ending does not say everything about itself any more. What it said before counts, when the number and the start time
   are the same. The number alone does not: Windows gives it to a new program;
-* nobody that can be named, for the question takes Windows about 0.1 seconds: failure when a program of the installation ran at the refusal
+* nobody that can be named, for the question takes Windows about 0.15 seconds: failure when a program of the installation ran at the refusal
   or was seen in the second before it. A program that the test started and whose end it has awaited holds nothing any more and does not
   count; what that program had started does. When there is none, it cannot be PADOS, and the test goes on;
 * more than 3 refusals in one step, or more than 30 seconds for one change: failure in any case.
 
 After a refusal it asks who has the file open until nobody has, and only then it changes the file. Else a holder who was named a moment ago
 could let go between a new refusal and the question, and nobody could explain that refusal. That nobody has it open is no reason to accept
-anything: the change must succeed, and when it is refused again, that is a new refusal with the same rule. Not being able to ask is not "nobody".
+anything: the change must succeed, and when it is refused again, that is a new refusal with the same rule. So a named holder
+of others explains the whole wait, until nobody has the file open. Not being able to ask is not "nobody".
 
-A limit of the test: one question takes Windows about 0.15 seconds. A program of PADOS that takes the file for only 0.1 seconds while another
-program has it was seen in 52 of 60 tries (23 of 30 on a quiet computer, 29 of 30 beside other tests); for one second, in 30 of 30.
+A limit of the test: a program of PADOS that takes the file for only 0.1 seconds while another program has it was seen in 52 of 60 tries (23 of
+30 on a quiet computer, 29 of 30 beside other tests); for one second, in 30 of 30. A shorter hold is seen less often. When it is not seen, the
+change is made and the run counts as WAITED.
 
-Every refusal is in the evidence, with times and names, and with the programs of the installation that ran at each refusal and at the end."""
+Every refusal is in the evidence, with times and names. ``own_programs`` are the programs of the installation that ran at each refusal and at
+the end. Nothing judges this list, and a program that starts and ends in between is not in it."""
 from __future__ import annotations
 
 import ctypes
@@ -197,5 +200,7 @@ def change(run: Any, path: Path, action: Callable[[Path], Answer], *, seconds: f
 def scene(marker: str, files: Sequence[Path]) -> dict[str, Any]:
     """For the evidence of a failure, before the installation is removed: our programs that still run, and who has which file open."""
     ours = [shown(about(process.pid), marker) for process, _, path in running() if marker.casefold() in path.casefold()]
-    return {"programs_of_the_installation": ours, "open_files": {path.name: [shown(one, marker) for one in found] for path in files if (found := holders(path))},
+    answers = {path.name: holders(path) for path in files}
+    opened = {name: "Windows did not answer" if found is None else [shown(one, marker) for one in found] for name, found in answers.items() if found != []}
+    return {"programs_of_the_installation": ours, "open_files": opened,
             "missing_files": [path.name for path in files if not path.exists()]}

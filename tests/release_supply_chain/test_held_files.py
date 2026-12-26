@@ -353,6 +353,13 @@ def test_who_has_a_file_open_that_nobody_may_ask_for(tmp_path: Path, monkeypatch
     assert held.holders(path) is None
 
 
+def test_the_scene_says_when_windows_did_not_answer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    held, path = made.module("held_files"), _file(tmp_path)
+    assert held.scene(INSTALLATION, [path])["open_files"] == {}
+    monkeypatch.setattr(held, "holders", lambda path: None)
+    assert held.scene(INSTALLATION, [path])["open_files"] == {path.name: "Windows did not answer"}
+
+
 def test_which_programs_are_ours() -> None:
     is_ours = made.module("held_files").is_ours
     service = {"pid": 1, "name": "svchost.exe", "path": r"C:\Windows\System32\svchost.exe", "services": ["DiagTrack"]}

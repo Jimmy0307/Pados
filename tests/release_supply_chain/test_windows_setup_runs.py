@@ -13,6 +13,7 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 
+import psutil
 import pytest
 
 from tests.release_supply_chain import windows_program
@@ -41,9 +42,20 @@ def _remove_entries(app: str) -> None:
         (PROGRAMS / app).rmdir()
 
 
+def _command_lines() -> list[str]:
+    lines = []
+    for process in psutil.process_iter():
+        with contextlib.suppress(psutil.Error, OSError):
+            lines.append(" ".join(process.cmdline()).casefold())
+    return lines
+
+
 def _remove_entries_without_a_program() -> None:
-    """Of a test run that was killed: pytest has deleted its folder since. An entry whose folder is there can belong to a run that works."""
+    """Of a test run that was killed: pytest has deleted its folder since. An entry whose folder is there can belong to a run that works, and
+    so can the one of an uninstaller at work: its folder is gone a moment before its entry."""
     import winreg
+
+    at_work = _command_lines()
 
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, UNINSTALL) as entries:
         names = [winreg.EnumKey(entries, number) for number in range(winreg.QueryInfoKey(entries)[0])]
@@ -51,7 +63,8 @@ def _remove_entries_without_a_program() -> None:
         if not re.fullmatch(r"PADOS-test-[0-9a-f]{8}", name):
             continue
         with contextlib.suppress(FileNotFoundError), winreg.OpenKey(winreg.HKEY_CURRENT_USER, rf"{UNINSTALL}\{name}") as entry:
-            if Path(winreg.QueryValueEx(entry, "InstallLocation")[0]).exists():
+            folder = str(winreg.QueryValueEx(entry, "InstallLocation")[0])
+            if Path(folder).exists() or any(folder.casefold() in line for line in at_work):
                 continue
         _remove_entries(name)
 
@@ -163,6 +176,30 @@ def made(setups: dict[str, Path], tmp_path: Path) -> Iterator[Installation]:
         yield installation
     finally:
         installation.forget()
+
+
+def test_the_entry_of_an_uninstaller_that_still_runs_is_not_taken_away(tmp_path: Path) -> None:
+    """Its folder is gone already. Another group of these tests may begin at this very moment."""
+    import winreg
+
+    app, folder = f"PADOS-test-{secrets.token_hex(4)}", tmp_path / "gone"
+    key = rf"{UNINSTALL}\{app}"
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key) as entry:
+        winreg.SetValueEx(entry, "InstallLocation", 0, winreg.REG_SZ, str(folder))
+    python = sys._base_executable  # type: ignore[attr-defined]  # not the start program of the virtual environment: it starts another one
+    at_work = subprocess.Popen(f'"{python}" -I -c "import time; time.sleep(60)" /S _?={folder}')
+    try:
+        _remove_entries_without_a_program()
+        winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CURRENT_USER, key))
+        at_work.kill()
+        at_work.wait()
+        _remove_entries_without_a_program()
+        with pytest.raises(FileNotFoundError):
+            winreg.OpenKey(winreg.HKEY_CURRENT_USER, key)
+    finally:
+        at_work.kill()
+        at_work.wait()
+        _remove_entries(app)
 
 
 def test_a_damaged_installation_is_repaired_and_uninstalled(made: Installation) -> None:

@@ -1,7 +1,7 @@
 # P0: "pythonw.exe - Bad Image", 0xc000007b, in the Windows setup acceptance (2026-12-24)
 
-Status: **closed for commit c00412e** (`c00412e74cef400785fe7fc0bb1f604453f55551`). The cause is proved and changed. The complete acceptance passed
-for this commit on the development computer and on a hosted Windows Server. See [the runs](#the-complete-acceptance-runs),
+Status: **closed for commit 3cdf5a3** (`3cdf5a312278966a2ce6bc5c2269d354077c13a6`), and before for c00412e. The cause is proved and changed. The
+complete acceptance passed for both commits on the development computer and on a hosted Windows Server. See [the runs](#the-complete-acceptance-runs),
 [the twelve points of the order](#the-twelve-points-of-the-order) and [what is not covered](#not-covered).
 
 ## What happened
@@ -185,6 +185,20 @@ It closed the points above and named four smaller ones. All are changed, each wi
 | c00412e, three at once, third | 26 of 26 passed | folder with Chinese characters and blanks, data folder of 97 characters, the longest that is allowed; 2,624 s; evidence `e8a31df1f609a290d3758c756f6ea75567db7e7b802f56bcbf1ec8c5fbae7f8a` |
 | c00412e, letters that no code page here knows | 26 of 26 passed | folder with Thai and Korean letters; 3,163 s; evidence `c5317d5f8b0b1fa1b574fb45ae7b416f9247609b10f03a00b12a9eb8163f3935` |
 | c00412e, hosted Windows Server (build 26100), run 51702252642 | 26 of 26 passed | standard account without administrator rights; built there from the same commit; 1,436 s; evidence `fcdc2a8346ae65eb49ccfffbe62e5feb9bcedd8967e2774e9850a4da9e8e2957` |
+| c3f3931, complete run and three at once | 28 of 28 passed, all four | **not accepted**, see the next line |
+| c3f3931, Thai and Korean letters | **failed** at step 20 | [Defect 7](#defect-7-a-program-that-reads-the-new-copy). Who held the file is not known |
+| 3cdf5a3, complete run | 28 of 28 passed | plain English folder; it built the older and the broken version itself; 2,813 s; evidence `0692c06045e4fe9fc56cd61f2a28e7316fe230c94fe3229229466bc7dd03ae07` |
+| 3cdf5a3, three at once, first | 28 of 28 passed | folder with blanks, data folder of 96 characters; 2,710 s; evidence `0801108c0c68bee650d1819b390cb53ea857a5eb4daa0a407a35912c968a0497` |
+| 3cdf5a3, three at once, second | 28 of 28 passed | folder with Chinese characters; 2,732 s; evidence `59e86c1adf32a2aab4f6af895fdbec52606481fa169a8d439d70522ec61fd5a5` |
+| 3cdf5a3, three at once, third | 28 of 28 passed | folder with Chinese characters and blanks, data folder of 97 characters, the longest that is allowed; 2,756 s; evidence `2e1aa62ade1e86ccbb99ba5d599fb4c295be25e4606b941ac09f8ad7ed5ba42d` |
+| 3cdf5a3, letters that no code page here knows | 28 of 28 passed | folder with Thai and Korean letters; 2,536 s; evidence `4529ca990255005bac537e1f9c4e58f7d52046b401cc0bb60c7580c1cdda46c8` |
+| 3cdf5a3, hosted Windows Server (build 26100), run 51854719858 | 28 of 28 passed | standard account without administrator rights; built there from the same commit; 2,167 s; evidence `62574186bcfccf461d3c3742eab21073a2a459eedb1f5c5cc42e7e567892ba40` |
+
+**What the runs of 3cdf5a3 show, and what not.** All five local runs used the one setup of the table under [Proof](#proof), one after the other
+in the order above, with no other work on the computer; the three at once started within 27 milliseconds. No step was left out and no run was
+repeated. **No run met a file that another program had open**, neither here nor on the hosted Windows. So the waiting for such a program was
+not used in any of them; it rests on its own tests. For the same reason these runs do not explain the failure of c3f3931 with Thai and Korean
+letters: that stays unexplained.
 
 The three runs at once started within 5 milliseconds of each other and ran side by side for 43 minutes. For c00412e the letters and lengths of
 the folders and these times are **not in the evidence files**. They come from the commands of the runs and from the times of the folders that
@@ -301,6 +315,8 @@ Windows shows it on the one of the person.
 | 51657998624 (9ab701f) | none | All jobs passed, 24 of 24 steps. Defect 3 was found on the development computer only, after this run |
 | 51685515527 (08298b2) | none | All jobs passed, 25 of 25 steps, 241 tests of the setup, 35 with the private PostgreSQL, none skipped. Defect 4 was found on the development computer after it |
 | 51702252642 (c00412e) | none | All jobs passed: 26 of 26 steps, 246 tests of the setup and 39 tests with the private PostgreSQL, none skipped |
+| 51842939125 (1eb9227) | a test of the acceptance program, `KeyError: 'path'`; the acceptance did not run | The test program, not PADOS: under defect 7, "found on 1eb9227" |
+| 51854719858 (3cdf5a3) | none | 28 of 28 steps, 265 tests of the setup and 41 tests with the private PostgreSQL, none skipped |
 
 On the development computer the complete group of setup tests had one failure on ed4068b: `test_a_real_database_is_shut_down_in_order` could
 not overwrite `pg_ctl.exe` right after that program had ended. It happened in the preparation of the test. Six repeats passed. Probably
@@ -355,7 +371,7 @@ and the sentence. So it is when `PADOS_HOME` of the account names another data f
 sentence is lost, although data can be there, in three cases:** a junction above the data folder now leads elsewhere, so that the entries have
 another name; the data was used by a terminal with a `PADOS_HOME` that is no longer set; the moved folder never had an entry. The
 answer is 3 also for a second try after an uninstallation that a file in use had stopped, because PADOS cannot be asked any more then.
-"Several setups at the same moment" now looks at the answer. No complete acceptance has run with this change yet.
+"Several setups at the same moment" now looks at the answer. The complete acceptance of 3cdf5a3 has this change.
 
 ## Defect 7: a program that reads the new copy
 
@@ -430,8 +446,8 @@ of the installation and the holders of its files are written down before anythin
 **What was wrong with that, found on 1eb9227.** The hosted Windows job failed because a program that was just ending no longer told its path.
 The test forgot what it had said a moment before. It also wrote again after each question; when the holder let go between the refusal and the
 next question, Windows named nobody, and that counted as a failure while PADOS ran. Now a program with the same number and start time stays
-known, and the test asks until nobody has the file open before it writes again. The rule is the same: a refusal that nobody explains while
-PADOS runs is a failure. Refusals within one change count towards the limit of three, which is stricter. 30 tries each:
+known, and the test asks until nobody has the file open before it writes again. A refusal that nobody explains while PADOS runs is a failure, as
+before. What is new: a named holder of others explains the whole wait, until nobody has the file open. Refusals within one change count towards the limit of three, which is stricter. 30 tries each:
 
 | Who has the file open | 1eb9227 | now |
 |---|---|---|
@@ -440,15 +456,16 @@ PADOS runs is a failure. Refusals within one change count towards the limit of t
 | the same, then PADOS for 0.1 s | 30 failures, PADOS named in 11, "not named" in 19 as in the first row | 23 failures, PADOS named in all; beside other tests 29 |
 
 **A limit of the test:** one question takes Windows about 0.15 seconds. PADOS holding the file for about 0.1 seconds during the hold of another
-program was seen in 52 of 60 tries, not in all. The evidence therefore names the programs of the installation that ran at each refusal and at
-the end (`own_programs`).
+program was seen in 52 of 60 tries, not in all, and a shorter hold is seen less often. When it is not seen, the change is made and the run counts
+as `WAITED`; 1eb9227 failed in all 30 such tries, but named PADOS in only 11. The evidence therefore names the programs of the installation
+that ran at each refusal and at the end (`own_programs`). Nothing judges this list, and a program that starts and ends in between is not in it.
 
 A test helper wrote over a copy of the uninstaller right after its end. Windows refused that in 2 of 25 tries for less than 0.1 seconds, holder
 not named; the cause is open. Each run now uses a new name.
 
 ## What the review of 3209973 found
 
-No complete acceptance has run with these changes yet. The three new steps alone were tried with the setup of c00412e and passed.
+The complete acceptance of 3cdf5a3 has these changes and the three new steps.
 
 | What was wrong | What it is now |
 |---|---|
@@ -474,7 +491,20 @@ No complete acceptance has run with these changes yet. The three new steps alone
 
 ## Proof
 
-Both builds were made from a clean checkout of c00412e (`"dirty": false` in the build report and in every evidence file).
+**3cdf5a3**, from a clean checkout (`"dirty": false` in the build report and in every evidence file), built on the development computer:
+
+| File | Size | SHA-256 |
+|---|---|---|
+| Setup | 80,920,472 bytes | `f8a9b7c4e87dabe3560a2c758639608be8bbe80202db6ad7b2a5db22420a0825` |
+| Portable ZIP | 125,506,364 bytes | `15fea3a42dc699e5b3a25210cbfb7a8ae6c9eace9e7d2bb7637ac365b06ee1f3` |
+| SBOM | 50,582 bytes | `4da27fb15a5468628a404013f3e61d3ec66298f91db3e00d91d1ef53c7358f04` |
+
+Three starts of this setup at the same moment on one folder answered 2, 0 and 2: one installed, two refused. The program started, nothing was
+left beside it, the uninstaller answered 0, and the entry was gone. The Windows log has no event "Application Popup" 26 from the start of the
+build (2026-12-25T22:03:56Z) to the end of the last run; the same question finds an older event, so it does ask. Builds of the same commit are
+not equal byte for byte (register: SETUP-BUILD-PATH).
+
+**c00412e.** Both builds were made from a clean checkout (`"dirty": false` in the build report and in every evidence file).
 
 | File | Built on | Size | SHA-256 |
 |---|---|---|---|
@@ -493,7 +523,8 @@ The two builds of the same commit are not equal byte for byte. Each has its own 
 ## The twelve points of the order
 
 These are the points as the owner wrote them, in short. "Local" is the development computer, "hosted" is run 51702252642; both are
-commit c00412e.
+commit c00412e. The runs of 3cdf5a3 repeated all steps and added the two that were missing (all kinds of damage before the first start, and the
+entries of the Start menu with an undamaged PADOS).
 
 | # | Point | State | Proof |
 |---|---|---|---|
@@ -517,6 +548,5 @@ commit c00412e.
   Sandbox was not switched on here, so it was not used.
 - On the development computer the whole folder `tests/release_supply_chain`, with all tests of the setup, ran in one go after c00412e, with the
   changes of defect 5: 711 passed, 7 skipped, none of them a test of the setup (4 need Linux, 3 the right to make symbolic links).
-- No complete acceptance has run with the changes after c00412e. The final setup needs one of its own.
 - What needs an elevated process was tested on the hosted Windows only.
 - No person without knowledge of PADOS has installed it by hand yet.
