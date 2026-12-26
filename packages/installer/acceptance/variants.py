@@ -3,6 +3,7 @@
 and a newer one, whose migration fails. Both are made from the real packages; they are test material, never a release."""
 from __future__ import annotations
 
+import ctypes
 import json
 import re
 import sys
@@ -18,6 +19,7 @@ from components import sha256_file, tree_digest  # noqa: E402
 
 _HEAD = re.compile(r'^OPERATIONAL_REVISION_DEFAULT = "([^"]+)"$', re.MULTILINE)
 BROKEN = "20991231_9999"
+_ATTRIBUTES, _SHARE_ALL, _EXISTING, _FOLDER_TOO, _THE_LINK_ITSELF = 0x80, 7, 3, 0x02000000, 0x00200000
 OLDER_VERSION, BROKEN_VERSION = "0.0.9-alpha.1", "0.9.0-alpha.1"
 MIGRATION = '''"""A migration that fails, for the acceptance run."""
 from alembic import op
@@ -105,8 +107,36 @@ def make(packages: Path, out: Path, name: str) -> Path:
 
 
 def entries(label: str, folder: Path) -> dict[str, str]:
-    """Names, sizes and times below ``folder``, each by its name: shows that a test did not touch it, or what changed. Reads no content."""
+    """Names, sizes and times below ``folder``, each by its name: shows that a test did not touch it, or what changed. Reads no content.
+    The size of a folder says nothing: Windows answers 4096 or 0 for the same one, depending on how it is asked. Its times say more."""
     if not folder.is_dir():
         return {label: "ABSENT"}
-    found = {f"{label}/{path.name}": path.stat() for path in folder.iterdir()}
-    return {label: "THERE", **{name: f"{status.st_size}|{status.st_mtime_ns}" for name, status in found.items()}}
+    return {label: "THERE", **{f"{label}/{path.name}": _said(path) for path in folder.iterdir()}}
+
+
+def _said(path: Path) -> str:
+    status = path.stat()
+    return f"{'folder' if path.is_dir() else status.st_size}|{status.st_mtime_ns}|{_changed(path)}"
+
+
+def _changed(path: Path) -> int:
+    """The time that NTFS sets itself at every change of names, content, rights or marks. No program sets it back by the way."""
+    if sys.platform != "win32":
+        return path.stat().st_ctime_ns
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    kernel32.GetFileInformationByHandleEx.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD]
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel32.CreateFileW(str(path), _ATTRIBUTES, _SHARE_ALL, None, _EXISTING, _FOLDER_TOO | _THE_LINK_ITSELF, None)
+    if handle in (None, wintypes.HANDLE(-1).value):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        times = (ctypes.c_longlong * 5)()  # FILE_BASIC_INFO: created, read, written, changed, attributes
+        if not kernel32.GetFileInformationByHandleEx(handle, 0, times, ctypes.sizeof(times)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return times[3]
+    finally:
+        kernel32.CloseHandle(handle)
