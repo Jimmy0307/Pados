@@ -300,6 +300,18 @@ def test_a_restored_copy_is_put_to_use_and_exchanged_back(old: Settings) -> None
     assert config_edit.read_config(config_file(home)) == now
 
 
+def test_a_database_that_is_not_in_the_backup_is_not_migrated(old: Settings) -> None:
+    """The backup before an update leaves out a database without a schema. It stays the one in use, so nobody may change it."""
+    saved = Path(update_safety.save(old, Path(os.environ["PADOS_HOME"]), "1")["path"])
+    copies = backup.restore(old, saved, suffix="copy1", files_to=Path(os.environ["PADOS_HOME"]) / "data" / f"copy-{old.db_name}")["databases"]
+    assert set(copies) == {"operational", "corpus"} and _states(old)[2] == "UNINITIALIZED"
+    assert activation.prepare(old, copies) == "MIGRATED" + activation.OTHERS_PENDING
+    assert _states(old) == ["UPGRADE_AVAILABLE", "UPGRADE_AVAILABLE", "UNINITIALIZED"]
+    copy = activation._settings_of(old, copies)
+    assert _states(copy) == ["CURRENT", "CURRENT", "UNINITIALIZED"]
+    assert activation.prepare(old, copies) == "CURRENT" + activation.OTHERS_PENDING
+
+
 def test_the_way_to_the_original_data_outlives_a_second_restore(tmp_path: Path) -> None:
     ensure_layout(tmp_path)
     config_file(tmp_path).write_text("PADOS_DB_NAME=first\n", encoding="utf-8")
