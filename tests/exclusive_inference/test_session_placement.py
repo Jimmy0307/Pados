@@ -104,6 +104,14 @@ def test_a_model_on_the_card_is_measured_as_its_own(config: ExclusiveConfig, tmp
         assert (found.card_mib, found.reported_card_mib, found.refusal) == (2_256, 2_130, None)
 
 
+def test_the_server_finds_the_cache_of_the_driver_and_gets_no_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("APPDATA", "somewhere")
+    monkeypatch.setenv("PADOS_CONTROL_TOKEN", "synthetic")
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic")
+    given = session.server_environment()
+    assert given["APPDATA"] == "somewhere" and not {"PADOS_CONTROL_TOKEN", "OPENAI_API_KEY"} & set(given)
+
+
 def test_the_page_never_starts_the_program(config: ExclusiveConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def never(*_: Any, **__: Any) -> Any:
         raise AssertionError("a page must not run a program")

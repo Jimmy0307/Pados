@@ -30,7 +30,10 @@ _LOG_LAG_SECONDS = 3.0
 NEEDS_THE_CARD = "MODEL_NEEDS_THE_CARD"
 RECEIPT_SCHEMA = "pados.exclusive-inference.receipt.v1"
 _SERVER_ENV = ("SYSTEMROOT", "WINDIR", "TEMP", "TMP", "PATH", "HOME", "USERPROFILE", "LD_LIBRARY_PATH",
-               "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE")  # no API key or token of this session is passed on
+               "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE",
+               # The CUDA driver keeps its compiled programs below it. Without it each start compiles them again: a minute, and
+               # calls that fail meanwhile. On Linux it uses HOME.
+               "APPDATA")  # no API key or token of this session is passed on
 _PROBE_PROMPT = "Answer with one short paragraph: why must a scheduler release a lease when its owner stops?"
 
 
