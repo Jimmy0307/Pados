@@ -207,6 +207,11 @@ def home_limit(stage: Path, version: str) -> int:
     """How long PADOS_HOME may be: the copy of the runtime in it has the longest names (packages/cli/lib/runtime.js)."""
     runtime = stage / "package" / "runtime"
     inner = max((len(path.relative_to(runtime).as_posix()) for path in runtime.rglob("*") if path.is_file()), default=0)
+    return longest_home(version, inner)
+
+
+def longest_home(version: str, inner: int) -> int:
+    """``inner``: characters of the longest name in the runtime."""
     return file_list.WINDOWS_MAX_PATH - len(f"\\runtime\\{version}+{'0' * 12}.partial-{'0' * 7}\\") - inner
 
 

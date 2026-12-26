@@ -6,6 +6,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import about_run
+
 ROUNDS = 2
 PROGRAM_FOLDERS = ("node", "cli", "package", "postgres")
 
@@ -55,6 +57,10 @@ def several_setups(run: Any) -> dict[str, Any]:
     return {"answers": codes}
 
 
+def _why(good: bool) -> str:
+    return "" if good else f"; the end of PADOS-setup.log:\n{about_run.end_of_the_setup_log()}"
+
+
 def _rounds(run: Any) -> dict[str, list[list[int]]]:
     from run import check
 
@@ -64,12 +70,13 @@ def _rounds(run: Any) -> dict[str, list[list[int]]]:
             folder, app = run.root / f"Same {number}{count}", f"{run.app_id}-s{number}{count}"
             answers = _together(run, [(folder, app)] * count)
             codes["same folder"].append(answers)
-            check(0 in answers and set(answers) <= {0, 2}, f"one installs, the others are refused: {answers}")
+            good = 0 in answers and set(answers) <= {0, 2}
+            check(good, f"one installs, the others are refused: {answers}{_why(good)}")
             _whole_and_gone(run, folder, app)
         places = [(run.root / f"Own {number}{place}", f"{run.app_id}-o{number}{place}") for place in range(2)]
         answers = _together(run, places)
         codes["different folders"].append(answers)
-        check(answers == [0, 0], f"both install: {answers}")
+        check(answers == [0, 0], f"both install: {answers}{_why(answers == [0, 0])}")
         for folder, app in places:
             _whole_and_gone(run, folder, app)
     return codes
