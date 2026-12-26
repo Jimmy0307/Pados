@@ -4,6 +4,22 @@
 
 Short version for users: `docs/releases/RELEASE_NOTES_0.1.0-alpha.2.md`.
 
+### Where a local model runs, and its memory
+
+- **Fixed:** Exclusive Inference Mode could run a model on the processor while its check promised the graphics card, and said nothing. It now asks
+  the server program for its devices before the start, reads after the load where the model is, and shows "graphics card", "partly" or
+  "processor only" with the reason and what to do. A model that needs the card and does not get it is refused (`MODEL_NEEDS_THE_CARD`).
+- **Fixed:** the `llama-server` that comes with Ollama found no graphics card when PADOS started it. PADOS now shows it the CUDA files in its own folder,
+  and lets the driver find its cache; without it each start on the card took a minute longer and first questions failed.
+- **Fixed:** a measurement took the memory of the whole graphics card as the memory of the model. The same model got 5455, 6361 and 4294 MiB, and could
+  be refused although it fits. A measurement now loads and unloads the model and books only the difference, says when other programs
+  moved it, and stores nothing when it cannot be told apart. A model on the processor gets a measurement that says so.
+- **Measure again:** every measurement made before this version can contain the memory of other programs, or call a model on the processor a model on the
+  card. It stays valid. The Models page and `pados model list` mark it and give the command.
+- **Changed:** a llama.cpp or vLLM server on Windows that PADOS did not start in Exclusive Inference Mode can no longer be measured, because nothing says
+  how much memory its model has (`GPU_MEMORY_NOT_ATTRIBUTABLE`).
+- **Fixed:** the model suggestion could say "not loaded" for up to 15 seconds after a model was loaded.
+
 ### Pages without text
 
 - **New:** the import of a PDF or a scan names the pages on which no text was found, for example "No text found on 2 pages: 3, 7". The details of

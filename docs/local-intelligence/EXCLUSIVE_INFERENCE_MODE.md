@@ -45,6 +45,35 @@ The plan estimates the memory the model needs outside the GPU and refuses with `
 `ram_margin_mib` is not available. `accept_paging: true` accepts a model that Windows must read from disk again and
 again; the machine can then become very slow for everybody.
 
+## Where the model runs
+
+A server program can run a model on the processor although the computer has a graphics card, for example because it does not find
+its CUDA files. The mode therefore asks and reads, and does not conclude anything from the card in the computer:
+
+1. **Before the start** `plan` and `run` ask the server program for its devices (`--list-devices`, without a model). `plan` shows the
+   answer under `devices`. The web page never starts the program; it shows the last answer for exactly this file, or that nobody asked.
+2. A server that sees no device, and has folders `cuda_v<number>` with a CUDA part **directly in its own folder**, is asked again with
+   that part, the newest first. This is the layout of Ollama, whose own service does the same. A part is used only when the program then
+   lists a device. No other folder is searched, and a link that leads elsewhere is ignored.
+3. **After the load** the place is read from what the server itself wrote about its layers and memory.
+
+The command, the page, the record of the running session and the receipt name the place:
+
+| `place` | Meaning |
+|---|---|
+| `ON_CARD` | All layers are on the graphics card |
+| `PARTLY` | A part of the layers, or the experts (`cpu_moe`), runs on the processor |
+| `PROCESSOR_ONLY` | Nothing is on the card; `reason` says why |
+| `UNKNOWN` | The server did not say. It is never shown as "on the card" |
+
+A model that was planned for the card and runs on the processor is treated by what it needs:
+
+- **It fits into the free main memory:** the session runs, with the status `READY_ON_PROCESSOR` in place of `READY`, the reason and what to do.
+- **It does not fit:** the start is refused with `MODEL_NEEDS_THE_CARD`, also with `accept_paging`, and everything is put back. If it shows
+  only after the load, the server is ended. A large model on the processor would take the memory of the whole computer and be too slow to use.
+
+`gpu_layers: 0` asks for the processor, so that is a plain `READY`.
+
 A session does not start while a model is being measured (`MEASUREMENT_HOLDS_GPU`): the measurement holds the GPU alone and is
 not stopped. Wait, or cancel it on the **Models** page. A measurement whose program crashed does not count.
 
@@ -131,12 +160,40 @@ policy still decide what runs.
 
 ## Checked with real programs on 2026-12-24
 
+**Correction of 2026-12-26:** in this run the model was on the processor, and nothing said so. The `llama-server` of Ollama does not find its CUDA
+files when it is started directly. The measured memory of that run was the memory of other programs on the card. The steps below are still
+true, but they are no evidence for the graphics card.
+
 `scripts/dogfood/exclusive_chat_e2e.py` on Windows 11 with llama.cpp and a 0.5B model: 21 of 21 steps. The command of the page
 started the session; another model was refused; the model was measured, registered, and answered in AI Chat and in a
 governed call. After the session's process was killed every call was refused until `restore`. A second session needed no new
 measurement. The authorization in that script is a test fixture. No program was paused in this run.
 
+## Checked with real programs on 2026-12-26
+
+The same script now has to prove the place of the model: it reads the log of the server of its own session and compares it with the page
+and with the measured profile, and `--expect` says what must come out. Windows 11, RTX 5070 Laptop, the `llama-server` of Ollama, a 0.5B model of
+469 MiB, 24 of 24 steps in each run:
+
+| | With the card, while another program held 956 MiB of it | A copy of the server without its CUDA files, the same other program |
+|---|---|---|
+| Place on the page and in the server's log | On the card, 25 of 25 layers | Processor only, "the server sees no graphics card" |
+| Measured memory | 643 MiB on the card at most, 513 MiB at least | 604 MiB of main memory, 0 on the card |
+
+What the numbers are: 513 and 604 are what the server reports. 643 is derived, the card after the load minus the card before it, and contains the
+memory of the driver. It is read once after the load; what other programs do in that moment is seen only when the difference is larger than the
+driver can explain (1024 MiB).
+
+`qwen3-vl:2b-instruct` was measured through an Ollama of its own while the same other program held 956 MiB: 4287 MiB, with the runtime
+reporting 3365. Three earlier measurements of the same model had given 5455, 6361 and 4294 MiB.
+
+The first try on the card showed another fault: without the folder of the driver's cache (`APPDATA`) the server compiled its programs for the card at
+every start, which took about 54 seconds, and first questions failed. The server now gets this folder.
+
 ## Not done
+
+- Not tried: the folder layout of Ollama on Linux, AMD and Intel cards, more than one card, and a real large model that is refused with
+  `MODEL_NEEDS_THE_CARD` (tests only).
 
 - Nobody has measured the 35B model through `pados model measure`, so it is not authorized for anything.
 - With the memory check of 2026-12-23 the 35B model was refused on this machine: it needs 20,310 MiB and about 13 GB
