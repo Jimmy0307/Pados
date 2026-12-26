@@ -26,6 +26,9 @@ function storageArguments(positionals, flags) {
   throw usage('Use "pados storage cleanup" or "pados storage move-backup NAME".');
 }
 
+const OTHERS_MAY_READ = 'This place does not keep files private: other people who can open it may be able to read this backup, which is not encrypted. '
+  + 'For such a place use an encrypted backup (pados backup --encrypt).\n這個位置無法限制檔案權限：能開啟它的其他人可能讀得到這份未加密的備份。這類位置請使用加密備份（pados backup --encrypt）。';
+
 function text(result) {
   if (result.deleted !== undefined) return `Deleted ${result.deleted} files (${result.bytes_freed} bytes).`;
   if (result.generated_at) {
@@ -40,8 +43,9 @@ function text(result) {
     return `${result.from} -> ${result.to} (${result.files.length} files, ${result.bytes} bytes). Nothing was moved. To move it:\n`
       + `  pados storage move-backup "${result.name}" --confirm ${result.plan_hash}`;
   }
-  return result.status === 'MOVED' ? `Moved to ${result.to}.`
+  const done = result.status === 'MOVED' ? `Moved to ${result.to}.`
     : `Copied to ${result.to} and checked, but the original could not be deleted.`;
+  return result.others_may_read ? `${done}\n${OTHERS_MAY_READ}` : done;
 }
 
 async function run(ctx) {
@@ -53,4 +57,4 @@ async function run(ctx) {
   return 0;
 }
 
-module.exports = { SPEC, run, storageArguments };
+module.exports = { SPEC, run, storageArguments, text };

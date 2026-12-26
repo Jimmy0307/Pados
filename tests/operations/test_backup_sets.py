@@ -15,7 +15,7 @@ import pytest
 from pados.config import Settings
 from pados.identity import private_folders
 from pados.install import backup, backup_crypto, backup_encrypted
-from pados.install.backup_errors import BackupError
+from pados.install.backup_errors import KEY_MESSAGES, BackupError
 from pados.lifecycle import durable, held_tree
 from pados.operations import backup_sets
 from pados.lifecycle.fswalk import FileIdentity
@@ -129,6 +129,65 @@ def test_a_linked_folder_is_not_a_backup(settings: Settings, tmp_path: Path) -> 
     assert backup_sets.list_sets(tmp_path / "backups")["sets"] == []
     with pytest.raises(BackupError, match="BACKUP_NOT_FOUND"):
         backup_sets.plan_move(settings, "monday")
+
+
+@pytest.mark.parametrize("record", [{"backup": "HERE"}, {"backup": None, "pending": {"backup": "HERE"}}])
+def test_the_backup_of_the_way_back_is_not_moved(settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                 record: dict[str, object]) -> None:
+    """`pados update --rollback --with-backup` and the recovery of an update look for it where current.json says."""
+    source, home = _plain(tmp_path / "backups", "monday"), tmp_path / "home"
+    _plain(tmp_path / "backups", "older")
+    (home / "runtime").mkdir(parents=True)
+    text = json.dumps({"schema": "pados.cli.runtime-current.v1", "version": "1", **record}).replace('"HERE"', json.dumps(str(source)))
+    (home / "runtime" / "current.json").write_text(text, encoding="utf-8")
+    monkeypatch.setenv("PADOS_HOME", str(home))
+    monkeypatch.setenv("PADOS_CONFIG_FILE", str(home / "config" / "pados.env"))
+    with pytest.raises(BackupError, match="BACKUP_OF_THE_WAY_BACK"):
+        backup_sets.plan_move(settings, "monday")
+    assert backup_sets.plan_move(settings, "older")["name"] == "older"
+    assert "copy" in KEY_MESSAGES["BACKUP_OF_THE_WAY_BACK"]
+    (home / "runtime" / "current.json").write_text("{", encoding="utf-8")
+    assert backup_sets.plan_move(settings, "monday")["name"] == "monday"
+
+
+@pytest.mark.parametrize("error", [PermissionError(13, "access denied"), OSError(22, "The security ID structure is invalid", None, 1337)])
+@pytest.mark.parametrize("kind", ["PLAIN", "ENCRYPTED"])
+def test_a_place_that_cannot_keep_our_rights_gets_the_backup_and_says_so(settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                                         kind: str, error: OSError) -> None:
+    """A network share that does not know this account. It is as open as a USB stick with FAT, where the move goes on, too."""
+    source = (_plain if kind == "PLAIN" else _encrypted)(tmp_path / "backups", "monday")
+    plan = backup_sets.plan_move(settings, "monday")
+
+    def refused(_path: Path) -> None:
+        raise error
+
+    monkeypatch.setattr(private_folders, "_create", refused)
+    previous = os.umask(0o022)
+    try:
+        result = backup_sets.apply_move(settings, "monday", plan_hash=plan["plan_hash"])
+    finally:
+        os.umask(previous)
+    assert result["status"] == "MOVED" and not source.exists()
+    assert result.get("others_may_read", False) is (kind == "PLAIN")
+
+
+def test_a_private_copy_says_nothing_about_others(settings: Settings, tmp_path: Path) -> None:
+    _plain(tmp_path / "backups", "monday")
+    assert "others_may_read" not in backup_sets.apply_move(settings, "monday", plan_hash=backup_sets.plan_move(settings, "monday")["plan_hash"])
+
+
+def test_a_place_that_cannot_confirm_the_names_is_named_as_such(settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows cannot flush a folder on a network share. The files are fine there, but nobody can promise that they stay."""
+    source = _plain(tmp_path / "backups", "monday")
+    plan = backup_sets.plan_move(settings, "monday")
+
+    def flush(_path: Path) -> None:
+        raise OSError(22, "Incorrect function", None, 1)
+
+    monkeypatch.setattr(durable, "_flush", flush)
+    with pytest.raises(BackupError, match="COLD_STORAGE_CANNOT_CONFIRM"):
+        backup_sets.apply_move(settings, "monday", plan_hash=plan["plan_hash"])
+    assert source.exists() and list((tmp_path / "cold").iterdir()) == [] and "network" in KEY_MESSAGES["COLD_STORAGE_CANNOT_CONFIRM"]
 
 
 def _added(source: Path) -> Path:

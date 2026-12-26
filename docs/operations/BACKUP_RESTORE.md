@@ -93,8 +93,16 @@ whoever made it chose its content: **restore only a backup that you made yoursel
    | The Remote console and its access code | `pados remote init`, then register the key of the other device again |
    | Models | `pados model register`, `pados model authorize` |
    | Devices | On the device `pados node rotate` (the old computer still has the old join code), then here `pados node add`, `pados node authorize` and new approvals |
-6. A backup made before this release has no record of where its files lay. It still restores, but evidence and project
-   folders open only when they lie at their old place.
+6. A backup made by an early version (before this release) has no record of where its files lay, so its databases go on naming the old
+   places. `--activate` refuses it (`BACKUP_WITHOUT_PLACES`) and changes nothing. Step 2 with `--suffix` and `--files-to` still takes
+   everything out. To use it then:
+
+   - on another computer, or when the old files are gone: copy the restored files to the places where they lay before (`artifacts` is
+     the folder of `PADOS_ARTIFACT_ROOT`), then do step 4;
+   - on the same computer with the old files still there: after step 4 the restored databases and the ones of today name the **same**
+     files. Copy those files first, and do not go on working in both.
+
+   Then make a new backup with this version: it records the places.
 
 Restoring is possible only in a terminal. It needs PADOS stopped, it decides which data is current, and the key should not
 pass through a browser. Pair browsers and sign in again afterwards: sessions and tokens are not part of a backup.
@@ -134,12 +142,31 @@ Both the passphrase and the recovery key are lost: the backup cannot be read. If
 
 Set `PADOS_COLD_STORAGE_ROOT` to a folder on another disk. `pados storage move-backup NAME` shows what would move;
 `--confirm HASH` copies it, reads the copy back, compares every checksum, makes the copy and its name durable on the disk,
-reads the original again, and only then deletes it. It deletes exactly the files that the preview counted. A cold storage disk
-whose file system cannot confirm this gets no backup, or gets a copy while the original stays.
+reads the original again, and only then deletes it. It deletes only names that the preview counted, each one directly after a last look
+that it is still the same file. Let no other program (a synchronization, for example) write to the backup meanwhile: a file that is
+exchanged in the instant between that look and the deletion would be deleted. A cold storage disk whose file system cannot confirm
+that the copy lasts gets no backup (`COLD_STORAGE_CANNOT_CONFIRM`), or gets a copy while the original stays. Windows cannot ask this
+of a network drive: copy a backup there yourself, check the copy with `pados backup --verify PLACE`, and only then delete the original.
+
+The backup of the last update stays where it is (`BACKUP_OF_THE_WAY_BACK`), because `pados update --rollback --with-backup` needs it
+there. It can be moved after the next update.
 
 The copy is private to your account, where the file system of that disk knows rights; FAT and exFAT, common on USB sticks, do
-not, so use an encrypted backup there. A disk that cannot keep two names apart that differ only in capital letters refuses such a
+not, and other places can refuse them. The backup is moved all the same, and the command says that others may be able to read it. Use an
+encrypted backup there. A disk that cannot keep two names apart that differ only in capital letters refuses such a
 backup (`COLD_STORAGE_NAMES_COLLIDE`), and nothing is moved.
+
+**After a new Windows, or on another computer.** On an NTFS disk a readable backup, a folder, belongs to the Windows account that made
+it. A new account is another one for Windows, also with the same name, and gets "access denied". Administrators keep their right. So open
+the folder in Explorer and choose **Continue**, or run `whoami` in a normal terminal to see the name of your account, and then in a
+terminal that you opened as administrator:
+
+```
+icacls "E:\cold\NAME" /grant "ACCOUNT:(OI)(CI)F" /T
+```
+
+Name the folder of that one backup, never a whole disk. Then check it: `pados backup --verify PLACE`. An encrypted backup is one file,
+so there it is `icacls "E:\cold\NAME" /grant "ACCOUNT:F"`. Its passphrase is needed in any case.
 
 `COPIED_ORIGINAL_KEPT` means that both exist, and `reason` says why: `ORIGINAL_CHANGED` (something changed during the move;
 compare the two, the copy is what the preview showed), `COLD_STORAGE_NOT_DURABLE`, or `ORIGINAL_NOT_DELETED` (a file is in use

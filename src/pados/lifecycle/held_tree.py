@@ -71,7 +71,10 @@ def known_files(root: Path) -> dict[str, FileIdentity]:
 
 
 def unlink_known(top: Path, known: dict[str, FileIdentity]) -> bool:
-    """Delete exactly these files below ``top``. FALSE: one was no longer the same file; it and the rest were left."""
+    """Delete these files below ``top``. FALSE: one was no longer the same file; it and the rest were left.
+
+    Each file is looked at directly before its deletion, but the deletion goes by name: a file that takes the name in that instant is
+    deleted. Holding the folder open does not prevent this, on Windows or elsewhere."""
     folders: dict[tuple[str, ...], list[str]] = {}
     for relative in known:
         *parents, name = relative.split("/")
