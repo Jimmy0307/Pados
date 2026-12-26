@@ -246,7 +246,9 @@ class Repository:
         """The manifest digest of ``directory`` if it holds exactly ``tree``; refused otherwise."""
         expected = {item.path: item for item in self.entries(tree) if item.mode != _MODULE}
         digest, seen = hashlib.sha256(), 0
-        for folder, _names, files in os.walk(directory):
+        for folder, names, files in os.walk(directory):
+            if any(is_link(Path(folder, name)) for name in names):  # os.walk goes into a junction
+                raise FactoryError("EXPORT_NOT_THE_CANDIDATE")
             for name in files:
                 path = Path(folder) / name
                 item = expected.get(path.relative_to(directory).as_posix())

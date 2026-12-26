@@ -49,6 +49,8 @@ function strayProgram(root, below, known) {
     if (entry.isDirectory()) {
       const found = strayProgram(root, name, known);
       if (found) return found;
+    } else if (entry.isSymbolicLink() && name.startsWith('python/')) {
+      return name; // the build makes no links, and Python would load what lies behind one
     } else if ((/\.(exe|dll|pyd|node)$/i.test(name) || /^python\/.*\.(py|pyc|pth|_pth)$/i.test(name)) && !known.has(name.toLowerCase())) {
       return name;
     }

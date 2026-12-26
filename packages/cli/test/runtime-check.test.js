@@ -72,3 +72,14 @@ test('a data folder with too long a path is refused before anything is copied', 
   assert.throws(() => refuseLongPaths('x'.repeat(room + 1), runtimeDir, 'win32'), { code: 'HOME_PATH_TOO_LONG' });
   refuseLongPaths('x'.repeat(4000), runtimeDir, 'linux');
 });
+
+test('a link in the folders of Python is damage: a program behind it would be loaded', (t) => {
+  const { runtimeDir, manifest } = makeRuntime(temporary(t));
+  const outside = temporary(t);
+  fs.writeFileSync(path.join(outside, 'evil.py'), '');
+  fs.symlinkSync(outside, path.join(runtimeDir, 'python', 'link'), 'junction');
+  assert.equal(damagedFile(runtimeDir, manifest).file, 'python/link');
+  fs.unlinkSync(path.join(runtimeDir, 'python', 'link'));
+  fs.symlinkSync(outside, path.join(runtimeDir, 'app', 'of the owner'), 'junction');
+  assert.equal(damagedFile(runtimeDir, manifest), null);
+});

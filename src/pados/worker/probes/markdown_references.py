@@ -27,8 +27,8 @@ FENCE = re.compile(r"^\s*(```|~~~)")
 
 def _markdown_files(root: Path) -> list[Path]:
     found: list[Path] = []
-    for directory, subdirs, files in os.walk(root):  # never follows directory links
-        subdirs[:] = sorted(d for d in subdirs if d not in SKIP_DIRS)
+    for directory, subdirs, files in os.walk(root):  # follows no symbolic link, but would go into a junction
+        subdirs[:] = sorted(d for d in subdirs if d not in SKIP_DIRS and not Path(directory, d).is_junction())
         found.extend(Path(directory) / name for name in sorted(files) if name.lower().endswith(".md"))
         if len(found) > MAX_FILES:
             raise OverflowError("TOO_MANY_MARKDOWN_FILES")

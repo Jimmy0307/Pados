@@ -11,6 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, cast
 
+from pados.identity.long_paths import walk
 from pados.retrieval.indexer import is_secret_suspected
 
 ALLOWED_LOCAL_DEFAULTS = {"pados_local_password"}
@@ -59,7 +60,7 @@ def _candidate_paths(project_root: Path, manifest: dict[str, Any]) -> list[Path]
     for root_name in manifest["include_roots"]:
         root = project_root / root_name
         if root.exists():
-            paths.update(path for path in root.rglob("*") if path.is_file())
+            paths.update(path for here, _, files in walk(root) for name in files if (path := Path(here, name)).is_file())
     for file_name in manifest["include_files"]:
         path = project_root / file_name
         if path.exists():

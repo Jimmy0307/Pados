@@ -304,7 +304,7 @@ def deterministic_tar_gz(source_dir: Path, *, prefix: str, mtime: int) -> bytes:
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode="w", format=tarfile.PAX_FORMAT) as archive:
         for path in sorted(source_dir.rglob("*"), key=lambda p: p.relative_to(source_dir).as_posix()):
-            if path.is_symlink():
+            if path.is_symlink() or path.is_junction():
                 raise SupplyChainError("BUNDLE_SYMLINK_REJECTED", path.name)
             info = tarfile.TarInfo(f"{prefix}/{path.relative_to(source_dir).as_posix()}")
             info.mtime, info.uid, info.gid, info.uname, info.gname = mtime, 0, 0, "", ""
