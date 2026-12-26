@@ -144,7 +144,7 @@ def gets_no_work_without_authorization(run: dogfood.Run, devices: Devices, model
     reasons = [item["reason"] for item in work.page["preview"]["left_out"]]  # the same steps give a plan once the device is authorized
     refused = work.submit()
     sent = devices.page()["work"]
-    run.record("a_device_that_nobody_authorized_gets_no_work", ruled == created == 200 and refused == (409, "PLAN_HAS_NO_STEPS")
+    run.record("a_device_that_nobody_authorized_gets_no_work", ruled == created == 200 and refused == (409, "LOCAL_MODEL_NOT_READY")
                and reasons == ["LOCAL_MODEL_NOT_READY"] and model.calls == 0 and not sent, rule_http=ruled, refused=refused, left_out=reasons,
                work=sent, model_calls=model.calls)
 
