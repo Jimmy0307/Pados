@@ -76,6 +76,8 @@ begins with what was not finished: files left out, the time was over, the server
 - The name must be one identifier, such as `total`. `p.total` and `total(4)` are refused, because a server is asked about one place in the line.
 - Uses outside of the project, for example in the library of the server, are counted and listed without being read.
 - A linked folder is not followed and makes the result "partly done", like a linked file.
+- A file with a second name (a hard link) is left out and named, because it can be a file from outside the project. Some copy
+  and backup tools make them. If it belongs to the project, replace it with a copy of itself.
 - **Other places with this name** lists the same word in files where the server did not link it: comments, texts, another thing with this name, or a use that
   the server could not see, such as `getattr`.
 - **Files that use packages which were not looked at** keeps apart the problems of files with an import that was not found. Installed packages are not

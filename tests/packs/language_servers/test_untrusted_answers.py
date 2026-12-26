@@ -22,6 +22,7 @@ from pados.packs.language_servers.answer import (
     read_answer,
 )
 from pados.packs.language_servers.project import Project, SourceFile, read_project
+from pados.packs.language_servers.words import reason
 from pados.work_kinds.contract import ToolRefused
 
 COPY = "C:\\Work Area\\tree\\project" if sys.platform == "win32" else "/work area/project"
@@ -132,6 +133,21 @@ def test_a_linked_file_is_named_and_not_read(tmp_path: Path) -> None:
     create_link_or_skip(tmp_path / "secret.txt", root / "linked.py", directory=False)
     found = read_project(root, {".py"})
     assert list(found.files) == ["a.py"] and found.left_out == (("linked.py", "FILE_IS_A_LINK"),)
+
+
+def test_a_second_name_of_a_file_outside_is_named_and_not_read(tmp_path: Path) -> None:
+    (tmp_path / "private.py").write_text("s = 1", encoding="utf-8")
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "a.py").write_text("a = 1", encoding="utf-8")
+    os.link(tmp_path / "private.py", root / "alias.py")
+    found = read_project(root, {".py"})
+    assert list(found.files) == ["a.py"] and found.left_out == (("alias.py", "FILE_HAS_A_SECOND_NAME"),)
+    assert "hard link" in reason("FILE_HAS_A_SECOND_NAME", "en") and "硬連結" in reason("FILE_HAS_A_SECOND_NAME", "zh")
+    (root / "a.py").unlink()
+    with pytest.raises(ToolRefused, match="CODE_FILES_NOT_USABLE") as caught:  # not "there is no source file"
+        read_project(root, {".py"})
+    assert "alias.py" in caught.value.where
 
 
 def test_the_state_names_every_file_and_a_limit_is_said(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

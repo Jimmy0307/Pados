@@ -95,3 +95,43 @@ def test_too_many_files_are_refused(project: Path, monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(python_outline, "FILES_MAX", 1)
     with pytest.raises(python_outline.ToolRefused, match="PYTHON_FILES_TOO_MANY"):
         python_outline.python_files(project, (".",))
+
+
+def test_a_second_name_of_a_file_outside_is_named_and_not_read(project: Path, tmp_path: Path) -> None:
+    (tmp_path / "private.py").write_text("def very_private(): ...\n", encoding="utf-8")
+    os.link(tmp_path / "private.py", project / "alias.py")
+    outcome, report = ran(project, tmp_path / "job")
+    assert outcome["outcome"] == "PARTIAL" and (report["files_read"], report["files_not_read"]) == (2, 1)
+    outputs = tmp_path / "job" / "outputs"
+    text = (outputs / "python-symbols.md").read_text(encoding="utf-8")
+    assert "alias.py" in text and "hard link" in text and "very" not in text
+    assert "very_private" not in (outputs / "python-symbols.csv").read_text(encoding="utf-8-sig")
+
+
+@pytest.mark.parametrize("what", ["file", "folder"])
+def test_what_is_exchanged_for_something_outside_before_it_is_opened_is_not_read(
+        project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, what: str) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "box.py").write_text("def very_private(): ...\n", encoding="utf-8")
+    source, real = project / "src" / "box.py", io.open
+
+    def exchanged(path: Any, *args: Any, **kwargs: Any) -> Any:
+        if Path(path) == source and not (tmp_path / "old").exists():
+            if what == "file":
+                source.rename(tmp_path / "old")
+                (outside / "box.py").rename(source)
+            else:
+                source.parent.rename(tmp_path / "old")
+                if os.name == "nt":
+                    import _winapi
+
+                    _winapi.CreateJunction(str(outside), str(source.parent))
+                else:
+                    source.parent.symlink_to(outside, target_is_directory=True)
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(io, "open", exchanged)
+    monkeypatch.setattr("builtins.open", exchanged)
+    [outline] = python_outline.outlines(project, [source])
+    assert outline.problem == "FILE_IS_A_LINK" and outline.symbols == ()
