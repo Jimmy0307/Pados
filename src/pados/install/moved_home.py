@@ -45,17 +45,22 @@ def is_beside_a_program(home: Path) -> bool:
 
 def notice(home: Path) -> dict[str, Any] | None:
     """What the person has to know about a new place, as long as nobody was told. ``keys``: Windows keeps passwords and keys for one place on
-    one computer; PADOS makes its own again, and those of the model services are entered again. ``left_out``: settings that wait."""
+    one computer; PADOS makes its own again, and those of the model services are entered again. ``left_out``: settings that wait. ``projects``, when there are
+    some: links in them were put aside, as the packages of a project often are."""
     try:
         said = json.loads((home / "state" / _KEYS).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    return {"keys": bool(said.get("keys")), "left_out": [str(item) for item in said.get("left_out") or []]} if isinstance(said, dict) else None
+    if not isinstance(said, dict):
+        return None
+    projects = [str(item) for item in said.get("projects") or []]
+    return {"keys": bool(said.get("keys")), "left_out": [str(item) for item in said.get("left_out") or []],
+            **({"projects": projects} if projects else {})}
 
 
-def leave_notice(home: Path, *, keys: bool, left_out: Sequence[str] = ()) -> None:
+def leave_notice(home: Path, *, keys: bool, left_out: Sequence[str] = (), projects: Sequence[str] = ()) -> None:
     (home / "state").mkdir(exist_ok=True)
-    write_text(home / "state" / _KEYS, json.dumps({"keys": keys, "left_out": list(left_out)}) + "\n")
+    write_text(home / "state" / _KEYS, json.dumps({"keys": keys, "left_out": list(left_out), "projects": list(projects)}) + "\n")
 
 
 def was_told(home: Path) -> None:

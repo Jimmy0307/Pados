@@ -194,20 +194,21 @@ variable `PADOS_HOME` is set, the folder that it names comes first.
 To move it, choose "Stop PADOS" first, wait until it has stopped, and then copy the whole folder. At the next start PADOS notes the new
 place, also another drive letter, in its settings and databases, and closes the data to other accounts. What to know:
 
-- **Use only your own `PADOS-Data`. It is as trusted as a program:** its database can run code in your account, and PADOS cannot tell whether
-  somebody prepared it. So `PADOS.exe` asks once at each new place whether the data is yours, and names the folder. No is the
-  default. Before a Yes nothing in the folder is changed or started, and "Stop PADOS", `pados` and every other command refuse it with
+- **Use only your own `PADOS-Data`. It is as trusted as a program:** its database can run code in your account. PADOS cannot tell whether
+  somebody prepared it, and does not check the database. **A Yes to the folder of somebody else can cost you your Windows account.**
+  So `PADOS.exe` asks once at each new place whether the data is yours, and names the folder. No is the default.
+  Before a Yes nothing in the folder is changed or started, and "Stop PADOS", `pados` and every other command refuse it with
   `DATA_FROM_ANOTHER_PLACE`. When you carry the folder back, PADOS asks again.
 - After the Yes PADOS goes on with your projects, documents, database, backups, downloaded models and settings that are plain values, such as
   numbers and model names. **Everything else is put aside** into `PADOS-Data\before-<time>`: program copies, logs, every setting that is a path,
   a program or an address, and the entries for model servers, MCP servers, skills, language servers, project checks, other computers, the
   Remote console, paired browsers and security keys. The start page names what you have to enter again. PADOS never reads the folder
   `before-<time>`; look your earlier values up there, and delete it when you need it no longer.
-- PADOS looks into the database before it starts it. When it finds something that PADOS never makes and that can run programs, it refuses with
-  `DATA_WITH_FOREIGN_CODE`. **This is no protection against somebody who knows what he does:** a well prepared database passes. The question whose
-  data it is decides, and nothing else.
-- Links and junctions anywhere in `PADOS-Data`, also in a project, are refused with `DATA_FOLDER_IS_A_LINK`, and the message names the first one. The
-  package folders of some tools (`node_modules` of pnpm) have such links: delete them before you copy, and install them again afterwards.
+- Links inside a project, such as those that pnpm makes in `node_modules`, are put aside as well, and what they lead to is not touched. The start
+  page names the projects: install their packages again. A link anywhere else in `PADOS-Data` is refused with `DATA_FOLDER_IS_A_LINK`, and the
+  message names it; that includes the projects of a restored copy (`data\restored-...`): delete `node_modules` there before you copy.
+- After `pados restore --activate`, the way back (`--switch-back`) ends with the move, and the start page says so. If you want to go back,
+  do it before you copy the folder. The earlier data itself stays in the folder.
 - Who once had a copy of your folder can bring it back to the same place on your computer later, and PADOS does not ask. Keep the disk with you.
 - Passwords and keys stay in Windows, for the earlier place on the earlier computer. PADOS makes its own again and says so on the start page.
   Enter the keys of model services again, and pair the browser again.

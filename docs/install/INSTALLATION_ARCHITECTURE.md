@@ -343,11 +343,12 @@ documents, backups, models, the cluster of this major version, `settings.json` w
 package file by file, under the version of the package. `pados.env` is written again (`carried_settings`): each setting has one decision (kept with a form,
 folder of this home, written by PADOS, left out), a test demands one for every new setting, and an unknown one is left out. The mark, `current.json` and
 paths of the folder decide nothing; its earlier places are only text that is looked for in the databases. A new file that PADOS keeps in its home has to be added to these
-lists, or it is lost for the person at the next place. `carried_database` then asks every database in single-user mode, before its first normal start, for
-superusers, memberships, settings of roles and databases, extensions, languages, C functions, SECURITY DEFINER functions of another role, event triggers, granted system
-functions, and tables of another role; one find refuses the data (`DATA_WITH_FOREIGN_CODE`). Two starts at the same moment do this one after the other, with a lock in the temporary folder of
+lists, or it is lost for the person at the next place. PADOS writes the configuration of the cluster and **does not check the database**: no check could be trusted, because the
+database itself answers the questions and runs its own code while it does (a look in single-user mode was tried and removed). A link below `data/workspace/<project>/`
+is renamed itself into `before-<time>` and never followed; any other link is refused. The folder is walked with `\\?\` paths (`long_paths`), because Windows ends paths at
+259 characters by default, and `before-<time>` of an earlier take-over is not looked into. Two starts at the same moment do this one after the other, with a lock in the temporary folder of
 the account, because nothing is written into the data folder before the yes. For a damaged program `launcher/halt.c` cannot look at the mark:
-it writes nothing there, not even `api.stop`, and ends only programs of the program folder and of the data folder in use. The look into the database is no boundary; see PORTABLE-FOREIGN-DATA in the register.
+it writes nothing there, not even `api.stop`, and ends only programs of the program folder and of the data folder in use. The answer of the person is the only boundary; see PORTABLE-FOREIGN-DATA in the register.
 
 **The server on the port.** For the private database libpq gets `require_auth=scram-sha-256`, so a program that took the port cannot
 ask for the password. The API proves its instance id with an HMAC at `/health/instance` before the launcher sends a token.

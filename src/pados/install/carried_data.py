@@ -4,12 +4,12 @@
 Everything goes into ``before-<time>`` in the same folder, which no program reads, except what stands on the short lists here:
 
 - in ``runtime`` a copy that equals the program package, file by file, under a name that PADOS writes;
-- the database of this version, with a configuration written by PADOS, after a look into it (``carried_database``);
+- the database of this version, with a configuration written by PADOS;
 - the settings that ``carried_settings`` allows, in a new file;
-- the stores of projects and documents, backups, models, and files of plain data.
+- the stores of projects and documents, backups, models, and files of plain data. A link in a project goes aside, too: it can lead anywhere.
 
-Nothing in the folder decides what is trusted: not its mark, not its list of versions, not a path in its settings. It does not make foreign
-data safe, see PORTABLE-FOREIGN-DATA in the register. Everything is repeatable; the mark of ``data_place`` is written last."""
+Nothing in the folder decides what is trusted: not its mark, not its list of versions, not a path in its settings. The database is used as it
+is and can run code: only the answer of the person keeps foreign data out, see PORTABLE-FOREIGN-DATA in the register. Everything is repeatable; the mark of ``data_place`` is written last."""
 from __future__ import annotations
 
 import contextlib
@@ -18,14 +18,15 @@ import json
 import os
 import re
 import shutil
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from pados.enterprise.key_store import scope_of
 from pados.identity import private_folders
-from pados.install import carried_database, carried_settings, control_token, data_place, home_marker, local_postgres, moved_home
+from pados.identity.long_paths import LONGEST, below, deep, is_link
+from pados.install import carried_settings, control_token, data_place, home_marker, local_postgres, moved_home
 from pados.install.config_edit import write_text
 from pados.install.envfile import read_config
 from pados.install.home import CONTROL_TOKEN_FILE, STORAGE_PROFILE_FILE, config_file, storage_profile_file
@@ -50,30 +51,33 @@ _CLUSTER = re.compile(r"PG_VERSION|base|current_logfiles|global|log|pg_(commit_t
 _FOLDERS = re.compile(r"config|data|backups|models|artifacts|corpus|workspace|objects|restored-\d{14}|local|postgres")
 # PADOS makes these again, and the person has nothing to do.
 _MADE_AGAIN = frozenset({"runtime", "cache", "logs", "state", "language-servers", "factory-toolchains", "exclusive-inference", "project-checks",
-                         "model-downloads", "config/control.token", "config/activation.json", f"config/{STORAGE_PROFILE_FILE}"})
+                         "model-downloads", "config/control.token", f"config/{STORAGE_PROFILE_FILE}"})
 # Where the person enters the others again.
 _ENTERED = {
     "providers.json": "pados runtime", "model-catalog.json": "pados model", "project-checks.json": "pados project check",
     "language-servers.json": "pados language-server", "compute-nodes.json": "pados node", "machines.json": "pados machine",
     "connectivity.json": "pados connectivity", "remote": "pados remote", "extensions": "pados mcp / pados skill", "identity": "pados device",
     "acceptance": "pados key"}
+_IN_CONFIG = {"config/remote.json": "pados remote", "config/activation.json": "pados restore --switch-back"}
+_PROJECTS = ("data", "workspace")
+_ASIDE = re.compile(r"before-\d{14}")
+_LONGEST = LONGEST
 _SETTING = re.compile(r"PADOS_[A-Z0-9_]{1,80}")
 
 
 def take_over(program: Path, home: Path) -> None:
     """Only after the yes of a person. ``program``: the folder of the program that asked, whose files PADOS.exe has checked."""
-    _look_through(home)
+    links = _look_through(home)
     if _document(home / "runtime" / "current.json").get("pending") or (home / "state" / "database-exchange.json").exists():
         raise PostgresError("DATA_WITH_UNFINISHED_UPDATE")
     values = read_config(config_file(home)) if config_file(home).is_file() else None
     cluster = _cluster(program, home)
     data_place.make_private(home)
-    private_folders.inherit_below(home)
+    private_folders.inherit_below(home, lambda path: _is_aside(path, home))
     if cluster is not None:
         local_postgres.own_configuration(cluster.data)
-        carried_database.look(cluster)
     try:
-        _sort_out(program / "package" / "runtime", home, values)
+        _sort_out(program / "package" / "runtime", home, values, links)
     except PermissionError:  # Windows moves no program that runs
         raise PostgresError("PADOS_BUSY") from None
     if values is not None:
@@ -90,25 +94,35 @@ def _document(path: Path) -> dict[str, Any]:
 
 
 # -- before the first change ------------------------------------------------------------------------------------------------
-def _everything(folder: Path) -> Iterator[Path]:
-    waiting = [folder]
-    while waiting:
-        for path in waiting.pop().iterdir():
-            yield path
-            if path.is_dir():
-                waiting.append(path)
+def _is_aside(path: Path, home: Path) -> bool:
+    """What an earlier take-over put aside is read by nobody. It is only carried and deleted."""
+    return path.parent == home and _ASIDE.fullmatch(path.name) is not None
 
 
-def _look_through(home: Path) -> None:
-    """No link at any depth, no name that Windows reads as another one, and nothing that belongs to somebody else."""
+def _look_through(home: Path) -> list[Path]:
+    """The links in projects. Refused: a link anywhere else, a name that Windows reads as another one, what belongs to somebody else, and a
+    path that Windows cannot use, also the longer one that it would have in ``before-<time>``."""
+    links, room, path = [], len(deep(home / "before-00000000000000")) - len(deep(home)), home
     try:
-        for path in _everything(home):
-            if data_place.is_link(path) or path.name.endswith((".", " ")):
+        for path, entry in below(home, lambda path: _is_aside(path, home)):
+            if path.name.endswith((".", " ")) or (is_link(entry) and not _is_in_a_project(path, home)):
                 raise PostgresError("DATA_FOLDER_IS_A_LINK", path.relative_to(home).as_posix())
-        if private_folders.foreign_below(home):
-            raise PostgresError("DATA_OF_ANOTHER_ACCOUNT")
+            if len(deep(path)) + room > _LONGEST:
+                raise PostgresError("DATA_PATH_NOT_USABLE", path.relative_to(home).as_posix())
+            if is_link(entry):
+                links.append(path)
+            elif private_folders.is_foreign(path):
+                raise PostgresError("DATA_OF_ANOTHER_ACCOUNT")
     except PermissionError:
         raise PostgresError("DATA_OF_ANOTHER_ACCOUNT") from None
+    except OSError:
+        raise PostgresError("DATA_PATH_NOT_USABLE", path.relative_to(home).as_posix()) from None
+    return sorted(links)
+
+
+def _is_in_a_project(path: Path, home: Path) -> bool:
+    parts = path.relative_to(home).parts
+    return len(parts) > len(_PROJECTS) + 1 and tuple(part.casefold() for part in parts[:len(_PROJECTS)]) == _PROJECTS
 
 
 def _cluster(program: Path, home: Path) -> Cluster | None:
@@ -129,13 +143,14 @@ def _new_aside(home: Path) -> Path:
     return next(path for number in range(now, now + 1000) if not os.path.lexists(path := home / f"before-{number}"))
 
 
-def _sort_out(offered: Path, home: Path, values: dict[str, str] | None) -> None:
+def _sort_out(offered: Path, home: Path, values: dict[str, str] | None, links: Sequence[Path]) -> None:
     aside = _new_aside(home)
     (home / "config" / CONTROL_TOKEN_FILE).unlink(missing_ok=True)  # a secret that is of no use any more
     going = _going(home)
     kept, left_out = carried_settings.decide(home, values or {})
     marker = _marker(home, values or {})
     said = _said_before(home)
+    projects = sorted({*(path.relative_to(home).parts[len(_PROJECTS)] for path in links), *_projects_said_before(home)})
     left_out = sorted({*left_out, *said, *(name for path in going if (name := _shown(path.relative_to(home).as_posix())))})
     mode = _storage_mode(home)
     copy = _equal_copy(offered, home / "runtime")
@@ -144,9 +159,9 @@ def _sort_out(offered: Path, home: Path, values: dict[str, str] | None) -> None:
     first = [home / name for name in ("runtime", "state")]  # what a running program holds; then the list, which must outlive a stop here
     for path in (item for item in first if item in going):
         _put_aside(path, home, aside)
-    if left_out or keys:
-        moved_home.leave_notice(home, keys=keys, left_out=left_out)
-    for path in (item for item in going if item not in first):
+    if left_out or keys or projects:
+        moved_home.leave_notice(home, keys=keys, left_out=left_out, projects=projects)
+    for path in (*(item for item in going if item not in first), *links):
         _put_aside(path, home, aside)
     _runtime(offered, home, aside, copy, str(_document(aside / "runtime" / "current.json").get("version", "")))
     if unfinished:
@@ -190,19 +205,26 @@ def _shown(name: str) -> str | None:
     if name in _MADE_AGAIN or name.startswith("data/postgres/"):
         return None
     folder, _, last = name.rpartition("/")
-    return _ENTERED.get(last, name) if folder == "data/local" else "pados remote" if name == "config/remote.json" else name
+    return _ENTERED.get(last, name) if folder == "data/local" else _IN_CONFIG.get(name, name)
 
 
 def _said_before(home: Path) -> list[str]:
     """A take-over that was ended in the middle has left its list. Of the text in the folder only names that PADOS knows count."""
-    known = {*_ENTERED.values(), *carried_settings.LEFT_OUT, *carried_settings.WRITTEN, *carried_settings.FOLDERS, *carried_settings.KEPT}
+    known = {*_ENTERED.values(), *_IN_CONFIG.values(), *carried_settings.LEFT_OUT, *carried_settings.WRITTEN, *carried_settings.FOLDERS, *carried_settings.KEPT}
     return [item for item in (moved_home.notice(home) or {}).get("left_out", ()) if item in known]
 
 
+def _projects_said_before(home: Path) -> list[str]:
+    folder = home.joinpath(*_PROJECTS)
+    there = {path.name for path in folder.iterdir()} if folder.is_dir() else set()
+    return [item for item in (moved_home.notice(home) or {}).get("projects", ()) if item in there]
+
+
 def _put_aside(path: Path, home: Path, aside: Path) -> None:
+    """A link is renamed itself; Windows does not follow it then."""
     target = aside / path.relative_to(home)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    replace_with_retry(path, target)
+    os.makedirs(deep(target.parent), exist_ok=True)
+    replace_with_retry(deep(path), deep(target))
 
 
 def _marker(home: Path, values: dict[str, str]) -> dict[str, Any]:
@@ -257,7 +279,7 @@ def equals_the_package(offered: Path, copy: Path) -> bool:
             return False
         index = hashlib.sha256()
         for name in sorted(_files(copy)):
-            raw = (copy / name).read_bytes()
+            raw = Path(deep(copy / name)).read_bytes()
             index.update(f"{name}\0{len(raw)}\0{hashlib.sha256(raw).hexdigest()}\n".encode())
         return bool(index.hexdigest() == json.loads(manifest)["files"]["digest"])
     except (OSError, ValueError, KeyError, TypeError):
@@ -265,10 +287,10 @@ def equals_the_package(offered: Path, copy: Path) -> bool:
 
 
 def _files(root: Path) -> list[str]:
-    paths = list(_everything(root))
-    if any(data_place.is_link(path) for path in paths):
+    found = list(below(root))
+    if any(is_link(entry) for _, entry in found):
         raise ValueError("LINK")
-    names = [path.relative_to(root).as_posix() for path in paths if not path.is_dir()]
+    names = [path.relative_to(root).as_posix() for path, entry in found if not entry.is_dir()]
     return [name for name in names if name not in _NOT_COUNTED]
 
 

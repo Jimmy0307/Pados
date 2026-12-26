@@ -6,7 +6,6 @@ from __future__ import annotations
 import json
 import re
 import shutil
-import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +24,6 @@ from tests.install.test_carried_data import (  # noqa: F401
     _open,
     _program,
     _runtime,
-    _state,
     _write,
     asked,
     carried,
@@ -161,7 +159,7 @@ def test_only_known_files_of_plain_data_stay(carried: tuple[Portable, Path]) -> 
     assert (_aside(home) / "data" / "local" / "project-checks.json").is_file()
     assert {"pados project check", "pados runtime", "pados model", "pados language-server", "pados node", "pados machine", "pados connectivity",
             "pados remote", "pados mcp / pados skill", "pados device", "pados key", "data/local/something-new.json", "data/evil", "evil.exe",
-            "DATA2"} <= set(said["left_out"])
+            "DATA2", "pados restore --switch-back"} <= set(said["left_out"])
 
 
 @pytest.mark.parametrize("values", [{"PADOS_LOG_LEVEL": "C:\\evil"}, {"PADOS_CODEX_CLI": "evil"}, "evil"])
@@ -179,20 +177,6 @@ def test_the_names_of_the_keys_stay_so_that_they_can_be_deleted(carried: tuple[P
     _take(carried)
     assert (names.read_bytes() if names.is_file() else None) == kept
     assert control_token.read(home)
-
-
-@pytest.mark.parametrize("where", ["data/workspace/p/deep/er/link", "data/artifacts/a/b/c/link", "data/postgres/18/base/1/link", "models/x/link", "backups/a/link"])
-def test_a_link_at_any_depth_is_refused_and_named(carried: tuple[Portable, Path], tmp_path: Path, where: str) -> None:
-    program, home = carried
-    target, link = tmp_path / "elsewhere", home / where
-    target.mkdir()
-    link.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
-    before = _state(home)
-    with pytest.raises(DesktopError, match="DATA_FOLDER_IS_A_LINK") as refused:
-        _open(program)
-    assert where in refused.value.detail and _state(home) == before
-    link.rmdir()
 
 
 @pytest.mark.parametrize("name", ["runtime.", "data ", "data\\x."])

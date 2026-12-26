@@ -20,7 +20,7 @@ import pytest
 from pados.control.security import token_hash
 from pados.enterprise.key_store import DATABASE, InstallationSecrets, scope_of
 from pados.identity import fs_security, private_folders
-from pados.install import carried_data, carried_database, cli, control_token, data_place, desktop, desktop_texts, home_marker, moved_home, postgres_cli
+from pados.install import carried_data, cli, control_token, data_place, desktop, desktop_texts, home_marker, moved_home, postgres_cli
 from pados.install.data_place import Place
 from pados.install.desktop import DesktopError, Program
 from pados.install.envfile import read_config
@@ -306,11 +306,9 @@ def test_a_program_copy_that_equals_the_package_stays(carried: tuple[Portable, P
     assert not desktop.update_waits(program, home)
 
 
-def test_the_database_starts_only_with_the_configuration_of_pados(carried: tuple[Portable, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_database_starts_only_with_the_configuration_of_pados(carried: tuple[Portable, Path]) -> None:
     program, home = carried
     _write(program.root / "postgres" / "component.json", json.dumps({"postgresql": {"version": "18.7"}, "files": {"digest": "x"}}))
-    looked: list[str] = []  # after the configuration was written, and before anything else is used
-    monkeypatch.setattr(carried_database, "look", lambda cluster: looked.append((cluster.data / "postgresql.conf").read_text(encoding="utf-8")))
     data = home / "data" / "postgres" / "18"
     _write(data / "PG_VERSION", "18")
     evil = "shared_preload_libraries = 'evil'\narchive_command = 'evil.exe'\ninclude = 'more.conf'\nssl_passphrase_command = 'evil'\n"
@@ -320,7 +318,6 @@ def test_the_database_starts_only_with_the_configuration_of_pados(carried: tuple
     _write(data / "pg_ident.conf", "x x x\n")
     carried_data.take_over(program.root, home)
     text = (data / "postgresql.conf").read_text(encoding="utf-8")
-    assert looked == [text]
     assert "timezone = 'Asia/Taipei'" in text and "max_connections = 100" in text and "listen_addresses = '127.0.0.1'" in text
     every = text + "".join((data / name).read_text(encoding="utf-8") for name in ("postgresql.auto.conf", "pg_hba.conf", "pg_ident.conf"))
     assert not any(word in every for word in ("evil", "include", "command", "preload", "trust", "0.0.0.0"))

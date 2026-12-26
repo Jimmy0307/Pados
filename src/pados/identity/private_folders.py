@@ -15,11 +15,12 @@ import re
 import secrets
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
 from pados.identity.fs_security import protected_sddl
+from pados.identity.long_paths import below, deep, is_link
 
 # What Python writes for mode 0o700. Only a folder with exactly this list, owned by the administrators, is repaired. When the owner is set
 # later, Windows switches the entry of the owner off (IO: only for what is made inside); the account has no right then either.
@@ -105,7 +106,7 @@ if sys.platform == "win32":
     def access_list(path: Path) -> str:
         """Owner and access list as text (SDDL)."""
         descriptor, text = wintypes.LPVOID(), wintypes.LPVOID()
-        error = _advapi32.GetNamedSecurityInfoW(str(path), _FILE_OBJECT, _OWNER | _DACL, None, None, None, None,
+        error = _advapi32.GetNamedSecurityInfoW(deep(path), _FILE_OBJECT, _OWNER | _DACL, None, None, None, None,
                                                 ctypes.byref(descriptor))
         if error:
             raise ctypes.WinError(error)
@@ -127,7 +128,7 @@ if sys.platform == "win32":
             if not _advapi32.GetSecurityDescriptorDacl(descriptor, ctypes.byref(present), ctypes.byref(dacl),
                                                        ctypes.byref(defaulted)) or not dacl.value:
                 raise ctypes.WinError(ctypes.get_last_error())
-            error = _advapi32.SetNamedSecurityInfoW(str(path), _FILE_OBJECT, _DACL | _PROTECTED_DACL, None, None, dacl, None)
+            error = _advapi32.SetNamedSecurityInfoW(deep(path), _FILE_OBJECT, _DACL | _PROTECTED_DACL, None, None, dacl, None)
         if error:
             raise ctypes.WinError(error)
 
@@ -149,35 +150,27 @@ if sys.platform == "win32":
         found = re.match(r"O:(S-1-[0-9-]+|[A-Z]{2})", access_list(path))
         return {"BA": "S-1-5-32-544", "SY": "S-1-5-18"}.get(found.group(1), found.group(1)) if found else ""
 
+    def _has_our_owner(path: Path) -> bool:
+        return _owner(path) in fs_security.acceptable_owners(fs_security.current_user_sid())
+
     def may_be_ours(path: Path) -> bool:
         """The owner of a file may always change its rights, so another account as owner is as good as another account with rights."""
         try:
-            return _owner(path) in fs_security.acceptable_owners(fs_security.current_user_sid())
+            return _has_our_owner(path)
         except OSError:  # not even that can be read
             return False
 
-    def _below(home: Path) -> Iterator[Path]:
-        """Everything inside. A link is not followed and not named: what it leads to is not part of this folder."""
-        waiting = [home]
-        while waiting:
-            with os.scandir(waiting.pop()) as entries:
-                for entry in entries:
-                    if entry.is_symlink() or entry.is_junction():
-                        continue
-                    yield Path(entry.path)
-                    if entry.is_dir(follow_symlinks=False):
-                        waiting.append(Path(entry.path))
+    def is_foreign(path: Path) -> bool:
+        """``PermissionError``: another account, too. Another ``OSError`` says nothing about the owner."""
+        return not _has_our_owner(path)
 
-    def foreign_below(home: Path) -> bool:
-        """Something inside belongs to another account. ``PermissionError``: something cannot be looked at."""
-        return any(not may_be_ours(path) for path in _below(home))
-
-    def inherit_below(home: Path) -> None:
-        """Rights that a file or folder inside has of its own are taken away: only those of ``home`` count."""
+    def inherit_below(home: Path, skip: Callable[[Path], bool]) -> None:
+        """Rights that a file or folder inside has of its own are taken away: only those of ``home`` count. A link is left alone: what it
+        leads to is not part of this folder. ``skip``: folders not to look into."""
         empty = _EmptyList(2, 0, ctypes.sizeof(_EmptyList), 0, 0)
-        for path in _below(home):
+        for path in (path for path, entry in below(home, skip) if not is_link(entry)):
             if re.search(r"D:(?!AI)|\((?:A|D);(?![^;]*ID)", access_list(path)):
-                error = _advapi32.SetNamedSecurityInfoW(str(path), _FILE_OBJECT, _DACL | _UNPROTECTED_DACL, None, None,
+                error = _advapi32.SetNamedSecurityInfoW(deep(path), _FILE_OBJECT, _DACL | _UNPROTECTED_DACL, None, None,
                                                         ctypes.cast(ctypes.byref(empty), wintypes.LPVOID), None)
                 if error:
                     raise ctypes.WinError(error)
@@ -193,7 +186,7 @@ if sys.platform == "win32":
         try:
             if _is_of_administrators(access_list(path)):
                 _give_to_account(path)
-            with os.scandir(path):
+            with os.scandir(deep(path)):
                 pass
         except PermissionError as error:
             raise FolderOfAdministrators(error.errno, FolderOfAdministrators.code, str(path)) from None
@@ -210,10 +203,10 @@ else:
     def may_be_ours(path: Path) -> bool:
         return True
 
-    def foreign_below(home: Path) -> bool:
+    def is_foreign(path: Path) -> bool:
         return False
 
-    def inherit_below(home: Path) -> None:
+    def inherit_below(home: Path, skip: Callable[[Path], bool]) -> None:
         return None
 
     def is_of_administrators(path: Path) -> bool:
@@ -264,8 +257,8 @@ def closed_folders(home: Path, *, repair: bool) -> list[Path]:
         try:
             if repair:
                 _settle(folder)
-            with os.scandir(folder) as entries:
-                inside = [Path(entry.path) for entry in entries if entry.is_dir(follow_symlinks=False) and not entry.is_junction()]
+            with os.scandir(deep(folder)) as entries:
+                inside = [folder / entry.name for entry in entries if entry.is_dir(follow_symlinks=False) and not entry.is_junction()]
         except PermissionError:
             closed.append(folder)
             continue
@@ -276,6 +269,6 @@ def closed_folders(home: Path, *, repair: bool) -> list[Path]:
     return sorted(closed)
 
 
-__all__ = ["REPAIR", "REPAIR_ZH", "FolderOfAdministrators", "closed_folders", "folder_sddl", "foreign_below", "inherit_below",
+__all__ = ["REPAIR", "REPAIR_ZH", "FolderOfAdministrators", "closed_folders", "folder_sddl", "inherit_below", "is_foreign",
            "is_of_administrators", "make_private_folder", "may_be_ours", "new_private_folder", "private_temporary_folder",
            "take_for_account"]
