@@ -25,7 +25,7 @@ from pados.logging_config import get_logger
 from pados.runtime_plane.calls import CIRCUIT_OPEN, CallFailed, CallResult, run_call
 from pados.runtime_plane.plan import CallPlan
 from pados.runtime_plane.reservations import ReservationBook
-from pados.runtime_plane.spending_guard import SpendingGuard
+from pados.runtime_plane.spending_guard import ApprovedCost, SpendingGuard
 from pados.runtime_plane.tokens import estimate_tokens
 from pados.runtime_plane.usage import ESTIMATED, Quantity, UsageRecord, record_usage
 
@@ -58,6 +58,7 @@ class Generation:
     book: ReservationBook
     permitted: Callable[[str, CallPlan, Prompt], bool]
     spending: SpendingGuard
+    approved: ApprovedCost | None = None  # what a person agreed to pay, when the call needed an approval
     cancel: CancelToken = field(default_factory=CancelToken)
     state: str = "QUEUED"
     done: threading.Event = field(default_factory=threading.Event)
@@ -139,7 +140,7 @@ class Generation:
                         purpose=purpose_of(self.prompt.context),
                         call_id=self.message_id, on_start=self._begin, on_text=self._append,
                         on_sent=self._mark_sent, before_send=self._check, spending=self.spending,
-                        pictures=self.prompt.pictures)
+                        pictures=self.prompt.pictures, approved=self.approved)
 
     def _save_loop(self) -> None:
         saved: tuple[str, str] | None = None

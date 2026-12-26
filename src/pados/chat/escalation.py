@@ -18,7 +18,7 @@ from pados.chat.prompt import Prompt
 from pados.enterprise.classification import DataClassification
 from pados.providers.execution_binding import record_endpoint
 from pados.runtime_plane.plan import CallPlan
-from pados.runtime_plane.spending_guard import SpendingGuard
+from pados.runtime_plane.spending_guard import ApprovedCost, SpendingGuard
 
 NO_LOCAL_MODEL = "NO_LOCAL_MODEL"
 NO_LOCAL_SIGHT = "NO_LOCAL_MODEL_SEES_PICTURES"
@@ -37,6 +37,7 @@ class Approval:
     offer_id: str
     reasons: tuple[str, ...]
     content: str  # digest of the text that was shown to leave
+    cost: ApprovedCost  # the most it was said to cost
 
     def view(self) -> dict[str, Any]:
         return {"offer_id": self.offer_id, "reasons": list(self.reasons)}

@@ -11,6 +11,7 @@ import base64
 import binascii
 import json
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -101,12 +102,15 @@ def _decoded(raw: bytes) -> bytes:
         raise CallFailed("IMAGE_ANSWER_INVALID") from None
 
 
-def make(item: ProviderSettings, wish: Wish, *, book: ReservationBook) -> tuple[Picture, bytes]:
-    """The checked picture and the bytes the server sent. Raises ``CallFailed`` with a closed code."""
+def make(item: ProviderSettings, wish: Wish, *, book: ReservationBook,
+         before_send: Callable[[], None] = lambda: None) -> tuple[Picture, bytes]:
+    """The checked picture and the bytes the server sent. Raises ``CallFailed`` with a closed code. ``before_send`` runs
+    after the wait for a place and may still refuse by raising it."""
     demand = Demand(item.provider_id, str(item.image_model), PURPOSE, hold_seconds=float(item.timeout_seconds) + 10,
                     per_provider=item.limits.max_concurrent_calls, endpoint=item.endpoint)
     try:
         with book.reserve(demand, CancelToken()):
+            before_send()
             data = _decoded(_answer(item, wish))
         return prepare(data), data
     except (ReservationRefused, PictureRefused) as exc:

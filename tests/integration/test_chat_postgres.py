@@ -59,6 +59,11 @@ class Planner:
             raise refuse("MODEL_NOT_AUTHORIZED")
         return next(plan for plan in self.plans if plan.model_ref == candidate.model_ref)
 
+    def recheck(self, plan: CallPlan, *, project_id: str) -> None:
+        found = self.find(plan.provider.provider_id, plan.model_ref)
+        if not found.provider.enabled:
+            raise refuse("PROVIDER_DISABLED")
+
     def fallbacks(self, failed: CallPlan, *, project_id: str) -> Iterable[CallPlan]:
         return [plan for plan in self.plans if plan.model_ref != failed.model_ref]
 
@@ -436,6 +441,63 @@ def test_cost_exists_only_from_an_entered_price_and_keeps_the_price_it_was_made_
     assert total["calls"] == 4 and total["unpriced_calls"] == 2 and total["tokens_basis"] == "UNKNOWN"
     assert [(item["currency"], float(item["cost"]), item["basis"]) for item in total["costs"]] == [("TWD", 16.0, "ESTIMATED")]
     assert project["project_id"] == world.project_id
+
+
+def _forget_origins(world: World, conversation: str) -> None:
+    """The rows as they were stored before answers named the origins they inherited."""
+    with world.session() as session:
+        session.execute(text("UPDATE chat_messages SET context = context - 'origins' - 'origins_known' "
+                             "WHERE conversation_id = CAST(:c AS uuid) AND context IS NOT NULL"), {"c": conversation})
+
+
+@pytest.mark.parametrize("stored_before", [False, True])
+def test_a_second_answer_does_not_wash_away_what_a_later_answer_repeats(world: World, stored_before: bool) -> None:
+    """Q1 is answered from a document and Q2 repeats that answer. Then Q1 gets a new answer without the document. When
+    the document is raised above the level, Q2's answer must not be sent again although it names no document."""
+    (world.folder / "pump.md").write_text("# Pump\nThe pump seal lasts 400 hours.\n", encoding="utf-8")
+    with FakeRuntime(pieces=("The seal lasts 400 hours.",)) as runtime:
+        plan = plan_for(runtime)
+        world.offer(plan)
+        conversation = world.open()
+        first = world.finished(world.ask(conversation, "How long does the pump seal last?", mode="SEARCH"))
+        world.finished(world.ask(conversation, "Say it again."))
+        runtime.pieces = ("I do not know.",)
+        chosen = {"provider_id": plan.provider.provider_id, "model_ref": plan.model_ref, "mode": "OFF"}
+        world.finished(world.client.post(f"/control/chat/messages/{first['id']}/retry",
+                                         json={"idempotency_key": "without-document", "model": chosen}))
+        if stored_before:
+            _forget_origins(world, conversation)
+        digest = first["context"]["sources"][0]["sha256"]
+        world.service.source.still_allowed = lambda _p, items, _c: [  # type: ignore[method-assign]
+            item["sha256"] != digest for item in items]
+        found = world.finished(world.ask(conversation, "And now?"))
+        assert "400 hours" not in json.dumps(runtime.requests[-1]["body"])
+        assert "HISTORY_NOT_PERMITTED" in [item["reason"] for item in found["context"]["omitted"]]
+
+
+@pytest.mark.parametrize("change", ["provider", "authorization"])
+def test_a_provider_that_is_disabled_while_the_question_waits_gets_nothing(world: World, change: str) -> None:
+    waiting, go_on, reserve = threading.Event(), threading.Event(), world.service.book.reserve
+
+    @contextmanager
+    def queued(*args: Any) -> Iterator[Any]:
+        with reserve(*args) as place:
+            waiting.set()
+            go_on.wait(10)
+            yield place
+
+    world.service.book.reserve = queued  # type: ignore[method-assign, assignment]
+    with FakeRuntime() as runtime:
+        plan = plan_for(runtime)
+        world.offer(plan)
+        asked = world.ask(world.open())
+        assert asked.status_code == 200 and waiting.wait(10)
+        world.offer(*([replace(plan, provider=plan.provider.model_copy(update={"enabled": False}))]
+                      if change == "provider" else []))
+        go_on.set()
+        found = world.until(asked.json()["message"]["id"], "FAILED")
+        assert found["error_code"] == ("PROVIDER_DISABLED" if change == "provider" else "MODEL_NOT_OFFERED")
+        assert runtime.requests == [] and found["usage"] is None
 
 
 @pytest.mark.parametrize("change", ["project", "document"])

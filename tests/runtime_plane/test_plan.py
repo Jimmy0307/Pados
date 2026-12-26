@@ -25,7 +25,8 @@ from pados.local_intelligence.live import LiveLocalState  # noqa: E402
 from pados.providers import execution_binding, selection  # noqa: E402
 from pados.providers.execution_binding import ExecutionBindingRefused  # noqa: E402
 from pados.providers.setup import ProvidersSetupStore, parse_settings, upsert  # noqa: E402
-from pados.runtime_plane.plan import ModelPlanner, gateway_model_ref  # noqa: E402
+from pados.runtime_plane import plan as plan_module  # noqa: E402
+from pados.runtime_plane.plan import CallPlan, ModelPlanner, gateway_model_ref  # noqa: E402
 from tests.compute_node.gateway_support import KEY_ENV, running_sim, sim_contract, sim_key  # noqa: E402
 
 PROJECT, OTHER = "00000000-0000-4000-8000-0000000000a1", "00000000-0000-4000-8000-0000000000a2"
@@ -137,3 +138,81 @@ def test_an_authorization_for_this_computer_does_not_reach_another_address(world
 def test_an_unknown_model_is_not_offered(world: World) -> None:
     with pytest.raises(ExecutionBindingRefused, match="MODEL_NOT_OFFERED"):
         world.planner.find("ollama-local", "ollama/invented@sha256:0")
+
+
+# --- the check before every attempt -----------------------------------------------------------------------------------
+def _gateway(world: World) -> CallPlan:
+    ref = gateway_model_ref("sim-gw", "sim-large", load_gateway_contract(str(world.contract)))
+    world.authorize(ref)
+    return world.planner.plan(world.planner.find("sim-gw", ref), project_id=PROJECT, classification=INTERNAL)
+
+
+def _local(world: World) -> CallPlan:
+    ref = PROFILE.artifact.model_ref
+    world.authorize(ref)
+    return world.planner.plan(world.planner.find("ollama-local", ref), project_id=PROJECT, classification=INTERNAL)
+
+
+def _recheck(world: World, plan: CallPlan) -> str | None:
+    try:
+        world.planner.recheck(plan, project_id=PROJECT)
+    except ExecutionBindingRefused as exc:
+        return exc.refusal.code
+    return None
+
+
+def test_the_contract_that_was_authorized_is_the_one_that_is_used(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The file is replaced right after it was read: a second reading would send to another address."""
+    ref = gateway_model_ref("sim-gw", "sim-large", load_gateway_contract(str(world.contract)))
+    world.authorize(ref)
+    real, address = plan_module.load_gateway_contract, json.loads(world.contract.read_text(encoding="utf-8"))["base_url"]
+
+    def replaced(path: str) -> Any:
+        found = real(path)
+        world.contract.write_text(json.dumps(sim_contract("https://elsewhere.example")), encoding="utf-8")
+        return found
+
+    candidate = world.planner.find("sim-gw", ref)
+    monkeypatch.setattr(plan_module, "load_gateway_contract", replaced)
+    made = world.planner.plan(candidate, project_id=PROJECT, classification=INTERNAL)
+    assert made.gateway is not None and made.gateway.contract.base_url == address
+
+
+def test_a_gateway_plan_is_refused_again_when_the_owner_changed_something(world: World) -> None:
+    made = _gateway(world)
+    assert _recheck(world, made) is None
+    world.gateway(max_classification="PUBLIC")
+    assert _recheck(world, made) == "PROVIDER_CLASSIFICATION_NOT_ADMITTED"
+    world.gateway(project_ids=[OTHER])
+    assert _recheck(world, made) == "PROVIDER_PROJECT_NOT_IN_SCOPE"
+    world.gateway(enabled=False)
+    assert _recheck(world, made) == "PROVIDER_DISABLED"
+    world.gateway(max_classification="INTERNAL")
+    world.contract.write_text(json.dumps(sim_contract("https://elsewhere.example")), encoding="utf-8")
+    assert _recheck(world, made) == "MODEL_NOT_AUTHORIZED"
+
+
+def test_a_plan_is_refused_again_when_its_authorization_was_taken_back(world: World) -> None:
+    for made in (_gateway(world), _local(world)):
+        assert _recheck(world, made) is None
+        nodes = world.folder / "nodes.json"
+        kept = nodes.read_text(encoding="utf-8")
+        nodes.write_text(kept.replace('"authorized": true', '"authorized": false'), encoding="utf-8")
+        assert _recheck(world, made) in {"MODEL_NOT_AUTHORIZED", "MODEL_NOT_OFFERED"}
+        nodes.write_text(kept, encoding="utf-8")
+
+
+def test_a_local_plan_is_refused_again_when_its_server_was_disabled_or_moved(world: World) -> None:
+    made, store = _local(world), ProvidersSetupStore(world.settings.providers_setup_path)
+
+    def change(**values: Any) -> None:
+        item = parse_settings({"provider_id": "ollama-local", "kind": "ollama", "enabled": True, "endpoint": world.url,
+                               "project_ids": ["*"], "max_classification": "INTERNAL", **values})
+        store.update(store.load().revision, lambda setup: upsert(setup, item))
+
+    change()
+    assert _recheck(world, made) is None
+    change(endpoint="http://127.0.0.1:9")
+    assert _recheck(world, made) == "MODEL_NOT_OFFERED"
+    change(enabled=False)
+    assert _recheck(world, made) == "PROVIDER_DISABLED"

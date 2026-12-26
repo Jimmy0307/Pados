@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.exc import SQLAlchemyError
@@ -31,7 +32,7 @@ from pados.providers.execution_binding import ExecutionBindingRefused
 from pados.providers.setup import SetupError
 from pados.runtime_plane.plan import CallPlan
 from pados.runtime_plane.spending import SpendingRefused
-from pados.runtime_plane.spending_guard import record_audit
+from pados.runtime_plane.spending_guard import ApprovedCost, record_audit
 from pados.runtime_plane.suggestion import KINDS, tier_advice
 
 if TYPE_CHECKING:
@@ -189,9 +190,11 @@ class CloudOffers:
         chosen = {"provider_id": offer["provider_id"], "model_ref": offer["model_ref"], "mode": found.request.get("mode") or "OFF",
                   "documents": list(found.request.get("documents") or ()),
                   "knowledge_documents": list(found.request.get("knowledge_documents") or ()), "fallback": False}
+        most = offer["cost"]["most"]
+        agreed = ApprovedCost(None if most is None else Decimal(most), offer["cost"]["currency"])
         return self.service.start_approved(conversation_id, client_key=client_key, request=chosen, question=found.question,
                                            question_id=found.question_id, pictures=found.request.get("pictures") or (),
-                                           approval=Approval(offer_id, tuple(found.view["reasons"]), found.digests[offer_id]))
+                                           approval=Approval(offer_id, tuple(found.view["reasons"]), found.digests[offer_id], agreed))
 
     def _audit(self, conversation_id: str, offer: dict[str, Any], view: dict[str, Any], digest: str) -> None:
         """Written before anything leaves; without the record nothing does. It holds no text of the question."""

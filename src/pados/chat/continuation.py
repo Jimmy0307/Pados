@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
-from pados.chat.history import Turn, turns_of
+from pados.chat.history import Turn, sources_of, turns_of
 from pados.chat.key_like import is_key_like
 from pados.chat.prompt import SAFETY, Prompt, QuestionTooLong, neutral
 from pados.enterprise.classification import DataClassification, parse_classification
@@ -54,19 +54,12 @@ def carried(messages: Iterable[Mapping[str, Any]]) -> Turn | None:
         return None
     context = found["context"]
     return Turn(str(context.get("last_question") or ""), found["content"], context.get("classification"),
-                tuple(context.get("carried_sources") or ()))
+                tuple(context.get("carried_sources") or ()), context.get("origins_known") is True)
 
 
 def whole_conversation(messages: list[dict[str, Any]]) -> list[Turn]:
     summary = carried(messages)
     return [*([summary] if summary is not None else []), *turns_of(messages)]
-
-
-def sources_of(turns: Iterable[Turn]) -> list[dict[str, Any]]:
-    """What must still be allowed whenever the summary is sent: each document once, without its text."""
-    rows = [{key: item[key] for key in ("document", "document_id", "sha256") if item.get(key) is not None}
-            for turn in turns for item in turn.sources]
-    return list({(row.get("document_id"), row.get("sha256")): row for row in rows}.values())
 
 
 def strictest(levels: Iterable[str | None], floor: DataClassification) -> DataClassification:
@@ -128,6 +121,7 @@ def summary_prompt(turns: Sequence[Turn], *, held: int, window: int, max_output:
     omitted = [{"document": f"conversation ({held})", "reason": "HISTORY_NOT_PERMITTED"}] if held else []
     return Prompt(messages, {
         "kind": SUMMARY, "mode": "OFF", "classification": classification.value, "sources": [], "carried_sources": covered,
+        "origins_known": all(turn.known for turn in turns),
         "omitted": omitted, "history_turns": len(turns) - dropped, "history_dropped": dropped,
         "history_shortened": shortened, "window": window, "reserved_for_answer": max_output,
         "estimated_input_tokens": tokens, "truncated": bool(omitted or dropped)}, tokens, tuple(covered))
@@ -139,7 +133,7 @@ def draft(turns: Sequence[Turn], *, source: Mapping[str, Any], method: str, floo
     return {"kind": CARRIER, "status": DRAFT, "method": method, "from": source["id"], "from_title": source["title"],
             "key": key, "fallback": last_turns(turns), "last_question": turns[-1].question if turns else "",
             "classification": strictest((turn.level for turn in turns), floor).value,
-            "carried_sources": sources_of(turns)}
+            "carried_sources": sources_of(turns), "origins_known": all(turn.known for turn in turns)}
 
 
 def used(carrier: Mapping[str, Any], drafts: Sequence[Mapping[str, Any]], text: str, method: str) -> dict[str, Any]:
@@ -153,8 +147,9 @@ def used(carrier: Mapping[str, Any], drafts: Sequence[Mapping[str, Any]], text: 
     levels = [context.get("classification"), *((item.get("context") or {}).get("classification") for item in written)]
     covered = [*(context.get("carried_sources") or ()),
                *(row for item in written for row in (item.get("context") or {}).get("carried_sources") or ())]
+    known = all(record.get("origins_known") is True for record in (context, *((item.get("context") or {}) for item in written)))
     kept = {key: value for key, value in context.items() if key != "fallback"}
     return {**kept, "status": USED, "method": origin, "edited": same is None and text != fallback,
             "model": (source.get("model") or {}).get("model") if source is not None else None,
             "classification": strictest(levels, DataClassification.PUBLIC).value,
-            "carried_sources": sources_of([Turn("", "", None, tuple(covered))])}
+            "carried_sources": sources_of([Turn("", "", None, tuple(covered))]), "origins_known": known}

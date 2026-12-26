@@ -21,7 +21,7 @@ from pados.runtime_plane.capacity import demand_of
 from pados.runtime_plane.plan import CallPlan
 from pados.runtime_plane.reservations import Demand, ReservationBook, ReservationRefused
 from pados.runtime_plane.spending import SpendingRefused
-from pados.runtime_plane.spending_guard import SpendingGuard
+from pados.runtime_plane.spending_guard import ApprovedCost, SpendingGuard
 
 CIRCUIT_OPEN = "LOCAL_RUNTIME_CIRCUIT_OPEN"
 CREDENTIAL_MISSING = "PROVIDER_KEY_NOT_SET"
@@ -122,14 +122,25 @@ def _stream(request: StreamRequest, cancel: CancelToken, on_text: _Watch, on_sen
 
 
 def _gateway(plan: CallPlan, messages: Messages, on_text: _Watch, key: str, on_sent: Callable[[], None],
-             before_send: Callable[[], None], spending: SpendingGuard | None, pictures: Pictures) -> StreamResult:
-    """The gateway adapter retries by its own contract, answers in one piece and cannot be stopped half way."""
+             before_send: Callable[[], None], spending: SpendingGuard | None, pictures: Pictures, cancel: CancelToken,
+             approved: ApprovedCost | None) -> StreamResult:
+    """The gateway adapter retries by its own contract and answers in one piece. An attempt that left cannot be stopped;
+    a stop ends the wait before a retry, and no further attempt leaves."""
     assert plan.gateway is not None
     if spending is None:  # a caller that forgot the limit must not be able to spend
         raise CallFailed(NO_SPENDING_CHECK)
+
+    def ready() -> None:
+        before_send()
+        if cancel.cancelled:
+            raise CallFailed(cancel.reason or CANCELLED)
+
+    def pause(seconds: float) -> None:
+        cancel.wait(seconds)
+
     output = spending.run(plan.gateway, plan.provider.provider_id, plan.model, messages,
                           max_output=plan.max_output_tokens, classification=plan.classification, idempotency_key=key,
-                          on_sent=on_sent, before_send=before_send, pictures=pictures)
+                          on_sent=on_sent, before_send=ready, pictures=pictures, pause=pause, approved=approved)
     on_text(output.content)
     usage = output.runtime.get("usage") or {}
     return StreamResult(output.content, "length" if output.runtime.get("truncated") else "stop",
@@ -150,10 +161,12 @@ def _demand(plan: CallPlan, purpose: str) -> Demand:
 def run_call(plan: CallPlan, messages: Messages, *, book: ReservationBook, cancel: CancelToken, purpose: str,
              call_id: str, on_start: Callable[[], None], on_text: Callable[[str], None],
              on_sent: Callable[[], None] = _nothing, before_send: Callable[[], None] = _nothing,
-             spending: SpendingGuard | None = None, pictures: Pictures = ()) -> CallResult:
+             spending: SpendingGuard | None = None, pictures: Pictures = (),
+             approved: ApprovedCost | None = None) -> CallResult:
     """Make the call. ``on_start`` runs once the call has its place, ``on_sent`` whenever a request has left for the
     model: having a place is not a call yet. ``before_send`` may still refuse by raising ``CallFailed``.
-    ``spending`` is required for a gateway. Raises ``CallFailed``."""
+    ``spending`` is required for a gateway; ``approved`` is the cost a person agreed to, when one was asked.
+    Raises ``CallFailed``."""
     queued = time.monotonic()
     watch = _Watch(on_text)
     try:
@@ -162,7 +175,7 @@ def run_call(plan: CallPlan, messages: Messages, *, book: ReservationBook, cance
             started = time.monotonic()
             result = _stream(_request(plan, messages, pictures), cancel, watch, on_sent, before_send) \
                 if plan.bound is not None \
-                else _gateway(plan, messages, watch, call_id, on_sent, before_send, spending, pictures)
+                else _gateway(plan, messages, watch, call_id, on_sent, before_send, spending, pictures, cancel, approved)
             if cancel.reason == CANCELLED:
                 raise CallFailed(CANCELLED)
             ended = time.monotonic()
